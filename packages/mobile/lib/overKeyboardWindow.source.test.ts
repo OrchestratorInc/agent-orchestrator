@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 // The over-keyboard window is native (patched into react-native-keyboard-controller).
-const patch = readFileSync(new URL("../patches/react-native-keyboard-controller+1.21.9.patch", import.meta.url), "utf8");
+const patch = readFileSync(new URL("../patches/react-native-keyboard-controller+1.22.7.patch", import.meta.url), "utf8");
 const added = (name: string) => {
 	const start = patch.indexOf(`+  override fun ${name}(`);
 	return start < 0 ? "" : patch.slice(start, patch.indexOf("+  }\n", start));

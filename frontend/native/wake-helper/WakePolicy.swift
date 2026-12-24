@@ -11,17 +11,9 @@ struct WakeLease: Codable {
     var lidClosed: Bool? = nil
     var displayAwake: Bool? = nil
     var stopBatteryPercent: Int? = nil
-    var muteAudio: Bool? = nil
-    var pauseApps: [String]? = nil
-    var restoreDisplay: Bool? = nil
-    var darkenKeyboard: Bool? = nil
-    var lowPowerBatteryPercent: Int? = nil
-    var lowPowerOnSeriousHeat: Bool? = nil
 
-    // Mobile leases omit the flag and retain closed-lid behavior. Optional
-    // audio/app actions must never decide whether lid control is requested.
+    // Mobile leases omit the flag and retain closed-lid behavior.
     var wantsLid: Bool { lidClosed != false }
-    var wantsEffects: Bool { wantsLid && (muteAudio == true || !(pauseApps ?? []).isEmpty || restoreDisplay == true || darkenKeyboard == true) }
 }
 
 struct WakeJournal: Codable {
@@ -37,7 +29,6 @@ struct WakeStatus: Codable {
     let leases: [String]
     let blocked: [String: String]
     var lidActive: Bool = false
-    var effectsBlocked: [String: String] = [:]
 }
 
 struct WakePolicy {
@@ -131,22 +122,5 @@ struct WakeDisplayPolicy {
         let needed = closedUndocked && !previouslyClosedUndocked
         previouslyClosedUndocked = closedUndocked
         return needed
-    }
-}
-
-// A matching signature is necessary but is not physical validation. Private
-// functions remain off on OS versions outside the reference's measured range.
-struct WakeLightPolicy {
-    static func supportsOS(_ major: Int) -> Bool { major == 26 || major == 27 }
-    static let keyboardSignatures = [
-        "copyKeyboardBacklightIDs": "@@:", "isKeyboardBuiltIn:": "B@:Q",
-        "brightnessForKeyboard:": "f@:Q", "setBrightness:forKeyboard:": "B@:fQ",
-        "isBacklightSuppressedOnKeyboard:": "B@:Q", "isBacklightDimmedOnKeyboard:": "B@:Q"
-    ]
-    static func keyboardCompatible(_ encodings: [String: String]) -> Bool {
-        keyboardSignatures.allSatisfy { name, wanted in
-            guard let actual = encodings[name] else { return false }
-            return actual.filter { !$0.isNumber } == wanted
-        }
     }
 }

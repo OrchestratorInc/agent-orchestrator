@@ -33,7 +33,7 @@ export function spawnWheelAgents(
 			catalogTotal: list && (list.total > listedModels(list) || list.total > MENU_MODEL_LIMIT || list.allowCustom || omitsDefault(list)) ? list.total : undefined,
 			models: [
 				{ key: AUTOMATIC_MODEL, label: list?.defaultLabel ?? "Default model", starred: true, modelId: list?.defaultId },
-				...[...(list?.models ?? []), ...(list?.older ?? [])].map((model) => ({ key: model.id, label: model.label })),
+				...[...(list?.models ?? []), ...(list?.older ?? [])].map((model) => ({ key: model.id, label: model.label, unavailableReason: model.unavailableReason })),
 			],
 		};
 	});
@@ -116,6 +116,7 @@ export function useSpawnPickers({ agents, agentModels, harness, modelSelection, 
 			choose: chooseModel,
 			toggleSetting: noSetting,
 			onBrowse: browseModels,
+			active: focused,
 		},
 		permissions: { slider: permissionSlider, choices: permissionChoices, choose: choosePermission },
 		/** For a trigger: put the others away ("harness", the agent menu, puts all three away). */

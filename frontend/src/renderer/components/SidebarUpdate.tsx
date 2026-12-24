@@ -10,6 +10,7 @@ import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { ProgressRing } from "./ui/progress-ring";
 
 /** Collapsed footer icon-rail control: same growing highlight in the square. */
 export const FOOTER_RAIL_BUTTON_CLASS = cn(
@@ -126,28 +127,6 @@ function shortVersion(version: string | undefined): string | null {
 	return bare ? `v${bare}` : null;
 }
 
-function ProgressRing({ percent, className }: { percent?: number; className?: string }) {
-	// A hairline ring, about as heavy as the 1.25px icon strokes beside it.
-	const radius = 6.75;
-	const circumference = 2 * Math.PI * radius;
-	return (
-		<svg aria-hidden="true" className={cn("-rotate-90", className)} viewBox="0 0 16 16">
-			<circle cx="8" cy="8" r={radius} fill="none" stroke="currentColor" strokeOpacity={0.25} strokeWidth={1.25} />
-			<circle
-				cx="8"
-				cy="8"
-				r={radius}
-				fill="none"
-				stroke="currentColor"
-				className="transition-[stroke-dasharray] duration-normal ease-out motion-reduce:transition-none"
-				strokeLinecap="round"
-				strokeWidth={1.25}
-				style={{ strokeDasharray: `${(circumference * (percent ?? 0)) / 100} ${circumference}` }}
-			/>
-		</svg>
-	);
-}
-
 function recover(recovery: UpdateRecovery, onRequestInstall: () => void): void {
 	if (recovery === "install") onRequestInstall();
 	else if (recovery === "check") void aoBridge.updates.check();
@@ -203,15 +182,42 @@ export function SidebarUpdateRow({
 	onRequestInstall,
 	status,
 	tabIndex,
+	trailing,
 }: {
 	/** Opens the restart confirmation; installing outright would quit the app. */
 	onRequestInstall: () => void;
 	status: UpdateStatus;
 	tabIndex: number;
+	/**
+	 * Another update control on the strip's line, at its end. `shared` is false
+	 * while AO is up to date: the control then has the line to itself and fills it.
+	 */
+	trailing?: (shared: boolean) => React.ReactNode;
+}) {
+	const action = useSidebarUpdateAction(status);
+	if (action === null) return trailing?.(false) ?? null;
+	if (!trailing) return <SidebarUpdateStrip action={action} onRequestInstall={onRequestInstall} tabIndex={tabIndex} />;
+	return (
+		<div className="flex w-full items-stretch rounded-lg bg-[var(--color-bg-secondary)]">
+			<SidebarUpdateStrip action={action} embedded onRequestInstall={onRequestInstall} tabIndex={tabIndex} />
+			{trailing(true)}
+		</div>
+	);
+}
+
+function SidebarUpdateStrip({
+	action,
+	embedded = false,
+	onRequestInstall,
+	tabIndex,
+}: {
+	action: NonNullable<SidebarUpdateAction>;
+	/** Inside a shared strip with another control, which then owns the fill. */
+	embedded?: boolean;
+	onRequestInstall: () => void;
+	tabIndex: number;
 }) {
 	const { t } = useTranslation();
-	const action = useSidebarUpdateAction(status);
-	if (action === null) return null;
 
 	let title: string;
 	// Dimmed after the title: which version "Update available" means.
@@ -280,7 +286,7 @@ export function SidebarUpdateRow({
 			<span className="relative z-[1] min-w-0 flex-[1_1_min-content] wrap-break-word text-control font-medium tracking-tight text-foreground">
 				{title}
 				{versionNote ? (
-					<span className="ml-1.5 text-xs font-normal tabular-nums text-passive">{versionNote}</span>
+					<span className={cn("ml-1.5 text-xs font-normal tabular-nums text-passive", embedded && "hidden @[13rem]:inline")}>{versionNote}</span>
 				) : null}
 				{detail ? <span className="sr-only">{` · ${detail}`}</span> : null}
 			</span>
@@ -289,7 +295,7 @@ export function SidebarUpdateRow({
 	);
 	// A filled strip with no outline or shadow (DESIGN.md: grouped content), as
 	// tall as the footer rows below it.
-	const rowClass = "flex min-h-9 w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-[var(--color-bg-secondary)] py-1 pr-1 pl-3 text-left";
+	const rowClass = cn("flex min-h-9 w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg py-1 pr-1 pl-3 text-left", embedded ? "@container" : "bg-[var(--color-bg-secondary)]");
 
 	if (!press) {
 		return (

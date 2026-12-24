@@ -5,7 +5,6 @@ import {
 	boardKanbanColumnOrder,
 	getAgentActivityView as getPortableAgentActivityView,
 	getAttentionZoneView as getPortableAttentionZoneView,
-	getAttentionZoneViewForZone as getPortableAttentionZoneViewForZone,
 	getKanbanColumnView as getPortableKanbanColumnView,
 	getSessionStatusView as getPortableSessionStatusView,
 	getSessionTimelinePillView as getPortableSessionTimelinePillView,
@@ -48,13 +47,6 @@ export function getAttentionZoneView(
 	t: TFunction = appI18n.t,
 ): AttentionZoneView {
 	return getPortableAttentionZoneView(status, translator(t));
-}
-
-export function getAttentionZoneViewForZone(
-	zone: AttentionZone,
-	t: TFunction = appI18n.t,
-): AttentionZoneView {
-	return getPortableAttentionZoneViewForZone(zone, translator(t));
 }
 
 export type SessionStatusDotView = {
@@ -244,25 +236,6 @@ export function getSessionTimelinePillView(
 ): SessionTimelinePillView {
 	return getPortableSessionTimelinePillView(status, translator(t));
 }
-
-/** Live labels for the current locale (getters re-resolve on each access). */
-export const attentionZoneLabel: Record<AttentionZone, string> = {
-	get merge() {
-		return getAttentionZoneViewForZone("merge").label;
-	},
-	get action() {
-		return getAttentionZoneViewForZone("action").label;
-	},
-	get pending() {
-		return getAttentionZoneViewForZone("pending").label;
-	},
-	get working() {
-		return getAttentionZoneViewForZone("working").label;
-	},
-	get done() {
-		return getAttentionZoneViewForZone("done").label;
-	},
-};
 
 export {
 	attentionZone,

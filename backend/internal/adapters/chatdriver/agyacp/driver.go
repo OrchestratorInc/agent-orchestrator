@@ -151,9 +151,10 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 			}
 			return agy.SkillDirectories(cfg.DataDir, string(ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID)))
 		},
-		SessionOptions:    sessionOptions,
-		SplitModelVariant: splitModelVariant,
-		SessionPreamble:   sessionPreamble,
+		SessionOptions:     sessionOptions,
+		SplitModelVariant:  splitModelVariant,
+		SessionPreamble:    sessionPreamble,
+		PromptErrorFailure: promptErrorFailure,
 		// Every request Antigravity raises is answered by the user, except under
 		// `agy acp` in AO's auto modes (see permissionPolicy). AO never selects
 		// allow_always, which would let a cached grant survive a later switch to
@@ -168,7 +169,8 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 		// WaitMsBeforeAsync passes, and the turn can end while it runs.
 		// Antigravity reports its exit later, then answers it in a cycle of its
 		// own, so the command is a background task, not a failed tool.
-		ToolsOutliveTurn: true,
+		ToolsOutliveTurn:        true,
+		PendingQuestionFallback: true,
 	}
 }
 
@@ -313,4 +315,12 @@ func sessionPreamble(cfg acpdriver.LaunchConfig) []acpsdk.ContentBlock {
 		return nil
 	}
 	return []acpsdk.ContentBlock{acpdriver.PlainStandingInstructionsBlock(standing)}
+}
+
+func promptErrorFailure(err error, _ bool) error {
+	sentence := acpdriver.RequestErrorUsageLimit(err)
+	if sentence == "" {
+		return nil
+	}
+	return ports.NewChatProviderFailure(sentence, "", err)
 }

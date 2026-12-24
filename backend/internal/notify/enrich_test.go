@@ -1,10 +1,8 @@
 package notify
 
 import (
-	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -54,58 +52,37 @@ func TestEnrichReadyToMergeFallsBackWithoutPRTitle(t *testing.T) {
 	}
 }
 
-func TestEnrichBrowserApproval(t *testing.T) {
+func TestEnrichTurnFinishedNamesTheSessionAndShowsTheReply(t *testing.T) {
 	t.Parallel()
 
+	at := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 	rec, err := enrich(Intent{
-		Type:               domain.NotificationBrowserApproval,
+		Type:               domain.NotificationTurnFinished,
 		SessionID:          "sess-1",
 		SessionDisplayName: "Checkout flow",
-		SourceKey:          "browser_approval:apr_1",
-		ApprovalCategory:   "payment",
-		ApprovalSite:       "https://shop.example",
-		CreatedAt:          time.Date(2026, 11, 23, 4, 0, 0, 0, time.UTC),
+		Body:               "Fixed the totals and added a test.",
+		SourceKey:          "turn_finished:turn-1",
+		CreatedAt:          at,
 	})
 	if err != nil {
-		t.Fatalf("enrich approval: %v", err)
+		t.Fatalf("enrich turn finished: %v", err)
 	}
-	if want := "Approval needed"; rec.Title != want {
+	if want := "Checkout flow replied"; rec.Title != want {
 		t.Fatalf("title = %q, want %q", rec.Title, want)
 	}
-	if want := "Checkout flow wants to make a payment on shop.example"; rec.Body != want {
+	if want := "Fixed the totals and added a test."; rec.Body != want {
 		t.Fatalf("body = %q, want %q", rec.Body, want)
 	}
-	if rec.SourceKey != "browser_approval:apr_1" || rec.PRURL != "" {
-		t.Fatalf("record = %+v", rec)
+
+	rec, err = enrich(Intent{Type: domain.NotificationTurnFinished, SessionID: "sess-1", SourceKey: "turn_finished:turn-2", CreatedAt: at})
+	if err != nil {
+		t.Fatalf("enrich turn finished without a reply: %v", err)
 	}
-}
-
-// The push reaches a lock screen, so it names only the kind of action and
-// the host: never the agent's summary, which can carry typed text.
-func TestEnrichBrowserApprovalCarriesNoAgentText(t *testing.T) {
-	t.Parallel()
-
-	for _, category := range []string{"payment", "message", "publish", "delete", "security", "account", "submit", "credential", "script", "unknown-kind", ""} {
-		rec, err := enrich(Intent{
-			Type: domain.NotificationBrowserApproval, SessionID: "sess-1", SourceKey: "browser_approval:apr_1",
-			ApprovalCategory: category, ApprovalSite: "https://mail.example:8443/inbox?q=hunter2", CreatedAt: time.Now(),
-		})
-		if err != nil {
-			t.Fatalf("enrich %q: %v", category, err)
-		}
-		if !strings.HasPrefix(rec.Body, "sess-1 wants to ") || !strings.HasSuffix(rec.Body, " on mail.example:8443") {
-			t.Fatalf("category %q body = %q", category, rec.Body)
-		}
-		if strings.Contains(rec.Title+rec.Body, "hunter2") || utf8.RuneCountInString(rec.Body) > 140 {
-			t.Fatalf("category %q leaked or overflowed: %q / %q", category, rec.Title, rec.Body)
-		}
+	if want := "Finished replying to your message."; rec.Body != want {
+		t.Fatalf("body without a reply = %q, want %q", rec.Body, want)
 	}
-}
 
-func TestEnrichBrowserApprovalNeedsSourceKey(t *testing.T) {
-	t.Parallel()
-
-	if _, err := enrich(Intent{Type: domain.NotificationBrowserApproval, SessionID: "sess-1", ApprovalCategory: "payment", CreatedAt: time.Now()}); err == nil {
-		t.Fatal("an approval notification without its approval id must be refused")
+	if _, err := enrich(Intent{Type: domain.NotificationTurnFinished, SessionID: "sess-1", CreatedAt: at}); err == nil {
+		t.Fatal("a turn notification without its turn's key must be refused: it would dedupe every later reply away")
 	}
 }

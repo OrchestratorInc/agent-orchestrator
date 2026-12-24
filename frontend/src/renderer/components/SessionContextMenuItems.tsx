@@ -1,3 +1,4 @@
+import { useWorkerLabels } from "./WorkerLabelContext";
 import { useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -13,7 +14,6 @@ import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import { moveKey, useMoveStore } from "../lib/move-runner";
-import { isBotSession } from "../lib/bots";
 import { canMoveToCloud } from "../lib/cloud-suggestions/hooks";
 import { useLeaveShareSupported } from "../lib/leave-share";
 import { sessionBranchPresentation } from "../lib/session-branch";
@@ -21,7 +21,7 @@ import { useUiStore } from "../stores/ui-store";
 import { isOrchestratorSession, primaryPR, sessionIsActive, STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../types/workspace";
 import { MenuEntries, type MenuEntry } from "./menu-model";
 import { OpenTargetIcon } from "./OpenTargetIcon";
-import { useForkSessionFromMenu, useSessionForkOptions } from "./SessionForkControls";
+import { useForkSessionFromMenu, useSessionForkOptions, useSessionForkSupported } from "./SessionForkControls";
 
 /** Copy from a menu, which has no inline place to confirm the copy. */
 export function useCopyToClipboard() {
@@ -39,14 +39,13 @@ export function useCopyToClipboard() {
 }
 
 export type SessionMenuOptions = {
+	workerLabels?: boolean;
 	/** Absent where the session cannot be archived from here. */
 	onArchive?: () => void;
 	/** Absent where the title is not editable here; the row shows disabled. */
 	onRename?: () => void;
 	/** Key hint for the rename row, where a focused trigger takes one. */
 	renameShortcut?: string;
-	/** Surface-specific rows placed just above Archive (the sidebar's folder rows). */
-	beforeArchive?: MenuEntry[];
 };
 
 /**
@@ -55,8 +54,10 @@ export type SessionMenuOptions = {
  * Radix mounts only while open, so the lookups run on demand rather than once
  * per sidebar row. An absent session yields no entries.
  */
-export function useSessionMenuEntries(session: WorkspaceSession | undefined, { onArchive, onRename, renameShortcut, beforeArchive }: SessionMenuOptions = {}): MenuEntry[] {
+export function useSessionMenuEntries(session: WorkspaceSession | undefined, { onArchive, onRename, renameShortcut, workerLabels: override }: SessionMenuOptions = {}): MenuEntry[] {
 	const { t } = useTranslation();
+	const contextLabels = useWorkerLabels(session);
+	const workerLabels = override ?? contextLabels;
 	const queryClient = useQueryClient();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const copyToClipboard = useCopyToClipboard();
@@ -64,7 +65,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const { mutate: unpinSession } = useUnpinSession();
 	const developerMode = useUiStore((state) => state.developerMode);
 	const canMoveToHost = developerMode && session && sessionIsActive(session) && !session.cloud && !session.movedTo && !session.moveStarted &&
-		!isOrchestratorSession(session) && !isBotSession(session) && session.workspaceId && session.workspaceId !== STANDALONE_WORKSPACE_ID;
+		!isOrchestratorSession(session) && session.workspaceId && session.workspaceId !== STANDALONE_WORKSPACE_ID;
 	const { targets: moveTargets } = useMoveTargets(canMoveToHost ? session : undefined, { cachedOnly: true });
 	const move = useMoveSession(canMoveToHost ? session : undefined);
 	const movePhase = useMoveStore((state) => (session ? state.moves[moveKey(session.hostId, session.id)]?.phase : undefined));
@@ -75,12 +76,12 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const hasLocalWorkspace = Boolean(session && !session.hostId && !session.cloud);
 	const workspaceEntries = useSessionWorkspaceEntries(hasLocalWorkspace ? session : undefined);
 	const forkSession = useForkSessionFromMenu();
-	// Cloud sessions can't be forked here; for the rest the daemon says
-	// whether this one can, and why not.
-	const forkable = Boolean(session && !session.cloud);
+	// A daemon, or a Cloud control plane that offers forks, says whether this
+	// session can be forked, and why not.
+	const forkable = useSessionForkSupported(session);
 	const forkOptions = useSessionForkOptions(session, forkable);
 	const openMoveSession = useUiStore((state) => state.openMoveSession);
-	// Sessions move between this computer and Orchestrator Cloud, so only they read this daemon's settings.
+	// A remote session reads this computer's Cloud setting from cache, never fetching it.
 	const { cloudEnabled } = useCloudGate(Boolean(session && !session.hostId));
 	// Only the person who started a Cloud session may move it, and only once
 	// its organization's Cloud can push a session's branch.
@@ -129,7 +130,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 				kind: "item",
 				id: "session-pin",
 				icon: session.isPinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />,
-				label: session.isPinned ? t("shell.unpinSession") : t("shell.pinSession"),
+				label: session.isPinned ? t(workerLabels ? "worker.unpin" : "shell.unpinSession") : t(workerLabels ? "worker.pin" : "shell.pinSession"),
 				onSelect: () => (session.isPinned ? unpinSession(session) : pinSession(session)),
 				accelerator: "p",
 			},
@@ -148,7 +149,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 			kind: "item",
 			id: "session-fork",
 			icon: <GitFork aria-hidden="true" />,
-			label: t("sessionFork.forkSession"),
+			label: t(workerLabels ? "sessionFork.fork" : "sessionFork.forkSession"),
 			disabled: Boolean(refused),
 			title: refused?.refusal?.message,
 			onSelect: () => forkSession(session),
@@ -219,19 +220,16 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	}
 	const webLink = session?.url;
 	if (webLink) {
-		entries.push({ kind: "item", id: "session-copy-link", icon: <Link aria-hidden="true" />, label: t("command.copySessionLink"), onSelect: () => copyToClipboard(webLink) });
+		entries.push({ kind: "item", id: "session-copy-link", icon: <Link aria-hidden="true" />, label: t(workerLabels ? "link.copy" : "command.copySessionLink"), onSelect: () => copyToClipboard(webLink) });
 	}
-	if (beforeArchive) entries.push(...beforeArchive);
 	if (onArchive) {
 		entries.push(
 			{ kind: "separator", id: "session-archive-sep" },
-			{ kind: "item", id: "session-archive", icon: <Archive aria-hidden="true" />, label: t("shell.archiveSession"), onSelect: onArchive, accelerator: "a" },
+			{ kind: "item", id: "session-archive", icon: <Archive aria-hidden="true" />, label: t(workerLabels ? "worker.archive" : "shell.archiveSession"), onSelect: onArchive, accelerator: "a" },
 		);
 	}
-	// A session another organization shared with this person on its own can be
-	// left; one reached through its whole project's share is left with the
-	// project. Like removing a project, leaving takes no menu letter.
-	const leaveOrg = session.cloud?.shared && session.cloud.sharedOnItsOwn ? session.cloud.orgId : undefined;
+	// Like removing a project, leaving takes no menu letter.
+	const leaveOrg = session.cloud?.shared ? session.cloud.orgId : undefined;
 	if (leaveOrg && leaveSupported) {
 		entries.push(
 			{ kind: "separator", id: "session-leave-sep" },
@@ -239,7 +237,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 				kind: "item",
 				id: "session-leave",
 				icon: <LogOut aria-hidden="true" />,
-				label: t("share.leaveSession"),
+				label: t(workerLabels ? "share.leaveConfirm" : "share.leaveSession"),
 				destructive: true,
 				onSelect: () => useUiStore.getState().openLeaveShare({
 					kind: "session",

@@ -11,7 +11,11 @@ const fixtures = vi.hoisted(() => ({
 
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() }, StyleSheet: { create: (styles: object) => styles }, View: "View" }));
 vi.mock("expo-router", () => ({ useLocalSearchParams: () => ({ sessionId: "worker-1", prUrl: "https://github.com/acme/repo/pull/12", hostId: "dev" }) }));
-vi.mock("./store", () => ({ HostScope: ({ children }: { children: unknown }) => children, useApp: () => ({ currentHostId: "dev" }) }));
+vi.mock("./store", () => ({
+	HostScope: ({ children }: { children: unknown }) => children,
+	useApp: () => ({ currentHostId: "dev" }),
+	useAppSelector: <T,>(selector: (state: { currentHostId: string }) => T) => selector({ currentHostId: "dev" }),
+}));
 vi.mock("./hostRoute", () => ({ hostRouteMatches: (route: string | undefined, current: string | undefined) => !route || route === current }));
 vi.mock("./reviewBackend", () => ({ useReviewBackend: () => ({ backend: fixtures.connected ? fixtures.backend : null, signedOut: false }) }));
 vi.mock("./review-actions-sheet", () => ({ ReviewActionsSheet: "ReviewActionsSheet" }));

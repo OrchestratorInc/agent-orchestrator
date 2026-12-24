@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudSession } from "../lib/cloud-session";
+import { cloudProjectWebLink, cloudSessionWebLink } from "../lib/session-links";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import {
@@ -641,7 +642,7 @@ function useShareController({ active: open, orgId, projectId, sessionId, teams, 
 	};
 	const announceCopy = () => {
 		const link = links.broadest;
-		const sentence = link ? anyoneSentence(t, scope, link.role) : "";
+		const sentence = link ? anyoneSentence(t, scope, link.role) : restricted;
 		// Changing the text each time makes the region speak again for a second copy.
 		setAnnouncement((before) => `${t("share.linkCopiedSentence", { sentence })}${before.endsWith("​") ? "" : "​"}`);
 	};
@@ -975,6 +976,8 @@ function SharePanel({ share: controller, layout, lead }: { share: ShareControlle
 	const copyLink = (
 		<CopyLinkButton
 			access={links}
+			scope={scope}
+			plainUrl={scopeSession ? cloudSessionWebLink(projectId, scopeSession, orgId) : cloudProjectWebLink(projectId, orgId)}
 			people={peopleAvailable}
 			onCopied={announceCopy}
 			onAsk={askCopy}
@@ -1013,8 +1016,8 @@ function SharePanel({ share: controller, layout, lead }: { share: ShareControlle
 			<Button type="button" variant="secondary" size={inline ? "sm" : "default"} onClick={cancelStaging}>
 				{t("confirm.cancel")}
 			</Button>
-			<Button type="button" variant="primary" size={inline ? "sm" : "default"} onClick={submitShare} disabled={!ready || share.isPending} data-share-submit="">
-				{share.isPending ? t("share.sharing") : t("share.shareAction")}
+			<Button loading={share.isPending} loadingLabel={t("share.sharing")} type="button" variant="primary" size={inline ? "sm" : "default"} onClick={submitShare} disabled={!ready} data-share-submit="">
+				{t("share.shareAction")}
 			</Button>
 		</div>
 	);

@@ -148,8 +148,7 @@ export const chatFixture: ConversationSnapshot = {
 			summary: "Reasoning",
 			// A settled summary in the shape the provider really sends: markdown with a
 			// bolded section header. It only arrives at all when the user's own codex
-			// config asks for summaries — `chatFixtureReasoningEmpty` is the default
-			// install, which is the case the UI has to explain rather than show.
+			// config asks for summaries.
 			detail: {
 				text:
 					"**Reading the worktree first**\n\n" +
@@ -464,16 +463,6 @@ export const chatFixture: ConversationSnapshot = {
 	],
 };
 
-/** A second fixture: the controller died mid-turn, which must not read as idle. */
-export const chatFixtureRecovering: ConversationSnapshot = {
-	...chatFixture,
-	controller: {
-		state: "recovering",
-		error: "app-server exited during a turn; reconnecting",
-	},
-	turns: [{ ...chatFixture.turns[0]! }, { ...chatFixture.turns[1]!, state: "running" }],
-};
-
 /**
  * A settled conversation: nothing in flight, and the thread has a name.
  *
@@ -625,27 +614,6 @@ const SUBJECTS = ["conversation", "session_manager", "httpd", "ports"];
 /* -------------------------------------------------------------------------- */
 /* provider state that is hard to produce on demand                            */
 /* -------------------------------------------------------------------------- */
-
-/**
- * A default Codex install: reasoning items arrive, and every one of them is empty.
- *
- * This is the case the reasoning toggle has to survive. The provider emits a
- * reasoning item per tool call whether or not summaries are configured, and writes a
- * body only when the user's own `~/.codex/config.toml` asks for one — measured on
- * codex-cli 0.146.0 as six empty items by default against ten items with nine bodies
- * once the setting was on. AO does not rewrite that file, so the UI has to explain
- * the emptiness rather than look broken.
- */
-export const chatFixtureReasoningEmpty: ConversationSnapshot = {
-	...chatFixtureSettled,
-	conversationId: "conv-ao-16",
-	sessionId: "ao-16",
-	items: chatFixtureSettled.items.map((item) =>
-		item.kind === "activity" && item.activityKind === "reasoning"
-			? { ...item, detail: undefined }
-			: item,
-	),
-};
 
 /**
  * A tool server that failed to start, which the timeline cannot show.

@@ -181,37 +181,3 @@ export function SettingsInlineInput({
 		/>
 	);
 }
-
-export function SettingsInputRow({
-	icon,
-	label,
-	id,
-	value,
-	onChange,
-	onCommit,
-	onCancel,
-	placeholder,
-}: {
-	icon?: AppIcon;
-	label: string;
-	id: string;
-	value: string;
-	onChange: (value: string) => void;
-	onCommit?: (value: string) => void;
-	onCancel?: () => void;
-	placeholder?: string;
-}) {
-	return (
-		<SettingsRow icon={icon} label={label}>
-			<SettingsInlineInput
-				id={id}
-				label={label}
-				value={value}
-				onChange={onChange}
-				onCommit={onCommit}
-				onCancel={onCancel}
-				placeholder={placeholder}
-			/>
-		</SettingsRow>
-	);
-}

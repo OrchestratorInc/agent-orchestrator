@@ -22,6 +22,7 @@ import (
 // DefaultTickInterval is the cadence used when Config.Tick is zero. It mirrors
 // the design doc's 5s sampling window for runtime liveness.
 const DefaultTickInterval = 5 * time.Second
+const idleTickInterval = 15 * time.Second
 
 // Circuit breaker against mass termination (issue #3475): if one cycle
 // concludes that most of the board is dead at once, that is not N independent
@@ -56,7 +57,7 @@ type Config struct {
 }
 
 type sessionSource interface {
-	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
+	ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error)
 }
 
 type runtimeObservationSink interface {
@@ -154,16 +155,28 @@ func (r *Reaper) loop(ctx context.Context, done chan<- struct{}) {
 		case <-r.startAfter:
 		}
 	}
-	t := time.NewTicker(r.tick)
+	currentInterval := r.tick
+	t := time.NewTicker(currentInterval)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if err := r.Tick(ctx); err != nil {
+			probed, err := r.tickOnce(ctx)
+			if err != nil {
 				r.logger.Error("reaper: tick failed", "err", err)
 				sentryobs.CaptureBackground(ctx, err, "reaper", "reaper_tick", nil)
+			}
+			if r.tick == DefaultTickInterval {
+				nextInterval := r.tick
+				if err == nil && probed == 0 {
+					nextInterval = idleTickInterval
+				}
+				if nextInterval != currentInterval {
+					t.Reset(nextInterval)
+					currentInterval = nextInterval
+				}
 			}
 		}
 	}
@@ -190,19 +203,24 @@ var errMassDeath = errors.New("reaper: mass-death circuit breaker tripped")
 // circuits the rest of the cycle. Per-session ApplyRuntimeObservation failures
 // are logged but never propagated — one failed call must not bring down the loop.
 func (r *Reaper) Tick(ctx context.Context) error {
-	now := r.clock()
-	// Workers and reviewers are independent: a failed session listing must
-	// not stop reviewer observation, nor the other way round.
-	return errors.Join(r.observeSessions(ctx, now), r.observeReviewers(ctx, now))
+	_, err := r.tickOnce(ctx)
+	return err
 }
 
-func (r *Reaper) observeSessions(ctx context.Context, now time.Time) error {
+func (r *Reaper) tickOnce(ctx context.Context) (int, error) {
+	now := r.clock()
+	sessionsProbed, sessErr := r.observeSessions(ctx, now)
+	reviewersProbed, revErr := r.observeReviewers(ctx, now)
+	return sessionsProbed + reviewersProbed, errors.Join(sessErr, revErr)
+}
+
+func (r *Reaper) observeSessions(ctx context.Context, now time.Time) (int, error) {
 	// Not cancellable: a cancellable context makes the SQLite driver and
 	// database/sql each start a watcher goroutine for every query, and this runs
 	// every tick. The loop still stops on ctx; one in-flight read simply finishes.
-	sessions, err := r.sessions.ListAllSessions(context.WithoutCancel(ctx))
+	sessions, err := r.sessions.ListLiveSessions(context.WithoutCancel(ctx))
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	type observation struct {
@@ -248,7 +266,7 @@ func (r *Reaper) observeSessions(ctx context.Context, now time.Time) error {
 			sentryobs.CaptureBackground(ctx, err, "reaper", "runtime_observation", nil)
 		}
 	}
-	return nil
+	return len(observations), nil
 }
 
 // observeReviewers probes each reviewer serving an in-progress review run and
@@ -256,7 +274,7 @@ func (r *Reaper) observeSessions(ctx context.Context, now time.Time) error {
 // With no review in progress it does one listing and nothing else. Reviewers
 // get their own mass-death breaker, so a runtime outage cannot fail every
 // review at once, and workers and reviewers never skew each other's ratio.
-func (r *Reaper) observeReviewers(ctx context.Context, now time.Time) error {
+func (r *Reaper) observeReviewers(ctx context.Context, now time.Time) (int, error) {
 	r.reviewersMu.Lock()
 	observer := r.reviewers
 	boot := !r.reviewersBooted
@@ -266,7 +284,7 @@ func (r *Reaper) observeReviewers(ctx context.Context, now time.Time) error {
 		r.reviewersMu.Lock()
 		r.reviewersBooted = false
 		r.reviewersMu.Unlock()
-		return nil
+		return 0, nil
 	}
 	pass, err := r.probeReviewers(ctx, observer, now, boot)
 	if err == nil && (boot || len(pass.Observations) > 0) {
@@ -278,7 +296,7 @@ func (r *Reaper) observeReviewers(ctx context.Context, now time.Time) error {
 		r.reviewersBooted = false
 		r.reviewersMu.Unlock()
 	}
-	return err
+	return len(pass.Observations), err
 }
 
 func (r *Reaper) probeReviewers(ctx context.Context, observer ports.ReviewerObserver, now time.Time, boot bool) (ports.ReviewerObservationPass, error) {

@@ -5,6 +5,7 @@ const screenSource = readFileSync(new URL("./ChatSessionScreen.tsx", import.meta
 const composerSource = readFileSync(new URL("./ChatComposer.tsx", import.meta.url), "utf8");
 const apiSource = readFileSync(new URL("./api.ts", import.meta.url), "utf8");
 const cloudScreenSource = readFileSync(new URL("../cloud/CloudSessionScreen.tsx", import.meta.url), "utf8");
+const archivedScreenSource = readFileSync(new URL("./ArchivedChatScreen.tsx", import.meta.url), "utf8");
 const timelineSource = readFileSync(new URL("./ChatTimeline.tsx", import.meta.url), "utf8");
 
 describe("active turn controls", () => {
@@ -27,7 +28,7 @@ describe("active turn controls", () => {
 	it("uses one composer control for queued/running sends and interruption", () => {
 		expect(composerSource).toContain("Boolean(activeTurn(snapshot))");
 		// Stop needs a turn the host can stop; a machine's daemon stops queued turns too.
-		expect(composerSource).toContain("composerPrimaryAction({ stoppable: active && Boolean(onInterrupt), hasDraft, hasAttachments:");
+		expect(composerSource).toContain("composerPrimaryAction({ stoppable: active && !direct && Boolean(onInterrupt), hasDraft, hasAttachments:");
 		expect(screenSource).toContain("onInterrupt={() => void conversation.interrupt().catch(() => {})}");
 		expect(composerSource).toContain("interrupting ? <ActivityIndicator");
 	});
@@ -63,7 +64,7 @@ describe("active turn controls", () => {
 	// PATCH. With the precedence inverted, renaming on the board changed the row
 	// and left this header showing the agent's auto-generated title.
 	it("prefers the session's name over the conversation title", () => {
-		expect(screenSource).toContain("const title = sessionName || conversation.snapshot?.title");
+		expect(screenSource).toContain("const title = orchestratorFace?.name || sessionName || conversation.snapshot?.title");
 	});
 
 	// The actions sheet holds only Shell, Preview, Artifacts, Pin, PR Review, Compact and Archive.
@@ -130,6 +131,39 @@ describe("ao://sessions links in the conversation", () => {
 		const openLink = source.slice(source.indexOf("const openLink = useCallback"), source.indexOf("const nameOfSession"));
 		expect(openLink).toMatch(/const target = sessionLink\(url\);\s*if \(target\) \{\s*router\.push\(\{ pathname: "\/session\/\[id\]", params: \{ id: target\.sessionId, projectId: target\.projectId, hostId: currentHostId \} \}\);\s*return;/);
 		expect(source).toContain("<ChatLinkProvider onLinkOpen={openLink} sessionName={nameOfSession}");
+	});
+
+	// Handed to Linking.openURL instead, an ao:// link opens nothing on the phone.
+	it.each([
+		["ChatSessionScreen", screenSource, "currentHostId"],
+		["ArchivedChatScreen", archivedScreenSource, "currentHostId"],
+		["CloudSessionScreen", cloudScreenSource, "CLOUD_HOST_ID"],
+	])("%s opens an artifact link in the artifact viewer on this conversation's machine", (_name, source, host) => {
+		const openLink = source.slice(source.indexOf("const openLink = useCallback"));
+		const body = openLink.slice(0, openLink.indexOf("}, ["));
+		expect(body).toContain("const artifact = artifactLink(url);");
+		expect(body).toContain(`router.push({ pathname: "/artifact/[sessionId]", params: { sessionId: artifact.sessionId, path: artifact.path, hostId: ${host} } });`);
+		expect(body.indexOf("artifactLink(url)")).toBeLessThan(body.indexOf("openGitHub("));
+	});
+
+	// Away from the active organization (a shared chat, or a member chat of another
+	// organization), the target is this chat's organization's only once Cloud has it there.
+	it("records a Cloud artifact link's organization only after Cloud confirms the target is there", () => {
+		const openLink = cloudScreenSource.slice(cloudScreenSource.indexOf("const openLink = useCallback"));
+		const body = openLink.slice(openLink.indexOf("const artifact = artifactLink(url);"), openLink.indexOf("}, ["));
+		expect(body).toContain("if (!orgId || orgId === org?.id || artifact.sessionId === sessionId) {");
+		expect(body).toContain("void client.getSession(orgId, artifact.sessionId).then(");
+		expect(body).toMatch(/\(\) => \{\s*if \(!current\(\)\) return;\s*rememberSessionOrg\(artifact\.sessionId, orgId\);\s*openArtifact\(\);/);
+		expect(body).not.toContain("isShared");
+	});
+
+	it("drops a Cloud artifact lookup that finishes after the reader left or tapped another link, and opens nothing on a failed read", () => {
+		const openLink = cloudScreenSource.slice(cloudScreenSource.indexOf("const openLink = useCallback"));
+		const body = openLink.slice(0, openLink.indexOf("}, ["));
+		// useFocusedRequest.test.ts covers the dropping itself, including a blur and a return.
+		expect(body).toContain("const current = beginLinkOpen();");
+		expect(body).toMatch(/\(cause\) => \{\s*if \(!current\(\)\) return;\s*if \(cause instanceof CloudError && \(cause\.status === 404 \|\| cause\.status === 403\)\) openArtifact\(\);\s*else Alert\.alert\("Couldn't open this artifact", cloudErrorMessage\(cause\)\);/);
+		expect(cloudScreenSource).toContain("const beginLinkOpen = useFocusedRequest(sessionId, navigation);");
 	});
 });
 

@@ -1,7 +1,15 @@
-import { useEffect, type RefObject } from "react";
-import { Keyboard, type TextInput } from "react-native";
+import { useEffect, useRef, type RefObject } from "react";
+import { Keyboard, type TextInputInstance } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 import type { EffortSliderSwitch } from "./useEffortSlider";
+
+let keysAsked = true;
+/** Whether the picker opened last asked for the keyboard; a field that can't be edited can't bring it up. */
+export const keysWereAsked = () => keysAsked;
+
+let keysLeaving = false;
+/** Whether the keyboard is up to stay: Keyboard.isVisible() holds until it has finished sliding away. */
+export const keysAreUp = () => Keyboard.isVisible() && !keysLeaving;
 
 /**
  * Brings the keyboard up with a composer picker (model, effort, permissions)
@@ -9,13 +17,27 @@ import type { EffortSliderSwitch } from "./useEffortSlider";
  * every picker opens over the keys, in one place, whatever the keyboard was
  * doing. The chat's composer and New task's both use it.
  */
-export function useKeysWithPickers(field: RefObject<TextInput | null>, switches: readonly EffortSliderSwitch[]): void {
+export function useKeysWithPickers(field: RefObject<TextInputInstance | null>, switches: readonly EffortSliderSwitch[], editable = true): void {
+	const canType = useRef(editable);
+	canType.current = editable;
+	useEffect(() => {
+		keysLeaving = false;
+		const events = [
+			Keyboard.addListener("keyboardWillHide", () => { keysLeaving = true; }),
+			Keyboard.addListener("keyboardDidHide", () => { keysLeaving = false; }),
+			Keyboard.addListener("keyboardWillShow", () => { keysLeaving = false; }),
+		];
+		return () => { for (const event of events) event.remove(); };
+	}, []);
 	useEffect(() => {
 		const unsubscribe = switches.map((picker) => {
 			let wasOpen = picker.isOpen();
 			return picker.subscribe(() => {
 				const open = picker.isOpen();
-				if (open && !wasOpen && !Keyboard.isVisible()) showKeys(field.current);
+				if (open && !wasOpen) {
+					keysAsked = canType.current;
+					if (keysAsked && !keysAreUp()) showKeys(field.current);
+				}
 				wasOpen = open;
 			});
 		});
@@ -29,7 +51,7 @@ export function useKeysWithPickers(field: RefObject<TextInput | null>, switches:
  * whose `focus()` then returns before reaching native; keyboard-controller
  * asks the focused field itself to show them.
  */
-export function showKeys(input: TextInput | null): void {
+export function showKeys(input: TextInputInstance | null): void {
 	if (input?.isFocused()) KeyboardController.setFocusTo("current");
 	else input?.focus();
 }

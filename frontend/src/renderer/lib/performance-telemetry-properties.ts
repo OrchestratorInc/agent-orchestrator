@@ -1,9 +1,10 @@
 /**
  * Property allowlists for the performance events, ao.launches.timed and
  * ao.usage.ui_performance. Only counts, durations, buckets and values from the
- * closed lists below pass. See docs/telemetry.md, "UI responsiveness". Kept
- * free of imports so telemetry.ts can delegate here.
+ * closed lists below pass. See docs/telemetry.md, "UI responsiveness". Imports
+ * only the import-free surface list, so telemetry.ts can delegate here.
  */
+import { isUiSurface } from "./ui-surfaces";
 
 type Properties = Record<string, unknown>;
 
@@ -85,6 +86,11 @@ export const PERFORMANCE_SUMMARY_COUNTS = [
 	"interaction_count",
 	"slow_interaction_count",
 	"very_slow_interaction_count",
+	"slow_interaction_keyboard_count",
+	"slow_interaction_pointer_count",
+	"slow_interaction_delay_ms",
+	"slow_interaction_processing_ms",
+	"slow_interaction_presentation_ms",
 	"interaction_p98_ms",
 	"long_frame_count",
 	"long_frame_blocking_ms",
@@ -131,6 +137,7 @@ export function sanitizePerformanceProperties(event: string, properties?: Proper
 		candidates.measurement_schema_version = properties?.measurement_schema_version === 4 ? 4 : undefined;
 		candidates.flush_reason = oneOf(properties?.flush_reason, FLUSH_REASONS);
 		for (const key of PERFORMANCE_SUMMARY_COUNTS) candidates[key] = wholeNumber(properties?.[key]);
+		candidates.slow_interaction_top_surface = isUiSurface(properties?.slow_interaction_top_surface) ? properties.slow_interaction_top_surface : undefined;
 		candidates.long_frame_top_cause = oneOf(properties?.long_frame_top_cause, LONG_FRAME_CAUSES);
 		candidates.long_frame_top_invoker = invokerName(properties?.long_frame_top_invoker);
 		candidates.long_frame_top_bundle = typeof properties?.long_frame_top_bundle === "string" && BUNDLE_NAME.test(properties.long_frame_top_bundle)
