@@ -28,4 +28,5 @@ type Store interface {
 	ReplaceProjectConfigAt(ctx context.Context, id, baseRevision string, config domain.ProjectConfig) (bool, error)
 	SetProjectIdentity(ctx context.Context, id string, identity domain.OrchestratorIdentity, morningBrief *bool) (bool, error)
 	EnsureProjectOrchestratorID(ctx context.Context, id string) (string, error)
+	ListRepositoryRenames(ctx context.Context) ([]domain.RepositoryRename, error)
 }

@@ -796,7 +796,7 @@ describe("Sidebar", () => {
 		expect(screen.getAllByLabelText("Signed in as user@example.com")).toHaveLength(2);
 	});
 
-	it("shows only the avatar in the footer row and the name and email in the account menu", async () => {
+	it("shows only the avatar in the footer row, and the first name in the account menu, which opens the profile", async () => {
 		const user = userEvent.setup();
 		cloudSessionState.configured = true;
 		cloudSessionState.status = "authenticated";
@@ -810,9 +810,14 @@ describe("Sidebar", () => {
 
 		await user.click(account);
 		const menu = await screen.findByRole("menu");
-		expect(within(menu).getByText("Ada Park")).toBeVisible();
-		expect(within(menu).getByText("ada@example.com")).toBeVisible();
-		await user.click(within(menu).getByRole("menuitem", { name: "Sign out" }));
+		expect(within(menu).getByText("Ada")).toBeVisible();
+		expect(menu).not.toHaveTextContent("Ada Park");
+		expect(menu).not.toHaveTextContent("ada@example.com");
+		await user.click(within(menu).getByRole("menuitem", { name: "Open profile" }));
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/profile" });
+
+		await user.click(account);
+		await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Sign out" }));
 		// Signing out asks first, like logging out of an agent.
 		expect(await screen.findByRole("dialog", { name: "Sign out of Orchestrator Cloud?" })).toBeVisible();
 		expect(cloudSessionState.signOut).not.toHaveBeenCalled();
@@ -2209,20 +2214,28 @@ describe("Sidebar", () => {
 		expect(await screen.findByRole("menuitem", { name: "Leave project" })).toBeTruthy();
 	});
 
-	it("offers no Leave project on the person's own projects, a local one, or a project only some of whose sessions are shared", async () => {
+	it("offers no Leave project on the person's own projects or a local one", async () => {
 		const ownCloud: WorkspaceSummary = { ...workspace, kind: "cloud", cloudOrgId: "org-mine", sessions: [session] };
-		const sessionsOnly: WorkspaceSummary = {
-			...workspace, kind: "cloud", cloudOrgId: "org-elsewhere",
-			shared: { byName: "Alice", sessions: { [session.id]: { byName: "Alice" } } },
-			sessions: [{ ...session, cloud: { orgId: "org-elsewhere", shared: true, sharedOnItsOwn: true } }],
-		};
-		for (const candidate of [workspace, ownCloud, sessionsOnly]) {
+		for (const candidate of [workspace, ownCloud]) {
 			renderSidebar({ workspaces: [candidate], expandedProjectIds: ["proj-1"] });
 			fireEvent.contextMenu(document.querySelector('[data-project-id="proj-1"] [data-project-label]')!);
 			expect((await screen.findAllByRole("menuitem")).length).toBeGreaterThan(0);
 			expect(screen.queryByRole("menuitem", { name: "Leave project" })).toBeNull();
 			cleanup();
 		}
+	});
+
+	it("offers Leave project on a project only some of whose sessions are shared", async () => {
+		useUiStore.setState({ leaveShareTarget: null });
+		const sessionsOnly: WorkspaceSummary = {
+			...workspace, kind: "cloud", cloudOrgId: "org-elsewhere",
+			shared: { byName: "Alice", sessions: { [session.id]: { byName: "Alice" } } },
+			sessions: [{ ...session, cloud: { orgId: "org-elsewhere", shared: true } }],
+		};
+		renderSidebar({ workspaces: [sessionsOnly], expandedProjectIds: ["proj-1"] });
+		fireEvent.contextMenu(document.querySelector('[data-project-id="proj-1"] [data-project-label]')!);
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Leave project" }));
+		expect(useUiStore.getState().leaveShareTarget).toEqual({ kind: "project", orgId: "org-elsewhere", projectId: "proj-1", name: "Project One" });
 	});
 
 	it("hides Leave project once the control plane has said it can't leave shares", async () => {
@@ -2243,9 +2256,9 @@ describe("Sidebar", () => {
 		}
 	});
 
-	it("offers Leave session on a session shared on its own, and not on one its whole project's share reaches", async () => {
+	it("offers Leave session on a session shared on its own, and on one its whole project's share reaches", async () => {
 		useUiStore.setState({ leaveShareTarget: null });
-		const own: WorkspaceSession = { ...session, cloud: { orgId: "org-elsewhere", shared: true, sharedOnItsOwn: true } };
+		const own: WorkspaceSession = { ...session, cloud: { orgId: "org-elsewhere", shared: true } };
 		const shared: WorkspaceSummary = {
 			...workspace, kind: "cloud", cloudOrgId: "org-elsewhere",
 			shared: { sessions: { [session.id]: { byName: "Alice" } } }, sessions: [own],
@@ -2261,9 +2274,11 @@ describe("Sidebar", () => {
 			...shared, shared: { wholeProject: { byName: "Alice" }, sessions: {} },
 			sessions: [{ ...session, cloud: { orgId: "org-elsewhere", shared: true } }],
 		};
+		useUiStore.setState({ leaveShareTarget: null });
 		renderSidebar({ workspaces: [viaProject], expandedProjectIds: ["proj-1"] });
 		fireEvent.contextMenu(screen.getByRole("button", { name: "Open fix login" }));
-		expect(screen.queryByRole("menuitem", { name: "Leave session" })).toBeNull();
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Leave session" }));
+		expect(useUiStore.getState().leaveShareTarget).toMatchObject({ kind: "session", sessionId: session.id, projectId: "proj-1" });
 	});
 
 	it("keeps the owner's project actions on a project of their own", () => {

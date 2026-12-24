@@ -865,6 +865,16 @@ func TestTriggerRejectsChatForTerminalOnlyReviewer(t *testing.T) {
 	}
 }
 
+func TestTriggerRefusesWalledWorker(t *testing.T) {
+	worker := liveWorker()
+	worker.Metadata.WorkspacePath = "/m/.orchestrator-sandbox/p/mer-1"
+	launcher := &fakeLauncher{}
+	eng := newEngineForTest(&fakeStore{}, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+	if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); !errors.Is(err, ports.ErrWalledUnsupported) || launcher.spawned {
+		t.Fatalf("err = %v spawned = %v", err, launcher.spawned)
+	}
+}
+
 func TestTriggerRejectsUnsupportedChatWithoutDestroyingOtherReviewer(t *testing.T) {
 	old := domain.Review{ID: "rev-codex", SessionID: "mer-1", Harness: domain.ReviewerCodex, ReviewerHandleID: "codex-pane", InterfaceMode: domain.ReviewerInterfaceChat}
 	store := &fakeStore{review: &old, reviews: map[domain.ReviewerHarness]domain.Review{domain.ReviewerCodex: old}, runs: []domain.ReviewRun{{ID: "run-1", SessionID: "mer-1", Harness: domain.ReviewerCodex, Status: domain.ReviewRunRunning}}}

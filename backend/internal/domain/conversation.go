@@ -977,6 +977,18 @@ var ErrNoConversation = errors.New("session has no conversation")
 // queue is the normal case, not an error.
 var ErrNoQueuedTurn = errors.New("no queued turn")
 
+// ErrQueuedTurnNotAvailable means the selected turn cannot be reserved: it is
+// absent from this conversation, no longer queued, or another promotion already
+// owns it. The caller must not contact the provider after this outcome.
+var ErrQueuedTurnNotAvailable = errors.New("queued turn is not available for promotion")
+
+// ErrInvalidQueuedTurnOrder means the requested queue order does not match the
+// current undispatched queue exactly.
+var ErrInvalidQueuedTurnOrder = errors.New("invalid queued turn order")
+
+// ErrQueuedEditDeliveryConflict refuses reuse of a key for a different mutation.
+var ErrQueuedEditDeliveryConflict = errors.New("queued edit delivery key reused")
+
 // ErrSessionNotProvisioning rejects a pre-controller turn after startup ended.
 var ErrSessionNotProvisioning = errors.New("session is not provisioning")
 

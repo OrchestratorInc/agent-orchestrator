@@ -404,7 +404,7 @@ func TestReportDeliveryKeepsReportsOfAWithdrawnWakeForTheNextOne(t *testing.T) {
 				if err := d.st.CancelQueuedTurnByID(d.ctx, "conversation", first, d.now); err != nil {
 					t.Fatal(err)
 				}
-			} else if err := d.st.CancelQueuedTurns(d.ctx, "conversation", d.now, d.now); err != nil {
+			} else if err := d.st.CancelQueuedTurns(d.ctx, "conversation", d.now, d.now, domain.HarnessCodex); err != nil {
 				t.Fatal(err)
 			}
 			for range 3 {

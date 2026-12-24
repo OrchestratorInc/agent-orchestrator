@@ -30,6 +30,7 @@ import {
 	setConversationTurnAutoResume,
 	stageConversationAttachments,
 	steerConversation,
+	steerOrSendConversation,
 	interruptConversation,
 	interruptReviewerConversation,
 	promoteQueuedConversationTurn,
@@ -68,6 +69,7 @@ export const LOST_SEND_RESEND_DELAYS_MS = [1_000, 3_000, 6_000, 10_000];
 export const LOST_SEND_RESEND_WINDOW_MS = 60_000;
 const LOST_SEND_RESEND_MAX_ATTEMPT_MS = 60_000;
 import { timeConnectionWait, type ConnectionWaitAction } from "../telemetry/connectionWaits";
+import { trackMessageSent } from "../telemetry/messagesSent";
 import { excerptDraftText } from "./responseQuotes";
 import { attachmentFingerprint, clearPendingSend, needsAttachmentRecovery, receivedAsSameMessage, pendingDraft, pendingSendConflict, pendingSendKey, readPendingSend, reservePendingSend, retriedDraft, type PendingSendRecord } from "./pendingSend";
 
@@ -112,6 +114,7 @@ export type PendingSend = {
 	typedDraft?: string;
 	text: string;
 	kind?: "send" | "steer";
+	orSend?: boolean;
 	/** "waiting": held until the machine's connection is checked (see waitForConnection); nothing is reserved yet. */
 	state: "waiting" | "sending" | "failed";
 	error?: string;
@@ -206,7 +209,7 @@ export type MobileConversation = {
 	retrySend(id: string): Promise<void>;
 	discardSend(id: string): Promise<void>;
 	acknowledgeSend(id: string): Promise<void>;
-	steer(text: string, id?: string, typed?: string): Promise<string>;
+	steer(text: string, id?: string, typed?: string, orSend?: boolean): Promise<string>;
 	promoteQueuedTurn(turnId: string): Promise<void>;
 	cancelQueuedTurn(turnId: string): Promise<void>;
 	interrupt(): Promise<void>;
@@ -850,7 +853,7 @@ export function useMobileConversation(
 				if (recovered) {
 					// The machine has it: nothing to send.
 				} else if (pending.kind === "steer") {
-					await steerConversation(route, sessionId, pending.text, pending.id);
+					await (pending.orSend ? steerOrSendConversation : steerConversation)(route, sessionId, pending.text, pending.id);
 				} else {
 					const message = {
 						text: pending.text,
@@ -1000,7 +1003,7 @@ export function useMobileConversation(
 		return status === "received" && receivedAsSameMessage(failed, candidate) ? failed.id : undefined;
 	}, [options?.reviewId, pendingKey, sessionId, setPendingSendsFor]);
 
-	const send = useCallback(
+	const sendUntracked = useCallback(
 		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput, requestedId?: string, typed?: string) => {
 			if (!pendingKey) throw new Error(NOT_PAIRED_ACTION_COPY);
 			const id = requestedId ?? clientMessageId();
@@ -1060,6 +1063,13 @@ export function useMobileConversation(
 		},
 		[connectionForSend, settleFailedSend, sameVisit, keepReserved, options?.reviewId, sessionId, snapshot?.capabilities, deliver, pendingKey],
 	);
+	// Each message from the chat composer counts once, delivered or not
+	// (messagesSent.ts). A Retry and an edit count where they happen below. A
+	// message to a reviewer is not one into a session, here or in Cloud.
+	const send = useCallback(
+		(...args: Parameters<typeof sendUntracked>) => options?.reviewId ? sendUntracked(...args) : trackMessageSent("chat", () => sendUntracked(...args)),
+		[options?.reviewId, sendUntracked],
+	);
 
 	const retrySend = useCallback(
 		async (id: string) => {
@@ -1067,7 +1077,7 @@ export function useMobileConversation(
 			if (pending) {
 				const key = pendingKey;
 				const stillHere = sameVisit();
-				await deliver(pending);
+				await (options?.reviewId ? deliver(pending) : trackMessageSent("chat", () => deliver(pending)));
 				try {
 					stillHere();
 				} catch {
@@ -1077,7 +1087,7 @@ export function useMobileConversation(
 				setCompletedRetry({ id, draftText: retriedDraft(pending), ...(pending.providerSwitch ? { switchUltracode: Boolean(pending.providerSwitch.ultracode) } : {}) });
 			}
 		},
-		[pendingSends, deliver, pendingKey, sameVisit],
+		[pendingSends, deliver, options?.reviewId, pendingKey, sameVisit],
 	);
 
 	const discardSend = useCallback(async (id: string) => {
@@ -1091,11 +1101,11 @@ export function useMobileConversation(
 		if (pendingKey) await clearPendingSend(pendingKey, id);
 		setCompletedRetry((current) => current?.id === id ? undefined : current);
 	}, [pendingKey]);
-	const steer = useCallback(async (text: string, requestedId?: string, typed?: string) => {
+	const steerUntracked = useCallback(async (text: string, requestedId?: string, typed?: string, orSend?: boolean) => {
 		if (!pendingKey) throw new Error(NOT_PAIRED_ACTION_COPY);
 		const id = requestedId ?? clientMessageId();
 		const stillHere = sameVisit();
-		const { cfg, restore } = await connectionForSend({ id, ...pendingDraft(text, typed), text, hasAttachments: false, kind: "steer", state: "waiting" });
+		const { cfg, restore } = await connectionForSend({ id, ...pendingDraft(text, typed), text, hasAttachments: false, kind: "steer", ...(orSend ? { orSend } : {}), state: "waiting" });
 		let saved: Awaited<ReturnType<typeof reservePendingSend>>;
 		try {
 			const delivered = await settleFailedSend(cfg, { kind: "steer", draftText: text, hasAttachments: false });
@@ -1104,7 +1114,7 @@ export function useMobileConversation(
 				return delivered;
 			}
 			stillHere();
-			saved = await reservePendingSend(pendingKey, { id, ...pendingDraft(text, typed), text, hasAttachments: false, kind: "steer" });
+			saved = await reservePendingSend(pendingKey, { id, ...pendingDraft(text, typed), text, hasAttachments: false, kind: "steer", ...(orSend ? { orSend } : {}) });
 		} catch (cause) {
 			restore();
 			throw cause;
@@ -1120,6 +1130,10 @@ export function useMobileConversation(
 		setActionCodes((old) => ({ ...old, steer: undefined }));
 		return saved.id;
 	}, [connectionForSend, settleFailedSend, sameVisit, keepReserved, pendingKey, deliver]);
+	const steer = useCallback(
+		(...args: Parameters<typeof steerUntracked>) => trackMessageSent("chat", () => steerUntracked(...args)),
+		[steerUntracked],
+	);
 	const cancelQueuedTurn = useCallback(
 		(turnId: string) => runAction("queue", () => withConnection((c) => cancelQueuedConversationTurn(c, sessionId, turnId))),
 		[withConnection, runAction, sessionId],
@@ -1167,8 +1181,9 @@ export function useMobileConversation(
 		[withConnection, runAction, sessionId],
 	);
 	const editMessage = useCallback(
+		// Counted around the edit request itself (messagesSent.ts).
 		(turnId: string, text: string, clientMessageId: string) =>
-			runAction("edit", () => withConnection((c) => editConversationMessage(c, sessionId, turnId, text, clientMessageId)), true, false),
+			runAction("edit", () => trackMessageSent("chat", () => withConnection((c) => editConversationMessage(c, sessionId, turnId, text, clientMessageId))), true, false),
 		[withConnection, runAction, sessionId],
 	);
 	const chooseSettings = useCallback(

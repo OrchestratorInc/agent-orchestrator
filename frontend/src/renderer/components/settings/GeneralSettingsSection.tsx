@@ -17,7 +17,7 @@ import { Button } from "../ui/button";
 import { ArrowRight } from "@/components/app-icons";
 import { useTerminalShellStore } from "../../stores/terminal-shell-store";
 import { checkTerminalShellPath, useTerminalShells } from "../../hooks/useTerminalShells";
-import { DataRetentionSection } from "./DataRetentionSection";
+import { ProfileSettingsSection } from "./ProfileSettingsSection";
 import { CloudSkillsPage } from "./CloudSkillsPage";
 import { CloudSkillsPageContext } from "./CloudSkillsSettings";
 import { DefaultCloudSandboxSection } from "./DefaultCloudSandboxRow";
@@ -489,6 +489,7 @@ export function GeneralSettingsSection({
 				</SettingsRow>
 				{isMacPlatform() && <WindowTranslucencyRow />}
 				<PointerCursorRow />
+				<LegacySidebarRow />
 				<SettingsRow label={t("settings.projectAvatars")} description={t("settings.projectAvatars.description")}>
 					<Switch aria-label={t("settings.projectAvatars")} checked={projectAvatars} onCheckedChange={setProjectAvatars} />
 				</SettingsRow>
@@ -584,7 +585,7 @@ export function GeneralSettingsSection({
 
 			<DefaultCloudSandboxSection />
 
-			<DataRetentionSection />
+			<ProfileSettingsSection />
 
 			<SettingsSection title={t("settings.privacy")} grouped>
 				<TelemetryEventsRow />
@@ -606,7 +607,6 @@ export function GeneralSettingsSection({
 				{developerMode && <SplitPanesRow />}
 				{developerMode && <CanvasRow />}
 				{developerMode && <PRViewRow />}
-				{developerMode && <LeftSidebarV2Row />}
 				{developerMode && <NotificationsRevampRow />}
 				{developerMode && <ProjectInstructionsRow />}
 				{developerMode && <ChromeAgentsRow />}
@@ -730,6 +730,27 @@ function CommitAttributionRow() {
 	);
 }
 
+function LegacySidebarRow() {
+	const { t } = useTranslation();
+	const { settings } = useSettings();
+	const legacySidebar = useUiStore((state) => state.legacySidebar);
+	const setLegacySidebar = useUiStore((state) => state.setLegacySidebar);
+	if (settings?.orchestratorMode !== "v2") return null;
+	return (
+		<SettingsRow label={t("settings.legacySidebar")} description={t("settings.legacySidebarHint")}>
+			<Switch
+				aria-label={t("settings.legacySidebar")}
+				checked={legacySidebar}
+				onCheckedChange={(enabled) => {
+					if (!setLegacySidebar(enabled)) {
+						useUiStore.getState().showGlobalToast(t("settings.legacySidebarSaveFailed"), undefined, "error");
+					}
+				}}
+			/>
+		</SettingsRow>
+	);
+}
+
 function PointerCursorRow() {
 	const { t } = useTranslation();
 	const pointerCursor = useUiStore((state) => state.pointerCursor);
@@ -784,18 +805,6 @@ function PRViewRow() {
 	return (
 		<SettingsRow label={t("settings.prView")} description={t("settings.prViewHint")}>
 			<Switch aria-label={t("settings.prView")} checked={prView} onCheckedChange={setPRView} />
-		</SettingsRow>
-	);
-}
-
-/** Developer Mode-only switch for the redesigned left sidebar (components/SidebarV2). Off by default. */
-function LeftSidebarV2Row() {
-	const { t } = useTranslation();
-	const leftSidebarV2 = useUiStore((state) => state.leftSidebarV2);
-	const setLeftSidebarV2 = useUiStore((state) => state.setLeftSidebarV2);
-	return (
-		<SettingsRow label={t("settings.leftSidebarV2")} description={t("settings.leftSidebarV2Hint")}>
-			<Switch aria-label={t("settings.leftSidebarV2")} checked={leftSidebarV2} onCheckedChange={setLeftSidebarV2} />
 		</SettingsRow>
 	);
 }
