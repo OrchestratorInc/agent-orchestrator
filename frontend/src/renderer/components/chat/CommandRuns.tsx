@@ -207,7 +207,7 @@ export function CommandRunOutput({ command, sourceId }: { command: string; sourc
 	const [stopping, setStopping] = useState(false);
 	const [sending, setSending] = useState(false);
 	const [sentRun, setSentRun] = useState<string>();
-	const [error, setError] = useState("");
+	const [error, setError] = useState<{ about: string; text: string }>();
 	const sendIds = useRef(new Map<string, string>());
 	const output = run?.output ?? "";
 	const runId = run?.id;
@@ -219,17 +219,18 @@ export function CommandRunOutput({ command, sourceId }: { command: string; sourc
 	if (!controls || !run) return null;
 
 	const active = isActive(run);
+	const about = `${run.id}:${active}`;
 	const failed = run.state === "failed" || (run.state === "exited" && run.exitCode !== 0);
 	const state = run.state === "exited"
 		? run.exitCode === 0 ? t("chat.commandRun.finished") : t("chat.commandRun.exited", { code: run.exitCode ?? "?" })
 		: t(`chat.commandRun.states.${run.state}`);
 	const attempt = async (work: () => Promise<unknown>, setBusy: (busy: boolean) => void) => {
 		setBusy(true);
-		setError("");
+		setError(undefined);
 		try {
 			await work();
 		} catch (caught) {
-			setError(describeCloudError(caught, t, t("chat.commandRun.actionFailed")).summary);
+			setError({ about, text: describeCloudError(caught, t, t("chat.commandRun.actionFailed")).summary });
 		} finally {
 			setBusy(false);
 		}
@@ -274,7 +275,7 @@ export function CommandRunOutput({ command, sourceId }: { command: string; sourc
 			{output && (run.message || run.outputTruncated) ? (
 				<p className="m-0 px-3 pb-3 text-xs text-muted-foreground">{run.message || t("chat.commandRun.truncated")}</p>
 			) : null}
-			{error ? <p className="m-0 px-3 pb-3 text-xs text-destructive" role="alert">{error}</p> : null}
+			{error?.about === about ? <p className="m-0 px-3 pb-3 text-xs text-destructive" role="alert">{error.text}</p> : null}
 		</div>
 	);
 }
