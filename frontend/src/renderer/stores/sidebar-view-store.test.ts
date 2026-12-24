@@ -5,26 +5,26 @@ beforeEach(() => {
 	vi.resetModules();
 });
 
-it("defaults to one ungrouped list of detailed rows and sorts orchestrators by recency", async () => {
+it("defaults to one ungrouped list of compact rows and sorts orchestrators by recency", async () => {
 	const { useSidebarViewStore } = await import("./sidebar-view-store");
-	expect(useSidebarViewStore.getState()).toMatchObject({ density: "detailed", orchestratorSort: "recent" });
+	expect(useSidebarViewStore.getState()).toMatchObject({ density: "compact", orchestratorSort: "recent" });
 });
 
 it("restores the view choices after a renderer restart", async () => {
 	const { useSidebarViewStore } = await import("./sidebar-view-store");
-	useSidebarViewStore.getState().setDensity("compact");
+	useSidebarViewStore.getState().setDensity("detailed");
 	useSidebarViewStore.getState().setOrchestratorSort("name");
 
 	vi.resetModules();
 	const restarted = (await import("./sidebar-view-store")).useSidebarViewStore.getState();
-	expect(restarted.density).toBe("compact");
+	expect(restarted.density).toBe("detailed");
 	expect(restarted.orchestratorSort).toBe("name");
 });
 
 it("ignores saved values it does not know", async () => {
 	window.localStorage.setItem("ao.sidebar.density", "{");
 	const { useSidebarViewStore } = await import("./sidebar-view-store");
-	expect(useSidebarViewStore.getState()).toMatchObject({ density: "detailed" });
+	expect(useSidebarViewStore.getState()).toMatchObject({ density: "compact" });
 });
 
 it("leaves the Orchestrators list unset until it is edited, and keeps an emptied one", async () => {
