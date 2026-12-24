@@ -3,10 +3,11 @@ package usage
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"slices"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 type jcodeReadState struct {
