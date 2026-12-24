@@ -1491,6 +1491,17 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		env = append(env, "HOMEBREW_NO_INSTALL_CLEANUP=1")
 		s.deferHomebrewCleanup(plan.Target, packageWithoutLatest(plan.Package))
 	}
+	if operation == AgentOperationInstall && plan.Target == TargetOpencode && plan.Script != nil && s.officialVersion != nil {
+		version, err := s.officialVersion(ctx, TargetOpencode)
+		if interrupted() {
+			return
+		}
+		if err != nil {
+			s.finishAgentJob(job, StatusFailed, "", fmt.Sprintf("Could not look up the newest OpenCode 1 release, so nothing was installed. Retry install. (%v)", err), "")
+			return
+		}
+		env = append(env, "VERSION="+version)
+	}
 	progress := newProgressTracker(outputWriter)
 	stopProgress := s.publishAgentProgress(job, out, progress)
 	var runErr error

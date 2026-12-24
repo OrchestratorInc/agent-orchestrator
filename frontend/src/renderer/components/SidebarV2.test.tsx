@@ -538,7 +538,7 @@ describe("Sessions and orchestrators", () => {
 	it("lists delegated and manual sessions only under their orchestrator", async () => {
 		const user = userEvent.setup();
 		const parent: WorkspaceSession = { ...session, id: "owner", kind: "orchestrator", title: "Plan" };
-		const worker = { ...session, id: "delegated", title: "Build release", parentSessionId: parent.id };
+		const worker = { ...session, id: "delegated", title: "Build release", parentSessionId: parent.id, latestMessage: "Release notes drafted." };
 		useSidebarViewStore.setState({ orchestratorProjectIds: null });
 		const workspaces = [{ ...botProject("Nova"), sessions: [parent, worker, ...project.sessions] }, adhoc];
 		renderSidebar({ workspaces });
@@ -567,7 +567,9 @@ describe("Sessions and orchestrators", () => {
 		expect(screen.getByText("Standalone sessions")).toBeInTheDocument();
 		expect(within(section).getAllByRole("button", { name: "Archive worker" })).toHaveLength(2);
 		const workerRow = within(section).getByRole("button", { name: "Open fix login" });
-		expect(workerRow.querySelector("[data-session-detail]")).toHaveTextContent("Nova");
+		const delegatedDetail = within(section).getByRole("button", { name: "Open Build release" }).querySelector("[data-session-detail]");
+		expect(delegatedDetail).toHaveTextContent("Release notes drafted.");
+		expect(delegatedDetail).not.toHaveTextContent("Nova");
 		act(() => useSidebarViewStore.getState().setOrchestratorDensity("compact"));
 		expect(workerRow.querySelector("[data-session-detail]")).toBeNull();
 		await user.click(within(section).getByRole("button", { name: "Open Build release" }));
