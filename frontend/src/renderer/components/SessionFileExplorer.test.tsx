@@ -594,7 +594,6 @@ describe("SessionFileExplorer", () => {
 		expect(await screen.findByTestId("review-pane")).toBeInTheDocument();
 
 		await userEvent.click(screen.getByRole("button", { name: "View options" }));
-		await userEvent.click(screen.getByRole("button", { name: "View options" }));
 		expect(screen.getByRole("menuitem", { name: "Collapse all files" }).querySelector("svg")).toHaveClass("icon-list-chevrons-down-up");
 		await userEvent.click(screen.getByRole("menuitem", { name: "Collapse all files" }));
 		expect(screen.getByTestId("review-collapse")).toHaveTextContent("collapse:1");
@@ -606,7 +605,6 @@ describe("SessionFileExplorer", () => {
 		await userEvent.click(screen.getByRole("menuitem", { name: "Expand all files" }));
 		expect(screen.getByTestId("review-collapse")).toHaveTextContent("expand:2");
 		await userEvent.click(screen.getByRole("button", { name: "Report an expanded file" }));
-		await userEvent.click(screen.getByRole("button", { name: "View options" }));
 		await userEvent.click(screen.getByRole("button", { name: "View options" }));
 		expect(screen.getByRole("menuitem", { name: "Collapse all files" }).querySelector("svg")).toHaveClass("icon-list-chevrons-down-up");
 	});
@@ -720,7 +718,7 @@ describe("SessionFileExplorer review pickers", () => {
 		});
 		renderWithQuery(<SessionFileExplorer sessionId="sess-empty-scope" />);
 
-		expect(await screen.findByRole("button", { name: "View options" })).toBeInTheDocument();
+		await screen.findByRole("button", { name: /^Changes to review:/ });
 		// Nothing is staged, so the menu leaves Staged out.
 		await userEvent.click(changesTrigger());
 		expect((await screen.findAllByRole("menuitemradio")).map((item) => item.textContent?.replace(/[+−]\d+/g, ""))).toEqual(["Uncommitted", "Unstaged"]);
