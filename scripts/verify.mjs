@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Runs the fast CI checks for the files changed since origin/main: npm run verify [-- --tests] [-- --list]
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildGoGraph } from './ci-go-affected.mjs';
@@ -84,10 +84,10 @@ function main(argv) {
     console.log('verify: nothing changed since origin/main.');
     return 0;
   }
-  const alwaysVitest = readFileSync(join(root, 'frontend/scripts/ci-vitest-always-run.txt'), 'utf8').split(/\r?\n/).filter(Boolean);
-  const missing = alwaysVitest.filter(path => !existsSync(join(root, 'frontend', path)));
+  const alwaysVitest = readFileSync(join(root, 'frontend/scripts/ci-vitest-always-run.txt'), 'utf8').replace(/\r?\n$/, '').split(/\r?\n/);
+  const missing = alwaysVitest.filter(path => !statSync(join(root, 'frontend', path), { throwIfNoEntry: false })?.isFile());
   if (missing.length > 0) {
-    console.error(`In frontend/scripts/ci-vitest-always-run.txt but not on disk: ${missing.join(', ')}`);
+    console.error(`In frontend/scripts/ci-vitest-always-run.txt but not a file: ${missing.map(path => path || '(blank line)').join(', ')}`);
     return 1;
   }
   const pick = pickLanes({ event: 'pull_request', files, goGraph: buildGoGraph(join(root, 'backend')) });
