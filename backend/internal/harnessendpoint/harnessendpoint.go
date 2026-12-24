@@ -680,7 +680,7 @@ func (s *Store) ProjectEnv(agentID string, projectEnv map[string]string, caseIns
 	}
 	// The added model IDs name models of the saved base URL, so another path
 	// on the same host drops them too, as Save does; the key may still go there.
-	if urlSet && spec.ModelListEnv != "" && strings.TrimRight(strings.TrimSpace(projectURL), "/") != strings.TrimRight(env[spec.BaseURLEnv], "/") {
+	if urlSet && spec.ModelListEnv != "" && canonicalBaseURL(strings.TrimSpace(projectURL)) != canonicalBaseURL(env[spec.BaseURLEnv]) {
 		delete(env, spec.ModelListEnv)
 	}
 	for name, value := range keys {
