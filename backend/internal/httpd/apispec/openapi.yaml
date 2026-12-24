@@ -14626,6 +14626,64 @@ paths:
       summary: Suggest the next human message after a completed chat turn
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/conversation/questions:
+    post:
+      operationId: askSessionConversationQuestions
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AskConversationQuestionsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AskConversationQuestionsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Ask the user questions in a chat session's question card and wait for
+        the answers
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/conversation/queue/reorder:
     post:
       operationId: reorderQueuedSessionConversationTurns
@@ -26107,6 +26165,68 @@ components:
       - source
       - fileFingerprint
       - createdAt
+      type: object
+    AskConversationQuestion:
+      properties:
+        header:
+          type: string
+        multiSelect:
+          type: boolean
+        options:
+          items:
+            $ref: '#/components/schemas/AskConversationQuestionOption'
+          type: array
+        question:
+          type: string
+      required:
+      - question
+      type: object
+    AskConversationQuestionAnswer:
+      properties:
+        answers:
+          items:
+            type: string
+          type: array
+        question:
+          type: string
+      required:
+      - question
+      - answers
+      type: object
+    AskConversationQuestionOption:
+      properties:
+        description:
+          type: string
+        label:
+          type: string
+      required:
+      - label
+      type: object
+    AskConversationQuestionsRequest:
+      properties:
+        questions:
+          items:
+            $ref: '#/components/schemas/AskConversationQuestion'
+          type: array
+      required:
+      - questions
+      type: object
+    AskConversationQuestionsResponse:
+      properties:
+        answers:
+          items:
+            $ref: '#/components/schemas/AskConversationQuestionAnswer'
+          type: array
+        requestId:
+          type: string
+        status:
+          enum:
+          - answered
+          - skipped
+          - pending
+          type: string
+      required:
+      - status
       type: object
     AttachmentInput:
       properties:
