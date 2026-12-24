@@ -8,6 +8,7 @@ import { scheduleOnRN } from "react-native-worklets";
 import { AppSymbol } from "../AppSymbol";
 import { rowDividerWidth } from "../divider";
 import { haptics } from "../haptics";
+import { NO_SIDE_INSETS } from "../layoutMetrics";
 import { useDuoWindowInsets } from "../LayoutMetricsProvider";
 import { usePressFeedback } from "../pressFeedback";
 import { KEYBOARD_DOCK_GAP } from "../session/keyboardInset";
@@ -191,7 +192,7 @@ export function ComposerEditor({
 	const cardTop = insets.top + space.xs;
 	const restBottom = Math.max(insets.bottom, space.sm);
 	// Drawn over the window, outside the page's own Duo inset.
-	const side = useDuoWindowInsets() ?? insets;
+	const side = useDuoWindowInsets() ?? NO_SIDE_INSETS;
 	const cardLeft = side.left + space.sm;
 	const cardRight = side.right + space.sm;
 	const cardBottom = useDerivedValue(() => Math.max(restBottom, -keyboard.height.value + KEYBOARD_DOCK_GAP));
