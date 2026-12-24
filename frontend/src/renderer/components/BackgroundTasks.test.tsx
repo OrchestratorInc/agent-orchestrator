@@ -501,13 +501,27 @@ describe("a Cloud chat", () => {
 	});
 
 	it("says a stop failed, except for a task that already ended", async () => {
-		stopBackgroundTask.mockRejectedValueOnce(new CloudCpError("gone", { status: 409 })).mockRejectedValueOnce(new CloudCpError("down", { status: 504 }));
-		const { rerender } = render(bar([cloudTask("a", "Watcher")]));
-		await userEvent.click(screen.getByRole("button", { name: "Stop Watcher" }));
-		expect(screen.queryByText("Couldn't stop")).toBeNull();
-		rerender(bar([cloudTask("b", "Server")]));
-		await userEvent.click(screen.getByRole("button", { name: "Stop Server" }));
-		expect(screen.getByText("Couldn't stop")).toBeVisible();
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+		const settle = () => act(() => vi.advanceTimersByTimeAsync(2_000));
+		try {
+			const conflict = new CloudCpError("not stoppable", { status: 409 });
+			stopBackgroundTask.mockRejectedValueOnce(conflict).mockRejectedValueOnce(conflict).mockRejectedValueOnce(new CloudCpError("down", { status: 504 }));
+			const { rerender } = render(bar([cloudTask("a", "Watcher"), cloudTask("b", "Server")]));
+			await user.click(screen.getByRole("button", { name: /2 running/ }));
+			await user.click(screen.getByRole("button", { name: "Stop Watcher" }));
+			rerender(bar([cloudTask("b", "Server")]));
+			await settle();
+			expect(screen.queryByText("Couldn't stop")).toBeNull();
+			await user.click(screen.getByRole("button", { name: "Stop Server" }));
+			expect(screen.queryByText("Couldn't stop")).toBeNull();
+			await settle();
+			expect(screen.getByText("Couldn't stop")).toBeVisible();
+			expect(screen.getByRole("button", { name: "Stop Server" })).toBeEnabled();
+			rerender(bar([cloudTask("c", "Tunnel")]));
+			await user.click(screen.getByRole("button", { name: "Stop Tunnel" }));
+			expect(screen.getByText("Couldn't stop")).toBeVisible();
+		} finally { vi.useRealTimers(); }
 	});
 
 	it("offers no stop to someone who may not stop it", () => {
