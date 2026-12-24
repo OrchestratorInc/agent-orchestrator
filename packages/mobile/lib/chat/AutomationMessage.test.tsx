@@ -15,7 +15,10 @@ vi.mock("react-native", () => ({
 vi.mock("expo-router", () => ({ router: { push: fixtures.push } }));
 vi.mock("../AgentLogo", () => ({ AgentLogo: "AgentLogo" }));
 vi.mock("../api", () => ({ getSession: fixtures.getSession }));
-vi.mock("../store", () => ({ useApp: () => fixtures.app }));
+vi.mock("../store", () => ({
+	useApp: () => fixtures.app,
+	useAppSelector: <T,>(selector: (state: typeof fixtures.app) => T) => selector(fixtures.app),
+}));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn() } }));
 vi.mock("../icons", () => ({ Feather: "Feather" }));
 vi.mock("../openGitHub", () => ({ openGitHub: fixtures.openGitHub }));

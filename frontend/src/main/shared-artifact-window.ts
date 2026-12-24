@@ -74,8 +74,9 @@ export function openSharedArtifact(raw: string): void {
 	// The page never names the window: it shows which site it is on.
 	window.on("page-title-updated", (event) => event.preventDefault());
 	const contents = window.webContents;
-	contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-	contents.session.setPermissionCheckHandler(() => false);
+	// Only fullscreen, so a shared page's video can fill the screen; a browser asks a click for it.
+	contents.session.setPermissionRequestHandler((_contents, permission, callback) => callback(permission === "fullscreen"));
+	contents.session.setPermissionCheckHandler((_contents, permission) => permission === "fullscreen");
 	const guard = (redirect: boolean) => (event: Electron.Event, target: string, _isInPlace: boolean, isMainFrame: boolean) => {
 		// A framed document is the viewer's sandboxed file host, not the window's page.
 		if (!isMainFrame) return;

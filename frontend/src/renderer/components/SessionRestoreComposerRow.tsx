@@ -8,7 +8,6 @@ import { conversationQueryKey, refreshRemoteConversation } from "../hooks/useCon
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
-import { cn } from "../lib/utils";
 import { useSessionContentExpired } from "../stores/content-expired-sessions-store";
 import { sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { RestoreUnavailableDialog } from "./RestoreUnavailableDialog";
@@ -68,7 +67,7 @@ export function SessionRestoreComposerRow({
 		mutationKey,
 		mutationFn: async () => {
 			setRestoreError(undefined);
-			const result = await restoreSessionById(session.id, sessionHostId);
+			const result = await restoreSessionById(session.id, sessionHostId, session.cloud?.orgId);
 			const alreadyLive = result.status === "error" && result.code === "SESSION_NOT_RESTORABLE";
 			if (result.status === "success" || alreadyLive) {
 				if (alreadyLive) {
@@ -102,7 +101,7 @@ export function SessionRestoreComposerRow({
 		<>
 			<section aria-label={t("shell.restoreSession")} className="chat-composer-tasks">
 				<div className="flex h-8 min-w-0 items-center gap-2">
-					<Archive aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+					<Archive aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 					{restoreError ? (
 						<span role="alert" className="min-w-0 flex-1 truncate text-xs text-destructive" title={restoreError}>
 							{restoreError}
@@ -118,11 +117,11 @@ export function SessionRestoreComposerRow({
 						variant="secondary"
 						className="shrink-0"
 						aria-label={label}
-						disabled={isRestoring}
+						loading={isRestoring} loadingLabel={t("shell.restoringSession")}
 						onClick={() => restore.mutate()}
 					>
-						<RotateCcw className={cn("size-3 shrink-0", isRestoring && "animate-spin")} aria-hidden="true" />
-						{label}
+						<RotateCcw className="size-icon-xs shrink-0" aria-hidden="true" />
+						{t("shell.restoreSession")}
 					</Button>
 				</div>
 			</section>

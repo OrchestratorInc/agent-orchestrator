@@ -227,7 +227,7 @@ func TestCoordinatorEarlyFlushWithoutOrchestratorKeepsDeadline(t *testing.T) {
 		t.Fatalf("state = %s, want pending", h.store.reports[0].DeliveryState)
 	}
 	h.now = start.Add(domain.ReportSettlementWindow)
-	if delay, err := h.c.RunDue(context.Background()); err == nil || delay != time.Second {
+	if delay, err := h.c.RunDue(context.Background()); err != nil || delay != time.Second {
 		t.Fatalf("due without orchestrator delay = %v, err = %v; want today's retry", delay, err)
 	}
 }
@@ -478,5 +478,103 @@ func TestCoordinatorEarlyFlushKeepsStuckBatchRetryAfterRestart(t *testing.T) {
 	got := h.delivery.submitted()
 	if len(got) != 1 || !strings.Contains(got[0].message, "still waiting") || !strings.Contains(got[0].message, "a finished") || len(h.delivery.interrupts) != 1 {
 		t.Fatalf("submissions = %#v, interrupts = %v; want the shared batch once", got, h.delivery.interrupts)
+	}
+}
+
+func subagentOf(parent, id domain.SessionID, state domain.ActivityState, at time.Time) domain.SessionRecord {
+	rec := earlyWorker(id, state, at)
+	rec.Kind, rec.ParentSessionID = domain.KindSubagent, parent
+	return rec
+}
+
+func TestCoordinatorDeliversSubagentResults(t *testing.T) {
+	start := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	parent := earlyWorker("parent", domain.ActivityIdle, start)
+	parent.Mode = domain.SessionModeChat
+	worker := earlyWorker("worker", domain.ActivityActive, start)
+	worker.ParentSessionID = "parent"
+	first := doneAt("done-a", "a", start, "first result")
+	first.TargetSessionID = "parent"
+
+	h := newEarlyFlushHarness(start)
+	h.store.setSessions(earlyOrchestrator(), parent, worker,
+		subagentOf("parent", "a", domain.ActivityIdle, start), subagentOf("parent", "b", domain.ActivityActive, start))
+	h.store.add(first)
+	if h.run(t); len(h.delivery.submitted()) != 0 {
+		t.Fatal("delivered while a sibling subagent works")
+	}
+	h.store.setSessions(earlyOrchestrator(), parent, worker,
+		subagentOf("parent", "a", domain.ActivityIdle, start), subagentOf("parent", "b", domain.ActivityIdle, start))
+	h.now = start.Add(2 * domain.SubagentFlushDebounce)
+	if h.run(t); len(h.delivery.submitted()) != 0 {
+		t.Fatal("delivered without the sibling that has just stopped")
+	}
+	h.now = start.Add(3 * domain.SubagentFlushDebounce)
+	h.run(t)
+	if got := h.delivery.submitted(); len(got) != 1 || got[0].target != "parent" || !strings.Contains(got[0].message, "first result") {
+		t.Fatalf("submissions = %#v, want the result in the parent without waiting for its worker", got)
+	}
+}
+
+func TestCoordinatorHoldsASubagentsResultForItsParent(t *testing.T) {
+	start := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	parent := earlyWorker("parent", domain.ActivityExited, start)
+	parent.Mode = domain.SessionModeChat
+	failed := reportAt("stuck-a", "a", start, start, "It ended without a result.")
+	failed.State, failed.TargetSessionID = domain.ReportStuck, "parent"
+
+	h := newEarlyFlushHarness(start)
+	h.store.setSessions(earlyOrchestrator(), parent, subagentOf("parent", "a", domain.ActivityIdle, start))
+	h.store.add(failed)
+	if h.run(t); len(h.delivery.submitted()) != 0 {
+		t.Fatalf("submissions = %#v, want none: the orchestrator did not start this subagent", h.delivery.submitted())
+	}
+	parent.Activity.State = domain.ActivityActive
+	h.store.setSessions(earlyOrchestrator(), parent, subagentOf("parent", "a", domain.ActivityIdle, start))
+	h.now = start.Add(time.Hour)
+	h.run(t)
+	if got := h.delivery.submitted(); len(got) != 1 || got[0].target != "parent" {
+		t.Fatalf("submissions = %#v", got)
+	}
+	if got := h.delivery.interrupts; len(got) != 0 {
+		t.Fatalf("interrupted %v: a failed subagent does not stop its parent's turn", got)
+	}
+}
+
+func TestCoordinatorHoldsASubagentsResultForAParentThatCannotTakeIt(t *testing.T) {
+	start := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	result := doneAt("done-a", "a", start, "first result")
+	result.TargetSessionID = "parent"
+
+	h := newEarlyFlushHarness(start)
+	h.delivery.submitErrFor = map[domain.SessionID]error{"parent": ErrReportDeliveryModeUnsupported}
+	h.store.setSessions(earlyOrchestrator(), earlyWorker("parent", domain.ActivityIdle, start), subagentOf("parent", "a", domain.ActivityIdle, start))
+	h.store.add(result)
+	h.now = start.Add(3 * domain.SubagentFlushDebounce)
+	h.run(t)
+	if got := h.delivery.submitted(); len(got) != 0 || h.store.reports[0].DeliveryState != domain.ReportPending {
+		t.Fatalf("submissions = %#v report = %+v, want it held for the parent", got, h.store.reports[0])
+	}
+}
+
+// A V2 done report waits out its gather window: the early-flush debounce is
+// shorter, but the orchestrator was promised the window.
+func TestCoordinatorEarlyFlushKeepsTheGatherWindow(t *testing.T) {
+	start := time.Date(2026, 10, 12, 9, 0, 0, 0, time.UTC)
+	h := newEarlyFlushHarness(start)
+	h.store.setSessions(earlyOrchestrator(), earlyWorker("a", domain.ActivityIdle, start.Add(-time.Minute)))
+	done := doneAt("done-a", "a", start, "finished")
+	gather := start.Add(domain.ReportEarlyFlushDebounce + 5*time.Second)
+	done.FilterDecision, done.FilterReason, done.AvailableAt = domain.ReportFilterWake, domain.ReportReasonGather, gather
+	h.store.add(done)
+
+	h.now = start.Add(domain.ReportEarlyFlushDebounce)
+	if h.run(t); len(h.delivery.submitted()) != 0 {
+		t.Fatal("delivered before the gather window closed")
+	}
+	h.now = gather
+	h.run(t)
+	if got := h.delivery.submitted(); len(got) != 1 || !strings.Contains(got[0].message, "finished") {
+		t.Fatalf("submissions after the gather window = %#v", got)
 	}
 }

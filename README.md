@@ -65,7 +65,7 @@ Pick the agent and model per task, then work in structured chat or the agent's o
 
 #### Supported agents
 
-Worker, Chat, and reviewer support differ by agent; the [agent setup guides](https://docs.orchestrator.inc/plugins/agents) have the current matrix.
+Orchestrator ships adapters for the 45 agents below. Worker, Chat, and reviewer support differ by agent; the [agent setup guides](https://docs.orchestrator.inc/plugins/agents) have the current matrix.
 
 <table>
   <tr valign="middle">
@@ -141,6 +141,7 @@ Worker, Chat, and reviewer support differ by agent; the [agent setup guides](htt
   <tr valign="middle">
     <td valign="middle" nowrap><picture><source media="(prefers-color-scheme: dark)" srcset="frontend/src/renderer/assets/agents/docker-agent-dark.svg" /><img src="frontend/src/renderer/assets/agents/docker-agent-light.svg" alt="Docker Agent" width="24" height="24" align="middle" /></picture> &nbsp; <b>Docker Agent</b></td>
     <td valign="middle" nowrap><img src="frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
+    <td valign="middle" nowrap><img src="frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
   </tr>
 </table>
 
@@ -202,7 +203,7 @@ brew install --cask agent-orchestrator
 winget install --id OrchestratorInc.AgentOrchestrator -e
 ```
 
-The app bundles the `ao` CLI. Without the Homebrew cask, it isn't on your `PATH`; on macOS it is at `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao`. Signing in to a coding agent and to GitHub (`gh auth login`) still needs a person.
+The app bundles the `ao` CLI and links it onto your `PATH` on first launch when it can; otherwise, on macOS it is at `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao`. Signing in to a coding agent and to GitHub (`gh auth login`) still needs a person.
 
 ## Documentation
 

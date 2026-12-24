@@ -2,9 +2,10 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -25,6 +26,9 @@ var (
 	// ErrAgentVersionTooOld means the provider rejected the selected model
 	// because the installed agent CLI predates it; updating the CLI fixes it.
 	ErrAgentVersionTooOld = errors.New("agent CLI is too old for the selected model")
+	// ErrModelEffortProbeUnavailable means the agent cannot probe one model's
+	// advertised reasoning levels (for example a harness without an ACP probe).
+	ErrModelEffortProbeUnavailable = errors.New("model effort probe unavailable")
 )
 
 // ErrAgentBinaryNotFound is returned by agent adapters when neither PATH nor
@@ -56,6 +60,12 @@ var ErrAgentModelDiscoveryCredentialRejected = errors.New("agent: credential rej
 // a stored login whose access token expired while a refresh token remains.
 // The agent CLI renews such a login on its next run; it is not a sign-out.
 var ErrAgentModelDiscoveryCredentialExpired = errors.New("agent: stored login expired while listing models")
+
+// ErrAgentModelDiscoveryNoListing marks a provider that answered but offers no
+// model listing: a gateway that serves requests without a models endpoint
+// (HTTP 404 or 405), or one that lists none. A model the user configured for
+// that provider is then the only model it is known to serve.
+var ErrAgentModelDiscoveryNoListing = errors.New("agent: provider does not list its models")
 
 // ErrAgentModelConfigurationMissing marks a discovery that found no model
 // configuration for an agent that reads its models from config files. It is
@@ -485,8 +495,9 @@ type AgentModelInfo struct {
 	// provider's own ascending order. Empty means the model takes no effort
 	// setting, which is a real answer rather than a missing one — Sonnet 4.5
 	// and Haiku 4.5 accept none while the 5 family accepts five — so a picker
-	// must render no effort control at all rather than an empty one.
-	Efforts       []string `json:"efforts,omitempty"`
+	// must render no effort control at all rather than an empty one. A nil list
+	// means the provider did not say.
+	Efforts       []string `json:"efforts,omitzero"`
 	DefaultEffort string   `json:"defaultEffort,omitempty"`
 	// SupportsFast reports that the model can run on the provider's faster tier.
 	SupportsFast bool `json:"supportsFast,omitempty"`
@@ -590,6 +601,20 @@ type AgentModelCatalogScopeCache interface {
 	ListAgentModelCatalogs(ctx context.Context) ([]CachedAgentModelCatalog, error)
 }
 
+// AgentModelEfforts are the reasoning levels an ACP session advertised for the
+// model it selected. Empty Efforts is a known answer that the model takes no
+// effort setting.
+type AgentModelEfforts struct {
+	Efforts       []string `json:"efforts"`
+	DefaultEffort string   `json:"defaultEffort,omitempty"`
+}
+
+// AgentModelEffortProber optionally probes the reasoning levels of one model
+// selected in task setup without rediscovering the model list.
+type AgentModelEffortProber interface {
+	ProbeModelEfforts(ctx context.Context, request AgentModelDiscoveryRequest) (AgentModelEfforts, error)
+}
+
 // AgentModelDiscoveryRequest describes one bounded, adapter-defined model
 // discovery attempt. Args remain owned by the concrete discovery adapter.
 type AgentModelDiscoveryRequest struct {
@@ -597,6 +622,9 @@ type AgentModelDiscoveryRequest struct {
 	Binary     string
 	WorkingDir string
 	Env        map[string]string
+	// Model names one advertised model for an effort probe; ordinary catalog
+	// discovery leaves it empty.
+	Model string
 	// CredentialType names a cloud credential kind (e.g. "anthropic_api_key")
 	// when discovery must reflect the models a *cloud* session's pushed
 	// credential can run rather than the local machine's own auth. Adapters that
@@ -704,6 +732,10 @@ type NativeMessage struct {
 
 // NativeSessionSnapshot is what a harness reports about one live top-level session.
 type NativeSessionSnapshot struct {
+	// SessionID and LaunchID name the AO launch it runs in, when the harness records them.
+	SessionID domain.SessionID
+	LaunchID  string
+
 	WorkspacePath  string
 	AgentSessionID string
 	TranscriptPath string
@@ -987,6 +1019,7 @@ type WorkspaceHookConfig struct {
 	SystemPrompt     string
 	SystemPromptFile string
 	WorkspacePath    string
+	ChatMode         bool
 	// Restore fields are empty for fresh launches. NativeSessionID is the exact
 	// selected identity after imported-session preparation, never a guessed id;
 	// ImportConfigDir is set only while that identity is an import's.
@@ -1064,10 +1097,11 @@ const (
 	PermissionModeAcceptEdits       = domain.PermissionModeAcceptEdits
 	PermissionModeAuto              = domain.PermissionModeAuto
 	PermissionModeBypassPermissions = domain.PermissionModeBypassPermissions
+	PermissionModeAsk               = domain.PermissionModeAsk
 )
 
 // NormalizePermissionMode collapses an empty or unrecognized mode to
-// PermissionModeDefault, leaving the four known modes unchanged. Adapters call
+// PermissionModeDefault, leaving the known modes unchanged. Adapters call
 // it so a stored value they don't recognize defers to the agent's own config
 // (usually by emitting no flag) rather than mapping onto a bogus one.
 func NormalizePermissionMode(mode PermissionMode) PermissionMode {
@@ -1075,7 +1109,8 @@ func NormalizePermissionMode(mode PermissionMode) PermissionMode {
 	case PermissionModeDefault,
 		PermissionModeAcceptEdits,
 		PermissionModeAuto,
-		PermissionModeBypassPermissions:
+		PermissionModeBypassPermissions,
+		PermissionModeAsk:
 		return mode
 	default:
 		return PermissionModeDefault

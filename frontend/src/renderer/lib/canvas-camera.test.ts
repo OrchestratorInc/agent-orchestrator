@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { areaOnFrame, canvasKeyAction, cycleFrame, fitCamera, zoomAt } from "./canvas-camera";
+import { areaOnFrame, canvasKeyAction, cycleFrame, fitCamera, nextCanvasFramePlace, zoomAt } from "./canvas-camera";
 
 const key = (key: string, extra: Partial<KeyboardEvent> = {}) => ({
 	altKey: false,
@@ -79,5 +79,40 @@ describe("areaOnFrame", () => {
 
 	it("is null for an area that covers no frame", () => {
 		expect(areaOnFrame(frames, { x: 110, y: 10, width: 80, height: 80 })).toBeNull();
+	});
+});
+
+// The same places as backend canvas.nextPlace's tests, so the skeleton shown
+// while a frame is drawn sits where the frame lands.
+describe("nextCanvasFramePlace", () => {
+	const placeAll = (sizes: Array<[number, number]>) => {
+		const frames: Array<{ x: number; y: number; width: number; height: number }> = [];
+		for (const [width, height] of sizes) {
+			const { x, y } = nextCanvasFramePlace(frames, width, height);
+			frames.push({ x, y, width, height });
+		}
+		return frames.map((frame) => [frame.x, frame.y]);
+	};
+	const repeat = (n: number, size: [number, number]) => Array.from({ length: n }, () => size);
+
+	it("grows a balanced grid", () => {
+		expect(placeAll(repeat(9, [720, 520]))).toEqual([[0, 0], [800, 0], [0, 600], [800, 600], [1600, 0], [1600, 600], [0, 1200], [800, 1200], [1600, 1200]]);
+	});
+
+	it("fills a row of phones before wrapping", () => {
+		expect(placeAll(repeat(7, [390, 844]))).toEqual([[0, 0], [470, 0], [940, 0], [1410, 0], [1880, 0], [2350, 0], [0, 924]]);
+	});
+
+	it("fills a hole before growing the board", () => {
+		const frames = [
+			{ x: 0, y: 0, width: 720, height: 520 },
+			{ x: 1600, y: 0, width: 720, height: 520 },
+			{ x: 0, y: 600, width: 2320, height: 520 },
+		];
+		expect(nextCanvasFramePlace(frames, 720, 520)).toEqual({ x: 800, y: 0 });
+	});
+
+	it("skips spots past the board's edge", () => {
+		expect(nextCanvasFramePlace([{ x: 0, y: 1_000_000, width: 1200, height: 100 }], 1200, 100)).toEqual({ x: 1280, y: 1_000_000 });
 	});
 });

@@ -26,6 +26,20 @@ export function namedCloudModels(agent: string | undefined, models: readonly Clo
 // for this app run, so reopening a session shows its models at once while
 // they are asked again.
 
+export function cloudCatalogModels(catalog: CloudChatModels): CloudChatModel[] {
+	const available = new Set(catalog.models.map((model) => model.id));
+	return [...catalog.models, ...(catalog.unavailableModels ?? [])
+		.filter((model) => !available.has(model.id))
+		.map((model) => ({ ...model, default: false, unavailableReason: model.description || "Unavailable" }))];
+}
+
+// AGY's release list names a default the account may not run.
+export function chatCatalogModels(agent: string | undefined, catalog: CloudChatModels, accountList: boolean): CloudChatModel[] {
+	const models = cloudCatalogModels(catalog);
+	if (agent !== "agy" || accountList) return models;
+	return models.map((model) => model.default ? { ...model, default: false } : model);
+}
+
 const AGENT_CATALOG_FRESH_MS = 5 * 60_000;
 
 /**
@@ -52,6 +66,7 @@ export function releaseCatalogRefreshMs(reads: number): number {
 const sessionCatalogs = new Map<string, CloudChatModels>();
 const agentCatalogs = new Map<string, { at: number; catalog: CloudChatModels }>();
 const agentRequests = new Map<string, Promise<CloudChatModels>>();
+const agentGenerations = new Map<string, number>();
 // Another account's lists are not this one's: forgotten on sign-out and an
 // account switch, and an answer to a request made before that is dropped.
 let accountGeneration = 0;
@@ -60,11 +75,12 @@ forgetOnCloudAccountChange(() => {
 	sessionCatalogs.clear();
 	agentCatalogs.clear();
 	agentRequests.clear();
+	agentGenerations.clear();
 });
 
-/** A worker's answer belongs to that worker: a restart can bring another CLI. */
-export function sessionCatalogKey(orgId: string, sessionId: string, workerEpoch: number | undefined): string {
-	return `${orgId}/${sessionId}/${workerEpoch ?? 0}`;
+/** A worker's answer belongs to that worker and its agent: a restart can bring another CLI, and a switch another agent. */
+export function sessionCatalogKey(orgId: string, sessionId: string, workerEpoch: number | undefined, harness: string): string {
+	return `${orgId}/${sessionId}/${workerEpoch ?? 0}/${harness}`;
 }
 
 export function cachedSessionCatalog(key: string): CloudChatModels | undefined {
@@ -88,6 +104,14 @@ export function cachedAgentCatalog(orgId: string, agent: string, now = Date.now(
 	return entry && now - entry.at < freshFor ? entry.catalog : undefined;
 }
 
+export function invalidateAgentCatalog(orgId: string, agent: string, askedFor = accountGeneration): void {
+	if (askedFor !== accountGeneration) return;
+	const key = `${orgId}/${agent}`;
+	agentGenerations.set(key, (agentGenerations.get(key) ?? 0) + 1);
+	agentCatalogs.delete(key);
+	agentRequests.delete(key);
+}
+
 /**
  * The control plane's catalog for an agent, shared by the spawn sheet and an
  * open session: answered from memory while fresh, and one request at a time.
@@ -102,9 +126,12 @@ export function agentModelCatalog(client: Pick<CloudClient, "listAgentModels">, 
 	const pending = agentRequests.get(key);
 	if (pending) return pending;
 	const generation = accountGeneration;
+	const keyGeneration = agentGenerations.get(key) ?? 0;
 	const request = client.listAgentModels(orgId, agent)
 		.then((catalog) => {
-			if (generation === accountGeneration) agentCatalogs.set(key, { at: Date.now(), catalog });
+			if (generation === accountGeneration && (agentGenerations.get(key) ?? 0) === keyGeneration) {
+				agentCatalogs.set(key, { at: Date.now(), catalog });
+			}
 			return catalog;
 		})
 		.finally(() => { if (agentRequests.get(key) === request) agentRequests.delete(key); });

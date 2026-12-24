@@ -67,7 +67,11 @@ let dictationPlacement: {
 let stopDictationMeter: (() => void) | null = null;
 /** The meter's bars, read when the mic control is (re)built rather than every frame. */
 let dictationBars: HTMLElement[] = [];
-const dictationTransport = dictationIpc(ipcRenderer);
+const dictationIpcTransport = dictationIpc(ipcRenderer);
+const dictationTransport = {
+	...dictationIpcTransport,
+	start: (run: number) => dictationIpcTransport.start(run, { onDeviceOnly: true }),
+};
 /** Native macOS dictation into the comment, run as the chat composer's is (useDictation). */
 const dictation = createDictationController(dictationTransport, {
 	onPhase: () => syncDictationButton(),
@@ -1967,6 +1971,8 @@ const remoteContexts = new WeakMap<Element, BrowserAnnotationContext>();
 const remoteLocated = new Map<string, HTMLElement>();
 const remoteReplies = new Map<string, (data: Record<string, unknown>) => void>();
 let remoteSeq = 0;
+/** Grows as annotating starts and stops: a reply asked for in an earlier run is dropped. */
+let remoteRun = 0;
 let standInRoot: HTMLDivElement | null = null;
 let hoverStandIn: HTMLElement | null = null;
 let hoverBusy = false;
@@ -2011,9 +2017,11 @@ function askViewer(request: Record<string, unknown>): Promise<Record<string, unk
 /** The agent's page, as the viewer reports it; moving to another page ends annotating it. */
 function notePage(value: unknown): void {
 	const page = value as { url?: unknown; title?: unknown } | null;
-	if (!page || typeof page !== "object" || typeof page.url !== "string" || !/^https?:\/\//i.test(page.url)) return;
+	if (!page || typeof page !== "object" || typeof page.url !== "string" || page.url === "") return;
 	const moved = remotePage.url !== "" && !samePage(remotePage.url, page.url);
-	remotePage = { url: page.url, title: typeof page.title === "string" ? page.title : "" };
+	remotePage = /^https?:\/\//i.test(page.url)
+		? { url: page.url, title: typeof page.title === "string" ? page.title : "" }
+		: { url: "", title: "" };
 	if (!remote || !moved) return;
 	clearStandIns();
 	if (enabled) setEnabled(false, "navigation");
@@ -2065,15 +2073,18 @@ function hoverRemote(x: number, y: number): void {
 		return;
 	}
 	hoverBusy = true;
+	const run = remoteRun;
 	void inspectRemote(x, y).then((found) => {
 		hoverBusy = false;
 		if (!enabled || !remote || session.draft) return;
-		if (found) {
-			hoverStandIn = standIn(found.rect, hoverStandIn);
-			remoteContexts.set(hoverStandIn, found.context);
-			hoveredElement = hoverStandIn;
-		} else hoveredElement = null;
-		renderHover();
+		if (run === remoteRun) {
+			if (found) {
+				hoverStandIn = standIn(found.rect, hoverStandIn);
+				remoteContexts.set(hoverStandIn, found.context);
+				hoveredElement = hoverStandIn;
+			} else hoveredElement = null;
+			renderHover();
+		}
 		const next = hoverNext;
 		hoverNext = null;
 		if (next) hoverRemote(next.x, next.y);
@@ -2081,8 +2092,9 @@ function hoverRemote(x: number, y: number): void {
 }
 
 async function pickRemote(x: number, y: number): Promise<void> {
+	const run = remoteRun;
 	const found = await inspectRemote(x, y);
-	if (!found || !enabled || !remote || session.draft) return;
+	if (!found || run !== remoteRun || !enabled || !remote || session.draft) return;
 	const element = standIn(found.rect, remoteLocated.get(found.context.selector));
 	remoteContexts.set(element, found.context);
 	remoteLocated.set(found.context.selector, element);
@@ -2095,9 +2107,10 @@ async function relocate(): Promise<void> {
 	if (!enabled || !remote) return;
 	const selectors = [...new Set([...session.annotations.map((item) => item.target.context.selector), ...(session.draft ? [session.draft.target.context.selector] : [])])];
 	if (selectors.length === 0) return;
+	const run = remoteRun;
 	const reply = await askViewer({ aoAnnotate: "locate", selectors });
 	const rects: unknown = reply?.rects;
-	if (!enabled || !remote || !Array.isArray(rects)) return;
+	if (run !== remoteRun || !enabled || !remote || !Array.isArray(rects)) return;
 	selectors.forEach((selector, index) => {
 		const rect = remoteRect(rects[index]);
 		const current = remoteLocated.get(selector);
@@ -2128,6 +2141,7 @@ function blockRemotePress(event: Event): void {
 }
 
 function installRemoteListeners(): void {
+	remoteRun++;
 	for (const type of REMOTE_PRESS_EVENTS) document.addEventListener(type, blockRemotePress, true);
 	document.addEventListener("wheel", scheduleRelocate, { capture: true, passive: true });
 	window.addEventListener("resize", scheduleRelocate, true);
@@ -2136,6 +2150,7 @@ function installRemoteListeners(): void {
 }
 
 function removeRemoteListeners(): void {
+	remoteRun++;
 	for (const type of REMOTE_PRESS_EVENTS) document.removeEventListener(type, blockRemotePress, true);
 	document.removeEventListener("wheel", scheduleRelocate, true);
 	window.removeEventListener("resize", scheduleRelocate, true);

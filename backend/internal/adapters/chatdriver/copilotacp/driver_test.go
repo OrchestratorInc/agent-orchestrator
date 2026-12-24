@@ -12,6 +12,7 @@ import (
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -219,4 +220,21 @@ func TestValidateInitialize(t *testing.T) {
 			t.Errorf("%+v: admitted", bad.AgentInfo)
 		}
 	}
+}
+
+func TestCheckVersionOutput(t *testing.T) {
+	for _, output := range []string{"GitHub Copilot CLI 1.0.93.\nRun 'copilot update' to check for updates.", "1.0.100", "unknown"} {
+		if err := checkVersionOutput(output); err != nil {
+			t.Errorf("checkVersionOutput(%q): %v", output, err)
+		}
+	}
+	var tooOld *ports.ChatAgentVersionError
+	if err := checkVersionOutput("GitHub Copilot CLI 1.0.91.\n"); !errors.As(err, &tooOld) || tooOld.Installed != "1.0.91" || tooOld.Minimum != minimumCopilotVersion {
+		t.Fatalf("checkVersionOutput(1.0.91) = %v, want update to %s", err, minimumCopilotVersion)
+	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	err := validateInitialize(acpsdk.InitializeResponse{})
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/copilotacp")
 }

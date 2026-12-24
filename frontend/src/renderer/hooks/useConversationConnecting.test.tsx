@@ -1,3 +1,12 @@
+// The controller notice is a band that slides out behind the chat box; skip the
+// exit animation, which fake timers never let finish, so it unmounts at once.
+vi.mock("motion/react", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("motion/react")>();
+	return {
+		...actual,
+		AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+	};
+});
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -91,7 +100,7 @@ type SessionEventKind = "ancillary" | "provisioned";
 
 async function publishReadySession(kind: SessionEventKind = "ancillary", conversationChanged = false) {
 	serverController = "ready";
-	const source = EventSourceStub.instances.find((entry) => entry.url.endsWith("/api/v1/events?after=latest"));
+	const source = EventSourceStub.instances.find((entry) => entry.url.includes("/api/v1/events?after=latest"));
 	if (!source) throw new Error("Missing CDC event source");
 	await act(async () => {
 		source.dispatchEvent(new MessageEvent("session_updated", { data: JSON.stringify({

@@ -12,7 +12,6 @@ import {
 	GitCommitHorizontal,
 	GitPullRequest,
 	GitPullRequestDraft,
-	Loader2,
 	Pencil,
 } from "@/components/app-icons";
 import { useCloudBranchFacts } from "../hooks/useCloudBranchFacts";
@@ -165,9 +164,8 @@ export function ClassicSessionBranchSummary({
 	let action: ReactNode = null;
 	if (pending) {
 		action = (
-			<Button aria-busy="true" className="w-full" disabled size="sm" type="button" variant="secondary">
-				<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
-				{pendingLabel(pending.kind, t)}
+			<Button loading loadingLabel={pendingLabel(pending.kind, t)} className="w-full" size="sm" type="button" variant="secondary">
+				{plan ? primaryLabel(plan.primary, facts, openPRNumber, t) : pendingLabel(pending.kind, t)}
 			</Button>
 		);
 	} else if (plan) {
@@ -221,7 +219,7 @@ export function ClassicSessionBranchSummary({
 function BranchLine({ base, branch, naming }: { base?: string; branch?: string; naming: boolean }) {
 	return (
 		<div className="flex min-w-0 items-center gap-1.5 pb-3 font-mono last:pb-0 text-xs text-muted-foreground">
-			<GitBranch aria-hidden="true" className="size-icon-2xs shrink-0" />
+			<GitBranch aria-hidden="true" className="size-icon-xs shrink-0" />
 			{naming ? <BranchNamingLabel /> : <span className="min-w-0 truncate" title={branch}>
 				{branch}
 			</span>}

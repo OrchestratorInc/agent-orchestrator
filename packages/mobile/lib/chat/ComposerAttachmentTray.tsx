@@ -1,5 +1,6 @@
+import { Image } from "expo-image";
 import { useEffect, useState } from "react";
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { AppSymbol } from "../AppSymbol";
 import { rowDividerWidth } from "../divider";
 import { haptics } from "../haptics";
@@ -76,7 +77,7 @@ export function ComposerAttachmentTray({ items, onRemove }: { items: readonly Co
 								onPress={() => setViewingKey(item.key)}
 								style={({ pressed }) => [styles.thumbOpen, pressed && openFeedback.pressed]}
 							>
-								<Image accessibilityIgnoresInvertColors source={{ uri: preview }} resizeMode="cover" style={styles.thumbImage} />
+								<Image accessibilityIgnoresInvertColors source={{ uri: preview }} contentFit="cover" cachePolicy="memory-disk" recyclingKey={preview} style={styles.thumbImage} />
 							</Pressable>
 							{remove}
 						</View>

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -228,6 +229,132 @@ func TestArtifactFileRouteServesTheFilesNextToAPage(t *testing.T) {
 
 	unknown, _ := getArtifactFile(t, srv, "report/notes.unknownxt", "")
 	wantSandboxHeaders(t, unknown, "application/octet-stream")
+}
+
+// recordOnlySessionService fails a read of the session's full model.
+type recordOnlySessionService struct{ *fakeSessionService }
+
+func (s recordOnlySessionService) Get(context.Context, domain.SessionID) (domain.Session, error) {
+	return domain.Session{}, errors.New("full session read")
+}
+
+func (s recordOnlySessionService) ArtifactSession(context.Context, domain.SessionID) (domain.Session, bool, error) {
+	return domain.Session{}, false, errors.New("full session read")
+}
+
+func (s recordOnlySessionService) ArtifactRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	rec, err := s.GetRecord(ctx, id)
+	return rec, false, err
+}
+
+func TestVideoFilesStreamWithoutTheSessionReadModel(t *testing.T) {
+	const size = attachmentstore.MaxFileBytes + 1<<20
+	root := t.TempDir()
+	for _, name := range []string{"clip.mp4", "clip.mov", "clip.M4V", "page.html"} {
+		file, err := os.Create(filepath.Join(root, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = file.Truncate(size)
+		if err == nil {
+			_, err = file.WriteAt([]byte("tail"), size-4)
+		}
+		if closeErr := file.Close(); err != nil || closeErr != nil {
+			t.Fatal(err, closeErr)
+		}
+	}
+	svc := newFakeSessionService()
+	sess := svc.sessions["ao-1"]
+	sess.Metadata = domain.SessionMetadata{ArtifactDir: root, WorkspacePath: root}
+	svc.sessions["ao-1"] = sess
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Sessions: recordOnlySessionService{svc}}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+	inline, err := previewutil.InlineArtifactFileURL(srv.URL, "ao-1", "clip.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact, err := previewutil.ArtifactFileURL(srv.URL, "ao-1", "clip.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(method, target string, headers map[string]string) (*http.Response, string) {
+		t.Helper()
+		u, err := url.Parse(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		host := u.Host
+		u.Host = strings.TrimPrefix(srv.URL, "http://")
+		req, err := http.NewRequest(method, u.String(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		for key, value := range headers {
+			req.Header.Set(key, value)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp, string(body)
+	}
+
+	api := srv.URL + "/api/v1/sessions/ao-1"
+	tail := fmt.Sprintf("bytes=%d-", size-4)
+	for _, target := range []string{
+		api + "/artifact-files/clip.mp4",
+		api + "/preview/files/clip.mp4?source=artifact&raw=true",
+		api + "/preview/files/clip.mp4",
+		api + "/preview/artifacts/clip.mp4",
+		inline,
+		artifact,
+	} {
+		t.Run(strings.TrimPrefix(target, api), func(t *testing.T) {
+			head, body := request(http.MethodHead, target, nil)
+			if head.StatusCode != http.StatusOK || head.ContentLength != size || body != "" || head.Header.Get("Accept-Ranges") != "bytes" {
+				t.Fatalf("HEAD: status=%d length=%d headers=%v", head.StatusCode, head.ContentLength, head.Header)
+			}
+			if got := head.Header.Get("Access-Control-Expose-Headers"); got != "ETag, Content-Length, Content-Range, Accept-Ranges" {
+				t.Fatalf("Access-Control-Expose-Headers = %q", got)
+			}
+			etag := head.Header.Get("ETag")
+
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			ranged, body := request(http.MethodGet, target, map[string]string{"Range": tail, "If-None-Match": `"stale"`, "If-Range": etag})
+			runtime.ReadMemStats(&after)
+			if ranged.StatusCode != http.StatusPartialContent || body != "tail" || ranged.Header.Get("Content-Range") != fmt.Sprintf("bytes %d-%d/%d", size-4, size-1, size) {
+				t.Fatalf("range: status=%d body=%q headers=%v", ranged.StatusCode, body, ranged.Header)
+			}
+			if allocated := after.TotalAlloc - before.TotalAlloc; allocated > size/2 {
+				t.Fatalf("a 4-byte range allocated %d bytes: the file was buffered", allocated)
+			}
+			if full, body := request(http.MethodGet, target, map[string]string{"Range": tail, "If-Range": `"stale"`}); full.StatusCode != http.StatusOK || len(body) != size {
+				t.Fatalf("stale If-Range: status=%d bytes=%d, want the whole file", full.StatusCode, len(body))
+			}
+			if same, _ := request(http.MethodGet, target, map[string]string{"Range": tail, "If-None-Match": etag}); same.StatusCode != http.StatusNotModified || same.Header.Get("ETag") != etag {
+				t.Fatalf("matching If-None-Match with a range: status=%d headers=%v, want 304", same.StatusCode, same.Header)
+			}
+		})
+	}
+
+	for name, want := range map[string]string{"clip.mov": "video/quicktime", "clip.M4V": "video/mp4"} {
+		for _, route := range []string{"/artifact-files/", "/preview/files/"} {
+			if resp, _ := request(http.MethodHead, api+route+name, nil); resp.Header.Get("Content-Type") != want {
+				t.Errorf("%s%s Content-Type = %q, want %q", route, name, resp.Header.Get("Content-Type"), want)
+			}
+		}
+	}
+	if page, _ := request(http.MethodHead, api+"/artifact-files/page.html", nil); page.StatusCode != http.StatusNotFound {
+		t.Fatalf("oversized page: status=%d, want 404", page.StatusCode)
+	}
 }
 
 func TestArtifactFileRouteServesOnlyRegularFilesInsideTheDirectory(t *testing.T) {

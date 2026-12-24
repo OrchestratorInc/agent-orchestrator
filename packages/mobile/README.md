@@ -42,10 +42,9 @@ desktop/CLI ───── 127.0.0.1:3001 (loopback, no auth, unchanged)
 
 LAN transport is **plaintext HTTP by design** and is for trusted home networks. A raw
 Tailscale `100.x` endpoint is plaintext unless its pairing record has `secure: true`; iOS
-blocks cleartext requests to `100.64.0.0/10`, so raw Tailscale is not an iOS path. The
-desktop source contains an automatic secure-pairing attempt, but fresh configurations
-report no secure-pairing availability while the mode is off, and current v2 endpoint data
-do not establish a verified working path. Use a managed HTTPS endpoint whose pairing
+blocks cleartext requests to `100.64.0.0/10`, so raw Tailscale is not an iOS path. While
+secure pairing is active, the offer lists the Tailscale Serve HTTPS name first, marked
+`secure: true`; it has not been verified on a real device. Use a managed HTTPS endpoint whose pairing
 record is marked `secure: true` for remote access. Background: [`docs/adr/0001-lan-listener-for-mobile.md`](../../docs/adr/0001-lan-listener-for-mobile.md).
 
 ## Orchestrator Cloud
@@ -73,9 +72,9 @@ never sent to Orchestrator Cloud.
 | Flow | What the phone does |
 | --- | --- |
 | Sign in | The account's own sign-in, which also syncs the account's machines: Settings → Account, Sign in on an empty board, or onboarding's Sign in (an account with Cloud goes straight to the board, with no machine needed). The workspace is chosen as the desktop chooses it; a first sign-in creates one. |
-| Coding agents | Settings → Orchestrator Cloud. Claude Code: sign in on claude.com and paste back the code, or paste a `claude setup-token` / API key. Codex: ChatGPT device-code sign-in (enter the code on auth.openai.com), an API key, or `auth.json`. Cursor and OpenCode: API keys. The control plane validates each credential before storing it; nothing is kept on the phone. |
+| Coding agents | Settings → Orchestrator Cloud. Claude Code: sign in on claude.com and paste back the code, or paste a `claude setup-token` / API key. Codex: ChatGPT device-code sign-in (enter the code on auth.openai.com), an API key, or `auth.json`. Cursor and OpenCode: API keys. AGY: Google sign-in in the browser; as on the desktop, the control plane finishes it (`POST /me/providers/agy/google-sign-in`) with agy's client secret, which only it holds, so builds need none. The agents are the desktop's list (`packages/shared/cloud/agents.ts`): one the desktop adds is listed here, and a credential saved from the desktop serves the phone too. The control plane validates each credential before storing it; nothing is kept on the phone. |
 | Sessions | The local chat's own screen parts: glass header, timeline, floating composer (model, effort, approvals, Plan mode for Claude Code, photos and files uploaded with the message where the organization's plan takes attachments), the request card, banners and the "⋯" actions sheet (shell, agent terminal, project, pin, the PR on GitHub, archive or restore). Events stream from the session's event stream, with the chat-events poll behind it. Agent and Shell terminals are the local terminal's parts over single-use terminal tickets on `wss://…/terminal` (protocol 2). Opening a paused session wakes it; reading it keeps it awake. |
-| Notifications | One Notifications screen lists machine and Cloud notifications together; Cloud rows carry the cloud icon and open their session. Clearing a Cloud row hides it on the phone and marks it read (the control plane has no delete). Cloud workers waiting on you count toward the Workers badge. When the control plane supports push devices, the phone registers its Expo token with `PUT /me/push-devices/{installId}`; an older control plane answers 404 and the app keeps to the list. |
+| Notifications | One Notifications screen lists machine and Cloud notifications together; Cloud rows carry the cloud icon and open their session. Clearing a Cloud row hides it on the phone and marks it read (the control plane has no delete). Cloud workers waiting on you count toward the Workers badge. When the control plane supports push devices, the phone registers its Expo token with `PUT /me/push-devices/{installId}`; an older control plane answers 404 and the app keeps to the list. Push follows the phone's own settings (the Notifications row in the app's Settings, and the system's notification settings), not a desktop's: the desktop's Settings › Notifications switches, kinds and machines are that computer's alone, by design. Only the account's mention switches, kept by the control plane, apply to the phone too. |
 
 The code lives in `lib/cloud/` (client, state, row mapping, board actions, chat projection, event
 stream, attachments, terminal, sign-ins, notification feed), `app/cloud/` (new project, shell) and

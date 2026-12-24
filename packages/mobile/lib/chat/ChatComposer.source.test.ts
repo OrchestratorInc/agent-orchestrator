@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { space, touchTarget } from "../tokens";
 
 function source(relativePath: string): string {
 	return readFileSync(fileURLToPath(new URL(relativePath, import.meta.url)), "utf8");
@@ -25,7 +26,7 @@ describe("chat composer pill", () => {
 		const pill = composer.slice(composer.indexOf("{requestCard ?? <View style={[styles.composer"));
 		const tray = pill.indexOf("<ComposerAttachmentTray items={trayItems}");
 		expect(tray).toBeGreaterThan(0);
-		expect(tray).toBeLessThan(pill.indexOf("<TextInput"));
+		expect(tray).toBeLessThan(pill.indexOf("<ComposerField"));
 		expect(composer.indexOf("<ComposerAttachmentTray")).toBe(composer.indexOf("<ComposerAttachmentTray items={trayItems}"));
 		expect(composer).toContain("useMemo(() => composerTrayItems(attachments), [attachments])");
 	});
@@ -124,8 +125,8 @@ describe("chat composer pill", () => {
 	// The press used to tap and the landing to buzz success: two haptics for one
 	// send. The one that stays is the outcome.
 	it("fires one haptic per send, when it lands", () => {
-		expect(composer).toContain('onPress={() => void submit("send")}');
-		expect(composer).toContain('onPress={() => void submit("steer")}');
+		expect(composer).toContain('onPress={() => send("send")}');
+		expect(composer).toContain('onPress={() => send("steer")}');
 		expect(composer).not.toMatch(/haptics\.tap\(\);\s*void submit/);
 		expect(composer).not.toMatch(/haptics\.tap\(\);\s*set(Promoting|Cancelling)QueuedTurnId/);
 	});
@@ -160,16 +161,23 @@ describe("chat composer pill", () => {
 	// and that flag turns over when the keyboard has finished hiding — so the
 	// composer, and the model label above it, spent the whole closing animation one
 	// inset too low and then jumped into place at the end.
+	// The ride lives in one place (composerDock), and every docked composer
+	// takes it: New task kept an older copy and glitched as the keys came up.
 	it("rides the keyboard's own progress instead of switching inset on a flag", () => {
-		expect(composer).toContain("useReanimatedKeyboardAnimation()");
-		expect(composer).toContain("const inset = restingInset - KEYBOARD_DOCK_GAP;");
-		expect(composer).toContain("if (dockRiseOverride !== undefined) return { transform: [{ translateY: inset * dockRiseOverride }] };");
-		expect(composer).toContain("return { transform: [{ translateY: inset * keyboard.progress.value }] };");
+		const dock = source("./composerDock.ts");
+		expect(dock).toContain("useReanimatedKeyboardAnimation()");
+		expect(dock).toContain("const inset = restingInset - KEYBOARD_DOCK_GAP;");
+		expect(dock).toContain("if (override !== undefined) return { transform: [{ translateY: inset * override }] };");
+		expect(dock).toContain("return { transform: [{ translateY: inset * keyboard.progress.value }] };");
+		for (const docked of [composer, source("./ReviewerComposer.tsx"), source("../../app/spawn.tsx")]) {
+			expect(docked).toContain("useComposerDockRise(restingInset, dockRiseOverride)");
+			expect(docked).not.toContain("KEYBOARD_DOCK_GAP) *");
+		}
 	});
 	// On Android the keyboard's last stretch passes behind the navigation bar;
 	// riding it there left the dock drifting down after the keys had gone.
 	it("rests on Android as soon as the keyboard passes behind the navigation bar", () => {
-		expect(composer).toContain('if (Platform.OS === "android") return { transform: [{ translateY: Math.min(-keyboard.height.value, inset) }] };');
+		expect(source("./composerDock.ts")).toContain('if (Platform.OS === "android") return { transform: [{ translateY: Math.min(-keyboard.height.value, inset) }] };');
 		expect(composer).toContain("{ paddingBottom: restingInset }");
 		expect(composer).not.toContain("dockInset(");
 	});
@@ -203,7 +211,7 @@ describe("collapsed and expanded composer", () => {
 
 	// Moving the field between two parents would remount it and drop the keyboard.
 	it("keeps the field in one row in both shapes", () => {
-		expect(composer.match(/<TextInput\n/g)).toHaveLength(1);
+		expect(composer.match(/<ComposerField\n/g)).toHaveLength(1);
 		expect(composer.match(/\{attachMenu\}/g)).toHaveLength(1);
 		expect(composer.match(/\{roundButton\}/g)).toHaveLength(1);
 	});
@@ -249,10 +257,25 @@ describe("composer chips", () => {
 		expect(quota).toBeLessThan(at("{contextMeter ? <View"));
 	});
 
-	// Steering stays reachable from the open card. While a turn runs the field's
-	// placeholder says a message waits for it; the controls row repeats nothing.
-	it("keeps the steer action in the card, with no delivery note beside it", () => {
-		expect(composer).toContain('accessibilityLabel="Steer this turn now"');
+	// Android sends a touch only inside the parent's bounds: a chip wrapped for its
+	// shadow keeps its slop's taps only if the wrapper is a full touch target tall.
+	it("keeps an Android chip's full touch target under a capsule-sized shadow", () => {
+		expect(composer).toContain('return Platform.OS === "android" ? <View style={styles.chipTouch}><View style={styles.chipShadow} />{chip}</View> : chip;');
+		expect(composer).toContain("chipTouch: { marginVertical: -CHIP_SLOP, paddingVertical: CHIP_SLOP },");
+		expect(composer).toContain('chipShadow: { position: "absolute", top: CHIP_SLOP, left: 0, right: 0, height: CHIP_HEIGHT,');
+		// The wrapper is the capsule plus a slop above and below, and it must reach
+		// 44 points, the platforms' minimum, whatever the tokens become.
+		expect(styleRule("chip")).toContain("height: CHIP_HEIGHT,");
+		expect(composer).toContain("const CHIP_HEIGHT = space.xxxl;");
+		expect(composer).toContain("const CHIP_SLOP = (touchTarget - CHIP_HEIGHT) / 2;");
+		const chipSlop = (touchTarget - space.xxxl) / 2;
+		expect(chipSlop).toBeGreaterThan(0);
+		expect(space.xxxl + 2 * chipSlop).toBeGreaterThanOrEqual(44);
+	});
+
+	// While a turn runs the field's placeholder says a message waits for it; the
+	// controls row repeats nothing.
+	it("keeps no delivery note in the card", () => {
 		expect(composer).not.toContain("Sent after this");
 		expect(composer).not.toContain("deliveryNote");
 	});

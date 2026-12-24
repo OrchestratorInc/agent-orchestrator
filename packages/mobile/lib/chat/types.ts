@@ -25,7 +25,20 @@ export type ActivityKind =
 	| "ao_action";
 
 export type ApprovalMode = "default" | "accept-edits" | "auto" | "bypass-permissions";
-export type TurnSettings = { model?: string; reasoningEffort?: string; approvalMode?: ApprovalMode };
+export type TurnSettings = {
+	model?: string;
+	reasoningEffort?: string;
+	approvalMode?: ApprovalMode;
+	/** The agent runs the model in its fast mode, where the model offers one (`ChatModel.supportsFast`). */
+	fastMode?: boolean;
+	/**
+	 * Settings the phone does not show but must carry: the daemon replaces the
+	 * whole set on each save, so leaving them out of a save turned desktop's
+	 * Plan mode off and reset its auto-compact window.
+	 */
+	planMode?: boolean;
+	autoCompactWindow?: string;
+};
 
 export type PlanStep = { text: string; status: "pending" | "in_progress" | "completed" };
 export type ConversationPlan = {
@@ -63,10 +76,14 @@ export type ConversationTurn = {
 	plan?: ConversationPlan;
 	/** Set when the provider refused the turn for a usage limit. */
 	usageLimit?: ConversationUsageLimit;
+	/** Why a failed turn failed, when the daemon names it (`auth_required`). */
+	failureCode?: string;
 	/** The failed turn this one sends again. */
 	retryOfTurnId?: string;
 	/** A retry of this turn has been asked for, even if it has no turn yet. */
 	hasRetryAttempt?: boolean;
+	/** A queued message being steered into the running turn, until the agent answers. */
+	steering?: boolean;
 	/** The turn answers a person's prompt, not an automation's. */
 	hasHumanPrompt?: boolean;
 	hasEventPrompt?: boolean;
@@ -121,6 +138,10 @@ export type ConversationMessage = {
 	editAvailable?: boolean;
 	/** The idempotency key the sender gave a human message. */
 	clientMessageId?: string;
+	/** The user's own words AO delivered as automation (a Browser-panel note, say): still the user's message. */
+	authoredByUser?: boolean;
+	/** The user's one-click "continue" after stopping a turn. */
+	continuation?: boolean;
 	createdAt: string;
 };
 
@@ -168,6 +189,12 @@ export type ActivityDetail = {
 	parentProviderItemId?: string;
 	nestedAgent?: boolean;
 	providerToolName?: string;
+	/** ACP's own category for a built-in tool (read, search, fetch, execute, edit…). */
+	toolKind?: string;
+	/** ACP keeps a tool call's arguments here; Codex and Hermes send `arguments`. */
+	input?: unknown;
+	/** Codex records a web search as a command carrying only its query. */
+	query?: string;
 	providerTitle?: string;
 	subagentType?: string;
 	terminalId?: string;
@@ -205,12 +232,17 @@ export type ActivityDetail = {
 	targetModel?: string;
 	targetEffort?: string;
 	targetAutoCompactWindow?: string;
+	/** provider_switch: the mode the target started in, and the chat's own it restores on a switch back. */
+	permissionMode?: ApprovalMode;
+	chatPermissionMode?: ApprovalMode;
 	/** steer: the AO session that sent it, when another agent did. */
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
+	/** steer: files it brought to an AO Cloud agent. */
+	attachedFiles?: MessageFile[];
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
 	fromModel?: string;
@@ -320,12 +352,15 @@ export type ConversationSnapshot = {
 };
 
 export type ChatModel = {
+	unavailableReason?: string;
 	id: string;
 	displayName: string;
 	description?: string;
 	default: boolean;
 	efforts?: string[];
 	defaultEffort?: string;
+	/** The model has a fast mode the chat can turn on (`TurnSettings.fastMode`). */
+	supportsFast?: boolean;
 };
 export type ChatConfigChoice = {
 	value: string;
@@ -409,8 +444,4 @@ export function pendingInput(snapshot: ConversationSnapshot): ConversationActivi
 
 export function brokenMcpServers(snapshot: ConversationSnapshot): McpServer[] {
 	return (snapshot.mcpServers ?? []).filter((server) => server.status === "failed" || server.status === "cancelled");
-}
-
-export function turnForItem(snapshot: ConversationSnapshot, item: ConversationItem): ConversationTurn | undefined {
-	return item.turnId ? snapshot.turns.find((turn) => turn.id === item.turnId) : undefined;
 }

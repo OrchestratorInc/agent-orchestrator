@@ -26,6 +26,7 @@ func clientPayloadHash(msg ports.ChatUserMessage) (string, error) {
 	}
 	payload, err := json.Marshal(struct {
 		Excerpts        []ports.ChatExcerptReference `json:",omitempty"`
+		Mentioned       []domain.ProjectID           `json:",omitempty"`
 		Text            string
 		Content         []ports.ChatContent
 		Origin          domain.MessageOrigin
@@ -33,7 +34,7 @@ func clientPayloadHash(msg ports.ChatUserMessage) (string, error) {
 		AuthoredByUser  bool
 		Continuation    bool `json:",omitempty"`
 		Settings        ports.ChatTurnSettings
-	}{msg.Excerpts, msg.Text, content, normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser, msg.Continuation, msg.Settings})
+	}{msg.Excerpts, msg.MentionedProjectIDs, msg.Text, content, normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser, msg.Continuation, msg.Settings})
 	if err != nil {
 		return "", errors.Errorf("encode client message payload: %w", err)
 	}
@@ -112,14 +113,13 @@ func sentMessageReceipt(ctx context.Context, st Store, conversationID string, ms
 	return domain.ConversationTurn{}, false, nil
 }
 
-func (s *Service) sentMessageRetry(ctx context.Context, id domain.SessionID, msg ports.ChatUserMessage) (bool, error) {
+func (s *Service) sentMessageRetry(ctx context.Context, id domain.SessionID, msg ports.ChatUserMessage) (domain.ConversationTurn, bool, error) {
 	if msg.ClientMessageID == "" {
-		return false, nil
+		return domain.ConversationTurn{}, false, nil
 	}
 	conversation, err := s.store.ConversationForSession(ctx, id)
 	if err != nil {
-		return false, errors.Errorf("recover sent conversation: %w", err)
+		return domain.ConversationTurn{}, false, errors.Errorf("recover sent conversation: %w", err)
 	}
-	_, found, err := sentMessageReceipt(ctx, s.store, conversation.ID, msg, false)
-	return found, err
+	return sentMessageReceipt(ctx, s.store, conversation.ID, msg, false)
 }

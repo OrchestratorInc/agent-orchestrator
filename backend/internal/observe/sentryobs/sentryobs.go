@@ -16,7 +16,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"errors"
 	"log"
 	"net"
 	"net/http"
@@ -30,6 +29,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/getsentry/sentry-go"
 	sqlite3 "modernc.org/sqlite"
@@ -45,9 +46,8 @@ var installID atomic.Pointer[string]
 // (frontend/src/shared/sentry-config.ts installInErrorSample).
 var sampled atomic.Bool
 
-// fullRate is set for nightly builds: every install sends non-fatal errors,
-// tagged at rate 1, through the nightly key's daily rate limit
-// (frontend/src/shared/sentry-config.ts NIGHTLY_DAEMON_SENTRY_DSN).
+// fullRate: nightly and stable (and RC) installs all send non-fatal errors at
+// rate 1, within the per-install daily caps.
 var fullRate atomic.Bool
 
 // plan is the install's AO Cloud plan, as the desktop last reported it
@@ -218,9 +218,18 @@ var safeErrorCodes = map[string]struct{}{
 	"INTERNAL_ERROR":                            {},
 	"MEMORY_UNSUPPORTED":                        {},
 	"MODEL_DISCOVERY_UNAVAILABLE":               {},
+	"MODEL_EFFORT_PROBE_FAILED":                 {},
+	"MODEL_EFFORT_PROBE_UNAVAILABLE":            {},
 	"NOT_IMPLEMENTED":                           {},
 	"PROJECTS_LIST_FAILED":                      {},
 	"PROJECT_ADD_FAILED":                        {},
+	"PROJECT_REPO_ADD_FAILED":                   {},
+	"PROJECT_REPO_REMOVE_FAILED":                {},
+	"PROJECT_REPO_UPDATE_FAILED":                {},
+	"PROJECT_ROOT_CREATE_FAILED":                {},
+	"PROJECT_ROOT_UNAVAILABLE":                  {},
+	"ORCHESTRATOR_ENSURE_CHAT_FAILED":           {},
+	"ORCHESTRATOR_MODE_UNREADABLE":              {},
 	"PROJECT_CONFIG_UPDATE_FAILED":              {},
 	"PROJECT_INSTRUCTIONS_UPDATE_FAILED":        {},
 	"PROJECT_LOAD_FAILED":                       {},
@@ -229,6 +238,12 @@ var safeErrorCodes = map[string]struct{}{
 	"PROJECT_SETTINGS_UPDATE_FAILED":            {},
 	"REPORT_CREATE_FAILED":                      {},
 	"REPORT_LIST_FAILED":                        {},
+	"FOLLOW_UP_CANCEL_FAILED":                   {},
+	"FOLLOW_UP_CREATE_FAILED":                   {},
+	"FOLLOW_UP_LIST_FAILED":                     {},
+	"ROUTINE_LIST_FAILED":                       {},
+	"ROUTINE_PAUSE_FAILED":                      {},
+	"ROUTINE_UPDATE_FAILED":                     {},
 	"REVIEW_OPERATION_FAILED":                   {},
 	"CHAT_DELIVERY_FAILED":                      {},
 	"CONVERSATION_READ_FAILED":                  {},
@@ -297,6 +312,7 @@ var safeErrorCodes = map[string]struct{}{
 	"PANE_COMMAND_TIMEOUT":                {},
 	"PANE_LAYOUT_INVALID":                 {},
 	"PR_OPERATION_FAILED":                 {},
+	"PROJECT_MOVE_UNAVAILABLE":            {},
 	"PR_PREVIEW_FETCH_FAILED":             {},
 	"PUSH_REGISTER":                       {},
 	"PUSH_UNREGISTER":                     {},
@@ -306,7 +322,11 @@ var safeErrorCodes = map[string]struct{}{
 	"SESSION_FORK_FAILED":                 {},
 	"SESSION_IMPORT_RESUME_FAILED":        {},
 	"SSE_UNSUPPORTED":                     {},
+	"TASK_STATUS_UNREADABLE":              {},
+	"TASK_STATUS_UNSUPPORTED":             {},
 	"TELEMETRY_IDENTITY_NOT_PERSISTED":    {},
+	"TRANSFER_FAILED":                     {},
+	"TRANSFER_UNAVAILABLE":                {},
 }
 
 // Config configures the daemon Sentry client.
@@ -341,7 +361,7 @@ func Init(cfg Config) error {
 	}
 	release.Store(&version)
 	environment.Store(&channel)
-	fullRate.Store(channel == "nightly")
+	fullRate.Store(channel == "nightly" || channel == "stable")
 	sampled.Store(fullRate.Load() || InstallInErrorSample(cfg.InstallID))
 	if cfg.DSN == "" {
 		return nil
@@ -581,11 +601,34 @@ func safeSentryTag(key, value string) bool {
 		return ok
 	case "cause":
 		return telemetrymeta.IsSpawnFailureCause(value)
+	case "request_id":
+		return safeRequestID.MatchString(value)
+	case "exit_code":
+		// A helper's child exit code: a bare number, -1 for a signal.
+		code, err := strconv.ParseInt(value, 10, 64)
+		return err == nil && code >= -1 && code < 1<<32
 	}
 	if ok, handled := safeBackgroundTag(key, value); handled {
 		return ok
 	}
 	return false
+}
+
+// safeRequestID is the random-counter suffix of a chi request id. The
+// hostname prefix and client-supplied ids never pass.
+var safeRequestID = regexp.MustCompile(`^[A-Za-z0-9]{10}-\d{6,}$`)
+
+// RequestIDTag returns the part of a daemon request id that may be sent to
+// Sentry, or "" when the id did not come from the daemon. The desktop app tags
+// its API-error events with the same value, so the two can be linked.
+func RequestIDTag(id string) string {
+	if i := strings.LastIndexByte(id, '/'); i >= 0 {
+		id = id[i+1:]
+	}
+	if !safeRequestID.MatchString(id) {
+		return ""
+	}
+	return id
 }
 
 func safeErrorCode(code string) bool {
@@ -771,6 +814,8 @@ func capture(level sentry.Level, err error, tags map[string]string, fingerprint 
 		event.Level = level
 		if isPanic {
 			event.Exception = []sentry.Exception{{Stacktrace: siteStacktrace(site, tags["operation"])}}
+		} else if helper := (*helperError)(nil); errors.As(err, &helper) {
+			event.Exception = []sentry.Exception{{Stacktrace: helper.stack}}
 		} else {
 			event.SetException(err, 10)
 			// SetException adds a reporting-goroutine stack when no error stack exists.

@@ -1,4 +1,4 @@
-import { ChevronRight, Package } from "@/components/app-icons";
+import { ChevronLeft, ChevronRight, Package } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import type { ArtifactRow } from "../../lib/artifacts";
 import { OptionMenuItem } from "../ui/option-menu";
@@ -33,10 +33,33 @@ export function ArtifactMenuEntry({ disabled, onOpen }: { disabled?: boolean; on
 				onOpen();
 			}}
 		>
-			<Package aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+			<Package aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 			<span className="shrink-0 text-foreground">{t("artifactPicker.title")}</span>
 			<span className="min-w-0 flex-1 truncate text-muted-foreground">{t("artifactPicker.description")}</span>
-			<ChevronRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+			<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
 		</OptionMenuItem>
+	);
+}
+
+/**
+ * What the + menu shows while the artifact list loads (the first time only):
+ * the list's own Back row and a loading row, never an empty menu.
+ */
+export function ArtifactMenuLoading({ onBack }: { onBack: () => void }) {
+	const { t } = useTranslation();
+	return (
+		<>
+			<OptionMenuItem
+				className="gap-2"
+				onSelect={(event) => {
+					event.preventDefault();
+					onBack();
+				}}
+			>
+				<ChevronLeft aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+				<span className="text-foreground">{t("artifactPicker.title")}</span>
+			</OptionMenuItem>
+			<OptionMenuItem disabled>{t("common.loading")}</OptionMenuItem>
+		</>
 	);
 }

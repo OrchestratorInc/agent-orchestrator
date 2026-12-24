@@ -794,7 +794,7 @@ describe("annotation composer dictation", () => {
 		const mic = root.querySelector<HTMLButtonElement>('[data-action="dictate"]')!;
 
 		mic.click();
-		expect(electronMocks.invoke).toHaveBeenCalledWith("dictation:start", expect.any(Number));
+		expect(electronMocks.invoke).toHaveBeenCalledWith("dictation:start", expect.any(Number), { onDeviceOnly: true });
 		expect(mic.getAttribute("aria-pressed")).toBe("true");
 		emitDictation({ type: "listening" });
 		expect(mic.querySelectorAll(".dictation-bar")).toHaveLength(11);
@@ -1148,9 +1148,20 @@ describe("annotation on an agent tab's viewer", () => {
 		await vi.waitFor(() => expect(overlayRoot().querySelector(".marker")).toBeNull());
 	});
 
-	it("ends annotating when the agent's page moves to another address", () => {
-		fromViewer({ aoAnnotatePage: { url: "https://agent.example/b", title: "B" } });
+	it.each(["https://agent.example/b", "about:blank"])("ends annotating when the agent's page moves to %s", (url) => {
+		fromViewer({ aoAnnotatePage: { url, title: "B" } });
 		expect(electronMocks.send).toHaveBeenCalledWith("browser:annotation:cancel", { reason: "navigation" });
+	});
+
+	it("drops a pick asked for before annotating was turned off and on again", async () => {
+		const canvas = document.getElementById("c")!;
+		canvas.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 130, clientY: 215 }));
+		setRemoteMode(false);
+		setRemoteMode(true);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(overlayRoot().querySelector(".composer")).toBeNull();
+		canvas.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 130, clientY: 215 }));
+		await vi.waitFor(() => expect(overlayRoot().querySelector(".composer")).not.toBeNull());
 	});
 
 	it("turns down remote annotating on a viewer that cannot answer it", () => {

@@ -25,8 +25,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: mocks.workspaces }) }));
 vi.mock("../../hooks/useUsageReport", () => ({
-	useUsageReport: (days: number, offset: number, projectId?: string) => {
-		mocks.report(days, offset, projectId);
+	useUsageReport: (days: number, offset: number, projectId?: string, enabled?: boolean) => {
+		mocks.report(days, offset, projectId, enabled);
 		return { data: undefined, isLoading: false, isFetching: false, error: null, isPlaceholderData: false, refetch: mocks.reportRefetch };
 	},
 }));
@@ -65,9 +65,9 @@ vi.mock("./CloudPlanUsage", () => ({ CloudPlanUsage: () => <p>Plan usage content
 vi.mock("./CloudTokenUsage", () => ({ CloudTokenUsage: () => <p>Cloud usage content</p> }));
 vi.mock("./CloudUsageLimits", () => ({ CloudUsageLimits: () => <p>Cloud limits content</p> }));
 
-function renderView() {
+function renderView(props: Parameters<typeof UsageView>[0] = {}) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	return render(<QueryClientProvider client={client}><TooltipProvider><UsageView /></TooltipProvider></QueryClientProvider>);
+	return render(<QueryClientProvider client={client}><TooltipProvider><UsageView {...props} /></TooltipProvider></QueryClientProvider>);
 }
 
 describe("UsageView", () => {
@@ -93,44 +93,51 @@ describe("UsageView", () => {
 		const title = screen.getByRole("heading", { name: "Usage", level: 1 });
 		expect(title.closest("header")?.querySelectorAll("button")).toHaveLength(0);
 		const views = screen.getByRole("group", { name: "Usage view" });
-		expect(within(views).getAllByRole("button").map((button) => button.textContent)).toEqual(["Spend", "Limits"]);
-		expect(within(views).getByRole("button", { name: "Spend" })).toHaveAttribute("aria-pressed", "true");
-		expect(screen.getByRole("button", { name: "Filter" })).toBeInTheDocument();
-		await user.click(within(views).getByRole("button", { name: "Limits" }));
+		expect(within(views).getAllByRole("button").map((button) => button.textContent)).toEqual(["Limits", "Spend"]);
 		expect(within(views).getByRole("button", { name: "Limits" })).toHaveAttribute("aria-pressed", "true");
 		expect(screen.getByText("Limits content")).toBeInTheDocument();
+		expect(mocks.report).toHaveBeenLastCalledWith(7, 0, undefined, false);
 		// Project and period only apply to spend; refresh stays for every view.
 		expect(screen.queryByRole("button", { name: "Filter" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Previous period" })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
+		await user.click(within(views).getByRole("button", { name: "Spend" }));
+		expect(within(views).getByRole("button", { name: "Spend" })).toHaveAttribute("aria-pressed", "true");
+		expect(mocks.report).toHaveBeenLastCalledWith(7, 0, undefined, true);
+		expect(screen.getByRole("button", { name: "Filter" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Previous period" })).toBeInTheDocument();
 	});
 
 	it("filters spend by project from the Filter menu and clears it from the chip", async () => {
 		const user = userEvent.setup();
 		renderView();
-		expect(mocks.report).toHaveBeenLastCalledWith(7, 0, undefined);
+		await user.click(within(screen.getByRole("group", { name: "Usage view" })).getByRole("button", { name: "Spend" }));
+		expect(mocks.report).toHaveBeenLastCalledWith(7, 0, undefined, true);
 		await user.click(screen.getByRole("button", { name: "Filter" }));
 		await user.click(await screen.findByRole("menuitemradio", { name: "Web app" }));
-		expect(mocks.report).toHaveBeenLastCalledWith(7, 0, "web");
+		expect(mocks.report).toHaveBeenLastCalledWith(7, 0, "web", true);
 		await user.click(screen.getByRole("button", { name: "Remove filter Project: Web app" }));
-		expect(mocks.report).toHaveBeenLastCalledWith(7, 0, undefined);
+		expect(mocks.report).toHaveBeenLastCalledWith(7, 0, undefined, true);
 		expect(screen.queryByRole("button", { name: /Remove filter/ })).not.toBeInTheDocument();
 	});
 
 	it("steps the period back and forward from the toolbar", async () => {
 		const user = userEvent.setup();
 		renderView();
+		await user.click(within(screen.getByRole("group", { name: "Usage view" })).getByRole("button", { name: "Spend" }));
 		const next = screen.getByRole("button", { name: "Next period" });
 		expect(next).toBeDisabled();
 		await user.click(screen.getByRole("button", { name: "Previous period" }));
-		expect(mocks.report).toHaveBeenLastCalledWith(7, 1, undefined);
+		expect(mocks.report).toHaveBeenLastCalledWith(7, 1, undefined, true);
 		await user.click(next);
-		expect(mocks.report).toHaveBeenLastCalledWith(7, 0, undefined);
+		expect(mocks.report).toHaveBeenLastCalledWith(7, 0, undefined, true);
 	});
 
-	it("hides the project filter when there is no project to choose", () => {
+	it("hides the project filter when there is no project to choose", async () => {
 		mocks.workspaces = [];
+		const user = userEvent.setup();
 		renderView();
+		await user.click(within(screen.getByRole("group", { name: "Usage view" })).getByRole("button", { name: "Spend" }));
 		expect(screen.queryByRole("button", { name: "Filter" })).not.toBeInTheDocument();
 	});
 
@@ -151,12 +158,15 @@ describe("UsageView", () => {
 
 		await user.click(within(scope).getByRole("button", { name: "Cloud" }));
 		expect(within(scope).getByRole("button", { name: "Cloud" })).toHaveAttribute("aria-pressed", "true");
+		// Cloud has Local's views; the project filter is Local's alone.
+		const cloudViews = screen.getByRole("group", { name: "Usage view" });
+		expect(within(cloudViews).getAllByRole("button").map((button) => button.textContent)).toEqual(["Limits", "Spend"]);
+		expect(within(cloudViews).getByRole("button", { name: "Limits" })).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getByText("Cloud limits content")).toBeInTheDocument();
+		await user.click(within(cloudViews).getByRole("button", { name: "Spend" }));
 		expect(screen.getByText("Cloud usage content")).toBeInTheDocument();
 		expect(screen.getByText("Usage nudge content")).toBeInTheDocument();
 		expect(mocks.cloudUsage).toHaveBeenLastCalledWith(7, 0, true);
-		// Cloud has Local's views; the project filter is Local's alone.
-		const cloudViews = screen.getByRole("group", { name: "Usage view" });
-		expect(within(cloudViews).getAllByRole("button").map((button) => button.textContent)).toEqual(["Spend", "Limits"]);
 		expect(screen.queryByRole("button", { name: "Filter" })).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Previous period" }));
 		expect(mocks.cloudUsage).toHaveBeenLastCalledWith(7, 1, true);
@@ -172,7 +182,6 @@ describe("UsageView", () => {
 		mocks.cloudAvailable = true;
 		const user = userEvent.setup();
 		renderView();
-		await user.click(screen.getByRole("button", { name: "Limits" }));
 		expect(screen.getByText("Limits content")).toBeInTheDocument();
 		expect(screen.queryByText("Cloud limits content")).not.toBeInTheDocument();
 		expect(mocks.cloudEnabled.every((enabled) => !enabled)).toBe(true);
@@ -195,9 +204,6 @@ describe("UsageView", () => {
 		const user = userEvent.setup();
 		renderView();
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
-		expect(screen.getByText("Cloud usage content")).toBeInTheDocument();
-		expect(screen.queryByText("Cloud limits content")).not.toBeInTheDocument();
-		await user.click(within(screen.getByRole("group", { name: "Usage view" })).getByRole("button", { name: "Limits" }));
 		expect(screen.getByText("Cloud limits content")).toBeInTheDocument();
 		expect(screen.queryByText("Cloud usage content")).not.toBeInTheDocument();
 		expect(screen.queryByText("Limits content")).not.toBeInTheDocument();
@@ -215,7 +221,6 @@ describe("UsageView", () => {
 		const user = userEvent.setup();
 		renderView();
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
-		await user.click(within(screen.getByRole("group", { name: "Usage view" })).getByRole("button", { name: "Limits" }));
 		expect(screen.getByText("Limits aren't available")).toBeInTheDocument();
 		expect(screen.queryByText("Cloud limits content")).not.toBeInTheDocument();
 	});
@@ -234,19 +239,40 @@ describe("UsageView", () => {
 		expect(mocks.cloudRefetch).not.toHaveBeenCalled();
 	});
 
-	it("gives AO Cloud plan usage its own view next to Spend and Limits, and falls back to Spend in Local", async () => {
+	it("opens on Cloud > AO Cloud when asked (a nudge's See usage)", () => {
+		mocks.planAvailable = true;
+		mocks.cloudAvailable = true;
+		renderView({ initialScope: "cloud", initialView: "aoCloud" });
+		expect(screen.getByRole("button", { name: "Cloud" })).toHaveAttribute("aria-pressed", "true");
+		expect(within(screen.getByRole("group", { name: "Usage view" })).getByRole("button", { name: "AO Cloud" })).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getByText("Plan usage content")).toBeInTheDocument();
+	});
+
+	it("opens on Cloud for AO Cloud when no scope is given, and keeps an explicit scope", () => {
+		mocks.planAvailable = true;
+		mocks.cloudAvailable = true;
+		const view = renderView({ initialView: "aoCloud" });
+		expect(screen.getByRole("button", { name: "Cloud" })).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getByText("Plan usage content")).toBeInTheDocument();
+		view.unmount();
+		renderView({ initialScope: "local", initialView: "aoCloud" });
+		expect(screen.getByRole("button", { name: "Local" })).toHaveAttribute("aria-pressed", "true");
+		expect(screen.queryByText("Plan usage content")).not.toBeInTheDocument();
+	});
+
+	it("gives AO Cloud plan usage its own view next to Limits and Spend, and falls back to Limits in Local", async () => {
 		mocks.planAvailable = true;
 		mocks.cloudAvailable = true;
 		const user = userEvent.setup();
 		renderView();
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
 		const views = screen.getByRole("group", { name: "Usage view" });
-		expect(within(views).getAllByRole("button").map((button) => button.textContent)).toEqual(["Spend", "Limits", "AO Cloud"]);
+		expect(within(views).getAllByRole("button").map((button) => button.textContent)).toEqual(["Limits", "Spend", "AO Cloud"]);
 		await user.click(within(views).getByRole("button", { name: "AO Cloud" }));
 		expect(screen.getByText("Plan usage content")).toBeInTheDocument();
-		expect(screen.queryByText("Cloud usage content")).not.toBeInTheDocument();
+		expect(screen.queryByText("Cloud limits content")).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Local" }));
-		expect(within(screen.getByRole("group", { name: "Usage view" })).getByRole("button", { name: "Spend" })).toHaveAttribute("aria-pressed", "true");
+		expect(within(screen.getByRole("group", { name: "Usage view" })).getByRole("button", { name: "Limits" })).toHaveAttribute("aria-pressed", "true");
 		expect(screen.queryByText("Plan usage content")).not.toBeInTheDocument();
 	});
 
@@ -257,7 +283,6 @@ describe("UsageView", () => {
 		const user = userEvent.setup();
 		renderView();
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
-		await user.click(within(screen.getByRole("group", { name: "Usage view" })).getByRole("button", { name: "Limits" }));
 		await user.click(screen.getByRole("button", { name: "Refresh" }));
 		expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
 		answer();

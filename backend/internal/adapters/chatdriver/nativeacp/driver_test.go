@@ -10,6 +10,7 @@ import (
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -41,7 +42,8 @@ func TestBindingLaunchesExactUserInstalledBinary(t *testing.T) {
 	type contextKey struct{}
 	launchCtx := context.WithValue(context.Background(), contextKey{}, "launch-context")
 	cfg := buildConfig(fakePlugin{binary: userBinary, status: ports.AgentAuthStatusAuthorized}, Config{
-		Harness: domain.HarnessOpenCode,
+		Harness:        domain.HarnessOpenCode,
+		FixedAgentMode: true,
 		Configure: func(ctx context.Context, in acpdriver.LaunchConfig) ([]string, map[string]string, error) {
 			if ctx.Value(contextKey{}) != "launch-context" {
 				t.Fatal("Configure did not receive the launch context")
@@ -51,6 +53,9 @@ func TestBindingLaunchesExactUserInstalledBinary(t *testing.T) {
 		},
 	}, nil)
 
+	if !cfg.FixedAgentMode {
+		t.Fatal("native binding dropped fixed-agent policy")
+	}
 	if err := cfg.Probe(context.Background()); err != nil {
 		t.Fatalf("Probe: %v", err)
 	}
@@ -134,6 +139,28 @@ func TestBindingMapsPluginDiscoveryAndAuth(t *testing.T) {
 			t.Fatalf("Probe: %v", err)
 		}
 	})
+}
+
+func TestBindingForwardsBackgroundTaskControl(t *testing.T) {
+	stopped := errors.New("stopped by the provider")
+	cfg := buildConfig(fakePlugin{}, Config{
+		Harness: domain.HarnessGrok,
+		BackgroundTasks: func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
+			return []ports.ChatBackgroundTask{{ID: "dev"}}, nil
+		},
+		StopBackgroundTask: func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) error {
+			return stopped
+		},
+	}, nil)
+	if cfg.BackgroundTasks == nil || cfg.StopBackgroundTask == nil {
+		t.Fatal("native binding dropped the background task hooks")
+	}
+	if tasks, _ := cfg.BackgroundTasks(context.Background(), nil, "s"); len(tasks) != 1 || tasks[0].ID != "dev" {
+		t.Fatalf("tasks = %+v", tasks)
+	}
+	if err := cfg.StopBackgroundTask(context.Background(), nil, "s", "dev"); !errors.Is(err, stopped) {
+		t.Fatalf("stop = %v", err)
+	}
 }
 
 func TestBindingForwardsSessionMetadata(t *testing.T) {
@@ -222,5 +249,37 @@ func TestBindingPreservesContextualEnvironmentValidation(t *testing.T) {
 	}
 	if err := validator.ValidateEnvironment(context.Background(), map[string]string{"CONFIG": "/project/config.yaml"}); err != nil {
 		t.Fatalf("project config rejected: %v", err)
+	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	err := buildConfig(fakePlugin{}, Config{}, nil).Probe(t.Context())
+	if !errors.Is(err, ports.ErrChatDriverUnavailable) {
+		t.Fatalf("error = %v, want wrapped cause", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/nativeacp")
+}
+
+// Background calls (task naming) ask for a text-only turn. A binding that can't
+// remove its provider's native tools must refuse them before the provider runs,
+// and still launch ordinary turns unchanged.
+func TestRefuseDisabledToolsRefusesTextOnlyLaunches(t *testing.T) {
+	calls := 0
+	configure := RefuseDisabledTools("Lab ACP", func(context.Context, acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+		calls++
+		return []string{"acp"}, map[string]string{"K": "v"}, nil
+	})
+
+	_, _, err := configure(context.Background(), acpdriver.LaunchConfig{DisableTools: true})
+	if !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
+		t.Fatalf("err = %v, want ErrChatCapabilityUnavailable", err)
+	}
+	if calls != 0 {
+		t.Fatalf("configure ran %d times for a refused launch", calls)
+	}
+
+	args, env, err := configure(context.Background(), acpdriver.LaunchConfig{})
+	if err != nil || !reflect.DeepEqual(args, []string{"acp"}) || env["K"] != "v" || calls != 1 {
+		t.Fatalf("ordinary launch: args=%v env=%v err=%v calls=%d", args, env, err, calls)
 	}
 }
