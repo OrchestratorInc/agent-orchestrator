@@ -22,6 +22,7 @@ type storedDevice struct {
 	Name     string `json:"name"`
 	Platform string `json:"platform"`
 	Version  string `json:"version,omitempty"`
+	Physical bool   `json:"physical,omitempty"`
 }
 
 type storedLease struct {
@@ -55,11 +56,11 @@ type storedParked struct {
 }
 
 func toStored(d ports.DeviceInfo) storedDevice {
-	return storedDevice{ID: d.ID, Name: d.Name, Platform: string(d.Platform), Version: d.Version}
+	return storedDevice{ID: d.ID, Name: d.Name, Platform: string(d.Platform), Version: d.Version, Physical: d.Physical}
 }
 
 func fromStored(d storedDevice) ports.DeviceInfo {
-	return ports.DeviceInfo{ID: d.ID, Name: d.Name, Platform: ports.DevicePlatform(d.Platform), Version: d.Version}
+	return ports.DeviceInfo{ID: d.ID, Name: d.Name, Platform: ports.DevicePlatform(d.Platform), Version: d.Version, Physical: d.Physical}
 }
 
 func leasesPath(dataDir string) string { return filepath.Join(dataDir, "devices", "leases.json") }
