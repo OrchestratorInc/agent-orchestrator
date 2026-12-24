@@ -181,7 +181,15 @@ func (s *Service) planWorkspaceMove(ctx context.Context, rec domain.SessionRecor
 		return nil, "", s.moveAPIError(ctx, sessionmove.ErrDetachedHead)
 	}
 	inEachRepository(len(planned), func(i int) {
-		if repo := planned[i]; repo.worktree != "" && !repo.changed() {
+		repo := planned[i]
+		if branch == repo.state.DefaultBranch {
+			failures[i] = apierr.Conflict("MOVE_DEFAULT_BRANCH", fmt.Sprintf("The move would continue on %s, the repository's default branch. Put the session's work on another branch, then try again.", branch), nil)
+			return
+		}
+		if repo.worktree == "" || repo.changed() {
+			return
+		}
+		if failures[i] = sessionmove.RefuseUnpushedBranch(ctx, repo.worktree, branch); failures[i] == nil {
 			failures[i] = sessionmove.RefuseOriginAhead(ctx, repo.worktree, branch, repo.tip)
 		}
 	})

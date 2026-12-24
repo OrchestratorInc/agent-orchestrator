@@ -332,7 +332,7 @@ it("keeps the agent here stopped while Cloud does not answer, and Try again fini
 });
 
 it.each([
-	["a repository's work is on a branch that is not checked out", () => { daemon.preview = { error: { code: "MOVE_WRONG_BRANCH", message: "acme/docs: raw", details: { branch: "ao/work", repository: "github.com/acme/docs" } } }; }, "acme/docs: The session's branch ao/work has commits that aren't on GitHub, and it isn't checked out, so the move would leave them behind. Switch back to it or push it, then try again."],
+	["a repository's work is on a branch that is not checked out", () => { daemon.preview = { error: { code: "MOVE_WRONG_BRANCH", message: "acme/docs: raw", details: { branch: "ao/work", repository: "github.com/acme/docs" } } }; }, "acme/docs: The branch ao/work has commits that aren't on GitHub, and it isn't checked out, so the move would leave them behind. Switch to it or push it, then try again."],
 	["the worktree cannot move", () => { daemon.preview = { error: { code: "MOVE_LFS", message: "The move includes Git LFS files, which cannot move yet." } }; }, "The move includes Git LFS files, which cannot move yet."],
 	["AO Cloud cannot start a session on a branch", () => { cloud.features = []; }, "Needs a newer Orchestrator Cloud."],
 	["no Cloud project has the repository and it is not on GitHub", () => { daemon.repo = "https://gitlab.com/acme/app"; }, "Orchestrator Cloud has no project for this repository."],

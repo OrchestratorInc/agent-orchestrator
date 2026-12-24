@@ -15,7 +15,7 @@ var (
 	ErrRootCommits = errors.New("the workspace folder has commits of this session")
 )
 
-// UnpushedBranchError refuses a move that would leave commits behind on the session's branch.
+// UnpushedBranchError refuses a move that would leave commits behind on a branch.
 type UnpushedBranchError struct{ Branch string }
 
 func (e *UnpushedBranchError) Error() string {

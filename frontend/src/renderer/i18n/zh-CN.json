@@ -7583,7 +7583,7 @@
 	"bots.setup.hello": "你好，我是 {{name}}。",
 	"bots.setup.clone.hostCredentialsHint": "私有仓库会使用 {{host}} 上已为 Git 配置的凭据。",
 	"move.originAuthOnHost": "origin 拒绝了 {{host}} 的 Git 凭据。请确认可以在 {{host}} 上 fetch 和 push 该仓库，然后重试。",
-	"move.unpushedSessionBranch": "会话的分支 {{branch}} 有尚未推送到 GitHub 的提交，但当前未检出该分支，移动会将这些提交留在原处。请切换回该分支或将其推送，然后重试。",
+	"move.unpushedBranch": "分支 {{branch}} 有尚未推送到 GitHub 的提交，但当前未检出该分支，移动会将这些提交留在原处。请切换到该分支或将其推送，然后重试。",
 	"move.hostNoAnswer": "{{host}} 没有响应，因此结果未知。请先检查会话，再重试。",
 	"artifactComments.deleteThreadTitle": "删除这个讨论？",
 	"artifactComments.deleteThreadDescription_one": "其 {{count}} 条回复也会被删除。此操作无法撤销。",

@@ -84,7 +84,7 @@ export function useSessionMove(session: WorkspaceSession) {
 	const sourceErrorText = (code: string | undefined, message: string, details?: Record<string, unknown>): string => {
 		if (code === MOVE_ORIGIN_AUTH && hostLabel) return t("move.originAuthOnHost", { host: hostLabel });
 		if (code !== MOVE_WRONG_BRANCH || typeof details?.branch !== "string") return message;
-		const text = t("move.unpushedSessionBranch", { branch: details.branch });
+		const text = t("move.unpushedBranch", { branch: details.branch });
 		return typeof details.repository === "string" ? `${details.repository.split("/").slice(1).join("/")}: ${text}` : text;
 	};
 	const [step, setStep] = useState<MoveStep>();

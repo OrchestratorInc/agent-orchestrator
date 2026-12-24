@@ -7601,7 +7601,7 @@
 	"bots.setup.hello": "Hallo, ich bin {{name}}.",
 	"bots.setup.clone.hostCredentialsHint": "Private Repositorys verwenden die Git-Zugangsdaten, die bereits auf {{host}} eingerichtet sind.",
 	"move.originAuthOnHost": "Origin hat die Git-Zugangsdaten von {{host}} abgelehnt. Prüfe, ob du das Repository auf {{host}} abrufen und pushen kannst, und versuche es dann erneut.",
-	"move.unpushedSessionBranch": "Der Branch der Sitzung, {{branch}}, enthält Commits, die nicht auf GitHub sind, und ist nicht ausgecheckt. Beim Verschieben blieben sie zurück. Wechsle zu ihm zurück oder pushe ihn und versuche es dann erneut.",
+	"move.unpushedBranch": "Der Branch {{branch}} enthält Commits, die nicht auf GitHub sind, und ist nicht ausgecheckt. Beim Verschieben blieben sie zurück. Wechsle zu ihm oder pushe ihn und versuche es dann erneut.",
 	"move.hostNoAnswer": "{{host}} hat nicht geantwortet, daher ist das Ergebnis unbekannt. Prüfe die Sitzung, bevor du es erneut versuchst.",
 	"artifactComments.deleteThreadTitle": "Diesen Thread löschen?",
 	"artifactComments.deleteThreadDescription_one": "Seine {{count}} Antwort wird auch gelöscht. Das kann nicht rückgängig gemacht werden.",
