@@ -2,6 +2,7 @@ import type { MoveArtifactsProgress } from "../../shared/cloud-move-artifacts";
 import { apiErrorException } from "./api-error-exception";
 import { aoBridge } from "./bridge";
 import type { clientForSessionHost } from "./host-clients";
+import type { MoveLocalFileChoice } from "./move-local-files";
 import type { MoveDeps, MoveHereDeps } from "./move-session";
 
 interface Target {
@@ -23,12 +24,17 @@ async function withProgress<T>(onProgress: Target["onProgress"], run: (requestId
 	}
 }
 
-/** Copies a session's artifact files from this computer to Orchestrator Cloud (MoveDeps.uploadArtifacts). */
-export function artifactUploader({ daemon, sessionId, onProgress, ...target }: Target & { daemon: ReturnType<typeof clientForSessionHost>; sessionId: string }): NonNullable<MoveDeps["uploadArtifacts"]> {
+/**
+ * Copies a session's artifact files from this computer to Orchestrator Cloud
+ * (MoveDeps.uploadArtifacts), with the files from outside its worktree the
+ * person chose, as registered artifacts under local-files/.
+ */
+export function artifactUploader({ daemon, sessionId, onProgress, localFiles = [], ...target }: Target & { daemon: ReturnType<typeof clientForSessionHost>; sessionId: string; localFiles?: readonly MoveLocalFileChoice[] }): NonNullable<MoveDeps["uploadArtifacts"]> {
 	return async (importId) => {
 		const { data, error } = await daemon.GET("/api/v1/sessions/{sessionId}/move/artifacts", { params: { path: { sessionId } } });
 		if (!data) throw apiErrorException(error, "Could not list the session's artifact files");
-		return withProgress(onProgress, (requestId) => aoBridge.cloudMove.uploadArtifacts({ ...target, requestId, sessionId, importId, files: data.files }));
+		const local = localFiles.map((file) => ({ path: file.artifactPath, size: file.size, registered: true, localPath: file.path }));
+		return withProgress(onProgress, (requestId) => aoBridge.cloudMove.uploadArtifacts({ ...target, requestId, sessionId, importId, files: [...data.files, ...local] }));
 	};
 }
 

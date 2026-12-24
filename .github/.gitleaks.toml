@@ -253,4 +253,11 @@ title = "gitleaks config"
         # (backend/internal/cli/render_images_test.go), split in #8550;
         # this #6378 merge of main from before that split still carries it.
         "fc3d1db67f311a03187807b4f4a7f15601f06144",
+        # Fake private-key fixtures in the move local-files secret tests
+        # (backend/internal/sessionmove/localfiles_test.go,
+        # frontend/src/main/cloud-move-artifacts.test.ts), replaced with a
+        # built header and the FAKE placeholder; these two PR commits still
+        # carry the literals.
+        "71fe476f8576b60821e0e612fb7e486f4ee68e5c",
+        "1e12ccaa2259dfcc1bceb237adb9700ed1846734",
     ]
