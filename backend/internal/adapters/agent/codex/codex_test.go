@@ -154,6 +154,82 @@ func TestNativeConversationExistsRequiresActivePersistedCodexRollout(t *testing.
 	}
 }
 
+func TestNativeConversationExistsSkipsUnreadableSiblingFolder(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires POSIX permissions and a non-root user")
+	}
+	p := &Plugin{}
+	id := "019fc430-1234-7abc-8def-0123456789ab"
+	codexHome := t.TempDir()
+	env := map[string]string{"CODEX_HOME": codexHome}
+	sessions := filepath.Join(codexHome, "sessions")
+	denied := filepath.Join(sessions, "2026", "01")
+	if err := os.MkdirAll(denied, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(denied, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(denied, 0o755) })
+
+	exists, err := p.NativeConversationExists(context.Background(), ports.SessionRef{}, id, env)
+	if err == nil || exists {
+		t.Fatalf("inconclusive scan: exists=%v err=%v", exists, err)
+	}
+
+	readable := filepath.Join(sessions, "2026", "08", "08")
+	if err := os.MkdirAll(readable, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rollout := filepath.Join(readable, "rollout-2026-08-08T10-00-00-"+id+".jsonl")
+	if err := os.WriteFile(rollout, []byte("{\"type\":\"session_meta\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exists, err = p.NativeConversationExists(context.Background(), ports.SessionRef{}, id, env)
+	if err != nil || !exists {
+		t.Fatalf("positive match past unreadable folder: exists=%v err=%v", exists, err)
+	}
+}
+
+func TestNativeConversationExistsLinkedSessionsWithUnreadableSubfolder(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires POSIX permissions and a non-root user")
+	}
+	p := &Plugin{}
+	id := "019fc430-1234-7abc-8def-0123456789ab"
+	shared := t.TempDir()
+	denied := filepath.Join(shared, "sessions", "2026", "01")
+	if err := os.MkdirAll(denied, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(denied, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(denied, 0o755) })
+	account := t.TempDir()
+	if err := os.Symlink(filepath.Join(shared, "sessions"), filepath.Join(account, "sessions")); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"CODEX_HOME": account}
+
+	exists, err := p.NativeConversationExists(context.Background(), ports.SessionRef{}, id, env)
+	if err == nil || exists {
+		t.Fatalf("no match past unreadable folder: exists=%v err=%v; want inconclusive error", exists, err)
+	}
+
+	readable := filepath.Join(shared, "sessions", "2026", "10", "17")
+	if err := os.MkdirAll(readable, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(readable, "rollout-2026-10-17T02-00-00-"+id+".jsonl"), []byte("{\"type\":\"session_meta\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exists, err = p.NativeConversationExists(context.Background(), ports.SessionRef{}, id, env)
+	if err != nil || !exists {
+		t.Fatalf("rollout past unreadable folder via linked sessions: exists=%v err=%v", exists, err)
+	}
+}
+
 // canonicalTempDir returns a t.TempDir() with symlinks resolved so the
 // workspace trust flag collapses to a single predictable entry (macOS TempDir
 // lives under a /var -> /private/var symlink).
@@ -1287,80 +1363,4 @@ func TestAuthStatusUsesCustomModelProviderKey(t *testing.T) {
 func TestErrorOriginStack(t *testing.T) {
 	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
 	errorstest.RequireOriginStack(t, err, "adapters/agent/codex")
-}
-
-func TestNativeConversationExistsSkipsUnreadableSiblingFolder(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("requires POSIX permissions and a non-root user")
-	}
-	p := &Plugin{}
-	id := "019fc430-1234-7abc-8def-0123456789ab"
-	codexHome := t.TempDir()
-	env := map[string]string{"CODEX_HOME": codexHome}
-	sessions := filepath.Join(codexHome, "sessions")
-	denied := filepath.Join(sessions, "2026", "01")
-	if err := os.MkdirAll(denied, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(denied, 0o000); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(denied, 0o755) })
-
-	exists, err := p.NativeConversationExists(context.Background(), ports.SessionRef{}, id, env)
-	if err == nil || exists {
-		t.Fatalf("inconclusive scan: exists=%v err=%v", exists, err)
-	}
-
-	readable := filepath.Join(sessions, "2026", "08", "08")
-	if err := os.MkdirAll(readable, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	rollout := filepath.Join(readable, "rollout-2026-08-08T10-00-00-"+id+".jsonl")
-	if err := os.WriteFile(rollout, []byte("{\"type\":\"session_meta\"}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	exists, err = p.NativeConversationExists(context.Background(), ports.SessionRef{}, id, env)
-	if err != nil || !exists {
-		t.Fatalf("positive match past unreadable folder: exists=%v err=%v", exists, err)
-	}
-}
-
-func TestNativeConversationExistsLinkedSessionsWithUnreadableSubfolder(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("requires POSIX permissions and a non-root user")
-	}
-	p := &Plugin{}
-	id := "019fc430-1234-7abc-8def-0123456789ab"
-	shared := t.TempDir()
-	denied := filepath.Join(shared, "sessions", "2026", "01")
-	if err := os.MkdirAll(denied, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(denied, 0o000); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(denied, 0o755) })
-	account := t.TempDir()
-	if err := os.Symlink(filepath.Join(shared, "sessions"), filepath.Join(account, "sessions")); err != nil {
-		t.Fatal(err)
-	}
-	env := map[string]string{"CODEX_HOME": account}
-
-	exists, err := p.NativeConversationExists(context.Background(), ports.SessionRef{}, id, env)
-	if err == nil || exists {
-		t.Fatalf("no match past unreadable folder: exists=%v err=%v; want inconclusive error", exists, err)
-	}
-
-	readable := filepath.Join(shared, "sessions", "2026", "10", "17")
-	if err := os.MkdirAll(readable, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(readable, "rollout-2026-10-17T02-00-00-"+id+".jsonl"), []byte("{\"type\":\"session_meta\"}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	exists, err = p.NativeConversationExists(context.Background(), ports.SessionRef{}, id, env)
-	if err != nil || !exists {
-		t.Fatalf("rollout past unreadable folder via linked sessions: exists=%v err=%v", exists, err)
-	}
 }
