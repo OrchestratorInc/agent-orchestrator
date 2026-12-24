@@ -563,6 +563,7 @@ export const ChatComposer = memo(function ChatComposer({
 	unsentContextLabel,
 	onUnsentChange,
 	queuedDock,
+	onFloatingStackResize,
 	onCompact,
 	compacting,
 	compactUnavailable,
@@ -787,6 +788,8 @@ export const ChatComposer = memo(function ChatComposer({
 	onUnsentChange?: () => void;
 	/** Queued messages rendered above the composer. */
 	queuedDock?: ReactNode;
+	/** Told, before paint, when the boxes floating over the transcript change height. */
+	onFloatingStackResize?: () => void;
 	/** Run AO's built-in `/compact` command instead of sending it to the agent. */
 	onCompact?: () => void | Promise<unknown>;
 	/** The provider is already compacting this conversation. */
@@ -4134,6 +4137,8 @@ export const ChatComposer = memo(function ChatComposer({
 	}, [suggestMenuOpen]);
 
 	const floatingStackRef = useRef<HTMLDivElement>(null);
+	const onFloatingStackResizeRef = useRef(onFloatingStackResize);
+	onFloatingStackResizeRef.current = onFloatingStackResize;
 	useLayoutEffect(() => {
 		const stack = floatingStackRef.current;
 		if (!stack) return;
@@ -4143,9 +4148,11 @@ export const ChatComposer = memo(function ChatComposer({
 		const applyHeight = (rawHeight: number) => {
 			const h = Math.ceil(rawHeight);
 			if (h === lastHeight) return;
+			const resized = lastHeight >= 0;
 			lastHeight = h;
 			if (h > 0) placement.style.setProperty("--composer-float-height", `${h}px`);
 			else placement.style.removeProperty("--composer-float-height");
+			if (resized) onFloatingStackResizeRef.current?.();
 		};
 		const sync = () => applyHeight(stack.getBoundingClientRect().height);
 		sync();

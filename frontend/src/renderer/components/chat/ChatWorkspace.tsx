@@ -2225,6 +2225,8 @@ function ChatWorkspaceContent({
 	const navigateToAnnotation = useCallback((annotation: { text: string; snapshot?: ChatExcerptSnapshot; messageId?: string; revision?: number; activitySequence?: number }) => {
 		annotationNavigationRef.current?.(annotation);
 	}, []);
+	const composerReserveRef = useRef<(() => void) | null>(null);
+	const followComposerReserve = useCallback(() => composerReserveRef.current?.(), []);
 	// This content remounts per session (it is keyed by the draft scope), so a
 	// request still held after it applied would apply again to the next chat.
 	useEffect(() => {
@@ -3211,6 +3213,7 @@ function ChatWorkspaceContent({
 									hideWakeTurns={sessionRole === "orchestrator" && orchestratorV2}
 									wakeTurnIds={wakeTurnIds}
 									annotationNavigationRef={annotationNavigationRef}
+									composerReserveRef={composerReserveRef}
 									key={draftScopeKey}
 									snapshot={timelineSnapshot}
 									controllerStopped={controllerStopped}
@@ -3375,6 +3378,7 @@ function ChatWorkspaceContent({
 										focusRef={composerFocusRef}
 										key={`${draftScopeKey}:${draftPersistenceAvailable ? "saved" : "memory"}:${queueEdit ? `${queueEdit.turnId}:${queueEdit.ownerId ?? queueEdit.expectedRevision ?? "legacy"}` : "composer"}`}
 										queuedDock={composerQueuedDock}
+										onFloatingStackResize={followComposerReserve}
 										approval={composerApproval}
 										elicitation={composerElicitation}
 										onSend={handleComposerSend}
@@ -4492,6 +4496,7 @@ export function Timeline({
 	onAnnotationsChange,
 	onForeignAnnotation,
 	annotationNavigationRef,
+	composerReserveRef,
 	snapshot: sourceSnapshot,
 	assetBaseUrl,
 	remoteHost,
@@ -4563,6 +4568,8 @@ export function Timeline({
 	/** Handles annotations whose source is another conversation. */
 	onForeignAnnotation?: (annotation: { text: string; snapshot?: ChatExcerptSnapshot; messageId?: string; revision?: number; conversationId?: string }) => void;
 	annotationNavigationRef: MutableRefObject<((annotation: { text: string; snapshot?: ChatExcerptSnapshot; messageId?: string; revision?: number; activitySequence?: number }) => void) | null>;
+	/** Filled with what keeps the end in view when the boxes over the composer change height. */
+	composerReserveRef?: MutableRefObject<(() => void) | null>;
 	snapshot: ConversationSnapshot;
 	assetBaseUrl?: string;
 	remoteHost?: boolean;
@@ -6677,6 +6684,18 @@ export function Timeline({
 		viewportResize.current = undefined;
 		updateScrollbar();
 	}, [virtualized, virtualizer, syncPromptSpacer, followOrSnapToEnd, markWritten, updateScrollbar]);
+
+	// The boxes over the composer resized the transcript's reserve: snap a reader at the end now, as for a viewport resize.
+	useLayoutEffect(() => {
+		if (!composerReserveRef) return;
+		composerReserveRef.current = () => {
+			const node = scroller.current;
+			if (!node || !pinnedRef.current || !initialLayoutDone.current || viewportResize.current || notRendered(node)) return;
+			viewportResize.current = {};
+			restoreViewportResize();
+		};
+		return () => { composerReserveRef.current = null; };
+	}, [composerReserveRef, restoreViewportResize]);
 
 	// Streamed text grows the content without a new sequence. While following, let
 	// the reply fill the prompt spacer first (the view holds still), then follow the
