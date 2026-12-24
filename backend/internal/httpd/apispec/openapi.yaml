@@ -31939,6 +31939,7 @@ components:
           - open-interpreter
           - tau
           - perplexity
+          - freebuff
           - fake
           type: string
         approvalMode:
@@ -33440,6 +33441,7 @@ components:
           - open-interpreter
           - tau
           - perplexity
+          - freebuff
           - cloudflared
           - cua-driver
           type: string
@@ -40027,6 +40029,7 @@ components:
           - open-interpreter
           - tau
           - perplexity
+          - freebuff
           type: string
         isolation:
           enum:
