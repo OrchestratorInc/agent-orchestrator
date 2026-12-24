@@ -60,7 +60,7 @@ export function ThisComputerAccess() {
 	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
 	const accountHostsKey = ["account-remote-hosts", cloudBaseUrl] as const;
 	const [pending, setPending] = useState<DeviceAccess | null>(null);
-	const [needsConnector, setNeedsConnector] = useState(false);
+	const [needsConnector, setNeedsConnector] = useState<DeviceAccess | null>(null);
 	const [error, setError] = useState("");
 	const [cloudAccessPending, setCloudAccessPending] = useState<CloudAccessLevel | null>(null);
 	const [cloudAccessError, setCloudAccessError] = useState("");
@@ -94,7 +94,7 @@ export function ThisComputerAccess() {
 	const loaded = current !== undefined && accountHosts.data !== undefined;
 	const loadError = [status.error, accountHosts.error].find((cause) => cause instanceof Error)?.message ?? "";
 
-	const turnOn = async () => {
+	const turnOn = async (level: DeviceAccess) => {
 		const before = await fetchMobileStatus();
 		// Only a listing this turn-on added is taken back when it fails: one Connect Mobile or an earlier turn-on made stays.
 		let hostId = "";
@@ -126,7 +126,7 @@ export function ThisComputerAccess() {
 			if (access.error) throw apiErrorException(access.error);
 			const ready = await waitForTunnel(t("remote.shareThisComputerTimeout"));
 			if (!ready) {
-				setNeedsConnector(true);
+				setNeedsConnector(level);
 				return;
 			}
 			// No fixed address: listed at the quick tunnel's, as before fixed addresses.
@@ -153,13 +153,13 @@ export function ThisComputerAccess() {
 	const change = (next: DeviceAccess) => {
 		if (!current) return;
 		setPending(next);
-		setNeedsConnector(false);
+		setNeedsConnector(null);
 		setError("");
 		setCloudAccessError("");
 		const apply = async () => {
 			if (next === "off") return turnOff(current.hostId ?? "");
 			await setViewOnly(next === "view");
-			if (!on) await turnOn();
+			if (!on) await turnOn(next);
 		};
 		void apply()
 			.catch((cause: unknown) => setError(cause instanceof Error && cause.message ? cause.message : t("remote.shareThisComputerFailed")))
@@ -253,7 +253,7 @@ export function ThisComputerAccess() {
 						{needsConnector ? (
 							<>
 								<span className="mt-1 block">{t("remote.shareThisComputerNeedsCloudflared")}</span>
-								<InstallCloudflared onInstalled={() => change(current?.viewOnly ? "view" : "full")} />
+								<InstallCloudflared onInstalled={() => change(needsConnector)} />
 							</>
 						) : null}
 						{shownError ? <span className="mt-1 block text-error" role="alert">{shownError}</span> : null}
