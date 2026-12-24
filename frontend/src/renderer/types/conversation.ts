@@ -719,6 +719,8 @@ export interface SystemEventDetail {
 		| "account.limit_handoff"
 		/** A Cloud turn ran a weaker approval mode than it asked for, which its model does not offer; the summary says which. */
 		| "approval_mode.substituted"
+		/** A Cloud turn replaced its agent's damaged conversation with one started from the chat's history; the summary says so. */
+		| "conversation.recovered"
 		/** A Cloud session started on its agent's default because the account cannot run the project's model; the summary says which. */
 		| "session.model_unavailable"
 		/** Orchestrator V2: the orchestrator's tell, or a "While you were away" digest, for the user. */

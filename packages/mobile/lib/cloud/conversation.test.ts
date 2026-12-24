@@ -97,6 +97,20 @@ describe("cloud conversation projection", () => {
 		})]);
 	});
 
+	it("shows that a turn replaced its agent's damaged conversation", () => {
+		sequence = 0;
+		const summary = "Antigravity's saved conversation was damaged and could not be opened.";
+		const snapshot = cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "t1", text: "Go on" }),
+			event("chat.turn_started", { turnId: "t1" }),
+			event("chat.activity", { turnId: "t1", activity: { id: "conversation-recovered", kind: "system", status: "completed", summary,
+				detail: { event: "conversation.recovered", damagedAgentSessionId: "c1" } } }),
+		]);
+		expect(snapshot.items.filter((item) => item.kind === "activity")).toEqual([
+			expect.objectContaining({ activityKind: "system", turnId: "t1", summary, detail: { event: "conversation.recovered" } }),
+		]);
+	});
+
 	it("keeps a message queued until a worker takes it, as the control plane records", () => {
 		sequence = 0;
 		const sent = [event("chat.user_message", { turnId: "t1", text: "Go" })];
