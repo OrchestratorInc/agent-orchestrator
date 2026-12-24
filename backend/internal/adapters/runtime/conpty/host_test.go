@@ -1093,6 +1093,12 @@ func TestShutdownViaCtxCancel(t *testing.T) {
 	}
 }
 
+// The idle-exit bound tests (TestIdleExitNoClientsAfterChildExitShutsDown and
+// siblings) were removed together with the bound: the owner chose to keep the
+// upstream keep-alive behavior — an exited-child host serves its scrollback
+// until something destroys it — and rely on the boot sweep for orphans
+// instead (#5948).
+
 // TestLateAttachReceivesNegotiatedModes is the #5039 regression: a full-screen
 // program prints its alternate-screen / mouse / bracketed-paste handshake once,
 // then produces more than MaxOutputLines lines, so the ring no longer holds the
