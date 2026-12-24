@@ -53,8 +53,6 @@ function readNumberRecord(key: string): Record<string, number> {
 	return out;
 }
 
-/** How far behind the latest orchestrator message a project still counts as in use. */
-
 export function orchestratorActivityTime(project: WorkspaceSummary, optimisticAt?: number): number {
 	const orchestrator = newestActiveOrchestrator(project.sessions);
 	const serverAt = orchestrator

@@ -101,7 +101,7 @@ export function sidebarOrchestrators(
 	const key = (project: WorkspaceSummary) => sessionUiKey(project.id, project.hostId);
 	const byId = new Map(bots.map((project) => [key(project), project]));
 	const pinned = new Set(pinnedOrchestratorIds);
-	const projectIds = new Set([...(orchestratorProjectIds ?? []), ...bots.filter((project) => !project.shared).map(key)]);
+	const projectIds = new Set([...(orchestratorProjectIds ?? []), ...bots.filter((project) => !project.shared && (project.identity.setUp || project.sessions.some(isOrchestratorSession))).map(key)]);
 	for (const owner of workerOwners.values()) projectIds.add(key(owner));
 	const listed = [...projectIds].flatMap((id) => (pinned.has(id) ? [] : byId.get(id) ?? []));
 	const pins = pinnedOrchestratorIds.flatMap((id) => byId.get(id) ?? []);

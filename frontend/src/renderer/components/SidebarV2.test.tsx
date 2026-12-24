@@ -939,7 +939,7 @@ describe("Sessions and orchestrators", () => {
 		});
 		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-a"], orchestratorSort: "name" });
 		renderSidebar({
-			workspaces: [messaged("proj-a", "2026-03-20T00:00:00Z"), messaged("proj-old", "2026-01-01T00:00:00Z"), adhoc],
+			workspaces: [messaged("proj-a", "2026-03-20T00:00:00Z"), messaged("proj-old", "2026-01-01T00:00:00Z"), { ...botProject("idle"), id: "proj-idle", path: "/tmp/proj-idle", identity: { name: "idle", color: "blue", setUp: false, nameSet: false }, sessions: [] }, adhoc],
 			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "connected" }],
 			remoteWorkspaces: [messaged("proj-mac", undefined, "box-b")],
 		});
