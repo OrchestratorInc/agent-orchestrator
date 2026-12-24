@@ -13,7 +13,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// externalCommand finds `ao-<name>` on PATH for a command ao does not have,
+// externalCommand finds `ao-<name>` in an absolute PATH directory for a command ao does not have,
 // and returns it with the arguments it gets: every argument except the name.
 func externalCommand(root *cobra.Command, args []string) (string, []string, bool) {
 	root.InitDefaultHelpCmd()
@@ -27,14 +27,18 @@ func externalCommand(root *cobra.Command, args []string) (string, []string, bool
 			continue
 		}
 		name := args[i]
-		if name == "" || strings.ContainsAny(name, `/\:`) {
+		if name == "" || name == cobra.ShellCompRequestCmd || name == cobra.ShellCompNoDescRequestCmd || strings.ContainsAny(name, `/\:`) {
 			return "", nil, false
 		}
-		path, err := exec.LookPath("ao-" + name)
-		if err != nil {
-			return "", nil, false
+		for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+			if !filepath.IsAbs(dir) {
+				continue
+			}
+			if path, err := exec.LookPath(filepath.Join(dir, "ao-"+name)); err == nil {
+				return path, append(append([]string{}, args[:i]...), args[i+1:]...), true
+			}
 		}
-		return path, append(append([]string{}, args[:i]...), args[i+1:]...), true
+		return "", nil, false
 	}
 	return "", nil, false
 }

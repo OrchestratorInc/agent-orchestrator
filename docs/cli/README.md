@@ -991,8 +991,9 @@ new meaning in the [exit code table](#exit-codes-and---json).
 command, the way `git <name>` runs `git-<name>`. It gets every other argument,
 flags before the name included, and its exit code is the result. Built-in
 commands always win, and without such a program the unknown-command error and
-exit code are unchanged. Only directories on `PATH` are searched, never the
-current directory: names with `/`, `\` or `:` are refused.
+exit code are unchanged. Only absolute directories on `PATH` are searched, in
+order: relative entries such as `.` are skipped, and names with `/`, `\` or `:`
+are refused.
 
 ### Claiming workspace PRs
 

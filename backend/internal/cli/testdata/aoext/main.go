@@ -24,11 +24,13 @@ func main() {
 		"stdin": stdin,
 		"env":   os.Getenv("AOEXT_MARK"),
 	})
+	got := make(chan os.Signal, 1)
+	if os.Getenv("AOEXT_WAIT_TERM") == "1" {
+		signal.Notify(got, syscall.SIGTERM)
+	}
 	fmt.Println(string(out))
 	fmt.Fprintln(os.Stderr, "aoext stderr")
 	if os.Getenv("AOEXT_WAIT_TERM") == "1" {
-		got := make(chan os.Signal, 1)
-		signal.Notify(got, syscall.SIGTERM)
 		<-got
 		os.Exit(42)
 	}

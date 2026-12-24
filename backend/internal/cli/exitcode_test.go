@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 )
 
 func TestExitCode(t *testing.T) {
@@ -106,10 +108,14 @@ func TestExternalCommand(t *testing.T) {
 	writeExternal(t, bin, "ao-version")
 	writeExternal(t, bin, "ao-nosub")
 	writeExternal(t, bin, "ao-help")
+	writeExternal(t, bin, "ao-"+cobra.ShellCompRequestCmd)
+	writeExternal(t, bin, "ao-"+cobra.ShellCompNoDescRequestCmd)
+	writeExternal(t, cwd, "ao-hello")
 	writeExternal(t, cwd, "ao-cwdonly")
+	writeExternal(t, filepath.Join(cwd, "rel"), "ao-relonly")
 	writeExternal(t, cwd, filepath.Join("ao-sub", "hello"))
 	t.Chdir(cwd)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+"."+string(os.PathListSeparator))
+	t.Setenv("PATH", strings.Join([]string{".", "rel", bin}, string(os.PathListSeparator)))
 
 	for _, tc := range []struct {
 		args []string
@@ -139,9 +145,12 @@ func TestExternalCommand(t *testing.T) {
 		{"help", "hello"},
 		{"nosuch"},
 		{"cwdonly"},
+		{"relonly"},
 		{"sub/hello"},
 		{"./ao-cwdonly"},
 		{"--", "hello"},
+		{cobra.ShellCompRequestCmd, "hello", ""},
+		{cobra.ShellCompNoDescRequestCmd, "hello", ""},
 	} {
 		if path, _, ok := externalCommand(NewRootCommand(Deps{}), args); ok {
 			t.Errorf("externalCommand(%q) ran %q, want no external command", args, path)
