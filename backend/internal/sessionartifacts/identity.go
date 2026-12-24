@@ -52,7 +52,7 @@ func observeBundles(dir string, files []domain.SessionArtifactFile, quick map[st
 				continue
 			}
 			if info, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(parent))); err == nil && info.IsDir() {
-				quick[parent] = quickIdentity(info)
+				quick[parent] = quickIdentity(filepath.Join(dir, filepath.FromSlash(parent)), info)
 			}
 		}
 	}
@@ -106,7 +106,7 @@ func (o Observation) Changes(rows []domain.SessionArtifactRecord, now time.Time,
 
 	// A row is a rename source when its file left its path: the path is gone,
 	// or holds another file now.
-	sources := make(map[domain.FileIdentity]domain.SessionArtifactRecord)
+	sources := make(map[domain.FileIdentity][]domain.SessionArtifactRecord)
 	for _, row := range gone {
 		addSource(sources, row)
 	}
@@ -115,10 +115,21 @@ func (o Observation) Changes(rows []domain.SessionArtifactRecord, now time.Time,
 			addSource(sources, row)
 		}
 	}
+	// Hard links share one identity, so each row goes to one path at most, and
+	// first to the path with its own file name.
 	matches := make(map[string]domain.SessionArtifactRecord)
-	for _, path := range candidates {
-		if source, ok := sources[full[path]]; ok && source.Path != path {
-			matches[path] = source
+	matched := make(map[string]bool)
+	for _, sameName := range []bool{true, false} {
+		for _, path := range candidates {
+			if _, ok := matches[path]; ok {
+				continue
+			}
+			for _, source := range sources[full[path]] {
+				if !matched[source.ID] && source.Path != path && (!sameName || filepath.Base(source.Path) == filepath.Base(path)) {
+					matches[path], matched[source.ID] = source, true
+					break
+				}
+			}
 		}
 	}
 	// Drop matches into a path whose artifact stays, until only moves remain
@@ -219,9 +230,9 @@ func (o Observation) fullIdentity(path string) domain.FileIdentity {
 
 // addSource indexes row by its file, when that file is identified well enough
 // to be recognized at another path.
-func addSource(sources map[domain.FileIdentity]domain.SessionArtifactRecord, row domain.SessionArtifactRecord) {
+func addSource(sources map[domain.FileIdentity][]domain.SessionArtifactRecord, row domain.SessionArtifactRecord) {
 	if row.File.SameFile(row.File) {
-		sources[row.File] = row
+		sources[row.File] = append(sources[row.File], row)
 	}
 }
 
