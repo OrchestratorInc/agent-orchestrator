@@ -230,6 +230,11 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 		return { response, answer };
 	};
 
+	const predatesSiteData = async (orgId: string, projectId: string): Promise<boolean> => {
+		const current = await write(orgId, projectId, undefined, "GET").catch(() => null);
+		return Boolean(current?.response.ok && current.answer && current.answer.storageOrigins === undefined);
+	};
+
 	const save = async (input: unknown, picked?: SiteSignins[]): Promise<CloudSigninsSaved> => {
 		const { orgId, projectId } = target(input);
 		const prepared = picked ? signinsBody(picked) : undefined;
@@ -240,7 +245,7 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 		let retried = false;
 		const hasStorage = Boolean(prepared?.body.storage);
 		const hasPartitioned = Boolean(prepared?.body.cookies.some((cookie) => cookie.partitionKey));
-		if (response.status === 400 && picked && (hasStorage || hasPartitioned)) {
+		if (response.status === 400 && picked && (hasStorage || hasPartitioned) && (await predatesSiteData(orgId, projectId))) {
 			const fallback = cookiesOnly(picked);
 			if (fallback.cookies.length > 0) {
 				const retry = await write(orgId, projectId, fallback);
@@ -281,7 +286,7 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 			...(version === undefined ? {} : { version }),
 		});
 		const answer = (await response.json().catch(() => null)) as Answer;
-		if (response.status === 404 || response.status === 405) {
+		if (response.status === 404 || response.status === 405 || response.status === 501) {
 			throw new AoError("CLOUD_SIGNINS_KEEP_UNSUPPORTED", "This Orchestrator Cloud cannot keep sign-ins from sessions yet.");
 		}
 		if (response.status === 409) {

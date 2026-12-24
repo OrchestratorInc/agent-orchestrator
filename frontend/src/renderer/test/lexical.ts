@@ -13,6 +13,16 @@ function lexicalEditor(field: HTMLElement): LexicalEditor {
 	return editor;
 }
 
+async function flushPostPaint(): Promise<void> {
+	await act(async () => {
+		await new Promise<void>((resolve) => {
+			window.requestAnimationFrame(() => {
+				window.setTimeout(resolve, 0);
+			});
+		});
+	});
+}
+
 /** JSDOM does not perform native contenteditable insertion, so drive Lexical directly. */
 export async function typeInLexicalEditor(field: HTMLElement, text: string): Promise<void> {
 	const editor = lexicalEditor(field);
@@ -23,6 +33,7 @@ export async function typeInLexicalEditor(field: HTMLElement, text: string): Pro
 			editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, character);
 		}
 	});
+	await flushPostPaint();
 }
 
 /**
@@ -44,6 +55,7 @@ export async function deleteBackwardInLexicalEditor(field: HTMLElement): Promise
 			$getRoot().selectEnd();
 		}, { discrete: true });
 	});
+	await flushPostPaint();
 }
 
 /** Reproduce a key pressed before React paints Lexical's latest text update. */
@@ -75,6 +87,7 @@ export async function placeLexicalCaret(field: HTMLElement, offset: number): Pro
 			{ discrete: true },
 		);
 	});
+	await flushPostPaint();
 }
 
 /** Put a collapsed caret at `offset` in one line (paragraph) of a multiline draft. */
@@ -91,6 +104,7 @@ export async function placeLexicalCaretInLine(field: HTMLElement, line: number, 
 			{ discrete: true },
 		);
 	});
+	await flushPostPaint();
 }
 
 /** Put a collapsed caret after the last character of the whole draft. */
@@ -98,6 +112,19 @@ export async function placeLexicalCaretAtEnd(field: HTMLElement): Promise<void> 
 	const editor = lexicalEditor(field);
 	await act(async () => {
 		editor.update(() => $getRoot().selectEnd(), { discrete: true });
+	});
+	await flushPostPaint();
+}
+
+/** Selects the text of the first draft line, as a drag or Cmd/Ctrl+A over it would. */
+export async function selectFirstLineText(field: HTMLElement): Promise<void> {
+	const editor = lexicalEditor(field);
+	await act(async () => {
+		editor.update(() => {
+			const node = $getRoot().getFirstDescendant();
+			if (!$isTextNode(node)) throw new Error("Expected composer text");
+			node.select(0, node.getTextContentSize());
+		}, { discrete: true });
 	});
 }
 

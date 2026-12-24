@@ -36,6 +36,21 @@ type DestinationCheck =
 
 export const LAST_CLONE_DESTINATION_KEY = "ao.clone.lastDestinationParent";
 
+/** Each machine remembers its own last folder. */
+export function cloneParentKey(hostId?: string) {
+	return hostId ? `${LAST_CLONE_DESTINATION_KEY}.${hostId}` : LAST_CLONE_DESTINATION_KEY;
+}
+
+export function lastCloneParent(hostId?: string): { parent: string; remembered: boolean } {
+	try {
+		const parent = window.localStorage.getItem(cloneParentKey(hostId));
+		if (parent) return { parent, remembered: true };
+	} catch {
+		// Storage can be blocked; the default folder still works.
+	}
+	return { parent: "~/ao/projects", remembered: false };
+}
+
 export default function CloneRepositoryDialog({
 	firstRun = false,
 	backdrop = false,

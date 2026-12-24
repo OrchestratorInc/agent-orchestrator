@@ -1,3 +1,4 @@
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { AppLink } from "./AppLink";
 import { CloudMark } from "./CloudMark";
@@ -13,17 +14,25 @@ import {
 	CalendarClock,
 	CheckCheck,
 	CircleAlert,
+	CloudFilled,
 	GitMerge,
 	GitPullRequest,
 	GitPullRequestArrow,
 	GitPullRequestClosed,
 	LoaderCircle,
+	LogOut,
 	MessageSquareDiff,
 	MessageSquareDot,
 	MessageSquare,
+	RotateCcw,
+	Trash2,
+	UserPlus,
 	X,
 } from "@/components/app-icons";
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { SidebarNotificationsSection } from "./SidebarSectionsSplit";
+import { useSidebarToastTarget } from "./SidebarToastSlot";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
 	useClearAllNotificationsMutation,
 	useClearNotificationMutation,
@@ -58,14 +67,16 @@ import {
 } from "../lib/notifications";
 import { useUiStore } from "../stores/ui-store";
 import { notificationsRevampEnabled } from "../lib/notifications-revamp";
-import { registerNotificationBell, useNotificationBellRing } from "../lib/notification-bell-anchor";
+import { useNotificationBellRing } from "../lib/notification-bell-anchor";
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import {
 	allowsEveryNotification,
+	isShownInSession,
 	isNotificationAllowed,
 	remoteNotificationSource,
 	type NotificationPreferences,
 	type NotificationSource,
+	withRevampKinds,
 } from "../lib/notification-preferences";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { captureRendererEvent } from "../lib/telemetry";
@@ -73,6 +84,8 @@ import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { cn } from "../lib/utils";
 import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
+import { useEdgeFadeRef } from "../hooks/useEdgeFade";
+import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { NavRowHighlight } from "./NavRowHighlight";
 import { FOOTER_RAIL_BUTTON_CLASS } from "./SidebarUpdate";
 import { Button } from "./ui/button";
@@ -90,7 +103,7 @@ import { EmptyState } from "./EmptyState";
 import { CloudMentionRuntime, useOpenMention } from "./CloudMentionRuntime";
 import { dismissNotificationToasts, isNotificationToastKey, notificationToastKey, sessionProvider, showNotificationToast } from "../lib/notification-toast";
 
-type SessionMeta = { projectId: string; projectName: string; sessionName: string };
+type SessionMeta = { projectId: string; projectName: string; sessionName: string; fromCloud: boolean };
 
 type NotificationCenterProps = {
 	className?: string;
@@ -126,8 +139,23 @@ function isCloudNotificationToastKey(key: string | undefined): key is string {
 	return isNotificationToastKey(key) && key.slice(notificationToastKey("").length).startsWith(CLOUD_NOTIFICATION_PREFIX);
 }
 
-/** This device's notification settings (Settings > Notifications), not the Cloud mention switches. */
+/**
+ * This device's notification settings (Settings > Notifications), not the Cloud
+ * mention switches, with the revamp's own kinds muted while it is off.
+ */
 function useDeliveryPreferences(): NotificationPreferences {
+	const own = useOwnPreferences();
+	const revamp = useNotificationsRevampEnabled();
+	return useMemo(() => withRevampKinds(own, revamp), [own, revamp]);
+}
+
+/**
+ * The person's own settings, for the bell's count. The revamp's kinds are not
+ * muted here: the daemon keeps none of them while the revamp is off, and
+ * muting them would leave the count's fast path, which also counts a host
+ * whose inbox failed to load, so the badge would differ from main.
+ */
+function useOwnPreferences(): NotificationPreferences {
 	const enabled = useNotificationPreferencesStore((state) => state.enabled);
 	const filters = useNotificationPreferencesStore((state) => state.filters);
 	return useMemo(() => ({ enabled, filters }), [enabled, filters]);
@@ -297,12 +325,12 @@ function NotificationWorkspaceState({
 		const map = new Map<string, SessionMeta>();
 		for (const workspace of workspaceQuery.data ?? []) {
 			for (const session of workspace.sessions) {
-				map.set(sessionUiKey(session.id, workspace.hostId), { projectId: workspace.id, projectName: workspace.name, sessionName: session.title });
+				map.set(sessionUiKey(session.id, workspace.hostId), { projectId: workspace.id, projectName: workspace.name, sessionName: session.title, fromCloud: Boolean(session.cloudOrigin) });
 			}
 		}
 		for (const workspace of remoteWorkspaces.data) {
 			for (const session of workspace.sessions) {
-				map.set(sessionUiKey(session.id, workspace.hostId), { projectId: workspace.id, projectName: workspace.name, sessionName: session.title });
+				map.set(sessionUiKey(session.id, workspace.hostId), { projectId: workspace.id, projectName: workspace.name, sessionName: session.title, fromCloud: Boolean(session.cloudOrigin) });
 			}
 		}
 		return map;
@@ -318,6 +346,12 @@ function NotificationWorkspaceState({
 		return ids;
 	}, [remoteWorkspaces.data, remoteWorkspaces.failedHostIds, remoteWorkspaces.loadedSessionHostIds]);
 	return <>{children({ retryWorkspace, loadedRemoteSessionIds, sessionMeta, sessionsReady, terminatedIds, workspaceError: workspaceError || remoteWorkspaces.failedHostIds.length > 0 })}</>;
+}
+
+/** Whether a session's agent is in front of the person: its own surface shows and Settings does not cover it. */
+function agentOnScreen(uiSessionId: string): boolean {
+	const { settingsModal, visibleTerminalKindBySession } = useUiStore.getState();
+	return settingsModal === null && visibleTerminalKindBySession[uiSessionId] === "worker";
 }
 
 export function NotificationRuntime() {
@@ -343,6 +377,7 @@ export function NotificationRuntime() {
 	// Whose Cloud inbox is loaded; a new account or organization is a new inbox.
 	const cloudScope = cloudAll.data ? `${cloudUserId}:${cloudOrg?.id ?? ""}` : undefined;
 	const preferences = useDeliveryPreferences();
+	const countPreferences = useOwnPreferences();
 	const preferencesLoaded = useNotificationPreferencesStore((state) => state.loaded);
 	// Read by the long-lived streams and effects below, which need the current
 	// value. Nothing alerts until the saved preferences have loaded, so a muted
@@ -356,7 +391,7 @@ export function NotificationRuntime() {
 	// The same count as the bell's: nothing until the saved preferences load, so
 	// a count they would hide never reaches the launcher badge.
 	const unreadCount = preferencesLoaded ? bellUnreadCount(
-		preferences,
+		countPreferences,
 		unreadQuery.data,
 		remoteUnread,
 		{ unreadCount: cloudAll.unreadCount, items: cloudItems },
@@ -378,7 +413,7 @@ export function NotificationRuntime() {
 	const getVisibleAgentSessionId = useCallback(() => {
 		const { hostId, sessionId } = routeRef.current;
 		if (!sessionId || hostId) return undefined;
-		return useUiStore.getState().visibleTerminalKindBySession[sessionId] === "worker" ? sessionId : undefined;
+		return agentOnScreen(sessionId) ? sessionId : undefined;
 	}, []);
 
 	// The transport lives as long as the shell, so it reads the latest opener.
@@ -463,9 +498,9 @@ export function NotificationRuntime() {
 					shownRemoteNotifications.current.delete(shownRemoteNotifications.current.keys().next().value!);
 				}
 				const { hostId, sessionId } = routeRef.current;
-				const watched = notification.type === "needs_input" && hostId === host.hostId &&
+				const watched = isShownInSession(notification.type) && hostId === host.hostId &&
 					sessionId === notification.sessionId && document.visibilityState === "visible" && document.hasFocus() &&
-					useUiStore.getState().visibleTerminalKindBySession[sessionUiKey(sessionId, hostId)] === "worker";
+					agentOnScreen(sessionUiKey(sessionId, hostId));
 				void aoBridge.notifications.show({
 					id,
 					title: `${host.label}: ${notification.title}`,
@@ -525,7 +560,7 @@ export function NotificationRuntime() {
 			const { hostId, sessionId } = routeRef.current;
 			const watched = notification.type === "needs_input" && !hostId && Boolean(sessionId) &&
 				sessionId === notification.sessionId && document.visibilityState === "visible" && document.hasFocus() &&
-				useUiStore.getState().visibleTerminalKindBySession[sessionUiKey(sessionId!)] === "worker";
+				agentOnScreen(sessionUiKey(sessionId!));
 			void aoBridge.notifications.show({
 				id,
 				title: notification.title,
@@ -588,6 +623,8 @@ const PANEL_POSITION = {
 export function NotificationCenter({ className, placement = "topbar", size = "icon-sm", style }: NotificationCenterProps) {
 	const { t } = useTranslation();
 	const revamp = useNotificationsRevampEnabled();
+	const sidebar = useSidebarToastTarget();
+	const dock = revamp && placement === "footer" && sidebar !== "rail" ? sidebar : null;
 	const Row = revamp ? NotificationItem : LegacyNotificationItem;
 	const CloudRow = revamp ? CloudNotificationItem : LegacyCloudNotificationItem;
 	const queryClient = useQueryClient();
@@ -617,6 +654,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	// Its response also carries the server's total unread count for the badge.
 	const cloudAll = useCloudNotifications("all", { live: false });
 	const preferences = useDeliveryPreferences();
+	const countPreferences = useOwnPreferences();
 	const preferencesLoaded = useNotificationPreferencesStore((state) => state.loaded);
 	// Until the saved preferences load, nothing is shown, so nothing a saved
 	// mute hides can be acknowledged (marked read) by opening the panel.
@@ -688,7 +726,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	].sort((a, b) => b.notification.createdAt.localeCompare(a.notification.createdAt)), [notifications, remoteItems]);
 	// No count until the saved preferences load, as the runtime's badge.
 	const unreadCount = preferencesLoaded ? bellUnreadCount(
-		preferences,
+		countPreferences,
 		unreadQuery.data,
 		remoteUnread,
 		{ unreadCount: cloudAll.unreadCount, items: allCloudItems },
@@ -838,11 +876,6 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	// A fullscreen pane mounts its own bell and covers the panel's; only the bell
 	// the user can see answers the menu.
 	const anchorRef = useRef<HTMLSpanElement>(null);
-	// With the revamp, notification popups come out of the bell, wherever it is.
-	useLayoutEffect(() => {
-		const element = anchorRef.current;
-		return revamp && element ? registerNotificationBell(element, placement) : undefined;
-	}, [placement, revamp]);
 	// A new popup rings the bell: it swings from its top and settles.
 	const bellIconRef = useRef<HTMLSpanElement>(null);
 	useNotificationBellRing(bellIconRef, revamp);
@@ -937,7 +970,8 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 			...(clearCloud ? [clearCloud()] : []),
 			...remoteAll.hosts.map(async (host) => {
 				await clearRemoteNotifications(host.hostId, queryClient).catch((error: unknown) => {
-					throw new Error(`${host.label}: ${error instanceof Error ? error.message : t("notify.couldNotClearAll")}`);
+					const message = error instanceof Error ? error.message : t("notify.couldNotClearAll");
+					throw new AoError("REMOTE_NOTIFICATIONS_CLEAR_FAILED", `${host.label}: ${message}`, { cause: error });
 				});
 				setRemoteOlderPages((current) => ({ ...current, [host.hostId]: [] }));
 			}),
@@ -1056,6 +1090,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	// A list that cannot scroll never asks for more: an empty one, or one whose
 	// preferences hid most of a page, leaving too few rows to fill it. Local
 	// history keeps loading on its own until the rows fill the list or it ends.
+	const fadeList = useEdgeFadeRef<HTMLDivElement>();
 	const listRef = useRef<HTMLDivElement | null>(null);
 	const [listUnfilled, setListUnfilled] = useState(false);
 	const measureList = useCallback(() => {
@@ -1067,9 +1102,17 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	// measured as it attaches and again whenever the rows change.
 	const attachList = useCallback((list: HTMLDivElement | null) => {
 		listRef.current = list;
+		if (revamp) fadeList(list);
 		measureList();
-	}, [measureList]);
+	}, [fadeList, measureList, revamp]);
 	useLayoutEffect(measureList, [measureList, rows]);
+	useLayoutEffect(() => {
+		const list = listRef.current;
+		if (!dock || !open || !list) return;
+		const observer = new ResizeObserver(measureList);
+		observer.observe(list);
+		return () => observer.disconnect();
+	}, [dock, open, measureList, rows]);
 	const [autoLocalPages, setAutoLocalPages] = useState(0);
 	useEffect(() => {
 		if (!open) setAutoLocalPages(0);
@@ -1122,6 +1165,8 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 		<Button
 			aria-label={label}
 			className={cn("relative", className)}
+			aria-expanded={dock ? open : undefined}
+			onClick={dock ? () => setPanelOpen(!open) : undefined}
 			data-active={(revamp && open) || undefined}
 			data-telemetry-id={placement === "topbar" ? "topbar.notifications" : "sidebar.notifications"}
 			size={size}
@@ -1134,36 +1179,9 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 		</Button>
 	);
 
-	return (
-		<Popover onOpenChange={setPanelOpen} open={open}>
-			{/* Keep the drawer anchored to layout bounds while the bell scales on press. */}
-			<PopoverAnchor asChild>
-				<span className="inline-flex shrink-0" ref={anchorRef}>
-					{placement === "topbar" ? (
-						<PopoverTrigger asChild>{trigger}</PopoverTrigger>
-					) : (
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<PopoverTrigger asChild>{trigger}</PopoverTrigger>
-							</TooltipTrigger>
-							{open ? null : <TooltipContent side={placement === "rail" ? "right" : "top"}>{t("notify.title")}</TooltipContent>}
-						</Tooltip>
-					)}
-				</span>
-			</PopoverAnchor>
-			<PopoverContent
-				{...PANEL_POSITION[placement]}
-				aria-label={t("notify.title")}
-				data-notifications-panel={revamp ? "" : undefined}
-				data-telemetry-surface="notifications_panel"
-				className={cn(
-					"flex max-h-[calc(100dvh-5rem)] w-notification-width max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-0 [&_button]:transition-none [&_a]:transition-none",
-					revamp ? "rounded-(--radius-overlay)" : "rounded-lg",
-					placement === "footer" && "origin-bottom",
-				)}
-				sideOffset={6}
-			>
-				<div className={revamp ? "flex min-h-9 shrink-0 items-center justify-between gap-3 pl-3.5 pr-1 pt-1" : "flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border px-3"}>
+	const content = (
+		<>
+				<div className={revamp ? cn("flex min-h-9 shrink-0 items-center justify-between gap-3 pt-1", dock ? "pl-1.5" : "pl-3.5 pr-1") : "flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border px-3"}>
 					<div className="flex min-w-0 items-center gap-2">
 						<Bell className="size-icon-sm shrink-0 text-muted-foreground" aria-hidden="true" />
 						<h2 className="truncate text-control font-medium text-foreground">{t("notify.title")}</h2>
@@ -1178,7 +1196,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 							loading={clearingAll} loadingLabel={t("settings.harness.working")}
 							disabled={!preferencesLoaded || !preferences.enabled || nothingToClear || localLoading || clearingAll || clearAll.isPending}
 							onClick={handleClearAll}
-							size="sm"
+							size={dock ? "xs" : "sm"}
 							type="button"
 							variant="quiet"
 						>
@@ -1261,7 +1279,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 						<div
 						aria-busy={allQuery.isFetchingNextPage || remoteLoadingEarlierHost !== null}
 						ref={attachList}
-						className={cn("board-scrollbar min-h-0 max-h-notification-max-height overflow-x-hidden overflow-y-auto overscroll-contain", revamp && "p-1")}
+						className={cn("board-scrollbar min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain", dock ? "flex-1" : "max-h-notification-max-height", revamp && "edge-fade [--edge-fade-size:var(--space-4)]", revamp && (dock ? "sidebar-notifications-list py-1" : "p-1"))}
 						onScroll={loadEarlierOnScroll}
 						role="list"
 					>
@@ -1325,6 +1343,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 									restoreDisabled={restoringSessionId !== undefined}
 									hostLabel={label}
 									local={hostId === LOCAL_HOST}
+									fromCloud={notification.type === "orchestrator_message" && meta?.fromCloud}
 									projectName={revamp && meta?.projectId === STANDALONE_WORKSPACE_ID ? undefined : meta?.projectName}
 									sessionName={meta?.sessionName}
 									sessionsReady={sessionReady}
@@ -1388,6 +1407,53 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 					)}
 				</NotificationWorkspaceState>
 				</TooltipProvider>
+		</>
+	);
+
+	if (dock) {
+		return (
+			<>
+				<span className="inline-flex shrink-0" ref={anchorRef}>
+					<Tooltip>
+						<TooltipTrigger asChild>{trigger}</TooltipTrigger>
+						{open ? null : <TooltipContent side="top">{t("notify.title")}</TooltipContent>}
+					</Tooltip>
+				</span>
+				{open && createPortal(<SidebarNotificationsSection>{content}</SidebarNotificationsSection>, dock)}
+			</>
+		);
+	}
+
+	return (
+		<Popover onOpenChange={setPanelOpen} open={open}>
+			{/* Keep the drawer anchored to layout bounds while the bell scales on press. */}
+			<PopoverAnchor asChild>
+				<span className="inline-flex shrink-0" ref={anchorRef}>
+					{placement === "topbar" ? (
+						<PopoverTrigger asChild>{trigger}</PopoverTrigger>
+					) : (
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<PopoverTrigger asChild>{trigger}</PopoverTrigger>
+							</TooltipTrigger>
+							{open ? null : <TooltipContent side={placement === "rail" ? "right" : "top"}>{t("notify.title")}</TooltipContent>}
+						</Tooltip>
+					)}
+				</span>
+			</PopoverAnchor>
+			<PopoverContent
+				{...PANEL_POSITION[placement]}
+				aria-label={t("notify.title")}
+				data-notifications-panel={revamp ? "" : undefined}
+				data-telemetry-surface="notifications_panel"
+				className={cn(
+					"flex max-h-[calc(100dvh-5rem)] w-notification-width max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-0 [&_button]:transition-none [&_a]:transition-none",
+					revamp ? "rounded-(--radius-overlay)" : "rounded-lg",
+					placement === "footer" && "origin-bottom",
+				)}
+				sideOffset={6}
+			>
+				{content}
 			</PopoverContent>
 		</Popover>
 	);
@@ -1404,9 +1470,63 @@ function NotificationEmpty({ icon: Icon, message }: { icon: typeof Bell; message
 	);
 }
 
-/** Rounded and inset like a menu's rows, each a step darker than the panel, and darker again on hover. */
 const NOTIFICATION_ROW_CLASS =
-	"group relative grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-(--radius-overlay-row) bg-interactive-hover px-2.5 py-2 text-left transition-none hover:bg-interactive-active dark:bg-black/15 dark:hover:bg-black/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60";
+	"notification-row group/session-row group/nav-row relative flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring";
+
+function NotificationTitle({ children, title, highlighted, details }: {
+	children: ReactNode;
+	title: string;
+	highlighted: boolean;
+	details: (string | null | undefined)[];
+}) {
+	const { boxRef, textRef } = useTitleMarquee();
+	const parts = details.filter(Boolean);
+	return (
+		<span ref={boxRef} title={[title, ...parts].join(" · ")} className="session-title relative min-w-0 flex-1">
+			<span ref={textRef} className="session-title-track">
+				<span
+					aria-label={title}
+					className={highlighted ? "font-medium text-foreground" : "text-muted-foreground group-hover/session-row:text-foreground"}
+				>
+					{children}
+				</span>
+				{parts.map((part, index) => (
+					<span key={index} className="text-xs font-normal text-muted-foreground">
+						<span aria-hidden="true"> · </span>
+						<span>{part}</span>
+					</span>
+				))}
+			</span>
+		</span>
+	);
+}
+
+function NotificationRestore({ disabled, loading, onRestore }: {
+	disabled: boolean;
+	loading: boolean;
+	onRestore: () => void;
+}) {
+	const { t } = useTranslation();
+	const label = loading ? t("shell.restoringSession") : t("notify.restoreArchivedPrompt");
+	return (
+		<Button
+			aria-label={label}
+			title=""
+			loading={loading}
+			variant="quiet"
+			size="icon-xs"
+			disabled={disabled}
+			onClick={(event) => {
+				event.stopPropagation();
+				onRestore();
+			}}
+			onKeyDown={(event) => event.stopPropagation()}
+			type="button"
+		>
+			<RotateCcw aria-hidden="true" />
+		</Button>
+	);
+}
 
 /** The time and unread dot at the row's right edge. Hover swaps them for Clear, as the sidebar's rows do. */
 function NotificationRowTrailing({
@@ -1427,26 +1547,15 @@ function NotificationRowTrailing({
 	const { t } = useTranslation();
 	return (
 		<>
-			<span
-				className={cn(
-					"flex h-5 min-w-5 shrink-0 items-center justify-end gap-1.5",
-					clearing ? "opacity-0" : "group-focus-within:opacity-0 group-hover:opacity-0 [@media(hover:none)]:opacity-0",
-				)}
-			>
-				<time className="whitespace-nowrap text-caption tabular-nums text-muted-foreground" dateTime={createdAt}>
-					{formatTimeCompact(createdAt)}
-				</time>
-				{unread ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-status-working" data-unread-dot="" /> : null}
-			</span>
 			<Button
 				loading={clearing}
 				aria-label={t("notify.clearOne", { title })}
 				title=""
 				className={cn(
-					"absolute right-1.5 top-1.5",
+					"notification-row-clear peer absolute right-1 inset-y-0 my-auto",
 					clearing
 						? "disabled:opacity-100"
-						: "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
+						: "pointer-events-none opacity-0 group-hover/session-row:pointer-events-auto group-hover/session-row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
 				)}
 				disabled={clearDisabled}
 				onClick={(event) => {
@@ -1458,8 +1567,19 @@ function NotificationRowTrailing({
 				type="button"
 				variant="quiet"
 			>
-				<X className="size-icon-sm" aria-hidden="true" />
+				<Trash2 className="size-icon-sm" aria-hidden="true" />
 			</Button>
+			<span
+				className={cn(
+					"relative flex h-5 min-w-6 shrink-0 items-center justify-end gap-1.5",
+					clearing ? "invisible" : "peer-focus-visible:invisible group-hover/session-row:invisible [@media(hover:none)]:invisible",
+				)}
+			>
+				<time className="whitespace-nowrap text-caption tabular-nums text-muted-foreground" dateTime={createdAt}>
+					{formatTimeCompact(createdAt)}
+				</time>
+				{unread ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-status-working" data-unread-dot="" /> : null}
+			</span>
 		</>
 	);
 }
@@ -1481,6 +1601,7 @@ const NotificationItem = memo(function NotificationItem({
 	onClear,
 	hostLabel,
 	local,
+	fromCloud,
 	projectName,
 	clearing,
 	clearDisabled,
@@ -1499,6 +1620,7 @@ const NotificationItem = memo(function NotificationItem({
 	hostLabel?: string;
 	/** This machine's notification (a remote host's opens carry no join keys). */
 	local?: boolean;
+	fromCloud?: boolean;
 	projectName?: string;
 	clearing: boolean;
 	clearDisabled: boolean;
@@ -1509,7 +1631,7 @@ const NotificationItem = memo(function NotificationItem({
 	terminated: boolean;
 }) {
 	const { t } = useTranslation();
-	const Icon = notificationIcon(notification.type);
+	const Icon = fromCloud ? CloudFilled : notificationIcon(notification.type);
 	const sessionId = notification.target.sessionId || notification.sessionId;
 	const canOpenSession = Boolean(sessionId) && sessionsReady && (!terminated || !offerRestore);
 	const title = notificationTitle(notification, sessionName);
@@ -1523,9 +1645,10 @@ const NotificationItem = memo(function NotificationItem({
 	const rowRef = useRef<HTMLDivElement>(null);
 	useSwipeToDismiss(rowRef, () => onClear(notification), !clearDisabled, { fade: false });
 	return (
-		<div ref={rowRef} className="mt-1 touch-pan-y select-none first:mt-0" role="listitem">
+		<div ref={rowRef} className="touch-pan-y select-none" role="listitem">
 			<div
 				className={NOTIFICATION_ROW_CLASS}
+				data-marquee-ready=""
 				onClick={openRow}
 				onKeyDown={(event) => {
 					if (!canOpenSession || event.target !== event.currentTarget) return;
@@ -1535,78 +1658,44 @@ const NotificationItem = memo(function NotificationItem({
 				}}
 				role={canOpenSession ? "button" : undefined}
 				tabIndex={canOpenSession ? 0 : undefined}
-				// Row actions set title="" so this native tooltip does not show over them.
 				title={canOpenSession ? t("notify.openSessionTitle") : undefined}
 			>
+				<NavRowHighlight />
 				<div
 					className={cn(
-						"flex h-5 shrink-0 items-center justify-center",
-						notificationIconClass(notification.type),
+						"relative flex size-5 shrink-0 items-center justify-center",
+						fromCloud ? "text-muted-foreground" : notificationIconClass(notification.type),
 					)}
 				>
-					<Icon className="size-icon-md" aria-hidden="true" />
+					<Icon className="size-icon-sm" aria-hidden="true" />
 				</div>
-				<div className="min-w-0">
-					<div className="flex min-h-5 items-start">
-						<span
-							aria-label={title}
-							className={cn(
-								"min-w-0 break-words text-control leading-5 text-foreground",
-								highlighted && "font-medium",
-							)}
-						>
-							{titleLink ? (
-								<>
-									{titleLink.before}
-									<AppLink
-										aria-label={t("inspector.openPR", { number: titleLink.number })}
-										className="inline-flex items-center gap-0.5 underline-offset-2 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-										href={titleLink.url}
-										onClick={(event) => {
-											event.stopPropagation();
-											void captureRendererEvent("ao.notifications.opened", notificationOpenedProperties(notification, "pr", "in_app", local !== false));
-										}}
-										rel="noopener noreferrer"
-										target="_blank"
-									>
-										{titleLink.label}
-										<ArrowUpRight aria-hidden="true" className="size-icon-xs shrink-0" strokeWidth={2} />
-									</AppLink>
-									{titleLink.after}
-								</>
-							) : (
-								title
-							)}
-						</span>
-					</div>
-					{line.length > 0 ? (
-						<p className="mt-0.5 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
-							{line.map((part, index) => (
-								<Fragment key={index}>
-									{index > 0 ? <span aria-hidden="true"> · </span> : null}
-									<span>{part}</span>
-								</Fragment>
-							))}
-						</p>
-					) : null}
-					{offerRestore && sessionId ? (
-						<Button
-							loading={restoring}
-							title=""
-							className="min-h-6 max-w-full gap-1.5 whitespace-normal text-left text-muted-foreground"
-							variant="link"
-							disabled={restoreDisabled}
-							onClick={(event) => {
-								event.stopPropagation();
-								onRestore(notification);
-							}}
-							onKeyDown={(event) => event.stopPropagation()}
-							type="button"
-						>
-							<span className="text-caption leading-snug">{restoring ? t("shell.restoringSession") : t("notify.restoreArchivedPrompt")}</span>
-						</Button>
-					) : null}
-				</div>
+				<NotificationTitle title={title} highlighted={highlighted} details={line}>
+					{titleLink ? (
+						<>
+							{titleLink.before}
+							<AppLink
+								aria-label={t("inspector.openPR", { number: titleLink.number })}
+								className="inline-flex items-center gap-0.5 underline-offset-2 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+								href={titleLink.url}
+								onClick={(event) => {
+									event.stopPropagation();
+									void captureRendererEvent("ao.notifications.opened", notificationOpenedProperties(notification, "pr", "in_app", local !== false));
+								}}
+								rel="noopener noreferrer"
+								target="_blank"
+							>
+								{titleLink.label}
+								<ArrowUpRight aria-hidden="true" className="size-icon-xs shrink-0" strokeWidth={2} />
+							</AppLink>
+							{titleLink.after}
+						</>
+					) : (
+						title
+					)}
+				</NotificationTitle>
+				{offerRestore && sessionId ? (
+					<NotificationRestore loading={restoring} disabled={restoreDisabled} onRestore={() => onRestore(notification)} />
+				) : null}
 				<NotificationRowTrailing
 					clearDisabled={clearDisabled}
 					clearing={clearing}
@@ -1671,9 +1760,10 @@ const CloudNotificationItem = memo(function CloudNotificationItem({
 	const rowRef = useRef<HTMLDivElement>(null);
 	useSwipeToDismiss(rowRef, () => onClear(notification), !clearDisabled, { fade: false });
 	return (
-		<div ref={rowRef} className="mt-1 touch-pan-y select-none first:mt-0" data-notification-source="cloud" role="listitem">
+		<div ref={rowRef} className="touch-pan-y select-none" data-notification-source="cloud" role="listitem">
 			<div
 				className={NOTIFICATION_ROW_CLASS}
+				data-marquee-ready=""
 				onClick={openRow}
 				onKeyDown={(event) => {
 					if (!canOpenSession || event.target !== event.currentTarget) return;
@@ -1683,66 +1773,28 @@ const CloudNotificationItem = memo(function CloudNotificationItem({
 				}}
 				role={canOpenSession ? "button" : undefined}
 				tabIndex={canOpenSession ? 0 : undefined}
-				// Row actions set title="" so this native tooltip does not show over them.
 				title={canOpenSession ? t("notify.openSessionTitle") : undefined}
 			>
+				<NavRowHighlight />
 				<div
 					className={cn(
-						"flex h-5 shrink-0 items-center justify-center",
+						"relative flex size-5 shrink-0 items-center justify-center",
 						notificationIconClass(notification.type),
 					)}
 				>
-					<Icon className="size-icon-md" aria-hidden="true" />
+					<Icon className="size-icon-sm" aria-hidden="true" />
 				</div>
-				<div className="min-w-0">
-					<div className="flex min-h-5 items-start gap-1.5">
-						<span
-							aria-label={notification.title}
-							className={cn(
-								"min-w-0 break-words text-control leading-5 text-foreground",
-								highlighted && "font-medium",
-							)}
-						>
-							{notification.title}
-						</span>
-						<CloudMark className="h-5" />
-					</div>
-					{notification.body ? (
-						<p className="mt-0.5 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
-							{notification.body}
-						</p>
-					) : null}
-					{projectName || showSessionMeta || (offerRestore && sessionId && projectId) ? (
-						<div className="mt-1 flex min-w-0 flex-col items-start gap-1">
-						{projectName || showSessionMeta ? (
-							<p className="flex min-w-0 max-w-full items-center gap-1.5 text-caption leading-4 text-muted-foreground">
-								{projectName ? (
-									<span className="truncate font-medium text-muted-foreground">{projectName}</span>
-								) : null}
-								{projectName && showSessionMeta ? <span aria-hidden="true">·</span> : null}
-								{showSessionMeta ? <span className="truncate">{sessionName}</span> : null}
-							</p>
-						) : null}
-						{offerRestore && sessionId && projectId ? (
-							<Button
-								loading={restoring}
-								title=""
-								className="min-h-6 max-w-full gap-1.5 whitespace-normal text-left text-muted-foreground"
-								variant="link"
-								disabled={restoreDisabled}
-								onClick={(event) => {
-									event.stopPropagation();
-									onRestore(projectId, sessionId);
-								}}
-								onKeyDown={(event) => event.stopPropagation()}
-								type="button"
-							>
-								<span className="text-caption leading-snug">{restoring ? t("shell.restoringSession") : t("notify.restoreArchivedPrompt")}</span>
-							</Button>
-						) : null}
-						</div>
-					) : null}
-				</div>
+				<NotificationTitle
+					title={notification.title}
+					highlighted={highlighted}
+					details={[notification.body, projectName, showSessionMeta ? sessionName : undefined]}
+				>
+					{notification.title}
+				</NotificationTitle>
+				<CloudMark className="relative h-5" />
+				{offerRestore && sessionId && projectId ? (
+					<NotificationRestore loading={restoring} disabled={restoreDisabled} onRestore={() => onRestore(projectId, sessionId)} />
+				) : null}
 				<NotificationRowTrailing
 					clearDisabled={clearDisabled}
 					clearing={clearing}
@@ -1775,6 +1827,7 @@ const LegacyNotificationItem = memo(function LegacyNotificationItem({
 	onClear,
 	hostLabel,
 	local,
+	fromCloud,
 	projectName,
 	clearing,
 	clearDisabled,
@@ -1793,6 +1846,7 @@ const LegacyNotificationItem = memo(function LegacyNotificationItem({
 	hostLabel?: string;
 	/** This machine's notification (a remote host's opens carry no join keys). */
 	local?: boolean;
+	fromCloud?: boolean;
 	projectName?: string;
 	clearing: boolean;
 	clearDisabled: boolean;
@@ -1803,7 +1857,7 @@ const LegacyNotificationItem = memo(function LegacyNotificationItem({
 	terminated: boolean;
 }) {
 	const { t } = useTranslation();
-	const Icon = notificationIcon(notification.type);
+	const Icon = fromCloud ? CloudFilled : notificationIcon(notification.type);
 	const sessionId = notification.target.sessionId || notification.sessionId;
 	const canOpenSession = Boolean(sessionId) && sessionsReady && (!terminated || !offerRestore);
 	const copy = notificationCopy(notification, sessionName);
@@ -1837,7 +1891,7 @@ const LegacyNotificationItem = memo(function LegacyNotificationItem({
 				<div
 					className={cn(
 						"flex h-5 shrink-0 items-center justify-center",
-						notificationIconClass(notification.type),
+						fromCloud ? "text-muted-foreground" : notificationIconClass(notification.type),
 					)}
 				>
 					<Icon className="size-icon-md" aria-hidden="true" />
@@ -2216,6 +2270,7 @@ function notificationIcon(type: string) {
 		case "agent_failed":
 			return CircleAlert;
 		case "agent_completed":
+		case "turn_finished":
 			return CheckCheck;
 		case "pr_opened":
 			return GitPullRequest;
@@ -2227,6 +2282,10 @@ function notificationIcon(type: string) {
 		case "automation_run_failed":
 		case "automation_run_skipped":
 			return CalendarClock;
+		case "share_left":
+			return LogOut;
+		case "share_reinvited":
+			return UserPlus;
 		default:
 			return Bell;
 	}
@@ -2247,6 +2306,7 @@ function notificationIconClass(type: string): string {
 		case "agent_failed":
 			return "text-error";
 		case "agent_completed":
+		case "turn_finished":
 		case "pr_opened":
 		case "ready_to_merge":
 		case "review_completed":

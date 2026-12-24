@@ -189,3 +189,26 @@ func TestOrchestratorRoutineEditsTheProjectConfig(t *testing.T) {
 		t.Fatalf("output = %q, want orchestrator wording", out)
 	}
 }
+
+func TestRoutineAddAcceptsTheDeprecatedCatchUpFlagAndIgnoresIt(t *testing.T) {
+	// "soon" was rejected before --catch-up was deprecated; it must load without error now too.
+	for _, value := range []string{"2h", "next", "soon"} {
+		cfg := setConfigEnv(t)
+		srv, capture := projectConfigServer(t, `{"status":"ok","project":{"id":"demo","config":{}}}`)
+		writeRunFileFor(t, cfg, srv)
+
+		_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+			"routine", "add", "demo", "--name", "Dance", "--schedule", "30 18 * * *", "--catch-up", value, "Time to dance")
+		if err != nil {
+			t.Fatalf("--catch-up %s: %v\nstderr=%s", value, err, errOut)
+		}
+		routines := putConfig(t, capture).Routines
+		if len(routines) != 1 || routines[0].CatchUp != "" {
+			t.Fatalf("--catch-up %s: PUT routines = %+v, want the flag ignored", value, routines)
+		}
+	}
+	help, _, err := executeCLI(t, Deps{}, "routine", "add", "--help")
+	if err != nil || !strings.Contains(help, "--catch-up") || !strings.Contains(help, "Deprecated and ignored") {
+		t.Fatalf("routine add --help = %q, %v; want --catch-up marked deprecated", help, err)
+	}
+}

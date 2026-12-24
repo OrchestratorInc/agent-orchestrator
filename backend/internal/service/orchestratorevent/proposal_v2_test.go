@@ -94,6 +94,13 @@ func TestV2ReportRulesCoverOnlyAnOrchestratorsWorkers(t *testing.T) {
 	if _, err := f.tryV2Report(reportsvc.CreateInput{SessionID: standalone, State: domain.ReportWaiting, Note: "CI", WaitingFor: time.Hour}); !hasCode(err, "REPORT_WAITING_FOR_INVALID") {
 		t.Fatalf("standalone --for: err = %v, want REPORT_WAITING_FOR_INVALID", err)
 	}
+	mine := f.userWorker()
+	if got := f.v2report(reportsvc.CreateInput{SessionID: mine, State: domain.ReportWaiting, Note: "CI", WaitingFor: time.Hour}); got.State != domain.ReportWaiting {
+		t.Fatalf("user-started --for with no orchestrator stored as %s", got.State)
+	}
+	if _, err := f.tryV2Report(reportsvc.CreateInput{SessionID: mine, State: domain.ReportCheckpoint, Note: "tests pass"}); !hasCode(err, "REPORT_CHECKPOINT_REMOVED") {
+		t.Fatalf("user-started checkpoint with no orchestrator: err = %v, want REPORT_CHECKPOINT_REMOVED", err)
+	}
 	f.noOrchestrator = false
 	if _, err := f.tryV2Report(reportsvc.CreateInput{SessionID: standalone, State: domain.ReportCheckpoint, Note: "tests pass"}); !hasCode(err, "REPORT_CHECKPOINT_REMOVED") {
 		t.Fatalf("orchestrated checkpoint: err = %v, want REPORT_CHECKPOINT_REMOVED", err)
@@ -148,8 +155,8 @@ func TestDoneWithFollowUpClosesTheRelatedFollowUp(t *testing.T) {
 	}
 }
 
-// A blocked report that names a timer closes it even when a watch on the same worker matches too.
-func TestNamedTimerClosesAlongsideAMatchingWatch(t *testing.T) {
+// A blocked report that names a timer closes only that timer, not another watch on the same worker.
+func TestNamedTimerClosesAndLeavesAMatchingWatchOpen(t *testing.T) {
 	f := newFlow(t)
 	worker := f.session(domain.KindWorker)
 	timer, err := f.followUps().Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), WorkerID: worker, Delay: time.Hour, State: string(domain.ReportBlocked), Instruction: "check the deploy"})
@@ -164,11 +171,11 @@ func TestNamedTimerClosesAlongsideAMatchingWatch(t *testing.T) {
 	if fu := f.followUp(timer.ID); fu.Status != domain.FollowUpFired {
 		t.Fatalf("named timer = %s, want fired", fu.Status)
 	}
-	if fu := f.followUp(watch.ID); fu.Status != domain.FollowUpFired {
-		t.Fatalf("matching watch = %s, want fired", fu.Status)
+	if fu := f.followUp(watch.ID); fu.Status != domain.FollowUpOpen {
+		t.Fatalf("other watch = %s, want open", fu.Status)
 	}
-	if got.FilterDecision != domain.ReportFilterWake || got.FilterReason != domain.ReportReasonWatchFired {
-		t.Fatalf("report = %s (%s), want a watch wake", got.FilterDecision, got.FilterReason)
+	if got.FilterDecision != domain.ReportFilterWake || got.FilterReason != domain.ReportReasonTimerSatisfied {
+		t.Fatalf("report = %s (%s), want a timer wake", got.FilterDecision, got.FilterReason)
 	}
 }
 

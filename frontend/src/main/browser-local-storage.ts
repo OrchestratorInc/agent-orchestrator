@@ -10,7 +10,20 @@ export type LocalStorageOrigin = { origin: string; items: LocalStorageItem[] };
 
 export const LOCAL_STORAGE_MAX_ORIGIN_BYTES = 5 * 1024 * 1024;
 
+const LEVELDB_MAX_DECOMPRESSED_BYTES = 256 * 1024 * 1024;
+
 export class SnappyError extends Error {}
+
+class DecompressionBudget {
+	constructor(private left: number) {}
+
+	decompress(raw: Buffer): Buffer {
+		const block = snappyDecompress(raw);
+		this.left -= block.length;
+		if (this.left < 0) throw new AoError("BROWSER_SITE_DATA_TOO_LARGE", "The browser's site data is too large to read.");
+		return block;
+	}
+}
 
 export function snappyDecompress(input: Buffer, maxBytes = 64 * 1024 * 1024): Buffer {
 	let pos = 0;
@@ -190,13 +203,13 @@ function readWriteBatch(batch: Buffer, entries: Map<string, LevelEntry>): void {
 	}
 }
 
-function readBlock(table: Buffer, handle: { offset: number; size: number }): Buffer {
+function readBlock(table: Buffer, handle: { offset: number; size: number }, budget: DecompressionBudget): Buffer {
 	const end = handle.offset + handle.size;
 	if (end + 5 > table.length) throw new AoError("BROWSER_SITE_DATA_UNREADABLE", "LevelDB block is out of range.");
 	const raw = table.subarray(handle.offset, end);
 	const compression = table[end];
 	if (compression === 0) return raw;
-	if (compression === 1) return snappyDecompress(raw);
+	if (compression === 1) return budget.decompress(raw);
 	throw new AoError("BROWSER_SITE_DATA_UNREADABLE", "LevelDB block uses an unsupported compression.");
 }
 
@@ -230,16 +243,16 @@ function readHandle(buffer: Buffer, start: number): [{ offset: number; size: num
 	return [{ offset, size }, after];
 }
 
-function readTable(table: Buffer, entries: Map<string, LevelEntry>): void {
+function readTable(table: Buffer, entries: Map<string, LevelEntry>, budget: DecompressionBudget): void {
 	if (table.length < 48 || table.readUInt32LE(table.length - 8) !== 0x8b80fb57 || table.readUInt32LE(table.length - 4) !== 0xdb477524) {
 		throw new AoError("BROWSER_SITE_DATA_UNREADABLE", "LevelDB table footer is invalid.");
 	}
 	const footer = table.subarray(table.length - 48);
 	const [, afterMeta] = readHandle(footer, 0);
 	const [indexHandle] = readHandle(footer, afterMeta);
-	for (const [, handleBytes] of blockEntries(readBlock(table, indexHandle))) {
+	for (const [, handleBytes] of blockEntries(readBlock(table, indexHandle, budget))) {
 		const [handle] = readHandle(handleBytes, 0);
-		for (const [internalKey, value] of blockEntries(readBlock(table, handle))) {
+		for (const [internalKey, value] of blockEntries(readBlock(table, handle, budget))) {
 			if (internalKey.length < 8) continue;
 			const low = internalKey.readUInt32LE(internalKey.length - 8);
 			const high = internalKey.readUInt32LE(internalKey.length - 4);
@@ -254,7 +267,8 @@ function readTable(table: Buffer, entries: Map<string, LevelEntry>): void {
 	}
 }
 
-export function readLevelDB(files: LevelDBFile[]): LevelDBRead {
+export function readLevelDB(files: LevelDBFile[], maxDecompressedBytes = LEVELDB_MAX_DECOMPRESSED_BYTES): LevelDBRead {
+	const budget = new DecompressionBudget(maxDecompressedBytes);
 	const entries = new Map<string, LevelEntry>();
 	let unreadable = 0;
 	for (const file of files) {
@@ -264,9 +278,10 @@ export function readLevelDB(files: LevelDBFile[]): LevelDBRead {
 				for (const record of log.records) readWriteBatch(record, entries);
 				if (log.corrupt) unreadable += 1;
 			} else if (file.name.endsWith(".ldb") || file.name.endsWith(".sst")) {
-				readTable(file.bytes, entries);
+				readTable(file.bytes, entries, budget);
 			}
-		} catch {
+		} catch (error) {
+			if (error instanceof AoError && error.code === "BROWSER_SITE_DATA_TOO_LARGE") throw error;
 			unreadable += 1;
 		}
 	}

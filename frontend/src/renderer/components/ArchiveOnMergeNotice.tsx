@@ -258,7 +258,7 @@ function ArchiveOnMergePreview() {
 							)}
 						>
 							<Archive className="size-icon-sm shrink-0" />
-							<span className="min-w-0 flex-1 truncate">{t("shell.archivedSessions")}</span>
+							<span className="min-w-0 flex-1 truncate">{t("worker.archived")}</span>
 							<span
 								className={cn(
 									"font-sans text-caption tabular-nums",

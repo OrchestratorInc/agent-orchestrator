@@ -88,6 +88,7 @@ function notificationTone(type: string): "info" | "success" | "error" {
 		case "ready_to_merge":
 		case "review_completed":
 		case "agent_completed":
+		case "turn_finished":
 		case "pr_merged":
 			return "success";
 		default:
@@ -113,6 +114,7 @@ export function notificationMarker(type: string): ToastMarker {
 			return "closed";
 		case "review_completed":
 		case "agent_completed":
+		case "turn_finished":
 			return "done";
 		default:
 			return "info";

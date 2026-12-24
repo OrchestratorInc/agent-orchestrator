@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -446,8 +447,9 @@ func TestPrepareACPConfigContentAsksForEditsWithoutFileEdits(t *testing.T) {
 	if err := json.Unmarshal([]byte(content), &config); err != nil {
 		t.Fatal(err)
 	}
-	if got := config.Agents["build"].Permissions; len(got) != 1 || got[0] != (permissionRule{Action: "edit", Resource: "*", Effect: "ask"}) {
-		t.Fatalf("build permissions = %+v, want one edit ask", got)
+	want := []permissionRule{{Action: "edit", Resource: "*", Effect: "ask"}, {Action: "bash", Resource: "*", Effect: "ask"}}
+	if got := config.Agents["build"].Permissions; !slices.Equal(got, want) {
+		t.Fatalf("build permissions = %+v, want edit and bash asks %+v", got, want)
 	}
 }
 
@@ -465,8 +467,8 @@ func TestPrepareACPConfigContentKeepsInlineBuildRulesWithoutFileEdits(t *testing
 	if err := json.Unmarshal([]byte(content), &config); err != nil {
 		t.Fatal(err)
 	}
-	want := []permissionRule{{Action: "bash", Resource: "rm *", Effect: "deny"}, {Action: "edit", Resource: "*", Effect: "ask"}}
-	if got := config.Agents["build"].Permissions; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+	want := []permissionRule{{Action: "bash", Resource: "rm *", Effect: "deny"}, {Action: "edit", Resource: "*", Effect: "ask"}, {Action: "bash", Resource: "*", Effect: "ask"}}
+	if got := config.Agents["build"].Permissions; !slices.Equal(got, want) {
 		t.Fatalf("build permissions = %+v, want %+v", got, want)
 	}
 }

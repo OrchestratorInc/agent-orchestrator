@@ -81,3 +81,16 @@ func TestOrchestratorList_JSONOutputDecodes(t *testing.T) {
 		t.Fatalf("unexpected second JSON entry: %#v", got.Data[1])
 	}
 }
+
+func TestParsePRWatchLimit(t *testing.T) {
+	for in, want := range map[string]int{"5": 5, " 12 ": 12, "all": 50, "ALL": 50, "50": 50} {
+		if got, err := parsePRWatchLimit(in); err != nil || got != want {
+			t.Errorf("parsePRWatchLimit(%q) = %d, %v; want %d", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "0", "-1", "51", "five"} {
+		if _, err := parsePRWatchLimit(in); err == nil {
+			t.Errorf("parsePRWatchLimit(%q) was accepted", in)
+		}
+	}
+}

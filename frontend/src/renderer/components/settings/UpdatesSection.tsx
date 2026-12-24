@@ -396,7 +396,8 @@ function UpdateActions({
 	const { t, i18n } = useTranslation();
 	const locale = i18n.resolvedLanguage ?? i18n.language;
 	const version = useQuery({ queryKey: ["app-version"], queryFn: () => aoBridge.app.getVersion() });
-	const requestUpdateInstall = useRequestUpdateInstall();
+	const [installPending, setInstallPending] = useState(false);
+	const requestUpdateInstall = useRequestUpdateInstall(setInstallPending);
 	const installed = parseNightlyVersion(version.data);
 	const downloadButtonRef = useRef<HTMLButtonElement | null>(null);
 	const restartButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -641,7 +642,16 @@ function UpdateActions({
 						// Opens the restart confirmation rather than installing outright:
 						// installing quits the app, which costs a turn on any chat session
 						// running a daemon-owned driver.
-						<Button ref={restartButtonRef} type="button" variant="primary" size="sm" className="min-w-30" onClick={requestUpdateInstall}>
+						<Button
+							ref={restartButtonRef}
+							loading={installPending}
+							loadingLabel={t("update.restart.preparing")}
+							type="button"
+							variant="primary"
+							size="sm"
+							className="min-w-30"
+							onClick={requestUpdateInstall}
+						>
 							{t("settings.updates.restartInstall")}
 						</Button>
 					)}

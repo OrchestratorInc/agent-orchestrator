@@ -258,6 +258,7 @@ func TestHooks_ReportsUsageTranscriptMetadata(t *testing.T) {
 	t.Setenv("ANTHROPIC_BASE_URL", "")
 	t.Setenv("CLAUDE_CODE_USE_BEDROCK", "")
 	t.Setenv("CLAUDE_CODE_USE_VERTEX", "")
+	t.Setenv("CLAUDE_CODE_USE_FOUNDRY", "")
 	cfg := setConfigEnv(t)
 	srv, capture := activityServer(t, http.StatusOK, `{"ok":true,"sessionId":"ao-7","state":""}`)
 	writeRunFileFor(t, cfg, srv)
@@ -301,6 +302,7 @@ func TestClaudeHookUsageProviderHintUsesTrustedProcessRouting(t *testing.T) {
 		baseURL string
 		bedrock string
 		vertex  string
+		foundry string
 		want    string
 	}{
 		{name: "default anthropic", want: "anthropic"},
@@ -308,6 +310,7 @@ func TestClaudeHookUsageProviderHintUsesTrustedProcessRouting(t *testing.T) {
 		{name: "official zai api", baseURL: "https://api.z.ai/api/anthropic", want: "zai"},
 		{name: "bedrock precedence", baseURL: "https://custom.invalid", bedrock: "1", want: "bedrock"},
 		{name: "vertex precedence", baseURL: "https://api.z.ai", vertex: "true", want: "vertex_ai"},
+		{name: "foundry route", foundry: "1", want: pricing.UnidentifiedBillingRoute},
 		// A route AO cannot name is still a route. Reporting silence would make
 		// it indistinguishable from "no hook has run", which is what lets the
 		// legacy repairer fall back to the model that answered — and that
@@ -323,6 +326,7 @@ func TestClaudeHookUsageProviderHintUsesTrustedProcessRouting(t *testing.T) {
 			t.Setenv("ANTHROPIC_BASE_URL", test.baseURL)
 			t.Setenv("CLAUDE_CODE_USE_BEDROCK", test.bedrock)
 			t.Setenv("CLAUDE_CODE_USE_VERTEX", test.vertex)
+			t.Setenv("CLAUDE_CODE_USE_FOUNDRY", test.foundry)
 			t.Setenv("ANTHROPIC_API_KEY", "credential-must-not-persist")
 			got := hookUsageMetadata("claude-code", []byte(`{"transcript_path":"/tmp/transcript.jsonl"}`))
 			if got == nil || got.ProviderID != test.want {

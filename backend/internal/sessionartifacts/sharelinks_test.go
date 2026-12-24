@@ -130,7 +130,7 @@ func TestShareLinksWrites(t *testing.T) {
 	if err := links.Adopt(byID, path); err != nil {
 		t.Fatal(err)
 	}
-	if err := links.Set(byID, ShareRecord{ShareID: "a", Fingerprint: "1:2", URL: "https://share.test/a", Access: ShareAccessAnyone, PageFiles: map[string]string{"img.png": "img.png\n3:4"}}); err != nil {
+	if err := links.Set(byID, ShareRecord{ShareID: "a", Fingerprint: "1:2", URL: "https://share.test/a", Access: ShareAccessAnyone, PageFiles: map[string]string{"img.png": "img.png\n3:4"}, PageSHA256: "own", UploadedSHA256: "copy"}); err != nil {
 		t.Fatal(err)
 	}
 	files := []domain.SessionArtifactFile{{ID: "art-1", Path: "renamed.html"}}
@@ -158,7 +158,7 @@ func TestShareLinksWrites(t *testing.T) {
 	}
 
 	reread := NewShareLinks(dir, "https://cp.test")
-	if record, ok := recordAt(t, reread, byID); !ok || record.PageFiles["img.png"] != "img.png\n3:4" {
+	if record, ok := recordAt(t, reread, byID); !ok || record.PageFiles["img.png"] != "img.png\n3:4" || record.PageSHA256 != "own" || record.UploadedSHA256 != "copy" {
 		t.Fatalf("reread %+v %v", record, ok)
 	}
 	if err := links.Forget("a"); err != nil {

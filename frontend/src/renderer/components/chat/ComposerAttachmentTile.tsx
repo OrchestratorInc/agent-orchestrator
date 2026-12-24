@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { MessageSquarePlus, Play, X } from "@/components/app-icons";
 import { isSupportedImageAttachment } from "../../hooks/useFileAttachments";
@@ -7,6 +7,7 @@ import { mediaCrossOrigin } from "../../lib/file-media";
 import { cn } from "../../lib/utils";
 import { artifactFileIcon } from "../artifact-file-icon";
 import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
+import { useMediaGalleryItem } from "../MediaViewer";
 import { Pressable } from "../ui/pressable";
 import { AttachmentLightbox } from "./AttachmentLightbox";
 import { readTextPrefix, TEXT_PREVIEW_BYTES } from "./AttachmentFilePreview";
@@ -124,16 +125,23 @@ export function ComposerAttachmentTile({
 function ImageTile({ src, name, details, children }: { src: string; name: string; details?: string; children: ReactNode }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	const galleryId = useId();
+	const openInGallery = useMediaGalleryItem(galleryId, { kind: "image", src, name, details }, triggerRef);
 	return (
 		<li title={name} className={cn(TILE_CLASS, "size-14")}>
 			<Pressable
-				onClick={() => setOpen(true)}
+				ref={triggerRef}
+				onClick={() => {
+					if (openInGallery) openInGallery();
+					else setOpen(true);
+				}}
 				aria-label={t("chat.image.open", { name })}
 				className={cn(SQUARE_CLASS, "block cursor-zoom-in focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring")}
 			>
 				<img src={src} alt="" className="block size-full object-cover" />
 			</Pressable>
-			<AttachmentLightbox open={open} onOpenChange={setOpen} kind="image" src={src} name={name} details={details} />
+			{openInGallery ? null : <AttachmentLightbox open={open} onOpenChange={setOpen} kind="image" src={src} name={name} details={details} />}
 			{children}
 		</li>
 	);
@@ -141,17 +149,26 @@ function ImageTile({ src, name, details, children }: { src: string; name: string
 
 function VideoTile({ src, name, details, children }: { src?: string; name: string; details?: string; children: ReactNode }) {
 	const [open, setOpen] = useState(false);
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	const galleryId = useId();
 	// Failure and length belong to one source: when the picked file gives way to the staged
 	// copy they start over, while an open preview stays open.
 	const [failedSrc, setFailedSrc] = useState<string>();
 	const [measured, setMeasured] = useState<{ src: string; seconds: number }>();
 	const failed = failedSrc === src;
 	const duration = measured && measured.src === src ? measured.seconds : undefined;
+	const openInGallery = useMediaGalleryItem(
+		galleryId,
+		src ? { kind: "video", src, name, details } : null,
+		triggerRef,
+	);
 	return (
 		<li title={name} className={cn(TILE_CLASS, "size-14")}>
 			<Pressable
+				ref={triggerRef}
 				onClick={() => {
-					if (src) setOpen(true);
+					if (openInGallery) openInGallery();
+					else if (src) setOpen(true);
 				}}
 				aria-label={name}
 				className={cn(SQUARE_CLASS, "relative block cursor-zoom-in focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring")}
@@ -183,7 +200,7 @@ function VideoTile({ src, name, details, children }: { src?: string; name: strin
 					</span>
 				)}
 			</Pressable>
-			{src ? <AttachmentLightbox open={open} onOpenChange={setOpen} kind="video" src={src} name={name} details={details} /> : null}
+			{src && !openInGallery ? <AttachmentLightbox open={open} onOpenChange={setOpen} kind="video" src={src} name={name} details={details} /> : null}
 			{children}
 		</li>
 	);

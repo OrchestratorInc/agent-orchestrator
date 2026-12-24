@@ -3,6 +3,7 @@ import type { ConversationActivity, ConversationItem, ConversationMessage } from
 import { humanVisibleText } from "./ChatTimelineItems";
 import {
 	isWorkerLead,
+	needsYouNow,
 	piggybackedUpdates,
 	placeBatchedReports,
 	renamedTitle,
@@ -153,6 +154,15 @@ describe("worker updates", () => {
 		expect(terminatedBy(ended)).toBe("proj-288");
 		expect(terminatedBy(action)).toBeUndefined();
 		expect(spawnedSessionIds([{ ...command("ao spawn --prompt audit", 'spawned session proj-288 "Audit" (idle)'), status: "failed" }])).toEqual([]);
+	});
+});
+
+describe("needsYouNow", () => {
+	it("marks a blocked worker as needing the user, as a question did before", () => {
+		const text = "Reports since your previous turn:\n\n[blocked] [Migrate](ao://sessions/proj/proj-9)\nWhich database?";
+		const [update] = workerUpdatesOf(message({ text }));
+		expect(update?.state).toBe("blocked");
+		expect(needsYouNow(null, update!)).toBe(true);
 	});
 });
 

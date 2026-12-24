@@ -251,6 +251,7 @@ export function cloudReviewBackend(client: CloudClient, orgId: string, guest = f
  * no amount of waiting fixes.
  */
 export function useReviewBackend(): { backend: ReviewBackend | null; signedOut: boolean } {
+	// Read via useApp() so review requests queue ahead of selector-driven covered chats on resume.
 	const { config, currentHostId } = useApp();
 	const { client, status } = useCloud();
 	const cloud = isCloudHost(currentHostId);

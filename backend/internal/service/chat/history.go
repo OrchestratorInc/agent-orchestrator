@@ -298,7 +298,7 @@ func (s *Service) EditMessage(
 		}
 	}()
 
-	cfg, driver, err := s.branchLaunchConfig(source)
+	cfg, driver, err := s.branchLaunchConfig(ctx, source)
 	if err != nil {
 		return reject(EditMessageResult{}, err)
 	}
@@ -458,6 +458,9 @@ func (s *Service) EditMessage(
 	replacement.turnsDispatched = source.turnsDispatched
 	replacement.telemetry = source.telemetry
 	replacement.onUsageLimitResetMissing = source.onUsageLimitResetMissing
+	replacement.onTurnFinished = source.onTurnFinished
+	replacement.onChatDelta = func(delta domain.ChatDeltaEvent) { s.notifyChatDelta(replacement, delta) }
+	replacement.onUrgentWrite = s.notifyUrgentWrite
 	if err := s.store.CreateAndActivateConversationBranch(
 		operationCtx, id, branch, generation, s.now(),
 	); err != nil {
@@ -917,7 +920,7 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 	if branch.Active {
 		return branch.ID, nil
 	}
-	cfg, driver, err := s.branchLaunchConfig(source)
+	cfg, driver, err := s.branchLaunchConfig(ctx, source)
 	if err != nil {
 		return "", err
 	}
@@ -989,6 +992,9 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 	replacement.turnsDispatched = source.turnsDispatched
 	replacement.telemetry = source.telemetry
 	replacement.onUsageLimitResetMissing = source.onUsageLimitResetMissing
+	replacement.onTurnFinished = source.onTurnFinished
+	replacement.onChatDelta = func(delta domain.ChatDeltaEvent) { s.notifyChatDelta(replacement, delta) }
+	replacement.onUrgentWrite = s.notifyUrgentWrite
 	if err := s.store.ActivateConversationBranch(operationCtx, id, conversation.ID, branch.ID,
 		branch.ProviderConversationID, generation, s.now()); err != nil {
 		_ = cleanupUnpublishedConversation(provider, true)
@@ -1009,6 +1015,7 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 }
 
 func (s *Service) branchLaunchConfig(
+	ctx context.Context,
 	source *Controller,
 ) (StartConfig, ports.ChatDriver, error) {
 	s.mu.RLock()
@@ -1033,7 +1040,7 @@ func (s *Service) branchLaunchConfig(
 	// runs with the model, effort and approval mode chosen since, as a
 	// controller rebuilt after a restart does (#6759).
 	launch := cloneStartConfig(cfg)
-	applyConversationSettings(&launch, source.Settings())
+	applyConversationSettings(&launch, s.releasedSettings(ctx, source))
 	return launch, driver, nil
 }
 
@@ -1080,7 +1087,7 @@ func (s *Service) restoreClosedSourceController(
 	// The source comes back with the settings it had when it stopped, not the
 	// ones it was launched with: the user may have changed them since.
 	conversation := source.conversation
-	conversation.Settings = source.Settings()
+	conversation.Settings = s.releasedSettings(recoveryCtx, source)
 	provider, err := driver.Resume(recoveryCtx, ports.ChatResumeConfig{
 		SessionID: cfg.SessionID, ProviderConversationID: providerConversationID,
 		// A branch whose agent never answered may have no native session to resume.
@@ -1117,6 +1124,9 @@ func (s *Service) restoreClosedSourceController(
 	replacement.turnsDispatched = source.turnsDispatched
 	replacement.telemetry = source.telemetry
 	replacement.onUsageLimitResetMissing = source.onUsageLimitResetMissing
+	replacement.onTurnFinished = source.onTurnFinished
+	replacement.onChatDelta = func(delta domain.ChatDeltaEvent) { s.notifyChatDelta(replacement, delta) }
+	replacement.onUrgentWrite = s.notifyUrgentWrite
 	if err := s.store.ActivateConversationBranch(recoveryCtx, id, conversation.ID, branch.ID,
 		providerConversationID, generation, s.now()); err != nil {
 		_ = provider.Close()

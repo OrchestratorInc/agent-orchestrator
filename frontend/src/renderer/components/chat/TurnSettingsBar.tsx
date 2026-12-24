@@ -18,7 +18,7 @@
  */
 
 import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
-import { Fragment, useMemo, useState, type FocusEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { Check, ChevronDown, Hand, ListTodo, PencilLine, ShieldAlert, ShieldCheck, ShieldX, SlidersHorizontal, TriangleAlert, type AppIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import {
@@ -110,6 +110,14 @@ const HERMES_APPROVAL_COPY: Record<ApprovalMode, { label: string; description: s
 	},
 };
 
+// Perplexity runs shell commands without asking in every tier.
+const PERPLEXITY_APPROVAL_COPY: Record<ApprovalMode, { label: string; description: string }> = {
+	...APPROVAL_COPY,
+	default: { ...APPROVAL_COPY.default, description: "Edits files and runs commands without asking" },
+	"accept-edits": { ...APPROVAL_COPY["accept-edits"], description: "Edits files and runs commands without asking" },
+	auto: { ...APPROVAL_COPY.auto, description: "Edits files and runs commands without asking" },
+};
+
 // Codex has three distinct permission profiles. Its default is already full
 // access in AO's isolated worktree posture, so expose it as that rather than a
 // fourth, ambiguous "default" option.
@@ -158,10 +166,12 @@ export function TurnSettingsBar({
 	settings,
 	harness,
 	showApprovalMode = true,
+	permissionsFixed = false,
 	approvalModes,
 	approvalModeLimits,
 	reroute,
 	onChange,
+	onClearEffort,
 	onRememberPermissions,
 	rememberPermissionsPending,
 	rememberPermissionsError,
@@ -187,6 +197,8 @@ export function TurnSettingsBar({
 	harness?: string;
 	/** Cloud permissions are fixed for the session, not a per-turn setting. */
 	showApprovalMode?: boolean;
+	/** The chat always runs in one permission mode (a V2 orchestrator): no permission control at all. */
+	permissionsFixed?: boolean;
 	approvalModes?: ApprovalMode[];
 	/**
 	 * Modes shown disabled, with the reason, because the selected model cannot
@@ -203,6 +215,8 @@ export function TurnSettingsBar({
 	reroute?: ModelReroute;
 	/** `picked` is set when the user chose that setting from its own menu. */
 	onChange?: (next: TurnSettings, picked?: keyof TurnSettings) => void;
+	/** Resets the saved effort to the agent's default. Unset where that is not offered. */
+	onClearEffort?: () => void;
 	/** `null` forgets the project's remembered mode. */
 	onRememberPermissions?: (mode: ApprovalMode | null) => Promise<unknown> | void;
 	rememberPermissionsPending?: boolean;
@@ -275,6 +289,7 @@ export function TurnSettingsBar({
 		harness === "codex" ? CODEX_APPROVAL_COPY
 		: harness === "agy" ? AGY_APPROVAL_COPY
 		: harness === "hermes" ? HERMES_APPROVAL_COPY
+		: harness === "perplexity" ? PERPLEXITY_APPROVAL_COPY
 		: APPROVAL_COPY;
 	const approvalOrder = harness === "codex" ? CODEX_APPROVAL_ORDER : harness === "agy" ? AGY_APPROVAL_ORDER : APPROVAL_ORDER;
 	const activeApprovalMode = shownApprovalMode(harness, settings.approvalMode ?? "default");
@@ -309,13 +324,22 @@ export function TurnSettingsBar({
 	// selected effort. AO picks a level and sets it, so what the picker shows is
 	// what the next turn uses.
 	const acpEffortOption = grouped.effort.at(0);
+	// A cleared effort stays cleared until another model is picked.
+	const effortModel = `${harness}:${grouped.model[0]?.currentValue ?? settings.model}`;
+	const [effortClearedFor, setEffortClearedFor] = useState<string>();
+	const effortCleared = effortClearedFor === effortModel;
+	useEffect(() => setEffortClearedFor((cleared) => cleared === effortModel ? cleared : undefined), [effortModel]);
+	const clearEffort = onClearEffort && (() => {
+		setEffortClearedFor(effortModel);
+		onClearEffort();
+	});
 	useApplyEffortDefault(
 		`${harness}:${grouped.model.map((option) => option.currentValue).join(":")}`,
 		acpEffortOption ? acpFallbackEffort(acpEffortOption) : undefined,
 		(value) => {
 			if (acpEffortOption) applyOption(acpEffortOption.id, { value });
 		},
-		{ disabled: optionDisabled || !onChangeConfigOption, applyOnMount: autoSelectEffortOnOpen },
+		{ disabled: optionDisabled || !onChangeConfigOption || effortCleared, applyOnMount: autoSelectEffortOnOpen },
 	);
 	const nativeEffortUnset = !settings.reasoningEffort || settings.reasoningEffort === "default";
 	useApplyEffortDefault(
@@ -324,7 +348,7 @@ export function TurnSettingsBar({
 		// the previous agent's, and saving an effort would carry its model onto the new one.
 		nativeModelMenu && nativeEffortUnset && (selected ?? fallback) ? fallbackEffort(efforts, (selected ?? fallback)?.defaultEffort) : undefined,
 		(value) => onChange?.({ ...settings, reasoningEffort: value }),
-		{ disabled: optionDisabled || !onChange, applyOnMount: autoSelectEffortOnOpen },
+		{ disabled: optionDisabled || !onChange || effortCleared, applyOnMount: autoSelectEffortOnOpen },
 	);
 	const modeOption = grouped.mode;
 	const inlineExecutionMode =
@@ -395,9 +419,9 @@ export function TurnSettingsBar({
 	) : null;
 	const unified = Boolean(agentSwitch && harness);
 	// The unified bar keeps the permission picker beside the Plan chip.
-	const showPermissions = unified || !planning;
+	const showPermissions = !permissionsFixed && (unified || !planning);
 	const showRightDropdown = Boolean(children || (showPermissions && ((showApprovalMode && onChange) || modeOption)));
-	const planOn = planning || Boolean(settings.planMode);
+	const showPlanPill = unified && (Boolean(settings.planMode) || (planning && !(standaloneExecutionMode && onChangeConfigOption)));
 	const planLeaveValue = planReturn ?? grouped.executionMode?.choices.find((choice) => !isPlanChoice(choice))?.value;
 	const leavePlan = () => {
 		if (settings.planMode) onChange?.({ ...settings, planMode: undefined });
@@ -413,6 +437,7 @@ export function TurnSettingsBar({
 	const modeNote = refusedAuto && shownModeOption ? `${refusedAuto.name} isn't available; using ${optionCurrentLabel(shownModeOption)}.` : undefined;
 	const pending = agentSwitch?.pending;
 	const pendingModes = pending ? agentSwitch?.pendingPermissionModes : undefined;
+	const showPendingPermissions = Boolean(showPermissions && pending && agentSwitch && pendingModes?.length !== 0);
 	const pendingAgent = pending ? agentLabel(pending.harness) : "";
 	const pendingRuns = (mode: ApprovalMode) => !pendingModes || pendingModes.includes(mode);
 	const chatMode = shownModeOption?.choices.find((choice) => choice.value === shownModeOption.currentValue)?.permissionMode
@@ -421,7 +446,7 @@ export function TurnSettingsBar({
 	const pendingMode = pendingRuns(pendingWanted) ? pendingWanted : pendingModes?.[0] ?? pendingWanted;
 	const [pendingCopy, pendingOrder] = pending?.harness === "codex" ? [CODEX_APPROVAL_COPY, CODEX_APPROVAL_ORDER] as const
 		: pending?.harness === "agy" ? [AGY_APPROVAL_COPY, AGY_APPROVAL_ORDER] as const
-		: [APPROVAL_COPY, APPROVAL_ORDER] as const;
+		: [pending?.harness === "perplexity" ? PERPLEXITY_APPROVAL_COPY : APPROVAL_COPY, APPROVAL_ORDER] as const;
 	const pendingShown = shownApprovalMode(pending?.harness, pendingMode);
 	const startsInNote = pendingMode !== pendingWanted
 		? t("agentSwitch.startsInMode", { agent: pendingAgent, mode: pendingCopy[pendingWanted].label, target: pendingCopy[pendingMode].label })
@@ -464,6 +489,7 @@ export function TurnSettingsBar({
 			efforts: efforts.map((value) => ({ value, label: formatEffortLabel(value, t) })),
 			effort: effortLabel,
 			onPickEffort: (value) => onChange({ ...settings, reasoningEffort: value }),
+			onClearEffort: clearEffort,
 			...ultracodeControls,
 			...nativeFastControls,
 		}
@@ -490,6 +516,7 @@ export function TurnSettingsBar({
 			onPickEffort: acpEffortOption && onChangeConfigOption
 				? (value) => applyOption(acpEffortOption.id, { value })
 				: undefined,
+			onClearEffort: clearEffort,
 			// A mode beside Fast mode, not an effort level.
 			...ultracodeControls,
 			...fastControls,
@@ -497,6 +524,11 @@ export function TurnSettingsBar({
 				? { thinking: optionIsEnabled(thinkingOption), onToggleThinking: (on: boolean) => setConfigToggle(thinkingOption, on, applyOption) }
 				: {}),
 		};
+	const lastLive = useRef<{ key: string; source: PickerSource } | undefined>(undefined);
+	const liveKey = `${harness}:${settings.model ?? ""}`;
+	if (!modelsLoading && !disabled) lastLive.current = { key: liveKey, source: current };
+	// A V2 orchestrator restarts by itself after an app update; its picker must not show that.
+	const keptSource = permissionsFixed && modelsLoading && lastLive.current?.key === liveKey ? lastLive.current.source : undefined;
 	// Plan and on/off settings live in the add menu; here is anything past the first model and effort.
 	const hasPickerExtras = unified && Boolean(onChangeConfigOption) && (grouped.extra.length > 0 ||
 		(!nativeModelMenu && (grouped.model.length > 1 || grouped.effort.length > 1)));
@@ -539,13 +571,13 @@ export function TurnSettingsBar({
 							{beforePicker}
 							<AgentModelPicker
 								currentHarness={harness}
-								current={current}
+								current={keptSource ?? current}
 								agentSwitch={agentSwitch}
 								// Stays usable while a pick is saved; overlapping saves are written in order.
 								disabled={disabled || rememberPermissionsPending}
 								// Only an agent that sends back its own settings has any to load; AO's would just flicker.
 								loading={configPending && !nativeModelMenu}
-								loadingModels={modelsLoading}
+								loadingModels={modelsLoading && !keptSource}
 								savedModel={settings.model || lastModel}
 								title={reroute ? `The provider answered with ${rerouted} instead of ${reroute.fromModel ?? chosenLabel}` : undefined}
 								extras={pickerExtras}
@@ -616,10 +648,10 @@ export function TurnSettingsBar({
 					) : null}
 				</div>
 
-				{showRightDropdown || children || (unified && planOn) ? (
+				{showRightDropdown || children || showPlanPill || showPendingPermissions ? (
 					<div className="flex h-7 shrink-0 items-center gap-1">
 						{children}
-						{showPermissions && pending && agentSwitch ? (
+						{showPendingPermissions && pending && agentSwitch ? (
 							<Picker
 								label={pendingCopy[pendingShown].label}
 								title={startsInNote ?? `Approval policy for ${pendingAgent}`}
@@ -657,7 +689,7 @@ export function TurnSettingsBar({
 								leadIcon={unified ? modeChoiceIcon(shownModeOption.choices.find((choice) => choice.value === shownModeOption.currentValue)) : undefined}
 								showCaret
 							/>
-						) : showApprovalMode && onChange ? (
+						) : !permissionsFixed && showApprovalMode && onChange ? (
 							<Picker
 								label={approvalLabel}
 													title="Approval policy for the next turn"
@@ -707,7 +739,7 @@ export function TurnSettingsBar({
 								{rememberAction}
 							</Picker>
 						) : null}
-						{unified && planOn ? (
+						{showPlanPill ? (
 							<Button
 								type="button"
 								variant="quiet"
@@ -1118,6 +1150,7 @@ function ExecutionModePicker({
 				showCaret={false}
 				disabled={disabled}
 				aria-label="Model mode for the next turn"
+				aria-description={executionModeLabel(option)}
 				title="Model mode for the next turn"
 				className={TRIGGER_CLASS}
 			>
@@ -1579,7 +1612,7 @@ function Picker({
 					aria-label={title}
 					title={title}
 					disabled={disabled}
-					className={cn(TRIGGER_CLASS, LeadIcon ? "px-2" : undefined, alert ? "text-destructive" : undefined)}
+					className={cn(TRIGGER_CLASS, LeadIcon ? (showCaret ? "pl-2 pr-1" : "px-2") : undefined, alert ? "text-destructive" : undefined)}
 				>
 					{/* Never-ask mode is a standing risk: its shield keeps a warning tint so it
 					    never reads as one more muted label, while the text stays neutral. */}

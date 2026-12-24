@@ -240,7 +240,7 @@ export function usePRMerge(pr: SessionPRSummary, sessionId: string, hostId?: str
 	const { refresh, showQueue, showState } = usePRSummaryCache(pr, sessionId, hostId, cloud);
 	const cloudWrites = useCloudPRWrites(cloud, sessionId, pr);
 	return useMutation({
-		mutationFn: async ({ method, admin = false }: { method: PRMergeMethod; admin?: boolean }) => {
+		mutationFn: async ({ method, expectedHeadSha, admin = false }: { method: PRMergeMethod; expectedHeadSha: string; admin?: boolean }) => {
 			if (usePreviewData) return undefined;
 			if (cloudWrites) {
 				try {
@@ -254,7 +254,7 @@ export function usePRMerge(pr: SessionPRSummary, sessionId: string, hostId?: str
 			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/prs/{id}/merge", {
 				params: { path: { id: String(pr.number) } },
 				// The PR view merges a PR nothing checks; the daemon confirms it first.
-				body: { prUrl: pr.url, expectedHeadSha: pr.headSha, method, allowNoChecks: true, ...(admin ? { admin: true } : {}) },
+				body: { prUrl: pr.url, expectedHeadSha, method, allowNoChecks: true, ...(admin ? { admin: true } : {}) },
 			});
 			if (error) throw apiErrorException(error, t("pr.merge.failed", { number: pr.number }));
 			return data;
@@ -352,6 +352,7 @@ export function PRActionButton({ canMerge, cloud, git, hostId, pr, sessionId }: 
 	const [method, setMethod] = useState<PRMergeMethod>(() => chosenMethod.get(repoKey) ?? "squash");
 	const [confirmClose, setConfirmClose] = useState(false);
 	const [confirmStack, setConfirmStack] = useState(false);
+	const [confirmBypass, setConfirmBypass] = useState<string | null>(null);
 	const { change, refresh, showState } = usePRStateChange(pr, sessionId, hostId, () => setConfirmClose(false), cloud);
 	const queued = prMergeQueueEntry(pr);
 	// The base branch merges through a queue: merging means joining it.
@@ -361,8 +362,22 @@ export function PRActionButton({ canMerge, cloud, git, hostId, pr, sessionId }: 
 	// PR: a Cloud merge must never route through the local daemon's stack.
 	const stack = cloud ? undefined : stackQuery.data?.stack;
 	const landing = stackLayersToLand(stack, pr.number);
+	const blockReason = pr.state === "open" && !canMerge ? prSummaryBlockReason(pr) : undefined;
+	const { canBypass } = usePRMergeAccess(
+		pr,
+		hostId,
+		!cloud
+			&& pr.state === "open"
+			&& !queued
+			&& !landing
+			&& !stackQuery.isLoading
+			&& !canMerge
+			&& blockReason !== "conflict"
+			&& pr.provider === "github"
+			&& Boolean(pr.headSha),
+	);
 
-	const merge = usePRMerge(pr, sessionId, hostId, undefined, cloud);
+	const merge = usePRMerge(pr, sessionId, hostId, () => setConfirmBypass(null), cloud);
 	const dequeue = usePRDequeue(pr, sessionId, hostId);
 	const mergeStack = useMutation({
 		mutationFn: async () => {
@@ -392,7 +407,7 @@ export function PRActionButton({ canMerge, cloud, git, hostId, pr, sessionId }: 
 	// doesn't hold it up: the daemon re-checks before merging.
 	const mergeAllowed = canMerge && !lowerBlock && !stackQuery.isLoading;
 	const severalLayers = landing && landing.length > 1 ? landing : undefined;
-	const mergeNow = severalLayers ? () => setConfirmStack(true) : landing ? () => mergeStack.mutate() : () => merge.mutate({ method });
+	const mergeNow = severalLayers ? () => setConfirmStack(true) : landing ? () => mergeStack.mutate() : () => merge.mutate({ method, expectedHeadSha: pr.headSha });
 	const merging = merge.isPending || mergeStack.isPending;
 	const mergeNotice = mergeStack.data?.status === "enqueued" ? t("pr.stack.queued") : mergeStack.data?.status === "pending" ? t("pr.stack.pending") : null;
 	const methodLabel = t(`pr.merge.method.${method}`);
@@ -423,7 +438,7 @@ export function PRActionButton({ canMerge, cloud, git, hostId, pr, sessionId }: 
 	const gitMenu = (git?.menu ?? []).filter((step) => step.kind !== git?.primary?.kind);
 	// Ready for review, when branch work holds the button on a draft.
 	const stateSteps = pr.state === "draft" && gitPrimary ? [{ key: "ready" as const, label: t("pr.state.action.ready"), icon: GitPullRequest }] : [];
-	const errorText = [merge.error, dequeue.error, change.error, confirmStack ? null : mergeStack.error].find((value): value is Error => value instanceof Error && !confirmClose)?.message ?? git?.error ?? null;
+	const errorText = [confirmBypass !== null ? null : merge.error, dequeue.error, change.error, confirmStack ? null : mergeStack.error].find((value): value is Error => value instanceof Error && !confirmClose)?.message ?? git?.error ?? null;
 
 	return (
 		<div className="flex min-w-0 flex-col items-stretch gap-1" data-testid="pr-action-button">
@@ -503,8 +518,16 @@ export function PRActionButton({ canMerge, cloud, git, hostId, pr, sessionId }: 
 										</DropdownMenuRadioGroup>
 									</>
 								)}
-								{/* With branch work on the button, merging is still one pick away. */}
-								{gitPrimary && pr.state === "open" && !queued ? (
+								{canBypass ? (
+									<DropdownMenuItem
+										disabled={busy}
+										onSelect={() => { merge.reset(); setConfirmBypass(pr.headSha); }}
+										title={blocker}
+									>
+										<GitMerge aria-hidden="true" />
+										{t("pr.merge.admin")}
+									</DropdownMenuItem>
+								) : gitPrimary && pr.state === "open" && !queued ? (
 									<DropdownMenuItem disabled={!mergeAllowed || busy} onSelect={mergeNow} title={blocker}>
 										{viaQueue && !severalLayers ? <ListEnd aria-hidden="true" /> : <GitMerge aria-hidden="true" />}
 										{mergeLabel}
@@ -534,6 +557,20 @@ export function PRActionButton({ canMerge, cloud, git, hostId, pr, sessionId }: 
 			{errorText ? <p className="m-0 text-xs leading-normal text-error" role="status">{errorText}</p> : null}
 			{mergeNotice && !queued ? <p className="m-0 text-xs leading-normal text-muted-foreground" role="status">{mergeNotice}</p> : null}
 			{queued && !gitPrimary ? <p className="m-0 text-xs leading-normal text-muted-foreground" data-testid="pr-queue-status" role="status">{prMergeQueueDetail(queued)}</p> : null}
+			<ConfirmDialog
+				busy={merge.isPending}
+				confirmLabel={t("pr.merge.adminConfirm")}
+				description={t("pr.merge.adminConfirmDescription", { number: pr.number })}
+				destructive
+				error={confirmBypass !== null && merge.error instanceof Error ? merge.error.message : null}
+				initialFocus="cancel"
+				onConfirm={() => {
+					if (confirmBypass) merge.mutate({ method, expectedHeadSha: confirmBypass, admin: true });
+				}}
+				onOpenChange={(next) => { if (!next) { setConfirmBypass(null); merge.reset(); } }}
+				open={confirmBypass !== null}
+				title={t("pr.merge.adminConfirmTitle", { number: pr.number })}
+			/>
 			<ConfirmDialog
 				busy={change.isPending}
 				confirmLabel={t("pr.actions.close")}

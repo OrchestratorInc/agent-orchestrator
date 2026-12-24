@@ -5,6 +5,7 @@ import type { Endpoint } from "./endpoints";
 import type { MachineAppearance } from "./machineAppearance";
 import { clearConfig, loadConfig, saveConfig, type ServerConfig } from "./config";
 import { pairSavedChatMachines, savedConversationMachines } from "./chat/savedChatMachines";
+import { forgetOrchestratorMode } from "./orchestratorMode";
 
 /**
  * A paired machine.
@@ -294,6 +295,7 @@ export async function removeHost(id: string, unidentifiedKey?: string): Promise<
 	if (!removed) return;
 	await SecureStore.deleteItemAsync(tokenKey(id));
 	await SecureStore.deleteItemAsync(fallbackTokenKey(id));
+	forgetOrchestratorMode(id);
 	// A pointer at a machine that no longer exists would resolve to nothing;
 	// clearing it falls back to recency instead.
 	if ((await AsyncStorage.getItem(ACTIVE_HOST_KEY)) === id) await clearActiveHost();

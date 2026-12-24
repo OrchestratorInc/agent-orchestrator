@@ -237,6 +237,7 @@ describe("browser sign-ins for Cloud", () => {
 		const bodies: unknown[] = [];
 		const older = (async (input: RequestInfo | URL, init?: RequestInit) => {
 			if (!String(input).endsWith("/browser-signins")) return new Response(null, { status: 204 });
+			if (init?.method === "GET") return Response.json({ saved: false, sites: 0, cookies: 0 });
 			const body = JSON.parse(String(init?.body)) as { storage?: unknown; cookies: Array<{ partitionKey?: unknown }> };
 			bodies.push(body);
 			if (body.storage || body.cookies.some((cookie) => cookie.partitionKey)) return Response.json({ message: "json: unknown field \"storage\"" }, { status: 400 });
@@ -257,6 +258,20 @@ describe("browser sign-ins for Cloud", () => {
 		const read = await cookiesOnly.prepare({});
 		await expect(cookiesOnly.send({ token: read.token, sites: ["google.com", "embed.example"], orgId: "o", projectId: "p" }))
 			.resolves.toMatchObject({ siteDataRefused: false, partitionedDropped: true });
+	});
+
+	it("shows the refusal instead of dropping site data when the Cloud does support it", async () => {
+		const puts: unknown[] = [];
+		const current = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+			if (init?.method === "GET") return Response.json({ saved: false, sites: 0, cookies: 0, storageOrigins: 0 });
+			puts.push(init?.body);
+			return Response.json({ message: "The request body is invalid." }, { status: 400 });
+		}) as unknown as typeof fetch;
+		const storage = [{ origin: "https://mail.google.com", items: [{ key: "k", value: "v" }] }];
+		const signins = createCloudSignins(deps({ fetch: current, readSignins: async () => ({ cookies: COOKIES, storage, warnings: [] }) }).value);
+		const prepared = await signins.prepare({});
+		await expect(signins.send({ token: prepared.token, sites: ["google.com"], orgId: "o", projectId: "p" })).rejects.toThrow(/body is invalid/);
+		expect(puts).toHaveLength(1);
 	});
 
 	it("reads and changes keeping session sign-ins, and says when the Cloud cannot keep them", async () => {
