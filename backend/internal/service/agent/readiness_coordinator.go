@@ -615,6 +615,13 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 			case domain.AgentInstallationInstalled:
 				if needed&readinessInvalidateAuthentication != 0 {
 					auth, authFailed = c.checkAuthentication(item, purpose)
+					if auth.ReasonCode == domain.AgentReadinessReasonAuthCheckFailed && needed&readinessInvalidateInstallation == 0 {
+						// Startup checks only that the binary exists, so it may still be unusable.
+						if verified, failed := c.checkInstallation(item, false); !failed && verified.State == domain.AgentInstallationNotInstalled {
+							install, auth, authFailed = verified, skippedAuthentication(c.now()), false
+							needed |= readinessInvalidateInstallation
+						}
+					}
 					if c.ctx.Err() == nil {
 						reportAuthenticationFailure(item.Harness, auth, authFailed)
 					}
@@ -752,6 +759,11 @@ func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent
 		if replaced := incompatibleVersion.ReplacedOpenCode1Message(); replaced != "" {
 			message = replaced
 		}
+		return successfulInstallation(attempted, domain.AgentInstallationNotInstalled, domain.AgentReadinessReasonNotInstalled, message), false
+	}
+	var unsupportedVersion *ports.AgentVersionUnsupportedError
+	if errors.As(err, &unsupportedVersion) {
+		message := fmt.Sprintf("%s %s is too old. Orchestrator needs version %s or newer.", item.Manifest.Name, unsupportedVersion.Installed, unsupportedVersion.Minimum)
 		return successfulInstallation(attempted, domain.AgentInstallationNotInstalled, domain.AgentReadinessReasonNotInstalled, message), false
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {

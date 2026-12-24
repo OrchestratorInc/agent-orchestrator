@@ -614,6 +614,52 @@ func TestReadinessCoordinatorAllowsSlowVersionProbeBudget(t *testing.T) {
 	}
 }
 
+type unsupportedVersionAgent struct{ readinessTestAgent }
+
+func (a *unsupportedVersionAgent) ResolveBinaryPresence(context.Context) (string, error) {
+	return "/usr/local/bin/gemini", nil
+}
+
+func TestReadinessCoordinatorReportsUnsupportedVersionWithoutRetrying(t *testing.T) {
+	t.Parallel()
+	unsupported := &ports.AgentVersionUnsupportedError{Harness: domain.HarnessGemini, Installed: "0.59.0", Minimum: "0.60.0"}
+	for _, warm := range []bool{false, true} {
+		t.Run(fmt.Sprintf("warm=%v", warm), func(t *testing.T) {
+			t.Parallel()
+			testAgent := &unsupportedVersionAgent{readinessTestAgent{
+				resolve: func(context.Context) (string, error) { return "", unsupported },
+				auth: func(context.Context) (ports.AgentAuthStatus, error) {
+					return ports.AgentAuthStatusUnknown, unsupported
+				},
+			}}
+			coordinator := newReadinessCoordinator(readinessCoordinatorConfig{
+				Agents: []agentregistry.HarnessAgent{readinessHarness("gemini", "Gemini CLI", testAgent)},
+			})
+			if warm {
+				<-coordinator.Warm()
+			}
+			items, err := coordinator.Ensure(context.Background(), nil, domain.AgentReadinessPurposeDisplay)
+			if err != nil {
+				t.Fatal(err)
+			}
+			install := items[0].Installation
+			if install.State != domain.AgentInstallationNotInstalled || install.Freshness != domain.AgentReadinessFresh ||
+				install.Reason != "Gemini CLI 0.59.0 is too old. Orchestrator needs version 0.60.0 or newer." {
+				t.Fatalf("installation = %#v, want a fresh result naming the version", install)
+			}
+			if items[0].Authentication.ReasonCode != domain.AgentReadinessReasonAuthSkippedNotInstalled {
+				t.Fatalf("authentication = %#v, want skipped", items[0].Authentication)
+			}
+			coordinator.mu.Lock()
+			retry := coordinator.entries["gemini"].nextRetryAt
+			coordinator.mu.Unlock()
+			if !retry.IsZero() {
+				t.Fatalf("retry scheduled at %v, want none", retry)
+			}
+		})
+	}
+}
+
 func TestReadinessCoordinatorDoesNotSurfaceSeparateOpenCodeVersionAsMismatch(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

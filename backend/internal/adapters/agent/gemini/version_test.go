@@ -6,13 +6,17 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestVersionProbeAcceptsSupportedCLIAndRejectsOldCLI(t *testing.T) {
 	for _, tc := range []struct {
-		version   string
-		wantError bool
-	}{{"0.60.0", false}, {"0.59.9", true}, {"unrecognized", true}} {
+		version         string
+		wantError       bool
+		wantUnsupported bool
+	}{{"0.60.0", false, false}, {"0.59.9", true, true}, {"unrecognized", true, false}} {
 		t.Run(tc.version, func(t *testing.T) {
 			name, body := "gemini", "#!/bin/sh\necho "+tc.version+"\n"
 			if runtime.GOOS == "windows" {
@@ -22,8 +26,13 @@ func TestVersionProbeAcceptsSupportedCLIAndRejectsOldCLI(t *testing.T) {
 			if err := os.WriteFile(binary, []byte(body), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := checkVersion(context.Background(), binary); (err != nil) != tc.wantError {
+			err := checkVersion(context.Background(), binary)
+			if (err != nil) != tc.wantError {
 				t.Fatalf("checkVersion = %v", err)
+			}
+			var unsupported *ports.AgentVersionUnsupportedError
+			if errors.As(err, &unsupported) != tc.wantUnsupported {
+				t.Fatalf("checkVersion = %v, unsupported version = %v, want %v", err, unsupported != nil, tc.wantUnsupported)
 			}
 		})
 	}
