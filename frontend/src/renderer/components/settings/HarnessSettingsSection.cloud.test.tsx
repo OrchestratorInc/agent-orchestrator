@@ -185,6 +185,18 @@ describe("Cloud harness tab", () => {
 		await waitFor(() => expect(document.getElementById("cloud-harness-list-status-claude-code")).toHaveTextContent("Not connected"));
 	});
 
+	it("lists an agent Cloud does not offer only while it has a saved login", async () => {
+		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
+		const open = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TooltipProvider><CloudHarnessContent search="" focusAgentId="grok" /></TooltipProvider></QueryClientProvider>);
+		const hidden = open();
+		expect(document.getElementById("cloud-harness-list-status-codex")).not.toBeNull();
+		expect(document.getElementById("cloud-harness-list-status-grok")).toBeNull();
+		hidden.unmount();
+		providerConnections.value = [{ id: "g-1", provider: "grok", label: "default", validationState: "valid" }];
+		open();
+		expect(await screen.findByRole("button", { name: "Log in again" })).toBeInTheDocument();
+	});
+
 	it("keeps the open page on a harness the search still lists, side by side", async () => {
 		layout.wide = true;
 		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
