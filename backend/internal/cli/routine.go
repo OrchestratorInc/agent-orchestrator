@@ -71,10 +71,22 @@ func newRoutineCommandFor(ctx *commandContext, path, noun, short, long string) *
 			}
 			now := time.Now().UTC().Truncate(time.Second)
 			r.ID, r.CreatedAt, r.OnlyIfChanged = id, &now, &onlyIfChanged
-			if err := ctx.editRoutines(cmd.Context(), project, func(routines []routineConfig) ([]routineConfig, error) {
-				return append(routines, r), nil
-			}); err != nil {
+			before := map[string]bool{}
+			res, err := ctx.editProjectConfig(cmd.Context(), project, func(cfg *projectConfig) error {
+				clear(before)
+				for _, old := range cfg.Routines {
+					before[old.ID] = true
+				}
+				cfg.Routines = append(cfg.Routines, r)
+				return nil
+			})
+			if err != nil {
 				return err
+			}
+			if res.Project.Config != nil {
+				if i := slices.IndexFunc(res.Project.Config.Routines, func(saved routineConfig) bool { return !before[saved.ID] }); i >= 0 {
+					r = res.Project.Config.Routines[i]
+				}
 			}
 			if addJSON {
 				return writeJSON(cmd.OutOrStdout(), routineListEntry{ProjectID: project, routineConfig: r})
