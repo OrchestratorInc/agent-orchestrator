@@ -683,6 +683,28 @@ func (d *daemon) awaitConversation(sessionID string, timeout time.Duration, what
 	return last
 }
 
+// awaitSessionStatus polls until the session reads as want. A status is
+// derived from the session's activity, which the controller records after it
+// persists what caused it (a pending approval is in the conversation a moment
+// before the session reads needs_input), so a single read can land between.
+func (d *daemon) awaitSessionStatus(sessionID, want string, timeout time.Duration) {
+	d.t.Helper()
+	deadline := time.Now().Add(timeout)
+	var read struct {
+		Session struct {
+			Status string `json:"status"`
+		} `json:"session"`
+	}
+	for time.Now().Before(deadline) {
+		d.mustCall("GET", "/sessions/"+sessionID, http.StatusOK, nil, &read)
+		if read.Session.Status == want {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	d.t.Fatalf("session %s status = %q after %s, want %q\n%s", sessionID, read.Session.Status, timeout, want, d.tailLog())
+}
+
 // awaitLiveController waits for a session to be live with a controller attached.
 //
 // Reattaching after a restart is the boot pass's job — reconcile captures the

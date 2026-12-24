@@ -4,6 +4,7 @@ import { loadAccount } from "./account";
 import { isCloudHost } from "./cloud/mapping";
 import { loadHosts } from "./hosts";
 import type { SpawnAttachment } from "./spawn-attachments";
+import { SPAWN_DRAFT_KEEP_MS } from "./spawnDraftKeep";
 
 // The New task page's draft: the prompt and its attachments, saved on the
 // phone so they survive the phone closing the app in the background (cheaper
@@ -16,8 +17,7 @@ import type { SpawnAttachment } from "./spawn-attachments";
 // signed out (or another signed in), and it is deleted when either happens.
 
 export const SPAWN_DRAFT_KEY = "ao.spawn.draft.v1";
-/** A draft untouched for this long is not restored. */
-export const SPAWN_DRAFT_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+export { SPAWN_DRAFT_KEEP_MS };
 
 /** Who a draft was written for: the machine (or Orchestrator Cloud) picked, and the account signed in. */
 export type SpawnDraftOwner = { hostId: string | null; accountId: string | null };
@@ -31,8 +31,12 @@ export type SpawnDraftOwner = { hostId: string | null; accountId: string | null 
  * A Start's identity, kept with the draft. `model` is the model it sent when
  * that was not the person's pick (the default row's, the catalog's default), so
  * a retry sends the same body even if the catalog's default changed meanwhile.
+ * `effort` is the level it sent, for the same reason: on Cloud an unpicked
+ * level is the catalog's default.
  */
-export type SpawnDraftRequest = { id: string; payload: string; attachments: string; model?: string };
+export type SpawnDraftRequest = { id: string; payload: string; attachments: string; model?: string; effort?: string; fastMode?: boolean; staged?: StagedFiles };
+/** An ask's files, already on the machine: sent again, the same paths make the same message. */
+export type StagedFiles = { sessionId: string; paths: string[] };
 /**
  * What was picked on the page besides the prompt: the project, an agent, a
  * model, a level, an approval mode, the session mode. Each goes into a Start,
@@ -45,11 +49,15 @@ export type SpawnDraftSelections = {
 	/** Present only when a model was picked. */
 	model?: string;
 	effort?: string;
+	fastMode?: boolean;
+	ultracode?: boolean;
 	approvalMode?: string;
 	mode?: string;
 	/** Present only when an agent account was picked, not the default one; for `accountHarness` on the draft's machine. */
 	accountId?: string;
 	accountHarness?: string;
+	/** A worker was picked over asking the project's orchestrator. */
+	startWorker?: boolean;
 };
 
 type StoredAttachment = Omit<SpawnAttachment, "data" | "previewUri"> & { file: string; image: boolean };
@@ -128,28 +136,53 @@ export function startRefused(error: unknown): boolean {
 
 /** Whether a Start would send exactly what `request` sent: then it reuses its id. */
 export function requestMatches(request: SpawnDraftRequest | undefined, payload: string, attachments: readonly SpawnAttachment[]): request is SpawnDraftRequest {
-	return Boolean(request && request.payload === payload && request.attachments === attachmentsKey(attachments));
+	return Boolean(request && request.attachments === attachmentsKey(attachments) &&
+		(request.payload === payload || request.payload === withoutSentUnpickedEffort(request, payload)));
 }
 
 /**
- * The model a request saved before `model` was kept sent: then a picked model
- * went only in the payload. Its retry matches that payload and reuses the id,
- * so it must send that model again: the daemon fingerprints the body.
+ * `payload` without its effort when the request already sent that level
+ * unpicked (Cloud sends the level its gauge shows): picking the level shown
+ * changes nothing the server receives, so it must not change the request id.
  */
-function payloadModel(payload: string): string | undefined {
+function withoutSentUnpickedEffort(request: SpawnDraftRequest, payload: string): string | undefined {
+	const picked = payloadField(payload, "effort");
+	if (!picked || picked !== request.effort || payloadField(request.payload, "effort")) return undefined;
+	const { effort: _, ...rest } = JSON.parse(payload) as Record<string, unknown>;
+	return JSON.stringify(rest);
+}
+
+/**
+ * The model or effort a request saved before that field was kept sent: then it
+ * went only in the payload. Its retry matches that payload and reuses the id,
+ * so it must send it again: the daemon fingerprints the body.
+ */
+function payloadField(payload: string, key: "model" | "effort"): string | undefined {
 	try {
-		const parsed = JSON.parse(payload) as { model?: unknown } | null;
-		return parsed && typeof parsed.model === "string" && parsed.model ? parsed.model : undefined;
+		const parsed = JSON.parse(payload) as Record<string, unknown> | null;
+		const value = parsed?.[key];
+		return typeof value === "string" && value ? value : undefined;
 	} catch {
 		return undefined;
 	}
 }
 
+function keptField(request: Partial<SpawnDraftRequest>, key: "model" | "effort"): string | undefined {
+	const value = request[key];
+	return typeof value === "string" && value ? value : value === undefined ? payloadField(request.payload ?? "", key) : undefined;
+}
+
 function readRequest(value: unknown): SpawnDraftRequest | undefined {
 	const request = value as Partial<SpawnDraftRequest> | null | undefined;
 	if (!(request && typeof request.id === "string" && typeof request.payload === "string" && typeof request.attachments === "string")) return undefined;
-	const model = typeof request.model === "string" && request.model ? request.model : request.model === undefined ? payloadModel(request.payload) : undefined;
-	return { id: request.id, payload: request.payload, attachments: request.attachments, ...(model ? { model } : {}) };
+	const model = keptField(request, "model");
+	const effort = keptField(request, "effort");
+	return { id: request.id, payload: request.payload, attachments: request.attachments, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(request.fastMode === true ? { fastMode: true } : {}), ...(isStagedFiles(request.staged) ? { staged: request.staged } : {}) };
+}
+
+function isStagedFiles(value: unknown): value is StagedFiles {
+	const staged = value as Partial<StagedFiles> | null | undefined;
+	return Boolean(staged && typeof staged.sessionId === "string" && Array.isArray(staged.paths) && staged.paths.every((path) => typeof path === "string"));
 }
 
 function readSelections(value: unknown): SpawnDraftSelections | undefined {
@@ -159,6 +192,9 @@ function readSelections(value: unknown): SpawnDraftSelections | undefined {
 		const field = (value as Record<string, unknown>)[key];
 		if (typeof field === "string") selections[key] = field;
 	}
+	if ((value as Record<string, unknown>).fastMode === true) selections.fastMode = true;
+	if ((value as Record<string, unknown>).ultracode === true) selections.ultracode = true;
+	if ((value as Record<string, unknown>).startWorker === true) selections.startWorker = true;
 	return selections;
 }
 
@@ -253,18 +289,24 @@ export async function saveSpawnDraft(draft: SpawnDraft, now = Date.now()): Promi
 			// never leaves a file under the name a draft points at.
 			const partial = new File(dir, `${name}.partial`);
 			if (partial.exists) partial.delete();
-			partial.write(attachment.data, { encoding: "base64" });
+			partial.writeSync(attachment.data, { encoding: "base64" });
 			partial.rename(name);
 		}
 		return { name: attachment.name, mimeType: attachment.mimeType, bytes: attachment.bytes, file: name, image: Boolean(attachment.previewUri) };
 	});
+	let request = draft.request;
+	if (request && !request.staged) {
+		// Scheduled before its files were staged: what was staged since stays with the id.
+		const last = readStoredOrNull(await AsyncStorage.getItem(SPAWN_DRAFT_KEY).catch(() => null))?.request;
+		if (last?.id === request.id && last.staged) request = { ...request, staged: last.staged };
+	}
 	const stored: StoredDraft = {
 		v: 1,
 		savedAt: now,
 		prompt: draft.prompt,
 		attachments,
 		owner: draft.owner ?? { hostId: null, accountId: null },
-		...(draft.request ? { request: draft.request } : {}),
+		...(request ? { request } : {}),
 		...(draft.selections ? { selections: draft.selections } : {}),
 	};
 	await AsyncStorage.setItem(SPAWN_DRAFT_KEY, JSON.stringify(stored));
@@ -289,11 +331,27 @@ export function clearSpawnDraft(): Promise<void> {
  * Clears the draft a Start began a task with, `requestId` the id it was saved
  * with before the request left: only while the phone still holds it. A draft
  * another open New task page saved meanwhile is someone's next task, and stays.
+ * So does one saved with this id and then changed: the id says which request can
+ * be sent again, not which draft was saved.
  */
-export function clearStartedSpawnDraft(requestId: string): Promise<void> {
+export function clearStartedSpawnDraft(requestId: string, sent: Pick<SpawnDraft, "prompt" | "owner" | "selections">): Promise<void> {
 	return inDraftQueue(async () => {
-		if (readStoredOrNull(await AsyncStorage.getItem(SPAWN_DRAFT_KEY))?.request?.id === requestId) await removeDraft();
+		const stored = readStoredOrNull(await AsyncStorage.getItem(SPAWN_DRAFT_KEY));
+		if (stored?.request?.id === requestId && draftKey(stored) === draftKey(sent)) await removeDraft();
 	});
+}
+
+/** Adds the files a send staged to the saved draft it was saved with, leaving any edit made since as it is. */
+export function keepStagedFiles(request: SpawnDraftRequest): Promise<void> {
+	return inDraftQueue(async () => {
+		const stored = readStoredOrNull(await AsyncStorage.getItem(SPAWN_DRAFT_KEY));
+		if (stored?.request?.id === request.id) await AsyncStorage.setItem(SPAWN_DRAFT_KEY, JSON.stringify({ ...stored, request }));
+	});
+}
+
+function draftKey({ prompt, owner, selections = {} }: Pick<SpawnDraft, "prompt" | "owner" | "selections">): string {
+	const picked = Object.entries(selections).filter(([, value]) => value !== undefined).sort(([a], [b]) => (a < b ? -1 : 1));
+	return JSON.stringify([prompt, owner?.hostId ?? null, owner?.accountId ?? null, picked]);
 }
 
 function readStoredOrNull(raw: string | null): StoredDraft | null {

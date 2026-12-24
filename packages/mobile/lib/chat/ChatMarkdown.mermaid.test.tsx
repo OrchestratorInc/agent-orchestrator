@@ -93,3 +93,11 @@ describe("isMermaidFence", () => {
 		expect(isMermaidFence(undefined)).toBe(false);
 	});
 });
+
+it("reads a paragraph of unclosed brackets in one pass", async () => {
+	for (const unit of ["[", "[x]("]) {
+		const started = performance.now();
+		await render(createElement(ChatMarkdown, { text: unit.repeat(64_000 / unit.length) }));
+		expect(performance.now() - started, unit).toBeLessThan(1_000);
+	}
+});

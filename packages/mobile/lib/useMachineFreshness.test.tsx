@@ -17,7 +17,7 @@ const online = { connected: true, internet: true };
 
 function snapshot(id: string, lastSyncAt: number): HostSnapshot {
 	return {
-		hostId: id, name: id, appearance: { symbol: "laptop" }, endpoints: [], config: null, connection: "open", loading: false,
+		hostId: id, name: id, appearance: { symbol: "laptop" }, endpoints: [], config: null, reach: { phase: "connected", attempting: false }, connection: "open", loading: false,
 		error: null, errorStatus: null, projects: [], projectsKnown: true, sessions: [], orchestrators: [], orchestratorId: null,
 		stats: {}, notificationsUnread: 0, lastSyncAt, linkTracker: EMPTY_LINK_TRACKER,
 	};

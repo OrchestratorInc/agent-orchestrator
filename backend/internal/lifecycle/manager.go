@@ -6,8 +6,6 @@ package lifecycle
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -15,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/reqid"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
@@ -142,6 +141,13 @@ type projectConfigLoader interface {
 
 type sessionTerminator interface {
 	Kill(ctx context.Context, id domain.SessionID) (bool, error)
+	HoldsArchive(ctx context.Context, id domain.SessionID) bool
+}
+
+// reviewThreadReader re-reads an observed PR's review threads from its
+// provider. The SCM observer implements it.
+type reviewThreadReader interface {
+	ReviewThreads(ctx context.Context, o ports.SCMObservation) (ports.SCMReviewObservation, error)
 }
 
 type sessionUsageFinalizer interface {
@@ -183,6 +189,11 @@ func WithDeliveryTelemetry(r *deliverytelemetry.Recorder) Option {
 // WithTelemetry wires lifecycle activity transitions to the shared telemetry sink.
 func WithTelemetry(sink ports.EventSink) Option {
 	return func(m *Manager) { m.telemetry = sink }
+}
+
+// WithPromptReporting wires which agents report prompts typed in their terminal; unset is none.
+func WithPromptReporting(reports func(domain.AgentHarness) bool) Option {
+	return func(m *Manager) { m.reportsPrompts = reports }
 }
 
 // WithDataDir supplies AO's data directory so ReconcileSessionOutputType can
@@ -250,9 +261,25 @@ type Manager struct {
 	// nudges become no-ops but the reducer still runs.
 	guard         *sessionguard.Guard
 	notifications notificationSink
+	agentEvents   ports.AgentEvents
+	turnRecorder  TurnRecorder
 	// completionTerminator is late-bound because Session Manager itself depends
 	// on this lifecycle reducer. It is required before the SCM observer starts.
 	completionTerminator sessionTerminator
+	deferredWG           sync.WaitGroup
+	deferredRetryDelay   time.Duration
+	teardownAdmitted     map[domain.SessionID]bool
+	desktopMerges        map[domain.SessionID]int
+	// heldFeedback is the last observation of each PR whose comment-only
+	// review waits for AO's review pass; the review sweep re-runs it from
+	// stored state. Guarded by mu.
+	heldFeedback map[string]heldObservation
+	// archiveOnMerge reads the Archive on merge setting at each merge; nil is on.
+	archiveOnMerge func(context.Context) bool
+	reportsPrompts func(domain.AgentHarness) bool
+	// reviewThreads is late-bound because the SCM observer itself depends on
+	// this lifecycle reducer. Nil relays review feedback from the stored threads.
+	reviewThreads reviewThreadReader
 	// usageFinalizer is late-bound because the usage pipeline is optional. It
 	// receives terminal intent before is_terminated makes the session ineligible
 	// for normal source discovery.
@@ -266,12 +293,17 @@ type Manager struct {
 	// sessions rows created before session_output_type/artifact_dir existed.
 	dataDir string
 
+	// batch is the PR feedback each session still owes its agent (batch.go).
+	batch batchState
+
 	mu        sync.Mutex
 	window    time.Duration
 	clock     func() time.Time
 	react     reactionState
 	telemetry ports.EventSink
 	delivery  *deliverytelemetry.Recorder
+	// fb holds the SCM feedback latency facts (see feedback_telemetry.go).
+	fb feedbackTelemetry
 	// flights tracks, per session, the in-flight tool executions and the
 	// pending permission dialog's identity (see toolFlight). Guarded by mu.
 	flights map[domain.SessionID]*toolFlight
@@ -344,6 +376,22 @@ func (m *Manager) SetCompletionTerminator(terminator sessionTerminator) {
 	m.completionTerminator = terminator
 }
 
+// SetArchiveOnMergeEnabled wires the Archive on merge setting. When it reads
+// off, a merge leaves the session open.
+func (m *Manager) SetArchiveOnMergeEnabled(enabled func(context.Context) bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.archiveOnMerge = enabled
+}
+
+// SetReviewThreadReader wires the provider read that re-checks review threads
+// right before review feedback is relayed.
+func (m *Manager) SetReviewThreadReader(reader reviewThreadReader) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reviewThreads = reader
+}
+
 // SetUsageFinalizer wires termination and relaunches to usage collection.
 // Telemetry failures never block the lifecycle transition.
 func (m *Manager) SetUsageFinalizer(finalizer sessionUsageFinalizer) {
@@ -382,7 +430,7 @@ func (m *Manager) PrepareLaunch(id domain.SessionID, launchID string) error {
 		if pending.launchID == launchID {
 			return nil
 		}
-		return fmt.Errorf("lifecycle: session %q already has launch %q in progress", id, pending.launchID)
+		return errors.Errorf("lifecycle: session %q already has launch %q in progress", id, pending.launchID)
 	}
 	m.pendingLaunches[id] = pendingLaunch{launchID: launchID, ready: make(chan struct{})}
 	return nil
@@ -439,8 +487,23 @@ func (m *Manager) mutate(ctx context.Context, id domain.SessionID, fn func(domai
 	m.mu.Unlock()
 	// Notification side effects run outside the reducer lock, like the activity
 	// path does: a slow notification store must never stall lifecycle writes.
-	m.resolveNotifications(ctx, needsInputResolutions(rec, next, now)...)
+	m.resolveNotifications(ctx, staleSessionResolutions(rec, next, now)...)
 	return nil
+}
+
+// staleSessionResolutions reports the notifications a session write just made
+// stale: its needs-input one, and once it ends, its replies, which nobody is
+// waiting to read any more.
+func staleSessionResolutions(prev, next domain.SessionRecord, now time.Time) []ports.NotificationResolution {
+	resolutions := needsInputResolutions(prev, next, now)
+	if !prev.IsTerminated && next.IsTerminated {
+		resolutions = append(resolutions, ports.NotificationResolution{
+			Type:       domain.NotificationTurnFinished,
+			SessionID:  next.ID,
+			ResolvedAt: now,
+		})
+	}
+	return resolutions
 }
 
 // needsInputResolutions reports the needs-input notification a session write
@@ -470,10 +533,11 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 		return currentLaunch == "" || f.LaunchID == currentLaunch
 	}
 	var (
-		finalizer           sessionUsageFinalizer
-		terminationLaunch   string
-		terminationRevision int64
-		shouldTerminate     bool
+		finalizer             sessionUsageFinalizer
+		terminationLaunch     string
+		terminationRevision   int64
+		shouldTerminate       bool
+		exitedWithMergePolicy bool
 	)
 	if err := m.mutate(ctx, id, func(cur domain.SessionRecord, now time.Time) (domain.SessionRecord, bool) {
 		if cur.IsTerminated || !matchesLaunch(cur) {
@@ -487,6 +551,7 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 			next := cur
 			next.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: timeOr(f.ObservedAt, now)}
 			delete(m.flights, id)
+			exitedWithMergePolicy = canAutoArchiveOnPRMerge(cur) && m.completionTerminator != nil
 			return next, true
 		}
 		// AO destroyed this launch's terminal on purpose and kept the session
@@ -505,8 +570,16 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 		terminationRevision = cur.Revision
 		shouldTerminate = true
 		return cur, false
-	}); err != nil || !shouldTerminate {
+	}); err != nil {
 		return err
+	}
+	if exitedWithMergePolicy {
+		if done, err := m.sessionComplete(ctx, id); err != nil || done {
+			m.scheduleDeferredMerge(ctx, id)
+		}
+	}
+	if !shouldTerminate {
+		return nil
 	}
 
 	finalizeSessionUsage(ctx, id, terminationLaunch, terminationRevision, finalizer)
@@ -539,6 +612,9 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 	}
 	if terminated {
 		m.delivery.SessionEnded(ctx, beforeEnd, deliverytelemetry.EndRuntimeDied)
+		if m.agentEvents != nil && beforeEnd.Activity.State != domain.ActivityExited {
+			m.agentEvents.SessionDied(beforeEnd)
+		}
 		// Route reaper-observed death through the same container-reap hook as
 		// every other terminal path (#2652): a crash/SIGKILL detected by the
 		// runtime reaper must not leave the session's Docker containers behind
@@ -570,6 +646,9 @@ func nonInteractiveNativeEntrypoint(entrypoint string) bool {
 // native agent session id carried alongside it. Metadata-only hooks leave the
 // existing activity and first-signal facts untouched.
 func (m *Manager) ApplyActivitySignal(ctx context.Context, id domain.SessionID, s ports.ActivitySignal) error {
+	// Any state change may free the agent for PR feedback it is owed: a
+	// submitted prompt clears a terminal draft, a resumed agent takes what waited.
+	defer m.KickFeedback(id)
 	// Subagent answers, including prompt suggestions, are not root-conversation
 	// facts. Their usage is collected independently from lifecycle metadata.
 	s.SubagentID = strings.TrimSpace(s.SubagentID)
@@ -631,7 +710,6 @@ func (m *Manager) ApplyActivitySignal(ctx context.Context, id domain.SessionID, 
 	if !s.Valid && s.SubagentID == "" && s.AgentSessionID == "" && s.LatestUserPrompt == "" && s.LatestAssistantUpdate == "" && s.TranscriptPath == "" {
 		return nil
 	}
-	var intent *ports.NotificationIntent
 	m.mu.Lock()
 	for {
 		pending, ok := m.pendingLaunches[id]
@@ -651,6 +729,7 @@ func (m *Manager) ApplyActivitySignal(ctx context.Context, id domain.SessionID, 
 	terminalTurnRecorded := false
 	originalSignal := s
 retryProjection:
+	var intent *ports.NotificationIntent
 	s = originalSignal
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
@@ -659,7 +738,7 @@ retryProjection:
 	}
 	if !ok {
 		m.mu.Unlock()
-		return fmt.Errorf("%w: %s", ports.ErrSessionNotFound, id)
+		return errors.Errorf("%w: %s", ports.ErrSessionNotFound, id)
 	}
 	observedRevision := rec.Revision
 	now := m.clock()
@@ -685,7 +764,7 @@ retryProjection:
 			_, active, transitionErr := reader.GetActiveSessionInterfaceTransition(ctx, id)
 			if transitionErr != nil {
 				m.mu.Unlock()
-				return fmt.Errorf("lifecycle: read active interface transition: %w", transitionErr)
+				return errors.Errorf("lifecycle: read active interface transition: %w", transitionErr)
 			}
 			if active {
 				m.mu.Unlock()
@@ -742,6 +821,7 @@ retryProjection:
 		m.mu.Unlock()
 		return nil
 	}
+	kimiBeforeProjection, kimiTracked := m.kimiChildren[id]
 	kimiChild := m.kimiChildSignalLocked(rec, s, now)
 	if kimiChild.consumed {
 		m.mu.Unlock()
@@ -942,7 +1022,11 @@ retryProjection:
 		m.mu.Unlock()
 		return nil
 	}
-	s, subagentFacts, err := reduceSubagentActivity(rec, s, now)
+	if m.teardownAdmitted[id] && s.Valid && s.State == domain.ActivityActive {
+		m.mu.Unlock()
+		return nil
+	}
+	s, subagentFacts, parentEnd, err := reduceSubagentActivity(rec, s, now)
 	if err != nil {
 		m.mu.Unlock()
 		return err
@@ -1002,6 +1086,14 @@ retryProjection:
 	// A late prompt was still submitted: its metadata-only projection is what
 	// records its delivery as accepted, so it is not skipped.
 	if !s.Valid && !metadataChanged && (!lateSignal || semanticDeliveryStore == nil) {
+		// The state write was suppressed (a tool event while a dialog is open, or
+		// while the session is waiting on the user), but the tool really ran: the
+		// step ring must still see the event, or a step opened by a pre would
+		// never be closed by its post. No store write follows, so there is no
+		// projection to restore against.
+		if isToolUseEvent(s.Event) && (!lateSignal || isPostToolUseEvent(s.Event)) {
+			m.recordStepLocked(id, s, now)
+		}
 		m.mu.Unlock()
 		return nil
 	}
@@ -1009,7 +1101,10 @@ retryProjection:
 	// projection that loses its revision race puts the steps back below, and
 	// the retry records the step again against the fresh row.
 	stepsBeforeProjection := m.stepsSnapshotLocked(id)
-	m.recordStepLocked(id, s, now)
+	// A late post still closes its step: the tool finished. A late pre opens none.
+	if !lateSignal || isPostToolUseEvent(s.Event) {
+		m.recordStepLocked(id, s, now)
+	}
 	project := func(next domain.SessionRecord) (applied, retry bool, err error) {
 		if semanticDeliveryStore != nil {
 			applied, err = semanticDeliveryStore.UpdateSessionFromActivitySignalAndAcceptSemanticDelivery(
@@ -1019,10 +1114,25 @@ retryProjection:
 			applied, err = m.store.UpdateSessionFromActivitySignal(ctx, next, observedRevision)
 		}
 		if applied {
+			if parentEnd.held != "" {
+				ended := next
+				ended.Activity.LastActivityAt = parentEnd.heldAt
+				m.reportTurnEndAndReply(ctx, ended, parentEnd.held, false)
+			}
+			if lateSignal && parentEnd.event != "" {
+				ended := next
+				ended.Activity.LastActivityAt = timeOr(s.Timestamp, now)
+				m.reportTurnEndAndReply(ctx, ended, parentEnd.event, false)
+			}
 			return applied, false, err
 		}
 		m.restoreToolFlightLocked(id, toolFlightBeforeProjection)
 		m.restoreStepsLocked(id, stepsBeforeProjection)
+		if kimiTracked {
+			m.kimiChildren[id] = kimiBeforeProjection
+		} else {
+			delete(m.kimiChildren, id)
+		}
 		if err != nil {
 			return false, false, err
 		}
@@ -1034,15 +1144,18 @@ retryProjection:
 		}
 		if projectionAttempts >= maxActivitySignalProjectionRetries {
 			slog.Default().Warn("lifecycle: activity projection contention", "session", id, "event", s.Event, "attempts", projectionAttempts+1)
-			return false, false, fmt.Errorf("%w for %s: concurrent session writes exhausted %d attempts", ports.ErrActivityProjectionContention, id, projectionAttempts+1)
+			return false, false, errors.Errorf("%w for %s: concurrent session writes exhausted %d attempts", ports.ErrActivityProjectionContention, id, projectionAttempts+1)
 		}
 		projectionAttempts++
 		return false, true, nil
 	}
+	preserveUpdatedAt := s.PreserveUpdatedAt || isNonActivityStartOrProbe(s, false)
 	if !s.Valid {
 		rec.Metadata = checkpoint
 		applyActivityMetadata(&rec.Metadata, s)
-		rec.UpdatedAt = now
+		if !preserveUpdatedAt || rec.UpdatedAt.IsZero() {
+			rec.UpdatedAt = now
+		}
 		_, retry, err := project(rec)
 		if err != nil {
 			m.mu.Unlock()
@@ -1067,6 +1180,7 @@ retryProjection:
 	prevAt := rec.Activity.LastActivityAt
 	act := domain.Activity{State: s.State, LastActivityAt: timeOr(s.Timestamp, now)}
 	sameState := sameActivity(rec.Activity, act)
+	preserveUpdatedAt = s.PreserveUpdatedAt || isNonActivityStartOrProbe(s, sameState)
 	// A same-state repeat is still a write when it is the FIRST signal for
 	// this spawn: the receipt itself is a durable fact (it clears the
 	// no_signal display status). Hook deliveries are best-effort, so the
@@ -1084,9 +1198,17 @@ retryProjection:
 		s.LaunchID != "" && s.LaunchID == rec.Metadata.RuntimeLaunchID &&
 		s.AgentSessionID != "" && s.AgentSessionID == rec.Metadata.AgentSessionID &&
 		act.LastActivityAt.After(rec.Activity.LastActivityAt)
+	if rec.Activity.State.NeedsInput() && s.State.NeedsInput() && s.ChatRequestID != "" && (rec.OwnerID != "" || rec.Kind == domain.KindSubagent) {
+		intent = &ports.NotificationIntent{
+			Type: domain.NotificationNeedsInput, SessionID: id, ProjectID: rec.ProjectID,
+			SessionDisplayName: rec.DisplayName, CreatedAt: act.LastActivityAt, ChatRequestID: s.ChatRequestID, BotOnly: true,
+		}
+	}
 	if sameState && !rec.FirstSignalAt.IsZero() && !completedIdleTurn {
 		if metadataChanged || s.Event == "user-prompt-submit" {
-			rec.UpdatedAt = now
+			if !preserveUpdatedAt || rec.UpdatedAt.IsZero() {
+				rec.UpdatedAt = now
+			}
 			applied, retry, err := project(rec)
 			if err != nil {
 				m.mu.Unlock()
@@ -1099,13 +1221,12 @@ retryProjection:
 				m.mu.Unlock()
 				return nil
 			}
-			m.mu.Unlock()
-			if nativeSessionChanged {
-				reactivateSessionUsage(ctx, id, rec.Metadata.RuntimeLaunchID, usageReactivator)
-			}
-			return nil
 		}
 		m.mu.Unlock()
+		if nativeSessionChanged {
+			reactivateSessionUsage(ctx, id, rec.Metadata.RuntimeLaunchID, usageReactivator)
+		}
+		m.emitNotification(ctx, intent)
 		return nil
 	}
 	next := rec
@@ -1120,7 +1241,9 @@ retryProjection:
 		// fact. No tool/permission correlation survives an agent process exit.
 		delete(m.flights, id)
 	}
-	next.UpdatedAt = now
+	if !preserveUpdatedAt || next.UpdatedAt.IsZero() {
+		next.UpdatedAt = now
+	}
 	applied, retry, err := project(next)
 	if err != nil {
 		m.mu.Unlock()
@@ -1139,6 +1262,7 @@ retryProjection:
 	if !rec.Activity.State.NeedsInput() && next.Activity.State.NeedsInput() && !next.IsTerminated {
 		intent = &ports.NotificationIntent{
 			Type:               domain.NotificationNeedsInput,
+			ChatRequestID:      s.ChatRequestID,
 			SessionID:          next.ID,
 			ProjectID:          next.ProjectID,
 			CreatedAt:          next.Activity.LastActivityAt,
@@ -1147,8 +1271,20 @@ retryProjection:
 	}
 	// Leaving the needs-input family is the user answering: the notification
 	// that pinged them has nothing left to resolve.
-	resolutions := needsInputResolutions(rec, next, now)
+	resolutions := staleSessionResolutions(rec, next, now)
 	waitingEvents := m.waitingInputEvents(next, prevState, prevAt, now)
+	died := (s.Event == "process-failed" || s.Event == "chat.controller.failed") && prevState != domain.ActivityExited &&
+		next.Activity.State == domain.ActivityExited && m.agentEvents != nil && !m.sessionMutationInProgress(id)
+	quiescedWithMergePolicy := prevState != domain.ActivityIdle && prevState != domain.ActivityExited &&
+		(next.Activity.State == domain.ActivityIdle || next.Activity.State == domain.ActivityExited) &&
+		!next.IsTerminated && canAutoArchiveOnPRMerge(next) && m.completionTerminator != nil
+	// Recorded under the lock, so turn starts and ends land in activity-commit order.
+	if m.turnRecorder != nil && prevState != domain.ActivityActive && !prevState.NeedsInput() && next.Activity.State == domain.ActivityActive {
+		m.turnRecorder.TurnStarted(next, now)
+	}
+	if m.turnRecorder != nil && prevState != domain.ActivityIdle && next.Activity.State == domain.ActivityIdle {
+		m.turnRecorder.TurnEnded(next, now)
+	}
 	m.mu.Unlock()
 	if nativeSessionChanged {
 		reactivateSessionUsage(ctx, id, next.Metadata.RuntimeLaunchID, usageReactivator)
@@ -1163,12 +1299,196 @@ retryProjection:
 			ender.SessionTurnEnded(next)
 		}
 	}
+	// An agent that stops mid-turn to ask the person something has a reply
+	// waiting too; its turn end comes later.
+	if prevState == domain.ActivityActive && next.Activity.State.NeedsInput() {
+		m.recordReply(ctx, next.ID, next.Activity.LastActivityAt)
+	}
+	if next.Activity.State == domain.ActivityIdle && (prevState != domain.ActivityIdle || completedIdleTurn) {
+		switch {
+		case !parentEnd.reduced:
+			m.reportTurnEndAndReply(ctx, next, s.Event, kimiChild.endsFailedTurn)
+		case parentEnd.event != "":
+			m.reportTurnEndAndReply(ctx, next, parentEnd.event, false)
+		}
+	}
+	if died {
+		m.agentEvents.SessionDied(next)
+	}
 	for _, ev := range waitingEvents {
 		m.emitTelemetry(ctx, ev)
 	}
 	m.emitNotification(ctx, intent)
 	m.resolveNotifications(ctx, resolutions...)
+	if quiescedWithMergePolicy {
+		if done, err := m.sessionComplete(ctx, id); err != nil || done {
+			m.scheduleDeferredMerge(ctx, id)
+		}
+	}
 	return nil
+}
+
+type replyRecorder interface {
+	RecordSessionReply(ctx context.Context, id domain.SessionID, at time.Time) error
+}
+
+func (m *Manager) recordReply(ctx context.Context, id domain.SessionID, at time.Time) {
+	recorder, ok := m.store.(replyRecorder)
+	if !ok {
+		return
+	}
+	// The activity write has committed; a canceled request must not drop its reply.
+	if err := recorder.RecordSessionReply(context.WithoutCancel(ctx), id, at); err != nil {
+		slog.Default().Warn("lifecycle: record reply failed", "session", id, "err", err)
+	}
+}
+
+func (m *Manager) scheduleDeferredMerge(ctx context.Context, id domain.SessionID) {
+	m.deferredWG.Add(1)
+	go m.terminateDeferredMerge(context.WithoutCancel(ctx), id)
+}
+
+func (m *Manager) admitDeferredMergeTeardown(ctx context.Context, id domain.SessionID) (admitted, retry bool, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ready, retry, err := m.mergeTeardownReady(ctx, id); !ready {
+		return false, retry, err
+	}
+	if m.teardownAdmitted == nil {
+		m.teardownAdmitted = map[domain.SessionID]bool{}
+	}
+	m.teardownAdmitted[id] = true
+	return true, false, nil
+}
+
+// HoldMergeArchive covers the interval when the observer can see a merge before the provider replies.
+func (m *Manager) HoldMergeArchive(id domain.SessionID) func() {
+	m.mu.Lock()
+	if m.desktopMerges == nil {
+		m.desktopMerges = make(map[domain.SessionID]int)
+	}
+	m.desktopMerges[id]++
+	m.mu.Unlock()
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.desktopMerges[id]--
+		if m.desktopMerges[id] == 0 {
+			delete(m.desktopMerges, id)
+		}
+	}
+}
+
+// mergeTeardownReady decides from stored facts alone; the caller holds m.mu.
+func (m *Manager) mergeTeardownReady(ctx context.Context, id domain.SessionID) (ready, retry bool, err error) {
+	if m.teardownAdmitted[id] || m.desktopMerges[id] > 0 {
+		return false, false, nil
+	}
+	rec, ok, err := m.store.GetSession(ctx, id)
+	if err != nil {
+		return false, true, err
+	}
+	if !ok || rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) {
+		return false, false, nil
+	}
+	// Some agents report a finished turn as waiting_input; an unanswered prompt tells the two apart.
+	midTurn := rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked ||
+		(rec.Activity.State == domain.ActivityWaitingInput &&
+			rec.Metadata.ConversationCheckpointState == domain.ConversationCheckpointPrompt && !rec.Metadata.ConversationCheckpointUnsettled)
+	if rec.IsPinned || midTurn {
+		return false, false, nil
+	}
+	// The setting is read here, not again before Kill: admission drops active
+	// signals until teardown ends, so an admitted teardown must not be skipped.
+	if m.archiveOnMerge != nil && !m.archiveOnMerge(ctx) {
+		return false, false, nil
+	}
+	if m.sessionMutationInProgress(id) {
+		return false, true, nil
+	}
+	done, err := m.sessionComplete(ctx, id)
+	if err != nil || !done {
+		return false, err != nil, err
+	}
+	inUse, err := m.inUseSinceMerge(ctx, rec)
+	return err == nil && !inUse, err != nil, err
+}
+
+const abandonedAfter = 7 * 24 * time.Hour
+
+func (m *Manager) inUseSinceMerge(ctx context.Context, rec domain.SessionRecord) (bool, error) {
+	used := rec.Metadata.LatestUserPromptAt
+	if rec.Metadata.EngagedAt.After(used) {
+		used = rec.Metadata.EngagedAt
+	}
+	if used.IsZero() {
+		return false, nil
+	}
+	// Not judged by activity time, which waking a session moves, nor when typed prompts go unreported.
+	seesPrompts := domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat || (m.reportsPrompts != nil && m.reportsPrompts(rec.Harness))
+	cutoff := m.clock().Add(-abandonedAfter)
+	if seesPrompts && used.Before(cutoff) && rec.Metadata.LatestInteractionAt.Before(cutoff) {
+		return false, nil
+	}
+	prs, err := m.store.ListPRsBySession(ctx, rec.ID)
+	if err != nil {
+		return false, err
+	}
+	for _, pr := range prs {
+		if !pr.Merged {
+			continue
+		}
+		if pr.StateChangedAt.IsZero() || (!used.After(pr.StateChangedAt) && !rec.Metadata.EngagedAt.Equal(pr.StateChangedAt)) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func (m *Manager) archiveMerged(ctx context.Context, id domain.SessionID) (retry bool, err error) {
+	m.mu.Lock()
+	terminator := m.completionTerminator
+	ready, retry, err := m.mergeTeardownReady(ctx, id)
+	m.mu.Unlock()
+	if !ready {
+		return retry, err
+	}
+	if terminator != nil && terminator.HoldsArchive(ctx, id) {
+		return true, nil
+	}
+	if admitted, retry, err := m.admitDeferredMergeTeardown(ctx, id); !admitted {
+		return retry, err
+	}
+	defer func() {
+		m.mu.Lock()
+		delete(m.teardownAdmitted, id)
+		m.mu.Unlock()
+	}()
+	return false, m.terminateCompletedSession(ctx, id)
+}
+
+func (m *Manager) terminateDeferredMerge(ctx context.Context, id domain.SessionID) {
+	defer m.deferredWG.Done()
+	checkCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	retry, err := m.archiveMerged(checkCtx, id)
+	if retry {
+		delay := m.deferredRetryDelay
+		if delay <= 0 {
+			delay = time.Second
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-checkCtx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		_, err = m.archiveMerged(checkCtx, id)
+	}
+	if err != nil {
+		slog.Default().Warn("lifecycle: deferred merge teardown failed", "session", id, "err", err)
+	}
 }
 
 // toolFlight tracks one session's in-flight tool executions and the pending
@@ -1184,14 +1504,17 @@ type toolFlight struct {
 	// inflight maps toolUseID -> toolName for pre-tool-use signals whose post
 	// has not arrived yet.
 	inflight map[string]string
-	// blockedCandidate is the tool-use id of the UNIQUE in-flight tool bearing
-	// the dialog's tool_name when it appeared — the tool whose post proves the
-	// dialog was answered. Empty when no in-flight tool matched, or when the
-	// match was ambiguous (two same-name tools in flight: the permission
-	// payload carries no tool_use_id to disambiguate, so a sibling's post must
-	// NOT be mistaken for the approval). Either way, empty means nothing
-	// tool-shaped may clear the block and it lifts only at a turn boundary.
-	blockedCandidate string
+	// blockedCandidates holds the tool-use id of EVERY in-flight tool currently
+	// holding an open dialog. Several dialogs can be open at once (a batch of
+	// bash calls, for example), and each ask adds its own id: tracking only the
+	// latest would let that tool's post release the block while an older dialog
+	// is still on screen, and keystrokes meant for the agent would then type
+	// into it. The block lifts when the last tracked tool's post arrives, at a
+	// turn boundary, or on a permission resolution. Nil means nothing
+	// tool-shaped may clear the block.
+	blockedCandidates map[string]struct{}
+	// An uncorrelated OpenCode ask remains pending until an explicit boundary.
+	blockedUnknown bool
 	// cursorPending counts native Cursor permission dialogs by execution family
 	// and bounded tool name. Cursor does not provide tool-use ids, so a matching
 	// after-execution event can clear only its own key, and the session remains
@@ -1213,14 +1536,20 @@ func cloneToolFlight(flight *toolFlight) *toolFlight {
 	}
 	clone := &toolFlight{
 		inflight:             make(map[string]string, len(flight.inflight)),
-		blockedCandidate:     flight.blockedCandidate,
 		cursorPending:        make(map[string]int, len(flight.cursorPending)),
 		kimiApprovals:        make(map[string]bool, len(flight.kimiApprovals)),
 		kimiApprovalOrder:    append([]string(nil), flight.kimiApprovalOrder...),
 		kimiApprovalOverflow: flight.kimiApprovalOverflow,
+		blockedUnknown:       flight.blockedUnknown,
 	}
 	for id, name := range flight.inflight {
 		clone.inflight[id] = name
+	}
+	for id := range flight.blockedCandidates {
+		if clone.blockedCandidates == nil {
+			clone.blockedCandidates = make(map[string]struct{}, len(flight.blockedCandidates))
+		}
+		clone.blockedCandidates[id] = struct{}{}
 	}
 	for key, count := range flight.cursorPending {
 		clone.cursorPending[key] = count
@@ -1293,8 +1622,27 @@ func cursorResolvedExecutionKey(s ports.ActivitySignal) (string, bool) {
 // session. Generic active/tool events remain insufficient to clear blocked.
 func isTurnBoundaryEvent(event string) bool {
 	return event == "user-prompt-submit" || event == "stop" || event == "stop-failure" || event == "interrupt" || event == "session-end" ||
-		event == "process-exited" || event == "chat.controller.stopped" || event == "permission-resolved" ||
+		event == "process-exited" || event == "process-failed" || event == "chat.controller.stopped" || event == "chat.controller.failed" ||
+		event == "permission-resolved" ||
 		event == "liveness-probe"
+}
+
+// isNonActivityStartOrProbe reports signals that only establish hook/provider
+// liveness or native session identity without representing new user-visible
+// work (SessionStart on resume, initial idle announcement on connect, or a
+// liveness probe). An active -> idle chat.provider.idle still bumps UpdatedAt
+// because it marks finished background work.
+func isNonActivityStartOrProbe(s ports.ActivitySignal, sameState bool) bool {
+	switch s.Event {
+	case "session-start":
+		return !s.Valid || s.State == domain.ActivityIdle
+	case "liveness-probe":
+		return s.State == domain.ActivityIdle
+	case "chat.provider.idle":
+		return sameState
+	default:
+		return false
+	}
 }
 
 // applyToolPrecedenceLocked folds an event-tagged activity signal through the
@@ -1328,7 +1676,8 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 			// callbacks cannot re-arm a wait or revive a finished turn.
 			fl.settleKimiApprovals()
 			fl.inflight = map[string]string{}
-			fl.blockedCandidate = ""
+			fl.blockedCandidates = nil
+			fl.blockedUnknown = false
 			fl.cursorPending = nil
 			return s
 		}
@@ -1354,57 +1703,87 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 	case s.State == domain.ActivityBlocked:
 		if key, ok := cursorBeforeExecutionKey(s); ok {
 			f := ensure()
-			f.blockedCandidate = ""
+			f.blockedCandidates = nil
+			f.blockedUnknown = false
 			if f.cursorPending == nil {
 				f.cursorPending = map[string]int{}
 			}
 			f.cursorPending[key]++
 			return s
 		}
-		// Entering (or re-asserting) blocked: snapshot the dialog's identity.
-		// permission-request carries the blocking tool_name; the Notification
-		// duplicate does not and must not wipe an existing snapshot.
+		// Entering (or re-asserting) blocked: track the dialog's identity.
 		//
-		// The permission hook payload does not carry the blocking tool's
-		// tool_use_id (only its name), so we can only identify the blocking
-		// tool unambiguously when EXACTLY ONE in-flight tool bears that name.
-		// With two same-name tools in flight (a batch of Bash calls, one of
-		// them the one at the dialog), a sibling's post could otherwise clear
-		// a still-open dialog — the exact permission-bypass this change exists
-		// to prevent. So we correlate only in the unique case; otherwise no
-		// candidate is recorded and the block clears only at a turn boundary
-		// (fail-closed).
+		// OpenCode's plugin forwards the blocked call's tool_use_id, and OpenCode
+		// really can hold several dialogs at once (a batch of bash calls), so its
+		// asks accumulate: the block waits for the LAST of them, and liveness is
+		// preserved by the plugin's permission-resolved report on the last reply.
+		// Every other ask keeps the single-candidate snapshot this path always
+		// had — a fresh ask replaces the candidate — so a dialog whose tool never
+		// posts (a denial that emits no post, or a lost post) cannot strand a
+		// non-OpenCode session blocked past the next dialog.
+		//
+		// The permission payload of some adapters does not carry the blocking
+		// tool's tool_use_id (only its name), so the tool can only be identified
+		// unambiguously when EXACTLY ONE in-flight tool bears that name. With two
+		// same-name tools in flight, a sibling's post could otherwise clear a
+		// still-open dialog — the exact permission-bypass this change exists to
+		// prevent.
 		f := ensure()
 		f.cursorPending = nil
-		// Recompute only when this signal identifies a dialog. Claude can emit an
-		// identity-less Notification duplicate after permission-request; that
-		// duplicate must not erase the candidate captured by the first signal.
-		if s.ToolUseID != "" || s.ToolName != "" {
-			f.blockedCandidate = ""
+		isOpenCode := harness == domain.HarnessOpenCode || harness == domain.HarnessOpenCodeV2
+		accumulate := isOpenCode && s.Event == "permission-blocked"
+		if cur != domain.ActivityBlocked || !isOpenCode {
+			f.blockedUnknown = false
 		}
+		correlated := false
 		if s.ToolUseID != "" {
-			// If the blocking signal carries a tool_use_id that is in the
-			// inflight map, use it directly — this is more precise than a
-			// name match and handles adapters whose notification payloads
-			// use a different tool_name casing than their PreToolUse/PostToolUse
-			// payloads (e.g. Kimchi: "bash" in notification vs "Bash" in hooks).
+			// An id in the inflight map identifies the blocked tool directly —
+			// more precise than a name match, and it handles adapters whose
+			// payloads use a different tool_name casing than their hooks
+			// (e.g. Kimchi: "bash" in notifications vs "Bash" in hooks).
 			if _, ok := f.inflight[s.ToolUseID]; ok {
-				f.blockedCandidate = s.ToolUseID
+				if !accumulate {
+					f.blockedCandidates = nil
+				}
+				if f.blockedCandidates == nil {
+					f.blockedCandidates = map[string]struct{}{}
+				}
+				f.blockedCandidates[s.ToolUseID] = struct{}{}
+				correlated = true
 			}
 		}
-		if f.blockedCandidate == "" && s.ToolName != "" {
+		if !correlated && s.ToolName != "" && (!accumulate || s.ToolUseID == "") {
+			matches, matchID := 0, ""
 			for useID, name := range f.inflight {
 				if name != s.ToolName {
 					continue
 				}
-				if f.blockedCandidate != "" {
-					// A second same-name tool: ambiguous, fail closed by
-					// leaving no candidate (only a turn boundary clears).
-					f.blockedCandidate = ""
+				matches, matchID = matches+1, useID
+				if matches > 1 {
 					break
 				}
-				f.blockedCandidate = useID
 			}
+			if matches == 1 {
+				if !accumulate {
+					f.blockedCandidates = nil
+				}
+				if f.blockedCandidates == nil {
+					f.blockedCandidates = map[string]struct{}{}
+				}
+				f.blockedCandidates[matchID] = struct{}{}
+				correlated = true
+			}
+		}
+		if !correlated && accumulate {
+			f.blockedUnknown = true
+		} else if !correlated && (s.ToolUseID != "" || s.ToolName != "") {
+			// A dialog carrying identity that matches nothing tracked — a child
+			// session's ask, or an ask whose tool was never seen — cannot be
+			// resolved by any post, so fail closed: no post clears this block and
+			// only a turn boundary (including a permission resolution) can. An
+			// identity-less Notification duplicate (Claude) carries neither field
+			// and leaves already-tracked candidates alone.
+			f.blockedCandidates = nil
 		}
 		return s
 
@@ -1429,12 +1808,19 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 					}
 					return suppressed
 				}
-				if isPostToolUseEvent(s.Event) && fl.blockedCandidate != "" && s.ToolUseID == fl.blockedCandidate {
-					// The single unambiguous blocking tool finished: the dialog was
-					// answered. Clear the candidate so a later dialog in the same turn
-					// starts from a clean slate.
-					fl.blockedCandidate = ""
-					return s
+				if _, tracked := fl.blockedCandidates[s.ToolUseID]; tracked && isPostToolUseEvent(s.Event) {
+					// One of the tracked blocking tools finished. The dialog was
+					// answered only when the LAST of them is done — an earlier
+					// dialog may still be on screen, and keystrokes meant for the
+					// agent would type into it.
+					delete(fl.blockedCandidates, s.ToolUseID)
+					if len(fl.blockedCandidates) == 0 && !fl.blockedUnknown {
+						// Start from a clean slate so a later dialog in the same
+						// turn begins fresh.
+						fl.blockedCandidates = nil
+						return s
+					}
+					return suppressed
 				}
 			}
 			// Subagent/sibling tool traffic (including a same-name sibling when
@@ -1552,7 +1938,7 @@ func (m *Manager) MarkChatReconnected(ctx context.Context, id domain.SessionID, 
 	if !ok || rec.IsTerminated || rec.Mode != domain.SessionModeChat ||
 		metadata.ProviderConversationID == "" || metadata.ProviderConversationID != rec.Metadata.ProviderConversationID ||
 		metadata.ControllerGeneration == "" || metadata.ControllerGeneration != rec.Metadata.ControllerGeneration {
-		return fmt.Errorf("lifecycle: live Chat reconnect for %q no longer owns the session", id)
+		return errors.Errorf("lifecycle: live Chat reconnect for %q no longer owns the session", id)
 	}
 	// There are no new lifecycle facts to persist. In particular, avoid a full
 	// record write that could overwrite activity arriving during reconnection.
@@ -1576,7 +1962,7 @@ func (m *Manager) MarkChatSpawned(
 		boundary.ProviderConversationID == "" || boundary.ProviderScopeID != boundary.ID ||
 		metadata.ProviderConversationID != boundary.ProviderConversationID ||
 		strings.TrimSpace(metadata.ControllerGeneration) == "" {
-		return fmt.Errorf("lifecycle: Chat provider boundary for %q has incomplete or mismatched ownership", id)
+		return errors.Errorf("lifecycle: Chat provider boundary for %q has incomplete or mismatched ownership", id)
 	}
 	return m.markSpawned(ctx, id, metadata, &boundary, nil, nil)
 }
@@ -1600,7 +1986,7 @@ func (m *Manager) MarkChatSpawnedPrepared(
 		boundary.ProviderConversationID == "" || boundary.ProviderScopeID != boundary.ID ||
 		metadata.ProviderConversationID != boundary.ProviderConversationID ||
 		strings.TrimSpace(metadata.ControllerGeneration) == "" {
-		return fmt.Errorf("lifecycle: Chat provider boundary for %q has incomplete or mismatched ownership", id)
+		return errors.Errorf("lifecycle: Chat provider boundary for %q has incomplete or mismatched ownership", id)
 	}
 	return m.markSpawned(ctx, id, metadata, &boundary, handoff, prepare)
 }
@@ -1623,11 +2009,19 @@ func (m *Manager) markSpawned(
 			return nil, err
 		}
 		if !ok {
-			return nil, fmt.Errorf("lifecycle: MarkSpawned for unknown session %q", id)
+			return nil, errors.Errorf("lifecycle: MarkSpawned for unknown session %q", id)
 		}
 		now := m.clock()
+		// Resuming a stopped or hibernated process (for example on sidebar hover
+		// warm-up, wake from sleep, or after an app restart) is not new
+		// user-visible session activity.
+		resumingExisting := !rec.IsTerminated && !rec.ProvisionState.IsProvisioning() &&
+			(rec.Activity.State == domain.ActivityExited ||
+				strings.TrimSpace(rec.Metadata.ProviderConversationID) != "" ||
+				strings.TrimSpace(rec.Metadata.RuntimeLaunchID) != "")
 		if rec.IsTerminated {
 			rec.CleanupGeneration++
+			delete(m.teardownAdmitted, id)
 		}
 		rec.IsTerminated = false
 		rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}
@@ -1644,7 +2038,9 @@ func (m *Manager) markSpawned(
 			rec.Metadata.RuntimeHandleID = ""
 			rec.Metadata.RuntimeLaunchID = ""
 		}
-		rec.UpdatedAt = now
+		if !resumingExisting || rec.UpdatedAt.IsZero() {
+			rec.UpdatedAt = now
+		}
 		if boundary == nil {
 			if err := m.store.UpdateSession(ctx, rec); err != nil {
 				return nil, err
@@ -1736,18 +2132,18 @@ func (m *Manager) changeControllerEpoch(
 	startFresh, restore, archivedChat bool,
 ) (bool, error) {
 	if !source.Valid() || !target.Valid() || source == target {
-		return false, fmt.Errorf("lifecycle: invalid controller epoch %q -> %q", source, target)
+		return false, errors.Errorf("lifecycle: invalid controller epoch %q -> %q", source, target)
 	}
 	nativeConversationID = strings.TrimSpace(nativeConversationID)
 	if nativeConversationID == "" && !startFresh {
-		return false, fmt.Errorf("lifecycle: controller epoch for %q has no native conversation id", id)
+		return false, errors.Errorf("lifecycle: controller epoch for %q has no native conversation id", id)
 	}
 	if nativeConversationID != "" && startFresh {
-		return false, fmt.Errorf("lifecycle: fresh controller epoch for %q also supplied a native conversation id", id)
+		return false, errors.Errorf("lifecycle: fresh controller epoch for %q also supplied a native conversation id", id)
 	}
 	writer, ok := m.store.(controllerEpochStore)
 	if !ok {
-		return false, fmt.Errorf("lifecycle: controller epoch persistence is unavailable")
+		return false, errors.Errorf("lifecycle: controller epoch persistence is unavailable")
 	}
 
 	m.mu.Lock()
@@ -1758,7 +2154,7 @@ func (m *Manager) changeControllerEpoch(
 	}
 	if !found {
 		m.mu.Unlock()
-		return false, fmt.Errorf("%w: %s", ports.ErrSessionNotFound, id)
+		return false, errors.Errorf("%w: %s", ports.ErrSessionNotFound, id)
 	}
 	if previous.IsTerminated || domain.NormalizeSessionMode(previous.Mode) != source {
 		m.mu.Unlock()
@@ -1815,7 +2211,7 @@ func (m *Manager) changeControllerEpoch(
 	// The old runtime's open step never gets its post-hook; left in place it
 	// would show as the new controller's current tool.
 	delete(m.steps, id)
-	resolutions := needsInputResolutions(previous, next, now)
+	resolutions := staleSessionResolutions(previous, next, now)
 	waitingEvents := m.waitingInputEvents(
 		next, previous.Activity.State, previous.Activity.LastActivityAt, now,
 	)
@@ -1885,10 +2281,13 @@ func (m *Manager) MarkTerminated(ctx context.Context, id domain.SessionID) error
 		}
 		switch outcome {
 		case terminationApplied, terminationAlreadyApplied:
+			if outcome == terminationApplied && m.agentEvents != nil && ports.StopReported(ctx) {
+				m.agentEvents.SessionStopped(rec)
+			}
 			m.reapSessionContainers(ctx, id)
 			return nil
 		case terminationLaunchChanged:
-			return fmt.Errorf("lifecycle: runtime launch changed while terminating session %q", id)
+			return errors.Errorf("lifecycle: runtime launch changed while terminating session %q", id)
 		default:
 			// A same-launch session write changed revision after usage was
 			// finalized. Retry from a fresh snapshot so termination and usage

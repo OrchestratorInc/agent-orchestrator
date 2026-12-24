@@ -46,18 +46,24 @@ export const controlsRowTypeSize = () => dynamicTypeSize({ max: "accessibility1"
  * the checkmark and VoiceOver's selected state from `selected` alone, and
  * turning the current choice off again changes nothing.
  */
-export function Choice({ label, systemImage, icon, selected, onChoose }: {
+export function Choice({ label, systemImage, icon, selected, onChoose, unavailableReason, detail }: {
 	label: string;
+	unavailableReason?: string;
+	/** A second line under the label, as the system menu draws a subtitle. */
+	detail?: string;
 	systemImage?: IOSSymbol;
 	icon?: ReactNode;
 	selected: boolean;
 	onChoose: () => void;
 }) {
 	const onIsOnChange = (on: boolean) => {
-		if (!on) return;
+		if (!on || unavailableReason) return;
 		haptics.select();
 		onChoose();
 	};
+	if (unavailableReason) return <Toggle isOn={false} onIsOnChange={onIsOnChange} modifiers={[disabledModifier(true)]}><Text>{label}</Text><Text>{unavailableReason}</Text></Toggle>;
+	// A menu item's second Text is its subtitle; the Label keeps the glyph.
+	if (detail) return <Toggle isOn={selected} onIsOnChange={onIsOnChange}><Label title={label} icon={icon} systemImage={icon ? undefined : systemImage} /><Text>{detail}</Text></Toggle>;
 	return icon
 		? <Toggle isOn={selected} onIsOnChange={onIsOnChange}><Label title={label} icon={icon} /></Toggle>
 		: <Toggle isOn={selected} onIsOnChange={onIsOnChange} label={label} systemImage={systemImage} />;

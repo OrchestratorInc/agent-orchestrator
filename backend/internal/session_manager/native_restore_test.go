@@ -105,6 +105,23 @@ func interactiveManager(t *testing.T, terminated bool, a *interactiveTestAgent) 
 	return m, st, rt, msg
 }
 
+// The ConPTY runtime applies an env prefix only when it leads the argv, so the
+// supervisor goes after it; behind the supervisor, Windows would exec `env`.
+func TestSupervisedLaunchKeepsEnvPrefixInFront(t *testing.T) {
+	m := New(Deps{
+		DataDir:    "/ao-data",
+		Executable: func() (string, error) { return "/opt/ao", nil },
+	})
+	argv, err := m.wrapAgentProcessWithLaunchID(nil, "mer-1", map[string]string{}, []string{"env", "XDG_DATA_HOME=/data", `OPENCODE_CONFIG_CONTENT={"a":"b c"}`, "opencode", "--standalone"}, "launch-1", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"env", "XDG_DATA_HOME=/data", `OPENCODE_CONFIG_CONTENT={"a":"b c"}`, "/opt/ao", "agent-process", "supervise", "--session", "mer-1", "--launch", "launch-1", "--", "opencode", "--standalone"}
+	if !reflect.DeepEqual(argv, want) {
+		t.Fatalf("supervised argv = %#v, want %#v", argv, want)
+	}
+}
+
 func TestMemcodeNativeLaunchUsesProcessSupervisor(t *testing.T) {
 	m := New(Deps{
 		DataDir:    "/ao-data",

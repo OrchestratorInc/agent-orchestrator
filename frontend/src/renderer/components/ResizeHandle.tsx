@@ -20,6 +20,12 @@ type ResizeHandleProps = React.HTMLAttributes<HTMLDivElement> & {
 	edge?: () => Element | null;
 	/** The panel's visible top and bottom, when they differ from `edge`'s box (a top bar over it). */
 	span?: () => Pick<DOMRect, "top" | "bottom"> | null;
+	/**
+	 * Where the line's center goes, in viewport x, when the boundary is not a
+	 * border, such as the middle of a gap between two panels. Wins over `edge`'s
+	 * border; return null to fall back to it.
+	 */
+	lineCenter?: () => number | null;
 };
 
 /** A panel's border is a 1px hairline. */
@@ -53,7 +59,7 @@ export function resizeLineSpan(handle: Pick<DOMRect, "top" | "bottom">, edge: Pi
 	};
 }
 
-export function ResizeHandle({ className, side, edge, span: panelSpan, onPointerEnter, ...props }: ResizeHandleProps) {
+export function ResizeHandle({ className, side, edge, span: panelSpan, lineCenter, onPointerEnter, ...props }: ResizeHandleProps) {
 	const lineRef = useRef<HTMLSpanElement>(null);
 	return (
 		<div
@@ -74,7 +80,8 @@ export function ResizeHandle({ className, side, edge, span: panelSpan, onPointer
 					const handle = event.currentTarget.getBoundingClientRect();
 					const panel = target.getBoundingClientRect();
 					const span = resizeLineSpan(handle, panelSpan?.() ?? panel);
-					line.style.left = `${resizeLineLeft(handle, panel)}px`;
+					const center = lineCenter?.();
+					line.style.left = `${center == null ? resizeLineLeft(handle, panel) : center - RESIZE_LINE_WIDTH_PX / 2 - handle.left}px`;
 					line.style.top = `${span.top}px`;
 					line.style.bottom = `${span.bottom}px`;
 				}
@@ -86,6 +93,7 @@ export function ResizeHandle({ className, side, edge, span: panelSpan, onPointer
 				ref={lineRef}
 				aria-hidden="true"
 				data-resize-line=""
+				// oxlint-disable-next-line ao/no-hover-motion, ao/no-decorative-gradient -- the grip's hover line (DESIGN.md §3): it grows in and fades out at both ends; it is an indicator, not a control that moves
 				className="pointer-events-none absolute inset-y-5 left-[calc(50%-1px)] w-0.5 [--resize-line:color-mix(in_oklab,var(--color-foreground)_28%,transparent)] bg-[linear-gradient(to_bottom,transparent,var(--resize-line),transparent)] origin-center scale-y-90 opacity-0 transition-[opacity,scale] duration-fast ease-out group-hover/resize:scale-y-100 group-hover/resize:opacity-100 motion-reduce:transition-none"
 			/>
 		</div>

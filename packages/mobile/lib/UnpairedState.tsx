@@ -1,10 +1,8 @@
 import { useRouter } from "expo-router";
-import { useState } from "react";
-import { Alert } from "react-native";
 
 import { unconfiguredView } from "./configLoading";
 import { useCloud } from "./cloud/CloudProvider";
-import { cloudErrorMessage } from "./cloud/errors";
+import { useSignInAction } from "./useSignInAction";
 import { useApp } from "./store";
 import { Button, EmptyState } from "./ui";
 
@@ -70,18 +68,8 @@ export function UnpairedState() {
  */
 function SignInButton() {
 	const { signIn, status } = useCloud();
-	const [busy, setBusy] = useState(false);
+	const action = useSignInAction(signIn);
 	// Signed in already (Cloud still answering, or unavailable): nothing to offer.
 	if (status !== "signed-out") return null;
-	return (
-		<Button
-			title="Sign in"
-			variant="ghost"
-			loading={busy}
-			onPress={() => {
-				setBusy(true);
-				void signIn().catch((error) => Alert.alert("Couldn't sign in", cloudErrorMessage(error))).finally(() => setBusy(false));
-			}}
-		/>
-	);
+	return <Button title={action.title} variant="ghost" loading={action.loading} onPress={action.onPress} />;
 }

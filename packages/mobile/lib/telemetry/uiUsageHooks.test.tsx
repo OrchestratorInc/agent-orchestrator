@@ -18,7 +18,7 @@ import { useToast } from "../useToast";
 import type { UiUsageTracker } from "./uiUsage";
 import { setUiUsageTracker } from "./uiUsageRegistry";
 import { useErrorShown } from "./useErrorShown";
-import { useSessionSurface } from "./useSessionSurface";
+import { useSessionContentShown, useSessionLoading, useSessionSurface } from "./useSessionSurface";
 
 let renderer: ReactTestRenderer | undefined;
 let tracker: { [K in keyof UiUsageTracker]: ReturnType<typeof vi.fn> };
@@ -26,8 +26,10 @@ let tracker: { [K in keyof UiUsageTracker]: ReturnType<typeof vi.fn> };
 beforeEach(() => {
 	focus.focused = true;
 	tracker = {
-		setRoute: vi.fn(), setVariant: vi.fn(), setForeground: vi.fn(), sessionOpened: vi.fn(), sessionReturned: vi.fn(), openedBy: vi.fn(),
+		setRoute: vi.fn(), setVariant: vi.fn(), setForeground: vi.fn(), sessionOpened: vi.fn(), sessionReturned: vi.fn(), sessionLoading: vi.fn(), openedBy: vi.fn(),
 		errorShown: vi.fn(), restore: vi.fn(), setEnabled: vi.fn(), current: vi.fn(),
+		requestTimed: vi.fn(), stalled: vi.fn(), longTask: vi.fn(), resumed: vi.fn(), dataRefreshed: vi.fn(),
+		sessionContentShown: vi.fn(), isEnabled: vi.fn(() => true), onEnabledChange: vi.fn(() => () => {}),
 	};
 	setUiUsageTracker(tracker as unknown as UiUsageTracker);
 });
@@ -82,14 +84,46 @@ describe("useSessionSurface", () => {
 		expect(tracker.setVariant).toHaveBeenLastCalledWith("session", "session_chat");
 		act(() => renderer!.update(<Probe form="tui" />));
 		expect(tracker.setVariant).toHaveBeenLastCalledWith("session", "session_tui");
-		expect(tracker.sessionOpened.mock.calls).toEqual([["h|s1"]]);
-		expect(tracker.sessionReturned).toHaveBeenCalledWith("h|s1");
+		expect(tracker.sessionOpened.mock.calls).toEqual([["h|s1", undefined]]);
+		expect(tracker.sessionReturned).toHaveBeenCalledWith("h|s1", undefined);
 		// The same route showing another session is a new opening.
 		act(() => renderer!.update(<Probe form="tui" id="s2" />));
-		expect(tracker.sessionOpened.mock.calls).toEqual([["h|s1"], ["h|s2"]]);
+		expect(tracker.sessionOpened.mock.calls).toEqual([["h|s1", undefined], ["h|s2", undefined]]);
 		act(() => renderer!.unmount());
 		renderer = undefined;
 		expect(tracker.setVariant).toHaveBeenLastCalledWith("session", null);
+	});
+});
+
+describe("useSessionSurface kind", () => {
+	function Probe({ kind }: { kind?: "orchestrator" | "worker" }) {
+		useSessionSurface("cloud", "cloud|s1", kind);
+		return null;
+	}
+
+	it("tells the tracker a kind known only after the opening, without a second opening", () => {
+		act(() => { renderer = create(<Probe />); });
+		act(() => renderer!.update(<Probe kind="orchestrator" />));
+		expect(tracker.sessionOpened.mock.calls).toEqual([["cloud|s1", undefined]]);
+		expect(tracker.sessionReturned.mock.calls).toEqual([["cloud|s1", "orchestrator"]]);
+	});
+});
+
+describe("useSessionLoading", () => {
+	function Probe({ loading }: { loading: string | null }) {
+		useSessionLoading(loading);
+		return null;
+	}
+
+	it("names a loading session only while it is in front, and opens nothing", () => {
+		focus.focused = false;
+		act(() => { renderer = create(<Probe loading="h|s1" />); });
+		expect(tracker.sessionLoading).not.toHaveBeenCalled();
+		focus.focused = true;
+		act(() => renderer!.update(<Probe loading="h|s1" />));
+		act(() => renderer!.update(<Probe loading={null} />));
+		expect(tracker.sessionLoading.mock.calls).toEqual([["h|s1"]]);
+		expect(tracker.sessionOpened).not.toHaveBeenCalled();
 	});
 });
 
@@ -107,13 +141,13 @@ describe("useSessionSurface focus", () => {
 		expect(tracker.sessionOpened).not.toHaveBeenCalled();
 		focus.focused = true;
 		act(() => renderer!.update(<Probe form="chat" />));
-		expect(tracker.sessionOpened.mock.calls).toEqual([["h|s1"]]);
+		expect(tracker.sessionOpened.mock.calls).toEqual([["h|s1", undefined]]);
 		focus.focused = false;
 		act(() => renderer!.update(<Probe form="chat" />));
 		focus.focused = true;
 		act(() => renderer!.update(<Probe form="chat" />));
 		expect(tracker.sessionOpened).toHaveBeenCalledTimes(1);
-		expect(tracker.sessionReturned).toHaveBeenCalledWith("h|s1");
+		expect(tracker.sessionReturned).toHaveBeenCalledWith("h|s1", undefined);
 	});
 });
 
@@ -144,5 +178,24 @@ describe("sessionTargetInPath", () => {
 		expect(sessionTargetInPath("aomobile://session/worker%2F7")).toEqual({ sessionId: "worker/7" });
 		expect(sessionTargetInPath("aomobile:///session/abc#x")).toEqual({ sessionId: "abc" });
 		for (const path of ["aomobile:///", "/files/web-1", "/sessions", "aomobile://pair?code=x"]) expect(sessionTargetInPath(path)).toBeUndefined();
+	});
+});
+
+describe("useSessionContentShown", () => {
+	function Probe({ shown }: { shown: boolean }) {
+		useSessionContentShown(shown);
+		return null;
+	}
+
+	// A session loading under another one must not end that one's timing.
+	it("reports content once shown, only while in front", () => {
+		act(() => { renderer = create(<Probe shown={false} />); });
+		expect(tracker.sessionContentShown).not.toHaveBeenCalled();
+		focus.focused = false;
+		act(() => renderer!.update(<Probe shown />));
+		expect(tracker.sessionContentShown).not.toHaveBeenCalled();
+		focus.focused = true;
+		act(() => renderer!.update(<Probe shown />));
+		expect(tracker.sessionContentShown).toHaveBeenCalledTimes(1);
 	});
 });

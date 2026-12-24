@@ -19,9 +19,10 @@ const SHARED_ARTIFACT_OPEN_TIMEOUT_MS = 15_000;
 /**
  * Opens a published artifact sent from its web page's "Open on orchestrator"
  * (ao-app://shared-artifact) in the Artifacts page's preview, once the control
- * plane says it opens for this account. Opening it lists nothing: a link is
- * listed as shared with this person only because its owner shared it with
- * their email or a team of theirs. Signed out of Cloud, or when it does not
+ * plane says it opens for this account. Once it opens it is listed under
+ * Recently opened on the Artifacts page (a reference to the link, never a
+ * copy); it is listed as shared with this person only when its owner shared
+ * it with their email or a team of theirs. Signed out of Cloud, or when it does not
  * open for this account, it opens in its own isolated window instead, where
  * the viewer asks for sign-in. A link that arrives while the sign-in is still
  * being read waits for it.

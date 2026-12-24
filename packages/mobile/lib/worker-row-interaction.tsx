@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { StyleSheet, View, type LayoutChangeEvent } from "react-native";
+import { Dimensions, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { cancelAnimation, Easing, ReduceMotion, useAnimatedStyle, useDerivedValue, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
@@ -63,6 +63,7 @@ export function WorkerRowInteraction({
 	activeSwipeId,
 	children,
 	rightActions,
+	swipeable = true,
 	shellStyle,
 	foregroundStyle,
 	rowStyle,
@@ -80,7 +81,10 @@ export function WorkerRowInteraction({
 	// row hides it behind its foreground, and building it under every mounted
 	// row was most of a row's cost.
 	const [railMounted, setRailMounted] = useState(false);
-	const menuWidth = useMenuRowWidth();
+	// A row spans the board, so until its slot measures, the window's width is
+	// its estimate: on iOS a row first drawn unsized keeps a title that runs off
+	// the screen (see useMenuRowWidth).
+	const menuWidth = useMenuRowWidth(Dimensions.get("window").width);
 	// Where the foreground sits: 0 at rest, minus the rail when open, further
 	// while a full swipe is dragged.
 	const translation = useSharedValue(0);
@@ -90,7 +94,7 @@ export function WorkerRowInteraction({
 	const dragOrigin = useSharedValue(0);
 	const rowWidth = useSharedValue(0);
 	const armed = useSharedValue(false);
-	const canFullSwipe = enabled && actions.some((action) => action.id === FULL_SWIPE_ACTION);
+	const canFullSwipe = enabled && swipeable && actions.some((action) => action.id === FULL_SWIPE_ACTION);
 
 	// What the UI thread tells the row, read on the JS thread so a settle that
 	// began before a new render reports to the board's current handlers.
@@ -146,7 +150,7 @@ export function WorkerRowInteraction({
 	const arm = useCallback(() => haptics.armed(), []);
 	const gesture = useMemo(() => {
 		const pan = Gesture.Pan()
-			.enabled(enabled)
+			.enabled(enabled && swipeable)
 			// Only a leftward drag opens a resting row; an open one closes either way.
 			.activeOffsetX([-DRAG_DISTANCE, open ? DRAG_DISTANCE : NEVER])
 			.onStart(() => {
@@ -180,7 +184,7 @@ export function WorkerRowInteraction({
 				armed.value = false;
 			});
 		return pan;
-	}, [enabled, open, canFullSwipe, dragOrigin, railShown, report, translation, rowWidth, armed, arm, archive, settle]);
+	}, [enabled, swipeable, open, canFullSwipe, dragOrigin, railShown, report, translation, rowWidth, armed, arm, archive, settle]);
 	const slide = useAnimatedStyle(() => ({ transform: [{ translateX: translation.value }] }));
 	const { ref: menuSlot, onLayout: measureMenuWidth } = menuWidth;
 	const measure = useCallback((event: LayoutChangeEvent) => {

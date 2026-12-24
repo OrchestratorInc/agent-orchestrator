@@ -2,6 +2,7 @@ import type { ErrorEvent, StackFrame } from "@sentry/react-native";
 import { classifyError, type ClassifyInput } from "./observability";
 import { safeSentryExceptionType, sentryIdentityTitle, sentryMessageIdentity, sentryExceptionValue } from "../../shared/telemetry/sentry-message";
 import { safeSentryCode, sentryErrorCode } from "../../shared/telemetry/ao-error";
+import { EXPERIMENT_IDS } from "./experiments/registry";
 import { isApiOperation } from "./apiOperation";
 import { DEFAULT_SENTRY_DSN } from "./sentry-config";
 
@@ -14,11 +15,21 @@ let permitted = false;
 let initPromise: Promise<void> | null = null;
 let sentry: typeof import("@sentry/react-native") | null = null;
 let pairedInstallId: string | null = null;
+// The experiments running now (Settings › Experimental), as one tag.
+let experimentsTag: string | null = null;
 // Each connected desktop's daemon version, by host id, and whether every
 // connected desktop reported one (an older daemon or a failed fetch does not).
 let daemonVersions: Record<string, string> = {};
 let daemonVersionsComplete = false;
 const DAEMON_VERSION = /^\d+\.\d+\.\d+(?:[.-][A-Za-z0-9.]+)?$/;
+// The kind of route a request went over (endpoints.ts EndpointKind), never its address.
+const TRANSPORTS = new Set(["lan", "tailscale", "tunnel", "relay"]);
+const HTTP_STATUS = /^[1-5]\d\d$/;
+// One event per route, status, code and machine per window, as the desktop's
+// API_ERROR_DEDUPE_MS: a poll that keeps failing reports once, not every tick.
+const API_ERROR_DEDUPE_MS = 30_000;
+const MAX_API_ERROR_KEYS = 256;
+const lastApiErrorAt = new Map<string, number>();
 let observabilityContext: MobileObservabilityContext = {};
 let consentGeneration = 0;
 const allowedEventIds = new Set<string>();
@@ -96,9 +107,12 @@ export async function sanitizeMobileSentryEvent(event: ErrorEvent, hint?: { orig
 			"ao.category": category,
 			...(operation ? { "ao.operation": operation } : {}),
 			...(updateId ? { "ao.update_id": updateId } : {}),
+			...(experimentsTag ? { "ao.experiments": experimentsTag } : {}),
 			...(identity.code ? { "ao.code": identity.code } : {}),
 			...(severity ? { "ao.severity": severity } : {}),
 			...(typeof event.tags?.["ao.daemon_version"] === "string" && DAEMON_VERSION.test(event.tags["ao.daemon_version"]) ? { "ao.daemon_version": event.tags["ao.daemon_version"] } : {}),
+			...(typeof event.tags?.["ao.http_status"] === "string" && HTTP_STATUS.test(event.tags["ao.http_status"]) ? { "ao.http_status": event.tags["ao.http_status"] } : {}),
+			...(typeof event.tags?.["ao.transport"] === "string" && TRANSPORTS.has(event.tags["ao.transport"]) ? { "ao.transport": event.tags["ao.transport"] } : {}),
 		},
 		fingerprint: ["mobile", kindTitle, category, ...(operation ? [operation] : []), ...(primary ? [primary.type] : []),
 			...(identity.code ? ["code", identity.code] : messageFingerprint)],
@@ -133,6 +147,12 @@ function daemonVersionFor(hostId?: string): Record<string, string> {
 			return distinct.length === 1 ? distinct[0] : undefined;
 		})();
 	return version && DAEMON_VERSION.test(version) ? { "ao.daemon_version": version } : {};
+}
+
+/** The experiments running now; only ids the registry lists are kept. */
+export function setMobileSentryExperiments(ids: readonly string[]): void {
+	const known = ids.filter((id) => EXPERIMENT_IDS.includes(id));
+	experimentsTag = known.length ? known.join(",") : null;
 }
 
 export function setMobileSentryPairedInstallId(id: string | null): void {
@@ -233,17 +253,37 @@ export function captureMobileException(error: unknown, meta: CaptureMeta = {}): 
 	});
 }
 
+function seenApiErrorRecently(key: string): boolean {
+	const now = Date.now();
+	const last = lastApiErrorAt.get(key);
+	if (last !== undefined && now - last < API_ERROR_DEDUPE_MS) return true;
+	if (lastApiErrorAt.size >= MAX_API_ERROR_KEYS) {
+		for (const [stale, at] of lastApiErrorAt) if (now - at >= API_ERROR_DEDUPE_MS) lastApiErrorAt.delete(stale);
+		if (lastApiErrorAt.size >= MAX_API_ERROR_KEYS) lastApiErrorAt.clear();
+	}
+	lastApiErrorAt.set(key, now);
+	return false;
+}
+
 /**
  * `operation` is apiOperation()'s route name; anything else is dropped at send.
  * `hostId` is the machine the request went to, which names its daemon version.
+ * `transport` is the kind of route it went over (lan, tailscale, tunnel, relay).
  */
-export function captureMobileApiError(operation: string, category: string, status?: number, code?: string, message?: string, hostId?: string): void {
+export function captureMobileApiError(operation: string, category: string, status?: number, code?: string, message?: string, hostId?: string, transport?: string): void {
 	if (!initialized || !permitted) return;
 	const triage = classifyError({ category, httpStatus: status, code });
 	if (!triage.report) return;
+	if (seenApiErrorRecently([operation, category, status ?? "", code ?? "", hostId ?? ""].join("\u0000"))) return;
+	const httpStatus = status !== undefined && HTTP_STATUS.test(String(status)) ? String(status) : undefined;
 	sentry?.captureMessage(typeof message === "string" && message.length <= 4096 && message ? message : "Mobile API error", {
 		level: triage.level,
-		tags: { "ao.category": SAFE_CATEGORIES.has(category) ? category : "other", "ao.kind": "api", "ao.operation": operation, ...daemonVersionFor(hostId ?? ""), ...(safeSentryCode(code) ? { "ao.code": code } : {}), "ao.severity": triage.severity, "ao.consent_generation": String(consentGeneration) },
+		tags: {
+			"ao.category": SAFE_CATEGORIES.has(category) ? category : "other", "ao.kind": "api", "ao.operation": operation,
+			...daemonVersionFor(hostId ?? ""), ...(safeSentryCode(code) ? { "ao.code": code } : {}),
+			...(httpStatus ? { "ao.http_status": httpStatus } : {}), ...(transport && TRANSPORTS.has(transport) ? { "ao.transport": transport } : {}),
+			"ao.severity": triage.severity, "ao.consent_generation": String(consentGeneration),
+		},
 	});
 }
 

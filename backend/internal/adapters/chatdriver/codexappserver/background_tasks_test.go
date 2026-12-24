@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -32,7 +33,7 @@ func TestBackgroundTasksReadsNativeCodexInventory(t *testing.T) {
 		{name: "missing identity", response: `{"data":[{"command":"sleep"}]}`, wantErr: true},
 		{name: "duplicate identity", response: `{"data":[{"processId":"1"},{"processId":"1"}]}`, wantErr: true},
 		{name: "repeated cursor", response: `{"data":[],"nextCursor":"again"}`, wantErr: true},
-		{name: "unsupported", unsupported: true, wantErr: true},
+		{name: "unsupported", unsupported: true, wantErr: true, partial: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d, srv := newTestDriver(t)
@@ -48,7 +49,7 @@ func TestBackgroundTasksReadsNativeCodexInventory(t *testing.T) {
 			defer func() { _ = conv.Close() }()
 			completeCodexBackgroundLaunch(conv.(*conversation), "cmd-1")
 			tasks, err := conv.(ports.ChatBackgroundTaskInspector).BackgroundTasks(context.Background())
-			if (err != nil) != tc.wantErr || errors.Is(err, ports.ErrBackgroundTasksUnsupported) != tc.unsupported || errors.Is(err, ports.ErrBackgroundTasksPartial) != tc.partial || len(tasks) != tc.count {
+			if (err != nil) != tc.wantErr || errors.Is(err, ports.ErrBackgroundTasksPartial) != tc.partial || len(tasks) != tc.count {
 				t.Fatalf("tasks=%+v err=%v", tasks, err)
 			}
 			if tc.count > 0 && (tasks[0].ID != "63962" || tasks[0].Kind != "shell" || tasks[0].Description != "sleep 1800" || !tasks[0].Stoppable) {
@@ -137,10 +138,25 @@ func TestBackgroundTasksPreservesObservedAgentsWhenShellInventoryUnsupported(t *
 	}
 	defer func() { _ = conv.Close() }()
 	c := conv.(*conversation)
+	// An agent first seen after the refusal must still show.
+	if tasks, err := c.BackgroundTasks(context.Background()); !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 0 {
+		t.Fatalf("tasks=%+v err=%v", tasks, err)
+	}
 	c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: "agent:child", Kind: "agent", State: "running"}, time.Now())
 	tasks, err := c.BackgroundTasks(context.Background())
 	if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 1 || tasks[0].ID != "agent:child" {
 		t.Fatalf("tasks=%+v err=%v", tasks, err)
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	lists := 0
+	for _, f := range srv.seen {
+		if f.Method == "thread/backgroundTerminals/list" {
+			lists++
+		}
+	}
+	if lists != 1 {
+		t.Fatalf("unsupported inventory asked %d times, want 1", lists)
 	}
 }
 
@@ -870,5 +886,88 @@ func TestBackgroundTaskOutputCodexMarksAMissedStart(t *testing.T) {
 	got, err := c.BackgroundTaskOutput(context.Background(), "9")
 	if err != nil || got.Text != "tick-9" || !got.Truncated {
 		t.Fatalf("output=%+v err=%v", got, err)
+	}
+}
+
+func TestBackgroundTasksCodexRestoresStartTimeAcrossRestartAndReconnect(t *testing.T) {
+	dataDir := t.TempDir()
+	sessionID := "ses-reconnect-test"
+	store := backgroundtasks.NewFileStore(dataDir)
+
+	d, srv := newTestDriver(t)
+	srv.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"proc-1","itemId":"cmd-1","command":"python serve.py"}]}`)
+
+	opened, err := d.Start(t.Context(), ports.ChatStartConfig{
+		SessionID:     domain.SessionID(sessionID),
+		DataDir:       dataDir,
+		WorkspacePath: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	c1 := opened.(*conversation)
+	c1.backgroundObserved.SessionID = sessionID
+	c1.backgroundObserved.Store = store
+
+	startMs := time.Now().Add(-15 * time.Minute).UnixMilli()
+	wantStart := time.UnixMilli(startMs).UTC()
+
+	c1.observeBackgroundNotification(notification{
+		Method: "item/started",
+		Params: []byte(fmt.Sprintf(`{"startedAtMs":%d,"item":{"id":"cmd-1","type":"commandExecution","command":"python serve.py"}}`, startMs)),
+	})
+	completeCodexBackgroundLaunch(c1, "cmd-1")
+
+	tasks1, err := c1.BackgroundTasks(t.Context())
+	if err != nil && !errors.Is(err, ports.ErrBackgroundTasksPartial) {
+		t.Fatal(err)
+	}
+	if len(tasks1) != 1 || tasks1[0].StartedAt == nil || !tasks1[0].StartedAt.Equal(wantStart) {
+		t.Fatalf("first conversation start time = %+v, err = %v, want %v", tasks1, err, wantStart)
+	}
+
+	// Simulate restart / reconnect: fresh driver and conversation attaching to same session & data dir.
+	d2, srv2 := newTestDriver(t)
+	srv2.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"proc-1","itemId":"cmd-1","command":"python serve.py"}]}`)
+
+	opened2, err := d2.Start(t.Context(), ports.ChatStartConfig{
+		SessionID:     domain.SessionID(sessionID),
+		DataDir:       dataDir,
+		WorkspacePath: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened2.Close()
+	c2 := opened2.(*conversation)
+	c2.backgroundObserved.SessionID = sessionID
+	c2.backgroundObserved.Store = backgroundtasks.NewFileStore(dataDir)
+	completeCodexBackgroundLaunch(c2, "cmd-1")
+
+	tasks2, err := c2.BackgroundTasks(t.Context())
+	if err != nil && !errors.Is(err, ports.ErrBackgroundTasksPartial) {
+		t.Fatal(err)
+	}
+	if len(tasks2) != 1 || tasks2[0].StartedAt == nil || !tasks2[0].StartedAt.Equal(wantStart) {
+		t.Fatalf("reconnected conversation did not preserve start time: %+v, err = %v, want %v", tasks2, err, wantStart)
+	}
+
+	// A new run of the same process/task id with a new item ID resets elapsed time.
+	newStartMs := time.Now().UnixMilli()
+	wantNewStart := time.UnixMilli(newStartMs).UTC()
+	srv2.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"proc-1","itemId":"cmd-2","command":"python serve.py"}]}`)
+	c2.observeBackgroundNotification(notification{
+		Method: "item/started",
+		Params: []byte(fmt.Sprintf(`{"startedAtMs":%d,"item":{"id":"cmd-2","type":"commandExecution","command":"python serve.py"}}`, newStartMs)),
+	})
+	completeCodexBackgroundLaunch(c2, "cmd-2")
+
+	tasks3, err := c2.BackgroundTasks(t.Context())
+	if err != nil && !errors.Is(err, ports.ErrBackgroundTasksPartial) {
+		t.Fatal(err)
+	}
+	if len(tasks3) != 1 || tasks3[0].StartedAt == nil || !tasks3[0].StartedAt.Equal(wantNewStart) {
+		t.Fatalf("new run did not start from zero / its own start time: %+v, want %v", tasks3, wantNewStart)
 	}
 }

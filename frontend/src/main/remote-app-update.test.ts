@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { runRemoteAppUpdate, type RemoteAppUpdateDeps } from "./remote-app-update";
 import type { UpdateStatus } from "./update-settings";

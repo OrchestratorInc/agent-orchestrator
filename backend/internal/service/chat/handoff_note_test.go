@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -62,5 +63,53 @@ func TestChatHandoffTurnsCreditEachProviderAndKeepRequestsSentThroughAO(t *testi
 	unswitched := chatHandoffTurns(turns[:1], messages[:2], nil)
 	if len(unswitched) != 1 || unswitched[0].Harness != "" {
 		t.Fatalf("unswitched turns = %+v, want one uncredited turn", unswitched)
+	}
+}
+
+// A turn stopped before it finished keeps its request, marked unfinished, so an
+// agent switched in afterwards can pick it up; withdrawn and live turns, and
+// queued messages Stop swept before they were sent, stay out.
+func TestChatHandoffTurnsKeepUnfinishedTurns(t *testing.T) {
+	message := func(sequence int64, turn string, role domain.MessageRole, text string) domain.ConversationMessage {
+		origin := domain.MessageOriginProvider
+		if role == domain.MessageRoleUser {
+			origin = domain.MessageOriginHuman
+		}
+		return domain.ConversationMessage{Sequence: sequence, TurnID: turn, Role: role, Origin: origin, Text: text}
+	}
+	started := time.Unix(1_700_000_000, 0)
+	turns := []domain.ConversationTurn{
+		{ID: "done", State: domain.TurnStateCompleted},
+		{ID: "stopped", State: domain.TurnStateInterrupted, StartedAt: &started},
+		{ID: "swept", State: domain.TurnStateInterrupted},
+		{ID: "failed", State: domain.TurnStateFailed},
+		{ID: "recovered-answered", State: domain.TurnStateRecovered},
+		{ID: "recovered-silent", State: domain.TurnStateRecovered},
+		{ID: "withdrawn", State: domain.TurnStateCancelled},
+		{ID: "live", State: domain.TurnStateRunning},
+	}
+	messages := []domain.ConversationMessage{
+		message(1, "done", domain.MessageRoleUser, "lighter fonts"),
+		message(2, "done", domain.MessageRoleAssistant, "done"),
+		message(3, "stopped", domain.MessageRoleUser, "copy the colorful fade-in"),
+		message(4, "stopped", domain.MessageRoleAssistant, "I'll inspect the intro first."),
+		message(5, "failed", domain.MessageRoleUser, "restart the server"),
+		message(8, "swept", domain.MessageRoleUser, "queued behind the stopped turn"),
+		message(9, "recovered-answered", domain.MessageRoleUser, "check the logs"),
+		message(10, "recovered-answered", domain.MessageRoleAssistant, "logs are clean"),
+		message(11, "recovered-silent", domain.MessageRoleUser, "push the branch"),
+		message(6, "withdrawn", domain.MessageRoleUser, "never sent"),
+		message(7, "live", domain.MessageRoleUser, "still running"),
+	}
+	got := chatHandoffTurns(turns, messages, nil)
+	want := []domain.HandoffTurn{
+		{UserRequest: "lighter fonts", AgentResponse: "done"},
+		{UserRequest: "copy the colorful fade-in", AgentResponse: "I'll inspect the intro first.", Unfinished: true},
+		{UserRequest: "restart the server", Unfinished: true},
+		{UserRequest: "check the logs", AgentResponse: "logs are clean"},
+		{UserRequest: "push the branch", Unfinished: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("chatHandoffTurns =\n%+v\nwant\n%+v", got, want)
 	}
 }

@@ -7,7 +7,8 @@ import type { ConversationMessage, ConversationSnapshot } from "../types/convers
 
 const { clientForSessionHost, post } = vi.hoisted(() => ({ clientForSessionHost: vi.fn(), post: vi.fn() }));
 vi.mock("../lib/host-clients", () => ({ clientForSessionHost }));
-import { useConversationPromptSuggestion } from "./useConversationPromptSuggestion";
+import { reserveException } from "../lib/reported-errors";
+import { promptSuggestionBusy, promptSuggestionStale, useConversationPromptSuggestion } from "./useConversationPromptSuggestion";
 
 const settled: ConversationSnapshot = {
 	...chatFixtureEmpty,
@@ -198,6 +199,12 @@ describe("useConversationPromptSuggestion", () => {
 		rerender({ snapshot: settled });
 		await waitFor(() => expect(result.current?.text).toBe("Explain the fix."));
 		expect(post).toHaveBeenCalledTimes(2);
+	});
+
+	it("never reports its busy or wrong-state answers as renderer exceptions", () => {
+		// The query cache reports every query error; these are server answers, not faults.
+		expect(reserveException(promptSuggestionBusy)).toBe(false);
+		expect(reserveException(promptSuggestionStale)).toBe(false);
 	});
 
 	it("cancels an obsolete turn and uses the owning remote daemon", async () => {

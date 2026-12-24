@@ -14,8 +14,9 @@ import type { ServerConfig } from "./config";
 import { type Endpoint, endpointBaseUrl } from "./endpoints";
 import { noteRequestAnswered } from "./answeredRequests";
 import { shouldRetryProbe, TUNNEL_PROBE_RETRY_DELAY_MS } from "./probeRetry";
-import { adoptHostIdentity, findHost, touchHost, updateHostEndpoints } from "./hosts";
+import { adoptHostIdentity, endpointRevisionOf, findHost, touchHost, updateHostEndpoints } from "./hosts";
 import { IncompatibleHostVersionError, type ProbeAnswer, ProbeTimeoutError, raceEndpoints, type RaceOutcome } from "./race";
+import { isTimeoutError, request } from "./request";
 
 function identityHost(body: { hostId?: unknown; apiVersion?: unknown }): string {
 	const hostId = typeof body.hostId === "string" ? body.hostId : "";
@@ -99,32 +100,24 @@ function waitOrAbort(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 async function probeOnce(endpoint: Endpoint, signal: AbortSignal, timeoutMs = PROBE_TIMEOUT_MS): Promise<ProbeAnswer> {
-	const controller = new AbortController();
-	let timedOut = false;
-	const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
-	// Abort when either the race picked a winner or our own timeout fired.
-	const onOuterAbort = () => controller.abort();
-	signal.addEventListener("abort", onOuterAbort);
+	const startedAt = Date.now();
 	try {
-		const startedAt = Date.now();
-		const res = await fetch(`${endpointBaseUrl(endpoint)}/api/v1/identity`, {
-			method: "GET",
-			signal: controller.signal,
+		// Ends when the race picks a winner (signal) or nothing answered in time.
+		// "immediate": the reconnect's own check goes out at once, counted in its
+		// host's lane (requestLanes.ts) without waiting behind the chat's reads.
+		return await request(`${endpointBaseUrl(endpoint)}/api/v1/identity`, { method: "GET", signal, timeoutMs, lanePriority: "immediate" }, async (res) => {
+			noteRequestAnswered(startedAt);
+			if (!res.ok) throw new Error(`identity probe returned ${res.status}`);
+			const hostId = identityHost((await res.json()) as { hostId?: unknown; apiVersion?: unknown });
+			if (!hostId) {
+				throw new Error("identity probe returned no host id");
+			}
+			return { hostId };
 		});
-		noteRequestAnswered(startedAt);
-		if (!res.ok) throw new Error(`identity probe returned ${res.status}`);
-		const hostId = identityHost((await res.json()) as { hostId?: unknown; apiVersion?: unknown });
-		if (!hostId) {
-			throw new Error("identity probe returned no host id");
-		}
-		return { hostId };
 	} catch (cause) {
-		// Our own timer, not the race ending: nothing answered in time.
-		if (timedOut && !signal.aborted) throw new ProbeTimeoutError(endpoint);
+		// Our own deadline, not the race ending: nothing answered in time.
+		if (isTimeoutError(cause) && !signal.aborted) throw new ProbeTimeoutError(endpoint);
 		throw cause;
-	} finally {
-		clearTimeout(timeout);
-		signal.removeEventListener("abort", onOuterAbort);
 	}
 }
 
@@ -138,9 +131,11 @@ export async function probeIdentity(cfg: {
 	secure?: boolean;
 }): Promise<string> {
 	const base = `${cfg.secure ? "https" : "http"}://${cfg.host}:${cfg.httpPort}`;
-	const res = await fetch(`${base}/api/v1/identity`, { method: "GET" });
-	if (!res.ok) throw new Error(`identity probe returned ${res.status}`);
-	return identityHost((await res.json()) as { hostId?: unknown; apiVersion?: unknown });
+	// Bounded like a slow-link probe: connecting by hand must not wait forever.
+	return request(`${base}/api/v1/identity`, { method: "GET", timeoutMs: SLOW_LINK_PROBE_TIMEOUT_MS, lanePriority: "immediate" }, async (res) => {
+		if (!res.ok) throw new Error(`identity probe returned ${res.status}`);
+		return identityHost((await res.json()) as { hostId?: unknown; apiVersion?: unknown });
+	});
 }
 
 /** On a host mismatch (or ambiguous auth rejection), re-race verified endpoints. */
@@ -188,26 +183,22 @@ export class EndpointRefreshError extends Error {
  * phone can reach.
  */
 export async function fetchAdvertisedEndpoints(config: ServerConfig): Promise<Endpoint[]> {
-	const controller = new AbortController();
-	const timeout = setTimeout(() => controller.abort(), ENDPOINT_REFRESH_TIMEOUT_MS);
-	try {
-		const base = `${config.secure ? "https" : "http"}://${config.host}:${config.httpPort}`;
-		const res = await fetch(`${base}/api/v1/endpoints`, {
-			headers: {
-				...(config.password ? { Authorization: `Bearer ${config.password}` } : {}),
-				...(config.hostId ? { "X-AO-Expected-Host-ID": config.hostId } : {}),
-			},
-			signal: controller.signal,
-		});
+	const base = `${config.secure ? "https" : "http"}://${config.host}:${config.httpPort}`;
+	return request(`${base}/api/v1/endpoints`, {
+		headers: {
+			...(config.password ? { Authorization: `Bearer ${config.password}` } : {}),
+			...(config.hostId ? { "X-AO-Expected-Host-ID": config.hostId } : {}),
+		},
+		timeoutMs: ENDPOINT_REFRESH_TIMEOUT_MS,
+		lanePriority: "immediate",
+	}, async (res) => {
 		if (!res.ok) {
 			const body = (await res.json().catch(() => null)) as { code?: unknown } | null;
 			throw new EndpointRefreshError(res.status, typeof body?.code === "string" ? body.code : undefined);
 		}
 		const body = (await res.json()) as { endpoints?: Endpoint[] };
 		return body.endpoints ?? [];
-	} finally {
-		clearTimeout(timeout);
-	}
+	});
 }
 
 export type ConnectOptions = {
@@ -230,14 +221,58 @@ export type ConnectOptions = {
  * bounded by SLOW_LINK_PROBE_TIMEOUT_MS. Each answer still goes through the
  * same identity and version checks.
  */
-export async function raceWithSlowLinkRetry(endpoints: readonly Endpoint[], hostId: string, probe: typeof probeEndpoint = probeEndpoint): Promise<RaceOutcome> {
+export async function raceWithSlowLinkRetry(endpoints: readonly Endpoint[], hostId: string, probe: typeof probeEndpoint = probeEndpoint, now: () => number = Date.now): Promise<RaceOutcome> {
+	const slow = (endpoint: Endpoint, signal: AbortSignal) => probe(endpoint, signal, { timeoutMs: SLOW_LINK_PROBE_TIMEOUT_MS, retryTunnel: false });
+	// A machine that last answered only on the slow race goes straight to it:
+	// the quick race would spend PROBE_TIMEOUT_MS failing first on every
+	// resume. The longer limit is only a ceiling, so a link that got fast
+	// again still answers at once. Unlike the second race below, a tunnel that
+	// fails fast (a rotated hostname still resolving) keeps its propagation
+	// retry here: nothing comes after this race to give it one.
+	const knownSlow = hostId !== "" && now() - (slowLinkAt.get(hostId) ?? -Infinity) < SLOW_LINK_MEMORY_MS;
+	if (knownSlow) {
+		const outcome = await raceEndpoints(endpoints, hostId, (endpoint, signal) =>
+			probe(endpoint, signal, { timeoutMs: SLOW_LINK_PROBE_TIMEOUT_MS, endOnTimeout: true }));
+		if (!outcome.ok) slowLinkAt.delete(hostId);
+		return outcome;
+	}
 	const quick = await raceEndpoints(endpoints, hostId, (endpoint, signal) => probe(endpoint, signal, { endOnTimeout: true }));
 	if (quick.ok || !quick.timedOut?.length) return quick;
-	const slow = await raceEndpoints(quick.timedOut, hostId, (endpoint, signal) =>
-		probe(endpoint, signal, { timeoutMs: SLOW_LINK_PROBE_TIMEOUT_MS, retryTunnel: false }));
+	const outcome = await raceEndpoints(quick.timedOut, hostId, slow);
+	if (outcome.ok && hostId !== "") slowLinkAt.set(hostId, now());
 	// Nothing compatible answered even slowly: an incompatible answer from the
 	// first race still explains it better than "unreachable".
-	return !slow.ok && quick.reason === "incompatible" ? { ok: false, reason: "incompatible" } : slow;
+	return !outcome.ok && quick.reason === "incompatible" ? { ok: false, reason: "incompatible" } : outcome;
+}
+
+/** How long a machine that needed the slow race is raced that way first. */
+export const SLOW_LINK_MEMORY_MS = 10 * 60 * 1000;
+const slowLinkAt = new Map<string, number>();
+
+/** For tests: forget which machines were slow. */
+export function forgetSlowLinks(): void {
+	slowLinkAt.clear();
+}
+
+/**
+ * Whether the connection in use still reaches its machine: its own address,
+ * asked who it is with the slow-link limit. A re-check (a network change, the
+ * look for a better address) whose race found nothing keeps a connection that
+ * still answers instead of dropping it.
+ */
+export async function endpointStillAnswers(cfg: ServerConfig): Promise<boolean> {
+	if (!cfg.hostId) return false;
+	try {
+		const answer = await probeOnce({
+			kind: cfg.endpointKind ?? "lan",
+			host: cfg.host,
+			port: Number(cfg.httpPort),
+			secure: !!cfg.secure,
+		}, new AbortController().signal, SLOW_LINK_PROBE_TIMEOUT_MS);
+		return answer.hostId === cfg.hostId;
+	} catch {
+		return false;
+	}
 }
 
 /** The production dependency set for connectHost. */
@@ -251,6 +286,7 @@ export function runtimeConnectDeps(options: ConnectOptions = {}): ConnectDeps {
 				? Promise.resolve([])
 				: fetchAdvertisedEndpoints(config),
 		saveEndpoints: updateHostEndpoints,
+		endpointRevision: endpointRevisionOf,
 		adoptIdentity: adoptHostIdentity,
 		touch: touchHost,
 		...deviceTokenConnectDeps(),

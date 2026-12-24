@@ -5,10 +5,7 @@ const fixtures = vi.hoisted(() => ({ platform: { OS: "ios" }, router: { back: vi
 
 vi.mock("react-native", () => ({ Platform: fixtures.platform }));
 vi.mock("./backNavigation", () => ({ backOr: fixtures.backOr }));
-vi.mock("./native-header-button", async () => {
-	const React = await import("react");
-	return { NativeHeaderButton: (props: object) => React.createElement("NativeHeaderButton", props) };
-});
+vi.mock("./toolbarIcon", () => ({ toolbarIcon: (name: string) => `sf:${name}` }));
 vi.mock("expo-router", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
@@ -39,11 +36,15 @@ afterEach(() => {
 describe("StackRootBack", () => {
 	// UIKit draws no back button for the first page of a navigation controller,
 	// so a stack pushed over the board adds the chevron where the system's sits.
-	it("puts a back chevron at the bar's leading end on iOS, popping the page", () => {
+	// A bar button item, not a custom view: iOS places it with the bar's other
+	// buttons, in the column down a foldable cover screen's right edge.
+	it("puts a back chevron bar button at the bar's leading end on iOS, popping the page", () => {
 		fixtures.platform.OS = "ios";
 		act(() => { renderer = create(<StackRootBack />); });
-		const back = renderer!.root.findByType("NativeHeaderButton" as never);
-		expect(back.props.label).toBe("Back");
+		expect(renderer!.root.findByType("StackToolbar" as never).props.placement).toBe("left");
+		expect(renderer!.root.findAllByType("StackToolbarView" as never)).toHaveLength(0);
+		const back = renderer!.root.findByType("StackToolbarButton" as never);
+		expect(back.props).toMatchObject({ icon: "sf:back", accessibilityLabel: "Back" });
 		back.props.onPress();
 		expect(fixtures.backOr).toHaveBeenCalledWith(fixtures.router);
 	});

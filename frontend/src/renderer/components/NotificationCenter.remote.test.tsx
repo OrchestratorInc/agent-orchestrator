@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
 import type { NotificationDTO, NotificationListStatus, NotificationsPage } from "../lib/notifications";
+import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import { NotificationCenter, NotificationRuntime } from "./NotificationCenter";
 import { TooltipProvider } from "./ui/tooltip";
 
@@ -40,6 +41,7 @@ let remoteA: NotificationDTO[] = [hostA];
 let remoteB: NotificationDTO[] = [hostB];
 let unreadOnlyA: NotificationDTO[] = [];
 let nextCursorA: string | undefined;
+let unreadNextCursorA: string | undefined;
 let remoteSessionsReady = true;
 let remoteWorkspaceFailed = false;
 let remoteTerminatedA = false;
@@ -60,6 +62,8 @@ const query = (item: NotificationDTO) => ({
 	isLoading: false,
 });
 
+// Reporting attention to daemons is covered by desktop-attention-reporter.test.ts.
+vi.mock("../hooks/useDesktopAttentionReporter", () => ({ useDesktopAttentionReporter: () => undefined }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate, useParams: () => ({}) }));
 vi.mock("../hooks/useNotificationsQuery", () => ({
 	useNotificationsQuery: (_status: NotificationListStatus) => query(local),
@@ -74,7 +78,7 @@ vi.mock("../hooks/useRemoteNotifications", async (importOriginal) => ({
 	fetchRemoteNotificationsPage: (...args: unknown[]) => mocks.fetchOlder(...args),
 	useRemoteNotificationHosts: (status: NotificationListStatus) => ({
 		hosts: [
-			{ hostId: "host-a", label: "Host A", data: { ...remotePage(status === "unread" ? [...remoteA, ...unreadOnlyA] : remoteA), nextCursor: status === "all" ? nextCursorA : undefined }, isError: false, isLoading: false },
+			{ hostId: "host-a", label: "Host A", data: { ...remotePage(status === "unread" ? [...remoteA, ...unreadOnlyA] : remoteA), nextCursor: status === "all" ? nextCursorA : unreadNextCursorA }, isError: false, isLoading: false },
 			{ hostId: "host-b", label: "Host B", data: remoteErrorB ? undefined : remotePage(remoteB), isError: remoteErrorB, isLoading: false },
 		],
 		totalUnreadCount: status === "unread" ? remoteA.length + unreadOnlyA.length + remoteB.length : 0,
@@ -96,7 +100,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	workspaceQueryKey: ["workspaces"],
 }));
 vi.mock("../hooks/useCloudNotifications", () => ({
-	useCloudNotifications: () => ({ data: { items: [], unreadCount: 0 }, isLoading: false, markAllRead: vi.fn() }),
+	useCloudNotifications: () => ({ data: { items: [], unreadCount: 0 }, unreadCount: 0, isLoading: false, markAllRead: vi.fn() }),
 }));
 vi.mock("../hooks/useRestoreSession", () => ({ useRestoreSession: () => vi.fn() }));
 vi.mock("../lib/host-clients", () => ({ clientForHost: (hostId: string) => mocks.clientForHost(hostId) }));
@@ -107,10 +111,12 @@ beforeEach(() => {
 	remoteB = [hostB];
 	unreadOnlyA = [];
 	nextCursorA = undefined;
+	unreadNextCursorA = undefined;
 	remoteSessionsReady = true;
 	remoteWorkspaceFailed = false;
 	remoteTerminatedA = false;
 	remoteErrorB = false;
+	useNotificationPreferencesStore.setState({ enabled: true, filters: { mutedKinds: [], mutedSources: [] }, loaded: true });
 	mocks.markLocal.mockResolvedValue(1);
 	mocks.markRemote.mockResolvedValue({ data: { updatedCount: 1 } });
 	mocks.clearRemote.mockResolvedValue({ data: { notification: hostB }, response: { status: 200 } });
@@ -254,6 +260,20 @@ it("loads and acknowledges older notifications from the correct host", async () 
 	await waitFor(() => expect(screen.queryByText("Older A ping")).not.toBeInTheDocument());
 });
 
+it("still offers older notifications from a host when every loaded row is hidden", async () => {
+	nextCursorA = "older-a";
+	useNotificationPreferencesStore.setState({ filters: { mutedKinds: ["needs_input"], mutedSources: [] } });
+	render(
+		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+			<TooltipProvider><NotificationCenter /></TooltipProvider>
+		</QueryClientProvider>,
+	);
+	await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+
+	expect(await screen.findByRole("button", { name: "Load earlier from Host A" })).toBeInTheDocument();
+	expect(screen.queryByText("No notifications yet")).not.toBeInTheDocument();
+});
+
 it("drops older pages when polling moves the first-page cursor", async () => {
 	nextCursorA = "older-a";
 	const older = { ...notification("Older A ping"), id: "older-notification" };
@@ -338,4 +358,66 @@ it("shows only new remote OS notifications and opens their host-qualified sessio
 		to: "/host/$hostId/project/$projectId/session/$sessionId",
 		params: { hostId: "host-b", projectId: "same-project", sessionId: "new-session" },
 	});
+});
+
+it.each([
+	{ initialAt: "2026-09-30T10:00:00Z", historyAt: "2026-09-29T10:00:00Z", arrivalAt: "2026-09-29T10:00:00Z", arrivalId: "zz-new-arrival" },
+	{ initialAt: "2026-09-30T10:00:00Z", historyAt: "2026-09-30T10:00:00Z", arrivalAt: "2026-09-30T10:00:00Z", arrivalId: "zz-new-arrival" },
+	{ initialAt: "2026-09-30T10:00:00.123456789Z", historyAt: "2026-09-30T10:00:00.123456788Z", arrivalAt: "2026-09-30T10:00:00.123456790Z", arrivalId: "a-new-arrival" },
+])("does not alert on paged history at $historyAt, but still alerts on new rows", async ({ initialAt, historyAt, arrivalAt, arrivalId }) => {
+	const shown = vi.spyOn(aoBridge.notifications, "show").mockResolvedValue(undefined);
+	remoteA = Array.from({ length: 100 }, (_, index) => ({ ...hostA, id: `recent-${index}`, createdAt: initialAt }));
+	unreadNextCursorA = "older-unread";
+	remoteB = [];
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const runtime = () => <QueryClientProvider client={queryClient}><NotificationRuntime /></QueryClientProvider>;
+	const view = render(runtime());
+	expect(shown).not.toHaveBeenCalled();
+	// Both a streaming API read and the desktop's own read refetch the unread
+	// query. Its next page consists of historical rows the runtime never saw.
+	remoteA = Array.from({ length: 100 }, (_, index) => ({
+		...hostA, id: `older-${index}`, createdAt: historyAt,
+	}));
+	view.rerender(runtime());
+	expect(shown).not.toHaveBeenCalled();
+	remoteA = [{ ...hostA, id: arrivalId, createdAt: arrivalAt }, ...remoteA];
+	view.rerender(runtime());
+	await waitFor(() => expect(shown).toHaveBeenCalledTimes(1));
+	expect(shown).toHaveBeenCalledWith(expect.objectContaining({ id: `remote-notification:host-a:${arrivalId}` }));
+});
+
+it.each([false, true])("alerts on out-of-order new rows inside the observed page (has earlier history: %s)", async (paginated) => {
+	const shown = vi.spyOn(aoBridge.notifications, "show").mockResolvedValue(undefined);
+	remoteA = [
+		{ ...hostA, id: "newest", createdAt: "2026-09-30T10:00:30Z" },
+		{ ...hostA, id: "oldest-loaded", createdAt: "2026-09-30T10:00:00Z" },
+	];
+	unreadNextCursorA = paginated ? "older-unread" : undefined;
+	remoteB = [];
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const runtime = () => <QueryClientProvider client={queryClient}><NotificationRuntime /></QueryClientProvider>;
+	const view = render(runtime());
+	const arrived = { ...hostA, id: "out-of-order", createdAt: "2026-09-30T10:00:15Z" };
+	remoteA = [remoteA[0], arrived, remoteA[1]];
+	view.rerender(runtime());
+	await waitFor(() => expect(shown).toHaveBeenCalledWith(expect.objectContaining({ id: "remote-notification:host-a:out-of-order" })));
+	expect(shown).toHaveBeenCalledTimes(1);
+});
+
+it("keeps alerting when a paginated remote host sends an unparsable timestamp", async () => {
+	const shown = vi.spyOn(aoBridge.notifications, "show").mockResolvedValue(undefined);
+	remoteA = [
+		{ ...hostA, id: "newest", createdAt: "2026-09-30T10:00:30Z" },
+		{ ...hostA, id: "malformed", createdAt: "not-a-timestamp" },
+	];
+	unreadNextCursorA = "older-unread";
+	remoteB = [];
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const runtime = () => <QueryClientProvider client={queryClient}><NotificationRuntime /></QueryClientProvider>;
+	const view = render(runtime());
+	const arrived = { ...hostA, id: "also-malformed", createdAt: "" };
+	remoteA = [arrived, ...remoteA];
+	view.rerender(runtime());
+	await waitFor(() => expect(shown).toHaveBeenCalledWith(expect.objectContaining({ id: "remote-notification:host-a:also-malformed" })));
+	expect(shown).toHaveBeenCalledTimes(1);
 });

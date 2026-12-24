@@ -21,6 +21,7 @@ func TestIsExpectedSessionFailure(t *testing.T) {
 		{"chat sign in", ports.ErrChatAuthRequired, true},
 		{"discovery sign in", ports.ErrAgentModelDiscoverySignInRequired, true},
 		{"user setup", fmt.Errorf("restore: %w", &SetupStepError{Err: errors.New("script failed")}), true},
+		{"no default branch", fmt.Errorf("worktree: %w", ports.ErrWorkspaceDefaultBranchUnresolved), true},
 		{"deadline", context.DeadlineExceeded, false},
 		{"unexpected", errors.New("storage failed"), false},
 	} {

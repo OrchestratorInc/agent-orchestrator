@@ -2,8 +2,9 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient, UseQueryOptions } from "@tanstack/react-query";
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { components } from "../../api/schema";
+import type { LocalFileInspectResult } from "../../shared/local-file";
 import { appI18n } from "../i18n";
 import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
@@ -13,6 +14,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { sessionUiKey } from "../lib/hosts";
 import { fileMediaKind } from "../lib/file-media";
 import { artifactContentUrl } from "../lib/artifact-content-url";
+import { officeKind } from "../lib/office-files";
 import { WORKSPACE_REVIEW_BATCH_SIZE, WORKSPACE_REVIEW_PAGE_SIZE } from "../lib/workspace-review";
 import { useUiStore } from "../stores/ui-store";
 import {
@@ -28,7 +30,6 @@ export type WorkspaceFileSummary = Omit<components["schemas"]["WorkspaceFileSumm
 	previousPath?: string;
 	fileFingerprint?: string;
 };
-export type WorkspaceFileSections = components["schemas"]["WorkspaceFileSections"];
 export type WorkspaceCommitSummary = components["schemas"]["WorkspaceCommitSummary"];
 export type WorkspaceViewInfo = components["schemas"]["WorkspaceViewResponse"];
 export type WorkspaceHistoryResponse = Omit<components["schemas"]["WorkspaceHistoryResponse"], "view"> & {
@@ -62,6 +63,8 @@ export type WorkspaceFilesResponse = Omit<components["schemas"]["ListWorkspaceFi
 export type WorkspaceFileDetail = Omit<components["schemas"]["WorkspaceFileResponse"], "editable" | "fileFingerprint" | "workspaceVersion"> & {
 	/** HTTP validator for streamed artifacts, so an unchanged refetch keeps playing. */
 	mediaVersion?: string;
+	/** Main-process token URL for a local outside-workspace media file. */
+	mediaUrl?: string;
 	editable?: boolean;
 	previousPath?: string;
 	compareMode?: WorkspaceCompareMode;
@@ -76,12 +79,16 @@ export type FilesSource =
 	| { kind: "workspace" }
  | { kind: "snapshot"; view?: WorkspaceViewParams; commitShas?: readonly string[]; label: string }
 	| { kind: "pull_request"; number: number; url: string; label: string; snapshot?: string }
+	/** Session or project agent memory file (e.g. Claude Code memory/*.md). */
+	| { kind: "memory"; rootId?: string }
+	/** Local file outside the session workspace, read read-only through desktop IPC. */
+	| { kind: "local" }
 	/**
 	 * `readOnly` hides the edit action, as for a cloud session's artifacts.
 	 * `cloud` fetches rawUrl through the cloud control-plane bridge;
 	 * `artifactRoot` is the URL relative links resolve against.
 	 */
-	| { kind: "artifact"; rawUrl?: string; readOnly?: boolean; /** Offers no feedback to the worker, as for an archived session's files. */ noFeedback?: boolean; cloud?: boolean; artifactRoot?: string; onAccessRefused?: () => void; save?: ArtifactSave; savedVersion?: number };
+	| { kind: "artifact"; rawUrl?: string; readOnly?: boolean; /** Takes no new comments, as a file not registered as an artifact. */ noFeedback?: boolean; cloud?: boolean; artifactRoot?: string; onAccessRefused?: () => void; save?: ArtifactSave; savedVersion?: number };
 
 /** Saves an edit of an artifact file somewhere other than the local daemon, as a cloud session's control plane. */
 export type ArtifactSave = (input: { path: string; content: string; expectedFileFingerprint: string }) => Promise<{ fileFingerprint: string; size: number }>;
@@ -138,21 +145,39 @@ export type ReviewTarget = {
 	error?: Error;
 };
 
+/**
+ * Answers that describe the workspace rather than a fault: a chat whose
+ * worktree is still being made or was removed, a project folder that moved,
+ * and a snapshot the review refreshes on its own. The UI shows these as
+ * states, so they are not reported as crashes.
+ */
+const EXPECTED_WORKSPACE_ANSWERS: ReadonlyMap<string, number> = new Map([
+	["SESSION_WORKSPACE_NOT_FOUND", 404],
+	["PROJECT_FOLDER_MISSING", 404],
+	["WORKSPACE_SNAPSHOT_STALE", 409],
+]);
+
 /** A failed workspace read that keeps the daemon's error code, for callers that act on it. */
 export class WorkspaceRequestError extends Error {
 	readonly telemetryCode: string = "WORKSPACE_REQUEST_ERROR";
+	/** Read by error reporting, which skips an expected answer. */
+	readonly expected: boolean;
 	constructor(
 		message: string,
 		readonly code?: string,
 		readonly status?: number,
+		options?: ErrorOptions,
 	) {
-		super(message);
+		super(message, options);
 		this.name = "WorkspaceRequestError";
+		this.expected = code !== undefined && status !== undefined && EXPECTED_WORKSPACE_ANSWERS.get(code) === status;
 	}
 }
 
+// The cause keeps API ownership: the API client already reported (or chose
+// not to report) this response, so the query cache must not report it again.
 function workspaceRequestError(error: unknown, response: Response | undefined, fallback: string): WorkspaceRequestError {
-	return new WorkspaceRequestError(apiErrorMessage(error, fallback), apiErrorCode(error), response?.status);
+	return new WorkspaceRequestError(apiErrorMessage(error, fallback), apiErrorCode(error), response?.status, error === undefined ? undefined : { cause: error });
 }
 
 export function workspaceErrorCode(error: unknown): string | undefined {
@@ -161,6 +186,17 @@ export function workspaceErrorCode(error: unknown): string | undefined {
 
 export function isMissingWorkspaceError(error: unknown): boolean {
 	return error instanceof WorkspaceRequestError && error.code === "PROJECT_FOLDER_MISSING" && error.status === 404;
+}
+
+/**
+ * The session has no worktree on disk: one still being made, or one that was
+ * removed. Tree and search reads wrap the daemon's answer as the error's
+ * cause instead; the daemon sends this code only with a 404.
+ */
+export function isWorkspaceNotFoundError(error: unknown): boolean {
+	if (error instanceof WorkspaceRequestError) return error.code === "SESSION_WORKSPACE_NOT_FOUND" && error.status === 404;
+	const cause: unknown = error instanceof Error ? error.cause : undefined;
+	return typeof cause === "object" && cause !== null && (cause as { code?: unknown }).code === "SESSION_WORKSPACE_NOT_FOUND";
 }
 
 export function isStaleWorkspaceSnapshotError(error: unknown): boolean {
@@ -369,9 +405,9 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 	if (!contentUrl) throw new Error(errorMessage);
 	const media = fileMediaKind(path);
 	const headOnly = cloud && (media !== undefined || !CLOUD_TEXT_ARTIFACT.test(path));
-	// The artifact route only supports GET; media elements stream their own body.
-	const response = cloud ? await cloudCpFetch(contentUrl, { method: headOnly ? "HEAD" : "GET" }) : await fetch(contentUrl);
-	if (media && !cloud) void response.body?.cancel();
+	const response = cloud
+		? await cloudCpFetch(contentUrl, { method: headOnly ? "HEAD" : "GET" })
+		: media ? await probeLocalMedia(contentUrl) : await fetch(contentUrl);
 	if (cloud && (response.status === 401 || response.status === 403)) throw new CloudArtifactAccessError(appI18n.t("artifacts.accessError"));
 	if (cloud && response.status === 404) throw new Error(appI18n.t("artifacts.unavailable"));
 	if (!response.ok) throw new Error(errorMessage);
@@ -395,13 +431,22 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 		editable,
 		fileFingerprint: editable ? await artifactFingerprint(bytes) : "",
 		imageMediaType: media === "image" ? response.headers.get("content-type") ?? "image" : undefined,
-		mediaVersion: media ? response.headers.get("etag") ?? response.headers.get("last-modified") ?? undefined : undefined,
+		mediaVersion: media || officeKind(path) ? response.headers.get("etag") ?? response.headers.get("last-modified") ?? undefined : undefined,
 		path,
 		sessionId,
 		size,
 		status: "unmodified",
 		workspaceVersion: "",
 	};
+}
+
+/** Older daemons only allow GET here; its body is dropped, as media elements stream their own. */
+async function probeLocalMedia(url: string): Promise<Response> {
+	const head = await fetch(url, { method: "HEAD" });
+	if (head.status !== 405) return head;
+	const response = await fetch(url);
+	void response.body?.cancel();
+	return response;
 }
 
 /**
@@ -436,7 +481,7 @@ async function artifactFingerprint(bytes: Uint8Array): Promise<string> {
 	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function readBoundedResponseBytes(response: Response, limit: number): Promise<{ bytes: Uint8Array; size: number; truncated: boolean }> {
+export async function readBoundedResponseBytes(response: Response, limit: number): Promise<{ bytes: Uint8Array; size: number; truncated: boolean }> {
 	if (!response.body) {
 		const buffer = await response.arrayBuffer();
 		const bytes = new Uint8Array(buffer);
@@ -511,6 +556,106 @@ export function sessionWorkspaceFileQueryOptions(sessionId: string, path: string
 	};
 }
 
+export function sessionMemoryFileQueryKey(sessionId: string, path: string, hostId?: string, rootId?: string) {
+	return hostId
+		? ["session-memory-file", hostId, sessionId, rootId ?? "", path] as const
+		: ["session-memory-file", sessionId, rootId ?? "", path] as const;
+}
+
+async function fetchSessionMemoryFile(sessionId: string, path: string, errorMessage: string, hostId?: string, rootId?: string): Promise<WorkspaceFileDetail> {
+	const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/memory/file", {
+		params: { path: { sessionId }, query: rootId ? { path, rootId } : { path } },
+	});
+	if (error) throw workspaceRequestError(error, response, errorMessage);
+	if (!data) throw new Error(errorMessage);
+	return data as WorkspaceFileDetail;
+}
+
+export function sessionMemoryFileQueryOptions(sessionId: string, path: string, errorMessage = "Unable to load workspace file", hostId?: string, rootId?: string): UseQueryOptions<WorkspaceFileDetail> {
+	return {
+		queryKey: sessionMemoryFileQueryKey(sessionId, path, hostId, rootId),
+		queryFn: () => fetchSessionMemoryFile(sessionId, path, errorMessage, hostId, rootId),
+		staleTime: 5_000,
+	};
+}
+
+export const sessionLocalFileQueryKey = (sessionId: string, path: string) =>
+	["session-local-file", sessionId, path] as const;
+
+export function localFileDetailFromInspect(sessionId: string, inspected: LocalFileInspectResult): WorkspaceFileDetail {
+	if (inspected.kind === "media") {
+		const version = `${inspected.mtimeMs}:${inspected.size}`;
+		return {
+			sessionId,
+			path: inspected.path,
+			content: "",
+			size: inspected.size,
+			binary: true,
+			deleted: false,
+			contentTruncated: false,
+			diff: "",
+			diffTruncated: false,
+			status: "unmodified",
+			additions: 0,
+			deletions: 0,
+			editable: false,
+			fileFingerprint: version,
+			mediaVersion: version,
+			mediaUrl: inspected.mediaUrl,
+		};
+	}
+	if (inspected.kind === "text") {
+		return {
+			sessionId,
+			path: inspected.path,
+			content: inspected.content,
+			size: inspected.size,
+			binary: false,
+			deleted: false,
+			contentTruncated: inspected.truncated,
+			diff: "",
+			diffTruncated: false,
+			status: "unmodified",
+			additions: 0,
+			deletions: 0,
+			editable: false,
+			fileFingerprint: `${inspected.mtimeMs}:${inspected.size}`,
+		};
+	}
+	return {
+		sessionId,
+		path: inspected.path,
+		content: "",
+		size: inspected.kind === "binary" ? inspected.size : 0,
+		binary: true,
+		deleted: false,
+		contentTruncated: false,
+		diff: "",
+		diffTruncated: false,
+		status: "unmodified",
+		additions: 0,
+		deletions: 0,
+		editable: false,
+	};
+}
+
+async function fetchSessionLocalFile(sessionId: string, path: string, errorMessage: string): Promise<WorkspaceFileDetail> {
+	try {
+		const inspected = await aoBridge.localFile.inspect({ sessionId, path });
+		return localFileDetailFromInspect(sessionId, inspected);
+	} catch (error) {
+		throw error instanceof Error && error.message.trim() ? error : new AoError("LOCAL_FILE_INSPECT_FAILED", errorMessage);
+	}
+}
+
+export function sessionLocalFileQueryOptions(sessionId: string, path: string, errorMessage = "Unable to load file"): UseQueryOptions<WorkspaceFileDetail> {
+	return {
+		queryKey: sessionLocalFileQueryKey(sessionId, path),
+		queryFn: () => fetchSessionLocalFile(sessionId, path, errorMessage),
+		staleTime: 5_000,
+	};
+}
+
 export function sessionSourceFileQueryOptions(
 	sessionId: string,
 	source: FilesSource,
@@ -538,6 +683,8 @@ export function sessionSourceFileQueryOptions(
 			staleTime: Infinity,
 		};
 	if (source.kind === "workspace") return sessionWorkspaceFileQueryOptions(sessionId, path, errorMessage, scope, commitSha, hostId);
+	if (source.kind === "memory") return sessionMemoryFileQueryOptions(sessionId, path, errorMessage, hostId, source.rootId);
+	if (source.kind === "local") return sessionLocalFileQueryOptions(sessionId, path, errorMessage);
 	if (source.kind === "artifact") return sessionArtifactFileQueryOptions(sessionId, path, source.rawUrl, errorMessage, source.cloud);
 	return {
 		queryKey: hostId
@@ -759,6 +906,30 @@ export async function updateSessionWorkspaceFile({
 	return data as WorkspaceFileDetail;
 }
 
+export async function updateSessionMemoryFile({
+	content,
+	expectedFileFingerprint,
+	path,
+	rootId,
+	sessionId,
+	hostId,
+}: {
+	content: string;
+	expectedFileFingerprint: string;
+	path: string;
+	rootId?: string;
+	sessionId: string;
+	hostId?: string;
+}): Promise<WorkspaceFileDetail> {
+	const { data, error } = await clientForSessionHost(hostId).PUT("/api/v1/sessions/{sessionId}/memory/file", {
+		params: { path: { sessionId } },
+		body: rootId ? { content, expectedFileFingerprint, path, rootId } : { content, expectedFileFingerprint, path },
+	});
+	if (error) throw apiErrorException(error, "Unable to save memory file");
+	if (!data) throw new Error("Unable to save memory file");
+	return data as WorkspaceFileDetail;
+}
+
 /**
  * Replaces the content of one listed artifact file, provided it still holds
  * the content the edit started from, and returns its new fingerprint.
@@ -912,13 +1083,24 @@ export function isChangedWorkspaceFile(file: WorkspaceFileSummary): boolean {
 	return file.status !== "unmodified";
 }
 
-// Keep the lightweight summary query warm while the inspector is open. The
-// Files view then mounts against current cache data instead of flashing a
-// misleading zero while its first request starts. The same moment also
-// preloads the default review's diffs, because that view is unmounted until
-// the Files tab is selected.
+const REVIEW_PREFETCH_QUIET_MS = 350;
+const REVIEW_CLEANUP_INTERVAL_MS = 2_000;
+
+function removeInvalidatedReviewQueries(queryClient: QueryClient, sessionId: string, target: ReviewTarget, hostId?: string) {
+	const owner = hostId ? [hostId, sessionId] : [sessionId];
+	for (const [name, fields] of [["session-workspace-diffs", 4], ["files-review-end-of-file", 3]] as const) {
+		const queryKey = [name, ...owner, target.scope, target.selectionKey ?? ""];
+		queryClient.removeQueries({
+			queryKey,
+			fetchStatus: "idle",
+			predicate: (query) => query.queryKey.length === queryKey.length + fields && query.state.isInvalidated && query.getObserversCount() === 0,
+		});
+	}
+}
+
 export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefined, hostId?: string): number | undefined {
 	const queryClient = useQueryClient();
+	const cleanupTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const query = useQuery({
 		...sessionWorkspaceFilesQueryOptions(sessionId ?? "", "Unable to load workspace files", hostId),
 		enabled: Boolean(sessionId),
@@ -929,15 +1111,34 @@ export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefin
 	});
 	useEffect(() => {
 		if (!sessionId) return;
-		return subscribeWorkspaceFileChanges(sessionId, queryClient, hostId);
+		const unsubscribe = subscribeWorkspaceFileChanges(sessionId, queryClient, hostId);
+		return () => {
+			clearTimeout(cleanupTimer.current);
+			cleanupTimer.current = undefined;
+			unsubscribe();
+		};
 	}, [queryClient, sessionId, hostId]);
 	useEffect(() => {
 		if (!sessionId || query.data === undefined) return;
-		// A picked branch or set of changes is not what the default would warm.
-		if (!followsDefaultSelection(useUiStore.getState().inspectorSessions[sessionUiKey(sessionId, hostId)]?.filesSelection)) return;
-		const data = queryClient.getQueryData<WorkspaceFilesResponse>(sessionWorkspaceFilesQueryKey(sessionId, hostId));
-		if (!data) return;
-		void prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, data, hostId).catch(() => {});
+		const key = sessionUiKey(sessionId, hostId);
+		const currentWorkspace = () => {
+			if (!followsDefaultSelection(useUiStore.getState().inspectorSessions[key]?.filesSelection)) return;
+			return queryClient.getQueryData<WorkspaceFilesResponse>(sessionWorkspaceFilesQueryKey(sessionId, hostId));
+		};
+		const warm = () => {
+			clearTimeout(cleanupTimer.current);
+			cleanupTimer.current = undefined;
+			const data = currentWorkspace();
+			if (data) void prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, data, hostId).catch(() => {});
+		};
+		if (!prefetchedReviews.get(queryClient)?.has(key) || query.data === 0) return warm();
+		cleanupTimer.current ??= setTimeout(() => {
+			cleanupTimer.current = undefined;
+			const data = currentWorkspace();
+			if (data?.sections) removeInvalidatedReviewQueries(queryClient, sessionId, defaultWorkspaceReviewTarget(data), hostId);
+		}, REVIEW_CLEANUP_INTERVAL_MS);
+		const timer = setTimeout(warm, REVIEW_PREFETCH_QUIET_MS);
+		return () => clearTimeout(timer);
 	}, [query.data, query.dataUpdatedAt, queryClient, sessionId, hostId]);
 	return sessionId ? query.data : undefined;
 }
@@ -947,7 +1148,21 @@ export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefin
 // last hunk. A mismatch leaves the tab on "Loading diff…".
 const REVIEW_PREFETCH_EOF_MAX = 40;
 const REVIEW_PREFETCH_EOF_MAX_BYTES = 128 * 1024;
-const lastPrefetchedReview = new Map<string, string>();
+const MAX_PREFETCHED_REVIEW_TARGETS = 4;
+const REVIEW_PREFETCH_GC_MS = 5 * 60 * 1000;
+const prefetchedReviews = new WeakMap<QueryClient, Map<string, { token: string; sessionId: string; hostId?: string }>>();
+
+function evictInactivePrefetchedReviewQueries(queryClient: QueryClient, sessionId: string, hostId?: string): void {
+	queryClient.removeQueries({
+		predicate: (query) => {
+			if (query.getObserversCount() > 0) return false;
+			const key = query.queryKey;
+			if (!Array.isArray(key) || key.length < 2) return false;
+			if (key[0] !== "session-workspace-diffs" && key[0] !== "files-review-end-of-file") return false;
+			return hostId ? key[1] === hostId && key[2] === sessionId : key[1] === sessionId;
+		},
+	});
+}
 
 function isDeferredReviewFile(file: WorkspaceFileSummary) {
 	if (file.binary) return false;
@@ -968,25 +1183,63 @@ export function defaultWorkspaceReviewTarget(data: WorkspaceFilesResponse): Revi
 export async function prefetchDefaultWorkspaceReviewDiffs(queryClient: QueryClient, sessionId: string, data: WorkspaceFilesResponse, hostId?: string) {
 	// The Files tab count can be seeded from a files array alone. Prefetch only
 	// runs against a full workspace response.
-	if (!data.sections) return;
-	const target = defaultWorkspaceReviewTarget(data);
+	if (!data.sections) {
+		prefetchedReviews.get(queryClient)?.delete(sessionUiKey(sessionId, hostId));
+		return;
+	}
+	await prefetchReviewTargetDiffs(queryClient, { sessionId, hostId, target: defaultWorkspaceReviewTarget(data), cacheKey: sessionUiKey(sessionId, hostId) });
+}
+
+/**
+ * Reads a ready review target's first page the way the review pane will: its
+ * diff batches, then full contents for files whose patch ends on the last
+ * hunk. cacheKey names the target among a session's prefetches, so a repeat
+ * with every batch still cached sends nothing.
+ */
+export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cacheKey, hostId, ignoreWhitespace = false, sessionId, target }: {
+	cacheKey: string;
+	hostId?: string;
+	/** Must match the pane's: it is part of the diffs' query key. */
+	ignoreWhitespace?: boolean;
+	sessionId: string;
+	target: ReviewTarget;
+}) {
 	const files = (target.files ?? []).slice(0, WORKSPACE_REVIEW_PAGE_SIZE).filter((file) => !isDeferredReviewFile(file));
-	if (files.length === 0) return;
-	const token = `${target.workspaceVersion ?? ""}:${target.scope}:${target.selectionKey}:${files.map((file) => file.path).join("\n")}`;
+	const token = `${target.workspaceVersion ?? ""}:${target.scope}:${target.selectionKey}:${ignoreWhitespace}:${files.map((file) => file.path).join("\n")}`;
+
+	let reviews = prefetchedReviews.get(queryClient);
+	if (!reviews) {
+		reviews = new Map();
+		prefetchedReviews.set(queryClient, reviews);
+	}
+	if (files.length === 0 && !reviews.has(cacheKey)) return;
+	const previous = reviews.get(cacheKey);
+	let request = previous?.token === token ? previous : { token, sessionId, hostId };
+	reviews.delete(cacheKey);
+	reviews.set(cacheKey, request);
+	if (reviews.size > MAX_PREFETCHED_REVIEW_TARGETS) {
+		const oldest = reviews.entries().next().value;
+		if (oldest !== undefined) {
+			reviews.delete(oldest[0]);
+			evictInactivePrefetchedReviewQueries(queryClient, oldest[1].sessionId, oldest[1].hostId);
+		}
+	}
 
 	try {
 		const { REVIEW_CONTEXT_LINES, endsAtLastHunk, patchIdentity } = await import("../components/diffs/trailingContext");
 		const { parsePatchFiles } = await import("@pierre/diffs");
+		if (reviews.get(cacheKey) !== request) return;
 		const batches: WorkspaceFileSummary[][] = [];
 		for (let index = 0; index < files.length; index += WORKSPACE_REVIEW_BATCH_SIZE) batches.push(files.slice(index, index + WORKSPACE_REVIEW_BATCH_SIZE));
-		const cacheKey = sessionUiKey(sessionId, hostId);
 		// An existing entry can be invalidated by a file edit without its summary
 		// version changing. Skip only if every batch is still present and fresh.
-		if (lastPrefetchedReview.get(cacheKey) === token && batches.every((batch) => {
-			const state = queryClient.getQueryState(sessionWorkspaceDiffsQueryKey(sessionId, target.scope, batch.map((file) => file.path), REVIEW_CONTEXT_LINES, false, target.workspaceVersion, target.selectionKey, hostId));
+		if (files.length && previous === request && batches.every((batch) => {
+			const state = queryClient.getQueryState(sessionWorkspaceDiffsQueryKey(sessionId, target.scope, batch.map((file) => file.path), REVIEW_CONTEXT_LINES, ignoreWhitespace, target.workspaceVersion, target.selectionKey, hostId));
 			return state?.data !== undefined && !state.isInvalidated;
 		})) return;
-		lastPrefetchedReview.set(cacheKey, token);
+		request = { token, sessionId, hostId };
+		reviews.set(cacheKey, request);
+		removeInvalidatedReviewQueries(queryClient, sessionId, target, hostId);
 		// A speculative read takes one connection at a time. The renderer has
 		// few to the daemon (its event streams hold most), and the view the user
 		// opens next must not queue behind a guess.
@@ -1002,12 +1255,14 @@ export async function prefetchDefaultWorkspaceReviewDiffs(queryClient: QueryClie
 					commitShas: target.commitShas,
 					view: target.view,
 					hostId,
+					ignoreWhitespace,
 				}),
 				// A prefetch never retries, as fetchQuery's own default.
 				retry: false,
 				staleTime: Infinity,
-				gcTime: 30 * 60 * 1000,
+				gcTime: REVIEW_PREFETCH_GC_MS,
 			}));
+			if (reviews.get(cacheKey) !== request) return;
 		}
 
 		const filesByPath = new Map(files.map((file) => [file.path, file]));
@@ -1032,6 +1287,7 @@ export async function prefetchDefaultWorkspaceReviewDiffs(queryClient: QueryClie
 		// joins it instead of sending the same pair again. A failed read leaves
 		// no data, and the pane reads that file itself when it mounts.
 		for (const { file, identity } of endOfFile) {
+			if (reviews.get(cacheKey) !== request) return;
 			await queryClient.prefetchQuery({
 				queryKey: filesReviewEndOfFileQueryKey(sessionId, target.scope, target.selectionKey, file.path, file.fileFingerprint ?? "", identity, hostId),
 				queryFn: async ({ signal }) => {
@@ -1048,12 +1304,11 @@ export async function prefetchDefaultWorkspaceReviewDiffs(queryClient: QueryClie
 				},
 				retry: false,
 				staleTime: Infinity,
-				gcTime: 30 * 60 * 1000,
+				gcTime: REVIEW_PREFETCH_GC_MS,
 			});
 		}
 	} catch {
-		const cacheKey = sessionUiKey(sessionId, hostId);
-		if (lastPrefetchedReview.get(cacheKey) === token) lastPrefetchedReview.delete(cacheKey);
+		if (reviews.get(cacheKey) === request) reviews.delete(cacheKey);
 	}
 }
 

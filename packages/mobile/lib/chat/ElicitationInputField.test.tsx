@@ -11,7 +11,7 @@ vi.mock("../ThemeProvider", () => ({
 	useThemedStyles: (factory: (theme: object) => object) => factory(new Proxy({}, { get: (_, key) => typeof key === "string" ? `theme.${key}` : undefined })),
 	useThemeState: () => ({ scheme: "dark" }),
 }));
-vi.mock("./elicitation-native-controls", () => ({ ElicitationChoiceList: "ElicitationChoiceList", ElicitationTextField: "ElicitationTextField" }));
+vi.mock("./elicitation-native-controls", () => ({ ElicitationChoiceList: "ElicitationChoiceList", ElicitationTextField: "ElicitationTextField", switchModifiers: [] }));
 
 import { ElicitationInputField } from "./ElicitationInputField";
 import { RevealFocusedField } from "./fieldReveal";
@@ -65,7 +65,8 @@ describe("a yes/no field", () => {
 	it("hosts the native switch, hidden from screen readers and toggled by touch", () => {
 		const onChange = render({ type: "boolean" }, true);
 		const host = renderer!.root.findByType("Host" as never);
-		expect(host.parent!.props).toMatchObject({ accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants" });
+		expect(host.props.ignoreSafeArea).toBe("all");
+		expect(host.parent!.parent!.props).toMatchObject({ accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants" });
 		const nativeSwitch = host.findByType("Switch" as never);
 		expect(nativeSwitch.props.value).toBe(true);
 		act(() => nativeSwitch.props.onValueChange(false));

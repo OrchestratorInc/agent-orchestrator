@@ -3,7 +3,6 @@ package agyacp
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -63,7 +63,13 @@ func cliSignedIn(agyCLI func(context.Context) (string, error)) func(context.Cont
 		}
 		probeCtx, cancel := context.WithTimeout(ctx, cliProbeTimeout)
 		defer cancel()
-		cmd := aoprocess.CommandContext(probeCtx, path, "models")
+		// agy reads its folder from its flag only, so a session's
+		// GEMINI_HOME (an Antigravity account's folder) is checked there.
+		args := []string{"models"}
+		if home := strings.TrimSpace(env[agy.GeminiHomeEnv]); home != "" {
+			args = []string{agy.GeminiDirFlag(home), "models"}
+		}
+		cmd := aoprocess.CommandContext(probeCtx, path, args...)
 		cmd.Env = os.Environ()
 		for key, value := range env {
 			cmd.Env = append(cmd.Env, key+"="+value)
@@ -104,7 +110,7 @@ func (b authBootstrap) bootstrap(
 	authCtx, cancel := context.WithTimeout(ctx, b.timeout)
 	defer cancel()
 	if err := authenticate(authCtx, oauthPersonal); err != nil {
-		return fmt.Errorf("authenticate %s: %w", oauthPersonal, err)
+		return errors.Errorf("authenticate %s: %w", oauthPersonal, err)
 	}
 	return nil
 }

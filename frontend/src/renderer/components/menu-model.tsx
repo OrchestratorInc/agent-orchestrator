@@ -1,9 +1,7 @@
 import { createContext, Fragment, useContext, useEffect, type ComponentType, type ReactNode } from "react";
 import type { AppShortcutId } from "../../shared/shortcuts";
-import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { isMacPlatform } from "../lib/platform";
 import { cn } from "../lib/utils";
-import { useUiStore } from "../stores/ui-store";
 import { actionMenuDestructiveItemClass } from "./ui/menu-styles";
 import {
 	ContextMenuItem,
@@ -158,8 +156,8 @@ function runMenuAccelerator(event: KeyboardEvent) {
 	row.click();
 }
 
-function useMenuAccelerators(entries: MenuEntry[], enabled: boolean) {
-	const active = enabled && entries.some((entry) => entry.kind === "item" && entry.accelerator);
+function useMenuAccelerators(entries: MenuEntry[]) {
+	const active = entries.some((entry) => entry.kind === "item" && entry.accelerator);
 	useEffect(() => {
 		if (!active) return;
 		// Capture, so the letter is not first taken by the menu's type-to-find.
@@ -171,9 +169,7 @@ function useMenuAccelerators(entries: MenuEntry[], enabled: boolean) {
 /** Renders entries with the surrounding menu's primitives. */
 export function MenuEntries({ entries }: { entries: MenuEntry[] }) {
 	const kit = useMenuKit();
-	// Letter keys are part of the Interface v2 preview; without it rows show no letters.
-	const lettersOn = useUiStore(newDesktopUiEnabled);
-	useMenuAccelerators(entries, lettersOn);
+	useMenuAccelerators(entries);
 	return (
 		<>
 			{tidyMenuEntries(entries).map((entry) => {
@@ -195,14 +191,19 @@ export function MenuEntries({ entries }: { entries: MenuEntry[] }) {
 							</kit.Sub>
 						);
 					case "item": {
-						const accelerator = lettersOn ? entry.accelerator : undefined;
+						const accelerator = entry.accelerator;
 						return (
 							<kit.Item
 								key={entry.id}
 								aria-label={entry.ariaLabel}
 								aria-keyshortcuts={accelerator?.toUpperCase()}
 								data-menu-accelerator={accelerator?.toLowerCase()}
-								className={cn(entry.destructive && actionMenuDestructiveItemClass)}
+								className={cn(
+									entry.destructive && actionMenuDestructiveItemClass,
+									// A disabled row normally ignores the pointer; one that explains why
+									// takes it back so its tooltip shows. Radix still won't select it.
+									entry.disabled && entry.title && "data-[disabled]:pointer-events-auto",
+								)}
 								disabled={entry.disabled || !entry.onSelect}
 								onSelect={entry.onSelect ? () => entry.onSelect?.() : undefined}
 								title={entry.title}
@@ -214,7 +215,8 @@ export function MenuEntries({ entries }: { entries: MenuEntry[] }) {
 										<span className="text-xs text-muted-foreground">{entry.description}</span>
 									</span>
 								) : (
-									entry.label
+									// A fixed-width menu truncates a long label instead of growing.
+									<span className="min-w-0 truncate">{entry.label}</span>
 								)}
 								{entry.shortcut ? <kit.Shortcut aria-hidden="true">{entry.shortcut}</kit.Shortcut> : null}
 								{!entry.shortcut && entry.shortcutId ? <AppShortcutHint id={entry.shortcutId} /> : null}

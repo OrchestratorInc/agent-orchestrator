@@ -2,8 +2,6 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursorstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeidentity"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/nativetransfer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -59,7 +58,7 @@ func (m *Manager) WriteCloudTranscript(ctx context.Context, rec domain.SessionRe
 			return "", err
 		}
 		if int64(len(data)) > maxBytes {
-			return "", fmt.Errorf("%w: %d bytes, over %d", nativetransfer.ErrTooLarge, len(data), maxBytes)
+			return "", errors.Errorf("%w: %d bytes, over %d", nativetransfer.ErrTooLarge, len(data), maxBytes)
 		}
 		_, err = w.Write(data)
 		return id, err
@@ -77,7 +76,7 @@ func (m *Manager) WriteCloudTranscript(ctx context.Context, rec domain.SessionRe
 			return "", err
 		}
 		if size := cursorChatSize(path); size > maxBytes {
-			return "", fmt.Errorf("%w: %d bytes, over %d", nativetransfer.ErrTooLarge, size, maxBytes)
+			return "", errors.Errorf("%w: %d bytes, over %d", nativetransfer.ErrTooLarge, size, maxBytes)
 		}
 		archive, err := cursorstore.Pack(ctx, opts.ConfigDir, path, w)
 		return archive.ID, err
@@ -164,7 +163,7 @@ func cursorChat(ctx context.Context, opts nativetransfer.ClaudeExportOptions) (s
 		return "", err
 	}
 	if !found {
-		return "", fmt.Errorf("no Cursor chat %s: %w", opts.NativeID, os.ErrNotExist)
+		return "", errors.Errorf("no Cursor chat %s: %w", opts.NativeID, os.ErrNotExist)
 	}
 	return path, nil
 }
@@ -288,7 +287,7 @@ func (m *Manager) placeTransferConversation(ctx context.Context, harness domain.
 	// not placed, and the session starts from the note while the source keeps
 	// the full copy.
 	if res.Existing {
-		return "", fmt.Errorf("a conversation %s is already in place here; the moved one was not placed over it", res.NativeID)
+		return "", errors.Errorf("a conversation %s is already in place here; the moved one was not placed over it", res.NativeID)
 	}
 	return res.NativeID, nil
 }
@@ -317,7 +316,7 @@ func transferRestoreArgv(ctx context.Context, agent ports.Agent, nativeID string
 		return nil, err
 	}
 	if !ok {
-		return nil, fmt.Errorf("%w: the agent cannot resume conversation %s", ErrCloudTranscriptUnsupported, nativeID)
+		return nil, errors.Errorf("%w: the agent cannot resume conversation %s", ErrCloudTranscriptUnsupported, nativeID)
 	}
 	return cmd, nil
 }

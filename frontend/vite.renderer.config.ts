@@ -2,15 +2,19 @@
 // block typechecks; vitest itself must be pointed at this file explicitly
 // (package.json test script) because it only auto-discovers vite.config.*.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { defineConfig } from "vitest/config";
 import type { Plugin } from "vite";
 import { fileURLToPath, URL } from "node:url";
 import { TanStackRouterVite } from "@tanstack/router-plugin/vite";
-import react from "@vitejs/plugin-react";
+import babel from "@rolldown/plugin-babel";
+import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { ARTIFACT_SNAPSHOT_SCHEME } from "./src/shared/artifact-snapshot";
+import { LOCAL_FILE_SCHEME } from "./src/shared/local-file";
 import { DEFAULT_POSTHOG_HOST } from "./src/shared/posthog-config";
 import { parseTeamsFlag } from "./src/shared/teams-flag";
+import { devApiProxy } from "./vite.dev-api";
 import { sentrySourceMaps } from "./vite.sentry";
 
 // Read once, when the renderer is built or served: a value that is neither
@@ -121,14 +125,31 @@ const CLOUD_CP_WS_ORIGINS = CLOUD_CP_ORIGINS.map((origin) => origin.replace(/^ht
 // all: a missing source works in dev and fails only in a packaged build, as
 // the cloud-terminal block in #4666 and the blob: attachment tiles did. Check
 // any new resource scheme against this list by hand.
-export function contentSecurityPolicy(mode: "build" | "serve"): string {
+export function inlineScriptHashes(html: string): string[] {
+	const hashes: string[] = [];
+	for (const match of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)) {
+		const hash = createHash("sha256").update(match[1]).digest("base64");
+		hashes.push(`'sha256-${hash}'`);
+	}
+	return hashes;
+}
+
+export function contentSecurityPolicy(mode: "build" | "serve", scriptHashes: readonly string[] = []): string {
+	const scriptSrc = [
+		"script-src 'self' 'wasm-unsafe-eval'",
+		mode === "serve" ? "'unsafe-inline'" : "",
+		...scriptHashes,
+	]
+		.filter(Boolean)
+		.join(" ");
 	return [
 		"default-src 'self'",
 		// 'wasm-unsafe-eval' lets @pierre/highlights compile its WebAssembly module;
 		// it does not permit JS eval. react-refresh injects its inline preamble in
 		// serve mode; a hash is impractical because the preamble changes with the
-		// plugin version.
-		mode === "serve" ? "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'" : "script-src 'self' 'wasm-unsafe-eval'",
+		// plugin version. Packaged builds allow only hashed inline scripts (e.g.
+		// the pre-paint theme bootstrap in index.html).
+		scriptSrc,
 		"style-src 'self' 'unsafe-inline'",
 		// Repository avatars can come from self-hosted SCM instances whose origins
 		// are only known at runtime. Keep the broad exception limited to images;
@@ -143,11 +164,12 @@ export function contentSecurityPolicy(mode: "build" | "serve"): string {
 		// The snapshot scheme is where main serves the cached artifact previews that gallery cards
 		// show as plain images (main/artifact-snapshots.ts). 'self' is only the app:// origin, so
 		// without it every cached card is refused in a packaged build and falls back to live.
-		`img-src 'self' data: blob: http://127.0.0.1:* http://*.localhost:* https: ${ARTIFACT_SNAPSHOT_SCHEME}:`,
+		`img-src 'self' data: blob: http://127.0.0.1:* http://*.localhost:* https: ${ARTIFACT_SNAPSHOT_SCHEME}: ${LOCAL_FILE_SCHEME}:`,
 		// A cloud session's audio and video artifacts stream from its control plane;
 		// a shared video plays from its link's file host, which redirects to the
 		// video host (both under the share content origins).
-		["media-src 'self' blob: http://127.0.0.1:* http://*.localhost:*", ...CLOUD_CP_ORIGINS, ...SHARE_CONTENT_ORIGINS].join(" "),
+		// Local outside-workspace media streams from the token-gated ao-local-file: protocol.
+		[`media-src 'self' blob: http://127.0.0.1:* http://*.localhost:* ${LOCAL_FILE_SCHEME}:`, ...CLOUD_CP_ORIGINS, ...SHARE_CONTENT_ORIGINS].join(" "),
 		"font-src 'self' data:",
 		[
 			"connect-src",
@@ -155,6 +177,8 @@ export function contentSecurityPolicy(mode: "build" | "serve"): string {
 			"data:",
 			// A just-sent PDF or text file is read from its object URL (see img-src).
 			"blob:",
+			// Outside-workspace PDFs are fetched by PDF.js from the token-gated local-file protocol.
+			`${LOCAL_FILE_SCHEME}:`,
 			"http://127.0.0.1:*",
 			"ws://127.0.0.1:*",
 			// Session artifact files are read from the daemon's artifact preview
@@ -185,14 +209,20 @@ export function contentSecurityPolicy(mode: "build" | "serve"): string {
 const injectCspMeta: Plugin = {
 	name: "inject-csp-meta",
 	apply: "build",
-	transformIndexHtml() {
-		return [
-			{
-				tag: "meta",
-				attrs: { "http-equiv": "Content-Security-Policy", content: contentSecurityPolicy("build") },
-				injectTo: "head-prepend",
-			},
-		];
+	transformIndexHtml: {
+		order: "post",
+		handler(html) {
+			return [
+				{
+					tag: "meta",
+					attrs: {
+						"http-equiv": "Content-Security-Policy",
+						content: contentSecurityPolicy("build", inlineScriptHashes(html)),
+					},
+					injectTo: "head-prepend",
+				},
+			];
+		},
 	},
 };
 
@@ -221,7 +251,91 @@ const productUiReactBoundary: Plugin = {
 	},
 };
 
+const stripGithubMarkdownHas: Plugin = {
+	name: "strip-github-markdown-has",
+	enforce: "pre",
+	transform(code, id) {
+		if (!id.replace(/\\/g, "/").includes("github-markdown-css/github-markdown.css")) return null;
+		// github-markdown-css ships four `:has(>p,>div,...)` / `:has(+.zeroclipboard-container)`
+		// rules for GitHub.com clipboard widgets. Bare `p` and `div` inside `:has()`
+		// register in Blink's global ancestor-invalidation filter and add ~0.5 ms to
+		// every DOM insert anywhere in the app even when no markdown file is open.
+		return {
+			code: code
+				.replace(/\.markdown-body\s+a:has\([^}]*\}\s*/g, "")
+				.replace(/\.markdown-body\s+\.highlight\s+pre:has\([^}]*\}\s*/g, ""),
+			map: null,
+		};
+	},
+};
+
+const PRESERVED_SYNTAX_THEME_MODULES = new Set([
+	"index",
+	"loader",
+	"github-light",
+	"github-dark",
+	"pierre-light",
+	"pierre-dark",
+]);
+const PRUNED_THEME_ID = "\0ao-pruned-syntax-theme";
+
+function isPrunableSyntaxThemeSpecifier(source: string): boolean {
+	const match = /^(?:@shikijs\/themes|shiki\/themes|@pierre\/theme|@pierre\/highlights\/themes)\/([^/]+)$/.exec(source);
+	if (!match?.[1]) return false;
+	const name = match[1].replace(/\.[cm]?js$/, "");
+	return !PRESERVED_SYNTAX_THEME_MODULES.has(name);
+}
+
+function isPrunableSyntaxThemePath(id: string): boolean {
+	const normalized = id.replace(/\\/g, "/").split("?")[0] ?? "";
+	const match = /\/node_modules\/(?:@shikijs\/themes\/dist|@pierre\/theme\/dist|@pierre\/highlights\/dist\/themes)\/([^/]+)\.[cm]?js$/.exec(normalized);
+	if (!match?.[1]) return false;
+	return !PRESERVED_SYNTAX_THEME_MODULES.has(match[1]);
+}
+
+// AO renders diffs and file views exclusively with github-light / github-dark
+// (and @pierre/diffs defaults pierre-light / pierre-dark). Stub out the ~140
+// other Shiki, @pierre/theme, and @pierre/highlights theme modules behind
+// dynamic imports so Vite does not emit unused theme chunks into the bundle.
+const pruneUnusedSyntaxThemes: Plugin = {
+	name: "ao-prune-unused-syntax-themes",
+	apply: "build",
+	enforce: "pre",
+	resolveId(source) {
+		if (isPrunableSyntaxThemeSpecifier(source)) return PRUNED_THEME_ID;
+		return null;
+	},
+	load(id) {
+		if (id === PRUNED_THEME_ID || isPrunableSyntaxThemePath(id)) {
+			return "export default undefined;";
+		}
+		return null;
+	},
+};
+
+// Electron Chromium loads woff2 natively; strip legacy woff and truetype
+// fallbacks from KaTeX CSS so the build skips 40 unused font files (~0.8 MB).
+const katexWoff2Only: Plugin = {
+	name: "ao-katex-woff2-only",
+	apply: "build",
+	enforce: "pre",
+	transform(code, id) {
+		const normalized = id.replace(/\\/g, "/").split("?")[0] ?? "";
+		if (!/\/katex\/dist\/katex(?:\.min)?\.css$/.test(normalized)) return null;
+		const next = code.replace(
+			/,\s*url\([^)]+\.(?:woff|ttf)\)\s*format\(["'](?:woff|truetype)["']\)/g,
+			"",
+		);
+		if (next === code) return null;
+		return { code: next, map: null };
+	},
+};
+
+// AO_REACT_COMPILER=0 disables the React 19 compiler for bisecting.
+const REACT_COMPILER_ENABLED = process.env.AO_REACT_COMPILER !== "0";
+
 const sentry = sentrySourceMaps();
+const devApi = devApiProxy();
 
 export default defineConfig({
 	define: {
@@ -262,21 +376,17 @@ export default defineConfig({
 			},
 		},
 	},
+	// Workers (the diff parser) build with their own plugin list, so they need
+	// their own Sentry plugin to get a debug ID; build.sourcemap covers their maps.
+	worker: {
+		plugins: () => [pruneUnusedSyntaxThemes, ...sentrySourceMaps().plugins],
+	},
 	// Dev proxy for VITE_NO_ELECTRON=1 browser preview — forwards /api and /mux
-	// to the daemon so the renderer can be tested against a running daemon from
-	// a plain browser without an Electron shell.
+	// to the daemon named by AO_DEV_API_TARGET. The daemon still refuses the
+	// browser's own same-origin requests (cors.go), so only header-less tooling
+	// gets through. Unset, nothing is forwarded (vite.dev-api.ts).
 	server: {
-		proxy: {
-			"/api": {
-				target: process.env.AO_DEV_API_TARGET ?? "http://127.0.0.1:3001",
-				changeOrigin: false,
-			},
-			"/mux": {
-				target: process.env.AO_DEV_API_TARGET ?? "http://127.0.0.1:3001",
-				changeOrigin: false,
-				ws: true,
-			},
-		},
+		proxy: devApi.proxy,
 	},
 	plugins: [
 		TanStackRouterVite({
@@ -286,9 +396,32 @@ export default defineConfig({
 			autoCodeSplitting: true,
 		}),
 		productUiReactBoundary,
+		stripGithubMarkdownHas,
+		pruneUnusedSyntaxThemes,
+		katexWoff2Only,
 		react(),
+		...(REACT_COMPILER_ENABLED
+			? [
+					Promise.resolve(
+						babel({
+							presets: [reactCompilerPreset({ target: "19" })],
+							// Keep node_modules excluded and skip unit/E2E test files so test
+							// harnesses mutating mock objects are not auto-memoized.
+							exclude: [/[\\/]node_modules[\\/]/, /\.(?:test|spec)\.[cm]?[jt]sx?(?:$|\?)/],
+						}),
+					).then((plugin) =>
+						Object.assign(plugin, {
+							// Run on production builds and Vitest; skip in Vite dev serve unless
+							// AO_REACT_COMPILER=1 so dev:web / renderer-smoke cold starts stay fast.
+							apply: (_config: unknown, env: { command: string }) =>
+								env.command === "build" || Boolean(process.env.VITEST) || process.env.AO_REACT_COMPILER === "1",
+						}),
+					),
+				]
+			: []),
 		tailwindcss(),
 		injectCspMeta,
+		...devApi.plugins,
 		...sentry.plugins,
 	],
 	test: {

@@ -3,13 +3,14 @@ package project
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
@@ -477,12 +478,19 @@ func workspaceReposFromRecords(parent string, records []domain.WorkspaceRepoReco
 				continue
 			}
 		}
-		out = append(out, WorkspaceRepo{
+		repo := WorkspaceRepo{
 			Name:         rec.Name,
 			RelativePath: rec.RelativePath,
 			Repo:         rec.RepoOriginURL,
 			GitStatus:    string(rec.GitStatus),
-		})
+			SourcePath:   rec.SourcePath,
+			Origin:       string(rec.Origin.WithDefault()),
+		}
+		if !rec.Setup.IsZero() {
+			setup := rec.Setup
+			repo.Setup = &setup
+		}
+		out = append(out, repo)
 	}
 	return out
 }
@@ -491,7 +499,7 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 	cmd := aoprocess.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("git -C %s %s: %w: %s", dir, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		return "", errors.Errorf("git -C %s %s: %w: %s", dir, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return string(out), nil
 }

@@ -11,8 +11,6 @@ import type { McpServer } from "./types";
  * turn is rolled back — the key changes and the banner comes back, because that
  * is news. Account quota has no banner: the composer's quota chip carries it.
  */
-export type BannerTone = "warning" | "danger" | "muted";
-
 export type BannerCopy = {
 	key: string;
 	title: string;
@@ -57,7 +55,8 @@ export function threadBanner(status: string | undefined): BannerCopy | undefined
 	return undefined;
 }
 
-export function controllerStoppedBanner(terminated: boolean, error?: string): BannerCopy {
+export function controllerStoppedBanner(terminated: boolean, error?: string, restorable = true): BannerCopy {
+	if (terminated && !restorable) return { key: "stopped:unrestorable", title: "This session is terminated" };
 	return terminated
 		? { key: "stopped:terminated", title: "This session is terminated", body: "Its conversation and worktree are preserved." }
 		: { key: `stopped:${error ?? ""}`, title: "The agent is stopped", body: error };

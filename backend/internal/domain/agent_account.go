@@ -13,10 +13,11 @@ type AgentAccountProvider string
 const (
 	AgentAccountProviderClaude AgentAccountProvider = "claude"
 	AgentAccountProviderCodex  AgentAccountProvider = "codex"
+	AgentAccountProviderAgy    AgentAccountProvider = "agy"
 )
 
 // AgentAccountProviders lists every provider in display order.
-var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex}
+var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex, AgentAccountProviderAgy}
 
 // AgentAccountProviderFor reports the account provider behind a harness, or
 // false when the harness has no accounts.
@@ -26,6 +27,21 @@ func AgentAccountProviderFor(h AgentHarness) (AgentAccountProvider, bool) {
 		return AgentAccountProviderClaude, true
 	case HarnessCodex:
 		return AgentAccountProviderCodex, true
+	case HarnessAgy:
+		return AgentAccountProviderAgy, true
+	}
+	return "", false
+}
+
+// AgentHarnessFor is the harness that runs a provider's accounts.
+func AgentHarnessFor(p AgentAccountProvider) (AgentHarness, bool) {
+	switch p {
+	case AgentAccountProviderClaude:
+		return HarnessClaudeCode, true
+	case AgentAccountProviderCodex:
+		return HarnessCodex, true
+	case AgentAccountProviderAgy:
+		return HarnessAgy, true
 	}
 	return "", false
 }
@@ -51,22 +67,69 @@ const (
 )
 
 // AgentAccount is one login AO can launch a provider's CLI with. Home is the
-// CLI config folder (CLAUDE_CONFIG_DIR or CODEX_HOME); it is empty for the
+// CLI config folder (CLAUDE_CONFIG_DIR, CODEX_HOME or agy's --gemini_dir); it is empty for the
 // device account, whose folder is the CLI's own default. Name and KeyHint (the
 // key's last four characters) are set only on an API key account.
 type AgentAccount struct {
-	ID        string
-	Provider  AgentAccountProvider
-	Home      string
-	Email     string
-	Plan      string
-	Kind      AgentAccountKind
-	Name      string
-	KeyHint   string
+	ID       string
+	Provider AgentAccountProvider
+	Home     string
+	Email    string
+	Plan     string
+	Kind     AgentAccountKind
+	Name     string
+	KeyHint  string
+	// Color is the palette id the app tints the account with. Every account of
+	// a provider gets its own; empty only until the service assigns one.
+	Color     string
 	CreatedAt time.Time
 }
 
-// Device reports the "This computer" account.
+// AgentAccountLabel is the name and color the user gave an account.
+type AgentAccountLabel struct {
+	Name  string
+	Color string
+}
+
+// AgentAccountAutoColors is the order new accounts take colors in: the first
+// one no other account of the provider uses.
+var AgentAccountAutoColors = []string{
+	AgentAccountColorBlue, AgentAccountColorViolet, AgentAccountColorTeal, AgentAccountColorGreen,
+	AgentAccountColorAmber, AgentAccountColorPink, AgentAccountColorOrange, AgentAccountColorRed,
+}
+
+// Account colors: the closed set of palette ids an account can carry. The app
+// maps each id to its own swatch, so the backend never stores a raw color value.
+const (
+	AgentAccountColorRed    = "red"
+	AgentAccountColorOrange = "orange"
+	AgentAccountColorAmber  = "amber"
+	AgentAccountColorGreen  = "green"
+	AgentAccountColorTeal   = "teal"
+	AgentAccountColorBlue   = "blue"
+	AgentAccountColorViolet = "violet"
+	AgentAccountColorPink   = "pink"
+)
+
+// AgentAccountColors lists every palette id in display order.
+var AgentAccountColors = []string{
+	AgentAccountColorRed, AgentAccountColorOrange, AgentAccountColorAmber, AgentAccountColorGreen,
+	AgentAccountColorTeal, AgentAccountColorBlue, AgentAccountColorViolet, AgentAccountColorPink,
+}
+
+// ValidAgentAccountColor reports whether color is a palette id. The empty
+// string is not one: it is how a caller asks for the first free color.
+func ValidAgentAccountColor(color string) bool {
+	for _, c := range AgentAccountColors {
+		if c == color {
+			return true
+		}
+	}
+	return false
+}
+
+// Device reports the "This computer" account. It has no saved account row;
+// its name and color are saved apart, by account id.
 func (a AgentAccount) Device() bool { return strings.TrimSpace(a.Home) == "" }
 
 // APIKey reports an account that launches its CLI with a saved API key.
@@ -131,6 +194,9 @@ type AgentLimitReading struct {
 	UsedPercent     float64
 	ResetsAt        *time.Time
 	ReadAt          time.Time
+	// OrgID is the organization the login belongs to, empty when the provider
+	// reports none or the reading predates it.
+	OrgID string
 }
 
 // AgentAccountLimits is what the provider's CLI reports about an account's
@@ -158,6 +224,9 @@ type AgentAccountLimits struct {
 
 // HandoffHeadroom reports the room left in the meters a request for model draws on.
 func (l AgentAccountLimits) HandoffHeadroom(p AgentAccountProvider, model string) (float64, bool) {
+	if p == AgentAccountProviderAgy && l.Incomplete {
+		return 0, false
+	}
 	model = normalizeLimitScope(model)
 	fullest, relevant := 0.0, false
 	meters := append([]AgentAccountLimitWindow{}, l.Windows...)
@@ -165,12 +234,7 @@ func (l AgentAccountLimits) HandoffHeadroom(p AgentAccountProvider, model string
 		meters = append(meters, AgentAccountLimitWindow{Scope: scope, UsedPercent: 100})
 	}
 	for _, w := range meters {
-		scope := normalizeLimitScope(w.Scope)
-		switch {
-		case scope == "":
-		case model == "":
-		case model != "" && (strings.Contains(model, scope) || p == AgentAccountProviderClaude && strings.Contains(scope, model)):
-		default:
+		if !limitScopeMatches(p, w.Scope, model) {
 			continue
 		}
 		relevant = true
@@ -180,6 +244,125 @@ func (l AgentAccountLimits) HandoffHeadroom(p AgentAccountProvider, model string
 		return 0, false
 	}
 	return 100 - fullest, true
+}
+
+// AutoResumeResetFor returns the unambiguous future reset time for model's saturated meters.
+func (l AgentAccountLimits) AutoResumeResetFor(p AgentAccountProvider, model string, now time.Time) *time.Time {
+	if l.Incomplete || (l.ExtraUsage != nil && l.ExtraUsage.Enabled) {
+		return nil
+	}
+	normModel := normalizeLimitScope(model)
+	coveredScopes := map[string]bool{}
+	var latest time.Time
+	var sawScope string
+	sawAnyScope := false
+	for _, w := range l.Windows {
+		if !limitScopeMatches(p, w.Scope, normModel) {
+			continue
+		}
+		if w.UsedPercent < 100 {
+			continue
+		}
+		if w.ResetsAt == nil || !w.ResetsAt.After(now) {
+			return nil
+		}
+		scope := normalizeLimitScope(w.Scope)
+		if normModel == "" {
+			if sawAnyScope && scope != sawScope {
+				return nil
+			}
+			sawAnyScope = true
+			sawScope = scope
+		}
+		coveredScopes[scope] = true
+		if w.ResetsAt.After(latest) {
+			latest = w.ResetsAt.UTC()
+		}
+	}
+	for _, raw := range l.ReachedScopes {
+		if !limitScopeMatches(p, raw, normModel) {
+			continue
+		}
+		if !coveredScopes[normalizeLimitScope(raw)] {
+			return nil
+		}
+	}
+	if latest.IsZero() {
+		return nil
+	}
+	return &latest
+}
+
+func limitScopeMatches(p AgentAccountProvider, rawScope, normalizedModel string) bool {
+	scope := normalizeLimitScope(rawScope)
+	switch {
+	case scope == "":
+		return true
+	case normalizedModel == "":
+		return true
+	case strings.Contains(normalizedModel, scope):
+		return true
+	case p == AgentAccountProviderClaude && strings.Contains(scope, normalizedModel):
+		return true
+	case p == AgentAccountProviderAgy:
+		for _, part := range agyScopeParts(rawScope) {
+			if strings.Contains(normalizedModel, part) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func agyScopeParts(rawScope string) []string {
+	cleaned := strings.NewReplacer(",", " ", "&", " ", "/", " ").Replace(strings.ToLower(strings.TrimSpace(rawScope)))
+	var parts, cur []string
+	flush := func() {
+		if len(cur) == 0 {
+			return
+		}
+		if part := normalizeLimitScope(strings.Join(cur, " ")); part != "" {
+			parts = append(parts, part)
+		}
+		cur = cur[:0]
+	}
+	for _, field := range strings.Fields(cleaned) {
+		if field == "and" || field == "or" {
+			flush()
+			continue
+		}
+		cur = append(cur, field)
+	}
+	flush()
+	return parts
+}
+
+// ModelLimited reports a limit only model hit: a meter scoped to it is full
+// while every account-wide meter still has room. Without an account-wide
+// reading nothing shows other models have room, so it reports false. Matching
+// is as Claude's meters name models ("opus", "Fable"), in either direction.
+func (l AgentAccountLimits) ModelLimited(model string) bool {
+	model = normalizeLimitScope(model)
+	if model == "" || l.Incomplete {
+		return false
+	}
+	meters := append([]AgentAccountLimitWindow{}, l.Windows...)
+	for _, scope := range l.ReachedScopes {
+		meters = append(meters, AgentAccountLimitWindow{Scope: scope, UsedPercent: 100})
+	}
+	modelFull, accountWide := false, false
+	for _, w := range meters {
+		scope := normalizeLimitScope(w.Scope)
+		switch {
+		case scope == "" && w.UsedPercent >= 100:
+			return false
+		case scope == "":
+			accountWide = true
+		case w.UsedPercent >= 100 && (strings.Contains(model, scope) || strings.Contains(scope, model)):
+			modelFull = true
+		}
+	}
+	return modelFull && accountWide
 }
 
 func normalizeLimitScope(s string) string {
