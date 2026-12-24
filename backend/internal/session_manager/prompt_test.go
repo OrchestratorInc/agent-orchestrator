@@ -584,7 +584,7 @@ func TestOrchestratorV2PromptAnswersTheUserBeforeGoingQuiet(t *testing.T) {
 		"To stay silent on a wake, reply with only `[digest]`",
 		"On a wake, only what you write after your last command reaches the user",
 		"Be brief: lead with the answer or outcome.",
-		"such as a reviewer's comment that needs action, a failed check, a risk",
+		"such as a reviewer's comment that needs action, a failed or skipped check, a risk",
 		"ask with your ask-the-user question tool",
 		"Start with `[digest]` for something useful that can wait.",
 		"## Follow-Ups With the User",

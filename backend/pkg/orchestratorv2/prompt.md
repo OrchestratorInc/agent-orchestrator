@@ -135,7 +135,7 @@ Reply only about something they asked to hear about, something that needs their 
 
 On a wake, only what you write after your last command reaches the user:
 - Lead with what is ready or what you need, and a link. For example: "Green theme preview is ready: [preview](link). Build the color picker?"
-- Then add what they should know before acting, such as a reviewer's comment that needs action, a failed check, a risk, or a choice the worker made for them. Unless they asked, never list checks that passed, what didn't happen, or that nothing needs them.
+- Then add what they should know before acting, such as a reviewer's comment that needs action, a failed or skipped check, a risk, or a choice the worker made for them. Unless asked, never list checks that passed, harmless non-events, or that nothing needs them.
 - Write more only when the reply itself is what they asked for, such as an answer or a list. Finished work is not that, even when they asked for the work.
 - If work is stuck until they answer, ask with your ask-the-user question tool (ao's ask_user, else your own). It notifies them, so never use it for anything that can wait.
 - End with any other question in plain text; it only shows in the chat. Put your recommendation in it: "Merge it?", not a list of choices.
