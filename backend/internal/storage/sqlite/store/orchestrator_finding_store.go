@@ -87,7 +87,7 @@ func findingParams(projectID domain.ProjectID, f orchestratorfindings.Finding) (
 	return gen.UpsertOrchestratorFindingParams{
 		ID: f.ID, ProjectID: string(projectID), Source: f.Source, Fingerprint: f.Fingerprint(), Kinds: string(kinds),
 		Title: f.Title, Detail: f.Detail, Severity: string(f.Severity), URL: f.URL, Action: f.Action, Facts: string(facts),
-		Status: string(f.Status), HeldReason: string(f.HeldReason), WorkerSessionID: f.WorkerID,
+		Status: string(f.Status), HeldReason: string(f.HeldReason), WorkerSessionID: f.WorkerID, WorkerHost: f.WorkerHost,
 		FirstSeenAt: f.FirstSeenAt.UTC(), LastSeenAt: f.LastSeenAt.UTC(), TimesSeen: int64(f.TimesSeen),
 		ProposedAt: nullTime(f.ProposedAt.UTC()), ClosedAt: nullTime(f.ClosedAt.UTC()), ClosedBy: f.ClosedBy, ClosedReason: f.ClosedReason,
 	}, nil
@@ -100,7 +100,8 @@ func findingFromGen(r gen.OrchestratorFinding) (orchestratorfindings.Finding, er
 			Key: strings.TrimPrefix(r.Fingerprint, r.Source+":"), Title: r.Title, Detail: r.Detail,
 			Severity: orchestratorfindings.Severity(r.Severity), URL: r.URL, Action: r.Action,
 		},
-		Status: orchestratorfindings.Status(r.Status), HeldReason: orchestratorfindings.HeldReason(r.HeldReason), WorkerID: r.WorkerSessionID,
+		Status: orchestratorfindings.Status(r.Status), HeldReason: orchestratorfindings.HeldReason(r.HeldReason),
+		WorkerID: r.WorkerSessionID, WorkerHost: r.WorkerHost,
 		FirstSeenAt: r.FirstSeenAt, LastSeenAt: r.LastSeenAt, TimesSeen: int(r.TimesSeen), ProposedAt: timeFromNull(r.ProposedAt),
 		ClosedAt: timeFromNull(r.ClosedAt), ClosedBy: r.ClosedBy, ClosedReason: r.ClosedReason,
 	}

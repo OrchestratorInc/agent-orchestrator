@@ -118,7 +118,8 @@ func (r ScanReport) WriteText(w io.Writer) error {
 	entries := make([]entry, len(r.Findings))
 	for i, f := range r.Findings {
 		entries[i] = entry{standing: f.Status != "", Finding: Finding{
-			ID: f.ID, Report: f.Report, Status: f.Status, HeldReason: f.HeldReason, WorkerID: f.WorkerID, ClosedReason: f.ClosedReason,
+			ID: f.ID, Report: f.Report, Status: f.Status, HeldReason: f.HeldReason, ClosedReason: f.ClosedReason,
+			WorkerID: f.WorkerID, WorkerHost: f.WorkerHost,
 		}}
 	}
 	writeEntries(&b, entries)
@@ -171,7 +172,11 @@ func (f Finding) standing() string {
 	case Held:
 		return "held: " + f.HeldReason.text()
 	case Accepted:
-		return "accepted, with worker " + f.WorkerID
+		worker := f.WorkerID
+		if f.WorkerHost != "" {
+			worker += " on " + f.WorkerHost
+		}
+		return "accepted, with worker " + worker
 	case Dismissed, Done:
 		return string(f.Status) + ": " + f.ClosedReason
 	case Open:

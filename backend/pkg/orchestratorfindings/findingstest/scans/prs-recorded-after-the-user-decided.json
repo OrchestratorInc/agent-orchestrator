@@ -49,7 +49,8 @@
   {
    "at": "2026-03-01T09:06:00Z",
    "accept": "prs:acme/web#2",
-   "worker": "web-12"
+   "worker": "web-12",
+   "workerHost": "Studio"
   },
   {
    "at": "2026-03-01T09:07:00Z",

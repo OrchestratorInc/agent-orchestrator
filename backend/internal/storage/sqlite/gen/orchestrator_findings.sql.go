@@ -56,7 +56,7 @@ func (q *Queries) ListOrchestratorFindingKinds(ctx context.Context, projectID st
 }
 
 const listOrchestratorFindings = `-- name: ListOrchestratorFindings :many
-SELECT id, project_id, source, fingerprint, kinds, title, detail, severity, url, "action", facts, status, held_reason, worker_session_id, first_seen_at, last_seen_at, times_seen, proposed_at, closed_at, closed_by, closed_reason FROM orchestrator_findings
+SELECT id, project_id, source, fingerprint, kinds, title, detail, severity, url, "action", facts, status, held_reason, worker_session_id, first_seen_at, last_seen_at, times_seen, proposed_at, closed_at, closed_by, closed_reason, worker_host FROM orchestrator_findings
 WHERE project_id = ?
 ORDER BY first_seen_at, rowid
 `
@@ -92,6 +92,7 @@ func (q *Queries) ListOrchestratorFindings(ctx context.Context, projectID string
 			&i.ClosedAt,
 			&i.ClosedBy,
 			&i.ClosedReason,
+			&i.WorkerHost,
 		); err != nil {
 			return nil, err
 		}
@@ -109,13 +110,13 @@ func (q *Queries) ListOrchestratorFindings(ctx context.Context, projectID string
 const upsertOrchestratorFinding = `-- name: UpsertOrchestratorFinding :exec
 INSERT INTO orchestrator_findings (
     id, project_id, source, fingerprint, kinds, title, detail, severity, url, action, facts, status, held_reason,
-    worker_session_id, first_seen_at, last_seen_at, times_seen, proposed_at, closed_at, closed_by, closed_reason
+    worker_session_id, worker_host, first_seen_at, last_seen_at, times_seen, proposed_at, closed_at, closed_by, closed_reason
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (id) DO UPDATE SET
     kinds = excluded.kinds, title = excluded.title, detail = excluded.detail, severity = excluded.severity,
     url = excluded.url, action = excluded.action, facts = excluded.facts, status = excluded.status,
-    held_reason = excluded.held_reason, worker_session_id = excluded.worker_session_id,
+    held_reason = excluded.held_reason, worker_session_id = excluded.worker_session_id, worker_host = excluded.worker_host,
     last_seen_at = excluded.last_seen_at, times_seen = excluded.times_seen, proposed_at = excluded.proposed_at,
     closed_at = excluded.closed_at, closed_by = excluded.closed_by, closed_reason = excluded.closed_reason
 `
@@ -135,6 +136,7 @@ type UpsertOrchestratorFindingParams struct {
 	Status          string
 	HeldReason      string
 	WorkerSessionID string
+	WorkerHost      string
 	FirstSeenAt     time.Time
 	LastSeenAt      time.Time
 	TimesSeen       int64
@@ -160,6 +162,7 @@ func (q *Queries) UpsertOrchestratorFinding(ctx context.Context, arg UpsertOrche
 		arg.Status,
 		arg.HeldReason,
 		arg.WorkerSessionID,
+		arg.WorkerHost,
 		arg.FirstSeenAt,
 		arg.LastSeenAt,
 		arg.TimesSeen,

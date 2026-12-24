@@ -115,17 +115,19 @@ func (s *Service) Add(ctx context.Context, projectID domain.ProjectID, req orche
 	return out, err
 }
 
-// Accept records that the person said yes and that worker started on the finding.
-func (s *Service) Accept(ctx context.Context, projectID domain.ProjectID, id, worker string) (out orchestratorfindings.Finding, err error) {
-	rec, ok, err := s.Store.GetSession(ctx, domain.SessionID(worker))
-	if err != nil {
-		return out, errors.Errorf("read session %s: %w", worker, err)
-	}
-	if !ok || rec.ProjectID != projectID || rec.Kind == domain.KindOrchestrator {
-		return out, refusal(orchestratorfindings.ErrUnknownWorker)
+// Accept records that the person said yes and that a worker started on the finding.
+func (s *Service) Accept(ctx context.Context, projectID domain.ProjectID, id string, req orchestratorfindings.AcceptRequest) (out orchestratorfindings.Finding, err error) {
+	if !req.Elsewhere() {
+		rec, ok, err := s.Store.GetSession(ctx, domain.SessionID(req.WorkerID))
+		if err != nil {
+			return out, errors.Errorf("read session %s: %w", req.WorkerID, err)
+		}
+		if !ok || rec.ProjectID != projectID || rec.Kind == domain.KindOrchestrator {
+			return out, refusal(orchestratorfindings.ErrUnknownWorker)
+		}
 	}
 	err = s.decide(ctx, projectID, func(b *orchestratorfindings.Inbox, now time.Time, _ string) error {
-		out, err = b.Accept(now, id, worker)
+		out, err = b.Accept(now, id, req)
 		return err
 	})
 	return out, err

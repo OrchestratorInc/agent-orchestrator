@@ -18,7 +18,7 @@ type FindingService interface {
 	Add(ctx context.Context, projectID domain.ProjectID, req orchestratorfindings.AddRequest) (orchestratorfindings.Finding, error)
 	List(ctx context.Context, projectID domain.ProjectID, status string) (orchestratorfindings.List, error)
 	Get(ctx context.Context, projectID domain.ProjectID, id string) (orchestratorfindings.Finding, error)
-	Accept(ctx context.Context, projectID domain.ProjectID, id, worker string) (orchestratorfindings.Finding, error)
+	Accept(ctx context.Context, projectID domain.ProjectID, id string, req orchestratorfindings.AcceptRequest) (orchestratorfindings.Finding, error)
 	Dismiss(ctx context.Context, projectID domain.ProjectID, id, reason string) (orchestratorfindings.Dismissal, error)
 	Done(ctx context.Context, projectID domain.ProjectID, id, reason string) (orchestratorfindings.Finding, error)
 	Kinds(ctx context.Context, projectID domain.ProjectID) (orchestratorfindings.KindList, error)
@@ -61,7 +61,7 @@ func (c *FindingsController) Register(r chi.Router) {
 		return c.Svc.Get(r.Context(), projectID(r), chi.URLParam(r, "findingId"))
 	}))
 	r.Post("/projects/{id}/findings/{findingId}/accept", handleFindings(c, func(r *http.Request, req orchestratorfindings.AcceptRequest) (orchestratorfindings.Finding, error) {
-		return c.Svc.Accept(r.Context(), projectID(r), chi.URLParam(r, "findingId"), req.WorkerID)
+		return c.Svc.Accept(r.Context(), projectID(r), chi.URLParam(r, "findingId"), req)
 	}))
 	r.Post("/projects/{id}/findings/{findingId}/dismiss", handleFindings(c, func(r *http.Request, req orchestratorfindings.CloseRequest) (orchestratorfindings.Dismissal, error) {
 		return c.Svc.Dismiss(r.Context(), projectID(r), chi.URLParam(r, "findingId"), req.Reason)

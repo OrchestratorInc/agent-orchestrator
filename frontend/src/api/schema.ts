@@ -7903,6 +7903,8 @@ export interface components {
             requestId?: string;
         };
         AcceptFindingRequest: {
+            /** @description Where the worker runs, if not here: cloud, or the computer's name. The worker is then not looked up. */
+            workerHost?: string;
             workerId: string;
         };
         AccessActionDetailResponse: {
@@ -11394,6 +11396,8 @@ export interface components {
             title: string;
             /** @description Link to the evidence. */
             url?: string;
+            /** @description Where that session runs, if not here: cloud, or the computer's name. */
+            workerHost?: string;
             /** @description Session that works on it. */
             workerId?: string;
         };
@@ -11435,6 +11439,8 @@ export interface components {
             title: string;
             /** @description Link to the evidence. */
             url?: string;
+            /** @description Where that session runs, if not here: cloud, or the computer's name. */
+            workerHost?: string;
             /** @description Session that works on it. */
             workerId?: string;
         };
@@ -13145,6 +13151,8 @@ export interface components {
             title: string;
             /** @description Link to the evidence. */
             url?: string;
+            /** @description Where that session runs, if not here: cloud, or the computer's name. */
+            workerHost?: string;
             /** @description Session that works on it. */
             workerId?: string;
         };

@@ -377,6 +377,7 @@ var shippedMigrations = map[int64]string{
 	20261223095155257: "20261223095155257_allow_perplexity_harness.sql",
 	20261223150657288: "20261223150657288_session_search_stamp_indexes.sql",
 	20261223190630000: "20261223190630000_orchestrator_findings.sql",
+	20261224003750000: "20261224003750000_orchestrator_finding_worker_host.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
