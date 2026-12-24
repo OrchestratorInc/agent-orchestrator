@@ -17,7 +17,7 @@ on:
       storage_packages:
         type: string
         required: false
-        default: './internal/storage/sqlite ./internal/service/chat ./internal/session_manager ./internal/storage/sqlite/store'
+        default: '["./internal/storage/sqlite","./internal/service/chat","./internal/session_manager ./internal/storage/sqlite/store"]'
 
 permissions:
   contents: read
@@ -72,7 +72,7 @@ jobs:
             ')
           fi
           test -n "$packages"
-          selected=$(printf '%s\n' "$packages" | node ../.github/scripts/ci-shard.mjs go-core "$SHARD" "$SHARD_COUNT" "$mod")
+          selected=$(printf '%s\n' "$packages" | awk -v shard="$SHARD" -v total="$SHARD_COUNT" 'NF && ((NR - 1) % total) == shard')
           if [ "$CORE_PACKAGES" = "all" ]; then
             test -n "$selected"
           fi
@@ -120,11 +120,15 @@ jobs:
           printf '%s\n' "$selected" | xargs go test -race -count=1 -timeout=10m
 
   # These packages run their tests serially inside one test binary, for minutes
-  # each, so they run in parallel jobs and split each package across processes.
-  storage-sqlite:
-    if: contains(format(' {0} ', inputs.storage_packages), ' ./internal/storage/sqlite ')
+  # each, so each matrix entry gets a runner and splits across its cores.
+  storage-race:
+    if: inputs.storage_packages != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        packages: ${{ fromJSON(inputs.storage_packages) }}
     defaults:
       run:
         working-directory: backend
@@ -133,18 +137,27 @@ jobs:
 
       - uses: ./.github/actions/setup-go-cached
         with:
-          name: storage-sqlite
+          name: storage-race-${{ strategy.job-index }}
 
       # Pre-build the immutable SQLite test snapshots once without -race into an
       # ephemeral directory shared across all parallel test processes below, then
       # run the 73 single-threaded historical migration test files (//go:build
       # !race, enforced by TestNonRaceSQLiteTestsAreSingleThreaded) in ~30-45s
       # instead of spending ~15 worker-minutes under modernc.org/sqlite -race.
+      # When ./internal/storage/sqlite is unaffected on a PR, only the lightweight
+      # sqlitetest template (~3s) is pre-warmed.
       - name: Pre-warm SQLite snapshots and run historical migrations
+        env:
+          STORAGE_PACKAGES: ${{ matrix.packages }}
         run: |
           set -euo pipefail
           cache_dir="$(mktemp -d)"
           echo "AO_TEST_SQLITE_CACHE_DIR=$cache_dir" >> "$GITHUB_ENV"
+          read -ra storage_pkgs <<< "$STORAGE_PACKAGES"
+          if ! printf '%s\n' "${storage_pkgs[@]}" | grep -qx './internal/storage/sqlite'; then
+            AO_TEST_SQLITE_CACHE_DIR="$cache_dir" go test -count=1 -run '^TestOpenReturnsCurrentIsolatedStores$' ./internal/storage/sqlite/sqlitetest
+            exit 0
+          fi
           bindir="$(mktemp -d)"
           trap 'rm -rf "$bindir"' EXIT
           go test -c -o "$bindir/" ./internal/storage/sqlite ./internal/storage/sqlite/sqlitetest
@@ -179,62 +192,12 @@ jobs:
             exit 1
           ' _
 
-      - name: Test SQLite
-        run: ../.github/scripts/go-test-parallel.sh 4 ./internal/storage/sqlite
-
-  storage-chat:
-    if: contains(format(' {0} ', inputs.storage_packages), ' ./internal/service/chat ')
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: backend
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: ./.github/actions/setup-go-cached
-        with:
-          name: storage-chat
-
-      - name: Pre-warm SQLite test template
-        run: |
-          cache_dir="$(mktemp -d)"
-          echo "AO_TEST_SQLITE_CACHE_DIR=$cache_dir" >> "$GITHUB_ENV"
-          AO_TEST_SQLITE_CACHE_DIR="$cache_dir" go test -count=1 -run '^TestOpenReturnsCurrentIsolatedStores$' ./internal/storage/sqlite/sqlitetest
-
-      - name: Test chat
-        run: ../.github/scripts/go-test-parallel.sh 4 ./internal/service/chat
-
-  storage-session-store:
-    if: inputs.storage_packages != '' && inputs.storage_packages != './internal/storage/sqlite' && inputs.storage_packages != './internal/service/chat' && inputs.storage_packages != './internal/storage/sqlite ./internal/service/chat' && inputs.storage_packages != './internal/service/chat ./internal/storage/sqlite'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: backend
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: ./.github/actions/setup-go-cached
-        with:
-          name: storage-session-store
-
-      - name: Pre-warm SQLite test template
-        run: |
-          cache_dir="$(mktemp -d)"
-          echo "AO_TEST_SQLITE_CACHE_DIR=$cache_dir" >> "$GITHUB_ENV"
-          AO_TEST_SQLITE_CACHE_DIR="$cache_dir" go test -count=1 -run '^TestOpenReturnsCurrentIsolatedStores$' ./internal/storage/sqlite/sqlitetest
-
-      - name: Test session manager and SQLite store
+      - name: Test storage packages
         env:
-          STORAGE_PACKAGES: ${{ inputs.storage_packages }}
+          STORAGE_PACKAGES: ${{ matrix.packages }}
         run: |
-          mapfile -t remaining < <(node ../.github/scripts/ci-shard.mjs storage-other "$STORAGE_PACKAGES")
-          if [ "${#remaining[@]}" -eq 0 ]; then
-            echo "no storage packages selected for storage-session-store" >&2
-            exit 1
-          fi
-          ../.github/scripts/go-test-parallel.sh 4 "${remaining[@]}"
+          read -ra storage_pkgs <<< "$STORAGE_PACKAGES"
+          ../.github/scripts/go-test-parallel.sh 4 "${storage_pkgs[@]}"
 
   # The suite above only ever runs on Linux, so the packages whose behaviour is
   # genuinely platform-specific have never been exercised on Windows: worktree
