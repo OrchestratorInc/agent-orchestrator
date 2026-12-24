@@ -276,7 +276,7 @@ async function runAudit({ cdp, repo, harness, label = "", model = "", out, inter
   const page = browser.contexts().flatMap((context) => context.pages()).find((candidate) => !candidate.url().startsWith("devtools://"));
   if (!page) throw new Error("connected, but the AO window has no page");
   await page.setViewportSize?.({ width: 1440, height: 900 }).catch(() => {});
-  Object.assign(context, { page, out, results: [], dismissed: [], started: [], undone: [], undoFailed: false, submitted: 0 });
+  Object.assign(context, { page, out, results: [], dismissed: [], started: [], undone: [], undoFailed: false, submitted: 0, modesSet: [] });
   const daemon = await daemonApi(page);
   const previousMode = (await daemon.call("GET", "settings")).defaultSessionMode;
   let undoing;
@@ -289,10 +289,10 @@ async function runAudit({ cdp, repo, harness, label = "", model = "", out, inter
       console.error(context.undone.at(-1));
     };
     await Promise.resolve(context.pending).catch(() => {});
-    if (context.modeSet) await attempt(`set the default session interface back to ${previousMode}`, async () => {
+    if (context.modesSet.length) await attempt(`set the default session interface back to ${previousMode}`, async () => {
       const current = (await daemon.call("GET", "settings")).defaultSessionMode;
       if (current === previousMode) return "done";
-      if (current !== context.modeSet) return `left at ${current}, which was chosen during the run`;
+      if (!context.modesSet.includes(current)) return `left at ${current}, which was chosen during the run`;
       await daemon.call("PATCH", "settings/session-interface", { defaultSessionMode: previousMode });
     });
     if (context.submitted > context.started.length) {
@@ -401,7 +401,12 @@ async function runAudit({ cdp, repo, harness, label = "", model = "", out, inter
   for (const mode of interfaces) {
     // Always set it: the default interface persists between runs.
     {
-      await change(context, () => { context.modeSet = mode; return setInterface(page, daemon, mode); }).catch((error) => console.error(`could not set the default interface to ${mode}: ${error.message.split("\n")[0]}`));
+      await change(context, async () => {
+        // Until this save is confirmed, the default can still be the previous one.
+        context.modesSet.push(mode);
+        await setInterface(page, daemon, mode);
+        context.modesSet = [mode];
+      }).catch((error) => console.error(`could not set the default interface to ${mode}: ${error.message.split("\n")[0]}`));
     }
     let picked = false;
     await checkpoint(context, `new-task-agent-${mode}`, `New Task lists the agent (${mode})`, async () => {
