@@ -122,7 +122,12 @@ var reviewerRTKReadCommand = regexp.MustCompile(`^rtk (?:` +
 var reviewerReadBannedFlags = []string{"--output", "--ext-diff", "--textconv", "--no-index", "--watch", "--web"}
 
 // gh runs --jq with the process environment, so env and $ENV print its secrets.
-var reviewerJQEnvironment = regexp.MustCompile(`(?i)(?:\b|-[a-z]*q)env\b`)
+// `.env` is a response field, but `..env` and `1.env` are not.
+var reviewerJQEnvironment = regexp.MustCompile(`(?i)(?:^|[^.\w]|[.\d]\.)env\b`)
+
+var reviewerJQString = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+
+var reviewerJQLiteral = regexp.MustCompile(reviewerReadJQ)
 
 var reviewerPathOutside = regexp.MustCompile(`^(?:/|~|[A-Za-z]:)`)
 
@@ -135,12 +140,23 @@ func ReviewerReadCommandAllowed(command string) bool {
 	words := strings.Fields(command)
 	if words[1] == "gh" && words[2] == "api" {
 		return !escapesDirectory(words[3]) && !strings.Contains(strings.ToLower(words[3]), "%2e") &&
-			!reviewerJQEnvironment.MatchString(strings.Join(words[4:], " "))
+			!slices.ContainsFunc(reviewerJQLiteral.FindAllString(command, -1), jqReadsEnvironment)
 	}
-	if words[1] == "gh" && reviewerJQEnvironment.MatchString(strings.Join(words[3:], " ")) {
-		return false
-	}
-	for _, word := range words[3:] {
+	for i, word := range words[3:] {
+		if words[1] == "gh" {
+			filter, ok := strings.CutPrefix(word, "--jq")
+			if !ok {
+				_, filter, ok = cutShortOptionValue(word, "Rqt")
+				ok = ok && strings.HasPrefix(filter, "q")
+				filter = strings.TrimPrefix(filter, "q")
+			}
+			if ok && filter == "" && i+4 < len(words) {
+				filter = words[i+4]
+			}
+			if ok && jqReadsEnvironment(filter) {
+				return false
+			}
+		}
 		if !strings.HasPrefix(word, "-") {
 			// git diff compares files outside the checkout even without --no-index.
 			if words[1] == "git" && (reviewerPathOutside.MatchString(word) || escapesDirectory(word)) {
@@ -150,7 +166,12 @@ func ReviewerReadCommandAllowed(command string) bool {
 		}
 		if !strings.HasPrefix(word, "--") {
 			// git -O reads an order file from any path.
-			if strings.HasPrefix(word, "-o") || words[1] == "git" && strings.Contains(word, "O") || words[1] == "gh" && strings.Contains(word, "w") {
+			valued, banned := "SG", "O"
+			if words[1] == "gh" {
+				valued, banned = "Rqt", "w"
+			}
+			flags, _, _ := cutShortOptionValue(word, valued)
+			if strings.HasPrefix(word, "-o") || strings.Contains(flags, banned) {
 				return false
 			}
 			continue
@@ -167,6 +188,25 @@ func ReviewerReadCommandAllowed(command string) bool {
 		}
 	}
 	return true
+}
+
+// cutShortOptionValue splits a word such as `-pSFOO` before the first option in valued, which takes the rest as its value.
+func cutShortOptionValue(word, valued string) (flags, rest string, found bool) {
+	if !strings.HasPrefix(word, "-") || strings.HasPrefix(word, "--") {
+		return word, "", false
+	}
+	if i := strings.IndexAny(word, valued); i >= 0 {
+		return word[:i], word[i:], true
+	}
+	return word, "", false
+}
+
+func jqReadsEnvironment(filter string) bool {
+	// An interpolated string runs code, so only filters without one have their strings ignored.
+	if !strings.Contains(filter, `\(`) {
+		filter = reviewerJQString.ReplaceAllString(filter, `""`)
+	}
+	return reviewerJQEnvironment.MatchString(filter)
 }
 
 func escapesDirectory(path string) bool {
