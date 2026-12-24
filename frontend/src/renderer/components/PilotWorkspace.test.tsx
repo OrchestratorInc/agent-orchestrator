@@ -32,6 +32,39 @@ it("lays out prerequisites left to right without duplicating a shared node", () 
 	for (const edge of edges) expect(x(edge.v)).toBeLessThan(x(edge.w));
 });
 
+it("keeps split dependencies at the parent level and shows sibling links inside", () => {
+	const prerequisite = { ...leaf, id: "T-1" };
+	const first = { ...leaf, id: "T-3", parent: "T-2", dependencies: [prerequisite.id] };
+	const second = { ...leaf, id: "T-4", parent: "T-2", dependencies: [first.id] };
+	const parent = { ...leaf, split: true, children: [first, second], dependencies: [prerequisite.id] };
+	const join = { ...leaf, id: "T-5", dependencies: [parent.id] };
+	const graph = dependencyLayout([join, parent, prerequisite]);
+	expect(graph.nodes.map(node => node.task.id)).toEqual(["T-5", "T-2", "T-1"]);
+	expect(graph.edges.map(({ v, w }) => [v, w])).toEqual(expect.arrayContaining([["T-1", "T-2"], ["T-2", "T-5"]]));
+	expect(graph.edges).toHaveLength(2);
+	expect(dependencyLayout(parent.children).edges.map(({ v, w }) => [v, w])).toEqual([["T-3", "T-4"]]);
+});
+
+it("submits a split from the task tree with the selected pull request base", async () => {
+	const task = { ...leaf, parent: null, state: "open", owner: null };
+	mount(true, undefined, "principal", [task]);
+	const change = vi.spyOn(aoBridge.remotes, "changePlan").mockResolvedValue({ task: { ...task, split: true } });
+	fireEvent.click(await screen.findByRole("button", { name: "Split T-2 into subtasks" }));
+	for (const [index, title] of ["Prepare", "Verify"].entries()) {
+		fireEvent.change(screen.getByLabelText("Subtask"), { target: { value: String(index) } });
+		fireEvent.change(screen.getByLabelText("Title"), { target: { value: title } });
+		for (const label of ["Objective", "Inputs", "Implementation", "Deliverables", "Verification"]) {
+			fireEvent.change(screen.getByLabelText(label), { target: { value: "Check the result." } });
+		}
+	}
+	fireEvent.change(screen.getByLabelText("Pull request base"), { target: { value: "@subtask-1" } });
+	fireEvent.click(screen.getByRole("button", { name: "Save split" }));
+	expect(change).toHaveBeenCalledWith(expect.objectContaining({
+		kind: "split", id: task.id, revision: task.revision,
+		tasks: [expect.objectContaining({ title: "Prepare" }), expect.objectContaining({ title: "Verify", stacked_on: "@subtask-1" })],
+	}), PILOT_PROJECT);
+});
+
 it("switches project queues and scopes the chat target and details by project", async () => {
 	const read = vi.spyOn(aoBridge.remotes, "taskTree").mockImplementation(async id => ({
 		actor: "principal", progress: { done: 0, total: 1 }, tasks: [{ ...leaf, title: id!, parent: null }],
