@@ -366,7 +366,8 @@ const FULLSCREEN_FRAME_CLASS = "fixed inset-0 z-overlay flex flex-col bg-backgro
 const INLINE_FRAME_CLASS = "flex h-full min-h-0 flex-col outline-none";
 /** Editors that take Escape themselves. */
 const FULLSCREEN_ESCAPE_OWNERS = "[data-artifact-comment-ui] :is(form, textarea), [data-artifact-note-box], .cm-search, .cm-tooltip-autocomplete";
-const FULLSCREEN_PORTAL_TARGETS = "[data-artifact-comment-ui], [data-radix-popper-content-wrapper], [role='menu'], [role='dialog'], [role='alertdialog'], [data-slot='dialog-overlay']";
+const ARROW_KEY_OWNERS = "input, textarea, select, video, audio, iframe, webview, [contenteditable], .cm-editor, [data-artifact-comment-ui], [data-artifact-note-box], [data-radix-popper-content-wrapper], [role='menu'], [role='menubar'], [role='listbox'], [role='dialog'], [role='alertdialog'], [role='slider'], [role='tablist'], [role='radiogroup'], [role='grid'], [role='tree']";
+const FULLSCREEN_PORTAL_TARGETS ="[data-artifact-comment-ui], [data-radix-popper-content-wrapper], [role='menu'], [role='dialog'], [role='alertdialog'], [data-slot='dialog-overlay']";
 
 function ArtifactViewerFrame({
 	children,
@@ -905,7 +906,25 @@ export function SessionArtifactsView({
 			...(handledRequestKey.current !== undefined ? { requestKey: handledRequestKey.current } : {}),
 		});
 	}, [scrollMemory, uiKey, zoomController]);
+	const stepFullscreenArtifact = useCallback((event: KeyboardEvent) => {
+		if (!fullscreen || editingFile || event.defaultPrevented) return;
+		if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+		if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+		const target = event.target instanceof HTMLElement ? event.target : null;
+		if (target?.isContentEditable) return;
+		const owner = target?.closest(ARROW_KEY_OWNERS);
+		if (owner && owner !== event.currentTarget) return;
+		const count = listedArtifacts.length;
+		const index = listedArtifacts.findIndex((artifact) => artifact.path === selectedPath);
+		if (index < 0 || count < 2) return;
+		event.preventDefault();
+		const next = listedArtifacts[(index + (event.key === "ArrowRight" ? 1 : -1) + count) % count];
+		setEditingPath(null);
+		setHtmlSourcePath(null);
+		setSelectedPath(next.path);
+	}, [editingFile, fullscreen, listedArtifacts, selectedPath]);
 	const onViewerKeyDown = useCallback((event: KeyboardEvent) => {
+		stepFullscreenArtifact(event);
 		const action = zoomShortcut(event, isMacPlatform());
 		if (!action || event.defaultPrevented || !zoomController.hasTarget()) return;
 		// Ahead of the app menu's own zoom, which would scale the whole window.
@@ -913,7 +932,7 @@ export function SessionArtifactsView({
 		// engaged (below); this covers the same keys anywhere else.
 		event.preventDefault();
 		applyZoomShortcut(zoomController, action);
-	}, [zoomController]);
+	}, [stepFullscreenArtifact, zoomController]);
 	// While a viewer that can zoom is under the pointer or holds focus (also
 	// inside a framed page, whose keys never reach this view), main claims
 	// Cmd+=/-/0 ahead of the app menu and sends them here.
