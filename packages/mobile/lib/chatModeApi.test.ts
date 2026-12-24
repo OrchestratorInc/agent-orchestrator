@@ -161,7 +161,7 @@ describe("mobile Chat API boundaries", () => {
 		await expect(createOrchestratorProject(cfg, { name: " PR Reviewer ", color: "violet.listener", objective: "Keep reviews moving.", objectiveTemplate: "pr-reviewer" })).resolves.toBe("p-9");
 		const [url, init] = vi.mocked(fetch).mock.calls[0];
 		expect(String(url)).toMatch(/\/api\/v1\/projects$/);
-		expect(JSON.parse(String(init?.body))).toEqual({ path: "", name: "PR Reviewer", repos: [], config: { identity: { color: "violet.listener", setUp: true, objective: "Keep reviews moving.", objectiveTemplate: "pr-reviewer" } } });
+		expect(JSON.parse(String(init?.body))).toEqual({ path: "", name: "PR Reviewer", repos: [], config: { identity: { name: "PR Reviewer", color: "violet.listener", setUp: true, objective: "Keep reviews moving.", objectiveTemplate: "pr-reviewer" } } });
 	});
 
 	it("treats a repo already in the project as added", async () => {

@@ -3131,11 +3131,13 @@ export const ChatComposer = memo(function ChatComposer({
 				recordSentComposerTokens(boundarySessionId ? sessionTokenScope(boundarySessionId) : messageTokenScope(body), tokens);
 			}
 		}
+		const draftCommand = /^\/(\S+)/.exec(body)?.[1]?.toLowerCase();
+		const handledCommand = Boolean(draftCommand && ownCommandNames.has(draftCommand) && draftCommand !== "compact" && draftCommand !== MODEL_COMMAND);
 		// Canvas comments waiting as tiles go as an artifact comment batch with
 		// what was typed after it, as many as fit; the rest wait for the next
 		// message. A retry already carries the ones it was first sent with.
 		let sentCanvasIds: string[] = [];
-		if (!recoveringDelivery && !savingQueuedEdit && pendingCanvasComments.length > 0) {
+		if (!recoveringDelivery && !savingQueuedEdit && !handledCommand && pendingCanvasComments.length > 0) {
 			const carried = formatCanvasCommentsWithMessage(pendingCanvasComments, canvasFrames, body, LOCAL_CHAT_MESSAGE_BYTES);
 			if (carried) {
 				body = carried.message;
@@ -3198,7 +3200,7 @@ export const ChatComposer = memo(function ChatComposer({
 			const all = [...native, ...heldPayloads];
 			return all.length > 0 ? all : undefined;
 		};
-		const shouldSteer = Boolean(forceSteer && !sendResetContext && !savingQueuedEdit && contextReferences.length === 0 &&
+		const shouldSteer = Boolean(forceSteer && !sendResetContext && !savingQueuedEdit && contextReferences.length === 0 && !handledCommand &&
 			!sendMentions?.some((mention) => mention.kind === "bot"));
 		// The bytes are still here: leave them for the sent message's tiles, which would
 		// otherwise draw empty until they read each file back from the daemon.

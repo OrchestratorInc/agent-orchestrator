@@ -38,6 +38,8 @@ export interface SideChatBackend {
 	watch(sessionId: string, sideId: string, baseUrl: string | undefined, onChange: () => void): SideChatWatch | undefined;
 	/** How often the open side is read again, with and without a live feed. */
 	pollMs(live: boolean): number;
+	/** How often the list is read again while no side chat is open or working; unset reads it as often as ever. */
+	quietListPollMs?: number;
 	create(sessionId: string, body: SideChatCreateRequest): Promise<SideChatResult<{ side: SideChatSide }>>;
 	send(sessionId: string, sideId: string, body: SideChatSendRequest): Promise<SideChatResult<{ turn: SideChatTurn }>>;
 	interrupt(sessionId: string, sideId: string): Promise<SideChatResult<unknown>>;

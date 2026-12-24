@@ -526,6 +526,13 @@ Orchestrator.inc sends structured events in a few broad categories:
   (`enabled` boolean and `source`: `notice_modal` or `settings`) when you
   choose in the one-time notice or change it in Settings. Never a session,
   project, or path
+- Whether the app shows Orchestrator V1 or V2: `orchestrator_mode` (`v1` or
+  `v2`) on the daily `ao.app.active` heartbeat when the daemon can read the
+  setting, and `ao.orchestrators.mode_changed` (`from` and `to`, each `v1` or
+  `v2`, and `source`) when you change it in Settings. `source` is `settings`
+  for turning V2 off, `intro_got_it` or `intro_dismissed` for keeping V2 from
+  its pop-up, and `intro_not_now` (`from` and `to` both `v1`) for turning it
+  on and answering Not now. Never a project, session, or path
 - Coarse geographic location (country, and where available region and city),
   derived by PostHog from the connection's IP address when it receives each
   event. Orchestrator.inc does not resolve or send precise coordinates, and does not store
@@ -831,6 +838,9 @@ product telemetry opt-out discards pending associations before export.
   request arrived; `cli` covers any local client without a browser origin.
 - `kind` (`orchestrator` or `worker`) and `harness` of the included project
   session. Standalone message counts are excluded as noted above.
+- `orchestrator_mode` (`v1` or `v2`), on orchestrator sessions only: the
+  Orchestrator mode saved when the summary is sent, so a summary that spans a
+  mode switch counts under the newer mode.
 
 `ao.usage.browser_tool_switch` is one summary per project session and browser
 tool family, with `project_telemetry_id`, `session_telemetry_id`, `kind`,
@@ -1410,7 +1420,8 @@ above.
   `CHAT_EXCERPT_STALE`, `CHAT_SIDE_UNAVAILABLE`, `CHAT_SIDE_UNSUPPORTED`,
   `CHAT_SIDE_ANCHOR_UNAVAILABLE`, `CHAT_SIDE_INVALID_REQUEST`,
   `CHAT_SIDE_NOT_READY`, `CHAT_SIDE_RECREATE_REQUIRED`, `CHAT_SIDE_CLOSED`,
-  `CHAT_SIDE_IDEMPOTENCY_CONFLICT`, `BOT_MENTIONS_V2_ONLY`,
+  `CHAT_SIDE_IDEMPOTENCY_CONFLICT`, `CHAT_GOAL_INVALID`, `CHAT_GOALS_UNSUPPORTED`,
+  `BOT_MENTIONS_V2_ONLY`,
   `BOT_MENTION_NEEDS_MESSAGE_ID`, `BOT_MENTIONS_ORCHESTRATOR_ONLY`,
   `TOO_MANY_BOT_MENTIONS`, `BOT_MENTION_SELF`, `BOT_REMOVED`, `BOT_PAUSED`,
   `BOT_UNAVAILABLE`, `BOT_MENTIONS_UNSUPPORTED`, `BOT_MENTIONS_USER_ONLY`,
@@ -2943,6 +2954,7 @@ renamed event. Events not listed keep their names.
 | (new) | `ao.renderer.project_placement_shown`, `ao.renderer.project_placement_chosen`, `ao.renderer.project_placement_backed_out`, `ao.renderer.cloud_free_card_shown`, `ao.renderer.cloud_trial_started_from_free` (see "Orchestrator Cloud placement, free hour and plans") |
 | (new) | `ao.projects.click_target_changed` |
 | (new) | `ao.sessions.archive_on_merge_changed` |
+| (new) | `ao.orchestrators.mode_changed` |
 
 
 ## Questions or corrections

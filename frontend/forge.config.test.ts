@@ -468,8 +468,8 @@ describe("packaged authentication callback registration", () => {
 	});
 });
 
-describe("packaged native dependencies", () => {
-	it("keeps the SQLite runtime available to the Vite main bundle", () => {
+describe("packaged Vite bundle", () => {
+	it("ships only the built Vite output without node_modules or source maps", () => {
 		const ignore = config.packagerConfig?.ignore;
 		expect(ignore).toBeTypeOf("function");
 		if (typeof ignore !== "function") return;
@@ -479,10 +479,7 @@ describe("packaged native dependencies", () => {
 		expect(ignore("/.vite/build/main.js.map")).toBe(true);
 		expect(ignore("/.vite/renderer/main_window/assets/index-RzpjvxTk.js.map")).toBe(true);
 		expect(ignore("/.vite/renderer/main_window/assets/index-RzpjvxTk.js")).toBe(false);
-		expect(ignore("/node_modules")).toBe(false);
-		expect(ignore("/node_modules/better-sqlite3/build/Release/better_sqlite3.node")).toBe(false);
-		expect(ignore("/node_modules/bindings/bindings.js")).toBe(false);
-		expect(ignore("/node_modules/file-uri-to-path/index.js")).toBe(false);
+		expect(ignore("/node_modules")).toBe(true);
 		expect(ignore("/node_modules/react/index.js")).toBe(true);
 		expect(ignore("/src/main.ts")).toBe(true);
 		expect(config.hooks?.prePackage).toBeTypeOf("function");
