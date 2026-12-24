@@ -143,6 +143,13 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput) (_ Project,
 	// A concurrent request that reuses these checkouts must not lose them to this one's rollback.
 	m.workspaceCloneMu.Lock()
 	defer m.workspaceCloneMu.Unlock()
+	projects, err := m.store.ListProjects(ctx)
+	if err != nil {
+		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+	}
+	if err := m.refuseRegisteredPath(ctx, root, defaultProjectID(root), projects); err != nil {
+		return Project{}, err
+	}
 	expected := map[string]bool{".git": true, ".gitignore": true}
 	destinations := make([]CloneDestination, 0, len(in.WorkspaceRemoteURLs)+1)
 	for _, remoteURL := range append([]string{in.RemoteURL}, in.WorkspaceRemoteURLs...) {

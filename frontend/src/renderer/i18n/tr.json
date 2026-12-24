@@ -7578,7 +7578,7 @@
 	"settings.harness.standalone.lastUsed": "Son kullanılan",
 	"settings.harness.standalone.model": "Model",
 	"move.originAuthOnHost": "Origin, {{host}} üzerindeki Git kimlik bilgilerini reddetti. Depoyu {{host}} üzerinde fetch ve push edebildiğinizi kontrol edip yeniden deneyin.",
-	"move.unpushedSessionBranch": "Oturumun {{branch}} dalında GitHub'da olmayan commit'ler var ve bu dal şu anda seçili değil; taşıma bunları geride bırakır. Bu dala geri dönün veya dalı push edin, sonra yeniden deneyin.",
+	"move.unpushedBranch": "{{branch}} dalında GitHub'da olmayan commit'ler var ve bu dal şu anda seçili değil; taşıma bunları geride bırakır. Bu dala geçin veya dalı push edin, sonra yeniden deneyin.",
 	"move.hostNoAnswer": "{{host}} yanıt vermedi, bu yüzden sonuç bilinmiyor. Yeniden denemeden önce oturumu kontrol edin.",
 	"bots.working.you": "Seni bekliyor",
 	"bots.setup.hello": "Merhaba, ben {{name}}.",

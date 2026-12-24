@@ -7868,7 +7868,7 @@
 	"bots.setup.hello": "Hola, soy {{name}}.",
 	"bots.setup.clone.hostCredentialsHint": "Los repositorios privados usan las credenciales de Git ya configuradas en {{host}}.",
 	"move.originAuthOnHost": "Origin rechazó las credenciales de Git de {{host}}. Comprueba que puedes hacer fetch y push del repositorio en {{host}} y vuelve a intentarlo.",
-	"move.unpushedSessionBranch": "La rama de la sesión, {{branch}}, tiene commits que no están en GitHub y no está activa, así que el traslado los dejaría atrás. Vuelve a ella o haz push de la rama y vuelve a intentarlo.",
+	"move.unpushedBranch": "La rama {{branch}} tiene commits que no están en GitHub y no está activa, así que el traslado los dejaría atrás. Cambia a ella o haz push de la rama y vuelve a intentarlo.",
 	"move.hostNoAnswer": "{{host}} no respondió, así que el resultado es desconocido. Revisa la sesión antes de volver a intentarlo.",
 	"artifactComments.deleteThreadTitle": "¿Eliminar este hilo?",
 	"artifactComments.deleteThreadDescription_one": "También se eliminará su {{count}} respuesta. No se puede deshacer.",

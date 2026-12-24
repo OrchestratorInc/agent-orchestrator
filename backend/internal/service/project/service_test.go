@@ -365,6 +365,16 @@ func TestManager_CloneSeveralRepositoriesIntoOneWorkspace(t *testing.T) {
 		t.Fatalf("project = %+v", proj)
 	}
 
+	gitRepoWithCommit(t, filepath.Join(sources, "docs"))
+	more := in
+	more.WorkspaceRemoteURLs = []string{remote("web"), remote("docs")}
+	if _, err := m.Clone(ctx, more); err == nil || !strings.Contains(err.Error(), "already registered") {
+		t.Fatalf("clone over a registered workspace = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(parent, "shop", "docs")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused clone left docs in the registered workspace: %v", err)
+	}
+
 	other := filepath.Join(parent, "mine")
 	if err := os.MkdirAll(other, 0o755); err != nil {
 		t.Fatal(err)

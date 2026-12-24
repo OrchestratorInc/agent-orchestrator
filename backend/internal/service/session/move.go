@@ -728,7 +728,7 @@ func moveAPIError(err error) error {
 	}
 	var unpushed *sessionmove.UnpushedBranchError
 	if errors.As(err, &unpushed) {
-		return apierr.Conflict("MOVE_WRONG_BRANCH", fmt.Sprintf("The session's branch %s has commits that are not on origin, and it is not checked out, so the move would leave them behind. Switch back to it or push it, then try again.", unpushed.Branch),
+		return apierr.Conflict("MOVE_WRONG_BRANCH", fmt.Sprintf("The branch %s has commits that are not on origin, and it is not checked out, so the move would leave them behind. Switch to it or push it, then try again.", unpushed.Branch),
 			map[string]any{"branch": unpushed.Branch})
 	}
 	for _, c := range []struct {

@@ -202,6 +202,15 @@ func (c *computer) pushTopic(repo, branch string) {
 	moveGit(c.t, c.dir(repo), "push", "-q", "origin", branch)
 }
 
+func moveOnDefaultOfDocs(c *computer, origins string) {
+	c.t.Helper()
+	docs := filepath.Join(origins, "docs.git")
+	moveGit(c.t, docs, "branch", "develop", "main")
+	moveGit(c.t, docs, "symbolic-ref", "HEAD", "refs/heads/develop")
+	moveGit(c.t, c.dir("web"), "stash", "-q", "-u")
+	c.pushTopic("api", "develop")
+}
+
 func (c *computer) dropRepo(name string) {
 	c.repos = slices.DeleteFunc(slices.Clone(c.repos), func(repo domain.WorkspaceRepoRecord) bool { return repo.Name == name })
 	c.svc = NewWithDeps(Deps{Manager: c.fc, Store: workspaceStore{moveStore{fakeStore: c.st}, c.repos}})
@@ -310,14 +319,14 @@ func TestMoveOfSeveralRepositoriesIsAllOrNothing(t *testing.T) {
 			commitMoved(c, "docs")
 			moveGit(c.t, filepath.Join(c.root, "docs"), "switch", "-q", "--detach")
 			moveGit(c.t, c.dir("docs"), "switch", "-q", "main")
-		}, "MOVE_WRONG_BRANCH", "acme/docs: The session's branch ao/work"},
+		}, "MOVE_WRONG_BRANCH", "acme/docs: The branch ao/work"},
 		"commits left on the session's branch, detached": {func(c *computer, _ string) {
 			commitMoved(c, "docs")
 			moveGit(c.t, c.dir("docs"), "switch", "-q", "--detach", "origin/main")
-		}, "MOVE_WRONG_BRANCH", "acme/docs: The session's branch ao/work"},
+		}, "MOVE_WRONG_BRANCH", "acme/docs: The branch ao/work"},
 		"commits left on the main repository's session branch": {func(c *computer, _ string) {
 			moveGit(c.t, c.dir("api"), "switch", "-q", "--detach", "origin/main")
-		}, "MOVE_WRONG_BRANCH", "acme/api: The session's branch ao/work"},
+		}, "MOVE_WRONG_BRANCH", "acme/api: The branch ao/work"},
 		"commits left in a repository the project no longer has": {func(c *computer, _ string) {
 			commitMoved(c, "web")
 			moveGit(c.t, c.dir("web"), "switch", "-q", "--detach", "origin/main")
@@ -341,6 +350,19 @@ func TestMoveOfSeveralRepositoriesIsAllOrNothing(t *testing.T) {
 			moveGit(c.t, c.dir("docs"), "push", "-q", "origin", movedBranch)
 			moveGit(c.t, c.dir("docs"), "switch", "-q", "--detach", "origin/main")
 		}, "MOVE_REMOTE_AHEAD", "acme/docs"},
+		"commits left on the branch another repository moves on": {func(c *computer, _ string) {
+			moveGit(c.t, c.dir("web"), "switch", "-q", "-c", "fix/login")
+			commitMoved(c, "web")
+			moveGit(c.t, c.dir("web"), "switch", "-q", movedBranch)
+			c.pushTopic("api", "fix/login")
+		}, "MOVE_WRONG_BRANCH", "other/web: The branch fix/login"},
+		"another repository moves on this one's default branch": {func(c *computer, origins string) {
+			moveOnDefaultOfDocs(c, origins)
+		}, "MOVE_DEFAULT_BRANCH", "acme/docs: "},
+		"another repository moves on the default branch of one not checked out": {func(c *computer, origins string) {
+			moveOnDefaultOfDocs(c, origins)
+			c.st.worktrees[c.session] = slices.DeleteFunc(c.st.worktrees[c.session], func(row domain.SessionWorktreeRecord) bool { return row.RepoName == "docs" })
+		}, "MOVE_DEFAULT_BRANCH", "acme/docs: "},
 		"origin has other commits": {func(c *computer, origins string) {
 			web := filepath.Join(origins, "web.git")
 			other := moveGit(c.t, web, "commit-tree", "-m", "theirs", "main^{tree}")
