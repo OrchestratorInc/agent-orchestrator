@@ -19,6 +19,7 @@ type devServerProvider struct {
 	*fakeProvider
 	onSet    func()
 	onLaunch func()
+	onClear  func()
 	setErr   error
 	clearErr error
 }
@@ -39,6 +40,9 @@ func (p *devServerProvider) SetDevServer(_ context.Context, d ports.DeviceInfo, 
 
 func (p *devServerProvider) ClearDevServer(_ context.Context, d ports.DeviceInfo, app string, port int) error {
 	p.note(fmt.Sprintf("clear:%s:%s:%d", d.ID, app, port))
+	if p.onClear != nil {
+		p.onClear()
+	}
 	return p.clearErr
 }
 
@@ -254,6 +258,33 @@ func TestADeviceGivenBackForgetsTheDevServer(t *testing.T) {
 		}
 		if err := launch(); err != nil || len(loadDevServers(dir)) != 1 {
 			t.Fatalf("launch = %v, saved %v", err, loadDevServers(dir))
+		}
+	})
+	t.Run("its record cannot be saved until clearing has failed", func(t *testing.T) {
+		p, dir := oneIPhone(), t.TempDir()
+		svc := devServerService(t, p, dir, nil)
+		if _, err := svc.Open(ctx, "s-1", OpenRequest{}); err != nil {
+			t.Fatal(err)
+		}
+		p.onSet = func() {
+			if err := svc.Close(ctx, "s-1", "", false); err != nil {
+				t.Error(err)
+			}
+			if err := errors.Join(os.RemoveAll(devServersPath(dir)), os.MkdirAll(filepath.Join(devServersPath(dir), "in the way"), 0o750)); err != nil {
+				t.Error(err)
+			}
+			p.clearErr = errors.New("simulator is busy")
+			p.onClear = func() {
+				if err := os.RemoveAll(devServersPath(dir)); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		if _, err := svc.Launch(ctx, "s-1", "", LaunchRequest{AppID: "com.example", DevServerPort: 8090}); apiCode(err) != "NO_DEVICE_LEASE" {
+			t.Fatalf("err = %v, want NO_DEVICE_LEASE", err)
+		}
+		if saved := loadDevServers(dir); len(saved) != 1 {
+			t.Fatalf("saved %v, want the address that is still set", saved)
 		}
 	})
 	t.Run("before the address is set", func(t *testing.T) {

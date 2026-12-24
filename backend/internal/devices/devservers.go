@@ -109,14 +109,20 @@ func (s *Service) launchOnDevServer(ctx context.Context, l Lease, req LaunchRequ
 		silent = !devServerAnswers(ctx, req.DevServerPort)
 		err = s.launchApp(ctx, l, req.AppID)
 	}
+	var unsaved error
 	s.mu.Lock()
 	if held = s.holdsLocked(l); !held {
 		// Even a failed one may have forwarded the port.
-		_ = s.recordDevServerLocked(key, server)
+		unsaved = s.recordDevServerLocked(key, server)
 	}
 	s.mu.Unlock()
 	if !held {
 		s.clearDevServers(ctx, l.Device, "")
+		if unsaved != nil {
+			s.mu.Lock()
+			_ = s.saveDevServersLocked()
+			s.mu.Unlock()
+		}
 		return false, errNoLease(l.Device.Platform)
 	}
 	return silent, err
