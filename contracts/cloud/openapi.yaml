@@ -8110,7 +8110,8 @@ paths:
         every turn after it stay on their branch, which getChatBranches still
         lists; the new branch is shown (chat.branch_activated, then the
         edited message as chat.user_message with payload.editOfTurnId). The
-        edited message keeps the original's files and settings. The agent
+        edited message keeps the original's files and settings, and still
+        counts as one sent with quotesOthers or quotedCommandRunId. The agent
         starts a new conversation for it, given the turns before the edited
         message as a record, so it remembers what the branch shows and
         nothing after it. Only the message's author may edit it (403
