@@ -100,9 +100,10 @@ func literalTextSpans(page string) []textSpan {
 		switch string(name) {
 		case "svg":
 			literal = false
-			if kind == nethtml.StartTagToken {
+			switch kind {
+			case nethtml.StartTagToken:
 				svgDepth++
-			} else if kind == nethtml.EndTagToken {
+			case nethtml.EndTagToken:
 				svgDepth = max(0, svgDepth-1)
 			}
 		case "script", "style":
