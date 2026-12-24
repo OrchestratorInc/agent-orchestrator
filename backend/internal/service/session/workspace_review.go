@@ -448,7 +448,7 @@ func (s *Service) GetWorkspaceFileRevision(ctx context.Context, id domain.Sessio
 	var size int64
 	var exists, truncated bool
 	if fastWorktree {
-		data, size, exists, truncated, err = readWorktreeRevision(target.root, target.rel)
+		data, size, exists, truncated, err = readWorktreeRevision(ctx, target.root, target.rel)
 	} else {
 		data, size, exists, truncated, err = workspaceRevisionBytes(ctx, target, resolvedScope, side)
 	}
@@ -484,7 +484,7 @@ func workspaceRevisionBytes(ctx context.Context, target workspaceFileTarget, sco
 		if side == WorkspaceBlobBefore {
 			return nil, 0, false, false, nil
 		}
-		return readWorktreeRevision(target.root, target.rel)
+		return readWorktreeRevision(ctx, target.root, target.rel)
 	}
 	status, previous, err := scopedWorkspaceFileStatus(ctx, target, scope)
 	if err != nil {
@@ -513,13 +513,13 @@ func workspaceRevisionBytes(ctx context.Context, target workspaceFileTarget, sco
 		if side == WorkspaceBlobBefore {
 			spec = ":" + beforePath
 		} else {
-			return readWorktreeRevision(target.root, target.rel)
+			return readWorktreeRevision(ctx, target.root, target.rel)
 		}
 	case WorkspaceDiffUncommitted:
 		if side == WorkspaceBlobBefore {
 			spec = "HEAD:" + beforePath
 		} else {
-			return readWorktreeRevision(target.root, target.rel)
+			return readWorktreeRevision(ctx, target.root, target.rel)
 		}
 	case WorkspaceDiffCommitted:
 		if side == WorkspaceBlobBefore {
@@ -531,12 +531,12 @@ func workspaceRevisionBytes(ctx context.Context, target workspaceFileTarget, sco
 		if side == WorkspaceBlobBefore {
 			return nil, 0, false, false, nil
 		}
-		return readWorktreeRevision(target.root, target.rel)
+		return readWorktreeRevision(ctx, target.root, target.rel)
 	default:
 		if side == WorkspaceBlobBefore {
 			spec = target.compare.gitBase() + ":" + beforePath
 		} else {
-			return readWorktreeRevision(target.root, target.rel)
+			return readWorktreeRevision(ctx, target.root, target.rel)
 		}
 	}
 	return readGitRevision(ctx, target.root, spec)
@@ -581,12 +581,17 @@ func scopedWorkspaceFileStatus(ctx context.Context, target workspaceFileTarget, 
 	return status, previous[target.rel], nil
 }
 
-func readWorktreeRevision(root, rel string) ([]byte, int64, bool, bool, error) {
+func readWorktreeRevision(ctx context.Context, root, rel string) ([]byte, int64, bool, bool, error) {
 	file, info, err := confinedWorkspaceFile(root, rel)
 	if err != nil {
 		var apiError *apierr.Error
 		if errors.As(err, &apiError) && apiError.Code == "WORKSPACE_FILE_NOT_FOUND" {
 			return nil, 0, false, false, nil
+		}
+		if errors.As(err, &apiError) && apiError.Code == "WORKSPACE_PATH_IS_DIRECTORY" {
+			if data, ok := worktreeGitlinkRevision(ctx, root, rel); ok {
+				return data, int64(len(data)), true, false, nil
+			}
 		}
 		return nil, 0, false, false, err
 	}
@@ -633,24 +638,47 @@ func readGitRevision(ctx context.Context, root, spec string) ([]byte, int64, boo
 }
 
 // gitlinkRevision is Git's own "Subproject commit <id>" diff text when spec's
-// exact tree entry is a submodule gitlink. The ID comes from the parent tree,
-// so the submodule's commit never has to be fetched or read as a blob.
+// exact tree or index entry is a submodule gitlink. The ID comes from the parent
+// repository, so the submodule's commit never has to be fetched or read as a blob.
 func gitlinkRevision(ctx context.Context, root, spec string) ([]byte, bool) {
 	rev, path, _ := strings.Cut(spec, ":")
-	if rev == "" || path == "" {
-		return nil, false
-	}
-	out, err := gitWorkspaceOutput(ctx, root, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", rev, "--", path)
-	if err != nil {
+	if path == "" {
 		return nil, false
 	}
 	// <mode> SP <type> SP <object> TAB <path> NUL
-	meta, entry, ok := strings.Cut(strings.TrimSuffix(out, "\x00"), "\t")
-	fields := strings.Fields(meta)
-	if !ok || entry != path || len(fields) != 3 || fields[1] != "commit" {
+	args := []string{"--literal-pathspecs", "ls-tree", "-z", "--full-tree", rev, "--", path}
+	object := 2
+	if rev == "" {
+		// <mode> SP <object> SP <stage> TAB <path> NUL
+		args = []string{"--literal-pathspecs", "ls-files", "-s", "-z", "--full-name", "--", path}
+		object = 1
+	}
+	out, err := gitWorkspaceOutput(ctx, root, args...)
+	if err != nil {
 		return nil, false
 	}
-	return []byte("Subproject commit " + fields[2] + "\n"), true
+	meta, entry, ok := strings.Cut(strings.TrimSuffix(out, "\x00"), "\t")
+	fields := strings.Fields(meta)
+	if !ok || entry != path || len(fields) != 3 || fields[0] != "160000" || (rev == "" && fields[2] != "0") {
+		return nil, false
+	}
+	return []byte("Subproject commit " + fields[object] + "\n"), true
+}
+
+// worktreeGitlinkRevision is the pointer a checked-out submodule is at, as
+// git diff prints it. A submodule with no diff, or that is not checked out, is
+// at its index entry.
+func worktreeGitlinkRevision(ctx context.Context, root, rel string) ([]byte, bool) {
+	out, err := gitWorkspaceOutput(ctx, root, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-color", "--submodule=short", "--", rel)
+	if err != nil {
+		return nil, false
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "+Subproject commit ") {
+			return []byte(line[1:] + "\n"), true
+		}
+	}
+	return gitlinkRevision(ctx, root, ":"+rel)
 }
 
 // SearchWorkspaceFiles performs a bounded case-insensitive path search over

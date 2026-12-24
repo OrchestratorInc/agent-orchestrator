@@ -635,6 +635,46 @@ func TestUncommittedRevisionSides(t *testing.T) {
 	}
 }
 
+func TestScopedRevisionSidesShowSubmodulePointers(t *testing.T) {
+	sub := newWorkspaceRepo(t)
+	oldLink := gitHead(t, sub)
+	runGit(t, sub, "commit", "--allow-empty", "-m", "staged")
+	stagedLink := gitHead(t, sub)
+	runGit(t, sub, "commit", "--allow-empty", "-m", "checked out")
+	worktreeLink := gitHead(t, sub)
+
+	repo := newWorkspaceRepo(t)
+	runGit(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", sub, "sub")
+	link := func(id string) { runGit(t, repo, "update-index", "--cacheinfo", "160000,"+id+",sub") }
+	link(oldLink)
+	runGit(t, repo, "commit", "-m", "submodule")
+	link(stagedLink)
+
+	st := newFakeStore()
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: repo}}
+	svc := &Service{store: st}
+	pointer := func(id string) string { return "Subproject commit " + id + "\n" }
+	assertSides := func(scope WorkspaceDiffScope, before, after string) {
+		t.Helper()
+		for side, want := range map[WorkspaceFileBlobSide]string{WorkspaceBlobBefore: before, WorkspaceBlobAfter: after} {
+			got, err := svc.GetWorkspaceFileRevision(context.Background(), "ao-1", "sub", scope, side, "", "")
+			if err != nil || !got.Exists || got.Content != want {
+				t.Fatalf("%s %s = %#v, %v; want %q", scope, side, got, err, want)
+			}
+		}
+	}
+
+	assertSides(WorkspaceDiffStaged, pointer(oldLink), pointer(stagedLink))
+	assertSides(WorkspaceDiffUnstaged, pointer(stagedLink), pointer(worktreeLink))
+	assertSides(WorkspaceDiffUncommitted, pointer(oldLink), pointer(worktreeLink))
+
+	writeWorkspaceFile(t, filepath.Join(repo, "sub"), "README.md", "edited\n")
+	assertSides(WorkspaceDiffUnstaged, pointer(stagedLink), "Subproject commit "+worktreeLink+"-dirty\n")
+
+	runGit(t, repo, "submodule", "deinit", "--force", "sub")
+	assertSides(WorkspaceDiffUncommitted, pointer(oldLink), pointer(stagedLink))
+}
+
 func TestWorkspaceProjectManifestListsUncommittedPerRepository(t *testing.T) {
 	root := newWorkspaceRepo(t)
 	rootBase := strings.TrimSpace(runGit(t, root, "rev-parse", "HEAD"))
