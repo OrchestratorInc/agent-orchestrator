@@ -4077,7 +4077,11 @@ export function CloudSessionChatSurface({
 		enabled: offering.features.includes(COMMAND_RUNS_FEATURE),
 		sendToAgent: readOnly || session.isTerminated === true || lease.locked || newWorkDisabled || controllerTransitioning
 			? undefined
-			: (text) => send.mutateAsync({ sessionId: session.id, orgId: cloud?.orgId, text, clientMessageId: crypto.randomUUID() }),
+			: (text) => {
+				const clientMessageId = crypto.randomUUID();
+				showSend({ clientMessageId, kind: "message", payload: { text } });
+				return send.mutateAsync({ sessionId: session.id, orgId: cloud?.orgId, text, clientMessageId });
+			},
 	});
 	const failedCommand =
 		shareSettings.error instanceof Error
