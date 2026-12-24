@@ -18,7 +18,7 @@ func TestUpdateFindingInboxSavesWhatChanged(t *testing.T) {
 		ID: "fnd_1", Source: "prs",
 		Report: orchestratorfindings.Report{Key: "acme/web#1:x", Kinds: []string{"pr.conflict", "pr.inactive"}, Title: "Title", Detail: "Detail",
 			Severity: orchestratorfindings.High, URL: "https://github.com/acme/web/pull/1", Action: "Do it", Facts: []string{"a"}},
-		Status: orchestratorfindings.Dismissed, WorkerID: "acme-2", FirstSeenAt: at, LastSeenAt: at.Add(time.Hour), TimesSeen: 3, ProposedAt: at,
+		Status: orchestratorfindings.Dismissed, WorkerID: "acme-2", WorkerHost: "cloud", FirstSeenAt: at, LastSeenAt: at.Add(time.Hour), TimesSeen: 3, ProposedAt: at,
 		ClosedAt: at.Add(2 * time.Hour), ClosedBy: "user", ClosedReason: "No",
 	}
 	bare := orchestratorfindings.Finding{ID: "fnd_2", Source: "orchestrator",

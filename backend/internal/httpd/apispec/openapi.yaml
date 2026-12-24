@@ -24415,6 +24415,10 @@ components:
       type: object
     AcceptFindingRequest:
       properties:
+        workerHost:
+          description: 'Where the worker runs, if not here: cloud, or the computer''s
+            name. The worker is then not looked up.'
+          type: string
         workerId:
           type: string
       required:
@@ -33031,6 +33035,10 @@ components:
         url:
           description: Link to the evidence.
           type: string
+        workerHost:
+          description: 'Where that session runs, if not here: cloud, or the computer''s
+            name.'
+          type: string
         workerId:
           description: Session that works on it.
           type: string
@@ -33109,6 +33117,10 @@ components:
           type: string
         url:
           description: Link to the evidence.
+          type: string
+        workerHost:
+          description: 'Where that session runs, if not here: cloud, or the computer''s
+            name.'
           type: string
         workerId:
           description: Session that works on it.
@@ -37461,6 +37473,10 @@ components:
           type: string
         url:
           description: Link to the evidence.
+          type: string
+        workerHost:
+          description: 'Where that session runs, if not here: cloud, or the computer''s
+            name.'
           type: string
         workerId:
           description: Session that works on it.

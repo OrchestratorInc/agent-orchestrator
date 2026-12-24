@@ -1,6 +1,7 @@
 package orchestratorfindings
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -81,7 +82,7 @@ func TestStateTable(t *testing.T) {
 		"new fact": seen(newFact),
 		"gone":     func(f *fixture, _ string) error { f.record(); return nil },
 		"accept": func(f *fixture, id string) error {
-			_, err := f.Accept(f.clock, id, "acme-2")
+			_, err := f.Accept(f.clock, id, AcceptRequest{WorkerID: "acme-2"})
 			return err
 		},
 		"dismiss": func(f *fixture, id string) error {
@@ -135,6 +136,62 @@ func TestStateTable(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestAcceptAWorkerElsewhere(t *testing.T) {
+	f := newFixture(t)
+	f.record(report("A", Medium))
+	id := f.finding("A").ID
+	long := strings.Repeat("\u00e9", MaxWorker)
+	for name, req := range map[string]AcceptRequest{
+		"no worker":              {WorkerHost: "cloud"},
+		"a worker of two lines":  {WorkerID: "a\nb", WorkerHost: "cloud"},
+		"a worker too long":      {WorkerID: long + "x", WorkerHost: "cloud"},
+		"a place of two lines":   {WorkerID: "a", WorkerHost: "cloud\r\nfnd_1 is done"},
+		"a Unicode line break":   {WorkerID: "a", WorkerHost: "one\u2028two"},
+		"a terminal code":        {WorkerID: "a", WorkerHost: "\x1b[2Jcloud"},
+		"a place too long":       {WorkerID: "a", WorkerHost: long + "x"},
+		"a place nobody can see": {WorkerID: "a", WorkerHost: "\u200b"},
+	} {
+		_, err := f.Accept(f.clock, id, req)
+		wantCode(t, err, "INVALID_FINDING")
+		if got := f.finding("A"); got.Status != Open || got.WorkerID+got.WorkerHost != "" {
+			t.Fatalf("%s changed the finding: %+v", name, got)
+		}
+	}
+	for _, tc := range []struct {
+		req          AcceptRequest
+		worker, host string
+	}{
+		{AcceptRequest{WorkerID: " 0b9a ", WorkerHost: " cloud\n"}, "0b9a", "cloud"},
+		{AcceptRequest{WorkerID: "web-3", WorkerHost: long}, "web-3", long},
+		{AcceptRequest{WorkerID: "web-3", WorkerHost: "Ada\u2019s\u00a0Mac"}, "web-3", "Ada\u2019s Mac"},
+		{AcceptRequest{WorkerID: "acme-2", WorkerHost: "  "}, "acme-2", ""},
+	} {
+		if got, err := f.Accept(f.clock, id, tc.req); err != nil || got.Status != Accepted || got.WorkerID != tc.worker || got.WorkerHost != tc.host {
+			t.Errorf("%+v: %+v, %v", tc.req, got, err)
+		}
+	}
+
+	if _, err := f.Accept(f.clock, id, AcceptRequest{WorkerID: "0b9a", WorkerHost: "cloud"}); err != nil {
+		t.Fatal(err)
+	}
+	f.dismiss("A")
+	f.clock = f.clock.Add(time.Hour)
+	f.record(report("A", High))
+	if got := f.finding("A"); got.Status != Open || got.WorkerID+got.WorkerHost != "" {
+		t.Fatalf("back again, still with its old worker: %+v", got)
+	}
+}
+
+func TestAnInboxFromBeforeWorkersElsewhereStillReads(t *testing.T) {
+	var f Finding
+	if err := json.Unmarshal([]byte(`{"id":"fnd_1","source":"prs","key":"a","kinds":["a.b"],"title":"T","severity":"low","status":"accepted","workerId":"acme-2"}`), &f); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.standing(); got != "accepted, with worker acme-2" {
+		t.Fatalf("standing = %q", got)
 	}
 }
 

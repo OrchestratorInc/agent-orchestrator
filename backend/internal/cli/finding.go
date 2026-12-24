@@ -131,21 +131,24 @@ func newFindingCommand(ctx *commandContext) *cobra.Command {
 		return f.WriteChange(cmd.OutOrStdout())
 	}
 
-	var worker string
+	var acceptance orchestratorfindings.AcceptRequest
 	var acceptJSON bool
 	accept := &cobra.Command{
-		Use:     "accept <id> --worker <session>",
-		Short:   "Record that the user said yes and a worker started on it",
-		Example: `  ao finding accept fnd_1a2b3c4d5e6f --worker ao-12`,
-		Args:    usageArgs(cobra.ExactArgs(1)),
+		Use:   "accept <id> --worker <session> [--worker-host <name>]",
+		Short: "Record that the user said yes and a worker started on it",
+		Example: `  ao finding accept fnd_1a2b3c4d5e6f --worker ao-12
+  ao finding accept fnd_1a2b3c4d5e6f --worker 0b9a6c1e-2f4d-4c8a-9e7b-5d3f1a2c4e6b --worker-host cloud`,
+		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if strings.TrimSpace(worker) == "" {
+			acceptance.WorkerID = strings.TrimSpace(acceptance.WorkerID)
+			if acceptance.WorkerID == "" {
 				return usageError{errors.New("usage: --worker is required: start the work first, then pass its session id")}
 			}
-			return decide(cmd, args[0], "accept", orchestratorfindings.AcceptRequest{WorkerID: strings.TrimSpace(worker)}, acceptJSON)
+			return decide(cmd, args[0], "accept", acceptance, acceptJSON)
 		},
 	}
-	accept.Flags().StringVar(&worker, "worker", "", "Session id of the worker on it (required)")
+	accept.Flags().StringVar(&acceptance.WorkerID, "worker", "", "Session id of the worker on it (required)")
+	accept.Flags().StringVar(&acceptance.WorkerHost, "worker-host", "", "Where the worker runs, if not here: cloud, or the computer's name")
 	ctx.bindJSON(accept, &acceptJSON)
 
 	var dismissReason string

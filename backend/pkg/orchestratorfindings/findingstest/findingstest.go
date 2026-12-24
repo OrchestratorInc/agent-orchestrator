@@ -39,6 +39,7 @@ type step struct {
 	}
 	Add             *orchestratorfindings.AddRequest
 	Accept, Worker  string
+	WorkerHost      string
 	Dismiss, Reason string
 	Done            string
 	Show            string
@@ -147,7 +148,7 @@ func (s step) run(b *orchestratorfindings.Inbox, now time.Time, w io.Writer) err
 		f, err := b.Add(now, *s.Add)
 		return changed(f, err)
 	case s.Accept != "":
-		f, err := b.Accept(now, id(s.Accept), s.Worker)
+		f, err := b.Accept(now, id(s.Accept), orchestratorfindings.AcceptRequest{WorkerID: s.Worker, WorkerHost: s.WorkerHost})
 		return changed(f, err)
 	case s.Dismiss != "":
 		d, err := b.Dismiss(now, id(s.Dismiss), "user", s.Reason)

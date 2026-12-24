@@ -29,6 +29,8 @@ const (
 	MaxURL    = 500
 	MaxKinds  = 8
 	MaxFacts  = 200
+	// MaxWorker is for the session id of a worker elsewhere and the name of where it runs.
+	MaxWorker = 100
 )
 
 // Severity ranks a finding.
@@ -153,6 +155,18 @@ func CleanText(s string, limit int) string {
 	return s
 }
 
+// oneLine cleans a name that a caller gives, and refuses one that is not a single line instead of cutting it. what names
+// it in the refusal.
+func oneLine(what, s string) (string, error) {
+	s = strings.TrimSpace(s)
+	breaks := func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }
+	clean := CleanText(s, MaxWorker)
+	if clean == "" || utf8.RuneCountInString(s) > MaxWorker || strings.ContainsFunc(s, breaks) {
+		return "", invalid(fmt.Sprintf("%s must be one line of 1 to %d characters", what, MaxWorker))
+	}
+	return clean, nil
+}
+
 func visibleRune(r rune) rune {
 	switch {
 	case unicode.IsControl(r) || unicode.IsSpace(r):
@@ -215,6 +229,7 @@ type Finding struct {
 	Status     Status     `json:"status" description:"open, held, accepted, dismissed or done."`
 	HeldReason HeldReason `json:"heldReason,omitempty" description:"daily_limit, open_limit or observed."`
 	WorkerID   string     `json:"workerId,omitempty" description:"Session that works on it."`
+	WorkerHost string     `json:"workerHost,omitempty" description:"Where that session runs, if not here: cloud, or the computer's name."`
 	// FirstSeenAt and LastSeenAt are when a look at the project started that saw it.
 	FirstSeenAt time.Time `json:"firstSeenAt"`
 	LastSeenAt  time.Time `json:"lastSeenAt"`
@@ -270,7 +285,8 @@ var (
 	ErrNotOrchestrator = &Error{Status: http.StatusForbidden, Code: "FINDING_ORCHESTRATOR_REQUIRED",
 		Message: "Only the project's own orchestrator, or the user, can decide on a finding. Report what you found instead"}
 	ErrUnknownWorker = &Error{Status: http.StatusNotFound, Code: "FINDING_WORKER_NOT_FOUND",
-		Message: "No worker with that id in this project. Start the work first, then pass its session id"}
+		Message: "No worker with that id in this project. Start the work first, then pass its session id. " +
+			"For a worker on another computer or in Cloud add --worker-host <name>"}
 )
 
 func invalid(message string) *Error {

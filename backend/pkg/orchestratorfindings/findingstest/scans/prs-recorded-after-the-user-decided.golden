@@ -6,7 +6,7 @@ fnd_1  high  pr.ready_to_merge  dismissed: Not before the release
   https://github.com/acme/web/pull/1
   Next: Ask the user whether to merge it.
 
-fnd_2  medium  pr.checks_failing  accepted, with worker web-12
+fnd_2  medium  pr.checks_failing  accepted, with worker web-12 on Studio
   acme/web#2 "Taken on": 1 failing check
   Failing: unit tests.
   https://github.com/acme/web/pull/2
@@ -55,7 +55,8 @@ Recorded: 0 new, 1 back again, 0 closed because they are gone. See ao finding li
       "action": "Have the worker on this pull request fix the checks, or start one on it.",
       "id": "fnd_2",
       "status": "accepted",
-      "workerId": "web-12"
+      "workerId": "web-12",
+      "workerHost": "Studio"
     },
     {
       "key": "acme/web#3",

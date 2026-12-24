@@ -70,6 +70,15 @@ func TestFindingCommands(t *testing.T) {
 	}
 
 	must([]string{"accepted, with worker " + string(worker.ID)}, "finding", "accept", ids[0], "--worker", string(worker.ID))
+	if _, err := run("finding", "accept", ids[0], "--worker", "0b9a"); err == nil || !strings.Contains(err.Error(), "--worker-host <name>") {
+		t.Fatalf("a worker this daemon does not know: %v", err)
+	}
+	if _, err := run("finding", "accept", ids[0], "--worker", "0b9a", "--host", "cloud"); err == nil || !strings.Contains(err.Error(), "unknown flag: --host") {
+		t.Fatalf("--host, which would ask another machine: %v", err)
+	}
+	must([]string{"accepted, with worker 0b9a on cloud"}, "finding", "accept", ids[0], "--worker", " 0b9a ", "--worker-host", "cloud")
+	must([]string{"accepted, with worker 0b9a on cloud"}, "finding", "list", "--status", "accepted")
+	must([]string{`"workerHost": "cloud"`}, "finding", "show", ids[0], "--json")
 	must([]string{"dismissed: Keep it"}, "finding", "dismiss", ids[1], "--reason", "Keep it")
 	must([]string{"from now on such findings are recorded, not proposed", "ao finding kinds --propose pr.inactive"}, "finding", "dismiss", ids[2], "--reason", "No")
 	must([]string{"done: Fixed"}, "finding", "done", ids[3])
