@@ -265,6 +265,18 @@ func TestOrchestratorIdentityRoundTripsAndNamesStayUnique(t *testing.T) {
 	if _, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Objective: ptr("Keep CI green.")}); err != nil {
 		t.Fatal(err)
 	}
+	// The same words taking a ready objective get its morning brief in place of the daily check.
+	if _, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Objective: ptr("Keep CI green."), ObjectiveTemplate: ptr("pr-reviewer")}); err != nil {
+		t.Fatal(err)
+	}
+	if row, _, err := f.store.GetProject(ctx, "web"); err != nil || len(row.Config.Routines) != 1 || row.Config.Routines[0].Name != domain.MorningBriefRoutineName {
+		t.Fatalf("routines after a template for the same words = %+v, %v; want its morning brief", row.Config.Routines, err)
+	}
+	for _, objective := range []string{"Keep CI green!", "Keep CI green."} {
+		if _, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Objective: ptr(objective)}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	_, err = f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Color: ptr("Green")})
 	wantCode(t, err, "INVALID_ORCHESTRATOR_IDENTITY")
 	_, err = f.mgr.SetIdentity(ctx, "web2", project.SetIdentityInput{Name: ptr("OPS")})
