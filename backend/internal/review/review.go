@@ -111,14 +111,13 @@ type ProjectRuleFiles interface {
 // Deps wires the engine.
 type Deps struct {
 	// HarnessUse, when set, is held across each reviewer launch.
-	HarnessUse HarnessUseGate
-	Store      Store
-	Sessions   Sessions
-	PRs        PRs
-	Projects   Projects
-	RuleFiles  ProjectRuleFiles
-	Launcher   Launcher
-	// InstalledReviewer names the reviewer that runs for a saved one; nil runs the saved one.
+	HarnessUse        HarnessUseGate
+	Store             Store
+	Sessions          Sessions
+	PRs               PRs
+	Projects          Projects
+	RuleFiles         ProjectRuleFiles
+	Launcher          Launcher
 	InstalledReviewer func(stdctx.Context, domain.ReviewerHarness) domain.ReviewerHarness
 	// ChatRecoveryDone gates operations that could mistake a recovering reviewer for an exited one.
 	ChatRecoveryDone <-chan struct{}

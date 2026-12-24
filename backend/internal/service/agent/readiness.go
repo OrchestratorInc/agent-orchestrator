@@ -77,7 +77,6 @@ func (s *Service) ensureReadiness(ctx context.Context, agentIDs []string, purpos
 	return s.withReadinessUsage(ctx, items)
 }
 
-// useInstalledOpenCode answers a launch check for a missing OpenCode version with the installed one, which is what then runs.
 func (s *Service) useInstalledOpenCode(ctx context.Context, items []domain.AgentReadinessSnapshot, requested readinessInvalidation) {
 	for i, item := range items {
 		other := domain.OtherOpenCode(domain.AgentHarness(item.ID))
@@ -91,7 +90,6 @@ func (s *Service) useInstalledOpenCode(ctx context.Context, items []domain.Agent
 	}
 }
 
-// installedAgentID names the agent whose models a saved one offers: the other OpenCode version when only that is installed.
 func (s *Service) installedAgentID(agentID string) string {
 	other := domain.OtherOpenCode(domain.AgentHarness(agentID))
 	if other == "" || s.readiness == nil {

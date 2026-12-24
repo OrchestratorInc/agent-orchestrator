@@ -738,7 +738,6 @@ func (a agentRegistry) Agent(harness domain.AgentHarness) (ports.Agent, bool) {
 	return agent, ok
 }
 
-// installedReviewer runs an OpenCode reviewer on the installed version when the saved one is missing.
 func installedReviewer(readiness ports.AgentReadinessProvider) func(context.Context, domain.ReviewerHarness) domain.ReviewerHarness {
 	return func(ctx context.Context, harness domain.ReviewerHarness) domain.ReviewerHarness {
 		if readiness == nil || domain.OtherOpenCode(domain.AgentHarness(harness)) == "" {

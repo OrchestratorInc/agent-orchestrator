@@ -51,7 +51,6 @@ export function unknownAgentReadiness(id: string, label: string): AgentInfo {
 	};
 }
 
-/** Both OpenCode versions read as one agent: OpenCode 1 is its own entry only where both are installed. */
 export function withOneOpenCode<T extends AgentInfo>(agents: readonly T[]): T[] {
 	const rank = (id: string) => ["not_installed", "unknown", "installed"].indexOf(agents.find((agent) => agent.id === id)?.installation.state ?? "");
 	const [v1, v2] = [rank("opencode"), rank("opencode-v2")];
@@ -63,7 +62,6 @@ export function withOneOpenCode<T extends AgentInfo>(agents: readonly T[]): T[] 
 		.map((agent) => agent.id === "opencode" || agent.id === "opencode-v2" ? { ...agent, label: agentLabel(agent.id, shown) } : agent);
 }
 
-/** The entry a saved agent is listed under: a missing OpenCode version runs, and shows, as the listed one. */
 export function listedAgentId(id: string, agents: readonly AgentInfo[] | undefined): string {
 	const other = otherOpenCode(id);
 	if (!agents || !other || agents.some((agent) => agent.id === id && agent.installation.state !== "not_installed")) return id;

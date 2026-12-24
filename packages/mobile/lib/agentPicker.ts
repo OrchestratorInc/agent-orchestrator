@@ -101,7 +101,6 @@ export function defaultAgent(ranked: RankedAgent[]): string | null {
 	return ranked.find((a) => a.selectable)?.id ?? null;
 }
 
-/** A saved agent as this machine offers it: a missing OpenCode version runs as the other one. */
 export function offeredAgentId(id: string, ranked: readonly RankedAgent[]): string {
 	const other = otherOpenCode(id);
 	const listed = (agentId?: string) => ranked.some((agent) => agent.id === agentId);

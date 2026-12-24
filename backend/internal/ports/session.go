@@ -80,9 +80,7 @@ type SpawnConfig struct {
 	// saved Settings default. One the model refuses is dropped; a refused
 	// effort the request named still fails.
 	EffortFromSettings bool
-	// StandsInForRole means Harness runs in place of the project role's OpenCode
-	// version, which is not installed, so the role's settings apply to it.
-	StandsInForRole bool
+	StandsInForRole    bool
 	// AgentConfigResolved means AgentConfig already contains the fully merged
 	// project/role/task settings and may intentionally clear inherited values.
 	AgentConfigResolved bool
