@@ -81,7 +81,6 @@ func newHost(cfg ServeConfig) *host {
 		surface: newAsyncSurface(initialConPTYColumns, initialConPTYRows,
 			func(cols, rows int) surfaceSink { return newRenderedSurface(cols, rows) }, cfg.Ring.Replay, cfg.LazySurface),
 		modes:      newModeTracker(),
-		da1C:       make(chan struct{}, 4),
 		replayWait: replayDecisionWait,
 		shutdownC:  make(chan struct{}),
 	}
@@ -156,8 +155,6 @@ type host struct {
 	fg         *foregroundTracker // nil where the PTY cannot name its foreground
 	fgOnce     sync.Once
 	fgWatchers atomic.Int32
-	// da1C queues DA1 replies for writeDA1Replies (see deviceattrs.go).
-	da1C chan struct{}
 	// title is the normalized title the program last set. It is kept with no
 	// client attached, so a watcher that connects later still learns it.
 	// Guarded by mu.
@@ -217,10 +214,11 @@ func (h *host) applyLargestLocked() {
 // run is the main event loop.
 func (h *host) run(ctx context.Context) error {
 	// Pump PTY output to ring + broadcast.
-	go h.pumpPTY()
 	if answersDeviceAttributes {
-		go h.writeDA1Replies()
+		h.modes.replies = make(chan []byte, 4)
+		go h.writeDeviceReplies()
 	}
+	go h.pumpPTY()
 
 	// Watch for ctx cancellation and trigger shutdown.
 	go func() {
@@ -284,13 +282,9 @@ func (h *host) shutdown() {
 // update but does NOT close the listener (keep-alive).
 func (h *host) pumpPTY() {
 	buf := make([]byte, 32*1024)
-	var da1 da1Scanner
 	var titles oscTitleScanner
 	for {
 		n, err := h.cfg.PTY.Read(buf)
-		if n > 0 && answersDeviceAttributes {
-			h.queueDA1Replies(da1.scan(buf[:n]))
-		}
 		if n > 0 {
 			if raw, ok := titles.scan(buf[:n]); ok {
 				h.setTitle(domain.NormalizeTerminalTitle(raw))
@@ -655,7 +649,7 @@ func (h *host) handleConn(conn net.Conn) {
 func (h *host) handleClientMsg(conn net.Conn, msgType byte, payload []byte) {
 	switch msgType {
 	case MsgTerminalInput:
-		if answersDeviceAttributes && da1Replies.Match(payload) {
+		if answersDeviceAttributes && deviceReplies.Match(payload) {
 			return // the host already answered (see deviceattrs.go)
 		}
 		if h.fgWatchers.Load() > 0 {
