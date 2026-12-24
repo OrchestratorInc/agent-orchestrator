@@ -319,6 +319,7 @@ describe("jump to latest", () => {
 	it("stops following when the reader opens a row, unless the end hardly moved", () => {
 		expect(source).toContain("setFollowsTail(false);\n\t\topenedFrom.current = end;");
 		expect(source).toContain("if (endOffset() - openedFrom.current < RESUME_SLOP) setFollowsTail(true);");
+		expect(source).toContain("if (openedFrom.current === undefined || Math.abs(height - contentHeight.current) >= 1) return;\n\t\t\tsetFollowsTail(true);");
 		expect(source).toContain("<ReaderOpens.Provider value={readerOpens}>");
 		expect(source).toContain("if (!openWorked.has(key)) readerOpens();");
 		expect(source).not.toContain("setOpen(");

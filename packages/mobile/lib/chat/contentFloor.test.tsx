@@ -78,3 +78,13 @@ it("holds nothing while following, and drops a floor when following resumes", ()
 	show(true);
 	expect(held.floor).toBeUndefined();
 });
+
+it("forgets the floor once following resumes", () => {
+	show(false);
+	height(30_000);
+	height(24_000);
+	show(true);
+	height(21_000);
+	show(false);
+	expect(held.floor).toBeUndefined();
+});

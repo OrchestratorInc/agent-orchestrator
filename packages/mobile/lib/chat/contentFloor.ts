@@ -11,6 +11,11 @@ export function useContentFloor(following: boolean): { floor: number | undefined
 	const holds = useRef(false);
 	holds.current = !following;
 	useEffect(() => () => clearTimeout(timer.current), []);
+	useEffect(() => {
+		if (!following) return;
+		clearTimeout(timer.current);
+		setFloor(undefined);
+	}, [following]);
 	const onContentHeight = useCallback((height: number) => {
 		const shrank = height < last.current - 0.5;
 		last.current = height;

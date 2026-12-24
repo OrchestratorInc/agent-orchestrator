@@ -749,6 +749,16 @@ function Timeline({
 		setFollowsTail(false);
 		openedFrom.current = end;
 	} });
+	// Room below a sent message can take the opened row in: the content keeps its height, so `onContentSizeChange` never comes.
+	useLayoutEffect(() => {
+		if (following || openedFrom.current === undefined) return;
+		const scroll = listRef.current?.getNativeScrollRef() as { getInnerViewRef?(): ViewInstance | null } | null | undefined;
+		scroll?.getInnerViewRef?.()?.measure((_x, _y, _width, height) => {
+			if (openedFrom.current === undefined || Math.abs(height - contentHeight.current) >= 1) return;
+			setFollowsTail(true);
+			requestAnimationFrame(() => latestFollowTail.current());
+		});
+	}, [following, setFollowsTail]);
 	const followAfterOpening = () => {
 		if (openedFrom.current === undefined) return;
 		if (endOffset() - openedFrom.current < RESUME_SLOP) setFollowsTail(true);
