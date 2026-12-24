@@ -311,6 +311,7 @@ func transferRestoreArgv(ctx context.Context, agent ports.Agent, nativeID string
 		Prompt:           launchCfg.Prompt,
 		SystemPrompt:     launchCfg.SystemPrompt,
 		SystemPromptFile: launchCfg.SystemPromptFile,
+		Env:              launchCfg.Env,
 	})
 	if err != nil {
 		return nil, err

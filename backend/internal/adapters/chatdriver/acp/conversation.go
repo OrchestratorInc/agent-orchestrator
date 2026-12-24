@@ -480,6 +480,7 @@ var _ ports.ChatProviderEventAcknowledger = (*conversation)(nil)
 var _ ports.ChatEndpointRefresher = (*conversation)(nil)
 var _ ports.ChatCompactor = (*conversation)(nil)
 var _ ports.ChatTurnSettingsValidator = (*conversation)(nil)
+var _ ports.ChatApprovalModeReporter = (*conversation)(nil)
 var _ acpsdk.Client = (*conversation)(nil)
 var _ acpsdk.ClientExperimental = (*conversation)(nil)
 var _ acpsdk.ExtensionMethodHandler = (*conversation)(nil)
@@ -1025,6 +1026,16 @@ func (c *conversation) ValidateTurnSettings(settings ports.ChatTurnSettings) err
 		return nil
 	}
 	return validateSettings(initialPermission, settings)
+}
+
+func (c *conversation) ProviderModeFor(mode ports.PermissionMode) string {
+	c.mu.Lock()
+	modeFor := c.modeFor
+	c.mu.Unlock()
+	if modeFor == nil {
+		return ""
+	}
+	return modeFor(mode)
 }
 
 func (c *conversation) SetApprovalMode(mode ports.PermissionMode, revision uint64) {

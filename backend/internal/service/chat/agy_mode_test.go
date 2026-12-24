@@ -195,3 +195,72 @@ func TestAgyACPModeListStaysOutOfTheComposer(t *testing.T) {
 		})
 	}
 }
+
+type claudeRootConversation struct {
+	*fakeConversation
+	mode string
+}
+
+func (c *claudeRootConversation) ProviderModeFor(mode ports.PermissionMode) string {
+	if mode == ports.PermissionModeBypassPermissions {
+		return "acceptEdits"
+	}
+	return string(mode)
+}
+
+func (c *claudeRootConversation) ListConfigOptions(context.Context) ([]ports.ChatConfigOption, error) {
+	return []ports.ChatConfigOption{{
+		ID: "mode", Current: ports.ChatConfigOptionValue{Select: c.mode},
+		Choices: []ports.ChatConfigOptionChoice{{Value: "default"}, {Value: "acceptEdits"}},
+	}}, nil
+}
+
+func (c *claudeRootConversation) SetConfigOption(ctx context.Context, _ string, _ ports.ChatConfigOptionValue) ([]ports.ChatConfigOption, error) {
+	return c.ListConfigOptions(ctx)
+}
+
+func TestSetConfigOptionKeepsFullAccessThatClaudeRunsAsAcceptEdits(t *testing.T) {
+	for _, tc := range []struct {
+		name, configID, value, reported string
+		want                            domain.PermissionMode
+	}{
+		{"model change", "model", "sonnet", "acceptEdits", domain.PermissionModeBypassPermissions},
+		{"picked accept-edits", "mode", "acceptEdits", "acceptEdits", domain.PermissionModeAcceptEdits},
+		{"provider left the mode", "model", "haiku", "default", domain.PermissionModeDefault},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			st := openStore(t)
+			created, err := st.CreateSession(ctx, domain.SessionRecord{
+				ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+				Mode: domain.SessionModeChat, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			conv := &claudeRootConversation{fakeConversation: newFakeConversation(), mode: tc.reported}
+			svc := chatsvc.New(chatsvc.Options{
+				Store: st, Sessions: st,
+				Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
+				Log:     slog.New(slog.DiscardHandler), NewID: uuid.NewString,
+			})
+			t.Cleanup(func() { _ = svc.Stop(ctx, created.ID) })
+			if _, err := svc.Start(ctx, chatsvc.StartConfig{
+				SessionID: created.ID, ProjectID: testProject, Harness: domain.HarnessClaudeCode,
+				WorkspacePath: t.TempDir(), Permissions: domain.PermissionModeBypassPermissions,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.SetConfigOption(ctx, created.ID, tc.configID, ports.ChatConfigOptionValue{Select: tc.value}); err != nil {
+				t.Fatal(err)
+			}
+			stored, err := st.ConversationForSession(ctx, created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.Settings.ApprovalMode != tc.want {
+				t.Fatalf("saved approval = %q, want %q", stored.Settings.ApprovalMode, tc.want)
+			}
+		})
+	}
+}
