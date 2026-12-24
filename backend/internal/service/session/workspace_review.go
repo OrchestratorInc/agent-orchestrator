@@ -24,6 +24,7 @@ const (
 	maxWorkspaceDiffGroupBytes = 2 * 1024 * 1024
 	maxWorkspaceRevisionBytes  = 2 * 1024 * 1024
 	maxWorkspaceSearchResults  = 100
+	maxGitlinkDiffBytes        = 64 * 1024
 	workspaceReviewTimeout     = 15 * time.Second
 )
 
@@ -589,8 +590,12 @@ func readWorktreeRevision(ctx context.Context, root, rel string) ([]byte, int64,
 			return nil, 0, false, false, nil
 		}
 		if errors.As(err, &apiError) && apiError.Code == "WORKSPACE_PATH_IS_DIRECTORY" {
-			if data, ok := worktreeGitlinkRevision(ctx, root, rel); ok {
+			data, ok, linkErr := worktreeGitlinkRevision(ctx, root, rel)
+			if ok {
 				return data, int64(len(data)), true, false, nil
+			}
+			if retryableGitRead(linkErr) {
+				return nil, 0, false, false, linkErr
 			}
 		}
 		return nil, 0, false, false, err
@@ -613,7 +618,7 @@ func readWorktreeRevision(ctx context.Context, root, rel string) ([]byte, int64,
 func readGitRevision(ctx context.Context, root, spec string) ([]byte, int64, bool, bool, error) {
 	sizeOut, err := gitWorkspaceOutput(ctx, root, "cat-file", "-s", spec)
 	if err != nil {
-		if data, ok := gitlinkRevision(ctx, root, spec); ok {
+		if data, ok, _ := gitlinkRevision(ctx, root, spec); ok {
 			return data, int64(len(data)), true, false, nil
 		}
 		//nolint:nilerr // A path missing from this comparison side is an absent revision.
@@ -628,7 +633,7 @@ func readGitRevision(ctx context.Context, root, spec string) ([]byte, int64, boo
 	}
 	out, err := gitWorkspaceOutput(ctx, root, "cat-file", "blob", spec)
 	if err != nil {
-		if data, ok := gitlinkRevision(ctx, root, spec); ok {
+		if data, ok, _ := gitlinkRevision(ctx, root, spec); ok {
 			return data, int64(len(data)), true, false, nil
 		}
 		//nolint:nilerr // A disappearing object is surfaced as an absent stale side.
@@ -640,10 +645,10 @@ func readGitRevision(ctx context.Context, root, spec string) ([]byte, int64, boo
 // gitlinkRevision is Git's own "Subproject commit <id>" diff text when spec's
 // exact tree or index entry is a submodule gitlink. The ID comes from the parent
 // repository, so the submodule's commit never has to be fetched or read as a blob.
-func gitlinkRevision(ctx context.Context, root, spec string) ([]byte, bool) {
+func gitlinkRevision(ctx context.Context, root, spec string) ([]byte, bool, error) {
 	rev, path, _ := strings.Cut(spec, ":")
 	if path == "" {
-		return nil, false
+		return nil, false, nil
 	}
 	// <mode> SP <type> SP <object> TAB <path> NUL
 	args := []string{"--literal-pathspecs", "ls-tree", "-z", "--full-tree", rev, "--", path}
@@ -655,39 +660,52 @@ func gitlinkRevision(ctx context.Context, root, spec string) ([]byte, bool) {
 	}
 	out, err := gitWorkspaceOutput(ctx, root, args...)
 	if err != nil {
-		return nil, false
+		return nil, false, err
 	}
 	meta, entry, ok := strings.Cut(strings.TrimSuffix(out, "\x00"), "\t")
 	fields := strings.Fields(meta)
 	if !ok || entry != path || len(fields) != 3 || fields[0] != "160000" || (rev == "" && fields[2] != "0") {
-		return nil, false
+		return nil, false, nil
 	}
-	return []byte("Subproject commit " + fields[object] + "\n"), true
+	return []byte("Subproject commit " + fields[object] + "\n"), true, nil
 }
 
 // worktreeGitlinkRevision is the pointer a checked-out submodule is at, as
 // git diff prints it, or its index entry when it is not checked out. A directory
 // that only contains submodules is not one. Diffing from the empty tree always
-// prints the pointer, so an index change while reading cannot hide it.
-func worktreeGitlinkRevision(ctx context.Context, root, rel string) ([]byte, bool) {
-	if _, ok := gitlinkRevision(ctx, root, ":"+rel); !ok {
-		return nil, false
+// prints the pointer, so an index change while reading cannot hide it, and the
+// raw record of the same diff proves the pointer is rel's own.
+func worktreeGitlinkRevision(ctx context.Context, root, rel string) ([]byte, bool, error) {
+	if _, ok, err := gitlinkRevision(ctx, root, ":"+rel); !ok {
+		return nil, false, err
 	}
 	emptyTree, ok := workspaceEmptyTree(ctx, root)
 	if !ok {
-		return nil, false
+		return nil, false, ctx.Err()
 	}
 	// Git's default for untracked files, whatever ignore setting is configured.
-	out, err := gitWorkspaceOutput(ctx, root, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-color", "--submodule=short", "--ignore-submodules=untracked", emptyTree, "--", rel)
+	out, _, err := gitWorkspaceOutputCapped(ctx, root, maxGitlinkDiffBytes, "--literal-pathspecs", "diff", "--raw", "--patch", "-z", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", "--ignore-submodules=untracked", emptyTree, "--", rel)
 	if err != nil {
-		return nil, false
+		return nil, false, err
 	}
-	for _, line := range strings.Split(out, "\n") {
+	record, rest, _ := strings.Cut(out, "\x00")
+	path, patch, _ := strings.Cut(rest, "\x00")
+	if !strings.HasPrefix(record, ":000000 160000 ") || path != rel {
+		return nil, false, nil
+	}
+	for _, line := range strings.Split(patch, "\n") {
 		if strings.HasPrefix(line, "+Subproject commit ") {
-			return []byte(line[1:] + "\n"), true
+			return []byte(line[1:] + "\n"), true, nil
 		}
 	}
-	return nil, false
+	return nil, false, nil
+}
+
+// retryableGitRead reports a Git failure that says nothing about the path.
+func retryableGitRead(err error) bool {
+	var apiError *apierr.Error
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		(errors.As(err, &apiError) && apiError.Code == "WORKSPACE_GIT_BUSY")
 }
 
 // SearchWorkspaceFiles performs a bounded case-insensitive path search over

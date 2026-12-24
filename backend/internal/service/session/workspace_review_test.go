@@ -674,6 +674,12 @@ func TestScopedRevisionSidesShowSubmodulePointers(t *testing.T) {
 		t.Fatalf("a directory holding a submodule read as %#v, want an error", got)
 	}
 
+	stopped, stop := context.WithCancel(context.Background())
+	stop()
+	if _, _, _, _, err := readWorktreeRevision(stopped, repo, "sub"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("an interrupted pointer read = %v, want context.Canceled rather than a directory error", err)
+	}
+
 	runGit(t, repo, "config", "diff.ignoreSubmodules", "all")
 	assertSides(WorkspaceDiffUnstaged, pointer(stagedLink), pointer(worktreeLink))
 	runGit(t, repo, "config", "--unset", "diff.ignoreSubmodules")
