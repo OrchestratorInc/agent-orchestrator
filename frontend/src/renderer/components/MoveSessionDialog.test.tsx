@@ -994,6 +994,25 @@ describe("moving a Cloud session to this computer", () => {
 		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "set-2" });
 	});
 
+	it("moves into the project the picker shows when the files changed after a clone", async () => {
+		const clone = { projectId: "app-new", name: "app-new", path: "/Users/me/ao/projects/app" };
+		daemon.targets = { data: { targets: [] } };
+		daemon.posts["/api/v1/projects/clone"] = () => {
+			daemon.targets = { data: { targets: [local, clone] } };
+			daemon.localProjects = [{ id: "app-new" }];
+			return { data: { project: { id: "app-new" } } };
+		};
+		cloud.exportSessionMove.mockRejectedValueOnce(new CloudCpError("refused (CP text)", { status: 409, code: "MOVE_LOOSE_FILES" }));
+		renderHere();
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
+		expect((await screen.findByRole("combobox", { name: "Project" })).textContent).toContain("app-new");
+		await user.click(screen.getByRole("combobox", { name: "Project" }));
+		await user.click(await screen.findByRole("option", { name: /~\/code\/app/ }));
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("app", "local-9"));
+	});
+
 	it("moves into the cloned project on Try again after a later step fails", async () => {
 		daemon.targets = { data: { targets: [] } };
 		daemon.posts = {

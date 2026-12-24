@@ -354,7 +354,7 @@ function LooseFileList({ files }: { files?: { total: number; paths: string[] } }
 		<>
 			<p className="text-sm text-warning">{t("moveHere.looseFiles", { count: files.total })}</p>
 			<ul
-				className="settings-thin-scrollbar flex max-h-40 flex-col gap-0.5 overflow-y-auto font-mono text-xs text-settings-muted"
+				className="settings-thin-scrollbar flex max-h-40 flex-col gap-0.5 overflow-y-auto font-mono text-xs text-muted-foreground"
 				aria-label={t("moveHere.looseFiles", { count: files.total })}
 			>
 				{files.paths.map((path) => (
@@ -521,7 +521,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 
 	const start = async () => {
 		if (!ready || !cloudClient) return;
-		const projectId = cloned.current ?? target?.projectId;
+		const projectId = chosen ?? cloned.current ?? target?.projectId;
 		if (!projectId && step === undefined) setSteps(["clone", ...STEPS]);
 		setError(undefined);
 		setResult(undefined);
@@ -600,6 +600,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			setExportRunning(false);
 			if (failure instanceof MoveError && failure.code === MOVE_LOOSE_FILES) {
 				await preview.refetch();
+				if (cloned.current) setChosen((current) => current ?? cloned.current);
 				setStep(undefined);
 			}
 			setError(failure instanceof Error ? failure : new AoError("SESSION_MOVE_FAILED", String(failure)));
