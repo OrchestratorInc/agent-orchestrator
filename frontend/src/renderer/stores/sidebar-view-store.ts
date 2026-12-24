@@ -114,7 +114,7 @@ export function recentOrchestratorProjectIds(
 
 type SidebarViewState = {
 	expandedBots: ReadonlyMap<string, boolean>;
-	setWorkersExpanded: (key: string, expanded: boolean) => void;
+	setWorkersExpanded: (key: string, expanded: boolean | undefined) => void;
 	sessionsOpen: boolean;
 	setSessionsOpen: (open: boolean) => void;
 	density: SidebarDensity;
@@ -165,7 +165,9 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 	expandedBots: readExpandedBots(),
 	setWorkersExpanded: (key, expanded) => {
 		if (get().expandedBots.get(key) === expanded) return;
-		const expandedBots = new Map(get().expandedBots).set(key, expanded);
+		const expandedBots = new Map(get().expandedBots);
+		if (expanded === undefined) expandedBots.delete(key);
+		else expandedBots.set(key, expanded);
 		write(EXPANDED_BOTS_KEY, Object.fromEntries(expandedBots));
 		set({ expandedBots });
 	},

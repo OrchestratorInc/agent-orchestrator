@@ -795,7 +795,10 @@ export const SidebarV2 = memo(function SidebarV2({
 			if (owner) {
 				if (changed || !expandedBots.has(owner)) setWorkersExpanded(owner, true);
 			} else if (changed) {
-				if (!listEntries.some((entry) => entry.key === activeListKey)) return;
+				if (!listEntries.some((entry) => entry.key === activeListKey)) {
+					lastSelection.current = undefined;
+					return;
+				}
 				setSessionsOpen(true);
 			}
 		}
