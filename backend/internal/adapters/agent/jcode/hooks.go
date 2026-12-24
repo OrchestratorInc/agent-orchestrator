@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -168,6 +169,13 @@ func (p *Plugin) AugmentRuntimeLaunchEnv(env map[string]string, dataDir string, 
 	for _, hook := range nativeHooks {
 		commands := userHookCommands(env, hook.env, configured[hook.config])
 		env[hook.env] = tomlArray(append(commands, hookCommandBase+hook.event))
+	}
+}
+
+// AugmentRuntimeArgvEnv repeats --model as JCODE_MODEL: the TUI opens new sessions on its own default despite the flag.
+func (p *Plugin) AugmentRuntimeArgvEnv(env map[string]string, argv []string) {
+	if i := slices.Index(argv, "--model"); i >= 0 && i+1 < len(argv) {
+		env["JCODE_MODEL"] = argv[i+1]
 	}
 }
 

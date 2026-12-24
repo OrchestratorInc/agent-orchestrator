@@ -10038,6 +10038,7 @@ func (m *Manager) waitForPromptReadiness(ctx context.Context, agent ports.Agent,
 	defer ticker.Stop()
 
 	blocked := false
+	var matchedSince time.Time
 	for {
 		output, err := m.promptReadinessOutput(ctx, handle, lines, hints.RenderedScreen)
 		if err == nil {
@@ -10049,8 +10050,15 @@ func (m *Manager) waitForPromptReadiness(ctx context.Context, agent ports.Agent,
 					currentLaunchReady = getErr == nil && ok && !rec.FirstSignalAt.IsZero()
 				}
 				if currentLaunchReady {
-					return nil
+					if matchedSince.IsZero() {
+						matchedSince = time.Now()
+					}
+					if time.Since(matchedSince) >= hints.Settle {
+						return nil
+					}
 				}
+			} else {
+				matchedSince = time.Time{}
 			}
 		}
 		select {
@@ -10417,6 +10425,9 @@ func (m *Manager) wrapAgentProcessWithLaunchID(agent ports.Agent, id domain.Sess
 	env[EnvRuntimeLaunchID] = launchID
 	if augmenter, ok := agent.(ports.AgentRuntimeLaunchEnv); ok {
 		augmenter.AugmentRuntimeLaunchEnv(env, m.dataDir, id, launchID)
+	}
+	if augmenter, ok := agent.(ports.AgentRuntimeArgvEnv); ok {
+		augmenter.AugmentRuntimeArgvEnv(env, argv)
 	}
 	if !force && !runsSupervised(agent) {
 		return argv, nil

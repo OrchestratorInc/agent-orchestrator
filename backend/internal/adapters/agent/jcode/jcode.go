@@ -135,6 +135,11 @@ func (p *Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig)
 		PollInterval: 200 * time.Millisecond,
 		Timeout:      120 * time.Second,
 		Lines:        80,
+		// JCode redraws cell by cell, so the raw byte stream may never hold a marker whole.
+		RenderedScreen: true,
+		// On first run a bare composer shows briefly before the start-choice page replaces it.
+		BlockingPatterns: []string{"connecting to server"},
+		Settle:           2 * time.Second,
 	}, nil
 }
 

@@ -4026,6 +4026,41 @@ func TestSpawn_AfterStartPromptWaitsForReadinessHint(t *testing.T) {
 	}
 }
 
+func TestSpawn_AfterStartPromptWaitsForReadinessToSettle(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+	rt := &fakeRuntime{outputs: []string{"Ready...", "startup page", "Ready..."}}
+	msg := &fakeMessenger{}
+	m := New(Deps{
+		Runtime: rt,
+		Agents: singleAgent{agent: readinessAgent{
+			afterStartAgent: afterStartAgent{recordingAgent: &recordingAgent{}},
+			hints: ports.PromptReadinessHints{
+				Patterns:     []string{"Ready..."},
+				PollInterval: time.Millisecond,
+				Timeout:      5 * time.Second,
+				Settle:       30 * time.Millisecond,
+			},
+		}},
+		Workspace: &fakeWorkspace{},
+		Store:     st,
+		Messenger: msg,
+		Lifecycle: &fakeLCM{store: st},
+		LookPath:  func(string) (string, error) { return "/bin/true", nil },
+	})
+
+	started := time.Now()
+	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "fix the button"}); err != nil {
+		t.Fatal(err)
+	}
+	if rt.outputCalls <= 3 || time.Since(started) < 30*time.Millisecond {
+		t.Fatalf("delivered after %d reads in %v: the first match must not count once it disappears", rt.outputCalls, time.Since(started))
+	}
+	if len(msg.msgs) != 1 {
+		t.Fatalf("delivered prompts = %#v, want one", msg.msgs)
+	}
+}
+
 func TestSpawn_AfterStartPromptFallsBackWhenReadinessTimesOut(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}

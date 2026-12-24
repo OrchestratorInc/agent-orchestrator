@@ -3,6 +3,7 @@ package jcode
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -30,6 +31,12 @@ func TestStartupCommandAnswersFirstRunChoiceWithANewSession(t *testing.T) {
 	}
 	if !matchesAny(startChoiceFrame, hints.Patterns) {
 		t.Fatalf("readiness waits for the full timeout on the start-choice page: %q", hints.Patterns)
+	}
+	if !hints.RenderedScreen {
+		t.Fatal("readiness must read the rendered screen, not jcode's raw redraw stream")
+	}
+	if hints.Settle < time.Second {
+		t.Fatalf("settle = %v: a key sent to the pre-page composer lets Enter pick \"Find bugs\"", hints.Settle)
 	}
 	command, err := p.AfterStartCommand(context.Background(), ports.LaunchConfig{})
 	if err != nil || command != "\x1b[C" {

@@ -7,7 +7,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-var _ ports.AgentAfterStartCommand = (*Plugin)(nil)
+var (
+	_ ports.AgentAfterStartCommand = (*Plugin)(nil)
+	_ ports.AgentRuntimeArgvEnv    = (*Plugin)(nil)
+)
 
 // startChoiceMarker is jcode's first-run page for a signed-in user. It has no
 // timeout and swallows typed input until one of its two choices is taken.

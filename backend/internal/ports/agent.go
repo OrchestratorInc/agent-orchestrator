@@ -325,6 +325,11 @@ type AgentRuntimeLaunchEnv interface {
 	AugmentRuntimeLaunchEnv(env map[string]string, dataDir string, sessionID domain.SessionID, launchID string)
 }
 
+// AgentRuntimeArgvEnv mirrors launch arguments into the environment for a CLI that ignores some of them.
+type AgentRuntimeArgvEnv interface {
+	AugmentRuntimeArgvEnv(env map[string]string, argv []string)
+}
+
 // AgentTerminalVersionRefresher opts a terminal adapter into unattended upgrades.
 // GetRestoreCommand must name the exact captured conversation, preserve its
 // model/provider, instructions and permission options, and never silently fall
@@ -866,6 +871,8 @@ type PromptReadinessHints struct {
 	// dialogs that also show a ready marker. If one is still visible when
 	// Timeout elapses, delivery is abandoned instead of typed into the dialog.
 	BlockingPatterns []string
+	// Settle requires readiness to hold this long, for a CLI that draws its composer before a startup page.
+	Settle time.Duration
 }
 
 // AgentResolver maps a session's harness onto the Agent adapter that drives it,

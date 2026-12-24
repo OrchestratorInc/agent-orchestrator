@@ -66,8 +66,8 @@ tokens and its smoke steps send prompts.
 
 | Area | How AO drives jcode |
 | --- | --- |
-| Launch | `jcode --no-update [--model <id>]`, with `JCODE_NO_AUTO_UPDATE=1` so jcode never updates itself mid-session |
-| First prompt | jcode's TUI takes no prompt argument. AO waits for the empty `1>` composer, then types the task. Multi-line and long (over 512 characters) tasks are sent as one bracketed paste, because a typed newline is jcode's Ctrl+J shortcut and would be dropped |
+| Launch | `jcode --no-update [--model <id>]`, with `JCODE_NO_AUTO_UPDATE=1` so jcode never updates itself mid-session. A chosen model is also set as `JCODE_MODEL`, because the TUI opens new sessions on its own default despite `--model` |
+| First prompt | jcode's TUI takes no prompt argument. AO waits for the empty `1>` composer to hold for two seconds with the server connected, then types the task. Multi-line and long (over 512 characters) tasks are sent as one bracketed paste, because a typed newline is jcode's Ctrl+J shortcut and would be dropped |
 | Instructions | jcode has no system-prompt flag. AO writes its instructions to `.jcode/prompt-overlay.md` in the worktree (git-ignored), which jcode appends to its assembled system prompt. A project `.jcode/system-prompt.md` replaces only jcode's base prompt, so AO's instructions still apply. AO refuses to replace an overlay file it did not create, or to write through a symlinked `.jcode` folder |
 | Daemon | jcode's TUI is a client of a background `jcode serve`. Each AO session gets its own daemon (`JCODE_RUNTIME_DIR` and `JCODE_SOCKET` under AO's data dir), so its hooks run with that session's AO environment. Kill stops that daemon with `jcode server stop --force`; the saved conversation stays resumable |
 | Status | AO sets jcode's lifecycle hook variables: `session_start` → idle (and captures the session id), `turn_start` → working, `turn_end` → idle, `session_end` → exited. Hooks you configured for the same events in `config.toml` or the environment run first |
@@ -99,7 +99,9 @@ lists and reasoning effort are rejected rather than silently ignored.
   box. For a signed-in user it is a one-time "How would you like to begin?"
   choice with no timeout; AO answers it with jcode's own "New session in
   <worktree>" option (Right, Enter, which does nothing on an ordinary input
-  box) and types the task only once the empty input box is on screen. When no
+  box) and types the task only once the empty input box is on screen. The
+  wait matters: jcode draws that input box for a moment before the choice page
+  replaces it, and keys sent then picked "Find bugs in my most active repo". When no
   provider is signed in, jcode shows its login onboarding instead; AO does not
   answer that, and the start fails with "native startup command was not
   confirmed" rather than typing the task into the login page. Sign in with
@@ -110,6 +112,10 @@ lists and reasoning effort are rejected rather than silently ignored.
   continues it ("Reload complete - continuing."), which can run the killed
   command again. This happens however the daemon stopped (`server stop`,
   SIGKILL, or after `jcode debug cancel`), so AO cannot prevent it.
+- **Escape during a command.** Escape stops a streaming reply. While a shell
+  command runs, jcode shows "Interrupted" but the command keeps running to
+  completion, and jcode fires no `turn_end` hook, so AO keeps showing the
+  session as working until a later turn ends. Kill does stop the command.
 - **Token usage per model switch.** jcode stores token usage on each assistant
   message but not that message's model. Each journal entry is one save and
   records the session's model and provider beside the messages it appends, so

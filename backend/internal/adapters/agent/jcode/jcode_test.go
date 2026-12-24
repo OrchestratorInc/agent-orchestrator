@@ -62,6 +62,13 @@ func TestLaunchCommandDisablesSelfUpdateAndPassesModel(t *testing.T) {
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("argv = %q, want %q (the prompt is delivered after start, never in argv)", cmd, want)
 	}
+	for argv, want := range map[*[]string]string{&cmd: "claude-opus-5-5", {"jcode", "--no-update"}: "own-default"} {
+		env := map[string]string{"JCODE_MODEL": "own-default"}
+		testPlugin(t).AugmentRuntimeArgvEnv(env, *argv)
+		if env["JCODE_MODEL"] != want {
+			t.Errorf("JCODE_MODEL for %q = %q, want %q", *argv, env["JCODE_MODEL"], want)
+		}
+	}
 }
 
 func TestLaunchRejectsUnsupportedTuningInsteadOfIgnoringIt(t *testing.T) {
