@@ -2767,6 +2767,8 @@
 	"artifacts.copyContents": "Inhalt kopieren",
 	"artifacts.download": "Herunterladen",
 	"artifacts.copyFile": "Datei kopieren",
+	"artifacts.copyLatestFile": "Neueste Version als Datei kopieren",
+	"artifacts.downloadLatest": "Neueste Version herunterladen",
 	"artifacts.media.saveVideo": "Video speichern",
 	"artifacts.media.saveVideoFailed": "Video konnte nicht gespeichert werden",
 	"artifacts.media.tryAgain": "Der Link wurde erneuert. Versuche es noch einmal.",

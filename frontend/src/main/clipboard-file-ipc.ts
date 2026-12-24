@@ -51,7 +51,7 @@ async function setWindowsFileClipboard(filePath: string): Promise<void> {
 
 export function registerClipboardFileIpc(deps: ClipboardFileIpcDeps): void {
 	const setWindows = deps.setWindowsFileClipboard ?? setWindowsFileClipboard;
-	deps.ipcMain.handle("clipboard:writeFile", async (_event, input: { name: string; bytes: Uint8Array }) => {
+	const copy = async (input: { name: string; bytes: Uint8Array }) => {
 		await fs.rm(deps.folder, { recursive: true, force: true });
 		const dir = path.join(deps.folder, randomUUID());
 		await fs.mkdir(dir, { recursive: true, mode: 0o700 });
@@ -59,5 +59,12 @@ export function registerClipboardFileIpc(deps: ClipboardFileIpcDeps): void {
 		await fs.writeFile(filePath, input.bytes);
 		if (deps.platform === "win32") await setWindows(filePath);
 		else await deps.writeClipboard(clipboardFileFormats(filePath, deps.platform));
+	};
+	// One copy at a time, so a second copy never removes the file the first is still putting on the clipboard.
+	let previous: Promise<unknown> = Promise.resolve();
+	deps.ipcMain.handle("clipboard:writeFile", (_event, input: { name: string; bytes: Uint8Array }) => {
+		const current = previous.catch(() => undefined).then(() => copy(input));
+		previous = current;
+		return current;
 	});
 }

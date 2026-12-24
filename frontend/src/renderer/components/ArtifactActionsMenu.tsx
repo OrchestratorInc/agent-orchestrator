@@ -283,7 +283,9 @@ export function ArtifactActionsMenu({
 	};
 	const mediaKind = fileMediaKind(artifact.path);
 	const copyable = owner && !mediaKind;
-	const fileCopyable = owner && (mediaKind === "image" || mediaKind === "video");
+	const readable = Boolean(session.cloud || artifact.rawUrl || downloadUrl);
+	const downloadable = owner && readable;
+	const fileCopyable = downloadable && (mediaKind === "image" || mediaKind === "video") && Boolean(window.ao?.clipboard.writeFile);
 	/** Copies the artifact's public link, showing why below the menu if the clipboard refuses. */
 	const copyPublicLink = async (url: string) => {
 		setCopyError("");
@@ -477,7 +479,7 @@ export function ArtifactActionsMenu({
 					) : null}
 					{owner ? (
 						<>
-							{local || session.cloud ? <DropdownMenuSeparator /> : null}
+							{(local || session.cloud) && ((!sidebar && copyable) || downloadable) ? <DropdownMenuSeparator /> : null}
 							{!sidebar && copyable ? (
 								<DropdownMenuItem onSelect={() => void copy()}>
 									<Copy aria-hidden="true" />
@@ -487,13 +489,15 @@ export function ArtifactActionsMenu({
 							{fileCopyable ? (
 								<DropdownMenuItem onSelect={() => void copyFile()}>
 									<Copy aria-hidden="true" />
-									{t("artifacts.copyFile")}
+									{t(viewingHistoricalVersion ? "artifacts.copyLatestFile" : "artifacts.copyFile")}
 								</DropdownMenuItem>
 							) : null}
-							<DropdownMenuItem onSelect={() => void download()}>
-								<Download aria-hidden="true" />
-								{t("artifacts.download")}
-							</DropdownMenuItem>
+							{downloadable ? (
+								<DropdownMenuItem onSelect={() => void download()}>
+									<Download aria-hidden="true" />
+									{t(viewingHistoricalVersion ? "artifacts.downloadLatest" : "artifacts.download")}
+								</DropdownMenuItem>
+							) : null}
 						</>
 					) : null}
 					{!sidebar && owner ? (

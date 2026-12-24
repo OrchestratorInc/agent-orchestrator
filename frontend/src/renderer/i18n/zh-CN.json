@@ -2749,6 +2749,8 @@
 	"artifacts.copyContents": "复制内容",
 	"artifacts.download": "下载",
 	"artifacts.copyFile": "复制文件",
+	"artifacts.copyLatestFile": "将最新版本复制为文件",
+	"artifacts.downloadLatest": "下载最新版本",
 	"artifacts.media.saveVideo": "保存视频",
 	"artifacts.media.saveVideoFailed": "无法保存视频",
 	"artifacts.media.tryAgain": "链接已更新，请重试。",

@@ -2767,6 +2767,8 @@
 	"artifacts.copyContents": "내용 복사",
 	"artifacts.download": "다운로드",
 	"artifacts.copyFile": "파일 복사",
+	"artifacts.copyLatestFile": "최신 버전을 파일로 복사",
+	"artifacts.downloadLatest": "최신 버전 다운로드",
 	"artifacts.media.saveVideo": "동영상 저장",
 	"artifacts.media.saveVideoFailed": "동영상을 저장할 수 없습니다",
 	"artifacts.media.tryAgain": "링크를 갱신했습니다. 다시 시도해 주세요.",
