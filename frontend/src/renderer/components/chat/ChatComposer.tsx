@@ -3899,7 +3899,10 @@ export const ChatComposer = memo(function ChatComposer({
 			artifactAttachmentRows.delete(file.id);
 		}
 		if (removed.length === 0) return;
-		const stillSaved = draftScope ? draftStagedPaths(readChatSessionDraft(draftScope), { composer: true }) : new Set<string>();
+		const savedScope = draftScope ?? queuedDraftScope;
+		const saved = savedScope ? loadChatSessionDraft(savedScope) : undefined;
+		if (saved && !saved.ok) return;
+		const stillSaved = saved ? draftStagedPaths(saved.draft, { composer: true }) : new Set<string>();
 		releaseStagedPaths(removed.filter((path) => !path || !stillSaved.has(path)));
 	}
 
