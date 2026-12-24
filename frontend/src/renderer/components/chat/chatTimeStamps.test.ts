@@ -5,7 +5,7 @@ import { timeStampedMessageIds } from "./chatTimeStamps";
 
 const at = (minute: number) => new Date(2026, 0, 1, 10, minute).toISOString();
 const message = (id: string, role: "user" | "assistant", minute: number, text = "hi") =>
-	({ kind: "message", id, role, text, createdAt: at(minute) }) as ConversationItem;
+	({ kind: "message", id, role, origin: role === "user" ? "human" : "provider", text, createdAt: at(minute) }) as ConversationItem;
 const tell = (id: string, minute: number) =>
 	({ kind: "activity", id, activityKind: "system", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "PR is up" } }, createdAt: at(minute) }) as ConversationItem;
 
@@ -23,6 +23,11 @@ describe("timeStampedMessageIds", () => {
 
 	it("skips what draws no bubble, so the next message keeps its stamp", () => {
 		expect([...timeStampedMessageIds([message("a", "assistant", 0, " "), tell("b", 1)])]).toEqual(["b"]);
+	});
+
+	it("leaves out an automation prompt, so the reply that answers it hours later opens the new group", () => {
+		const automation = { ...message("b", "user", 60), origin: "automation" } as ConversationItem;
+		expect([...timeStampedMessageIds([message("a", "assistant", 0), automation, message("c", "assistant", 61)])]).toEqual(["a", "c"]);
 	});
 
 	it("counts a time already shown above the chat, such as an orchestrator's greeting", () => {

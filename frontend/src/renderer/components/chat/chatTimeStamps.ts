@@ -17,7 +17,8 @@ function drawnAsMessage(item: ConversationItem): boolean {
 	if (item.kind === "message") {
 		// The hidden note that asks a new orchestrator to greet is not a message on screen.
 		if (isOrchestratorGreetingNote(item)) return false;
-		return item.role === "user" || item.text.trim() !== "";
+		// An automation or PR feedback prompt, or a continue after a stop, draws no bubble of the person's.
+		return item.role === "user" ? item.origin === "human" && !item.continuation : item.text.trim() !== "";
 	}
 	return item.kind === "activity" && item.detail?.event === "orchestrator_message" && Boolean(item.detail.orchestratorMessage);
 }
@@ -30,7 +31,8 @@ function dayOf(at: number): number {
 /**
  * The messages that get the time above them, as a phone's chat shows it: the
  * first one, the first of each day, and any that follows a quiet spell. Each
- * opens a new group of bubbles. `items` are the ones the chat draws, in order;
+ * opens a new group of bubbles. `items` are the ones the chat draws, in order,
+ * without relayed messages (relayedVia);
  * `since` is a time already shown above them (TimelineStartTime).
  */
 export function timeStampedMessageIds(items: readonly ConversationItem[], since?: string): ReadonlySet<string> {
