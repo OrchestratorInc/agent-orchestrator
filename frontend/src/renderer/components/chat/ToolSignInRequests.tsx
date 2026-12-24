@@ -8,7 +8,7 @@ import { describeCloudError } from "../../lib/cloud-error-copy";
 import { ToolSignInDialog, canSignInToTool, toolLabel } from "../ToolSignInDialog";
 import { Button } from "../ui/button";
 
-const REQUESTS_REFRESH_MS = 60_000;
+const REQUESTS_REFRESH_MS = 5 * 60_000;
 
 export function ToolSignInRequests({ orgId, projectId, sessionId, version }: { orgId: string; projectId: string; sessionId: string; version?: string }) {
 	const { client, ready, baseUrl, userId } = useCloudCp();

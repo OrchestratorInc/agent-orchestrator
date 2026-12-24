@@ -20,6 +20,7 @@ import {
 	settingsDialogHeaderClass,
 } from "./ui/dialog";
 import { Input } from "./ui/input";
+import { Label } from "./ui/label";
 import { Spinner } from "./ui/spinner";
 
 const TOOLS = {
@@ -235,7 +236,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 	const id = useId();
 	return (
 		<div className="grid gap-1.5">
-			<label className="text-xs text-muted-foreground" htmlFor={id}>{label}</label>
+			<Label className="text-xs font-normal text-muted-foreground" htmlFor={id}>{label}</Label>
 			{children(id)}
 			{hint ? <span className="text-xs text-muted-foreground">{hint}</span> : null}
 		</div>
