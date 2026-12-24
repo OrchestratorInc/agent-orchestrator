@@ -118,6 +118,20 @@ func ModelEffortVariant(catalog AgentModelCatalog, model, effort string) (string
 	return id, want, ok
 }
 
+// ListedModel finds id in catalog, or the folded model a per-effort id belongs to.
+func ListedModel(catalog AgentModelCatalog, id string) *AgentModelInfo {
+	for i := range catalog.Models {
+		if catalog.Models[i].ID == id {
+			return &catalog.Models[i]
+		}
+	}
+	base, effort, _ := modelvariants.Split(id)
+	if item := foldedModel(catalog, base); item != nil && item.EffortVariants[effort] != "" {
+		return item
+	}
+	return nil
+}
+
 // FoldsModelEffortVariants reports an agent whose CLI catalog is folded per effort.
 func FoldsModelEffortVariants(agentID string) bool {
 	return agentID == "agy" || agentID == "cursor"

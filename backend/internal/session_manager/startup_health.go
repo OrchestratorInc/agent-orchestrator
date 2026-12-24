@@ -51,10 +51,13 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 			return errors.Errorf("check session %s: %w", rec.ID, ErrIncompleteHandle)
 		}
 		_, err = m.resumeChatController(ctx, "check session", rec, project,
-			workspaceInfo(rec), false, true, "", domain.SessionInterfaceTransitionHistoryStrict)
+			workspaceInfo(rec), false, true, "")
 		if rec.Kind == domain.KindOrchestrator &&
 			(errors.Is(err, ports.ErrChatLaunchChanged) || errors.Is(err, persistenthost.ErrIncompatible)) {
 			return m.relaunchChangedOrchestrator(ctx, rec)
+		}
+		if rec.Kind == domain.KindSubagent && errors.Is(err, persistenthost.ErrIncompatible) {
+			return m.stopIncompatibleSubagent(ctx, rec)
 		}
 		if errors.Is(err, ports.ErrChatHostNotRunning) {
 			return m.recordAgentExited(ctx, rec)

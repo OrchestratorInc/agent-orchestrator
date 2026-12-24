@@ -217,22 +217,17 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainAwakeState":                                     "AwakeState",
 	"DomainAwakeSettings":                                  "AwakeSettings",
 	"DomainAwakeSession":                                   "AwakeSession",
-	"DomainAwakeRule":                                      "AwakeRule",
-	"DomainAwakeCondition":                                 "AwakeCondition",
 	"DomainAwakeCapability":                                "AwakeCapability",
 	"DomainAwakeObservation":                               "AwakeObservation",
-	"DomainAwakeApplication":                               "AwakeApplication",
 	"DomainStartAwakeRequest":                              "StartAwakeRequest",
-	"ControllersAwakeIDParam":                              "AwakeIDParam",
-	"ControllersExtendAwakeRequest":                        "ExtendAwakeRequest",
-	"ControllersAwakeRulesRequest":                         "AwakeRulesRequest",
-	"ControllersAwakeDownloadsRequest":                     "AwakeDownloadsRequest",
 	"ControllersResolveFileReferenceResponse":              "ResolveFileReferenceResponse",
 	"ControllersConversationFileReferenceRequest":          "ConversationFileReferenceRequest",
 	"PortsChatFileReferenceSource":                         "ChatFileReferenceSource",
 	"PortsChatFileReferenceLine":                           "ChatFileReferenceLine",
 	"DomainHarnessDefault":                                 "HarnessDefault",
 	"ControllersUpdateHarnessDefaultRequest":               "UpdateHarnessDefaultRequest",
+	"ControllersUpdateStandaloneDefaultRequest":            "UpdateStandaloneDefaultRequest",
+	"DomainStandaloneDefault":                              "StandaloneDefault",
 	"ControllersSettingsResponse":                          "SettingsResponse",
 	"ControllersDesktopWorkspaceLocationResponse":          "DesktopWorkspaceLocationResponse",
 	"ControllersDesktopArtifactLocationResponse":           "DesktopArtifactLocationResponse",
@@ -273,6 +268,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersConversationMessageResponse":               "ConversationMessageResponse",
 	"ControllersConversationActivityResponse":              "ConversationActivityResponse",
 	"ControllersSendConversationMessageRequest":            "SendConversationMessageRequest",
+	"ControllersConversationBotMentionRequest":             "ConversationBotMentionRequest",
 	"ControllersSetChatViewRequest":                        "SetChatViewRequest",
 	"ControllersConversationPromptSuggestionRequest":       "ConversationPromptSuggestionRequest",
 	"ControllersConversationPromptSuggestionResponse":      "ConversationPromptSuggestionResponse",
@@ -435,6 +431,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersListSessionsResponse":                     "ListSessionsResponse",
 	"ControllersSessionArchiveSummary":                    "SessionArchiveSummary",
 	"ControllersSpawnSessionRequest":                      "SpawnSessionRequest",
+	"ControllersCloudSpawnRequest":                        "CloudSpawnRequest",
+	"ControllersCloudSpawnOrigin":                         "CloudSpawnOrigin",
 	"ControllersSpawnSessionResponse":                     "SpawnSessionResponse",
 	"ControllersSessionResponse":                          "SessionResponse",
 	"ControllersSessionArtifactView":                      "SessionArtifact",
@@ -497,6 +495,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSessionTransferStateResponse":             "SessionTransferStateResponse",
 	"DomainSessionTransfer":                               "SessionTransfer",
 	"DomainSessionTransferSource":                         "SessionTransferSource",
+	"DomainArtifactTotals":                                "ArtifactTotals",
 	"DomainSessionTransferNative":                         "SessionTransferNative",
 	"DomainSessionTransferDestination":                    "SessionTransferDestination",
 	"DomainSessionMovedTo":                                "SessionMovedTo",
@@ -636,6 +635,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersDelegateTaskRequest":                      "DelegateTaskRequest",
 	"ControllersDelegateTaskResponse":                     "DelegateTaskResponse",
 	"ControllersPrepareTaskResponse":                      "PrepareTaskResponse",
+	"ControllersSetTaskAgentRequest":                      "SetTaskAgentRequest",
 	"ControllersClaimPRResponse":                          "ClaimPRResponse",
 	"ControllersClaimPRRequest":                           "ClaimPRRequest",
 	"ControllersSessionPRFacts":                           "SessionPRFacts",
@@ -747,6 +747,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersListCatalogModelsResponse":        "ListCatalogModelsResponse",
 	"ControllersRecordAgentSignInResponse":        "RecordAgentSignInResponse",
 	"PortsAgentModelCatalog":                      "AgentModelsResponse",
+	"PortsAgentModelEfforts":                      "AgentModelEffortsResponse",
 	"PortsAgentModelInfo":                         "AgentModelInfo",
 	"ControllersListNotificationsQuery":           "ListNotificationsQuery",
 	"ControllersNotificationStreamQuery":          "NotificationStreamQuery",
@@ -1529,8 +1530,9 @@ func computerUseOperations() []operation {
 	return []operation{
 		{
 			method: http.MethodGet, path: "/api/v1/computer-use/status", id: "getComputerUseStatus", tag: "computer-use",
-			summary: "Report whether Cua Driver is installed, its version and update, its background service, and macOS permissions",
-			resps:   statusResps,
+			summary:    "Report whether Cua Driver is installed, its version and update, its background service, and macOS permissions",
+			pathParams: []any{controllers.ComputerUseStatusQuery{}},
+			resps:      statusResps,
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/computer-use/daemon/start", id: "startComputerUseDaemon", tag: "computer-use",
@@ -2049,6 +2051,10 @@ type terminalShellCheckQuery struct {
 	Path string `query:"path" description:"Custom shell: an absolute path, a ~/ path, or a command on PATH."`
 }
 
+type dictationStreamQuery struct {
+	Language *string `query:"language,omitempty" description:"Force the recognizer's language, a BCP-47 tag such as de or pt-BR. Omit to use the saved shared preference when the engine supports it; send an empty value to leave detection automatic."`
+}
+
 type renderSourceQuery struct {
 	Source *string `query:"source,omitempty" enum:"1" description:"Set to 1 to read the page as the agent wrote it: the stored bytes as text/plain, without the theme bootstrap."`
 }
@@ -2182,13 +2188,24 @@ func shellTerminalOperations() []operation {
 		},
 		{
 			method: http.MethodPatch, path: "/api/v1/settings/harness-defaults/{agent}", id: "updateHarnessDefault", tag: "settings",
-			summary:    "Choose which models one harness's pickers offer",
+			summary:    "Choose one harness's offered models and default model",
 			pathParams: []any{controllers.AgentIDParam{}},
 			reqBody:    controllers.UpdateHarnessDefaultRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/settings/standalone-default", id: "updateStandaloneDefault", tag: "settings",
+			summary: "Choose the default agent and model for sessions without a project",
+			reqBody: controllers.UpdateStandaloneDefaultRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
@@ -2821,6 +2838,58 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/conversation/goal", id: "getSessionConversationGoal", tag: "conversations",
+			summary:    "Read a chat session's long-running goal",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ConversationGoalResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/goal", id: "startSessionConversationGoal", tag: "conversations",
+			summary:    "Give a chat session a new active goal the agent works toward by itself",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.StartConversationGoalRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ConversationGoalResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/sessions/{sessionId}/conversation/goal", id: "setSessionConversationGoalStatus", tag: "conversations",
+			summary:    "Pause or resume a chat session's goal",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.SetConversationGoalStatusRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ConversationGoalResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/sessions/{sessionId}/conversation/goal", id: "clearSessionConversationGoal", tag: "conversations",
+			summary:    "Remove a chat session's goal",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ConversationGoalResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/conversation/skills", id: "listSessionConversationSkills", tag: "conversations",
 			summary:    "List the named skills the provider offers for a chat session",
 			pathParams: []any{controllers.SessionIDParam{}},
@@ -3351,6 +3420,14 @@ func connectorOperations() []operation {
 }
 
 func agentOperations() []operation {
+	// codexPluginErrors are the failures every Codex plugin route can answer.
+	codexPluginErrors := []respUnit{
+		{http.StatusBadRequest, envelope.APIError{}},
+		{http.StatusNotFound, envelope.APIError{}},
+		{http.StatusConflict, envelope.APIError{}},
+		{http.StatusServiceUnavailable, envelope.APIError{}},
+		{http.StatusNotImplemented, envelope.APIError{}},
+	}
 	agentMCPErrors := []respUnit{
 		{http.StatusBadRequest, envelope.APIError{}},
 		{http.StatusNotFound, envelope.APIError{}},
@@ -3494,6 +3571,54 @@ func agentOperations() []operation {
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/agents/codex/plugins", id: "getCodexPlugins", tag: "agents",
+			summary:    "List Codex's installed plugins and its plugin marketplaces",
+			pathParams: []any{controllers.CodexPluginsOverviewQuery{}},
+			resps:      append([]respUnit{{http.StatusOK, controllers.CodexPluginsOverviewResponse{}}}, codexPluginErrors...),
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/agents/codex/plugins/search", id: "searchCodexPlugins", tag: "agents",
+			summary:    "Search Codex's plugin marketplaces, OpenAI's catalog included",
+			pathParams: []any{controllers.CodexPluginSearchQuery{}},
+			resps:      append([]respUnit{{http.StatusOK, controllers.CodexPluginSearchResponse{}}}, codexPluginErrors...),
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/agents/codex/plugins/detail", id: "getCodexPluginDetail", tag: "agents",
+			summary:    "Read what one Codex plugin brings: skills, tool servers, apps and hooks",
+			pathParams: []any{controllers.CodexPluginIDQuery{}},
+			resps:      append([]respUnit{{http.StatusOK, controllers.CodexPluginDetailResponse{}}}, codexPluginErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/codex/plugins/install", id: "installCodexPlugin", tag: "agents",
+			summary: "Install a Codex plugin through Codex itself",
+			reqBody: controllers.CodexPluginRequest{},
+			resps:   append([]respUnit{{http.StatusOK, controllers.CodexPluginInstallResponse{}}}, codexPluginErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/codex/plugins/uninstall", id: "uninstallCodexPlugin", tag: "agents",
+			summary: "Uninstall a Codex plugin",
+			reqBody: controllers.CodexPluginRequest{},
+			resps:   append([]respUnit{{http.StatusOK, controllers.CodexPluginOKResponse{}}}, codexPluginErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/codex/marketplaces", id: "addCodexMarketplace", tag: "agents",
+			summary: "Add a Codex plugin marketplace from a Git URL, owner/repo or local folder",
+			reqBody: controllers.AddCodexMarketplaceRequest{},
+			resps:   append([]respUnit{{http.StatusOK, controllers.AddCodexMarketplaceResponse{}}}, codexPluginErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/codex/marketplaces/remove", id: "removeCodexMarketplace", tag: "agents",
+			summary: "Remove a Codex plugin marketplace the user added",
+			reqBody: controllers.CodexMarketplaceRequest{},
+			resps:   append([]respUnit{{http.StatusOK, controllers.CodexPluginOKResponse{}}}, codexPluginErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/codex/marketplaces/upgrade", id: "upgradeCodexMarketplaces", tag: "agents",
+			summary: "Refresh one Codex plugin marketplace, or all of them",
+			reqBody: controllers.CodexMarketplaceRequest{},
+			resps:   append([]respUnit{{http.StatusOK, controllers.UpgradeCodexMarketplacesResponse{}}}, codexPluginErrors...),
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/agents/{agent}/mcp-servers", id: "listAgentMCPServers", tag: "agents",
@@ -3850,6 +3975,18 @@ func agentOperations() []operation {
 			pathParams: []any{controllers.AgentIDParam{}, controllers.AgentModelsQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.AgentModelsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/agents/{agent}/models/efforts", id: "getAgentModelEfforts", tag: "agents",
+			summary:    "Probe the reasoning levels one advertised model offers, without rediscovering the model list",
+			pathParams: []any{controllers.AgentIDParam{}, controllers.AgentModelEffortsQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.AgentModelEffortsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
@@ -4507,7 +4644,8 @@ func reviewOperations() []operation {
 }
 
 type eventsQuery struct {
-	After *string `query:"after,omitempty" description:"Replay events after a non-negative sequence, or use latest to start at the current head. Last-Event-ID overrides latest on reconnect."`
+	After  *string `query:"after,omitempty" description:"Replay events after a non-negative sequence, or use latest to start at the current head. Last-Event-ID overrides latest on reconnect."`
+	Deltas *string `query:"deltas,omitempty" description:"Set to 1 to also stream live assistant chat_delta frames without advancing the CDC cursor."`
 }
 
 func eventOperations() []operation {
@@ -4781,6 +4919,18 @@ func sessionOperations() []operation {
 				{http.StatusCreated, controllers.SpawnSessionResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/cloud-spawns", id: "cloudSpawnSession", tag: "sessions",
+			summary: "Start a session a Cloud session asked for",
+			reqBody: controllers.CloudSpawnRequest{},
+			resps: []respUnit{
+				{http.StatusCreated, controllers.SpawnSessionResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusUnprocessableEntity, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 			},
 		},
@@ -6354,6 +6504,26 @@ func sessionOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPut, path: "/api/v1/task-preparations/{token}/agent", id: "setTaskAgent", tag: "projects",
+			summary:    "Start the selected agent in a prepared task's worktree before it is sent",
+			pathParams: []any{controllers.TaskPreparationTokenParam{}},
+			reqBody:    controllers.SetTaskAgentRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/task-preparations/{token}/agent", id: "stopTaskAgent", tag: "projects",
+			summary:    "Stop the agent started for an unsent task and keep its worktree",
+			pathParams: []any{controllers.TaskPreparationTokenParam{}},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/orchestrators/{id}", id: "getOrchestrator", tag: "sessions",
 			summary:    "Fetch one orchestrator session",
 			pathParams: []any{controllers.OrchestratorIDParam{}},
@@ -6542,24 +6712,14 @@ func prOperations() []operation {
 }
 
 func awakeOperations() []operation {
-	common := func(method, path, id string, body any, params []any) operation {
-		return operation{method: method, path: path, id: id, tag: "settings", summary: "Manage desktop Stay Awake", reqBody: body, pathParams: params, resps: []respUnit{{http.StatusOK, domain.AwakeState{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}}
+	common := func(method, path, id string, body any) operation {
+		return operation{method: method, path: path, id: id, tag: "settings", summary: "Manage desktop Stay Awake", reqBody: body, resps: []respUnit{{http.StatusOK, domain.AwakeState{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}}
 	}
 	return []operation{
-		common(http.MethodGet, "/api/v1/awake", "getAwake", nil, nil),
-		common(http.MethodGet, "/api/v1/awake/observations", "observeAwake", nil, nil),
-		common(http.MethodPost, "/api/v1/awake/sessions", "startAwake", domain.StartAwakeRequest{}, nil),
-		common(http.MethodPost, "/api/v1/awake/sessions/{awakeId}/end", "endAwake", nil, []any{controllers.AwakeIDParam{}}),
-		common(http.MethodPost, "/api/v1/awake/sessions/{awakeId}/extend", "extendAwake", controllers.ExtendAwakeRequest{}, []any{controllers.AwakeIDParam{}}),
-		common(http.MethodPut, "/api/v1/awake/settings", "setAwakeSettings", domain.AwakeSettings{}, nil),
-		common(http.MethodPut, "/api/v1/awake/rules", "setAwakeRules", controllers.AwakeRulesRequest{}, nil),
-		common(http.MethodPost, "/api/v1/awake/low-power/authorize", "authorizeAwakeLowPower", nil, nil),
-		common(http.MethodPost, "/api/v1/awake/low-power/revoke", "revokeAwakeLowPower", nil, nil),
-		common(http.MethodPost, "/api/v1/awake/stop", "stopAwake", nil, nil),
-		common(http.MethodPost, "/api/v1/awake/resume", "resumeAwake", nil, nil),
-		common(http.MethodPost, "/api/v1/awake/recover", "recoverAwake", nil, nil),
-		common(http.MethodDelete, "/api/v1/awake/history", "clearAwakeHistory", nil, nil),
-		common(http.MethodPost, "/api/v1/awake/downloads", "awakeDownloads", controllers.AwakeDownloadsRequest{}, nil),
+		common(http.MethodGet, "/api/v1/awake", "getAwake", nil),
+		common(http.MethodPost, "/api/v1/awake/sessions", "startAwake", domain.StartAwakeRequest{}),
+		common(http.MethodPost, "/api/v1/awake/stop", "stopAwake", nil),
+		common(http.MethodPost, "/api/v1/awake/resume", "resumeAwake", nil),
 	}
 }
 
@@ -6569,6 +6729,6 @@ func dictationOperations() []operation {
 	return []operation{
 		{method: http.MethodGet, path: "/api/v1/dictation", id: "getDictation", tag: "dictation", summary: "List local dictation models and installation progress", resps: getResponses},
 		{method: http.MethodPost, path: "/api/v1/dictation", id: "changeDictation", tag: "dictation", summary: "Install, select or delete a local speech model", reqBody: controllers.DictationRequest{}, resps: changeResponses},
-		{method: http.MethodGet, path: "/api/v1/dictation/stream", id: "streamDictation", tag: "dictation", summary: "Stream 16 kHz mono float32 audio to local dictation over WebSocket", resps: []respUnit{{http.StatusSwitchingProtocols, nil}}},
+		{method: http.MethodGet, path: "/api/v1/dictation/stream", id: "streamDictation", tag: "dictation", summary: "Stream 16 kHz mono float32 audio to local dictation over WebSocket", pathParams: []any{dictationStreamQuery{}}, resps: []respUnit{{http.StatusSwitchingProtocols, nil}}},
 	}
 }

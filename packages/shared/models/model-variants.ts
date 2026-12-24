@@ -132,6 +132,14 @@ export function splitVariantEffort(id: string): { base: string; effort?: string 
 	return { base: id };
 }
 
+/** The catalog entry for an id: the model itself, or for agy and Cursor the folded model a per-effort id belongs to. */
+export function listedCatalogModel<T extends { id: string; efforts?: string[] | null }>(harness: string | undefined, models: readonly T[], id: string): T | undefined {
+	const exact = models.find((model) => model.id === id);
+	if (exact || !listsModelVariants(harness)) return exact;
+	const { base, effort } = splitVariantEffort(id);
+	return effort ? models.find((model) => model.id === base && model.efforts?.includes(effort)) : undefined;
+}
+
 /** The id that runs a model the daemon folded at one of its efforts: the effort goes before a trailing "-fast". */
 export function modelEffortVariantId(id: string, effort: string | undefined): string {
 	if (!effort || splitVariantEffort(id).effort) return id;

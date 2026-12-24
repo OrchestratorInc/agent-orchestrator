@@ -2,13 +2,15 @@ package session
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // OrchestratorGreetingMessagePrefix starts the client message id of the note
@@ -52,12 +54,40 @@ func (s *Service) wantsOrchestratorGreeting(ctx context.Context, projectID domai
 	return true
 }
 
-// greetOrchestrator asks a new orchestrator, in the background, to open its
-// chat itself: who it is, what it works toward, and a question with options
-// for its first task. A failure is logged; the chat still works without it.
-func (s *Service) greetOrchestrator(ctx context.Context, projectID domain.ProjectID, project domain.ProjectRecord, id domain.SessionID) {
-	text := orchestratorGreetingPrompt(project)
-	clientMessageID := OrchestratorGreetingMessagePrefix + string(projectID)
+// SetOrchestratorMode supplies the current interface mode for V2-only startup messages.
+func (s *Service) SetOrchestratorMode(mode func(context.Context) domain.OrchestratorMode) {
+	s.orchestratorMode = mode
+}
+
+// greetReturningOrchestrator covers explicit restores and resumes as well as
+// EnsureChat bringing back an ended conversation.
+func (s *Service) greetReturningOrchestrator(ctx context.Context, sess domain.Session) {
+	if sess.Kind != domain.KindOrchestrator || sess.Mode != domain.SessionModeChat {
+		return
+	}
+	project, ok, err := s.store.GetProject(ctx, string(sess.ProjectID))
+	if err == nil && ok {
+		s.greetOrchestrator(ctx, project, sess, false)
+	}
+}
+
+// greetOrchestrator sends one hidden note per start. Retries share its id,
+// while a restored conversation must not deduplicate a later start.
+func (s *Service) greetOrchestrator(ctx context.Context, project domain.ProjectRecord, sess domain.Session, first bool) {
+	if sess.Mode != domain.SessionModeChat || project.Config.Identity == nil || !project.Config.Identity.SetUp || project.Config.Paused {
+		return
+	}
+	if s.orchestratorMode == nil || s.orchestratorMode(ctx) != domain.OrchestratorModeV2 {
+		return
+	}
+	id := sess.ID
+	text := orchestratorStartupSummary(project)
+	clientMessageID := OrchestratorGreetingMessagePrefix + project.ID
+	if first {
+		text = orchestratorGreetingPrompt(project)
+	} else {
+		clientMessageID += ":" + uuid.NewString()
+	}
 	go func() {
 		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), orchestratorGreetingBudget)
 		defer cancel()
@@ -77,40 +107,27 @@ func (s *Service) greetOrchestrator(ctx context.Context, projectID domain.Projec
 			}
 		}
 		if err != nil && s.logger != nil {
-			s.logger.Warn("session: greet new orchestrator", "projectID", projectID, "sessionID", id, "error", err)
+			s.logger.Warn("session: greet new orchestrator", "projectID", project.ID, "sessionID", id, "error", err)
 		}
 	}()
 }
 
-// orchestratorGreetingPrompt is the note a new orchestrator gets in place of a
-// greeting written for it. The user never sees the note, only the reply.
 func orchestratorGreetingPrompt(project domain.ProjectRecord) string {
-	name := strings.TrimSpace(project.DisplayName)
-	objective := ""
+	in := orchestratorv2.GreetingInput{Name: strings.TrimSpace(project.DisplayName)}
 	if identity := project.Config.Identity; identity != nil {
 		if n := strings.TrimSpace(identity.Name); n != "" {
-			name = n
+			in.Name = n
 		}
-		objective = strings.TrimSpace(identity.Objective)
+		in.Objective = identity.Objective
+		in.NeedsRules = identity.ObjectiveRules == ""
+		in.Ready = identity.ObjectiveTemplate != "" && identity.ObjectiveRules != ""
+		in.Watching = identity.PRWatch
 	}
-	var b strings.Builder
-	b.WriteString("The user just made you in Orchestrator and opened your chat. This note is hidden from them: they see only what you write next, as your first messages.\n\n")
-	if name != "" {
-		fmt.Fprintf(&b, "Your name: %s\n", name)
-	}
-	if objective != "" {
-		fmt.Fprintf(&b, "Your objective: %s\n", objective)
-	} else {
-		b.WriteString("Your objective: none yet.\n")
-	}
-	b.WriteString("\nOpen the chat yourself:\n")
-	b.WriteString("1. Say hello in one or two short messages: your name, and in plain words what you will work toward. Do not quote this note or your instructions.\n")
-	if objective != "" {
-		b.WriteString("2. Then ask what to do first with your ask-the-user question tool (for example AskUserQuestion), not in plain text: one question with 2 to 4 options, each a concrete first task toward your objective that you could start right away in your repos. Keep each option short.\n")
-	} else {
-		b.WriteString("2. Then ask what you should work toward with your ask-the-user question tool (for example AskUserQuestion), not in plain text: one question with 2 to 4 options, each a concrete kind of work you could take on in your repos. Keep each option short.\n")
-	}
-	b.WriteString("3. If you have no question tool, end with the options as a short numbered list instead.\n\n")
-	b.WriteString("Keep it brief and friendly. Do not start any work, spawn workers or change files until the user answers.")
-	return b.String()
+	return orchestratorv2.Greeting(in)
+}
+
+// orchestratorStartupSummary has the orchestrator tell the user what they will get from it. It reads its schedule and
+// watched PRs first so it says only what is true, but it never explains how it works: that is its own business.
+func orchestratorStartupSummary(project domain.ProjectRecord) string {
+	return orchestratorv2.StartupSummary(project.ID)
 }

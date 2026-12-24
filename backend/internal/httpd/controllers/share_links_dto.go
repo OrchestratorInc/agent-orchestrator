@@ -7,6 +7,9 @@ type ShareLinkRecord struct {
 	URL         string            `json:"url,omitempty" description:"The link's address while it is active."`
 	Access      string            `json:"access,omitempty" enum:"anyone,restricted" description:"Who the link opens for, as last known."`
 	PageFiles   map[string]string `json:"pageFiles,omitempty" description:"For an HTML page, each file it used and its version then; empty for one that was missing."`
+
+	PageSHA256     string `json:"pageSha256,omitempty" description:"For an HTML page, its own SHA-256 when published."`
+	UploadedSHA256 string `json:"uploadedSha256,omitempty" description:"For an HTML page, the SHA-256 of the copy its link was given, which may be rewritten to load copied libraries."`
 }
 
 // ShareLinksResponse is every record, by key, and the write generation to pass to sync.

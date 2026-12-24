@@ -45,11 +45,10 @@ export function useMarkShown(suggestion: CloudSuggestion | null, surface: CloudS
 	}, [key, surface]);
 }
 
-/** A local project worker the Move to Orchestrator Cloud flow accepts, as its menu item checks (standalone sessions never move). */
+/** A project worker, on this computer or a remote host, the Move to Orchestrator Cloud flow accepts (standalone sessions never move). */
 export function canMoveToCloud(session: WorkspaceSession): boolean {
 	return (
 		!session.cloud
-		&& !session.hostId
 		&& !session.movedTo
 		&& Boolean(session.workspaceId)
 		&& session.workspaceId !== STANDALONE_WORKSPACE_ID

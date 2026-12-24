@@ -20,12 +20,20 @@ export interface MoveTarget {
 
 export type MoveStep = "project" | "clone" | "stop" | "export" | "import" | "complete";
 
-/** Something the move left behind that the dialog had said would move, and why. */
-export interface MoveWarning {
-	kind: "transcript" | "sidecar" | "interface";
-	/** Why, for transcript and sidecar; for interface, the agent that runs in the terminal instead of Chat. */
-	reason: string;
+/** The session's artifact files, which no move carries. */
+export interface MoveArtifacts {
+	files: number;
+	bytes: number;
 }
+
+/** Something the move left behind. */
+export type MoveWarning =
+	| {
+			kind: "transcript" | "sidecar" | "interface";
+			/** Why, for transcript and sidecar; for interface, the agent that runs in the terminal instead of Chat. */
+			reason: string;
+	  }
+	| ({ kind: "artifacts" } & MoveArtifacts);
 
 export interface MoveResult {
 	projectId: string;
@@ -95,11 +103,11 @@ const NO_ANSWER = "This computer's Orchestrator did not answer, so the outcome i
  * Makes a daemon call that may throw (no answer, a dropped connection) into
  * one whose failure is a MoveError that claims nothing was undone.
  */
-async function unanswered<T>(call: () => Promise<T>, step: MoveStep, pushed?: MovePushed): Promise<T> {
+async function unanswered<T>(call: () => Promise<T>, step: MoveStep, noAnswer: string, pushed?: MovePushed): Promise<T> {
 	try {
 		return await call();
 	} catch {
-		throw new MoveError(NO_ANSWER, step, undefined, false, pushed, "unknown");
+		throw new MoveError(noAnswer, step, undefined, false, pushed, "unknown");
 	}
 }
 
@@ -134,6 +142,8 @@ export interface MoveCloudRequest {
 	key?: string;
 	pushed?: MovePushed;
 	createUnsettled?: boolean;
+	/** The artifact files as the export counted them, for an attempt that does not export again. */
+	artifacts?: MoveArtifacts;
 	/**
 	 * Whether the agent here was running when this move first stopped it. A
 	 * rollback starts it again only then: an agent that had already exited
@@ -207,7 +217,7 @@ export interface MoveDeps {
 	 * keep it past a quit: a relaunch then finishes this move under the same
 	 * key instead of starting a second Cloud session.
 	 */
-	onCreate?: (pending: { request: CloudSessionRequest; key: string; pushed?: MovePushed }) => void;
+	onCreate?: (pending: { request: CloudSessionRequest; key: string; pushed?: MovePushed; artifacts?: MoveArtifacts }) => void;
 	/**
 	 * Uploads the agent's conversation, gzipped, under importId for the Cloud
 	 * session to resume. Unset when Cloud cannot resume it, which leaves the
@@ -216,6 +226,10 @@ export interface MoveDeps {
 	uploadTranscript?: (importId: string, harness: string, agentSessionId: string, gzip: Uint8Array) => Promise<void>;
 	/** Uploads the conversation's sidecar folder (subagents, saved tool output) to the same import. */
 	uploadTranscriptSidecar?: (importId: string, gzip: Uint8Array) => Promise<void>;
+	/** Rewords the source daemon's refusal by its code; any recovery guidance is appended after it. */
+	sourceErrorText?: (code: string | undefined, message: string) => string;
+	/** The message when the source's Orchestrator does not answer; this computer's by default. */
+	noAnswerText?: string;
 }
 
 /**
@@ -225,11 +239,20 @@ export interface MoveDeps {
  * says what was pushed. moveId makes each call safe to retry.
  */
 export async function moveSession(
-	input: { sessionId: string; sourceLabel?: string; target: MoveTarget; createProject?: MoveNewProject; moveId?: string },
+	input: {
+		sessionId: string;
+		sourceLabel?: string;
+		target: MoveTarget;
+		createProject?: MoveNewProject;
+		moveId?: string;
+		/** The artifact files as the preview counted them, for a retry that does not export again. */
+		artifacts?: MoveArtifacts;
+	},
 	deps: MoveDeps,
 ): Promise<MoveResult> {
 	const { sessionId, target } = input;
 	const moveId = input.moveId ?? crypto.randomUUID();
+	const noAnswer = deps.noAnswerText ?? NO_ANSWER;
 	const path = { params: { path: { sessionId } } };
 
 	let projectId = target.projectId;
@@ -268,12 +291,16 @@ export async function moveSession(
 	const settle = "The agent here stays stopped; Try again finishes the move.";
 	// Said after the move: what the conversation upload could not carry.
 	let warnings: MoveWarning[] = [];
+	let artifacts = state.artifacts ?? input.artifacts;
 	// While a create of this move may have made the Cloud session, the agent here
 	// must not resume: both could then work on the branch.
 	const rollback = async (step: MoveStep, error: unknown, fallback: string, pushed?: MovePushed): Promise<never> => {
+		const message = apiErrorMessage(error, fallback);
+		// Only the export's refusal comes from the source daemon; Cloud's are left as they are.
+		const refusal = step === "export" && deps.sourceErrorText ? deps.sourceErrorText(apiErrorCode(error), message) : message;
 		if (state.createUnsettled) {
 			throw new MoveError(
-				`${apiErrorMessage(error, fallback)} An earlier attempt may already have started the session in the cloud. ${settle}`,
+				`${refusal} An earlier attempt may already have started the session in the cloud. ${settle}`,
 				step,
 				apiErrorCode(error),
 				false,
@@ -289,7 +316,7 @@ export async function moveSession(
 			await deps.source
 				.POST("/api/v1/sessions/{sessionId}/move/abandon", { ...path, body: { moveId } })
 				.catch(() => undefined);
-			throw new MoveError(apiErrorMessage(error, fallback), step, apiErrorCode(error), true, pushed);
+			throw new MoveError(refusal, step, apiErrorCode(error), true, pushed);
 		}
 		let resumed: boolean | undefined;
 		try {
@@ -298,7 +325,7 @@ export async function moveSession(
 			// No answer: the agent may or may not be running again.
 		}
 		throw new MoveError(
-			resumed === undefined ? `${apiErrorMessage(error, fallback)} ${NO_ANSWER}` : apiErrorMessage(error, fallback),
+			resumed === undefined ? `${refusal} ${noAnswer}` : refusal,
 			step,
 			apiErrorCode(error),
 			resumed === true,
@@ -315,7 +342,7 @@ export async function moveSession(
 		let cloudSessionId: string | undefined;
 		let failure: unknown;
 		const key = state.key ?? moveId;
-		deps.onCreate?.({ request, key, pushed });
+		deps.onCreate?.({ request, key, pushed, artifacts });
 		for (let attempt = 0; attempt < 2 && cloudSessionId === undefined; attempt++) {
 			try {
 				cloudSessionId = (await deps.cloud.createSession(target.orgId, request, { idempotencyKey: key })).session.id;
@@ -358,11 +385,12 @@ export async function moveSession(
 		} catch (error) {
 			completeError = apiErrorMessage(error, "Could not mark the session as moved");
 		}
+		const left: MoveWarning[] = artifacts?.files ? [...warnings, { kind: "artifacts", ...artifacts }] : warnings;
 		return {
 			projectId: request.projectId,
 			sessionId: cloudSessionId,
 			conversation: request.transcriptImportId ? "transcript" : "note",
-			...(warnings.length > 0 ? { warnings } : {}),
+			...(left.length > 0 ? { warnings: left } : {}),
 			...(completeError ? { completeError } : {}),
 		};
 	};
@@ -375,7 +403,7 @@ export async function moveSession(
 	}
 
 	deps.onStep?.("stop");
-	const stopped = await unanswered(() => deps.source.POST("/api/v1/sessions/{sessionId}/exit-agent", path), "stop");
+	const stopped = await unanswered(() => deps.source.POST("/api/v1/sessions/{sessionId}/exit-agent", path), "stop", noAnswer);
 	if (stopped.error && apiErrorCode(stopped.error) !== "AGENT_EXITED") {
 		throw new MoveError(apiErrorMessage(stopped.error, "Could not stop the agent"), "stop", apiErrorCode(stopped.error), false);
 	}
@@ -392,11 +420,13 @@ export async function moveSession(
 				body: { moveId, ...(input.sourceLabel ? { sourceLabel: input.sourceLabel } : {}) },
 			}),
 		"export",
+		noAnswer,
 	);
 	if (exported.error || !exported.data) return rollback("export", exported.error, "Could not push the session");
 
 	deps.onStep?.("import");
 	const m = exported.data.manifest;
+	artifacts = state.artifacts = exported.data.artifacts ?? artifacts;
 	const sameAgent = target.harness === cloudHarness(m.harness);
 	const effort = sameAgent ? cloudReasoningEffort(m.effort) : undefined;
 	// The approval mode is a session setting like review and CI: it moves with the session.

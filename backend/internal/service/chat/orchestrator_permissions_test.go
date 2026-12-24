@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -305,16 +307,15 @@ func TestOnlyV2OrchestratorsLaunchWithoutFileEdits(t *testing.T) {
 	}
 }
 
-// A subagent works for the session that started it: an orchestrator's
-// subagent writes only its artifacts too, a worker's keeps file edits.
-func TestV2OrchestratorSubagentsLaunchWithoutFileEdits(t *testing.T) {
+// A V2 orchestrator's subagent keeps file edits, as a V1 one does.
+func TestSubagentsLaunchWithFileEdits(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		parent domain.SessionKind
 		v2     bool
 		want   bool
 	}{
-		{"v2 orchestrator's subagent", domain.KindOrchestrator, true, true},
+		{"v2 orchestrator's subagent", domain.KindOrchestrator, true, false},
 		{"v1 orchestrator's subagent", domain.KindOrchestrator, false, false},
 		{"v2 worker's subagent", domain.KindWorker, true, false},
 	} {
@@ -503,16 +504,18 @@ func TestSwitchingV2BackToV1RestoresTheUsersMode(t *testing.T) {
 	}
 }
 
-// A V2 orchestrator's subagent is bypassed but may not edit files. Outside V2
-// the edit limit goes, so the bypass goes too.
-func TestV2SubagentLosesTheBypassV2GaveItInV1(t *testing.T) {
+// A V2 orchestrator's subagent and its own subagent run, with file edits, in
+// the mode V2 replaced for the orchestrator, never in its bypass, in V2 and V1.
+// One launched bypassed before this goes back to that mode when it resumes.
+func TestV2OrchestratorSubagentsRunInTheModeV2Replaced(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		replaced bool
-		want     ports.PermissionMode
+		name  string
+		saved *domain.PermissionMode
+		want  ports.PermissionMode
 	}{
-		{"the user's orchestrator was in accept-edits", true, ports.PermissionModeAcceptEdits},
-		{"the user's orchestrator was in bypass", false, ports.PermissionModeBypassPermissions},
+		{"the user's orchestrator was in accept-edits", new(domain.PermissionModeAcceptEdits), ports.PermissionModeAcceptEdits},
+		{"the user never chose a mode", new(domain.PermissionMode("")), ports.PermissionModeAuto},
+		{"the user's orchestrator was in bypass", nil, ports.PermissionModeBypassPermissions},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -530,13 +533,15 @@ func TestV2SubagentLosesTheBypassV2GaveItInV1(t *testing.T) {
 			}
 			orchestrator := create(domain.KindOrchestrator, "")
 			subagent := create(domain.KindSubagent, orchestrator)
+			nested := create(domain.KindSubagent, subagent)
+			old := create(domain.KindSubagent, orchestrator)
 			conversation, err := st.CreateConversation(ctx, "c-"+string(orchestrator), domain.ConversationScopeProject, testProject, orchestrator, now)
 			if err != nil {
 				t.Fatal(err)
 			}
 			saved := domain.PermissionModeBypassPermissions
-			if tc.replaced {
-				saved = domain.PermissionModeAcceptEdits
+			if tc.saved != nil {
+				saved = *tc.saved
 			}
 			if err := st.SetConversationSettings(ctx, conversation.ID, domain.ConversationSettings{ApprovalMode: saved}, now); err != nil {
 				t.Fatal(err)
@@ -544,40 +549,243 @@ func TestV2SubagentLosesTheBypassV2GaveItInV1(t *testing.T) {
 			if err := st.FixConversationApprovalMode(ctx, conversation.ID, domain.PermissionModeBypassPermissions, now); err != nil {
 				t.Fatal(err)
 			}
+			oldConversation, err := st.CreateConversation(ctx, "c-"+string(old), domain.ConversationScopeSession, testProject, old, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetConversationSettings(ctx, oldConversation.ID, domain.ConversationSettings{ApprovalMode: tc.want}, now); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.FixConversationApprovalMode(ctx, oldConversation.ID, domain.PermissionModeBypassPermissions, now); err != nil {
+				t.Fatal(err)
+			}
+			subagentCaps := maps.Clone(orchestratorPermissionCaps)
+			subagentCaps[ports.ChatCapabilityApprovals] = true
 			v2 := true
-			start := func(threadID string) (mode ports.PermissionMode, noEdits bool) {
+			start := func(id domain.SessionID, threadID string) (mode ports.PermissionMode, noEdits bool, stops int) {
 				conv := newFakeConversation()
 				conv.providerConversationID = "claude-thread"
 				var started ports.ChatStartConfig
 				var resumed ports.ChatResumeConfig
 				svc := chatsvc.New(chatsvc.Options{
 					Store: st, Reader: fullSnapshotReader(st), Sessions: st,
-					Drivers:                      fakeRegistry{driver: fakeDriver{conv: conv, startCfg: &started, resumeCfg: &resumed, caps: orchestratorPermissionCaps}},
+					Drivers:                      fakeRegistry{driver: fakeDriver{conv: conv, startCfg: &started, resumeCfg: &resumed, caps: subagentCaps}},
 					Log:                          slog.New(slog.DiscardHandler),
 					NewID:                        uuid.NewString,
 					OrchestratorPermissionsFixed: func(context.Context) (bool, error) { return v2, nil },
+					StopProviderHost:             func(context.Context, domain.SessionID) error { stops++; return nil },
 				})
-				defer func() { _ = svc.Stop(context.Background(), subagent) }()
+				defer func() { _ = svc.Stop(context.Background(), id) }()
 				if _, err := svc.Start(ctx, chatsvc.StartConfig{
-					SessionID: subagent, ProjectID: testProject, Kind: domain.KindSubagent, Harness: domain.HarnessClaudeCode,
+					SessionID: id, ProjectID: testProject, Kind: domain.KindSubagent, Harness: domain.HarnessClaudeCode,
 					WorkspacePath: t.TempDir(), ProviderConversationID: threadID, Permissions: ports.PermissionModeBypassPermissions,
 				}); err != nil {
 					t.Fatal(err)
 				}
 				if threadID == "" {
-					return started.Permissions, started.NoFileEdits
+					return started.Permissions, started.NoFileEdits, stops
 				}
-				return resumed.Permissions, resumed.NoFileEdits
+				return resumed.Permissions, resumed.NoFileEdits, stops
 			}
-			for _, threadID := range []string{"", "claude-thread"} {
-				if mode, noEdits := start(threadID); mode != ports.PermissionModeBypassPermissions || !noEdits {
-					t.Fatalf("V2 start of %q = %q, no edits %v; want bypass without edits", threadID, mode, noEdits)
+			for _, id := range []domain.SessionID{subagent, nested} {
+				for _, threadID := range []string{"", "claude-thread"} {
+					if mode, noEdits, _ := start(id, threadID); mode != tc.want || noEdits {
+						t.Fatalf("V2 start of %s %q = %q, no edits %v; want %q with edits", id, threadID, mode, noEdits, tc.want)
+					}
 				}
+			}
+			stopsWant := 1
+			if tc.want == ports.PermissionModeBypassPermissions {
+				stopsWant = 0
+			}
+			if mode, noEdits, stops := start(old, "claude-thread"); mode != tc.want || noEdits || stops != stopsWant {
+				t.Fatalf("V2 resume of a subagent bypassed before = %q, no edits %v, %d stops; want %q with edits, %d stops", mode, noEdits, stops, tc.want, stopsWant)
 			}
 			v2 = false
-			if mode, noEdits := start("claude-thread"); mode != tc.want || noEdits {
+			if mode, noEdits, _ := start(subagent, "claude-thread"); mode != tc.want || noEdits {
 				t.Fatalf("V1 resume = %q, no edits %v; want %q with edits", mode, noEdits, tc.want)
 			}
 		})
+	}
+}
+
+// askFirstClaude starts in mode "default", as Claude does under NoFileEdits.
+type askFirstClaude struct {
+	*claudeDefaultsConversation
+	mode string
+}
+
+func (c *askFirstClaude) withMode(options []ports.ChatConfigOption, err error) ([]ports.ChatConfigOption, error) {
+	return append(options, ports.ChatConfigOption{
+		ID: "mode", Category: "mode", Type: ports.ChatConfigOptionSelect,
+		Current: ports.ChatConfigOptionValue{Select: c.mode},
+		Choices: []ports.ChatConfigOptionChoice{{Value: "default"}, {Value: "auto"}, {Value: "bypassPermissions"}, {Value: "plan"}},
+	}), err
+}
+
+func (c *askFirstClaude) ListConfigOptions(ctx context.Context) ([]ports.ChatConfigOption, error) {
+	return c.withMode(c.claudeDefaultsConversation.ListConfigOptions(ctx))
+}
+
+func (c *askFirstClaude) SetConfigOption(ctx context.Context, id string, v ports.ChatConfigOptionValue) ([]ports.ChatConfigOption, error) {
+	if id == "mode" {
+		c.mode = v.Select
+	}
+	return c.withMode(c.claudeDefaultsConversation.SetConfigOption(ctx, id, v))
+}
+
+func TestTriageV2OrchestratorKeepsBypassOnConfigChange(t *testing.T) {
+	for _, tc := range []struct {
+		kind      domain.SessionKind
+		id, value string
+		planOn    bool
+		sent      string // the value the provider gets; empty when none is sent
+		wantErr   error
+		want      domain.PermissionMode
+		replaced  string
+	}{
+		{kind: domain.KindOrchestrator, id: "effort", value: "high", sent: "high", want: domain.PermissionModeBypassPermissions, replaced: "auto"},
+		{kind: domain.KindOrchestrator, id: "model", value: "opus-4.7", sent: "opus-4.7", want: domain.PermissionModeBypassPermissions, replaced: "auto"},
+		{kind: domain.KindOrchestrator, id: "mode", value: "plan", sent: "plan", want: domain.PermissionModeBypassPermissions, replaced: "auto"},
+		{kind: domain.KindOrchestrator, id: "mode", value: "bypassPermissions", planOn: true, sent: "default", want: domain.PermissionModeBypassPermissions, replaced: "auto"},
+		{kind: domain.KindOrchestrator, id: "mode", value: "default", planOn: true, sent: "default", want: domain.PermissionModeBypassPermissions, replaced: "auto"},
+		{kind: domain.KindOrchestrator, id: "mode", value: "bypassPermissions", sent: "default", want: domain.PermissionModeBypassPermissions, replaced: "auto"},
+		{kind: domain.KindOrchestrator, id: "mode", value: "auto", wantErr: chatsvc.ErrOrchestratorPermissionsFixed, want: domain.PermissionModeBypassPermissions, replaced: "auto"},
+		{kind: domain.KindWorker, id: "effort", value: "high", sent: "high", want: domain.PermissionModeDefault},
+		{kind: domain.KindWorker, id: "mode", value: "bypassPermissions", planOn: true, sent: "bypassPermissions", want: domain.PermissionModeBypassPermissions},
+	} {
+		name := string(tc.kind) + "/" + tc.id + "=" + tc.value
+		if tc.planOn {
+			name += "/leaving-plan"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			st := openStore(t)
+			created, err := st.CreateSession(ctx, domain.SessionRecord{
+				ProjectID: testProject, Kind: tc.kind, Harness: domain.HarnessClaudeCode,
+				Mode: domain.SessionModeChat, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			conv := &askFirstClaude{
+				claudeDefaultsConversation: &claudeDefaultsConversation{fakeConversation: newFakeConversation(), model: "default", effort: "default"},
+				mode:                       "default",
+			}
+			conv.providerConversationID = "claude-thread"
+			caps := maps.Clone(orchestratorPermissionCaps)
+			caps[ports.ChatCapabilityApprovals] = true
+			svc := chatsvc.New(chatsvc.Options{
+				Store: st, Reader: fullSnapshotReader(st), Sessions: st,
+				Drivers:                      fakeRegistry{driver: fakeDriver{conv: conv, caps: caps}},
+				Log:                          slog.New(slog.DiscardHandler),
+				NewID:                        uuid.NewString,
+				OrchestratorPermissionsFixed: func(context.Context) (bool, error) { return true, nil },
+			})
+			t.Cleanup(func() { _ = svc.Stop(context.Background(), created.ID) })
+			if _, err := svc.Start(ctx, chatsvc.StartConfig{
+				SessionID: created.ID, ProjectID: testProject, Kind: tc.kind, Harness: domain.HarnessClaudeCode,
+				WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeAuto,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.planOn {
+				if _, err := svc.SetConfigOption(ctx, created.ID, "mode", ports.ChatConfigOptionValue{Select: "plan"}); err != nil {
+					t.Fatalf("turn Plan on: %v", err)
+				}
+				if conv.mode != "plan" {
+					t.Fatalf("provider mode = %q after turning Plan on, want plan", conv.mode)
+				}
+			}
+			conv.calls = nil
+			if _, err := svc.SetConfigOption(ctx, created.ID, tc.id, ports.ChatConfigOptionValue{Select: tc.value}); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("SetConfigOption err = %v, want %v", err, tc.wantErr)
+			}
+			var wantCalls []string
+			if tc.sent != "" {
+				wantCalls = []string{tc.id + ":" + tc.sent}
+			}
+			if !slices.Equal(conv.calls, wantCalls) {
+				t.Errorf("sent to provider = %v, want %v", conv.calls, wantCalls)
+			}
+			after, err := st.ConversationForSession(ctx, created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after.Settings.ApprovalMode != tc.want {
+				t.Errorf("approval mode = %q after %s=%s, want %q", after.Settings.ApprovalMode, tc.id, tc.value, tc.want)
+			}
+			replaced := ""
+			if after.ReplacedApprovalMode != nil {
+				replaced = string(*after.ReplacedApprovalMode)
+			}
+			if replaced != tc.replaced {
+				t.Errorf("replaced approval mode = %q after %s=%s, want %q", replaced, tc.id, tc.value, tc.replaced)
+			}
+			controller, err := svc.Controller(created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := controller.Settings().ApprovalMode; got != tc.want {
+				t.Errorf("live approval mode = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// When AO cannot tell whether V2 fixes the mode, a mode pick fails before it
+// reaches the provider; other picks go through and keep the saved mode.
+func TestConfigChangeWhenTheOrchestratorModeIsUnknown(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	created, err := st.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: testProject, Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode,
+		Mode: domain.SessionModeChat, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv := &askFirstClaude{
+		claudeDefaultsConversation: &claudeDefaultsConversation{fakeConversation: newFakeConversation(), model: "default", effort: "default"},
+		mode:                       "auto",
+	}
+	conv.providerConversationID = "claude-thread"
+	caps := maps.Clone(orchestratorPermissionCaps)
+	caps[ports.ChatCapabilityApprovals] = true
+	var lookupErr error
+	svc := chatsvc.New(chatsvc.Options{
+		Store: st, Reader: fullSnapshotReader(st), Sessions: st,
+		Drivers:                      fakeRegistry{driver: fakeDriver{conv: conv, caps: caps}},
+		Log:                          slog.New(slog.DiscardHandler),
+		NewID:                        uuid.NewString,
+		OrchestratorPermissionsFixed: func(context.Context) (bool, error) { return false, lookupErr },
+	})
+	t.Cleanup(func() { _ = svc.Stop(context.Background(), created.ID) })
+	controller, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: created.ID, ProjectID: testProject, Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode,
+		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeAuto,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetConfigOption(ctx, created.ID, "mode", ports.ChatConfigOptionValue{Select: "auto"}); err != nil {
+		t.Fatal(err)
+	}
+	lookupErr = errors.New("settings unavailable")
+	conv.calls = nil
+	for _, mode := range []string{"default", "bypassPermissions", "auto"} {
+		if _, err := svc.SetConfigOption(ctx, created.ID, "mode", ports.ChatConfigOptionValue{Select: mode}); !errors.Is(err, lookupErr) {
+			t.Fatalf("picking %s: err = %v, want the lookup error", mode, err)
+		}
+	}
+	if len(conv.calls) != 0 {
+		t.Fatalf("sent to provider = %v, want nothing", conv.calls)
+	}
+	conv.mode = "default" // what the provider reports is not taken as the user's choice
+	if _, err := svc.SetConfigOption(ctx, created.ID, "effort", ports.ChatConfigOptionValue{Select: "high"}); err != nil {
+		t.Fatalf("picking effort: %v", err)
+	}
+	if got := controller.Settings(); got.ApprovalMode != domain.PermissionModeAuto || got.ReasoningEffort != "high" {
+		t.Fatalf("settings = %+v, want auto kept and effort high", got)
 	}
 }

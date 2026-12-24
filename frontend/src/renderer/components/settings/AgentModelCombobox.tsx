@@ -30,7 +30,7 @@ const RECENT_MODELS_STORAGE_KEY = "ao.recentModels.v1";
 const ignoreEffortChange = () => {};
 
 export type ModelEffortSelection = Pick<ModelTuningControlsProps,
-	"effort" | "effortsWithoutModel" | "onEffortChange" | "onEffortReset" | "onValidityChange" | "roleLabel"
+	"effort" | "effortsWithoutModel" | "defaultEffortWithoutModel" | "onEffortChange" | "onEffortReset" | "onValidityChange" | "roleLabel"
 >;
 
 // note is a quiet line under the name, such as why a kept model is not listed.
@@ -170,6 +170,7 @@ export function AgentModelCombobox({
 		model: tunedModel,
 		effort: tuning?.effort ?? "",
 		effortsWithoutModel: tuning?.effortsWithoutModel,
+		defaultEffortWithoutModel: tuning?.defaultEffortWithoutModel,
 		onEffortChange: tuning?.onEffortChange ?? ignoreEffortChange,
 		onEffortReset: tuning?.onEffortReset,
 		onValidityChange: tuning?.onValidityChange,
@@ -677,7 +678,7 @@ export function AgentModelCombobox({
 						value={effectiveEffort}
 						choices={effortOptions.map((effort) => ({ value: effort }))}
 						defaultEffort={defaultEffort || undefined}
-						keepDefaultPick={preserveDefaultSelection}
+						keepDefaultPick={preserveDefaultSelection || tuning.defaultEffortWithoutModel !== undefined}
 						availability={effortAvailability}
 						disabled={disabled}
 						triggerClassName="w-fit"

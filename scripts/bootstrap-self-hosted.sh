@@ -102,10 +102,11 @@ else
 		printf '%s  %s\n' "$go_sha256" "$stage/go.tar.gz" | sha256sum -c -
 		tar -xzf "$stage/go.tar.gz" -C "$tools"
 	fi
-	node_dist="node-v22.23.5-linux-${node_arch}"
+	node_version=22.24.0
+	node_dist="node-v${node_version}-linux-${node_arch}"
 	if [[ ! -x "$tools/$node_dist/bin/node" ]]; then
-		curl -fsSL "https://nodejs.org/dist/v22.23.5/$node_dist.tar.xz" -o "$stage/node.tar.xz"
-		curl -fsSL https://nodejs.org/dist/v22.23.5/SHASUMS256.txt -o "$stage/SHASUMS256.txt"
+		curl -fsSL "https://nodejs.org/dist/v${node_version}/$node_dist.tar.xz" -o "$stage/node.tar.xz"
+		curl -fsSL "https://nodejs.org/dist/v${node_version}/SHASUMS256.txt" -o "$stage/SHASUMS256.txt"
 		expected="$(awk -v name="$node_dist.tar.xz" '$2 == name { print $1 }' "$stage/SHASUMS256.txt")"
 		[[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { printf '%s\n' 'Node checksum missing.' >&2; exit 1; }
 		printf '%s  %s\n' "$expected" "$stage/node.tar.xz" | sha256sum -c -

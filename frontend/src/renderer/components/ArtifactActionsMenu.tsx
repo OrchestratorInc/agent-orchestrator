@@ -33,6 +33,7 @@ import { ShareArtifactMenuPopover, useHostShareLinks, useShareAccess, useShareAv
 import { isUnplayableShareVideo, type CloudShareFile } from "../../shared/cloud-share";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 
 const ERROR_CLEAR_MS = 5_000;
 
@@ -83,6 +84,7 @@ export function ArtifactActionsMenu({
 	artifact,
 	downloadUrl,
 	hostId,
+	notesPathShared,
 	session,
 	viewingHistoricalVersion = false,
 	iconOnly = false,
@@ -104,6 +106,8 @@ export function ArtifactActionsMenu({
 	downloadUrl?: string;
 	hostId?: string;
 	session: Pick<WorkspaceSession, "id" | "cloud">;
+	/** Another of the session's files was renamed from this one's path: deleting it keeps the notes kept by that path alone. */
+	notesPathShared?: boolean;
 	viewingHistoricalVersion?: boolean;
 	iconOnly?: boolean;
 	/** Draws the icon-only trigger as a vertical ellipsis. */
@@ -172,6 +176,8 @@ export function ArtifactActionsMenu({
 			await (session.cloud
 				? cloudClient.deleteSessionArtifact(session.cloud.orgId, session.id, artifact.path).catch((error: unknown) => { throw artifactChangeError(error, t("artifacts.viewOnly")); })
 				: deleteSessionArtifactFile({ path: artifact.path, sessionId: session.id, hostId }));
+			// Unsent comments on it have nothing left to point at.
+			useArtifactCommentsStore.getState().pruneArtifact(session.id, artifact.path, session.cloud ? undefined : hostId, artifact.id, notesPathShared);
 			return links.unpublish();
 		},
 		onSuccess: async (linksLive) => {
@@ -359,7 +365,7 @@ export function ArtifactActionsMenu({
 			{!sidebar || local || session.cloud ? <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
 				{iconOnly ? (
 					canShare && share ? (
-						<ShareArtifactMenuPopover file={share} intent={shareIntent} name={artifact.name} onOpenChange={setShareOpen} open={shareOpen}>
+						<ShareArtifactMenuPopover file={share} intent={shareIntent} name={artifact.name} onOpenChange={setShareOpen} open={shareOpen} revision={artifact.updatedAt}>
 							<span className="inline-flex">{menuTrigger}</span>
 						</ShareArtifactMenuPopover>
 					) : <span className="inline-flex">{menuTrigger}</span>

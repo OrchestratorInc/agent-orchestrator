@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { agentModelsQueryKey, agentModelsQueryOptions, refreshAgentModels, revalidateAgentModels, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useOfferedModels } from "../../hooks/useOfferedModels";
 import { agentModelDisplayLabel, isConcreteModelID, modelChoiceLabel } from "../../lib/agent-model-choices";
+import { listedCatalogModel } from "../../lib/model-variants";
 import { agentLabel } from "../../lib/agent-options";
 import { cloudModelVerdict, listsLocalModelsForCloud } from "../../lib/cloud-model-catalog";
 import { cloudCatalogAsAgentCatalog, useCloudModelCatalog } from "../../hooks/useCloudModelCatalog";
@@ -43,8 +44,9 @@ export function AgentModelField({
 	warningClassName,
 	agentSwitch,
 	pinCatalogDefaults = false,
+	pinnedNote,
 }: {
-	role: "worker" | "orchestrator" | "reviewer";
+	role: "worker" | "orchestrator" | "reviewer" | "default";
 	variant?: "settings" | "task";
 	agentId: string;
 	projectId: string;
@@ -83,6 +85,8 @@ export function AgentModelField({
 	 * as "follow the agent" (#8008), and offers "Use agent model" to undo it.
 	 */
 	pinCatalogDefaults?: boolean;
+	/** The note on a saved model the catalog does not list; defaults to the project wording. */
+	pinnedNote?: string;
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -217,14 +221,16 @@ export function AgentModelField({
 		// a bare id with nothing to re-pick (#5679). The saved pin stays too until
 		// its replacement is saved, so a failed save can still return to it.
 		for (const pin of [savedModel, model]) {
-			if (!isConcreteModelID(pin) || models.some((item) => item.id === pin)) continue;
-			const pinned = { id: pin, label: pin, note: t("settings.models.pinnedNotListed", { agent: agentLabel(agentId) }) };
+			if (!isConcreteModelID(pin) || listedCatalogModel(agentId, models, pin)) continue;
+			const pinned = { id: pin, label: pin, note: pinnedNote ?? t("settings.models.pinnedNotListed", { agent: agentLabel(agentId) }) };
 			models.push(pinned);
 		}
 	}
 	// Cloud saves only explicit picks, but an unset model still names the one the
 	// agent uses by default rather than a generic placeholder.
-	const catalogDefault = followCatalogDefaults ? undefined : catalog?.models?.find((item) => item.isDefault && isConcreteModelID(item.id));
+	const cloudStart = role === "worker" || role === "orchestrator" ? cloudListed?.newSessionDefault : undefined;
+	const catalogDefault = followCatalogDefaults ? undefined
+		: catalog?.models?.find((item) => item.id === cloudStart?.model) ?? catalog?.models?.find((item) => item.isDefault && isConcreteModelID(item.id));
 	const unsetLabel = emptyLabel ?? (catalogDefault ? agentModelDisplayLabel(agentId, catalogDefault.label) : undefined);
 	const customModelEntry = catalog?.customModelEntry ?? (catalog?.allowCustom || allowCustomFallback ? "direct" : "none");
 	const refreshCatalog = async () => {
@@ -284,6 +290,7 @@ export function AgentModelField({
 				tuning={{
 					effort,
 					effortsWithoutModel: supportedEfforts,
+					defaultEffortWithoutModel: followCatalogDefaults ? undefined : cloudStart?.reasoningEffort,
 					onEffortChange,
 					onValidityChange,
 					roleLabel: t(`settings.models.${role}Role`),
