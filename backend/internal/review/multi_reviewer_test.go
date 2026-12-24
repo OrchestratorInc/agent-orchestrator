@@ -126,7 +126,7 @@ func TestTriggerOneReviewerApprovalDoesNotSatisfyTheOther(t *testing.T) {
 	// approval must not make the head look up to date for codex.
 	store := &fakeStore{runs: []domain.ReviewRun{{
 		ID: "run-cc", SessionID: "mer-1", PRURL: multiPRURL, TargetSHA: "sha1",
-		Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved,
+		Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved,
 	}}}
 	launcher := perHarnessLauncher()
 	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), twoReviewerProject(), launcher)
@@ -143,9 +143,9 @@ func TestTriggerOneReviewerApprovalDoesNotSatisfyTheOther(t *testing.T) {
 func TestTriggerReRunsOnlyReviewerThatRequestedChanges(t *testing.T) {
 	store := &fakeStore{runs: []domain.ReviewRun{
 		{ID: "run-cc", SessionID: "mer-1", PRURL: multiPRURL, TargetSHA: "sha1",
-			Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved},
+			Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved},
 		{ID: "run-cx", SessionID: "mer-1", PRURL: multiPRURL, TargetSHA: "sha1",
-			Harness: domain.ReviewerCodex, Status: domain.ReviewRunComplete, Verdict: domain.VerdictChangesRequested},
+			Harness: domain.ReviewerCodex, Status: domain.ReviewRunCompleted, Verdict: domain.VerdictChangesRequested},
 	}}
 	launcher := perHarnessLauncher()
 	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), twoReviewerProject(), launcher)
@@ -162,9 +162,9 @@ func TestTriggerReRunsOnlyReviewerThatRequestedChanges(t *testing.T) {
 func TestTriggerNewHeadReReviewsWithEveryReviewer(t *testing.T) {
 	store := &fakeStore{runs: []domain.ReviewRun{
 		{ID: "run-cc", SessionID: "mer-1", PRURL: multiPRURL, TargetSHA: "sha1",
-			Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved},
+			Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved},
 		{ID: "run-cx", SessionID: "mer-1", PRURL: multiPRURL, TargetSHA: "sha1",
-			Harness: domain.ReviewerCodex, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved},
+			Harness: domain.ReviewerCodex, Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved},
 	}}
 	launcher := perHarnessLauncher()
 	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha2"), twoReviewerProject(), launcher)
@@ -321,7 +321,7 @@ func TestTriggerErrorsWhenEveryReviewerFails(t *testing.T) {
 // so only codex owes a review.
 func approvedByClaudeCode() *fakeStore {
 	return &fakeStore{runs: []domain.ReviewRun{{ID: "run-cc", SessionID: "mer-1", PRURL: multiPRURL, TargetSHA: "sha1",
-		Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved}}}
+		Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved}}}
 }
 
 func TestTriggerErrorsWhenOnlyOwingReviewerFails(t *testing.T) {
@@ -410,12 +410,17 @@ func TestCancelStopsEveryRunningConfiguredReviewer(t *testing.T) {
 		t.Fatalf("cancelled runs = %+v, want both", res.CancelledRuns)
 	}
 	for _, r := range store.runs {
-		if r.Status != domain.ReviewRunCancelled {
-			t.Fatalf("run %s status = %q, want cancelled", r.ID, r.Status)
+		if r.Status != domain.ReviewRunCancelling {
+			t.Fatalf("run %s status = %q, want cancelling until its pane is gone", r.ID, r.Status)
 		}
 	}
-	if res.Reviews[0].Status != ReviewStateNeedsReview {
-		t.Fatalf("combined status = %q, want needs_review after cancelling every reviewer", res.Reviews[0].Status)
+	launcher.alive = false
+	listed, err := eng.List(context.Background(), "mer-1")
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if listed.Reviews[0].Status != ReviewStateNeedsReview {
+		t.Fatalf("combined status = %q, want needs_review once every reviewer stopped", listed.Reviews[0].Status)
 	}
 }
 
@@ -443,7 +448,7 @@ func TestAutoTriggerIgnoresLegacyRunsWithSeveralReviewers(t *testing.T) {
 	// A legacy approval with no recorded harness belongs to no configured
 	// reviewer, so an automatic pass must still start both.
 	store := &fakeStore{runs: []domain.ReviewRun{{ID: "legacy", SessionID: "mer-1", PRURL: multiPRURL, TargetSHA: "sha1",
-		Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved, TriggerSource: domain.ReviewTriggerAuto}}}
+		Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved, TriggerSource: domain.ReviewTriggerAuto}}}
 	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), twoReviewerProject(), perHarnessLauncher())
 
 	res, err := triggerWithSource(context.Background(), eng, "mer-1", "", domain.AgentConfig{}, domain.ReviewTriggerAuto)
@@ -468,8 +473,8 @@ func (c *cancelRecordingLauncher) Cancel(ctx context.Context, handleID string, h
 // approvedByBoth is a store where both configured reviewers approved the head.
 func approvedByBoth() *fakeStore {
 	return &fakeStore{runs: []domain.ReviewRun{
-		{ID: "run-cc", SessionID: "mer-1", PRURL: multiPRURL, TargetSHA: "sha1", Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved},
-		{ID: "run-cx", SessionID: "mer-1", PRURL: multiPRURL, TargetSHA: "sha1", Harness: domain.ReviewerCodex, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved},
+		{ID: "run-cc", SessionID: "mer-1", PRURL: multiPRURL, TargetSHA: "sha1", Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved},
+		{ID: "run-cx", SessionID: "mer-1", PRURL: multiPRURL, TargetSHA: "sha1", Harness: domain.ReviewerCodex, Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved},
 	}}
 }
 
@@ -576,8 +581,8 @@ func TestCancelStopsPerCallReviewerOutsideConfiguredSet(t *testing.T) {
 	if len(launcher.cancelledHandles) != 1 || launcher.cancelledHandles[0] != "review-copilot" || len(res.CancelledRuns) != 1 {
 		t.Fatalf("cancelled handles=%v runs=%+v, want the copilot pass stopped", launcher.cancelledHandles, res.CancelledRuns)
 	}
-	if store.runs[0].Status != domain.ReviewRunCancelled {
-		t.Fatalf("copilot run status = %q, want cancelled", store.runs[0].Status)
+	if store.runs[0].Status != domain.ReviewRunCancelling {
+		t.Fatalf("copilot run status = %q, want cancelling", store.runs[0].Status)
 	}
 }
 
@@ -663,7 +668,7 @@ func TestCancelDuringFirstReviewerLaunchStopsFanOut(t *testing.T) {
 func TestCancelBeforeNextReviewerLaunchStopsThatReviewer(t *testing.T) {
 	// Cancel lands after the trigger read the runs for codex but before codex
 	// launched, so codex's pane starts after Cancel returned. The trigger must
-	// interrupt it and leave no pass running.
+	// close it and leave no pass running.
 	store := &fakeStore{}
 	inner := perHarnessLauncher()
 	inner.alive = true
@@ -681,12 +686,8 @@ func TestCancelBeforeNextReviewerLaunchStopsThatReviewer(t *testing.T) {
 	if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err != nil {
 		t.Fatalf("Trigger: %v", err)
 	}
-	interrupted := false
-	for _, h := range launcher.cancelledHandles {
-		interrupted = interrupted || h == "review-codex"
-	}
-	if !interrupted {
-		t.Fatalf("cancelled handles = %v, want codex's late pane interrupted", launcher.cancelledHandles)
+	if inner.destroyedHandle != "review-codex" {
+		t.Fatalf("destroyed handle = %q, want codex's late pane closed", inner.destroyedHandle)
 	}
 	for _, r := range store.runs {
 		if r.Status == domain.ReviewRunRunning {

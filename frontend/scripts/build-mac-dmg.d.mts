@@ -14,4 +14,13 @@ export declare const DMG_LAYOUT: {
 export declare const BACKGROUND_IMAGE: string;
 export declare const VOLUME_ICON: string;
 export declare function macDmgLayout(): Record<string, unknown>;
+export declare function runDmgBuildWithRetry<T>(
+	build: () => Promise<T>,
+	options?: {
+		maxAttempts?: number;
+		baseDelayMs?: number;
+		sleep?: (ms: number) => Promise<void>;
+		cleanup?: () => Promise<void> | void;
+	},
+): Promise<T>;
 export declare function checkMacDmgLayout(dmg: string): Promise<void>;

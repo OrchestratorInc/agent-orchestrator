@@ -1,6 +1,6 @@
 # Shared harness model catalogs
 
-Settings → Harness → Models, New Task, project role settings and reviewer
+Settings → Agents → Models, New Task, project role settings and reviewer
 pickers use one persisted catalog for each harness and scope. The daemon's
 `loadModels` path discovers, refreshes and saves it; `Discoverer.Discover`
 combines the harness-specific sources. There is no separate Settings catalog
@@ -14,6 +14,8 @@ and the broader provider sources already supported by each harness:
   configuration or installed package catalogs.
 - OMP: its read-only native model database.
 - FX: Gateway, Codex, Grok and declared custom connection models.
+- Muse Code: the account's model choices from `muse acp` session/new, run
+  with `--no-session-log` so the probe is not saved in the user's history.
 
 Claude models come from the configured provider. Failed discovery retains the
 last cached catalog for matching discovery inputs; no hardcoded Claude list is

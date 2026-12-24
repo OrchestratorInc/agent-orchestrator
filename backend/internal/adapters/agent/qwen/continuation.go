@@ -2,8 +2,6 @@ package qwen
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/importcopy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -59,7 +58,7 @@ func (p *Plugin) NativeSessionConfigDir(ctx context.Context, env map[string]stri
 	}
 	dir, err := nativeconfig.Resolve(env, qwenHomeEnv, ".qwen")
 	if err != nil {
-		return "", fmt.Errorf("qwen: resolve config dir: %w", err)
+		return "", errors.Errorf("qwen: resolve config dir: %w", err)
 	}
 	return dir, nil
 }
@@ -79,7 +78,7 @@ func (p *Plugin) LocateTranscript(ctx context.Context, ref ports.NativeSessionRe
 	}
 	sessionID := strings.TrimSpace(ref.NativeSessionID)
 	if !qwenNativeSessionID.MatchString(sessionID) {
-		return "", false, fmt.Errorf("qwen: invalid native session id")
+		return "", false, errors.Errorf("qwen: invalid native session id")
 	}
 	configDir := strings.TrimSpace(ref.ConfigDir)
 	if configDir == "" {
@@ -91,7 +90,7 @@ func (p *Plugin) LocateTranscript(ctx context.Context, ref ports.NativeSessionRe
 		return "", false, nil
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("qwen: read projects: %w", err)
+		return "", false, errors.Errorf("qwen: read projects: %w", err)
 	}
 	for _, project := range projects {
 		if err := ctx.Err(); err != nil {
@@ -108,7 +107,7 @@ func (p *Plugin) LocateTranscript(ctx context.Context, ref ports.NativeSessionRe
 		case err == nil, errors.Is(err, os.ErrNotExist), errors.Is(err, os.ErrPermission):
 			continue
 		default:
-			return "", false, fmt.Errorf("qwen: stat transcript: %w", err)
+			return "", false, errors.Errorf("qwen: stat transcript: %w", err)
 		}
 	}
 	return "", false, nil
@@ -161,7 +160,7 @@ func (p *Plugin) RelocateImportedSession(ctx context.Context, r ports.ImportedSe
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("qwen: relocate imported transcript: %w", err)
+		return errors.Errorf("qwen: relocate imported transcript: %w", err)
 	}
 	return nil
 }

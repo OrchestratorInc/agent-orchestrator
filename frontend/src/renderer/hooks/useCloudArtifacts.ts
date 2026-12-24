@@ -23,6 +23,10 @@ export const cloudArtifactFilesQueryKey = (baseUrl: string, orgId: string, sessi
 export const cloudArtifactSessionFilesQueryKey = (baseUrl: string, orgId: string, sessionId: string) =>
 	["cloud-artifact-files", baseUrl, orgId, sessionId] as const;
 
+/** Whether a query key is one of these cloud sessions' artifact lists, at any version and on any control plane. */
+export const isCloudArtifactFilesQueryKeyOf = (queryKey: readonly unknown[], sessionIds: ReadonlySet<string>) =>
+	queryKey[0] === "cloud-artifact-files" && typeof queryKey[3] === "string" && sessionIds.has(queryKey[3]);
+
 type CloudArtifactAccess = { root: string; expiresAt: number };
 
 /** Milliseconds until an access prefix should be replaced. */

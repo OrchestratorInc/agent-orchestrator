@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mergeCloudEvents } from "./conversation";
 import { CloudError } from "./errors";
-import { STREAM_FLUSH_MS, followCloudSessionEvents, parseCloudSseFrame, reconnectDelay } from "./eventStream";
+import { STREAM_FLUSH_MS, followCloudSessionEvents, parseCloudLiveFrame, parseCloudSseFrame, reconnectDelay } from "./eventStream";
 import type { CloudClientEvent } from "./types";
 
 const event = (sequence: number, sessionId = "s1"): CloudClientEvent => ({ sessionId, sequence, type: "chat.assistant_delta", payload: { turnId: "t1" }, createdAt: "2026-11-05T00:00:00Z" });
@@ -104,5 +104,37 @@ describe("cloud session event stream", () => {
 		const streamed = [event(1), event(2), event(5), event(6)];
 		expect(mergeCloudEvents(streamed, [event(3), event(4), event(5)]).map((item) => item.sequence)).toEqual([1, 2, 3, 4, 5, 6]);
 		expect(mergeCloudEvents(held, [event(2)])).toBe(held);
+	});
+
+	it("reads a shared session's live state, filling what an older control plane leaves out", () => {
+		const live = parseCloudLiveFrame(`event: session.live\ndata: ${JSON.stringify({ viewers: [{ userId: "u1", name: "Ann", role: "editor" }], composer: { holder: { userId: "u1", name: "Ann" }, epoch: "4" }, you: "u2" })}`);
+		expect(live).toEqual({
+			type: "session.live",
+			viewers: [{ userId: "u1", name: "Ann", role: "editor" }],
+			composer: { holder: { userId: "u1", name: "Ann" }, epoch: 4, waitlist: [] },
+			canTakeOver: false,
+			you: "u2",
+			chatSettings: {},
+			canConfigure: false,
+		});
+		expect(parseCloudLiveFrame(frame(event(1)).trim())).toBeUndefined();
+		expect(parseCloudLiveFrame(`event: session.live\ndata: {"viewers":[]}`)).toBeUndefined();
+		expect(parseCloudLiveFrame("event: session.live\ndata: {oops")).toBeUndefined();
+	});
+
+	it("asks for live state when the chat watches it, hands it over, and clears it when the stream drops", async () => {
+		const lives: unknown[] = [];
+		const delivered: number[] = [];
+		const liveFrame = `event: session.live\ndata: ${JSON.stringify({ viewers: [], composer: { holder: null, epoch: 1, waitlist: [] }, you: "u" })}\n\n`;
+		const client = {
+			openEventStream: vi.fn(async (_org: string, _session: string, input: { after: number; signal: AbortSignal; live?: boolean }) =>
+				streamResponse([liveFrame, frame(event(11))], input.signal, true)),
+		};
+		const stop = followCloudSessionEvents({ client, orgId: "o", sessionId: "s1", resumeAfter: () => 10, onEvents: (events) => delivered.push(...events.map((item) => item.sequence)), onOpenChange: () => {}, onLive: (live) => lives.push(live) });
+		await vi.waitFor(() => expect(lives).toContain(undefined), { timeout: STREAM_FLUSH_MS * 20 });
+		stop();
+		expect(client.openEventStream.mock.calls[0]![2]).toMatchObject({ live: true });
+		expect(lives[0]).toMatchObject({ type: "session.live", you: "u" });
+		expect(delivered).toContain(11);
 	});
 });

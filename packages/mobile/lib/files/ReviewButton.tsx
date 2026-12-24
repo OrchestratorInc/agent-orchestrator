@@ -1,4 +1,3 @@
-import { Host } from "@expo/ui";
 import { Button, HStack, Image, Text } from "@expo/ui/swift-ui";
 import { accessibilityHint, accessibilityLabel, buttonBorderShape, buttonStyle, controlSize, font, foregroundStyle, tint } from "@expo/ui/swift-ui/modifiers";
 import { Platform, StyleSheet, View } from "react-native";
@@ -7,6 +6,7 @@ import { useTheme, useThemeState } from "../ThemeProvider";
 import { iconSize, space } from "../tokens";
 import { fileIconSymbols } from "./fileIcons.types";
 import { reviewButtonLabel, type ReviewButtonProps } from "./ReviewButton.types";
+import { InlineHost } from "../native-host";
 
 export { REVIEW_BUTTON_CLEARANCE, type ReviewButtonProps } from "./ReviewButton.types";
 
@@ -28,7 +28,7 @@ export function ReviewButton({ count, onPress, bottomOffset = 0 }: ReviewButtonP
 	const label = reviewButtonLabel(count);
 	return (
 		<View pointerEvents="box-none" style={[styles.dock, { bottom: Math.max(insets.bottom, space.md) + bottomOffset }]}>
-			<Host matchContents colorScheme={scheme}>
+			<InlineHost matchContents colorScheme={scheme}>
 				<Button
 					onPress={onPress}
 					modifiers={[
@@ -46,7 +46,7 @@ export function ReviewButton({ count, onPress, bottomOffset = 0 }: ReviewButtonP
 						<Text modifiers={[font({ textStyle: "subheadline", weight: "semibold" })]}>{label.title}</Text>
 					</HStack>
 				</Button>
-			</Host>
+			</InlineHost>
 		</View>
 	);
 }

@@ -15,7 +15,7 @@ func headRun(id string, harness domain.ReviewerHarness, sha string, status domai
 
 func TestPlanReviewersCombinedVerdict(t *testing.T) {
 	approved := func(id string, h domain.ReviewerHarness, sha string) domain.ReviewRun {
-		return headRun(id, h, sha, domain.ReviewRunComplete, domain.VerdictApproved)
+		return headRun(id, h, sha, domain.ReviewRunCompleted, domain.VerdictApproved)
 	}
 	tests := []struct {
 		name string
@@ -32,10 +32,10 @@ func TestPlanReviewersCombinedVerdict(t *testing.T) {
 			runs: []domain.ReviewRun{approved("a", domain.ReviewerClaudeCode, "sha1")},
 			per:  map[domain.ReviewerHarness]StateStatus{domain.ReviewerClaudeCode: ReviewStateUpToDate, domain.ReviewerCodex: ReviewStateNeedsReview}},
 		{name: "any changes requested blocks approval", want: ReviewStateChangesRequested,
-			runs: []domain.ReviewRun{approved("a", domain.ReviewerClaudeCode, "sha1"), headRun("b", domain.ReviewerCodex, "sha1", domain.ReviewRunComplete, domain.VerdictChangesRequested)},
+			runs: []domain.ReviewRun{approved("a", domain.ReviewerClaudeCode, "sha1"), headRun("b", domain.ReviewerCodex, "sha1", domain.ReviewRunCompleted, domain.VerdictChangesRequested)},
 			per:  map[domain.ReviewerHarness]StateStatus{domain.ReviewerClaudeCode: ReviewStateUpToDate, domain.ReviewerCodex: ReviewStateChangesRequested}},
 		{name: "changes requested outranks a running reviewer", want: ReviewStateChangesRequested,
-			runs: []domain.ReviewRun{headRun("a", domain.ReviewerClaudeCode, "sha1", domain.ReviewRunRunning, domain.VerdictNone), headRun("b", domain.ReviewerCodex, "sha1", domain.ReviewRunComplete, domain.VerdictChangesRequested)}},
+			runs: []domain.ReviewRun{headRun("a", domain.ReviewerClaudeCode, "sha1", domain.ReviewRunRunning, domain.VerdictNone), headRun("b", domain.ReviewerCodex, "sha1", domain.ReviewRunCompleted, domain.VerdictChangesRequested)}},
 		{name: "still running", want: ReviewStateRunning,
 			runs: []domain.ReviewRun{approved("a", domain.ReviewerClaudeCode, "sha1"), headRun("b", domain.ReviewerCodex, "sha1", domain.ReviewRunRunning, domain.VerdictNone)}},
 		{name: "failed reviewer is never approval", want: ReviewStateNeedsReview,
@@ -72,7 +72,7 @@ func TestPlanReviewersCombinedVerdict(t *testing.T) {
 }
 
 func TestPlanReviewersSingleReviewerIsPlan(t *testing.T) {
-	runs := []domain.ReviewRun{headRun("a", domain.ReviewerCodex, "sha1", domain.ReviewRunComplete, domain.VerdictApproved)}
+	runs := []domain.ReviewRun{headRun("a", domain.ReviewerCodex, "sha1", domain.ReviewRunCompleted, domain.VerdictApproved)}
 	got := PlanReviewers(prAt("sha1").prs, runs, []domain.ReviewerHarness{domain.ReviewerCodex})
 	if got[0].Status != ReviewStateUpToDate || got[0].Reviewers != nil {
 		t.Fatalf("single reviewer state = %+v, want plain Plan output", got[0])
@@ -89,7 +89,7 @@ func TestPlanReviewersIneligiblePR(t *testing.T) {
 
 func TestListReportsCombinedVerdictForConfiguredReviewers(t *testing.T) {
 	store := &fakeStore{runs: []domain.ReviewRun{
-		headRun("a", domain.ReviewerClaudeCode, "sha1", domain.ReviewRunComplete, domain.VerdictApproved),
+		headRun("a", domain.ReviewerClaudeCode, "sha1", domain.ReviewRunCompleted, domain.VerdictApproved),
 	}}
 	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), twoReviewerProject(), &fakeLauncher{})
 
@@ -101,7 +101,7 @@ func TestListReportsCombinedVerdictForConfiguredReviewers(t *testing.T) {
 		t.Fatalf("reviews = %+v, want needs_review until codex approves", res.Reviews)
 	}
 
-	store.runs = append(store.runs, headRun("b", domain.ReviewerCodex, "sha1", domain.ReviewRunComplete, domain.VerdictApproved))
+	store.runs = append(store.runs, headRun("b", domain.ReviewerCodex, "sha1", domain.ReviewRunCompleted, domain.VerdictApproved))
 	res, err = eng.List(context.Background(), "mer-1")
 	if err != nil {
 		t.Fatalf("List: %v", err)
@@ -112,7 +112,7 @@ func TestListReportsCombinedVerdictForConfiguredReviewers(t *testing.T) {
 }
 
 func TestListSingleReviewerHasNoReviewerBreakdown(t *testing.T) {
-	store := &fakeStore{runs: []domain.ReviewRun{headRun("a", domain.ReviewerClaudeCode, "sha1", domain.ReviewRunComplete, domain.VerdictApproved)}}
+	store := &fakeStore{runs: []domain.ReviewRun{headRun("a", domain.ReviewerClaudeCode, "sha1", domain.ReviewRunCompleted, domain.VerdictApproved)}}
 	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, &fakeLauncher{})
 	res, err := eng.List(context.Background(), "mer-1")
 	if err != nil {
@@ -125,7 +125,7 @@ func TestListSingleReviewerHasNoReviewerBreakdown(t *testing.T) {
 
 func TestTriggerResultCarriesCombinedVerdict(t *testing.T) {
 	store := &fakeStore{runs: []domain.ReviewRun{
-		headRun("a", domain.ReviewerClaudeCode, "sha1", domain.ReviewRunComplete, domain.VerdictApproved),
+		headRun("a", domain.ReviewerClaudeCode, "sha1", domain.ReviewRunCompleted, domain.VerdictApproved),
 	}}
 	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), twoReviewerProject(), perHarnessLauncher())
 
