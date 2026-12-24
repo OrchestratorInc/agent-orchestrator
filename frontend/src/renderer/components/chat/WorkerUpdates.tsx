@@ -14,7 +14,8 @@ import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, 
 import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import type { Options } from "react-markdown";
-import { getSessionRowMarker } from "../../lib/session-presentation";
+import { prQuickStatus } from "../../lib/pr-display";
+import { getSessionRowMarker, sessionNeedsInput } from "../../lib/session-presentation";
 import { isSessionLink, remarkPlainReferences } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
 import { isSteer, type BatchedDelivery, type ConversationItem } from "../../types/conversation";
@@ -27,9 +28,11 @@ import { REPLY_BUBBLE_CLASS } from "./chatBubble";
 import { BotMascot } from "../bots/BotMascot";
 import { useProjectOrchestratorBot } from "../projectbots/ProjectBotsSidebar";
 import { AgentAvatar } from "../AgentAvatar";
+import { SessionActivityGlyph, SessionMarkerIcon } from "../SessionMarkerGlyph";
 import { AGENT_LABELS, type AgentId } from "../../lib/agent-options";
 import { Pressable } from "../ui/pressable";
 import { isSubagentSpawn } from "./subagent-team";
+import { WorkingSweep } from "./WorkingSweep";
 
 export interface WorkerUpdate {
 	key: string;
@@ -267,6 +270,9 @@ export interface WorkerUpdateIndex {
 }
 
 export const WorkerUpdateIndexContext = createContext<WorkerUpdateIndex | null>(null);
+
+/** The reports a bot's chat leaves out of its view, indexed before it does, so its worker cards still know them. */
+export const HiddenWorkerReportsContext = createContext<WorkerUpdateIndex | null>(null);
 
 export function indexWorkerUpdates(items: readonly ConversationItem[]): WorkerUpdateIndex {
 	const latest = new Map<string, WorkerUpdate>();
@@ -1024,8 +1030,9 @@ export function SpawnedAgents({ spawns }: { spawns: readonly SpawnedWorker[] }) 
 
 /**
  * The workers a turn started, in a bubbles chat (a bot's): one card each, under
- * the turn's replies. A card shows the worker's agent and its title, and opens
- * its session; hovering it opens the card a session link shows.
+ * the turn's replies. A card shows the worker's agent, its title and the
+ * sidebar's mark for where it is now, and opens its session; hovering it opens
+ * the card a session link shows.
  */
 export function SpawnedAgentsBubble({ spawns }: { spawns: readonly SpawnedWorker[] }) {
 	return (
@@ -1038,9 +1045,64 @@ export function SpawnedAgentsBubble({ spawns }: { spawns: readonly SpawnedWorker
 // Shaped like a reply bubble: its fill, padding and text, so a worker reads as part of what the bot said.
 const AGENT_CARD_CLASS = "chat-agent-card flex w-fit max-w-[min(78%,400px)] min-w-0 items-center gap-2.5 px-3 py-2.5 text-sm leading-body-md text-foreground no-underline";
 
+type CardGlyph = "working" | "fixing" | "input" | "attention" | "review" | "ready" | "merged" | "pr" | "idle";
+type CardState = { glyph: CardGlyph; label: string };
+
+function attentionLabelKey(displayStatus: string | undefined) {
+	if (displayStatus === "CI failing") return "shell.activityCiFailing" as const;
+	if (displayStatus === "Merge conflicts") return "shell.activityConflicts" as const;
+	if (displayStatus === "Changes requested") return "shell.activityChangesRequested" as const;
+	return "shell.activityAttention" as const;
+}
+
+/** Where a spawned worker is now, from its session and its newest report, in the sidebar's marks and words. */
+function workerCardState(session: WorkspaceSession | undefined, report: WorkerUpdate | undefined, t: TFunction): CardState {
+	if (!session) return { glyph: "idle", label: t("session.statusUnavailable") };
+	if (session.provisionState === "provisioning") return { glyph: "working", label: t("chat.subagent.line.starting") };
+	if (session.provisionState === "failed") return { glyph: "attention", label: t("inspector.workersReason.startup_failed") };
+	if (session.isTerminated || session.status === "terminated") {
+		return session.prs.some((pr) => pr.state === "merged")
+			? { glyph: "merged", label: t("shell.activityMerged") }
+			: { glyph: "idle", label: t("inspector.workersState.ended") };
+	}
+	if (session.activity?.state === "active" || session.status === "working") {
+		return session.displayStatus === "Fixing CI failures"
+			? { glyph: "fixing", label: t("shell.activityFixingCi") }
+			: { glyph: "working", label: t("shell.activityWorking") };
+	}
+	const reportWaiting = !!report?.state && !!STATES[report.state]?.attention && !(Date.parse(session.lastInteractionAt ?? "") > Date.parse(report.createdAt));
+	if (reportWaiting || sessionNeedsInput(session)) return { glyph: "input", label: t("chat.subagent.state.waiting") };
+	const marker = getSessionRowMarker(session);
+	if (marker === "attention") return { glyph: "attention", label: t(attentionLabelKey(session.displayStatus)) };
+	if (marker === "review") return { glyph: "review", label: t("inspector.workersState.review") };
+	if (marker === "ready") return { glyph: "ready", label: t("shell.activityReady") };
+	if (marker === "merged") return { glyph: "merged", label: t("shell.activityMerged") };
+	const open = session.prs.find((pr) => pr.state === "open" || pr.state === "draft");
+	if (open) return { glyph: "pr", label: prQuickStatus(open).label };
+	if (report?.state === "done") return { glyph: "idle", label: t("chat.subagent.state.done") };
+	if (session.activity?.state === "exited" || session.status === "exited") return { glyph: "idle", label: t("inspector.workersState.ended") };
+	return { glyph: "idle", label: t("activity.idle") };
+}
+
+function CardStateGlyph({ glyph }: { glyph: CardGlyph }) {
+	if (glyph === "working" || glyph === "fixing") return <SessionActivityGlyph state={glyph === "fixing" ? "fixing_ci" : "working"} />;
+	if (glyph === "pr") return <GitPullRequest className="-mx-0.5 size-icon-xs text-muted-foreground" />;
+	if (glyph === "idle") return <SessionActivityGlyph state="read" />;
+	return <SessionMarkerIcon marker={glyph} />;
+}
+
+/**
+ * One line whatever the worker's state: the mark takes a fixed slot and the title
+ * truncates, so a change of state never moves the card or the chat under it.
+ */
 function SpawnedAgentCard({ spawn }: { spawn: SpawnedWorker }) {
+	const { t } = useTranslation();
 	const { sessionId } = spawn;
 	const session = useWorkerSession(sessionId);
+	const hiddenReports = useContext(HiddenWorkerReportsContext);
+	const shownReports = useContext(WorkerUpdateIndexContext);
+	const state = workerCardState(session, (hiddenReports ?? shownReports)?.latest.get(sessionId), t);
+	const working = state.glyph === "working" || state.glyph === "fixing";
 	// Before the session list has the worker, or once it is deleted, its spawn record names it.
 	const name = session?.title || spawn.displayName || sessionId;
 	const provider = session?.provider ?? spawn.harness;
@@ -1048,7 +1110,14 @@ function SpawnedAgentCard({ spawn }: { spawn: SpawnedWorker }) {
 	const body = (
 		<>
 			{provider ? <AgentAvatar decorative provider={provider} className="size-icon-md shrink-0" /> : null}
-			<span className="min-w-0 flex-1 truncate">{name}</span>
+			<span className={cn("min-w-0 flex-1 truncate", working && "chat-working-sweep-host")}>
+				<span className={cn(working && "text-muted-foreground")}>{name}</span>
+				{working ? <WorkingSweep text={name} /> : null}
+				<span className="sr-only">{`, ${state.label}`}</span>
+			</span>
+			<span aria-hidden="true" className="flex size-icon-sm shrink-0 items-center justify-center" data-worker-state={state.glyph}>
+				<CardStateGlyph glyph={state.glyph} />
+			</span>
 			{href ? <ChevronRight aria-hidden="true" className="size-icon-md shrink-0 text-passive" /> : null}
 		</>
 	);
