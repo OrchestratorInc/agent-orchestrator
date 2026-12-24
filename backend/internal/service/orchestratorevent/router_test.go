@@ -41,3 +41,13 @@ func TestFailedV2ReportFallsBackToV1Path(t *testing.T) {
 		t.Fatalf("V1 path ran %d times, want 1 so the coordinator still wakes", v1)
 	}
 }
+
+func TestAReportLeftToAnOrchestratorElsewhereIsNoEventHere(t *testing.T) {
+	for _, mode := range []domain.OrchestratorMode{domain.OrchestratorModeV1, domain.OrchestratorModeV2} {
+		New(Deps{
+			Mode:     func(context.Context) domain.OrchestratorMode { return mode },
+			Sink:     func(_ context.Context, e domain.OrchestratorEvent) error { t.Errorf("%s: event %+v", mode, e); return nil },
+			V1Report: func(context.Context, domain.ReportRecord) { t.Errorf("%s: woke the V1 path", mode) },
+		}).ReportCreated(context.Background(), domain.ReportRecord{ID: "rpt_1", SessionID: "w", ProjectID: "p", State: domain.ReportBlocked, Note: "n", DeliveryState: domain.ReportAbandoned})
+	}
+}

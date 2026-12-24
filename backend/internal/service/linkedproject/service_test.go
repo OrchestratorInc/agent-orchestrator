@@ -184,6 +184,27 @@ func TestAComputerThatAOCloudRefusesForAnHourLosesItsLinks(t *testing.T) {
 	}
 }
 
+func TestWithRemoteAccessOffAComputerAsksNothingAndKeepsItsLinks(t *testing.T) {
+	c, _ := newCloud(t)
+	a := c.computer("h_a", "web")
+	c.link("P", "h_a", "web")
+	c.projects["P"].cards = []domain.SessionCard{{ID: "s1", Place: domain.PlaceCloud}}
+	a.mustSync()
+	asked := len(a.cloud.requests)
+	a.cloud.off = true
+	a.session("web", nil)
+	a.mustSync()
+	if got := len(a.cloud.requests); got != asked {
+		t.Errorf("%d requests with remote access off", got-asked)
+	}
+	requireEqual(t, "sessions elsewhere", a.elsewhere("web"), []string{"s1 on Cloud"})
+	a.cloud.off = false
+	a.mustSync()
+	if got := len(a.cloud.requests); got == asked {
+		t.Error("no request after remote access came back")
+	}
+}
+
 func TestReportsAreLeftToTheParentElsewhereWhileNoOrchestratorRuns(t *testing.T) {
 	ctx := context.Background()
 	c, _ := newCloud(t)
