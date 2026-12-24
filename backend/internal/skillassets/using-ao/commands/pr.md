@@ -92,12 +92,13 @@ user explicitly asks to run the app from the PR, use the same session for the
 local checkout, setup and launch needed for that request. Preserve local work,
 leave the PR unchanged and keep automation off.
 
-Before checkout or setup, verify that untrusted PR code will run inside an
-isolated environment such as a disposable VM without host credentials, shared
-home directories, forwarded agents or access to privileged host services.
-Keep setup and launch inside that boundary. A worktree or an unset token alone
-cannot provide isolation. If isolation is unavailable, stop before execution
-and report the specific missing protection.
+A request to run the app is enough. Verify the PR head SHA with the provider.
+Before checkout, identify the revision and tell the user that setup and launch
+can access local files, credentials and services. Preserve local edits separately
+and check out the full SHA detached. Confirm HEAD and a clean worktree before
+setup. Use the project's normal local development workflow without asking again.
+On failure, cancellation or app exit, restore the original checkout and edits
+without overwriting new work.
 
 If the user asks you to take it over, run
 `ao session claim-pr <pr-ref> --review=false`, which turns fixing back on, and read

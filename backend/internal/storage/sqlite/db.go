@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -43,12 +44,15 @@ var migrationsFS embed.FS
 // foreign_keys enforces the cascades and the CDC triggers' lookups;
 // journal_size_limit (32 MiB, per connection) makes the writer cut the -wal file
 // back to that size when it resets the log, instead of leaving it at its
-// high-water mark until the last connection closes.
-const pragmas = "?_pragma=journal_mode(WAL)" +
+// high-water mark until the last connection closes;
+// wal_autocheckpoint keeps the writer from running checkpoints itself until the
+// log outgrows Store.StartCheckpoints.
+var pragmas = "?_pragma=journal_mode(WAL)" +
 	"&_pragma=busy_timeout(5000)" +
 	"&_pragma=foreign_keys(ON)" +
 	"&_pragma=synchronous(NORMAL)" +
-	"&_pragma=journal_size_limit(33554432)"
+	"&_pragma=journal_size_limit(33554432)" +
+	"&_pragma=wal_autocheckpoint(" + strconv.Itoa(sqlitestore.WriterCheckpointPages) + ")"
 
 const readOnlyPragmas = "?mode=ro" +
 	"&_pragma=busy_timeout(5000)" +
@@ -135,7 +139,8 @@ type timestampOpenOptions struct {
 }
 
 // Open opens (creating if absent) the SQLite database under dataDir and returns
-// a Store. It uses TWO pools against the same file:
+// a Store. Beside the checkpoint connection (Store.StartCheckpoints) it uses TWO
+// pools against the same file:
 //
 //   - a single WRITER connection (writeDB, MaxOpenConns=1): every write goes
 //     here, so a write and the CDC triggers' subqueries it fires always see the
@@ -211,12 +216,21 @@ func openWithTimestampOptions(dataDir string, opts timestampOpenOptions) (*Store
 		}
 		slog.Info("timestamp startup fence completed", "duration", time.Since(started), "repaired", result.Repaired, "skipped", result.Skipped, "deleted", result.Deleted)
 	}
+	checkpointDB, err := sql.Open(opts.driver, dsn)
+	if err != nil {
+		_ = readDB.Close()
+		_ = writeDB.Close()
+		return nil, errors.Errorf("open sqlite checkpointer: %w", err)
+	}
+	checkpointDB.SetMaxOpenConns(1)
 	store, err := withSearchIndexPools(dataDir, dsn, writeDB, readDB)
 	if err != nil {
+		_ = checkpointDB.Close()
 		_ = readDB.Close()
 		_ = writeDB.Close()
 		return nil, err
 	}
+	store.StartCheckpoints(checkpointDB)
 	store.StartTimestampRepair(func(ctx context.Context) error {
 		if opts.repairDone != nil {
 			defer close(opts.repairDone)
