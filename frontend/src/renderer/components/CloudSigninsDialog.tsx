@@ -95,6 +95,7 @@ export function CloudSigninsDialog({
 			generation.current += 1;
 			void bridge.cloud?.discardBrowserSignins();
 		};
+	// oxlint-disable-next-line react-hooks/exhaustive-deps -- the source to start on is read once per opening
 	}, [bridge, open, t]);
 
 	const shown = useMemo(() => {

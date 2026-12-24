@@ -766,9 +766,12 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const canUseDevTools = hasNativeBrowser && Boolean(viewId) && Boolean(navState.url || devtoolsState.open);
 	const canTakeScreenshot = hasNativeBrowser && Boolean(viewId) && Boolean(navState.url);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const signinsTarget = session?.cloud && !session.cloud.shared && session.workspaceId
-		? { orgId: session.cloud.orgId, projectId: session.workspaceId }
-		: null;
+	const signinsOrgId = session?.cloud && !session.cloud.shared ? session.cloud.orgId : undefined;
+	const signinsProjectId = session?.workspaceId;
+	const signinsTarget = useMemo(
+		() => (signinsOrgId && signinsProjectId ? { orgId: signinsOrgId, projectId: signinsProjectId } : null),
+		[signinsOrgId, signinsProjectId],
+	);
 	const announceSigninsSent = (saved: CloudSigninsSent) => {
 		if (signinsTarget) noteCloudSignins(signinsTarget, true);
 		refreshSignins();
@@ -787,7 +790,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		const queryKey = ["cloud-browser-signins"];
 		void queryClient.cancelQueries({ queryKey }).then(() => queryClient.invalidateQueries({ queryKey }));
 	}, [queryClient]);
-	useEffect(() => setSigninsOpen(false), [signinsTarget?.orgId, signinsTarget?.projectId]);
+	useEffect(() => setSigninsOpen(false), [signinsTarget]);
 	const [keepSignins, setKeepSignins] = useState<boolean | null>(null);
 	const [keepConfirmOpen, setKeepConfirmOpen] = useState(false);
 	const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
@@ -823,7 +826,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			if (keepGeneration.current === generation) readKeepSignins(signinsTarget);
 			showGlobalToast(bridgeErrorMessage(reason), undefined, "top-center");
 		}
-	}, [keepSignins, readKeepSignins, refreshSignins, session?.workspaceName, showGlobalToast, signinsTarget?.orgId, signinsTarget?.projectId, t]);
+	}, [keepSignins, readKeepSignins, refreshSignins, session?.workspaceName, showGlobalToast, signinsTarget, t]);
 	useEffect(() => {
 		setKeepSignins(null);
 		setKeepConfirmOpen(false);
@@ -833,7 +836,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		return () => {
 			keepGeneration.current += 1;
 		};
-	}, [readKeepSignins, signinsTarget?.orgId, signinsTarget?.projectId]);
+	}, [readKeepSignins, signinsTarget]);
 	const changeKeepSignins = useCallback(async (keep: boolean) => {
 		if (!signinsTarget) return;
 		const project = session?.workspaceName;
@@ -847,7 +850,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			if (keepGeneration.current === generation) readKeepSignins(signinsTarget);
 			showGlobalToast(bridgeErrorMessage(reason), undefined, "top-center");
 		}
-	}, [readKeepSignins, session?.workspaceName, showGlobalToast, signinsTarget?.orgId, signinsTarget?.projectId, t]);
+	}, [readKeepSignins, session?.workspaceName, showGlobalToast, signinsTarget, t]);
 	const browserDownloads = useBrowserDownloads();
 	const [downloadsOpen, setDownloadsOpen] = useState(false);
 	const knownDownloadIds = useRef<Set<string> | null>(null);
