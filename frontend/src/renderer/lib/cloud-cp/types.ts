@@ -952,6 +952,8 @@ export interface CloudCpCreateSessionRequest {
 	 * offering.features lists session.transcriptImport.
 	 */
 	transcriptImportId?: string;
+	/** Artifact files uploaded to artifact-imports/{id}; only when offering.features lists session.artifactImport. */
+	artifactImportId?: string;
 	repositories?: { url: string; commit: string }[];
 }
 
@@ -2360,6 +2362,8 @@ export interface CloudCpMovePreviewResponse {
 	repositories?: { repoKey: string; url: string; directory: string; main?: boolean; changed?: boolean }[];
 	/** The Claude Code conversation the move would carry; bytes count its sidecar folder too. */
 	transcript?: { bytes: number; subagents?: number };
+	/** The session's artifact files, as the control plane last synced them; absent from an older one. */
+	artifacts?: { files: number; bytes: number };
 }
 
 /** POST /orgs/{orgId}/sessions/{sessionId}/move/export: the pushed branch, in the shape an AO daemon's move/import takes. */
@@ -2389,6 +2393,8 @@ export interface CloudCpMoveExportResponse {
 	handoffNote: string;
 	/** Base64 gzip, as move/import takes it. Absent for another agent or when none was captured. */
 	transcript?: { agentSessionId: string; projectDir: string; transcriptGzip: string; sidecarGzip?: string };
+	/** The session's artifact files, which are not on the branch. complete is false when the last changes may be missing. Listed because the client asks with copyArtifacts; absent from an older control plane or one that keeps no artifacts. */
+	artifacts?: { complete: boolean; files: { path: string; size: number; sha256: string; modifiedAt: string; registered: boolean }[] };
 }
 
 /** A move export AO Cloud's worker is still on (202): ask again with moveId after retryAfterMs. */
