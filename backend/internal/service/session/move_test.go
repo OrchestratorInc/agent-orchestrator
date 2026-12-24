@@ -738,7 +738,7 @@ func TestExportMoveRefusesTheDefaultBranch(t *testing.T) {
 	}
 	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: st}})
 	var refusal *apierr.Error
-	if _, err := svc.PreviewMove(context.Background(), "mer-2"); !errors.As(err, &refusal) || refusal.Code != "MOVE_DEFAULT_BRANCH" {
+	if _, err := svc.PreviewMove(context.Background(), "mer-2", false); !errors.As(err, &refusal) || refusal.Code != "MOVE_DEFAULT_BRANCH" {
 		t.Fatalf("PreviewMove err = %v, want MOVE_DEFAULT_BRANCH", err)
 	}
 	if _, err := svc.ExportMove(context.Background(), "mer-2", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac"}); !errors.As(err, &refusal) || refusal.Code != "MOVE_DEFAULT_BRANCH" {
@@ -794,7 +794,7 @@ func TestExportMoveRecordsTheMoveBeforePushing(t *testing.T) {
 		Activity: domain.Activity{State: domain.ActivityExited}, Metadata: domain.SessionMetadata{WorkspacePath: wt},
 	}
 	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: st}})
-	if preview, err := svc.PreviewMove(context.Background(), "mer-2"); err != nil || preview.DefaultBranch != "main" {
+	if preview, err := svc.PreviewMove(context.Background(), "mer-2", false); err != nil || preview.DefaultBranch != "main" {
 		t.Fatalf("PreviewMove = %+v, %v; want default branch main", preview, err)
 	}
 	out, err := svc.ExportMove(context.Background(), "mer-2", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac"})
@@ -869,7 +869,7 @@ func TestMoveRefusesADiskWithoutRoom(t *testing.T) {
 		}
 		return refusal
 	}
-	_, err := svc.PreviewMove(context.Background(), "mer-2")
+	_, err := svc.PreviewMove(context.Background(), "mer-2", false)
 	if refusal := refused(err); refusal.Details["freeBytes"] != free || refusal.Details["neededBytes"].(uint64) < 2<<20 ||
 		refusal.Message != "Moving this session needs 3 MB of free disk space and 0 MB is left. Free up space, then try again." {
 		t.Fatalf("refusal = %q %v", refusal.Message, refusal.Details)
@@ -890,7 +890,7 @@ func TestMoveRefusesADiskWithoutRoom(t *testing.T) {
 	project.Config.DefaultBranch = "feat/move"
 	st.projects["mer"] = project
 	var branch *apierr.Error
-	if _, err := svc.PreviewMove(context.Background(), "mer-2"); !errors.As(err, &branch) || branch.Code != "MOVE_DEFAULT_BRANCH" {
+	if _, err := svc.PreviewMove(context.Background(), "mer-2", false); !errors.As(err, &branch) || branch.Code != "MOVE_DEFAULT_BRANCH" {
 		t.Fatalf("err = %v, want the branch named before asking for space no move could use", err)
 	}
 	project.Config.DefaultBranch = ""
@@ -898,28 +898,28 @@ func TestMoveRefusesADiskWithoutRoom(t *testing.T) {
 
 	// Room for each part of the move alone, not for all of it: the system has to free some.
 	free, purgeable = 1_500_000, 10<<20
-	if _, err := svc.PreviewMove(context.Background(), "mer-2"); err != nil {
+	if _, err := svc.PreviewMove(context.Background(), "mer-2", false); err != nil {
 		t.Fatalf("preview with space the system can free: %v", err)
 	}
 
 	free, purgeable = 100<<20, 0
 	git(wt, "config", "remote.origin.pushurl", root+"/gone.git")
-	if _, err := svc.PreviewMove(context.Background(), "mer-2"); err == nil {
+	if _, err := svc.PreviewMove(context.Background(), "mer-2", false); err == nil {
 		t.Fatal("preview passed though the push cannot reach origin")
 	}
 	git(wt, "config", "--unset", "remote.origin.pushurl")
-	if _, err := svc.PreviewMove(context.Background(), "mer-2"); err != nil {
+	if _, err := svc.PreviewMove(context.Background(), "mer-2", false); err != nil {
 		t.Fatalf("preview with room: %v", err)
 	}
 	if got := stored(); got != objects {
 		t.Fatalf("a preview left objects behind:\n%s\nwant\n%s", got, objects)
 	}
 	full := errors.New("git add -A: exit status 128: fatal: unable to write loose object file: No space left on device")
-	if refusal := refused(svc.moveCaptureError(context.Background(), sessionmove.CaptureOptions{Worktree: wt}, full)); !strings.Contains(refusal.Message, "Free up at least 3 MB") {
+	if refusal := refused(svc.moveCaptureError(context.Background(), full, sessionmove.CaptureOptions{Worktree: wt})); !strings.Contains(refusal.Message, "Free up at least 3 MB") {
 		t.Fatalf("refusal = %q, want the space needed even when the disk reports room it does not give", refusal.Message)
 	}
 	var apiErr *apierr.Error
-	if err := svc.movePushError(context.Background(), sessionmove.CaptureOptions{Worktree: wt}, full); !errors.As(err, &apiErr) || apiErr.Code != "MOVE_GIT_FAILED" {
+	if err := svc.movePushError(context.Background(), full, sessionmove.CaptureOptions{Worktree: wt}); !errors.As(err, &apiErr) || apiErr.Code != "MOVE_GIT_FAILED" {
 		t.Fatalf("a full origin reads as this disk: %v", err)
 	}
 	if _, err := svc.ExportMove(context.Background(), "mer-2", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac"}); err != nil {
@@ -964,7 +964,7 @@ func TestMoveDoesNotAskForRoomTwice(t *testing.T) {
 	}
 	git(wt, "config", "--unset", "remote.origin.pushurl")
 	free = 4 << 20
-	if _, err := svc.PreviewMove(context.Background(), "mer-2"); err != nil {
+	if _, err := svc.PreviewMove(context.Background(), "mer-2", false); err != nil {
 		t.Fatalf("preview after a failed push: %v, want no room asked for files git already has", err)
 	}
 	if _, err := svc.ExportMove(context.Background(), "mer-2", MoveExportInput{MoveID: "m-1"}); err != nil {
@@ -1046,7 +1046,7 @@ func TestPreviewMoveRefusesCredentialsOriginRejects(t *testing.T) {
 	}
 	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: st}})
 	var refusal *apierr.Error
-	if _, err := svc.PreviewMove(context.Background(), "mer-2"); !errors.As(err, &refusal) || refusal.Code != "MOVE_ORIGIN_AUTH" {
+	if _, err := svc.PreviewMove(context.Background(), "mer-2", false); !errors.As(err, &refusal) || refusal.Code != "MOVE_ORIGIN_AUTH" {
 		t.Fatalf("PreviewMove err = %v, want MOVE_ORIGIN_AUTH", err)
 	}
 	if got := st.sessions["mer-2"]; got.MoveStarted != "" || got.Activity.State != domain.ActivityActive {

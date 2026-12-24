@@ -31,7 +31,8 @@ type CaptureOptions struct {
 	Worktree string
 	// Exclude lists repo-relative paths that stay behind as they are in HEAD,
 	// such as AO project symlinks or files the user chose not to move.
-	Exclude []string
+	Exclude       []string
+	AllowDetached bool
 	// Temporary keeps the captured objects apart from the repository's until
 	// Capture.Discard, for a capture that is only looked at.
 	Temporary bool
@@ -128,7 +129,10 @@ func CaptureWorktree(ctx context.Context, opts CaptureOptions) (_ Capture, err e
 	}
 	branch, err := gitLine(ctx, wt, "symbolic-ref", "-q", "--short", "HEAD")
 	if err != nil {
-		return Capture{}, ErrDetachedHead
+		if !opts.AllowDetached {
+			return Capture{}, ErrDetachedHead
+		}
+		branch = ""
 	}
 	base, err := gitLine(ctx, wt, "rev-parse", "-q", "--verify", "HEAD^{commit}")
 	if err != nil {

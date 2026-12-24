@@ -14,13 +14,13 @@ import (
 // moveRecordBytes is the room AO's own database needs to record a move.
 const moveRecordBytes = 1 << 20
 
-// moveCaptureError explains a capture that failed for lack of disk space with how much it needs.
-func (s *Service) moveCaptureError(ctx context.Context, opts sessionmove.CaptureOptions, err error) error {
+// moveCaptureError explains captures that failed for lack of disk space with how much they need.
+func (s *Service) moveCaptureError(ctx context.Context, err error, captures ...sessionmove.CaptureOptions) error {
 	if !sessionmove.NoSpace(err) {
 		return s.moveAPIError(ctx, err)
 	}
 	s.moveLog().WarnContext(ctx, "move: no disk space to capture the worktree", "err", err)
-	needs := s.moveSpaceNeeds(ctx, opts)
+	needs := s.moveSpaceNeeds(ctx, captures)
 	if refusal := refuseSpace(needs); refusal != nil {
 		return refusal
 	}
@@ -35,9 +35,9 @@ func (s *Service) moveCaptureError(ctx context.Context, opts sessionmove.Capture
 }
 
 // movePushError explains a push that failed the same way. Only this computer's disk counts: origin can be full too.
-func (s *Service) movePushError(ctx context.Context, opts sessionmove.CaptureOptions, err error) error {
+func (s *Service) movePushError(ctx context.Context, err error, captures ...sessionmove.CaptureOptions) error {
 	if sessionmove.NoSpace(err) {
-		if refusal := s.moveSpaceRefusal(ctx, opts); refusal != nil {
+		if refusal := s.moveSpaceRefusal(ctx, captures...); refusal != nil {
 			return refusal
 		}
 	}
@@ -45,30 +45,40 @@ func (s *Service) movePushError(ctx context.Context, opts sessionmove.CaptureOpt
 }
 
 // moveSpaceRefusal names the first volume without room for the move, or nil when each has it.
-func (s *Service) moveSpaceRefusal(ctx context.Context, opts sessionmove.CaptureOptions) error {
-	return refuseSpace(s.moveSpaceNeeds(ctx, opts))
+func (s *Service) moveSpaceRefusal(ctx context.Context, captures ...sessionmove.CaptureOptions) error {
+	return refuseSpace(s.moveSpaceNeeds(ctx, captures))
 }
 
 type volumeNeed struct{ free, need uint64 }
 
-// moveSpaceNeeds lists what the move needs on each volume it writes to. Files git already has, from a move that failed
+// moveSpaceNeeds lists what the move needs on each volume it writes to, for all its repositories together. Files git already has, from a move that failed
 // after storing them, are looked for only when there would be no room for them.
-func (s *Service) moveSpaceNeeds(ctx context.Context, opts sessionmove.CaptureOptions) []volumeNeed {
-	needs := s.volumeNeeds(ctx, opts)
+func (s *Service) moveSpaceNeeds(ctx context.Context, captures []sessionmove.CaptureOptions) []volumeNeed {
+	needs := s.volumeNeeds(ctx, captures)
 	if refuseSpace(needs) == nil {
 		return needs
 	}
-	stored, err := sessionmove.StoredPaths(ctx, opts)
-	if err != nil || len(stored) == 0 {
-		return needs
+	captures = slices.Clone(captures)
+	for i, capture := range captures {
+		if stored, err := sessionmove.StoredPaths(ctx, capture); err == nil {
+			captures[i].Exclude = slices.Concat(capture.Exclude, stored)
+		}
 	}
-	opts.Exclude = slices.Concat(opts.Exclude, stored)
-	return s.volumeNeeds(ctx, opts)
+	return s.volumeNeeds(ctx, captures)
 }
 
-func (s *Service) volumeNeeds(ctx context.Context, opts sessionmove.CaptureOptions) []volumeNeed {
-	need, err := sessionmove.CaptureSpace(ctx, opts)
-	if err != nil {
+func (s *Service) volumeNeeds(ctx context.Context, captures []sessionmove.CaptureOptions) []volumeNeed {
+	type use struct {
+		path  string
+		bytes uint64
+	}
+	var uses []use
+	for _, capture := range captures {
+		if need, err := sessionmove.CaptureSpace(ctx, capture); err == nil {
+			uses = append(uses, use{need.Repo, need.RepoBytes}, use{need.Temp, need.TempBytes})
+		}
+	}
+	if len(uses) == 0 {
 		return nil
 	}
 	read, reclaimable := s.readVolume, s.reclaimable
@@ -82,10 +92,7 @@ func (s *Service) volumeNeeds(ctx context.Context, opts sessionmove.CaptureOptio
 	var volumes []diskspace.Volume
 	var paths []string
 	at := map[string]int{}
-	for _, use := range []struct {
-		path  string
-		bytes uint64
-	}{{need.Repo, need.RepoBytes}, {need.Temp, need.TempBytes}, {s.dataDir, moveRecordBytes}} {
+	for _, use := range append(uses, use{s.dataDir, moveRecordBytes}) {
 		v, err := read(use.path)
 		if err != nil {
 			continue
