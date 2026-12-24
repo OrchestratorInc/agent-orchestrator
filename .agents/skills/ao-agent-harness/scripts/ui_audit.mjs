@@ -31,7 +31,7 @@ export const SELECTORS = Object.freeze({
   harnessName: (id) => `#harness-agent-${id}`,
   tab: (name) => ({ role: "tab", name }),
   primaryAction: "[data-harness-primary-action]",
-  progress: '[role="status"]',
+  progress: '[role="status"] button[aria-busy="true"]',
   loginButton: { role: "button", name: /^(Login|Log in|Log in again|Sign in|Sign in again|Set up|Refresh login|Retry login)$/ },
   updateButton: { role: "button", name: /^Update$/ },
   authTerminal: '[data-testid="harness-auth-terminal"]',
@@ -158,7 +158,7 @@ async function checkpoint(context, id, title, run) {
 async function terminalText(page) {
   const host = page.locator('[aria-label="Session terminal"]:visible').last();
   const text = await host.evaluate((element) => {
-    const buffer = element.__aoXtermForTest?.buffer.active;
+    const buffer = element.querySelector(".terminal-xterm-host")?.__aoXtermForTest?.buffer.active;
     if (buffer) return Array.from({ length: buffer.length }, (_, row) => buffer.getLine(row)?.translateToString(true) ?? "").join("\n");
     return element.querySelector(".xterm-rows")?.innerText ?? null;
   }, undefined, { timeout: 5_000 }).catch(() => null);

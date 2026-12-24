@@ -279,7 +279,7 @@ async function startDaemon({ repo, root, aoBinary, timeoutMs }) {
     if (!build.ok) throw new Error(`AO build failed: ${(build.stderr || build.stdout).split("\n").slice(-12).join("\n")}`);
   }
   const port = await freePort();
-  const baseURL = `http://127.0.0.1:${port}`;
+  let baseURL = "";
   const env = {
     ...process.env,
     AO_DATA_DIR: join(root, "data"),
@@ -296,6 +296,7 @@ async function startDaemon({ repo, root, aoBinary, timeoutMs }) {
   const acpRuntime = join(repo, "frontend", "resources", "acp-runtime");
   if (!env.AO_ACP_RUNTIME_DIR && await access(join(acpRuntime, "package.json")).then(() => true, () => false)) env.AO_ACP_RUNTIME_DIR = acpRuntime;
   await mkdir(env.AO_DATA_DIR, { recursive: true });
+  if (stopping) await never();
   const child = spawn(binary, ["daemon"], { cwd: repo, env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
   children.add(child);
   let logs = "";
@@ -304,9 +305,16 @@ async function startDaemon({ repo, root, aoBinary, timeoutMs }) {
   child.stderr.on("data", keep);
   let exited = false;
   child.on("close", () => { exited = true; children.delete(child); });
+  // Another daemon can take the port first, and this one then picks its own.
+  // Only the run file this process wrote says where it listens.
   const ready = await waitUntil(async () => {
     if (exited) return { done: true };
-    try { return { done: (await fetch(`${baseURL}/readyz`, { signal: AbortSignal.timeout(2_000) })).ok }; } catch { return { done: false }; }
+    try {
+      const runFile = JSON.parse(await readFile(env.AO_RUN_FILE, "utf8"));
+      if (!runFile.port || runFile.pid !== child.pid) return { done: false };
+      baseURL = `http://127.0.0.1:${runFile.port}`;
+      return { done: (await fetch(`${baseURL}/readyz`, { signal: AbortSignal.timeout(2_000) })).ok };
+    } catch { return { done: false }; }
   }, timeoutMs, 300);
   if (!ready.done || exited) {
     child.kill("SIGKILL");

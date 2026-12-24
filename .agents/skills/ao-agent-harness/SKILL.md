@@ -15,7 +15,7 @@ Claude Code are already integrated, so copy from them as worked examples.
 
 | Step | What | Run | Done when |
 | --- | --- | --- | --- |
-| 0 | Intake: already in AO? A PR already open? | `node scripts/harness_intake.mjs --link URL --repo /path/to/ao` | It prints a decision |
+| 0 | Intake: already in AO? A PR already open? | `node scripts/harness_intake.mjs --link URL --id AO_ID --repo /path/to/ao` | It prints a decision for `AO_ID` |
 | 1 | Compatibility | [integration-guide §1](references/integration-guide.md#1-compatibility) | The table is filled from the CLI's real behaviour |
 | 2 | Build it in AO | `node scripts/harness_touchpoints.mjs --harness ID --like CLOSEST --repo /path/to/ao` | Every required touchpoint is `ok` for the surfaces it supports ([§2](references/integration-guide.md#2-build)) |
 | 3 | Write its contract | `assets/local-contracts.json` | `run_local.sh doctor ID` shows its version and login |
@@ -26,8 +26,12 @@ Claude Code are already integrated, so copy from them as worked examples.
 ## 0. Intake
 
 ```bash
-node scripts/harness_intake.mjs --link https://github.com/org/agent-cli --binary agent --repo /path/to/ao
+node scripts/harness_intake.mjs --link https://github.com/org/agent-cli --id agent --binary agent --repo /path/to/ao
 ```
+
+`--id` is the harness's ID in AO (`backend/internal/domain/harness.go`), or the
+one you plan to use. Without it the script guesses from the repository name,
+which can be wrong: Claude Code is `claude-code`, not `claude`.
 
 It checks the AO checkout for the harness and searches open, merged and closed
 PRs. It also reads upstream facts (releases per OS, installers) and the local
