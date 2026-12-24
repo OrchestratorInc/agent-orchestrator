@@ -63,7 +63,7 @@ func TestCursorUnconfirmedLoginIsVerifiedWithModels(t *testing.T) {
 		{name: "login rejected", status: lookupFailed, models: rejected, modelsErr: assertErr("exit status 1"), wantStatus: ports.AgentAuthStatusUnauthorized, wantModels: true},
 		{name: "login rejected with api key", status: lookupFailed, models: rejected, modelsErr: assertErr("exit status 1"), apiKey: "key", wantStatus: ports.AgentAuthStatusAuthorized, wantModels: true},
 		{name: "cursor unreachable", status: lookupFailed, models: "Error: getaddrinfo ENOTFOUND api2.cursor.sh\n", modelsErr: assertErr("exit status 1"), wantStatus: ports.AgentAuthStatusAuthorized, wantModels: true, unconfirmed: true},
-		{name: "models listed", status: lookupFailed, models: "auto - Auto\ngpt-5 - GPT-5\n", wantStatus: ports.AgentAuthStatusAuthorized, wantModels: true, unconfirmed: true},
+		{name: "models listed", status: lookupFailed, models: "auto - Auto (no token required)\ngpt-5 - GPT-5\n", wantStatus: ports.AgentAuthStatusAuthorized, wantModels: true, unconfirmed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("CURSOR_API_KEY", tc.apiKey)
