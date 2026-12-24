@@ -2400,8 +2400,8 @@ export const AssistantMessage = memo(function AssistantMessage({
 			data-chat-message-role={!renderingStreaming ? message.role : undefined}
 		>
 			{firstNew ? (
-				// 12px on each side; styles.css drops the top margin where the gap above is already 12px.
-				<div role="separator" className="mt-2 flex items-center gap-3 pb-3 text-xs text-logo-accent-text" data-new-messages="">
+				// 12px on each side in a bubbles chat: the space above is set in styles.css.
+				<div role="separator" className="flex items-center gap-3 pb-3 text-xs text-logo-accent-text" data-new-messages="">
 					<span aria-hidden="true" className="h-px flex-1 bg-logo-accent" />
 					{t("chat.newMessages")}
 					<span aria-hidden="true" className="h-px flex-1 bg-logo-accent" />
