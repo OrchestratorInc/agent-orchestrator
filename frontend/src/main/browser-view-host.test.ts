@@ -6430,7 +6430,7 @@ describe("agent browser runtime", () => {
 		});
 
 		it("annotates an agent tab only through a viewer that answers the overlay", async () => {
-			const { invoke, agent, views, viewId, tabs } = await openAgent();
+			const { invoke, agent, views, viewId, tabs, sent } = await openAgent();
 			await invoke("browser:selectTab", { viewId, tabId: "a1" });
 			// A viewer from before remote annotating: its page is only a picture.
 			agent.emitConsoleMessage(0, report());
@@ -6444,6 +6444,14 @@ describe("agent browser runtime", () => {
 			expect((await tabs()).find(({ id }) => id === "a1")?.remote).toEqual({ tabId: "R1", annotate: true });
 			await invoke("browser:annotation:setMode", { viewId, enabled: true });
 			expect(agent.send).toHaveBeenCalledWith("browser:annotation:setMode", expect.objectContaining({ enabled: true, remote: true }));
+			// Discarding the batch keeps the overlay on the agent's page.
+			agent.send.mockClear();
+			await invoke("browser:annotation:discard", { viewId });
+			expect(agent.send).toHaveBeenCalledWith("browser:annotation:setMode", expect.objectContaining({ enabled: true, remote: true }));
+			// Another page has its own batch, so the shell's count follows it.
+			sent.length = 0;
+			agent.emitConsoleMessage(0, report({ annotate: true, url: "https://other.example/" }));
+			expect(sent).toContainEqual({ channel: "browser:annotation:state", payload: { viewId, count: 0, screenshotCount: 0, hasDraft: false } });
 			// A person's tab annotates as before, as no remote page.
 			await invoke("browser:selectTab", { viewId, tabId: "t1" });
 			await invoke("browser:annotation:setMode", { viewId, enabled: true });

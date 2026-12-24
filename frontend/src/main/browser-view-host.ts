@@ -911,8 +911,12 @@ export function createBrowserViewHost(
         });
         if (kind) shellWebContents.send("browser:usage", kind);
       }
+      const annotatedPage = annotationPageKey(annotationPageUrl(entry));
       entry.remote = report;
       entry.agentTab ||= report.tabId;
+      if (session.activeTabId === entry.tabId && annotationPageKey(annotationPageUrl(entry)) !== annotatedPage) {
+        pushAnnotationState(options, entry);
+      }
       if (entry.pendingRemoteURL && report.tabs.some(({ id }) => id === report.tabId)) {
         const pending = entry.pendingRemoteURL;
         entry.pendingRemoteURL = undefined;
@@ -3690,6 +3694,7 @@ export function createBrowserViewHost(
     );
     entry.view.webContents.send("browser:annotation:setMode", {
       enabled: entry.annotationEnabled,
+      ...(entry.agentTab !== undefined ? { remote: true } : {}),
       ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
       ...(entry.annotationDictation ? { dictation: true } : {}),
     });
