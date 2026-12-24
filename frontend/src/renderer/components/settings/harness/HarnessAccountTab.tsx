@@ -7,6 +7,7 @@ import { IdleUpdateStatus } from "./HarnessSessionsDialog";
 import type { TerminalSessionState } from "../../../hooks/useTerminalSession";
 import { stripAnsi } from "../../../lib/ansi";
 import { aoBridge } from "../../../lib/bridge";
+import { labelForHost } from "../../../lib/host-clients";
 import { MiddleTruncatedText } from "../../MiddleTruncatedText";
 import { Button } from "../../ui/button";
 import { AgentAccountsPanel } from "../AgentAccountsSection";
