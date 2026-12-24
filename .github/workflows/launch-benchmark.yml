@@ -28,7 +28,7 @@ on:
         type: string
         required: true
       runs:
-        description: "Launches per build (the first is a warm-up and is dropped)"
+        description: "Launches per build (the first is a warm-up and is dropped; at most 200, to fit the 3-hour limit)"
         type: string
         default: "12"
       reuse_run:
@@ -51,7 +51,21 @@ env:
   RUNS: ${{ inputs.runs }}
 
 jobs:
+  check-runs:
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the launch count
+        run: |
+          runs="${RUNS:-12}"
+          if ! [[ "$runs" =~ ^[0-9]{1,3}$ ]] || ((10#$runs < 2 || 10#$runs > 200)); then
+            echo "::error::runs must be a whole number from 2 to 200"
+            exit 1
+          fi
+
   build:
+    timeout-minutes: 30
+    needs: check-runs
     if: ${{ !inputs.reuse_run }}
     strategy:
       fail-fast: false
@@ -108,8 +122,9 @@ jobs:
           if-no-files-found: error
 
   bench:
-    needs: build
-    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    timeout-minutes: 180
+    needs: [check-runs, build]
+    if: ${{ !cancelled() && needs.check-runs.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
