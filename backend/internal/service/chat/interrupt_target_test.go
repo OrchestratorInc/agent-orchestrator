@@ -58,8 +58,8 @@ func TestInterruptTurnDoesNotStopALaterTurn(t *testing.T) {
 	}
 }
 
-// Stop pressed again after the first one landed answers success, not "nothing
-// to stop", and does not reach the provider a second time.
+// Stop pressed again after the first one landed answers "already stopped", not
+// "nothing to stop", and does not reach the provider a second time.
 func TestInterruptTurnAlreadyStoppedIsIdempotent(t *testing.T) {
 	conv := newInterruptRecorder()
 	h := newHarnessWithConversation(t, conv)
@@ -77,8 +77,8 @@ func TestInterruptTurnAlreadyStoppedIsIdempotent(t *testing.T) {
 		return turnStateByText(t, s)["long job"] == domain.TurnStateInterrupted
 	})
 
-	if err := h.svc.InterruptTurn(ctx, testSession, turn.ID); err != nil {
-		t.Fatalf("repeated Stop for a stopped turn = %v, want nil", err)
+	if err := h.svc.InterruptTurn(ctx, testSession, turn.ID); !errors.Is(err, chatsvc.ErrTurnAlreadyStopped) {
+		t.Fatalf("repeated Stop for a stopped turn = %v, want ErrTurnAlreadyStopped", err)
 	}
 	if got := conv.attemptCount(); got != 1 {
 		t.Fatalf("provider interrupt attempts = %d, want 1", got)
@@ -141,5 +141,22 @@ func TestInterruptTurnForAQueuedMessageLeavesTheRunningTurnAlone(t *testing.T) {
 	states := turnStateByText(t, snapshot)
 	if states["long job"] != domain.TurnStateRunning || states["next"] != domain.TurnStateQueued {
 		t.Fatalf("turn states = %v, want the running turn running and the message still queued", states)
+	}
+}
+
+func TestInterruptTurnLeavesParkedQueueAloneWhileIdle(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	relayParked(t, h, "first", "parked-first")
+	relayParked(t, h, "second", "parked-second")
+	head, err := h.st.NextQueuedTurn(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.InterruptTurn(ctx, testSession, head.TurnID); !errors.Is(err, chatsvc.ErrNoActiveTurn) {
+		t.Fatalf("Stop for a parked message = %v, want ErrNoActiveTurn", err)
+	}
+	if got := queuedTurns(t, h); got != 2 {
+		t.Fatalf("remaining queued turns = %d, want both parked messages", got)
 	}
 }

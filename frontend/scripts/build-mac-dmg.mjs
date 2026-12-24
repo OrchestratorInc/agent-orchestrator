@@ -86,13 +86,43 @@ export function macDmgLayout() {
 	};
 }
 
+const TRANSIENT_HDIUTIL_BUSY = /(?:Unable to detach device cleanly|couldn't eject|Resource busy)/i;
+
+/**
+ * Retries a dmgbuild invocation when macOS Spotlight/mds holds a freshly
+ * mounted volume busy during `hdiutil detach`. Non-transient errors fail
+ * immediately without retrying.
+ */
+export async function runDmgBuildWithRetry(
+	build,
+	{
+		maxAttempts = 3,
+		baseDelayMs = 3000,
+		sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+		cleanup,
+	} = {},
+) {
+	for (let attempt = 1; ; attempt += 1) {
+		try {
+			return await build();
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			if (attempt >= maxAttempts || !TRANSIENT_HDIUTIL_BUSY.test(message)) {
+				throw error;
+			}
+			await cleanup?.();
+			await sleep(baseDelayMs * attempt);
+		}
+	}
+}
+
 /**
  * buildMacDmg wraps an existing, already signed/notarized/stapled .app in a dmg
  * with the install window layout, without touching the bundle. The dmg itself
  * is left unsigned: the caller signs, notarizes and staples it afterwards, the
  * same contract as MakerDMG + sealDmg in forge.config.ts.
  */
-export async function buildMacDmg({ app, arch, output }, { buildForge } = {}) {
+export async function buildMacDmg({ app, arch, output }, { buildForge, retry } = {}) {
 	if (!app || !arch || !output) throw new Error("--app, --arch and --output are required");
 	if (!["arm64", "x64"].includes(arch)) throw new Error(`unsupported --arch ${arch} (expected arm64 or x64)`);
 	const appPath = path.resolve(app);
@@ -108,24 +138,30 @@ export async function buildMacDmg({ app, arch, output }, { buildForge } = {}) {
 	// the reasoning behind each): `dir` is the .app itself, electron-builder
 	// never signs the app (identity: null) or the dmg (sign: false), writes no
 	// blockmap sidecar and publishes nothing.
-	const artifacts = await buildForge(
-		{ dir: appPath },
-		{
-			mac: [`dmg:${arch}`],
-			projectDir: frontendDir,
-			config: {
-				appId: "dev.agent-orchestrator.desktop",
-				productName: APP_NAME,
-				directories: { output: path.dirname(outputPath) },
-				publish: null,
-				mac: { identity: null },
-				dmg: {
-					...macDmgLayout(),
-					sign: false,
-					writeUpdateInfo: false,
-					artifactName: path.basename(outputPath),
+	const artifacts = await runDmgBuildWithRetry(
+		() => buildForge(
+			{ dir: appPath },
+			{
+				mac: [`dmg:${arch}`],
+				projectDir: frontendDir,
+				config: {
+					appId: "dev.agent-orchestrator.desktop",
+					productName: APP_NAME,
+					directories: { output: path.dirname(outputPath) },
+					publish: null,
+					mac: { identity: null },
+					dmg: {
+						...macDmgLayout(),
+						sign: false,
+						writeUpdateInfo: false,
+						artifactName: path.basename(outputPath),
+					},
 				},
 			},
+		),
+		{
+			cleanup: () => rm(outputPath, { force: true }).catch(() => {}),
+			...retry,
 		},
 	);
 	if (!artifacts.includes(outputPath)) {

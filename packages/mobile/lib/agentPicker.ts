@@ -4,6 +4,7 @@
 //
 // Mirrors the desktop's frontend/src/renderer/lib/agent-select-options.ts, which
 // is the only place either app decides what "available" means.
+import { canStartSessions, SESSION_UNAVAILABLE_AGENTS } from "../../shared/session/session-unavailable-agents";
 import type { AgentCatalog, AgentInfo } from "./api";
 
 /** What the row says about an agent, and whether it can be chosen. */
@@ -21,7 +22,7 @@ export type RankedAgent = AgentInfo & {
 // falling back to the label — without it the authorized group is alphabetical
 // and Aider sorts above Claude Code.
 const PRIORITY = ["claude-code", "codex", "cursor", "opencode", "aider"];
-const priorityOf = (id: string) => {
+export const priorityOf = (id: string) => {
 	const i = PRIORITY.indexOf(id);
 	return i === -1 ? Number.MAX_SAFE_INTEGER : i;
 };
@@ -77,12 +78,13 @@ export function rankAgents(catalog: AgentCatalog | null | undefined): RankedAgen
 	return catalog.supported
 		.map((agent) => {
 			const availability = availabilityOf(agent, catalog);
+			const blocked = isSelectable(availability) && !canStartSessions(agent.id);
 			return {
 				...agent,
 				availability,
-				status: statusLabel(availability),
-				selectable: isSelectable(availability),
-				rank: RANK[availability],
+				status: blocked ? SESSION_UNAVAILABLE_AGENTS.get(agent.id) ?? "" : statusLabel(availability),
+				selectable: isSelectable(availability) && !blocked,
+				rank: blocked ? RANK["needs-install"] : RANK[availability],
 			};
 		})
 		.sort(

@@ -309,7 +309,7 @@ it("times out a directory response whose headers arrive but body stalls", async 
 		});
 	} }));
 	let timedOut = false;
-	const syncing = syncAccountHosts(account).catch((error: Error) => { timedOut = error.message === "body aborted"; });
+	const syncing = syncAccountHosts(account).catch((error: Error) => { timedOut = error.name === "TimeoutError"; });
 	await reading.promise;
 	await vi.advanceTimersByTimeAsync(10_000);
 	const timeoutApplied = timedOut;

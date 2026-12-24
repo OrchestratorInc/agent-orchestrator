@@ -3,7 +3,6 @@ package controllers
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -14,12 +13,21 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.Request) {
+	c.switchProviderRequest(w, r, false)
+}
+
+func (c *ConversationsController) freshSession(w http.ResponseWriter, r *http.Request) {
+	c.switchProviderRequest(w, r, true)
+}
+
+func (c *ConversationsController) switchProviderRequest(w http.ResponseWriter, r *http.Request, resetContext bool) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, r.Method, r.URL.Path)
 		return
@@ -28,10 +36,18 @@ func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
+	if resetContext && req.Message == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_MESSAGE_EMPTY", "message text is required", nil)
+		return
+	}
 	// A message sent with the switch is checked before anything stops, so a
 	// malformed one refuses the switch instead of following it.
 	var message ports.ChatUserMessage
 	if req.Message != nil {
+		if len(req.Message.BotMentions) > 0 {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "BOT_MENTIONS_UNSUPPORTED", "Another orchestrator cannot be mentioned while switching agents. Send it as a normal message.", nil)
+			return
+		}
 		var invalid *attachmentError
 		if message, invalid = chatUserMessage(*req.Message, chi.URLParam(r, "sessionId")); invalid != nil {
 			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", invalid.code, invalid.message, nil)
@@ -43,12 +59,22 @@ func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.
 	// the client goes away (a restarted app); its retry of the message is a duplicate.
 	ctx, cancel := withoutClientCancel(r.Context())
 	defer cancel()
+	if resetContext && (strings.TrimSpace(message.ClientMessageID) == "" || strings.TrimSpace(message.ClientMessageID) != message.ClientMessageID) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_MESSAGE_ID_REQUIRED", "client message id must be nonempty and have no surrounding whitespace", nil)
+		return
+	}
+	if resetContext {
+		req.IdempotencyKey = "fresh:" + message.ClientMessageID
+	}
 	request := domain.ProviderSwitchRequest{
+		ResetContext:  resetContext,
 		TargetHarness: domain.AgentHarness(req.TargetHarness), IdempotencyKey: req.IdempotencyKey,
 		Model:    capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.Model))),
 		Effort:   capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.Effort))),
 		FastMode: req.FastMode, Ultracode: req.Ultracode, AutoCompactWindow: req.AutoCompactWindow,
 		PermissionMode: domain.PermissionMode(strings.TrimSpace(req.PermissionMode)), Force: req.Force,
+		QueueWhenBusy: req.QueueWhenBusy,
+		ResumeTurnID:  strings.TrimSpace(req.ResumeTurnID),
 	}
 	warnings, err := c.checkSwitchPicks(ctx, &request)
 	if err != nil {
@@ -68,9 +94,9 @@ func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.
 		})
 		return
 	}
-	turn, switched, err := c.Svc.SwitchProviderAndSend(ctx, sessionID, request, message)
+	result, err := c.Svc.SwitchProviderAndSend(ctx, sessionID, request, message)
 	if err != nil {
-		if switched {
+		if result.Switched {
 			// A send that fails now is not a switch failure: the header tells the
 			// client the switch went through.
 			w.Header().Set(providerSwitchedHeader, "1")
@@ -82,14 +108,21 @@ func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.
 		writeProviderSwitchError(w, r, err)
 		return
 	}
-	response := sendConversationMessageResponse(turn)
-	envelope.WriteJSON(w, http.StatusOK, ProviderSwitchResponse{Status: "ok", Message: &response, Warnings: warnings})
+	response := sendConversationMessageResponse(result.Turn)
+	envelope.WriteJSON(w, http.StatusOK, ProviderSwitchResponse{Status: "ok", Message: &response, State: result.State, Warnings: warnings, SwitchPending: !result.Switched})
 }
 
 func (c *ConversationsController) checkSwitchPicks(ctx context.Context, request *domain.ProviderSwitchRequest) ([]string, error) {
 	if !request.PermissionMode.Valid() {
 		return nil, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported,
 			Detail: fmt.Sprintf("permission mode %q is not one of default, accept-edits, auto, bypass-permissions", request.PermissionMode)}
+	}
+	if problem := domain.AutoCompactWindowProblem(request.TargetHarness, request.AutoCompactWindow); problem != "" {
+		return nil, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: problem}
+	}
+	if request.FastMode && !domain.CanUseFastMode(request.TargetHarness) {
+		return nil, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported,
+			Detail: fmt.Sprintf("%s has no Fast mode", request.TargetHarness)}
 	}
 	if c.Models == nil || (request.Model == "" && request.Effort == "") {
 		return nil, nil
@@ -125,6 +158,10 @@ func (c *ConversationsController) checkSwitchPicks(ctx context.Context, request 
 		default:
 			warnings = append(warnings, fmt.Sprintf("%s is not in %s's model list; the agent may refuse it", request.Model, target))
 		}
+	}
+	if request.FastMode && picked != nil && !picked.SupportsFast {
+		return nil, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported,
+			Detail: fmt.Sprintf("%s has no Fast mode", picked.ID)}
 	}
 	if request.Effort == "" {
 		return warnings, nil

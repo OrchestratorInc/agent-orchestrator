@@ -5,7 +5,7 @@ vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 
 import { fetch as expoFetch } from "expo/fetch";
-import { ApiError, apiRequest, delegateTask, getAgentModels, getArchivedPRSessions, getArchivedSessions, getPreview, getSessions, getSettings, launchOrchestrator, mobileReachablePreviewURL, pinSession, renameSession, restoreSession, resumeSessionAgent, setSessionAutoInjectCI, setSessionAutoInjectReview, setSessionAutoReview, spawnSession, unpinSession, resetArchivePagingProbes } from "./api";
+import { ApiError, addProjectRepo, apiRequest, createOrchestratorProject, delegateTask, getAgentModels, getArchivedPRSessions, getArchivedSessions, getPreview, getSessions, getSettings, launchOrchestrator, mobileReachablePreviewURL, pinSession, renameSession, restoreSession, resumeSessionAgent, setOrchestratorNotifications, setSessionAutoInjectCI, setSessionAutoInjectReview, setSessionAutoReview, spawnSession, unpinSession, resetArchivePagingProbes } from "./api";
 import * as chatApi from "./chat/api";
 import { UNREACHABLE_ACTION_COPY, UnreachableError, userFacingError } from "./connectionError";
 import type { ServerConfig } from "./config";
@@ -127,6 +127,79 @@ describe("mobile Chat API boundaries", () => {
 		expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe("http://ao.test:3011/api/v1/sessions?active=true&kind=worker");
 		expect(vi.mocked(fetch).mock.calls).toHaveLength(3);
 		expect(result.archive).toEqual({ total: 5, byProject: { "p-1": 4, "": 1 } });
+	});
+
+	it("gives each orchestrator its project's V2 identity", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ archived: NO_ARCHIVE, sessions: [] }))
+			.mockResolvedValueOnce(response({ sessions: [{ id: "o-1", projectId: "p-1", kind: "orchestrator", mode: "chat" }, { id: "o-2", projectId: "p-2", kind: "orchestrator", mode: "chat" }] }))
+			.mockResolvedValueOnce(response({ projects: [
+				{ id: "p-1", name: "app", rootManaged: true, identity: { name: "QA", nameSet: true, color: "teal.tuner", setUp: true } },
+				{ id: "p-2", name: "site" },
+			] }));
+		const result = await getSessions(cfg);
+		expect(result.projects?.[0]).toMatchObject({ id: "p-1", rootManaged: true, identity: { name: "QA", color: "teal.tuner" } });
+		expect(result.orchestrators.find((o) => o.id === "o-1")?.identity).toMatchObject({ name: "QA", color: "teal.tuner", setUp: true });
+		expect(result.orchestrators.find((o) => o.id === "o-2")).not.toHaveProperty("identity");
+	});
+
+	it("dates an orchestrator by its conversation, not by a restart", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ archived: NO_ARCHIVE, sessions: [] }))
+			.mockResolvedValueOnce(response({ sessions: [
+				{ id: "o-1", projectId: "p-1", kind: "orchestrator", mode: "chat", replyAt: "2026-12-21T10:00:00Z", updatedAt: "2026-12-21T12:00:00Z", latestMessage: " Both green. ", unread: true },
+				{ id: "o-2", projectId: "p-2", kind: "orchestrator", mode: "chat", updatedAt: "2026-12-21T12:00:00Z" },
+			] }))
+			.mockResolvedValueOnce(response({ projects: [] }));
+		const { orchestrators } = await getSessions(cfg);
+		expect(orchestrators.find((o) => o.id === "o-1")).toMatchObject({ activityAt: "2026-12-21T10:00:00Z", latestMessage: "Both green.", unread: true });
+		expect(orchestrators.find((o) => o.id === "o-2")?.activityAt).toBe("2026-12-21T12:00:00Z");
+	});
+
+	it("creates an orchestrator in its own folder with its identity set up", async () => {
+		vi.mocked(fetch).mockResolvedValueOnce(response({ project: { id: "p-9" } }, 201));
+		await expect(createOrchestratorProject(cfg, { name: " PR Reviewer ", color: "violet.listener", objective: "Keep reviews moving.", objectiveTemplate: "pr-reviewer" })).resolves.toBe("p-9");
+		const [url, init] = vi.mocked(fetch).mock.calls[0];
+		expect(String(url)).toMatch(/\/api\/v1\/projects$/);
+		expect(JSON.parse(String(init?.body))).toEqual({ path: "", name: "PR Reviewer", repos: [], config: { identity: { name: "PR Reviewer", color: "violet.listener", setUp: true, objective: "Keep reviews moving.", objectiveTemplate: "pr-reviewer" } } });
+	});
+
+	it("treats a repo already in the project as added", async () => {
+		vi.mocked(fetch).mockResolvedValueOnce(response({ error: "conflict", code: "PROJECT_REPO_ALREADY_ADDED", message: "already added" }, 409));
+		await expect(addProjectRepo(cfg, "p-9", "/repos/app")).resolves.toBeUndefined();
+	});
+
+	it("tries a taken repo name again under the next one, so a retried create gets past a repo it already added", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ error: "conflict", code: "PROJECT_REPO_NAME_TAKEN", message: "name taken" }, 409))
+			.mockResolvedValueOnce(response({ error: "conflict", code: "PROJECT_REPO_ALREADY_ADDED", message: "already added" }, 409));
+		await expect(addProjectRepo(cfg, "p-9", "/repos/app/")).resolves.toBeUndefined();
+		expect(vi.mocked(fetch).mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ path: "/repos/app/" }, { path: "/repos/app/", name: "app-2" }]);
+	});
+
+	it("switches one orchestrator notification and answers the machine's saved choice", async () => {
+		vi.mocked(fetch).mockResolvedValueOnce(response({ defaultSessionMode: "chat", orchestratorNotifications: { needsYou: true, routines: true } }));
+		await expect(setOrchestratorNotifications(cfg, { routines: true })).resolves.toEqual({ needsYou: true, routines: true });
+		const [url, init] = vi.mocked(fetch).mock.calls[0];
+		expect(String(url)).toMatch(/\/api\/v1\/settings\/orchestrator-notifications$/);
+		expect(init?.method).toBe("PATCH");
+		expect(JSON.parse(String(init?.body))).toEqual({ routines: true });
+	});
+
+	it("carries a worker's order and read state from the daemon to the board", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ archived: NO_ARCHIVE, sessions: [{
+				id: "w-1", projectId: "p-1", mode: "chat",
+				lastInteractionAt: "2026-12-15T10:00:00Z", lastUserMessageAt: "2026-12-15T09:59:00Z",
+				replyAt: "2026-12-15T10:02:00Z", readAt: "2026-12-15T10:01:00Z", unread: true,
+			}] }))
+			.mockResolvedValueOnce(response({ sessions: [] }))
+			.mockResolvedValueOnce(response({ projects: [] }));
+		const [worker] = (await getSessions(cfg)).sessions;
+		expect(worker).toMatchObject({
+			lastInteractionAt: "2026-12-15T10:00:00Z", lastUserMessageAt: "2026-12-15T09:59:00Z",
+			replyAt: "2026-12-15T10:02:00Z", readAt: "2026-12-15T10:01:00Z", unread: true,
+		});
 	});
 
 	it("falls back to the full list on a daemon that predates paging, and remembers it", async () => {
@@ -334,6 +407,23 @@ describe("mobile Chat API boundaries", () => {
 		expect(session).toMatchObject({ id: "w-2", projectId: "p-1", mode: "chat", provisionState: "failed", provisionError: "workspace setup failed" });
 	});
 
+	// As desktop's New chat sends it: Fast mode only when on, never a false the
+	// daemon would have to read as "off" for an agent that has none.
+	it("starts a task in Fast mode only when asked to", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ session: { id: "w-1", mode: "chat" } }, 201))
+			.mockResolvedValueOnce(response({ session: { id: "w-2", mode: "chat" } }, 201))
+			.mockResolvedValueOnce(response({ ok: true, workerId: "w-3" }, 202))
+			.mockResolvedValueOnce(response({ session: { id: "w-3", projectId: "p-1", mode: "chat" } }));
+		await spawnSession(cfg, { harness: "codex", model: "gpt-5", fastMode: true });
+		await spawnSession(cfg, { harness: "codex", model: "gpt-5", fastMode: false });
+		await delegateTask(cfg, { projectId: "p-1", brief: "Go", agent: "codex", model: "gpt-5", mode: "chat", fastMode: true });
+		const bodies = vi.mocked(fetch).mock.calls.map(([, init]) => init?.body && JSON.parse(String(init.body)));
+		expect(bodies[0]).toMatchObject({ harness: "codex", model: "gpt-5", fastMode: true });
+		expect(bodies[1]).not.toHaveProperty("fastMode");
+		expect(bodies[2]).toEqual({ projectId: "p-1", brief: "Go", agent: "codex", model: "gpt-5", fastMode: true, mode: "chat" });
+	});
+
 	it("forwards picked files as delegated worker attachments", async () => {
 		vi.mocked(fetch)
 			.mockResolvedValueOnce(response({ ok: true, workerId: "w-3" }, 202))
@@ -366,7 +456,8 @@ describe("mobile Chat API boundaries", () => {
 		vi.useFakeTimers();
 		try {
 			let reply!: (res: Response) => void;
-			vi.mocked(fetch).mockResolvedValue(response({ session: { id: "w-1", projectId: "p-1" } }));
+			// A fresh answer per call: the liveness check reads its own.
+			vi.mocked(fetch).mockImplementation(async () => response({ session: { id: "w-1", projectId: "p-1" } }));
 			vi.mocked(fetch).mockImplementationOnce(() => new Promise<Response>((resolve) => { reply = resolve; }));
 			const pending = request();
 			const [, init] = vi.mocked(fetch).mock.calls[0];
@@ -404,6 +495,157 @@ describe("mobile Chat API boundaries", () => {
 		const [url, init] = vi.mocked(fetch).mock.calls[0];
 		expect(url).toBe("http://ao.test:3011/api/v1/sessions/chat-terminated/restore");
 		expect(init?.method).toBe("POST");
+	});
+
+	it("lets the daemon pick the orchestrator's mode, so it can fall back to Terminal UI itself", async () => {
+		vi.mocked(fetch).mockResolvedValue(response({ orchestrator: { id: "o-1", projectId: "p-1" } }, 201));
+		await launchOrchestrator(cfg, "p-1");
+		const [, init] = vi.mocked(fetch).mock.calls[0];
+		const body = JSON.parse(String(init?.body));
+		expect(body).toEqual({ projectId: "p-1", clean: false });
+	});
+
+	it.each([
+		["restore", () => restoreSession(cfg, "w-1"), "http://ao.test:3011/api/v1/sessions/w-1/restore"],
+		["resume", () => resumeSessionAgent(cfg, "w-1"), "http://ao.test:3011/api/v1/sessions/w-1/resume-agent"],
+		["orchestrator start", () => launchOrchestrator(cfg, "p-1"), "http://ao.test:3011/api/v1/orchestrators"],
+		["spawn", () => spawnSession(cfg, { projectId: "p-1" }), "http://ao.test:3011/api/v1/sessions"],
+	])("does not hang up on a %s while the project's Setup runs", async (_name, request, url) => {
+		vi.useFakeTimers();
+		try {
+			let reply!: (res: Response) => void;
+			// The machine keeps answering its liveness checks while Setup runs.
+			vi.mocked(fetch).mockImplementation(async (input) => String(input).endsWith("/api/v1/identity")
+				? response({ hostId: "h-1" })
+				: new Promise<Response>((resolve) => { reply = resolve; }));
+			const pending = request();
+			const [calledUrl, init] = vi.mocked(fetch).mock.calls[0];
+			expect(calledUrl).toBe(url);
+			// A one-step Setup such as a dependency install, well past the ordinary 12 s.
+			await vi.advanceTimersByTimeAsync(10 * 60_000);
+			expect(init?.signal?.aborted).toBe(false);
+			expect(vi.mocked(fetch).mock.calls.filter(([u]) => String(u).endsWith("/api/v1/identity")).length).toBeGreaterThan(10);
+			reply(response({ ok: true, orchestrator: { id: "o-1" }, session: { id: "w-1", projectId: "p-1" } }, 200));
+			await pending;
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it.each([
+		["stops answering its checks", () => new Promise<Response>(() => {})],
+		["refuses its checks", () => Promise.reject(new TypeError("Network request failed"))],
+		// A tunnel that cannot reach the machine answers for itself.
+		["is behind a tunnel answering 502", () => Promise.resolve(new Response("Bad gateway", { status: 502 }))],
+		["is replaced by another machine at that address", () => Promise.resolve(response({ hostId: "h-other", apiVersion: 1 }))],
+	])("gives up a Setup request within a minute when the machine %s, and lets a retry through", async (_name, identity) => {
+		vi.useFakeTimers();
+		try {
+			let hostUp = false;
+			vi.mocked(fetch).mockImplementation((input) => {
+				if (String(input).endsWith("/api/v1/identity")) return hostUp ? Promise.resolve(response({ hostId: "h-1" })) : identity();
+				// The restore's own socket never errors: a sleeping Mac or a dropped link.
+				return hostUp ? Promise.resolve(response({ ok: true })) : new Promise<Response>(() => {});
+			});
+			const known = { ...cfg, hostId: "h-1" };
+			const stuck = restoreSession(known, "w-1");
+			const outcome = stuck.then(() => "resolved", (error: unknown) => error);
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(await outcome).toBeInstanceOf(UnreachableError);
+			// The shared entry is gone, so the next tap reaches the machine again.
+			hostUp = true;
+			await expect(restoreSession(known, "w-1")).resolves.toBeUndefined();
+			expect(vi.mocked(fetch).mock.calls.filter(([u]) => String(u).endsWith("/w-1/restore"))).toHaveLength(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("keeps whether an archived session has a workspace to restore", async () => {
+		vi.mocked(fetch).mockResolvedValue(response({ sessions: [
+			{ id: "w-1", projectId: "p-1", isTerminated: true, workspacePublished: false },
+			{ id: "w-2", projectId: "p-1", isTerminated: true, workspacePublished: true },
+			{ id: "w-3", projectId: "p-1", isTerminated: true },
+			{ id: "w-4", projectId: "p-1", isTerminated: true, workspacePublished: false, needsResume: true },
+		] }));
+		const page = await getArchivedSessions(cfg);
+		expect(page.sessions.map((s) => [s.id, s.workspacePublished, s.needsResume])).toEqual([
+			["w-1", false, undefined], ["w-2", true, undefined], ["w-3", undefined, undefined], ["w-4", false, true],
+		]);
+	});
+
+	it("treats a restore of a session that is already live as done", async () => {
+		vi.mocked(fetch).mockResolvedValue(response({ error: "conflict", code: "SESSION_NOT_RESTORABLE", message: "Session is not restorable" }, 409));
+		await expect(restoreSession(cfg, "w-1")).resolves.toBeUndefined();
+	});
+
+	it("treats a resume of an agent the daemon now reports running as done", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ error: "conflict", code: "AGENT_NOT_EXITED", message: "The agent is still running" }, 409))
+			.mockResolvedValueOnce(response({ session: { id: "w-1", projectId: "p-1", status: "working" } }));
+		await expect(resumeSessionAgent(cfg, "w-1")).resolves.toBeUndefined();
+		expect(vi.mocked(fetch).mock.calls[1]?.[0]).toBe("http://ao.test:3011/api/v1/sessions/w-1");
+	});
+
+	// Refused as "not exited" while the daemon still reports it stopped: nothing
+	// was resumed, so the refusal reaches the user instead of a silent no-op.
+	it.each(["exited", "errored"])("keeps the refusal when the daemon still reports the session %s", async (status) => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ error: "conflict", code: "AGENT_NOT_EXITED", message: "The agent is still running" }, 409))
+			.mockResolvedValueOnce(response({ session: { id: "w-1", projectId: "p-1", status } }));
+		await expect(resumeSessionAgent(cfg, "w-1")).rejects.toMatchObject({ status: 409, code: "AGENT_NOT_EXITED" });
+	});
+
+	it("keeps the refusal when the session cannot be read back", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ error: "conflict", code: "AGENT_NOT_EXITED", message: "The agent is still running" }, 409))
+			.mockRejectedValueOnce(new TypeError("Network request failed"));
+		await expect(resumeSessionAgent(cfg, "w-1")).rejects.toMatchObject({ status: 409, code: "AGENT_NOT_EXITED" });
+	});
+
+	it("still reports a restore the daemon refused for another reason", async () => {
+		vi.mocked(fetch).mockResolvedValue(response({ error: "conflict", code: "SESSION_OPEN_ELSEWHERE", message: "Open elsewhere" }, 409));
+		await expect(restoreSession(cfg, "w-1")).rejects.toMatchObject({ status: 409, code: "SESSION_OPEN_ELSEWHERE" });
+	});
+
+	it("sends one restore for a session however many times it is asked for at once", async () => {
+		let reply!: (res: Response) => void;
+		vi.mocked(fetch).mockImplementation(async () => response({ ok: true }));
+		vi.mocked(fetch).mockImplementationOnce(() => new Promise<Response>((resolve) => { reply = resolve; }));
+		const first = restoreSession(cfg, "w-1");
+		const second = restoreSession(cfg, "w-1");
+		const other = restoreSession(cfg, "w-2");
+		reply(response({ ok: true }));
+		await Promise.all([first, second]);
+		await other;
+		const restores = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/w-1/restore"));
+		expect(restores).toHaveLength(1);
+		// A later request is a new restore, not the finished one replayed.
+		await restoreSession(cfg, "w-1");
+		expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/w-1/restore"))).toHaveLength(2);
+	});
+
+	it("does not hold a restore on a new route behind one stuck on the old route", async () => {
+		vi.useFakeTimers();
+		try {
+			vi.mocked(fetch).mockImplementation(async () => response({ ok: true }));
+			vi.mocked(fetch).mockImplementationOnce(() => new Promise<Response>(() => {}));
+			// The same machine (same host id), reached over another address.
+			const lan = { ...cfg, hostId: "h-1" };
+			const stuck = restoreSession(lan, "w-1").then(() => "resolved", (error: unknown) => error);
+			const moved = { ...lan, host: "ao-tailnet.test" };
+			await expect(restoreSession(moved, "w-1")).resolves.toBeUndefined();
+			const urls = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+			expect(urls).toEqual([
+				"http://ao.test:3011/api/v1/sessions/w-1/restore",
+				"http://ao-tailnet.test:3011/api/v1/sessions/w-1/restore",
+			]);
+			// The abandoned one ends inside the test: its old route never names the machine.
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(await stuck).toBeInstanceOf(UnreachableError);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("acknowledges the exact durable interface-transition notice", async () => {
@@ -659,6 +901,22 @@ describe("mobile Chat API boundaries", () => {
 
 		expect(received).toEqual([1]);
 		expect(cursor).toBe(1);
+	});
+
+	it("asks for a compressed event stream and leaves Accept-Encoding to the native stack", async () => {
+		vi.mocked(expoFetch).mockResolvedValue(new Response(
+			replayFrames(1),
+		) as unknown as Awaited<ReturnType<typeof expoFetch>>);
+
+		await chatApi.streamGlobalConversationEvents(cfg, 7, new AbortController().signal, () => {});
+
+		const [url, init] = vi.mocked(expoFetch).mock.lastCall!;
+		expect(url).toBe("http://ao.test:3011/api/v1/events?after=7");
+		expect(init?.headers).toEqual({
+			Authorization: "Bearer secret12",
+			Accept: "text/event-stream",
+			"X-AO-Event-Stream-Compression": "1",
+		});
 	});
 });
 
