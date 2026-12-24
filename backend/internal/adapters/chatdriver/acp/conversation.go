@@ -287,6 +287,8 @@ type conversation struct {
 	// completed early, which settleOpenItems must not complete again.
 	textStreams map[string]*textStream
 	settledText map[textItem]bool
+	// Latest top-level agent_message_chunk delta; cleared by later top-level items.
+	lastMessageChunk string
 	// turnCtx is the running turn's context. A SteerPrompt steer runs its prompt
 	// under it, so cancelling the turn reaches every prompt in it.
 	turnCtx context.Context
@@ -360,7 +362,8 @@ type conversation struct {
 	// promptErrorFailure: see Config.PromptErrorFailure.
 	promptErrorFailure func(error, bool) error
 	// sessionCloseWait: see Config.SessionCloseWait.
-	sessionCloseWait time.Duration
+	sessionCloseWait  time.Duration
+	finalChunkFailure *FinalChunkFailure
 	// historyUserChunkIsMessage: see Config.HistoryUserChunkIsMessage.
 	historyUserChunkIsMessage bool
 	// historyReconciler: see Config.HistoryReconciler.
@@ -1494,6 +1497,7 @@ func (c *conversation) finishPrompt(
 	isCompaction := c.compactingTurnID != "" && c.compactingTurnID == turnID
 	compactionFailure := c.compactionFailure
 	answered := len(c.messages) > 0 || c.messageSegment > 0 || len(c.tools) > 0
+	finalChunk := c.lastMessageChunk
 	// "" when the turn started before this controller (a reattached durable
 	// turn): its model is unknown, and the current selection may not be it.
 	turnModel := ""
@@ -1560,6 +1564,12 @@ func (c *conversation) finishPrompt(
 			sessionID := c.sessionID
 			c.mu.Unlock()
 			if failure := c.sessionPromptResponseFailure(sessionID, resp, answered); failure != nil {
+				state = domain.TurnStateFailed
+				turnErr = failure
+			}
+		}
+		if c.finalChunkFailure != nil && c.finalChunkFailure.Match != nil && turnErr == nil && state == domain.TurnStateCompleted && !interruptedLocally {
+			if failure := c.finalChunkFailure.Match(finalChunk); failure != nil {
 				state = domain.TurnStateFailed
 				turnErr = failure
 			}
