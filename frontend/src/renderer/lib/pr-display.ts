@@ -191,7 +191,15 @@ function withLatestFacts(summary: SessionPRSummary, fact: PullRequestFacts): Ses
 	return {
 		...summary,
 		...(changed && { state: fact.state, stateChangedAt: undefined }),
-		...(checksChanged && { ci: { ...summary.ci, state: ci, checks: [], failingChecks: fact.failingChecks ?? [] }, ciObservedAt: fact.updatedAt }),
+		...(checksChanged && {
+			ci: {
+				...summary.ci,
+				state: ci,
+				checks: ci === summary.ci.state ? summary.ci.checks : [],
+				failingChecks: fact.failingChecks ?? [],
+			},
+			ciObservedAt: fact.updatedAt,
+		}),
 	};
 }
 

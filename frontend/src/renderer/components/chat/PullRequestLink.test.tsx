@@ -192,23 +192,27 @@ describe("pull request links in chat", () => {
 		expect(card).toHaveTextContent("Merged");
 	});
 
-	it("fills missing card details only on hover, without taking status from the fallback", async () => {
+	it.each(["incomplete", "failed"])("fills card details on hover after a %s session read, without taking fallback status", async (read) => {
 		const key = ["session-scm-summary", "local", "worker"];
-		queryClient.setQueryData(key, { prs: [{ ...summary, state: "merged", headSha: "", title: "", sourceBranch: "", targetBranch: "" }] });
-		getMock.mockResolvedValue({ data: { ...summary, state: "open", checks: "failing" } });
-		render(<Chat sessions={[worker]} />, { wrapper: Wrapper });
+		if (read === "incomplete") queryClient.setQueryData(key, { prs: [{ ...summary, state: "merged", headSha: "", title: "", sourceBranch: "", targetBranch: "" }] });
+		getMock.mockImplementation(async (path: string) => path === "/api/v1/pr-preview"
+			? { data: { ...summary, state: "open", checks: "failing" } }
+			: { error: { message: "Session unavailable" } });
+		render(<Chat sessions={[{ ...worker, prs: [{ ...fact, state: "merged", ci: "passing" }] }]} />, { wrapper: Wrapper });
 		expect(getMock).not.toHaveBeenCalled();
 		await userEvent.setup().hover(screen.getByRole("link", { name: "#12, merged" }));
 		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
-		expect(await within(card).findByText("Share menu")).toBeInTheDocument();
+		expect(await within(card).findByText("Share menu", undefined, { timeout: 3_000 })).toBeInTheDocument();
 		expect(card).toHaveTextContent("Merged");
 		expect(card).toHaveTextContent("fix/share → main");
 		expect(card).toHaveTextContent("Checks passing");
-		expect(getMock).toHaveBeenCalledTimes(1);
+		expect(getMock.mock.calls.filter(([path]) => path === "/api/v1/pr-preview")).toHaveLength(1);
 	});
 
-	it("keeps a confirmed merge after a worker leaves, without carrying its details or crossing organizations", async () => {
-		seed(PR, { state: "open", title: "Standalone" });
+	it.each([true, false])("keeps a merge after a worker leaves without carrying details or crossing organizations (cached: %s)", async (cached) => {
+		if (cached) seed(PR, { state: "open", title: "Standalone" });
+		const pending = Promise.withResolvers<{ data: typeof summary }>();
+		getMock.mockReturnValue(pending.promise);
 		queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "cloud" });
 		queryClient.setQueryData(["cloud-session-scm-summary", "cloud", "org", "worker"], { prs: [{ ...summary, state: "merged" }] });
 		const current = { ...worker, cloud: { orgId: "org" }, prs: [] };
@@ -216,7 +220,11 @@ describe("pull request links in chat", () => {
 		await userEvent.setup().hover(screen.getByRole("link", { name: "#12, merged" }));
 		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
 		rerender(<Chat current={current} sessions={[]} />);
-		expect(card).toHaveTextContent("Standalone");
+		expect(screen.getByRole("link", { name: "#12, merged" })).toBeInTheDocument();
+		expect(card).toHaveTextContent("Merged");
+		expect(card).not.toHaveTextContent("Share menu");
+		pending.resolve({ data: { ...summary, title: "Standalone" } });
+		expect(await within(card).findByText("Standalone")).toBeInTheDocument();
 		expect(card).toHaveTextContent("Merged");
 		expect(screen.getByRole("link", { name: "#12, merged" })).toBeInTheDocument();
 		rerender(<Chat current={{ ...current, cloud: { orgId: "other" } }} sessions={[]} />);

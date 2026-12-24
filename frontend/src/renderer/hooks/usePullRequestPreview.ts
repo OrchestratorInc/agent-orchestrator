@@ -122,10 +122,15 @@ export function usePullRequestPreview(url: string, fetch: boolean) {
 			checks: pr.ci.state === "unknown" ? undefined : pr.ci.state,
 		};
 	}
-	if (preview && preview.state !== "merged" && merged) {
-		preview = { ...preview, state: "merged", stateChangedAt: undefined };
+	if (merged && preview?.state !== "merged") {
+		// During handoff there may be no standalone read yet. Show only
+		// the public link identity and the merge until that read arrives.
+		preview = preview ? { ...preview, state: "merged", stateChangedAt: undefined } : {
+			url, repo: prRepositoryFromUrl(url) ?? "", number: Number(key.slice(key.lastIndexOf("/") + 1)),
+			state: "merged", title: "", additions: 0, deletions: 0, changedFiles: 0,
+		};
 	}
-	const needsDetails = Boolean(pr && summaries && !isFetching && !isError &&
+	const needsDetails = Boolean(pr && (summaries || isError) && !isFetching &&
 		(!preview?.title || (!pr.headSha && (!pr.sourceBranch || !pr.targetBranch))));
 	return { data: preview, isError, needsDetails };
 }
