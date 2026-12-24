@@ -236,7 +236,7 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 
 // ValidateTerminalMessage is called under the daemon's serialized programmatic
 // input admission, against a fresh rendered viewport immediately before writing.
-func (p *Plugin) ValidateTerminalMessage(message, screen string) error {
+func (p *Plugin) ValidateTerminalMessage(screen, message string) error {
 	if err := validateLine(message); err != nil {
 		return err
 	}

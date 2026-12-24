@@ -41,16 +41,16 @@ func TestIdentityRequiresExactPinnedVersion(t *testing.T) {
 func TestInputFailsClosed(t *testing.T) {
 	p := New()
 	for _, message := range []string{"", "one\ntwo", "one\rtwo", "yes\x03", "\x1b[200~yes", "/clear", strings.Repeat("é", 1501), " leading", "trailing ", "Explain You>", "Confirm: yes"} {
-		if err := p.ValidateTerminalMessage(message, "You> "); !errors.Is(err, ports.ErrAgentInputRejected) {
+		if err := p.ValidateTerminalMessage("You> ", message); !errors.Is(err, ports.ErrAgentInputRejected) {
 			t.Fatalf("accepted %q", message)
 		}
 	}
 	for _, screen := range []string{"", "You> working", "You> Explain the marker You>\n", "You> draft ending You>", "You> old\nConfirm: Allow execution of tool 'shell_exec'? [y/N]", "Generation interrupted.", "Agent 'orchestrator' failed: missing tools"} {
-		if err := p.ValidateTerminalMessage("yes", screen); !errors.Is(err, ports.ErrAgentInputRejected) {
+		if err := p.ValidateTerminalMessage(screen, "yes"); !errors.Is(err, ports.ErrAgentInputRejected) {
 			t.Fatalf("accepted current screen %q", screen)
 		}
 	}
-	if err := p.ValidateTerminalMessage("-A plain Unicode task é", "old output\nYou> "); err != nil {
+	if err := p.ValidateTerminalMessage("old output\nYou> ", "-A plain Unicode task é"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -223,7 +223,7 @@ func TestWrappedExactEcho(t *testing.T) {
 	if p.TerminalMessageObserved("Read proof.json and update count", "You> ", "You> Read proof.json and\n different count") {
 		t.Fatal("changed content witnessed")
 	}
-	if p.ValidateTerminalMessage("task\u0085You>", "You> ") == nil {
+	if p.ValidateTerminalMessage("You> ", "task\u0085You>") == nil {
 		t.Fatal("C1 control accepted")
 	}
 }

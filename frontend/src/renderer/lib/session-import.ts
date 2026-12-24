@@ -1,11 +1,14 @@
 import { useEffect } from "react";
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
+import type { AgentId } from "./agent-options";
+import { IMPORTABLE_AGENTS } from "./session-import-agents";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode } from "./api-client";
 import { apiErrorException } from "./api-error-exception";
+import { chosenProjectConfig, readProjectDefaults } from "./project-defaults";
 import { captureRendererEvent } from "./telemetry";
 
 export type ImportCandidate = components["schemas"]["SessionImportCandidate"];
@@ -13,6 +16,8 @@ export type ImportResult = components["schemas"]["SessionImportResult"];
 export type AgentBlock = "not_installed" | "signed_out";
 
 export const MAX_IMPORT = 500;
+/** Longest onboarding's import waits for the project list once it is done. */
+const ONBOARDING_REFRESH_WAIT_MS = 5_000;
 
 export const sessionImportPreviewQuery = queryOptions({
 	queryKey: ["session-import-preview"],
@@ -33,7 +38,7 @@ export const sessionImportPreviewQuery = queryOptions({
 	},
 });
 
-export type ImportSource = "home_folders" | "project_offer" | "project_dialog" | "settings";
+export type ImportSource = "home_folders" | "onboarding" | "project_offer" | "project_dialog" | "settings";
 
 const reportedThisRun = new Set<string>();
 
@@ -43,7 +48,16 @@ function captureOncePerRun(key: string, event: string, properties: Record<string
 	void captureRendererEvent(event, properties);
 }
 
-export function useImportOfferShown(surface: "home" | "project_board", shown: boolean): void {
+/** Installed agents whose earlier chats can be imported. A sign-in check that
+ * was inconclusive still counts; only a known signed-out agent is left out. */
+export function useImportableAgents(enabled: boolean): AgentId[] {
+	const readiness = useAgentReadinessQuery(enabled);
+	return (readiness.data?.agents ?? [])
+		.filter((agent) => IMPORTABLE_AGENTS.has(agent.id) && agent.installation.state === "installed" && agent.authentication.state !== "unauthorized")
+		.map((agent) => agent.id as AgentId);
+}
+
+export function useImportOfferShown(surface: "onboarding" | "project_board", shown: boolean): void {
 	useEffect(() => {
 		if (shown) captureOncePerRun(`offer:${surface}`, "ao.session_imports.offer_shown", { surface });
 	}, [surface, shown]);
@@ -105,8 +119,11 @@ export async function importChats(queryClient: QueryClient, source: ImportSource
 	const results: ImportResult[] = [];
 	let threw = true;
 	try {
+		// Onboarding's import sits under its defaults page, whose choices are
+		// saved before the picker opens: its projects start with them.
+		const config = source === "onboarding" && folders.length ? chosenProjectConfig(readProjectDefaults()) : {};
 		for (const path of folders) {
-			const added = await apiClient.POST("/api/v1/projects", { body: { path } });
+			const added = await apiClient.POST("/api/v1/projects", { body: { path, ...(Object.keys(config).length ? { config } : {}) } });
 			if (added.error && apiErrorCode(added.error) !== "PATH_ALREADY_REGISTERED") throw apiErrorException(added.error);
 		}
 		if (folders.length) {
@@ -145,6 +162,11 @@ export async function importChats(queryClient: QueryClient, source: ImportSource
 				data && { ...data, candidates: data.candidates.map((c) => (imported.has(c.id) ? { ...c, sessionId: imported.get(c.id) } : c)) },
 			);
 		}
-		void queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
+		const refreshed = queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
+		// Onboarding decides where to land, and the first-task funnel takes its
+		// list of known projects, from the project list: it has the new projects
+		// before onboarding's picker closes. Not for long: the picker can't be
+		// left while it waits, so a slow daemon doesn't hold it.
+		if (source === "onboarding") await Promise.race([refreshed, new Promise((resolve) => setTimeout(resolve, ONBOARDING_REFRESH_WAIT_MS))]);
 	}
 }

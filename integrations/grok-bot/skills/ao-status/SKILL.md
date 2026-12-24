@@ -1,65 +1,36 @@
 ---
 name: ao-status
 description: >-
-  What Orchestrator is doing on every host: which sessions are running, waiting on the
-  user, idle or exited, which PRs are ready to merge or got a review, and a
-  daily digest. Read-only. Use for "status", "what's running", "what's waiting
-  on me", "what's ready to merge", "anything stuck", and the AO daily digest
-  routine.
+  Show what Orchestrator is doing on every host: what runs, what waits on
+  the user, what is stuck or failed, which PRs are ready to merge, what one
+  session did, and how much of each usage limit is left. Also the daily
+  digest. Read-only. Use for "status", "what's running", "what's ready to
+  merge", "anything stuck", "what is <session> doing", "usage", "how close
+  am I to my limit". Not for "catch me up" or "why" (ao-orchestrator).
 ---
-Follow the ao-rules skill. Read-only in Orchestrator: it never marks anything read there. It keeps its own seen list in `~/.ao-grok/` on each `via` computer. Run on every host in the **AO hosts** note, in parallel, each from its `via` computer with the `aoapi` helper (set `AO_REMOTE_BASE` and `AO_REMOTE_HEADER` for remote hosts). If memory has no **AO hosts** note, run ao-setup first. Don't save hosts without the user's yes.
+Read the ao-rules skill first, in every run, and follow it. Read-only: offer the next action, never take it here. Without an **Orchestrator hosts** note, run ao-setup first.
 
-## 1. Sessions
-```sh
-f(){ <aoapi helper>; aoapi GET 'sessions?active=true' | python3 -c '
-import json,sys
-for s in json.load(sys.stdin)["sessions"]:
-    a=s.get("activity") or {}
-    print("\t".join([s["id"], s.get("kind",""), a.get("state",""), str(len(s.get("prs") or [])), (s.get("displayName") or "")[:60]]))'; }; f
-```
-Columns: id, kind (`orchestrator` or `worker`), state, PR count, name. States:
+## Status
+On every host: `session_list` with `active` true, and ao-answer "Find what's waiting" without the idle sessions.
 
-| State | Say |
-|---|---|
-| `active` | running |
-| `waiting_input`, `blocked` | waiting on you |
-| `idle` | idle: finished its turn, or not started |
-| `exited` | the agent exited; it can be resumed (ao-actions) |
+Answer in at most 6 lines: first what needs the user, then what runs, then what is wrong, then one line per host with counts ("Laptop: 3 idle, 1 stopped"). Name a session only if it needs the user, runs or is wrong. Wrong means:
+- `provisionState` `failed` (say `provisionError`), or an `error`;
+- on a computer, `active` while its newest turn's `at` is over an hour old: say "long turn", not "stuck". Check this only for "anything stuck";
+- a coding agent that `capabilities` shows as signed out while the user's sessions use it. Check this only for "anything stuck".
 
-For what's waiting on the user, run ao-answer "Find what's waiting": it finds sessions in `waiting_input` or `blocked`, and idle sessions whose last reply asked the user a question. Never use notifications for it. Group by host, then by project (the session id starts with the project id).
+## Ready to merge
+`pr_status` for each live worker. A PR is ready when `state` is open, it is no draft, `ci.state` is passing, `mergeability.state` is mergeable and `review.decision` is not `changes_requested`. Open review comments aren't in the answer, so say "looks ready". List each with its `htmlUrl` and offer ao-actions "Merge".
 
-Keep the reply short enough for a phone, at most 6 lines: first what needs the user, then what's running, then one line per host with counts (for example "MacBook Pro: 25 idle, 9 exited"). Name a session only when it needs the user or is running. Leave out idle orchestrators, PR numbers and exited sessions unless asked. Report what you saw; don't guess why (a crash, a restart) unless the user asks.
+## One session
+`session_get` and `session_read` with `limit` 2. Say in two or three lines what it was asked and how its reply ends. While it is `active`, say first what it works on now, then its last finished turn. A Cloud session doesn't list the request it works on now: say so, and don't show the last turn as the current work.
 
-## 2. PRs and reviews
-```sh
-f(){ <aoapi helper>
-  aoapi GET 'notifications?status=unresolved' | python3 -c '
-import json,sys
-for n in json.load(sys.stdin)["notifications"]:
-    if n.get("type")=="ready_to_merge": print("\t".join(["ready_to_merge", n.get("sessionId",""), n.get("prUrl",""), (n.get("title") or "")[:80]]))'
-  SEEN="$HOME/.ao-grok/<host name>.seen-news"; mkdir -p ~/.ao-grok; touch "$SEEN"
-  aoapi GET 'notifications?status=unread' | python3 -c '
-import json,sys
-seen=set(open(sys.argv[1]).read().split()); new=[]
-for n in json.load(sys.stdin)["notifications"]:
-    if n.get("type") in ("review_completed","review_changes_requested","pr_merged","pr_closed_unmerged") and not n.get("resolvedAt") and n.get("id") not in seen:
-        new.append(n["id"]); print("\t".join([n["type"], n.get("sessionId",""), n.get("prUrl",""), (n.get("title") or "")[:80]]))
-open(sys.argv[1],"a").writelines(i+"\n" for i in new)' "$SEEN"
-  tail -n 500 "$SEEN" > "$SEEN.tmp" && mv "$SEEN.tmp" "$SEEN"; }; f
-```
-- `ready_to_merge` comes from the unresolved list, so a PR that was merged or changed since drops off. For "what's ready to merge", list these with the PR link, and offer the merge (ao-actions; needs the user's yes per PR).
-- `review_completed`, `review_changes_requested`, `pr_merged`, `pr_closed_unmerged` are news. The command prints only news this bot hasn't reported before, and records it as reported, so each item appears once, in a status reply or in the digest, whichever comes first. Mention each in one line. For "what's new again" or "show all news", run it without the seen list.
-- Never use `needs_input` notifications. They can outlive the wait (the session answered or exited); section 1 is the source for what's waiting.
-
-## 3. One session in detail
-For "what is <session> doing": find it (ask which host if the id is on two hosts), then read its last turn:
-```sh
-f(){ <aoapi helper>; aoapi GET "sessions/<id>/history?offset=0&limit=1" | python3 -c '
-import json,sys
-t=(json.load(sys.stdin).get("turns") or [{}])[0]
-print("asked:", (t.get("userRequest") or "")[:500]); print("replied:", (t.get("agentResponse") or "")[-1500:])'; }; f
-```
-Summarise in two or three lines. For "catch me up on <project>", ask the project's orchestrator instead (ao-orchestrator). It has the workers' reports.
+## Usage
+Only when the user asks. Computers only: `usage` with `host` and `days` (7 unless the user says otherwise). Per login, by provider and plan, never by email: how full each limit is and when it resets (`limits.windows`), and tokens with the estimated cost (`costNanos` / 1,000,000,000 dollars). Say that a subscription isn't billed per token. Point out 80% or more.
 
 ## Digest
-The **AO daily digest** routine runs this skill. Per host: what finished since the last digest (idle sessions with `lastEventAt` since then), what's waiting on the user, what's ready to merge, and anything exited unexpectedly. Skip quiet projects. Send nothing if nothing happened and nothing is waiting. Write the time of this digest to `~/.ao-grok/<host name>.last-digest` on `via` and read it next time, instead of keeping it in memory.
+For the **Orchestrator daily digest** routine. Per host, what changed since the last digest:
+- sessions that finished a turn (`session_read` with `limit` 2, also for a session that runs again) or stopped, one line each;
+- PRs that became ready, merged or closed;
+- what waits on the user.
+
+Send nothing when all three are empty. Keep `<host>/<session> <activity> <at of the newest finished turn>` and `<host>/<session> <PR url> <state> <ready or not> <review decision>` lines in `/workspace/ao-bot/digest`; compare with them, then write the new ones. With no file yet, cover the last 24 hours. An open PR whose session ended: on Cloud, check it again with `pr_status`. On a computer it is no longer refreshed: say "last seen open" once and drop its line.

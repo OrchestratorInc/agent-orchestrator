@@ -75,6 +75,16 @@ func TestWriteSCMObservationReconcilesTransferredPRAndPreservesRelatedRows(t *te
 		t.Fatal(err)
 	}
 
+	for _, url := range []string{currentURL, "https://github.com/newest-owner/repo/pull/7"} {
+		found, ok, err := s.FindPR(ctx, domain.PullRequest{URL: url, Provider: "github", Host: "GitHub.com", ProviderID: "PR_stable_7"})
+		if err != nil || !ok || found.URL != currentURL {
+			t.Fatalf("FindPR(%s) = %q, %v, %v, want %q", url, found.URL, ok, err, currentURL)
+		}
+	}
+	if found, ok, err := s.FindPR(ctx, domain.PullRequest{URL: "https://github.com/newest-owner/repo/pull/7"}); err != nil || ok {
+		t.Fatalf("FindPR without an identity = %q, %v, %v, want none", found.URL, ok, err)
+	}
+
 	prs, err := s.ListPRsBySession(ctx, session.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -319,8 +329,8 @@ func TestPRReconciliationRepointsNotificationAndReviewHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, run := range []domain.ReviewRun{
-		{ID: "old-run", ReviewID: review.ID, SessionID: session.ID, Harness: review.Harness, PRURL: oldURL, TargetSHA: "old-head", Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved, CreatedAt: now},
-		{ID: "current-run", ReviewID: review.ID, SessionID: session.ID, Harness: review.Harness, PRURL: currentURL, TargetSHA: "current-head", Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved, CreatedAt: now.Add(time.Minute)},
+		{ID: "old-run", ReviewID: review.ID, SessionID: session.ID, Harness: review.Harness, PRURL: oldURL, TargetSHA: "old-head", Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved, CreatedAt: now},
+		{ID: "current-run", ReviewID: review.ID, SessionID: session.ID, Harness: review.Harness, PRURL: currentURL, TargetSHA: "current-head", Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved, CreatedAt: now.Add(time.Minute)},
 	} {
 		if err := s.InsertReviewRun(ctx, run); err != nil {
 			t.Fatal(err)

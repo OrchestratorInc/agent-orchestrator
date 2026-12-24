@@ -2,7 +2,7 @@
 
 package conpty
 
-import "errors"
+import "github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 // newConPTY is a stub on platforms without a detached PTY host. The serve
 // engine and tests use a fake ptyConn; this keeps the package buildable on

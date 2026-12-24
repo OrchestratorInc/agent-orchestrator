@@ -1,37 +1,81 @@
 ---
 title: Introduction
 description: Learn what Orchestrator does, when to use it, and where to start.
+full: true
 ---
 
-Orchestrator is a desktop app for supervising AI coding agents. It gives each worker an isolated workspace, keeps its conversation or terminal available, and connects Git work to pull requests, CI, reviews, and merge conflicts.
+<Hero title="Orchestrator documentation">
 
-The agents write the code. Orchestrator helps you manage projects and sessions, follow work, send instructions, review changes, and open browser previews.
+Supervise AI coding agents from one desktop app. Every worker gets an isolated workspace, its Chat or terminal one click away, and its Git work tied to pull requests, CI, reviews, and merge conflicts.
 
-<Callout type="info" title="Fastest path">
-	Download the desktop app, add a repository, and start one small session. See [Installation](/installation), then [Quickstart](/quickstart).
-</Callout>
+</Hero>
+
+<Actions>
+	<Pill href="/quickstart" variant="primary">Get started</Pill>
+	<Pill href="/installation">Download</Pill>
+	<Pill href="https://github.com/OrchestratorInc/agent-orchestrator" variant="text">View on GitHub</Pill>
+</Actions>
+
+<Showcase>
+<ShowcaseItem label="Desktop">
+
+<Screenshot src="/docs/images/app-board.jpg" alt="The Orchestrator board, with sessions grouped by Building, Validating, In review and Ready" width={1440} height={900} />
+
+</ShowcaseItem>
+<ShowcaseItem label="CLI">
+
+```bash title="Terminal"
+# Start the daemon, check the agent and GitHub, and register this repository
+ao setup --json
+
+# Hand over a task and wait until it has started
+ao task start "Fix the flaky checkout test" --wait
+
+# Follow it
+ao task status <task-id>
+```
+
+</ShowcaseItem>
+</Showcase>
+
+<Cards>
+	<Card icon="download" title="Installation" description="Download the desktop app for macOS, Windows, or Linux." href="/installation" />
+	<Card icon="play" title="Quickstart" description="Add a project, start one worker, and follow it to a pull request." href="/quickstart" />
+	<Card icon="bot" title="Use from your coding agent" description="Let an agent install Orchestrator and hand it tasks with ao task." href="/agent-setup" />
+	<Card icon="terminal" title="CLI reference" description="Every ao command and flag." href="/cli/commands" />
+</Cards>
 
 <span id="what-ao-helps-you-do" />
-## What Orchestrator helps you do
 
-- Run several coding agents without mixing their files, branches, or pull requests.
-- Choose a native terminal UI or structured Chat for each session.
-- Follow activity, CI, review feedback, and merge readiness from the desktop app.
-- Send follow-up instructions to the right worker.
-- Run reviewer agents and route requested changes back to the worker.
-- Preview a session's local app beside its Chat or terminal.
-- Schedule recurring work with Automations and reuse project instructions or shell commands with Cues.
-- Check and respond from the companion mobile app through Connect Mobile.
+<SectionHeader id="what-orchestrator-helps-you-do" title="What Orchestrator helps you do" subtitle="One worker per task, each in its own worktree" href="/quickstart" label="Quickstart" />
 
-Orchestrator works best when each worker has a clear, reviewable outcome: a focused bug, feature, refactor, test, documentation update, or review follow-up.
+<FeatureGrid>
+	<FeatureCard title="Parallel workers" description="Run several coding agents without mixing their files, branches, or pull requests." href="/guides/parallel-issues" image="/docs/images/feat-board.jpg" alt="Board columns for sessions that are building, validating, or in review" />
+	<FeatureCard title="Review loop" description="Run reviewer agents and route requested changes back to the worker." href="/guides/review-loop" image="/docs/images/feat-review.jpg" alt="The Reviews tab with the reviewer agent, Review now, and an open review comment" />
+	<FeatureCard title="Browser preview" description="Preview a session's local app beside its Chat or terminal." href="/quickstart#try-a-browser-preview" image="/docs/images/feat-preview.jpg" alt="A local app preview open in a session's Browser tab" />
+</FeatureGrid>
+
+Orchestrator works best when each worker has a clear, reviewable outcome: a focused bug, feature, refactor, test, documentation update, or review follow-up. You can also follow activity, CI, review feedback, and merge readiness from the desktop app, send follow-up instructions to the right worker, and schedule recurring work with Automations.
 
 ## The basic loop
 
-```text
-add project -> start session -> isolated worktree -> pull request -> CI/review -> merge -> cleanup
-```
+<Flow steps={["Add a project", "Start a session", "Isolated worktree", "Pull request", "CI and review", "Merge", "Clean up"]} />
 
 Create sessions from the desktop app or the optional CLI. Orchestrator starts the selected agent interface and combines saved activity and pull-request data to show a session's status.
+
+<SectionHeader id="supported-agents" title="Supported agents" subtitle="Use the coding agent you already have" href="/plugins/agents" label="Agent catalog" />
+
+<AgentColumns
+	agents={[
+		{ id: "claude-code", name: "Claude Code", href: "/plugins/agents/claude-code" },
+		{ id: "codex", name: "Codex", href: "/plugins/agents/codex" },
+		{ id: "cursor", name: "Cursor", href: "/plugins/agents/cursor" },
+	]}
+/>
+
+Orchestrator supports coding agents such as Claude Code, Codex, Cursor, Aider, OpenCode, Droid, Kimi Code, and GitHub Copilot. Their support for worker, Chat, and reviewer roles varies. Check the [agent catalog](/plugins/agents) for details. Cloud offers a smaller [provider set](/guides/cloud#before-you-start).
+
+GitHub and GitLab provide source-control observation and issue intake. Intake is opt-in and read-only toward the issue tracker; Linear and legacy Node plugin packages are not supported.
 
 ## Chat and Terminal UI
 
@@ -52,23 +96,30 @@ The desktop app runs a Go background service on `127.0.0.1` and talks to it thro
 
 Connect Mobile is a separate, opt-in listener protected by a connection password. See [Connect Mobile](/configuration/remote-access) for local and secure remote pairing.
 
-This manual is checked against the latest stable release, [v0.13.3](https://github.com/Untrivial-ai/agent-orchestrator/releases/tag/v0.13.3), published 1 October 2026. Newer controls on `main` may differ from that release. Check the [changelog](/changelog) and its release notes before using a new control.
+This manual is checked against the latest stable release, [v0.16.2](https://github.com/OrchestratorInc/agent-orchestrator/releases/tag/v0.16.2), published 19 December 2026. Newer controls on `main` may differ from that release. Check the [changelog](/changelog) and its release notes before using a new control.
 
 Cloud sessions are a separate service with account access requirements. See the [Cloud guide](/guides/cloud) for setup.
 
-## Supported agents
+<SectionHeader id="where-to-go-next" title="Explore the documentation" subtitle="Desktop, mobile, CLI and capabilities" href="/cli" label="CLI reference" />
 
-Orchestrator supports coding agents such as Claude Code, Codex, Cursor, Aider, OpenCode, Droid, Kimi Code, and GitHub Copilot. Their support for worker, Chat, and reviewer roles varies. Check the [agent catalog](/plugins/agents) for details. Cloud offers a smaller [provider set](/guides/cloud#before-you-start).
+<FeatureGrid>
+	<FeatureCard title="Connect Mobile" description="Check workers and answer them from the companion mobile app." href="/configuration/remote-access" image="/docs/images/feat-mobile.jpg" alt="The Workers screen of the mobile app, with Needs you and Recent sections" align="center" />
+	<FeatureCard title="Command line" description="Drive the same daemon from a terminal or from another coding agent." href="/agent-setup">
+		<TerminalArt title="Terminal" lines={["$ ao setup --json", "$ ao task start \"<brief>\" --wait", "$ ao task status <task-id>", "$ ao skills install"]} />
+	</FeatureCard>
+	<FeatureCard title="Built-in capabilities" description="Agents, source control, runtimes, workspaces, and notifications." href="/plugins">
+		<LogoArt title="Agents" logos={[{ name: "Claude Code", src: "/docs/logos/claude-code.svg" }, { name: "Codex", src: "/docs/logos/codex.svg" }, { name: "Cursor", src: "/docs/logos/cursor.svg" }, { name: "OpenCode", src: "/docs/logos/opencode.svg" }]} />
+	</FeatureCard>
+</FeatureGrid>
 
-GitHub and GitLab provide source-control observation and issue intake. Intake is opt-in and read-only toward the issue tracker; Linear and legacy Node plugin packages are not supported.
-
-## Where to go next
-
-<Cards>
-	<Card title="Installation" description="Download the desktop app and connect your tools." href="/installation" />
-	<Card title="Quickstart" description="Run one worker session from task to pull request." href="/quickstart" />
-	<Card title="Dashboard" description="Learn the desktop board, session view, Chat, terminal, and inspector." href="/dashboard" />
-	<Card title="Cloud sessions" description="Set up a remote project when Cloud is available for your account." href="/guides/cloud" />
-	<Card title="Architecture" description="Understand the Go daemon, Electron app, storage, and session modes." href="/architecture" />
-	<Card title="Troubleshooting" description="Resolve common desktop, daemon, agent, and session problems." href="/troubleshooting" />
-</Cards>
+<InDepth
+	links={[
+		["Installation", "/installation"],
+		["Quickstart", "/quickstart"],
+		["Dashboard", "/dashboard"],
+		["Cloud sessions", "/guides/cloud"],
+		["Architecture", "/architecture"],
+		["Troubleshooting", "/troubleshooting"],
+		["Changelog", "/changelog"],
+	]}
+/>

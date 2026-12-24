@@ -15,6 +15,10 @@ vi.mock("./ThemeProvider", () => ({
 	useTheme: () => new Proxy({}, { get: (_, key) => `#${String(key)}` }),
 	useThemeState: () => ({ scheme: "dark" }),
 }));
+vi.mock("@expo/ui", async () => {
+	const React = await import("react");
+	return { Host: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("SwiftHost", props, children) };
+});
 vi.mock("@expo/ui/swift-ui", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
