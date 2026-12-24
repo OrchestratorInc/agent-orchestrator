@@ -16,7 +16,7 @@ import { drawnComposerPlaceholder, placeLexicalCaret, typeInLexicalEditor } from
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activityRevealScrollDelta, ChatWorkspace, CHAT_WELCOME_HEADINGS, ORCHESTRATOR_WELCOME_HEADINGS, SENT_OUTSIDE_TRANSCRIPT, currentScrollMarker, forgetReadingPositions, promptSpacerHeight, promptTopInset, type ChatFindRequest } from "./ChatWorkspace";
 import { onComposerSent } from "../../lib/guided-tour-signals";
-import { AssistantMessage, BubbleReplies, ChatBotIdentity, HideTurnChanges, HumanMessage, LiveWorkingMarkOverride, OriginMessage, ReportChatSetUp } from "./ChatTimelineItems";
+import { AssistantMessage, BubbleReplies, ChatBotIdentity, formatTime, HideTurnChanges, HumanMessage, LiveWorkingMarkOverride, OriginMessage, ReportChatSetUp } from "./ChatTimelineItems";
 import { AutomationMessage } from "./AutomationMessage";
 import { cloudPullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
 import { ChatLinkProvider } from "./ChatMarkdown";
@@ -605,7 +605,7 @@ describe("HumanMessage attachments", () => {
 });
 
 describe("Chat message timestamps", () => {
-	it("exposes user and assistant sent times as 24-hour hover labels", () => {
+	it("exposes user and assistant sent times as hover labels in the locale's hour cycle", () => {
 		const today = new Date().toISOString();
 		const user = { ...humanMessage("user message"), createdAt: today };
 		const assistant = {
@@ -622,7 +622,7 @@ describe("Chat message timestamps", () => {
 			</>,
 		);
 
-		expect(screen.getAllByLabelText(/^Sent \d{2}:\d{2}$/)).toHaveLength(2);
+		expect(screen.getAllByLabelText(`Sent ${formatTime(today)}`)).toHaveLength(2);
 	});
 
 	it("labels yesterday and older messages with calendar dates", () => {

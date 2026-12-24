@@ -203,6 +203,7 @@ import {
 	ChatHostId,
 	FirstNewMessage,
 	TimeStampedMessages,
+	useTimeStamps,
 } from "./ChatTimelineItems";
 import { BotMessageAction, BotReactions, botReactionOf, botTranscript, reactionKey, readRemovedReactions, type BotReaction, REACTION_PREFIX, REPLY_PREFIX, type BotMessageTarget } from "./BotMessageActions";
 import { useFirstNewMessageId } from "./chatReadThrough";
@@ -6237,8 +6238,9 @@ export function Timeline({
 	// The time over timelineStart counts only while timelineStart shows (showTimelineStart, below).
 	const stampedSince = timelineStart && (!hasOlder || timelineStartWithOlder) ? timelineStartTime : undefined;
 	// Read from what the chat draws (a wake's prompt and reply are left out of its groups), and kept as one Set
-	// while its members hold, so the replies that read it do not redraw as each reply streams in.
+	// while its members hold, so the row gaps and the stamped messages update only when a stamp comes or goes.
 	const timeStamped = useStableSet(useMemo(() => (bubbleReplies ? timeStampedMessageIds(groups.flatMap((group) => group.items), stampedSince) : NO_TIME_STAMPS), [bubbleReplies, groups, stampedSince]));
+	const timeStamps = useTimeStamps(timeStamped);
 	// On the orchestrator's own chat (V2 off) the bot's stretch keeps the bot's look.
 	const botEraLook = useContext(BotEraLook);
 	const botEraGroups = useMemo(
@@ -7549,7 +7551,7 @@ export function Timeline({
 		<RevealedChatActivity.Provider value={revealedActivity}>
 		<LiveStepChoices.Provider value={liveStepChoices}>
 		<FirstNewMessage.Provider value={firstNewMessageId}>
-		<TimeStampedMessages.Provider value={timeStamped}>
+		<TimeStampedMessages.Provider value={timeStamps}>
 		<div
 			ref={findSurface}
 			data-chat-find-surface=""

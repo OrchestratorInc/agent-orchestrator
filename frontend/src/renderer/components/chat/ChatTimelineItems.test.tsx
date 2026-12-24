@@ -862,14 +862,10 @@ describe("AssistantMessage streaming", () => {
 	});
 
 	it("shows the message timestamp on hover", () => {
-		render(
-			<AssistantMessage
-				message={message({ createdAt: new Date().toISOString(), text: "Timestamped answer", streaming: false })}
-				showCopy
-			/>,
-		);
+		const createdAt = new Date().toISOString();
+		render(<AssistantMessage message={message({ createdAt, text: "Timestamped answer", streaming: false })} showCopy />);
 
-		expect(screen.getByLabelText(/^Sent \d{2}:\d{2}$/)).toBeInTheDocument();
+		expect(screen.getByLabelText(`Sent ${formatTime(createdAt)}`)).toBeInTheDocument();
 	});
 
 	it("labels yesterday and older messages by date", () => {
@@ -891,7 +887,7 @@ describe("AssistantMessage streaming", () => {
 		const at = (year: number, month: number, day: number) => new Date(year, month, day, 9, 30);
 		// The runtime locale picks the order and separators, so build each expected label with it.
 		const expected = (date: Date, parts: Intl.DateTimeFormatOptions) =>
-			new Intl.DateTimeFormat(undefined, { ...parts, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date);
+			new Intl.DateTimeFormat(undefined, { ...parts, hour: "numeric", minute: "2-digit" }).format(date);
 		const shown = (date: Date) => formatMessageTimestamp(date.toISOString(), now);
 
 		expect(shown(at(2026, 11, 2))).toBe(expected(at(2026, 11, 2), {}));
