@@ -1,0 +1,35 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { useUiStore } from "../stores/ui-store";
+import { MemoryDiagnostics } from "./SessionMemoryPanel";
+import { TooltipProvider } from "./ui/tooltip";
+const { getMock, ws } = vi.hoisted(() => ({ getMock: vi.fn(), ws: { data: [] as unknown } }));
+vi.mock("../lib/api-client", () => ({ apiClient: { GET: (...a: unknown[]) => getMock(...a) }, apiErrorCode: () => undefined, apiErrorMessage: (_: unknown, f: string) => f }));
+vi.mock("../hooks/useWorkspaceQuery", () => ({ workspaceQueryKey: ["workspaces"], useWorkspaceQuery: () => ws }));
+vi.mock("../hooks/useSessionUsageSummaries", () => ({ useSessionUsageSummaries: () => ({ data: undefined }) }));
+vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
+const show = () => render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><MemoryDiagnostics /></TooltipProvider></QueryClientProvider>);
+beforeEach(() => { ws.data = []; useUiStore.setState({ developerMode: true, diagnostics: true }); });
+it("pending: loading, no empty text; settled empty: empty text", async () => {
+	let done: (v: unknown) => void = () => {};
+	getMock.mockImplementation((p: string) => (p.includes("pressure") ? new Promise(() => {}) : new Promise((r) => { done = r; })));
+	show();
+	expect(screen.getByTestId("session-memory-sessions-loading")).toBeInTheDocument();
+	expect(screen.queryByText(/No live sessions/)).not.toBeInTheDocument();
+	await vi.waitFor(() => expect(getMock).toHaveBeenCalled());
+	done({ data: { sessions: [] } });
+	expect(await screen.findByText(/No live sessions/)).toBeInTheDocument();
+	expect(screen.queryByTestId("session-memory-sessions-loading")).not.toBeInTheDocument();
+});
+it("workspaces pending or memory failed: loading, not empty", async () => {
+	ws.data = undefined;
+	getMock.mockResolvedValue({ data: { sessions: [] } });
+	const { unmount } = show();
+	await new Promise((r) => setTimeout(r, 100));
+	expect(screen.getByTestId("session-memory-sessions-loading")).toBeInTheDocument();
+	unmount(); ws.data = []; getMock.mockResolvedValue({ error: new Error("x") });
+	show();
+	await new Promise((r) => setTimeout(r, 100));
+	expect(screen.getByTestId("session-memory-sessions-loading")).toBeInTheDocument();
+});
