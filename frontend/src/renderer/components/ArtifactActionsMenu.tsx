@@ -38,6 +38,8 @@ import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 
 const ERROR_CLEAR_MS = 5_000;
 
+let latestFileCopy = 0;
+
 export function fileManagerName(): string {
 	return isMacPlatform() ? "Finder" : isWindowsPlatform() ? "File Explorer" : "File Manager";
 }
@@ -262,11 +264,13 @@ export function ArtifactActionsMenu({
 		if (!response.ok) throw new Error(t("files.error.loadArtifact"));
 		return readLimitedBody(response, MAX_READ_ARTIFACT_BYTES);
 	};
-	const transfer = async (send: (input: { name: string; bytes: Uint8Array }) => Promise<unknown>) => {
+	const transfer = async (send: (input: { name: string; bytes: Uint8Array }) => Promise<unknown>, superseded = () => false) => {
 		open.reset();
 		setCopyError("");
 		try {
-			await send({ name: fileName, bytes: await readBytes() });
+			const bytes = await readBytes();
+			if (superseded()) return;
+			await send({ name: fileName, bytes });
 		} catch (error) {
 			if (error instanceof Error && error.message.includes("Artifact is too large")) {
 				setCopyError(t("artifacts.tooLargeToTransfer", { size: MAX_READ_ARTIFACT_BYTES / (1024 * 1024) }));
@@ -276,7 +280,10 @@ export function ArtifactActionsMenu({
 		}
 	};
 	const download = () => transfer(aoBridge.chatImage.save);
-	const copyFile = () => transfer(aoBridge.clipboard.writeFile);
+	const copyFile = () => {
+		const order = ++latestFileCopy;
+		return transfer(aoBridge.clipboard.writeFile, () => order !== latestFileCopy);
+	};
 	const issueActionLabel = t(viewingHistoricalVersion ? "issueArtifact.addLatest" : "issueArtifact.add");
 	const canAddToIssue = !iconOnly && owner && !session.cloud?.shared && Boolean(issueArtifactType(artifact.path));
 	const readIssueContent = async () => {
