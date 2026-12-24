@@ -3238,7 +3238,6 @@ describe("TaskComposer Cloud model catalog", () => {
 		await userEvent.click(picker);
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Refresh models" }));
 		expect(await screen.findByRole("menuitem", { name: /Retry refresh/ })).toBeInTheDocument();
-		// The same list again, read in the background with the menu still open.
 		h.cloudListUserAgentModels.mockResolvedValue(catalog);
 		await act(async () => { await queryClient.refetchQueries({ queryKey: ["cloud-agent-models"] }); });
 		await waitFor(() => expect(screen.queryByRole("menuitem", { name: /Retry refresh/ })).not.toBeInTheDocument());
@@ -5109,13 +5108,10 @@ it("clears a failed endpoint refresh only when the endpoint itself lists its mod
 		const picker = await screen.findByRole("button", { name: "Model" });
 		await waitFor(() => expect(picker).toHaveTextContent("kimi-k3"));
 		await userEvent.click(picker);
-		// The test client has no endpoint refresh, so this one fails.
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Refresh models" }));
 		expect(await screen.findByRole("menuitem", { name: /Retry refresh/ })).toBeInTheDocument();
 		// Query observers hear of a cache write on the next timer tick.
 		const write = (change: () => void) => act(async () => { change(); await new Promise((resolve) => setTimeout(resolve, 0)); });
-		// Neither a read of the harness's own catalog nor a write of the connection
-		// list that leaves this endpoint's listing as it was is a read of its models.
 		await write(() => queryClient.setQueriesData({ queryKey: ["cloud-agent-models"] }, () => accountCatalog([{ id: "opus", displayName: "Opus", default: true }])));
 		await write(() => queryClient.setQueryData(customKey, endpointList("2026-12-01T00:00:00Z")));
 		expect(screen.getByRole("menuitem", { name: /Retry refresh/ })).toBeInTheDocument();

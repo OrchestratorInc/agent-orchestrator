@@ -63,9 +63,7 @@ export function TaskModelPicker({
 	modelHint,
 }: TaskComposerModelControl & {
 	onRefresh?: () => Promise<void>;
-	/** Shows the refresh button at all times, for a list read from Cloud that a person may want read again. */
 	alwaysShowRefresh?: boolean;
-	/** When the list was last read successfully, which clears a failed refresh. */
 	refreshedAt?: number;
 	showFollowAgentAction: boolean;
 	hostId?: string;

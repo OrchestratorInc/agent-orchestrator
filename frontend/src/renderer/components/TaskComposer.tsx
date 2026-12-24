@@ -1470,8 +1470,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 			// computer only when the answer still points here.
 			if (!cloudCatalogAgent || !cloudOrg?.id) return;
 			const result = await cloudModelCatalogQuery.refetch();
-			// A failed read keeps the list it had: the picker keeps showing it and
-			// offers to retry, which clears the failure once a read works.
 			if (result.data && result.isError) throw result.error;
 			if (result.data || !listsLocalModelsForCloud(cloudModelCatalogGap(result.error), selectedAgent, modelScope)) return;
 		}
@@ -2174,10 +2172,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 		renderModelControl: (control: TaskComposerModelControl) => <TaskModelPicker {...control}
 			hostId={hostId}
 			onRefresh={isCloudProject && !cloudCatalogAgent ? undefined : refreshSelectedModels}
-			// Cloud's list changes when the provider releases models, with nothing here to notice: let a person ask again.
 			alwaysShowRefresh={cloudCatalogAgent}
-			// The list on show: an endpoint's models are its own last listing, not the
-			// harness catalog's or the connection list's (which any connection's write moves).
+			// Any connection's write moves the list's own dataUpdatedAt, so an endpoint uses its listedAt.
 			refreshedAt={!cloudCatalogAgent || localCatalogInUse ? undefined
 				: endpointConnection ? (endpointConnection.listedAt ? Date.parse(endpointConnection.listedAt) : undefined)
 				: cloudModelCatalogQuery.dataUpdatedAt}

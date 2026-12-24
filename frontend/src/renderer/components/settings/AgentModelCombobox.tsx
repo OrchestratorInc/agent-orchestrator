@@ -103,9 +103,7 @@ export function AgentModelCombobox({
 	customModelEntry?: AgentModelCatalog["customModelEntry"];
 	agentLabel?: string;
 	onRefresh?: () => void | Promise<void>;
-	/** Keeps the refresh button beside the search, not only when no model matches. */
 	alwaysShowRefresh?: boolean;
-	/** When the list was last read successfully: a later read, even an unchanged one, clears a failed refresh. */
 	refreshedAt?: number;
 	refreshing?: boolean;
 	refreshError?: string;
@@ -206,7 +204,6 @@ export function AgentModelCombobox({
 	const [awaitingEffort, setAwaitingEffort] = useState(false);
 	const [refreshFailed, setRefreshFailed] = useState(false);
 	const [refreshingLocal, setRefreshingLocal] = useState(false);
-	// A read that worked after a failed refresh (a background one, say) leaves nothing to retry.
 	useEffect(() => setRefreshFailed(false), [refreshedAt]);
 	const [sessionRecentModels, setSessionRecentModels] = useState<Record<string, string[]>>({});
 	const recentKey = recentScope ?? "";
@@ -369,7 +366,6 @@ export function AgentModelCombobox({
 						setSearch((current) => Array.from(current).slice(0, -1).join(""));
 					} else if (
 						event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey &&
-						// Space activates the refresh button beside the search, so typing skips it.
 						!(event.target instanceof HTMLElement && event.target.closest("[data-model-refresh]"))
 					) {
 						event.preventDefault();

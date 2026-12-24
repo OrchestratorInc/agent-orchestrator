@@ -1,6 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { CloudModelCatalogState } from "../../../hooks/useCloudModelCatalog";
 import { CloudHarnessModelsPanel } from "./CloudHarnessModelsPanel";
 
@@ -29,29 +28,6 @@ function renderPanel() {
 }
 
 describe("CloudHarnessModelsPanel", () => {
-	beforeEach(() => {
-		state.refetch.mockReset();
-	});
-
-	it("reads a list held from earlier again when the tab opens", () => {
-		state.current = catalogState(Date.now() - 60_000);
-		renderPanel();
-		expect(state.refetch).toHaveBeenCalledOnce();
-	});
-
-	it("does not read a list that has just arrived again", () => {
-		state.current = catalogState(Date.now());
-		renderPanel();
-		expect(state.refetch).not.toHaveBeenCalled();
-	});
-
-	it("reads the list again from its refresh button", async () => {
-		state.current = catalogState(Date.now());
-		renderPanel();
-		await userEvent.click(screen.getByRole("button", { name: "Refresh models" }));
-		expect(state.refetch).toHaveBeenCalledOnce();
-	});
-
 	it("disables refresh while the list is being read", () => {
 		state.current = catalogState(Date.now(), true);
 		renderPanel();

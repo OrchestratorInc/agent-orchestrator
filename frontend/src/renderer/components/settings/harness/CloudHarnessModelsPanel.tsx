@@ -10,7 +10,6 @@ import { Button } from "../../ui/button";
 import { HARNESS_CARD_CLASS, HARNESS_CARD_ROW_CLASS } from "./harness-ui";
 
 const MODELS_PAGE_SIZE = 10;
-// A list read this recently is not read again when the tab opens.
 const OPEN_REFRESH_AFTER_MS = 5_000;
 
 /** The models Cloud runs for a harness, laid out like the local Models tab.
@@ -31,8 +30,6 @@ export function CloudHarnessModelsPanel({ agentId, orgId, connected, multiAccoun
 		readAgainAfterMs: agentId === "agy" ? REFRESHED_CATALOG_READS_AFTER_OPEN_MS : undefined,
 	});
 	const refetch = query.refetch;
-	// Opening the tab reads a list held from earlier again (the warmer's, or one
-	// read before a provider released models), not one that has just arrived.
 	const hasCatalog = catalog !== undefined;
 	const fetchedAt = useRef(query.dataUpdatedAt);
 	fetchedAt.current = query.dataUpdatedAt;
@@ -87,7 +84,6 @@ export function CloudHarnessModelsPanel({ agentId, orgId, connected, multiAccoun
 		</label> : null}
 		{/* A 404/501 with no error envelope ("legacy") may not be an older control
 		    plane at all, so it reads as a failure here. */}
-		{/* A failed refresh keeps the list it had, so say the list was not read again. */}
 		{gap || (catalog && query.isRefetchError) ? <p role="alert" className="text-xs text-error">{t("settings.harness.models.loadFailed")}</p> : null}
 		{loading ? <p role="status" className="flex items-center justify-center gap-2 px-3 py-6 text-sm text-settings-muted"><LoaderCircle className="size-icon-sm shrink-0 animate-spin" aria-hidden="true" />{t("settings.models.loading")}</p>
 			: gap ? null
