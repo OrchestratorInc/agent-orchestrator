@@ -30,8 +30,16 @@ not run setup yourself unless the user asked for device support.
    your own" for `--own` and `--model`. To test on both platforms, open the other one too;
    see "Two devices" below.
 
-2. In an Expo project, look for a saved build before building. Run it in the
-   app's folder (the one whose `package.json` has `expo`):
+2. In an Expo project, look for a saved build before building. Skip this, build
+   your own and install it with `--private` in two cases, because the
+   fingerprint that finds a saved build does not see them:
+
+   - You edited a generated `ios` or `android` folder, or a package in
+     `node_modules`, by hand.
+   - The project has Android flavors or several iOS schemes.
+
+   Otherwise run it in the app's folder (the one whose `package.json` has
+   `expo`):
 
    ```bash
    ao device install
@@ -59,12 +67,8 @@ not run setup yourself unless the user asked for device support.
    That also saves a debug app for the project's other sessions, or says why it
    was not saved. `npx expo run:ios --device <udid>` and `npx react-native
    run-android --deviceId <serial>` install by themselves and save nothing, so
-   run `ao device install <path>` on their build too. After editing a generated
-   `ios` or `android` folder or a package in `node_modules` by hand, add
-   `--private`: the fingerprint does not see those edits, and other sessions
-   would get your changes. In a project with Android flavors or several iOS
-   schemes, always build your own and install it with `--private`: a saved build
-   does not say which one it is.
+   run `ao device install <path>` on their build too. In the two
+   cases above, add `--private`, or other sessions would get your build.
 
 3. Start the app. A debug app loads its JavaScript from a dev server, and each
    session needs its own port. Pick a free one, start the server on it for this

@@ -152,11 +152,13 @@ func (s *Service) noteLookup(sl slot, req InstallRequest) {
 }
 
 // dropLookup forgets what the session looked for, so a build refused now is not
-// saved by installing it again.
-func (s *Service) dropLookup(sl slot) {
+// saved by installing it again. A newer lookup stays.
+func (s *Service) dropLookup(sl slot, seen buildLookup) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.lookups, sl)
+	if s.lookups[sl] == seen {
+		delete(s.lookups, sl)
+	}
 }
 
 // buildOwner is the project a session's builds belong to, and its folder.
@@ -174,26 +176,23 @@ func (s *Service) buildOwner(ctx context.Context, id domain.SessionID) (domain.P
 // shareBuild saves an installed build for the project's other sessions. It
 // returns why not when it could not.
 func (s *Service) shareBuild(ctx context.Context, l Lease, req InstallRequest) (shared bool, why string) {
-	if req.Private {
-		s.dropLookup(slotOf(l))
-		return false, ""
-	}
-	if !req.namesNativeCode(l.Device.Platform) {
+	s.mu.Lock()
+	seen, looked := s.lookups[slotOf(l)]
+	s.mu.Unlock()
+	if req.Private || !req.namesNativeCode(l.Device.Platform) {
+		s.dropLookup(slotOf(l), seen)
 		return false, ""
 	}
 	project, workspace := s.buildOwner(ctx, l.SessionID)
 	if project == "" {
 		return false, ""
 	}
-	s.mu.Lock()
-	seen, looked := s.lookups[slotOf(l)]
-	s.mu.Unlock()
 	app, ours := s.builtIn(ctx, workspace, req.Path)
 	switch {
 	case !looked:
 		return false, "run `ao device install` without a path before building, so Orchestrator can tell the native code did not change meanwhile"
 	case seen.fingerprint != req.Fingerprint || seen.toolchain != req.Toolchain:
-		s.dropLookup(slotOf(l))
+		s.dropLookup(slotOf(l), seen)
 		return false, "the native code or Xcode changed since `ao device install` last looked for a saved build"
 	case !ours:
 		return false, "it was not built from this session's folder"

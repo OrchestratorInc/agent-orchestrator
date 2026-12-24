@@ -289,6 +289,8 @@ func TestARefusedBuildIsNotSavedLater(t *testing.T) {
 	for name, refused := range map[string]InstallRequest{
 		"native code changed": {Fingerprint: printB, Toolchain: "27C47"},
 		"private":             {Private: true},
+		"no fingerprint":      {Toolchain: "27C47"},
+		"unknown Xcode":       {Fingerprint: printB},
 	} {
 		t.Run(name, func(t *testing.T) {
 			lab := newBuildLab(t, ports.DevicePlatformIOS)
