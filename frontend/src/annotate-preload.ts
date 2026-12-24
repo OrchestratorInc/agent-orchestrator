@@ -12,6 +12,7 @@ import {
 	type BrowserAnnotationContext,
 	type BrowserAnnotationKind,
 	type BrowserAnnotationPageMode,
+	type BrowserAnnotationSession,
 	type BrowserAnnotationTarget,
 	type BrowserAnnotationTheme,
 	type BrowserSavedAnnotation,
@@ -190,6 +191,7 @@ ipcRenderer.on("browser:annotation:setMode", (_event, input: BrowserAnnotationPa
 	// Clear any in-progress composer before applying the stored session when
 	// leaving mode, so a stale draft from main cannot reopen the input.
 	if (!nextEnabled) clearOpenDraft();
+	heldSession = nextEnabled && remote && remotePage.url === "" ? (input?.session ?? null) : null;
 	if (input?.session && samePage(input.session.page.url, pageUrl())) session = input.session;
 	else if (!samePage(session.page.url, pageUrl())) session = createBrowserAnnotationSession(pageUrl(), pageTitle());
 	if (!nextEnabled && session.draft) {
@@ -399,10 +401,13 @@ function saveDraft(): boolean {
 async function submitBatch(): Promise<void> {
 	if (!saveDraft() || session.annotations.length === 0) return;
 	const root = ensureOverlay();
+	// The agent's page can move during these waits and annotating start again there.
+	const batch = session;
+	const run = remoteRun;
 	root.querySelectorAll<HTMLElement>(".chrome").forEach((item) => { item.hidden = true; });
 	await waitForPaint();
-	await ipcRenderer.invoke("browser:annotation:submit", { session });
-	setEnabled(false, "disabled");
+	await ipcRenderer.invoke("browser:annotation:submit", { session: batch });
+	if (run === remoteRun) setEnabled(false, "disabled");
 }
 
 async function captureScreenshot(): Promise<void> {
@@ -434,14 +439,17 @@ function discardAll(): void {
 		if (element) restoreAdjustments(element, annotation.adjustments);
 	}
 	if (selectedElement && session.draft) restoreAdjustments(selectedElement, session.draft.adjustments);
+	const discardedUrl = heldSession?.page.url ?? session.page.url;
 	session = createBrowserAnnotationSession(pageUrl(), pageTitle());
+	heldSession = null;
+	if (remote) dropRemoteWork();
 	selectedElement = null;
 	hoveredElement = null;
 	adjustmentBaseline = new WeakMap();
 	editableTextTargets = new WeakMap();
 	adjustmentLocks = emptyAdjustmentLocks();
 	composerAnchorRect = null;
-	ipcRenderer.send("browser:annotation:discard");
+	ipcRenderer.send("browser:annotation:discard", { pageUrl: discardedUrl });
 	emitState();
 	renderAll();
 }
@@ -1969,10 +1977,13 @@ type RemoteRect = { x: number; y: number; width: number; height: number };
 const remoteContexts = new WeakMap<Element, BrowserAnnotationContext>();
 /** Stand-ins of annotated elements, by selector, kept on them as the page moves. */
 const remoteLocated = new Map<string, HTMLElement>();
+const standInRects = new WeakMap<Element, RemoteRect>();
 const remoteReplies = new Map<string, (data: Record<string, unknown>) => void>();
 let remoteSeq = 0;
 /** Grows as annotating starts and stops: a reply asked for in an earlier run is dropped. */
 let remoteRun = 0;
+/** The stored session after a viewer reload, until the viewer reports its page. */
+let heldSession: BrowserAnnotationSession | null = null;
 let standInRoot: HTMLDivElement | null = null;
 let hoverStandIn: HTMLElement | null = null;
 let hoverBusy = false;
@@ -1991,10 +2002,10 @@ window.addEventListener("message", (event) => {
 	if (!data || typeof data !== "object") return;
 	if (typeof data.aoAnnotateReply === "string") {
 		const done = remoteReplies.get(data.aoAnnotateReply);
-		if (done) {
-			remoteReplies.delete(data.aoAnnotateReply);
-			done(data);
-		}
+		// Too late, or asked for in an earlier run: its page may be an old one.
+		if (!done) return;
+		remoteReplies.delete(data.aoAnnotateReply);
+		done(data);
 		notePage(data.page);
 	} else if ("aoAnnotatePage" in data) notePage(data.aoAnnotatePage);
 });
@@ -2018,13 +2029,26 @@ function askViewer(request: Record<string, unknown>): Promise<Record<string, unk
 function notePage(value: unknown): void {
 	const page = value as { url?: unknown; title?: unknown } | null;
 	if (!page || typeof page !== "object" || typeof page.url !== "string" || page.url === "") return;
-	const moved = remotePage.url !== "" && !samePage(remotePage.url, page.url);
+	const known = remotePage.url !== "";
+	const moved = known && !samePage(remotePage.url, page.url);
 	remotePage = /^https?:\/\//i.test(page.url)
 		? { url: page.url, title: typeof page.title === "string" ? page.title : "" }
 		: { url: "", title: "" };
-	if (!remote || !moved) return;
+	if (!remote) return;
+	if (!known && enabled && remotePage.url !== "") startRemotePage();
+	if (!moved) return;
 	clearStandIns();
 	if (enabled) setEnabled(false, "navigation");
+}
+
+function startRemotePage(): void {
+	const held = heldSession;
+	heldSession = null;
+	if (held && samePage(held.page.url, remotePage.url)) session = held;
+	else if (!samePage(session.page.url, remotePage.url)) session = createBrowserAnnotationSession(pageUrl(), pageTitle());
+	sanitizeSessionAdjustments();
+	renderAll();
+	void relocate();
 }
 
 function remoteRect(value: unknown): RemoteRect | null {
@@ -2033,11 +2057,18 @@ function remoteRect(value: unknown): RemoteRect | null {
 	return [r.x, r.y, r.width, r.height].every((n) => typeof n === "number" && Number.isFinite(n)) ? r : null;
 }
 
+function sameRect(left: RemoteRect | undefined, right: RemoteRect): boolean {
+	return left !== undefined && left.x === right.x && left.y === right.y && left.width === right.width && left.height === right.height;
+}
+
 function remoteContext(value: unknown): BrowserAnnotationContext | null {
 	const c = value as BrowserAnnotationContext | null;
 	if (!c || typeof c !== "object" || typeof c.tag !== "string" || typeof c.selector !== "string" || typeof c.url !== "string") return null;
 	if (!Array.isArray(c.classes) || !c.size || !remoteRect(c.rect)) return null;
-	return { ...c, computedStyle: c.computedStyle && typeof c.computedStyle === "object" ? c.computedStyle : {} };
+	const context = { ...c, computedStyle: c.computedStyle && typeof c.computedStyle === "object" ? c.computedStyle : {} };
+	for (const key of ["title", "id", "testId", "role", "visibleText", "selectedText", "ariaLabel"] as const)
+		if (typeof context[key] !== "string") delete context[key];
+	return context;
 }
 
 function standIn(rect: RemoteRect, existing?: HTMLElement | null): HTMLElement {
@@ -2049,6 +2080,7 @@ function standIn(rect: RemoteRect, existing?: HTMLElement | null): HTMLElement {
 	}
 	const element = existing?.isConnected ? existing : document.createElement("div");
 	element.style.cssText = `position:fixed;left:${rect.x}px;top:${rect.y}px;width:${rect.width}px;height:${rect.height}px`;
+	standInRects.set(element, rect);
 	if (!element.isConnected) standInRoot.appendChild(element);
 	return element;
 }
@@ -2077,6 +2109,8 @@ function hoverRemote(x: number, y: number): void {
 	void inspectRemote(x, y).then((found) => {
 		if (run !== remoteRun) return;
 		hoverBusy = false;
+		const next = hoverNext;
+		hoverNext = null;
 		if (!enabled || !remote || session.draft) return;
 		if (found) {
 			hoverStandIn = standIn(found.rect, hoverStandIn);
@@ -2084,8 +2118,6 @@ function hoverRemote(x: number, y: number): void {
 			hoveredElement = hoverStandIn;
 		} else hoveredElement = null;
 		renderHover();
-		const next = hoverNext;
-		hoverNext = null;
 		if (next) hoverRemote(next.x, next.y);
 	});
 }
@@ -2093,7 +2125,7 @@ function hoverRemote(x: number, y: number): void {
 async function pickRemote(x: number, y: number): Promise<void> {
 	const run = remoteRun;
 	const found = await inspectRemote(x, y);
-	if (!found || run !== remoteRun || !enabled || !remote || session.draft) return;
+	if (!found || run !== remoteRun || !enabled || !remote || remotePage.url === "" || session.draft) return;
 	const element = standIn(found.rect, remoteLocated.get(found.context.selector));
 	remoteContexts.set(element, found.context);
 	remoteLocated.set(found.context.selector, element);
@@ -2110,17 +2142,23 @@ async function relocate(): Promise<void> {
 	const reply = await askViewer({ aoAnnotate: "locate", selectors });
 	const rects: unknown = reply?.rects;
 	if (run !== remoteRun || !enabled || !remote || !Array.isArray(rects)) return;
+	let changed = false;
 	selectors.forEach((selector, index) => {
 		const rect = remoteRect(rects[index]);
 		const current = remoteLocated.get(selector);
-		if (rect) remoteLocated.set(selector, standIn(rect, current));
-		else if (current && current !== selectedElement) {
+		if (rect) {
+			if (current?.isConnected && sameRect(standInRects.get(current), rect)) return;
+			changed = true;
+			remoteLocated.set(selector, standIn(rect, current));
+		} else if (current && current !== selectedElement) {
 			// Gone from the page for now: its marker hides until it is back.
+			changed = true;
 			current.remove();
 			remoteLocated.delete(selector);
 		}
 	});
-	refreshPositions();
+	// Rebuilding the markers drops their focus and any press in progress.
+	if (changed) refreshPositions();
 }
 
 function scheduleRelocate(): void {
@@ -2139,6 +2177,13 @@ function blockRemotePress(event: Event): void {
 	event.stopImmediatePropagation();
 }
 
+function dropRemoteWork(): void {
+	remoteRun++;
+	remoteReplies.clear();
+	hoverBusy = false;
+	hoverNext = null;
+}
+
 function installRemoteListeners(): void {
 	remoteRun++;
 	for (const type of REMOTE_PRESS_EVENTS) document.addEventListener(type, blockRemotePress, true);
@@ -2149,8 +2194,7 @@ function installRemoteListeners(): void {
 }
 
 function removeRemoteListeners(): void {
-	remoteRun++;
-	hoverBusy = false;
+	dropRemoteWork();
 	for (const type of REMOTE_PRESS_EVENTS) document.removeEventListener(type, blockRemotePress, true);
 	document.removeEventListener("wheel", scheduleRelocate, true);
 	window.removeEventListener("resize", scheduleRelocate, true);
@@ -2158,5 +2202,4 @@ function removeRemoteListeners(): void {
 	relocateTimer = null;
 	if (relocateSoon) clearTimeout(relocateSoon);
 	relocateSoon = null;
-	hoverNext = null;
 }

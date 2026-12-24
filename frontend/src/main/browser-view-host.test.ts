@@ -6430,7 +6430,7 @@ describe("agent browser runtime", () => {
 		});
 
 		it("annotates an agent tab only through a viewer that answers the overlay", async () => {
-			const { invoke, agent, views, viewId, tabs, sent } = await openAgent();
+			const { invoke, agent, views, viewId, tabs, sent, sendFromTab } = await openAgent();
 			await invoke("browser:selectTab", { viewId, tabId: "a1" });
 			// A viewer from before remote annotating: its page is only a picture.
 			agent.emitConsoleMessage(0, report());
@@ -6452,6 +6452,19 @@ describe("agent browser runtime", () => {
 			sent.length = 0;
 			agent.emitConsoleMessage(0, report({ annotate: true, url: "https://other.example/" }));
 			expect(sent).toContainEqual({ channel: "browser:annotation:state", payload: { viewId, count: 0, screenshotCount: 0, hasDraft: false } });
+			// Late messages about the page it left touch neither this page's count nor its batch.
+			const batch = (url: string) => ({
+				version: 1,
+				page: { url },
+				annotations: [{ id: "a1", number: 1, kind: "comment", body: "Saved", target: { context: { url, tag: "a", classes: [], selector: "a", size: { width: 1, height: 1 }, computedStyle: {} } }, adjustments: [], createdAt: "", updatedAt: "" }],
+				screenshots: [],
+			});
+			sendFromTab("browser:annotation:state", agent.id, batch("https://other.example/"));
+			sent.length = 0;
+			sendFromTab("browser:annotation:state", agent.id, batch("https://left.example/"));
+			expect(sent.filter(({ channel }) => channel === "browser:annotation:state")).toEqual([]);
+			sendFromTab("browser:annotation:discard", agent.id, { pageUrl: "https://left.example/" });
+			expect(sent).toContainEqual({ channel: "browser:annotation:state", payload: { viewId, count: 1, screenshotCount: 0, hasDraft: false } });
 			// A person's tab annotates as before, as no remote page.
 			await invoke("browser:selectTab", { viewId, tabId: "t1" });
 			await invoke("browser:annotation:setMode", { viewId, enabled: true });

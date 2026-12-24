@@ -1153,6 +1153,38 @@ describe("annotation on an agent tab's viewer", () => {
 		expect(electronMocks.send).toHaveBeenCalledWith("browser:annotation:cancel", { reason: "navigation" });
 	});
 
+	it("keeps an unmoved marker, so a press or focus on it survives the position checks", async () => {
+		document.getElementById("c")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 130, clientY: 215 }));
+		await vi.waitFor(() => expect(overlayRoot().querySelector(".composer-note")).not.toBeNull());
+		const note = overlayRoot().querySelector<HTMLTextAreaElement>(".composer-note")!;
+		note.value = "Make this primary";
+		note.dispatchEvent(new Event("input"));
+		overlayRoot().querySelector<HTMLButtonElement>('[data-action="add"]')!.click();
+		document.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+		await vi.waitFor(() => expect(overlayRoot().querySelector<HTMLElement>(".marker")?.style.top).toBe(`${220 - 9}px`));
+		const marker = overlayRoot().querySelector(".marker");
+		const asked = requests.length;
+		document.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+		await vi.waitFor(() => expect(requests.length).toBeGreaterThan(asked));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(overlayRoot().querySelector(".marker")).toBe(marker);
+	});
+
+	it("keeps the stored annotations when a reloaded viewer reports its page after annotating resumes", async () => {
+		const stored = createBrowserAnnotationSession(page.url, page.title);
+		stored.annotations.push({ id: "a1", number: 1, kind: "comment", body: "Saved", target: { context }, adjustments: [] } as unknown as (typeof stored.annotations)[number]);
+		setRemoteMode(false);
+		// A reloaded preload does not know the agent's page yet.
+		fromViewer({ aoAnnotatePage: { url: "about:blank", title: "" } });
+		electronMocks.listeners.get("browser:annotation:setMode")!({}, { enabled: true, remote: true, session: stored });
+		fromViewer({ aoAnnotatePage: page });
+		await vi.waitFor(() => expect(overlayRoot().querySelector(".marker")).not.toBeNull());
+		overlayRoot().querySelector<HTMLElement>(".marker")!.click();
+		await vi.waitFor(() => expect(overlayRoot().querySelector<HTMLTextAreaElement>(".composer-note")?.value).toBe("Saved"));
+		expect(latestSession().page.url).toBe(page.url);
+		expect(latestSession().annotations).toHaveLength(1);
+	});
+
 	it("drops a pick asked for before annotating was turned off and on again", async () => {
 		const canvas = document.getElementById("c")!;
 		canvas.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 130, clientY: 215 }));

@@ -3605,8 +3605,14 @@ export function createBrowserViewHost(
     const entry = tabsByWebContentsId.get(event.sender.id);
     if (!entry || !isValidAnnotationSession(annotationSession)) return;
     storeAnnotationSession(entry, annotationSession);
-    pushAnnotationState(options, entry, annotationSession);
+    if (onAnnotatedPage(entry, annotationPageKey(annotationSession.page.url)))
+      pushAnnotationState(options, entry, annotationSession);
   };
+
+  // An agent tab's viewer outlives the agent's pages, so a message about one
+  // page can arrive when the tab already shows another.
+  const onAnnotatedPage = (entry: BrowserEntry, pageKey: string): boolean =>
+    entry.agentTab === undefined || annotationPageKey(annotationPageUrl(entry)) === pageKey;
 
   const forwardAnnotationSubmit = async (
     event: IpcMainInvokeEvent,
@@ -3652,7 +3658,7 @@ export function createBrowserViewHost(
         pageKey,
         sessionToken,
         session: payload.session,
-        ...(snapshot ? { snapshot } : {}),
+        ...(snapshot && onAnnotatedPage(entry, pageKey) ? { snapshot } : {}),
       };
       shellWebContents.send("browser:annotation:submitted", forwarded);
     });
@@ -3688,10 +3694,8 @@ export function createBrowserViewHost(
     return true;
   };
 
-  const discardAnnotationSession = (entry: BrowserEntry): void => {
-    entry.annotationSessions.delete(
-      annotationPageKey(annotationPageUrl(entry)),
-    );
+  const discardAnnotationSession = (entry: BrowserEntry, pageUrl = annotationPageUrl(entry)): void => {
+    entry.annotationSessions.delete(annotationPageKey(pageUrl));
     entry.view.webContents.send("browser:annotation:setMode", {
       enabled: entry.annotationEnabled,
       ...(entry.agentTab !== undefined ? { remote: true } : {}),
@@ -3701,9 +3705,10 @@ export function createBrowserViewHost(
     pushAnnotationState(options, entry);
   };
 
-  const discardAnnotationFromPage = (event: IpcMainEvent): void => {
+  const discardAnnotationFromPage = (event: IpcMainEvent, input?: { pageUrl?: unknown }): void => {
     const entry = tabsByWebContentsId.get(event.sender.id);
-    if (entry) discardAnnotationSession(entry);
+    const pageUrl = typeof input?.pageUrl === "string" && input.pageUrl ? input.pageUrl : undefined;
+    if (entry) discardAnnotationSession(entry, pageUrl);
   };
 
   const completeAnnotation = (
@@ -3717,8 +3722,10 @@ export function createBrowserViewHost(
     if (!entry) return;
     const stored = entry.annotationSessions.get(input.pageKey);
     if (!stored || stored.token !== input.sessionToken) return;
-    entry.annotationEnabled = false;
     if (input.success) entry.annotationSessions.delete(input.pageKey);
+    // Annotating already started again on the agent's next page.
+    if (entry.annotationEnabled && !onAnnotatedPage(entry, input.pageKey)) return;
+    entry.annotationEnabled = false;
     const active = activeEntry(browserSession) === entry;
     // The page keeps its own copy of the batch and only drops it when handed
     // a replacement, so a sent batch is replaced even on a background tab.
