@@ -7518,6 +7518,7 @@
 	"bots.setup.hello": "안녕하세요, {{name}}입니다.",
 	"bots.setup.clone.hostCredentialsHint": "비공개 저장소는 {{host}}의 Git에 이미 구성된 인증 정보를 사용합니다.",
 	"move.originAuthOnHost": "origin이 {{host}}의 Git 자격 증명을 거부했습니다. {{host}}에서 저장소를 fetch하고 push할 수 있는지 확인한 다음 다시 시도하세요.",
+	"move.unpushedSessionBranch": "세션의 브랜치 {{branch}}에 GitHub에 없는 커밋이 있지만 체크아웃되어 있지 않아, 이동하면 이 커밋이 남겨집니다. 해당 브랜치로 돌아가거나 push한 다음 다시 시도하세요.",
 	"move.hostNoAnswer": "{{host}}이(가) 응답하지 않아 결과를 알 수 없습니다. 다시 시도하기 전에 세션을 확인하세요.",
 	"artifactComments.deleteThreadTitle": "이 스레드를 삭제할까요?",
 	"artifactComments.deleteThreadDescription_one": "답글 {{count}}개도 함께 삭제됩니다. 되돌릴 수 없습니다.",

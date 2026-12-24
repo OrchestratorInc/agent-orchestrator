@@ -9,7 +9,7 @@ import { useCloudOffering } from "./useCloudOffering";
 import { useCloudOrg } from "./useCloudOrg";
 import { useProviderConnections } from "./useProviderConnections";
 import { cloudProjectsQueryKey, cloudSessionsQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
-import { apiErrorCode } from "../lib/api-client";
+import { apiErrorCode, apiErrorDetails } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { uploadCloudTranscript, uploadCloudTranscriptSidecar } from "../lib/cloud-attachments";
 import { unsettledMoveKey, useUnfinishedMoveStore, useUnsettledMoveStore } from "../lib/move-finish";
@@ -33,6 +33,7 @@ export const MOVE_STEPS: MoveStep[] = ["stop", "export", "import", "complete"];
 
 /** The daemon's refusal when origin turns down the Git credentials of the machine it runs on. */
 const MOVE_ORIGIN_AUTH = "MOVE_ORIGIN_AUTH";
+const MOVE_WRONG_BRANCH = "MOVE_WRONG_BRANCH";
 
 // Stand-ins until the move is seeded (useSessionMove): no move runs then.
 const NO_CLOUD_REQUEST: NonNullable<MoveDeps["cloudRequest"]> = Object.freeze({});
@@ -80,8 +81,12 @@ export function useSessionMove(session: WorkspaceSession) {
 	const sourceHost: HostId = session.hostId ?? LOCAL_HOST;
 	// A remote host's refusals and silence name the host, not "this computer".
 	const hostLabel = sourceHost === LOCAL_HOST ? undefined : labelForHost(sourceHost) ?? sourceHost;
-	const sourceErrorText = (code: string | undefined, message: string): string =>
-		code === MOVE_ORIGIN_AUTH && hostLabel ? t("move.originAuthOnHost", { host: hostLabel }) : message;
+	const sourceErrorText = (code: string | undefined, message: string, details?: Record<string, unknown>): string => {
+		if (code === MOVE_ORIGIN_AUTH && hostLabel) return t("move.originAuthOnHost", { host: hostLabel });
+		if (code !== MOVE_WRONG_BRANCH || typeof details?.branch !== "string") return message;
+		const text = t("move.unpushedSessionBranch", { branch: details.branch });
+		return typeof details.repository === "string" ? `${details.repository.split("/").slice(1).join("/")}: ${text}` : text;
+	};
 	const [step, setStep] = useState<MoveStep>();
 	const [result, setResult] = useState<MoveResult>();
 	const [error, setError] = useState<MoveError | Error>();
@@ -263,6 +268,7 @@ export function useSessionMove(session: WorkspaceSession) {
 	const onCloudDefault = Boolean(cloudDefault && branch && cloudDefault === branch);
 	// An earlier move being finished is not refused: Cloud may already hold its session.
 	const needsPlan = signedIn && !loading && !finishing && moveNeedsPlan(offering.selfServeBilling, billing.data);
+	const previewError = preview.error ? sourceErrorText(apiErrorCode(preview.error.cause), preview.error.message, apiErrorDetails(preview.error.cause)) : undefined;
 	const unavailable = orgPending
 		? undefined
 		: !signedIn
@@ -277,7 +283,7 @@ export function useSessionMove(session: WorkspaceSession) {
 				? t("move.githubNeeded", { repo: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(accessRepos) })
 			: !project && !newProject && !(finishing && createdProject.current)
 				? // Without an origin there is no repository to look up; the daemon says why.
-					(!repo && preview.error?.message) || t("move.noCloudProject")
+					(!repo && previewError) || t("move.noCloudProject")
 				: !offering.features.includes(CLOUD_BRANCH_FEATURE)
 					? t("move.cloudNeedsUpdate")
 					: finishing
@@ -286,8 +292,8 @@ export function useSessionMove(session: WorkspaceSession) {
 							? t("move.cloudAgentUnsupported", { agent: harness })
 							: !isCloudHarnessConnected(connections.data, harness)
 								? t("move.cloudAgentNotConnected", { agent: agentLabel(harness) })
-								: preview.error
-									? sourceErrorText(apiErrorCode(preview.error.cause), preview.error.message)
+								: previewError
+									? previewError
 									: onCloudDefault
 										? t("move.onDefaultBranch", { branch })
 										: newProject?.kind === "token" && !defaultBranch

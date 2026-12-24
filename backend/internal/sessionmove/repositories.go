@@ -14,6 +14,35 @@ var (
 	ErrRootCommits = errors.New("the workspace folder has commits of this session")
 )
 
+// UnpushedBranchError refuses a move that would leave commits behind on the session's branch.
+type UnpushedBranchError struct{ Branch string }
+
+func (e *UnpushedBranchError) Error() string {
+	return e.Branch + " has commits origin does not, and is not checked out"
+}
+
+// RefuseUnpushedBranch refuses a checkout off branch while branch holds commits neither the checkout nor origin ever had.
+func RefuseUnpushedBranch(ctx context.Context, worktree, branch string) error {
+	tip, ok := resolveRef(ctx, worktree, "refs/heads/"+branch)
+	if branch == "" || !ok {
+		return ctx.Err()
+	}
+	carried := func() (bool, error) {
+		out, err := runGit(ctx, worktree, nil, nil, "rev-list", "-n", "1", tip, "--not", "HEAD", "--remotes=origin")
+		return strings.TrimSpace(out) == "", err
+	}
+	if done, err := carried(); err != nil || done {
+		return err
+	}
+	if err := FetchOrigin(ctx, worktree); err != nil {
+		return err
+	}
+	if done, err := carried(); err != nil || done {
+		return err
+	}
+	return &UnpushedBranchError{Branch: branch}
+}
+
 // RepositoryState is one checked repository of a session of several.
 type RepositoryState struct {
 	Capture       Capture
@@ -105,7 +134,7 @@ func OriginDefaultTip(ctx context.Context, repo string) (branch, tip string, err
 }
 
 // CheckWorkspaceRoot refuses a workspace root that holds work, as it has no origin to travel by.
-func CheckWorkspaceRoot(ctx context.Context, worktree, base string, exclude []string) error {
+func CheckWorkspaceRoot(ctx context.Context, worktree, branch, base string, exclude []string) error {
 	c, err := CaptureWorktree(ctx, CaptureOptions{Worktree: worktree, Exclude: exclude, AllowDetached: true})
 	if err != nil {
 		return err
@@ -120,7 +149,11 @@ func CheckWorkspaceRoot(ctx context.Context, worktree, base string, exclude []st
 	if base == "" {
 		return nil
 	}
-	ahead, err := gitLine(ctx, worktree, "rev-list", "--count", base+"..HEAD")
+	args := []string{"rev-list", "--count", "HEAD", "^" + base}
+	if tip, ok := resolveRef(ctx, worktree, "refs/heads/"+branch); ok && branch != "" {
+		args = append(args, tip)
+	}
+	ahead, err := gitLine(ctx, worktree, args...)
 	if err != nil {
 		return err
 	}

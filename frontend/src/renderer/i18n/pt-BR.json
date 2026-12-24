@@ -7781,6 +7781,7 @@
 	"bots.setup.hello": "Olá, eu sou {{name}}.",
 	"bots.setup.clone.hostCredentialsHint": "Repositórios privados usam as credenciais do Git já configuradas em {{host}}.",
 	"move.originAuthOnHost": "A origin recusou as credenciais do Git de {{host}}. Verifique se você consegue fazer fetch e push do repositório em {{host}} e tente novamente.",
+	"move.unpushedSessionBranch": "A branch da sessão, {{branch}}, tem commits que não estão no GitHub e não está ativa, então a mudança os deixaria para trás. Volte para ela ou faça push da branch e tente novamente.",
 	"move.hostNoAnswer": "{{host}} não respondeu, então o resultado é desconhecido. Verifique a sessão antes de tentar novamente.",
 	"artifactComments.deleteThreadTitle": "Excluir esta conversa?",
 	"artifactComments.deleteThreadDescription_one": "A {{count}} resposta também será excluída. Não é possível desfazer.",

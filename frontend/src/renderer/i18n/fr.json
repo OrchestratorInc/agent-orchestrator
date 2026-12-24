@@ -7781,6 +7781,7 @@
 	"bots.setup.hello": "Bonjour, je suis {{name}}.",
 	"bots.setup.clone.hostCredentialsHint": "Les dépôts privés utilisent les identifiants Git déjà configurés sur {{host}}.",
 	"move.originAuthOnHost": "Origin a refusé les identifiants Git de {{host}}. Vérifie que tu peux faire un fetch et un push du dépôt sur {{host}}, puis réessaie.",
+	"move.unpushedSessionBranch": "La branche de la session, {{branch}}, contient des commits qui ne sont pas sur GitHub et n'est pas la branche active : le déplacement les laisserait sur place. Reviens dessus ou fais un push de la branche, puis réessaie.",
 	"move.hostNoAnswer": "{{host}} n'a pas répondu, le résultat est donc inconnu. Vérifie la session avant de réessayer.",
 	"artifactComments.deleteThreadTitle": "Supprimer ce fil ?",
 	"artifactComments.deleteThreadDescription_one": "Sa {{count}} réponse sera aussi supprimée. Cette action est irréversible.",

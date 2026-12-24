@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -116,18 +117,19 @@ func (s *Service) planWorkspaceMove(ctx context.Context, rec domain.SessionRecor
 		return nil, "", errors.Errorf("list worktrees of %s: %w", rec.ID, err)
 	}
 	rootBase := rec.Metadata.DiffBaseSHA
-	worktrees := map[string]string{}
+	worktrees := map[string]domain.SessionWorktreeRecord{}
 	for _, row := range rows {
 		if row.RepoName == domain.RootWorkspaceRepoName {
 			rootBase = row.BaseSHA
 			continue
 		}
-		worktrees[row.RepoName] = row.WorktreePath
+		row.Branch = cmp.Or(row.Branch, rec.Metadata.Branch)
+		worktrees[row.RepoName] = row
 	}
 	if len(worktrees) == 0 {
 		return nil, "", apierr.Conflict("MOVE_NO_WORKSPACE", "The session has no worktree to move.", nil)
 	}
-	if err := sessionmove.CheckWorkspaceRoot(ctx, rec.Metadata.WorkspacePath, rootBase, project.Config.Symlinks); err != nil {
+	if err := sessionmove.CheckWorkspaceRoot(ctx, rec.Metadata.WorkspacePath, rec.Metadata.Branch, rootBase, project.Config.Symlinks); err != nil {
 		return nil, "", s.moveAPIError(ctx, err)
 	}
 
@@ -173,17 +175,19 @@ func (s *Service) planWorkspaceMove(ctx context.Context, rec domain.SessionRecor
 }
 
 // refuseLeftBehind refuses a checkout with work whose repository the project no longer has.
-func refuseLeftBehind(ctx context.Context, name, worktree string) error {
-	if _, err := os.Stat(worktree); errors.Is(err, os.ErrNotExist) {
+func refuseLeftBehind(ctx context.Context, name string, row domain.SessionWorktreeRecord) error {
+	if _, err := os.Stat(row.WorktreePath); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	if state, err := sessionmove.InspectRepository(ctx, worktree, nil); err == nil && state.Published {
+	if state, err := sessionmove.InspectRepository(ctx, row.WorktreePath, nil); err == nil && state.Published &&
+		sessionmove.RefuseUnpushedBranch(ctx, row.WorktreePath, row.Branch) == nil {
 		return nil
 	}
 	return apierr.Conflict("MOVE_REPOSITORY_REMOVED", name+" has work in this session, but the project no longer has that repository. Add it back to the project, then try again.", nil)
 }
 
-func (s *Service) planRepository(ctx context.Context, repo workspaceRepo, worktree string) (plannedRepo, error) {
+func (s *Service) planRepository(ctx context.Context, repo workspaceRepo, row domain.SessionWorktreeRecord) (plannedRepo, error) {
+	worktree := row.WorktreePath
 	out := plannedRepo{workspaceRepo: s.currentRepository(ctx, repo), worktree: worktree}
 	if worktree == "" {
 		var err error
@@ -194,9 +198,11 @@ func (s *Service) planRepository(ctx context.Context, repo workspaceRepo, worktr
 		return out, apierr.Conflict("MOVE_NO_WORKSPACE", "The session's checkout is missing.", nil)
 	}
 	var err error
-	out.state, err = sessionmove.InspectRepository(ctx, worktree, repo.exclude)
+	if out.state, err = sessionmove.InspectRepository(ctx, worktree, repo.exclude); err != nil {
+		return out, err
+	}
 	out.tip = out.state.Capture.Tip()
-	return out, err
+	return out, sessionmove.RefuseUnpushedBranch(ctx, worktree, row.Branch)
 }
 
 // currentRepository follows renames, as the GitHub App knows only the current name.

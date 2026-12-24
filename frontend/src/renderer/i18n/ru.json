@@ -8036,6 +8036,7 @@
 	"bots.setup.hello": "Привет, я {{name}}.",
 	"bots.setup.clone.hostCredentialsHint": "Для приватных репозиториев используются учётные данные Git, уже настроенные на {{host}}.",
 	"move.originAuthOnHost": "Origin отклонил учётные данные Git на {{host}}. Убедитесь, что на {{host}} можно выполнять fetch и push для репозитория, и попробуйте снова.",
+	"move.unpushedSessionBranch": "В ветке сессии {{branch}} есть коммиты, которых нет на GitHub, но сейчас выбрана другая ветка, поэтому при переносе они останутся здесь. Вернитесь на неё или выполните push этой ветки и попробуйте снова.",
 	"move.hostNoAnswer": "{{host}} не ответил, поэтому результат неизвестен. Проверьте сессию, прежде чем повторять попытку.",
 	"artifactComments.deleteThreadTitle": "Удалить это обсуждение?",
 	"artifactComments.deleteThreadDescription_one": "Его {{count}} ответ тоже будет удалён. Это нельзя отменить.",

@@ -188,6 +188,18 @@ func (c *computer) makeMovedWork() {
 	moveWrite(c.t, filepath.Join(c.dir("web"), "new.txt"), "untracked\n")
 }
 
+func commitMoved(c *computer, repo string) {
+	c.t.Helper()
+	moveWrite(c.t, filepath.Join(c.dir(repo), "left.txt"), "not pushed\n")
+	moveGit(c.t, c.dir(repo), "add", "-A")
+	moveGit(c.t, c.dir(repo), "commit", "-q", "-m", "not pushed")
+}
+
+func (c *computer) dropRepo(name string) {
+	c.repos = slices.DeleteFunc(slices.Clone(c.repos), func(repo domain.WorkspaceRepoRecord) bool { return repo.Name == name })
+	c.svc = NewWithDeps(Deps{Manager: c.fc, Store: workspaceStore{moveStore{fakeStore: c.st}, c.repos}})
+}
+
 func TestMoveCarriesEveryRepositoryBothWays(t *testing.T) {
 	origins := newOrigins(t)
 	from, to := newComputer(t, origins), newComputer(t, origins)
@@ -287,6 +299,28 @@ func TestMoveOfSeveralRepositoriesIsAllOrNothing(t *testing.T) {
 		"work on two branches": {func(c *computer, _ string) {
 			moveGit(c.t, c.dir("web"), "switch", "-q", "-c", "elsewhere")
 		}, "MOVE_BRANCHES_DIFFER", "other/web is on elsewhere"},
+		"commits left on the session's branch, on another branch": {func(c *computer, _ string) {
+			commitMoved(c, "docs")
+			moveGit(c.t, filepath.Join(c.root, "docs"), "switch", "-q", "--detach")
+			moveGit(c.t, c.dir("docs"), "switch", "-q", "main")
+		}, "MOVE_WRONG_BRANCH", "acme/docs: The session's branch ao/work"},
+		"commits left on the session's branch, detached": {func(c *computer, _ string) {
+			commitMoved(c, "docs")
+			moveGit(c.t, c.dir("docs"), "switch", "-q", "--detach", "origin/main")
+		}, "MOVE_WRONG_BRANCH", "acme/docs: The session's branch ao/work"},
+		"commits left on the main repository's session branch": {func(c *computer, _ string) {
+			moveGit(c.t, c.dir("api"), "switch", "-q", "--detach", "origin/main")
+		}, "MOVE_WRONG_BRANCH", "acme/api: The session's branch ao/work"},
+		"commits left in a repository the project no longer has": {func(c *computer, _ string) {
+			commitMoved(c, "web")
+			moveGit(c.t, c.dir("web"), "switch", "-q", "--detach", "origin/main")
+			c.dropRepo("web")
+		}, "MOVE_REPOSITORY_REMOVED", "web has work"},
+		"commits left on the workspace folder's session branch": {func(c *computer, _ string) {
+			base := moveGit(c.t, c.dir(""), "rev-parse", "HEAD")
+			commitMoved(c, "")
+			moveGit(c.t, c.dir(""), "switch", "-q", "--detach", base)
+		}, "MOVE_WORKSPACE_ROOT_CHANGES", "committed files"},
 		"origin has other commits": {func(c *computer, origins string) {
 			web := filepath.Join(origins, "web.git")
 			other := moveGit(c.t, web, "commit-tree", "-m", "theirs", "main^{tree}")
@@ -296,8 +330,7 @@ func TestMoveOfSeveralRepositoriesIsAllOrNothing(t *testing.T) {
 			moveWrite(c.t, filepath.Join(c.dir(""), "plan.md"), "plan\n")
 		}, "MOVE_WORKSPACE_ROOT_CHANGES", "plan.md"},
 		"work in a repository the project no longer has": {func(c *computer, _ string) {
-			c.repos = slices.DeleteFunc(slices.Clone(c.repos), func(repo domain.WorkspaceRepoRecord) bool { return repo.Name == "web" })
-			c.svc = NewWithDeps(Deps{Manager: c.fc, Store: workspaceStore{moveStore{fakeStore: c.st}, c.repos}})
+			c.dropRepo("web")
 		}, "MOVE_REPOSITORY_REMOVED", "web has work"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -440,5 +473,47 @@ func TestImportMoveOfSeveralRepositoriesIsAllOrNothing(t *testing.T) {
 	moveGit(t, webOrigin, "update-ref", "-d", "refs/heads/trunk")
 	if branch, tip, err := sessionmove.OriginDefaultTip(context.Background(), web); !errors.Is(err, sessionmove.ErrNoCommits) {
 		t.Fatalf("after origin deleted its default branch: %s at %s, %v; want ErrNoCommits", branch, tip, err)
+	}
+}
+
+func TestMoveOfOneRepositoryLeavesNoCommitsOnTheSessionBranch(t *testing.T) {
+	for name, tc := range map[string]struct {
+		leave   func(wt, origin string)
+		refused bool
+	}{
+		"never pushed":              {func(wt, _ string) { moveGit(t, wt, "switch", "-q", "-c", "elsewhere", "origin/main") }, true},
+		"on the new branch as well": {func(wt, _ string) { moveGit(t, wt, "switch", "-q", "-c", "elsewhere") }, false},
+		"pushed, merged and deleted on origin": {func(wt, origin string) {
+			moveGit(t, wt, "push", "-q", "origin", movedBranch)
+			moveGit(t, origin, "branch", "-q", "-D", movedBranch)
+			moveGit(t, wt, "switch", "-q", "-c", "elsewhere", "origin/main")
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			origin := filepath.Join(newOrigins(t), "api.git")
+			wt := filepath.Join(t.TempDir(), "wt")
+			moveGit(t, filepath.Dir(wt), "clone", "-q", origin, wt)
+			moveGit(t, wt, "switch", "-q", "-c", movedBranch)
+			moveGit(t, wt, "commit", "-q", "--allow-empty", "-m", "work")
+			tc.leave(wt, origin)
+			st := newFakeStore()
+			st.projects["one"] = domain.ProjectRecord{ID: "one", RepoOriginURL: movedRepos["api"]}
+			st.sessions["one-1"] = domain.SessionRecord{
+				ID: "one-1", ProjectID: "one", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+				Activity: domain.Activity{State: domain.ActivityExited}, Metadata: domain.SessionMetadata{WorkspacePath: wt, Branch: movedBranch},
+			}
+			svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: st}})
+			_, previewErr := svc.PreviewMove(context.Background(), "one-1", false)
+			_, exportErr := svc.ExportMove(context.Background(), "one-1", MoveExportInput{MoveID: "m-1"})
+			for _, err := range []error{previewErr, exportErr} {
+				if !tc.refused {
+					if err != nil {
+						t.Fatal(err)
+					}
+				} else if got := moveRefusal(t, err); got.Code != "MOVE_WRONG_BRANCH" || got.Details["branch"] != movedBranch {
+					t.Fatalf("refusal %s %v", got.Code, got.Details)
+				}
+			}
+		})
 	}
 }

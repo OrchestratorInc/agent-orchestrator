@@ -160,6 +160,9 @@ func (s *Service) ExportMove(ctx context.Context, id domain.SessionID, in MoveEx
 	if err != nil {
 		return MoveExport{}, s.moveAPIError(ctx, err)
 	}
+	if err := sessionmove.RefuseUnpushedBranch(ctx, wt, rec.Metadata.Branch); err != nil {
+		return MoveExport{}, s.moveAPIError(ctx, err)
+	}
 	out := MoveExport{Changes: len(c.Changes), Submodules: c.Submodules, Artifacts: s.artifactTotals(ctx, rec)}
 
 	// Everything that can fail without pushing runs first, so a failed export
@@ -306,6 +309,9 @@ func (s *Service) PreviewMove(ctx context.Context, id domain.SessionID, reposito
 	}
 	c, err := sessionmove.CaptureWorktree(ctx, sessionmove.CaptureOptions{Worktree: wt, Exclude: project.Config.Symlinks})
 	if err != nil {
+		return MovePreview{}, s.moveAPIError(ctx, err)
+	}
+	if err := sessionmove.RefuseUnpushedBranch(ctx, wt, rec.Metadata.Branch); err != nil {
 		return MovePreview{}, s.moveAPIError(ctx, err)
 	}
 	if err := sessionmove.CheckPush(ctx, wt, c, sessionmove.GitHubFileLimit); err != nil {
@@ -716,6 +722,11 @@ func moveAPIError(err error) error {
 		}
 		return apierr.Conflict("MOVE_FILE_TOO_LARGE", "Over GitHub's 100 MiB file limit: "+strings.Join(paths, ", ")+".",
 			map[string]any{"limit": fileTooLarge.Limit, "files": fileTooLarge.Files})
+	}
+	var unpushed *sessionmove.UnpushedBranchError
+	if errors.As(err, &unpushed) {
+		return apierr.Conflict("MOVE_WRONG_BRANCH", fmt.Sprintf("The session's branch %s has commits that are not on origin, and it is not checked out, so the move would leave them behind. Switch back to it or push it, then try again.", unpushed.Branch),
+			map[string]any{"branch": unpushed.Branch})
 	}
 	for _, c := range []struct {
 		err  error

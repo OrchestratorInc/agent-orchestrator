@@ -239,7 +239,7 @@ export interface MoveDeps {
 	/** Uploads the conversation's sidecar folder (subagents, saved tool output) to the same import. */
 	uploadTranscriptSidecar?: (importId: string, gzip: Uint8Array) => Promise<void>;
 	/** Rewords the source daemon's refusal by its code; any recovery guidance is appended after it. */
-	sourceErrorText?: (code: string | undefined, message: string) => string;
+	sourceErrorText?: (code: string | undefined, message: string, details?: Record<string, unknown>) => string;
 	/** The message when the source's Orchestrator does not answer; this computer's by default. */
 	noAnswerText?: string;
 }
@@ -313,7 +313,7 @@ export async function moveSession(
 	const rollback = async (step: MoveStep, error: unknown, fallback: string, pushed?: MovePushed): Promise<never> => {
 		const message = apiErrorMessage(error, fallback);
 		// Only the export's refusal comes from the source daemon; Cloud's are left as they are.
-		const refusal = step === "export" && deps.sourceErrorText ? deps.sourceErrorText(apiErrorCode(error), message) : message;
+		const refusal = step === "export" && deps.sourceErrorText ? deps.sourceErrorText(apiErrorCode(error), message, apiErrorDetails(error)) : message;
 		if (state.createUnsettled) {
 			throw new MoveError(
 				`${refusal} An earlier attempt may already have started the session in the cloud. ${settle}`,
