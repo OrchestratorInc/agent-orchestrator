@@ -80,31 +80,31 @@ describe("InstallDependencyDialog", () => {
 	it("shows the command a running install is executing", async () => {
 		apiMocks.get.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/system/install/{target}") {
-				return { data: { target: "tmux", status: "running", command: "brew install tmux" }, error: undefined };
+				return { data: { target: "gh", status: "running", command: "brew install gh" }, error: undefined };
 			}
 			return { data: undefined, error: undefined };
 		});
 		render(
 			<InstallDependencyDialog
-				requirements={[{ id: "tmux", label: "tmux", required: true, satisfied: false }] as never}
+				requirements={[{ id: "gh", label: "gh", required: true, satisfied: false }] as never}
 				onRefetchRequirements={vi.fn()}
 			/>,
 		);
 
 		// The dialog checks each install's plan as it opens; one already running shows what it runs.
-		expect(await screen.findByText(/brew install tmux/)).toBeInTheDocument();
+		expect(await screen.findByText(/brew install gh/)).toBeInTheDocument();
 	});
 
 	it("shows a row busy from the click, so a second click can't start the install again", async () => {
 		apiMocks.get.mockImplementation(async (path: string) => {
-			if (path === "/api/v1/system/install/{target}") return { data: { target: "tmux", status: "idle" }, error: undefined };
+			if (path === "/api/v1/system/install/{target}") return { data: { target: "gh", status: "idle" }, error: undefined };
 			return { data: undefined, error: undefined };
 		});
 		let answer: (value: unknown) => void = () => undefined;
 		apiMocks.post.mockReset().mockReturnValue(new Promise((resolve) => { answer = resolve; }));
 		render(
 			<InstallDependencyDialog
-				requirements={[{ id: "tmux", label: "tmux", required: true, satisfied: false }] as never}
+				requirements={[{ id: "gh", label: "gh", required: true, satisfied: false }] as never}
 				onRefetchRequirements={vi.fn()}
 			/>,
 		);
@@ -114,7 +114,7 @@ describe("InstallDependencyDialog", () => {
 		expect(screen.getByText("Installing…")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Install" })).toBeNull();
 		expect(apiMocks.post).toHaveBeenCalledOnce();
-		answer({ data: { target: "tmux", status: "succeeded" }, error: undefined });
+		answer({ data: { target: "gh", status: "succeeded" }, error: undefined });
 	});
 
 	it("surfaces a failed Check again refresh", async () => {
@@ -131,13 +131,13 @@ describe("InstallDependencyDialog", () => {
 	it("shows a failed install's captured output as plain text", async () => {
 		apiMocks.get.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/system/install/{target}") {
-				return { data: { target: "tmux", status: "failed", error: "exit status 1", output: ANSI_OUTPUT }, error: undefined };
+				return { data: { target: "gh", status: "failed", error: "exit status 1", output: ANSI_OUTPUT }, error: undefined };
 			}
 			return { data: undefined, error: undefined };
 		});
 		render(
 			<InstallDependencyDialog
-				requirements={[{ id: "tmux", label: "tmux", required: true, satisfied: false }] as never}
+				requirements={[{ id: "gh", label: "gh", required: true, satisfied: false }] as never}
 				onRefetchRequirements={vi.fn()}
 			/>,
 		);

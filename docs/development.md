@@ -17,10 +17,6 @@ Additional runtime dependencies for the daemon:
 - **A running agent CLI** (Claude Code, Codex, Aider, etc.). See [the installation
   guide](https://docs.orchestrator.inc/installation).
 
-For source terminal runs on macOS, install/configure tmux; packaged builds
-bundle it. New macOS/Linux sessions use detached native PTY hosts, while old
-handles and host-start fallback use tmux. `ao doctor` still checks tmux on both.
-
 ## Project layout
 
 ```text
@@ -218,7 +214,7 @@ the browser renderer use that daemon: its same-origin requests carry
 tools that call the dev server's `/api` without browser headers (scripts,
 Node `fetch`) get through, and they reach that daemon's data, so use a dev or
 isolated daemon. To test Electron main/preload/IPC, native window chrome,
-`WebContentsView` browser composition, live PTY/tmux terminals, or mutating
+`WebContentsView` browser composition, live PTY terminals, or mutating
 daemon flows, launch the desktop app (see `.agents/skills/ao-desktop-dev/SKILL.md`).
 
 ### Build

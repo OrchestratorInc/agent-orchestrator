@@ -34,9 +34,9 @@ func TestStopAgentsForQuitMarksOnlyMidTurnSessionsForResume(t *testing.T) {
 			store.sessions["mer-1"] = domain.SessionRecord{
 				ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex,
 				Activity: domain.Activity{State: state},
-				Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", RuntimeHandleID: "tmux-mer-1", RuntimeLaunchID: "launch-current"},
+				Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", RuntimeHandleID: "pane-mer-1", RuntimeLaunchID: "launch-current"},
 			}
-			runtime.aliveByHandle = map[string]bool{"tmux-mer-1": true}
+			runtime.aliveByHandle = map[string]bool{"pane-mer-1": true}
 			manager.SetShellTerminalCloser(&fakeShellTerminalCloser{})
 			// An earlier quit's marker.
 			if err := manager.noteResumeAfterQuit("mer-1"); err != nil {
@@ -56,7 +56,7 @@ func TestStopAgentsForQuitMarksOnlyMidTurnSessionsForResume(t *testing.T) {
 // The sweep starts the agent again first and only asks it to continue on a
 // later pass, once it is back and idle, and asks once.
 func TestResumeAfterQuitResumesThenAsksToContinueOnce(t *testing.T) {
-	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	messenger := &fakeMessenger{}
 	m, st, _ := newExitedResumeManagerWith(t, runtime, agent, messenger)
@@ -97,7 +97,7 @@ func TestResumeAfterQuitLeavesSessionsAPersonAlreadyHas(t *testing.T) {
 		"terminated": func(rec *domain.SessionRecord) { rec.IsTerminated = true },
 	} {
 		t.Run(name, func(t *testing.T) {
-			runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+			runtime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 			agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 			messenger := &fakeMessenger{}
 			m, st, _ := newExitedResumeManagerWith(t, runtime, agent, messenger)
@@ -120,7 +120,7 @@ func TestResumeAfterQuitLeavesSessionsAPersonAlreadyHas(t *testing.T) {
 // A marker from long ago (an agent that never came back, or a crash) is
 // dropped instead of resuming a session nobody expects to move.
 func TestResumeAfterQuitDropsAStaleMarker(t *testing.T) {
-	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	m, st, _ := newExitedResumeManager(t, runtime, agent)
 	if err := m.noteResumeAfterQuit("mer-1"); err != nil {
@@ -158,7 +158,7 @@ func TestResumeAfterQuitDoesNotAskOnceAPersonHasTheSession(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+			runtime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 			agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 			messenger := &fakeMessenger{}
 			m, st, _ := newExitedResumeManagerWith(t, runtime, agent, messenger)
@@ -179,7 +179,7 @@ func TestResumeAfterQuitDoesNotAskOnceAPersonHasTheSession(t *testing.T) {
 // Starting the agent keeps the marker's time, so the hour still counts from
 // the quit and an agent that keeps exiting is not resumed for ever.
 func TestResumeAfterQuitKeepsTheQuitTime(t *testing.T) {
-	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	m, _, _ := newExitedResumeManagerWith(t, runtime, agent, &fakeMessenger{})
 	if err := m.noteResumeAfterQuit("mer-1"); err != nil {
@@ -258,7 +258,7 @@ func TestQuitIsResumedAtALaunchHoursLater(t *testing.T) {
 // A session whose move to AO Cloud is still pending is a person's to finish
 // or roll back: the sweep does not start it, which would end the move.
 func TestResumeAfterQuitLeavesAPendingMove(t *testing.T) {
-	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	m, st, _ := newExitedResumeManagerWith(t, runtime, agent, &fakeMessenger{})
 	rec := st.sessions["mer-1"]
@@ -310,7 +310,7 @@ func startMarked(t *testing.T, m *Manager, id domain.SessionID) bool {
 // says what it was doing (edit) when the daemon died.
 func crashedResumeManager(t *testing.T, edit func(*domain.SessionRecord)) (*Manager, *fakeStore, *fakeMessenger) {
 	t.Helper()
-	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	messenger := &fakeMessenger{}
 	m, st, _ := newExitedResumeManagerWith(t, runtime, agent, messenger)
@@ -427,9 +427,9 @@ func TestStopAgentsForQuitMarksRunningOrchestratorsToStart(t *testing.T) {
 			store.sessions["mer-orch"] = domain.SessionRecord{
 				ID: "mer-orch", ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessCodex,
 				Activity: domain.Activity{State: state},
-				Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-orch", RuntimeHandleID: "tmux-mer-orch", RuntimeLaunchID: "launch-current"},
+				Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-orch", RuntimeHandleID: "pane-mer-orch", RuntimeLaunchID: "launch-current"},
 			}
-			runtime.aliveByHandle = map[string]bool{"tmux-mer-orch": true}
+			runtime.aliveByHandle = map[string]bool{"pane-mer-orch": true}
 			manager.SetShellTerminalCloser(&fakeShellTerminalCloser{})
 			if err := manager.StopAgentsForQuit(context.Background()); err != nil {
 				t.Fatal(err)
@@ -562,9 +562,9 @@ func TestStopAgentsForQuitRecordsMarkersBeforeStopping(t *testing.T) {
 	store.sessions["mer-orch"] = domain.SessionRecord{
 		ID: "mer-orch", ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessCodex,
 		Activity: domain.Activity{State: domain.ActivityActive},
-		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-orch", RuntimeHandleID: "tmux-mer-orch", RuntimeLaunchID: "launch-current"},
+		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-orch", RuntimeHandleID: "pane-mer-orch", RuntimeLaunchID: "launch-current"},
 	}
-	runtime.aliveByHandle = map[string]bool{"tmux-mer-orch": true}
+	runtime.aliveByHandle = map[string]bool{"pane-mer-orch": true}
 	manager.SetShellTerminalCloser(&fakeShellTerminalCloser{})
 	stopped := false
 	runtime.onDestroy = func(int, ports.RuntimeHandle) {
@@ -588,7 +588,7 @@ func TestStopAgentsForQuitRecordsMarkersBeforeStopping(t *testing.T) {
 func TestResumedAgentThatStopsAgainIsNotRelaunched(t *testing.T) {
 	for name, nextLaunch := range map[string]bool{"same launch": false, "next launch": true} {
 		t.Run(name, func(t *testing.T) {
-			runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+			runtime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 			agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 			m, st, _ := newExitedResumeManagerWith(t, runtime, agent, &fakeMessenger{})
 			if err := m.NoteInterruptedWork(ctx); err != nil {

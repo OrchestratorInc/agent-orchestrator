@@ -838,27 +838,20 @@ func (f *fakePreviewLifecycle) StopSession(_ context.Context, id domain.SessionI
 
 type fakeRestartRuntime struct {
 	*fakeRuntime
-	restarted     int
-	restartHandle ports.RuntimeHandle
-	restartErr    error
-	onRestart     func()
+	restarted  int
+	restartErr error
+	onRestart  func()
 }
 
-func (r *fakeRestartRuntime) Restart(_ context.Context, handle ports.RuntimeHandle, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error) {
+func (r *fakeRestartRuntime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error) {
 	if r.onRestart != nil {
 		r.onRestart()
 	}
 	r.restarted++
-	r.restartHandle = handle
-	r.lastCfg = cfg
 	if r.restartErr != nil {
 		return ports.RuntimeHandle{}, r.restartErr
 	}
-	if r.aliveByHandle == nil {
-		r.aliveByHandle = map[string]bool{}
-	}
-	r.aliveByHandle[handle.ID] = true
-	return handle, nil
+	return r.fakeRuntime.Create(ctx, cfg)
 }
 
 func (r *fakeRestartRuntime) Destroy(ctx context.Context, handle ports.RuntimeHandle) error {
@@ -892,13 +885,6 @@ func (r *blockingAliveRuntime) IsAlive(ctx context.Context, handle ports.Runtime
 	case <-ctx.Done():
 		return false, ctx.Err()
 	}
-}
-
-func (r *blockingRestartRuntime) Restart(_ context.Context, handle ports.RuntimeHandle, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error) {
-	r.lastCfg = cfg
-	close(r.entered)
-	<-r.release
-	return handle, nil
 }
 
 func (r *blockingRestartRuntime) Destroy(ctx context.Context, handle ports.RuntimeHandle) error {
@@ -2914,12 +2900,12 @@ func TestExitAgentStopsOnlyControllerAndPreservesSessionIdentity(t *testing.T) {
 		Metadata: domain.SessionMetadata{
 			WorkspacePath:   "/ws/mer-1",
 			Branch:          "ao/mer-1",
-			RuntimeHandleID: "tmux-mer-1",
+			RuntimeHandleID: "pane-mer-1",
 			RuntimeLaunchID: "launch-current",
 			AgentSessionID:  "native-thread-1",
 		},
 	}
-	runtime.aliveByHandle = map[string]bool{"tmux-mer-1": true}
+	runtime.aliveByHandle = map[string]bool{"pane-mer-1": true}
 	var releasedAtDestroy string
 	runtime.onDestroy = func(int, ports.RuntimeHandle) {
 		releasedAtDestroy = st.sessions["mer-1"].Metadata.RuntimeReleasedLaunchID
@@ -2929,13 +2915,13 @@ func TestExitAgentStopsOnlyControllerAndPreservesSessionIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExitAgent: %v", err)
 	}
-	if runtime.destroyed != 1 || !reflect.DeepEqual(runtime.destroyedIDs, []string{"tmux-mer-1"}) {
+	if runtime.destroyed != 1 || !reflect.DeepEqual(runtime.destroyedIDs, []string{"pane-mer-1"}) {
 		t.Fatalf("runtime teardown = %d %v", runtime.destroyed, runtime.destroyedIDs)
 	}
 	if got.IsTerminated || got.Activity.State != domain.ActivityExited {
 		t.Fatalf("exited session = %+v", got)
 	}
-	if got.Metadata.WorkspacePath != "/ws/mer-1" || got.Metadata.RuntimeHandleID != "tmux-mer-1" ||
+	if got.Metadata.WorkspacePath != "/ws/mer-1" || got.Metadata.RuntimeHandleID != "pane-mer-1" ||
 		got.Metadata.RuntimeLaunchID != "launch-current" || got.Metadata.AgentSessionID != "native-thread-1" {
 		t.Fatalf("exit changed resumable identity: %+v", got.Metadata)
 	}
@@ -2969,7 +2955,7 @@ func newExitedResumeManagerWith(t *testing.T, runtime runtimeController, agent p
 		Metadata: domain.SessionMetadata{
 			WorkspacePath:   t.TempDir(),
 			Branch:          "ao/mer-1",
-			RuntimeHandleID: "tmux-mer-1",
+			RuntimeHandleID: "pane-mer-1",
 			RuntimeLaunchID: "launch-old",
 			AgentSessionID:  "agent-x",
 			Prompt:          "continue the task",
@@ -2995,7 +2981,7 @@ func newExitedResumeManagerWith(t *testing.T, runtime runtimeController, agent p
 }
 
 func TestResumeAgent_RestartsRuntimeWithManagedGeneration(t *testing.T) {
-	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	m, st, ws := newExitedResumeManager(t, runtime, agent)
@@ -3010,11 +2996,8 @@ func TestResumeAgent_RestartsRuntimeWithManagedGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime.restarted != 1 || runtime.restartHandle.ID != "tmux-mer-1" {
-		t.Fatalf("restart = %d handle=%+v", runtime.restarted, runtime.restartHandle)
-	}
-	if baseRuntime.created != 0 || baseRuntime.destroyed != 0 {
-		t.Fatalf("tmux restart should not recreate runtime: created=%d destroyed=%d", baseRuntime.created, baseRuntime.destroyed)
+	if baseRuntime.created != 1 || !reflect.DeepEqual(baseRuntime.destroyedIDs, []string{"pane-mer-1"}) {
+		t.Fatalf("resume runtime lifecycle: created=%d destroyed=%v", baseRuntime.created, baseRuntime.destroyedIDs)
 	}
 	if ws.lastCfg.SessionID != "" || len(ws.calls) != 0 {
 		t.Fatalf("resume should not restore or recreate workspace: cfg=%+v calls=%v", ws.lastCfg, ws.calls)
@@ -3030,7 +3013,7 @@ func TestResumeAgent_RestartsRuntimeWithManagedGeneration(t *testing.T) {
 	if got.IsTerminated || got.Activity.State != domain.ActivityIdle {
 		t.Fatalf("resumed session = %+v, want live idle", got)
 	}
-	if got.Metadata.RuntimeHandleID != "tmux-mer-1" || got.Metadata.RuntimeLaunchID != "launch-new" {
+	if got.Metadata.RuntimeHandleID != "h1" || got.Metadata.RuntimeLaunchID != "launch-new" {
 		t.Fatalf("resumed metadata = %+v", got.Metadata)
 	}
 	if got.Metadata.AgentSessionIDLaunchID != "launch-new" {
@@ -3046,7 +3029,7 @@ func TestResumeAgent_RestartsRuntimeWithManagedGeneration(t *testing.T) {
 
 func TestResumeAgent_RestoresMissingWorkspace(t *testing.T) {
 	t.Run("recreates missing TUI workspace before relaunch", func(t *testing.T) {
-		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 		runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
 		agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 		m, st, ws := newExitedResumeManager(t, runtime, agent)
@@ -3142,7 +3125,7 @@ func TestResumeAgent_RestoresMissingWorkspace(t *testing.T) {
 	})
 
 	t.Run("reruns owed setup when a prior resume recreated the workspace", func(t *testing.T) {
-		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 		runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
 		agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 		m, st, ws := newExitedResumeManager(t, runtime, agent)
@@ -3168,7 +3151,7 @@ func TestResumeAgent_RestoresMissingWorkspace(t *testing.T) {
 	})
 
 	t.Run("aborts relaunch when workspace restore fails", func(t *testing.T) {
-		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 		runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
 		agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 		m, st, ws := newExitedResumeManager(t, runtime, agent)
@@ -3187,24 +3170,8 @@ func TestResumeAgent_RestoresMissingWorkspace(t *testing.T) {
 	})
 }
 
-func TestResumeAgent_FallsBackToRuntimeRecreateWithoutRestartCapability(t *testing.T) {
-	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
-	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
-	m, st, _ := newExitedResumeManager(t, runtime, agent)
-
-	if _, err := m.ResumeAgentWithMode(ctx, "mer-1"); err != nil {
-		t.Fatal(err)
-	}
-	if runtime.destroyed != 1 || runtime.created != 1 || !reflect.DeepEqual(runtime.destroyedIDs, []string{"tmux-mer-1"}) {
-		t.Fatalf("fallback runtime lifecycle: created=%d destroyed=%d ids=%v", runtime.created, runtime.destroyed, runtime.destroyedIDs)
-	}
-	if got := st.sessions["mer-1"].Metadata.RuntimeHandleID; got != "h1" {
-		t.Fatalf("fallback runtime handle = %q, want h1", got)
-	}
-}
-
 func TestResumeAgent_RequiresLiveExitedSession(t *testing.T) {
-	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	m, st, _ := newExitedResumeManager(t, runtime, agent)
 
@@ -3227,7 +3194,7 @@ func TestResumeAgent_RequiresLiveExitedSession(t *testing.T) {
 }
 
 func TestResumeAgent_RestartFailureLeavesSessionExited(t *testing.T) {
-	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime, restartErr: errors.New("respawn failed")}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	m, st, _ := newExitedResumeManager(t, runtime, agent)
@@ -3246,7 +3213,7 @@ func TestResumeAgent_RestartFailureLeavesSessionExited(t *testing.T) {
 }
 
 func TestResumeAgent_RefusesTUIWhoseLaunchedAgentIsStillAlive(t *testing.T) {
-	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"claude", "--resume", "side-run"}}}
 	m, st, _ := newExitedResumeManager(t, runtime, agent)
@@ -3274,7 +3241,7 @@ func TestResumeAgent_RefusesTUIWhoseLaunchedAgentIsStillAlive(t *testing.T) {
 }
 
 func TestResumeAgent_RejectsConcurrentRequest(t *testing.T) {
-	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	runtime := &blockingRestartRuntime{
 		fakeRuntime: baseRuntime,
 		entered:     make(chan struct{}),
@@ -3320,7 +3287,7 @@ func TestResumeAgent_ReleasesInputGateAfterInterfaceTransitionRejection(t *testi
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+			runtime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 			agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 			manager, store, _ := newExitedResumeManager(t, runtime, agent)
 			transitionStore := newTransitionStore()
@@ -5584,7 +5551,7 @@ func TestKill_WorkspaceProjectDeferredRowDefersRemoval(t *testing.T) {
 
 func TestKill_RuntimeDestroyFailureLeavesSessionActive(t *testing.T) {
 	m, st, rt, ws := newManager()
-	rt.destroyErr = errors.New("tmux transient")
+	rt.destroyErr = errors.New("destroy transient")
 	st.sessions["mer-1"] = mkLive("mer-1")
 
 	freed, err := m.Kill(ctx, "mer-1")
@@ -8936,7 +8903,7 @@ func TestRestore_PromptlessOrchestratorResumesViaAdapter(t *testing.T) {
 // case: a promptless session whose adapter cannot resume (no native session id,
 // no captured AgentSessionID) must be relaunched fresh via GetLaunchCommand
 // in the SAME id. The orchestrator is the canonical example: after a reboot
-// where tmux is truly gone, RestoreAll must recover it in place rather than
+// where the runtime is truly gone, RestoreAll must recover it in place rather than
 // abandon it and mint a new one (which caused the id-increment bug).
 func TestRestore_PromptlessUnresumableRelaunchesFresh(t *testing.T) {
 	st := newFakeStore()
@@ -9232,7 +9199,7 @@ func TestRollbackSpawn_FallsBackToKillForLiveRow(t *testing.T) {
 
 // TestSpawn_RejectsMissingAgentBinary covers Bug 6: when the agent adapter
 // returns an argv whose binary is not on PATH, Manager.Spawn must abort BEFORE
-// runtime.Create rather than launching into an empty tmux pane that the
+// runtime.Create rather than launching into an empty pane that the
 // reaper later mistakes for a live session.
 func TestSpawn_RejectsMissingAgentBinary(t *testing.T) {
 	st := newFakeStore()
@@ -9241,9 +9208,6 @@ func TestSpawn_RejectsMissingAgentBinary(t *testing.T) {
 	ws := &fakeWorkspace{}
 	dataDir := t.TempDir()
 	notFound := func(name string) (string, error) {
-		if name == "tmux" {
-			return "/bin/tmux", nil
-		}
 		return "", fmt.Errorf("exec: %q: not found", name)
 	}
 	m := New(Deps{Runtime: rt, Agents: fakeAgents{}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: dataDir, LookPath: notFound})
@@ -9277,9 +9241,6 @@ func TestSpawn_MissingBinaryPreservesNonEmptyScratchWorkspaceForRetry(t *testing
 		t.Fatal(err)
 	}
 	notFound := func(name string) (string, error) {
-		if name == "tmux" {
-			return "/bin/tmux", nil
-		}
 		return "", fmt.Errorf("exec: %q: not found", name)
 	}
 	m := New(Deps{
@@ -9429,8 +9390,6 @@ func TestSpawn_ValidatesBinaryAfterEnvPrefix(t *testing.T) {
 	lookPath := func(name string) (string, error) {
 		lookedUp = append(lookedUp, name)
 		switch name {
-		case "tmux":
-			return "/bin/tmux", nil
 		case "opencode":
 			return "/usr/local/bin/opencode", nil
 		default:
@@ -9444,9 +9403,6 @@ func TestSpawn_ValidatesBinaryAfterEnvPrefix(t *testing.T) {
 		t.Fatalf("Spawn: %v", err)
 	}
 	wantLookups := []string{"opencode"}
-	if runtime.GOOS == "darwin" {
-		wantLookups = []string{"tmux", "opencode"}
-	}
 	if !reflect.DeepEqual(lookedUp, wantLookups) {
 		t.Fatalf("lookups = %#v, want %#v", lookedUp, wantLookups)
 	}
@@ -9466,9 +9422,6 @@ func TestSpawn_RejectsMissingBinaryAfterEnvPrefix(t *testing.T) {
 	lookedUp := []string{}
 	lookPath := func(name string) (string, error) {
 		lookedUp = append(lookedUp, name)
-		if name == "tmux" {
-			return "/bin/tmux", nil
-		}
 		return "", fmt.Errorf("exec: %q: not found", name)
 	}
 	agent := launchArgvAgent{argv: []string{"env", "OPENCODE_CONFIG=/tmp/ao/opencode.json", "opencode", "--agent", "ao-mer-1"}}
@@ -9479,9 +9432,6 @@ func TestSpawn_RejectsMissingBinaryAfterEnvPrefix(t *testing.T) {
 		t.Fatalf("err = %v, want ports.ErrAgentBinaryNotFound", err)
 	}
 	wantLookups := []string{"opencode"}
-	if runtime.GOOS == "darwin" {
-		wantLookups = []string{"tmux", "opencode"}
-	}
 	if !reflect.DeepEqual(lookedUp, wantLookups) {
 		t.Fatalf("lookups = %#v, want %#v", lookedUp, wantLookups)
 	}
@@ -9506,9 +9456,6 @@ func TestSpawn_RejectsEnvPrefixWithoutBinary(t *testing.T) {
 		Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: ws, Store: st,
 		Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st},
 		LookPath: func(name string) (string, error) {
-			if name == "tmux" {
-				return "/bin/tmux", nil
-			}
 			return "/bin/" + name, nil
 		},
 	})
@@ -9522,89 +9469,6 @@ func TestSpawn_RejectsEnvPrefixWithoutBinary(t *testing.T) {
 	}
 	if ws.destroyed != 1 {
 		t.Fatal("workspace must be torn down when env-prefixed argv has no binary")
-	}
-}
-
-func TestSpawn_RejectsMissingTmuxBeforeSessionRow(t *testing.T) {
-	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
-		t.Skip("Windows and Linux use native PTY host, not tmux")
-	}
-	t.Setenv("AO_TMUX_BINARY", "")
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
-	rt := &fakeRuntime{}
-	ws := &fakeWorkspace{}
-	lookPath := func(name string) (string, error) {
-		if filepath.Base(name) == "tmux" {
-			return "", fmt.Errorf("exec: %q: not found", name)
-		}
-		return "/bin/true", nil
-	}
-	m := New(Deps{Runtime: rt, Agents: fakeAgents{}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
-
-	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
-	if !errors.Is(err, ports.ErrRuntimePrerequisite) || !strings.Contains(err.Error(), "tmux required") {
-		t.Fatalf("err = %v, want missing tmux prerequisite", err)
-	}
-	if len(st.sessions) != 0 {
-		t.Fatalf("no session row should be created before runtime prerequisites pass, got %d", len(st.sessions))
-	}
-	if ws.lastCfg.SessionID != "" || ws.destroyed != 0 {
-		t.Fatal("workspace must not be created when tmux is missing")
-	}
-	if rt.created != 0 {
-		t.Fatal("runtime must not be created when tmux is missing")
-	}
-}
-
-func TestValidateRuntimePrerequisites_AllowsConfiguredBundledTmux(t *testing.T) {
-	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
-		t.Skip("Windows and Linux use native PTY host, not tmux")
-	}
-	bundled := filepath.Join(t.TempDir(), "resources", "tmux", "bin", "tmux")
-	t.Setenv("AO_TMUX_BINARY", bundled)
-	m := &Manager{
-		executable: func() (string, error) { return "", errors.New("unexpected executable lookup") },
-		lookPath: func(name string) (string, error) {
-			if name == bundled {
-				return bundled, nil
-			}
-			return "", fmt.Errorf("exec: %q: not found", name)
-		},
-	}
-	if err := m.validateRuntimePrerequisites(); err != nil {
-		t.Fatalf("validateRuntimePrerequisites() = %v, want configured bundled tmux accepted", err)
-	}
-}
-
-// A daemon started by launchd, cron, or a minimal-env shell inherits a PATH
-// without Homebrew's bin directory; the spawn must still find Homebrew tmux.
-func TestSpawn_FindsHomebrewTmuxMissingFromDaemonPATH(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("only macOS gates spawns on tmux")
-	}
-	t.Setenv("AO_TMUX_BINARY", "")
-	const homebrewTmux = "/opt/homebrew/bin/tmux"
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
-	rt := &fakeRuntime{}
-	ws := &fakeWorkspace{}
-	lookPath := func(name string) (string, error) {
-		if name == homebrewTmux {
-			return homebrewTmux, nil
-		}
-		if filepath.Base(name) == "tmux" {
-			return "", fmt.Errorf("exec: %q: not found", name)
-		}
-		return "/bin/true", nil
-	}
-	m := New(Deps{Runtime: rt, Agents: fakeAgents{}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
-
-	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker}); err != nil {
-		t.Fatalf("Spawn() = %v, want Homebrew tmux accepted", err)
-	}
-	if rt.created != 1 {
-		t.Fatalf("runtime.Create calls = %d, want 1", rt.created)
 	}
 }
 
@@ -11260,7 +11124,7 @@ func TestRetireForReplacementWorkspaceProjectCapturesAndReleasesEveryRepo(t *tes
 
 func TestRetireForReplacementWorkspaceProjectRuntimeDestroyFailureKeepsRepoInventory(t *testing.T) {
 	m, st, rt, ws := newLifecycleManager()
-	rt.destroyErr = errors.New("tmux transient")
+	rt.destroyErr = errors.New("destroy transient")
 	ws.stashRef = "refs/ao/preserved/mer-orch"
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repos/mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
 	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{
@@ -11401,7 +11265,7 @@ func TestRetireForReplacementForceDestroyFailureTerminatesSession(t *testing.T) 
 
 func TestRetireForReplacementRuntimeDestroyFailureBlocksWorkspaceRelease(t *testing.T) {
 	m, st, rt, ws := newLifecycleManager()
-	rt.destroyErr = errors.New("tmux transient")
+	rt.destroyErr = errors.New("destroy transient")
 	ws.stashRef = "refs/ao/preserved/mer-orch"
 	st.sessions["mer-orch"] = domain.SessionRecord{
 		ID:        "mer-orch",
@@ -12784,7 +12648,7 @@ func TestReconcile_AdoptAcrossDaemonRestart(t *testing.T) {
 	}
 }
 
-func TestReconcileReap_TerminatedButAliveTmuxDestroyed(t *testing.T) {
+func TestReconcileReap_TerminatedButAliveRuntimeDestroyed(t *testing.T) {
 	st := newFakeStore()
 	rt := &fakeRuntime{aliveByHandle: map[string]bool{"t1": true}}
 	ws := &fakeWorkspace{}
@@ -12805,7 +12669,7 @@ func TestReconcileReap_TerminatedButAliveTmuxDestroyed(t *testing.T) {
 	}
 }
 
-func TestReconcileReap_TerminatedAndDeadTmuxLeftAlone(t *testing.T) {
+func TestReconcileReap_TerminatedAndDeadRuntimeLeftAlone(t *testing.T) {
 	st := newFakeStore()
 	rt := &fakeRuntime{aliveByHandle: map[string]bool{}} // t2 not alive
 	ws := &fakeWorkspace{}
@@ -14590,7 +14454,7 @@ func TestAOSkillPointerDesktopHostKeepsDesktopGuide(t *testing.T) {
 }
 
 func TestResumeAgent_RuntimeFailureNamesRelaunchStep(t *testing.T) {
-	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime, restartErr: errors.New("respawn failed")}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	m, _, _ := newExitedResumeManager(t, runtime, agent)

@@ -1140,7 +1140,7 @@ function reviewerPreviewLines(session: WorkspaceSession | undefined): string[] {
 // PageUp/PageDown for these (see XtermTerminal's paneScrollsByKeyboard).
 // kilocode and MiMo Code share opencode's TUI lineage; grok also uses a
 // full-screen keyboard-scroll TUI, so all scroll the same way. Muse Code uses
-// the normal terminal buffer instead and must keep the SGR -> tmux scroll path.
+// the normal terminal buffer instead and must keep the SGR scroll path.
 const KEYBOARD_SCROLL_PROVIDERS = new Set(["opencode", "opencode-v2", "kilocode", "grok", "mimo-code"]);
 
 // Whether the given provider's TUI is one of the keyboard-scroll agents above.

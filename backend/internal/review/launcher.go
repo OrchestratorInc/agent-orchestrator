@@ -163,8 +163,7 @@ type ReviewerChatController interface {
 const reviewerChatHandlePrefix = "review-chat:"
 
 // reviewerRuntime is the runtime surface the launcher needs: create a pane,
-// inject a message into a running pane, and probe liveness. The tmux runtime
-// satisfies it.
+// inject a message into a running pane, and probe liveness.
 type reviewerRuntime interface {
 	Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error)
 	Destroy(ctx context.Context, handle ports.RuntimeHandle) error
@@ -640,7 +639,6 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		if resolveErr != nil {
 			return LaunchResult{}, errors.Errorf("resolve Orchestrator executable: %w", resolveErr)
 		}
-		env[sessionmanager.EnvSupervisedProcess] = "1"
 		supervisorArgv := []string{executable, "agent-process", "supervise", "--session", handleID}
 		if reviewID := strings.TrimSpace(spec.ReviewSessionID); reviewID != "" {
 			supervisorArgv = append(supervisorArgv, "--activity-review", reviewID)
@@ -1147,12 +1145,7 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 // the raw ring's completed lines; runtimes without a rendered view fall back
 // to raw output.
 func (l *agentLauncher) readinessOutput(ctx context.Context, handle ports.RuntimeHandle, lines int, rendered, requireRendered bool) (string, error) {
-	if requireRendered {
-		if reader, ok := l.runtime.(ports.StyledTerminalViewportReader); ok {
-			return reader.GetStyledViewport(ctx, handle, lines)
-		}
-	}
-	if rendered {
+	if rendered || requireRendered {
 		if reader, ok := l.runtime.(ports.StyledTerminalOutputReader); ok {
 			output, err := reader.GetStyledOutput(ctx, handle, lines)
 			if !errors.Is(err, ports.ErrStyledTerminalOutputUnavailable) {

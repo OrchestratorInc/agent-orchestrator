@@ -13,7 +13,7 @@ import (
 func TestVersionMoveRecoversAcrossManagerRecreation(t *testing.T) {
 	ctx := context.Background()
 	rt := &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{
-		aliveByHandle: map[string]bool{"tmux-mer-1": true},
+		aliveByHandle: map[string]bool{"pane-mer-1": true},
 		fencedResult:  ports.FencedProbeResult{Liveness: ports.FencedDead},
 	}}}
 	agent := refreshTestAgent{supervisedLaunchAgent{launchArgvAgent{argv: []string{"pi", "--session", "agent-x"}}}}
@@ -36,7 +36,7 @@ func TestVersionMoveRecoversAcrossManagerRecreation(t *testing.T) {
 		t.Fatalf("failure not established: restarts=%d record=%+v", rt.restarted, failed)
 	}
 	newRT := &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{
-		aliveByHandle: map[string]bool{"tmux-mer-1": true},
+		aliveByHandle: map[string]bool{"pane-mer-1": true},
 	}}}
 	after, _, _ := newExitedResumeManager(t, newRT, agent)
 	after.store = store
@@ -54,7 +54,7 @@ func TestVersionMoveRecoversAcrossManagerRecreation(t *testing.T) {
 }
 
 func TestVersionMoveRecoveryRequiresDurableIntent(t *testing.T) {
-	rt := &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}}
+	rt := &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"pi", "--session", "agent-x"}}}
 	mgr, base, _ := newExitedResumeManager(t, rt, agent)
 	mgr.store = &versionRecoveryStore{refreshTestStore: &refreshTestStore{fakeStore: base}}
@@ -70,7 +70,7 @@ func TestVersionMoveRecoveryRequiresDurableIntent(t *testing.T) {
 }
 
 func TestVersionMoveJournalFailureLeavesSourceRunning(t *testing.T) {
-	rt := &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}}}
+	rt := &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}}}
 	agent := refreshTestAgent{supervisedLaunchAgent{launchArgvAgent{argv: []string{"pi", "--session", "agent-x"}}}}
 	mgr, base, _ := newExitedResumeManager(t, rt, agent)
 	journalErr := errors.New("journal unavailable")
@@ -95,7 +95,7 @@ func TestVersionMoveRecoversStopBeforeReplacement(t *testing.T) {
 	for _, stage := range []string{domain.VersionMoveStopping, domain.VersionMoveStarting, "stale stopping snapshot"} {
 		t.Run(stage, func(t *testing.T) {
 			ctx := context.Background()
-			rt := &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}}
+			rt := &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}}
 			agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"pi", "--session", "agent-x"}}}
 			before, base, _ := newExitedResumeManager(t, rt, agent)
 			rec := base.sessions["mer-1"]
