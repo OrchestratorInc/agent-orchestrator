@@ -1109,8 +1109,8 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	configVersion, hasConfigVersion := s.catalogConfigFingerprint(ctx, request)
 	version := s.discoverer.CatalogFingerprint(ctx, request)
 	inputsChanged := hasCached && cached.BinaryVersion != version
-	// Read before a refresh clears RetryAt below: an early refresh confirms nothing.
-	retryDue := !s.now().Before(cached.RetryAt)
+	// Read before a refresh clears RetryAt below: an early or interrupted refresh confirms nothing.
+	retryDue := cached.RefreshState != "refreshing" && !s.now().Before(cached.RetryAt)
 	explicitlyInvalidated := hasCached && (cached.RefreshState == "queued" || cached.RefreshState == "refreshing")
 	if hasCached && mode == modelLoadCached && cached.BinaryVersion == version {
 		// A command-backed catalog can drift without the binary or its config

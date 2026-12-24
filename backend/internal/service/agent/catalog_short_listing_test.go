@@ -295,3 +295,23 @@ func TestAgyAccountChangeAcceptsShortListing(t *testing.T) {
 		t.Fatalf("catalog = %v stale=%v, want the new account's listing", modelIDs(got), got.Stale)
 	}
 }
+
+func TestAgyInterruptedRefreshDoesNotConfirmShortListing(t *testing.T) {
+	svc, discoverer, _ := newShortListingService(t, "agy")
+	discoverer.then(scriptedListing{ids: []string{"gemini-pro"}})
+	refreshModels(t, svc, "agy")
+	cached, ok, err := svc.cachedCatalog(context.Background(), "agy", "")
+	if err != nil || !ok {
+		t.Fatalf("cached catalog: ok=%v err=%v", ok, err)
+	}
+	if err := svc.persistCatalogState(context.Background(), cached, true, "refreshing", "", time.Time{}, cached.Generation+1); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.RevalidateModels(context.Background(), "agy", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(modelIDs(got), fullAgyListing) || got.RetryAt == nil {
+		t.Fatalf("catalog = %v retryAt=%v, want the last good catalog kept with a retry", modelIDs(got), got.RetryAt)
+	}
+}
