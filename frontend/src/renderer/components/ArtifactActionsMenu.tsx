@@ -2,7 +2,6 @@ import { issueArtifactType } from "../../shared/github-issue-artifact";
 import { GitHubIssueArtifactDialog } from "./GitHubIssueArtifactDialog";
 import { artifactContentUrl } from "../lib/artifact-content-url";
 import { fetchWithIdleTimeout, MAX_READ_ARTIFACT_BYTES, readLimitedBody } from "../../shared/limited-body";
-import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -269,7 +268,7 @@ export function ArtifactActionsMenu({
 		try {
 			await send({ name: fileName, bytes: await readBytes() });
 		} catch (error) {
-			if (error instanceof AoError && error.code === "ARTIFACT_TOO_LARGE") {
+			if (error instanceof Error && error.message.includes("Artifact is too large")) {
 				setCopyError(t("artifacts.tooLargeToTransfer", { size: MAX_READ_ARTIFACT_BYTES / (1024 * 1024) }));
 				return;
 			}
