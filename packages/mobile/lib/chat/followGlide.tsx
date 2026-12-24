@@ -17,7 +17,7 @@ import Animated, {
 } from "react-native-reanimated";
 import type { CardGlide } from "./cardGlide";
 import type { SentRoomLift } from "./sentRoomLift";
-import { glideStep, retarget, withinEnd } from "./timelineScroll";
+import { contentEnd, GLIDE_WAIT_MS, glideStep, withinEnd } from "./timelineScroll";
 
 type ChatScrollProps = ComponentProps<typeof KeyboardChatScrollView>;
 type ScrollHost = Animated.ScrollView;
@@ -69,8 +69,8 @@ export type FollowGlide = {
 	position: SharedValue<number>;
 	/** Whether a finger is on the list, on the UI thread. */
 	touching: SharedValue<boolean>;
-	/** Glides to `target`, the end of content `height` tall; one already under way takes the new target without starting over. */
-	glideTo(target: number, height: number, reach: number): void;
+	/** Glides to the end of content `height` tall (see `contentEnd`); one already under way takes the new end without starting over. */
+	glideTo(height: number, shown: number, top: number, reach: number): void;
 	/** The list was put at `offset` by something else (an instant scroll of ours, a drag that came to rest). */
 	place(offset: number): void;
 	stop(): void;
@@ -94,8 +94,8 @@ export type FollowGlide = {
 export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardTook: () => void): FollowGlide {
 	const scrollRef = useAnimatedRef<ScrollHost>();
 	const target = useSharedValue(0);
-	// How tall the content was when `target` was measured.
-	const measured = useSharedValue(0);
+	const shown = useSharedValue(0);
+	const top = useSharedValue(0);
 	// How tall the list last said its content is.
 	const tall = useSharedValue(0);
 	// Where the glide has put the list, or where the list was last seen while no glide ran.
@@ -105,6 +105,7 @@ export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardT
 	const stepping = useSharedValue(false);
 	const touching = useSharedValue(false);
 	const reach = useSharedValue(0);
+	const waited = useSharedValue(0);
 	// Bumped by every glide asked for, so a glide that came to rest cannot stop the frames of a newer one.
 	const ticket = useSharedValue(0);
 	const parked = useSharedValue(true);
@@ -122,15 +123,18 @@ export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardT
 		if (!gliding.value || touching.value) return park(false);
 		// keyboard-controller moves the list with the keys; follow again once they stop.
 		if (keyboardMoving.value) return park(true);
-		const next = glideStep(position.value, target.value, frame.timeSincePreviousFrame ?? 16, reach.value);
+		const elapsed = frame.timeSincePreviousFrame ?? 16;
+		const next = glideStep(position.value, target.value, elapsed, reach.value);
 		if (next === position.value) return park(false);
 		stepping.value = true;
 		scrollTo(scrollRef, 0, next, false);
 		// That scroll said how tall the content really is.
-		const allowed = Platform.OS === "ios" ? withinEnd(position.value, next, retarget(target.value, measured.value, tall.value)) : next;
+		const allowed = Platform.OS === "ios" ? withinEnd(position.value, next, contentEnd(tall.value, shown.value, top.value)) : next;
 		if (allowed !== next) scrollTo(scrollRef, 0, allowed, false);
 		stepping.value = false;
+		waited.value = allowed === position.value ? waited.value + elapsed : 0;
 		position.value = allowed;
+		if (waited.value > GLIDE_WAIT_MS) park(false);
 	}, false);
 	function handOff(endedTicket: number, toKeyboard: boolean) {
 		if (endedTicket !== asked.current) return;
@@ -151,8 +155,7 @@ export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardT
 		if (!gliding.value) position.value = event.contentOffset.y;
 		else if (Platform.OS === "ios" && !stepping.value) {
 			position.value = event.contentOffset.y;
-			target.value = retarget(target.value, measured.value, event.contentSize.height);
-			measured.value = event.contentSize.height;
+			target.value = contentEnd(event.contentSize.height, shown.value, top.value);
 		}
 	}, SCROLL_EVENTS as unknown as string[]) as unknown as { workletEventHandler?: { registerForEvents(tag: number): void; unregisterFromEvents(tag: number): void } };
 	useEffect(() => scrollRef.observe((tag) => {
@@ -176,12 +179,14 @@ export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardT
 		position,
 		touching,
 		commitStyle,
-		glideTo(next: number, height: number, distance: number) {
+		glideTo(height: number, fits: number, rest: number, distance: number) {
 			asked.current += 1;
 			ticket.value = asked.current;
 			parked.value = false;
-			target.value = next;
-			measured.value = height;
+			target.value = contentEnd(height, fits, rest);
+			shown.value = fits;
+			top.value = rest;
+			waited.value = 0;
 			reach.value = distance;
 			gliding.value = true;
 			frames.setActive(true);
@@ -196,7 +201,7 @@ export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardT
 		active() {
 			return gliding.value;
 		},
-	}), [commitStyle, frames, gliding, measured, parked, position, reach, scrollRef, target, ticket, touching]);
+	}), [commitStyle, frames, gliding, parked, position, reach, scrollRef, shown, target, ticket, top, touching, waited]);
 }
 
 /**

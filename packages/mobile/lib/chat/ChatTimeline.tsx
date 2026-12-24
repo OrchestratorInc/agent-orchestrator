@@ -86,7 +86,7 @@ import { InlineMessageEditor, type MessageEditDraft } from "./InlineMessageEdito
 import { useFlagValue, type Flag } from "./flag";
 import { JumpToLatest } from "./JumpToLatest";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
-import { atTail, beforeOlderRowsMounted, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, OLDER_LANDING_STALE_MS, type OlderLanding, personSettles, releaseAfterLanding, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
+import { atTail, beforeOlderRowsMounted, contentEnd, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, OLDER_LANDING_STALE_MS, type OlderLanding, personSettles, releaseAfterLanding, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
 import { createNativeFollow, watchedRef } from "./nativeFollow";
 import { ChatScroll } from "../../modules/chat-scroll";
 import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
@@ -715,10 +715,7 @@ function Timeline({
 	const rowState = useMemo(() => ({ openWorked, edits, editDraft, roomKey, room, roomItem, sentAt }), [editDraft, edits, openWorked, room, roomItem, roomKey, sentAt]);
 	const jumpViewPosition = 0.18;
 	// Where the native scrollToEnd lands: past its content inset, the keyboard's and the typed lines' room.
-	const endOffset = () => {
-		const overflow = contentHeight.current - (viewportHeight.current - scrollInset.current);
-		return Platform.OS === "ios" && underHeader > 0 ? Math.max(overflow, -underHeader) : Math.max(overflow, 0);
-	};
+	const endOffset = () => contentEnd(contentHeight.current, viewportHeight.current - scrollInset.current, restingTop);
 	// A glide needs the chat's own scroll view, a list that has opened and settled, and motion.
 	const glides = () => keyboardOffset !== undefined && follow.settled && !reduceMotion && viewportHeight.current > 0;
 	// The native follow starts once the list has opened, and glides when this one would: once settled, not under Reduce Motion or without the chat's scroll view.
@@ -743,7 +740,7 @@ function Timeline({
 	const scrollToLatest = (requestedAnimated: boolean, native = false) => {
 		const animated = requestedAnimated && !reduceMotion;
 		if (animated && !native && glides()) {
-			glide.glideTo(endOffset(), contentHeight.current, viewportHeight.current);
+			glide.glideTo(contentHeight.current, viewportHeight.current - scrollInset.current, restingTop, viewportHeight.current);
 			return;
 		}
 		glide.stop();
@@ -824,7 +821,7 @@ function Timeline({
 			follow.native.catchUp();
 			return;
 		}
-		if (glides()) glide.glideTo(endOffset(), contentHeight.current, viewportHeight.current);
+		if (glides()) glide.glideTo(contentHeight.current, viewportHeight.current - scrollInset.current, restingTop, viewportHeight.current);
 		else scrollToLatest(false);
 	};
 	// The follow to the newest message that output and measuring rows ask for.

@@ -135,6 +135,8 @@ export function openingRow(count: number, window: number): number {
 export const GLIDE_TAU_MS = 140;
 /** The fastest a glide moves, in points per millisecond, so a long one starts gently. */
 export const GLIDE_MAX_SPEED = 3;
+/** How long a glide at the end of the content waits for more: JS can hear of a new line before iOS draws it. */
+export const GLIDE_WAIT_MS = 250;
 /** The slowest, so its last few points do not crawl. */
 const GLIDE_MIN_SPEED = 0.2;
 
@@ -156,15 +158,14 @@ export function glideStep(from: number, to: number, elapsedMs: number, reach = 0
 }
 
 /**
- * Where a glide under way is heading once the content is `height` tall, having
- * been asked for `target` when it was `measured`. iOS moves the list itself to
- * hold its place as rows above resize or an older page lands (see
- * `visibleContentAnchor`). JS may have asked for the new end before or after
- * that, so this goes by the height, not by how far the list was moved.
+ * Where a list rests at the end of content `height` tall: `shown` is how much of
+ * it fits on screen, and `top` where the list rests when all of it fits. A glide
+ * works this out again as iOS moves the list to hold its place (see
+ * `visibleContentAnchor`), which JS can hear of before or after.
  */
-export function retarget(target: number, measured: number, height: number): number {
+export function contentEnd(height: number, shown: number, top: number): number {
 	"worklet";
-	return target + height - measured;
+	return Math.max(height - shown, top);
 }
 
 /**
