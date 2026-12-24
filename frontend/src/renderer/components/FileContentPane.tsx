@@ -103,6 +103,7 @@ export function FileContentPane({
 	initialRequestKey = 0,
 	commitSha,
 	onDirtyChange,
+	onEdit,
 	onSaveReady,
 	onInitialLineConsumed,
 	onContentReady,
@@ -131,6 +132,7 @@ export function FileContentPane({
 	initialRequestKey?: number;
 	commitSha?: string;
 	onDirtyChange?: (dirty: boolean) => void;
+	onEdit?: () => void;
 	onSaveReady?: (save: SaveFileEdit | null) => void;
 	onInitialLineConsumed?: (requestKey: number) => void;
 	onContentReady?: () => void;
@@ -288,6 +290,7 @@ export function FileContentPane({
 		setEditing(initialEditing && source.kind !== "snapshot" && source.kind !== "local");
 		setDraft("");
 		setDraftFingerprint("");
+		setConflict(undefined);
 		setSaveError("");
 	}, [commitSha, hostId, initialEditing, initialMode, initialRequestKey, path, rememberDisplayMode, scope, sessionId, source, uiSessionId,displayModePath]);
 	const selectMode = (next: FileViewMode) => {
@@ -467,7 +470,8 @@ export function FileContentPane({
 	if (query.isPending) {
 		return <PanelMessage>{t("files.loadingDiff")}</PanelMessage>;
 	}
-	if (query.error) {
+	const cloudSessionAsleep = ["SESSION_PAUSED", "WORKER_UNAVAILABLE"].includes(apiErrorCode(query.error?.cause) ?? "");
+	if (query.error && !(cloudSessionAsleep && query.data)) {
 		return (
 			<PanelMessage action={retryAction}>
 				{query.error.message || t("files.error.loadFile")}
@@ -513,7 +517,7 @@ export function FileContentPane({
 			) : null}
 			<CompleteFileView active={active} annotationRange={annotationRange} annotationReady={annotationReady}
 				annotation={newerLiveText ? { ...annotation, begin: () => {} } : annotation}
-				detail={editing ? { ...displayDetail, content: draft } : displayDetail}
+				detail={editing && draftFingerprint ? { ...displayDetail, content: draft } : displayDetail}
 				editing={editing && effectiveMode === "file"}
 				revealLine={initialLine ? { line: initialLine, requestKey: initialRequestKey } : undefined}
 				onEditChange={setDraft}
@@ -537,12 +541,17 @@ export function FileContentPane({
 		: canRenderMermaid(path, detail) ? <div className="p-3"><MermaidBlock code={detail.content} /></div>
 		: <SvgFileView content={detail.content} notes={source.kind === "artifact" && source.savedVersion === undefined} path={path} />;
 	const beginEditing = () => {
+		if (onEdit) {
+			onEdit();
+			return;
+		}
 		setMode("file");
 		if (source.kind !== "memory") {
 			cancelFileAnnotations(annotation, (target) => target.surface !== "review" && target.path === detail.path);
 		}
 		setDraft(detail.content);
 		setDraftFingerprint(detail.fileFingerprint ?? "");
+		setConflict(undefined);
 		setSaveError("");
 		setEditing(true);
 	};

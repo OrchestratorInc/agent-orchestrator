@@ -241,7 +241,7 @@ function SessionFileExplorerContent({
 		setSelectedPath(path);
 		setFilesChangedOnly(uiKey, false);
 	};
-	const openPreviewInCenter = (mode: FileViewMode) => {
+	const openPreviewInCenter = (mode: FileViewMode, editing = false) => {
 		if (!selectedPath || !onOpenFile) return;
 		onToggleMaximized?.(false);
 		onOpenFile(selectedPath, {
@@ -249,9 +249,11 @@ function SessionFileExplorerContent({
 			source: previewRequest?.source ?? source,
 			previousPath: previewRequest?.previousPath ?? selectedPreviousPath,
 			mode,
-			editing: false,
+			editing,
 		});
 	};
+	// Only a center tab asks before unsaved Cloud text is dropped.
+	const editsInCenter = Boolean(onOpenFile && cloudHostOrg(hostId));
 
 	const treeSelectedPath = selectedPath;
 	const selectedPreviousPath = filesData?.files.find((file) => file.path === selectedPath)?.previousPath;
@@ -478,8 +480,12 @@ function SessionFileExplorerContent({
 				// files in place and has no "open diff in center" action.
 				canOpenInCenter={Boolean(onOpenFile) && !isMaximized}
 				onOpenFile={(path, options) => {
-					if (isMaximized) openInMaximizedPreview(path, options);
-					else onOpenFile?.(path, options);
+					if (isMaximized && !(editsInCenter && options?.editing)) {
+						openInMaximizedPreview(path, options);
+						return;
+					}
+					if (isMaximized) onToggleMaximized?.(false);
+					onOpenFile?.(path, options);
 				}}
 				onIncludeCommitsBetween={review.includeCommitsBetween}
 				onShowAllCommits={review.showAllCommits}
@@ -664,7 +670,7 @@ function SessionFileExplorerContent({
 				<ResizablePanelGroup className="min-h-0 flex-1" inert={emptyOverlay}>
 					<ResizablePanel defaultSize="74%" minSize="40%">
 						<ContentScrollArea>
-							<FileContentPane onOpenInCenter={onOpenFile && selectedPath ? openPreviewInCenter : undefined} annotation={annotation} commitSha={previewRequest?.commitSha} hostId={hostId} initialEditing={previewRequest?.editing ?? false} initialMode={previewRequest?.mode} initialRequestKey={previewRequest?.key ?? 0} nothingToSelect={treeShown && treeEmpty} path={selectedPath} previousPath={selectedPreviousPath} scope={previewRequest?.scope} sessionId={sessionId} source={previewRequest?.source ?? source} split={split} toolbar="compact" />
+							<FileContentPane onEdit={editsInCenter ? () => openPreviewInCenter("file", true) : undefined} onOpenInCenter={onOpenFile && selectedPath ? openPreviewInCenter : undefined} annotation={annotation} commitSha={previewRequest?.commitSha} hostId={hostId} initialEditing={previewRequest?.editing ?? false} initialMode={previewRequest?.mode} initialRequestKey={previewRequest?.key ?? 0} nothingToSelect={treeShown && treeEmpty} path={selectedPath} previousPath={selectedPreviousPath} scope={previewRequest?.scope} sessionId={sessionId} source={previewRequest?.source ?? source} split={split} toolbar="compact" />
 						</ContentScrollArea>
 					</ResizablePanel>
 					{treeShown ? (

@@ -34,7 +34,7 @@ vi.mock("../lib/host-clients", () => ({
 		throw new Error(`Host ${hostId} is not connected`);
 	},
 	clientForSessionHost: (hostId?: string) => {
-		if (!hostId) return { GET: getMock, POST: postMock };
+		if (!hostId || hostId === "cloud:org-1") return { GET: getMock, POST: postMock };
 		if (hostId === "host-a") return { GET: hostAGetMock };
 		if (hostId === "host-b") return { GET: hostBGetMock };
 		throw new Error(`Host ${hostId} is not connected`);
@@ -551,6 +551,16 @@ describe("SessionFileExplorer", () => {
 		expect(pane).toHaveAttribute("data-editing", "true");
 		expect(pane).toHaveAttribute("data-mode", "file");
 		expect(onOpenFile).not.toHaveBeenCalled();
+	});
+
+	it("edits a Cloud file in a center tab when maximized, since only a tab asks before unsaved text is dropped", async () => {
+		const onOpenFile = vi.fn();
+		const onToggleMaximized = vi.fn();
+		renderWithQuery(<SessionFileExplorer hostId="cloud:org-1" isMaximized onOpenFile={onOpenFile} onToggleMaximized={onToggleMaximized} sessionId="sess-cloud-edit-maximized" />);
+
+		await userEvent.click(await screen.findByRole("button", { name: "Edit src/App.tsx" }));
+		expect(onToggleMaximized).toHaveBeenCalledWith(false);
+		expect(onOpenFile).toHaveBeenCalledWith("src/App.tsx", { editing: true, mode: "file" });
 	});
 
 	it("drops the open-diff-in-center action from the maximized review", async () => {

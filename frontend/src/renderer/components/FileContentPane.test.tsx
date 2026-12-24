@@ -9,7 +9,7 @@ import { FileContentPane } from "./FileContentPane";
 import type { FileAnnotationModel } from "./WorkspaceDiffView";
 import { TooltipProvider } from "./ui/tooltip";
 
-const { artifactEventsMock, getMock, putMock, subscribeMock, highlightReadyMock } = vi.hoisted(() => ({ artifactEventsMock: vi.fn((_sessionId: string, _client: QueryClient) => vi.fn()), getMock: vi.fn(), putMock: vi.fn(), subscribeMock: vi.fn((_sessionId: string, _client: QueryClient, _hostId?: string) => vi.fn()), highlightReadyMock: vi.fn(() => true) }));
+const { artifactEventsMock, editorTexts, getMock, putMock, subscribeMock, highlightReadyMock } = vi.hoisted(() => ({ artifactEventsMock: vi.fn((_sessionId: string, _client: QueryClient) => vi.fn()), editorTexts: [] as string[], getMock: vi.fn(), putMock: vi.fn(), subscribeMock: vi.fn((_sessionId: string, _client: QueryClient, _hostId?: string) => vi.fn()), highlightReadyMock: vi.fn(() => true) }));
 
 vi.mock("../lib/artifact-file-events", () => ({ subscribeArtifactFileChanges: artifactEventsMock }));
 vi.mock("../lib/workspace-file-events", () => ({ subscribeWorkspaceFileChanges: subscribeMock }));
@@ -34,7 +34,7 @@ vi.mock("../lib/cloud-cp/daemon-client", () => ({
 }));
 
 vi.mock("./ReadOnlyFileView", () => ({
-	ReadOnlyFileView: ({ detail, side, editing, onEditChange, annotationReady }: { annotationReady?: boolean; side?: string; detail: { content: string; path: string; imageMediaType?: string }; editing?: boolean; onEditChange?: (content: string) => void }) => detail.imageMediaType ? (
+	ReadOnlyFileView: ({ detail, side, editing, onEditChange, annotationReady }: { annotationReady?: boolean; side?: string; detail: { content: string; path: string; imageMediaType?: string }; editing?: boolean; onEditChange?: (content: string) => void }) => (editing && editorTexts.push(detail.content), detail.imageMediaType) ? (
 		<img alt={detail.path} src="/api/v1/sessions/sess-1/workspace/file/blob" />
 	) : editing ? (
 		<textarea
@@ -753,6 +753,33 @@ describe("FileContentPane", () => {
 		));
 		expect(screen.queryByRole("textbox", { name: "Edit src/App.tsx" })).not.toBeInTheDocument();
 		expect(screen.queryByTestId("unsaved-file-indicator")).not.toBeInTheDocument();
+	});
+
+	it("opens the editor with the file's text when the edit started before it loaded", async () => {
+		editorTexts.length = 0;
+		getMock.mockResolvedValue({ data: {
+			sessionId: "sess-1", path: "a.ts", status: "modified", additions: 1, deletions: 0, size: 8, binary: false, deleted: false, editable: true,
+			content: "original", contentTruncated: false, diff: "", diffTruncated: false, workspaceVersion: "v1", fileFingerprint: "file-1",
+		} });
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} initialEditing initialMode="file" path="a.ts" sessionId="sess-1" split={false} />);
+		await screen.findByRole("textbox", { name: "Edit a.ts" });
+		expect(new Set(editorTexts)).toEqual(new Set(["original"]));
+	});
+
+	it("keeps an open Cloud file and its edit when the session is paused", async () => {
+		const detail = {
+			sessionId: "sess-1", path: "a.ts", status: "modified", additions: 1, deletions: 0, size: 8, binary: false, deleted: false, editable: true,
+			content: "original", contentTruncated: false, diff: "", diffTruncated: false, workspaceVersion: "v1", fileFingerprint: "file-1",
+		};
+		getMock.mockResolvedValue({ data: detail });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={client}><TooltipProvider><FileContentPane annotation={noopAnnotation()} hostId="cloud:org-1" initialMode="file" path="a.ts" sessionId="sess-1" split={false} /></TooltipProvider></QueryClientProvider>);
+		await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
+		fireEvent.change(screen.getByRole("textbox", { name: "Edit a.ts" }), { target: { value: "mine" } });
+		getMock.mockResolvedValue({ error: { code: "SESSION_PAUSED", message: "paused" } });
+		await act(() => client.invalidateQueries());
+		expect(client.getQueryCache().getAll().some((query) => query.state.status === "error")).toBe(true);
+		expect(screen.getByRole("textbox", { name: "Edit a.ts" })).toHaveValue("mine");
 	});
 
 	it("asks before a Cloud save overwrites a newer version of the file", async () => {
