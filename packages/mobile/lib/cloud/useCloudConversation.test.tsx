@@ -11,7 +11,7 @@ import { DELETE_UNCONFIRMED, QUEUED_STEER_STALE_MS, STEER_UNCONFIRMED } from "./
 import { CloudError } from "./errors";
 import { isAbortError } from "../request";
 import type { CloudChatEventsPage, CloudClientEvent, CloudSession } from "./types";
-import { cloudDraftKey, forgetHeldSends, forgetUnansweredSend } from "./unansweredSend";
+import { cloudDraftKey, forgetUnansweredSend } from "./unansweredSend";
 import { SETTINGS_SHARE_RETRY_MS, useCloudConversation, type CloudConversation } from "./useCloudConversation";
 
 const storage = vi.hoisted(() => ({
@@ -92,7 +92,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	close(); vi.unstubAllGlobals(); vi.useRealTimers();
-	forgetHeldSends();
+	forgetCloudAccountCaches();
 	storage.getItem = async () => null;
 	storage.setItem = async () => undefined;
 	storage.removeItem = async () => undefined;
@@ -1177,7 +1177,8 @@ describe("a message whose answer is lost", () => {
 		expect(await send("fix it")).toMatchObject({ status: 0 });
 		vi.useRealTimers();
 		close();
-		forgetHeldSends();
+		// Drops what is held in memory, as closing the app does.
+		forgetCloudAccountCaches();
 		await open(client);
 		await settle();
 		vi.useFakeTimers();
@@ -1227,6 +1228,21 @@ describe("a message whose answer is lost", () => {
 		expect(await send("fix it")).toMatchObject({ status: 0 });
 		await send("fix it");
 		expect(new Set(ids()).size).toBe(1);
+	});
+
+	it("keeps its id when a later try is refused, as the first may have arrived", async () => {
+		const { sendMessage, ids } = await setup();
+		sendMessage.mockRejectedValueOnce(lost()).mockRejectedValueOnce(new CloudError("Slow down", { status: 429, code: "RATE_LIMITED" }));
+		expect(await send("fix it")).toMatchObject({ status: 429 });
+		await send("fix it");
+		expect(new Set(ids()).size).toBe(1);
+	});
+
+	it("does not go again under another account", async () => {
+		const { sendMessage, ids } = await setup();
+		sendMessage.mockImplementationOnce(async () => { forgetCloudAccountCaches(); throw lost(); });
+		expect(await send("fix it")).toMatchObject({ code: "no_token" });
+		expect(ids()).toHaveLength(1);
 	});
 
 	it("does not go again once the phone slept past the window", async () => {

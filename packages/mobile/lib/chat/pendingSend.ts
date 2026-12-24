@@ -62,6 +62,11 @@ export function afterDraftWrites(key: string, write: () => Promise<void>): Promi
 	return next;
 }
 
+/** Resolves once the draft writes under way are done. */
+export async function draftWritesDone(): Promise<void> {
+	await Promise.allSettled(draftWrites.values());
+}
+
 export async function readPendingSend(key: string): Promise<PendingSendRecord | null> {
 	const raw = await AsyncStorage.getItem(key);
 	if (!raw) return null;

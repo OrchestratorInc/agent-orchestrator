@@ -17,7 +17,7 @@ import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
 import { ALREADY_DELIVERED, DELETE_UNCONFIRMED, nextQueuedSteerDeadline, QUEUED_STEER_STALE_MS, queuedDeleteOutcome, queuedDeleteRefusal, queuedSteerOutcome, queuedSteerRefusal, STEER_UNCONFIRMED } from "./queuedMessages";
 import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
 import { cloudTurnSettings, withSessionEffort } from "./turnEffort";
-import { answerLost, cloudDraftKey, forgetUnansweredSend, keepUnansweredSend, readUnansweredSend, sendUntilAnswered } from "./unansweredSend";
+import { cloudDraftKey, forgetUnansweredSend, keepUnansweredSend, readUnansweredSend, sendUntilAnswered, watchAccount } from "./unansweredSend";
 import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEvent, CloudSession, CloudSessionChatSettings, CloudSessionLive } from "./types";
 
 // Chat events arrive over the session's event stream as they are committed.
@@ -742,15 +742,15 @@ export function useCloudConversation(input: {
 	const draftKey = cloudDraftKey(sessionId);
 	const post = useCallback(async (text: string, files: string | undefined, request: (id: string) => Promise<unknown>) => {
 		const { signal } = checkoutAbort.current;
+		const accountChanged = watchAccount();
 		const earlier = await readUnansweredSend(draftKey);
 		const sent = earlier && earlier.text === text && earlier.files === files ? earlier : { id: client.newKey(), text, ...(files ? { files } : {}) };
 		await keepUnansweredSend(draftKey, sent);
 		try {
-			await sendUntilAnswered(() => request(sent.id), signal);
+			await sendUntilAnswered(() => request(sent.id), signal, accountChanged);
 		} catch (cause) {
-			if (!answerLost(cause)) await forgetUnansweredSend(draftKey, sent.id);
 			// Its draft comes back, though one typed and cleared meanwhile dropped this.
-			else if (!signal.aborted) await keepUnansweredSend(draftKey, sent);
+			if (!accountChanged()) await keepUnansweredSend(draftKey, sent);
 			throw cause;
 		}
 		return sent.id;

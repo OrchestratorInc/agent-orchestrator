@@ -7,6 +7,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
 } }));
 
 const { readComposerAttachments, updateComposerAttachments } = await import("../chat/composerAttachments");
+const { afterDraftWrites } = await import("../chat/pendingSend");
 const { forgetCloudDrafts } = await import("./drafts");
 
 const image = { id: "a", kind: "resource" as const, name: "notes.md", bytes: 1, resource: { uri: "file:///notes.md", mimeType: "text/markdown", name: "notes.md" } };
@@ -21,6 +22,8 @@ it("forgets Orchestrator Cloud's unsent drafts and attachments, and no machine's
 	storage.set("ao.other", "kept");
 	updateComposerAttachments("orchestrator-cloud.cloud.s1", () => ({ items: [image] }));
 	updateComposerAttachments("mac.s1", () => ({ items: [image] }));
+	const late = "ao.chat.draft.orchestrator-cloud.cloud.s2";
+	void afterDraftWrites(late, async () => { await new Promise((resolve) => setTimeout(resolve, 5)); storage.set(late, "still being written"); });
 
 	await forgetCloudDrafts();
 

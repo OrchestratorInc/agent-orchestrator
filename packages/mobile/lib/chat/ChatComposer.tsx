@@ -619,11 +619,18 @@ function Composer({
 		draftTimer.current = setTimeout(() => {
 			const value = encodeResponseDraft(text, quotes, pickedReferences.current);
 			void afterDraftWrites(draftKey, () => value ? AsyncStorage.setItem(draftKey, value) : AsyncStorage.removeItem(draftKey)).catch(() => {});
-			// Cleared by hand: the same words typed later are a new message.
-			if (cloud && !value && !attachments.length && heldSinceSend.current) void forgetUnansweredSend(draftKey);
 		}, 250);
 		return () => { if (draftTimer.current) clearTimeout(draftTimer.current); };
-	}, [draftKey, draftLoaded, text, quotes, cloud, attachments.length]);
+	}, [draftKey, draftLoaded, text, quotes]);
+	// A Cloud draft cleared by hand: the same words or files later are a new message.
+	const heldDraft = useRef(false);
+	useEffect(() => {
+		if (text || quotes.length || attachments.length) heldDraft.current = true;
+		else if (cloud && draftKey && heldDraft.current && !sendsInFlight.has(draftKey)) {
+			heldDraft.current = false;
+			void forgetUnansweredSend(draftKey);
+		}
+	}, [cloud, draftKey, text, quotes, attachments]);
 	useEffect(() => {
 		if (resumedSwitch) keepUltracode.current(resumedSwitch.ultracode);
 	}, [resumedSwitch]);

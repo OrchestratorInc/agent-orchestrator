@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { afterDraftWrites, LOST_SEND_RESEND_DELAYS_MS, LOST_SEND_RESEND_WINDOW_MS } from "../chat/pendingSend";
-import { CloudError, isCloudError } from "./errors";
+import { forgetOnCloudAccountChange } from "./accountCaches";
+import { CloudAuthError, CloudError, isCloudError } from "./errors";
 import { CLOUD_HOST_ID } from "./mapping";
 
 /**
@@ -8,7 +9,8 @@ import { CLOUD_HOST_ID } from "./mapping";
  * (the Idempotency-Key), so one whose answer was lost goes again under the same
  * id and arrives once. It is kept with the composer's draft, on the phone's
  * storage too: while that draft stands, sending it again is still that message.
- * The composer forgets it once the send is acknowledged or the draft is cleared.
+ * The composer forgets it once the send is acknowledged or the draft is cleared;
+ * a refusal does not, as an earlier try may have arrived.
  */
 export type UnansweredSend = {
 	id: string;
@@ -49,20 +51,28 @@ export async function forgetUnansweredSend(draftKey: string, id?: string): Promi
 	await afterDraftWrites(storageKey(draftKey), () => AsyncStorage.removeItem(storageKey(draftKey))).catch(() => {});
 }
 
-/** Drops what is held in memory for every session (signing out; storage goes with the drafts). */
-export function forgetHeldSends(): void {
+let accountChanges = 0;
+forgetOnCloudAccountChange(() => {
+	accountChanges++;
 	held.clear();
+});
+
+/** Tells, from now on, whether the account has changed: a send started under one must not go out under the next. */
+export function watchAccount(): () => boolean {
+	const at = accountChanges;
+	return () => accountChanges !== at;
 }
 
 /** Whether Cloud may have taken a send that failed with `cause`: no answer, one that didn't read, or a gateway's. Its own refusal is final. */
-export function answerLost(cause: unknown): boolean {
+function answerLost(cause: unknown): boolean {
 	return !(cause instanceof CloudError) || cause.status === 0 || (cause.status >= 500 && !cause.code);
 }
 
-/** Makes `request` until Cloud answers it, `signal` aborts, or the paired chat's resend window passes. */
-export async function sendUntilAnswered(request: () => Promise<unknown>, signal: AbortSignal): Promise<void> {
+/** Makes `request` until Cloud answers it, `signal` aborts, the account changes, or the paired chat's resend window passes. */
+export async function sendUntilAnswered(request: () => Promise<unknown>, signal: AbortSignal, accountChanged: () => boolean): Promise<void> {
 	const startedAt = Date.now();
 	for (let tries = 0; ; tries++) {
+		if (accountChanged()) throw new CloudAuthError("Sign in to Orchestrator Cloud first.", { status: 401, code: "no_token" });
 		try {
 			await request();
 			return;

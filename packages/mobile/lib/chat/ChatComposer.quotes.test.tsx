@@ -57,6 +57,7 @@ vi.mock("./PRChip", () => ({ PRChipContent: "PRChipContent", prChipAccessibility
 import { ChatComposer } from "./ChatComposer";
 import { CLOUD_HOST_ID } from "../cloud/mapping";
 import { cloudDraftKey, keepUnansweredSend, readUnansweredSend } from "../cloud/unansweredSend";
+import { updateComposerAttachments } from "./composerAttachments";
 import { ComposerGlass } from "./composer-glass";
 import { decodeResponseDraft, encodeResponseDraft } from "./responseQuotes";
 import { useMobileConversation } from "./useConversation";
@@ -506,5 +507,13 @@ it("forgets a Cloud send without an answer once its draft is cleared by hand", a
 	await type("fix it");
 	expect(await readUnansweredSend(draftKey)).toEqual(unanswered);
 	await type("");
+	expect(await readUnansweredSend(draftKey)).toBeUndefined();
+
+	await keepUnansweredSend(draftKey, unanswered);
+	const file = { id: "f", kind: "resource" as const, name: "notes.md", bytes: 1, resource: { uri: "file:///notes.md", mimeType: "text/markdown", name: "notes.md" } };
+	const attach = (items: typeof file[]) => act(async () => { updateComposerAttachments(`${CLOUD_HOST_ID}.cloud.s1`, () => ({ items })); });
+	await attach([file]);
+	expect(await readUnansweredSend(draftKey)).toEqual(unanswered);
+	await attach([]);
 	expect(await readUnansweredSend(draftKey)).toBeUndefined();
 });
