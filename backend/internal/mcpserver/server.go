@@ -61,16 +61,22 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, vers
 	return newServer(daemon, SessionConfigFromEnv(), version).serve(ctx, in, out)
 }
 
-// ServeRender answers MCP messages with html_render as the only tool, for a
-// host with no desktop app to check a page and no catalog or canvas to offer:
-// an AO Cloud worker, whose daemon stand-in publishes through its control
-// plane. The tool, its arguments and its answers are html_render's here.
-func ServeRender(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, version string) error {
+// ServeRender answers MCP messages with html_render (when render is set) and
+// ask_user (when ask is set) as the only tools, for a host with no desktop app
+// to check a page and no catalog or canvas to offer: an AO Cloud worker, whose
+// daemon stand-in answers through its control plane. The tools, their
+// arguments and their answers are the daemon's here.
+func ServeRender(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, version string, render, ask bool) error {
 	s := &server{daemon: daemon, cfg: SessionConfigFromEnv()}
 	s.mcp = mcp.NewServer(&mcp.Implementation{Name: "ao", Version: version}, &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
-	s.mcp.AddTool(hostedRenderTool, s.callHTMLRender)
+	if render {
+		s.mcp.AddTool(hostedRenderTool, s.callHTMLRender)
+	}
+	if ask {
+		s.mcp.AddTool(askUserTool, s.callAskUser)
+	}
 	return s.serve(ctx, in, out)
 }
 
@@ -89,10 +95,12 @@ func newServer(daemon Daemon, cfg SessionConfig, version string) *server {
 		s.mcp.AddTool(htmlPreviewTool, s.callHTMLPreview)
 		s.mcp.AddTool(htmlRenderTool, s.callHTMLRender)
 		s.mcp.AddTool(mediaPostTool, s.callMediaPost)
+		if s.cfg.callerSession() != "" && strings.TrimSpace(s.cfg.SideConversationID) == "" {
+			s.mcp.AddTool(askUserTool, s.callAskUser)
+		}
 		if strings.TrimSpace(s.cfg.BrowserCapability) != "" {
 			mcp.AddTool(s.mcp, browserTool, s.callBrowser)
 		}
-		s.addBrowserRunTool()
 	}
 	s.addCatalogTools()
 	s.addCanvasTools()
@@ -116,9 +124,7 @@ func newServer(daemon Daemon, cfg SessionConfig, version string) *server {
 }
 
 func (s *server) reportedToolName(name string) string {
-	if IsFixedTool(name) &&
-		(s.cfg.Canvas || !isCanvasTool(name)) &&
-		(s.browserRunAvailable() || name != browserRunToolName) {
+	if IsFixedTool(name) && (s.cfg.Canvas || !isCanvasTool(name)) {
 		return name
 	}
 	s.cuaMu.Lock()
@@ -131,12 +137,12 @@ func (s *server) reportedToolName(name string) string {
 
 // IsFixedTool reports whether name is one of the MCP server's built-in tools.
 func IsFixedTool(name string) bool {
-	return name == browserTool.Name || name == browserRunToolName || name == htmlPreviewTool.Name || name == htmlRenderTool.Name || name == mediaPostTool.Name || isCatalogTool(name) || isCanvasTool(name)
+	return name == browserTool.Name || name == htmlPreviewTool.Name || name == htmlRenderTool.Name || name == mediaPostTool.Name || name == askUserTool.Name || isCatalogTool(name) || isCanvasTool(name)
 }
 
 // needsCuaTools reports whether a request may need the computer-use tools:
-// a tools/list, or a tools/call of a tool that is not an HTML, browser,
-// catalog or canvas tool.
+// a tools/list, or a tools/call of a tool that is not an HTML, catalog or
+// canvas tool.
 func needsCuaTools(method string, req mcp.Request) bool {
 	switch method {
 	case "tools/list":

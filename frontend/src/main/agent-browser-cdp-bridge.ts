@@ -3,16 +3,27 @@ import { WebSocket, WebSocketServer, type RawData } from "ws";
 
 const MAX_CDP_COMMAND_BYTES = 1 << 20;
 
-import type {
-	AgentBrowserDebugger,
-	AgentBrowserTarget,
-	AgentBrowserTargetProvider,
-} from "./browser-host/engine-contract";
+export type AgentBrowserDebugger = {
+	attach(protocolVersion?: string): void;
+	detach(): void;
+	isAttached(): boolean;
+	sendCommand(method: string, commandParams?: Record<string, unknown>, sessionId?: string): Promise<unknown>;
+	on(event: "message" | "detach", listener: (...args: unknown[]) => void): unknown;
+	off?(event: "message" | "detach", listener: (...args: unknown[]) => void): unknown;
+};
 
-export type {
-	AgentBrowserDebugger,
-	AgentBrowserTarget,
-	AgentBrowserTargetProvider,
+export type AgentBrowserTarget = {
+	id: string;
+	url: string;
+	title: string;
+	debugger: AgentBrowserDebugger;
+};
+
+export type AgentBrowserTargetProvider = {
+	listTargets(): AgentBrowserTarget[];
+	createTarget(url: string): Promise<AgentBrowserTarget>;
+	activateTarget(targetId: string): Promise<void> | void;
+	closeTarget(targetId: string): Promise<void> | void;
 };
 
 type CDPRequest = {

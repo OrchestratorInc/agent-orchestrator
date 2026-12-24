@@ -3,7 +3,6 @@
 // (package.json test script) because it only auto-discovers vite.config.*.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import path from "node:path";
 import { defineConfig } from "vitest/config";
 import type { Plugin } from "vite";
 import { fileURLToPath, URL } from "node:url";
@@ -11,15 +10,12 @@ import { TanStackRouterVite } from "@tanstack/router-plugin/vite";
 import babel from "@rolldown/plugin-babel";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { resolveBrowserEngineAliases } from "./scripts/resolve-browser-engine.mjs";
 import { ARTIFACT_SNAPSHOT_SCHEME } from "./src/shared/artifact-snapshot";
 import { LOCAL_FILE_SCHEME } from "./src/shared/local-file";
 import { DEFAULT_POSTHOG_HOST } from "./src/shared/posthog-config";
 import { parseTeamsFlag } from "./src/shared/teams-flag";
 import { devApiProxy } from "./vite.dev-api";
 import { sentrySourceMaps } from "./vite.sentry";
-
-const FRONTEND_ROOT = path.dirname(fileURLToPath(import.meta.url));
 
 // Read once, when the renderer is built or served: a value that is neither
 // "on" nor "off" stops here instead of shipping a build that guessed.
@@ -59,6 +55,7 @@ const POSTHOG_ORIGINS = (() => {
 })();
 
 function gitValue(args: string[], fallback: string): string {
+	if (process.env.VITEST) return fallback;
 	try {
 		const value = execFileSync("git", args, {
 			cwd: fileURLToPath(new URL("../", import.meta.url)),
@@ -71,23 +68,11 @@ function gitValue(args: string[], fallback: string): string {
 	}
 }
 
-function gitIsDirty(): boolean {
-	try {
-		return execFileSync("git", ["status", "--porcelain", "--untracked-files=all"], {
-			cwd: fileURLToPath(new URL("../", import.meta.url)),
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "ignore"],
-		}).trim().length > 0;
-	} catch {
-		return false;
-	}
-}
-
 const DEV_BUILD_INFO = {
 	branch: gitValue(["branch", "--show-current"], "main"),
 	commit: gitValue(["rev-parse", "--short", "HEAD"], "unknown"),
 	worktree: gitValue(["rev-parse", "--show-toplevel"], "unknown"),
-	isDirty: gitIsDirty(),
+	isDirty: Boolean(gitValue(["status", "--porcelain", "--untracked-files=all"], "")),
 };
 
 // Cloud terminals attach over a ticketed wss:// dialed directly from the
@@ -353,7 +338,6 @@ export default defineConfig({
 	resolve: {
 		alias: {
 			"@": fileURLToPath(new URL("./src/renderer", import.meta.url)),
-			...resolveBrowserEngineAliases(FRONTEND_ROOT),
 			"@aoagents/product-ui": fileURLToPath(
 				new URL("../packages/product-ui/src/index.ts", import.meta.url),
 			),

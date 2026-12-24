@@ -5,21 +5,13 @@ package browser
 import (
 	"context"
 	"log/slog"
-	"math"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
-)
-
-const (
-	minRunTimeoutMS  = 1
-	maxRunTimeoutMS  = 120_000
-	maxRunTitleChars = 200
 )
 
 var actions = map[string]struct{}{
@@ -30,7 +22,7 @@ var actions = map[string]struct{}{
 	"network-status": {}, "network-list": {}, "network-stop": {}, "network-clear": {},
 	"console": {}, "errors": {}, "frame": {}, "dialog": {},
 	"devtools-open": {}, "devtools-close": {}, "target": {}, "profile": {},
-	"fill-secret": {}, "login": {}, "run": {},
+	"fill-secret": {}, "login": {},
 }
 
 type sessionReader interface {
@@ -62,9 +54,6 @@ type Service struct {
 
 	remote RemoteBrowser
 	lender Lender
-	// handoffs, when set, makes a waiting browser_run handoff a notification.
-	handoffs   HandoffNotifier
-	handoffLog *slog.Logger
 }
 
 // New creates a browser service.
@@ -151,8 +140,7 @@ func (s *Service) Execute(
 		return result, action, err
 	}
 	if mac, on := s.lent(); on {
-		// "run" needs this machine's project and artifact folder.
-		if _, ok := credentialActions[action]; ok || action == "run" {
+		if _, ok := credentialActions[action]; ok {
 			return browserruntime.Result{}, action, browserruntime.CommandError{Code: "LEND_ACTION_REFUSED", Message: action + " can't run while " + mac + " lends its browser."}
 		}
 		result, err := s.lender.Execute(ctx, sessionID, action, args)
@@ -172,49 +160,12 @@ func (s *Service) Execute(
 			nil,
 		)
 	}
-	if action == "run" && target == TargetChrome && args["handoff"] != nil {
-		return browserruntime.Result{}, action, apierr.Invalid(
-			"BROWSER_HANDOFF_CHROME_UNSUPPORTED",
-			"Handing the browser over works in the Orchestrator Browser panel only; in Chrome mode ask the user in chat",
-			nil,
-		)
-	}
-	if action == "run" && target == TargetChrome {
-		return browserruntime.Result{}, action, apierr.Invalid(
-			"BROWSER_REPL_CHROME_UNSUPPORTED",
-			"browser_run works only in the Orchestrator Browser panel; use ao browser batch or single commands in Chrome mode, or switch back with ao browser target panel",
-			nil,
-		)
-	}
 	if target == TargetChrome {
 		// Chrome mode acts with the user's real identity; keep an audit line
 		// per command (never arguments, which can hold typed text).
 		s.log.Info("browser chrome command", "session", sessionID, "action", action)
 	}
 	rt := s.runtimeFor(target)
-	if action == "run" {
-		if status := rt.Status(); status.Connected && status.ProtocolVersion > 0 && status.ProtocolVersion < browserruntime.ProtocolVersion {
-			return browserruntime.Result{}, action, apierr.Unavailable(
-				"BROWSER_RUNTIME_UPGRADE_REQUIRED",
-				"Update or restart Orchestrator desktop to use ao browser run",
-			)
-		}
-		validated, err := validateAndStampRunArgs(session, args)
-		if err != nil {
-			return browserruntime.Result{}, action, err
-		}
-		if _, handoff := validated["handoff"]; handoff {
-			defer s.notifyHandoff(session)()
-		}
-		result, err := rt.Execute(ctx, sessionID, action, validated)
-		if errors.Is(err, browserruntime.ErrProtocolUpgradeRequired) {
-			return browserruntime.Result{}, action, apierr.Unavailable(
-				"BROWSER_RUNTIME_UPGRADE_REQUIRED",
-				"Update or restart Orchestrator desktop to use ao browser run",
-			)
-		}
-		return result, action, err
-	}
 	if _, ok := credentialActions[action]; ok {
 		stamped, final, err := s.credentialPreflight(ctx, session, rt, action, args)
 		if err != nil || final != nil {
@@ -259,24 +210,6 @@ func (s *Service) target(sessionID domain.SessionID, args map[string]interface{}
 
 type sessionDestroyer interface {
 	DestroySession(ctx context.Context, sessionID domain.SessionID) error
-}
-
-type sessionCanceller interface {
-	CancelSession(sessionID domain.SessionID) int
-}
-
-// CancelSession cancels any in-flight browser commands for sessionID across
-// both the panel runtime and the Chrome extension runtime when attached.
-func (s *Service) CancelSession(sessionID domain.SessionID) {
-	if s == nil || sessionID == "" {
-		return
-	}
-	if canceller, ok := s.runtime.(sessionCanceller); ok {
-		canceller.CancelSession(sessionID)
-	}
-	if canceller, ok := s.chrome.(sessionCanceller); ok {
-		canceller.CancelSession(sessionID)
-	}
 }
 
 type forceSessionDestroyer interface {
@@ -341,89 +274,4 @@ func (s *Service) authorizedSession(ctx context.Context, sessionID domain.Sessio
 		return domain.Session{}, apierr.Forbidden("BROWSER_CAPABILITY_INVALID", "Browser capability is invalid")
 	}
 	return session, nil
-}
-
-// validateAndStampRunArgs checks a "run" command's arguments and stamps the
-// daemon-owned scopes the runtime trusts: project and artifact dir
-// (caller-supplied values are dropped).
-func validateAndStampRunArgs(session domain.Session, args map[string]interface{}) (map[string]interface{}, error) {
-	reset := false
-	if rawReset, ok := args["reset"]; ok && rawReset != nil {
-		b, ok := rawReset.(bool)
-		if !ok {
-			return nil, apierr.Invalid("INVALID_ARGUMENT", "reset must be a boolean", nil)
-		}
-		reset = b
-	}
-	code := ""
-	if rawCode, ok := args["code"]; ok && rawCode != nil {
-		s, ok := rawCode.(string)
-		if !ok {
-			return nil, apierr.Invalid("INVALID_ARGUMENT", "code must be a string", nil)
-		}
-		code = s
-	}
-	handoff, hasHandoff, err := validateHandoff(args)
-	if err != nil {
-		return nil, err
-	}
-	if !hasHandoff && !reset && strings.TrimSpace(code) == "" {
-		return nil, apierr.Invalid("INVALID_ARGUMENT", "code is required unless reset is true or handoff is set", nil)
-	}
-	stamped := make(map[string]interface{}, len(args)+2)
-	for key, value := range args {
-		switch key {
-		case "_projectId", "projectId", "_artifactDir", "artifactDir", "title", "handoff":
-			continue
-		}
-		stamped[key] = value
-	}
-	if hasHandoff {
-		stamped["handoff"] = handoff
-	}
-	if rawTitle, ok := args["title"]; ok && rawTitle != nil {
-		s, ok := rawTitle.(string)
-		if !ok {
-			return nil, apierr.Invalid("INVALID_ARGUMENT", "title must be a string", nil)
-		}
-		trimmed := strings.TrimSpace(s)
-		if utf8.RuneCountInString(trimmed) > maxRunTitleChars {
-			return nil, apierr.Invalid("INVALID_ARGUMENT", "title must be at most 200 characters", nil)
-		}
-		if trimmed != "" {
-			stamped["title"] = trimmed
-		}
-	}
-	if rawTimeout, ok := args["timeoutMs"]; ok && rawTimeout != nil {
-		ms, valid := parseRunTimeoutMS(rawTimeout)
-		if !valid || ms < minRunTimeoutMS || ms > maxRunTimeoutMS {
-			return nil, apierr.Invalid("INVALID_ARGUMENT", "timeoutMs must be between 1 and 120000 milliseconds", nil)
-		}
-		stamped["timeoutMs"] = ms
-	}
-	// Authoritative session scopes: never trust caller-supplied projectId or artifactDir.
-	stamped["_projectId"] = string(session.ProjectID)
-	if artifactDir := strings.TrimSpace(session.Metadata.ArtifactDir); artifactDir != "" {
-		stamped["_artifactDir"] = artifactDir
-	}
-	return stamped, nil
-}
-
-func parseRunTimeoutMS(value interface{}) (int, bool) {
-	switch v := value.(type) {
-	case int:
-		return v, true
-	case int64:
-		if v < math.MinInt || v > math.MaxInt {
-			return 0, false
-		}
-		return int(v), true
-	case float64:
-		if math.IsNaN(v) || math.IsInf(v, 0) || math.Trunc(v) != v {
-			return 0, false
-		}
-		return int(v), true
-	default:
-		return 0, false
-	}
 }

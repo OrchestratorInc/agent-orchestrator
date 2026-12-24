@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ type claudeInChromeStatus struct {
 	progress func() domain.ClaudeInChromeProgress
 	projects func(context.Context) ([]domain.ProjectRecord, error)
 	signIn   func(context.Context) domain.ClaudeInChromeSignIn
+	goos     string
 }
 
 // ClaudeInChromeStatus reports the choice, what it gives a chat, whether
@@ -45,11 +47,12 @@ func (s claudeInChromeStatus) ClaudeInChromeStatus(ctx context.Context) (domain.
 		SignIn:        s.signIn(ctx),
 		Progress:      s.progress(),
 	}
+	goos := cmp.Or(s.goos, runtime.GOOS)
 	for _, project := range projects {
 		if !project.ArchivedAt.IsZero() {
 			continue
 		}
-		value, set := envValueFold(project.Config.Env, claudeInChromeSwitch)
+		value, set := claudecodeagent.ClaudeInChromeEnvValue(project.Config.Env, goos)
 		if !set || strings.TrimSpace(value) == "" {
 			continue
 		}
@@ -66,15 +69,6 @@ func (s claudeInChromeStatus) ClaudeInChromeStatus(ctx context.Context) (domain.
 		return cmp.Or(cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.ProjectID, b.ProjectID))
 	})
 	return status, nil
-}
-
-func envValueFold(env map[string]string, name string) (string, bool) {
-	for key, value := range env {
-		if strings.EqualFold(key, name) {
-			return value, true
-		}
-	}
-	return "", false
 }
 
 // claudeSignIn reads how Claude Code is signed in from its cached auth check.

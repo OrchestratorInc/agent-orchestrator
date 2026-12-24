@@ -54,7 +54,6 @@ import {
   actionPostconditionSatisfiedBeforeDispatch,
   observeActionPostcondition,
 } from "./postconditions";
-import type { ReplSessionManager } from "./repl-sessions";
 import {
   assertPanelPainted,
   emulateAgentFocus,
@@ -65,7 +64,6 @@ import {
 
 export type AgentCommandContext = {
   options: BrowserViewHostOptions;
-  replSessions: ReplSessionManager;
   sessionTeardowns: Map<string, number>;
   viewIdsBySessionId: Map<string, string>;
   getSession: (viewId: string) => BrowserSessionEntry | undefined;
@@ -86,14 +84,7 @@ export type AgentCommandContext = {
     active: boolean,
     commandId: string,
     phase: "started" | "finished",
-    targetTabId?: string,
     reveal?: boolean,
-  ) => void;
-  updateAgentBrowserActivityTab: (
-    session: BrowserSessionEntry,
-    tabId: string | undefined,
-    action?: string,
-    commandId?: string,
   ) => void;
   openUserTab: (session: BrowserSessionEntry, url?: string, preview?: boolean, forAgent?: boolean) => Promise<BrowserTabsState>;
   openTab: (
@@ -121,7 +112,7 @@ export type AgentCommandContext = {
     session: BrowserSessionEntry,
     entry: BrowserEntry,
   ) => Promise<void>;
-  agentBrowserTargets: (session: BrowserSessionEntry, creation?: "agent" | "show", nativeSignal?: AbortSignal) => AgentBrowserTargetProvider;
+  agentBrowserTargets: (session: BrowserSessionEntry) => AgentBrowserTargetProvider;
   devtoolsAction: (
     session: BrowserSessionEntry,
     operation: BrowserDevToolsInput["operation"],
@@ -136,7 +127,6 @@ export type AgentCommandContext = {
 export function createAgentCommandExecutor(ctx: AgentCommandContext) {
   const {
     options,
-    replSessions,
     sessionTeardowns,
     viewIdsBySessionId,
     getSession,
@@ -146,7 +136,6 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     agentProfileResult,
     ensureSessionReady,
     setAgentBrowserActivity,
-    updateAgentBrowserActivityTab,
     openUserTab,
     openTab,
     activateTab,
@@ -171,7 +160,6 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
   if (action === "__destroy-session") {
     sessionTeardowns.set(sessionId, (sessionTeardowns.get(sessionId) ?? 0) + 1);
     const viewId = viewIdsBySessionId.get(sessionId);
-    await replSessions.dispose(sessionId);
     const session = viewId ? getSession(viewId) : undefined;
     const retain = Boolean(
       args.force !== true &&
@@ -249,8 +237,6 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
           ? normalizeAgentBrowserURL(args.url)
           : undefined;
         await openUserTab(session, url, false, true);
-        session.agentTargetTabId = session.activeTabId;
-        updateAgentBrowserActivityTab(session, session.agentTargetTabId, action, commandId);
         return agentTabResult(agentEntry(session), true);
       }
       await openTab(session, undefined, true);
@@ -258,13 +244,8 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     // Set once, for this command: the agent's tab closed since its last
     // command, so it now acts on the tab in front.
     bindAgentTarget(session);
-    updateAgentBrowserActivityTab(session, session.agentTargetTabId, action, commandId);
     if (rawArgv) {
       const argv = rawArgv;
-      const runtime = options.agentBrowserRuntime;
-      if (!runtime?.runRaw)
-        throw browserError("BROWSER_AUTOMATION_UNAVAILABLE", "Browser automation runtime is unavailable");
-      const runRaw = runtime.runRaw.bind(runtime);
       return queueNativeOperation(
         session,
         async () => {
@@ -280,7 +261,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
             session.nativeFrameScoped = true;
             session.snapshotDeltaBaseline = undefined;
           }
-          const result = await runRaw(sessionId, argv, agentBrowserTargets(session), signal);
+          const result = await options.agentBrowserRuntime!.runRaw(sessionId, argv, agentBrowserTargets(session), signal);
           if (argv[0] === "frame" && argv[1] === "main") {
             session.nativeFrameScoped = false;
           }
@@ -369,12 +350,15 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
           // The tab agent-browser creates for the agent's `tab new` is
           // the agent's: createTarget opens it behind the person's tab unless
           // `showTab` explicitly asks to bring it to the front.
+          if (nativeAction === "tab-new") {
+            session.agentOpeningTab = showTab ? "show" : "background";
+          }
           try {
             result = await options.agentBrowserRuntime!.runAction(
               sessionId,
               nativeAction,
               nativeArgs,
-              agentBrowserTargets(session, nativeAction !== "tab-new" ? undefined : showTab ? "show" : "agent", nativeSignal),
+              agentBrowserTargets(session),
               nativeSignal,
             );
           } catch (error) {
@@ -392,6 +376,8 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
               );
             }
             throw error;
+          } finally {
+            session.agentOpeningTab = undefined;
           }
           if (
             nativeAction === "tab-select" &&
@@ -403,7 +389,6 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
             // person has in front unless explicitly asked to show it.
             if (requestedEntry && requestedEntry.agentTab === undefined) {
               session.agentTargetTabId = nativeArgs.tabId;
-              updateAgentBrowserActivityTab(session, nativeArgs.tabId, action, commandId);
               if (showTab && session.activeTabId !== nativeArgs.tabId) {
                 activateTab(session, nativeArgs.tabId, true);
               }
@@ -446,15 +431,6 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
       );
     };
     switch (action) {
-      case "run":
-        return replSessions.run(
-          session,
-          args,
-          signal,
-          () => {
-            reportedRetarget = true;
-          },
-        );
       case "open": {
         const url = stringArg(
           args,
@@ -480,33 +456,18 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
       }
       case "snapshot": {
         const interactive = Boolean(args.interactive);
-        const selector =
-          typeof args.selector === "string" && args.selector.trim()
-            ? args.selector.trim()
-            : undefined;
-        const ref =
-          typeof args.ref === "string" && args.ref.trim()
-            ? args.ref.trim()
-            : undefined;
-        const scopeArgs = {
-          ...(selector ? { selector } : {}),
-          ...(ref ? { ref } : {}),
-        };
         if (args.delta === true) {
           const tabId = agentTargetId(session);
           const baseline = session.snapshotDeltaBaseline;
           const current =
             baseline &&
             baseline.tabId === tabId &&
-            baseline.interactive === interactive &&
-            (baseline.selector ?? "") === (selector ?? "") &&
-            (baseline.ref ?? "") === (ref ?? "")
+            baseline.interactive === interactive
               ? baseline
               : undefined;
           const request = async (full: boolean) => {
             const result = await runNative(action, {
               interactive,
-              ...scopeArgs,
               delta: true,
               ...(full ? { full: true } : {}),
             });
@@ -537,12 +498,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
           session.snapshotDeltaBaseline =
             agentTargetId(session) === tabId &&
             session.snapshotDeltaBaseline === baseline
-              ? {
-                  tabId,
-                  interactive,
-                  ...scopeArgs,
-                  revision: response.delta.revision,
-                }
+              ? { tabId, interactive, revision: response.delta.revision }
               : undefined;
           return {
             ...response.delta,
@@ -551,7 +507,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
           };
         }
         session.snapshotDeltaBaseline = undefined;
-        const result = await runNative(action, { interactive, ...scopeArgs });
+        const result = await runNative(action, { interactive });
         if (typeof result.snapshot !== "string") {
           throw browserError(
             "BROWSER_AUTOMATION_INVALID_OUTPUT",
@@ -889,10 +845,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
         // The agent closed its own tab: its next command takes the tab in
         // front without reporting `retargeted` (that means the person
         // closed it).
-        if (session.agentTargetTabId === tabId) {
-          session.agentTargetTabId = undefined;
-          updateAgentBrowserActivityTab(session, undefined, action, commandId);
-        }
+        if (session.agentTargetTabId === tabId) session.agentTargetTabId = undefined;
         return { closedTabId: tabId, ...agentTabsResult(session) };
       }
       case "scroll":
@@ -1136,7 +1089,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
       ? filler.scrubLive(sessionId, vaultDocumentKey(shown), vaultCdp(shown), result)
       : filler.scrub(sessionId, result);
   } finally {
-    setAgentBrowserActivity(session, activity, false, commandId, "finished", undefined, revealOnFinish);
+    setAgentBrowserActivity(session, activity, false, commandId, "finished", revealOnFinish);
   }
   };
 }

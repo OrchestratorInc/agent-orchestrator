@@ -26,12 +26,9 @@ import (
 
 const (
 	// ProtocolVersion identifies the daemon-to-Electron browser bridge contract.
-	// v3 adds broker-issued ping frames answered by pong; v4 adds the
-	// "run" command; v2 peers (desktop builds older than the heartbeat) are
-	// still accepted and simply not probed.
-	ProtocolVersion = 4
-	// minLivenessProtocolVersion is the oldest protocol that answers ping frames.
-	minLivenessProtocolVersion = 3
+	// v3 adds broker-issued ping frames answered by pong; v2 peers (desktop
+	// builds older than the heartbeat) are still accepted and simply not probed.
+	ProtocolVersion = 3
 	// minSupportedProtocolVersion is the oldest hello the broker accepts, so a
 	// freshly built daemon keeps working against a not-yet-upgraded desktop app.
 	minSupportedProtocolVersion = 2
@@ -78,10 +75,6 @@ var ErrReconnecting = errors.New("browser runtime is reconnecting")
 // answering liveness pings.
 var ErrUnresponsive = errors.New("browser runtime is unresponsive")
 
-// ErrProtocolUpgradeRequired indicates that the connected desktop runtime speaks
-// an older wire protocol without the requested action ("run" needs v4).
-var ErrProtocolUpgradeRequired = errors.New("browser runtime protocol upgrade required")
-
 // livenessConfig tunes the broker heartbeat. A runtime whose desktop process
 // wedged (busy event loop, system sleep, wedged network stack) keeps its
 // socket open but stops answering pings, so the stall check — not the socket
@@ -103,9 +96,6 @@ type Status struct {
 	// hello, for example the AO Chrome extension and its version.
 	Client        string
 	ClientVersion string
-	// ProtocolVersion is the negotiated wire protocol version of the active peer
-	// (0 when disconnected).
-	ProtocolVersion int
 	// Target is set by the session router: which browser the session uses.
 	Target string
 	// RunsOn names the lending Mac while one serves this runtime.
@@ -161,15 +151,6 @@ type pendingResult struct {
 	err   error
 }
 
-type pendingCommand struct {
-	ch        chan pendingResult
-	conn      net.Conn
-	sessionID domain.SessionID
-	action    string
-	ctx       context.Context
-	cancel    context.CancelFunc
-}
-
 // Broker owns the single active Electron runtime connection. Commands are
 // correlated by request id, so independent AO sessions may use the bridge
 // concurrently without sharing browser targets or results.
@@ -182,7 +163,7 @@ type Broker struct {
 	closeConnDone         func()
 	connGen               uint64
 	connectedAt           time.Time
-	pending               map[string]*pendingCommand
+	pending               map[string]chan pendingResult
 	pendingForceDestroys  map[domain.SessionID]struct{}
 	drainingForceDestroys bool
 	writeGate             chan struct{}
@@ -192,7 +173,6 @@ type Broker struct {
 	transport             string
 	client                string
 	clientVersion         string
-	protocolVersion       int
 	verifyPeer            func(net.Conn) error
 	exclusive             bool
 	pongAt                time.Time
@@ -215,7 +195,7 @@ func New(log *slog.Logger, token ...string) *Broker {
 	}
 	return &Broker{
 		log:                  log,
-		pending:              make(map[string]*pendingCommand),
+		pending:              make(map[string]chan pendingResult),
 		pendingForceDestroys: make(map[domain.SessionID]struct{}),
 		writeGate:            gate,
 		connectionChanged:    make(chan struct{}),
@@ -301,12 +281,11 @@ func (b *Broker) Status() Status {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return Status{
-		Connected:       b.conn != nil,
-		ConnectedAt:     b.connectedAt,
-		Transport:       b.transport,
-		Client:          b.client,
-		ClientVersion:   b.clientVersion,
-		ProtocolVersion: b.protocolVersion,
+		Connected:     b.conn != nil,
+		ConnectedAt:   b.connectedAt,
+		Transport:     b.transport,
+		Client:        b.client,
+		ClientVersion: b.clientVersion,
 	}
 }
 
@@ -314,8 +293,6 @@ func (b *Broker) Status() Status {
 func (b *Broker) Execute(ctx context.Context, sessionID domain.SessionID, action string, args map[string]interface{}) (Result, error) {
 	requestID := uuid.NewString()
 	resultCh := make(chan pendingResult, 1)
-	cmdCtx, cmdCancel := context.WithCancel(ctx)
-	defer cmdCancel()
 
 	var conn net.Conn
 	for {
@@ -326,18 +303,7 @@ func (b *Broker) Execute(ctx context.Context, sessionID domain.SessionID, action
 		}
 		b.mu.Lock()
 		if b.conn == conn {
-			if action == "run" && b.protocolVersion < ProtocolVersion {
-				b.mu.Unlock()
-				return Result{}, ErrProtocolUpgradeRequired
-			}
-			b.pending[requestID] = &pendingCommand{
-				ch:        resultCh,
-				conn:      conn,
-				sessionID: sessionID,
-				action:    action,
-				ctx:       cmdCtx,
-				cancel:    cmdCancel,
-			}
+			b.pending[requestID] = resultCh
 			b.mu.Unlock()
 			break
 		}
@@ -351,92 +317,28 @@ func (b *Broker) Execute(ctx context.Context, sessionID domain.SessionID, action
 		Action:    action,
 		Args:      args,
 	}
-	if outcome, err := b.writeFrame(cmdCtx, conn, msg); err != nil {
-		// Classify cancellation before removePending cancels cmdCtx so a
-		// transport write failure is never misreported as context.Canceled.
-		// On writePartial, writeFrame already disconnected conn (canceling
-		// cmdCtx via failPending), so rely on writeFrame's classified err.
-		canceled := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
-		cancelErr := err
-		if outcome != writePartial && cmdCtx.Err() != nil {
-			canceled = true
-			cancelErr = cmdCtx.Err()
-		}
+	if err := b.write(ctx, conn, msg); err != nil {
 		b.removePending(requestID)
-		if ctx.Err() == nil {
-			// A connection detached mid-write already answered this command.
-			select {
-			case result := <-resultCh:
-				if result.err != nil {
-					return Result{}, result.err
-				}
-			default:
-			}
-		}
-		if canceled {
-			return Result{}, cancelErr
+		if ctx.Err() != nil {
+			return Result{}, ctx.Err()
 		}
 		b.disconnect(conn, errors.Errorf("write browser command: %w", err))
 		return Result{}, ErrUnavailable
 	}
 
 	select {
+	case <-ctx.Done():
+		b.removePending(requestID)
+		cancelCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_ = b.write(cancelCtx, conn, wireMessage{Type: "cancel", RequestID: requestID})
+		cancel()
+		return Result{}, ctx.Err()
 	case result := <-resultCh:
 		if result.err != nil {
 			return Result{}, result.err
 		}
 		return Result{RequestID: requestID, Value: result.value}, nil
-	case <-cmdCtx.Done():
-		b.removePending(requestID)
-		// If resolve or failPending already buffered a terminal result before
-		// canceling cmdCtx, return that result instead of sending a cancel frame.
-		select {
-		case result := <-resultCh:
-			if result.err != nil {
-				return Result{}, result.err
-			}
-			return Result{RequestID: requestID, Value: result.value}, nil
-		default:
-		}
-		cancelCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-		// Only disconnect if writeFrame corrupted stream framing (writePartial,
-		// which writeFrame already tears down). A writeNone failure (such as
-		// writeGate contention or a zero-byte write failure) must not drop the
-		// shared desktop socket and fail other sessions' in-flight commands;
-		// genuinely dead connections are cleaned up by serveConn / runLiveness.
-		outcome, err := b.writeFrame(cancelCtx, conn, wireMessage{Type: "cancel", RequestID: requestID})
-		cancel()
-		if err != nil {
-			b.log.Warn("browser runtime cancel frame failed", "requestId", requestID, "err", err)
-			if outcome == writePartial {
-				b.disconnect(conn, errors.Errorf("write browser cancel: %w", err))
-			}
-		}
-		return Result{}, cmdCtx.Err()
 	}
-}
-
-// CancelSession cancels all active pending commands for sessionID, skipping
-// internal session teardown (__destroy-session). Cancellation runs outside b.mu
-// so no I/O or callbacks happen while the broker lock is held.
-func (b *Broker) CancelSession(sessionID domain.SessionID) int {
-	if sessionID == "" {
-		return 0
-	}
-	b.mu.Lock()
-	var cancels []context.CancelFunc
-	for requestID, cmd := range b.pending {
-		if cmd.sessionID != sessionID || cmd.action == "__destroy-session" {
-			continue
-		}
-		delete(b.pending, requestID)
-		cancels = append(cancels, cmd.cancel)
-	}
-	b.mu.Unlock()
-	for _, cancel := range cancels {
-		cancel()
-	}
-	return len(cancels)
 }
 
 // DestroySession implements sessionmanager.BrowserLifecycle. It bypasses the
@@ -641,11 +543,10 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 	b.connectedAt = time.Now().UTC()
 	b.client = hello.Client
 	b.clientVersion = hello.ClientVersion
-	b.protocolVersion = hello.Version
 	b.signalConnectionChangedLocked()
 	pending := b.takePendingLocked()
-	// v3+ runtimes are probed; v2 peers keep their connection but are never pinged.
-	if hello.Version >= minLivenessProtocolVersion {
+	// A v3 runtime is probed; v2 peers keep their connection but are never pinged.
+	if hello.Version >= ProtocolVersion {
 		b.pongAt = time.Now()
 	}
 	b.mu.Unlock()
@@ -657,12 +558,12 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 	}
 	failPending(pending, ErrUnavailable)
 	b.reportRows(conn, hello.Rows)
-	b.log.Info("browser runtime connected", "transport", b.transport, "client", hello.Client, "clientVersion", hello.ClientVersion, "protocolVersion", hello.Version)
+	b.log.Info("browser runtime connected", "transport", b.transport, "client", hello.Client, "clientVersion", hello.ClientVersion)
 	b.mu.Lock()
 	b.triggerPendingForceDestroyDrainLocked()
 	b.mu.Unlock()
 
-	if hello.Version >= minLivenessProtocolVersion {
+	if hello.Version >= ProtocolVersion {
 		go b.runLiveness(ctx, conn)
 	}
 
@@ -721,46 +622,26 @@ func (b *Broker) runLiveness(ctx context.Context, conn net.Conn) {
 			return
 		}
 		pingCtx, cancel := context.WithTimeout(ctx, time.Second)
-		outcome, err := b.writeFrame(pingCtx, conn, wireMessage{Type: "ping"})
+		err := b.write(pingCtx, conn, wireMessage{Type: "ping"})
 		cancel()
 		if err != nil {
 			b.log.Debug("browser runtime ping failed", "err", err)
-			if outcome == writePartial {
-				b.disconnect(conn, errors.Errorf("write browser ping: %w", err))
-				return
-			}
 		}
 	}
 }
 
-type writeOutcome int
-
-const (
-	writeNone writeOutcome = iota
-	writePartial
-	writeComplete
-)
-
-func (b *Broker) writeFrame(ctx context.Context, conn net.Conn, msg wireMessage) (writeOutcome, error) {
-	if err := ctx.Err(); err != nil {
-		return writeNone, err
-	}
+func (b *Broker) write(ctx context.Context, conn net.Conn, msg wireMessage) error {
 	select {
 	case <-ctx.Done():
-		return writeNone, ctx.Err()
+		return ctx.Err()
 	case <-b.writeGate:
 	}
 	defer func() { b.writeGate <- struct{}{} }()
 	b.mu.Lock()
 	if msg.Type == "command" {
-		_, queued := b.pending[msg.RequestID]
-		if b.conn != conn {
+		if _, queued := b.pending[msg.RequestID]; !queued || b.conn != conn {
 			b.mu.Unlock()
-			return writeNone, ErrUnavailable
-		}
-		if !queued { // CancelSession took it before it was sent.
-			b.mu.Unlock()
-			return writeNone, context.Canceled
+			return ErrUnavailable
 		}
 	}
 	deadline := time.Now().Add(30 * time.Second)
@@ -769,7 +650,7 @@ func (b *Broker) writeFrame(ctx context.Context, conn net.Conn, msg wireMessage)
 	}
 	if err := conn.SetWriteDeadline(deadline); err != nil {
 		b.mu.Unlock()
-		return writeNone, err
+		return err
 	}
 	b.writing = conn
 	b.mu.Unlock()
@@ -787,13 +668,11 @@ func (b *Broker) writeFrame(ctx context.Context, conn net.Conn, msg wireMessage)
 	if err == nil && len(frame)+1 > maxRuntimeFrameBytes {
 		err = errors.Errorf("browser runtime frame exceeds %d bytes", maxRuntimeFrameBytes)
 	}
-	totalWritten := 0
 	if err == nil {
 		frame = append(frame, '\n')
 		for len(frame) > 0 && err == nil {
 			var written int
 			written, err = conn.Write(frame)
-			totalWritten += written
 			if written == 0 && err == nil {
 				err = io.ErrShortWrite
 				break
@@ -801,7 +680,7 @@ func (b *Broker) writeFrame(ctx context.Context, conn net.Conn, msg wireMessage)
 			frame = frame[written:]
 		}
 	}
-	writeDone := err == nil && len(frame) == 0
+	writeComplete := err == nil && len(frame) == 0
 	if !stop() {
 		<-interruptDone
 	}
@@ -811,33 +690,21 @@ func (b *Broker) writeFrame(ctx context.Context, conn net.Conn, msg wireMessage)
 	// ctx.Err here would make the delivered command impossible to cancel —
 	// Execute would bail out of the error path without writing the cancel
 	// frame, hanging any test/client waiting to read it.
-	if writeDone {
-		return writeComplete, nil
-	}
-	outcome := writeNone
-	if totalWritten > 0 {
-		outcome = writePartial
+	if writeComplete {
+		return nil
 	}
 	// The write failed. Surface a context error when applicable rather than
 	// a raw i/o timeout. The write deadline (derived from the context
 	// deadline) and the context's own timer are independent — the write
 	// deadline can fire microseconds before the context timer, so ctx.Err()
 	// may still be nil when we reach here.
-	writeErr := err
 	if ctx.Err() != nil {
-		writeErr = ctx.Err()
-	} else if requested, ok := ctx.Deadline(); ok && !time.Now().Before(requested) {
-		writeErr = context.DeadlineExceeded
+		return ctx.Err()
 	}
-	if outcome == writePartial {
-		// Invalidate and close the corrupted connection before defer releases
-		// b.writeGate so no waiting writer can append bytes onto the partial line.
-		if b.detach(conn) {
-			b.log.Warn("browser runtime disconnected", "err", errors.Errorf("write partial browser frame: %w", writeErr))
-		}
-		_ = conn.Close()
+	if requested, ok := ctx.Deadline(); ok && !time.Now().Before(requested) {
+		return context.DeadlineExceeded
 	}
-	return outcome, writeErr
+	return err
 }
 
 var errRuntimeBusy = &CommandError{Code: "BROWSER_RUNTIME_BUSY", Message: "Another browser runtime is already connected"}
@@ -892,48 +759,33 @@ func validRuntimeToken(expected, actual string) bool {
 
 func (b *Broker) resolve(msg wireMessage) {
 	b.mu.Lock()
-	cmd := b.pending[msg.RequestID]
+	ch := b.pending[msg.RequestID]
 	delete(b.pending, msg.RequestID)
 	b.mu.Unlock()
-	if cmd == nil {
+	if ch == nil {
 		return
 	}
-	var res pendingResult
 	if !msg.OK {
 		if msg.Error == nil {
 			msg.Error = &CommandError{Code: "BROWSER_COMMAND_FAILED", Message: "Browser command failed"}
 		}
-		res = pendingResult{err: *msg.Error}
-	} else {
-		var value interface{} = map[string]interface{}{}
-		if len(msg.Result) > 0 && string(msg.Result) != "null" {
-			if err := json.Unmarshal(msg.Result, &value); err != nil {
-				res = pendingResult{err: CommandError{Code: "BROWSER_RUNTIME_PROTOCOL_ERROR", Message: "Browser runtime returned an invalid result"}}
-			} else {
-				res = pendingResult{value: value}
-			}
-		} else {
-			res = pendingResult{value: value}
+		ch <- pendingResult{err: *msg.Error}
+		return
+	}
+	var value interface{} = map[string]interface{}{}
+	if len(msg.Result) > 0 && string(msg.Result) != "null" {
+		if err := json.Unmarshal(msg.Result, &value); err != nil {
+			ch <- pendingResult{err: CommandError{Code: "BROWSER_RUNTIME_PROTOCOL_ERROR", Message: "Browser runtime returned an invalid result"}}
+			return
 		}
 	}
-	cmd.ch <- res
-	cmd.cancel()
+	ch <- pendingResult{value: value}
 }
 
 // Detach stops sending commands to conn and fails the ones in flight on it,
 // without closing it, so its owner can close it with its own status. A write
 // under way on conn is cut short, and Detach returns only once it has ended.
 func (b *Broker) Detach(conn net.Conn) bool {
-	if !b.detach(conn) {
-		return false
-	}
-	<-b.writeGate
-	b.writeGate <- struct{}{}
-	return true
-}
-
-// detach is Detach without the wait, for a writer that holds writeGate itself.
-func (b *Broker) detach(conn net.Conn) bool {
 	b.mu.Lock()
 	if b.conn != conn {
 		b.mu.Unlock()
@@ -946,7 +798,6 @@ func (b *Broker) detach(conn net.Conn) bool {
 	b.connectedAt = time.Time{}
 	b.client = ""
 	b.clientVersion = ""
-	b.protocolVersion = 0
 	b.signalConnectionChangedLocked()
 	pending := b.takePendingLocked()
 	if b.writing == conn {
@@ -957,6 +808,8 @@ func (b *Broker) detach(conn net.Conn) bool {
 		closeConnDone()
 	}
 	failPending(pending, ErrUnavailable)
+	<-b.writeGate
+	b.writeGate <- struct{}{}
 	return true
 }
 
@@ -1001,23 +854,18 @@ func (b *Broker) signalConnectionChangedLocked() {
 
 func (b *Broker) removePending(requestID string) {
 	b.mu.Lock()
-	cmd := b.pending[requestID]
 	delete(b.pending, requestID)
 	b.mu.Unlock()
-	if cmd != nil {
-		cmd.cancel()
-	}
 }
 
-func (b *Broker) takePendingLocked() map[string]*pendingCommand {
+func (b *Broker) takePendingLocked() map[string]chan pendingResult {
 	pending := b.pending
-	b.pending = make(map[string]*pendingCommand)
+	b.pending = make(map[string]chan pendingResult)
 	return pending
 }
 
-func failPending(pending map[string]*pendingCommand, err error) {
-	for _, cmd := range pending {
-		cmd.ch <- pendingResult{err: err}
-		cmd.cancel()
+func failPending(pending map[string]chan pendingResult, err error) {
+	for _, ch := range pending {
+		ch <- pendingResult{err: err}
 	}
 }

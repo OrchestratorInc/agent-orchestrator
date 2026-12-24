@@ -127,68 +127,6 @@ func TestEmbeddedLinksGuidanceDocumentsPlaceLinks(t *testing.T) {
 	}
 }
 
-func TestEmbeddedBrowserGuidanceDocumentsRunWorkflow(t *testing.T) {
-	body, err := files.ReadFile("using-ao/commands/browser.md")
-	if err != nil {
-		t.Fatalf("read embedded browser guidance: %v", err)
-	}
-	text := strings.Join(strings.Fields(string(body)), " ")
-	for _, required := range []string{
-		"browser_run",
-		"reset: true",
-		"display(await annotatedScreenshot(page))",
-		"display(await page.screenshot())",
-		"Browser panel",
-		"Chrome mode",
-		"AO_AGENT_BROWSER_URL",
-		"snapshot(page)",
-		"snapshot(page, { interactive: true })",
-		"setViewportSize",
-		"viewportSize()",
-		"selectOption",
-		"no routine `waitFor()`, `waitForFunction()` or fixed `sleep()`",
-		"An error or explicit no-results message is an outcome",
-		"An empty extraction alone is not evidence",
-		"Only if the page you just read shows it is still loading",
-		"never hide it with `catch(() => {})`",
-		"document.body.innerText",
-		`never pass ` + "`{ selector: 'main, [role=\"main\"]' }`" + ` or guessed selectors before confirming`,
-		"resolve relative paths against the active/target tab",
-		"selectTab(tab)",
-		"up to 4 images per call",
-		"console.log(s)",
-		"annotatedScreenshot(page)",
-		"Never bypass CAPTCHAs",
-		"{ tree, diff, refs }",
-		"`s.tree` always holds the full tree (or pass `{ full: true }`)",
-		"`const s1`, `const s2`",
-		"NEVER truncate or filter snapshots with `.split()`, `.slice()`, or `.substring()`",
-		"page.ref('e14').click()",
-		"comma-separated selectors",
-		"STRICT_MODE_VIOLATION",
-		"are synchronous and return plain values, not Promises",
-		`page.scroll("down", { pages: 1 })`,
-		`{ viewport: true | "auto" | { margin } }`,
-		"page.setCookies()",
-		"page.storageState(",
-		"page.setStorageState(",
-		"open/closed Shadow DOM",
-		"cross-origin iframes (OOPIFs)",
-		"viewport- and occlusion-filtered across frames",
-		"never run concurrent `.click()`",
-		"do **not** use `exact: true` on stateful controls",
-		"`{ human: true }`",
-		"`# modal: ...`",
-		"`[hint=\"...\"]`",
-		"`aria-haspopup=\"listbox\"`",
-		"`tabs.find(...)`",
-	} {
-		if !strings.Contains(text, required) {
-			t.Fatalf("browser run guidance missing %q:\n%s", required, body)
-		}
-	}
-}
-
 func TestEmbeddedSessionGuidanceDocumentsCanonicalInAppLinks(t *testing.T) {
 	body, err := files.ReadFile("using-ao/commands/session.md")
 	if err != nil {

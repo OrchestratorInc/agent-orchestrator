@@ -558,12 +558,7 @@ export function parseSnapshotDelta(value: unknown): SnapshotDelta {
       revision,
       baseRevision,
       changes: snapshot.changes,
-      ...(typeof snapshot.unifiedDiff === "string"
-        ? { unifiedDiff: snapshot.unifiedDiff }
-        : {}),
-      ...(snapshot.treeChange !== undefined
-        ? { treeChange: snapshot.treeChange }
-        : {}),
+      treeChange: snapshot.treeChange,
     };
   }
   throw invalid();

@@ -268,3 +268,15 @@ describe("defaultProjectAgents", () => {
 		});
 	});
 });
+
+describe("harnesses AO cannot start sessions on", () => {
+	it("shows Freebuff disabled with its reason and never picks it as a default", () => {
+		const agents = [agent("freebuff", "installed", "authorized", 10), agent("codex")];
+		const ranked = buildRankedAgentOptions({ agents, priorityRank: new Map(), fallbackAgents: [] });
+		const freebuff = ranked.find((option) => option.id === "freebuff");
+		expect(freebuff).toMatchObject({ disabled: true, status: "Can't start yet", statusTone: "muted" });
+		expect(ranked.at(-1)?.id).toBe("freebuff");
+		expect(isLaunchableAgent(agents[0])).toBe(false);
+		expect(defaultProjectAgents(agents).workerAgent).toBe("codex");
+	});
+});

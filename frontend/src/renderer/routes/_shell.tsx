@@ -14,15 +14,13 @@ import { useTranslation } from "react-i18next";
 import { MainViewVisibleContext } from "../lib/main-view-visibility";
 import { CommandPalette } from "../components/CommandPalette";
 import { useLatestCallback } from "../hooks/useStable";
-import { isRemoveTarget, useRemoveProject } from "../hooks/useRemoveProject";
-import { clearOptimisticProjectRemoval } from "../hooks/optimistic-project-removals";
+import { isRemoveTarget, resetRemovalForAddedProject, useRemoveProject } from "../hooks/useRemoveProject";
 import { CenterPanelShell } from "../components/CenterPanelShell";
 import { DaemonFailureBanner } from "../components/DaemonFailureBanner";
 import { DaemonStartupLoader } from "../components/DaemonStartupLoader";
 import { NotificationRuntime } from "../components/NotificationCenter";
 import { HarnessUpdateNotice } from "../components/HarnessUpdateNotice";
 import { TrayRuntime } from "../components/TrayRuntime";
-import { BrowserTurnRuntime } from "../components/BrowserTurnRuntime";
 import { SharedWithYouNotifier } from "../components/teams/SharedWithYouNotifier";
 import { CloudModelCatalogWarmer } from "../components/CloudModelCatalogWarmer";
 import { NewTaskNavigator } from "../components/NewTaskNavigator";
@@ -74,9 +72,11 @@ import { agentModelsQueryOptions } from "../hooks/useAgentModelsQuery";
 import { useDaemonStatus } from "../hooks/useDaemonStatus";
 import { useOpenShellTerminal } from "../hooks/useShellTerminals";
 import { useDocumentFlag } from "../hooks/useElementFlag";
+import { useIsMobile } from "../hooks/use-mobile";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
 import { retainLinkedCloudProject, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { CloudCpError } from "../lib/cloud-cp/errors";
@@ -430,11 +430,6 @@ function ShellLayout() {
 	const router = useRouter();
 	const sidebarV2 = useLeftSidebarV2Enabled();
 	const settingsPage = useSettingsPage();
-	const onBrandHome = sidebarV2 ? () => {
-		const goHome = () => void navigate({ to: "/" });
-		if (settingsPage) settingsPage.closeForHome(goHome);
-		else goHome();
-	} : undefined;
 	const LeftSidebar = sidebarV2 ? SidebarV2 : Sidebar;
 	const canGoForward = useCanGoForward();
 	// One string, so a session switch (same kind of route) does not re-render the shell
@@ -449,6 +444,7 @@ function ShellLayout() {
 	});
 	const queryClient = useQueryClient();
 	const { client: cloudClient, ready: cloudReady, baseUrl: cloudBaseUrl, userId: cloudUserId } = useCloudCp();
+	const cloudMeUserId = useCloudMeUserId();
 	const { org: cloudOrg, isLoading: cloudOrgLoading } = useCloudOrg();
 	const cloudScopeKey = `${cloudReady ? "1" : "0"}\0${cloudBaseUrl}\0${cloudUserId}\0${cloudOrg?.id ?? ""}`;
 	const prevCloudScopeKey = useRef(cloudScopeKey);
@@ -556,6 +552,8 @@ function ShellLayout() {
 	const setActiveShellTerminal = useUiStore((state) => state.setActiveShellTerminal);
 	// Single subscription for sidebar clearance + drag strip (macOS no-ops inside the hook).
 	const isFullScreen = useWindowFullScreen();
+	const isMobile = useIsMobile();
+	const inlineSidebarToggle = sidebarV2 && isFullScreen && !isMobile;
 	// Body-level popout portals sit outside #root; they read the platform here.
 	useDocumentFlag("data-shell-windows", isWindows);
 	useDocumentFlag("data-shell-linux", isLinux);
@@ -832,9 +830,10 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// Session shortcuts walk the sidebar's own order (pinned, projects in the
 	// user's drag order, scratchpad), not the daemon's raw list, so "next" always
 	// means the row below the current one on screen.
-	const sidebarSessionOrder = useCallback(() => {
+	const sidebarSessionOrder = useCallback((includeCollapsed = false) => {
 		const { projectOrder, pinnedProjectIds, sessionOrders } = useSidebarOrderStore.getState();
 		return buildSidebarSessionOrder({
+			includeCollapsed,
 			workspaces: workspacesRef.current,
 			remoteWorkspaces: remoteWorkspacesRef.current,
 			projectOrder,
@@ -854,7 +853,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			// The settings page owns these chords while it is open (they step its sections).
 			if (useUiStore.getState().settingsModal?.scope === "global") return;
 			const target = stepSessionNav(
-				sidebarSessionOrder(),
+				sidebarSessionOrder(onlyNeedingAttention),
 				{ sessionId: routeParams.sessionId, hostId: routeParams.hostId },
 				direction,
 				onlyNeedingAttention ? (entry) => sessionWantsAttention(entry.session) : undefined,
@@ -983,7 +982,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			// A pre-create list request must not erase the newly registered project.
 			await queryClient.cancelQueries({ queryKey: workspaceQueryKey });
 			// Ids come from the folder name: a folder removed and added again is the same id.
-			clearOptimisticProjectRemoval(workspace.id);
+			resetRemovalForAddedProject(workspace.id);
 			useSidebarOrderStore.getState().moveProjectToTop(workspace.id);
 			updateWorkspaces((current) => [workspace, ...current.filter((item) => item.id !== workspace.id)]);
 			setOrchestratorStartupError(workspace.id, null);
@@ -1184,7 +1183,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			}
 		}
 		if (!projectId) throw Object.assign(apiErrorException(error, "Could not add project on this host."), { code: apiErrorCode(error) });
-		clearOptimisticProjectRemoval(projectId, hostId);
+		resetRemovalForAddedProject(projectId, hostId);
 		const showProject = (sessionId?: string) => {
 			void queryClient.invalidateQueries({ queryKey: remoteWorkspaceQueryKey(hostId) });
 			void navigate(sessionId ? sessionNavigateTarget(projectId, sessionId, hostId) : projectNavigateTarget(projectId, hostId));
@@ -1472,7 +1471,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		if (sidebarV2) {
 			const { projectOrder, pinnedProjectIds } = useSidebarOrderStore.getState();
 			const projects = orderedSidebarProjects(workspacesRef.current, projectOrder, pinnedProjectIds);
-			const bot = sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], useSidebarViewStore.getState())[index];
+			const bot = sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], { ...useSidebarViewStore.getState(), cloudUserId: cloudMeUserId })[index];
 			if (bot) void navigate(projectBotTarget(bot));
 			return;
 		}
@@ -1881,7 +1880,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<NotificationRuntime />
 				{firstRunOnboardingOpen ? null : <HarnessUpdateNotice enabled={daemonIsReady && harnessUpdateChecksDue} />}
 				<TrayRuntime />
-				<BrowserTurnRuntime />
 				<SharedWithYouNotifier />
 				{/* Logged-in Cloud harnesses' model lists, ready before any picker or the Models tab asks. */}
 				<CloudModelCatalogWarmer />
@@ -1959,7 +1957,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				{/* Windows-only custom title bar (sidebar toggle + File/Edit/View/…
             menu); paints the chrome the frameless window drops. Renders null on
             macOS/Linux. */}
-				<WindowTitlebar onBack={settingsPage?.close} onHome={onBrandHome} />
+				<WindowTitlebar onBack={settingsPage?.close} sidebarV2={sidebarV2} />
 				{/* Controlled by the ui-store inside ShellSidebarFrame so toggling the
 			    sidebar does not re-render AppShell, Outlet, or dialogs. */}
 				<ShellSidebarFrame
@@ -1971,6 +1969,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					onOpenChange={handleSidebarOpenChange}
 					sidebar={
 						<LeftSidebar
+							inlineSidebarToggle={inlineSidebarToggle}
 							underTopbar={isMac || isWindows || isLinux}
 							topbarOffset={isWindows ? "titlebar" : trafficLightBand ? "trafficLights" : "toolbar"}
 							onCloneProject={cloneProject}
@@ -2020,7 +2019,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					}
 					titlebarNav={
 						<TitlebarNav
-							onHome={onBrandHome}
+							inlineSidebarToggle={inlineSidebarToggle}
+							sidebarV2={sidebarV2}
 							onBack={settingsPage?.close}
 							historyLocked={isHomeRoute}
 							isFullScreen={isFullScreen}

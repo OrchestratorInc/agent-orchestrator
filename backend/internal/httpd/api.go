@@ -26,6 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/presence"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/codexplugins"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/dictation"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
@@ -100,6 +101,7 @@ type APIDeps struct {
 	// Conversations is nil until a Chat driver is wired; the controller then
 	// answers 501 rather than panicking, matching the other optional surfaces.
 	Conversations controllers.ConversationService
+	BotMentions   controllers.BotMentioner
 	// ConversationSearch is the chat full-text index; nil answers 501.
 	ConversationSearch controllers.ConversationSearch
 	// TaskStatus evaluates GET /sessions/{id}/task; nil answers 501.
@@ -152,6 +154,8 @@ type APIDeps struct {
 	ComputerUse controllers.ComputerUse
 	AgentAuth   controllers.AgentAuthService
 	AgentMCP    controllers.AgentMCPService
+	// CodexPlugins installs Codex plugins and manages their marketplaces.
+	CodexPlugins controllers.CodexPluginsService
 	// GitHub is the local GitHub PAT + repos surface.
 	GitHub controllers.GitHubPATService
 	// GitHubRepos resolves a github.com repository URL for GET
@@ -265,6 +269,7 @@ type API struct {
 	computerUse   *controllers.ComputerUseController
 	agentAuth     *controllers.AgentAuthController
 	agentMCP      *controllers.AgentMCPController
+	codexPlugins  *controllers.CodexPluginsController
 	linkPreview   *controllers.LinkPreviewController
 	prPreview     *controllers.PRPreviewController
 	sessionSearch *controllers.SessionSearchController
@@ -333,7 +338,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		shellTerms:    &controllers.ShellTerminalsController{Svc: deps.ShellTerminals},
 		repoSetup:     &controllers.RepoSetupController{Svc: deps.RepoSetup},
 		connectors:    &controllers.ConnectorsController{Svc: deps.Connectors},
-		conversations: &controllers.ConversationsController{Svc: deps.Conversations, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions), Models: deps.Agents, Tasks: deps.TaskStatus},
+		conversations: &controllers.ConversationsController{Svc: deps.Conversations, BotMentions: deps.BotMentions, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions), Models: deps.Agents, Tasks: deps.TaskStatus},
 		settings:      &controllers.SettingsController{Svc: deps.Settings, ClaudeInChrome: deps.ClaudeInChrome, DataDir: cfg.DataDir, Orchestrators: orchestratorModeMarker(deps.Sessions)},
 		access:        &controllers.AccessController{Registry: deps.Access},
 		dev:           &controllers.DevController{Import: deps.DevImport},
@@ -351,6 +356,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		computerUse:   &controllers.ComputerUseController{Svc: deps.ComputerUse, DeviceName: accessDeviceName(deps.AccessDevices)},
 		agentAuth:     &controllers.AgentAuthController{Svc: deps.AgentAuth},
 		agentMCP:      &controllers.AgentMCPController{Svc: deps.AgentMCP},
+		codexPlugins:  &controllers.CodexPluginsController{Svc: deps.CodexPlugins},
 		linkPreview:   &controllers.LinkPreviewController{Svc: deps.LinkPreview},
 		prPreview:     &controllers.PRPreviewController{Svc: deps.PRPreview},
 		sessionSearch: &controllers.SessionSearchController{Svc: deps.SessionSearch},
@@ -361,11 +367,8 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 
 const attachmentUploadHeader = "X-AO-Attachment-Upload"
 
-// Covers Chrome mode's 120s first-use session consent prompt plus command
-// execution, and the 6 minutes a browser_run may wait while a person has the
-// browser (PERSON_CONTROL_WAIT_MS in the desktop app). It stays under the MCP
-// client's 10-minute tool limit.
-const browserCommandBudget = 3*time.Minute + 6*time.Minute
+// Covers Chrome mode's 120s first-use session consent prompt plus command execution.
+const browserCommandBudget = 3 * time.Minute
 
 // moveCaptureRoute reports a move route that reads a session's whole worktree
 // or fetches origin, either of which can outlast the default request budget.
@@ -463,10 +466,12 @@ func (a *API) Register(root chi.Router) {
 				upload := middleware.Timeout(max(timeout, 10*time.Minute))(next)
 				clone := middleware.Timeout(max(timeout, 30*time.Minute))(next)
 				computerUse := middleware.Timeout(max(timeout, 2*time.Minute))(next)
+				question := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				stackMerge := middleware.Timeout(max(timeout, 3*time.Minute))(next)
 				connectorTest := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				browserCommand := middleware.Timeout(max(timeout, browserCommandBudget))(next)
 				deviceCommand := middleware.Timeout(max(timeout, deviceCommandBudget))(next)
+				codexPlugin := middleware.Timeout(max(timeout, codexplugins.RequestBudget))(next)
 				return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 					// A clone downloads the whole repository inside the request,
 					// which takes minutes for a large repository.
@@ -507,6 +512,10 @@ func (a *API) Register(root chi.Router) {
 						browserCommand.ServeHTTP(w, req)
 						return
 					}
+					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/conversation/questions" {
+						question.ServeHTTP(w, req)
+						return
+					}
 					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/prs/{id}/stack/merge" {
 						stackMerge.ServeHTTP(w, req)
 						return
@@ -542,6 +551,12 @@ func (a *API) Register(root chi.Router) {
 					// request off would kill an install halfway.
 					if deviceCommandRoute(req) {
 						deviceCommand.ServeHTTP(w, req)
+						return
+					}
+					// Codex reads OpenAI's whole plugin catalog, and adding or
+					// updating a marketplace clones a Git repository.
+					if codexPluginRoute(req) {
+						codexPlugin.ServeHTTP(w, req)
 						return
 					}
 					// A managed preview carries the dev server's HMR socket and event
@@ -608,6 +623,7 @@ func (a *API) Register(root chi.Router) {
 			a.dictation.Register(r)
 			a.agentAuth.Register(r)
 			a.agentMCP.Register(r)
+			a.codexPlugins.Register(r)
 			a.linkPreview.Register(r)
 			a.prPreview.Register(r)
 			a.sessionSearch.Register(r)
@@ -739,6 +755,14 @@ func transferRoute(req *http.Request) bool {
 		return true
 	}
 	return false
+}
+
+// codexPluginRoute reports the Codex plugin and marketplace routes, which run
+// Codex's app-server inside the request.
+func codexPluginRoute(req *http.Request) bool {
+	pattern := chi.RouteContext(req.Context()).RoutePattern()
+	return strings.HasPrefix(pattern, "/api/v1/agents/codex/plugins") ||
+		strings.HasPrefix(pattern, "/api/v1/agents/codex/marketplaces")
 }
 
 // deviceCommandBudget covers the device provider's own limits: two minutes for

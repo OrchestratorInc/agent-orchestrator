@@ -167,6 +167,12 @@ type sessionMessageOptionsSender interface {
 	SendWithOptions(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error
 }
 
+// sessionMessageDeliveryStateSender also reports what the daemon knew about
+// the message's delivery when the send returned.
+type sessionMessageDeliveryStateSender interface {
+	SendWithDeliveryState(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error)
+}
+
 // ActivityRecorder applies an agent activity-state signal to a session. It is
 // satisfied directly by *lifecycle.Manager: an activity signal is a pure
 // lifecycle reduction (no runtime/workspace teardown), so it bypasses
@@ -2797,13 +2803,18 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	message := domain.SanitizeControlChars(in.Message)
 	name := senderName(r, in.SenderName, in.SenderSessionID)
 	var err error
+	var delivery ports.MessageDeliveryState
 	if in.UserAuthored || in.SenderSessionID != "" || name != "" {
-		sender, ok := c.Svc.(sessionMessageOptionsSender)
-		if !ok {
+		options := ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name}
+		switch sender := c.Svc.(type) {
+		case sessionMessageDeliveryStateSender:
+			delivery, err = sender.SendWithDeliveryState(r.Context(), sessionID(r), message, attachment, options)
+		case sessionMessageOptionsSender:
+			err = sender.SendWithOptions(r.Context(), sessionID(r), message, attachment, options)
+		default:
 			apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/send")
 			return
 		}
-		err = sender.SendWithOptions(r.Context(), sessionID(r), message, attachment, ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name})
 	} else {
 		err = c.Svc.Send(r.Context(), sessionID(r), message, attachment)
 	}
@@ -2831,7 +2842,7 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	if recorder, ok := c.Svc.(UserMessageRecorder); ok {
 		recordUserMessage(r.Context(), recorder, sessionID(r), in.SenderSessionID, false)
 	}
-	response := SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message}
+	response := SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message, Delivery: string(delivery)}
 	if rec, getErr := c.Svc.GetRecord(r.Context(), sessionID(r)); getErr == nil {
 		response.URL = sessionLinkURL(c.HostID, rec.ProjectID, rec.ID)
 	}
@@ -3382,7 +3393,13 @@ func (c *SessionsController) listOrchestrators(w http.ResponseWriter, r *http.Re
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{Sessions: sessionViews(r, c.HostID, sessions)})
+	// The same latest line and read state as the sessions list: clients list orchestrators from here.
+	views, err := c.withReadStates(r, c.withLatestMessages(r, sessionViews(r, c.HostID, sessions)))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{Sessions: views})
 }
 
 func (c *SessionsController) getOrchestrator(w http.ResponseWriter, r *http.Request) {
@@ -3762,7 +3779,7 @@ func (c *SessionsController) withLatestMessages(r *http.Request, views []Session
 			continue
 		}
 		if text, ok := texts[views[i].ID]; ok {
-			if line := latestMessageLine(text); line != "" {
+			if line := latestMessageLine(text); line != "" || text == "" {
 				views[i].LatestMessage = line
 			}
 		}

@@ -967,7 +967,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 		return cloudSessionQueryState;
 	},
 	cloudSessionsQueryKey: ["cloud-sessions"],
-	useRemoteSessionProjectKind: () => undefined,
+	useRemoteSessionProject: () => undefined,
 	workspaceQueryKey: ["workspaces"],
 	useWorkspaceQuery: () => ({
 		data: workspaceQueryState.data,
@@ -988,6 +988,8 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 // real hooks would need a QueryClientProvider this suite deliberately omits.
 vi.mock("../hooks/useShellTerminals", () => ({
 	adoptedShellHandle: (handleId: string) => adoptedShellHandles.get(handleId),
+	isPendingShellHandle: (handleId: string) => handleId.startsWith("pending-shell:"),
+	shellTabIdentity: (handleId: string) => [...adoptedShellHandles].find(([, adopted]) => adopted === handleId)?.[0] ?? handleId,
 	useShellTerminals: () => ({ data: shellTerminalsState.loaded ? shellTerminalsState.data : undefined, isLoading: !shellTerminalsState.loaded }),
 	useOpenShellTerminal: () => ({ open: openShellTerminalMock, isPending: false }),
 	useCloseShellTerminal: () => ({
@@ -1155,7 +1157,6 @@ describe("SessionView", () => {
 		window.localStorage.clear();
 		for (const session of workspaces.flatMap((workspace) => workspace.sessions)) {
 			delete session.activity;
-			delete session.lastUserMessageAt;
 			delete session.cloud;
 			delete session.previewUrl;
 			delete session.previewRevision;
@@ -7726,61 +7727,6 @@ describe("SessionView", () => {
 		act(() => useUiStore.getState().setInspectorView("sess-1", "summary"));
 		rerender(<SessionView sessionId="sess-1" />);
 		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
-	});
-
-	it("reveals Browser once per user message for browser_run", () => {
-		const worker = workerSession("sess-1");
-		worker.lastUserMessageAt = "2026-06-10T00:00:00Z";
-		const { rerender } = render(<SessionView sessionId="sess-1" />);
-		const run = (commandId: string) => {
-			browserViewState.agentBrowserActive = true;
-			browserViewState.agentBrowserActivity = { viewId: "browser:sess-1", active: true, action: "run", phase: "started", commandId, startObserved: true };
-			rerender(<SessionView sessionId="sess-1" />);
-		};
-		run("run-1");
-		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
-
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
-		run("run-2");
-		expect(inspectorOpen("sess-1")).toBe(false);
-		expect(browserUnseen("sess-1")).toBe(true);
-
-		worker.lastUserMessageAt = "2026-06-10T00:01:00Z";
-		rerender(<SessionView sessionId="sess-1" />);
-		expect(inspectorOpen("sess-1")).toBe(false);
-		run("run-3");
-		expect(inspectorOpen("sess-1")).toBe(true);
-	});
-
-	it("keeps Browser closed for the same message's browser_run after visiting another session or page", () => {
-		workerSession("sess-1").lastUserMessageAt = "2026-06-10T00:02:00Z";
-		let view = render(<SessionView sessionId="sess-1" />);
-		const run = (commandId: string) => {
-			browserViewState.agentBrowserActive = true;
-			browserViewState.agentBrowserActivity = { viewId: "browser:sess-1", active: true, action: "run", phase: "started", commandId, startObserved: true };
-			view.rerender(<SessionView sessionId="sess-1" />);
-		};
-		run("run-1");
-		expect(inspectorOpen("sess-1")).toBe(true);
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
-
-		view.rerender(<SessionView sessionId="sess-2" />);
-		run("run-2");
-		expect(inspectorOpen("sess-1")).toBe(false);
-
-		view.unmount();
-		view = render(<SessionView sessionId="sess-1" />);
-		run("run-3");
-		expect(inspectorOpen("sess-1")).toBe(false);
-	});
-
-	it("only badges Browser for a browser_run that started before the user switched in", () => {
-		const { rerender } = render(<SessionView sessionId="sess-1" />);
-		browserViewState.agentBrowserActive = true;
-		browserViewState.agentBrowserActivity = { viewId: "browser:sess-1", active: true, action: "run", phase: "started", commandId: "run-1", startObserved: false };
-		rerender(<SessionView sessionId="sess-1" />);
-		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
-		expect(browserUnseen("sess-1")).toBe(true);
 	});
 
 	it("does not reveal an open command that started before the user switched in", () => {

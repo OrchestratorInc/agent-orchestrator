@@ -362,6 +362,11 @@ if (typeof window !== "undefined") {
 			removeGrant: async () => undefined,
 			onProgress: () => () => undefined,
 		},
+		cloudMove: {
+			uploadArtifacts: async () => ({ left: [] }),
+			downloadArtifacts: async () => ({ files: [], left: [] }),
+			onArtifactsProgress: () => () => undefined,
+		},
 		cloudArtifact: {
 			fetch: async () => new Uint8Array(),
 			fetchShared: async () => ({ bytes: new Uint8Array(), name: "", contentType: "" }),
@@ -439,8 +444,6 @@ if (typeof window !== "undefined") {
 		browser: {
 			nativeCompositionEnabled: true,
 			reconnectRuntime: async () => undefined,
-			giveBack: async () => undefined,
-			setAgentTurns: async () => undefined,
 			getRuntimeState: async () => ({ connected: false, connecting: false, rejected: false }),
 			ensure: async (sessionId: string) => ({
 				viewId: `test:${sessionId}`,
@@ -533,6 +536,8 @@ if (typeof window !== "undefined") {
 			notifyPanelUsed: () => undefined,
 			notifyPanelBlur: () => undefined,
 			onUsage: () => () => undefined,
+			setNewTabsInCloud: () => undefined,
+			onNewTab: () => () => undefined,
 			onFocusLocation: () => () => undefined,
 			onFindOpen: () => () => undefined,
 			onReopenClosedTab: () => () => undefined,
@@ -609,6 +614,7 @@ if (typeof window !== "undefined") {
 		},
 		appState: {
 			firstRunLaunch: () => false,
+			sideBySide: () => false,
 			getMigration: async () => ({ status: "pending" }),
 			setMigration: async () => undefined,
 			getExperimentCohort: async () => null,
@@ -672,6 +678,7 @@ if (typeof window !== "undefined") {
 			hostUpdate: async () => null,
 			checkHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
 			startHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
+			logHarnessSync: async () => undefined,
 			computerName: async () => "Test computer",
 			setLend: async () => undefined,
 			startMove: async () => ({ ok: false, status: 501, body: {} }),

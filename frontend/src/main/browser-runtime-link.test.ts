@@ -77,7 +77,7 @@ describe("browser runtime link", () => {
 		const handle = connectBrowserRuntime({ host: address.address, port: address.port }, { execute });
 		handles.push(handle);
 		await vi.waitFor(() => expect(handle.state.connected).toBe(true));
-		await vi.waitFor(() => expect(messages).toContainEqual({ type: "hello", version: 4 }));
+		await vi.waitFor(() => expect(messages).toContainEqual({ type: "hello", version: 3 }));
 
 		serverSocket!.write(
 			`${JSON.stringify({ type: "command", requestId: "r1", sessionId: "s1", action: "snapshot", args: {} })}\n`,
@@ -87,7 +87,6 @@ describe("browser runtime link", () => {
 			expect(execute).toHaveBeenCalledWith(
 				expect.objectContaining({ requestId: "r1" }),
 				expect.any(AbortSignal),
-				expect.objectContaining({ receivedAt: expect.any(Number) }),
 			),
 		);
 		await vi.waitFor(() =>
@@ -117,7 +116,6 @@ describe("browser runtime link", () => {
 			expect(execute).toHaveBeenCalledWith(
 				expect.objectContaining({ requestId: "r1", sessionId: "" }),
 				expect.any(AbortSignal),
-				expect.anything(),
 			),
 		);
 	});
@@ -265,7 +263,6 @@ describe("browser runtime link", () => {
 			expect(execute).toHaveBeenCalledWith(
 				expect.objectContaining({ args: { text: "café 🎉" } }),
 				expect.any(AbortSignal),
-				expect.objectContaining({ receivedAt: expect.any(Number) }),
 			),
 		);
 		serverSocket!.destroy();
@@ -341,42 +338,6 @@ describe("browser runtime link", () => {
 		await vi.waitFor(() => expect(handle.state.connected).toBe(false));
 		await vi.waitFor(() => expect(handle.state.connected).toBe(true));
 		expect(executed).not.toContain("queued");
-	});
-
-	it("tells execute when a queued command arrived, not when its turn came", async () => {
-		let serverSocket: net.Socket | null = null;
-		const seen: Array<{ id: string; receivedAt?: number; startedAt: number }> = [];
-		const server = net.createServer((socket) => {
-			serverSocket = socket;
-			ackHello(socket);
-		});
-		servers.push(server);
-		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-		const address = server.address() as net.AddressInfo;
-		const handle = connectBrowserRuntime(
-			{ host: address.address, port: address.port },
-			{
-				execute: async (command, _signal, context) => {
-					seen.push({ id: command.requestId, receivedAt: context?.receivedAt, startedAt: Date.now() });
-					if (command.requestId === "first") await new Promise((resolve) => setTimeout(resolve, 120));
-					return {};
-				},
-			},
-		);
-		handles.push(handle);
-		await vi.waitFor(() => expect(handle.state.connected).toBe(true));
-		serverSocket!.write(
-			[
-				{ type: "command", requestId: "first", sessionId: "s1", action: "run" },
-				{ type: "command", requestId: "queued", sessionId: "s1", action: "click" },
-			]
-				.map((message) => JSON.stringify(message))
-				.join("\n") + "\n",
-		);
-		await vi.waitFor(() => expect(seen.map((entry) => entry.id)).toEqual(["first", "queued"]));
-		const queued = seen[1]!;
-		expect(queued.receivedAt).toBeTypeOf("number");
-		expect(queued.startedAt - queued.receivedAt!).toBeGreaterThanOrEqual(80);
 	});
 
 	it("returns structured cancellation errors before disposing the link", async () => {
@@ -708,7 +669,7 @@ describe("browser runtime link", () => {
 		const dial = vi.fn(() => stream);
 		const handle = connectBrowserRuntime("", { execute: async () => ({}), dial, rows: () => ["browser"] });
 		handles.push(handle);
-		await vi.waitFor(() => expect(lines).toContainEqual({ type: "hello", version: 4, rows: ["browser"] }));
+		await vi.waitFor(() => expect(lines).toContainEqual({ type: "hello", version: 3, rows: ["browser"] }));
 		expect(dial).toHaveBeenCalledOnce();
 		fromDaemon.write(`${JSON.stringify({ type: "hello-ok" })}\n`);
 		await vi.waitFor(() => expect(handle.state.connected).toBe(true));

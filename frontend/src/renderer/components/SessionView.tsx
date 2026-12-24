@@ -1,3 +1,4 @@
+import { WorkerLabelContext } from "./WorkerLabelContext";
 import type { CloudErrorCopy } from "../lib/cloud-error-copy";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clearQuickDetailsEntry, quickDetailsEntryPending } from "../lib/quick-details-entry";
@@ -83,7 +84,6 @@ import { useShellAgentStore } from "../stores/shell-agent-store";
 import { createTerminalMux, muxUrlFromApiBase } from "../lib/terminal-mux";
 import type { FileOpenOptions, FileViewMode } from "./FileContentPane";
 import { SessionChatSurface } from "./chat/SessionChatSurface";
-import { ComposerBrowserControl } from "./chat/ComposerBrowserControl";
 import { openingStartFor } from "./chat/LaunchSettingsBar";
 import { OrchestratorBotEra } from "./bots/OrchestratorBotEra";
 import { orchestratorChatItems } from "../lib/bot-chat";
@@ -147,6 +147,7 @@ import { AppBrowserLinkContext } from "./AppLink";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import {
 	adoptedShellHandle,
+	shellTabIdentity,
 	useCloseShellTerminal,
 	useOpenShellTerminal,
 	useRenameShellTerminal,
@@ -170,7 +171,7 @@ import {
 	markSessionArchived,
 	toCloudWorkspaceSession,
 	useCloudSessionQuery,
-	useRemoteSessionProjectKind,
+	useRemoteSessionProject,
 	sameActivityIgnoringClock,
 	useWorkspaceQuery,
 	useWorkspaceSession,
@@ -218,7 +219,7 @@ import { isMacPlatform } from "../lib/platform";
 import { useShell } from "../lib/shell-context";
 import { cn } from "../lib/utils";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
-import { canArchiveWorkerSession, isOrchestratorSession, isScratchpadWorkspace, resolveNextNavigationAfterSessionKill, sessionAgentExited, sessionIsActive, sessionWorkspaceReady, STANDALONE_WORKSPACE_ID, type SessionArtifact, type WorkspaceSummary } from "../types/workspace";
+import { canArchiveWorkerSession, isOrchestratorSession, isWorkerTarget, isScratchpadWorkspace, resolveNextNavigationAfterSessionKill, sessionAgentExited, sessionIsActive, sessionWorkspaceReady, STANDALONE_WORKSPACE_ID, type SessionArtifact, type WorkspaceSummary } from "../types/workspace";
 import { terminalTargetBelongsToSession, type TerminalTarget } from "../types/terminal";
 import { useCloudSessionPresence } from "../hooks/useCloudSessionPresence";
 import { CloudSessionNotificationReader } from "./CloudSessionNotificationReader";
@@ -284,10 +285,7 @@ function previewRevealKey(previewUrl?: string, previewRevision?: number): string
 	return `url:${target}`;
 }
 
-const BROWSER_REVEAL_ACTIONS = new Set(["open", "tab-new", "run", "handoff"]);
-// The user message browser_run last opened Browser for, by session. Kept outside
-// the view so leaving the session does not open a panel the user closed.
-const browserRunRevealedTurns = new Map<string, string>();
+const BROWSER_REVEAL_ACTIONS = new Set(["open", "tab-new"]);
 
 function browserIsVisible(sessionId: string, browserPoppedOut: boolean): boolean {
 	if (browserPoppedOut) return true;
@@ -835,9 +833,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		: ambiguousRoute ? undefined : listedSession ?? directCloudSession ?? scopedFallback;
 	useReportSessionRead(session, hostId);
 	// The Files review offers only what the session's kind of project has.
-	const remoteWorkspaceKind = useRemoteSessionProjectKind(sessionId, hostId);
+	const remoteSessionProject = useRemoteSessionProject(sessionId, hostId);
 	const sessionWorkspace = hostId ? undefined : workspaces.find((workspace) => workspace.id === session?.workspaceId);
-	const sessionWorkspaceKind = hostId ? remoteWorkspaceKind : sessionWorkspace?.kind;
+	const sessionWorkspaceKind = hostId ? remoteSessionProject?.kind : sessionWorkspace?.kind;
 	const filesKind = session ? filesProjectKind(session, sessionWorkspaceKind) : undefined;
 	const interfaceContext = hostId ?? (session ? session.cloud ?? null : cloudOrgId && projectId ? { orgId: cloudOrgId } : undefined);
 	const interfaceUi = useSessionInterfaceSwitch(sessionId, session, interfaceContext);
@@ -1939,7 +1937,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// that isn't shown here.
 	useEffect(() => {
 		setTerminalTarget((current) =>
-			current.kind === "shell" && !shellTerminals.some((s) => s.handleId === current.handleId)
+			current.kind === "shell" &&
+				!shellTerminals.some((s) => s.handleId === (adoptedShellHandle(current.handleId) ?? current.handleId))
 				? { kind: "worker" }
 				: current,
 		);
@@ -2012,6 +2011,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		);
 	}, [cloudReviewIsRunning, cloudReviewerHandleId, cloudReviewerHarness, cloudReviewerTrigger, session?.cloud, sessionId]);
 	const isOrchestrator = session ? isOrchestratorSession(session) : false;
+	const workerLabels = hostId ? Boolean(remoteSessionProject?.workerLabels) : isWorkerTarget(session ?? undefined, workspaces);
 	const hasInspector = Boolean(session);
 	const sizing = useMemo(() => inspectorSizing(inspectorView), [inspectorView]);
 
@@ -3463,8 +3463,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// Later completion and UI changes must not override a user's close. Only a
 	// command whose start arrived while this session was on screen counts: one
 	// begun while the user was elsewhere would otherwise pop Browser open a
-	// moment after they switch in. browser_run reveals once per user message;
-	// its later commands in that turn only badge Browser, as passive ones do.
+	// moment after they switch in.
 	useEffect(() => {
 		if (revealedBrowserCommandsRef.current.sessionId !== uiSessionId) {
 			revealedBrowserCommandsRef.current = { sessionId: uiSessionId, commands: new Set() };
@@ -3481,13 +3480,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			commands.add(activity.commandId);
 			// Bound deduplication memory while retaining recent overlapping commands.
 			if (commands.size > 64) commands.delete(commands.values().next().value!);
-			const turn = session?.lastUserMessageAt ?? "";
-			const isRun = activity.action === "run";
-			if (!isRun || browserRunRevealedTurns.get(uiSessionId) !== turn) {
-				if (isRun) browserRunRevealedTurns.set(uiSessionId, turn);
-				revealBrowserPanel();
-				return;
-			}
+			revealBrowserPanel();
+			return;
 		}
 		if (!browserView.agentBrowserActive) return;
 		// Passive activity only badges Browser, including an orchestrator's.
@@ -3503,7 +3497,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		hasInspector,
 		inspectorView,
 		browserInspectorOpen,
-		session?.lastUserMessageAt,
 		uiSessionId,
 		setBrowserUnseen,
 		terminated,
@@ -3519,19 +3512,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			setBrowserUnseen(uiSessionId, false);
 		}
 	}, [browserPoppedOut, hasInspector, inspectorView, browserInspectorOpen, uiSessionId, setBrowserUnseen]);
-
-	// A cloud or remote-host session's browser is not this app's panel to hand over.
-	const browserHandoff = useMemo(
-		() =>
-			hasInspector && !terminated && !hostId && !session?.cloud ? (
-				<ComposerBrowserControl
-					viewId={browserView.viewId}
-					personControl={browserView.agentBrowserActivity?.personControl}
-					onReveal={revealBrowserPanel}
-				/>
-			) : null,
-		[hasInspector, terminated, hostId, session?.cloud, browserView.viewId, browserView.agentBrowserActivity?.personControl, revealBrowserPanel],
-	);
 
 	const navigate = useNavigate();
 	const terminateSession = useTerminateSession();
@@ -3920,7 +3900,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				!(pendingResume && transferState.data?.pending) ? (
 				<p className="px-4 py-2 text-xs text-error" role="alert">
 					{apiErrorMessage(autoResume.error)}
-					{pendingResume ? <Button size="sm" variant="ghost" onClick={() => void transferState.refetch()}>{t("moveSession.retry")}</Button> : null}
+					{pendingResume ? <Button size="sm" variant="ghost" style={noDragStyle} onClick={() => void transferState.refetch()}>{t("moveSession.retry")}</Button> : null}
 				</p>
 			) : null}
 			<div
@@ -4037,6 +4017,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									workspaceTabs={mainWorkspaceTabs}
 									workspaceActiveTabKey={activeWorkspaceTabKey}
 									workspaceFileActive={Boolean(mainActiveFilePath)}
+									filesMaximized={filesPoppedOut}
 									auxiliaryTabOrder={mainAuxiliaryTabOrder}
 									onAuxiliaryTabOrderChange={setMainAuxiliaryTabOrder}
 									reviewerChat={reviewerChat}
@@ -4115,7 +4096,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									onOpenArtifact={hasInspector ? handleOpenArtifact : undefined}
 									onOpenFileAnnotation={handleOpenFileAnnotation}
 									onOpenLinkInBrowser={browserView.openLink}
-									browserHandoff={browserHandoff}
 								/>
 								</OrchestratorBotEra>
 								</SessionTopbarScope>
@@ -4165,7 +4145,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 											<div
 												className="min-h-0 min-w-0 overflow-hidden bg-background"
 												data-split-pane={key}
-												key={key}
+												key={shellTabIdentity(key)}
 												style={paneStyle(key)}
 											>
 												{target ? (
@@ -4603,7 +4583,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// where it was.
 	return (
 		<MainViewVisibleContext.Provider value={mainViewVisible && !browserPopOutMounted}>
-			<AppBrowserLinkContext.Provider value={browserLink}>{view}</AppBrowserLinkContext.Provider>
+			<WorkerLabelContext.Provider value={workerLabels}>
+				<AppBrowserLinkContext.Provider value={browserLink}>{view}</AppBrowserLinkContext.Provider>
+			</WorkerLabelContext.Provider>
 		</MainViewVisibleContext.Provider>
 	);
 }

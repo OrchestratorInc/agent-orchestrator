@@ -379,8 +379,7 @@ type TerminalContextMenuAction = "copy" | "paste" | "selectAll";
 type TerminalContextMenuActions = Record<TerminalContextMenuAction, () => void>;
 
 // For mouse-tracking panes we synthesize SGR mouse-wheel reports and write them
-// to the pane; tmux (with `mouse on`, set by the runtime adapter) acts on them
-// and scrolls its scrollback via copy-mode. Left to itself xterm would convert
+// to the pane, and the program in it scrolls its own transcript. Left to itself xterm would convert
 // the wheel into cursor-arrow keys (its alt-buffer fallback), which move the
 // agent's cursor rather than scrolling. SGR button 64 = wheel up, 65 = down;
 // reports are 1-based; coordinates must identify the actual transcript cell.
@@ -915,7 +914,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 				// contrast transform changes their RGB values and makes syntax and diff
 				// colors diverge from the same CLI in a native terminal.
 				minimumContrastRatio: 1,
-				// Alt-buffer panes (tmux attach, mouse-tracking agent TUIs) never feed
+				// Alt-buffer panes (mouse-tracking agent TUIs) never feed
 				// this buffer — the alt screen doesn't accumulate scrollback — so this
 				// only matters for normal-buffer panes that print their transcript and
 				// rely on the terminal's scrollback (codex, a plain shell). Keep it > 0
@@ -1523,9 +1522,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		// any ghost frame). fit() is idempotent: a no-op when the grid is already
 		// right, so a correct terminal never reflows.
 		const settleTimers = [50, 250, 600, 1200].map((ms) => window.setTimeout(scheduleVisibleFit, ms));
-		if (document.fonts?.ready) {
-			void document.fonts.ready.then(() => scheduleStableFit());
-		}
+		void document.fonts?.ready?.then(() => scheduleStableFit());
 		// Read static xterm padding once. Live fits use the observer's content box
 		// and xterm's public cell metrics, avoiding FitAddon's computed-style reads
 		// and the extra frame between panel layout and terminal resize.

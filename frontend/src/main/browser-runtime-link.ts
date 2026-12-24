@@ -4,32 +4,15 @@ import { StringDecoder } from "node:string_decoder";
 import { HANDSHAKE_CLOSED_BEFORE_ACCEPT } from "../shared/daemon-takeover";
 import type { BrowserRuntimeState } from "./browser-view-host";
 
-// v3 answers broker liveness pings. v4 adds the `run` command.
-const PROTOCOL_VERSION = 4;
+// v3 answers broker liveness pings. Unlike the supervisor link — where the
+// open socket IS the liveness signal — the browser runtime embeds a
+// third-party automation stack whose host process wedges often enough that an
+// open socket says nothing about responsiveness, so the daemon probes us.
+const PROTOCOL_VERSION = 3;
 const BACKOFF_INIT_MS = 200;
 const BACKOFF_MAX_MS = 2_000;
 const MAX_COMMAND_BYTES = 1 << 20;
 const MAX_RESULT_BYTES = 8 << 20;
-
-// Separate admission budget. The script retains its full execution timeout.
-// Match the desktop run maximum and default. MCP sends 120000 for both
-// omitted and explicit maximum timeouts; direct commands may omit the field.
-const MAX_RUN_QUEUE_MS = 120_000;
-
-type CommandJob = {
-	command: BrowserRuntimeCommand;
-	controller: AbortController;
-	target: Duplex;
-	epoch: number;
-	enqueued: number;
-	/** Wall-clock arrival, before the job waited behind its session's earlier commands. */
-	receivedAt: number;
-	started?: number;
-	settled?: number;
-	queueLimit?: number;
-	timer?: ReturnType<typeof setTimeout>;
-	cancelled?: number;
-};
 
 export type BrowserRuntimeCommand = {
 	type: "command";
@@ -46,11 +29,6 @@ type BrowserRuntimeCancel = {
 
 type BrowserRuntimePing = {
 	type: "ping";
-};
-
-export type BrowserRuntimeExecuteContext = {
-	/** When the command arrived, before it waited behind its session's earlier commands. */
-	receivedAt?: number;
 };
 
 // The daemon's answer to the hello (backend/internal/browserruntime/broker.go).
@@ -81,11 +59,7 @@ export interface BrowserRuntimeLinkHandle {
 }
 
 type BrowserRuntimeLinkOptions = {
-	execute: (
-		command: BrowserRuntimeCommand,
-		signal: AbortSignal,
-		context?: BrowserRuntimeExecuteContext,
-	) => Promise<unknown>;
+	execute: (command: BrowserRuntimeCommand, signal: AbortSignal) => Promise<unknown>;
 	token?: string;
 	log?: (message: string) => void;
 	onStateChange?: (state: BrowserRuntimeState) => void;
@@ -125,10 +99,12 @@ export function connectBrowserRuntime(
 	let buffer = "";
 	let decoder = new StringDecoder("utf8");
 	let connectionEpoch = 0;
-	// The head keeps the lane until execute actually settles, even after
-	// cancellation or reconnection. Waiting entries can be removed in O(1).
-	const lanes = new Map<string, { jobs: Set<CommandJob>; closing: boolean }>();
-	const activeCommands = new Map<string, CommandJob>();
+	const commandChains = new Map<string, Promise<void>>();
+	const commandControllers = new Map<string, AbortController>();
+	const activeCommands = new Map<
+		string,
+		{ command: BrowserRuntimeCommand; target: Duplex; epoch: number }
+	>();
 	const setState = (next: BrowserRuntimeState) => {
 		if (disposed || state === next) return;
 		state = next;
@@ -150,38 +126,16 @@ export function connectBrowserRuntime(
 		}
 	};
 
-	// Only the broker's opaque request ID and timing data. The engine's reported
-	// wall time overlaps dispatchMs.
-	const recordTiming = (job: CommandJob, outcome: string, result?: unknown) => {
-		if (job.command.action !== "run") return;
-		try {
-			const now = job.settled ?? performance.now();
-			const repl = result as { durationMs?: unknown; ok?: unknown } | undefined;
-			log(`browser-runtime-link: run-timing ${JSON.stringify({
-				requestId: job.command.requestId,
-				outcome: outcome === "completed" && repl?.ok === false ? "script-error" : outcome,
-				queueLimitMs: job.queueLimit,
-				queueMs: Math.round((job.started ?? now) - job.enqueued),
-				dispatchMs: job.started === undefined ? 0 : Math.round(now - job.started),
-				replWallMs: typeof repl?.durationMs === "number" ? repl.durationMs : undefined,
-				cancelToSettleMs: job.cancelled === undefined ? undefined : Math.round(now - job.cancelled),
-			})}`);
-		} catch {
-			// Diagnostics must not block dispatch, cleanup or the next command.
-		}
-	};
-
 	const cancelConnectionCommands = () => {
-		for (const job of activeCommands.values()) {
-			if (job.settled === undefined) sendCancelledResultOnTarget(job.command, job.target);
-			clearTimeout(job.timer);
-			if (job.started === undefined) {
-				lanes.get(job.command.sessionId)?.jobs.delete(job);
-				recordTiming(job, "disconnected-before-dispatch");
-			} else if (job.settled === undefined) job.cancelled ??= performance.now();
-			job.controller.abort();
+		for (const { command, target } of activeCommands.values()) {
+			sendCancelledResultOnTarget(command, target);
 		}
+		// Drop tracking before aborting so in-flight respond() catch paths do not
+		// emit a second cancellation frame for the same requestId.
 		activeCommands.clear();
+		for (const controller of commandControllers.values()) controller.abort();
+		commandControllers.clear();
+		commandChains.clear();
 	};
 
 	const clearRetry = () => {
@@ -244,22 +198,22 @@ export function connectBrowserRuntime(
 		}
 	};
 
-	const respond = async (job: CommandJob) => {
-		const { command, target, epoch, controller } = job;
-		let result: unknown;
-		let outcome = "completed";
+	const respond = async (
+		command: BrowserRuntimeCommand,
+		target: Duplex,
+		epoch: number,
+		controller: AbortController,
+	) => {
 		try {
 			controller.signal.throwIfAborted();
-			result = await options.execute(command, controller.signal, { receivedAt: job.receivedAt });
+			const result = await options.execute(command, controller.signal);
 			controller.signal.throwIfAborted();
-			job.settled = performance.now();
 			await send({ type: "result", requestId: command.requestId, ok: true, result }, target, epoch);
 		} catch (error) {
-			outcome = job.settled === undefined ? "dispatch-error" : "response-error";
-			job.settled ??= performance.now();
 			if (controller.signal.aborted) {
-				outcome = "cancelled";
-				if (activeCommands.get(command.requestId) === job) {
+				// Daemon-initiated cancel frames abort one controller without clearing
+				// activeCommands; connection teardown clears the map before aborting.
+				if (activeCommands.has(command.requestId)) {
 					await sendCancelledResult(command, target, epoch);
 				}
 				return;
@@ -272,83 +226,10 @@ export function connectBrowserRuntime(
 				target.destroy();
 			}
 		} finally {
-			if (activeCommands.get(command.requestId) === job) {
-				activeCommands.delete(command.requestId);
+			activeCommands.delete(command.requestId);
+			if (commandControllers.get(command.requestId) === controller) {
+				commandControllers.delete(command.requestId);
 			}
-			recordTiming(job, outcome, result);
-		}
-	};
-
-	const refuseQueued = (job: CommandJob, timedOut: boolean) => {
-		const { command, target, epoch } = job;
-		if (job.started !== undefined || activeCommands.get(command.requestId) !== job) return;
-		clearTimeout(job.timer);
-		lanes.get(command.sessionId)?.jobs.delete(job);
-		activeCommands.delete(command.requestId);
-		recordTiming(job, timedOut ? "queue-timeout" : "cancelled-before-dispatch");
-		const error = timedOut
-			? {
-				code: "AGENT_BROWSER_TIMEOUT",
-				message: `Browser run queue timeout after ${job.queueLimit} ms. This script did not start. Earlier work may still be active.`,
-			}
-			: { code: "BROWSER_COMMAND_CANCELED", message: "Browser command canceled before dispatch" };
-		void send({ type: "result", requestId: command.requestId, ok: false, error }, target, epoch)
-			.catch(() => target.destroy());
-	};
-
-	const cancelJob = (job: CommandJob) => {
-		if (job.started === undefined) refuseQueued(job, false);
-		else if (job.settled === undefined) {
-			job.cancelled ??= performance.now();
-			job.controller.abort();
-		}
-	};
-
-	const drain = async (sessionId: string, lane: Set<CommandJob>) => {
-		// Let a cancel later in the same socket chunk withdraw the command.
-		await Promise.resolve();
-		for (const job of lane) {
-			const now = performance.now();
-			if (job.queueLimit !== undefined && now - job.enqueued >= job.queueLimit) {
-				refuseQueued(job, true);
-				continue;
-			}
-			clearTimeout(job.timer);
-			job.started = now;
-			await respond(job);
-			lane.delete(job);
-		}
-		lanes.delete(sessionId);
-	};
-
-	const enqueue = (command: BrowserRuntimeCommand, target: Duplex, epoch: number) => {
-		const { sessionId, requestId } = command;
-		if (activeCommands.has(requestId)) return;
-		const existing = lanes.get(sessionId);
-		const lane = existing ?? { jobs: new Set<CommandJob>(), closing: false };
-		const job: CommandJob = {
-			command, target, epoch, controller: new AbortController(), enqueued: performance.now(), receivedAt: Date.now(),
-		};
-		activeCommands.set(requestId, job);
-		if (lane.closing) {
-			refuseQueued(job, false);
-			return;
-		}
-		if (command.action === "__destroy-session") {
-			// Do not wait behind running work or execute stale writes.
-			lane.closing = true;
-			for (const prior of lane.jobs) cancelJob(prior);
-		}
-		if (command.action === "run" && lane.jobs.size) {
-			const requested = command.args?.timeoutMs;
-			job.queueLimit = typeof requested === "number" && Number.isFinite(requested) && requested >= 1
-				? Math.min(Math.trunc(requested), MAX_RUN_QUEUE_MS) : MAX_RUN_QUEUE_MS;
-			job.timer = setTimeout(() => refuseQueued(job, true), job.queueLimit);
-		}
-		lane.jobs.add(job);
-		if (!existing) {
-			lanes.set(sessionId, lane);
-			void drain(sessionId, lane.jobs);
 		}
 	};
 
@@ -385,8 +266,7 @@ export function connectBrowserRuntime(
 			return;
 		}
 		if (message.type === "cancel" && typeof message.requestId === "string") {
-			const job = activeCommands.get(message.requestId);
-			if (job) cancelJob(job);
+			commandControllers.get(message.requestId)?.abort();
 			return;
 		}
 		const command = message as BrowserRuntimeCommand;
@@ -399,7 +279,15 @@ export function connectBrowserRuntime(
 		) {
 			return;
 		}
-		enqueue(command, target, epoch);
+		const controller = new AbortController();
+		commandControllers.set(command.requestId, controller);
+		activeCommands.set(command.requestId, { command, target, epoch });
+		const previous = commandChains.get(command.sessionId) ?? Promise.resolve();
+		const next = previous.then(() => respond(command, target, epoch, controller));
+		commandChains.set(command.sessionId, next);
+		void next.finally(() => {
+			if (commandChains.get(command.sessionId) === next) commandChains.delete(command.sessionId);
+		});
 	};
 
 	const consume = (chunk: Buffer, target: Duplex, epoch: number, handshake: Handshake) => {

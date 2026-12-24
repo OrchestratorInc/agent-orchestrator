@@ -99,9 +99,9 @@ func TestClickRoutesDirectlyToActiveBrowser(t *testing.T) {
 	}
 }
 
-func TestLentRefusesCredentialActionsAndRun(t *testing.T) {
+func TestLentRefusesCredentialActions(t *testing.T) {
 	service, token, _, lender := lentService(t, domain.Session{})
-	for _, action := range []string{"fill-secret", "login", "run"} {
+	for _, action := range []string{"fill-secret", "login"} {
 		_, _, err := service.Execute(context.Background(), "s1", token, action, map[string]interface{}{"ref": "@e1"})
 		var ce browserruntime.CommandError
 		if !errors.As(err, &ce) || ce.Code != "LEND_ACTION_REFUSED" || ce.Message != action+" can't run while MacBook Pro lends its browser." {

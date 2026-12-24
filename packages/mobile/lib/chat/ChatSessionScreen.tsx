@@ -29,7 +29,7 @@ import { Frost, FROST_TAIL, pillFrostStops } from "../frost";
 import { headerBackOptions } from "../headerBack";
 import { HeaderPill, HeaderPillButton, pillBackOptions } from "../headerPill";
 import { stackScreenOptions, SYSTEM_GLASS_HEADER } from "../stackScreenOptions";
-import { useTheme, useThemedStyles } from "../ThemeProvider";
+import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { getWorkspacePaths, openSessionShell, forkSession, resolveWorkspacePath } from "./api";
 import { useForkOptions } from "./useForkOptions";
 import { requestDockModel } from "./requestDockModel";
@@ -68,6 +68,8 @@ import { useForeground } from "../useForeground";
 import { activeTurn, brokenMcpServers, can, queueHeldByFailure, sendWaitsInQueue, type ChatExcerpt, type ChatImage, type ChatResource, type ConversationSnapshot } from "./types";
 import { clientMessageId, useMobileConversation } from "./useConversation";
 import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
+import { SettingUpOrchestrator } from "../orchestrator/SettingUpOrchestrator";
+import { onlyGreetingNote } from "./orchestratorChat";
 import { SessionStartupStatus } from "./SessionStartup";
 import type { TimelineStartup } from "./ChatTimeline";
 import { newestSequence, type SendAnchor } from "./timelineScroll";
@@ -105,6 +107,11 @@ import { artifactLink, sessionLink } from "./automationMessages";
 import { readSession } from "./sessionLookup";
 import { rememberChatSkills } from "./rememberedSkills";
 import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchestratorChatCopy";
+import { OrchestratorChatContext } from "./orchestratorChatContext";
+import { useExperiment } from "../experiments/store";
+import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorPresentation, useShownOrchestratorModes } from "../orchestrator/useOrchestratorPresentation";
+import { useWorkerOwners } from "../orchestrator/useWorkerOwners";
+import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
 import { failedSendBanner } from "./pendingSend";
 import { ULTRACODE_HARNESS, withUltracode } from "./ultracode";
 
@@ -177,11 +184,31 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	);
 	const projectName = useAppSelector((state) => conversationProjectLabel(session, state.projects));
 	const sessionNamesKey = useAppSelector((state) => state.sessions.map((item) => `${item.id}\u0000${item.displayName ?? ""}`).join("\n"));
+	// With the Orchestrator V2 experiment on, a V2 orchestrator's chat reads as its messages, not its working turns.
+	const orchestratorOn = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
+	const orchestratorV2 = useShownOrchestratorModes()(currentHostId) === "v2";
+	const orchestratorLink = "projectName" in session ? session : undefined;
+	// Its own name and face, with the Orchestrator V2 experiment on.
+	const presentation = useOrchestratorPresentation(currentHostId, orchestratorLink?.projectName ?? "", orchestratorLink?.identity);
+	const orchestratorFace = orchestratorLink && presentation.kind === "orchestrator" ? presentation : undefined;
+	// An orchestrator made on V2 owns its folder, named after it: its machine says more under its name.
+	const machineName = useAppSelector((state) => state.hostStates?.find((host) => host.hostId === currentHostId)?.name);
+	const headerSubtitle = orchestratorFace && machineName && projectName?.trim().toLowerCase() === orchestratorFace.name.trim().toLowerCase() ? machineName : projectName;
+	const { scheme } = useThemeState();
+	const ownerOf = useWorkerOwners(currentHostId);
+	const { name: faceName, look: faceLook, character: faceCharacter } = orchestratorFace ?? {};
+	const orchestratorChat = useMemo(() => ({
+		on: orchestratorOn,
+		v2: Boolean(orchestratorLink) && orchestratorV2,
+		tint: faceLook ? botBubbleHex(faceLook, scheme) : undefined,
+		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
+	}), [orchestratorLink, orchestratorOn, orchestratorV2, faceName, faceLook, faceCharacter, scheme]);
 	const hasProjectWorkers = useAppSelector((state) => "projectName" in session && state.sessions.some((worker) => worker.projectId === session.projectId));
 	const refreshBoard = useCallback(() => getAppState().refresh(), [getAppState]);
 	const waitForConnection = useCallback((hostId?: string) => getAppState().waitForConnection(hostId), [getAppState]);
+	const readRow = boardRow ?? orchestratorLink;
 	const conversation = useMobileConversation(config, machine, session.id, {
-		boardReplyAt: boardRow?.replyAt,
+		boardReplyAt: readRow?.replyAt,
 		waitForConnection,
 		quietUnanswered: { machineAnswering: linkHealth === "ok" || linkHealth === "slow" },
 	});
@@ -204,7 +231,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const chatViewing = useChatViewLease(config, session.id, onViewing);
 	const markChatRead = useCallback((id: string, replyAt: string) => getAppState().setWorkerRead(id, true, replyAt), [getAppState]);
 	const conversationShown = Boolean(conversation.snapshot) && !conversation.unavailable;
-	useMarkChatRead(chatViewing && conversationShown, boardRow && { ...boardRow, replyAt: conversation.shownReplyAt }, markChatRead);
+	useMarkChatRead(chatViewing && conversationShown, readRow && { id: readRow.id, unread: readRow.unread, replyAt: conversation.shownReplyAt }, markChatRead);
 	// Plain focus, not the lease's "focused or under chat sheets": every chat
 	// sheet is a bottom sheet over the composer, where the MCP note sits.
 	const chatFocused = useIsFocused();
@@ -466,10 +493,10 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		[sendThroughPick],
 	);
 	const steerConversation = conversation.steer;
-	const steer = useCallback(async (text: string, typed?: string) => {
+	const steer = useCallback(async (text: string, typed?: string, orSend?: boolean) => {
 		const anchor = anchorSend("steer", text);
 		try {
-			const id = await steerConversation(text, anchor?.clientMessageId, typed);
+			const id = await steerConversation(text, anchor?.clientMessageId, typed, orSend);
 			settleAnchor(anchor, id);
 			return id;
 		} catch (cause) {
@@ -611,7 +638,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// title (ChatWorkspace: sessionTitle || session.title || snapshot.title). This
 	// had that precedence inverted, so renaming from the board changed the row but
 	// left this header on the agent's auto-generated conversation title.
-	const title = sessionName || conversation.snapshot?.title || session.id;
+	const title = orchestratorFace?.name || sessionName || conversation.snapshot?.title || session.id;
 	const headerHarness = conversation.snapshot?.harness || session.harness || "Agent";
 	// What this chat's agent offers on "/", kept for the New task page's list
 	// (see rememberedSkills), so a task started next lists the same skills.
@@ -623,6 +650,14 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// Every PR the worker raised, as a chip over the composer: one opens its
 	// review, several open a list of them. An orchestrator has none.
 	const workerSession = "projectName" in session ? undefined : session;
+	// A worker a V2 orchestrator started names it under the title, which goes back to its chat.
+	const workerOwner = workerSession ? ownerOf(workerSession) : undefined;
+	const ownerSessionId = workerOwner ? workerSession?.parentSessionId : undefined;
+	const headerOwner = useMemo(() => (workerOwner && ownerSessionId ? {
+		name: workerOwner.name,
+		look: workerOwner.look,
+		onOpen: () => router.push({ pathname: "/session/[id]", params: { id: ownerSessionId, projectId: session.projectId, hostId: currentHostId ?? undefined } }),
+	} : undefined), [currentHostId, ownerSessionId, router, session.projectId, workerOwner]);
 	const hasPullRequests = Boolean(workerSession && (workerSession.prs?.length || workerSession.pr));
 	// The ⋯ menu's "Pull requests" asks the composer for the list by bumping this.
 	const [pullRequestListRequest, setPullRequestListRequest] = useState(0);
@@ -687,21 +722,25 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}, [cardShowing, connectorShowing, navigation]);
 	// Android's title pill leads with the way back (see `HeaderPill`).
 	const goBack = useCallback(() => backOr(router), [router]);
+	const faceWorking = Boolean(orchestratorFace) && chatFocused && headerState === "busy" && !request;
 	useLayoutEffect(() => {
 		navigation.setOptions({
 			headerTitle: () => {
 				const heading = (
 					<ConversationTitle
 						title={title}
-						subtitle={projectName}
+						subtitle={headerSubtitle}
 						harness={headerHarness}
 						state={headerState}
+						face={orchestratorFace?.look}
+						working={faceWorking}
+						owner={headerOwner}
 					/>
 				);
 				return PILL_HEADER ? <HeaderPill onBack={goBack}>{heading}</HeaderPill> : heading;
 			},
 		});
-	}, [goBack, headerHarness, headerState, navigation, projectName, title, t]);
+	}, [faceWorking, goBack, headerHarness, headerOwner, headerState, headerSubtitle, navigation, orchestratorFace?.look, title, t]);
 	// The route keeps its options when it swaps this screen for the terminal,
 	// which sets only `title`. A `headerTitle` left here outranks it, so the bar
 	// stayed on this screen's last state: the Chat controller the switch stopped,
@@ -1212,6 +1251,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// end. One already in memory renders the page at once and its timeline a
 	// frame later (see useChatPushTiming).
 	const awaitingConversation = (conversation.loading && !conversation.snapshot) || holdArrivingSnapshot;
+	if (awaitingConversation && orchestratorFace && !startupView?.failed && (startupView || !orchestratorLink?.latestMessage)) {
+		return <View style={[styles.center, { paddingTop: headerOverlap }]}><SettingUpOrchestrator name={orchestratorFace.name} look={orchestratorFace.look} character={orchestratorFace.character} /></View>;
+	}
 	if (awaitingConversation && startupView && !startupView.failed) {
 		return <View style={[styles.startupLoading, { paddingTop: space.md + headerOverlap }]}><SessionStartupStatus startup={startupView} /></View>;
 	}
@@ -1252,8 +1294,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const active = snapshot.turns.some((turn) => turn.state === "running" || turn.state === "queued");
 	// An orchestrator's chat speaks of the workers it starts, not as a worker's would.
 	// The store lists workers apart from orchestrators, so any session on the project is one.
-	const emptyHeading = orchestratorEmptyHeading(isOrchestrator ? { hasWorkers: hasProjectWorkers } : undefined);
-	const idlePlaceholder = orchestratorIdlePlaceholder(isOrchestrator, !snapshot.items.some((item) => item.kind === "message"));
+	// A V2 orchestrator's empty chat leads with its objective, and its composer addresses it by name.
+	const emptyHeading = orchestratorFace?.objective ?? orchestratorEmptyHeading(isOrchestrator ? { hasWorkers: hasProjectWorkers } : undefined);
+	const idlePlaceholder = orchestratorFace ? `Message ${orchestratorFace.name}…` : orchestratorIdlePlaceholder(isOrchestrator, !snapshot.items.some((item) => item.kind === "message"));
 	const brokenServers = brokenMcpServers(snapshot);
 	// Once per run of the session, like the desktop: a restart starts its tool servers again.
 	const noticeKey = mcpNoticeKey(currentHostId, session.id, "createdAt" in session ? session.createdAt : undefined);
@@ -1304,6 +1347,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 				// The checklist reports setup, and a failed start with its Retry, in place.
 				startFailure={startupShown ? undefined : failedStart}
 				starting={startupShown}
+				quietStart={Boolean(orchestratorFace) && onlyGreetingNote(snapshot.items)}
 				resuming={resuming}
 				resumeError={resumeError}
 				terminated={terminated}
@@ -1330,6 +1374,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// and the composer rides them by a transform (FloatingComposerLayout).
 	return (
 		<ScreenActiveContext.Provider value={chatViewing}>
+		<OrchestratorChatContext.Provider value={orchestratorChat}>
 		{/* Not padded for the keyboard: the timeline moves its content with the
 		    keyboard on the UI thread (ChatTimeline's `keyboardOffset`).
 		    A drag down the conversation that reaches the keyboard moves it with
@@ -1522,6 +1567,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			</View>
 			</>}
 		/>
+		</OrchestratorChatContext.Provider>
 		</ScreenActiveContext.Provider>
 	);
 }
@@ -1537,7 +1583,7 @@ function StableChatComposer(props: ComponentProps<typeof ChatComposer>) {
 	return <MemoChatComposer {...useStableFunctionProps(props)} />;
 }
 
-function ConversationBanners({ snapshot, startFailure, starting, resuming, resumeError, terminated, restorable, onResume, onOpenShell, dismissed, onDismiss }: { snapshot: NonNullable<ReturnType<typeof useMobileConversation>["snapshot"]>; startFailure?: string; starting: boolean; resuming: boolean; resumeError?: string; terminated: boolean; restorable: boolean; onResume(): void; onOpenShell(): void; dismissed: ReadonlySet<string>; onDismiss(key: string): void }) {
+function ConversationBanners({ snapshot, startFailure, starting, quietStart, resuming, resumeError, terminated, restorable, onResume, onOpenShell, dismissed, onDismiss }: { snapshot: NonNullable<ReturnType<typeof useMobileConversation>["snapshot"]>; startFailure?: string; starting: boolean; quietStart: boolean; resuming: boolean; resumeError?: string; terminated: boolean; restorable: boolean; onResume(): void; onOpenShell(): void; dismissed: ReadonlySet<string>; onDismiss(key: string): void }) {
 	// Nothing to restore and no worktree to open a shell in.
 	const recoverable = !terminated || restorable;
 	const thread = snapshot.threadState;
@@ -1546,7 +1592,7 @@ function ConversationBanners({ snapshot, startFailure, starting, resuming, resum
 		{reauthAt ? <DismissibleBanner copy={reauthBanner(reauthAt, signInCommand(snapshot.harness))} dismissed={dismissed} onDismiss={onDismiss} tone="danger" icon={{ ios: "key", android: "key" }} action="Open shell" onPress={onOpenShell} /> : null}
 		{startFailure ? <DismissibleBanner copy={{ key: `start:${startFailure}`, title: "Session failed to start", body: startFailure }} dismissed={dismissed} onDismiss={onDismiss} tone="danger" icon="warning" action={!recoverable ? undefined : resuming ? "Retrying…" : "Retry"} secondary={recoverable ? "Shell" : undefined} onPress={recoverable && !resuming ? onResume : undefined} onSecondary={recoverable ? onOpenShell : undefined} /> : !starting && snapshot.controller.state === "stopped" ? <DismissibleBanner copy={controllerStoppedBanner(terminated, resumeError ?? snapshot.controller.error, restorable)} dismissed={dismissed} onDismiss={onDismiss} tone="danger" icon={{ ios: "power", android: "power_settings_new" }} action={!recoverable ? undefined : terminated ? (resuming ? "Restoring…" : "Restore") : (resuming ? "Resuming…" : "Resume")} secondary={recoverable ? "Shell" : undefined} onPress={recoverable && !resuming ? onResume : undefined} onSecondary={recoverable ? onOpenShell : undefined} /> : null}
 		{/* Passing states clear themselves, so there is nothing to close. */}
-		{!startFailure && !starting && (snapshot.controller.state === "recovering" || snapshot.controller.state === "connecting") ? <InlineBanner tone="warning" icon="busy" title={snapshot.controller.state === "recovering" ? "Reconnecting to the agent…" : "Starting the agent…"} /> : null}
+		{!startFailure && !starting && (snapshot.controller.state === "recovering" || (snapshot.controller.state === "connecting" && !quietStart)) ? <InlineBanner tone="warning" icon="busy" title={snapshot.controller.state === "recovering" ? "Reconnecting to the agent…" : "Starting the agent…"} /> : null}
 		{threadBanner(thread?.status) ? <DismissibleBanner copy={threadBanner(thread?.status)!} dismissed={dismissed} onDismiss={onDismiss} tone={thread?.status === "system_error" ? "danger" : "warning"} icon="warning" /> : null}
 	</>;
 }

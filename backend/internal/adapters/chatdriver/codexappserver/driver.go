@@ -208,8 +208,9 @@ func (d *Driver) Probe(ctx context.Context) (ports.ChatCapabilities, error) {
 	}
 	minimum, _ := parseCodexVersion(minimumCodexVersion)
 	if installed.less(minimum) {
-		return nil, errors.Errorf("%w: Codex %s is older than Orchestrator's tested minimum %s",
-			ports.ErrChatDriverIncompatible, installed, minimumCodexVersion)
+		return nil, errors.WithStack(&ports.ChatAgentVersionError{
+			Harness: domain.HarnessCodex, Product: "Codex", Installed: installed.String(), Minimum: minimumCodexVersion,
+		})
 	}
 
 	// Binary presence is not protocol compatibility. Complete the same initialize
@@ -665,9 +666,9 @@ func codexThreadMissing(err error) bool {
 		(strings.Contains(message, "rollout") && strings.Contains(message, "is empty"))
 }
 
-// aoToolTimeoutSec is past browser_run's 10-minute deadline, the longest of
-// the ao tools, so the daemon's own answer reaches the agent first.
-const aoToolTimeoutSec = 630
+// aoToolTimeoutSec is past the daemon's two-minute computer-use call budget,
+// so the daemon's own answer reaches the agent first.
+const aoToolTimeoutSec = 210
 
 // threadConfig is the config override sent with thread/start and
 // thread/resume. Codex layers it above config.toml for this thread only.
@@ -1056,12 +1057,11 @@ func launchApprovalSettings(mode ports.PermissionMode, readOnly, noFileEdits boo
 	return policy, sandbox, approvalReviewer(mode)
 }
 
-// noFileEditsApproval is the posture of an orchestrator that writes only its
-// artifacts, in every mode: the read-only sandbox, and untrusted approvals the
-// user answers (never Codex's own reviewer). Every patch reaches AO, which
-// applies it only inside the artifacts folder, and so does every command
-// Codex does not know to be read-only, which AO runs only when an orchestrator
-// may (orchestratorshell): the sandbox alone would let a network write through.
+// noFileEditsApproval is the posture of an orchestrator that may not change a
+// repo, in every mode: the read-only sandbox, and untrusted approvals (never
+// Codex's own reviewer). Every patch, and every command Codex does not know to
+// be read-only, reaches AO, which answers it (localshell.Policy): the sandbox
+// alone would let a push through.
 func noFileEditsApproval() (policy, sandbox, reviewer string) {
 	return "untrusted", "read-only", "user"
 }
@@ -1157,7 +1157,7 @@ func spawnAppServer(ctx context.Context, bin, workdir string, env []string) (*pr
 //
 // The merge is the point. AO's map is an OVERLAY -- session id, project id, the
 // HookPATH-pinned PATH -- not a whole environment; the terminal path gets away
-// with treating it as one only because tmux inherits the daemon's env underneath.
+// with treating it as one only because the terminal host inherits the daemon's env underneath.
 // Using it as a replacement launched the provider with eight variables and no
 // HOME, USER, TMPDIR, LANG or SSH_AUTH_SOCK. The provider itself survived that
 // (its home-directory lookup falls back to the passwd database), which is why it

@@ -834,8 +834,7 @@ func (c *commandContext) browserAction(ctx context.Context, action string, args 
 	return out, err
 }
 
-// Outlasts Chrome consent (120s) plus execution. The CLI never sends a
-// browser_run, whose wait for a person needs the daemon's longer budget.
+// Outlasts the daemon's 3-minute browserCommandBudget (Chrome consent + execution).
 const browserCommandTimeout = 3*time.Minute + 10*time.Second
 
 func (c *commandContext) runBrowserAction(cmd *cobra.Command, action string, args map[string]any, jsonOutput bool) error {

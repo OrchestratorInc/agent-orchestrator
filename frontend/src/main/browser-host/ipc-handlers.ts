@@ -17,7 +17,6 @@ import type { BrowserDownloadActionInput } from "../../shared/browser-downloads"
 import { canOpenInUserBrowser } from "../../shared/browser-site-block";
 import type { UserBrowser } from "../user-browser";
 import type {
-  BrowserAgentTurn,
   BrowserBoundsInput,
   BrowserDevToolsInput,
   BrowserDevToolsPlacement,
@@ -97,6 +96,7 @@ export type BrowserIpcContext = {
     operation: BrowserDevToolsInput["operation"],
     placement?: BrowserDevToolsPlacement,
   ) => Promise<unknown>;
+  openPersonAgentPage: (session: BrowserSessionEntry, url: string) => Promise<BrowserEntry>;
   openAgentTab: (
     session: BrowserSessionEntry,
     url: string,
@@ -114,9 +114,6 @@ export type BrowserIpcContext = {
     input: BrowserAnnotationModeInput,
   ) => void;
   destroy: (viewId: string) => void;
-  giveBack: (session: BrowserSessionEntry, holdId?: string) => void;
-  setAgentTurns: (turns: BrowserAgentTurn[]) => void;
-  pushPersonControl: (session: BrowserSessionEntry) => void;
   forwardAnnotationSubmit: (
     event: IpcMainInvokeEvent,
     payload: BrowserAnnotationPageSubmitPayload,
@@ -172,13 +169,11 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     withBrowserOperation,
     devtoolsAction,
     openAgentTab,
+    openPersonAgentPage,
     navigateEntry,
     openUserTab,
     setAnnotationMode,
     destroy,
-    giveBack,
-    setAgentTurns,
-    pushPersonControl,
     forwardAnnotationSubmit,
     captureAnnotation,
     completeAnnotation,
@@ -213,8 +208,6 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     );
     pushDevToolsState(session);
     pushProfileState(session);
-    // After the reply, so a renderer that only learns its viewId from it still hears.
-    setImmediate(() => pushPersonControl(session));
     const nav = session.tabs.size ? pushNavState(options, activeEntry(session)) : emptyNavState(session.viewId);
     return { ...nav, instanceId: session.instanceId };
   });
@@ -484,19 +477,6 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     // A renderer can still show a tab removed by another close or by its page.
     return closeUserTab(session, input.tabId);
   });
-  handle("browser:giveBack", (event, input: { viewId: string; holdId?: string }) => {
-    const session = entries.get(input?.viewId);
-    if (!session || !isRendererOwned(event, input.viewId)) return;
-    giveBack(session, typeof input.holdId === "string" ? input.holdId : undefined);
-  });
-  handle("browser:agentTurns", (event, turns: BrowserAgentTurn[]) => {
-    if (event.sender.id !== shellWebContents.id || !Array.isArray(turns)) return;
-    setAgentTurns(
-      turns.flatMap((t) =>
-        t && typeof t.sessionId === "string" ? [{ sessionId: t.sessionId, turn: t.turn === true, composer: t.composer === true }] : [],
-      ),
-    );
-  });
   handle("browser:detachAgentTabs", (event, viewId: string) => {
     const session = entries.get(viewId);
     if (!session || !isRendererOwned(event, viewId))
@@ -519,6 +499,10 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     // out-of-date renderer from flipping a state that reads as sound.
     if (entry.agentTab === undefined) entry.view.webContents.setAudioMuted(input.muted);
     return listTabs(session);
+  });
+  on("browser:newTabsInCloud", (event, input: { viewId: string; enabled: boolean }) => {
+    const session = isRendererOwned(event, input.viewId) ? entries.get(input.viewId) : undefined;
+    if (session) session.newTabsInCloud = input.enabled === true;
   });
   on("browser:panelUsed", (event, viewId: string) => {
     if (isRendererOwned(event, viewId) && entries.has(viewId))
@@ -570,6 +554,12 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     // page, without the viewer's script): that one loads again.
     if (url && options.isAgentBrowserUrl?.(url)) {
       const agentTabs = [...session.tabs.values()].filter((tab) => tab.agentTab !== undefined);
+      if (input.show) {
+        const entry = await openPersonAgentPage(session, url);
+        const { address } = input;
+        if (address) await withBrowserOperation(session, () => navigateEntry(entry, address));
+        return listTabs(session);
+      }
       if (!agentTabs.length) void openAgentTab(session, url, "", false).catch(() => undefined);
       for (const tab of agentTabs) {
         const moved = new URL(url);
