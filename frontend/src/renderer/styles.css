@@ -5076,6 +5076,14 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	margin-top: 6px;
 }
 
+/* The "New messages" line sits 12px from what is above it, as from what is
+   below: its own 8px over the 4px row gap. Opening a turn (bubbleRowGapAbove
+   gives that 12px) or under the user's message (4px plus 8px) it adds none. */
+[data-bubble-stack] > :first-child [data-new-messages],
+[data-bubble-stack] > [data-bubble-user] + :not([data-bubble-user]) [data-new-messages] {
+	margin-top: 0;
+}
+
 /* The live row under a reply is just one more bot bubble: the same 4px as the
    rest, not the pull-up it takes to meet the plain chat's 10px gap. With
    nothing to show (the reply is streaming) it takes no room at all: left in the

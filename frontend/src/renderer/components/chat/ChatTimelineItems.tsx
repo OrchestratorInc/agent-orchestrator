@@ -2399,15 +2399,15 @@ export const AssistantMessage = memo(function AssistantMessage({
 			data-chat-message-revision={!renderingStreaming ? message.revision : undefined}
 			data-chat-message-role={!renderingStreaming ? message.role : undefined}
 		>
-			{timeStamped ? <MessageTimeStamp createdAt={message.createdAt} /> : null}
 			{firstNew ? (
-				// Fades in with a reply that lands while the reader watches; one the chat opened on is just there.
-				<div role="separator" className={cn("flex items-center gap-3 pb-3 text-xs text-muted-foreground", bubblesEnter && "chat-live-label")} data-new-messages="">
-					<span aria-hidden="true" className="h-px flex-1 bg-border" />
+				// 12px on each side; styles.css drops the top margin where the gap above is already 12px.
+				<div role="separator" className="mt-2 flex items-center gap-3 pb-3 text-xs text-logo-accent-text" data-new-messages="">
+					<span aria-hidden="true" className="h-px flex-1 bg-logo-accent" />
 					{t("chat.newMessages")}
-					<span aria-hidden="true" className="h-px flex-1 bg-border" />
+					<span aria-hidden="true" className="h-px flex-1 bg-logo-accent" />
 				</div>
 			) : null}
+			{timeStamped ? <MessageTimeStamp createdAt={message.createdAt} /> : null}
 			<div className={bubble ? "flex items-center gap-1" : "contents"}>
 			<ArtifactLinkReport.Provider value={bubble ? reportArtifact : undefined}>
 			{bubbleParts ? (
