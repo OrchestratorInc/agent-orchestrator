@@ -87,6 +87,8 @@ func cursorAccountUnconfirmed(out []byte) bool {
 // readiness auth budget (cursorAuthCheckTimeout in the agent service).
 const cursorLoginVerifyTimeout = 6 * time.Second
 
+const cursorLoginVerifyWaitDelay = 2 * time.Second
+
 // cursorLoginCredentialEnv are the variables that authorize the Cursor CLI
 // without the saved login. The verification drops them, so it tests the
 // saved login alone; a configured key is judged separately afterwards.
@@ -96,6 +98,8 @@ var cursorLoginCredentialEnv = []string{"CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"}
 var cursorModelsRunner = func(ctx context.Context, binary string, env []string) ([]byte, error) {
 	cmd := aoprocess.CommandContext(ctx, binary, "models")
 	cmd.Env = env
+	aoprocess.ConfigureTreeCancellation(cmd)
+	cmd.WaitDelay = cursorLoginVerifyWaitDelay
 	return cmd.CombinedOutput()
 }
 
