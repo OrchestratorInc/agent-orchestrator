@@ -67,8 +67,13 @@ func TestConfigEditRetriesOnAFreshReadWhenAnotherEditWon(t *testing.T) {
 	if stored["paused"] != true || len(routines) != 2 {
 		t.Fatalf("stored config = %+v, want the other edit kept and the routine added", stored)
 	}
-	if !strings.Contains(out, "added routine rt_") || strings.Contains(out, "rt_other") {
-		t.Fatalf("output = %q, want the added routine's id, not the other edit's", out)
+	other, _ := routines[0].(map[string]any)
+	added, _ := routines[1].(map[string]any)
+	if other["id"] != "rt_other" || other["schedule"] != "0 8 * * *" || other["instruction"] != "Other" {
+		t.Fatalf("other routine = %+v, want it unchanged", other)
+	}
+	if id, _ := added["id"].(string); id == "" || !strings.Contains(out, "added routine "+id) {
+		t.Fatalf("output = %q, want the saved routine's id %v", out, added["id"])
 	}
 }
 
