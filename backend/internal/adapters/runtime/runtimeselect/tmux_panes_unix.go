@@ -47,7 +47,7 @@ func tmuxPanePIDs(ps, dataDir string) []int {
 		if len(fields) < 6 || fields[0] != fields[1] || fields[3] != "-c" || fields[4] != "cd" || !strings.Contains(line, "' || exit; ") {
 			continue
 		}
-		if !strings.HasPrefix(fields[5], "'"+dataDir+"/") &&
+		if !strings.Contains(line, " -c cd '"+dataDir+"/") &&
 			!strings.Contains(line, " . '"+filepath.Join(dataDir, "runtime-env", "launch-")) &&
 			!strings.Contains(line, "; export AO_DATA_DIR='"+dataDir+"'; ") {
 			continue

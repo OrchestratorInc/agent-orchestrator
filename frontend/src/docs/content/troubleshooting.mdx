@@ -54,7 +54,7 @@ ao doctor --json
 		Confirm the selected harness supports native Chat and its binary is authenticated. Chat support depends on the harness and installed version; see the [agent capability catalog](/plugins/agents#chat-versus-terminal-ui). Check **Settings → Agents** and provider version/permission requirements. Choose Terminal UI when the harness lacks Chat support or preflight cannot connect.
 	</Accordion>
 	<Accordion title="A TUI session will not start on macOS or Linux">
-		Read the error on the session: it names why the terminal host or the agent did not start. Run `ao doctor` to check the agent, then confirm it starts in a normal terminal. See [Runtime](/plugins/runtimes).
+		Read the error shown when the session starts: it names why the terminal host or the agent did not start. Run `ao doctor` to check the agent, then confirm it starts in a normal terminal. See [Runtime](/plugins/runtimes).
 	</Accordion>
 	<Accordion title="The session is blocked">
 		Open the session and answer the pending approval or permission prompt. Orchestrator deliberately does not inject lifecycle messages while a controller is blocked.
