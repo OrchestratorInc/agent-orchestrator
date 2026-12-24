@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -290,11 +291,8 @@ func TestCommandBuilders(t *testing.T) {
 	if got, want := pasteBufferArgs("buf", "sess-1"), []string{"paste-buffer", "-p", "-r", "-d", "-b", "buf", "-t", "sess-1"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("pasteBufferArgs = %#v, want %#v", got, want)
 	}
-	if got, want := deleteBufferArgs("buf"), []string{"delete-buffer", "-b", "buf"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("deleteBufferArgs = %#v, want %#v", got, want)
-	}
-	if got, want := listBufferNamesArgs(), []string{"list-buffers", "-F", "#{buffer_name}"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("listBufferNamesArgs = %#v, want %#v", got, want)
+	if got, want := dropBufferArgs("buf"), []string{"set-buffer", "-b", "buf", "--", "x", ";", "delete-buffer", "-b", "buf"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("dropBufferArgs = %#v, want %#v", got, want)
 	}
 	if got, want := sendEnterArgs("sess-1"), []string{"send-keys", "-t", "sess-1", "Enter"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("sendEnterArgs = %#v, want %#v", got, want)
@@ -2330,8 +2328,6 @@ func TestSendMessageCancelWhileStagingStrandsNothing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	buffer := nextSendBuffer("sess-1")
-	// set-buffer, set-buffer (cancelled), list-buffers.
-	fr.outputs = [][]byte{nil, nil, []byte("buffer0\n" + buffer + "\n")}
 	fr.hook = func(runCtx context.Context, call int) error {
 		if call == 2 {
 			cancel()
@@ -2347,10 +2343,7 @@ func TestSendMessageCancelWhileStagingStrandsNothing(t *testing.T) {
 	if countCalls(fr, "paste-buffer") != 0 || countCalls(fr, "send-keys") != 0 {
 		t.Fatalf("calls = %#v, want no paste and no Enter after a staging cancel", fr.calls)
 	}
-	if got, want := fr.calls[2].args, listBufferNamesArgs(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("call 2 = %#v, want %#v", got, want)
-	}
-	if got, want := fr.calls[len(fr.calls)-1].args, deleteBufferArgs(buffer); !reflect.DeepEqual(got, want) {
+	if got, want := fr.calls[len(fr.calls)-1].args, dropBufferArgs(buffer); !reflect.DeepEqual(got, want) {
 		t.Fatalf("last call = %#v, want %#v", got, want)
 	}
 }
@@ -2360,8 +2353,6 @@ func TestSendMessageCancelWhileStagingStrandsNothing(t *testing.T) {
 func TestSendMessagePasteFailureDeletesBufferAndSkipsEnter(t *testing.T) {
 	r, fr := newTestRuntime(0)
 	buffer := nextSendBuffer("sess-1")
-	// set-buffer, paste-buffer (fails), list-buffers.
-	fr.outputs = [][]byte{nil, nil, []byte(buffer + "\n")}
 	pasteErr := errors.New("paste failed")
 	fr.hook = func(_ context.Context, call int) error {
 		if call == 2 {
@@ -2377,32 +2368,8 @@ func TestSendMessagePasteFailureDeletesBufferAndSkipsEnter(t *testing.T) {
 	if countCalls(fr, "send-keys") != 0 {
 		t.Fatalf("calls = %#v, want no Enter after a failed paste", fr.calls)
 	}
-	if got, want := fr.calls[len(fr.calls)-1].args, deleteBufferArgs(buffer); !reflect.DeepEqual(got, want) {
+	if got, want := fr.calls[len(fr.calls)-1].args, dropBufferArgs(buffer); !reflect.DeepEqual(got, want) {
 		t.Fatalf("last call = %#v, want %#v", got, want)
-	}
-}
-
-// TestSendMessageCleanupSkipsAbsentBuffer: when the send's buffer does not
-// exist (a paste-buffer -d consumed it before reporting an error), cleanup
-// must not call delete-buffer. Older tmux deletes the newest buffer, which
-// may be the user's own, when the named one is missing.
-func TestSendMessageCleanupSkipsAbsentBuffer(t *testing.T) {
-	r, fr := newTestRuntime(0)
-	// set-buffer, paste-buffer (fails), list-buffers without this send's buffer.
-	fr.outputs = [][]byte{nil, nil, []byte("buffer0\n")}
-	pasteErr := errors.New("paste timed out")
-	fr.hook = func(_ context.Context, call int) error {
-		if call == 2 {
-			return pasteErr
-		}
-		return nil
-	}
-
-	if err := r.SendMessage(context.Background(), ports.RuntimeHandle{ID: "sess-1"}, "hello"); !errors.Is(err, pasteErr) {
-		t.Fatalf("SendMessage error = %v, want %v", err, pasteErr)
-	}
-	if got := countCalls(fr, "delete-buffer"); got != 0 {
-		t.Fatalf("delete-buffer calls = %d, want 0 for an absent buffer; calls = %#v", got, fr.calls)
 	}
 }
 
@@ -2431,10 +2398,8 @@ func TestSendMessageCancellationBeforeFirstChunkAborts(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("SendMessage error = %v, want context.Canceled", err)
 	}
-	// The first set-buffer never ran, so no buffer exists and none may be
-	// deleted: the existence check finds nothing.
-	if len(fr.calls) != 2 || !reflect.DeepEqual(fr.calls[1].args, listBufferNamesArgs()) {
-		t.Fatalf("calls = %#v, want first chunk attempt then list-buffers only", fr.calls)
+	if len(fr.calls) != 2 || countCalls(fr, "paste-buffer") != 0 || countCalls(fr, "send-keys") != 0 {
+		t.Fatalf("calls = %#v, want first chunk attempt then buffer cleanup only", fr.calls)
 	}
 }
 
@@ -2522,6 +2487,18 @@ func TestGetStyledOutputPreservesCaptureMode(t *testing.T) {
 		t.Fatalf("styled output lost SGR sequence: %q", out)
 	}
 	if got, want := fr.calls[0].args, capturePaneStyledArgs("sess-1", 10); !reflect.DeepEqual(got, want) {
+		t.Fatalf("capture-pane args = %#v, want %#v", got, want)
+	}
+}
+
+func TestGetStyledViewportDoesNotCaptureScrollback(t *testing.T) {
+	r, fr := newTestRuntime(0)
+	fr.outputs = [][]byte{[]byte("old row\n\x1b[2mcurrent row\x1b[0m\n")}
+	out, err := r.GetStyledViewport(context.Background(), ports.RuntimeHandle{ID: "sess-1"}, 1)
+	if err != nil || !strings.Contains(out, "\x1b[2mcurrent row") || strings.Contains(out, "old row") {
+		t.Fatalf("bounded rendered viewport = %q, %v", out, err)
+	}
+	if got, want := fr.calls[0].args, []string{"capture-pane", "-e", "-t", "sess-1", "-p"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("capture-pane args = %#v, want %#v", got, want)
 	}
 }
@@ -2796,4 +2773,9 @@ func TestRuntime_ServerPID(t *testing.T) {
 			t.Fatalf("display-message calls = %d, want 0", n)
 		}
 	})
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := New(Options{}).Create(context.Background(), ports.RuntimeConfig{SessionID: "stack-test"})
+	errorstest.RequireOriginStack(t, err, "adapters/runtime/tmux")
 }

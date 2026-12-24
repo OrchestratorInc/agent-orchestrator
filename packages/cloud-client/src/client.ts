@@ -1,20 +1,42 @@
 import type {
+  CreatedServiceKey,
+  CreateServiceKeyInput,
+  ServiceKeyList,
+  SetServiceKeyComputersInput,
   AgentProfile,
   ClientEvent,
   ClientEventPage,
+  ComputeConnection,
+  ComputeConnectionList,
+  ComputeProviderList,
+  CreateComputeConnectionInput,
+  UpdateComputeConnectionInput,
   ChatMessageInput,
   ChatApprovalDecisionInput,
+  ChatInputResolveInput,
   ChatModelsResponse,
   CreateWorkerChildInput,
   CreateGitHubProjectInput,
   CreateGitHubScratchProjectInput,
   CreateGitHubScratchProjectResponse,
+  AddProjectRepositoryInput,
+  CreateOrchestratorInput,
+  EnsureChatOrchestratorInput,
+  EnsureChatOrchestratorResult,
+  ProjectRepositoryChange,
+  ProjectRepositoryEntry,
+  ProjectRepositoryList,
+  RepositoryRequest,
+  OrchestratorMode,
+  ProjectRoutineList,
+  SetOrchestratorIdentityInput,
   CreateProjectInput,
   CreateSessionInput,
   CurrentAccount,
   DeleteProjectResponse,
   DeleteSessionResponse,
   SessionPinResponse,
+  SessionAgentUsageLimitResponse,
   UpdateSessionInput,
   ErrorEnvelope,
   EventReplayOptions,
@@ -30,18 +52,36 @@ import type {
   ProjectSettingsInput,
   ProjectEnvironment,
   PutProjectEnvironmentInput,
+  CreateSecretInput,
+  Secret,
+  SecretList,
+  UpdateSecretInput,
   ProjectIntakeStatus,
   Cue,
   CueDefinitionInput,
   InvokeCueResult,
+  Automation,
+  AutomationList,
+  AutomationRun,
+  AutomationRunList,
+  AutomationSubscription,
+  CreateAutomationInput,
+  UpdateAutomationInput,
+  AccountDeletion,
+  AccountDeletionPreview,
   DataRetention,
   DataRetentionChange,
+  DeleteAccountInput,
+  Profile,
+  UpdateProfileInput,
   PutAgentProviderConnectionInput,
   PutDataRetentionInput,
+  PutDefaultInterfaceInput,
   RedactedProviderConnection,
   RequestOptions,
   Session,
   SessionArtifactAccess,
+  SessionRenderAccess,
   SessionArtifactList,
   SessionInterfaceTransition,
   SessionInterfaceTransitionStatus,
@@ -50,6 +90,7 @@ import type {
   SessionPullRequests,
   SessionReviewState,
   SendMessageInput,
+  SteerTurnInput,
   EditQueuedMessageInput,
   TerminalKind,
   TerminalTicket,
@@ -108,6 +149,7 @@ interface JSONRequestOptions extends RequestOptions {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   idempotencyKey?: string;
+  ifMatch?: string;
   cache?: RequestCache;
 }
 
@@ -166,6 +208,59 @@ export class CloudClient {
     });
   }
 
+  /** The signed-in user's profile: display name, picture and email. */
+  getProfile(options: RequestOptions = {}): Promise<Profile> {
+    return this.request("/api/cloud/v1/me/profile", options);
+  }
+
+  /** Changes the display name; null follows the sign-in provider's name again. */
+  updateProfile(input: UpdateProfileInput, options: RequestOptions = {}): Promise<Profile> {
+    return this.request("/api/cloud/v1/me/profile", {
+      method: "PATCH", body: input, signal: options.signal,
+    });
+  }
+
+  /** Uploads or replaces the profile picture: a PNG, JPEG or WebP image. */
+  async putProfileAvatar(image: Blob, options: RequestOptions = {}): Promise<Profile> {
+    const response = await this.authorizedFetch("/api/cloud/v1/me/profile/avatar", {
+      method: "PUT",
+      headers: new Headers({ Accept: "application/json", "Content-Type": image.type || "application/octet-stream" }),
+      body: image,
+      signal: options.signal,
+    });
+    await this.throwIfError(response);
+    return (await response.json()) as Profile;
+  }
+
+  /** Removes the profile picture, the sign-in provider's included. */
+  deleteProfileAvatar(options: RequestOptions = {}): Promise<Profile> {
+    return this.request("/api/cloud/v1/me/profile/avatar", {
+      method: "DELETE", signal: options.signal,
+    });
+  }
+
+  /** What deleting the account would do, changing nothing. */
+  getAccountDeletion(options: RequestOptions = {}): Promise<AccountDeletionPreview> {
+    return this.request("/api/cloud/v1/me/deletion", options);
+  }
+
+  /** Deletes the account for good; confirmation is the account's email. */
+  deleteAccount(input: DeleteAccountInput, options: RequestOptions = {}): Promise<AccountDeletion> {
+    return this.request("/api/cloud/v1/me/deletion", {
+      method: "POST", body: input, signal: options.signal,
+    });
+  }
+
+  /**
+   * Records the caller's current default worker session interface; the workers
+   * their orchestrators spawn start in it.
+   */
+  putDefaultInterface(input: PutDefaultInterfaceInput, options: RequestOptions = {}): Promise<PutDefaultInterfaceInput> {
+    return this.request("/api/cloud/v1/me/default-interface", {
+      method: "PUT", body: input, signal: options.signal,
+    });
+  }
+
   async listAgents(
     orgId: string,
     options: RequestOptions = {},
@@ -213,6 +308,96 @@ export class CloudClient {
     });
   }
 
+  /** Creates an Orchestrator V2 orchestrator: a project with no repository yet, the caller's own. */
+  createOrchestrator(orgId: string, input: CreateOrchestratorInput, options: IdempotentRequestOptions): Promise<{ project: Project }> {
+    return this.request(this.orgPath(orgId, "/orchestrators"), {
+      method: "POST",
+      body: input,
+      idempotencyKey: options.idempotencyKey,
+      signal: options.signal,
+    });
+  }
+
+  /** Changes the name, look, objective or setup state of the project's orchestrator. */
+  setOrchestratorIdentity(orgId: string, projectId: string, input: SetOrchestratorIdentityInput, options: RequestOptions = {}): Promise<{ project: Project }> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/identity`), {
+      method: "PATCH", body: input, signal: options.signal,
+    });
+  }
+
+  /** Switches the project's orchestrator between V1 and V2, for everyone in it. */
+  setOrchestratorMode(orgId: string, projectId: string, mode: OrchestratorMode, options: RequestOptions = {}): Promise<{ project: Project }> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/orchestrator-mode`), {
+      method: "PATCH", body: { mode }, signal: options.signal,
+    });
+  }
+
+  /** What the project's orchestrator does on a schedule. */
+  listProjectRoutines(orgId: string, projectId: string, options: RequestOptions = {}): Promise<ProjectRoutineList> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/routines`), options);
+  }
+
+  pauseProjectRoutine(orgId: string, projectId: string, routineId: string, paused: boolean, options: RequestOptions = {}): Promise<ProjectRoutineList> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/routines/${encodeURIComponent(routineId)}/pause`), {
+      method: "POST", body: { paused }, signal: options.signal,
+    });
+  }
+
+  listProjectRepositories(orgId: string, projectId: string, options: RequestOptions = {}): Promise<ProjectRepositoryList> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/repos`), options);
+  }
+
+  addProjectRepository(orgId: string, projectId: string, input: AddProjectRepositoryInput, options: RequestOptions = {}): Promise<ProjectRepositoryChange> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/repos`), {
+      method: "POST", body: input, signal: options.signal,
+    });
+  }
+
+  removeProjectRepository(orgId: string, projectId: string, name: string, options: RequestOptions = {}): Promise<ProjectRepositoryChange> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/repos/${encodeURIComponent(name)}`), {
+      method: "DELETE", signal: options.signal,
+    });
+  }
+
+  /** The project's repository requests (sessions asking for a repository outside the project), pending first. */
+  listProjectRepositoryRequests(
+    orgId: string,
+    projectId: string,
+    options: RequestOptions & { status?: "all" | "pending"; sessionId?: string } = {},
+  ): Promise<{ repositoryRequests: RepositoryRequest[] }> {
+    return this.request(
+      this.withQuery(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/repository-requests`), {
+        status: options.status,
+        sessionId: options.sessionId,
+      }),
+      { signal: options.signal },
+    );
+  }
+
+  /** Adds the requested repository to the project, and to the session that asked while it runs. */
+  approveRepositoryRequest(
+    orgId: string,
+    requestId: string,
+    options: RequestOptions = {},
+  ): Promise<{ repositoryRequest: RepositoryRequest; project: Project; repositories: ProjectRepositoryEntry[] }> {
+    return this.request(this.orgPath(orgId, `/repository-requests/${encodeURIComponent(requestId)}/approve`), {
+      method: "POST", signal: options.signal,
+    });
+  }
+
+  declineRepositoryRequest(orgId: string, requestId: string, options: RequestOptions = {}): Promise<{ repositoryRequest: RepositoryRequest }> {
+    return this.request(this.orgPath(orgId, `/repository-requests/${encodeURIComponent(requestId)}/decline`), {
+      method: "POST", signal: options.signal,
+    });
+  }
+
+  /** Brings the project's orchestrator to Chat: starts one, switches a terminal one, or answers the one in Chat. */
+  ensureChatOrchestrator(orgId: string, projectId: string, input: EnsureChatOrchestratorInput = {}, options: RequestOptions = {}): Promise<EnsureChatOrchestratorResult> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/orchestrator/ensure-chat`), {
+      method: "POST", body: input, signal: options.signal,
+    });
+  }
+
   getProjectEnvironment(orgId: string, projectId: string, options: RequestOptions = {}): Promise<ProjectEnvironment> {
     return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/environment`), options);
   }
@@ -220,6 +405,28 @@ export class CloudClient {
   putProjectEnvironment(orgId: string, projectId: string, input: PutProjectEnvironmentInput, options: RequestOptions = {}): Promise<ProjectEnvironment> {
     return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/environment`), {
       method: "PUT", body: input, signal: options.signal,
+    });
+  }
+
+  /** Secrets never come back with their values. scope is a project id, or "me" for the caller's own. */
+  listSecrets(orgId: string, scope: SecretScope, options: RequestOptions = {}): Promise<SecretList> {
+    return this.request(this.orgPath(orgId, secretsPath(scope)), options);
+  }
+
+  createSecret(orgId: string, scope: SecretScope, input: CreateSecretInput, options: RequestOptions = {}): Promise<Secret> {
+    return this.request(this.orgPath(orgId, secretsPath(scope)), { method: "POST", body: input, signal: options.signal });
+  }
+
+  /** revision is the secret's updatedAt as loaded: 412 PRECONDITION_FAILED once it changed. */
+  updateSecret(orgId: string, scope: SecretScope, name: string, revision: string, input: UpdateSecretInput, options: RequestOptions = {}): Promise<Secret> {
+    return this.request(this.orgPath(orgId, `${secretsPath(scope)}/${encodeURIComponent(name)}`), {
+      method: "PUT", body: input, ifMatch: revision, signal: options.signal,
+    });
+  }
+
+  async deleteSecret(orgId: string, scope: SecretScope, name: string, revision: string, options: RequestOptions = {}): Promise<void> {
+    await this.request<unknown>(this.orgPath(orgId, `${secretsPath(scope)}/${encodeURIComponent(name)}`), {
+      method: "DELETE", ifMatch: revision, signal: options.signal,
     });
   }
 
@@ -252,6 +459,83 @@ export class CloudClient {
   invokeProjectCue(orgId: string, cueId: string, sessionId: string, options: RequestOptions & { idempotencyKey?: string } = {}): Promise<InvokeCueResult> {
     return this.request(this.orgPath(orgId, `/cues/${encodeURIComponent(cueId)}/invoke`), {
       method: "POST", body: { sessionId }, idempotencyKey: options.idempotencyKey, signal: options.signal,
+    });
+  }
+
+  listAutomations(orgId: string, options: PaginationOptions & { projectId?: string } = {}): Promise<AutomationList> {
+    return this.request(
+      this.withQuery(this.orgPath(orgId, "/automations"), {
+        cursor: options.cursor,
+        limit: options.limit,
+        projectId: options.projectId,
+      }),
+      { signal: options.signal },
+    );
+  }
+
+  getAutomation(orgId: string, automationId: string, options: RequestOptions = {}): Promise<{ automation: Automation }> {
+    return this.request(this.orgPath(orgId, `/automations/${encodeURIComponent(automationId)}`), options);
+  }
+
+  createAutomation(orgId: string, input: CreateAutomationInput, options: RequestOptions = {}): Promise<{ automation: Automation }> {
+    return this.request(this.orgPath(orgId, "/automations"), {
+      method: "POST", body: input, signal: options.signal,
+    });
+  }
+
+  updateAutomation(orgId: string, automationId: string, input: UpdateAutomationInput, options: RequestOptions = {}): Promise<{ automation: Automation }> {
+    return this.request(this.orgPath(orgId, `/automations/${encodeURIComponent(automationId)}`), {
+      method: "PATCH", body: input, signal: options.signal,
+    });
+  }
+
+  async deleteAutomation(orgId: string, automationId: string, options: RequestOptions = {}): Promise<void> {
+    await this.request<unknown>(this.orgPath(orgId, `/automations/${encodeURIComponent(automationId)}`), {
+      method: "DELETE", signal: options.signal,
+    });
+  }
+
+  listServiceKeys(orgId: string, options: RequestOptions = {}): Promise<ServiceKeyList> {
+    return this.request(this.orgPath(orgId, "/service-keys"), options);
+  }
+
+  createServiceKey(orgId: string, input: CreateServiceKeyInput, options: RequestOptions = {}): Promise<CreatedServiceKey> {
+    return this.request(this.orgPath(orgId, "/service-keys"), {
+      method: "POST", body: input, signal: options.signal,
+    });
+  }
+
+  async setServiceKeyComputers(orgId: string, keyId: string, input: SetServiceKeyComputersInput, options: RequestOptions = {}): Promise<void> {
+    await this.request<unknown>(this.orgPath(orgId, `/service-keys/${encodeURIComponent(keyId)}/computers`), {
+      method: "PUT", body: input, signal: options.signal,
+    });
+  }
+
+  async revokeServiceKey(orgId: string, keyId: string, options: RequestOptions = {}): Promise<void> {
+    await this.request<unknown>(this.orgPath(orgId, `/service-keys/${encodeURIComponent(keyId)}`), {
+      method: "DELETE", signal: options.signal,
+    });
+  }
+
+  listAutomationRuns(orgId: string, automationId: string, options: PaginationOptions = {}): Promise<AutomationRunList> {
+    return this.request(
+      this.withQuery(this.orgPath(orgId, `/automations/${encodeURIComponent(automationId)}/runs`), {
+        cursor: options.cursor,
+        limit: options.limit,
+      }),
+      { signal: options.signal },
+    );
+  }
+
+  runAutomationNow(orgId: string, automationId: string, options: IdempotentRequestOptions): Promise<{ run: AutomationRun }> {
+    return this.request(this.orgPath(orgId, `/automations/${encodeURIComponent(automationId)}/runs`), {
+      method: "POST", idempotencyKey: options.idempotencyKey, signal: options.signal,
+    });
+  }
+
+  setAutomationSubscription(orgId: string, automationId: string, subscribed: boolean, options: RequestOptions = {}): Promise<AutomationSubscription> {
+    return this.request(this.orgPath(orgId, `/automations/${encodeURIComponent(automationId)}/subscription`), {
+      method: subscribed ? "PUT" : "DELETE", signal: options.signal,
     });
   }
 
@@ -442,6 +726,25 @@ export class CloudClient {
   ): Promise<SessionArtifactAccess> {
     return this.request(
       this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/artifacts/access`),
+      { method: "POST", signal: options.signal },
+    );
+  }
+
+  /**
+   * Returns a short-lived path that serves one of the session's chat renders
+   * without a bearer header, for a sandboxed frame.
+   */
+  getRenderAccess(
+    orgId: string,
+    sessionId: string,
+    renderId: string,
+    options: RequestOptions = {},
+  ): Promise<SessionRenderAccess> {
+    return this.request(
+      this.orgPath(
+        orgId,
+        `/sessions/${encodeURIComponent(sessionId)}/renders/${encodeURIComponent(renderId)}/access`,
+      ),
       { method: "POST", signal: options.signal },
     );
   }
@@ -650,6 +953,42 @@ export class CloudClient {
     );
   }
 
+  /**
+   * Turns on or off whether the turn the session's coding agent stopped on at
+   * its own usage limit runs again on its own at the reset.
+   */
+  setSessionAgentUsageLimitAutoResume(
+    orgId: string,
+    sessionId: string,
+    turnId: string,
+    enabled: boolean,
+    options: RequestOptions = {},
+  ): Promise<SessionAgentUsageLimitResponse> {
+    return this.request(
+      this.orgPath(
+        orgId,
+        `/sessions/${encodeURIComponent(sessionId)}/agent-usage-limit/auto-resume`,
+      ),
+      { method: "PUT", body: { turnId, enabled }, signal: options.signal },
+    );
+  }
+
+  /** Runs the turn the session's coding agent stopped on at its usage limit again now. */
+  resumeSessionAgentUsageLimit(
+    orgId: string,
+    sessionId: string,
+    turnId: string,
+    options: RequestOptions = {},
+  ): Promise<SessionAgentUsageLimitResponse> {
+    return this.request(
+      this.orgPath(
+        orgId,
+        `/sessions/${encodeURIComponent(sessionId)}/agent-usage-limit/resume`,
+      ),
+      { method: "POST", body: { turnId }, signal: options.signal },
+    );
+  }
+
   listSessionPullRequests(
     orgId: string,
     sessionId: string,
@@ -751,7 +1090,7 @@ export class CloudClient {
     orgId: string,
     sessionId: string,
     turnId: string,
-    message: string | SendMessageInput,
+    message: string | SteerTurnInput,
     options: IdempotentRequestOptions,
   ): Promise<{ event: TurnSteeredEvent }> {
     return this.request(
@@ -867,6 +1206,22 @@ export class CloudClient {
     );
   }
 
+  resolveChatInput(
+    orgId: string,
+    sessionId: string,
+    requestId: string,
+    answer: ChatInputResolveInput,
+    options: RequestOptions = {},
+  ): Promise<WorkerOKResponse> {
+    return this.request(
+      this.orgPath(
+        orgId,
+        `/sessions/${encodeURIComponent(sessionId)}/inputs/${encodeURIComponent(requestId)}/resolve`,
+      ),
+      { method: "POST", body: answer, signal: options.signal },
+    );
+  }
+
   replayEvents(
     orgId: string,
     sessionId: string,
@@ -963,26 +1318,27 @@ export class CloudClient {
     orgId: string,
     sessionId: string,
     kind: TerminalKind = "workspace",
-    options: RequestOptions = {},
+    options: RequestOptions & { terminalId?: string } = {},
   ): Promise<TerminalTicket> {
     return this.request(
       this.orgPath(
         orgId,
         `/sessions/${encodeURIComponent(sessionId)}/terminal-ticket`,
       ),
-      { method: "POST", body: { kind }, signal: options.signal },
+      { method: "POST", body: { kind, terminalId: options.terminalId }, signal: options.signal },
     );
   }
 
   terminalUrl(
     ticket: string,
-    options: { after?: number; kind?: TerminalKind } = {},
+    options: { after?: number; kind?: TerminalKind; terminalId?: string } = {},
   ): string {
     const url = new URL(`${this.baseUrl}/api/cloud/v1/terminal`);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("ticket", ticket);
     url.searchParams.set("after", String(options.after ?? 0));
     url.searchParams.set("kind", options.kind ?? "workspace");
+    if (options.terminalId) url.searchParams.set("terminalId", options.terminalId);
     return url.toString();
   }
 
@@ -1073,7 +1429,7 @@ export class CloudClient {
 
   listUserAgentModels(
     orgId: string,
-    provider: "claude-code" | "codex" | "cursor" | "opencode",
+    provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy",
     options: RequestOptions = {},
   ): Promise<ChatModelsResponse> {
     return this.request(
@@ -1120,6 +1476,108 @@ export class CloudClient {
     await this.throwIfError(response);
   }
 
+  /** The compute providers the organization may connect its own account of (bring-your-own compute). */
+  async listComputeProviders(
+    orgId: string,
+    options: RequestOptions = {},
+  ): Promise<ComputeProviderList["providers"]> {
+    const response = await this.request<ComputeProviderList>(
+      this.orgPath(orgId, "/compute/providers"),
+      options,
+    );
+    return response.providers;
+  }
+
+  /** The organization's own compute connections, without their secrets. */
+  async listComputeConnections(
+    orgId: string,
+    options: RequestOptions = {},
+  ): Promise<ComputeConnection[]> {
+    const response = await this.request<ComputeConnectionList>(
+      this.orgPath(orgId, "/compute/connections"),
+      options,
+    );
+    return response.connections;
+  }
+
+  /** One of the organization's compute connections, without its secrets. */
+  getComputeConnection(
+    orgId: string,
+    connectionId: string,
+    options: RequestOptions = {},
+  ): Promise<ComputeConnection> {
+    return this.request(
+      this.orgPath(orgId, `/compute/connections/${encodeURIComponent(connectionId)}`),
+      options,
+    );
+  }
+
+  /** Connects a compute account. The secrets are sent once and never returned. */
+  createComputeConnection(
+    orgId: string,
+    input: CreateComputeConnectionInput,
+    options: RequestOptions = {},
+  ): Promise<ComputeConnection> {
+    return this.request(this.orgPath(orgId, "/compute/connections"), {
+      method: "POST",
+      body: input,
+      cache: "no-store",
+      signal: options.signal,
+    });
+  }
+
+  /** Renames a connection, changes its config or rotates its secrets. */
+  updateComputeConnection(
+    orgId: string,
+    connectionId: string,
+    input: UpdateComputeConnectionInput,
+    options: RequestOptions = {},
+  ): Promise<ComputeConnection> {
+    return this.request(
+      this.orgPath(orgId, `/compute/connections/${encodeURIComponent(connectionId)}`),
+      { method: "PATCH", body: input, cache: "no-store", signal: options.signal },
+    );
+  }
+
+  /** Removes a connection; refused (connection_in_use) while sessions run on it. */
+  async deleteComputeConnection(
+    orgId: string,
+    connectionId: string,
+    options: RequestOptions & { force?: boolean } = {},
+  ): Promise<void> {
+    await this.request<unknown>(
+      this.withQuery(
+        this.orgPath(orgId, `/compute/connections/${encodeURIComponent(connectionId)}`),
+        { force: options.force ? "true" : undefined },
+      ),
+      { method: "DELETE", signal: options.signal },
+    );
+  }
+
+  /** Checks the connection with one read-only provider call. */
+  validateComputeConnection(
+    orgId: string,
+    connectionId: string,
+    options: RequestOptions = {},
+  ): Promise<ComputeConnection> {
+    return this.request(
+      this.orgPath(orgId, `/compute/connections/${encodeURIComponent(connectionId)}/validate`),
+      { method: "POST", signal: options.signal },
+    );
+  }
+
+  /** Starts preparing the account (AO's base image in it); runs in the background. */
+  prepareComputeConnection(
+    orgId: string,
+    connectionId: string,
+    options: RequestOptions = {},
+  ): Promise<ComputeConnection> {
+    return this.request(
+      this.orgPath(orgId, `/compute/connections/${encodeURIComponent(connectionId)}/prepare`),
+      { method: "POST", signal: options.signal },
+    );
+  }
+
   private orgPath(orgId: string, path: string): string {
     return `/api/cloud/v1/orgs/${encodeURIComponent(orgId)}${path}`;
   }
@@ -1150,12 +1608,14 @@ export class CloudClient {
         validateIdempotencyKey(options.idempotencyKey),
       );
     }
+    if (options.ifMatch !== undefined) headers.set("If-Match", options.ifMatch);
 
     const response = await this.authorizedFetch(path, {
       method: options.method ?? "GET",
       headers,
       body:
         options.body === undefined ? undefined : JSON.stringify(options.body),
+      ...(options.cache === undefined ? {} : { cache: options.cache }),
       signal: options.signal,
     });
     await this.throwIfError(response);
@@ -1611,4 +2071,11 @@ async function readJSONResponse<T>(response: Response): Promise<T> {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Whose secrets: a project's, by id, or the caller's own. */
+export type SecretScope = { projectId: string } | "me";
+
+function secretsPath(scope: SecretScope): string {
+  return scope === "me" ? "/me/secrets" : `/projects/${encodeURIComponent(scope.projectId)}/secrets`;
 }

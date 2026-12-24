@@ -173,14 +173,9 @@ func pasteBufferArgs(name, id string) []string {
 	return []string{"paste-buffer", "-p", "-r", "-d", "-b", name, "-t", id}
 }
 
-// deleteBufferArgs builds args for `tmux delete-buffer -b <name>`.
-func deleteBufferArgs(name string) []string {
-	return []string{"delete-buffer", "-b", name}
-}
-
-// listBufferNamesArgs lists every paste buffer's name, one per line.
-func listBufferNamesArgs() []string {
-	return []string{"list-buffers", "-F", "#{buffer_name}"}
+// dropBufferArgs recreates the buffer first: tmux 3.2 deletes the newest buffer when the named one is missing.
+func dropBufferArgs(name string) []string {
+	return []string{"set-buffer", "-b", name, "--", "x", ";", "delete-buffer", "-b", name}
 }
 
 // sendEnterArgs builds args for `tmux send-keys -t <id> Enter` to submit the

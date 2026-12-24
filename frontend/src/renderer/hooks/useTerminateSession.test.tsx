@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { settingsQueryKey } from "./useSettings";
 import { useUiStore } from "../stores/ui-store";
+import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { aoBridge } from "../lib/bridge";
 
 const { createCloudClientMock, deleteSessionMock, postMock, remotePostMock } = vi.hoisted(() => ({
@@ -140,7 +141,7 @@ describe("useTerminateSession", () => {
 		it("looks the links up, archives, then unpublishes them once the files are deleted", async () => {
 			await archive({ ...published, deleteArtifacts: true });
 			expect(order).toEqual(["inspect", "kill", "unpublish"]);
-			expect(aoBridge.cloudShare.inspect).toHaveBeenCalledWith({ sessionId: "session-1", path: "a.md", projectId: "project-1", artifactId: "art-1", baseUrl: "https://cp.example.com" });
+			expect(aoBridge.cloudShare.inspect).toHaveBeenCalledWith({ sessionId: "session-1", path: "a.md", projectId: "project-1", artifactId: "art-1", baseUrl: "https://cp.example.com" }, { linkOnly: true });
 			expect(aoBridge.cloudShare.unpublish).toHaveBeenCalledWith("https://cp.example.com", "share-1");
 		});
 
@@ -156,6 +157,28 @@ describe("useTerminateSession", () => {
 			await archive({ ...published, deleteArtifacts: true });
 			expect(useUiStore.getState().globalToasts.map((toast) => toast.title)).toContain("1 public link still works");
 		});
+	});
+
+	it.each([
+		{ name: "a local session", request: {}, hostId: undefined },
+		{ name: "a remote host's session", request: { hostId: "box" }, hostId: "box" },
+		{ name: "a Cloud session", request: { cloud: { orgId: "org-1" } }, hostId: undefined },
+	])("drops $name's comments only once its files are deleted", async ({ request, hostId }) => {
+		const pruneSession = vi.spyOn(useArtifactCommentsStore.getState(), "pruneSession");
+		onTestFinished(() => pruneSession.mockRestore());
+		const queryClient = newQueryClient();
+		queryClient.setQueryData(settingsQueryKey, { cloudControlPlaneUrl: "https://cp.example.com" });
+		const { result } = renderHook(() => useTerminateSession(), { wrapper: wrapper(queryClient) });
+		const confirm = (artifactsDeleted: boolean) => {
+			for (const post of [postMock, remotePostMock]) post.mockResolvedValue({ data: { ok: true, artifactsDeleted }, error: undefined });
+			deleteSessionMock.mockResolvedValue({ session: { id: "session-1", desiredState: "deleted" }, artifactsDeleted });
+		};
+		confirm(false);
+		await act(async () => { await result.current.mutateAsync({ ...localSession, ...request, deleteArtifacts: true }); });
+		expect(pruneSession).not.toHaveBeenCalled();
+		confirm(true);
+		await act(async () => { await result.current.mutateAsync({ ...localSession, ...request, deleteArtifacts: true }); });
+		expect(pruneSession).toHaveBeenCalledExactlyOnceWith("session-1", hostId);
 	});
 
 	it("routes local sessions to the local daemon", async () => {

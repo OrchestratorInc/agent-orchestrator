@@ -8,7 +8,7 @@ import type { NewCloudProject } from "./useNewCloudProject";
 // host elements (see nativeFormTestDoubles), from a hand-made model, so each
 // state's rows can be read and pressed without a native runtime.
 
-const fixtures = vi.hoisted(() => ({ theme: new Proxy({}, { get: () => "#000000" }) }));
+const fixtures = vi.hoisted(() => ({ theme: new Proxy<Record<string, string>>({}, { get: () => "#000000" }) }));
 
 function host(name: string) {
 	return function NativeView({ children, ...props }: { children?: ReactNode }) {
@@ -27,7 +27,12 @@ vi.mock("react-native", () => ({
 	ScrollView: "ScrollView",
 	StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1 },
 }));
-vi.mock("react-native-keyboard-controller", () => ({ KeyboardAvoidingView: "KeyboardAvoidingView" }));
+vi.mock("react-native-keyboard-controller", () => ({
+	KeyboardAvoidingView: "KeyboardAvoidingView",
+	KeyboardControllerNative: { viewPositionInWindow: vi.fn() },
+	useKeyboardState: (select: (state: { isVisible: boolean; height: number }) => unknown) => select({ isVisible: false, height: 0 }),
+	useWindowDimensions: () => ({ width: 390, height: 844 }),
+}));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 vi.mock("expo-router", () => ({
 	Stack: { Toolbar: Object.assign(host("StackToolbar"), { Button: host("StackToolbarButton"), View: host("StackToolbarView") }) },
@@ -240,6 +245,18 @@ describe("New cloud project form, Android", () => {
 		const busy = render(<android.NewProjectBar canCreate busy onCancel={vi.fn()} onCreate={vi.fn()} />);
 		expect(busy.findAll((node) => is(node, "StackToolbarButton"))).toHaveLength(0);
 		expect(busy.findAll((node) => is(node, "Spinner"))).toHaveLength(1);
+	});
+
+	// The bar's tint covers the Compose button's disabled colour, so a check that
+	// can't create yet has to dim itself or it reads as one that can.
+	it("dims the check while it can't create, and leaves the bar's tint once it can", () => {
+		const ready = render(<android.NewProjectBar canCreate busy={false} onCancel={vi.fn()} onCreate={vi.fn()} />)
+			.find((node) => is(node, "StackToolbarButton") && node.props.accessibilityLabel === "Create project");
+		expect(ready.props.tintColor).toBeUndefined();
+		const waiting = render(<android.NewProjectBar canCreate={false} busy={false} onCancel={vi.fn()} onCreate={vi.fn()} />)
+			.find((node) => is(node, "StackToolbarButton") && node.props.accessibilityLabel === "Create project");
+		expect(waiting.props.disabled).toBe(true);
+		expect(waiting.props.tintColor).toBe(fixtures.theme.textTertiary);
 	});
 
 	it("lists matches under the search field and picks one on a tap", () => {

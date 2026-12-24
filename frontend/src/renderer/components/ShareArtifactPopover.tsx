@@ -16,6 +16,7 @@ import {
 	artifactShareUrl,
 	isPrivateShare,
 	isUnplayableShareVideo,
+	MAX_SCANNED_PAGE,
 	sameShareFingerprint,
 } from "../../shared/cloud-share";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
@@ -25,19 +26,30 @@ import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useSettings } from "../hooks/useSettings";
 import { aoBridge } from "../lib/bridge";
+import { useCloseWhenFrameFocused } from "./ui/menu-focus";
 import { publishResultEvent } from "../lib/artifact-telemetry";
 import type { ArtifactRow } from "../lib/artifacts";
 import { useCloudSession } from "../lib/cloud-session";
-import { clearSignInSource, noteSignInSource } from "../lib/cloud-telemetry";
+import { clearSignInSource, noteSignInSource, noteUpgradeSource } from "../lib/cloud-telemetry";
 import { captureRendererEvent } from "../lib/telemetry";
 import { onArtifactLinksUnpublished, trackPublish } from "../lib/unpublish-artifacts";
 import { cn } from "../lib/utils";
+import { artifactCommentsKey, useArtifactCommentsStore, type LocalArtifactThread } from "../stores/artifact-comments-store";
 import { useUiStore } from "../stores/ui-store";
+import { artifactCommentsKind } from "./artifact-comments/ArtifactComments";
+import { sharedArtifactLinkId } from "../../../../packages/shared/artifacts/shared-artifact-link";
+import { goesAtPublish, onPublishedPage } from "../lib/published-revision";
+import { carryLocalThreads, useCarryingThreads, type OnPublishedPage, type ServesPublished } from "./artifact-comments/carry-local-threads";
+import { heldArtifactNoteIds } from "./chat/ArtifactNotesCards";
+import { artifactCommentsQueryKey } from "./artifact-comments/useArtifactComments";
+import { useCloudCp } from "../hooks/useCloudCp";
+import { Switch } from "./ui/switch";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { shareAccessIcon } from "./ArtifactShareMark";
 import { type ArtifactAudience, ArtifactGeneralAccess, accessName, accessSentence } from "./share/artifact/ArtifactGeneralAccess";
 import { type ArtifactPerson, type ArtifactTeam, ArtifactPeopleList, teamRemovingKey } from "./share/artifact/ArtifactPeopleList";
 import { type ArtifactRecipients, ArtifactRecipientField, dialogOverSharePopover } from "./share/artifact/ArtifactRecipientField";
+import { LibraryPageFiles, LimitedVideoPageFiles, OutsidePageFiles, SkippedPageFiles } from "./share/artifact/SkippedPageFiles";
 import { isPersonalWorkspace, workspaceDisplayName } from "./share/linkAccess";
 import { Button } from "./ui/button";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -77,6 +89,8 @@ type Phase =
 	| { kind: "error"; message: string };
 
 const COPIED_MS = 2_000;
+/** The largest page whose files are looked for, in MiB, as the popover says it. */
+const MAX_SCANNED_PAGE_MIB = MAX_SCANNED_PAGE / (1 << 20);
 
 /**
  * A publish still running. It outlives the popover: closing the popover
@@ -285,8 +299,28 @@ function shareAccessOf(links: CloudShareLinks): ShareAccessByUrl {
 	return access;
 }
 
+/** A store subscription that listens to nothing, for a surface that is off. */
+function subscribeNothing(): () => void {
+	return () => undefined;
+}
+
 /** Link-list reads that have already had the artifact list read again after them. */
 const reconciledReads = new WeakSet<Promise<CloudShareLinks>>();
+
+/**
+ * How long a list that was read and reconciled is taken as is. Within it, a
+ * surface that mounts again (the composer's artifact picker, Cmd+K) neither
+ * reads the list nor has the artifact lists read again.
+ */
+const RECONCILED_FRESH_MS = 60_000;
+/** Link lists the artifact lists were read again after. */
+const reconciledLists = new WeakSet<CloudShareLinks>();
+
+/** Whether this scope's cached list was reconciled under a minute ago, with no link changed since. */
+function recentlyReconciled(scope: ShareScope): boolean {
+	const cached = shareLinksCache.get(scopeKey(scope));
+	return Boolean(cached && cached.revision === shareLinksRevision && Date.now() - cached.at < RECONCILED_FRESH_MS && reconciledLists.has(cached.links));
+}
 
 /**
  * Brings this computer's publish records up to date with the person's link
@@ -300,26 +334,29 @@ const reconciledReads = new WeakSet<Promise<CloudShareLinks>>();
  * read. Returns who each link opens for, so a private link is not marked
  * public: the last list read, and empty until one is.
  */
-export function useReconciledShareLinks(): ShareAccessByUrl {
+export function useReconciledShareLinks(enabled = true): ShareAccessByUrl {
 	const available = useShareAvailable();
 	const { signedIn, scope } = useShareAccess();
 	const queryClient = useQueryClient();
-	const revision = useSyncExternalStore(subscribeShareLinks, () => shareLinksRevision);
-	const cached = useSyncExternalStore(subscribeShareLinks, () => shareLinksCache.get(scopeKey(scope)));
+	// Off, the snapshot is still read (fresh each render) but no change re-renders the caller.
+	const subscribe = enabled ? subscribeShareLinks : subscribeNothing;
+	const revision = useSyncExternalStore(subscribe, () => shareLinksRevision);
+	const cached = useSyncExternalStore(subscribe, () => shareLinksCache.get(scopeKey(scope)));
 	useEffect(() => {
-		if (!available || !signedIn) return;
+		if (!enabled || !available || !signedIn) return;
+		if (recentlyReconciled(scope)) return;
 		const read = readShareLinks(scope);
 		if (reconciledReads.has(read)) return;
 		reconciledReads.add(read);
 		read
-			.then(() => Promise.all([
+			.then((links) => Promise.all([
 				queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost() }),
 				queryClient.invalidateQueries({ queryKey: keptArtifactsQueryKey }),
 				queryClient.invalidateQueries({ queryKey: HOST_SHARE_LINKS_KEY }),
-			]))
+			]).then(() => reconciledLists.add(links)))
 			// Offline or signed out: the records stay as they are until the next list.
 			.catch(() => undefined);
-	}, [available, signedIn, scope, queryClient, revision]);
+	}, [enabled, available, signedIn, scope, queryClient, revision]);
 	return available && signedIn && cached ? shareAccessOf(cached.links) : NO_SHARE_ACCESS;
 }
 
@@ -331,14 +368,15 @@ const NO_HOST_SHARE_LINKS: readonly HostShareLink[] = [];
  * Published marks: a remote daemon has no copy of the records, so its list
  * carries no link. Read again whenever a panel changes a link.
  */
-export function useHostShareLinks(): readonly HostShareLink[] {
+export function useHostShareLinks(enabled = true): readonly HostShareLink[] {
 	const available = useShareAvailable();
 	const { baseUrl, signedIn } = useShareAccess();
-	const revision = useSyncExternalStore(subscribeShareLinks, () => shareLinksRevision);
+	const revision = useSyncExternalStore(enabled ? subscribeShareLinks : subscribeNothing, () => shareLinksRevision);
 	const query = useQuery({
 		queryKey: [...HOST_SHARE_LINKS_KEY, baseUrl, revision],
 		queryFn: () => aoBridge.cloudShare.hostLinks(baseUrl),
-		enabled: Boolean(available) && signedIn,
+		enabled: enabled && Boolean(available) && signedIn,
+		subscribed: enabled,
 		staleTime: 60_000,
 	});
 	return available && signedIn ? query.data ?? NO_HOST_SHARE_LINKS : NO_HOST_SHARE_LINKS;
@@ -395,38 +433,14 @@ export const MAX_INVITES_PER_REQUEST = 50;
 type GrantFailure = "artifacts.share.people.inviteFailed" | "artifacts.share.people.removeFailed" | "artifacts.share.people.teamsFailed" | "artifacts.share.access.changeFailed";
 
 /**
- * Closes an open popover when focus moves into a framed page. A click inside
- * an artifact preview lands in its iframe and never reaches this document, so
- * the popover's own click-outside cannot see it; the window's blur, with the
- * frame left as the active element, can. Read a tick later, once focus settles.
- */
-function useCloseWhenFrameFocused(open: boolean, close: () => void): void {
-	const closeRef = useRef(close);
-	closeRef.current = close;
-	useEffect(() => {
-		if (!open) return;
-		let timer: number | undefined;
-		const check = () => {
-			timer = window.setTimeout(() => {
-				const active = document.activeElement;
-				if (active instanceof HTMLIFrameElement || active?.tagName === "WEBVIEW") closeRef.current();
-			}, 0);
-		};
-		window.addEventListener("blur", check);
-		return () => {
-			window.removeEventListener("blur", check);
-			window.clearTimeout(timer);
-		};
-	}, [open]);
-}
-
-/**
  * The publish panel a menu's Publish or Unpublish item opens, anchored to the
  * menu's trigger. Unpublish opens on its confirmation and never publishes.
  */
-export function ShareArtifactMenuPopover({ file, name, open, onOpenChange, intent = "publish", children }: {
+export function ShareArtifactMenuPopover({ file, name, revision, open, onOpenChange, intent = "publish", children }: {
 	file: Omit<CloudShareFile, "baseUrl" | "shareId">;
 	name: string;
+	/** The file's last change as it is listed, e.g. its updatedAt. */
+	revision?: string;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	intent?: "publish" | "unpublish";
@@ -460,7 +474,7 @@ export function ShareArtifactMenuPopover({ file, name, open, onOpenChange, inten
 					if (dialogOverSharePopover()) event.preventDefault();
 				}}
 			>
-				{open ? <SharePanel file={file} name={name} onClose={() => onOpenChange(false)} unpublishOnOpen={intent === "unpublish"} /> : null}
+				{open ? <SharePanel file={file} name={name} onClose={() => onOpenChange(false)} revision={revision} unpublishOnOpen={intent === "unpublish"} /> : null}
 			</PopoverContent>
 		</Popover>
 	);
@@ -546,7 +560,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	const available = useShareAvailable();
 	const { baseUrl, signedIn, scope } = useShareAccess();
 	// A video browsers cannot play is never published. Any other video is
-	// offered: a control plane that does not serve videos yet refuses it.
+	// offered: a control plane whose video CDN is off refuses it.
 	const video = isUnplayableShareVideo(file.path);
 	const publishing = usePublishing(pendingKey(baseUrl, file));
 	const { share, outdated, checked } = usePublishedShare(available && signedIn && !video ? { ...file, baseUrl } : null, scope, `${revision}:${checks}:${publishing}`);
@@ -576,7 +590,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 				if (dialogOverSharePopover()) event.preventDefault();
 			}}
 		>
-			{open ? <SharePanel alreadyPublished={Boolean(share) || (!checked && published)} file={file} name={name} onClose={() => onOpenChange(false)} onChanged={recheck} republishOnOpen={republishOnOpen} /> : null}
+			{open ? <SharePanel alreadyPublished={Boolean(share) || (!checked && published)} file={file} name={name} onClose={() => onOpenChange(false)} onChanged={recheck} republishOnOpen={republishOnOpen} revision={revision} /> : null}
 		</PopoverContent>
 	);
 	// Not offered where the control plane does not serve share links.
@@ -628,6 +642,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 function SharePanel({
 	file,
 	name,
+	revision,
 	onClose,
 	onChanged,
 	republishOnOpen = false,
@@ -636,6 +651,8 @@ function SharePanel({
 }: {
 	file: Omit<CloudShareFile, "baseUrl" | "shareId">;
 	name: string;
+	/** The file's last change as it is listed, e.g. its updatedAt: which comment threads were written on it. */
+	revision?: string;
 	onClose: () => void;
 	/** The file had an active link when Publish was clicked, as its button showed. */
 	alreadyPublished?: boolean;
@@ -667,6 +684,19 @@ function SharePanel({
 	const [privateLinks, setPrivateLinks] = useState(false);
 	// Who a file on this computer is for, set before its Publish uploads it.
 	const [stagedAccess, setStagedAccess] = useState<CloudShareAccess>("restricted");
+	// The threads left on the file before it was published: kept on the new link unless chosen otherwise, or left here.
+	const threadsKey = artifactCommentsKey(file.sessionId, file.path, file.hostId, file.artifactId);
+	// A published page that shows no comments (a PDF's) is offered none: they would be lost from sight.
+	const pageTakesThreads = artifactCommentsKind(file.path) !== null;
+	// The file's views find a link's threads by its page: threads moved to a link they cannot name would vanish from them.
+	const viewsReadThreads = (share: Pick<CloudShareLink, "slug" | "viewerUrl">) => Boolean(share.viewerUrl) && sharedArtifactLinkId(share.viewerUrl!) === share.slug;
+	const keptThreads = useArtifactCommentsStore((state) => (pageTakesThreads ? state.pending[threadsKey]?.threads : undefined));
+	const confirming = useArtifactCommentsStore((state) => state.confirming);
+	const openThreads = keptThreads?.filter((thread) => !thread.resolvedAt && !confirming.includes(thread.id)) ?? [];
+	const goingAtPublish = (inspection: CloudShareInspection) => openThreads.filter((thread) => goesAtPublish(thread, inspection.fingerprint, file, revision));
+	const [keepThreads, setKeepThreads] = useState(true);
+	const movingThreads = useCarryingThreads(threadsKey);
+	const { client: cloudClient, baseUrl: cloudBaseUrl, userId: cloudUserId } = useCloudCp();
 	const [staged, setStaged] = useState<string[]>([]);
 	// Adding past what one publish can share the link with: said under the field.
 	const [stagedOver, setStagedOver] = useState(false);
@@ -905,6 +935,8 @@ function SharePanel({
 	// private and shared with nobody yet, unless the person chose otherwise.
 	const publish = async (inspection: CloudShareInspection, links: CloudShareLinks, share?: CloudShareLink, startsWith?: { access: CloudShareAccess; emails: string[]; teamIds?: string[]; workspace?: boolean }) => {
 		startAction();
+		// Only where the setup showed the switch: a cloud file published at once keeps its threads here until moved.
+		const going = new Set(startsWith && keepThreads ? goingAtPublish(inspection).map((thread) => thread.id) : []);
 		const access = share ? (isPrivateShare(share) ? "restricted" : "anyone")
 			: links.privateLinks ? startsWith?.access ?? "restricted" : "anyone";
 		const emails = !share && links.privateLinks ? startsWith?.emails ?? [] : [];
@@ -939,6 +971,12 @@ function SharePanel({
 			void captureRendererEvent(...publishResultEvent(result, Boolean(share)));
 			settle(result, links, share);
 			if (result.status === "published" && subjects) void addSubjects(result.share.id, subjects, "artifacts.share.people.teamsFailed");
+			if (result.status !== "published" || !viewsReadThreads(result.share)) return;
+			const { sha256, slug } = result.share;
+			const servesIt = async () => (await aoBridge.cloudShare.list(baseUrl)).shares.some((item) => item.slug === slug && !item.revokedAt && item.sha256 === sha256);
+			// A republish takes along the threads that waited for this version, written before it or as it went.
+			const goes = (thread: LocalArtifactThread) => (share ? thread.waitsFor === slug && goesAtPublish(thread, inspection.fingerprint, file, revision) : going.has(thread.id));
+			if (useArtifactCommentsStore.getState().pending[threadsKey]?.threads?.some((thread) => !thread.resolvedAt && goes(thread))) void keepCommentThreads(slug, goes, undefined, servesIt);
 		} catch (error) {
 			void captureRendererEvent("ao.artifacts.publish_failed", { is_republish: Boolean(share), reason: "other" });
 			setPhase({ kind: "error", message: errorMessage(error) });
@@ -947,11 +985,26 @@ function SharePanel({
 		}
 	};
 
+	// Puts the file's open threads on its link, and says which did not make it, whole or in part.
+	const keepCommentThreads = async (linkId: string, goes?: (thread: LocalArtifactThread) => boolean, onPage?: OnPublishedPage, servesIt?: ServesPublished) => {
+		const { failed, partial } = await carryLocalThreads(cloudClient, linkId, threadsKey, t("artifactComments.local.pointComment"), goes, onPage, servesIt).catch(() => ({ failed: goes ? openThreads.filter(goes).length : openThreads.length, partial: 0 }));
+		// The file shows its link's threads: read them again, with the ones just moved. A first read under way began before they moved.
+		const queryKey = artifactCommentsQueryKey(cloudBaseUrl, cloudUserId, linkId);
+		void queryClient.cancelQueries({ queryKey }).then(() => queryClient.invalidateQueries({ queryKey }));
+		const [title, detail] = [
+			...(failed > partial ? [t("artifacts.share.keepThreadsFailed", { count: failed - partial })] : []),
+			...(partial > 0 ? [t("artifacts.share.keepThreadsPartly", { count: partial })] : []),
+		];
+		if (title) useUiStore.getState().showGlobalToast(title, detail, "error");
+	};
+
 	const unpublish = async (shown: Extract<Phase, { kind: "published" }>) => {
 		startAction();
 		setPhase({ ...shown, unpublishing: "busy" });
 		try {
 			await aoBridge.cloudShare.unpublish(baseUrl, shown.share.id);
+			// Its link's threads went with it: so do their notes in the chat box.
+			useArtifactCommentsStore.getState().dropSharedNotes(threadsKey, heldArtifactNoteIds(file.sessionId, file.hostId));
 			void captureRendererEvent("ao.artifacts.unpublished");
 			refreshArtifacts();
 			onChanged?.();
@@ -1085,9 +1138,17 @@ function SharePanel({
 	// What a published page left out of the files it uses, if anything.
 	const pageFilesStatus = (files: CloudSharePageFiles | undefined) => {
 		if (files?.unsupported) return status(t("artifacts.share.pageFiles.unsupported"), "status");
-		if (!files?.skipped) return null;
-		const left = t("artifacts.share.pageFiles.skipped", { count: files.skipped });
-		return status(files.videos > 0 ? `${left} ${t("artifacts.share.pageFiles.videos")}` : left, "status");
+		if (files?.unscanned) return status(t("artifacts.share.pageFiles.unscanned", { size: MAX_SCANNED_PAGE_MIB }), "status");
+		if (!files) return null;
+		if (!files.skipped && !files.outside && !files.libraries && !files.limitedVideos) return null;
+		return (
+			<>
+				{files.skipped ? <SkippedPageFiles files={files} /> : null}
+				{files.outside ? <OutsidePageFiles outside={files.outside} /> : null}
+				{files.libraries ? <LibraryPageFiles libraries={files.libraries} /> : null}
+				{files.limitedVideos ? <LimitedVideoPageFiles videos={files.limitedVideos} /> : null}
+			</>
+		);
 	};
 	const note = (text: string) => (
 		<p role="status" className="rounded-md bg-status-in-review/10 px-2.5 py-2 text-caption leading-4 text-status-in-review" data-share-note="">{text}</p>
@@ -1104,7 +1165,6 @@ function SharePanel({
 	);
 	/** Secondary footer text, such as the plan usage. */
 	const meta = (text: string) => <span className="block truncate text-caption text-muted-foreground tabular-nums">{text}</span>;
-	const spinner = <Loader2 aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" />;
 	const ownerIdentity = { name: owner?.displayName, email: owner?.email };
 	// Sharing a link with everyone at a workspace is off for now: the app
 	// cannot yet tell a workspace on a Cloud plan from a free one. Only a
@@ -1124,7 +1184,7 @@ function SharePanel({
 				</>
 			);
 		case "unsupported":
-			return <>{titled(t("artifacts.share.title.publish"))}{status(t(isUnplayableShareVideo(name) ? "artifacts.share.videoFormat" : "artifacts.share.videoSoon"))}</>;
+			return <>{titled(t("artifacts.share.title.publish"))}{status(t(isUnplayableShareVideo(name) ? "artifacts.share.videoFormat" : "artifacts.share.videoUnserved"))}</>;
 		case "notOwner":
 			return <>{titled(t("artifacts.share.title.publish"))}{status(t("artifacts.share.notOwner"))}</>;
 		case "limit":
@@ -1134,7 +1194,7 @@ function SharePanel({
 					{status(t("artifacts.share.limitReached", { limit: phase.limit }))}
 					{footer(
 						null,
-						<Button onClick={() => { onClose(); openSettings("billing"); }} size="sm" type="button" variant="primary">
+						<Button onClick={() => { onClose(); noteUpgradeSource("artifact_limit"); openSettings("billing"); }} size="sm" type="button" variant="primary">
 							{t("artifacts.share.upgrade")}
 						</Button>,
 					)}
@@ -1142,6 +1202,7 @@ function SharePanel({
 			);
 		case "setup": {
 			const { inspection, links } = phase;
+			const going = goingAtPublish(inspection).length;
 			const people: ArtifactPerson[] = staged.map((email) => ({ email, pending: true }));
 			// One publish shares the link with at most this many; more are added once it is live.
 			const stageEmails = (emails: string[]): boolean => {
@@ -1197,6 +1258,16 @@ function SharePanel({
 							/>
 						</div>
 					) : null}
+					{going > 0 ? (
+						<label className="mt-3 flex items-center gap-3 text-sm text-foreground" data-testid="share-keep-threads">
+							<span className="flex min-w-0 flex-1 flex-col">
+								<span className="font-medium">{t("artifacts.share.keepThreads")}</span>
+								<span className="text-xs text-muted-foreground">{t("artifacts.share.keepThreadsHint", { count: going })}</span>
+							</span>
+							<Switch checked={keepThreads} onCheckedChange={setKeepThreads} />
+						</label>
+					) : null}
+					{openThreads.length > going ? <p className="mt-3 text-xs text-muted-foreground" data-testid="share-other-version-threads">{t("artifacts.share.otherVersionThreads", { count: openThreads.length - going })}</p> : null}
 					{footer(
 						links.unlimited ? null : meta(t("artifacts.share.usage", { left: Math.max(0, links.limit - links.used), limit: links.limit })),
 						<Button
@@ -1225,7 +1296,7 @@ function SharePanel({
 					{titled(t("artifacts.share.title.publishing"))}
 					<div className="mt-3.5 flex items-start gap-2.5 rounded-md bg-muted/40 py-2 pr-2 pl-2.5" data-share-uploading="">
 						<span className={cn("grid size-6 shrink-0 place-items-center rounded-full bg-muted", iconClass)} aria-hidden="true">
-							<Icon className="size-3.5" />
+							<Icon className="size-icon-sm" />
 						</span>
 						<span className="flex min-w-0 flex-col">
 							<span className="text-control font-medium text-foreground">{accessName(t, phase.access, phase.invited)}</span>
@@ -1239,9 +1310,8 @@ function SharePanel({
 							{onThisComputer ? (
 								<Button onClick={() => void aoBridge.cloudShare.cancel()} size="sm" type="button" variant="ghost">{t("artifacts.share.cancel")}</Button>
 							) : null}
-							<Button disabled size="sm" type="button" variant="primary">
-								{spinner}
-								{t("artifacts.share.publishing")}
+							<Button loading loadingLabel={t("artifacts.share.publishing")} size="sm" type="button" variant="primary">
+								{t("artifacts.share.publish")}
 							</Button>
 						</>,
 					)}
@@ -1262,15 +1332,15 @@ function SharePanel({
 						{heading(t("artifacts.share.unpublishTitle"))}
 						{status(invited > 0 ? t("artifacts.share.unpublishInvited", { count: invited }) : t("artifacts.share.unpublishDescription"))}
 						{invited > 0 ? status(t("artifacts.share.unpublishAgain")) : null}
+						{pageTakesThreads ? status(t("artifacts.share.unpublishComments")) : null}
 						{footer(
 							null,
 							<>
 								<Button disabled={busy} onClick={() => unpublishOnOpen ? onClose() : setPhase({ ...phase, unpublishing: undefined })} size="sm" type="button" variant="ghost">
 									{t("artifacts.share.cancel")}
 								</Button>
-								<Button disabled={busy} onClick={() => void unpublish(phase)} size="sm" type="button" variant="destructive">
-									{busy ? spinner : null}
-									{t(busy ? "artifacts.share.unpublishing" : "artifacts.share.unpublish")}
+								<Button loading={busy} loadingLabel={t("artifacts.share.unpublishing")} onClick={() => void unpublish(phase)} size="sm" type="button" variant="destructive">
+									{t("artifacts.share.unpublish")}
 								</Button>
 							</>,
 						)}
@@ -1320,6 +1390,19 @@ function SharePanel({
 						/>
 						{phase.narrowed && access === "restricted" ? note(t("artifacts.share.access.narrowed")) : null}
 					</div>
+					{/* Open threads still on this computer, kept back or not moved. */}
+					{openThreads.length > 0 && viewsReadThreads(share) ? (
+						<div className="mt-3 flex items-center gap-3 text-sm text-foreground" data-testid="share-move-threads">
+							<span className="flex min-w-0 flex-1 flex-col">
+								<span className="font-medium">{t("artifacts.share.keepThreads")}</span>
+								<span className="text-xs text-muted-foreground">{t("artifacts.share.moveThreadsHint", { count: openThreads.length })}</span>
+								<span className="text-xs text-muted-foreground">{t("artifacts.share.moveThreadsWarning")}</span>
+							</span>
+							<Button loading={movingThreads} onClick={() => void keepCommentThreads(share.slug, undefined, () => onPublishedPage(baseUrl, share.slug, file, revision))} size="xs" type="button" variant="secondary">
+								{t("artifacts.share.moveThreads")}
+							</Button>
+						</div>
+					) : null}
 					{phase.error ? status(phase.error, "alert") : null}
 					{footer(
 						<Button
@@ -1341,7 +1424,7 @@ function SharePanel({
 								type="button"
 								variant={phase.republish ? "secondary" : "primary"}
 							>
-								{copied ? <Check aria-hidden="true" className="size-3" /> : <Copy aria-hidden="true" className="size-3" />}
+								{copied ? <Check aria-hidden="true" className="size-icon-xs" /> : <Copy aria-hidden="true" className="size-icon-xs" />}
 								{t(copied ? "artifacts.share.copied" : "artifacts.share.copyLink")}
 							</Button>
 							{/* The file changed since it was published here: put the newer version on the link. */}

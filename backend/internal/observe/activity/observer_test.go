@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,8 +16,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/continueagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/crush"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/droid"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hermes"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kimi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/minimaxcode"
@@ -30,8 +31,18 @@ type fakeSessions struct {
 	err  error
 }
 
-func (f fakeSessions) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
+func (f fakeSessions) ListLiveSessions(context.Context) ([]domain.SessionRecord, error) {
 	return f.rows, f.err
+}
+
+func (f fakeSessions) ListRunningHarnesses(context.Context) ([]domain.AgentHarness, error) {
+	var harnesses []domain.AgentHarness
+	for _, row := range f.rows {
+		if !row.IsTerminated && row.Activity.State != domain.ActivityExited && !slices.Contains(harnesses, row.Harness) {
+			harnesses = append(harnesses, row.Harness)
+		}
+	}
+	return harnesses, f.err
 }
 
 type fakeSink struct {
@@ -508,26 +519,6 @@ func TestPollPreservesClaudeWaitingInputWithoutContinuousCapability(t *testing.T
 	}
 }
 
-func TestPollLeavesOtherHarnessesUntouched(t *testing.T) {
-	now := time.Unix(500, 0).UTC()
-	sink := &fakeSink{}
-	runtime := &fakeRuntime{output: "› prompt\nmodel · ~/project\n"}
-	observer := New(
-		fakeSessions{rows: []domain.SessionRecord{activeSession(now, domain.HarnessDroid)}},
-		sink,
-		runtime,
-		fakeAgents{domain.HarnessDroid: droid.New()},
-		Config{Clock: func() time.Time { return now }, Logger: testLogger()},
-	)
-
-	if err := observer.Poll(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if runtime.calls != 0 || len(sink.signals) != 0 {
-		t.Fatalf("unaffected harness: output calls=%d signals=%+v", runtime.calls, sink.signals)
-	}
-}
-
 // claudeStuckActiveScreen is the rendered Claude Code surface after a turn
 // aborted without its Stop hook (expired login): idle composer holding an
 // unsent draft, provider footer below, no active chrome. This is the screen a
@@ -764,6 +755,101 @@ func TestMemcodeObservationUsesCurrentRenderedScreen(t *testing.T) {
 	}
 	if len(rawSink.signals) != 1 || rawSink.signals[0].State != domain.ActivityIdle {
 		t.Fatal("raw output fallback did not detect current chrome", rawSink.signals)
+	}
+}
+
+// kimiComposer is the bottom of a Kimi Code 2.4 screen: the composer box,
+// which stays on screen while a turn runs, and the footer.
+const kimiComposer = " ╭──────────────────────────╮\n" +
+	" │ >                        │\n" +
+	" ╰──────────────────────────╯\n" +
+	" kimi-for-coding  ~/project\n" +
+	"                 context: 1% (266/128k)\n"
+
+// A Kimi turn whose end hook never reached AO stays active until the
+// rendered screen proves Kimi is back at its composer. The raw ring still
+// holds the last spinner redraw, so it must not be read.
+func TestPollReconcilesStaleKimiFromRenderedScreen(t *testing.T) {
+	now := time.Unix(500, 0).UTC()
+	session := activeSession(now, domain.HarnessKimi)
+	sink := &fakeSink{}
+	rt := &renderedMemcodeRuntime{
+		fakeRuntime: &fakeRuntime{output: "\x1b[2K\x1b[1G  ⠧ Working… · Tip: @: mention files"},
+		rendered: " ❯ fix the importer\n" +
+			"   Error: [provider.auth_error] 401 The API Key appears to be invalid or may have expired.\n" + kimiComposer,
+	}
+	observer := New(fakeSessions{rows: []domain.SessionRecord{session}}, sink, rt,
+		fakeAgents{domain.HarnessKimi: kimi.New()}, Config{Clock: func() time.Time { return now }, Logger: testLogger()})
+	if err := observer.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rt.calls != 0 || rt.styledCalls != 1 {
+		t.Fatalf("output reads raw=%d styled=%d, want only the rendered screen", rt.calls, rt.styledCalls)
+	}
+	if len(sink.signals) != 1 || sink.signals[0].State != domain.ActivityIdle || sink.signals[0].Event != "terminal-idle" {
+		t.Fatalf("signals = %+v, want one terminal-idle", sink.signals)
+	}
+}
+
+type fakeRechecks map[domain.SessionID]bool
+
+func (f fakeRechecks) TerminalActivityRecheckDue(id domain.SessionID, _ time.Time) bool { return f[id] }
+
+// A Kimi StopFailure taken for a child's may have been the parent's own. The
+// screen settles it before the session goes stale, but only when asked.
+func TestPollRechecksFreshKimiActivityOnlyWhenAsked(t *testing.T) {
+	now := time.Unix(500, 0).UTC()
+	for name, tc := range map[string]struct {
+		due         bool
+		wantSignals int
+	}{
+		"asked":     {due: true, wantSignals: 1},
+		"not asked": {due: false, wantSignals: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			session := activeSession(now, domain.HarnessKimi)
+			session.Activity.LastActivityAt = now.Add(-10 * time.Second)
+			sink := &fakeSink{}
+			rt := &renderedMemcodeRuntime{fakeRuntime: &fakeRuntime{}, rendered: " ● Done.\n" + kimiComposer}
+			observer := New(fakeSessions{rows: []domain.SessionRecord{session}}, sink, rt,
+				fakeAgents{domain.HarnessKimi: kimi.New()}, Config{
+					Clock: func() time.Time { return now }, Logger: testLogger(),
+					Rechecks: fakeRechecks{session.ID: tc.due},
+				})
+			if err := observer.Poll(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if len(sink.signals) != tc.wantSignals {
+				t.Fatalf("signals = %+v, want %d", sink.signals, tc.wantSignals)
+			}
+			if tc.wantSignals == 1 && (sink.signals[0].State != domain.ActivityIdle || sink.signals[0].Event != "terminal-idle") {
+				t.Fatalf("signal = %+v, want terminal-idle", sink.signals[0])
+			}
+			if !tc.due && rt.styledCalls != 0 {
+				t.Fatalf("read the screen %d times without a recheck", rt.styledCalls)
+			}
+		})
+	}
+}
+
+func TestPollKeepsGenuineLongKimiTurnActive(t *testing.T) {
+	now := time.Unix(500, 0).UTC()
+	for name, activity := range map[string]string{
+		"streaming":    "  ⠧ Working… · Tip: ctrl-s to add guidance without waiting for the turn to finish\n",
+		"running tool": " ● Running a command · $ go test ./...\n  🌒 · Tip: @: mention files\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			sink := &fakeSink{}
+			rt := &renderedMemcodeRuntime{fakeRuntime: &fakeRuntime{}, rendered: activity + kimiComposer}
+			observer := New(fakeSessions{rows: []domain.SessionRecord{activeSession(now, domain.HarnessKimi)}}, sink, rt,
+				fakeAgents{domain.HarnessKimi: kimi.New()}, Config{Clock: func() time.Time { return now }, Logger: testLogger()})
+			if err := observer.Poll(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if len(sink.signals) != 0 {
+				t.Fatalf("long active turn emitted reconciliation: %+v", sink.signals)
+			}
+		})
 	}
 }
 

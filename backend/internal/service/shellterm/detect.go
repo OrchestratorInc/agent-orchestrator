@@ -2,14 +2,14 @@ package shellterm
 
 import (
 	"bufio"
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // AvailableShell is one installed shell Settings offers for new terminals.
@@ -61,7 +61,7 @@ func CheckShellPath(candidate string) (string, error) {
 	if candidate == "~" || strings.HasPrefix(candidate, "~/") || strings.HasPrefix(candidate, `~\`) {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return "", fmt.Errorf("resolve home directory: %w", err)
+			return "", errors.Errorf("resolve home directory: %w", err)
 		}
 		candidate = filepath.Join(home, candidate[1:])
 	}

@@ -8,6 +8,7 @@ import { useUiStore, type BackgroundTaskTab } from "../stores/ui-store";
 import { lineTone, outputLines, outputSummary } from "../lib/output-lines";
 import { cn } from "../lib/utils";
 import { backgroundTaskName, elapsed, isLive, useNow, useTaskStops } from "./BackgroundTasks";
+import { EmptyState } from "./EmptyState";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -17,8 +18,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
  * chat ran, running ones first, and one task's output at a time behind a header
  * that leads back to the list.
  */
-export function BackgroundTasksPanel({ sessionId, uiKey, tasks, openTask, isVisible, stale = false }: {
+export function BackgroundTasksPanel({ sessionId, hostId, uiKey, tasks, openTask, isVisible, stale = false }: {
 	sessionId: string;
+	hostId?: string;
 	/** The session's side-panel key, where the open task is kept. */
 	uiKey: string;
 	tasks: readonly BackgroundTaskTab[];
@@ -54,10 +56,11 @@ export function BackgroundTasksPanel({ sessionId, uiKey, tasks, openTask, isVisi
 		<div ref={rootRef} className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden">
 			{openTask ? (
 				<BackgroundTaskPanel
-					key={openTask.task.id}
+					key={`${uiKey}:${openTask.task.id}`}
 					autoFocusBack={focusBackFor === openTask.task.id}
 					isVisible={isVisible}
 					onBack={back}
+					hostId={hostId}
 					sessionId={sessionId}
 					stale={stale}
 					tab={openTask}
@@ -142,11 +145,11 @@ function BackgroundTaskRow({ entry, now, onClick }: { entry: BackgroundTaskTab; 
 			onClick={onClick}
 		>
 			<TaskMark entry={entry} />
-			<span className="min-w-0 truncate text-foreground/90">{backgroundTaskName(entry.task, t)}</span>
+			<span className="min-w-0 truncate text-foreground">{backgroundTaskName(entry.task, t)}</span>
 			<span className="flex flex-1 items-center justify-end gap-2">
 				<TaskState entry={entry} />
-				{time ? <span className="shrink-0 text-caption tabular-nums text-muted-foreground/70">{time}</span> : null}
-				<ChevronRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground/40 group-hover/task:text-muted-foreground" />
+				{time ? <span className="shrink-0 text-caption tabular-nums text-passive">{time}</span> : null}
+				<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-passive group-hover/task:text-muted-foreground" />
 			</span>
 		</Pressable>
 	);
@@ -159,7 +162,7 @@ function TaskMark({ entry }: { entry: BackgroundTaskTab }) {
 	const failed = !entry.ended && entry.task.state === "failed";
 	return (
 		<span aria-hidden="true" className="relative flex shrink-0">
-			<SquareTerminal className="size-4 text-muted-foreground" />
+			<SquareTerminal className="size-icon-md text-muted-foreground" />
 			{isRunning(entry) || failed ? (
 				<span className={cn("absolute -bottom-0.5 -right-0.5 size-1.5 rounded-full ring-1 ring-background", failed ? "bg-destructive" : "bg-status-working")} />
 			) : null}
@@ -175,19 +178,19 @@ function TaskMark({ entry }: { entry: BackgroundTaskTab }) {
 function TaskState({ entry }: { entry: BackgroundTaskTab }) {
 	const { t } = useTranslation();
 	const { task, ended } = entry;
-	if (ended) return <span className="shrink-0 text-caption text-muted-foreground/70">{t("backgroundTasks.state.ended")}</span>;
+	if (ended) return <span className="shrink-0 text-caption text-passive">{t("backgroundTasks.state.ended")}</span>;
 	switch (task.state) {
 		case "failed":
 			return <span className="shrink-0 text-caption text-destructive">{t("backgroundTasks.state.failed")}</span>;
 		case "stopped":
 			return (
-				<span className="flex shrink-0 items-center gap-1 text-caption text-muted-foreground/70">
-					<Square aria-hidden="true" className="size-2.5" />
+				<span className="flex shrink-0 items-center gap-1 text-caption text-passive">
+					<Square aria-hidden="true" className="size-icon-glyph" />
 					{t("backgroundTasks.state.stopped")}
 				</span>
 			);
 		case "paused":
-			return <span className="shrink-0 text-caption text-muted-foreground/70">{t("backgroundTasks.state.paused")}</span>;
+			return <span className="shrink-0 text-caption text-passive">{t("backgroundTasks.state.paused")}</span>;
 		default:
 			return <span className="sr-only">{stateLabel(task.state, t)}</span>;
 	}
@@ -198,8 +201,9 @@ function TaskState({ entry }: { entry: BackgroundTaskTab }) {
  * how it stands, the command it runs and its latest output. A task that just
  * failed or left the reading can still be read here.
  */
-export function BackgroundTaskPanel({ sessionId, tab, isVisible, onBack, autoFocusBack = false, stale = false }: {
+export function BackgroundTaskPanel({ sessionId, hostId, tab, isVisible, onBack, autoFocusBack = false, stale = false }: {
 	sessionId: string;
+	hostId?: string;
 	tab: BackgroundTaskTab;
 	isVisible: boolean;
 	/** The reading failed to refresh: Stop and live output wait until the provider answers again. */
@@ -213,8 +217,8 @@ export function BackgroundTaskPanel({ sessionId, tab, isVisible, onBack, autoFoc
 	const live = !ended && isLive(task);
 	const name = backgroundTaskName(task, t);
 	const now = useNow(live ? [task] : []);
-	const { stopping, failed, stop } = useTaskStops(sessionId, live ? task.id : "");
-	const output = useBackgroundTaskOutput(sessionId, task.id, task.runId, { enabled: isVisible, live: live && isVisible && !stale, over: !live });
+	const { stopping, failed, stop } = useTaskStops(sessionId, live ? task.id : "", hostId);
+	const output = useBackgroundTaskOutput(sessionId, task.id, task.runId, { enabled: isVisible, live: live && isVisible && !stale, over: !live, hostId });
 	// Output the chat no longer reports on a task that is over stays as last read (`lastRead`).
 	const shown = output.data?.availability === "ready" ? output.data : undefined;
 	// The last lines land after the task ends: read once more when it does.
@@ -267,7 +271,7 @@ export function BackgroundTaskPanel({ sessionId, tab, isVisible, onBack, autoFoc
 								onBlur={() => { quietFocus.current = false; }}
 								onPointerEnter={() => { quietFocus.current = false; }}
 							>
-								<ArrowLeft aria-hidden="true" className="size-3.5" />
+								<ArrowLeft aria-hidden="true" className="size-icon-sm" />
 							</Button>
 						</TooltipTrigger>
 						<TooltipContent>{backLabel}</TooltipContent>
@@ -276,14 +280,14 @@ export function BackgroundTaskPanel({ sessionId, tab, isVisible, onBack, autoFoc
 					<h3 className="min-w-0 truncate text-xs font-medium text-foreground">{name}</h3>
 					{time ? (
 						<>
-							<span aria-hidden="true" className="shrink-0 text-caption text-muted-foreground/70">·</span>
-							<span className="shrink-0 text-caption tabular-nums text-muted-foreground/70">{time}</span>
+							<span aria-hidden="true" className="shrink-0 text-caption text-passive">·</span>
+							<span className="shrink-0 text-caption tabular-nums text-passive">{time}</span>
 						</>
 					) : null}
 					<span className="ml-auto flex shrink-0 items-center gap-1.5">
 						{failed === task.id ? <span role="status" className="shrink-0 text-caption text-destructive">{t("backgroundTasks.stopFailed")}</span> : null}
 						<TaskState entry={tab} />
-						{stale ? <span className="shrink-0 text-caption text-muted-foreground/70">{t("backgroundTasks.stale")}</span> : null}
+						{stale ? <span className="shrink-0 text-caption text-passive">{t("backgroundTasks.stale")}</span> : null}
 						{live && task.stoppable ? (
 							<Button
 								type="button"
@@ -294,7 +298,7 @@ export function BackgroundTaskPanel({ sessionId, tab, isVisible, onBack, autoFoc
 								disabled={stale || stopping.has(task.id)}
 								onClick={() => stop(task.id)}
 							>
-								<Square aria-hidden="true" className="size-2.5 fill-current" />
+								<Square aria-hidden="true" className="size-icon-glyph fill-current" />
 								{t("backgroundTasks.stopAction")}
 							</Button>
 						) : null}
@@ -330,9 +334,14 @@ export function BackgroundTaskPanel({ sessionId, tab, isVisible, onBack, autoFoc
 						{shown.lastRead ? <p className="border-b border-border px-3 py-1.5 text-xs text-muted-foreground">{t("backgroundTasks.output.lastRead")}</p> : null}
 						{output.isError ? <p role="status" className="border-b border-border px-3 py-1.5 text-xs text-muted-foreground">{t("backgroundTasks.output.error")}</p> : null}
 						{shown.output === "" ? (
-							<p className="px-3 py-2.5 text-xs text-muted-foreground">
-								{shown.logOutsideWorkspace ? t("backgroundTasks.output.outsideWorkspace") : t("backgroundTasks.output.empty")}
-							</p>
+							shown.logOutsideWorkspace ? (
+								<p className="px-3 py-2.5 text-xs text-muted-foreground">{t("backgroundTasks.output.outsideWorkspace")}</p>
+							) : output.isError ? (
+								// A failed refresh is a failed state: plain line, no drawing.
+								<p className="px-3 py-2.5 text-xs text-muted-foreground">{t("backgroundTasks.output.empty")}</p>
+							) : (
+								<EmptyState className="flex-1 justify-center px-3 py-8" scene="taskOutput" size="panel" title={t("backgroundTasks.output.empty")} />
+							)
 						) : (
 							<TailedOutput key={task.id} label={t("backgroundTasks.output.label")} text={shown.output} truncated={Boolean(shown.truncated)} />
 						)}
@@ -445,7 +454,7 @@ export function TailedOutput({ text, truncated, label }: { text: string; truncat
 				tabIndex={0}
 			>
 				{shown.truncated ? <p className="px-3 pb-1 text-xs text-passive">{t("backgroundTasks.output.truncated")}</p> : null}
-				<pre className="font-mono text-xs leading-[18px] text-foreground/90 select-text" ref={preRef}>
+				<pre className="font-mono text-xs leading-[18px] text-foreground select-text" ref={preRef}>
 					{lines.map((line, index) => {
 						const tone = lineTone(line);
 						return (
@@ -469,7 +478,7 @@ export function TailedOutput({ text, truncated, label }: { text: string; truncat
 			{!following ? (
 				<div className="flex h-8 shrink-0 items-center justify-center border-t border-border bg-card">
 					<Button type="button" variant="ghost" size="xs" onClick={jumpToLatest}>
-						<ArrowDown aria-hidden="true" className="size-3" />
+						<ArrowDown aria-hidden="true" className="size-icon-xs" />
 						{t("backgroundTasks.output.jumpToLatest")}
 					</Button>
 				</div>

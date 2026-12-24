@@ -6,14 +6,14 @@ import { apiClient } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 import { noPRDetails } from "../lib/pr-display";
-import type { CloudCpPullRequestSummary } from "../lib/cloud-cp";
+import type { CloudCpPullRequestMergeAccess, CloudCpPullRequestSummary } from "../lib/cloud-cp";
 import { createRendererCloudCpClient } from "../lib/cloud-cp/renderer-client";
 import { useCloudSessionEventListener } from "./useCloudSessionEvents";
 import { useSettings } from "./useSettings";
 
 // openedBy only comes from AO Cloud, which names the person behind a PR its
-// GitHub App opened for them.
-export type SessionPRSummary = components["schemas"]["SessionPRSummary"] & { openedBy?: PROpener };
+// GitHub App opened for them; so does mergeAccess, who may merge it and where.
+export type SessionPRSummary = components["schemas"]["SessionPRSummary"] & { openedBy?: PROpener; mergeAccess?: CloudCpPullRequestMergeAccess };
 export type SessionPRReference = components["schemas"]["SessionPRReference"];
 
 export const sessionScmSummaryQueryKey = (sessionId?: string, hostId?: string) =>
@@ -53,6 +53,22 @@ export function sessionScmSummaryQueryOptions(sessionId: string, hostId?: string
 		retry: 1,
 		...(hostId ? { refetchInterval: 15_000 } : {}),
 	};
+}
+
+type SessionScmSummaryData = { prs: SessionPRSummary[]; linkedPrs: SessionPRReference[] };
+
+/** Cache only, never watches or fetches: for lists too long for a live hook per row. */
+export function cachedSessionPRSummaries(
+	queryClient: QueryClient,
+	session: { id: string; hostId?: string; cloud?: { orgId?: string } },
+): SessionPRSummary[] | undefined {
+	const orgId = session.cloud?.orgId;
+	if (!orgId) return queryClient.getQueryData<SessionScmSummaryData>(sessionScmSummaryQueryKey(session.id, session.hostId))?.prs;
+	// A Cloud summary is keyed by the control plane's URL as well.
+	for (const [key, data] of queryClient.getQueriesData<SessionScmSummaryData>({ queryKey: ["cloud-session-scm-summary"] })) {
+		if (data && key[2] === orgId && key[3] === session.id) return data.prs;
+	}
+	return undefined;
 }
 
 /** How long the SCM events a Cloud session's stream delivers are folded into one refresh. */
@@ -121,6 +137,8 @@ async function runCloudScmRefresh(queryClient: QueryClient, queryKey: QueryKey):
 	await queryClient.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false });
 }
 
+const PULL_REQUEST_EVENT_TYPES: readonly string[] = ["scm.updated", "pull_request.created", "pull_request.claimed"];
+
 export function useSessionScmSummary(
 	sessionId?: string,
 	enabled = true,
@@ -145,15 +163,11 @@ export function useSessionScmSummary(
 		orgId: cloudOrgId,
 		sessionId,
 		enabled,
+		types: PULL_REQUEST_EVENT_TYPES,
 		onEvent: (event) => {
-			if (
-				event.type === "scm.updated" ||
-				event.type === "pull_request.created" ||
-				event.type === "pull_request.claimed"
-			) {
-				scheduleCloudScmRefresh(queryClient, queryKey);
-			}
+			if (PULL_REQUEST_EVENT_TYPES.includes(event.type)) scheduleCloudScmRefresh(queryClient, queryKey);
 		},
+		onSkip: () => scheduleCloudScmRefresh(queryClient, queryKey),
 	});
 	return useQuery({
 		queryKey,
@@ -169,6 +183,6 @@ export function useSessionScmSummary(
 			};
 		},
 		retry: 1,
-		...(hostId ? { refetchInterval: 15_000 } : {}),
+		refetchInterval: (query) => (hostId ? 15_000 : query.state.status === "error" ? 5_000 : false),
 	});
 }

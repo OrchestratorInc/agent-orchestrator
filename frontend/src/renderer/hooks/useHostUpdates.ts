@@ -3,7 +3,7 @@ import { create } from "zustand";
 import type { HostUpdateView } from "../../main/remote-request";
 import { aoBridge } from "../lib/bridge";
 import { isNightlyBuild } from "../lib/build-channel";
-import { useAppVersion } from "./useCommandPaletteEnabled";
+import { useAppVersion } from "./useAppVersion";
 import { useUiStore } from "../stores/ui-store";
 import { requestRemoteHostsRefresh, type RemoteHost } from "./useRemoteHosts";
 
@@ -128,7 +128,7 @@ export function autoUpdateHosts(): void {
 	try { attempts = JSON.parse(localStorage.getItem(AUTO_ATTEMPTS_KEY) ?? "{}") ?? {}; } catch { attempts = {}; }
 	for (const [url, state] of Object.entries(byUrl)) {
 		const host = hostIds[url];
-		if (!host || !localVersion || state.view?.method === "app" || hostUpdateAction(state, localVersion)?.kind !== "update" || attempts[host] === localVersion) continue;
+		if (!host || !localVersion || hostUpdateAction(state, localVersion)?.kind !== "update" || attempts[host] === localVersion) continue;
 		attempts[host] = localVersion;
 		localStorage.setItem(AUTO_ATTEMPTS_KEY, JSON.stringify(attempts));
 		void startHostUpdate(url);

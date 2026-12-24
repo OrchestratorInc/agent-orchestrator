@@ -24,8 +24,8 @@ export function fallbackEffort(levels: string[], providerDefault?: string): stri
  * Applies AO's fallback effort so a level the picker shows as selected is also
  * the one in effect.
  *
- * It runs once per context (for example per model) and never again for the same
- * one, so a level the user later changes or clears is not overwritten. By
+ * It runs once each time a context (for example a model) is chosen, so a level
+ * the user later changes or clears is not overwritten while it stays. By
  * default it does not touch whatever was already open when the picker mounted,
  * only what follows a change of context such as the user choosing another
  * model. `applyOnMount` opts a fresh surface in to being set immediately.
@@ -37,6 +37,7 @@ export function useApplyEffortDefault(
 	{ disabled, applyOnMount }: { disabled?: boolean; applyOnMount?: boolean } = {},
 ) {
 	const initialContext = useRef<string | undefined>(undefined);
+	const lastContext = useRef<string | undefined>(undefined);
 	const contextChanged = useRef(false);
 	const applied = useRef<string | undefined>(undefined);
 	const applyRef = useRef(apply);
@@ -45,7 +46,14 @@ export function useApplyEffortDefault(
 		if (disabled) return;
 		if (initialContext.current === undefined) initialContext.current = context;
 		else if (context !== initialContext.current) contextChanged.current = true;
-		if (!value) return;
+		if (context !== lastContext.current) applied.current = undefined;
+		lastContext.current = context;
+		if (!value) {
+			// "Use agent model" clears the context; a later pick of the same model
+			// must apply its fallback again. Keep the key when only effort is cleared.
+			if (!context) applied.current = undefined;
+			return;
+		}
 		if (!applyOnMount && !contextChanged.current) return;
 		const key = JSON.stringify([context, value]);
 		if (applied.current === key) return;

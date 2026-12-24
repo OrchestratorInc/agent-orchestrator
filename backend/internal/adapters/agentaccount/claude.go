@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"math"
 	"os"
 	"os/exec"
@@ -18,6 +16,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
@@ -95,19 +94,19 @@ func (*Claude) SaveSetupToken(home, token string) error {
 	// CreateTemp makes the file readable by the user only (0600).
 	tmp, err := os.CreateTemp(home, claudeTokenFile+".*")
 	if err != nil {
-		return fmt.Errorf("save setup token: %w", err)
+		return errors.Errorf("save setup token: %w", err)
 	}
 	// Gone after the rename; removed here only when saving failed.
 	defer func() { _ = os.Remove(tmp.Name()) }()
 	if _, err := tmp.WriteString(token); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("save setup token: %w", err)
+		return errors.Errorf("save setup token: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("save setup token: %w", err)
+		return errors.Errorf("save setup token: %w", err)
 	}
 	if err := os.Rename(tmp.Name(), filepath.Join(home, claudeTokenFile)); err != nil {
-		return fmt.Errorf("save setup token: %w", err)
+		return errors.Errorf("save setup token: %w", err)
 	}
 	return nil
 }
@@ -149,7 +148,7 @@ func (c *Claude) Logout(ctx context.Context, home string) error {
 // errClaudeRenewalPending skips a check of a stored login whose access token
 // expired. The service keeps the last reading it had, so the account does not
 // read as signed out while its next session renews the token.
-var errClaudeRenewalPending = fmt.Errorf("%w; Claude Code renews it the next time it runs", ports.ErrAgentAccountRenewalPending)
+var errClaudeRenewalPending = errors.Errorf("%w; Claude Code renews it the next time it runs", ports.ErrAgentAccountRenewalPending)
 
 // claudeNow is the clock renewal checks read, replaced in tests.
 var claudeNow = time.Now
@@ -204,7 +203,7 @@ func (c *Claude) Identity(ctx context.Context, home string) (domain.AgentAccount
 		if runErr != nil {
 			return domain.AgentAccountIdentityCheck{}, runErr
 		}
-		return domain.AgentAccountIdentityCheck{}, fmt.Errorf("read claude auth status: %w", err)
+		return domain.AgentAccountIdentityCheck{}, errors.Errorf("read claude auth status: %w", err)
 	}
 	// A subscription sign-in: claude.ai in the keychain, or the long-lived
 	// token from `claude setup-token` exported as CLAUDE_CODE_OAUTH_TOKEN (a
@@ -232,8 +231,26 @@ func (c *Claude) Limits(ctx context.Context, home string) (domain.AgentAccountLi
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	limits, err := c.readLimits(ctx, bin, home, leanUsageArgs...)
+	if errors.Is(err, errClaudeNoUsageAnswer) && ctx.Err() == nil {
+		return c.readLimits(ctx, bin, home)
+	}
+	return limits, err
+}
+
+// The CLI exits on leanUsageArgs when managed-mcp.json is installed, or when it is too old to know one.
+var leanUsageArgs = []string{
+	"--mcp-config", `{"mcpServers":{}}`, "--strict-mcp-config", "--settings", `{"disableAllHooks":true}`,
+	"--no-session-persistence", "--tools", "",
+}
+
+var errClaudeNoUsageAnswer = errors.New("claude ended without answering get_usage")
+
+func (c *Claude) readLimits(ctx context.Context, bin, home string, extra ...string) (domain.AgentAccountLimits, error) {
 	request := `{"type":"control_request","request_id":"ao-usage","request":{"subtype":"get_usage","skip_behaviors":true}}` + "\n"
-	cmd := c.command(ctx, bin, home, "--output-format", "stream-json", "--verbose", "--input-format", "stream-json")
+	args := append([]string{"--output-format", "stream-json", "--verbose", "--input-format", "stream-json"}, extra...)
+	cmd := c.command(ctx, bin, home, args...)
+	cmd.Env = append(cmd.Env, "ENABLE_CLAUDEAI_MCP_SERVERS=false", "CLAUDE_CODE_AUTO_CONNECT_IDE=0")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return domain.AgentAccountLimits{}, err
@@ -243,7 +260,7 @@ func (c *Claude) Limits(ctx context.Context, home string) (domain.AgentAccountLi
 		return domain.AgentAccountLimits{}, err
 	}
 	if err := cmd.Start(); err != nil {
-		return domain.AgentAccountLimits{}, fmt.Errorf("start claude: %w", err)
+		return domain.AgentAccountLimits{}, errors.Errorf("start claude: %w", err)
 	}
 	defer func() {
 		_ = stdin.Close()
@@ -251,9 +268,8 @@ func (c *Claude) Limits(ctx context.Context, home string) (domain.AgentAccountLi
 		_ = cmd.Cancel()
 		_ = cmd.Wait()
 	}()
-	if _, err := stdin.Write([]byte(request)); err != nil {
-		return domain.AgentAccountLimits{}, err
-	}
+	// A CLI that already exited ends stdout too, which is reported below.
+	_, _ = stdin.Write([]byte(request))
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
 	for scanner.Scan() {
@@ -270,7 +286,7 @@ func (c *Claude) Limits(ctx context.Context, home string) (domain.AgentAccountLi
 			continue
 		}
 		if line.Response.Subtype != "success" {
-			return domain.AgentAccountLimits{}, fmt.Errorf("claude get_usage: %s", strings.TrimSpace(line.Response.Error))
+			return domain.AgentAccountLimits{}, errors.Errorf("claude get_usage: %s", strings.TrimSpace(line.Response.Error))
 		}
 		body := line.Response.Response
 		if body.RateLimitsAvailable && body.RateLimits == nil {
@@ -281,7 +297,7 @@ func (c *Claude) Limits(ctx context.Context, home string) (domain.AgentAccountLi
 	if err := ctx.Err(); err != nil {
 		return domain.AgentAccountLimits{}, err
 	}
-	return domain.AgentAccountLimits{}, errors.New("claude ended without answering get_usage")
+	return domain.AgentAccountLimits{}, errClaudeNoUsageAnswer
 }
 
 type claudeUsageWindow struct {
@@ -330,8 +346,15 @@ func (b claudeUsageBody) limits(now time.Time) domain.AgentAccountLimits {
 		return out
 	}
 	add := func(id, label, scope string, w *claudeUsageWindow) {
-		if w == nil || w.Utilization == nil {
+		if w == nil {
 			return
+		}
+		if w.Utilization == nil {
+			out.Incomplete = true
+			return
+		}
+		if *w.Utilization < 0 || *w.Utilization > 100 {
+			out.Incomplete = true
 		}
 		window := domain.AgentAccountLimitWindow{ID: id, Label: label, UsedPercent: min(max(*w.Utilization, 0), 100), DurationMinutes: 7 * 24 * 60, Scope: scope}
 		if id == "five_hour" {

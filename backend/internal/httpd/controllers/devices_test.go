@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -86,6 +87,15 @@ func TestDevicesAPI_LeaseAndStreamProxy(t *testing.T) {
 			}
 			return
 		}
+		if r.URL.Path == "/vendor/serve-sim/grid/api/catalog" {
+			if r.Header.Get("If-None-Match") != "" {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			w.Header().Set("ETag", `"all"`)
+			_, _ = io.WriteString(w, `{"devices":[{"device":"OTHER","name":"Someone's iPhone","chrome":{"identifier":"phone11"}},{"device":"UDID-1","name":"iPhone","chrome":{"identifier":"phone15"}}],"total":2,"offset":0,"limit":2}`)
+			return
+		}
 		_, _ = io.WriteString(w, "frame")
 	}))
 	t.Cleanup(hub.Close)
@@ -146,7 +156,25 @@ func TestDevicesAPI_LeaseAndStreamProxy(t *testing.T) {
 	if res, body := do(http.MethodGet, "/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/helper/UDID-1/stream.avcc", "", ""); res.StatusCode != http.StatusOK || string(body) != "frame" {
 		t.Fatalf("avcc stream = %d %q, want the hub's bytes", res.StatusCode, body)
 	}
+	// The simulator's Xcode frame: the catalog holds only this session's
+	// device, fetched whole even when the client has an older copy.
+	catalogReq, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/grid/api/catalog?platform=ios", nil)
+	catalogReq.Header.Set("If-None-Match", `"all"`)
+	catalogRes, err := http.DefaultClient.Do(catalogReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, _ := io.ReadAll(catalogRes.Body)
+	_ = catalogRes.Body.Close()
+	if catalogRes.StatusCode != http.StatusOK || string(catalog) != `{"devices":[{"device":"UDID-1","name":"iPhone","chrome":{"identifier":"phone15"}}]}` || catalogRes.Header.Get("ETag") != "" {
+		t.Fatalf("catalog = %d %s etag=%q, want only UDID-1 and no ETag", catalogRes.StatusCode, catalog, catalogRes.Header.Get("ETag"))
+	}
+	if res, body := do(http.MethodGet, "/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/grid/api/devicekit-chrome?chrome=phone15&image=PhoneComposite&platform=ios", "", ""); res.StatusCode != http.StatusOK || string(body) != "frame" {
+		t.Fatalf("chrome image = %d %q, want the hub's bytes", res.StatusCode, body)
+	}
 	for _, tail := range []string{
+		"vendor/serve-sim/grid/api/devicekit-model",
+		"vendor/serve-sim/grid/api/memory",
 		"vendor/serve-sim/helper/OTHER/stream.mjpeg",
 		"vendor/serve-sim/helper/OTHER/stream.avcc",
 		"vendor/serve-sim/helper/ws?device=OTHER",
@@ -176,6 +204,55 @@ func TestDevicesAPI_LeaseAndStreamProxy(t *testing.T) {
 	}
 	if _, body := do(http.MethodGet, "/api/v1/sessions/ao-1/device", "", ""); strings.TrimSpace(string(body)) != `{"lease":null}` {
 		t.Fatalf("lease after close = %s, want null", body)
+	}
+}
+
+func TestDevicesAPI_OpenRefusesADeviceAndOneOfItsOwn(t *testing.T) {
+	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: hubOnlyProvider{hub: "http://127.0.0.1:1"}})
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil,
+		httpd.APIDeps{Sessions: newFakeSessionService(), Devices: svc}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+	for _, body := range []string{`{"deviceId":"A","own":true}`, `{"deviceId":"A","model":"iPhone Duo"}`} {
+		res, err := http.Post(srv.URL+"/api/v1/sessions/ao-1/device/open", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusBadRequest || !strings.Contains(string(answer), "DEVICE_OPEN_INVALID") {
+			t.Errorf("%s answered %d %s", body, res.StatusCode, answer)
+		}
+	}
+}
+
+type makingProvider struct {
+	hubOnlyProvider
+	ports.DeviceMaker
+}
+
+func TestDevicesAPI_StatusSaysWhetherADeviceCanBeMade(t *testing.T) {
+	for _, tt := range []struct {
+		provider ports.DeviceProvider
+		want     bool
+	}{
+		{makingProvider{hubOnlyProvider: hubOnlyProvider{hub: "http://127.0.0.1:1"}}, true},
+		{hubOnlyProvider{hub: "http://127.0.0.1:1"}, false},
+	} {
+		svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: tt.provider})
+		t.Cleanup(func() { _ = svc.Shutdown() })
+		svc.SetAvailable(true)
+		srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil,
+			httpd.APIDeps{Sessions: newFakeSessionService(), Devices: svc}, httpd.ControlDeps{}))
+		t.Cleanup(srv.Close)
+		res, err := http.Get(srv.URL + "/api/v1/devices")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if got := strings.Contains(string(body), `"canCreate":true`); got != tt.want {
+			t.Errorf("%T: canCreate = %v, want %v in %s", tt.provider, got, tt.want, body)
+		}
 	}
 }
 
@@ -423,5 +500,196 @@ func TestDeviceAvailabilityFollowsDeveloperMode(t *testing.T) {
 	}
 	if code, raw := do(http.MethodPost, "/api/v1/sessions/ao-1/device/close", `{}`); code >= 300 {
 		t.Fatalf("close while unavailable = %d %s, want success", code, raw)
+	}
+}
+
+// countingProvider counts the calls that ask the device tools.
+type countingProvider struct {
+	hubOnlyProvider
+	asked *atomic.Int32
+}
+
+func (p countingProvider) Platforms(ctx context.Context) []ports.DevicePlatformAvailability {
+	p.asked.Add(1)
+	return p.hubOnlyProvider.Platforms(ctx)
+}
+func (p countingProvider) List(ctx context.Context) ([]ports.DeviceInfo, error) {
+	p.asked.Add(1)
+	return p.hubOnlyProvider.List(ctx)
+}
+
+// A viewer only needs to know device support is on before it reads a
+// session's devices: the summary answers without asking the device tools,
+// which take most of a second.
+func TestDeviceStatusSummarySkipsTheDeviceTools(t *testing.T) {
+	asked := &atomic.Int32{}
+	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: countingProvider{hubOnlyProvider{hub: "http://127.0.0.1:1"}, asked}})
+	svc.SetAvailable(true)
+	if _, err := svc.Setup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil,
+		httpd.APIDeps{Sessions: newFakeSessionService(), Devices: svc, SessionCapabilities: fixedCapabilities{}}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+	status := func(path string) controllers.DeviceStatusResponse {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+		req.Header.Set("Cookie", "ao_conn=host-password")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		var st controllers.DeviceStatusResponse
+		if raw, _ := io.ReadAll(res.Body); res.StatusCode != http.StatusOK || json.Unmarshal(raw, &st) != nil {
+			t.Fatalf("GET %s = %d %s", path, res.StatusCode, raw)
+		}
+		return st
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for status("/api/v1/devices?summary=true").State != string(devices.SetupReady) {
+		if time.Now().After(deadline) {
+			t.Fatal("device support never became ready")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	before := asked.Load()
+	summary := status("/api/v1/devices?summary=true")
+	if n := asked.Load() - before; n != 0 {
+		t.Fatalf("summary asked the device tools %d times, want 0", n)
+	}
+	if !summary.Available || !summary.Enabled || len(summary.Platforms) != 0 || len(summary.Devices) != 0 {
+		t.Fatalf("summary = %+v, want available and enabled with no platforms or devices", summary)
+	}
+	full := status("/api/v1/devices")
+	if asked.Load() == before || len(full.Platforms) == 0 || len(full.Devices) == 0 {
+		t.Fatalf("full status = %+v, want platforms and devices from the device tools", full)
+	}
+}
+
+// dualProvider runs a simulator and an emulator.
+type dualProvider struct{ hubOnlyProvider }
+
+func (dualProvider) Platforms(context.Context) []ports.DevicePlatformAvailability {
+	return []ports.DevicePlatformAvailability{{Platform: ports.DevicePlatformIOS, Available: true}, {Platform: ports.DevicePlatformAndroid, Available: true}}
+}
+func (dualProvider) List(context.Context) ([]ports.DeviceInfo, error) {
+	return []ports.DeviceInfo{
+		{ID: "UDID-1", Name: "iPhone", Platform: ports.DevicePlatformIOS, Booted: true},
+		{ID: "emulator-5554", Name: "pixel", Platform: ports.DevicePlatformAndroid, Booted: true},
+	}, nil
+}
+
+// A session with a device per platform reads both, picks one with
+// ?platform=, and an agent call without one is refused.
+func TestDevicesAPI_TwoDevicesPerSession(t *testing.T) {
+	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: dualProvider{}})
+	svc.SetAvailable(true)
+	if _, err := svc.Setup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil,
+		httpd.APIDeps{Sessions: newFakeSessionService(), Devices: svc, SessionCapabilities: fixedCapabilities{}}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+	do := func(method, path, body string) (int, []byte) {
+		t.Helper()
+		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		req.Header.Set("X-AO-Browser-Capability", "good")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		raw, _ := io.ReadAll(res.Body)
+		return res.StatusCode, raw
+	}
+	for _, platform := range []string{"ios", "android"} {
+		if code, raw := do(http.MethodPost, "/api/v1/sessions/ao-1/device/open", `{"platform":"`+platform+`"}`); code != http.StatusOK {
+			t.Fatalf("open %s = %d %s", platform, code, raw)
+		}
+	}
+	read := func(query string) controllers.SessionDeviceResponse {
+		t.Helper()
+		code, raw := do(http.MethodGet, "/api/v1/sessions/ao-1/device"+query, "")
+		if code != http.StatusOK {
+			t.Fatalf("get%s = %d %s", query, code, raw)
+		}
+		var out controllers.SessionDeviceResponse
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	all := read("")
+	if len(all.Leases) != 2 || all.Lease == nil || all.Lease.Device.Platform != "android" {
+		t.Fatalf("bare read = lease %+v, %d leases; want the newest (android) and both", all.Lease, len(all.Leases))
+	}
+	if ios := read("?platform=ios"); ios.Lease == nil || ios.Lease.Device.ID != "UDID-1" {
+		t.Fatalf("ios read = %+v", ios.Lease)
+	}
+	if code, _ := do(http.MethodGet, "/api/v1/sessions/ao-1/device?platform=windows", ""); code != http.StatusBadRequest {
+		t.Fatalf("unknown platform = %d, want 400", code)
+	}
+	if code, raw := do(http.MethodPost, "/api/v1/sessions/ao-1/device/launch", `{"appId":"com.example"}`); code != http.StatusConflict || !strings.Contains(string(raw), "DEVICE_PLATFORM_REQUIRED") {
+		t.Fatalf("launch without a platform = %d %s, want 409 DEVICE_PLATFORM_REQUIRED", code, raw)
+	}
+	if code, raw := do(http.MethodPost, "/api/v1/sessions/ao-1/device/close", `{"platform":"ios"}`); code != http.StatusOK {
+		t.Fatalf("close ios = %d %s", code, raw)
+	}
+	if left := read(""); len(left.Leases) != 1 || left.Lease == nil || left.Lease.Device.Platform != "android" {
+		t.Fatalf("after closing ios = %+v, %d leases", left.Lease, len(left.Leases))
+	}
+}
+
+// pairingProvider is an Android machine where no phone scans the code.
+type pairingProvider struct{ hubOnlyProvider }
+
+func (pairingProvider) Platforms(context.Context) []ports.DevicePlatformAvailability {
+	return []ports.DevicePlatformAvailability{{Platform: ports.DevicePlatformAndroid, Available: true}}
+}
+func (pairingProvider) PairingServices(context.Context) (map[string]string, error) {
+	return map[string]string{}, nil
+}
+func (pairingProvider) Pair(context.Context, string, string) (string, error) { return "", nil }
+
+// A pairing is started for a QR code, read while it waits, and cancelled when
+// its dialog closes.
+func TestDevicesAPI_WirelessPairing(t *testing.T) {
+	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: pairingProvider{hubOnlyProvider{hub: "http://127.0.0.1:1"}}})
+	svc.SetAvailable(true)
+	t.Cleanup(func() { _ = svc.Shutdown() })
+	if _, err := svc.Setup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil,
+		httpd.APIDeps{Sessions: newFakeSessionService(), Devices: svc, SessionCapabilities: fixedCapabilities{}}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+	do := func(method, path string) (int, controllers.WirelessPairingResponse) {
+		t.Helper()
+		req, _ := http.NewRequest(method, srv.URL+path, nil)
+		req.Header.Set("Cookie", "ao_conn=host-password")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		var body controllers.WirelessPairingResponse
+		_ = json.NewDecoder(res.Body).Decode(&body)
+		return res.StatusCode, body
+	}
+	code, started := do(http.MethodPost, "/api/v1/devices/wireless-pairings")
+	if code != http.StatusCreated || started.Pairing.State != "waiting" || !strings.HasPrefix(started.Pairing.QR, "WIFI:T:ADB;S:") {
+		t.Fatalf("start = %d %+v, want a QR code waiting for a scan", code, started)
+	}
+	path := "/api/v1/devices/wireless-pairings/" + started.Pairing.ID
+	if code, got := do(http.MethodGet, path); code != http.StatusOK || got.Pairing.ID != started.Pairing.ID {
+		t.Fatalf("get = %d %+v", code, got)
+	}
+	if code, _ := do(http.MethodDelete, path); code != http.StatusNoContent {
+		t.Fatalf("cancel = %d, want 204", code)
+	}
+	if code, _ := do(http.MethodGet, path); code != http.StatusNotFound {
+		t.Fatalf("get after cancel = %d, want 404", code)
 	}
 }

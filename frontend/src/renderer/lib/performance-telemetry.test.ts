@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { PerformanceAccumulator, discardPerformanceWindow, percentile } from "./performance-telemetry";
+import { PerformanceAccumulator, discardPerformanceWindow, interactionDetail, percentile } from "./performance-telemetry";
 
 type Capture = (event: string, properties: Record<string, unknown>) => Promise<void>;
 
@@ -86,6 +86,68 @@ describe("PerformanceAccumulator", () => {
 		});
 	});
 
+	it("attributes each slow interaction once to its surface, input kind and phases", async () => {
+		const accumulator = create();
+		accumulator.activity();
+		accumulator.addInteractionCount(50);
+		const composer = { surface: "composer", kind: "keyboard", delayMs: 180, processingMs: 20, presentationMs: 60 } as const;
+		accumulator.recordInteraction(1, 260, composer);
+		// A later, longer entry of the same interaction is not counted again.
+		accumulator.recordInteraction(1, 300, { ...composer, delayMs: 500 });
+		accumulator.recordInteraction(2, 240, { ...composer, delayMs: 100, processingMs: 10, presentationMs: 130 });
+		accumulator.recordInteraction(3, 420, { surface: "sidebar", kind: "pointer", delayMs: 10, processingMs: 300, presentationMs: 110 });
+		// Fast interactions add nothing, and a slow one without detail only counts.
+		accumulator.recordInteraction(4, 120, { surface: "sidebar", kind: "pointer", delayMs: 100, processingMs: 10, presentationMs: 10 });
+		accumulator.recordInteraction(5, 230);
+		now += 10_000;
+		await accumulator.flush();
+
+		expect(flushed()).toMatchObject({
+			slow_interaction_count: 4,
+			slow_interaction_keyboard_count: 2,
+			slow_interaction_pointer_count: 1,
+			slow_interaction_delay_ms: 290,
+			slow_interaction_processing_ms: 330,
+			slow_interaction_presentation_ms: 300,
+			slow_interaction_top_surface: "composer",
+		});
+	});
+
+	it("leaves out the top surface when no slow interaction had one", async () => {
+		const accumulator = create();
+		accumulator.activity();
+		accumulator.addInteractionCount(10);
+		accumulator.recordInteraction(1, 260, { delayMs: 200, processingMs: 10, presentationMs: 50 });
+		now += 10_000;
+		await accumulator.flush();
+
+		expect(flushed()).toMatchObject({ slow_interaction_count: 1, slow_interaction_delay_ms: 200 });
+		expect(flushed()).not.toHaveProperty("slow_interaction_top_surface");
+	});
+
+	it("keeps a window saved before slow interactions were attributed", async () => {
+		const accumulator = create();
+		accumulator.activity();
+		accumulator.addInteractionCount(10);
+		accumulator.recordInteraction(1, 260);
+		accumulator.checkpoint();
+		const stored = JSON.parse(localStorage.getItem("ao.telemetry.performance.v1")!);
+		for (const key of ["slowBySurface", "slowKeyboard", "slowPointer", "slowDelayMs", "slowProcessingMs", "slowPresentationMs"]) delete stored.summary[key];
+		localStorage.setItem("ao.telemetry.performance.v1", JSON.stringify(stored));
+
+		const restored = create();
+		restored.recordInteraction(9, 300, { surface: "chat", kind: "pointer", delayMs: 1, processingMs: 2, presentationMs: 3 });
+		now += 10_000;
+		await restored.flush();
+
+		expect(flushed()).toMatchObject({
+			interaction_count: 10,
+			slow_interaction_count: 2,
+			slow_interaction_pointer_count: 1,
+			slow_interaction_top_surface: "chat",
+		});
+	});
+
 	it("keeps only the ten longest interactions", async () => {
 		const accumulator = create();
 		accumulator.activity();
@@ -118,7 +180,7 @@ describe("PerformanceAccumulator", () => {
 		await accumulator.flush();
 
 		expect(flushed()).toMatchObject({
-			measurement_schema_version: 3,
+			measurement_schema_version: 4,
 			long_frame_count: 1,
 			long_frame_blocking_ms: 70,
 			long_frame_ms: 120,
@@ -168,9 +230,11 @@ describe("PerformanceAccumulator", () => {
 	it("keeps URLs and element details out of entry point and bundle names", async () => {
 		const accumulator = create();
 		accumulator.activity();
+		// No drawing, but a click waited on it.
 		accumulator.recordLongFrame({
 			startTime: 0,
 			duration: 100,
+			firstUIEventTimestamp: 30,
 			scripts: [
 				{ invokerType: "classic-script", invoker: "https://example.com/app.js", sourceURL: "https://example.com/app.js", duration: 50 },
 				{ invokerType: "event-listener", invoker: "IMG[src=https://example.com/a.png].onload", sourceURL: "blob:app://renderer/1234", duration: 20 },
@@ -182,6 +246,41 @@ describe("PerformanceAccumulator", () => {
 
 		expect(flushed()).toMatchObject({ long_frame_classic_script_ms: 50, long_frame_event_listener_ms: 20, long_frame_unlisted_ms: 30, long_frame_top_invoker: "IMG.onload" });
 		expect(flushed()).not.toHaveProperty("long_frame_top_bundle");
+	});
+
+	it("counts only frames that drew while the user was active or that an input waited on", async () => {
+		const accumulator = create();
+		accumulator.activity();
+		// Drew nothing and no input waited: nothing on screen was held up.
+		accumulator.recordLongFrame({ startTime: 0, duration: 400 });
+		// Drew, but more than five minutes after the last input.
+		accumulator.recordLongFrame({ startTime: 500, duration: 300, renderStart: 700, styleAndLayoutStart: 750 }, now + 5 * 60_000 + 1);
+		// Drew while the user was active.
+		accumulator.recordLongFrame({ startTime: 1_000, duration: 60, renderStart: 1_040, styleAndLayoutStart: 1_050 });
+		// Drew nothing, but a key press arrived during it.
+		accumulator.recordLongFrame({ startTime: 2_000, duration: 80, firstUIEventTimestamp: 2_030 });
+		now += 10_000;
+		await accumulator.flush();
+
+		expect(flushed()).toMatchObject({
+			long_frame_count: 2,
+			long_frame_ms: 140,
+			long_frame_max_ms: 80,
+			long_frame_unnoticed_count: 2,
+			long_frame_unnoticed_ms: 700,
+		});
+	});
+
+	it("leaves out a frame that drew while the window was hidden, unless an input waited on it", async () => {
+		const accumulator = create();
+		accumulator.activity();
+		now += 10_000;
+		accumulator.pause();
+		accumulator.recordLongFrame({ startTime: 0, duration: 90, renderStart: 40, styleAndLayoutStart: 60 });
+		accumulator.recordLongFrame({ startTime: 200, duration: 70, renderStart: 240, styleAndLayoutStart: 250, firstUIEventTimestamp: 210 });
+		await accumulator.flush();
+
+		expect(flushed()).toMatchObject({ long_frame_count: 1, long_frame_ms: 70, long_frame_unnoticed_count: 1, long_frame_unnoticed_ms: 90 });
 	});
 
 	it("never reports a window shorter than its active time after the clock is set back", async () => {
@@ -202,7 +301,7 @@ describe("PerformanceAccumulator", () => {
 		now += 60_000;
 		first.pause();
 		const saved = JSON.parse(localStorage.getItem("ao.telemetry.performance.v1") ?? "{}");
-		localStorage.setItem("ao.telemetry.performance.v1", JSON.stringify({ ...saved, version: 2 }));
+		localStorage.setItem("ao.telemetry.performance.v1", JSON.stringify({ ...saved, version: 3 }));
 
 		now += 61 * 60_000;
 		const second = create();
@@ -297,6 +396,43 @@ describe("PerformanceAccumulator", () => {
 		localStorage.setItem("ao.telemetry.performance.v1", JSON.stringify({ version: 1, windowStartedAt: 1, windowFlushAt: 2, summary: { longest: [{ ms: "/Users/someone" }] } }));
 		const accumulator = create();
 		expect(accumulator.isFlushOverdue()).toBe(false);
+	});
+});
+
+describe("interactionDetail", () => {
+	const entry = (overrides: Record<string, unknown>) => ({
+		name: "keydown",
+		entryType: "event",
+		interactionId: 1,
+		startTime: 1_000,
+		duration: 320,
+		processingStart: 1_150,
+		processingEnd: 1_190,
+		target: null,
+		toJSON: () => ({}),
+		...overrides,
+	}) as unknown as Parameters<typeof interactionDetail>[0];
+
+	it("splits the duration into input delay, processing and presentation", () => {
+		expect(interactionDetail(entry({}), () => undefined)).toEqual({
+			surface: undefined,
+			kind: "keyboard",
+			delayMs: 150,
+			processingMs: 40,
+			presentationMs: 130,
+		});
+	});
+
+	it("names the surface from the target, or from the input when the target left the page", () => {
+		const host = document.createElement("div");
+		host.setAttribute("data-telemetry-surface", "sidebar");
+		const row = document.createElement("button");
+		host.append(row);
+		document.body.append(host);
+		expect(interactionDetail(entry({ name: "click", target: row }), () => "composer")).toMatchObject({ surface: "sidebar", kind: "pointer" });
+		expect(interactionDetail(entry({ name: "pointerdown" }), (time) => (time === 1_000 ? "chat" : undefined))).toMatchObject({ surface: "chat", kind: "pointer" });
+		expect(interactionDetail(entry({ name: "input" }), () => undefined)).toMatchObject({ kind: "keyboard" });
+		host.remove();
 	});
 });
 

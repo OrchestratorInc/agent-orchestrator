@@ -30,6 +30,13 @@ describe("Interface affordances", () => {
 			}
 		});
 
+		// A folding section header is the whole row, but the plain header is only
+		// 43 tall: short of 44pt on iOS and 48dp on Android.
+		it("makes a folding section header at least a touch target tall", () => {
+			expect(ui).toContain("[s.listSectionHeader, s.listSectionToggle, bare && s.listSectionBare, pressed && feedback.pressed]");
+			expect(ui).toContain("listSectionToggle: { minHeight: touchTarget, paddingTop: Math.max(space.xl, touchTarget - type.footnote.lineHeight - space.xs) },");
+		});
+
 		it("pins the Button's name to its title so a spinner does not erase it", () => {
 			expect(ui).toContain("accessibilityLabel={title}");
 			expect(ui).toContain("accessibilityState={{ disabled: disabled || loading, busy: loading }}");

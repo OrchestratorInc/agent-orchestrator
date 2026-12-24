@@ -10,6 +10,7 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { BrowserSiteBlock } from "../../shared/browser-site-block";
 import { Button } from "./ui/button";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 export type UserBrowserInfo = { name: string; chrome: boolean };
 
@@ -143,9 +144,9 @@ export function BrowserSiteBlockRow({ viewId, siteBlock }: { viewId: string; sit
 					exit={prefersReducedMotion ? undefined : { height: 0, opacity: 0 }}
 					initial={prefersReducedMotion ? false : { height: 0, opacity: 0 }}
 					role="status"
-					transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+					transition={prefersReducedMotion ? { duration: 0 } : { duration: MOTION_S.moderate, ease: EASE_OUT }}
 				>
-					<ShieldAlert aria-hidden="true" className="size-icon-base shrink-0 text-status-needs-you" />
+					<ShieldAlert aria-hidden="true" className="size-icon-md shrink-0 text-status-needs-you" />
 					<span className="min-w-0 flex-1 truncate" title={message}>
 						{state.status === "opened"
 							? state.name
@@ -176,7 +177,7 @@ export function BrowserSiteBlockRow({ viewId, siteBlock }: { viewId: string; sit
 						type="button"
 						variant="quiet"
 					>
-						<X aria-hidden="true" className="size-icon-base" />
+						<X aria-hidden="true" className="size-icon-md" />
 					</Button>
 				</motion.div>
 			) : null}

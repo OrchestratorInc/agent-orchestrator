@@ -1,10 +1,14 @@
 ---
 title: 快速开始
 description: 添加项目，启动一个 worker，并从任务一路跟进到拉取请求。
-translatedFrom: d26c004e3c54
+translatedFrom: 3c3d3a6282e6
 ---
 
 本指南将带你在桌面应用中完成第一个任务：添加仓库、启动 worker、跟进它的工作，并审查结果。
+
+<Callout type="info" title="从终端或编程代理">
+	在仓库中运行 `ao setup --json`，一条命令即可启动守护进程、检查代理和 GitHub，并注册项目。然后运行 `ao task start "<brief>" --wait` 交付任务并确认它已开始，再用 `ao task status <task-id>` 跟进。请参阅[从你的编程代理使用 Orchestrator](/agent-setup)。
+</Callout>
 
 <Callout type="info" title="开始之前">
 	安装 Orchestrator；如果你使用 GitHub 项目，请用 `gh` 登录。如果你选择外部编程代理，请安装它，并在 **Settings → Agents**（**Install** 和 **Login**）中或用代理自己的登录命令完成登录。Orchestrator 把这些工具称为 harness。Unreal Agent 内置于 Orchestrator，可在 macOS 和 Linux 上用于 Chat。请参阅[安装](/installation)。
@@ -29,7 +33,9 @@ translatedFrom: d26c004e3c54
 <span id="add-the-repository" />
 ### 添加仓库
 
-打开 Orchestrator，选择 **Add project**，然后选择本地仓库。桌面应用会登记该仓库，并保持原来的检出目录不变。
+打开 Orchestrator，选择 **New project**，再选择 **Open a local folder**，然后选择本地仓库。要从远程仓库开始，请选择 **Import a repo**，Orchestrator 会先克隆它。桌面应用会注册项目，并保留原来的检出目录不变。
+
+<Annotated src="/docs/images/desktop/new-project.jpg" alt="New project 对话框：Import a repo、Open a local folder、Open a workspace 或 Start a standalone agent" width={1280} height={800} />
 
 </Step>
 <Step>
@@ -46,6 +52,8 @@ translatedFrom: d26c004e3c54
 
 在启动所选的控制器之前，Orchestrator 会为该会话创建一个隔离的 git 工作树和分支。
 
+<Annotated src="/docs/images/desktop/new-task.jpg" alt="新任务：在输入框中输入提示词，并在下方选择项目" width={1900} height={600} />
+
 </Step>
 <Step>
 
@@ -56,6 +64,8 @@ translatedFrom: d26c004e3c54
 
 Orchestrator 会把活跃、空闲、等待输入、受阻或已退出等活动状态，与拉取请求的信息结合起来，显示会话的状态。
 
+<Annotated src="/docs/images/desktop/session-chat.jpg" alt="已完成的 Chat 轮次：提示词、折叠的 Worked for 行和代理的回复" width={2160} height={1350} />
+
 </Step>
 <Step>
 
@@ -64,7 +74,7 @@ Orchestrator 会把活跃、空闲、等待输入、受阻或已退出等活动�
 
 使用 Chat 输入框或会话的消息控件发送后续指令。修改意见要具体：
 
-```text
+```text title="Prompt"
 Keep this change limited to the API route. Do not refactor the shared client.
 ```
 
@@ -80,6 +90,8 @@ Keep this change limited to the API route. Do not refactor the shared client.
 
 Orchestrator 绝不会强制删除有未提交更改的工作树。当无法安全移除会话工作区时，清理过程会保留用户的工作。
 
+<Annotated src="/docs/images/desktop/session-summary.jpg" alt="检查器的 Summary 标签页：检查通过、要求修改、暂不可合并的拉取请求" width={2160} height={1350} />
+
 </Step>
 </Steps>
 
@@ -94,6 +106,8 @@ ao preview http://127.0.0.1:5173
 
 如果仓库包含 `.ao/launch.json`，`ao preview start` 可以启动已配置的开发服务器。Browser 标签页随后会显示所选的目标。Orchestrator 不会仅仅因为存在 worker 就去猜测预览目标。
 
+<Annotated src="/docs/images/desktop/session-browser.jpg" alt="在终端旁显示 worker 本地应用的 Browser 标签页" width={2160} height={1350} />
+
 <span id="try-switching-interfaces" />
 ## 试用界面切换
 
@@ -104,7 +118,7 @@ ao preview http://127.0.0.1:5173
 <span id="optional-cli" />
 ## 可选的 CLI
 
-CLI 是连接应用所管理的守护进程的轻量客户端。它适合脚本和以终端为主的工作流，但日常使用桌面应用时并不需要。应用自带 `ao`；Homebrew cask 会把它放进 `PATH`，其他情况下它的位置请参阅[安装](/installation#where-ao-is)。要让编程代理设置并操作 Orchestrator，请参阅[从你的编程代理使用 Orchestrator](/agent-setup)。
+CLI 是连接应用所管理的守护进程的轻量客户端。它适合脚本和以终端为主的工作流，但日常使用桌面应用时并不需要。应用自带 `ao`，并会在首次启动时尽可能把它链接到你的 `PATH`；Homebrew cask 总会这样做，其他情况下它的位置请参阅[安装](/installation#where-ao-is)。要让编程代理设置并操作 Orchestrator，请参阅[从你的编程代理使用 Orchestrator](/agent-setup)。
 
 ```bash
 ao status

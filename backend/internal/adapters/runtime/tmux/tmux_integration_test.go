@@ -724,6 +724,23 @@ func TestSendMessageUsesBracketedPasteIntegration(t *testing.T) {
 	if got != want {
 		t.Fatalf("pane received %q, want %q (one bracketed paste, then Enter)", got, want)
 	}
+
+	users, partial, absent := id+"-users", id+"-partial", id+"-absent"
+	for _, name := range []string{partial, users} {
+		if _, err := r.runForSession(ctx, id, setBufferArgs(name, "text", false)...); err != nil {
+			t.Fatalf("set-buffer %s: %v", name, err)
+		}
+	}
+	t.Cleanup(func() { r.deleteSendBuffer(context.Background(), id, users) })
+	r.deleteSendBuffer(ctx, id, partial)
+	r.deleteSendBuffer(ctx, id, absent)
+	names, err := r.runForSession(ctx, id, "list-buffers", "-F", "#{buffer_name}")
+	if err != nil {
+		t.Fatalf("list-buffers: %v", err)
+	}
+	if left := string(names); !strings.Contains(left, users) || strings.Contains(left, partial) || strings.Contains(left, absent) {
+		t.Fatalf("buffers after cleanup = %q, want only %s of this test's buffers", left, users)
+	}
 }
 
 // waitForOutput polls GetOutput until out contains want or the deadline passes.
