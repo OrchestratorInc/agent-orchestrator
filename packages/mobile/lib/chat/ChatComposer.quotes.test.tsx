@@ -516,4 +516,15 @@ it("forgets a Cloud send without an answer once its draft is cleared by hand", a
 	expect(await readUnansweredSend(draftKey)).toEqual(unanswered);
 	await attach([]);
 	expect(await readUnansweredSend(draftKey)).toBeUndefined();
+
+	// Reopened, and the file removed before the stored draft is read.
+	act(() => renderer.unmount());
+	await keepUnansweredSend(draftKey, unanswered);
+	await attach([file]);
+	let loaded!: (draft: string | null) => void;
+	storage.getItem.mockImplementationOnce(() => new Promise((resolve) => { loaded = resolve; }));
+	await act(async () => { renderer = create(<ChatComposer {...props()} machine={CLOUD_HOST_ID} sessionId="cloud.s1" cloud />); });
+	await attach([]);
+	await act(async () => { loaded(null); });
+	expect(await readUnansweredSend(draftKey)).toBeUndefined();
 });

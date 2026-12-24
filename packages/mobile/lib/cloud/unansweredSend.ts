@@ -30,10 +30,11 @@ const storageKey = (draftKey: string) => `${draftKey}.unanswered`;
 const held = new Map<string, UnansweredSend | null>();
 
 export async function readUnansweredSend(draftKey: string): Promise<UnansweredSend | undefined> {
-	const known = held.get(draftKey);
-	if (known !== undefined) return known ?? undefined;
+	if (held.has(draftKey)) return held.get(draftKey) ?? undefined;
 	try {
 		const saved = JSON.parse(await AsyncStorage.getItem(storageKey(draftKey)) ?? "null") as UnansweredSend | null;
+		// The chat, closed and reopened, may have sent during the read.
+		if (held.has(draftKey)) return held.get(draftKey) ?? undefined;
 		return typeof saved?.id === "string" && typeof saved.text === "string" ? saved : undefined;
 	} catch {
 		return undefined;

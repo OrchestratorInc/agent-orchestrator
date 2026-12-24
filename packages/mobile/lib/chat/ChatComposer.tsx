@@ -627,9 +627,8 @@ function Composer({
 	// brings back neither.
 	const heldDraft = useRef(false);
 	useEffect(() => {
-		if (!draftLoaded) return;
 		if (text || quotes.length || attachments.length) heldDraft.current = true;
-		else if (cloud && draftKey && heldDraft.current && !sendsInFlight.has(draftKey)) {
+		else if (cloud && draftKey && draftLoaded && heldDraft.current && !sendsInFlight.has(draftKey)) {
 			heldDraft.current = false;
 			void afterDraftWrites(draftKey, () => AsyncStorage.removeItem(draftKey)).catch(() => {});
 			void forgetUnansweredSend(draftKey);

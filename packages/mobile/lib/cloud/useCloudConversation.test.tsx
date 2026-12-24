@@ -1238,6 +1238,19 @@ describe("a message whose answer is lost", () => {
 		expect(new Set(ids()).size).toBe(1);
 	});
 
+	it("shares the id of the same send made while the phone's storage is read", async () => {
+		const { ids } = await setup();
+		const reads: Array<(value: string | null) => void> = [];
+		storage.getItem = () => new Promise((resolve) => { reads.push(resolve); });
+		await act(async () => {
+			const both = [chat.send("fix it"), chat.send("fix it")];
+			for (const answer of reads) { answer(null); await vi.advanceTimersByTimeAsync(0); }
+			await Promise.all(both);
+		});
+		expect(ids()).toHaveLength(2);
+		expect(ids()[1]).toBe(ids()[0]);
+	});
+
 	it("leaves a newer send's id alone when an older one fails", async () => {
 		const { sendMessage, ids } = await setup();
 		let failOlder!: () => void;
