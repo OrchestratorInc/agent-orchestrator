@@ -97,7 +97,21 @@ it("keeps a repository approved while the page is open when other changes are sa
 	expect(await screen.findByText("../billing")).toBeInTheDocument();
 	fireEvent.submit(document.getElementById("project-settings-form")!);
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
-	expect(mocks.patch.mock.calls[0][2]).toEqual({ config: { repos: [stored, { url: "https://github.com/acme/voice-calling-ai" }, billing] } });
+	expect(mocks.patch.mock.calls[0][2]).toEqual({ config: { repos: [stored, billing, { url: "https://github.com/acme/voice-calling-ai" }] } });
+});
+
+it("saves only this page's change on top of what the server has, before the page has heard of others", async () => {
+	const release = { url: "https://github.com/acme/billing", branch: "release" };
+	renderWith(<CloudProjectRepositoriesSettings projectId="p" cloudOrgId="org-1" />);
+	await userEvent.click(await screen.findByRole("button", { name: "Add a repository" }));
+	await userEvent.click(await screen.findByRole("option", { name: /acme\/voice-calling-ai/ }));
+	mocks.get.mockResolvedValue({ project: project({ repos: [release] }) });
+	expect(screen.getByText("../11x")).toBeInTheDocument();
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+	expect(mocks.patch.mock.calls[0][2]).toEqual({ config: { repos: [release, { url: "https://github.com/acme/voice-calling-ai" }] } });
+	expect(await screen.findByText("../billing")).toBeInTheDocument();
+	expect(screen.queryByText("../11x")).toBeNull();
 });
 
 it("opens the picker for a newly added repository and drops the row when it is dismissed", async () => {
@@ -437,8 +451,10 @@ it("asks to sign in again when an upload finds the session expired", async () =>
 
 /** A workspace holding 11x and voice-calling-ai, whose next folder upload waits for finish. */
 function slowUploadSetup() {
-	workspacePatches();
-	mocks.get.mockResolvedValue({ project: project({ layout: "workspace", repos: [{ url: "https://github.com/acme/11x" }, { url: "https://github.com/acme/voice-calling-ai" }] }) });
+	let stored = project({ layout: "workspace", repos: [{ url: "https://github.com/acme/11x" }, { url: "https://github.com/acme/voice-calling-ai" }] });
+	const save = (config: Record<string, unknown>) => ({ project: stored = project({ layout: "workspace", ...config }) });
+	mocks.get.mockImplementation(async () => ({ project: stored }));
+	mocks.patch.mockImplementation(async (_org: string, _id: string, body: { config: Record<string, unknown> }) => save(body.config));
 	mocks.createRepository.mockReset().mockResolvedValue({ repository: repository("9", "notes"), created: true, pushPath: "/api/cloud/v1/orgs/org-1/github/git/acme/notes.git" });
 	const spies = [
 		vi.spyOn(aoBridge.app, "chooseDirectory").mockResolvedValue("/Users/me/notes"),
@@ -449,7 +465,7 @@ function slowUploadSetup() {
 		upload.finish = () => resolve({ status: "pushed", branch: "main", commit: "abc", source: "import", leftOut: [] });
 	}));
 	onTestFinished(() => [...spies, push].forEach((spy) => spy.mockRestore()));
-	return { upload, push };
+	return { upload, push, save };
 }
 
 it("keeps a repository removed and saved during an upload out of the workspace when the upload saves", async () => {
@@ -477,7 +493,7 @@ it("keeps a repository removed and saved during an upload out of the workspace w
 });
 
 it("saves an uploaded folder after a save in flight, on top of what it saved", async () => {
-	const { upload, push } = slowUploadSetup();
+	const { upload, push, save } = slowUploadSetup();
 	renderWith(<CloudProjectRepositoriesSettings projectId="p" cloudOrgId="org-1" />);
 	await userEvent.click(await screen.findByRole("button", { name: "Add a local folder" }));
 	await userEvent.click(await screen.findByRole("button", { name: "Upload" }));
@@ -485,7 +501,7 @@ it("saves an uploaded folder after a save in flight, on top of what it saved", a
 
 	let finishSave: () => void = () => undefined;
 	mocks.patch.mockImplementationOnce((_org: string, _id: string, body: { config: Record<string, unknown> }) => new Promise((resolve) => {
-		finishSave = () => resolve({ project: project({ layout: "workspace", ...body.config }) });
+		finishSave = () => resolve(save(body.config));
 	}));
 	await userEvent.click(screen.getByRole("button", { name: "Remove acme/11x" }));
 	fireEvent.submit(document.getElementById("project-settings-form")!);

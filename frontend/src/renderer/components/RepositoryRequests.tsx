@@ -1,10 +1,13 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
+import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCloudOrg } from "../hooks/useCloudOrg";
+import { useCachedQueryData } from "../hooks/useCloudScriptRuns";
 import { useDecideRepositoryRequest, useRepositoryRequests } from "../hooks/useRepositoryRequests";
-import { CloudCpError, type CloudCpRepositoryRequest } from "../lib/cloud-cp";
+import { cloudSessionsQueryKey } from "../hooks/useWorkspaceQuery";
+import { CloudCpError, type CloudCpRepositoryRequest, type CloudCpSession } from "../lib/cloud-cp";
 import { describeCloudError } from "../lib/cloud-error-copy";
 import { REPOSITORY_REQUESTS_FEATURE } from "../lib/cloud-offering";
 import { useCloudSession } from "../lib/cloud-session";
@@ -13,8 +16,6 @@ import { useUiStore } from "../stores/ui-store";
 import { CloudGitHubConnectionStatus, useCloudGitHubAppConnection } from "./CloudProjectSetup";
 import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
-
-const SETTINGS_REFRESH_MS = 30_000;
 
 const ACTION_KEYS = {
 	push: "repositoryRequest.action.push",
@@ -35,7 +36,7 @@ export function SessionRepositoryRequests({ orgId, projectId, sessionId, version
 	sessionId: string;
 	version?: string;
 }) {
-	const { requests, dismiss } = useRepositoryRequests({ orgId, projectId, sessionId, enabled: true, version });
+	const { requests, dismiss, refetch } = useRepositoryRequests({ orgId, projectId, sessionId, enabled: true, version });
 	if (requests.length === 0) return null;
 	return (
 		<div className="mb-2 flex scrollbar-none max-h-80 flex-col gap-2 overflow-y-auto overscroll-contain">
@@ -45,9 +46,9 @@ export function SessionRepositoryRequests({ orgId, projectId, sessionId, version
 					role="group"
 					aria-label={request.repository.fullName}
 					data-repository-request={request.id}
-					className="animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate flex shrink-0 flex-col gap-3 rounded-(--radius-chat-composer) border border-border-strong bg-surface p-3 text-sm"
+					className="animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate flex shrink-0 flex-col gap-3 rounded-(--radius-chat-composer) border border-border-strong bg-surface p-3 text-sm shadow-sm"
 				>
-					<RepositoryRequest request={request} orgId={orgId} onDismiss={() => dismiss(request.id)} />
+					<RepositoryRequest request={request} orgId={orgId} onRefresh={refetch} onDismiss={() => dismiss(request.id)} />
 				</div>
 			))}
 		</div>
@@ -59,7 +60,10 @@ export function ProjectRepositoryRequests({ orgId, projectId }: { orgId: string;
 	const navigateToSession = useNavigateToSession();
 	const closeSettings = useUiStore((state) => state.closeSettings);
 	const enabled = useCloudOffering(true, orgId).features.includes(REPOSITORY_REQUESTS_FEATURE);
-	const { requests, dismiss, failed, retrying, refetch } = useRepositoryRequests({ orgId, projectId, enabled, refetchInterval: SETTINGS_REFRESH_MS });
+	const { requests, dismiss, failed, retrying, refetch } = useRepositoryRequests({ orgId, projectId, enabled });
+	const { baseUrl } = useCloudCp(enabled);
+	const sessions = useCachedQueryData<CloudCpSession[]>([...cloudSessionsQueryKey, baseUrl, orgId], enabled);
+	const ended = (sessionId: string) => sessions?.some((session) => session.id === sessionId && session.isTerminated) === true;
 	if (!enabled || (requests.length === 0 && !failed)) return null;
 	return (
 		<section className="flex flex-col gap-2">
@@ -70,6 +74,8 @@ export function ProjectRepositoryRequests({ orgId, projectId }: { orgId: string;
 						<RepositoryRequest
 							request={request}
 							orgId={orgId}
+							sessionEnded={ended(request.sessionId)}
+							onRefresh={refetch}
 							onDismiss={() => dismiss(request.id)}
 							source={<>
 								{request.requestedBy.name ? <p className="text-xs leading-snug text-muted-foreground">{t("repositoryRequest.requestedBy", { name: request.requestedBy.name })}</p> : null}
@@ -99,14 +105,16 @@ export function ProjectRepositoryRequests({ orgId, projectId }: { orgId: string;
 	);
 }
 
-function RepositoryRequest({ request, orgId, source, onDismiss }: {
+function RepositoryRequest({ request, orgId, source, sessionEnded = false, onRefresh, onDismiss }: {
 	request: CloudCpRepositoryRequest;
 	orgId: string;
 	source?: ReactNode;
+	sessionEnded?: boolean;
+	onRefresh: () => Promise<unknown>;
 	onDismiss: () => void;
 }) {
 	const { t } = useTranslation();
-	const { decide, refresh } = useDecideRepositoryRequest(request, orgId);
+	const decide = useDecideRepositoryRequest(request, orgId, onRefresh);
 	const repo = request.repository.fullName;
 	if (request.status !== "pending") {
 		const approved = request.status === "approved";
@@ -132,12 +140,15 @@ function RepositoryRequest({ request, orgId, source, onDismiss }: {
 				{source}
 			</div>
 			{!request.canDecide ? (
-				<p className="text-xs leading-snug text-foreground">{t("repositoryRequest.adminDecides")}</p>
+				<div className="flex items-start justify-between gap-3">
+					<p className="text-xs leading-snug text-foreground">{t("repositoryRequest.adminDecides")}</p>
+					{source ? null : <CloseButton size="icon-xs" aria-label={t("repositoryRequest.dismiss")} onClick={onDismiss} />}
+				</div>
 			) : (
 				<>
-					{reachable ? null : <RepositoryAccess orgId={orgId} repo={repo} onCheck={refresh} />}
+					{reachable ? null : <RepositoryAccess orgId={orgId} repo={repo} onCheck={onRefresh} />}
 					<div className="flex flex-wrap items-center justify-between gap-2">
-						<p className="min-w-0 text-xs leading-snug text-muted-foreground">{t("repositoryRequest.declineStands")}</p>
+						<p className="min-w-0 text-xs leading-snug text-muted-foreground">{t(sessionEnded ? "repositoryRequest.sessionEnded" : "repositoryRequest.declineStands")}</p>
 						<div className="ml-auto flex shrink-0 items-center gap-2">
 							<Button type="button" variant="secondary" size="sm" loading={decide.isPending && decide.variables === "decline"} disabled={decide.isPending} onClick={() => decide.mutate("decline")}>
 								{t("repositoryRequest.decline")}

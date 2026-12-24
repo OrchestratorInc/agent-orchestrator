@@ -3,7 +3,9 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudCpError, type CloudCpRepositoryRequest } from "../lib/cloud-cp";
+import { publishLiveCloudNotificationEvent } from "../lib/cloud-notifications";
 import { projectReposQueryKey } from "../hooks/useProjectBot";
+import { cloudSessionsQueryKey } from "../hooks/useWorkspaceQuery";
 import { ProjectRepositoryRequests, SessionRepositoryRequests } from "./RepositoryRequests";
 
 const mocks = vi.hoisted(() => ({
@@ -92,7 +94,7 @@ describe("SessionRepositoryRequests", () => {
 		queryClient.setQueryData(["cloud-project-settings", "https://cp.test", "org", "project"], {});
 		render(chat("v1"));
 		const shown = await card("acme/api");
-		expect(shown).toHaveTextContent("for every new session, not just the one that asked");
+		expect(shown).toHaveTextContent("Every session of this project, running or new, can then make changes there");
 		await userEvent.click(within(shown).getByRole("button", { name: "Approve" }));
 		expect(await screen.findByText("acme/api was added to this project")).toBeInTheDocument();
 		expect(mocks.approve).toHaveBeenCalledWith("org", "1");
@@ -113,12 +115,30 @@ describe("SessionRepositoryRequests", () => {
 		expect(mocks.approve).not.toHaveBeenCalled();
 	});
 
-	it("tells someone who may not decide who can, without buttons", async () => {
+	it("tells someone who may not decide who can, and lets them hide it", async () => {
 		server = [request("1", "acme/api", { canDecide: false })];
 		render(chat("v1"));
 		const shown = await card("acme/api");
 		expect(shown).toHaveTextContent("An organization owner or admin has to decide.");
-		expect(within(shown).queryByRole("button")).not.toBeInTheDocument();
+		expect(within(shown).queryByRole("button", { name: /Approve|Decline/ })).not.toBeInTheDocument();
+		await userEvent.click(within(shown).getByRole("button", { name: "Dismiss" }));
+		expect(screen.queryByRole("group")).not.toBeInTheDocument();
+	});
+
+	it.each([
+		["the approval", async () => ({ repositoryRequest: decided("1", "approved") }), "acme/api was added to this project"],
+		["someone else's earlier decision", async () => {
+			decided("1", "declined");
+			throw new CloudCpError("already declined", { status: 409, code: "repository_request_decided" });
+		}, "acme/api was declined"],
+	])("shows %s while the live stream is down", async (_name, approve, outcome) => {
+		mocks.approve.mockImplementation(approve);
+		const view = render(chat("v1"));
+		await card("acme/api");
+		view.rerender(chat());
+		await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+		expect(await screen.findByText(outcome)).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
 	});
 
 	it("shows the outcome quietly when someone else decided first", async () => {
@@ -141,7 +161,7 @@ describe("SessionRepositoryRequests", () => {
 		render(chat("v1"));
 		await userEvent.click(within(await card("acme/api")).getByRole("button", { name: "Approve" }));
 		expect(await screen.findByText("An organization owner or admin has to decide.")).toBeInTheDocument();
-		expect(screen.queryByRole("button")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /Approve|Decline/ })).not.toBeInTheDocument();
 	});
 
 	it.each([
@@ -193,11 +213,35 @@ describe("ProjectRepositoryRequests", () => {
 		server = [request("1", "acme/api"), request("2", "acme/old", { status: "declined" })];
 		render(settings());
 		const shown = await card("acme/api");
-		expect(shown).toHaveTextContent("From Ada's session.");
+		expect(shown).toHaveTextContent("From a session that runs as Ada.");
 		expect(screen.queryByRole("group", { name: "acme/old" })).not.toBeInTheDocument();
 		await userEvent.click(within(shown).getByRole("button", { name: "Open session: Fix login" }));
 		expect(mocks.closeSettings).toHaveBeenCalledOnce();
 		expect(mocks.navigate).toHaveBeenCalledWith("project", "session");
+	});
+
+	it("reads again when a decider's notification says a request changed, and only then", async () => {
+		server = [];
+		render(settings());
+		await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
+		server = [request("1", "acme/api")];
+		const notify = (type: string, projectId: string) => act(async () => publishLiveCloudNotificationEvent({
+			sequence: 1, orgId: "org", recipientUserId: "u1", kind: "notification_created", createdAt: "",
+			notification: { id: "n", source: "cloud", orgId: "org", projectId, type, title: "", body: "", status: "unread", createdAt: "", updatedAt: "" },
+		}));
+		await notify("mentioned", "project");
+		await notify("repository_requested", "other");
+		expect(mocks.list).toHaveBeenCalledTimes(1);
+		await notify("repository_requested", "project");
+		expect(await card("acme/api")).toBeInTheDocument();
+	});
+
+	it("says when the session that asked has ended", async () => {
+		queryClient.setQueryData([...cloudSessionsQueryKey, "https://cp.test", "org"], [{ id: "session", isTerminated: true }]);
+		render(settings());
+		const shown = await card("acme/api");
+		expect(shown).toHaveTextContent("The session that asked has ended.");
+		expect(shown).not.toHaveTextContent("Declining stands");
 	});
 
 	it("offers a retry when the list could not be read", async () => {
