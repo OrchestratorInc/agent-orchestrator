@@ -744,9 +744,21 @@ export function createBrowserViewHost(
       });
     });
     let loadedByAgent = false;
+    const canOpenSessionLink = () =>
+      isCurrentEntry() &&
+      !session.profileReplacing &&
+      session.visible &&
+      session.activeTabId === entry.tabId &&
+      !agentActiveHere();
     const openSessionLink = async (url: string): Promise<void> => {
-      if (!session.visible || session.activeTabId !== entry.tabId || agentActiveHere()) return;
-      if (loadedByAgent && !(await view.webContents.executeJavaScript("navigator.userActivation.hasBeenActive").catch(() => false))) return;
+      if (!canOpenSessionLink()) return;
+      if (loadedByAgent) {
+        const documentGeneration = entry.documentGeneration;
+        const activated = await view.webContents
+          .executeJavaScript("navigator.userActivation.hasBeenActive")
+          .catch(() => false);
+        if (!activated || !canOpenSessionLink() || entry.documentGeneration !== documentGeneration) return;
+      }
       options.openSessionLink?.(url);
     };
     view.webContents.on("did-navigate", () => {
