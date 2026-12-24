@@ -639,7 +639,9 @@ and needs no account. `--label` sets the name devices show (default: the name
 the account already has for the machine, else the hostname). Running it again
 prints the current details and a new pairing code without rotating the
 password. `ao remote pair` prints another code, and `ao remote devices` lists
-and revokes paired devices. The LAN listener uses plain HTTP; do not publish
+and revokes paired devices. `ao remote view-only on` lets those devices, and
+the account's other machines, see this machine but not send, start, stop or
+type into anything; `off` gives them full access again. The LAN listener uses plain HTTP; do not publish
 its port directly to the internet. Cloudflare terminates tunnel TLS and can see
 its traffic.
 

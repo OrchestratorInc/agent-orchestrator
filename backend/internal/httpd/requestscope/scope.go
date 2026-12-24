@@ -32,11 +32,12 @@ const (
 )
 
 // Credential is what the LAN listener accepted. DeviceID is set for
-// CredentialDevice and TokenID for CredentialAgent.
+// CredentialDevice and TokenID for CredentialAgent. ViewOnly means it may only read.
 type Credential struct {
 	Kind     CredentialKind
 	DeviceID string
 	TokenID  string
+	ViewOnly bool
 }
 
 type credentialKey struct{}

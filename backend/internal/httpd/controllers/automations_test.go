@@ -112,6 +112,21 @@ func TestAutomationResponseHidesHookSecret(t *testing.T) {
 	}
 }
 
+func TestViewOnlyReadersGetNoHookKey(t *testing.T) {
+	service := &fakeAutomationService{items: []domain.Automation{{ID: "automation-1", Trigger: domain.AutomationTriggerCall, HookKey: "hook-key-1"}}}
+	for _, path := range []string{"/automations", "/automations/automation-1"} {
+		for _, viewOnly := range []bool{false, true} {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req = req.WithContext(requestscope.WithCredential(req.Context(), requestscope.Credential{Kind: requestscope.CredentialDevice, ViewOnly: viewOnly}))
+			rec := httptest.NewRecorder()
+			automationTestRouter(service).ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "hook-key-1") == viewOnly {
+				t.Fatalf("%s viewOnly=%v: status=%d body=%s", path, viewOnly, rec.Code, rec.Body.String())
+			}
+		}
+	}
+}
+
 // Request decoding must preserve the schedule choice and route through the
 // automation service rather than launching a session from the controller.
 func TestAutomationsCreateReturnsDefinition(t *testing.T) {

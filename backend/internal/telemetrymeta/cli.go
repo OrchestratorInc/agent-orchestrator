@@ -224,6 +224,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao remote pair":                            {},
 	"ao remote devices":                         {},
 	"ao remote devices revoke":                  {},
+	"ao remote view-only":                       {},
 	"ao remote-host":                            {},
 	"ao remote-host status":                     {},
 	"ao remote-host enable":                     {},
