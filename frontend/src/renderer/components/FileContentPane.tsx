@@ -383,7 +383,7 @@ export function FileContentPane({
 			const isConflict = cloudConflict || errObj?.code === "WORKSPACE_FILE_STALE" || errObj?.code === "ARTIFACT_FILE_STALE" || errObj?.status === 409;
 			if (isConflict) {
 				const refreshed = await query.refetch({ cancelRefetch: false }).catch(() => undefined);
-				const newer = refreshed?.data?.fileFingerprint;
+				const newer = refreshed?.isError ? undefined : refreshed?.data?.fileFingerprint;
 				if (newer && cloudConflict) {
 					setConflict({ draftFingerprint: expectedFileFingerprint, newer });
 					const summary = t("files.overwriteChanged");

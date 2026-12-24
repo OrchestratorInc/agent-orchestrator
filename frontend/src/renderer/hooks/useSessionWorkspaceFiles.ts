@@ -245,7 +245,7 @@ export function recordWorkspaceResult(sessionId: string, hostId: string | undefi
  */
 export function retryWorkspaceRead(failureCount: number, error: Error): boolean {
 	const status = error instanceof WorkspaceRequestError ? error.status : undefined;
-	return failureCount < 3 && !(status !== undefined && status >= 400 && status < 500);
+	return failureCount < 3 && !(status !== undefined && status >= 400 && status < 500 && status !== 429);
 }
 
 export const sessionWorkspaceFilesQueryKey = (sessionId: string, hostId?: string) =>

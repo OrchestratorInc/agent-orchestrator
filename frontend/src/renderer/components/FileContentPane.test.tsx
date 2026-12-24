@@ -785,6 +785,24 @@ describe("FileContentPane", () => {
 		expect(screen.getByRole("textbox", { name: "Edit a.ts" })).toHaveValue("mine");
 	});
 
+	it("lets a Cloud save be tried again when the newer version cannot be read", async () => {
+		getMock.mockResolvedValue({ data: {
+			sessionId: "sess-1", path: "a.ts", status: "modified", additions: 1, deletions: 0, size: 8, binary: false, deleted: false, editable: true,
+			content: "original", contentTruncated: false, diff: "", diffTruncated: false, workspaceVersion: "v1", fileFingerprint: "file-1",
+		} });
+		putMock.mockResolvedValue({ error: { code: "WORKSPACE_FILE_STALE", message: "stale" } });
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} hostId="cloud:org-1" initialMode="file" path="a.ts" sessionId="sess-1" split={false} />);
+		await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
+		fireEvent.change(screen.getByRole("textbox", { name: "Edit a.ts" }), { target: { value: "mine" } });
+		getMock.mockResolvedValue({ error: { code: "SESSION_PAUSED", message: "paused" } });
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+		expect(await screen.findByRole("alert")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Allow overwrite" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+		expect(screen.getByRole("textbox", { name: "Edit a.ts" })).toHaveValue("mine");
+	});
+
 	it("asks before a Cloud save overwrites a newer version of the file", async () => {
 		const detail = {
 			sessionId: "sess-1", path: "a.ts", status: "modified", additions: 1, deletions: 0, size: 8, binary: false, deleted: false, editable: true,
