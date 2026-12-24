@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -218,6 +219,13 @@ func (r *LegacyRepairer) run(ctx context.Context) (raced bool, err error) {
 }
 
 func (r *LegacyRepairer) repairSource(ctx context.Context, source domain.UsageSourceContext, raced *bool) error {
+	if source.Source.Kind == domain.UsageSourceAgyConversation {
+		candidates, err := r.store.ListLegacyUsageEvents(ctx, source.Source.ID)
+		if err != nil {
+			return err
+		}
+		return r.applyMatches(ctx, source, matchAgyEvents(ctx, source.Source, candidates), raced)
+	}
 	if source.Source.State == domain.UsageSourceComplete &&
 		source.Source.LastErrorCode == domain.UsageErrorArtifactReplaced {
 		return nil
@@ -259,7 +267,71 @@ func (r *LegacyRepairer) repairSource(ctx context.Context, source domain.UsageSo
 		return nil
 	}
 
-	matches := matchLegacyEvents(candidates, replayed)
+	return r.applyMatches(ctx, source, matchLegacyEvents(candidates, replayed), raced)
+}
+
+func matchAgyEvents(ctx context.Context, source domain.UsageSourceRecord, candidates []domain.LegacyUsageEvent) []legacyEventMatch {
+	var names map[uint64]string
+	if state, err := decodeParserState(source); err == nil && state.Agy != nil {
+		names = state.Agy.Names
+	}
+	var matches []legacyEventMatch
+	for _, candidate := range candidates {
+		if candidate.BillingProviderID != "" || !strings.HasPrefix(candidate.ModelID, "agy-model-") {
+			continue
+		}
+		var usage struct {
+			ModelEnum uint64 `json:"modelEnum"`
+		}
+		if json.Unmarshal([]byte(candidate.ProviderUsageJSON), &usage) != nil || usage.ModelEnum == 0 ||
+			candidate.ModelID != "agy-model-"+strconv.FormatUint(usage.ModelEnum, 10) {
+			continue
+		}
+		if names == nil && agyKnownModels[usage.ModelEnum] == "" {
+			names = legacyAgyNames(ctx, source)
+		}
+		name := names[usage.ModelEnum]
+		if name == "" {
+			name = agyKnownModels[usage.ModelEnum]
+		}
+		model := agyCatalogModel(name)
+		provider := agyBillingProvider(model)
+		if provider == "" {
+			continue
+		}
+		matches = append(matches, legacyEventMatch{candidate: candidate, event: domain.ModelUsageEvent{
+			ProviderID: candidate.ProviderID, ModelID: model, BillingProviderID: provider,
+			MeasurementKind: candidate.MeasurementKind, Tokens: candidate.Tokens, ProviderUsageJSON: candidate.ProviderUsageJSON,
+		}})
+	}
+	return matches
+}
+
+func legacyAgyNames(ctx context.Context, source domain.UsageSourceRecord) map[uint64]string {
+	empty := make(map[uint64]string)
+	if source.LastErrorCode == domain.UsageErrorArtifactReplaced || source.ByteOffset <= 0 {
+		return empty
+	}
+	identity, err := usagesvc.SourceIdentity(ctx, source.ArtifactPath)
+	if err != nil || identity != source.FileIdentity {
+		return empty
+	}
+	db, err := openSQLiteUsageDB(ctx, source.ArtifactPath)
+	if err != nil {
+		return empty
+	}
+	defer func() { _ = db.Close() }()
+	names, err := learnAgyModelNames(ctx, db, source.ByteOffset)
+	if err != nil {
+		return empty
+	}
+	if after, err := usagesvc.SourceIdentity(ctx, source.ArtifactPath); err != nil || after != identity {
+		return empty
+	}
+	return names
+}
+
+func (r *LegacyRepairer) applyMatches(ctx context.Context, source domain.UsageSourceContext, matches []legacyEventMatch, raced *bool) error {
 	if len(matches) == 0 {
 		return nil
 	}
@@ -327,6 +399,9 @@ func (r *LegacyRepairer) repairSource(ctx context.Context, source domain.UsageSo
 				ProviderUsageJSON:       event.ProviderUsageJSON,
 				ServiceTier:             event.ServiceTier,
 				Costs:                   domain.UsageEventCosts{PricingVersion: snapshot.ProviderVersion(billingProviderID)},
+			}
+			if event.ModelID != match.candidate.ModelID {
+				repair.RepairedModelID = event.ModelID
 			}
 			estimate, estimateErr := snapshot.Estimate(event)
 			if estimateErr != nil {
