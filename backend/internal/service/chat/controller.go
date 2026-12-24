@@ -2430,7 +2430,7 @@ func (c *Controller) dispatch(
 	// the user's behalf: a queued message draining, or a relay from `ao send`. A
 	// setting that only applied when the user pressed send would silently stop
 	// applying exactly when they were not watching.
-	c.cancelUnwaitedAskQuestions(ctx, msg)
+	c.closeAskQuestions(ctx, msg)
 	msg.Settings = c.turnSettings()
 	msg = excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, msg))
 	deferred, hasDeferredStart := c.conv.(ports.ChatDeferredTurnStarter)
@@ -5092,7 +5092,7 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		if reauthRequired {
 			activityState = domain.ActivityWaitingInput
 			activityEvent = "chat.account.reauth"
-		} else if c.hasOpenAskQuestions() {
+		} else if c.settleAskQuestionsAtTurnEnd() {
 			activityState = domain.ActivityWaitingInput
 			activityEvent = "chat.input.requested"
 		}

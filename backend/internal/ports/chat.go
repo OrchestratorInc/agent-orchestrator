@@ -1171,9 +1171,13 @@ func (m *ChatInputAnswerMessage) Error() string {
 	return "the answer goes to the agent as the next message"
 }
 
+// ChatInputAnswerPrefix starts the client message ID of an answer sent as the
+// user's next message.
+const ChatInputAnswerPrefix = "input-answer:"
+
 // UserMessage is the answer as the user's next message, once per question.
 func (m *ChatInputAnswerMessage) UserMessage(requestID string) ChatUserMessage {
-	return ChatUserMessage{Text: m.Text, Origin: domain.MessageOriginHuman, ClientMessageID: "input-answer:" + requestID}
+	return ChatUserMessage{Text: m.Text, Origin: domain.MessageOriginHuman, ClientMessageID: ChatInputAnswerPrefix + requestID}
 }
 
 // ErrChatReplyUndelivered means the answer was committed locally but the

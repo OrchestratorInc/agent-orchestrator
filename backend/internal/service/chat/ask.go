@@ -16,15 +16,13 @@ import (
 // askWait stays under the tool server's two-minute daemon call.
 const askWait = 100 * time.Second
 
-const (
-	askRequestPrefix = "ao-ask-"
-	askAnswerPrefix  = "ask-answer:"
-)
+const askRequestPrefix = "ao-ask-"
 
 type askQuestion struct {
 	questions []askuser.Question
 	answered  chan askuser.Response
 	waiting   bool
+	announced bool
 }
 
 // AskQuestions shows an agent's ask_user questions in the session's chat and
@@ -97,8 +95,8 @@ func (c *Controller) AskQuestions(ctx context.Context, questions []askuser.Quest
 }
 
 // resolveAskQuestion answers an ask_user question. A call still waiting gets
-// the answer as its result; otherwise an accepted answer is sent as the user's
-// next message.
+// the answer as its result; otherwise an accepted answer is returned as a
+// ChatInputAnswerMessage for the caller to send as the user's next message.
 func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, response ports.ChatInputResponse) (bool, error) {
 	c.mu.Lock()
 	question := c.askQuestions[requestID]
@@ -109,7 +107,10 @@ func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, r
 	}
 	result := askuser.Response{Status: askuser.StatusSkipped, RequestID: requestID}
 	if response.Action == ports.ChatInputActionAccept {
-		result = askuser.Response{Status: askuser.StatusAnswered, RequestID: requestID, Answers: askuser.Answers(question.questions, response.Content)}
+		answers := askuser.Answers(question.questions, response.Content)
+		if anyAnswerGiven(answers) {
+			result = askuser.Response{Status: askuser.StatusAnswered, RequestID: requestID, Answers: answers}
+		}
 	}
 	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
 	if err := c.store.ResolveApproval(ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
@@ -128,10 +129,7 @@ func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, r
 	case waiting:
 		c.reportInteractionResolved(ctx, "chat.input.resolved", c.now())
 	case result.Status == askuser.StatusAnswered:
-		_, err := c.Send(ctx, ports.ChatUserMessage{
-			Text: askuser.MessageText(result.Answers), Origin: domain.MessageOriginHuman, ClientMessageID: askAnswerPrefix + requestID,
-		})
-		return true, err
+		return true, &ports.ChatInputAnswerMessage{Text: askuser.MessageText(result.Answers)}
 	case !c.busy():
 		if pending, err := c.store.HasPendingConversationInteractions(ctx, c.conversation.ID); err == nil && !pending {
 			c.reportActivity(ctx, domain.ActivityIdle, "chat.input.resolved", c.now())
@@ -140,18 +138,30 @@ func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, r
 	return true, nil
 }
 
-// cancelUnwaitedAskQuestions closes the ask_user questions no call waits on
-// any more when the user sends a message of their own instead of answering.
-func (c *Controller) cancelUnwaitedAskQuestions(ctx context.Context, msg ports.ChatUserMessage) {
-	if msg.Origin != domain.MessageOriginHuman || strings.HasPrefix(msg.ClientMessageID, askAnswerPrefix) {
+func anyAnswerGiven(answers []askuser.Answer) bool {
+	for _, answer := range answers {
+		if len(answer.Answers) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// closeAskQuestions closes the open ask_user questions when the user sends a
+// message of their own instead of answering. A call still waiting is told the
+// user skipped.
+func (c *Controller) closeAskQuestions(ctx context.Context, msg ports.ChatUserMessage) {
+	if !domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) ||
+		strings.HasPrefix(msg.ClientMessageID, ports.ChatInputAnswerPrefix) {
 		return
 	}
 	c.mu.Lock()
-	var closed []string
+	closed := make([]string, 0, len(c.askQuestions))
 	for requestID, question := range c.askQuestions {
-		if !question.waiting {
-			closed = append(closed, requestID)
-			delete(c.askQuestions, requestID)
+		closed = append(closed, requestID)
+		delete(c.askQuestions, requestID)
+		if question.waiting {
+			question.answered <- askuser.Response{Status: askuser.StatusSkipped, RequestID: requestID}
 		}
 	}
 	c.mu.Unlock()
@@ -163,8 +173,18 @@ func (c *Controller) cancelUnwaitedAskQuestions(ctx context.Context, msg ports.C
 	}
 }
 
-func (c *Controller) hasOpenAskQuestions() bool {
+// settleAskQuestionsAtTurnEnd stops routing answers to the ended turn's calls
+// and reports whether a question is still open that the user was not told of.
+func (c *Controller) settleAskQuestionsAtTurnEnd() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.askQuestions) > 0
+	unannounced := false
+	for _, question := range c.askQuestions {
+		question.waiting = false
+		if !question.announced {
+			question.announced = true
+			unannounced = true
+		}
+	}
+	return unannounced
 }

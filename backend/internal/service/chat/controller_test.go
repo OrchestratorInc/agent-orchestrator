@@ -7981,14 +7981,25 @@ func TestAskUserReturnsTheAnswerOrSendsALateOneAsTheNextMessage(t *testing.T) {
 	if hasActivitySignal(h.activity.snapshot(), domain.ActivityIdle, "chat.turn.completed") {
 		t.Fatalf("the turn ended idle with the question open: %v", h.activity.snapshot())
 	}
-	if err := h.ctrl.ResolveInput(ctx, late.RequestID, ports.ChatInputResponse{
-		Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0_custom": "Both"},
-	}); err != nil {
-		t.Fatal(err)
+	h.conv.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "turn-2"},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "turn-2", TurnState: domain.TurnStateCompleted},
+	)
+	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool {
+		return hasActivitySignal(h.activity.snapshot(), domain.ActivityIdle, "chat.turn.completed")
+	})
+	if got := countActivitySignals(h.activity.snapshot(), domain.ActivityWaitingInput, "chat.input.requested"); got != asked+1 {
+		t.Fatalf("the open question was announced %d times, want once", got-asked)
 	}
-	sent := h.conv.sentMessages()
-	if len(sent) != 1 || !strings.Contains(sent[0].Text, "Both") || sent[0].ClientMessageID != "ask-answer:"+late.RequestID {
-		t.Fatalf("late answer sent as %+v", sent)
+	err = h.ctrl.ResolveInput(ctx, late.RequestID, ports.ChatInputResponse{
+		Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0_custom": "Both"},
+	})
+	var asMessage *ports.ChatInputAnswerMessage
+	if !errors.As(err, &asMessage) || !strings.Contains(asMessage.Text, "Both") {
+		t.Fatalf("late answer = %v, want it returned as the next message", err)
+	}
+	if sent := h.conv.sentMessages(); len(sent) != 0 {
+		t.Fatalf("the controller sent the late answer itself: %+v", sent)
 	}
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 		resolved := 0
