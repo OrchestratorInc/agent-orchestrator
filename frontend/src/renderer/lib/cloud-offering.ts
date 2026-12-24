@@ -60,6 +60,8 @@ export const SECRETS_FEATURE = "secrets";
 export const COMMAND_RUNS_FEATURE = "session.commandRuns";
 /** Offering feature of a control plane that signs Cloud sessions in to command-line tools (/tool-connections). */
 export const TOOL_SIGN_INS_FEATURE = "toolSignIns";
+/** Offering feature of a control plane that refuses agents' pushes to a default branch unless the project allows them. */
+export const DEFAULT_BRANCH_PUSH_FEATURE = "project.defaultBranchPush";
 /**
  * Offering feature of a control plane that takes createSession's nameFromPrompt
  * and titles such a session from its prompt once it starts. Only then may a

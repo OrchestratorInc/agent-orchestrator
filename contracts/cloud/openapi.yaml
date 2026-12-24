@@ -13822,7 +13822,9 @@ components:
             when a person can run a command the agent wrote on a session's
             computer (runSessionCommand), toolSignIns when a project or a person
             can be signed in to command-line tools (listProjectToolConnections,
-            listMyToolConnections), orchestrator-on-coder when a project
+            listMyToolConnections), project.defaultBranchPush when agents'
+            pushes to a default branch are refused unless the project allows
+            them (ProjectAllowDefaultBranchPush), orchestrator-on-coder when a project
             whose sessions run on Coder may run its orchestrator on Coder too
             (ProjectOrchestratorSandboxProvider): the deployment offers coder
             and the Cloud VM, and the organization may run Coder as its own
@@ -15406,7 +15408,9 @@ components:
       description: >-
         Lets the project's agents push straight to a repository's default
         branch. Defaults to off: such a push is refused and the agent is told
-        to open a pull request. Organization owners and admins only.
+        to open a pull request. Organization owners and admins only. A
+        control plane whose offering.features does not list
+        project.defaultBranchPush does not refuse such a push.
     ProjectSandboxDocker:
       type: boolean
       description: >-

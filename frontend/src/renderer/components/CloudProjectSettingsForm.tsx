@@ -16,7 +16,7 @@ import { defaultReviewerHarness } from "../lib/reviewer-harnesses";
 import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, credentialModelScope } from "../lib/cloud-agents";
 import { agentLabel } from "../lib/agent-options";
 import { coderWorkspaceNamePrefixFor, isValidCoderWorkspaceNamePrefix } from "../lib/coder-workspace-name";
-import { CODER_PROVIDER, ORCHESTRATOR_ON_CODER_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
+import { CODER_PROVIDER, DEFAULT_BRANCH_PUSH_FEATURE, ORCHESTRATOR_ON_CODER_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
 import { isCloudWorkspaceProject, isStandaloneCloudProject, projectAdditionalRepos, projectConfigText, projectRepositoryUrls, repoDirName } from "../lib/cloud-project-repos";
 import { CloudCpError, type CloudCpOrchestratorSandboxProvider, type CloudCpProject, type CloudCpProjectCoderConfig, type CloudCpProjectSettingsRequest } from "../lib/cloud-cp";
 import { cloudProjectSettingsDraft, cloudProjectSettingsPatch, type CloudProjectRoleDraft, type CloudProjectSettingsDraft } from "../lib/cloud-project-settings";
@@ -73,6 +73,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 	// stored on the project, else the org's default, and only while the org's
 	// offering includes coder. Any other project (and every B2C org) sees none.
 	const offering = useCloudOffering();
+	const guardsDefaultBranch = useCloudOffering(true, project.orgId).features.includes(DEFAULT_BRANCH_PUSH_FEATURE);
 	// A role not known yet leaves the decision to the server.
 	const mayAllowDefaultBranchPush = offering.org?.id !== project.orgId || offering.org.role === undefined || offering.canManageBilling;
 	const usesCoder = offering.hasCoder && projectSandboxProvider(project.config, offering) === CODER_PROVIDER;
@@ -135,7 +136,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 	const hasRepository = !standalone || (asOrchestrator && additionalRepos.length > 0);
 	return <ProjectSettingsEditor initialValues={editorDraft(cloudProjectSettingsDraft(project))} section={section}
 		// A standalone project has no repository, so no branches or pull requests to configure.
-		capabilities={{ workflow: hasRepository, sessionPrefix: true, intake: intakeVisible, reviewer: true, requiredAgents: true, workersRequestReview: hasRepository, coAuthorCommits: hasRepository, allowDefaultBranchPush: hasRepository && (mayAllowDefaultBranchPush || "locked"), orchestrator: asOrchestrator, nameLimit: 120, requiredBranch: true, runtimeDefaults: true }}
+		capabilities={{ workflow: hasRepository, sessionPrefix: true, intake: intakeVisible, reviewer: true, requiredAgents: true, workersRequestReview: hasRepository, coAuthorCommits: hasRepository, allowDefaultBranchPush: hasRepository && guardsDefaultBranch && (mayAllowDefaultBranchPush || "locked"), orchestrator: asOrchestrator, nameLimit: 120, requiredBranch: true, runtimeDefaults: true }}
 		repository={standalone ? undefined : project.repositoryUrl}
 		details={[
 			{ label: t("settings.project.id"), value: project.id },
