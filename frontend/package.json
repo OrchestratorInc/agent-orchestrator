@@ -174,5 +174,11 @@
 	"optionalDependencies": {
 		"electron-installer-debian": "^3.2.0",
 		"electron-installer-redhat": "^3.4.0"
+	},
+	"overrides": {
+		"exceljs": {
+			"unzipper": "0.12.5",
+			"uuid": "11.1.1"
+		}
 	}
 }
