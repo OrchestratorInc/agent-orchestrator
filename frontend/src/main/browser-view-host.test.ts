@@ -5203,6 +5203,48 @@ describe("agent browser runtime", () => {
 		expect(view.webContents.openWindow("https://example.com/docs")).not.toBeNull();
 	});
 
+	it.each(["hide", "switch-tab", "navigate"] as const)("drops a popup ao:// session link when the page %s while activation is pending", async (change) => {
+		const openSessionLink = vi.fn();
+		const url = "https://orchestrator.inc/open/session/proj-1/sess-2";
+		const fire = (event: string, ...args: unknown[]) =>
+			(views[0]!.listeners.get(event) as unknown as (...args: unknown[]) => void)(...args);
+		const load = () => {
+			fire("did-start-navigation", { isMainFrame: true, initiator: null }, url);
+			fire("did-navigate", {}, url);
+		};
+		const { emit, host, invoke, runtime, views } = setupTabHost(undefined, false, async (_view, loaded) => {
+			if (loaded === url) load();
+		}, undefined, undefined, { openSessionLink });
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 0, y: 0, width: 400, height: 300 }, visible: true });
+
+		const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
+		const original = runAction.getMockImplementation()! as (...args: unknown[]) => Promise<unknown>;
+		runAction.mockImplementation(async (...call: unknown[]) => {
+			if (call[1] === "snapshot") load();
+			return original(...call);
+		});
+		await host.execute("sess-1", "snapshot");
+
+		let resolveActivation!: (value: boolean) => void;
+		views[0]!.webContents.executeJavaScript.mockImplementationOnce(
+			() => new Promise<boolean>((resolve) => { resolveActivation = resolve; }),
+		);
+		expect(views[0]!.webContents.openWindow("ao://sessions/proj-1/sess-2")).toBeNull();
+
+		if (change === "hide") {
+			emit("browser:setBounds", { viewId, revision: 2, rect: { x: 0, y: 0, width: 400, height: 300 }, visible: false });
+		} else if (change === "switch-tab") {
+			await invoke("browser:openTab", { viewId });
+		} else {
+			load();
+		}
+
+		resolveActivation(true);
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(openSessionLink).not.toHaveBeenCalled();
+	});
+
 	it("keeps the panel's address bar on the person's tab while the agent's new tab loads behind it", async () => {
 		const { host, sent } = setupTabHost();
 		await host.execute("sess-1", "open", { url: "http://localhost:3000" });
