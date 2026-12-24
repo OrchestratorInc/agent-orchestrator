@@ -94,9 +94,11 @@ leave the PR unchanged and keep automation off.
 
 A request to run the app is enough. Verify the PR head SHA with the provider.
 Before checkout, identify the revision and tell the user that setup and launch
-can access local files, credentials and services. Check out the full SHA
-detached and confirm HEAD before setup. Use the project's normal local
-development workflow without asking again.
+can access local files, credentials and services. Preserve local edits separately
+and check out the full SHA detached. Confirm HEAD and a clean worktree before
+setup. Use the project's normal local development workflow without asking again.
+After the app stops, restore the original checkout and edits without overwriting
+new work.
 
 If the user asks you to take it over, run
 `ao session claim-pr <pr-ref> --review=false`, which turns fixing back on, and read
