@@ -227,7 +227,7 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 			return err
 		},
 	}
-	install.Flags().BoolVar(&private, "private", false, "do not save this build for the project's other sessions; use it after editing a generated ios or android folder by hand")
+	install.Flags().BoolVar(&private, "private", false, "do not save this build for the project's other sessions; use it after editing a generated ios or android folder or node_modules by hand")
 	cmd.AddCommand(install)
 
 	var devServer int

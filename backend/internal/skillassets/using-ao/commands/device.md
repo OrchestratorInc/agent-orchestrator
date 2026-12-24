@@ -60,10 +60,11 @@ not run setup yourself unless the user asked for device support.
    was not saved. `npx expo run:ios --device <udid>` and `npx react-native
    run-android --deviceId <serial>` install by themselves and save nothing, so
    run `ao device install <path>` on their build too. After editing a generated
-   `ios` or `android` folder by hand, add `--private`: the fingerprint does not
-   see those edits, and other sessions would get your changes. In a project with
-   Android flavors or several iOS schemes, always build your own and install it
-   with `--private`: a saved build does not say which one it is.
+   `ios` or `android` folder or a package in `node_modules` by hand, add
+   `--private`: the fingerprint does not see those edits, and other sessions
+   would get your changes. In a project with Android flavors or several iOS
+   schemes, always build your own and install it with `--private`: a saved build
+   does not say which one it is.
 
 3. Start the app. A debug app loads its JavaScript from a dev server, and each
    session needs its own port. Pick a free one, start the server on it for this
