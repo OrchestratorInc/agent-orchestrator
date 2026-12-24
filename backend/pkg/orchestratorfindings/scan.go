@@ -115,6 +115,9 @@ type ScanFinding struct {
 	ID         string     `json:"id,omitempty"`
 	Status     Status     `json:"status,omitempty"`
 	HeldReason HeldReason `json:"heldReason,omitempty"`
+	WorkerID   string     `json:"workerId,omitempty" description:"Session that works on it."`
+	// ClosedReason tells of the last time it was dismissed or done, also after it came back.
+	ClosedReason string `json:"closedReason,omitempty" description:"Why it was dismissed or done the last time, also after it came back."`
 }
 
 // ScanRecorded counts what a recorded scan changed in the inbox.
@@ -186,7 +189,8 @@ func (r *ScanReport) SetRecorded(recorded Recorded) {
 		r.Complete = false
 	}
 	for i, f := range recorded.Findings {
-		r.Findings[i].ID, r.Findings[i].Status, r.Findings[i].HeldReason = f.ID, f.Status, f.HeldReason
+		out := &r.Findings[i]
+		out.ID, out.Status, out.HeldReason, out.WorkerID, out.ClosedReason = f.ID, f.Status, f.HeldReason, f.WorkerID, f.ClosedReason
 	}
 }
 

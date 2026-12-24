@@ -15,4 +15,4 @@
 }
 ```
 
-`on` is the name of a GraphQL query, or the method, path and query of a REST request. For a query, `owner` is the owner it is run for and `with` is text it must have. Without a `login`, the scan first asks `GET /user`; with an `app` instead, the login of AO's GitHub App, nobody has linked an account. Each answer is given once, in order, and every one must be asked for. Use made-up owners, repositories and people.
+`on` is the name of a GraphQL query, or the method, path and query of a REST request. For a query, `owner` is the owner it is run for and `with` is text it must have. Without a `login`, the scan first asks `GET /user`; with an `app` instead, the login of AO's GitHub App, nobody has linked an account. Each answer is given once, in order, and every one must be asked for. With an `inbox`, steps as in the cases under `inbox`, the scan is recorded after them, as `--record` does. Use made-up owners, repositories and people.
