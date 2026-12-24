@@ -13,7 +13,7 @@ export const TimelineStartTime = createContext<string | undefined>(undefined);
 const QUIET_SPELL_MS = 15 * 60_000;
 
 /** What a bubbles chat draws as a message: the person's words, the bot's replies and its tells. */
-function drawnAsMessage(item: ConversationItem): boolean {
+export function drawnAsMessage(item: ConversationItem): boolean {
 	if (item.kind === "message") {
 		// The hidden note that asks a new orchestrator to greet is not a message on screen.
 		if (isOrchestratorGreetingNote(item)) return false;
