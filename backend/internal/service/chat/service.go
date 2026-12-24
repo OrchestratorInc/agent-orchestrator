@@ -286,8 +286,8 @@ func (s *Service) SetOrchestratorUserMessage(hear OrchestratorUserMessage) {
 	s.userMessage = hear
 }
 
-// OrchestratorReply hears the final reply of a turn a V2 orchestrator completed.
-type OrchestratorReply func(ctx context.Context, orchestrator domain.SessionRecord, turnID, reply string)
+// OrchestratorReply hears the final reply of a turn a V2 orchestrator completed; byUser marks a turn the user's own message led.
+type OrchestratorReply func(ctx context.Context, orchestrator domain.SessionRecord, turnID, reply string, byUser bool)
 
 // SetOrchestratorReply installs the hook for a V2 orchestrator's finished replies.
 func (s *Service) SetOrchestratorReply(hear OrchestratorReply) {

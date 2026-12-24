@@ -986,8 +986,9 @@ func (o *Outcomes) TurnEnded(ctx context.Context, rec domain.SessionRecord) {
 
 // TurnReplied hears the final reply of a turn an orchestrator completed. One marked with DigestMarker on a turn no
 // wake owns, such as an answer to a review's result, ends like a wake's: its line goes to the digest, or is dropped
-// with the digest off, and one with a question is told in the chat. The chat hides the reply itself either way.
-func (o *Outcomes) TurnReplied(ctx context.Context, rec domain.SessionRecord, turnID, reply string) {
+// with the digest off, and one with a question is told in the chat. The chat hides the reply itself either way. A
+// turn the user's message led (byUser) is no wake's, so it ends now; any other waits out unclaimedGrace.
+func (o *Outcomes) TurnReplied(ctx context.Context, rec domain.SessionRecord, turnID, reply string, byUser bool) {
 	if rec.Kind != domain.KindOrchestrator || turnID == "" || !o.v2(ctx) {
 		return
 	}
@@ -995,14 +996,21 @@ func (o *Outcomes) TurnReplied(ctx context.Context, rec domain.SessionRecord, tu
 	if !digest {
 		return
 	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if _, owned := o.wakeTurns[turnID]; owned {
-		return
-	}
-	o.unclaimed[turnID] = unclaimedReply{
+	r := unclaimedReply{
 		wake: openWake{Key: o.d.NewKey(), ProjectID: rec.ProjectID, SessionID: rec.ID, StartedAt: o.d.Now().UTC(), TurnID: turnID},
 		line: line,
+	}
+	o.mu.Lock()
+	_, owned := o.wakeTurns[turnID]
+	if !owned && !byUser {
+		o.unclaimed[turnID] = r
+	}
+	o.mu.Unlock()
+	if owned || !byUser {
+		return
+	}
+	if err := o.endUnclaimedReply(ctx, r); err != nil {
+		o.d.Logger.Warn("orchestrator digest reply outside a wake", "sessionID", rec.ID, "turnID", turnID, "error", err)
 	}
 }
 

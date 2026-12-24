@@ -454,13 +454,13 @@ func TestDigestMarkedReplyGoesToTheDigestOnlyWhenItIsOn(t *testing.T) {
 }
 
 func TestDigestReplyOutsideAWakeEndsLikeAWakes(t *testing.T) {
-	replied := func(r *outcomeRig, turnID, reply string) {
+	replied := func(r *outcomeRig, turnID, reply string, byUser ...bool) {
 		r.t.Helper()
 		orchestrator, _, err := r.store.GetSession(r.ctx, r.orchestratorID())
 		if err != nil {
 			r.t.Fatal(err)
 		}
-		r.o.TurnReplied(r.ctx, orchestrator, turnID, reply)
+		r.o.TurnReplied(r.ctx, orchestrator, turnID, reply, len(byUser) > 0 && byUser[0])
 	}
 	afterGrace := func(r *outcomeRig) {
 		r.t.Helper()
@@ -498,6 +498,13 @@ func TestDigestReplyOutsideAWakeEndsLikeAWakes(t *testing.T) {
 	}
 	if len(r.notes) != 1 || r.notes[0].Text != "Both pass. Merge #12688 now?" || r.notes[0].TurnID != "turn-question" {
 		t.Fatalf("notes = %+v, want the question told on its turn", r.notes)
+	}
+
+	// A reply to the user's own message ends at once: no wake can own its turn.
+	r = newOutcomeRig(t)
+	replied(r, "turn-ask", "> **[Digest]** Nothing new since the merge.", true)
+	if got := r.pendingDigestTexts(); len(got) != 1 || got[0] != "Nothing new since the merge." {
+		t.Fatalf("pending %v, want the user's turn digested without waiting", got)
 	}
 
 	// A wake's reply is its wake's to end, even when its turn ended before the wake registered.

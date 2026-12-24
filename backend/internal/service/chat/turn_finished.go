@@ -34,7 +34,7 @@ func (s *Service) notifyTurnFinished(ctx context.Context, sessionID domain.Sessi
 		s.log.Warn("chat: read finished turn for notification", "session", sessionID, "error", err)
 		return
 	}
-	if !ok {
+	if start.TurnID == "" {
 		return
 	}
 	rec, found, err := s.sessions.GetSession(ctx, sessionID)
@@ -47,11 +47,11 @@ func (s *Service) notifyTurnFinished(ctx context.Context, sessionID domain.Sessi
 	}
 	if s.v2Orchestrator != nil && s.v2Orchestrator(ctx, rec) {
 		if s.orchestratorReply != nil {
-			s.orchestratorReply(ctx, rec, start.TurnID, start.Reply)
+			s.orchestratorReply(ctx, rec, start.TurnID, start.Reply, ok && start.UserSent())
 		}
 		return
 	}
-	if !notifies || !turnFinishedNotifies(rec, start) {
+	if !ok || !notifies || !turnFinishedNotifies(rec, start) {
 		return
 	}
 	intent := ports.NotificationIntent{
