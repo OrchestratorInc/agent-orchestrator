@@ -31,6 +31,7 @@ func Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	)
 	x.register(fs)
 	fs.BoolVar(&o.GUI, "gui", false, "build: also build the desktop app")
+	fs.StringVar(&o.NodeDir, "node-dir", "", "build --gui: folder with Node 22 to 24 (default: PATH)")
 	fs.StringVar(&o.PilotDir, "pilot-dir", "", "pilot folder (default: the folder above this program's folder)")
 	fs.StringVar(&o.Repo, "repo", "", "git URL of the fork")
 	fs.StringVar(&o.Branch, "branch", "", "branch to follow (default main)")
