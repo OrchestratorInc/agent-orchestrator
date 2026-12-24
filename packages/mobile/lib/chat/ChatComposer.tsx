@@ -216,6 +216,7 @@ function Composer({
 	fileUploads,
 	attachmentsUnavailable,
 	cloud = false,
+	wakesOnSend = false,
 	machineState,
 	onRetryMachine,
 }: {
@@ -374,6 +375,8 @@ function Composer({
 	 * offline, keeping the draft but not sending it into a machine known gone.
 	 */
 	machineState?: ComposerMachineState | null;
+	/** Sending wakes a stopped agent, so the composer stays open for it. */
+	wakesOnSend?: boolean;
 	/** Checks the machine again now: the round button's face while it can't be reached. */
 	onRetryMachine?(): void;
 }) {
@@ -516,7 +519,8 @@ function Composer({
 	const steerEligible = Boolean(canSteer && hasDraft && attachments.length === 0 && quotes.length === 0);
 	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && quotes.length === 0), canSteerQueued: Boolean(onPromoteQueuedTurn), hasDraft, hasAttachments: attachments.length > 0, idlePlaceholder, direct: directSteer });
 	const sendLabel = (active || starting) && !(directSteer && steerEligible) ? "Queue message" : "Send message";
-	const stopped = snapshot.controller.state === "stopped";
+	const agentStopped = snapshot.controller.state === "stopped";
+	const stopped = agentStopped && !wakesOnSend;
 	const draftKey = machine ? `ao.chat.draft.${machine}.${sessionId}` : null;
 	const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const pickerGate = useRef(createRequestGate()).current;
@@ -903,7 +907,7 @@ function Composer({
 	}, []);
 	// A setting picked here shows at once and rides along with later saves (useHeldSettings).
 	const heldSettings = useHeldSettings(snapshot, configOptions ?? NO_OPTIONS, onSettings, onConfigOption);
-	const settingsProps = { snapshot: heldSettings.snapshot, models, options: heldSettings.options, disabled: disabled || settingsLocked || stopped || pending || submitting, onSettings: heldSettings.onSettings, onOption: heldSettings.onOption };
+	const settingsProps = { snapshot: heldSettings.snapshot, models, options: heldSettings.options, disabled: disabled || settingsLocked || agentStopped || pending || submitting, onSettings: heldSettings.onSettings, onOption: heldSettings.onOption };
 	// Ultracode has no field on the daemon: it is kept per conversation here.
 	const effort = useChatEffort({ ...settingsProps, ultracodeKey: machine ? ultracodeKey(machine, sessionId) : null, cloud });
 	// Claude's Fast, learned for New task: the model this chat runs offers it,

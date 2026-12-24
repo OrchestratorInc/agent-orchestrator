@@ -215,6 +215,7 @@ vi.mock("./automationMessages", () => ({ sessionLink: () => undefined }));
 vi.mock("./sessionLookup", () => ({ readSession: vi.fn(async () => undefined) }));
 
 import { ChatSessionScreen, UNANSWERED_LOAD_RETRY_MS } from "./ChatSessionScreen";
+import { resumeSessionAgent } from "../api";
 import { INTERFACE_HANDOFF_WAIT_MS } from "../session/useInterfaceHandoff";
 
 const session = { id: "worker-1", projectId: "project-1", displayName: "Fix the bug", status: "working", activity: "idle", mode: "chat" } as never;
@@ -716,6 +717,27 @@ describe("A new V2 orchestrator's chat", () => {
 		expect(locked()).toEqual(LOCKED);
 		await act(async () => { vi.advanceTimersByTime(4_000); });
 		expect(locked()).toEqual(OPEN);
+	});
+
+	it("wakes its stopped agent before the message goes out, without the stopped banner", async () => {
+		const wake = Promise.withResolvers<void>();
+		vi.mocked(resumeSessionAgent).mockReset().mockReturnValueOnce(wake.promise);
+		await show("stopped", [], [greeting, hello]);
+		expect(composer().props.wakesOnSend).toBe(true);
+		const sent = composer().props.onSend("Ship it") as Promise<string>;
+		await act(async () => {});
+		expect(fixtures.conversation.send).not.toHaveBeenCalled();
+		expect(bannerTitles()).toEqual([]);
+		await act(async () => { wake.resolve(); await sent; });
+		expect(fixtures.conversation.send).toHaveBeenCalledTimes(1);
+	});
+
+	it("gives a message back with the reason when its agent does not wake", async () => {
+		vi.mocked(resumeSessionAgent).mockReset().mockRejectedValueOnce(new Error("The worktree is gone"));
+		await show("stopped", [], [greeting, hello]);
+		await act(async () => { await expect(composer().props.onSend("Ship it")).rejects.toThrow("The worktree is gone"); });
+		expect(fixtures.conversation.send).not.toHaveBeenCalled();
+		expect(find("ChatTimeline")[0].props.sendAnchor).toBeUndefined();
 	});
 
 	it("asks its machine for its chat once per opening, so new replies are marked as an orchestrator's", async () => {

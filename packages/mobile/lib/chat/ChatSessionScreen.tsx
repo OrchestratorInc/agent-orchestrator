@@ -414,6 +414,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		[pendingPermissionModes, agentSwitchMenu, pendingSwitch, switchBlocked],
 	);
 	const sendConversation = conversation.send;
+	const wakesOnSend = Boolean(orchestratorFace) && !terminated;
 	// The send under way, for the timeline to show its message and bring it up
 	// (ChatTimeline's `sendAnchor`). A plain message or steer shows the moment it
 	// is sent, before the daemon has it; one with files or quotes, and a send
@@ -463,7 +464,16 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], resume?: { turnId?: string; id: string }, typed?: string) => {
 			const plain = !attachments?.length && !resources?.length && !excerpts?.length;
 			const anchor = anchorSend("send", plain && !agentBusy ? text : undefined, resume?.id);
+			const wakes = wakesOnSend && latestSnapshot.current?.controller.state === "stopped";
+			if (wakes) {
+				setResuming(true);
+				setResumeError(undefined);
+			}
 			try {
+				if (wakes) {
+					if (!config) throw new Error(RECONNECTING_ACTION_COPY);
+					await resumeSessionAgent(config, session.id);
+				}
 				const id = await sendConversation(
 					text, attachments, resources, excerpts,
 					pendingSwitch ? {
@@ -485,10 +495,12 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 			} catch (cause) {
 				dropAnchor(anchor);
 				throw cause;
+			} finally {
+				if (wakes) setResuming(false);
 			}
 		},
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-		[agentBusy, agentSwitchMenu?.fast, pendingSwitch, sendConversation],
+		[agentBusy, agentSwitchMenu?.fast, config, pendingSwitch, sendConversation, session.id, wakesOnSend],
 	);
 	const send = useCallback(
 		(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], typed?: string) => sendThroughPick(text, attachments, resources, excerpts, undefined, typed),
@@ -1369,7 +1381,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 				snapshot={snapshot}
 				// The checklist reports setup, and a failed start with its Retry, in place.
 				startFailure={startupShown ? undefined : failedStart}
-				starting={startupShown}
+				starting={startupShown || (wakesOnSend && resuming)}
 				quietStart={Boolean(orchestratorFace) && onlyGreetingNote(snapshot.items)}
 				resuming={resuming}
 				resumeError={resumeError}
@@ -1536,6 +1548,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					config={config}
 					machine={machine}
 					machineState={machineState}
+					wakesOnSend={wakesOnSend}
 					onRetryMachine={() => void retryMachine()}
 					snapshot={composerSnapshot ?? snapshot}
 					changes={composerChanges}
