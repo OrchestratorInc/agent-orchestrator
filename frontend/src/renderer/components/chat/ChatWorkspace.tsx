@@ -9623,7 +9623,8 @@ function stampable(item: ConversationItem): boolean {
 function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGroup, aboveBubbles: boolean, bubbles: boolean, timeStamped: ReadonlySet<string>, firstNewMessageId: string | undefined, hideSubagents: boolean): { gap: number; joined?: "user" | "bot" } {
 	if (!above) return { gap: 0 };
 	const firstMessage = group.items.find(stampable);
-	const opener = group.items.find((item) => stampable(item) || (!hideSubagents && isSubagentLaunch(item) && !group.subagents?.stepIds.has(item.id)));
+	const opener = group.items.find((item) => !group.subagents?.stepIds.has(item.id) &&
+		(stampable(item) || Boolean(bubbleSide(item)) || isNoticeItem(item, true) || (!hideSubagents && isSubagentLaunch(item))));
 	if (bubbles && firstNewMessageId && opener?.id === firstNewMessageId) return { gap: 12 };
 	if (!aboveBubbles || !bubbles) return { gap: CHAT_TURN_GAP };
 	const last = endsOnOutcome(above) ? "bot" : above.items.map(bubbleSide).findLast(Boolean);
