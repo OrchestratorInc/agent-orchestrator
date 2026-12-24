@@ -23,7 +23,7 @@ func reviewTexts(spec LaunchSpec) (prompt, systemPrompt string) {
 
 	queueText := reviewQueueText(spec)
 	steps := postThenRecordReviewText(spec)
-	if spec.Harness == domain.ReviewerClaudeCode || spec.Harness == domain.ReviewerCodex {
+	if spec.Harness.SubmitsOnly() {
 		steps = submitOnlyReviewText(spec)
 	}
 	prompt = fmt.Sprintf(`Review the requested implementation pull request(s) owned by worker session %[1]s.
@@ -71,7 +71,7 @@ func reviewFocusText(spec LaunchSpec) string {
 		return ""
 	}
 	where := ", in both step 1 and step 2"
-	if spec.Harness == domain.ReviewerClaudeCode || spec.Harness == domain.ReviewerCodex {
+	if spec.Harness.SubmitsOnly() {
 		where = ""
 	}
 	return "\n\n## Requested Focus\n\n" +
