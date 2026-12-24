@@ -47,6 +47,9 @@ var ErrOrchestratorBusy = errors.New("orchestrator cannot take reports right now
 // the agent runtime, but acceptance confirmation was not observed.
 var ErrUnacknowledgedDelivery = errors.New("prompt submission was not observed")
 
+// ErrDeliveryWithdrawn marks a wake whose queued message was cancelled before the agent saw it.
+var ErrDeliveryWithdrawn = errors.New("the report's message was cancelled before it was sent")
+
 func isUnacknowledged(err error) bool {
 	if err == nil {
 		return false
@@ -64,6 +67,7 @@ type DeliveryStore interface {
 	AcknowledgeReportBatch(context.Context, domain.ProjectID, string, time.Time, string) (int, error)
 	ReleaseReportBatch(context.Context, domain.ProjectID, string, time.Time, string) (int, error)
 	DeferReportBatch(context.Context, domain.ProjectID, string, time.Time, string) (int, error)
+	SetAsideReportBatch(context.Context, domain.ProjectID, string, string) (int, error)
 	FailReportBatch(context.Context, domain.ProjectID, string, time.Time, string) (int, error)
 	RetryUnacknowledgedReportBatch(context.Context, domain.ProjectID, string, time.Time, int, string) (int, error)
 	AcquireReportInterrupt(context.Context, domain.SessionID, time.Time, time.Duration) (bool, time.Time, error)
@@ -690,6 +694,11 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 			_, deferErr := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC().Add(OrchestratorBusyRetry), err.Error())
 			return deferErr
 		}
+		if errors.Is(err, ErrDeliveryWithdrawn) && lane.Target == "" {
+			commitDueEvents(ctx, events)
+			_, setAsideErr := c.store.SetAsideReportBatch(ctx, batch.ProjectID, batch.Token, err.Error())
+			return setAsideErr
+		}
 		return c.retryLater(ctx, batch, err)
 	}
 	commitDueEvents(ctx, events)
@@ -805,7 +814,7 @@ func (c *Coordinator) firedFollowUps(ctx context.Context, reports []domain.Repor
 	}
 	var ids []string
 	for _, report := range reports {
-		if report.FilterDecision == domain.ReportFilterWake {
+		if report.FilterDecision == domain.ReportFilterWake || report.FilterReason == domain.ReportHeldStopped {
 			ids = append(ids, report.ID)
 		}
 	}
@@ -866,6 +875,14 @@ func (c *Coordinator) DeliverWake(ctx context.Context, projectID domain.ProjectI
 		text = wake.Text
 	}
 	turnID, err := c.delivery.Submit(ctx, target.ID, text, deliveryKey(keys...))
+	if errors.Is(err, ErrDeliveryWithdrawn) {
+		commitDueEvents(ctx, events)
+		if len(batch.Reports) == 0 {
+			return nil
+		}
+		_, setAsideErr := c.store.SetAsideReportBatch(ctx, batch.ProjectID, batch.Token, err.Error())
+		return setAsideErr
+	}
 	if err != nil {
 		if len(batch.Reports) == 0 {
 			return err

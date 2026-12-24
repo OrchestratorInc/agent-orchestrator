@@ -2306,17 +2306,35 @@ type reportSemanticDelivery struct {
 	}
 }
 
+// wakeOutcome says whether the agent has or will get a recorded wake, or whether it was cancelled first. Neither means unclear.
+func wakeOutcome(turn domain.ConversationTurn) (taken, withdrawn bool) {
+	switch turn.State {
+	case domain.TurnStateFailed:
+		return turn.ProviderTurnID != "", false
+	case domain.TurnStateCancelled, domain.TurnStateInterrupted:
+		sent := turn.ProviderTurnID != "" || turn.StartedAt != nil
+		return sent, !sent && turn.DispatchReservedAt == nil
+	default:
+		return true, false
+	}
+}
+
 func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID, message, idempotencyKey string) (string, error) {
 	if d.sessions == nil {
 		return "", reportsvc.ErrReportDeliveryModeUnsupported
 	}
 	turnID, err := d.sessions.SendSemantic(ctx, id, message, idempotencyKey)
-	// A retried wake has a new key and status in its text, so the chat sees a different message.
-	if errors.Is(err, domain.ErrClientMessageConflict) && d.chat != nil {
-		if accepted, found, lookupErr := d.chat.AcceptedTurnID(ctx, id, idempotencyKey); lookupErr != nil {
-			return "", errors.Join(err, lookupErr)
-		} else if found {
-			return accepted, nil
+	// A retried wake has a new key and status in its text, so the chat refuses it although it took the first one.
+	if err != nil && d.chat != nil {
+		turn, found, lookupErr := d.chat.TurnByClientMessageID(ctx, id, idempotencyKey)
+		taken, withdrawn := wakeOutcome(turn)
+		switch {
+		case found && withdrawn:
+			return "", errors.Errorf("%w: %w", reportsvc.ErrDeliveryWithdrawn, err)
+		case found && taken:
+			return turn.ID, nil
+		case lookupErr != nil:
+			err = errors.Join(err, lookupErr)
 		}
 	}
 	if errors.Is(err, sessionmanager.ErrComposerBusy) {

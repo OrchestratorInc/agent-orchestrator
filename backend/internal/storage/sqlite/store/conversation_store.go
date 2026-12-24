@@ -5564,6 +5564,9 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 		started := row.StartedAt.Time
 		turn.StartedAt = &started
 	}
+	if row.PromotionStartedAt.Valid {
+		turn.DispatchReservedAt = &row.PromotionStartedAt.Time
+	}
 	if row.CompletedAt.Valid {
 		completed := row.CompletedAt.Time
 		turn.CompletedAt = &completed

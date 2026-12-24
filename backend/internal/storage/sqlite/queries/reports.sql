@@ -88,6 +88,17 @@ WHERE project_id = sqlc.arg(project_id) AND delivery_state = 'claimed'
   AND claim_token = sqlc.arg(claim_token)
 RETURNING *;
 
+-- name: SetAsideReportBatch :many
+-- The message that carried them was cancelled: they join the next message under a new batch and wake nobody.
+UPDATE reports
+SET delivery_state = 'pending', available_at = sqlc.arg(available_at), delivery_batch_id = '',
+    unacknowledged_attempts = 0, filter_decision = 'ride_along',
+    filter_reason = CASE WHEN filter_reason = sqlc.arg(user_started_reason) THEN filter_reason ELSE sqlc.arg(filter_reason) END,
+    claim_token = '', claimed_at = NULL, last_error = sqlc.arg(last_error)
+WHERE project_id = sqlc.arg(project_id) AND delivery_state = 'claimed'
+  AND claim_token = sqlc.arg(claim_token)
+RETURNING *;
+
 -- name: FailReportBatch :many
 UPDATE reports
 SET delivery_state = 'failed', claim_token = '', claimed_at = NULL, last_error = sqlc.arg(last_error)
@@ -133,6 +144,7 @@ RETURNING *;
 -- name: RequeueClaimedReports :execrows
 UPDATE reports
 SET delivery_state = 'pending', claim_token = '', claimed_at = NULL,
+    unacknowledged_attempts = max(unacknowledged_attempts, 1),
     last_error = 'delivery claim recovered after daemon restart'
 WHERE delivery_state = 'claimed';
 
@@ -205,7 +217,7 @@ WHERE id = sqlc.arg(id) AND delivery_state = 'pending';
 -- name: AddReportRepeats :execrows
 UPDATE reports
 SET repeat_count = repeat_count + sqlc.arg(repeats)
-WHERE id = sqlc.arg(id) AND delivery_state = 'pending';
+WHERE id = sqlc.arg(id) AND delivery_state = 'pending' AND unacknowledged_attempts = 0;
 
 -- name: ListRideAlongReportsCreatedBefore :many
 SELECT id, project_id FROM reports
@@ -230,7 +242,8 @@ UPDATE reports
 SET filter_decision = 'ride_along',
     filter_reason = CASE WHEN filter_decision = 'ride_along' AND filter_reason NOT LIKE sqlc.arg(cooldown_pattern) THEN filter_reason ELSE sqlc.arg(filter_reason) END,
     available_at = sqlc.arg(available_at),
-    delivery_batch_id = ''
+    -- A batch the orchestrator may already have keeps exactly its reports.
+    delivery_batch_id = CASE WHEN unacknowledged_attempts > 0 THEN delivery_batch_id ELSE '' END
 WHERE project_id = sqlc.arg(project_id) AND target_session_id = '' AND delivery_state = 'pending';
 
 -- name: ListHeldReports :many

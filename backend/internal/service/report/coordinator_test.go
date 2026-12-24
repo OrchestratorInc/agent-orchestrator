@@ -1088,6 +1088,9 @@ func (s *coordinatorStore) DeferReportBatch(ctx context.Context, project domain.
 	}
 	return count, nil
 }
+func (s *coordinatorStore) SetAsideReportBatch(ctx context.Context, project domain.ProjectID, token, reason string) (int, error) {
+	return s.DeferReportBatch(ctx, project, token, domain.ReportHeldUntil, reason)
+}
 func (s *coordinatorStore) AcquireReportInterrupt(_ context.Context, worker domain.SessionID, at time.Time, window time.Duration) (bool, time.Time, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -636,6 +636,8 @@ type ConversationTurn struct {
 	HasHumanPrompt bool      `json:"hasHumanPrompt,omitempty"`
 	HasEventPrompt bool      `json:"hasEventPrompt,omitempty"`
 	State          TurnState `json:"state"`
+	// DispatchReservedAt is set once a queued turn was reserved for the provider.
+	DispatchReservedAt *time.Time `json:"-"`
 	// ErrorMessage is set for failed turns. Interrupted turns are not errors.
 	ErrorMessage string                  `json:"errorMessage,omitempty"`
 	FailureCode  ConversationFailureCode `json:"failureCode,omitempty"`

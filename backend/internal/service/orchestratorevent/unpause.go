@@ -76,15 +76,20 @@ func (h *HealthLoop) unpauseProject(ctx context.Context, project domain.ProjectR
 			held = append(held, rec)
 		}
 	}
+	// A wake carries one batch: naming only its reports keeps a retried wake's key and leaves the rest for their own wake.
+	batch := slices.DeleteFunc(slices.Clone(held), func(rec domain.ReportRecord) bool { return rec.DeliveryBatchID != held[0].DeliveryBatchID })
+	if len(summarizeHeld(batch)) == 0 {
+		batch = held
+	}
 	var payload domain.UnpausedPayload
-	payload.Reports = summarizeHeld(held)
+	payload.Reports = summarizeHeld(batch)
 	followUps, err := h.store.ListOrchestratorFollowUps(ctx, projectID)
 	if err != nil {
 		return err
 	}
-	payload.Watches = matchedWatches(followUps, held)
+	payload.Watches = matchedWatches(followUps, batch)
 	matched := map[string]bool{}
-	for _, w := range payload.Watches {
+	for _, w := range matchedWatches(followUps, held) {
 		matched[w.FollowUpID] = true
 	}
 	due, err := h.dueFollowUps(ctx, t.now)
