@@ -1,4 +1,4 @@
-import { ArrowUp, Ellipsis, Folder, PanelLeft, PanelRight, Plus, Search, X } from "@/components/app-icons";
+import { ArrowUp, Bell, Clock, Ellipsis, Folder, PanelLeft, PanelRight, Plus, Search, X } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -8,6 +8,7 @@ import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
 import { AOMascot } from "../AOMascot";
 import { BotMascot } from "../bots/BotMascot";
+import { BotWorkingBubble } from "../chat/BotWorkingBubble";
 import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
 import { DEFAULT_CHAT_PLACEHOLDER } from "../chat/ChatComposer";
 import { humanBubbleClass } from "../chat/ChatTimelineItems";
@@ -30,10 +31,16 @@ const PRODUCT = "Orchestrator";
 const SAMPLE = { name: "Juno", look: "red", repo: "web-app" } as const;
 /** The sidebar's orchestrators: the sample bot first, as the one open. */
 const OTHER_BOTS = [SAMPLE, { name: "Pico", look: "teal" }, { name: "docs-site", look: "blue" }] as const;
+/** The sample bot's routines, as its panel lists them. */
+const ROUTINES = [
+	{ name: "projectBots.intro.demo.routine1", schedule: "projectBots.intro.demo.routine1Schedule" },
+	{ name: "projectBots.intro.demo.routine2", schedule: "projectBots.intro.demo.routine2Schedule" },
+] as const;
 
 // The chat plays in beats: the ask typed into the composer, the ask sent, the
-// bot's first message, then its second with Copy, held before it starts over.
-const BEAT_MS = [2000, 900, 1000, 3600] as const;
+// bot thinking (its face beside the dots, as the chat draws it), its first
+// message, then its second, held before it starts over.
+const BEAT_MS = [2000, 900, 1600, 1000, 3600] as const;
 /** How long the ask takes to type, whatever its length; the rest of the first beat holds it before Send. */
 const TYPE_MS = 1400;
 const LAST_BEAT = BEAT_MS.length - 1;
@@ -97,7 +104,7 @@ function BotPagePreview() {
 	const beat = useBeat(reduce);
 	const typed = useTyped(t("projectBots.intro.demo.ask"), beat === 0 && !reduce);
 	const head = "flex h-9 items-center gap-3 px-1.5 text-sm font-medium text-foreground";
-	const box = "rounded-lg border border-(--color-border-settings-dialog) bg-background";
+	const card = "overflow-hidden rounded-xl bg-card";
 	return (
 		<div
 			role="img"
@@ -108,7 +115,8 @@ function BotPagePreview() {
 			<div aria-hidden="true" className="pointer-events-none absolute top-0 left-0 h-[871px] w-[1130px] origin-top-left scale-[0.54] bg-sidebar">
 				{/* Sidebar */}
 				<div className="absolute inset-y-0 left-0 flex w-[241px] flex-col px-2.5">
-					<div className="flex h-[50px] items-center justify-end pr-3">
+					{/* The panel toggle and search share one right edge, as in the sidebar. */}
+					<div className="flex h-[50px] items-center justify-end pr-1.5">
 						<PanelLeft className="size-icon-md text-muted-foreground" />
 					</div>
 					<div className="flex h-8 items-center gap-2 pr-1.5 pl-2">
@@ -129,16 +137,21 @@ function BotPagePreview() {
 						</div>
 					))}
 					<div className={cn(head, "mt-2.5")}>
-						<span className="flex-1">{t("shell.sessions")}</span>
+						<span className="flex-1">{t("inspector.workers")}</span>
 						<Plus className="size-icon-md text-muted-foreground" />
 						<Ellipsis className="size-icon-md text-muted-foreground" />
 					</div>
 					<div className="flex items-center gap-2 px-1.5 py-1 text-sm text-foreground">
-						<span className="flex min-w-0 flex-1 flex-col">
-							<span className="truncate">{t("projectBots.intro.demo.session")}</span>
-							<span className="text-xs text-muted-foreground">{SAMPLE.repo}</span>
+						<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+							<span className="flex items-center gap-2">
+								<span className="min-w-0 flex-1 truncate">{t("projectBots.intro.demo.session")}</span>
+								<span className="text-xs text-muted-foreground">{t("inspector.workersTime.now")}</span>
+							</span>
+							<span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+								<span className="min-w-0 flex-1 truncate">{SAMPLE.name}</span>
+								<AgentAvatar className="size-icon-sm shrink-0" decorative provider="claude-code" />
+							</span>
 						</span>
-						<AgentAvatar className="size-icon-md shrink-0" decorative provider="claude-code" />
 					</div>
 				</div>
 
@@ -155,6 +168,7 @@ function BotPagePreview() {
 					<span className="ml-auto inline-flex size-8 items-center justify-center rounded-lg bg-interactive-active text-foreground">
 						<PanelRight className="size-icon-md" />
 					</span>
+					<Bell className="size-icon-md text-muted-foreground" />
 				</div>
 
 				{/* Chat, in bubbles */}
@@ -162,16 +176,14 @@ function BotPagePreview() {
 					<Appear show={beat >= 1} reduce={reduce} className="flex justify-end">
 						<div className={humanBubbleClass()}>{t("projectBots.intro.demo.ask")}</div>
 					</Appear>
-					<Appear show={beat >= 2} reduce={reduce} className="flex items-start gap-2">
-						<span className="flex w-5 shrink-0 justify-center self-end">
-							<BotMascot color={SAMPLE.look} size="sm" />
-						</span>
-						<div className="flex min-w-0 flex-1 flex-col gap-1.5">
-							<div className={REPLY_BUBBLE_CLASS}>{t("projectBots.intro.demo.reply1")}</div>
-							<Appear show={beat >= 3} reduce={reduce}>
-								<div className={REPLY_BUBBLE_CLASS}>{t("projectBots.intro.demo.reply2")}</div>
-							</Appear>
-						</div>
+					<Appear show={beat === 2} reduce={reduce}>
+						<BotWorkingBubble face={<BotMascot color={SAMPLE.look} size="sm" />} phrase="thinking" />
+					</Appear>
+					<Appear show={beat >= 3} reduce={reduce} className="flex min-w-0 flex-col gap-1">
+						<div className={REPLY_BUBBLE_CLASS}>{t("projectBots.intro.demo.reply1")}</div>
+						<Appear show={beat >= 4} reduce={reduce} className="flex">
+							<div className={REPLY_BUBBLE_CLASS}>{t("projectBots.intro.demo.reply2")}</div>
+						</Appear>
 					</Appear>
 					{/* The composer, as the chat draws it: its box, the + and Send */}
 					<div className="cursor-chat-composer mt-auto mb-3 flex flex-col gap-3 px-3 py-3">
@@ -185,30 +197,46 @@ function BotPagePreview() {
 					</div>
 				</div>
 
-				{/* The bot's panel, as BotPanel draws it */}
-				<div className="absolute top-[50px] right-2 bottom-0 flex w-[325px] flex-col gap-5 rounded-t-lg bg-background px-3 pt-4">
+				{/* The bot's panel, as BotPanel draws it: its face and name, then routines, sessions and repos */}
+				<div className="absolute top-[50px] right-2 bottom-0 flex w-[325px] flex-col gap-6 rounded-t-lg bg-background px-3 pt-5">
 					<div className="flex flex-col items-center gap-2">
 						<BotMascot color={SAMPLE.look} size="lg" />
-						<span className="flex h-8 w-full items-center justify-center rounded-lg bg-interactive-hover text-sm font-medium text-foreground">{SAMPLE.name}</span>
+						<span className="text-lg font-semibold text-foreground">{SAMPLE.name}</span>
 					</div>
-					<PanelSection title={t("projectBots.objective.title")}>
-						<p className={cn(box, "min-h-[70px] px-3 py-2 text-sm text-foreground")}>{t("projectBots.intro.demo.objective")}</p>
+					<PanelSection title={t("projectBots.routines.title")}>
+						<div className={cn(card, "flex flex-col divide-y divide-border")}>
+							{ROUTINES.map((routine) => (
+								<div key={routine.name} className="flex items-center gap-3 px-3 py-2.5">
+									<span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+										<Clock className="size-icon-sm" />
+									</span>
+									<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+										<span className="truncate text-sm font-medium text-foreground">{t(routine.name)}</span>
+										<span className="truncate text-xs text-muted-foreground">{t(routine.schedule)}</span>
+									</span>
+									{/* A switch, on: drawn, since the preview is a picture. */}
+									<span className="flex h-5 w-9 shrink-0 items-center justify-end rounded-full bg-foreground p-0.5">
+										<span className="size-4 rounded-full bg-background" />
+									</span>
+								</div>
+							))}
+						</div>
 					</PanelSection>
 					<PanelSection title={t("bots.sessions.title")}>
-						<div className={cn(box, "flex h-10 items-center gap-2 px-3 text-sm text-foreground")}>
-							<span className="size-1.5 shrink-0 rounded-full bg-status-working" />
+						<div className={cn(card, "flex h-10 items-center gap-2.5 px-3 text-sm text-foreground")}>
+							<span className="size-2 shrink-0 rounded-full bg-status-working" />
 							<span className="min-w-0 flex-1 truncate">{t("projectBots.intro.demo.session")}</span>
 							<span className="text-xs text-muted-foreground">{t("status.working")}</span>
 							<span className="text-xs text-muted-foreground">{t("inspector.workersTime.now")}</span>
 						</div>
 					</PanelSection>
 					<PanelSection title={t("bots.repos.title")}>
-						<div className={cn(box, "flex flex-col text-sm")}>
-							<span className="flex h-10 items-center gap-2 px-3 text-foreground">
+						<div className={cn(card, "flex flex-col divide-y divide-border text-sm")}>
+							<span className="flex h-10 items-center gap-2.5 px-3 text-foreground">
 								<Folder className="size-icon-sm text-muted-foreground" />
 								{SAMPLE.repo}
 							</span>
-							<span className="flex h-10 items-center gap-2 border-t border-(--color-border-settings-dialog) px-3 text-muted-foreground">
+							<span className="flex h-10 items-center gap-2.5 px-3 text-muted-foreground">
 								<Plus className="size-icon-sm" />
 								{t("bots.repos.add")}
 							</span>
@@ -222,8 +250,8 @@ function BotPagePreview() {
 
 const CHANGES = [
 	{ title: "projectBots.intro.bubbles.title", body: "projectBots.intro.bubbles.body" },
-	{ title: "projectBots.intro.panel.title", body: "projectBots.intro.panel.body" },
-	{ title: "projectBots.intro.look.title", body: "projectBots.intro.look.body" },
+	{ title: "projectBots.routines.title", body: "projectBots.intro.routines.body" },
+	{ title: "projectBots.intro.proactive.title", body: "projectBots.intro.proactive.body" },
 ] as const;
 
 /**

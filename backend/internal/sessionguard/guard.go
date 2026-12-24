@@ -127,6 +127,9 @@ type Guard struct {
 
 	startupGateMu           sync.RWMutex
 	startupSignalGatesInput func(domain.AgentHarness) bool
+
+	encoderMu              sync.RWMutex
+	terminalMessageEncoder func(domain.SessionRecord, string) (string, error)
 }
 
 var _ ports.AgentMessenger = (*Guard)(nil)
@@ -186,6 +189,13 @@ func (g *Guard) SetStartupSignalGate(pred func(domain.AgentHarness) bool) {
 	g.startupGateMu.Lock()
 	g.startupSignalGatesInput = pred
 	g.startupGateMu.Unlock()
+}
+
+// SetTerminalMessageEncoder supplies native terminal framing at the final write boundary.
+func (g *Guard) SetTerminalMessageEncoder(encode func(domain.SessionRecord, string) (string, error)) {
+	g.encoderMu.Lock()
+	g.terminalMessageEncoder = encode
+	g.encoderMu.Unlock()
 }
 
 // Send satisfies ports.AgentMessenger so a Guard can sit in for the raw
@@ -323,7 +333,21 @@ func (g *Guard) coordinationUnderMutation(
 // decision or waiting at the prompt — because an automated paste+Enter there
 // either answers a dialog or submits text the user never saw.
 func (g *Guard) Nudge(ctx context.Context, id domain.SessionID, msg string) (Outcome, error) {
+	if ports.ParkedFromContext(ctx) {
+		return g.send(ctx, id, msg, g.refuseParkedNudge)
+	}
 	return g.send(ctx, id, msg, g.refuseNudge)
+}
+
+// refuseParkedNudge lets a parked write reach a Chat session that is waiting
+// on the user: it only joins the queue, so it cannot answer a question or a
+// permission request, and goes with the user's next message. A terminal
+// session has no queue, so it keeps the ordinary refusal.
+func (g *Guard) refuseParkedNudge(rec domain.SessionRecord) (Outcome, bool) {
+	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		return SuppressedUnknown, false
+	}
+	return g.refuseNudge(rec)
 }
 
 // NudgeUrgent writes an AO-initiated message that must reach the agent even
@@ -459,6 +483,17 @@ func (g *Guard) sendAdmittedChecked(ctx context.Context, id domain.SessionID, ms
 				return SuppressedAwaitingUser, nil
 			}
 			return SuppressedUnknown, errors.Errorf("guard %s: terminal input: %w", id, err)
+		}
+	}
+	if msg != "" && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI {
+		g.encoderMu.RLock()
+		encode := g.terminalMessageEncoder
+		g.encoderMu.RUnlock()
+		if encode != nil {
+			msg, err = encode(rec, msg)
+			if err != nil {
+				return SuppressedUnknown, errors.Errorf("guard %s: encode terminal message: %w", id, err)
+			}
 		}
 	}
 	// Composer-occupancy check runs last, under the held input lease and on the

@@ -258,7 +258,7 @@ func (s *Service) officialManagedRecipeFor(plan Plan) (officialManagedRecipe, bo
 // release of AO's own: installScript, plan's official installer, or for a
 // cask in officialManagedCasks the installer AO runs instead of the cask.
 func (s requestPlanner) officialManagedScript(plan Plan, installScript *ports.InstallScriptCommand) (*ports.InstallScriptCommand, bool) {
-	if s.managedRoot == "" {
+	if s.managedRoot == "" || s.launchesAccountScript(plan.Target) {
 		return nil, false
 	}
 	script := installScript

@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { EASE_DRAWER, EASE_IN_OUT, EASE_OUT, MOTION_MS, cssEase, stepSpring, type SpringState } from "./motion";
+import { BELL_RING_SPRING, BELL_RING_VELOCITY, EASE_DRAWER, EASE_IN_OUT, EASE_OUT, MOTION_MS, cssEase, springSwing, stepSpring, type SpringState } from "./motion";
 
 // Paths from the frontend root, where vitest runs.
 const tokens = readFileSync(resolve(process.cwd(), "src/styles/tokens.css"), "utf8");
@@ -61,5 +61,28 @@ describe("SHELL_SPRING", () => {
 		expect(state.x).toBeGreaterThan(turnAt);
 		run(state, 0, 120);
 		expect(state).toEqual({ x: 0, v: 0 });
+	});
+});
+
+describe("BELL_RING_SPRING", () => {
+	it("swings out about 15°, back past centre in ever smaller swings, and lands on 0 in under a second", () => {
+		const { values, durationMs } = springSwing(BELL_RING_SPRING, BELL_RING_VELOCITY);
+		expect(values[0]).toBe(0);
+		expect(values.at(-1)).toBe(0);
+		expect(durationMs).toBeGreaterThan(500);
+		expect(durationMs).toBeLessThan(1000);
+		// The peak of each swing, in order, keeps its side alternating and its size shrinking.
+		const peaks: number[] = [];
+		for (let index = 1; index < values.length - 1; index++) {
+			const value = values[index];
+			if (Math.abs(value) >= Math.abs(values[index - 1]) && Math.abs(value) > Math.abs(values[index + 1])) peaks.push(value);
+		}
+		expect(peaks.length).toBeGreaterThanOrEqual(3);
+		expect(peaks[0]).toBeGreaterThan(12);
+		expect(peaks[0]).toBeLessThan(18);
+		for (let index = 1; index < peaks.length; index++) {
+			expect(Math.sign(peaks[index])).toBe(-Math.sign(peaks[index - 1]));
+			expect(Math.abs(peaks[index])).toBeLessThan(Math.abs(peaks[index - 1]));
+		}
 	});
 });

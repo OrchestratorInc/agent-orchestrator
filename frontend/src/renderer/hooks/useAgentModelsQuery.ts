@@ -9,6 +9,7 @@ import { clientForHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 
 export type AgentModelCatalog = components["schemas"]["AgentModelsResponse"];
+export type AgentModelEfforts = components["schemas"]["AgentModelEffortsResponse"];
 
 const MODEL_CATALOG_VALIDATION_INTERVAL_MS = 10 * 60 * 1_000;
 const MODEL_CATALOG_REFRESH_POLL_MS = 3_000;
@@ -145,10 +146,11 @@ export async function invalidateAgentModelCatalogs(queryClient: QueryClient, age
 		queryClient.invalidateQueries({ queryKey }),
 		queryClient.invalidateQueries({
 			predicate: ({ queryKey: [root, first, second] }) => {
-				if (root !== "agent-model-revalidation") return false;
-				// Pickers key revalidation as [root, agent, …] or [root, host, agent, …],
-				// spelling the local host as absent, "" or LOCAL_HOST.
+				if (root !== "agent-model-revalidation" && root !== "agent-model-efforts") return false;
+				// Pickers key these as [root, agent, …] or [root, host, agent, …].
 				if (hostId) return first === hostId && second === agentId;
+				if (root === "agent-model-efforts") return first === agentId;
+				// Revalidation spells the local host as absent, "" or LOCAL_HOST.
 				return first === agentId || ((first === "" || first === LOCAL_HOST) && second === agentId);
 			},
 		}),
@@ -157,6 +159,45 @@ export async function invalidateAgentModelCatalogs(queryClient: QueryClient, age
 
 export function refreshAgentModels(agentId: string, scope: string, hostId?: string, catalogOnly = false) {
 	return requestAgentModels(agentId, scope, "refresh", hostId, catalogOnly);
+}
+
+export function agentModelEffortsQueryKey(agentId: string, scope: string, model: string, hostId?: string) {
+	const catalogScope = modelCatalogScope(scope);
+	return hostId
+		? ["agent-model-efforts", hostId, agentId, catalogScope, model] as const
+		: ["agent-model-efforts", agentId, catalogScope, model] as const;
+}
+
+async function requestAgentModelEfforts(
+	agentId: string,
+	scope: string,
+	model: string,
+	hostId?: string,
+	signal?: AbortSignal,
+): Promise<AgentModelEfforts> {
+	const client = hostId ? clientForHost(hostId) : apiClient;
+	const result = await client.GET("/api/v1/agents/{agent}/models/efforts", {
+		params: {
+			path: { agent: agentId },
+			query: { model, projectId: modelCatalogScope(scope) || undefined },
+		},
+		signal,
+	});
+	if (result.error) throw apiErrorException(result.error);
+	return result.data as AgentModelEfforts;
+}
+
+export function agentModelEffortsQueryOptions(agentId: string, scope: string, model: string, hostId?: string) {
+	const catalogScope = modelCatalogScope(scope);
+	return queryOptions<AgentModelEfforts>({
+		queryKey: agentModelEffortsQueryKey(agentId, catalogScope, model, hostId),
+		queryFn: ({ signal }) => requestAgentModelEfforts(agentId, catalogScope, model, hostId, signal),
+		enabled: agentId !== "" && model !== "",
+		// A probe launches the agent CLI; repeated selections of the same model
+		// reuse its answer instead of starting another session.
+		staleTime: MODEL_CATALOG_VALIDATION_INTERVAL_MS,
+		retry: false,
+	});
 }
 
 export function revalidateAgentModels(agentId: string, scope: string, hostId?: string) {

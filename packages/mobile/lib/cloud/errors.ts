@@ -1,3 +1,5 @@
+import { CREDITS_REQUIRED_CODE, creditsRequiredMessage } from "./plan";
+
 /**
  * A failed Orchestrator Cloud request. `status` is 0 when the control plane was never
  * reached (offline, DNS, timeout); otherwise it is the HTTP status, and `code`
@@ -39,16 +41,26 @@ export class CloudAuthError extends CloudError {
 /** Codes the control plane uses when the organization's plan does not allow a request. */
 export const PLAN_REFUSAL_CODES: ReadonlySet<string> = new Set([
 	"PLAN_REQUIRED",
+	"FREE_CLOUD_USED",
 	"ORCHESTRATOR_SLOTS_FULL",
 	"WORKER_SLOTS_FULL",
 	"SESSION_LIMIT_REACHED",
 	"WINDOW_LIMIT_REACHED",
 	"WEEKLY_LIMIT_REACHED",
+	// The organization's usage credits can't pay for the session (past the
+	// plan's limit, or on its own compute).
+	CREDITS_REQUIRED_CODE,
 ]);
 
-/** The organization's plan refused the request: a usage window, weekly limit or slot cap. */
+/** The organization's plan refused the request: a usage window, weekly limit, slot cap, or credits that don't cover it. */
 export function isPlanRefusal(error: unknown): error is CloudError {
 	return error instanceof CloudError && Boolean(error.code && PLAN_REFUSAL_CODES.has(error.code));
+}
+
+/** A plan refusal's sentence: Cloud's own, except where it asks for a purchase the phone doesn't offer. */
+export function planRefusalMessage(error: CloudError): string {
+	if (error.code === CREDITS_REQUIRED_CODE) return creditsRequiredMessage(error.details?.usage);
+	return error.message;
 }
 
 /** "Resets Mon, 9 Nov, 10:00" for a plan limit's reset time, or nothing when it has none. */
@@ -83,7 +95,7 @@ export function cloudErrorMessage(error: unknown): string {
 		if (error.code === "invalid_credential") return error.message || "The provider rejected that credential.";
 		if (error.code && PLAN_REFUSAL_CODES.has(error.code)) {
 			const reset = planResetCopy(error.resetsAt);
-			return [error.message || "Your Orchestrator Cloud plan doesn't allow this right now.", reset].filter(Boolean).join(" ");
+			return [planRefusalMessage(error) || "Your Orchestrator Cloud plan doesn't allow this right now.", reset].filter(Boolean).join(" ");
 		}
 		if (error.code === "SESSION_TERMINATED") return "This session was archived.";
 		if (error.code === "COMPOSER_LOCKED") return "Someone else is typing in this session. Try again in a moment.";

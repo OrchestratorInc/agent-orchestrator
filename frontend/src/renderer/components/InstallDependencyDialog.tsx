@@ -13,7 +13,7 @@ import type { OnboardingStep } from "../lib/onboarding-steps";
 import type { OnboardingAction } from "../lib/onboarding-telemetry-schema";
 import { apiErrorCode, finishOnboardingAction, installJobOutcome, startOnboardingAction } from "../lib/onboarding-telemetry";
 import { cn } from "../lib/utils";
-import type { SystemRequirement } from "./SystemRequirementsChecklist";
+import type { SystemRequirement } from "../hooks/useSystemRequirementsGate";
 import { Button } from "./ui/button";
 import {
 	Dialog,
@@ -341,12 +341,13 @@ export function InstallDependencyDialog({
 						{t("startup.quit")}
 					</Button>
 					<Button
+						loading={isCheckingAgain} loadingLabel={t("startup.checkingAgain")}
 						type="button"
 						variant="primary"
-						disabled={isCheckingAgain || install.running}
+						disabled={install.running}
 						onClick={() => void checkAgain()}
 					>
-						{isCheckingAgain ? t("startup.checkingAgain") : t("startup.checkAgain")}
+						{t("startup.checkAgain")}
 					</Button>
 				</div>
 			</DialogContent>

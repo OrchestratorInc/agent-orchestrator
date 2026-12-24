@@ -25,7 +25,10 @@ vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
 vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
 vi.mock("../AgentLogo", () => ({ AgentLogo: "AgentLogo" }));
 vi.mock("../api", () => ({ getSession: vi.fn() }));
-vi.mock("../store", () => ({ useApp: () => fixtures.app }));
+vi.mock("../store", () => ({
+	useApp: () => fixtures.app,
+	useAppSelector: <T,>(selector: (state: typeof fixtures.app) => T) => selector(fixtures.app),
+}));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), select: vi.fn(), success: vi.fn() } }));
 vi.mock("../icons", () => ({ Feather: "Feather" }));
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));

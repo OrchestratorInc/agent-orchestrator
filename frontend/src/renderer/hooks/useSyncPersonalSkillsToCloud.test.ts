@@ -82,6 +82,25 @@ describe("syncPersonalSkillsToCloud", () => {
 		]);
 	});
 
+	it("says which file kept a skill back, and treats a hash the renderer cannot read as one", async () => {
+		get.mockImplementation(async (path: unknown, init: { params?: { path?: { folder?: string } } }) => {
+			if (!String(path).endsWith("/bundle")) {
+				return { data: { device: DEVICE, skills: ["hidden-hash", "locked"].map((folder) => ({ folder, name: folder, description: "", hash: folder, bytes: 2, files: 1 })), unreadable: [] }, response: new Response(null) };
+			}
+			if (init.params?.path?.folder === "locked") {
+				return { error: { error: "unprocessable", code: "SKILL_NOT_PACKABLE", message: "scripts/run.sh: permission denied" }, response: new Response(null, { status: 422 }) };
+			}
+			return { data: new Uint8Array([31, 139]).buffer, response: new Response(null) };
+		});
+		const d = deps(true, []);
+		const result = await syncPersonalSkillsToCloud(d);
+		expect(d.upload).not.toHaveBeenCalled();
+		expect(result.skipped).toEqual([
+			{ folder: "hidden-hash", reason: "unreadable", message: "the skill was packed without its hash" },
+			{ folder: "locked", reason: "unreadable", message: "scripts/run.sh: permission denied" },
+		]);
+	});
+
 	it("stops on a control plane that cannot answer", async () => {
 		local([{ folder: "deploy", hash: "a" }]);
 		const d = deps(true, [], vi.fn(async () => {

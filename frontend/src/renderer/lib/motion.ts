@@ -79,3 +79,36 @@ export function stepSpring(state: SpringState, target: number, dt: number, sprin
 	}
 	return false;
 }
+
+/**
+ * The notification bell's ring: an underdamped spring kicked sideways, so the
+ * bell swings out, back past centre and settles in smaller swings (ding, dong,
+ * ding), about three a second and still in under a second. Springs keep their
+ * own rhythm (DESIGN.md §10); `springSwing` samples it for `element.animate`.
+ */
+// ω = sqrt(400) = 20/s, damping ratio 8 / (2 * 20) = 0.2: each swing is about half the last.
+export const BELL_RING_SPRING = { stiffness: 400, damping: 8, mass: 1 } as const;
+/** The kick, in degrees a second: the first swing reaches about 15°. */
+export const BELL_RING_VELOCITY = 400;
+
+/**
+ * Samples a spring let go at rest from 0 with `velocity`, one value a frame at
+ * 60 frames a second, until it lands back on 0. Played with linear steps
+ * between the samples, the frames are the spring itself, not a curve.
+ */
+export function springSwing(
+	spring: { stiffness: number; damping: number; mass: number },
+	velocity: number,
+): { values: number[]; durationMs: number } {
+	const frame = 1 / 60;
+	const state: SpringState = { x: 0, v: velocity };
+	const values = [0];
+	// Three seconds at most, so a spring that never lands still ends.
+	for (let step = 0; step < 180; step++) {
+		const landed = stepSpring(state, 0, frame, spring);
+		values.push(state.x);
+		if (landed) break;
+	}
+	values[values.length - 1] = 0;
+	return { values, durationMs: Math.round((values.length - 1) * frame * 1000) };
+}

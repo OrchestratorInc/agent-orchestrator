@@ -97,8 +97,8 @@ func TestDeferredSideCustomNamesAllowDuplicatesWithoutAllocatingDefaultNumbers(t
 	if err := h.svc.RenameSideChat(t.Context(), testSession, last.ID, "Side Chat 99"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.svc.CreateIndependentSideChat(t.Context(), testSession, chatsvc.SideCreateRequest{IdempotencyKey: "over-limit"}); !errors.Is(err, chatsvc.ErrSideNameLimit) {
-		t.Fatalf("default numbering limit changed: %v", err)
+	if next := draftSide(t, h, "past-ninety-nine"); next.Label != "Side Chat 100" {
+		t.Fatalf("label past 99 = %q", next.Label)
 	}
 	var previousID string
 	for _, key := range []string{"custom-one", "custom-two"} {
@@ -165,6 +165,9 @@ func TestDeferredSideFreezesContextAndSettingsOnFirstSend(t *testing.T) {
 	}
 	if !turn.SettingsFrozen || turn.Model != "chosen" || turn.Effort != "high" {
 		t.Fatalf("settings not frozen: %+v", turn)
+	}
+	if rec, _, err := h.st.GetSession(t.Context(), testSession); err != nil || rec.Metadata.EngagedAt.IsZero() {
+		t.Fatalf("engaged at = %v (err %v), want the side question recorded as the user's", rec.Metadata.EngagedAt, err)
 	}
 	h.driver.mu.Lock()
 	cfg := h.driver.configs[0]

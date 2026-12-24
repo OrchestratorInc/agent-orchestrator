@@ -114,7 +114,8 @@ func TestASessionCallsAToolThroughTheProxy(t *testing.T) {
 	}
 	used, err := svc.SessionConnectors(ctx, "ao-12")
 	if err != nil || len(used) != 2 || used[0].Key != "fake" || used[0].Calls != 2 || used[0].LastTool != "echo" || used[0].Status != StatusConnected ||
-		used[0].Transport != TransportHTTP || used[1].Transport != TransportStdio {
+		used[0].Transport != TransportHTTP || used[1].Transport != TransportStdio ||
+		!strings.HasPrefix(used[0].Origin, "http://") || strings.Count(used[0].Origin, "/") != 2 || used[1].Origin != "" {
 		t.Fatalf("session connectors = %+v, %v", used, err)
 	}
 }

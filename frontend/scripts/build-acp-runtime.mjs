@@ -15,22 +15,19 @@ import {
 	archiveExtraction,
 	createWorkDirectory,
 	npmInvocation,
-	patchClaudeContextUsage,
-	patchClaudeContextWindowProbe,
-	patchClaudeFoldedPromptSettlement,
 	patchClaudeHibernationCheck,
 	patchClaudeMcpServers,
 	patchClaudeBackgroundTasks,
-	patchClaudeCompactionStatus,
-	patchClaudeRetryDetails,
+	patchClaudeHistoryReplay,
+	patchClaudePlaceholderTurn,
 	patchClaudeSharedHost,
-	patchClaudeStaleIdleDebt,
-	patchClaudeSteerSettlement,
+	patchClaudeDenyReason,
+	patchClaudePermissionFallback,
 	pruneNodeDistribution,
 	runtimeSourceFiles,
 } from "./build-acp-runtime-helpers.mjs";
 
-const NODE_VERSION = "22.23.5";
+const NODE_VERSION = "22.24.0";
 const DOWNLOAD_ATTEMPTS = 3;
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const frontendRoot = resolve(scriptsDir, "..");
@@ -77,6 +74,7 @@ const claudeAdapter = join(
 	"@agentclientprotocol",
 	"claude-agent-acp",
 	"dist",
+	"v1",
 	"acp-agent.js",
 );
 if (existsSync(markerPath) && existsSync(expectedNode) && existsSync(expectedAdapter) && existsSync(join(outDir, "claude-host.mjs"))) {
@@ -92,17 +90,14 @@ for (const source of runtimeSources) {
 
 const npm = npmInvocation(["ci", "--omit=dev", "--omit=optional", "--ignore-scripts"]);
 run(npm.command, npm.args, { cwd: outDir });
-patchClaudeRetryDetails(claudeAdapter);
-patchClaudeContextUsage(claudeAdapter);
-patchClaudeContextWindowProbe(claudeAdapter);
 patchClaudeHibernationCheck(claudeAdapter);
 patchClaudeMcpServers(claudeAdapter);
 patchClaudeBackgroundTasks(claudeAdapter);
-patchClaudeFoldedPromptSettlement(claudeAdapter);
-patchClaudeStaleIdleDebt(claudeAdapter);
-patchClaudeSteerSettlement(claudeAdapter);
-patchClaudeCompactionStatus(claudeAdapter);
 patchClaudeSharedHost(claudeAdapter);
+patchClaudeHistoryReplay(claudeAdapter);
+patchClaudePlaceholderTurn(claudeAdapter);
+patchClaudePermissionFallback(join(dirname(claudeAdapter), "..", "session-mode.js"), claudeAdapter);
+patchClaudeDenyReason(claudeAdapter);
 
 // The Claude Agent SDK declares platform-native Claude executables as optional
 // dependencies. --omit=optional excludes them; this removal is defense-in-depth.
