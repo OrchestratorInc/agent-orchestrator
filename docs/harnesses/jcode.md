@@ -115,7 +115,13 @@ lists and reasoning effort are rejected rather than silently ignored.
 - **Escape during a command.** Escape stops a streaming reply. While a shell
   command runs, jcode shows "Interrupted" but the command keeps running to
   completion, and jcode fires no `turn_end` hook, so AO keeps showing the
-  session as working until a later turn ends. Kill does stop the command.
+  session as working, even after the command finishes, until a later turn ends.
+  Sending any message clears it; Kill is not needed. A message sent while the
+  command still runs is accepted, and AO then shows idle when that turn ends
+  although the command is still running. Kill does stop the command.
+- **Model choice needs the model list.** jcode accepts some models only after it
+  has fetched the account's model list (`jcode model list`, which AO's model
+  picker runs). Without it, jcode silently uses its own default model.
 - **Token usage per model switch.** jcode stores token usage on each assistant
   message but not that message's model. Each journal entry is one save and
   records the session's model and provider beside the messages it appends, so
