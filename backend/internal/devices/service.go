@@ -1416,11 +1416,8 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 	s.forgetStoppedLocked(devices, listGen)
 	s.forgetRebootedLocked(devices, listGen)
 	device, err := s.pickLocked(devices, decision.Platform, req.Platform, req.DeviceID, id)
-	if err == nil && device.Physical && !IsViewer(ctx) {
-		held := s.leasePtrLocked(slot{session: id, platform: device.Platform})
-		if held == nil || deviceKey(held.Device) != deviceKey(device) {
-			err = phoneNotPicked(device)
-		}
+	if err == nil && s.needsPickLocked(ctx, id, device) {
+		err = phoneNotPicked(device)
 	}
 	var plan roomPlan
 	if err == nil {
@@ -1494,6 +1491,10 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 	if s.releasing[key] > 0 {
 		s.mu.Unlock()
 		return Lease{}, apierr.Conflict(codeDeviceInUse, booted.Name+" is being released by another session. Try again in a moment.", nil)
+	}
+	if s.needsPickLocked(ctx, id, booted) {
+		s.mu.Unlock()
+		return Lease{}, phoneNotPicked(booted)
 	}
 	previous, hadPrevious := s.leases[sl]
 	// Bound under s.mu, after the checks, like a reopen's rebind: the two
@@ -1684,6 +1685,16 @@ func (s *Service) confirmReopen(ctx context.Context, sl slot, existing Lease, de
 
 func agentControlFailed(device ports.DeviceInfo, err error) error {
 	return apierr.Unavailable("DEVICE_CONTROL_FAILED", "Could not set up the agent's command for "+device.Name+": "+err.Error())
+}
+
+// needsPickLocked reports whether an agent is opening a phone its session does
+// not hold. Callers hold s.mu.
+func (s *Service) needsPickLocked(ctx context.Context, id domain.SessionID, d ports.DeviceInfo) bool {
+	if !d.Physical || IsViewer(ctx) {
+		return false
+	}
+	held := s.leasePtrLocked(slot{session: id, platform: d.Platform})
+	return held == nil || deviceKey(held.Device) != deviceKey(d)
 }
 
 // phoneNotPicked refuses an agent a phone no person opened for its session: a

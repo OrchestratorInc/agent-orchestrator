@@ -22,9 +22,9 @@ not run setup yourself unless the user asked for device support.
    ```
 
    Reopening returns this session's existing device. Other sessions' devices
-   are never handed out. A connected Android phone opens only after the user
-   picked it in this session's Device tab: ask them, then run
-   `ao device open --platform android`. When none is free, AO makes one. See "A device of
+   are never handed out. You can open a connected Android phone only
+   after the user picked it for this session: ask them to pick it in the Device
+   tab, then run `ao device open --platform android`. When none is free, AO makes one. See "A device of
    your own" for `--own` and `--model`. To test on both platforms, open the other one too;
    see "Two devices" below.
 
