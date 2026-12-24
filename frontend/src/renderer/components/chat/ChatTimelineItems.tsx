@@ -1701,23 +1701,29 @@ export function formatTime(iso: string): string {
 	return Number.isNaN(parsed.getTime()) ? "" : timeFormatter.format(parsed);
 }
 
-const dayWords = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+const dayWordsByLanguage = new Map<string | undefined, Intl.RelativeTimeFormat>();
+function dayWords(language: string | undefined): Intl.RelativeTimeFormat {
+	let words = dayWordsByLanguage.get(language);
+	if (!words) dayWordsByLanguage.set(language, (words = new Intl.RelativeTimeFormat(language, { numeric: "auto" })));
+	return words;
+}
 
-/** The line above a message that opens a new stretch of a chat, in the reader's locale: "Today 4:12 pm", "Yesterday 9:30 am", "Dec 3, 9:30 am". */
+/** The line above a message that opens a new stretch of a chat: "Today 4:12 pm", "Yesterday 9:30 am", "Dec 3, 9:30 am". The day word is in `language` (the app's), the time in the reader's locale, as every chat time is. */
 export function formatDayStamp(iso: string, now = new Date(), language?: string): string {
 	const parsed = new Date(iso);
 	if (Number.isNaN(parsed.getTime())) return "";
 	const daysAgo = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()).getTime()) / 86_400_000);
 	if (daysAgo < 0 || daysAgo > 1) return (parsed.getFullYear() === now.getFullYear() ? dateTimeFormatter : yearDateTimeFormatter).format(parsed);
-	const day = (language ? new Intl.RelativeTimeFormat(language, { numeric: "auto" }) : dayWords).format(-daysAgo, "day");
+	const day = dayWords(language).format(-daysAgo, "day");
 	return `${day.charAt(0).toLocaleUpperCase(language)}${day.slice(1)} ${timeFormatter.format(parsed)}`;
 }
 
 /** The time over a message that opens a new group in a bubbles chat: after a quiet spell, or the first of a day (chatTimeStamps). */
 export function MessageTimeStamp({ createdAt, className }: { createdAt: string; className?: string }) {
+	const { i18n } = useTranslation();
 	return (
 		<time className={cn("block w-full pb-2 text-center text-xs tabular-nums text-muted-foreground", className)} dateTime={createdAt} data-message-time-stamp="">
-			{formatDayStamp(createdAt)}
+			{formatDayStamp(createdAt, undefined, i18n.language)}
 		</time>
 	);
 }
