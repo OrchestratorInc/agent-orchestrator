@@ -128,10 +128,10 @@ type Config struct {
 	// SessionMode maps AO's approval vocabulary onto this ACP agent's mode ids.
 	// Empty means "leave the provider/user default unchanged".
 	SessionMode func(ports.PermissionMode) string
-	// SessionModeForAgent picks the mode mapping from the handshake, for a
-	// harness whose ACP servers name their modes differently. It overrides
+	// SessionModeForAgent picks the mode mapping from the launch and handshake,
+	// for a harness whose modes depend on either. It overrides
 	// SessionMode when it returns a mapping.
-	SessionModeForAgent func(acpsdk.InitializeResponse) func(ports.PermissionMode) string
+	SessionModeForAgent func(LaunchConfig, acpsdk.InitializeResponse) func(ports.PermissionMode) string
 	// SuppressSessionModes drops the agent's mode surfaces from the
 	// config-option catalog: the legacy session-mode list and any
 	// mode-category config option. It is for agents whose modes are pure
@@ -705,7 +705,7 @@ func (d *Driver) sessionPolicy(
 		session := d.cfg.ReadOnly(cfg)
 		return func(ports.PermissionMode) string { return session.Mode }, d.cfg.SessionOptions, session.PermissionPolicy
 	}
-	modeFor, optionsFor := d.sessionMode(init), d.cfg.SessionOptions
+	modeFor, optionsFor := d.sessionMode(cfg, init), d.cfg.SessionOptions
 	if !d.asksForEdits(cfg) {
 		return modeFor, optionsFor, d.cfg.PermissionPolicy
 	}
@@ -1667,9 +1667,9 @@ func cloneCapabilities(in ports.ChatCapabilities) ports.ChatCapabilities {
 
 // sessionMode returns the binding's mode mapping for the agent that answered
 // the handshake.
-func (d *Driver) sessionMode(init acpsdk.InitializeResponse) func(ports.PermissionMode) string {
+func (d *Driver) sessionMode(cfg LaunchConfig, init acpsdk.InitializeResponse) func(ports.PermissionMode) string {
 	if d.cfg.SessionModeForAgent != nil {
-		if modeFor := d.cfg.SessionModeForAgent(init); modeFor != nil {
+		if modeFor := d.cfg.SessionModeForAgent(cfg, init); modeFor != nil {
 			return modeFor
 		}
 	}

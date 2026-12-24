@@ -32,7 +32,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/agentruntime"
 )
 
 const minimumNodeMajor = 22
@@ -213,9 +212,13 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 		OptionalDirectories: func(cfg acpdriver.LaunchConfig) []string {
 			return claudecode.SkillDirectories(cfg.DataDir, string(ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID)))
 		},
-		ServedModel:    aliases.servedModel,
-		SessionMeta:    claudeSessionMeta,
-		SessionMode:    claudeSessionMode,
+		ServedModel: aliases.servedModel,
+		SessionMeta: claudeSessionMeta,
+		SessionModeForAgent: func(cfg acpdriver.LaunchConfig, _ acpsdk.InitializeResponse) func(ports.PermissionMode) string {
+			return func(permission ports.PermissionMode) string {
+				return claudeSessionMode(claudecode.EffectivePermissions(permission, cfg.Env))
+			}
+		},
 		SessionOptions: claudeSessionOptions,
 		ValidateModel: func(ctx context.Context, _ acpdriver.LaunchConfig, model string) error {
 			return claudeValidateModel(ctx, plugin, model)
@@ -654,15 +657,8 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 
 const claudeAutoCompactWindowEnv = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 
-var refusesBypass = agentruntime.ClaudeRefusesBypass
-
 func claudeSessionMode(permission ports.PermissionMode) string {
-	permission = ports.NormalizePermissionMode(permission)
-	if permission == ports.PermissionModeBypassPermissions && refusesBypass() {
-		slog.Warn(agentruntime.ClaudeRootDowngradeNotice)
-		permission = ports.PermissionModeAcceptEdits
-	}
-	switch permission {
+	switch ports.NormalizePermissionMode(permission) {
 	case ports.PermissionModeAcceptEdits:
 		return "acceptEdits"
 	case ports.PermissionModeAuto:

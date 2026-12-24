@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -187,6 +188,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	if permissions == "" {
 		permissions = cfg.Config.Permissions
 	}
+	permissions = EffectivePermissions(permissions, cfg.Env)
 	nativeSessionID, err := p.freshLaunchNativeSessionID(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -206,6 +208,25 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		AllowedTools:     cfg.AllowedTools,
 		DisallowedTools:  cfg.DisallowedTools,
 	})
+}
+
+var geteuid = os.Geteuid
+
+// EffectivePermissions downgrades Full access to accept-edits where Claude Code
+// would refuse to start: as root, unless the process env (env over AO's own) has IS_SANDBOX=1.
+func EffectivePermissions(permissions ports.PermissionMode, env map[string]string) ports.PermissionMode {
+	if ports.NormalizePermissionMode(permissions) != ports.PermissionModeBypassPermissions || geteuid() != 0 {
+		return permissions
+	}
+	sandbox, ok := env["IS_SANDBOX"]
+	if !ok {
+		sandbox = os.Getenv("IS_SANDBOX")
+	}
+	if sandbox == "1" {
+		return permissions
+	}
+	slog.Warn("Full access is unavailable when the agent runs as root: Claude Code refuses bypassPermissions under root/sudo, so this session uses accept-edits instead.")
+	return ports.PermissionModeAcceptEdits
 }
 
 // claudeLaunchSettingsArgs passes a session's launch choices to Claude Code as
@@ -569,18 +590,19 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if err != nil {
 		return nil, false, err
 	}
+	permissions := EffectivePermissions(cfg.Permissions, cfg.Env)
 	return agentruntime.BuildRestoreCommand(agentruntime.RestoreConfig{
 		Harness:          agentruntime.HarnessClaudeCode,
 		Binary:           binary,
 		SessionID:        cfg.Session.ID,
 		Metadata:         cfg.Session.Metadata,
-		ProviderArgs:     claudeLaunchSettingsArgs(cfg.Config.Launch, agentruntime.PermissionPolicy(cfg.Permissions)),
+		ProviderArgs:     claudeLaunchSettingsArgs(cfg.Config.Launch, agentruntime.PermissionPolicy(permissions)),
 		Model:            cfg.Config.Model,
 		Effort:           cfg.Config.Effort,
 		Prompt:           cfg.Prompt,
 		SystemPrompt:     cfg.SystemPrompt,
 		SystemPromptFile: cfg.SystemPromptFile,
-		Permission:       agentruntime.PermissionPolicy(cfg.Permissions),
+		Permission:       agentruntime.PermissionPolicy(permissions),
 		AllowedTools:     cfg.AllowedTools,
 		DisallowedTools:  cfg.DisallowedTools,
 	})

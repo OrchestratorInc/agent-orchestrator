@@ -4,7 +4,6 @@ package agentruntime
 
 import (
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -183,31 +182,9 @@ func PermissionPolicyForMode(mode SessionMode) PermissionPolicy {
 	}
 }
 
-var geteuid = os.Geteuid
-
-// ClaudeRefusesBypass reports whether Claude Code exits instead of bypassing
-// permissions: it does as root, unless IS_SANDBOX=1 vouches for the host.
-func ClaudeRefusesBypass() bool { return geteuid() == 0 && os.Getenv("IS_SANDBOX") != "1" }
-
-// ClaudeRootDowngradeNotice is logged when Full access becomes accept-edits.
-const ClaudeRootDowngradeNotice = "Full access is unavailable when the agent runs as root: Claude Code refuses bypassPermissions under root/sudo, so this session uses accept-edits instead."
-
-// ClaudeEffectivePolicy downgrades Full access to accept-edits under root.
-func ClaudeEffectivePolicy(policy PermissionPolicy) (effective PermissionPolicy, downgraded bool) {
-	normalized := NormalizePermissionPolicy(policy)
-	if normalized == PermissionBypassPermissions && ClaudeRefusesBypass() {
-		return PermissionAcceptEdits, true
-	}
-	return normalized, false
-}
-
 // ClaudePermissionArgs maps AO policy onto Claude Code flags.
 func ClaudePermissionArgs(policy PermissionPolicy) []string {
-	policy, downgraded := ClaudeEffectivePolicy(policy)
-	if downgraded {
-		slog.Warn(ClaudeRootDowngradeNotice)
-	}
-	switch policy {
+	switch NormalizePermissionPolicy(policy) {
 	case PermissionAcceptEdits:
 		return []string{"--permission-mode", "acceptEdits"}
 	case PermissionAuto:

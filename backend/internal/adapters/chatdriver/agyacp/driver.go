@@ -141,10 +141,12 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 			}
 			return acpdriver.Launch{Command: target.path, Args: launchArgs(runtime.GOOS), Env: env}, nil
 		},
-		ValidateInitialize:  validateInitialize,
-		AfterInitialize:     afterInitialize(newAuthBootstrap(agy.GeminiHome, cliSignedIn(resolve.agyCLI))),
-		SessionMode:         sessionMode,
-		SessionModeForAgent: sessionModeForAgent,
+		ValidateInitialize: validateInitialize,
+		AfterInitialize:    afterInitialize(newAuthBootstrap(agy.GeminiHome, cliSignedIn(resolve.agyCLI))),
+		SessionMode:        sessionMode,
+		SessionModeForAgent: func(_ acpdriver.LaunchConfig, init acpsdk.InitializeResponse) func(ports.PermissionMode) string {
+			return sessionModeForAgent(init)
+		},
 		OptionalDirectories: func(cfg acpdriver.LaunchConfig) []string {
 			if cfg.DisableTools {
 				return nil
