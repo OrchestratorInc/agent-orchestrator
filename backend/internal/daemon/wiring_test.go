@@ -18,7 +18,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/freebuff"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/runtimeselect"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/tmux"
 	telemetryadapter "github.com/aoagents/agent-orchestrator/backend/internal/adapters/telemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
@@ -88,7 +87,6 @@ func TestInstalledAgentHarnessMapsManagedHarnessInstalls(t *testing.T) {
 		{target: systeminstall.TargetKiro, harness: "kiro", ok: true},
 		{target: systeminstall.TargetPi, harness: "pi", ok: true},
 		{target: systeminstall.TargetVibe, harness: "vibe", ok: true},
-		{target: systeminstall.TargetTmux},
 		{target: systeminstall.TargetGH},
 	} {
 		got, ok := installedAgentHarness(test.target)
@@ -374,7 +372,7 @@ func TestWiring_StartSessionBuildsSessionService(t *testing.T) {
 	lcm := lifecycle.New(store, nil)
 	cfg := config.Config{DataDir: t.TempDir()}
 
-	rt := runtimeselect.New(nil, cfg.RunFilePath)
+	rt := runtimeselect.New(cfg.RunFilePath)
 	messenger := newSessionMessenger(store, rt, log)
 	agents, err := buildAgentResolver(config.DefaultAgent, log)
 	if err != nil {
@@ -406,8 +404,6 @@ func TestWiring_StartSessionSpawnsScratchWithoutGitRepo(t *testing.T) {
 	binDir := t.TempDir()
 	writeFakeExecutable(t, filepath.Join(binDir, "claude"))
 	writeFakeExecutable(t, filepath.Join(binDir, "claude.cmd"))
-	writeFakeExecutable(t, filepath.Join(binDir, "tmux"))
-	writeFakeExecutable(t, filepath.Join(binDir, "tmux.cmd"))
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	homeDir := t.TempDir()
@@ -492,7 +488,7 @@ func TestStartSession_SpawnDoesNotPanicWhenNoTrackerToken(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	lcm := lifecycle.New(store, nil)
 	cfg := config.Config{DataDir: t.TempDir()}
-	rt := runtimeselect.New(nil, cfg.RunFilePath)
+	rt := runtimeselect.New(cfg.RunFilePath)
 	messenger := newSessionMessenger(store, rt, log)
 	agents, agentsErr := buildAgentResolver(config.DefaultAgent, log)
 	if agentsErr != nil {
@@ -526,7 +522,7 @@ func TestStartTrackerIntake_RunsEvenWithoutEnabledProjects(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	lcm := lifecycle.New(store, nil)
 	cfg := config.Config{DataDir: t.TempDir()}
-	rt := runtimeselect.New(nil, cfg.RunFilePath)
+	rt := runtimeselect.New(cfg.RunFilePath)
 	messenger := newSessionMessenger(store, rt, log)
 	agents, agentsErr := buildAgentResolver(config.DefaultAgent, log)
 	if agentsErr != nil {
@@ -797,7 +793,7 @@ func TestWiring_StartLifecycleThreadsMessengerIntoLCM(t *testing.T) {
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	messenger := &captureMessenger{}
-	stack := startLifecycle(ctx, t.TempDir(), store, tmux.New(tmux.Options{}), messenger, nil, nil, nil, nil, log, nil)
+	stack := startLifecycle(ctx, t.TempDir(), store, runtimeselect.New(filepath.Join(t.TempDir(), "running.json")), messenger, nil, nil, nil, nil, log, nil)
 	t.Cleanup(stack.Stop)
 	t.Cleanup(cancel)
 
@@ -853,7 +849,7 @@ func TestWiring_FreebuffLifecycleNudgeUsesOneNativePaste(t *testing.T) {
 	raw := &captureMessenger{}
 	routed := newModeAwareMessenger()
 	semantic := &captureMessenger{target: routed}
-	stack := startLifecycle(ctx, t.TempDir(), store, tmux.New(tmux.Options{}), semantic, nil, nil, nil, agents, log, nil)
+	stack := startLifecycle(ctx, t.TempDir(), store, runtimeselect.New(filepath.Join(t.TempDir(), "running.json")), semantic, nil, nil, nil, agents, log, nil)
 	t.Cleanup(stack.Stop)
 	t.Cleanup(cancel)
 	mgr := sessionmanager.New(sessionmanager.Deps{
@@ -937,7 +933,7 @@ func TestWiring_MergeConflictNudgeReArmsAfterConflictClears(t *testing.T) {
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	messenger := &captureMessenger{}
-	stack := startLifecycle(ctx, t.TempDir(), store, tmux.New(tmux.Options{}), messenger, nil, nil, nil, nil, log, nil)
+	stack := startLifecycle(ctx, t.TempDir(), store, runtimeselect.New(filepath.Join(t.TempDir(), "running.json")), messenger, nil, nil, nil, nil, log, nil)
 	t.Cleanup(stack.Stop)
 	t.Cleanup(cancel)
 
@@ -1246,10 +1242,6 @@ func (r *selectableRuntime) ProcessRootPIDs(context.Context, ports.RuntimeHandle
 
 func (r *selectableRuntime) GetOutput(context.Context, ports.RuntimeHandle, int) (string, error) {
 	return "", nil
-}
-
-func (r *selectableRuntime) ServerPID(context.Context) (int, bool) {
-	return 0, false
 }
 
 func (r *selectableRuntime) IsAlive(context.Context, ports.RuntimeHandle) (bool, error) {
