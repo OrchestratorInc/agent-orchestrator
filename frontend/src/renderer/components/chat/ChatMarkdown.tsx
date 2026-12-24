@@ -69,7 +69,7 @@ import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/rema
 import { remarkHtmlBreaks } from "../../lib/remark-html-breaks";
 import { useUiStore } from "../../stores/ui-store";
 import { isAppLink } from "../../lib/app-links";
-import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, isWebSessionLink, parseSessionLink, remarkSessionLinks, sessionArtifactPath, sessionLinkForWebLink } from "../../lib/session-links";
+import { artifactLinkForPath, artifactLinkForTarget, hasArtifactDirectorySegment, isAoLink, isSessionLink, isWebSessionLink, parseSessionLink, remarkSessionLinks, sessionArtifactPath, sessionLinkForWebLink } from "../../lib/session-links";
 import { useSessionLinkSource } from "../../lib/use-session-link-navigation";
 import type { WorkspaceSummary } from "../../types/workspace";
 import {
@@ -964,55 +964,6 @@ function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
 	}
 	return <ChatImage src={src} alt={alt} />;
 }
-
-const ORIGIN_PREVIEW_ELEMENTS = ["a", "br", "code", "del", "em", "img", "strong"];
-const ORIGIN_PREVIEW_COMPONENTS: Components = {
-	a: ({ href, children }) => href && isAoLink(href)
-		? <MarkdownLink href={href}>{children}</MarkdownLink>
-		: <>{children}</>,
-	img: ({ alt }) => <span className="text-muted-foreground">{alt}</span>,
-	code: ({ children }) => <code className="font-mono text-[0.95em] text-markdown-code [overflow-wrap:anywhere]">{children}</code>,
-};
-
-/**
- * A collapsed cross-boundary report preview. Inline formatting and canonical
- * session links remain useful, while block UI, external links, and remote image
- * fetches stay inert until the reader expands the report.
- */
-export const OriginPreviewMarkdown = memo(function OriginPreviewMarkdown({ text }: { text: string }) {
-	return (
-		<div className="chat-md whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
-			<Markdown
-				allowedElements={ORIGIN_PREVIEW_ELEMENTS}
-				unwrapDisallowed
-				remarkPlugins={PLUGINS}
-				components={ORIGIN_PREVIEW_COMPONENTS}
-				urlTransform={chatUrlTransform}
-			>
-				{text}
-			</Markdown>
-		</div>
-	);
-});
-
-/** Linkify canonical session URLs without interpreting any surrounding text as Markdown. */
-export const SessionLinkedText = memo(function SessionLinkedText({ text }: { text: string }) {
-	const links = findSessionLinks(text);
-	if (links.length === 0) return text;
-	const content: ReactNode[] = [];
-	let cursor = 0;
-	for (const link of links) {
-		if (link.start > cursor) content.push(text.slice(cursor, link.start));
-		content.push(
-			<MarkdownLink key={`${link.start}:${link.text}`} href={link.text}>
-				{link.text}
-			</MarkdownLink>,
-		);
-		cursor = link.end;
-	}
-	if (cursor < text.length) content.push(text.slice(cursor));
-	return <>{content}</>;
-});
 
 /**
  * A mermaid fence, with host-local links blocked on remote hosts.

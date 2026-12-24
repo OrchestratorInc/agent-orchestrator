@@ -552,9 +552,6 @@ export interface McpToolDetail {
 	progressTruncated?: boolean;
 }
 
-/** How much of a risk the provider judged an action to be. */
-export type ReviewRiskLevel = "low" | "medium" | "high" | "critical";
-
 /**
  * A decision the provider made on the user's behalf.
  *
@@ -1224,16 +1221,6 @@ export interface ConversationBranchMaterialization {
  */
 export function can(snapshot: ConversationSnapshot, capability: string): boolean {
 	return (snapshot.capabilities ?? []).includes(capability);
-}
-
-/**
- * Which model actually produced the answers.
- *
- * The reroute wins over the selection, because it is a correction to a claim the
- * selection already made.
- */
-export function answeringModel(snapshot: ConversationSnapshot): string | undefined {
-	return snapshot.modelReroute?.toModel ?? snapshot.settings.model;
 }
 
 /** Tool servers that will not answer, so the agent silently lacks their tools. */

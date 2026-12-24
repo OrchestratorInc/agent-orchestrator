@@ -2178,8 +2178,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 	};
 }
 
-export type TaskLaunch = ReturnType<typeof useTaskLaunch>;
-
 /** Installed, with a sign-in that works, is not needed, or has credentials not yet verified. */
 function startsLocally(agent: AgentInfo): boolean {
 	return agent.installation.state === "installed" && (isReadyAgent(agent) || agent.authentication.state === "configured");
