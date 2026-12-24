@@ -3948,6 +3948,9 @@ type MobileStatusResponse struct {
 	// this machine while another account holds the token lists a credential
 	// the machine no longer accepts, so its devices see the machine offline.
 	AccountOwner string `json:"accountOwner,omitempty"`
+	// ProjectSync means this computer keeps its linked projects in step
+	// with that account while remote access is off too.
+	ProjectSync bool `json:"projectSync,omitempty"`
 	// AccountLinkRefused means AO Cloud refused the machine's last address
 	// publish under its current account token: no account lists the link, or
 	// AO Cloud does not accept its credential. Either way the account's
@@ -6062,12 +6065,14 @@ type MovePreviewResponse struct {
 	Withheld      []string           `json:"withheld,omitempty" description:"Secret environment files (.env, .env.<name>, not .env.example) with changes the move leaves out. They stay on this computer and never reach origin or Orchestrator Cloud."`
 	Transcript    MoveTranscriptInfo `json:"transcript"`
 	// Artifacts are outside the worktree, so a move carries none of them.
-	Artifacts *domain.ArtifactTotals `json:"artifacts,omitempty" description:"The session's artifact files, which stay on this computer. Absent when they cannot be read."`
+	Artifacts        *domain.ArtifactTotals `json:"artifacts,omitempty" description:"The session's artifact files, which stay on this computer. Absent when they cannot be read."`
+	ConversationOnly bool                   `json:"conversationOnly,omitempty" description:"The session is an orchestrator: only its conversation moves, so branch is empty and nothing is pushed."`
 }
 
-// MovePreviewQuery asks about a session of several repositories.
+// MovePreviewQuery asks about a session of several repositories, or an orchestrator.
 type MovePreviewQuery struct {
-	Repositories bool `query:"repositories,omitempty" description:"True when the caller carries every repository of the session. Without it a session of several is refused with MOVE_UNSUPPORTED_PROJECT."`
+	Repositories     bool `query:"repositories,omitempty" description:"True when the caller carries every repository of the session. Without it a session of several is refused with MOVE_UNSUPPORTED_PROJECT."`
+	ConversationOnly bool `query:"conversationOnly,omitempty" description:"True when the caller moves an orchestrator, whose conversation is all that moves. Without it an orchestrator is refused with MOVE_UNSUPPORTED_SESSION."`
 }
 
 // MovePreviewRepo is one repository a move of several would carry.
@@ -6119,6 +6124,9 @@ type MoveExportRequest struct {
 	// Orchestrator Cloud too, so the handoff note does not say they stay here.
 	ArtifactsCopied bool `json:"artifactsCopied,omitempty"`
 	Repositories    bool `json:"repositories,omitempty"`
+	// ConversationOnly is required for an orchestrator: only its conversation
+	// moves, and nothing is captured or pushed.
+	ConversationOnly bool `json:"conversationOnly,omitempty"`
 }
 
 // MoveArtifactsResponse lists a session's artifact files for a move.
@@ -6142,6 +6150,8 @@ type MoveExportResponse struct {
 	Changes     int                     `json:"changes"`
 	Submodules  []string                `json:"submodules,omitempty"`
 	Artifacts   *domain.ArtifactTotals  `json:"artifacts,omitempty" description:"The session's artifact files, which stay on this computer. Absent when they cannot be read."`
+	// ConversationOnly says the manifest has no repository, branch or tip.
+	ConversationOnly bool `json:"conversationOnly,omitempty"`
 }
 
 // MoveImportRequest starts a session AO Cloud pushed in one of this machine's
@@ -6158,6 +6168,8 @@ type MoveImportRequest struct {
 	// Artifacts are the session's artifact files, which the app downloaded to
 	// this move's folder in the data directory first.
 	Artifacts []MoveImportArtifact `json:"artifacts,omitempty"`
+	Kind      domain.SessionKind   `json:"kind,omitempty" enum:"worker,orchestrator" description:"orchestrator starts the project's orchestrator with the conversation; its manifest needs no repository, branch or tip. Default worker."`
+	Workers   []string             `json:"workers,omitempty" description:"The orchestrator's running workers in Orchestrator Cloud. They report to it here from now on."`
 }
 
 // MoveImportArtifact is an artifact file that moved here with its session.

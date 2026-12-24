@@ -2,6 +2,7 @@ package linkedproject
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -51,8 +52,8 @@ func (s *Service) ReportFetched(ctx context.Context, session domain.SessionRecor
 		return false, nil
 	}
 	sent, ok := (*all)[session.ProjectID][string(session.ID)]
-	if !ok || sent.id != report || place == domain.PlaceCloud {
-		return ok && sent.id == report, nil
+	if has := ok && strings.TrimSuffix(sent.id, unheardSuffix) == report; !has || place == domain.PlaceCloud {
+		return has, nil
 	}
 	links, err := s.d.Store.ProjectLinks(ctx)
 	if err != nil {

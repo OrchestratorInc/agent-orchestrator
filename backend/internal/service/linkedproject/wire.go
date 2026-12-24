@@ -12,8 +12,11 @@ import (
 // credential.
 type ControlPlane interface {
 	// Account identifies the account link the credential belongs to, empty when
-	// there is none. ready is false while remote access is off.
+	// there is none. ready is false while the computer is not connected.
 	Account() (link string, ready bool)
+	// Connected says that the app connected this computer for its projects. It
+	// does so only where AO Cloud links them.
+	Connected() bool
 	Sync(ctx context.Context, in SyncInput) (SyncAnswer, error)
 	Send(ctx context.Context, in MessageInput) (MessageReceipt, error)
 }

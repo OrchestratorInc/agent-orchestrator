@@ -184,7 +184,7 @@ func (s *Store) EnsureProjectOrchestratorID(ctx context.Context, id string) (str
 
 // SetProjectIdentity updates the identity and its objective schedules, against
 // the config stored at the time of the write, and bumps its identity revision
-// when the name, objective, its rules or PR watch changed. Turning PR Watch off or changing the objective cancels the
+// when the name, objective, its rules, PR watch or where its workers run changed. Turning PR Watch off or changing the objective cancels the
 // orchestrator's open PR watches.
 func (s *Store) SetProjectIdentity(ctx context.Context, id string, identity domain.OrchestratorIdentity, morningBrief *bool) (bool, error) {
 	s.writeMu.Lock()
@@ -223,7 +223,7 @@ func (s *Store) SetProjectIdentity(ctx context.Context, id string, identity doma
 			// of the old one.
 			_, err = q.CancelOpenOrchestratorPRWatchesByProject(ctx, gen.CancelOpenOrchestratorPRWatchesByProjectParams{ClosedAt: nullTime(now.UTC()), ProjectID: id})
 		}
-		if err != nil || !updated || (before.Name == identity.Name && before.Objective == identity.Objective && before.ObjectiveRules == identity.ObjectiveRules && before.PRWatch == identity.PRWatch && before.PRWatchLimit == identity.PRWatchLimit) {
+		if err != nil || !updated || (before.Name == identity.Name && before.Objective == identity.Objective && before.ObjectiveRules == identity.ObjectiveRules && before.PRWatch == identity.PRWatch && before.PRWatchLimit == identity.PRWatchLimit && before.WorkersRunOn == identity.WorkersRunOn) {
 			return err
 		}
 		_, err = q.BumpProjectIdentityRevision(ctx, domain.ProjectID(id))

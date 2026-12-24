@@ -91,6 +91,7 @@ import (
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/cloudsuggest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/cloudworker"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/codexplugins"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/connectors"
@@ -1180,6 +1181,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	followUpSvc.OnCreated(healthLoop.Poke)
 	followUpSvc.SetLinkedProjects(linkedProjects)
 	sessionSvc.SetMoveParents(linkedProjects)
+	projectSvc.SetOtherPlaces(linkedProjects.Offered)
 	sessMgr.SetLinkedProjects(linkedProjects)
 	healthLoop.SetLinkedProjects(linkedProjects)
 	healthLoop.SetRoutineWorkers(routineWorkers{sessions: sessionSvc})
@@ -1203,6 +1205,16 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	healthLoop.AddAnyModeTickHook(orchestratorevent.NewSilentElsewhere(store, linkedProjects, reportCoordinator.Exclusive))
 	healthLoop.AddAnyModeTickHook(orchestratorevent.NewTakeOver(store, linkedProjects, reportCoordinator.Exclusive, orchestratorEvents.ReportCreated))
 	linkedProjects.OnCards(healthLoop.Poke)
+	orchestratorStates := orchestratorevent.NewStates(orchestratorevent.StateDeps{
+		Store: store, Mode: settingsSvc.OrchestratorMode, WatchesPRs: followUpSvc.WatchesPRs,
+		ZoneName: func(ctx context.Context) string { return sessionmanager.MachineZoneName(ctx, cfg.DataDir) },
+		Changed: func(ctx context.Context, project domain.ProjectID) {
+			healthLoop.Poke()
+			if err := sessMgr.WriteProjectFiles(ctx, project); err != nil {
+				log.Warn("orchestrator state: rewrite the project's files", "project", project, "err", err)
+			}
+		},
+	})
 	healthDone := healthLoop.Start(ctx)
 	unsubscribeLinkedProjects := cdcPipe.Broadcaster.Subscribe(linkedProjects.Observe)
 	linkedProjectsDone := linkedProjects.Start(ctx, sessionsReconciled)
@@ -1759,6 +1771,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Reports:            reportSvc,
 		FollowUps:          followUpSvc,
 		Routines:           orchestratorevent.NewRoutineStatuses(store, nil, nil),
+		OrchestratorState:  orchestratorStates,
 		NotificationStream: notificationHub,
 		Push:               pushRegistry,
 		Webhook:            webhooks,
@@ -1853,6 +1866,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		BrowserChrome:            browserChrome,
 		Panes:                    paneBroker,
 		CloudSuggestions:         cloudsuggest.NewBroker(),
+		CloudWorkers:             cloudworker.NewBroker(),
 		LinkPreview:              linkpreviewsvc.New(nil),
 		PRPreview:                prPreview,
 		SessionSearch:            sessionSearchSvc,

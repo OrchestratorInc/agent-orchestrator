@@ -176,6 +176,14 @@ func (linkedMoves) OrchestratorOf(_ context.Context, _ domain.ProjectID, parent 
 	return &domain.RemoteSession{SessionCard: domain.SessionCard{ID: parent.SessionID, Place: parent.Place}, PlaceName: "MacBook A"}, nil
 }
 
+func (linkedMoves) OrchestratorNow(_ context.Context, _ domain.ProjectID, move domain.SessionMove) (*domain.SessionRef, error) {
+	return &domain.SessionRef{Place: domain.PlaceCloud, SessionID: move.SessionID}, nil
+}
+
+func (linkedMoves) StartedElsewhere(context.Context, domain.ProjectID, domain.SessionRef) error {
+	return nil
+}
+
 // promptCommander keeps what a moved session is told.
 type promptCommander struct {
 	*receivingCommander

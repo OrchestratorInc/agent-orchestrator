@@ -49,6 +49,10 @@ sql:
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
               type: "ProjectID"
+          - column: "workers_elsewhere.project_id"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "ProjectID"
           - column: "project_messages.result"
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"

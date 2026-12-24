@@ -21,6 +21,16 @@ type LinkedProjectService interface {
 	Suggest(ctx context.Context, id string, refused error) error
 	Running(ctx context.Context, project domain.ProjectID) (int, error)
 	Nudge()
+	// Offered says that projects of this computer can run in other places too.
+	Offered(ctx context.Context) bool
+	// StartedElsewhere records a session in another place that was started for the project's orchestrator here.
+	StartedElsewhere(ctx context.Context, project domain.ProjectID, session domain.SessionRef) error
+}
+
+// WorkerElsewhereRequest names a session in another place.
+type WorkerElsewhereRequest struct {
+	Place     string `json:"place" minLength:"1" maxLength:"200" description:"cloud, or a computer's hostId."`
+	SessionID string `json:"sessionId" minLength:"1" maxLength:"200"`
 }
 
 // LinkedProjectsQuery is the query of GET /api/v1/linked-projects.
@@ -30,12 +40,18 @@ type LinkedProjectsQuery struct {
 
 // LinkedProjectsResponse is the body of GET /api/v1/linked-projects.
 type LinkedProjectsResponse struct {
-	HostID   string                  `json:"hostId" description:"This computer's place."`
-	Projects []linkedproject.Project `json:"projects"`
+	HostID    string                  `json:"hostId" description:"This computer's place."`
+	Available bool                    `json:"available,omitempty" description:"Projects of this computer can run in other places too: it is connected to Orchestrator Cloud, which offers it."`
+	Projects  []linkedproject.Project `json:"projects"`
+}
+
+// LinkedProjectParam names a project of this computer.
+type LinkedProjectParam struct {
+	ProjectID string `path:"projectId"`
 }
 
 // LinkedProjectsController serves projects linked to AO Cloud. No route links
-// one: the person does that in AO Cloud, and this computer follows it.
+// one: that happens in AO Cloud, and this computer follows it.
 type LinkedProjectsController struct {
 	Svc    LinkedProjectService
 	HostID string
@@ -45,6 +61,24 @@ type LinkedProjectsController struct {
 func (c *LinkedProjectsController) Register(r chi.Router) {
 	r.Get("/linked-projects", c.list)
 	r.Post("/projects/sync-nudge", c.nudge)
+	r.Post("/linked-projects/{projectId}/workers", c.startedElsewhere)
+}
+
+func (c *LinkedProjectsController) startedElsewhere(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/linked-projects/{projectId}/workers")
+		return
+	}
+	var in WorkerElsewhereRequest
+	if err := decodeJSON(r, &in); err != nil {
+		writeInvalidJSON(w, r)
+		return
+	}
+	if err := c.Svc.StartedElsewhere(r.Context(), domain.ProjectID(chi.URLParam(r, "projectId")), domain.SessionRef{Place: in.Place, SessionID: in.SessionID}); err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (c *LinkedProjectsController) list(w http.ResponseWriter, r *http.Request) {
@@ -57,7 +91,7 @@ func (c *LinkedProjectsController) list(w http.ResponseWriter, r *http.Request) 
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, LinkedProjectsResponse{HostID: c.HostID, Projects: projects})
+	envelope.WriteJSON(w, http.StatusOK, LinkedProjectsResponse{HostID: c.HostID, Available: c.Svc.Offered(r.Context()), Projects: projects})
 }
 
 func (c *LinkedProjectsController) nudge(w http.ResponseWriter, r *http.Request) {

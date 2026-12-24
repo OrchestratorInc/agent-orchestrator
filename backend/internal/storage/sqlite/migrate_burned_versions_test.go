@@ -380,6 +380,7 @@ var shippedMigrations = map[int64]string{
 	20261223200912406: "20261223200912406_linked_projects.sql",
 	20261224060000000: "20261224060000000_allow_freebuff_harness.sql",
 	20261224100449762: "20261224100449762_switch_continue_outcomes.sql",
+	20261224204912387: "20261224204912387_workers_elsewhere.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

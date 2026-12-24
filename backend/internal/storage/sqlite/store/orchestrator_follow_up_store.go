@@ -18,10 +18,15 @@ func (s *Store) CreateOrchestratorFollowUp(ctx context.Context, f domain.Orchest
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	return createFollowUp(ctx, s.qw, f)
+}
+
+// createFollowUp inserts a validated follow-up. The caller holds the write lock.
+func createFollowUp(ctx context.Context, q *gen.Queries, f domain.OrchestratorFollowUp) (domain.OrchestratorFollowUp, error) {
 	// Serialize admission and insertion with all other writes to the watch list. Count every open watch, including one
 	// that matched but is not delivered yet and one in an archived orchestrator, so no limit can be passed later.
 	if f.TargetKind == domain.FollowUpTargetPR {
-		open, err := s.qw.ListAllOpenOrchestratorPRWatches(ctx)
+		open, err := q.ListAllOpenOrchestratorPRWatches(ctx)
 		if err != nil {
 			return domain.OrchestratorFollowUp{}, err
 		}
@@ -43,7 +48,7 @@ func (s *Store) CreateOrchestratorFollowUp(ctx context.Context, f domain.Orchest
 		}
 		if !mine[ref.Key()] {
 			limit := domain.DefaultPRWatchLimit
-			if project, err := s.qw.GetProject(ctx, f.ProjectID); err == nil {
+			if project, err := q.GetProject(ctx, f.ProjectID); err == nil {
 				if identity := projectRowFromGen(project).Config.Identity; identity != nil {
 					limit = identity.PRWatchMax()
 				}
@@ -55,12 +60,12 @@ func (s *Store) CreateOrchestratorFollowUp(ctx context.Context, f domain.Orchest
 			}
 		}
 	}
-	row, err := s.qw.CreateOrchestratorFollowUp(ctx, gen.CreateOrchestratorFollowUpParams{
+	row, err := q.CreateOrchestratorFollowUp(ctx, gen.CreateOrchestratorFollowUpParams{
 		ID: f.ID, ProjectID: string(f.ProjectID), Kind: string(f.Kind), TargetSessionID: string(f.TargetSessionID),
 		DueAt: nullTime(f.DueAt.UTC()), MatchState: f.MatchState, Instruction: f.Instruction,
 		CreatedBySessionID: string(f.CreatedBySessionID), CreatedAt: f.CreatedAt.UTC(),
 		TargetKind: string(f.TargetKind), MatchEvent: string(f.MatchEvent), FireMode: string(f.FireMode),
-		PRSeen: f.PRSeen, RelatedRef: f.RelatedRef, MaxAttempts: int64(f.MaxAttempts),
+		PRSeen: f.PRSeen, RelatedRef: f.RelatedRef, MaxAttempts: int64(f.MaxAttempts), Attempts: int64(f.Attempts),
 	})
 	if err != nil {
 		return domain.OrchestratorFollowUp{}, errors.Errorf("create follow-up %s: %w", f.ID, err)

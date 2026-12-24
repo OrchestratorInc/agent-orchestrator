@@ -241,6 +241,11 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersCloudAdviceResponse":                       "CloudAdviceResponse",
 	"ControllersCloudSuggestionRequestsResponse":           "CloudSuggestionRequestsResponse",
 	"ControllersCloudSuggestionOutcomeRequest":             "CloudSuggestionOutcomeRequest",
+	"ControllersStartCloudWorkerRequest":                   "StartCloudWorkerRequest",
+	"ControllersStartCloudWorkerResponse":                  "StartCloudWorkerResponse",
+	"ControllersCloudWorkerRequest":                        "CloudWorkerRequest",
+	"ControllersCloudWorkerRequestsResponse":               "CloudWorkerRequestsResponse",
+	"ControllersCloudWorkerResultRequest":                  "CloudWorkerResultRequest",
 	"ControllersUpdateSessionInterfaceRequest":             "UpdateSessionInterfaceRequest",
 	"ControllersUpdateChatHibernationRequest":              "UpdateChatHibernationRequest",
 	"ControllersUpdateVersionRefreshRequest":               "UpdateVersionRefreshRequest",
@@ -770,6 +775,17 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersReportOutputRequest":              "ReportOutputRequest",
 	"ControllersCreateReportResponse":             "CreateReportResponse",
 	"ControllersLinkedProjectsResponse":           "LinkedProjectsResponse",
+	"ControllersConnectProjectsRequest":           "ConnectProjectsRequest",
+	"ControllersConnectProjectsResponse":          "ConnectProjectsResponse",
+	"ControllersWorkerElsewhereRequest":           "WorkerElsewhereRequest",
+	"ControllersOrchestratorStateResponse":        "OrchestratorStateResponse",
+	"ControllersReplaceOrchestratorStateRequest":  "ReplaceOrchestratorStateRequest",
+	"DomainOrchestratorState":                     "OrchestratorState",
+	"DomainCarriedDigest":                         "CarriedDigest",
+	"DomainCarriedRoutine":                        "CarriedRoutine",
+	"DomainCarriedFollowUp":                       "CarriedFollowUp",
+	"DomainCarriedSettings":                       "CarriedSettings",
+	"SessionOrchestratorElsewhere":                "OrchestratorElsewhere",
 	"DomainSessionCard":                           "SessionCard",
 	"DomainSessionCardPullRequest":                "SessionCardPullRequest",
 	"DomainSessionCardReport":                     "SessionCardReport",
@@ -1180,6 +1196,7 @@ func operations() []operation {
 	ops = append(ops, deviceOperations()...)
 	ops = append(ops, paneOperations()...)
 	ops = append(ops, cloudSuggestionOperations()...)
+	ops = append(ops, cloudWorkerOperations()...)
 	ops = append(ops, shellTerminalOperations()...)
 	ops = append(ops, repoSetupOperations()...)
 	ops = append(ops, connectorOperations()...)
@@ -1859,6 +1876,52 @@ func cloudSuggestionOperations() []operation {
 			reqBody:    controllers.CloudSuggestionOutcomeRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.CloudSuggestionRequestView{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+	}
+}
+
+// cloudWorkerOperations start workers in Orchestrator Cloud for agents: the
+// desktop app, which is signed in there, reads the requests and answers them.
+func cloudWorkerOperations() []operation {
+	return []operation{
+		{
+			method: http.MethodPost, path: "/api/v1/desktop/cloud-workers/sessions/{sessionId}/requests", id: "startCloudWorker", tag: "sessions",
+			summary:    "Have the desktop app start a worker in Orchestrator Cloud for this session, and wait up to 120 seconds for its answer",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.BrowserCapabilityHeader{}},
+			reqBody:    controllers.StartCloudWorkerRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.StartCloudWorkerResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusTooManyRequests, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+				{http.StatusGatewayTimeout, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/desktop/cloud-workers/requests", id: "listCloudWorkerRequests", tag: "sessions",
+			summary:    "The workers that wait for the desktop app to start them in Orchestrator Cloud; with waitSeconds a long poll",
+			pathParams: []any{controllers.CloudWorkerRequestsQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.CloudWorkerRequestsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/desktop/cloud-workers/requests/{requestId}/result", id: "answerCloudWorkerRequest", tag: "sessions",
+			summary:    "Record the worker the desktop app started in Orchestrator Cloud, or why it started none; the first result stays",
+			pathParams: []any{controllers.CloudWorkerRequestIDParam{}},
+			reqBody:    controllers.CloudWorkerResultRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
@@ -4079,6 +4142,19 @@ func mobileOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/linked-projects/connect", id: "connectLinkedProjects", tag: "projects",
+			summary: "Give the person's account the credential that keeps linked projects in step, with remote access on or off",
+			reqBody: controllers.ConnectProjectsRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ConnectProjectsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPost, path: "/api/v1/remote-host/devices", id: "pairRemoteHostDevice", tag: "mobile",
 			summary:         "Exchange a one-time pairing code, or the pairing password, for this device's own token",
 			reqBody:         controllers.PairDeviceRequest{},
@@ -4728,6 +4804,42 @@ func linkedProjectOperations() []operation {
 		summary: "Ask AO Cloud now for changes to linked projects",
 		resps: []respUnit{
 			{http.StatusAccepted, nil},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		},
+	}, {
+		method: http.MethodPost, path: "/api/v1/linked-projects/{projectId}/workers", id: "recordWorkerElsewhere", tag: "projects",
+		summary:    "Record a session in another place that was started for this project's orchestrator here, so that it reports here",
+		pathParams: []any{controllers.LinkedProjectParam{}},
+		reqBody:    controllers.WorkerElsewhereRequest{},
+		resps: []respUnit{
+			{http.StatusNoContent, nil},
+			{http.StatusBadRequest, envelope.APIError{}},
+			{http.StatusNotFound, envelope.APIError{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		},
+	}, {
+		method: http.MethodGet, path: "/api/v1/projects/{id}/orchestrator/state", id: "getOrchestratorState", tag: "projects",
+		summary:    "Read the routines, follow-ups and settings an orchestrator takes along when it moves",
+		pathParams: []any{controllers.ProjectIDParam{}},
+		resps: []respUnit{
+			{http.StatusOK, controllers.OrchestratorStateResponse{}},
+			{http.StatusNotFound, envelope.APIError{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		},
+	}, {
+		method: http.MethodPut, path: "/api/v1/projects/{id}/orchestrator/state", id: "putOrchestratorState", tag: "projects",
+		summary:    "Replace an orchestrator's routines and open follow-ups, and the settings that are given",
+		pathParams: []any{controllers.ProjectIDParam{}},
+		reqBody:    controllers.ReplaceOrchestratorStateRequest{},
+		resps: []respUnit{
+			{http.StatusOK, controllers.OrchestratorStateResponse{}},
+			{http.StatusBadRequest, envelope.APIError{}},
+			{http.StatusNotFound, envelope.APIError{}},
+			{http.StatusConflict, envelope.APIError{}},
+			{http.StatusUnprocessableEntity, envelope.APIError{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
 			{http.StatusNotImplemented, envelope.APIError{}},
 		},
 	}}
@@ -6538,6 +6650,7 @@ func sessionOperations() []operation {
 				{http.StatusCreated, controllers.SpawnOrchestratorResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},

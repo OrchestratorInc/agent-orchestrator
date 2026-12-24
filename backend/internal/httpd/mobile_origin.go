@@ -13,7 +13,7 @@ const hostUpdatePath = "/api/v1/remote-host/update"
 // require exact renderer origins even when other APIs allow paired mobile clients.
 // Run this before CORS so rejected preflights cannot acquire a browser grant.
 func remoteAccessControlPath(path string) bool {
-	for _, prefix := range []string{"/api/v1/mobile", "/api/v1/access/tokens"} {
+	for _, prefix := range []string{"/api/v1/mobile", "/api/v1/access/tokens", "/api/v1/linked-projects/connect"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true
 		}

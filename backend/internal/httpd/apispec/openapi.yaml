@@ -6445,6 +6445,165 @@ paths:
       summary: Report the desktop app's view of this computer and its suggestion verdicts
       tags:
       - sessions
+  /api/v1/desktop/cloud-workers/requests:
+    get:
+      operationId: listCloudWorkerRequests
+      parameters:
+      - description: How long to wait for a request when there is none.
+        in: query
+        name: waitSeconds
+        schema:
+          description: How long to wait for a request when there is none.
+          maximum: 25
+          minimum: 0
+          type:
+          - "null"
+          - integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudWorkerRequestsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: The workers that wait for the desktop app to start them in Orchestrator
+        Cloud; with waitSeconds a long poll
+      tags:
+      - sessions
+  /api/v1/desktop/cloud-workers/requests/{requestId}/result:
+    post:
+      operationId: answerCloudWorkerRequest
+      parameters:
+      - in: path
+        name: requestId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloudWorkerResultRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Record the worker the desktop app started in Orchestrator Cloud, or
+        why it started none; the first result stays
+      tags:
+      - sessions
+  /api/v1/desktop/cloud-workers/sessions/{sessionId}/requests:
+    post:
+      operationId: startCloudWorker
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Opaque browser capability injected into the owning AO worker.
+        in: header
+        name: X-AO-Browser-Capability
+        schema:
+          description: Opaque browser capability injected into the owning AO worker.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartCloudWorkerRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StartCloudWorkerResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Too Many Requests
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Gateway Timeout
+      summary: Have the desktop app start a worker in Orchestrator Cloud for this
+        session, and wait up to 120 seconds for its answer
+      tags:
+      - sessions
   /api/v1/desktop/sessions/{sessionId}/artifacts:
     get:
       operationId: getDesktopSessionArtifacts
@@ -7354,6 +7513,102 @@ paths:
         there
       tags:
       - projects
+  /api/v1/linked-projects/{projectId}/workers:
+    post:
+      operationId: recordWorkerElsewhere
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkerElsewhereRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Record a session in another place that was started for this project's
+        orchestrator here, so that it reports here
+      tags:
+      - projects
+  /api/v1/linked-projects/connect:
+    post:
+      operationId: connectLinkedProjects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectProjectsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectProjectsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Give the person's account the credential that keeps linked projects
+        in step, with remote access on or off
+      tags:
+      - projects
   /api/v1/mobile/browser-control:
     post:
       operationId: setMobileBrowserRemoteAccess
@@ -8095,6 +8350,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
         "500":
           content:
             application/json:
@@ -8677,6 +8938,109 @@ paths:
         starting or switching it as needed
       tags:
       - sessions
+  /api/v1/projects/{id}/orchestrator/state:
+    get:
+      operationId: getOrchestratorState
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrchestratorStateResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read the routines, follow-ups and settings an orchestrator takes along
+        when it moves
+      tags:
+      - projects
+    put:
+      operationId: putOrchestratorState
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReplaceOrchestratorStateRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrchestratorStateResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Replace an orchestrator's routines and open follow-ups, and the settings
+        that are given
+      tags:
+      - projects
   /api/v1/projects/{id}/permissions:
     delete:
       operationId: forgetProjectPermissions
@@ -18285,6 +18649,14 @@ paths:
           description: True when the caller carries every repository of the session.
             Without it a session of several is refused with MOVE_UNSUPPORTED_PROJECT.
           type: boolean
+      - description: True when the caller moves an orchestrator, whose conversation
+          is all that moves. Without it an orchestrator is refused with MOVE_UNSUPPORTED_SESSION.
+        in: query
+        name: conversationOnly
+        schema:
+          description: True when the caller moves an orchestrator, whose conversation
+            is all that moves. Without it an orchestrator is refused with MOVE_UNSUPPORTED_SESSION.
+          type: boolean
       responses:
         "200":
           content:
@@ -27274,6 +27646,143 @@ components:
       - frames
       - comments
       type: object
+    CarriedDigest:
+      properties:
+        enabled:
+          type: boolean
+      required:
+      - enabled
+      type: object
+    CarriedFollowUp:
+      properties:
+        attempts:
+          type: integer
+        createdAt:
+          format: date-time
+          type: string
+        dueAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        instruction:
+          type: string
+        kind:
+          enum:
+          - timer
+          - event_watch
+          type: string
+        match:
+          description: The user event, or the PR event of a PR watch, that it waits
+            for.
+          type: string
+        maxAttempts:
+          type: integer
+        pr:
+          description: The pull request of a PR watch, as owner/repo#12.
+          type: string
+        user:
+          type: boolean
+      required:
+      - kind
+      - instruction
+      - createdAt
+      type: object
+    CarriedRoutine:
+      properties:
+        deliversDigest:
+          type: boolean
+        instruction:
+          type: string
+        lastRunAt:
+          description: A time up to this one never runs again.
+          format: date-time
+          type:
+          - "null"
+          - string
+        name:
+          type: string
+        nextRunAt:
+          description: Absent while it is paused. One in the past runs once on arrival.
+          format: date-time
+          type:
+          - "null"
+          - string
+        objectiveManaged:
+          type: boolean
+        onlyIfChanged:
+          type: boolean
+        paused:
+          type: boolean
+        runAs:
+          enum:
+          - worker
+          - orchestrator
+          type: string
+        schedule:
+          type: string
+        timezone:
+          description: The IANA zone the schedule is read in.
+          type: string
+      required:
+      - name
+      - schedule
+      - timezone
+      - instruction
+      - runAs
+      type: object
+    CarriedSettings:
+      properties:
+        digest:
+          $ref: '#/components/schemas/CarriedDigest'
+        doneReports:
+          enum:
+          - wake
+          - log
+          type:
+          - "null"
+          - string
+        objective:
+          type:
+          - "null"
+          - string
+        objectiveRules:
+          type:
+          - "null"
+          - string
+        objectiveTemplate:
+          type:
+          - "null"
+          - string
+        orchestratorRules:
+          type:
+          - "null"
+          - string
+        paused:
+          type:
+          - "null"
+          - boolean
+        prWatch:
+          type:
+          - "null"
+          - boolean
+        prWatchLimit:
+          type:
+          - "null"
+          - integer
+        silentWorkers:
+          enum:
+          - log
+          - wake
+          - "off"
+          type:
+          - "null"
+          - string
+        workersRunOn:
+          type:
+          - "null"
+          - string
+      type: object
     CatalogProvider:
       properties:
         env:
@@ -28045,6 +28554,81 @@ components:
       required:
       - request
       - wouldShow
+      type: object
+    CloudWorkerRequest:
+      properties:
+        approvalMode:
+          type: string
+        asked:
+          description: The user, or their setting, wants the worker in Cloud. Otherwise
+            the app makes no missing place there.
+          type: boolean
+        clientRequestId:
+          description: The same id again joins the first request or returns its result;
+            it never starts a second worker.
+          maxLength: 200
+          minLength: 1
+          type: string
+        displayName:
+          type: string
+        harness:
+          type: string
+        harnessAsked:
+          description: The caller named the agent, so no other may take its place.
+          type: boolean
+        id:
+          type: string
+        model:
+          type: string
+        projectId:
+          minLength: 1
+          type: string
+        prompt:
+          type: string
+        reasoningEffort:
+          type: string
+        requestedAt:
+          format: date-time
+          type: string
+        requestedOutput:
+          type: string
+        sessionId:
+          description: The session on this computer that asked.
+          type: string
+      required:
+      - id
+      - sessionId
+      - requestedAt
+      - projectId
+      - clientRequestId
+      - prompt
+      - asked
+      type: object
+    CloudWorkerRequestsResponse:
+      properties:
+        requests:
+          items:
+            $ref: '#/components/schemas/CloudWorkerRequest'
+          type: array
+      required:
+      - requests
+      type: object
+    CloudWorkerResultRequest:
+      properties:
+        code:
+          description: Why nothing started.
+          maxLength: 100
+          type: string
+        full:
+          description: The plan has no room for one more worker.
+          type: boolean
+        message:
+          maxLength: 2000
+          type: string
+        sessionId:
+          description: The worker's session in Cloud.
+          maxLength: 200
+          type: string
       type: object
     CodewhaleLifecycleEvent:
       properties:
@@ -28910,6 +29494,34 @@ components:
           type: array
       required:
       - entries
+      type: object
+    ConnectProjectsRequest:
+      properties:
+        accountId:
+          maxLength: 256
+          minLength: 1
+          type: string
+      required:
+      - accountId
+      type: object
+    ConnectProjectsResponse:
+      properties:
+        hostId:
+          type: string
+        hostKey:
+          description: The computer's Ed25519 public key, unpadded base64url.
+          type: string
+        remoteAccess:
+          description: Remote access is on. When it is off, list the computer with
+            syncOnly.
+          type: boolean
+        token:
+          type: string
+      required:
+      - hostId
+      - token
+      - hostKey
+      - remoteAccess
       type: object
     ConnectorEnvelope:
       properties:
@@ -33156,6 +33768,8 @@ components:
       type: object
     EnsureChatOrchestratorResult:
       properties:
+        elsewhere:
+          $ref: '#/components/schemas/OrchestratorElsewhere'
         reason:
           type: string
         reasonCode:
@@ -33170,6 +33784,7 @@ components:
           - switching
           - waiting
           - failed
+          - elsewhere
           type: string
         transition:
           $ref: '#/components/schemas/DomainSessionInterfaceTransition'
@@ -34115,6 +34730,10 @@ components:
       type: object
     LinkedProjectsResponse:
       properties:
+        available:
+          description: 'Projects of this computer can run in other places too: it
+            is connected to Orchestrator Cloud, which offers it.'
+          type: boolean
         hostId:
           description: This computer's place.
           type: string
@@ -34920,6 +35539,8 @@ components:
           - string
         port:
           type: integer
+        projectSync:
+          type: boolean
         requireDeviceCredentials:
           type: boolean
         securePairing:
@@ -35044,6 +35665,8 @@ components:
       properties:
         artifactsCopied:
           type: boolean
+        conversationOnly:
+          type: boolean
         moveId:
           maxLength: 64
           minLength: 1
@@ -35065,6 +35688,8 @@ components:
             Absent when they cannot be read.
         changes:
           type: integer
+        conversationOnly:
+          type: boolean
         handoffNote:
           type: string
         manifest:
@@ -35086,6 +35711,13 @@ components:
           type: array
         handoffNote:
           type: string
+        kind:
+          description: orchestrator starts the project's orchestrator with the conversation;
+            its manifest needs no repository, branch or tip. Default worker.
+          enum:
+          - worker
+          - orchestrator
+          type: string
         manifest:
           $ref: '#/components/schemas/MoveManifest'
         moveId:
@@ -35098,6 +35730,12 @@ components:
           type: string
         transcript:
           $ref: '#/components/schemas/ControllersMoveImportTranscript'
+        workers:
+          description: The orchestrator's running workers in Orchestrator Cloud. They
+            report to it here from now on.
+          items:
+            type: string
+          type: array
       required:
       - projectId
       - moveId
@@ -35154,6 +35792,7 @@ components:
             type: string
           type: array
         repoKey:
+          description: Empty, like branch and tip, for an orchestrator.
           type: string
         repositories:
           items:
@@ -35220,6 +35859,10 @@ components:
           items:
             $ref: '#/components/schemas/MoveChange'
           type: array
+        conversationOnly:
+          description: 'The session is an orchestrator: only its conversation moves,
+            so branch is empty and nothing is pushed.'
+          type: boolean
         defaultBranch:
           description: 'The repository''s default branch: the project''s configured
             one, else origin''s. Absent when neither is known.'
@@ -35424,6 +36067,24 @@ components:
             (Terminal N).
           type: string
       type: object
+    OrchestratorElsewhere:
+      properties:
+        movedAt:
+          format: date-time
+          type: string
+        orgId:
+          description: The organization in Cloud, with place cloud.
+          type: string
+        place:
+          description: cloud, or another computer's hostId when it moved on to that.
+          type: string
+        sessionId:
+          type: string
+      required:
+      - place
+      - sessionId
+      - movedAt
+      type: object
     OrchestratorIdentity:
       properties:
         color:
@@ -35444,6 +36105,8 @@ components:
           type: boolean
         v2Marked:
           type: boolean
+        workersRunOn:
+          type: string
       type: object
     OrchestratorIdentityView:
       properties:
@@ -35467,6 +36130,8 @@ components:
           type: integer
         setUp:
           type: boolean
+        workersRunOn:
+          type: string
       required:
       - name
       - color
@@ -35532,11 +36197,39 @@ components:
           type: string
         schedule:
           type: string
+        timezone:
+          type: string
       required:
       - id
       - name
       - schedule
       - instruction
+      type: object
+    OrchestratorStateResponse:
+      properties:
+        followUps:
+          description: The open follow-ups that mean something in another place. One
+            about a worker never does.
+          items:
+            $ref: '#/components/schemas/CarriedFollowUp'
+          type: array
+        leftOut:
+          description: 'GET: the instructions of the open follow-ups about a worker,
+            which do not move. PUT: those of the follow-ups that cannot be kept here.'
+          items:
+            type: string
+          type: array
+        routines:
+          items:
+            $ref: '#/components/schemas/CarriedRoutine'
+          type: array
+        settings:
+          $ref: '#/components/schemas/CarriedSettings'
+      required:
+      - routines
+      - followUps
+      - settings
+      - leftOut
       type: object
     PRAttachmentAccessResponse:
       properties:
@@ -35923,6 +36616,8 @@ components:
           type: string
         name:
           type: string
+        otherPlaces:
+          type: boolean
         path:
           type: string
         repo:
@@ -36895,6 +37590,19 @@ components:
           type: array
       required:
       - turnIds
+      type: object
+    ReplaceOrchestratorStateRequest:
+      properties:
+        followUps:
+          items:
+            $ref: '#/components/schemas/CarriedFollowUp'
+          type: array
+        routines:
+          items:
+            $ref: '#/components/schemas/CarriedRoutine'
+          type: array
+        settings:
+          $ref: '#/components/schemas/CarriedSettings'
       type: object
     RepoGitStatus:
       properties:
@@ -39720,6 +40428,10 @@ components:
           type:
           - "null"
           - boolean
+        workersRunOn:
+          type:
+          - "null"
+          - string
       type: object
     SetProjectConfigInput:
       properties:
@@ -40989,6 +41701,51 @@ components:
       - scope
       - mode
       - lidClosed
+      type: object
+    StartCloudWorkerRequest:
+      properties:
+        approvalMode:
+          type: string
+        asked:
+          description: The user, or their setting, wants the worker in Cloud. Otherwise
+            the app makes no missing place there.
+          type: boolean
+        clientRequestId:
+          description: The same id again joins the first request or returns its result;
+            it never starts a second worker.
+          maxLength: 200
+          minLength: 1
+          type: string
+        displayName:
+          type: string
+        harness:
+          type: string
+        harnessAsked:
+          description: The caller named the agent, so no other may take its place.
+          type: boolean
+        model:
+          type: string
+        projectId:
+          minLength: 1
+          type: string
+        prompt:
+          type: string
+        reasoningEffort:
+          type: string
+        requestedOutput:
+          type: string
+      required:
+      - projectId
+      - clientRequestId
+      - prompt
+      - asked
+      type: object
+    StartCloudWorkerResponse:
+      properties:
+        sessionId:
+          type: string
+      required:
+      - sessionId
       type: object
     StartCodexAccountSwitchRequest:
       properties:
@@ -42469,6 +43226,21 @@ components:
           $ref: '#/components/schemas/WirelessPairing'
       required:
       - pairing
+      type: object
+    WorkerElsewhereRequest:
+      properties:
+        place:
+          description: cloud, or a computer's hostId.
+          maxLength: 200
+          minLength: 1
+          type: string
+        sessionId:
+          maxLength: 200
+          minLength: 1
+          type: string
+      required:
+      - place
+      - sessionId
       type: object
     WorkspaceBranchResponse:
       properties:

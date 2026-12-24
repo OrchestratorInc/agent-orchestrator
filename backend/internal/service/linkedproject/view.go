@@ -2,10 +2,12 @@ package linkedproject
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
 // Project is a linked project with what runs of it in other places.
@@ -126,6 +128,10 @@ func (s *Service) remoteSessions(ctx context.Context, link domain.ProjectLink) (
 		return nil, err
 	}
 	reportsHere := s.reportsHere(link.ProjectID)
+	started, err := s.d.Store.WorkersElsewhere(ctx, link.ProjectID)
+	if err != nil {
+		return nil, err
+	}
 	places := s.places(link)
 	out := make([]domain.RemoteSession, 0, len(cards))
 	for _, card := range cards {
@@ -139,6 +145,11 @@ func (s *Service) remoteSessions(ctx context.Context, link domain.ProjectLink) (
 		if last, ok := handled[ref]; ok {
 			row.Handled = &last
 		}
+		if report := row.NewReport(); report != nil && started[ref] && report.Text == "" {
+			// AO Cloud drops the text of a report once its orchestrator has read
+			// it, and this worker came here with that orchestrator.
+			row.Handled = &domain.HandledRemoteReport{ID: report.ID, State: domain.ReportState(report.State), At: report.At, HandledAt: report.At}
+		}
 		if row.ReportsHere, err = reportsHere(ctx, card); err != nil {
 			return nil, err
 		}
@@ -150,7 +161,8 @@ func (s *Service) remoteSessions(ctx context.Context, link domain.ProjectLink) (
 // reportsHere tells which of a project's sessions in other places report to
 // its orchestrator here.
 func (s *Service) reportsHere(project domain.ProjectID) func(context.Context, domain.SessionCard) (bool, error) {
-	var movedAway map[domain.SessionRef]bool
+	// ours holds the workers that moved away from here or were started from here.
+	var ours map[domain.SessionRef]bool
 	return func(ctx context.Context, card domain.SessionCard) (here bool, err error) {
 		switch {
 		case card.Kind != domain.KindWorker:
@@ -158,12 +170,17 @@ func (s *Service) reportsHere(project domain.ProjectID) func(context.Context, do
 		case card.Parent != nil:
 			return s.orchestrates(ctx, project, *card.Parent)
 		}
-		if movedAway == nil {
-			if movedAway, err = s.movedAway(ctx, project); err != nil {
+		if ours == nil {
+			if ours, err = s.movedAway(ctx, project); err != nil {
 				return false, err
 			}
+			started, err := s.d.Store.WorkersElsewhere(ctx, project)
+			if err != nil {
+				return false, err
+			}
+			maps.Copy(ours, started)
 		}
-		return movedAway[domain.SessionRef{Place: card.Place, SessionID: card.ID}], nil
+		return ours[domain.SessionRef{Place: card.Place, SessionID: card.ID}], nil
 	}
 }
 
@@ -178,7 +195,14 @@ func (s *Service) markOldReports(ctx context.Context, link domain.ProjectLink, c
 		return err
 	}
 	reportsHere := s.reportsHere(link.ProjectID)
+	started, err := s.d.Store.WorkersElsewhere(ctx, link.ProjectID)
+	if err != nil {
+		return err
+	}
 	for _, card := range cards {
+		if started[domain.SessionRef{Place: card.Place, SessionID: card.ID}] {
+			continue
+		}
 		i := slices.IndexFunc(before, func(old domain.SessionCard) bool { return old.Place == card.Place && old.ID == card.ID })
 		if i < 0 || card.LastReport == nil || before[i].LastReport == nil || before[i].LastReport.ID != card.LastReport.ID {
 			continue
@@ -242,8 +266,12 @@ func (s *Service) parent(ctx context.Context, rec domain.SessionRecord, orchestr
 		}
 		if found {
 			at, err := s.whereNow(ctx, parent)
-			if err != nil || at.Place == s.d.HostID || parent.Kind == domain.KindOrchestrator {
+			if err != nil || at.Place == s.d.HostID {
 				return &at, err
+			}
+			// Once a moved orchestrator runs there no more, one here has its workers.
+			if parent.Kind == domain.KindOrchestrator && (orchestrator == "" || orchestratorAt(elsewhere, &at) != nil) {
+				return &at, nil
 			}
 		}
 	}
@@ -254,10 +282,51 @@ func (s *Service) parent(ctx context.Context, rec domain.SessionRecord, orchestr
 	if err != nil {
 		return nil, err
 	}
-	if orchestrator == "" || rec.StartedByUser || orchestratorAt(elsewhere, stayed) != nil {
+	switch {
+	case rec.StartedByUser, orchestratorAt(elsewhere, stayed) != nil:
+		return stayed, nil
+	case orchestrator != "":
+		return &domain.SessionRef{Place: s.d.HostID, SessionID: string(orchestrator)}, nil
+	case stayed != nil:
 		return stayed, nil
 	}
-	return &domain.SessionRef{Place: s.d.HostID, SessionID: string(orchestrator)}, nil
+	return s.orchestratorMovedTo(ctx, rec.ProjectID)
+}
+
+// orchestratorMovedTo is where the project's latest orchestrator here went in
+// AO Cloud, nil when it did not. It still hears of the workers here.
+func (s *Service) orchestratorMovedTo(ctx context.Context, project domain.ProjectID) (*domain.SessionRef, error) {
+	latest, found, err := s.d.Store.LatestOrchestrator(ctx, project)
+	if err != nil || !found || latest.MovedTo == nil {
+		return nil, err
+	}
+	return &domain.SessionRef{Place: domain.PlaceCloud, SessionID: latest.MovedTo.SessionID}, nil
+}
+
+// OrchestratorNow is where an orchestrator that moved from here to AO Cloud
+// runs now, nil once the list from there shows that it ended. It may have moved
+// on to another computer. Until the project synced after the move, and when it
+// is not linked, it counts as running where it went.
+func (s *Service) OrchestratorNow(ctx context.Context, project domain.ProjectID, move domain.SessionMove) (*domain.SessionRef, error) {
+	at := &domain.SessionRef{Place: domain.PlaceCloud, SessionID: move.SessionID}
+	links, err := s.d.Store.ProjectLinks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(links, func(link domain.ProjectLink) bool { return link.ProjectID == project })
+	if i < 0 || !links[i].SyncedAt.After(move.At) {
+		return at, nil
+	}
+	cards, err := s.d.Store.RemoteSessionCards(ctx, project)
+	if err != nil || orchestratorAt(cards, at) != nil {
+		return at, err
+	}
+	for _, card := range cards {
+		if card.Kind == domain.KindOrchestrator && !card.Ended {
+			return &domain.SessionRef{Place: card.Place, SessionID: card.ID}, nil
+		}
+	}
+	return nil, nil
 }
 
 // orchestratorAt is the running orchestrator that hears of the sessions of
@@ -345,7 +414,7 @@ func (s *Service) LeftElsewhere(ctx context.Context, worker domain.SessionRecord
 func (s *Service) orchestratorHere(ctx context.Context, project domain.ProjectID) (id domain.SessionID, err error) {
 	sessions, err := s.d.Store.ListSessions(ctx, project)
 	for _, rec := range sessions {
-		if rec.Kind == domain.KindOrchestrator && !rec.IsTerminated {
+		if rec.Kind == domain.KindOrchestrator && !rec.IsTerminated && rec.MovedTo == nil {
 			id = rec.ID
 		}
 	}
@@ -380,6 +449,27 @@ func (s *Service) MovedHere(ctx context.Context, id domain.SessionID, parent *do
 		return nil
 	}
 	return s.d.Store.SetSessionParentElsewhere(ctx, id, *parent)
+}
+
+// StartedElsewhere records a session in another place that was started for the
+// project's orchestrator here. It reports here until its card names another
+// parent.
+func (s *Service) StartedElsewhere(ctx context.Context, project domain.ProjectID, session domain.SessionRef) error {
+	if session.Place == s.d.HostID || !validName(session.Place) || !validName(session.SessionID) {
+		return apierr.Invalid("INVALID_WORKER", "place must be cloud or another computer's hostId, and sessionId a session there", nil)
+	}
+	if found, err := s.hasProject(ctx, project); err != nil {
+		return err
+	} else if !found {
+		return apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+	}
+	if err := s.d.Store.AddWorkerElsewhere(ctx, project, session, s.d.Now()); err != nil {
+		return err
+	}
+	if s.onCards != nil {
+		s.onCards()
+	}
+	return nil
 }
 
 // ParentInCloud is the session that a Cloud session of the project reports to, or nil.
