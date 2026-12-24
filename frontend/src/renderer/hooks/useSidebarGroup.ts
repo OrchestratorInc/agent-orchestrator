@@ -4,7 +4,7 @@ import { getSessionRowIndicator, type SessionRowIndicator } from "../lib/session
 import { isOrchestratorSession, type WorkspaceSession } from "../types/workspace";
 
 export function isUrgentMarker(marker: SessionRowIndicator | null): boolean {
-	return marker === "input" || marker === "attention";
+	return marker === "input" || marker === "limit" || marker === "attention";
 }
 
 type GroupSnapshot = {

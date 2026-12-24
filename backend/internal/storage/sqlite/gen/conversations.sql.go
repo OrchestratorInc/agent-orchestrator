@@ -1893,7 +1893,31 @@ active_path(conversation_id, branch_id, max_sequence) AS (
     WHERE branch.parent_branch_id IS NOT NULL
 )
 SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
-       conversation_turns.error_message
+       conversation_turns.error_message,
+       conversation_turns.completed_at,
+       conversation_turns.usage_limit_resets_at,
+       CAST(EXISTS (
+           SELECT 1 FROM conversation_turns AS queued
+           JOIN active_path AS qpath
+             ON qpath.conversation_id = queued.conversation_id AND qpath.branch_id = queued.branch_id
+           WHERE queued.conversation_id = session_conversation.conversation_id
+             AND queued.promoted_to_turn_id IS NULL
+             AND queued.rolled_back_at IS NULL
+             AND queued.state = 'queued'
+             AND (queued.requested_at > conversation_turns.requested_at
+                  OR (queued.requested_at = conversation_turns.requested_at AND queued.rowid > conversation_turns.rowid))
+             AND (qpath.max_sequence IS NULL OR EXISTS (
+                 SELECT 1 FROM conversation_messages AS qmsg
+                 WHERE qmsg.turn_id = queued.id
+                   AND qmsg.conversation_id = queued.conversation_id
+                   AND qmsg.sequence <= qpath.max_sequence
+                 UNION ALL
+                 SELECT 1 FROM conversation_activities AS qact
+                 WHERE qact.turn_id = queued.id
+                   AND qact.conversation_id = queued.conversation_id
+                   AND qact.sequence <= qpath.max_sequence
+             ))
+       ) AS INTEGER) AS has_queued_after
 FROM session_conversation
 JOIN conversation_turns ON conversation_turns.id = (
     SELECT latest.id FROM conversation_turns AS latest
@@ -1902,7 +1926,7 @@ JOIN conversation_turns ON conversation_turns.id = (
     WHERE latest.conversation_id = session_conversation.conversation_id
       AND latest.promoted_to_turn_id IS NULL
       AND latest.rolled_back_at IS NULL
-      AND latest.state <> 'cancelled'
+      AND latest.state NOT IN ('cancelled', 'queued')
       AND (path.max_sequence IS NULL OR EXISTS (
           SELECT 1 FROM conversation_messages AS lineage_message
           WHERE lineage_message.turn_id = latest.id
@@ -1921,8 +1945,11 @@ WHERE conversation_turns.state = 'failed'
 `
 
 type ListFailedLatestTurnsRow struct {
-	SessionID    string
-	ErrorMessage string
+	SessionID          string
+	ErrorMessage       string
+	CompletedAt        sql.NullTime
+	UsageLimitResetsAt sql.NullTime
+	HasQueuedAfter     int64
 }
 
 // Sessions in the batch whose latest Chat turn failed, with the provider's
@@ -1939,7 +1966,13 @@ func (q *Queries) ListFailedLatestTurns(ctx context.Context, jsonEach interface{
 	items := []ListFailedLatestTurnsRow{}
 	for rows.Next() {
 		var i ListFailedLatestTurnsRow
-		if err := rows.Scan(&i.SessionID, &i.ErrorMessage); err != nil {
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.ErrorMessage,
+			&i.CompletedAt,
+			&i.UsageLimitResetsAt,
+			&i.HasQueuedAfter,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

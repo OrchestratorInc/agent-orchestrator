@@ -22,7 +22,7 @@ import {
 } from "@aoagents/product-ui";
 import type { TFunction } from "i18next";
 import { appI18n, type MessageKey } from "../i18n";
-import { toKanbanColumn, type SessionActivity, type SessionStatus } from "../types/workspace";
+import { toKanbanColumn, type SessionActivity, type SessionStatus, type SessionUsageLimit } from "../types/workspace";
 
 function translator(t: TFunction): ProductUITranslator {
 	return (key, values) => t(key as MessageKey, values);
@@ -74,6 +74,7 @@ export function getSessionStatusDotView(
 		kanbanColumn?: KanbanColumn;
 		scmStatus?: SessionStatus;
 		status: SessionStatus;
+		usageLimit?: SessionUsageLimit | null;
 	},
 	t: TFunction = appI18n.t,
 ): SessionStatusDotView {
@@ -86,6 +87,7 @@ export function getSessionStatusDotView(
 	}
 	if (sectionStatus === "exited") return dot("bg-passive");
 	if (sessionNeedsInput(session)) return { ...dot("bg-status-needs-you"), needsInput: true };
+	if (!breathe && session.usageLimit) return dot("bg-warning");
 	if (sessionNeedsYou(session)) return dot("bg-status-needs-you");
 
 	const column = toKanbanColumn(session.kanbanColumn, sectionStatus);
@@ -110,7 +112,7 @@ export function getSessionStatusDotView(
  *    the shape tells them apart)
  *  - "merged", purple and dimmed: a PR that has landed, nothing left to do
  */
-export type SessionRowMarker = "input" | "attention" | "ready" | "review" | "merged";
+export type SessionRowMarker = "input" | "limit" | "attention" | "ready" | "review" | "merged";
 
 /**
  * What a sidebar row says about its session, if anything, from the daemon's
@@ -122,14 +124,17 @@ export function getSessionRowMarker(session: {
 	activity?: SessionActivity | null;
 	displayStatus?: string;
 	kanbanColumn?: KanbanColumn;
+	provisionState?: string;
 	scmStatus?: SessionStatus;
 	status: SessionStatus;
+	usageLimit?: SessionUsageLimit | null;
 }): SessionRowMarker | null {
 	const sectionStatus: SessionStatus = session.scmStatus ?? session.status;
 	const display = session.displayStatus;
 	if (display === "Terminated" || sectionStatus === "terminated" || display === "Closed without merge") return null;
 
 	if (sessionNeedsInput(session)) return "input";
+	if (session.usageLimit && !isSessionRowWorking(session)) return "limit";
 	if (display === "CI failing" || display === "Merge conflicts" || display === "Changes requested") return "attention";
 	if (!display && (session.status === "ci_failed" || session.status === "changes_requested")) {
 		return "attention";
@@ -187,6 +192,43 @@ export function getSessionRowIndicator(
 		return session.displayStatus === "Fixing CI failures" ? "fixing_ci" : "working";
 	}
 	return getSessionRowMarker(session);
+}
+
+export function formatSessionUsageLimit(
+	usageLimit: SessionUsageLimit,
+	t: TFunction = appI18n.t,
+	language: string = appI18n.language,
+	options?: { compact?: boolean; now?: number },
+): string {
+	const now = options?.now ?? Date.now();
+	const compact = options?.compact === true;
+	const parsed = usageLimit.resetsAt ? Date.parse(usageLimit.resetsAt) : NaN;
+	let resetLabel = usageLimit.resetText?.trim() || "";
+	if (Number.isFinite(parsed)) {
+		const resetDate = new Date(parsed);
+		const nowDate = new Date(now);
+		const sameDay =
+			resetDate.getFullYear() === nowDate.getFullYear() &&
+			resetDate.getMonth() === nowDate.getMonth() &&
+			resetDate.getDate() === nowDate.getDate();
+		resetLabel = new Intl.DateTimeFormat(
+			language,
+			sameDay
+				? { hour: "numeric", minute: "2-digit" }
+				: compact
+					? { weekday: "short", hour: "numeric", minute: "2-digit" }
+					: { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" },
+		).format(resetDate);
+	} else if (compact) {
+		const wallClock = /^\d{4}-\d{2}-\d{2}\s+(\d{2}:\d{2})(?::\d{2})?$/.exec(resetLabel);
+		if (wallClock) resetLabel = wallClock[1];
+	}
+	if (!resetLabel) return usageLimit.reason;
+	if (compact) {
+		const key = usageLimit.reason.includes("429") ? "shell.usageLimitCompact429" : "shell.usageLimitCompact";
+		return t(key, { time: resetLabel });
+	}
+	return t("shell.usageLimitWithReset", { reason: usageLimit.reason, time: resetLabel });
 }
 
 // The agent has stopped and is waiting on the user (a question or a decision).

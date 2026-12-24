@@ -41,6 +41,32 @@ type subagentActivityFacts struct {
 	PendingEndAt    int64                        `json:"pendingEndAt,omitempty"`
 }
 
+func parentActivityTimestamp(rec domain.SessionRecord, launchID string) time.Time {
+	if rec.FirstSignalAt.IsZero() {
+		return time.Time{}
+	}
+	var raw string
+	switch rec.Harness {
+	case domain.HarnessClaudeCode:
+		raw = rec.Metadata.ClaudeActivityFacts
+	case domain.HarnessCodex:
+		raw = rec.Metadata.CodexActivityFacts
+	default:
+		return time.Time{}
+	}
+	if raw == "" {
+		return time.Time{}
+	}
+	var facts subagentActivityFacts
+	if err := json.Unmarshal([]byte(raw), &facts); err != nil || facts.ParentAt <= 0 {
+		return time.Time{}
+	}
+	if launchID != "" && facts.LaunchID != "" && facts.LaunchID != launchID {
+		return time.Time{}
+	}
+	return time.Unix(0, facts.ParentAt)
+}
+
 // parentTurnEnd is the parent turn end a fully reduced signal decides. Once
 // reduced, event replaces the session's idle transition as the turn end: a
 // child's stop or expiry is not one. held is an end an earlier signal saved

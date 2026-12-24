@@ -408,7 +408,7 @@ function workspacePlace(workspace: WorkspaceSummary, t: TFunction): string {
 /** 0 when the sidebar flags a session's question or red alert (it needs you), 1 for a review turn, -1 otherwise. */
 function attentionMarkerRank(session: WorkspaceSession): number {
 	const marker = getSessionRowMarker(session);
-	return marker === "input" || marker === "attention" ? 0 : marker === "review" ? 1 : -1;
+	return marker === "input" || marker === "limit" || marker === "attention" ? 0 : marker === "review" ? 1 : -1;
 }
 
 function sessionTimestampFields(session: WorkspaceSession | undefined): Pick<CommandItem, "lastInteractionAt" | "lastInteractionSource"> {

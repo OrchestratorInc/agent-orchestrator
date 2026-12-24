@@ -21,6 +21,7 @@ UPDATE sessions SET
     native_transcript_path = sqlc.arg(native_transcript_path),
     claude_activity_facts = sqlc.arg(claude_activity_facts),
     codex_activity_facts = sqlc.arg(codex_activity_facts),
+    usage_limit_json = sqlc.arg(usage_limit_json),
     -- Only a prompt carrying an AO delivery id writes accepted deliveries, so a
     -- human prompt never erases them. The launch's last 8 are kept, space
     -- separated, so an earlier delivery is still found after a later one.

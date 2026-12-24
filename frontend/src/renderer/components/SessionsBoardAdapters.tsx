@@ -31,6 +31,7 @@ import { formatTimeCompact } from "../lib/format-time";
 import { prBrowserUrl, sessionPRDisplaySummaries } from "../lib/pr-display";
 import type { PRTabSection } from "../lib/pr-tabs";
 import { sessionPRMix } from "../lib/session-pr-mix";
+import { formatSessionUsageLimit, isSessionRowWorking } from "../lib/session-presentation";
 import { agentLabel } from "../lib/agent-options";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { sessionDeliverables, trackerIssueLink } from "../types/workspace";
@@ -99,6 +100,15 @@ export function toBoardSessionPresentation(
 				tone: "var(--color-status-idle)",
 			}
 		: undefined;
+	const usageLimitStatus = !session.isTerminated && !isSessionRowWorking(session) && session.usageLimit
+		? {
+				className: "text-warning",
+				indicatorClassName: "bg-warning",
+				label: formatSessionUsageLimit(session.usageLimit, appI18n.t, appI18n.language, { compact: true }),
+				title: formatSessionUsageLimit(session.usageLimit, appI18n.t, appI18n.language),
+				tone: "var(--color-warning)",
+			}
+		: undefined;
 	return {
 		activity: session.activity,
 		branch: sessionBranchPresentation(session).branch,
@@ -110,7 +120,7 @@ export function toBoardSessionPresentation(
 		provider: session.provider,
 		status: session.status,
 		statusReadiness: session.statusReadiness,
-		statusPresentation: provisioningStatus ?? failedStartStatus ?? importStatus,
+		statusPresentation: provisioningStatus ?? failedStartStatus ?? importStatus ?? usageLimitStatus,
 		title: session.title,
 		trackerIssue: issue,
 		updatedAt: session.updatedAt,
