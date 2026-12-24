@@ -75,6 +75,7 @@ import { useCloudAgentSwitch, type AgentSwitchTransition } from "../../hooks/use
 import { apiErrorMessage } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, type ChatRetryControl } from "./ChatWorkspace";
+import { HiddenWorkerReportsContext, useWorkerUpdateIndex } from "./WorkerUpdates";
 import { createPortal } from "react-dom";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { useAttachSelectionToSide } from "./sideChatSelection";
@@ -86,6 +87,7 @@ import { formatCapturedFileReferences } from "../../../shared/chat-file-referenc
 import { CONTINUE_STOPPED_TURN_PROMPT } from "./continue-prompt";
 import { AdaptiveStreamPacingContext, PendingSteerDelete } from "./ChatTimelineItems";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
+import { CloudBackgroundTasks } from "./CloudBackgroundTasks";
 import { CloudAttachmentSourceProvider } from "./CloudMessageAttachments";
 import { LOCAL_TURN_PREFIX, recordCloudSend, rememberCloudUpload, sentCloudAttachments, settleCloudSend, useCloudSends, withCloudSends, type CloudSentMessage, type CloudSteerOutcomes, type PreparedSend } from "../../lib/cloud-sent-messages";
 import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
@@ -191,6 +193,9 @@ type EventPayload = {
 	model?: unknown;
 	/** session.model_unavailable: the agent whose account lacks the model. */
 	harness?: unknown;
+	/** session.effort_unavailable: the effort left out, and "reviewer" when it was the reviewer's. */
+	effort?: unknown;
+	role?: unknown;
 	usedModel?: unknown;
 	reasoningEffort?: unknown;
 	origin?: unknown;
@@ -219,11 +224,13 @@ function allowedApprovalModes(harness: string, ceiling?: "read-only" | "standard
 }
 
 // The approval mode the composer shows when the user hasn't picked one: what
-// the worker runs a turn without one with, from the session's mode (trusted
-// skips prompts; standard accepts edits for Claude and auto-reviews for
-// Codex). It is only shown: such a turn is sent without an approval mode, so
+// the worker runs a turn without one with, which is the project's (current),
+// else from the session's mode (trusted skips prompts; standard accepts edits
+// for Claude and auto-reviews for Codex). It is only shown: such a turn is sent without an approval mode, so
 // the worker can step down when the adapter does not offer this one.
-function defaultApprovalMode(harness: string, modes: ApprovalMode[], ceiling?: "read-only" | "standard" | "trusted"): ApprovalMode | undefined {
+function defaultApprovalMode(harness: string, modes: ApprovalMode[], ceiling?: "read-only" | "standard" | "trusted", current?: string): ApprovalMode | undefined {
+	const chosen = modes.find((mode) => mode === current);
+	if (chosen) return chosen;
 	const preferred: ApprovalMode | undefined = ceiling === "trusted"
 		? "bypass-permissions"
 		: ceiling === "standard" ? (harness === "codex" ? "auto" : "accept-edits") : undefined;
@@ -1004,6 +1011,25 @@ function modelUnavailableActivity(event: CloudCpClientEvent, sessionAgent: strin
 		summary: used
 			? appI18n.t("chat.cloudModelNotOnGooglePlanNotice", { model, used })
 			: appI18n.t("chat.cloudModelUnavailableNotice", { model, agent: agentLabel(harness) }),
+		detail: { event: "session.model_unavailable" },
+		createdAt: event.createdAt,
+	};
+}
+
+/** What the project chose for the session, or its reviewer, that the account cannot run: said once in the transcript. */
+function settingUnavailableActivity(event: CloudCpClientEvent, sessionAgent: string): ConversationActivity | undefined {
+	const payload = eventPayload(event);
+	const model = typeof payload.model === "string" ? payload.model.trim() : "";
+	const effort = typeof payload.effort === "string" ? payload.effort.trim() : "";
+	const agent = agentLabel(typeof payload.harness === "string" && payload.harness ? payload.harness : sessionAgent);
+	const isEffort = event.type === "session.effort_unavailable";
+	if (isEffort ? !effort : !model) return undefined;
+	return {
+		kind: "activity", id: `cloud-setting-unavailable-${event.sequence}`, sequence: event.sequence, revision: 1,
+		activityKind: "system", status: "completed",
+		summary: isEffort
+			? appI18n.t(payload.role === "reviewer" ? "chat.cloudReviewerEffortUnavailableNotice" : "chat.cloudEffortUnavailableNotice", { effort: formatEffortLabel(effort, appI18n.t), agent })
+			: appI18n.t("chat.cloudReviewerModelUnavailableNotice", { model, agent }),
 		detail: { event: "session.model_unavailable" },
 		createdAt: event.createdAt,
 	};
@@ -1925,6 +1951,11 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			if (activity) items.push(activity);
 			continue;
 		}
+		if (event.type === "session.effort_unavailable" || event.type === "session.reviewer_model_unavailable") {
+			const activity = settingUnavailableActivity(event, session.provider);
+			if (activity) items.push(activity);
+			continue;
+		}
 		if (event.type === "chat.agent_switched") {
 			const activity = agentSwitchedActivity(event);
 			if (!activity) continue;
@@ -2502,7 +2533,7 @@ export function CloudSessionChatSurface({
 	const sessionApprovalModes = useMemo(() => allowedApprovalModes(session.provider, cloud?.permissionMode), [session.provider, cloud?.permissionMode]);
 	// settings.approvalMode is only the user's pick; the composer shows this
 	// default when there is none.
-	const shownDefaultApprovalMode = defaultApprovalMode(session.provider, sessionApprovalModes, cloud?.permissionMode);
+	const shownDefaultApprovalMode = defaultApprovalMode(session.provider, sessionApprovalModes, cloud?.permissionMode, cloud?.currentApprovalMode);
 	const readSettings = () => {
 		const saved = readCloudTurnSettings(settingsKey);
 		const selectedMode = saved.approvalMode ?? readRememberedApprovalMode(projectKey);
@@ -3269,6 +3300,7 @@ export function CloudSessionChatSurface({
 	);
 	// Read before the filter drops the prompts that mark them.
 	const wakeTurnIds = useMemo(() => (itemFilter ? daemonTurnIds(snapshot.items) : undefined), [itemFilter, snapshot]);
+	const hiddenWorkerReports = useWorkerUpdateIndex(itemFilter ? snapshot.items : undefined);
 	// A turn that just failed may be the control plane refusing the agent's login,
 	// which it records on the connection: read the connections again to know.
 	const latestFailedTurn = snapshot.turns.findLast((turn) => turn.state === "failed")?.id;
@@ -4102,6 +4134,7 @@ export function CloudSessionChatSurface({
 		{sideChatContainer && sideEnabled ? createPortal(sideChats.panel, sideChatContainer) : null}
 		<ForkSessionContext.Provider value={session}>
 		<SubagentSourceContext.Provider value={subagentSource}>
+		<HiddenWorkerReportsContext.Provider value={hiddenWorkerReports}>
 		<ChatWorkspace
 			snapshot={shownSnapshot}
 			onAddToSideChat={sideEnabled && sideBackend ? attachToSide : undefined}
@@ -4216,6 +4249,7 @@ export function CloudSessionChatSurface({
 				: undefined}
 			composerNotice={
 				<>
+					<CloudBackgroundTasks client={client} orgId={cloud?.orgId} sessionId={session.id} live={live} />
 					<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} readOnly={readOnly} />
 					{switchError ? (
 						<ComposerErrorNotice
@@ -4511,6 +4545,7 @@ export function CloudSessionChatSurface({
 			workspaceTabs={workspaceTabs}
 			workspaceActiveTabKey={workspaceActiveTabKey}
 		/>
+		</HiddenWorkerReportsContext.Provider>
 		</SubagentSourceContext.Provider>
 		</ForkSessionContext.Provider>
 		</PendingSteerDelete.Provider>

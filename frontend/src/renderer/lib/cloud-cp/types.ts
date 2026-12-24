@@ -1166,6 +1166,8 @@ export interface CloudCpSession {
 	currentModel?: string;
 	/** The reasoning effort its turns run with now; absent for the model's default. */
 	currentReasoningEffort?: string;
+	/** The approval mode a turn sent without one runs with; absent when the session's mode decides it. */
+	currentApprovalMode?: string;
 	interfaceMode: CloudCpInterfaceMode;
 	deniedCommands: string[];
 	activityState: string;
@@ -3171,6 +3173,21 @@ export interface CloudCpSessionLive {
 	/** Changes whenever a merge request in the project is asked for or decided. */
 	mergeRequestsVersion?: string;
 	repositoryRequestsVersion?: string;
+	/** Work the agent left running, and tasks that just failed; absent while there is none and from an older control plane. */
+	backgroundTasks?: CloudCpBackgroundTask[];
+}
+
+/** One background task of the session's agent, shaped as the local daemon reports one. */
+export interface CloudCpBackgroundTask {
+	id: string;
+	runId?: string;
+	kind: "shell" | "agent" | "other";
+	description: string;
+	state: "running" | "paused" | "completed" | "failed" | "stopped";
+	startedAt?: string;
+	endedAt?: string;
+	/** Whether the person reading the stream may stop it now. */
+	stoppable: boolean;
 }
 
 /** A session's owner-set turn settings; an absent field means the default. */
