@@ -5973,6 +5973,9 @@ export function Timeline({
 	groupsRef.current = groups;
 	const groupCountRef = useRef(groups.length);
 	groupCountRef.current = groups.length;
+	const layoutKey = useRef("");
+	layoutKey.current = `${snapshot.latestSequence}:${groups.length}`;
+	const laidOutKey = useRef("");
 	const navigableGroups = useMemo(() => groups.filter(groupHasHumanPrompt), [groups]);
 	const lastHumanPromptIndex = useMemo(() => groups.findLastIndex(groupHasHumanPrompt), [groups]);
 	const hoveredGroup = hoveredMarker === null ? undefined : navigableGroups[hoveredMarker];
@@ -6640,6 +6643,7 @@ export function Timeline({
 			return;
 		}
 		anchorGeometry.current = null;
+		laidOutKey.current = layoutKey.current;
 		syncPromptSpacer();
 		const node = scroller.current;
 		const relatched = skipRelatchFollow.current;
@@ -6685,12 +6689,12 @@ export function Timeline({
 		updateScrollbar();
 	}, [virtualized, virtualizer, syncPromptSpacer, followOrSnapToEnd, markWritten, updateScrollbar]);
 
-	// The boxes over the composer resized the transcript's reserve: snap a reader at the end now, as for a viewport resize.
+	// The composer's floating boxes resized: a reader at the end snaps now, unless new rows in this commit bring their own follow.
 	useLayoutEffect(() => {
 		if (!composerReserveRef) return;
 		composerReserveRef.current = () => {
 			const node = scroller.current;
-			if (!node || !pinnedRef.current || !initialLayoutDone.current || viewportResize.current || notRendered(node)) return;
+			if (!node || !pinnedRef.current || !initialLayoutDone.current || viewportResize.current || laidOutKey.current !== layoutKey.current || notRendered(node)) return;
 			viewportResize.current = {};
 			restoreViewportResize();
 		};

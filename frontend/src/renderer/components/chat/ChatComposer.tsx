@@ -4148,11 +4148,10 @@ export const ChatComposer = memo(function ChatComposer({
 		const applyHeight = (rawHeight: number) => {
 			const h = Math.ceil(rawHeight);
 			if (h === lastHeight) return;
-			const resized = lastHeight >= 0;
 			lastHeight = h;
 			if (h > 0) placement.style.setProperty("--composer-float-height", `${h}px`);
 			else placement.style.removeProperty("--composer-float-height");
-			if (resized) onFloatingStackResizeRef.current?.();
+			onFloatingStackResizeRef.current?.();
 		};
 		const sync = () => applyHeight(stack.getBoundingClientRect().height);
 		sync();

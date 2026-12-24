@@ -198,9 +198,9 @@ test("queued events stay clear of the queued messages as the queue opens and fol
 	const queued = [...events.map((text) => ({ text, origin: "automation" })), ...[1, 2, 3].map((index) => ({ text: `Queued follow-up ${index}`, origin: "human" }))]
 		.map(({ text, origin }, index) => ({
 			turn: { id: `turn-queued-${index}`, state: "queued", requestedAt: now },
-			message: { kind: "message", id: `queued-${index}`, turnId: `turn-queued-${index}`, sequence: messages.length + 2 + index, revision: 0, role: "user", origin, text, streaming: false, createdAt: now },
+			message: { kind: "message", id: `queued-${index}`, turnId: `turn-queued-${index}`, sequence: messages.length + 3 + index, revision: 0, role: "user", origin, text, streaming: false, createdAt: now },
 		}));
-	await page.route(`**/api/v1/sessions/${sessionId}/conversation`, (route) => route.fulfill({
+	await page.route((url) => url.pathname === `/api/v1/sessions/${sessionId}/conversation`, (route) => route.fulfill({
 		json: {
 			conversationId: "conversation-chat-scroll",
 			sessionId,
@@ -208,13 +208,14 @@ test("queued events stay clear of the queued messages as the queue opens and fol
 			mode: "chat",
 			controller: "busy",
 			capabilities: ["steer"],
-			latestSequence: messages.length + 1 + queued.length,
+			latestSequence: messages.length + 2 + queued.length,
 			oldestSequence: 1,
 			hasMoreBefore: false,
 			turns: [...turns, running, ...queued.map(({ turn }) => turn)],
 			messages: [
 				...messages,
 				{ kind: "message", id: "user-running", turnId: running.id, sequence: messages.length + 1, revision: 0, role: "user", origin: "human", text: "Work through the review feedback.", streaming: false, createdAt: now },
+				{ kind: "message", id: "assistant-running", turnId: running.id, sequence: messages.length + 2, revision: 0, role: "assistant", origin: "provider", text: "Working through each review thread before the queued feedback arrives. ".repeat(12), streaming: false, createdAt: now },
 				...queued.map(({ message }) => message),
 			],
 			activities: [],
