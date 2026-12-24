@@ -89,8 +89,9 @@ export type CloudSendOptions = {
 	composerEpoch?: number;
 	/**
 	 * Sent with an agent switch: the new agent answers it, starting on the model
-	 * and effort the switch named, so the old agent's picks (model, effort, Plan
-	 * mode, approvals) don't go with it, as on the desktop.
+	 * and effort the switch named, so the old agent's picks (model, effort,
+	 * approvals) don't go with it, as on the desktop. Plan does: it is what the
+	 * person asked of this message.
 	 */
 	afterSwitch?: boolean;
 };
@@ -737,8 +738,8 @@ export function useCloudConversation(input: {
 				...(attachmentIds.length ? { attachmentIds: [...attachmentIds] } : {}),
 				// The model and effort the composer shows, so a woken worker does not run its own.
 				...(sendOptions.afterSwitch ? {} : cloudTurnSettings(models, session, settings)),
-				// Plan mode is a read-only turn; the session's own mode applies otherwise.
-				...(settings.plan && !sendOptions.afterSwitch ? { mode: "read-only" as const } : {}),
+				// Plan mode is a read-only turn, whichever agent takes it; the session's own mode applies otherwise.
+				...(settings.plan ? { mode: "read-only" as const } : {}),
 				...(settings.approvalMode && !sendOptions.afterSwitch ? { approvalMode: settings.approvalMode } : {}),
 				...(sendOptions.composerEpoch !== undefined ? { composerEpoch: sendOptions.composerEpoch } : {}),
 			});

@@ -591,7 +591,7 @@ describe("a shared session's owner-set settings", () => {
 
 	// The new agent answers a message sent with an agent switch, on the model the
 	// switch named: Claude's "opus" went to Codex before.
-	it("sends none of the old agent's picks with a message sent after an agent switch", async () => {
+	it("sends a message after an agent switch without the old agent's picks, but still in Plan", async () => {
 		const sendMessage = vi.fn(async (_org: string, _session: string, _input: object) => ({}));
 		const client = Object.assign(withSettings(), { sendMessage });
 		await open(client);
@@ -599,7 +599,7 @@ describe("a shared session's owner-set settings", () => {
 		act(() => streams.onLive?.(live({ chatSettings: { model: "opus", reasoningEffort: "high", mode: "read-only" } })));
 		expect(chat.settings).toEqual({ model: "opus", reasoningEffort: "high", plan: true });
 		await act(async () => { await chat.send("hi", [], { afterSwitch: true }); });
-		expect(sendMessage.mock.calls[0]?.[2]).toEqual({ text: "hi" });
+		expect(sendMessage.mock.calls[0]?.[2]).toEqual({ text: "hi", mode: "read-only" });
 		await act(async () => { await chat.send("again"); });
 		expect(sendMessage.mock.calls[1]?.[2]).toMatchObject({ model: "opus", reasoningEffort: "high", mode: "read-only" });
 	});
