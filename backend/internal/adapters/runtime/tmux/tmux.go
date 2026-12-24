@@ -748,7 +748,7 @@ func (r *Runtime) IsChildAlive(ctx context.Context, handle ports.RuntimeHandle) 
 	// Unlike agent-session recovery, shell reconciliation can forget a handle
 	// when its server is conclusively absent (e.g. its last shell exited).
 	// Transport and protocol failures remain inconclusive errors.
-	if errors.Is(err, ports.ErrRuntimeUnavailable) {
+	if errors.Is(err, ports.ErrRuntimeUnavailable) && !strings.HasPrefix(handle.ID, "review-") {
 		return false, nil
 	}
 	if err != nil || !alive {

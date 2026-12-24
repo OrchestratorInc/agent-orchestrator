@@ -1566,6 +1566,11 @@ func TestReviewerProcessRootsNeedTheTmuxControlSocket(t *testing.T) {
 	if len(roots) != 0 || !errors.Is(err, ports.ErrRuntimeUnavailable) {
 		t.Fatalf("reviewer roots = %v, err = %v, want unavailable runtime", roots, err)
 	}
+	fr.outputs = [][]byte{[]byte("no server running on /tmp/tmux-1000/default")}
+	alive, err := r.IsChildAlive(t.Context(), ports.RuntimeHandle{ID: "review-worker"})
+	if alive || !errors.Is(err, ports.ErrRuntimeUnavailable) {
+		t.Fatalf("reviewer liveness = %v, err = %v, want unavailable runtime", alive, err)
+	}
 }
 
 func TestProcessRootPIDsTreatsTmux35NoSuchSessionAsNoPIDs(t *testing.T) {
