@@ -126,7 +126,7 @@ func (c CronSchedule) Next(after time.Time) time.Time {
 		case !c.dayMatches(t):
 			t = forward(t, time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, loc))
 		case c.hour&(1<<uint(t.Hour())) == 0:
-			t = forward(t, time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, loc))
+			t = t.Add(time.Duration(60-t.Minute()) * time.Minute)
 		case c.minute&(1<<uint(t.Minute())) == 0:
 			t = t.Add(time.Minute)
 		default:

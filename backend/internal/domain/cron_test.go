@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-func TestCronNextCrossesDSTGapsWithoutStalling(t *testing.T) {
+func TestCronNextAcrossDSTChanges(t *testing.T) {
 	cases := []struct {
 		zone, schedule string
 		after, want    string
@@ -36,5 +36,16 @@ func TestCronNextCrossesDSTGapsWithoutStalling(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("%s %q after %s never returned", tc.zone, tc.schedule, tc.after)
 		}
+	}
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Skipf("time zone Europe/Berlin unavailable: %v", err)
+	}
+	schedule, err := ParseCron("0,30 2 * * *")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := schedule.Next(time.Date(2026, 10, 25, 0, 45, 0, 0, berlin)), time.Date(2026, 10, 25, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("Europe/Berlin %q on the fall-back night = %s, want the first 02:00 (%s)", "0,30 2 * * *", got, want.In(berlin))
 	}
 }
