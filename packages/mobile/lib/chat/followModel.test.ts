@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createReplyPacer, receiveReplyText, stepReplyPacer } from "./replyPacer";
-import { glideStep, isSentItem, matchesSend, newestSequence, optimisticSentItem, SENT_ROOM_SHARE, sentTurnRoom, type SendAnchor } from "./timelineScroll";
+import { glideStep, isSentItem, matchesSend, newestSequence, optimisticSentItem, retarget, SENT_ROOM_SHARE, sentTurnRoom, type SendAnchor, withinEnd } from "./timelineScroll";
 
 const FRAME_MS = 1000 / 60;
 
@@ -41,6 +41,34 @@ describe("glideStep", () => {
 		// Always moving forward, never a step back, never a jump.
 		expect(Math.min(...steps.slice(1))).toBeGreaterThanOrEqual(0);
 		expect(Math.max(...steps)).toBeLessThanOrEqual(3 * FRAME_MS + 1e-9);
+	});
+
+	// A row above the screen grew by 24 as a glide ran: iOS moved the list with
+	// it, and the next step, taken from before that, put the text 24 back.
+	it("keeps the distance left when the list is moved as a row above grows, whichever hears of it first", () => {
+		const at = 14393;
+		const end = 14732;
+		const height = 15410;
+		const before = retarget(end, height, height + 24);
+		const after = retarget(end + 24, height + 24, height + 24);
+		expect(before).toBe(end + 24);
+		expect(after).toBe(end + 24);
+		expect(glideStep(at + 24, before, FRAME_MS) - (at + 24)).toBeCloseTo(glideStep(at, end, FRAME_MS) - at, 6);
+	});
+});
+
+describe("withinEnd", () => {
+	// JS asked for the end of content that iOS had just shrunk: the glide jumped
+	// 350 past what was left and drew an empty chat for a third of a second.
+	it("steps no further than the end the content has now", () => {
+		expect(withinEnd(14088.7, 16740, retarget(17368, 18046, 16389.3))).toBeCloseTo(15711.3, 6);
+	});
+	it("leaves a step short of the end, and a glide back from past it, alone", () => {
+		expect(withinEnd(100, 150, 300)).toBe(150);
+		expect(withinEnd(400, 350, 300)).toBe(350);
+	});
+	it("goes no further past an end it is already past", () => {
+		expect(withinEnd(400, 450, 300)).toBe(400);
 	});
 });
 

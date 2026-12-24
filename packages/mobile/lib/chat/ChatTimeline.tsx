@@ -743,7 +743,7 @@ function Timeline({
 	const scrollToLatest = (requestedAnimated: boolean, native = false) => {
 		const animated = requestedAnimated && !reduceMotion;
 		if (animated && !native && glides()) {
-			glide.glideTo(endOffset(), viewportHeight.current);
+			glide.glideTo(endOffset(), contentHeight.current, viewportHeight.current);
 			return;
 		}
 		glide.stop();
@@ -824,7 +824,7 @@ function Timeline({
 			follow.native.catchUp();
 			return;
 		}
-		if (glides()) glide.glideTo(endOffset(), viewportHeight.current);
+		if (glides()) glide.glideTo(endOffset(), contentHeight.current, viewportHeight.current);
 		else scrollToLatest(false);
 	};
 	// The follow to the newest message that output and measuring rows ask for.

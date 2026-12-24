@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type ComponentProps, type Ref } from "react";
-import { StyleSheet } from "react-native";
+import { Platform, StyleSheet } from "react-native";
 import { KeyboardChatScrollView } from "react-native-keyboard-controller";
 import Animated, {
 	runOnJS,
@@ -17,7 +17,7 @@ import Animated, {
 } from "react-native-reanimated";
 import type { CardGlide } from "./cardGlide";
 import type { SentRoomLift } from "./sentRoomLift";
-import { glideStep } from "./timelineScroll";
+import { glideStep, retarget, withinEnd } from "./timelineScroll";
 
 type ChatScrollProps = ComponentProps<typeof KeyboardChatScrollView>;
 type ScrollHost = Animated.ScrollView;
@@ -61,7 +61,7 @@ export const FollowScrollView = forwardRef(function FollowScrollView(
 });
 
 const SCROLL_EVENTS = ["onScroll", "onScrollBeginDrag", "onScrollEndDrag", "onMomentumScrollBegin", "onMomentumScrollEnd"] as const;
-type ScrollEvent = { eventName: string; contentOffset: { y: number } };
+type ScrollEvent = { eventName: string; contentOffset: { y: number }; contentSize: { height: number } };
 
 export type FollowGlide = {
 	scrollRef: AnimatedRef<ScrollHost>;
@@ -69,8 +69,8 @@ export type FollowGlide = {
 	position: SharedValue<number>;
 	/** Whether a finger is on the list, on the UI thread. */
 	touching: SharedValue<boolean>;
-	/** Glides to `target`; one already under way takes the new target without starting over. */
-	glideTo(target: number, reach: number): void;
+	/** Glides to `target`, the end of content `height` tall; one already under way takes the new target without starting over. */
+	glideTo(target: number, height: number, reach: number): void;
 	/** The list was put at `offset` by something else (an instant scroll of ours, a drag that came to rest). */
 	place(offset: number): void;
 	stop(): void;
@@ -94,9 +94,15 @@ export type FollowGlide = {
 export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardTook: () => void): FollowGlide {
 	const scrollRef = useAnimatedRef<ScrollHost>();
 	const target = useSharedValue(0);
+	// How tall the content was when `target` was measured.
+	const measured = useSharedValue(0);
+	// How tall the list last said its content is.
+	const tall = useSharedValue(0);
 	// Where the glide has put the list, or where the list was last seen while no glide ran.
 	const position = useSharedValue(0);
 	const gliding = useSharedValue(false);
+	// iOS reports a scroll of ours from inside our `scrollTo`; any other during a glide is the list's own move.
+	const stepping = useSharedValue(false);
 	const touching = useSharedValue(false);
 	const reach = useSharedValue(0);
 	// Bumped by every glide asked for, so a glide that came to rest cannot stop the frames of a newer one.
@@ -118,8 +124,13 @@ export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardT
 		if (keyboardMoving.value) return park(true);
 		const next = glideStep(position.value, target.value, frame.timeSincePreviousFrame ?? 16, reach.value);
 		if (next === position.value) return park(false);
+		stepping.value = true;
 		scrollTo(scrollRef, 0, next, false);
-		position.value = next;
+		// That scroll said how tall the content really is.
+		const allowed = Platform.OS === "ios" ? withinEnd(position.value, next, retarget(target.value, measured.value, tall.value)) : next;
+		if (allowed !== next) scrollTo(scrollRef, 0, allowed, false);
+		stepping.value = false;
+		position.value = allowed;
 	}, false);
 	function handOff(endedTicket: number, toKeyboard: boolean) {
 		if (endedTicket !== asked.current) return;
@@ -127,15 +138,22 @@ export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardT
 		if (toKeyboard) onKeyboardTook();
 	}
 
-	// The list's own movements, read on the UI thread: where it is while no glide
-	// runs, and the person's drag, which ends a glide before its next frame.
+	// The list's own movements, read on the UI thread: where it is, during a
+	// glide too when iOS moves it to hold its place, and the person's drag, which
+	// ends a glide before its next frame.
 	const watch = useEvent<ScrollEvent>((event) => {
 		"worklet";
 		if (event.eventName.endsWith("onScrollBeginDrag")) {
 			touching.value = true;
 			gliding.value = false;
 		} else if (event.eventName.endsWith("onScrollEndDrag")) touching.value = false;
+		tall.value = event.contentSize.height;
 		if (!gliding.value) position.value = event.contentOffset.y;
+		else if (Platform.OS === "ios" && !stepping.value) {
+			position.value = event.contentOffset.y;
+			target.value = retarget(target.value, measured.value, event.contentSize.height);
+			measured.value = event.contentSize.height;
+		}
 	}, SCROLL_EVENTS as unknown as string[]) as unknown as { workletEventHandler?: { registerForEvents(tag: number): void; unregisterFromEvents(tag: number): void } };
 	useEffect(() => scrollRef.observe((tag) => {
 		const handler = watch.workletEventHandler;
@@ -158,11 +176,12 @@ export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardT
 		position,
 		touching,
 		commitStyle,
-		glideTo(next: number, distance: number) {
+		glideTo(next: number, height: number, distance: number) {
 			asked.current += 1;
 			ticket.value = asked.current;
 			parked.value = false;
 			target.value = next;
+			measured.value = height;
 			reach.value = distance;
 			gliding.value = true;
 			frames.setActive(true);
@@ -177,7 +196,7 @@ export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardT
 		active() {
 			return gliding.value;
 		},
-	}), [commitStyle, frames, gliding, parked, position, reach, scrollRef, target, ticket, touching]);
+	}), [commitStyle, frames, gliding, measured, parked, position, reach, scrollRef, target, ticket, touching]);
 }
 
 /**

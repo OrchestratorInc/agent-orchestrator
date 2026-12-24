@@ -155,6 +155,29 @@ export function glideStep(from: number, to: number, elapsedMs: number, reach = 0
 	return start + Math.sign(gap) * distance;
 }
 
+/**
+ * Where a glide under way is heading once the content is `height` tall, having
+ * been asked for `target` when it was `measured`. iOS moves the list itself to
+ * hold its place as rows above resize or an older page lands (see
+ * `visibleContentAnchor`). JS may have asked for the new end before or after
+ * that, so this goes by the height, not by how far the list was moved.
+ */
+export function retarget(target: number, measured: number, height: number): number {
+	"worklet";
+	return target + height - measured;
+}
+
+/**
+ * Where a glide's step to `next` may put the list, `end` being the end of the
+ * content as it is now. JS can ask for an end the content has since shrunk
+ * from, and stepping there drew nothing at all until JS corrected it. A list
+ * already past the end still glides back to it.
+ */
+export function withinEnd(from: number, next: number, end: number): number {
+	"worklet";
+	return next > from ? Math.min(next, Math.max(end, from)) : next;
+}
+
 /** Where a send's new message will be found: after the newest item the conversation had. */
 export function newestSequence(items: readonly { sequence: number }[]): number {
 	let newest = 0;

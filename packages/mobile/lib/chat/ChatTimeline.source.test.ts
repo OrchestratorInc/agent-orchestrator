@@ -195,7 +195,7 @@ describe("following a growing reply", () => {
 	it("glides to the end while following, and snaps while opening or with reduced motion", () => {
 		expect(source).toContain("const glides = () => keyboardOffset !== undefined && follow.settled && !reduceMotion && viewportHeight.current > 0;");
 		expect(source).toContain("follow.glides = keyboardOffset !== undefined && !reduceMotion;");
-		expect(source).toContain("if (glides()) glide.glideTo(endOffset(), viewportHeight.current);");
+		expect(source).toContain("if (glides()) glide.glideTo(endOffset(), contentHeight.current, viewportHeight.current);");
 		expect(source).toContain("const animated = requestedAnimated && !reduceMotion;");
 	});
 
