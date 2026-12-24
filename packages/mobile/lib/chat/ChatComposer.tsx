@@ -622,15 +622,19 @@ function Composer({
 		}, 250);
 		return () => { if (draftTimer.current) clearTimeout(draftTimer.current); };
 	}, [draftKey, draftLoaded, text, quotes]);
-	// A Cloud draft cleared by hand: the same words or files later are a new message.
+	// A Cloud draft cleared by hand: the same words or files later are a new
+	// message. The stored draft goes with its send at once, so leaving now
+	// brings back neither.
 	const heldDraft = useRef(false);
 	useEffect(() => {
+		if (!draftLoaded) return;
 		if (text || quotes.length || attachments.length) heldDraft.current = true;
 		else if (cloud && draftKey && heldDraft.current && !sendsInFlight.has(draftKey)) {
 			heldDraft.current = false;
+			void afterDraftWrites(draftKey, () => AsyncStorage.removeItem(draftKey)).catch(() => {});
 			void forgetUnansweredSend(draftKey);
 		}
-	}, [cloud, draftKey, text, quotes, attachments]);
+	}, [cloud, draftKey, draftLoaded, text, quotes, attachments]);
 	useEffect(() => {
 		if (resumedSwitch) keepUltracode.current(resumedSwitch.ultracode);
 	}, [resumedSwitch]);

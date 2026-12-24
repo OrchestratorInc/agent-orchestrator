@@ -1238,6 +1238,39 @@ describe("a message whose answer is lost", () => {
 		expect(new Set(ids()).size).toBe(1);
 	});
 
+	it("leaves a newer send's id alone when an older one fails", async () => {
+		const { sendMessage, ids } = await setup();
+		let failOlder!: () => void;
+		sendMessage.mockImplementationOnce(() => new Promise((_, reject) => { failOlder = () => reject(new CloudError("Archived", { status: 409, code: "SESSION_TERMINATED" })); }));
+		let older!: Promise<unknown>;
+		await act(async () => { older = chat.send("older").catch(() => {}); await vi.advanceTimersByTimeAsync(0); });
+		await send("newer");
+		await act(async () => { failOlder(); await older; });
+		await send("newer");
+		expect(ids()[2]).toBe(ids()[1]);
+	});
+
+	it("gives a steer sent as a message its own id, as the agent may have declined the steer", async () => {
+		const { client, sendMessage, ids } = await setup();
+		const steerTurn = vi.fn(async (..._args: unknown[]) => { throw lost(); });
+		Object.assign(client, { steerTurn });
+		await act(async () => { streams.onEvents?.([
+			{ ...event(451), type: "chat.user_message", payload: { turnId: "run", text: "Long job" } },
+			{ ...event(452), type: "chat.turn_started", payload: { turnId: "run" } },
+			{ ...event(453), type: "chat.turn_capabilities", payload: { turnId: "run", steering: true } },
+		]); });
+		await act(async () => {
+			const steered = chat.steer("fix it").catch(() => {});
+			await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_WINDOW_MS);
+			await steered;
+		});
+		expect(steerTurn).toHaveBeenCalled();
+		expect(new Set(steerTurn.mock.calls.map((call) => call[4])).size).toBe(1);
+		await send("fix it");
+		expect(sendMessage).toHaveBeenCalledOnce();
+		expect(ids()[0]).not.toBe(steerTurn.mock.calls[0][4]);
+	});
+
 	it("does not go again under another account", async () => {
 		const { sendMessage, ids } = await setup();
 		sendMessage.mockImplementationOnce(async () => { forgetCloudAccountCaches(); throw lost(); });

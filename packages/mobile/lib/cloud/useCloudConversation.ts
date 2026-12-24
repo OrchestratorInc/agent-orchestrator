@@ -17,7 +17,7 @@ import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
 import { ALREADY_DELIVERED, DELETE_UNCONFIRMED, nextQueuedSteerDeadline, QUEUED_STEER_STALE_MS, queuedDeleteOutcome, queuedDeleteRefusal, queuedSteerOutcome, queuedSteerRefusal, STEER_UNCONFIRMED } from "./queuedMessages";
 import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
 import { cloudTurnSettings, withSessionEffort } from "./turnEffort";
-import { cloudDraftKey, forgetUnansweredSend, keepUnansweredSend, readUnansweredSend, sendUntilAnswered, watchAccount } from "./unansweredSend";
+import { cloudDraftKey, forgetUnansweredSend, keepUnansweredSend, readUnansweredSend, sendUntilAnswered, watchAccount, type UnansweredSend } from "./unansweredSend";
 import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEvent, CloudSession, CloudSessionChatSettings, CloudSessionLive } from "./types";
 
 // Chat events arrive over the session's event stream as they are committed.
@@ -740,20 +740,15 @@ export function useCloudConversation(input: {
 	// paired chat's does, until the chat closes (see unansweredSend.ts). Returns
 	// its id, which the composer acknowledges once it has dropped the draft.
 	const draftKey = cloudDraftKey(sessionId);
-	const post = useCallback(async (text: string, files: string | undefined, request: (id: string) => Promise<unknown>) => {
+	const post = useCallback(async (message: Omit<UnansweredSend, "id">, request: (id: string) => Promise<unknown>) => {
 		const { signal } = checkoutAbort.current;
 		const accountChanged = watchAccount();
 		const earlier = await readUnansweredSend(draftKey);
-		const sent = earlier && earlier.text === text && earlier.files === files ? earlier : { id: client.newKey(), text, ...(files ? { files } : {}) };
-		await keepUnansweredSend(draftKey, sent);
-		try {
-			await sendUntilAnswered(() => request(sent.id), signal, accountChanged);
-		} catch (cause) {
-			// Its draft comes back, though one typed and cleared meanwhile dropped this.
-			if (!accountChanged()) await keepUnansweredSend(draftKey, sent);
-			throw cause;
-		}
-		return sent.id;
+		const same = earlier && earlier.text === message.text && earlier.files === message.files && earlier.turnId === message.turnId;
+		const id = same ? earlier.id : client.newKey();
+		if (!accountChanged()) await keepUnansweredSend(draftKey, { ...message, id });
+		await sendUntilAnswered(() => request(id), signal, accountChanged);
+		return id;
 	}, [client, draftKey]);
 	const acknowledgeSend = useCallback((id: string) => forgetUnansweredSend(draftKey, id), [draftKey]);
 
@@ -772,7 +767,7 @@ export function useCloudConversation(input: {
 				...(settings.approvalMode && !sendOptions.afterSwitch ? { approvalMode: settings.approvalMode } : {}),
 				...(sendOptions.composerEpoch !== undefined ? { composerEpoch: sendOptions.composerEpoch } : {}),
 			};
-			const id = await post(body, sendOptions.files, (key) => client.sendMessage(orgId, sessionId, message, key));
+			const id = await post({ text: body, files: sendOptions.files }, (key) => client.sendMessage(orgId, sessionId, message, key));
 			await loadEvents();
 			return id;
 		} catch (cause) {
@@ -793,7 +788,7 @@ export function useCloudConversation(input: {
 		if (!running || !snapshot?.capabilities?.includes("steer")) return send(body, [], sendOptions);
 		setSending(true);
 		try {
-			const id = await post(body, undefined, (key) => client.steerTurn(orgId, sessionId, running, body, key, sendOptions.composerEpoch));
+			const id = await post({ text: body, turnId: running }, (key) => client.steerTurn(orgId, sessionId, running, body, key, sendOptions.composerEpoch));
 			await loadEvents();
 			return id;
 		} finally {

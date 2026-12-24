@@ -17,6 +17,8 @@ export type UnansweredSend = {
 	text: string;
 	/** The names and content hashes of the files it carried. */
 	files?: string;
+	/** The turn a steer joins: sent as a message, or into another turn, it is another send. */
+	turnId?: string;
 };
 
 /** The composer's draft key for a Cloud session (CloudSessionScreen's `machine` and `sessionId`). */
