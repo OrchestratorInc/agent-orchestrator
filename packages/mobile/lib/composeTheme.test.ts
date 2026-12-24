@@ -4,7 +4,6 @@ import { composeThemeFor } from "./composeTheme";
 import { darkTheme, lightTheme } from "./theme";
 
 // The plugin is CommonJS run by the Expo CLI; vitest loads it as-is.
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const dialogPlugin = require("../plugins/withAndroidDialogTheme") as {
 	ANDROID_DIALOG_COLORS: Record<"light" | "dark", { surface: string; title: string; message: string; action: string }>;
 	CONTROL_ACCENT: Record<"light" | "dark", string>;

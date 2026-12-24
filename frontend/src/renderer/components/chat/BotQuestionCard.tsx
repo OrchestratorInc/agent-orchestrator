@@ -243,7 +243,6 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 					writing ? (
 						<form onSubmit={sendWritten} className="chat-question-option flex min-w-0 items-center gap-2 rounded-md py-1 pl-3 pr-1">
 							<input
-								// oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by the person's own click on the row
 								autoFocus
 								aria-label={t("bots.question.somethingElse")}
 								className="h-7 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-passive"

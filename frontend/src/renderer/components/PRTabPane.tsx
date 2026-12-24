@@ -495,7 +495,6 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 		};
 		body.addEventListener("wheel", onWheel, { passive: false });
 		return () => body.removeEventListener("wheel", onWheel);
-	// eslint-disable-next-line react-hooks/exhaustive-deps -- stuckAt reads refs only.
 	}, [filesShown, ready]);
 
 	if (!pr) {

@@ -14,7 +14,6 @@ export const MAX_CLOUD_ATTACHMENTS = 10;
  * and C1 controls, zero-width characters, line and paragraph separators, and
  * direction overrides and isolates.
  */
-// eslint-disable-next-line no-control-regex
 const HIDDEN_NAME_CHARACTERS = /[/\\\u0000-\u001f\u007f-\u009f\u200b-\u200f\ufeff\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
 /** The longest file name the control plane keeps, in UTF-8 bytes. */
 const MAX_NAME_BYTES = 238;

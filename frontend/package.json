@@ -34,6 +34,7 @@
 		"publish": "node ./scripts/prepare-package.mjs && electron-forge publish",
 		"lint:types": "oxlint --type-aware --config .oxlintrc.types.json src",
 		"typecheck": "tsgo --noEmit",
+		"lint:directives": "node scripts/lint-directives.mjs",
 		"typecheck:e2e": "tsgo --noEmit -p tsconfig.e2e.json",
 		"lint:design": "node scripts/design-lint.mjs",
 		"lint:hooks": "node scripts/lint-ratchet.mjs hooks frontend/src packages/mobile packages/product-ui/src",

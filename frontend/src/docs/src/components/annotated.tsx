@@ -27,7 +27,6 @@ export function Annotated({
   return (
     <figure className="docs-annotated not-prose">
       <div className="docs-annotated-frame">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={src} alt={alt} width={width} height={height} loading="lazy" decoding="async" />
         {marks.map((mark, index) => (
           <span

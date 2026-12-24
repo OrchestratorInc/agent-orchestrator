@@ -1,0 +1,10 @@
+{
+	"extends": ["./.oxlintrc.json", "./.oxlintrc.types.json", "./.oxlintrc.deps.json"],
+	"plugins": ["react", "typescript"],
+	"categories": { "correctness": "off" },
+	"ignorePatterns": ["**/node_modules/**", "**/*.gen.ts"],
+	"rules": {
+		"react/rules-of-hooks": "error",
+		"react/exhaustive-deps": "error"
+	}
+}

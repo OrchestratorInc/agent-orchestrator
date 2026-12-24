@@ -567,7 +567,6 @@ function isValidWorkingDirectory(value: string): boolean {
 	const trimmed = value.trim();
 	if (trimmed === "") return true;
 	if ([...trimmed].length > WORKING_DIRECTORY_MAX_LENGTH) return false;
-	// eslint-disable-next-line no-control-regex
 	if (/[\u0000-\u001f\u007f]/.test(trimmed)) return false;
 	const root = ["~/", "$HOME/", "/"].find((prefix) => trimmed.startsWith(prefix));
 	if (root === undefined) return false;

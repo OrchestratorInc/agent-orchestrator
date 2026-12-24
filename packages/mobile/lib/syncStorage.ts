@@ -18,7 +18,6 @@ function syncStore(): SyncKV | null {
 	resolved = true;
 	if (!hasNativeSQLite()) return null;
 	try {
-		// eslint-disable-next-line @typescript-eslint/no-require-imports
 		const mod = require("expo-sqlite/kv-store") as { default?: SyncKV; Storage?: SyncKV };
 		const candidate = mod.Storage ?? mod.default ?? null;
 		if (candidate && typeof candidate.getItemSync === "function") {

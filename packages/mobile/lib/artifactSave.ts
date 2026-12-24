@@ -162,7 +162,6 @@ export async function saveArtifactToDevice(backend: ArtifactsBackend, sessionId:
  * file name may hold. A name of nothing but those (or dots) becomes "artifact".
  */
 export function saveFileName(name: string): string {
-	// eslint-disable-next-line no-control-regex -- control characters are exactly what is removed.
 	const cleaned = name.replace(/[/\\:\u0000-\u001f]/g, "_").trim();
 	return /^[._\s]*$/.test(cleaned) ? "artifact" : cleaned;
 }

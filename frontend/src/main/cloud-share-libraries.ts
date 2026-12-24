@@ -167,7 +167,6 @@ function digest(text: string, length?: number): string {
 
 /** Whether a segment of a path can be served: as the control plane's rule for an included file's. */
 function servableSegment(segment: string): boolean {
-	// eslint-disable-next-line no-control-regex
 	return segment !== "" && segment !== "." && segment !== ".." && !/[\\/\u0000-\u001f\u007f]/.test(segment) && Buffer.byteLength(segment) <= 255;
 }
 
