@@ -18,7 +18,7 @@
  */
 
 import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
-import { Fragment, useEffect, useMemo, useState, type FocusEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { Check, ChevronDown, Hand, ListTodo, PencilLine, ShieldAlert, ShieldCheck, ShieldX, SlidersHorizontal, TriangleAlert, type AppIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import {
@@ -108,6 +108,14 @@ const HERMES_APPROVAL_COPY: Record<ApprovalMode, { label: string; description: s
 		label: "Use agent permissions",
 		description: "Asks before file edits; shell commands run without asking",
 	},
+};
+
+// Perplexity runs shell commands without asking in every tier.
+const PERPLEXITY_APPROVAL_COPY: Record<ApprovalMode, { label: string; description: string }> = {
+	...APPROVAL_COPY,
+	default: { ...APPROVAL_COPY.default, description: "Edits files and runs commands without asking" },
+	"accept-edits": { ...APPROVAL_COPY["accept-edits"], description: "Edits files and runs commands without asking" },
+	auto: { ...APPROVAL_COPY.auto, description: "Edits files and runs commands without asking" },
 };
 
 // Codex has three distinct permission profiles. Its default is already full
@@ -281,6 +289,7 @@ export function TurnSettingsBar({
 		harness === "codex" ? CODEX_APPROVAL_COPY
 		: harness === "agy" ? AGY_APPROVAL_COPY
 		: harness === "hermes" ? HERMES_APPROVAL_COPY
+		: harness === "perplexity" ? PERPLEXITY_APPROVAL_COPY
 		: APPROVAL_COPY;
 	const approvalOrder = harness === "codex" ? CODEX_APPROVAL_ORDER : harness === "agy" ? AGY_APPROVAL_ORDER : APPROVAL_ORDER;
 	const activeApprovalMode = shownApprovalMode(harness, settings.approvalMode ?? "default");
@@ -437,7 +446,7 @@ export function TurnSettingsBar({
 	const pendingMode = pendingRuns(pendingWanted) ? pendingWanted : pendingModes?.[0] ?? pendingWanted;
 	const [pendingCopy, pendingOrder] = pending?.harness === "codex" ? [CODEX_APPROVAL_COPY, CODEX_APPROVAL_ORDER] as const
 		: pending?.harness === "agy" ? [AGY_APPROVAL_COPY, AGY_APPROVAL_ORDER] as const
-		: [APPROVAL_COPY, APPROVAL_ORDER] as const;
+		: [pending?.harness === "perplexity" ? PERPLEXITY_APPROVAL_COPY : APPROVAL_COPY, APPROVAL_ORDER] as const;
 	const pendingShown = shownApprovalMode(pending?.harness, pendingMode);
 	const startsInNote = pendingMode !== pendingWanted
 		? t("agentSwitch.startsInMode", { agent: pendingAgent, mode: pendingCopy[pendingWanted].label, target: pendingCopy[pendingMode].label })
@@ -515,6 +524,11 @@ export function TurnSettingsBar({
 				? { thinking: optionIsEnabled(thinkingOption), onToggleThinking: (on: boolean) => setConfigToggle(thinkingOption, on, applyOption) }
 				: {}),
 		};
+	const lastLive = useRef<{ key: string; source: PickerSource } | undefined>(undefined);
+	const liveKey = `${harness}:${settings.model ?? ""}`;
+	if (!modelsLoading && !disabled) lastLive.current = { key: liveKey, source: current };
+	// A V2 orchestrator restarts by itself after an app update; its picker must not show that.
+	const keptSource = permissionsFixed && modelsLoading && lastLive.current?.key === liveKey ? lastLive.current.source : undefined;
 	// Plan and on/off settings live in the add menu; here is anything past the first model and effort.
 	const hasPickerExtras = unified && Boolean(onChangeConfigOption) && (grouped.extra.length > 0 ||
 		(!nativeModelMenu && (grouped.model.length > 1 || grouped.effort.length > 1)));
@@ -557,13 +571,13 @@ export function TurnSettingsBar({
 							{beforePicker}
 							<AgentModelPicker
 								currentHarness={harness}
-								current={current}
+								current={keptSource ?? current}
 								agentSwitch={agentSwitch}
 								// Stays usable while a pick is saved; overlapping saves are written in order.
 								disabled={disabled || rememberPermissionsPending}
 								// Only an agent that sends back its own settings has any to load; AO's would just flicker.
 								loading={configPending && !nativeModelMenu}
-								loadingModels={modelsLoading}
+								loadingModels={modelsLoading && !keptSource}
 								savedModel={settings.model || lastModel}
 								title={reroute ? `The provider answered with ${rerouted} instead of ${reroute.fromModel ?? chosenLabel}` : undefined}
 								extras={pickerExtras}

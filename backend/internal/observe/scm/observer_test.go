@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -78,6 +79,11 @@ func (s *fakeStore) ListAllSessions(ctx context.Context) ([]domain.SessionRecord
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]domain.SessionRecord(nil), s.sessions...), nil
+}
+
+func (s *fakeStore) ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	records, err := s.ListAllSessions(ctx)
+	return slices.DeleteFunc(records, func(rec domain.SessionRecord) bool { return rec.IsTerminated }), err
 }
 
 func (s *fakeStore) GetProject(_ context.Context, id string) (domain.ProjectRecord, bool, error) {

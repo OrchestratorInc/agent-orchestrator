@@ -7,16 +7,18 @@ import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { useCloudOrg } from "../../hooks/useCloudOrg";
 import { projectAvatarKey, useProjectAvatars } from "../../hooks/useProjectAvatars";
 import { type CloneProgress, usePreparedClone } from "../../hooks/usePreparedClone";
+import { providerConnectionsQueryKey, useProviderConnections } from "../../hooks/useProviderConnections";
 import { checkRepo, isRepoFolderRefusal } from "../../hooks/useRepoSetup";
 import { useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorCode, apiErrorMessage } from "../../lib/api-client";
 import { botRepoCandidates } from "../../lib/bot-setup";
 import { aoBridge } from "../../lib/bridge";
-import { gitHubFullNameFromRemote, repositoryOwner } from "../../lib/cloud-folder-upload";
+import { gitHubFullNameFromRemote } from "../../lib/cloud-folder-upload";
 import { ORCHESTRATORS_FEATURE, cloudMeQueryKey } from "../../lib/cloud-offering";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { queryClient } from "../../lib/query-client";
 import { checkRepos, repoFailuresText } from "../../lib/repo-add";
+import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
 import { sameRepository } from "../../lib/cloud-project-repos";
 import { repositoryOwnerAvatar } from "../../lib/repository-avatar";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
@@ -24,14 +26,15 @@ import { useCloudSession } from "../../lib/cloud-session";
 import { noteSignInSource } from "../../lib/cloud-telemetry";
 import { openCloudUpgrade } from "../../lib/cloud-upgrade";
 import { cn } from "../../lib/utils";
+import { useUiStore } from "../../stores/ui-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../types/workspace";
 import { BotRepoSetupQueue, type BotRepoToSetUp } from "../bots/BotRepoSetup";
-import { cloudRepoAccount, useCloudRepoSources } from "../bots/CloudRepoSources";
+import { cloudReposProblem, useCloudRepoSources } from "../bots/CloudRepoSources";
 import { RepoMultiPicker } from "../bots/RepoMultiPicker";
 import { cloneParentKey, clonePhaseKeys, joinCloneDestination, lastCloneParent, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
 import { GitHubIcon } from "../GitHubIcon";
 import { ProjectIcon } from "../ProjectIcon";
-import { RemoteDirectoryPicker } from "../RemoteDirectoryPicker";
+import { type DirectoryDraft, RemoteDirectoryPicker } from "../RemoteDirectoryPicker";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Label } from "../ui/label";
@@ -74,7 +77,7 @@ function remoteAvatar(url: string) {
 
 const REPO_ROW_CLASS = "flex min-h-9 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-control";
 
-/** One repo: its avatar, name and where it is. The whole row ticks it; while it clones or uploads, a spinner and what is happening. One that can't join carries a mark that says why on hover or focus. */
+/** One repo: its avatar, name and where it is. The whole row ticks it; while it clones or uploads, a spinner and what is happening. One that can't join carries a mark that says why on hover or focus, and no tick. */
 function RepoRow({ tile, name, detail, busy, warning, blocked, checked, onToggle }: {
 	tile: ReactNode;
 	name: string;
@@ -85,7 +88,7 @@ function RepoRow({ tile, name, detail, busy, warning, blocked, checked, onToggle
 	checked?: boolean;
 	onToggle?: (checked: boolean) => void;
 }) {
-	const toggleable = !busy && Boolean(onToggle);
+	const toggleable = !busy && !blocked && Boolean(onToggle);
 	const body = (
 		<>
 			{busy ? <RepoSlot><LoaderCircle className="size-icon-sm animate-spin text-success motion-reduce:animate-none" /></RepoSlot> : tile}
@@ -205,6 +208,12 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const cloudOrg = useCloudOrg(draft.cloud);
 	const cloudOrchestrators = cloudEnabled && offering.ready && Boolean(cloudOrgId) && offering.features.includes(ORCHESTRATORS_FEATURE);
 	const cloud = draft.cloud;
+	const connections = useProviderConnections(cloud && !made);
+	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
+	// Back from Settings, an agent connected there is read again.
+	useEffect(() => useUiStore.subscribe((state, before) => {
+		if (before.settingsModal?.scope === "global" && !state.settingsModal) void queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey });
+	}), []);
 	const hosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
 	const hostId = draft.hostId;
 	const host = hosts.find((item) => item.hostId === hostId);
@@ -223,7 +232,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const [urlError, setUrlError] = useState<string>();
 	const [cloneParent, setCloneParent] = useState(() => lastCloneParent(hostId).parent);
 	// On a self-hosted machine its own folders are browsed here: to add one, or to clone into.
-	const [browsing, setBrowsing] = useState<"repo" | "clone">();
+	const [browsing, setBrowsing] = useState<{ mode: "repo" | "clone"; draft?: DirectoryDraft }>();
 	// What each row is doing while Continue clones it, or why it can't join.
 	const [rowStatus, setRowStatus] = useState<Record<string, string>>({});
 	const [blocked, setBlocked] = useState<Record<string, string>>({});
@@ -279,6 +288,14 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			},
 		);
 	};
+	// A refused folder has no tick to check it again with: fixed on disk, it is read again when the window comes back.
+	useEffect(() => {
+		const paths = Object.keys(blocked);
+		if (cloud || paths.length === 0) return;
+		const recheck = () => paths.forEach((path) => checkFolder(path));
+		window.addEventListener("focus", recheck);
+		return () => window.removeEventListener("focus", recheck);
+	});
 	const toggleLocal = (key: string, on: boolean) => {
 		update({ localPicked: on ? [...localPicked.filter((item) => item !== key), key] : localPicked.filter((item) => item !== key) });
 		if (on && !key.startsWith("clone:")) checkFolder(key);
@@ -318,7 +335,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	};
 	const openLocalFolder = async () => {
 		if (hostId) {
-			setBrowsing("repo");
+			setBrowsing({ mode: "repo" });
 			return;
 		}
 		addFolders(await aoBridge.app.chooseDirectories(t("orchestratorView.chooseRepoFolder")));
@@ -347,22 +364,19 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			update({ cloudPicked: [...picked, ...urls.filter((repoUrl) => !picked.some((item) => sameRepository(item, repoUrl)))] });
 		},
 	});
-	// Every repo of a cloud orchestrator comes through one GitHub account: the first picked one's.
-	const cloudAccount = cloudRepoAccount(draft.cloudPicked);
-	const otherAccount = (repoUrl: string) => {
-		const fullName = gitHubFullNameFromRemote(repoUrl);
-		return Boolean(cloudAccount && fullName && repositoryOwner(fullName).toLowerCase() !== cloudAccount) ? t("projectBots.cloudRepos.otherAccountWarning", { account: cloudAccount }) : undefined;
-	};
 
 	const busy = working || creating;
 	// Signed in, the organization and its offering load after: until they do, a plan with orchestrators is not known to be missing.
 	// A failed lookup is not a missing plan: it asks to retry, never to upgrade.
 	const offeringFailed = offering.ready && (offering.isError || (!cloudOrgId && Boolean(cloudOrg.error)));
 	const offeringLoading = !offering.ready || offering.isLoading || !cloudOrgId;
-	const cloudState = !cloud ? "local" : session.status !== "authenticated" ? "signIn" : offeringFailed ? "error" : offeringLoading ? "loading" : cloudOrchestrators ? "ready" : "upgrade";
+	// One with no agent to run on is made and then can't start; a list that failed to load is not a missing agent.
+	const agentMissing = !made && connections.data !== undefined && !selectCloudOrchestratorHarness(connections.data);
+	const cloudState = !cloud ? "local" : session.status !== "authenticated" ? "signIn" : offeringFailed ? "error" : offeringLoading ? "loading" : !cloudOrchestrators ? "upgrade" : connections.isLoading ? "loading" : agentMissing ? "agent" : "ready";
 	const canMake = (cloudState === "local" && hostReady) || cloudState === "ready";
-	const pickedLocalRows = localRows.filter((row) => localPicked.includes(row.key));
-	const pickedBlocked = cloud ? draft.cloudPicked.some((repoUrl) => otherAccount(repoUrl)) : pickedLocalRows.some((row) => row.path && blocked[row.path]);
+	const pickedLocalRows = localRows.filter((row) => localPicked.includes(row.key) && !(row.path && blocked[row.path]));
+	const cloudProblem = cloud ? cloudReposProblem(t, draft.cloudPicked) : undefined;
+	const pickedBlocked = Boolean(cloudProblem);
 	const nothingPicked = cloud ? draft.cloudPicked.length === 0 : pickedLocalRows.length === 0;
 
 	const cloneRow = async (row: (typeof localRows)[number]): Promise<string | undefined> => {
@@ -493,6 +507,14 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 		</CloudGate>
 	);
 
+	const agentCard = (
+		<CloudGate text={t("projectBots.create.cloudAgentNeeded")}>
+			<Button variant="primary" onClick={() => openGlobalSettings("harness", { harnessView: "cloud" })}>
+				{t("createProject.openHarnessSettings")}
+			</Button>
+		</CloudGate>
+	);
+
 	const folderRow = (onClick: () => void, disabled?: boolean, label = t("bots.repos.openFolder")) => (
 		<AddRow icon={<FolderOpen className="size-icon-sm" />} label={label} disabled={disabled} onClick={onClick} />
 	);
@@ -513,7 +535,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 							tile={<RepoAvatar seed={repoUrl} name={fullName.split("/").pop() ?? fullName} avatarUrl={remoteAvatar(repoUrl)} />}
 							name={fullName.split("/").pop() ?? fullName}
 							detail={fullName}
-							warning={otherAccount(repoUrl)}
+							warning={cloudProblem && sameRepository(cloudProblem.url, repoUrl) ? cloudProblem.message : undefined}
 							checked
 							onToggle={busy ? undefined : (on) => {
 								if (!on) update({ cloudPicked: draft.cloudPicked.filter((item) => item !== repoUrl) });
@@ -532,7 +554,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 						trigger={<AddRow icon={<Plus className="size-icon-sm" />} label={t("projectBots.cloudRepos.addRepositories")} disabled={busy || sources.busy} />}
 						repos={sources.granted}
 						picked={draft.cloudPicked}
-						account={cloudAccount}
+						action={{ label: t("createProject.connectMoreRepositories"), disabled: sources.connecting, onSelect: sources.connect }}
 						onToggle={(repoUrl, on) => update({ cloudPicked: on ? [...draft.cloudPicked, repoUrl] : draft.cloudPicked.filter((item) => !sameRepository(item, repoUrl)) })}
 					/>
 				) : (
@@ -619,7 +641,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 							onMouseDown={(event) => event.preventDefault()}
 							onClick={() => {
 								if (hostId) {
-									setBrowsing("clone");
+									setBrowsing({ mode: "clone" });
 									return;
 								}
 								void aoBridge.app.chooseDirectory({ title: t("orchestratorView.chooseRepoFolder") }).then((chosen) => {
@@ -655,6 +677,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			onClose={onClose}
 			// Once made, it is finished with Continue or Add later rather than left without repos.
 			closeDisabled={busy || Boolean(made)}
+			keepOverSettings={Boolean(toSetUp)}
 			footer={toSetUp ? null : (
 				<>
 					<OnboardingBack onClick={onBack} disabled={busy || Boolean(made)} />
@@ -703,6 +726,8 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				errorCard
 			) : cloudState === "upgrade" ? (
 				upgradeCard
+			) : cloudState === "agent" ? (
+				agentCard
 			) : cloudState === "loading" ? (
 				<div className="mt-3 flex justify-center py-6"><Spinner /></div>
 			) : cloud && sources.asking && !busy ? (
@@ -737,17 +762,19 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			{!cloud && !hostReady ? <p role="alert" className="mt-3 text-sm text-error">{t("remote.directoryPicker.connect", { host: hostLabel })}</p> : null}
 			{hostId && browsing ? (
 				<RemoteDirectoryPicker
+					draft={browsing.draft}
+					onDraftChange={(draft) => setBrowsing({ mode: browsing.mode, draft })}
 					hostId={hostId}
 					hostLabel={hostLabel}
 					connected={hostReady}
-					initialPath={browsing === "clone" ? cloneParent : ""}
+					initialPath={browsing.mode === "clone" ? cloneParent : ""}
 					onClose={() => setBrowsing(undefined)}
 					onChoose={(path) => {
 						setBrowsing(undefined);
-						if (browsing === "clone") setCloneParent(path);
+						if (browsing.mode === "clone") setCloneParent(path);
 						else addFolders([path]);
 					}}
-					onChooseMany={browsing === "repo" ? (paths) => {
+					onChooseMany={browsing.mode === "repo" ? (paths) => {
 						setBrowsing(undefined);
 						addFolders(paths);
 					} : undefined}

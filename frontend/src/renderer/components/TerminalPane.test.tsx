@@ -721,7 +721,7 @@ describe("TerminalPane empty states", () => {
 		const view = renderPane();
 		try {
 			expect(screen.getByText("Orchestrator")).toBeInTheDocument();
-			expect(screen.getByText("No session selected. Pick a worker to attach its terminal.")).toBeInTheDocument();
+			expect(screen.getByText("No worker selected. Pick a worker to attach its terminal.")).toBeInTheDocument();
 		} finally {
 			view.restore();
 		}
@@ -731,7 +731,7 @@ describe("TerminalPane empty states", () => {
 		const view = renderPane(worker);
 		try {
 			expect(screen.getByRole("status")).toHaveTextContent("Preparing the agent");
-			expect(screen.queryByText("No session selected. Pick a worker to attach its terminal.")).not.toBeInTheDocument();
+			expect(screen.queryByText("No worker selected. Pick a worker to attach its terminal.")).not.toBeInTheDocument();
 		} finally {
 			view.restore();
 		}

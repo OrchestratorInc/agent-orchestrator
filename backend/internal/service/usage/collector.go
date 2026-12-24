@@ -289,6 +289,7 @@ func resolveQwenStoragePath(path, home, workspace string) string {
 type collectorStore interface {
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	ListAllSessions(context.Context) ([]domain.SessionRecord, error)
+	ListLiveSessions(context.Context) ([]domain.SessionRecord, error)
 	UpsertUsageBinding(context.Context, domain.UsageBindingRecord) (domain.UsageBindingRecord, error)
 	UpsertUsageBindingForChatGeneration(context.Context, domain.UsageBindingRecord, string) (domain.UsageBindingRecord, bool, bool, error)
 	GetUsageBinding(context.Context, domain.SessionID, domain.AgentHarness, string) (domain.UsageBindingRecord, bool, error)
@@ -1126,7 +1127,7 @@ func (c *Collector) ReconcileSources(ctx context.Context, limit int64) error {
 	defer c.mu.Release(1)
 
 	var errs []error
-	sessions, err := c.store.ListAllSessions(ctx)
+	sessions, err := c.store.ListLiveSessions(ctx)
 	if err != nil {
 		errs = append(errs, err)
 	} else {

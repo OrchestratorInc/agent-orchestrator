@@ -581,7 +581,7 @@ func TestOrchestratorV2PromptAnswersTheUserBeforeGoingQuiet(t *testing.T) {
 		"If the user is waiting on an answer, deal with that first. Never end silently while one is open.",
 		"Reply only about something they asked to hear about, something that needs their decision or approval, or a step that failed and you can't fix.",
 		"Stay silent about finished work they didn't ask about, review and CI rounds still in progress, one part finishing while the rest still runs, permissions you gave or refused, duplicates, and workers they are already talking to.",
-		"To stay silent, end with no text.",
+		"To stay silent on a wake, reply with only `[digest]`",
 		"On a wake, only what you write after your last command reaches the user",
 		"Be brief: lead with the answer or outcome.",
 		"such as a reviewer's comment, a failed check, a risk",

@@ -6,12 +6,13 @@ import { TooltipProvider } from "../ui/tooltip";
 import { ComposerEditor, type ComposerEditorHandle } from "./ComposerEditor";
 import { lexicalEditorText, placeLexicalCaret, placeLexicalCaretAtEnd, typeInLexicalEditor } from "../../test/lexical";
 
-function renderEditor() {
+function renderEditor(images: Array<{ path: string; name: string }> = []) {
 	const ref = createRef<ComposerEditorHandle>();
 	const view = render(
 		<TooltipProvider>
 			<ComposerEditor
 				ref={ref}
+				images={images}
 				enterSends
 				label="Message"
 				placeholder="Message"
@@ -208,5 +209,12 @@ describe("dictation insertion", () => {
 		act(() => ref.current?.dictate("spoken"));
 		act(() => ref.current?.endDictation(true));
 		expect(lexicalEditorText(field)).toBe("spoken@x ");
+	});
+
+	it("counts a name right after an image the way a restore reads it", () => {
+		const path = ".ao/attachments/image-1.png";
+		const { ref } = renderEditor([{ path, name: "shot.png" }]);
+		act(() => ref.current?.setText(`${path}@Bo ask @Bo`, "end", [{ kind: "bot", id: "web", name: "Bo", at: 1 }]));
+		expect(ref.current?.getSnapshot().mentionChips).toEqual([{ kind: "bot", id: "web", name: "Bo", at: 1 }]);
 	});
 });

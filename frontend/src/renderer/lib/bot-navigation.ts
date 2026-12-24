@@ -1,9 +1,16 @@
 import type { QueryClient } from "@tanstack/react-query";
+import { createContext } from "react";
 import { conversationQueryKey, conversationQueryOptions } from "../hooks/useConversation";
 import { SESSION_HOLD_LIMIT_MS } from "../hooks/useHeldSession";
 import { readsChatHistory, readsSessionChatHistory } from "../hooks/useSwitchHistoryRead";
 import type { WorkspaceSession } from "../types/workspace";
 import { loadSessionView } from "./session-view-chunk";
+
+/**
+ * On an orchestrator's page: opens one of its sessions' chats as a tab in the page's right sidebar.
+ * Answers false for a session that has to open on its own page (a terminal session, or not one of its own).
+ */
+export const OpenSessionInPanel = createContext<((sessionId: string) => boolean) | undefined>(undefined);
 
 /**
  * Moving between an orchestrator and the sessions it started keeps the page
