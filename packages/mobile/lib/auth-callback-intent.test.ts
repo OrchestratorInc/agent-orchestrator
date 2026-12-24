@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const openedBy = vi.hoisted(() => vi.fn());
 const completeSignIn = vi.hoisted(() => vi.fn(async () => null));
 vi.mock("./account", () => ({ completeSignInFromCallback: completeSignIn }));
+const restarted = vi.hoisted(() => vi.fn((): { background: null } | null => null));
+vi.mock("./updateRestartMark", () => ({ updateRestart: restarted }));
 vi.mock("./telemetry/uiUsageRegistry", async (importOriginal) => ({ ...(await importOriginal<object>()), reportOpenedBy: openedBy }));
 
 import { redirectSystemPath } from "./auth-callback-intent";
@@ -24,6 +26,16 @@ describe("redirectSystemPath", () => {
 
 	it("opens the app normally when the redirect cold-starts it", () => {
 		expect(redirectSystemPath({ path: "ao-app://callback?code=01M6&state=4ed2", initial: true })).toBe("/");
+	});
+
+	it("drops the old link the app comes back on after restarting into an update", () => {
+		restarted.mockReturnValueOnce({ background: null });
+		expect(redirectSystemPath({ path: "aomobile://session/abc", initial: true })).toBe("/");
+		expect(openedBy).not.toHaveBeenCalled();
+		// Not a link that arrives while it runs.
+		restarted.mockClear();
+		expect(redirectSystemPath({ path: "aomobile://session/abc", initial: false })).toBe("aomobile://session/abc");
+		expect(restarted).not.toHaveBeenCalled();
 	});
 
 	it("leaves every other link untouched", () => {

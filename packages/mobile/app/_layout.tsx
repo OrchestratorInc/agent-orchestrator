@@ -23,6 +23,7 @@ import { PushManager } from "../lib/PushManager";
 import { UpdatesManager } from "../lib/UpdatesManager";
 import { UpdateScreen } from "../lib/UpdateScreen";
 import { UpdateRouteKeeper } from "../lib/UpdateRouteKeeper";
+import { updateRestart } from "../lib/updateRestartMark";
 import { StoreUpdateManager } from "../lib/StoreUpdateManager";
 import { boardTitle } from "../lib/board-tabs";
 import { pillHeaderOptions } from "../lib/headerPill";
@@ -147,7 +148,11 @@ export default function RootLayout() {
 	useEffect(() => {
 		if (ready) void SplashScreen.hideAsync().catch(() => {});
 	}, [ready]);
-	if (!ready) return null;
+	if (!ready) {
+		// No splash covers a restart into an update: hold the background it left on.
+		const background = updateRestart()?.background;
+		return background ? <View style={{ flex: 1, backgroundColor: background }} /> : null;
+	}
 
 	// ThemeProvider sits outside everything that reads a colour, including the
 	// Stack's own screenOptions below — hence the inner component: a hook cannot
