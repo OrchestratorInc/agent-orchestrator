@@ -154,6 +154,9 @@ func (p *Plugin) command(ctx context.Context, dataDir, id string, mode ports.Per
 	if err := native.validate(mode, config.Model); err != nil {
 		return nil, err
 	}
+	if native.Onboarding.Version < 1 {
+		return nil, fmt.Errorf("strands: native setup is not complete: %w", ports.ErrAgentSetupRequired)
+	}
 	p.nativeHomeMu.Lock()
 	p.nativeHome = home
 	p.nativeHomeMu.Unlock()
@@ -349,6 +352,9 @@ func (p *Plugin) InvalidateBinaryResolution() {
 }
 
 type nativeConfig struct {
+	Onboarding struct {
+		Version int `json:"version"`
+	} `json:"onboarding"`
 	AgentProject string `json:"agentProject"`
 	Profile      struct {
 		Instructions        string                     `json:"instructions"`

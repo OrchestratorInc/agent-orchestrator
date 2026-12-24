@@ -2704,6 +2704,8 @@ func mapSessionError(err error) error {
 			"The agent could not resume its saved conversation. Your Orchestrator history is still available.", nil)
 	case errors.Is(err, ports.ErrAgentAuthRequired):
 		return apierr.Conflict("AGENT_AUTH_REQUIRED", "The agent is installed but the project credential was rejected", nil)
+	case errors.Is(err, ports.ErrAgentSetupRequired):
+		return apierr.Conflict("AGENT_SETUP_REQUIRED", "Finish the agent's setup first: open Settings, Agents, choose the agent and select Set up.", nil)
 	case errors.Is(err, ports.ErrUnsupportedEffort):
 		return apierr.Invalid("UNSUPPORTED_EFFORT", err.Error(), nil)
 	case errors.Is(err, ports.ErrStandingInstructionsUnsupported):

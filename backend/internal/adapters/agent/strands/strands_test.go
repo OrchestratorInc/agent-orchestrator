@@ -3,6 +3,7 @@ package strands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"os"
 	"os/exec"
@@ -22,6 +23,11 @@ func setup(t *testing.T, config string) (*Plugin, ports.LaunchConfig) {
 	path := filepath.Join(home, ".strands", "cli", "config.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
+	}
+	if config == "{}" {
+		config = `{"onboarding":{"version":1}}`
+	} else if !strings.Contains(config, `"onboarding"`) {
+		config = `{"onboarding":{"version":1},` + strings.TrimPrefix(config, "{")
 	}
 	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
@@ -90,6 +96,14 @@ func TestPermissionModesFailClosed(t *testing.T) {
 		if _, err := p.GetLaunchCommand(context.Background(), cfg); err == nil {
 			t.Fatalf("unsafe config accepted: %s", config)
 		}
+	}
+}
+
+func TestLaunchRefusesProfileThatWouldOpenNativeSetup(t *testing.T) {
+	p, cfg := setup(t, `{"onboarding":{"version":0}}`)
+	cfg.Prompt = "task"
+	if _, err := p.GetLaunchCommand(context.Background(), cfg); !errors.Is(err, ports.ErrAgentSetupRequired) {
+		t.Fatalf("launch = %v, want setup required", err)
 	}
 }
 
