@@ -203,7 +203,7 @@ func TestObserverIntegrationMovesFrozenTerminalWithoutDetectorToWaitingInput(t *
 			if !tt.unsupervised {
 				cfg.Argv = append([]string{os.Args[0], "-test.run=TestQuietSupervisorHelper", "--",
 					"agent-process", "supervise", "--session", string(session.ID), "--launch", "launch-1", "--"}, cfg.Argv...)
-				cfg.Env = map[string]string{"AO_QUIET_SUPERVISOR_HELPER": "1"}
+				cfg.Env = map[string]string{"AO_QUIET_SUPERVISOR_HELPER": "1", "AO_RUNTIME_LAUNCH_ID": "launch-1"}
 			}
 			runtime := conpty.New(conpty.Options{RunFilePath: filepath.Join(t.TempDir(), "running.json")})
 			handle, err := runtime.Create(ctx, cfg)
@@ -246,7 +246,7 @@ func waitForTerminalOutput(t *testing.T, runtime *conpty.Runtime, handle ports.R
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		output, err := runtime.GetOutput(context.Background(), handle, 40)
+		output, err := runtime.GetStyledOutput(context.Background(), handle, 40)
 		if err != nil {
 			t.Fatal(err)
 		}

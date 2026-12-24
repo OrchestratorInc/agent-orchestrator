@@ -58,8 +58,12 @@ describe("classifyError — severity + owner", () => {
 });
 
 describe("classifyError — code overrides", () => {
-	it("agent binary missing is P1 but the user's setup", () => {
+	it("agent binary / prereq missing is P1 but the user's setup", () => {
 		expect(classifyError({ category: "agent_runtime", code: "AGENT_BINARY_NOT_FOUND" })).toMatchObject({
+			severity: "P1",
+			owner: "user",
+		});
+		expect(classifyError({ category: "validation", code: "RUNTIME_PREREQUISITE_MISSING" })).toMatchObject({
 			severity: "P1",
 			owner: "user",
 		});

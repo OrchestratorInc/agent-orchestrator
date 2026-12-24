@@ -36,16 +36,17 @@ func StopTmuxPanes(ctx context.Context, dataDir string, log *slog.Logger) {
 }
 
 // tmuxPanePIDs finds the shells tmux ran launches in. A pane's shell leads its
-// own process group, and its command loads or exports this data dir's launch
-// environment.
+// own process group, and its command starts in this data dir, or loads or
+// exports this data dir's launch environment.
 func tmuxPanePIDs(ps, dataDir string) []int {
 	var pids []int
 	for line := range strings.Lines(ps) {
 		fields := strings.Fields(line)
-		if len(fields) < 5 || fields[0] != fields[1] || fields[3] != "-c" || fields[4] != "cd" {
+		if len(fields) < 6 || fields[0] != fields[1] || fields[3] != "-c" || fields[4] != "cd" {
 			continue
 		}
-		if !strings.Contains(line, " . '"+filepath.Join(dataDir, "runtime-env", "launch-")) &&
+		if !strings.HasPrefix(fields[5], "'"+dataDir+"/") &&
+			!strings.Contains(line, " . '"+filepath.Join(dataDir, "runtime-env", "launch-")) &&
 			!strings.Contains(line, "; export AO_DATA_DIR='"+dataDir+"'; ") {
 			continue
 		}

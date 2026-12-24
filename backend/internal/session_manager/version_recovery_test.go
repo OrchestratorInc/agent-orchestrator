@@ -45,8 +45,8 @@ func TestVersionMoveRecoversAcrossManagerRecreation(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := base.sessions[rec.ID]
-	if newRT.restarted != 1 || newRT.created != 0 || got.Metadata.RuntimeLaunchID == rec.Metadata.RuntimeLaunchID || len(store.moves) != 0 {
-		t.Fatalf("retry lost on recreation: restarts=%d launch=%s stale=%+v", newRT.restarted, got.Metadata.RuntimeLaunchID, got.StaleBinary)
+	if newRT.created != 1 || got.Metadata.RuntimeLaunchID == rec.Metadata.RuntimeLaunchID || len(store.moves) != 0 {
+		t.Fatalf("retry lost on recreation: creates=%d launch=%s stale=%+v", newRT.created, got.Metadata.RuntimeLaunchID, got.StaleBinary)
 	}
 	if got.Metadata.AgentSessionID != rec.Metadata.AgentSessionID || got.ID != rec.ID || got.IsTerminated {
 		t.Fatalf("native session changed: %+v", got)

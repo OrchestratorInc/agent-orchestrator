@@ -284,19 +284,17 @@ export function InstallDependencyDialog({
 				<div className={cn(settingsDialogBodyClass, "gap-4")}>
 					{gitBlocking ? (
 						<div className="settings-grouped-rows">
-							{gitBlocking ? (
-								<RequirementRow label="git" purpose={t("startup.gitPurpose")}>
-									<Button
-										type="button"
-										size="sm"
-										variant="ghost"
-										onClick={() => void aoBridge.app.openExternal(GIT_DOWNLOAD_URL)}
-									>
-										{t("startup.getGit")}
-										<ArrowUpRight className="size-icon-sm text-settings-muted" aria-hidden="true" />
-									</Button>
-								</RequirementRow>
-							) : null}
+							<RequirementRow label="git" purpose={t("startup.gitPurpose")}>
+								<Button
+									type="button"
+									size="sm"
+									variant="ghost"
+									onClick={() => void aoBridge.app.openExternal(GIT_DOWNLOAD_URL)}
+								>
+									{t("startup.getGit")}
+									<ArrowUpRight className="size-icon-sm text-settings-muted" aria-hidden="true" />
+								</Button>
+							</RequirementRow>
 						</div>
 					) : null}
 

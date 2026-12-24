@@ -80,9 +80,11 @@ const CATEGORY: Record<string, Base> = {
 const CODE: Record<string, Partial<Base>> = {
 	// spawn / runtime setup — blocks the user, and it's their environment to fix
 	AGENT_BINARY_NOT_FOUND: { severity: "P1", owner: "user" },
+	RUNTIME_PREREQUISITE_MISSING: { severity: "P1", owner: "user" },
 	// spawn / worktree contention and drift — our state machine
 	WORKSPACE_LOCKED: { severity: "P1", owner: "ours" },
 	BRANCH_CHECKED_OUT_ELSEWHERE: { severity: "P1", owner: "ours" },
+	WORKSPACE_CWD_MISMATCH: { severity: "P1", owner: "ours" },
 	// git / project setup — user
 	NOT_A_GIT_REPO: { severity: "P2", owner: "user" },
 	BRANCH_NOT_FETCHED: { severity: "P2", owner: "user" },

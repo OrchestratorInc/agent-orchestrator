@@ -642,6 +642,9 @@ var (
 	ErrTransferFetch = errors.New("workspace: could not bring in the moved work")
 	// ErrDetachedHead is returned when a moved session's worktree has no branch checked out.
 	ErrDetachedHead = errors.New("workspace: worktree has no branch checked out")
+)
+
+var (
 	// ErrRuntimeCommandLineTooLong reports that the fully escaped command line
 	// exceeds the host operating system's process-creation limit.
 	ErrRuntimeCommandLineTooLong = errors.New("runtime: command line too long")

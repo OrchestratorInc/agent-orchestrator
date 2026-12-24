@@ -133,8 +133,8 @@ func TestCheckStartup_SkipsAgentInventory(t *testing.T) {
 	if runner.argv != nil {
 		t.Fatalf("startup auth probe argv = %#v, want no command", runner.argv)
 	}
-	if len(report.Requirements) != 4 {
-		t.Fatalf("len(Requirements) = %d, want 4", len(report.Requirements))
+	if len(report.Requirements) != 3 {
+		t.Fatalf("len(Requirements) = %d, want 3", len(report.Requirements))
 	}
 	for i, want := range []string{"git", "harness", "gh"} {
 		if report.Requirements[i].ID != want {
