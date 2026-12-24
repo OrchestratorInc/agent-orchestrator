@@ -259,6 +259,21 @@ type AwakeState struct {
 	Document string
 }
 
+type BotMention struct {
+	OriginSessionID domain.SessionID
+	OriginProjectID domain.ProjectID
+	ClientMessageID string
+	OriginName      string
+	TargetProjectID domain.ProjectID
+	TargetSessionID domain.SessionID
+	TargetName      string
+	State           domain.BotMentionState
+	NeedsInputTold  int64
+	Reply           string
+	ReplyShared     int64
+	CreatedAt       time.Time
+}
+
 type ChangeLog struct {
 	Seq       int64
 	ProjectID *domain.ProjectID
@@ -601,6 +616,12 @@ type OrchestratorFollowUp struct {
 	MaxAttempts        int64
 	PRSeen             string
 	Outcome            string
+}
+
+type OrchestratorPromptLaunch struct {
+	SessionID            string
+	ControllerGeneration string
+	PromptKey            string
 }
 
 type OrchestratorRoutineRun struct {
@@ -956,6 +977,7 @@ type Session struct {
 	IdentityRevisionTold             int64
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
+	CloudOrigin                      string
 }
 
 type SessionAgentAccount struct {

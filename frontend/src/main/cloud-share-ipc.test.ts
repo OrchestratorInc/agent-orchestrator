@@ -10,7 +10,7 @@ vi.mock("./cloud-auth", () => ({ getCloudAccessToken: vi.fn(async () => "token-1
 
 import { CLOUD_SHARE_PROGRESS_CHANNEL, MAX_LISTED_PAGE_FILE_SKIPS, MAX_SCANNED_PAGE } from "../shared/cloud-share";
 import { registerCloudShareIpc } from "./cloud-share-ipc";
-import { artifactRecordKey, shareRecordKey } from "./cloud-share-links";
+import { artifactRecordKey, DaemonShareLinkRecords, shareRecordKey } from "./cloud-share-links";
 import { FileShareLinkRecords } from "./test-fixtures/share-link-records";
 
 // Built at runtime so the repository's secret scanner does not flag the fixture.
@@ -247,6 +247,86 @@ describe("cloudShare IPC", () => {
 		});
 		await expect(invoke("cloudShare:inspect", { ...cloudFile, fingerprint: "1".repeat(64) })).resolves.toMatchObject({ fingerprint: "1".repeat(64), publishedFingerprint: CLOUD_SHA256 });
 		expect(requests).toEqual([]);
+	});
+
+	it("says whether a file's bytes are the ones its link serves, however it was published", async () => {
+		const mtimeNs = 1_790_000_000_123_456_789n;
+		const { invoke, file: page, cloudFile, hostFile: hostPageFile } = setup({ hostFiles: new Map<string, HostArtifact>([["sess-1/docs/deck.html", { body: "<h1>deck</h1>", mtimeNs }], ["sess-1/docs/deck.md", { body: "<h1>deck</h1>", mtimeNs }]]) });
+		await fs.writeFile(path.join(dataDir, "artifacts", "sess-1", "docs", "report.md"), "<h1>quarterly</h1>!!");
+		const file = { ...page, path: "docs/report.md" };
+		const hostFile = { ...hostPageFile, path: "docs/deck.md" };
+		const content = (body: string) => ({ published: { size: Buffer.byteLength(body), sha256: createHash("sha256").update(body).digest("hex") } });
+		const matches = async (target: unknown, options: unknown) => ((await invoke("cloudShare:inspect", target, options)) as { contentMatches?: boolean }).contentMatches;
+		// Nothing was published from this computer: only the bytes are compared.
+		await expect(matches(file, content("<h1>quarterly</h1>!!"))).resolves.toBe(true);
+		await expect(matches(file, content("<h1>quarterly</h1>??"))).resolves.toBe(false);
+		await expect(matches(file, content("<h1>q</h1>"))).resolves.toBe(false);
+		await expect(matches(file, undefined)).resolves.toBeUndefined();
+		await expect(matches(hostFile, content("<h1>deck</h1>"))).resolves.toBe(true);
+		await expect(matches(hostFile, content("<h1>desk</h1>"))).resolves.toBe(false);
+		// A page's link may serve it rewritten to load copied libraries, which only the publisher's record tells.
+		await expect(matches(page, content("<h1>quarterly</h1>!!"))).resolves.toBe(true);
+		await expect(matches(page, content("<h1>quarterly</h1>??"))).resolves.toBeUndefined();
+		await expect(matches(page, content("<h1>q</h1>"))).resolves.toBeUndefined();
+		await expect(matches(hostPageFile, content("<h1>deck</h1>"))).resolves.toBe(true);
+		await expect(matches(hostPageFile, content("<h1>desk</h1>"))).resolves.toBeUndefined();
+		await expect(matches({ ...cloudFile, fingerprint: CLOUD_SHA256 }, { published: { size: 1, sha256: CLOUD_SHA256 } })).resolves.toBe(true);
+		await expect(matches({ ...cloudFile, fingerprint: CLOUD_SHA256 }, { published: { size: 1, sha256: "1".repeat(64) } })).resolves.toBe(false);
+	});
+
+	it("reads a large file once per version to compare it with its link, and a small one each time", async () => {
+		const docs = path.join(dataDir, "artifacts", "sess-1", "docs");
+		const large = "a".repeat(1024 * 1024 + 1);
+		await fs.writeFile(path.join(docs, "report.md"), large);
+		const hostFiles = new Map<string, HostArtifact>([["sess-1/docs/deck.md", { body: large, mtimeNs: 1_790_000_000_000_000_000n }]]);
+		const { invoke, publish, hostRequests, ...pages } = setup({ hostFiles });
+		const file = { ...pages.file, path: "docs/report.md" };
+		const hostFile = { ...pages.hostFile, path: "docs/deck.md" };
+		const linked = (body: string) => ({ published: { size: body.length, sha256: createHash("sha256").update(body).digest("hex") } });
+		const compared = async (target: unknown, body: string) => {
+			const before = hostRequests.length;
+			const { contentMatches } = (await invoke("cloudShare:inspect", target, linked(body))) as { contentMatches?: boolean };
+			return { contentMatches, requests: hostRequests.length - before };
+		};
+		await expect(publish(hostFile)).resolves.toMatchObject({ status: "published" });
+		// Hashed as it was published: only its headers are asked for.
+		await expect(compared(hostFile, large)).resolves.toEqual({ contentMatches: true, requests: 1 });
+		// The link was republished from elsewhere.
+		await expect(compared(hostFile, large.replace("a", "b"))).resolves.toEqual({ contentMatches: false, requests: 1 });
+		const other = large.replace("a", "c");
+		hostFiles.set("sess-1/docs/deck.md", { body: other, mtimeNs: 1_790_000_001_000_000_000n });
+		await expect(compared(hostFile, large)).resolves.toEqual({ contentMatches: false, requests: 3 });
+		await expect(compared(hostFile, other)).resolves.toEqual({ contentMatches: true, requests: 1 });
+		// A small one rewritten under the same size and time is still told apart.
+		hostFiles.set("sess-1/docs/deck.md", { body: "one", mtimeNs: 1_790_000_002_000_000_000n });
+		await expect(compared(hostFile, "one")).resolves.toMatchObject({ contentMatches: true });
+		hostFiles.set("sess-1/docs/deck.md", { body: "two", mtimeNs: 1_790_000_002_000_000_000n });
+		await expect(compared(hostFile, "one")).resolves.toMatchObject({ contentMatches: false });
+
+		const open = vi.spyOn(fs, "open");
+		await expect(compared(file, large)).resolves.toMatchObject({ contentMatches: true });
+		const first = open.mock.calls.length;
+		await expect(compared(file, large)).resolves.toMatchObject({ contentMatches: true });
+		expect(open.mock.calls.length - first).toBe(first - 1);
+		open.mockRestore();
+		// Rewritten, its size and modification time put back.
+		const { atime, mtime } = await fs.stat(path.join(docs, "report.md"));
+		await fs.writeFile(path.join(docs, "report.md"), other);
+		await fs.utimes(path.join(docs, "report.md"), atime, mtime);
+		await expect(compared(file, large)).resolves.toMatchObject({ contentMatches: false });
+	});
+
+	it("does not say whether a file written to while it was read matches its link", async () => {
+		const body = "<h1>deck</h1>";
+		const hostFiles = new Map<string, HostArtifact>();
+		let served = 0;
+		// Rewritten once its bytes were sent, under the size and content first served.
+		hostFiles.set("sess-1/docs/deck.html", { body, mtimeNs: 1_790_000_000_000_000_000n, served: () => {
+			served += 1;
+			if (served === 2) hostFiles.get("sess-1/docs/deck.html")!.mtimeNs += 5_000_000_000n;
+		} });
+		const { invoke, hostFile } = setup({ hostFiles });
+		await expect(invoke("cloudShare:inspect", hostFile, { published: { size: body.length, sha256: createHash("sha256").update(body).digest("hex") } })).resolves.not.toHaveProperty("contentMatches");
 	});
 
 	it("publishes when the window asks, with no second confirmation", async () => {
@@ -594,10 +674,25 @@ describe("cloudShare IPC", () => {
 			options.cloudListStatus = 503;
 			const inspection = await invoke("cloudShare:inspect", page);
 			expect(inspection).toMatchObject({ shareId: SHARE_ID, fingerprint: sha(HTML), publishedFingerprint: sha(HTML) });
+			expect(inspection).toMatchObject({ pageFilesUnknown: true });
 			expect(inspection).not.toHaveProperty("pageFilesChanged");
 			options.cloudListStatus = undefined;
 			options.cloudListUnreachable = true;
-			await expect(invoke("cloudShare:inspect", page)).resolves.toMatchObject({ shareId: SHARE_ID, fingerprint: sha(HTML) });
+			await expect(invoke("cloudShare:inspect", page)).resolves.toMatchObject({ shareId: SHARE_ID, fingerprint: sha(HTML), pageFilesUnknown: true });
+			options.cloudListUnreachable = false;
+			await expect(invoke("cloudShare:inspect", page)).resolves.not.toHaveProperty("pageFilesUnknown");
+		});
+
+		it("does not take a page's files for unchanged when the daemon's record of them cannot be read", async () => {
+			const { invoke, records } = setup({ cloudFiles: session(), sharePageFiles: { included: 3, refusedVideos: [], tooLargeVideos: [], missing: [] } });
+			await expect(invoke("cloudShare:publish", page)).resolves.toMatchObject({ status: "published" });
+			const compare = () => invoke("cloudShare:inspect", page, { published: { size: HTML.length, sha256: sha(HTML) } });
+			await expect(compare()).resolves.not.toHaveProperty("pageFilesUnknown");
+			const unreachable = new DaemonShareLinkRecords(async () => { throw new TypeError("fetch failed"); });
+			vi.spyOn(records, "publishedPageFiles").mockImplementation((key) => unreachable.publishedPageFiles(key));
+			await expect(compare()).resolves.toMatchObject({ contentMatches: true, pageFilesUnknown: true });
+			vi.spyOn(records, "get").mockImplementation((key) => unreachable.get(key));
+			await expect(compare()).resolves.toMatchObject({ contentMatches: true, pageFilesUnknown: true });
 		});
 
 		it("publishes the page alone, and says so, to a control plane that predates a page's files", async () => {
@@ -832,6 +927,10 @@ describe("cloudShare IPC", () => {
 			// Yet the record is the file's own version, so the page does not read as changed.
 			const inspection = (await invoke("cloudShare:inspect", file)) as { fingerprint: string; publishedFingerprint?: string };
 			expect(inspection.publishedFingerprint).toBe(inspection.fingerprint);
+			// Nor does its content, though the link's copy is not byte for byte the file.
+			await expect(invoke("cloudShare:inspect", file, { published: page })).resolves.toMatchObject({ contentMatches: true });
+			await fs.writeFile(path.join(dataDir, "artifacts", "sess-1", "docs", "report.html"), HTML.replace("a.png", "b.png"));
+			await expect(invoke("cloudShare:inspect", file, { published: page })).resolves.toMatchObject({ contentMatches: false });
 			const last = sent.at(-1) as { sentBytes: number; totalBytes: number };
 			expect(last.sentBytes).toBe(last.totalBytes);
 			expect(await snapshots()).toEqual([]);
@@ -1452,6 +1551,43 @@ describe("cloudShare IPC for a remote host's file", () => {
 		expect(await snapshots()).toEqual([]);
 	});
 
+	it.each(["local", "host"] as const)("still knows a %s page published with copied libraries after a restart", async (where) => {
+		const script = "https://unpkg.com/a@1/a.js";
+		const html = `<script src="${script}"></script><p>Orders</p>`;
+		const report = path.join(dataDir, "artifacts", "sess-1", "docs", "report.html");
+		await fs.writeFile(report, html);
+		const hostFiles = hostPage(html, {});
+		const restart = () => setup({ files: true, pageLibraries: true, libraries: { [script]: { type: "text/javascript", body: "a" } }, hostFiles });
+		const linked = (body: string) => ({ size: Buffer.byteLength(body), sha256: createHash("sha256").update(body).digest("hex") });
+		const compared = async (app: ReturnType<typeof setup>, published: { size: number; sha256: string }) =>
+			((await app.invoke("cloudShare:inspect", where === "host" ? app.hostFile : app.file, { published })) as { contentMatches?: boolean }).contentMatches;
+		const first = restart();
+		await expect(first.publish(where === "host" ? first.hostFile : first.file)).resolves.toMatchObject({ status: "published", pageFiles: { libraries: { count: 1 } } });
+		const copy = linked(first.uploaded.get("tok")!);
+		expect(copy).not.toEqual(linked(html));
+
+		await expect(compared(restart(), copy)).resolves.toBe(true);
+		// Republished elsewhere: that copy may be of this page or of another.
+		await expect(compared(restart(), linked("<p>Refunds</p>"))).resolves.toBeUndefined();
+		// A record from before the two were kept, or one an older daemon saved.
+		const recordsFile = path.join(dataDir, "share-links.json");
+		const saved = await fs.readFile(recordsFile, "utf8");
+		const old = JSON.parse(saved) as Record<string, Record<string, unknown>>;
+		for (const record of Object.values(old)) {
+			delete record.pageSha256;
+			delete record.uploadedSha256;
+		}
+		await fs.writeFile(recordsFile, JSON.stringify(old));
+		await expect(compared(restart(), copy)).resolves.toBeUndefined();
+		await expect(compared(restart(), linked(html))).resolves.toBe(true);
+		await fs.writeFile(recordsFile, saved);
+
+		const edited = html.replace("Orders", "Sales!");
+		await fs.writeFile(report, edited);
+		for (const artifact of hostFiles.values()) if (artifact.body === html) artifact.body = edited;
+		await expect(compared(restart(), copy)).resolves.toBe(false);
+	});
+
 	it("includes the pages a host's page's links open, as a local page's, and no other linked file", async () => {
 		const html = `<a href="files/q3.csv" download>CSV</a><a href="files/q3.html">Q3</a>`;
 		const { publish, hostFile, posted } = setup({ files: true, hostFiles: hostPage(html, { "files/q3.csv": { body: "a,b" }, "files/q3.html": { body: "<p>Q3</p>" } }) });
@@ -1581,7 +1717,9 @@ describe("cloudShare IPC for a remote host's file", () => {
 		await expect(publish(hostFile)).resolves.toMatchObject({ status: "published", pageFiles: { included: 40 } });
 		for (const name of names) hostFiles.get(`sess-1/docs/${name}`)!.status = 502;
 		hostRequests.length = 0;
-		await expect(invoke("cloudShare:inspect", hostFile)).resolves.not.toHaveProperty("pageFilesChanged");
+		const inspection = await invoke("cloudShare:inspect", hostFile);
+		expect(inspection).toMatchObject({ pageFilesUnknown: true });
+		expect(inspection).not.toHaveProperty("pageFilesChanged");
 		// Only the lookups already started when the first failed.
 		expect(hostRequests.filter((request) => /\/docs\/\d+\.png/.test(request)).length).toBeLessThanOrEqual(8);
 	});
@@ -1718,6 +1856,7 @@ describe("cloudShare IPC for a remote host's file", () => {
 		const hostFiles = hostPage(`<img src="a.png">`, { "a.png": { body: "png" } });
 		const { invoke, publish, hostFile } = setup({ files: true, hostFiles });
 		await expect(publish(hostFile)).resolves.toMatchObject({ status: "published", pageFiles: { included: 1 } });
+		await expect(invoke("cloudShare:inspect", hostFile)).resolves.not.toHaveProperty("pageFilesUnknown");
 		hostFiles.get("sess-1/docs/a.png")!.status = 429;
 		await expect(invoke("cloudShare:inspect", hostFile)).resolves.not.toHaveProperty("pageFilesChanged");
 		// One the host refuses on its own (403) is gone from the page, so it does offer it.

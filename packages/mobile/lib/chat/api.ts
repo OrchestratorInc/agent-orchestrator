@@ -284,6 +284,14 @@ export async function steerConversation(cfg: ServerConfig, sessionId: string, te
 	return res.json();
 }
 
+/** Steers the running turn, or sends an ordinary message when it has ended: the daemon decides under one lock. */
+export async function steerOrSendConversation(cfg: ServerConfig, sessionId: string, text: string, clientMessageId: string): Promise<void> {
+	await apiRequest(cfg, conversationPath(sessionId, "/steer-or-send"), {
+		method: "POST",
+		body: JSON.stringify({ text, clientMessageId }),
+	});
+}
+
 export async function interruptConversation(cfg: ServerConfig, sessionId: string): Promise<void> {
 	await apiRequest(cfg, conversationPath(sessionId, "/interrupt"), { method: "POST" });
 }
@@ -431,6 +439,80 @@ export async function getConversationSkills(cfg: ServerConfig, sessionId: string
 
 export async function reloadMcpServers(cfg: ServerConfig, sessionId: string): Promise<void> {
 	await apiRequest(cfg, conversationPath(sessionId, "/mcp/reload"), { method: "POST" });
+}
+
+export type ConnectorProposal = {
+	id: string;
+	sessionId: string;
+	key: string;
+	name: string;
+	transport: "http" | "stdio";
+	url?: string;
+	command?: string;
+	args: string[];
+	envKeys: string[];
+	headerKeys: string[];
+	auth: "oauth" | "header" | "none";
+	projectId?: string;
+	reason?: string;
+	state: "pending" | "approved" | "declined" | "expired";
+	connectorKey?: string;
+	createdAt: string;
+};
+
+export type ConnectorSummary = {
+	id: string;
+	key: string;
+	name: string;
+	transport: "http" | "stdio";
+	auth: "oauth" | "header" | "none";
+	signedIn: boolean;
+	status: string;
+};
+
+export async function listConnectorProposals(cfg: ServerConfig, sessionId: string, init?: Pick<RequestInit, "signal">): Promise<ConnectorProposal[]> {
+	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/connectors/proposals`, init, undefined, { priority: "background" });
+	const body = (await res.json()) as { proposals?: ConnectorProposal[] };
+	return body.proposals ?? [];
+}
+
+export async function approveConnectorProposal(cfg: ServerConfig, proposalId: string, body: { projectId: string; values: Record<string, string> }): Promise<ConnectorSummary> {
+	const res = await apiRequest(cfg, `${API}/connectors/proposals/${encodeURIComponent(proposalId)}/approve`, {
+		method: "POST",
+		body: JSON.stringify(body),
+	});
+	return ((await res.json()) as { connector: ConnectorSummary }).connector;
+}
+
+export async function declineConnectorProposal(cfg: ServerConfig, proposalId: string): Promise<void> {
+	await apiRequest(cfg, `${API}/connectors/proposals/${encodeURIComponent(proposalId)}/decline`, { method: "POST" });
+}
+
+export async function getConnector(cfg: ServerConfig, connectorId: string): Promise<ConnectorSummary> {
+	const res = await apiRequest(cfg, `${API}/connectors/${encodeURIComponent(connectorId)}`, undefined, undefined, { priority: "background" });
+	return ((await res.json()) as { connector: ConnectorSummary }).connector;
+}
+
+export async function startConnectorSignIn(cfg: ServerConfig, connectorId: string): Promise<{ authorizationUrl?: string; connector: ConnectorSummary }> {
+	const res = await apiRequest(cfg, `${API}/connectors/${encodeURIComponent(connectorId)}/connect`, { method: "POST" });
+	return (await res.json()) as { authorizationUrl?: string; connector: ConnectorSummary };
+}
+
+export async function finishConnectorSignIn(cfg: ServerConfig, connectorId: string, callbackUrl: string): Promise<ConnectorSummary> {
+	const res = await apiRequest(cfg, `${API}/connectors/${encodeURIComponent(connectorId)}/connect/finish`, {
+		method: "POST",
+		body: JSON.stringify({ callbackUrl }),
+	});
+	return ((await res.json()) as { connector: ConnectorSummary }).connector;
+}
+
+export async function exitSessionAgent(cfg: ServerConfig, sessionId: string): Promise<void> {
+	try {
+		await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/exit-agent`, { method: "POST" });
+	} catch (error) {
+		if (error instanceof ApiError && error.code === "AGENT_EXITED") return;
+		throw error;
+	}
 }
 
 export async function stageConversationAttachments(

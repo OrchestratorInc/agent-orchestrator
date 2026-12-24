@@ -616,6 +616,23 @@ describe("Workers spawn action", () => {
 		expect(strip().rows).toHaveLength(3);
 	});
 
+	it("redraws the strip when only an orchestrator's name or look changes", () => {
+		const identity = { name: "Release Captain", nameSet: true, color: "teal.trumpeter", setUp: true, chatUnsupported: false };
+		const look = () => (renderer.root.findByType("OrchestratorStrip" as never).props as { rows: { project: { identity?: { color: string } } }[] }).rows[0].project.identity?.color;
+		const show = (value?: typeof identity) => {
+			fixtures.hostStates = [snapshot({ hostId: "mac", name: "Mac", ...CONNECTED, error: null, projects: [{ id: "ao", name: "AO", ...(value ? { identity: value } : {}) }] as never })];
+		};
+		show();
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(look()).toBeUndefined();
+		show(identity);
+		act(() => renderer.update(<FleetScreen />));
+		expect(look()).toBe("teal.trumpeter");
+		show({ ...identity, color: "blue" });
+		act(() => renderer.update(<FleetScreen />));
+		expect(look()).toBe("blue");
+	});
+
 	it("shows the strip for a Cloud user's one project, keeping the title until it can draw", () => {
 		fixtures.configured = false;
 		fixtures.hostStates = [];

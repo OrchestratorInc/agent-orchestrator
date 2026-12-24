@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatComposer } from "./ChatComposer";
 import { ChatWorkspace } from "./ChatWorkspace";
-import { QueuedMessageDock } from "./QueuedMessageDock";
+import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
 import { chatFixture } from "../../lib/chat-fixture";
 import { useUiStore } from "../../stores/ui-store";
 import { typeInLexicalEditor } from "../../test/lexical";
@@ -148,6 +148,25 @@ describe("ChatComposer steering", () => {
 
 		await userEvent.keyboard("{Control>}{Enter}{/Control}");
 		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-1"));
+	});
+
+	it("keeps steering available for the running agent while another agent is picked", async () => {
+		const onPromoteQueuedTurn = vi.fn().mockResolvedValue(undefined);
+		const handoff = queuedMessage("queued-2", "new task");
+		const queuedComposer = (messages: QueuedMessage[]) => (
+			<ChatComposer
+				onSend={vi.fn()}
+				willQueue
+				queuedDock={<QueuedMessageDock messages={messages} canSteer onPromoteQueuedTurn={onPromoteQueuedTurn} />}
+			/>
+		);
+		const { rerender } = render(queuedComposer([queuedMessage("queued-1", "guidance"), handoff]));
+		await userEvent.click(screen.getByRole("combobox"));
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-1"));
+		rerender(queuedComposer([handoff]));
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-2"));
 	});
 
 	it("waits to steer a queued message when Cmd/Ctrl+Enter is pressed while it is still pending confirmation", async () => {
@@ -1136,6 +1155,7 @@ describe("ChatWorkspace steering", () => {
 		const at = (minute: number) => `2026-08-11T10:${String(minute).padStart(2, "0")}:00Z`;
 		render(
 			<ChatWorkspace
+				openingStartedAt={at(0)}
 				snapshot={{
 					...chatFixture,
 					latestSequence: 15,
@@ -1156,7 +1176,11 @@ describe("ChatWorkspace steering", () => {
 		const report = screen.getByText("Four packages passed.");
 		const steer = screen.getByText("what are you stuck on?");
 		expect(report.compareDocumentPosition(steer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-		expect(steer.compareDocumentPosition(screen.getByText("Rebasing onto main.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		const answer = screen.getByText("Rebasing onto main.");
+		expect(steer.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		const live = document.querySelectorAll("[data-turn-live-row]");
+		expect(live).toHaveLength(1);
+		expect(answer.compareDocumentPosition(live[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 
 	describe("turns that run beside the active one", () => {

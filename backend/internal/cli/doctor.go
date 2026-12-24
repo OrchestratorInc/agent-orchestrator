@@ -151,6 +151,7 @@ var harnessProbeSpecs = map[string]harnessProbeSpec{
 	// is the built-in shell; the full name resolves on every platform.
 	"memcode":      {BinaryName: "memcode", VersionArg: "--version"},
 	"mastra-code":  {BinaryName: "mastracode"},
+	"freebuff":     {BinaryName: "freebuff", VersionArg: "--version"},
 	"command-code": {BinaryName: "command-code", VersionArg: "--version"},
 	"hermes":       {BinaryName: "hermes", VersionArg: "--version"},
 	"stakpak":      {BinaryName: "stakpak", VersionArg: "--version"},
@@ -160,6 +161,7 @@ var harnessProbeSpecs = map[string]harnessProbeSpec{
 	// CLI also installs `interpreter`, so the version line must identify it.
 	"open-interpreter": {BinaryName: "interpreter", VersionArg: "--version", ExpectedVersionPrefix: "interpreter 0.0.56"},
 	"tau":              {BinaryName: "tau", VersionArg: "--version", VersionCheck: tau.CheckVersion},
+	"perplexity":       {BinaryName: "perplexity", VersionArg: "--version", ExpectedVersionPrefix: "perplexity "},
 }
 
 func newDoctorCommand(ctx *commandContext) *cobra.Command {

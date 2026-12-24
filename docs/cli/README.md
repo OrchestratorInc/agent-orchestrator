@@ -715,7 +715,7 @@ the report. Re-running skips rows that already exist.
 | `ao session resume-agent <id>`      | `POST /api/v1/sessions/{id}/resume-agent`      |
 | `ao session rename <id> <name>`     | `PATCH /api/v1/sessions/{id}`                  |
 | `ao session cleanup`                | `POST /api/v1/sessions/cleanup`                |
-| `ao session delete <id>`            | `DELETE /api/v1/sessions/{id}?keepArtifacts=true`; artifact files stay, view only, on the Artifacts page. `--delete-artifacts` drops `keepArtifacts` so they are deleted too. |
+| `ao session delete <id>`            | `DELETE /api/v1/sessions/{id}?keepArtifacts=true`; artifact files stay on the Artifacts page, where they can't be edited and comments on them don't go to an agent. `--delete-artifacts` drops `keepArtifacts` so they are deleted too. |
 | `ao session history [<id>]`        | `GET /api/v1/sessions/{id}/history`; turns newest first, defaulting to the current session. |
 | `ao session top`                    | `GET /api/v1/sessions` and `GET /api/v1/usage/sessions/memory`; memory per live session. |
 | `ao session claim-pr [<id>] <pr-ref>` | `POST /api/v1/sessions/{id}/pr/claim`        |
@@ -916,6 +916,11 @@ ao pr merge 42 --url https://github.com/acme/widgets/pull/42 --expected-head-sha
 Both flags are required. The URL identifies the repository, and the daemon
 rejects the request if the tracked or provider head has changed. A rejected
 head must be reviewed again before retrying with a new SHA.
+
+Add `--admin` only for an explicitly authorized direct squash merge. The CLI
+first checks the signed-in account's merge access for that PR. If it cannot
+confirm access, it stops. Otherwise it skips the readiness check and merge
+queue. The head check and provider enforcement still apply.
 
 PR actions are available through `ao pr merge` and
 `ao pr resolve-comments`. Review actions are available through `ao review ls`,

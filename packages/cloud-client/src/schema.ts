@@ -639,7 +639,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description Returns every comment thread on one version of a share link, with its comments oldest first, for a signed-in person who can open the link: its owner, anyone for a public link, or, for a private link, someone it is shared with by verified email, team or workspace. Any other link, private or not there at all, returns 404, the same as viewArtifactShare, and access is checked before anything else, so someone who loses access gets 404 on their next poll. version defaults to the link's current version; an older version is readable, and a version the link never had returns 409 artifact_share_version_unknown. The response carries an ETag of "r<revision>-v<version>", where version is the version read: revision goes up on every comment write on the link (new thread, reply, edit, delete, resolve, reopen, sent to agent), and when the account of someone who commented on the link or resolved one of its threads is deleted, so a 304 never keeps a deleted person's ID or name. A display-name change does not change it: the new name shows from the link's next comment write. Send it back in If-None-Match and an unchanged list answers 304 with no body. Without the version parameter the version read is the current one, so a republish with different bytes changes the ETag and the next poll gets 200 with the new version. With version pinned, the ETag names only that version: a 304 means its threads are unchanged, and says nothing about currentVersion, which a client learns only from a 200 (or from an unpinned read). Clients poll this at most every 30 seconds while the comments panel is open. Authors are named by display name only, never email. */
+        /** @description Returns every comment thread on one version of a share link, with its comments oldest first, for a signed-in person who can open the link: its owner, anyone for a public link, or, for a private link, someone it is shared with by verified email, team or workspace. Any other link, private or not there at all, returns 404, the same as viewArtifactShare, and access is checked before anything else, so someone who loses access gets 404 on their next poll. version defaults to the link's current version; an older version is readable, and a version the link never had returns 409 artifact_share_version_unknown. The response carries an ETag of "r<revision>-v<version>", where version is the version read: revision goes up on every comment write on the link (new thread, reply, edit, delete, resolve, reopen, sent to agent), and when the account of someone who commented on the link or resolved one of its threads is deleted, so a 304 never keeps a deleted person's ID or name. A display-name change does not change it: the new name shows from the link's next comment write. Send it back in If-None-Match and an unchanged list answers 304 with no body. Without the version parameter the version read is the current one, so a republish with different bytes changes the ETag and the next poll gets 200 with the new version. With version pinned, the ETag names only that version: a 304 means its threads are unchanged, and says nothing about currentVersion, which a client learns only from a 200 (or from an unpinned read). Clients poll this at most every 30 seconds while the comments panel is open. Authors are named by display name only, never email. versions=all reads the threads of every version of the link together, oldest first, each with its own version; the response's version is then the current one, and its ETag is "r<revision>-v<version>-all". A control plane from before versions=all ignores it and answers the current version alone. */
         get: operations["listArtifactShareComments"];
         put?: never;
         post?: never;
@@ -2710,7 +2710,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description The session's subagents, newest 200, oldest first. A subagent is another agent working on one task in the session's own sandbox, started by the session's agent, by another subagent or by a person. Its chat is a side chat with the subagent's id: the side-chat routes read its events, send it messages, answer its permission requests, stop its turn and end it. Every participant who can read the session sees them. */
+        /** @description The session's subagents, newest 200, oldest first. A subagent is another agent working on one task in the session's own sandbox, started by the session's agent, by another subagent or by a person. Its chat is a side chat with the subagent's id: the side-chat routes read its events, send it messages, answer its permission requests, stop its turn and end it. Every participant who can read the session sees them. With a service key those routes find subagents only, never a person's own side chats. */
         get: operations["listSubagents"];
         put?: never;
         /** @description Starts a subagent on the brief, in the session's sandbox. It reports to nobody: read its result with getSubagent. Refused with 409 SUBAGENT_UNSUPPORTED while the session's worker cannot run subagents. */
@@ -3708,7 +3708,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Steer a message whose turn is still queued into the session's running turn, instead of leaving it to run as a turn of its own. The text steered is the queued message's own; a steer carries text alone, so a message with files (or with no text) is refused and runs as its own turn. Allowed for whoever may stop the queued turn (see deleteQueuedMessage) and, like a steer, only with the composer lease. Answers chat.turn_steer_requested naming the queued turn (payload.queuedTurnId). The message leaves the queue only once the agent takes the guidance: chat.turn_steered with its queuedTurnId, then chat.turn_interrupted of reason steered for the queued turn. When the agent does not take it (it refused, the running turn ended, the worker did not answer in time) chat.turn_steer_failed names the queued turn and says why, and the message stays queued, in its place. While a steer of a queued message is in flight the queue waits for it, so a message is never both steered and run. Offered when offering.features lists queued-steer. */
+        /** @description Steer a message whose turn is still queued into the session's running turn, instead of leaving it to run as a turn of its own. The text steered is the queued message's own. Its files are placed in the agent's workspace and named to it when offering.features lists queued-steer-attachments; without that, or for a session whose connected worker predates it, a message with files is refused and runs as its own turn with them. Allowed for whoever may stop the queued turn (see deleteQueuedMessage) and, like a steer, only with the composer lease. Sending a message hands the lease to the next person in line, so its sender may present the epoch the message was sent with while that person has not sent yet; a control plane from before this refuses it with COMPOSER_LOCKED or COMPOSER_LEASE_LOST, and the message stays queued. Answers chat.turn_steer_requested naming the queued turn (payload.queuedTurnId). The message leaves the queue only once the agent takes the guidance: chat.turn_steered with its queuedTurnId, then chat.turn_interrupted of reason steered for the queued turn. When the agent does not take it (it refused, the running turn ended, the worker did not answer in time) chat.turn_steer_failed names the queued turn and says why, and the message stays queued, in its place. While a steer of a queued message is in flight the queue waits for it, so a message is never both steered and run. Offered when offering.features lists queued-steer. */
         post: operations["steerQueuedMessage"];
         delete?: never;
         options?: never;
@@ -5488,9 +5488,13 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Turns on or off whether the account's own Cloud sessions may start
-         *     work on this machine with `ao spawn --host`. Off until turned on. Only
-         *     the account that lists the machine changes it; service keys cannot.
+        /** @description Sets what the account's own Cloud sessions may do on this machine
+         *     (`ao spawn --host`). `off`, the default, refuses them. `start` lets
+         *     them start sessions that the machine keeps in a sandbox. `full` lets
+         *     them start normal sessions, with no sandbox. Send exactly one of
+         *     `level` and the older `on`, where true means `start` and false means
+         *     `off`. Only the account that lists the machine changes it; service
+         *     keys cannot.
          *      */
         put: operations["setRemoteHostCloudSessions"];
         post?: never;
@@ -5689,9 +5693,15 @@ export interface components {
             token: string;
             /** Format: date-time */
             updatedAt: string;
-            /** @description Whether the account's own Cloud sessions may start work on this machine (`ao spawn --host`); absent means false. */
+            /** @description Whether `cloudAccess` is `start` or `full`; absent means false. Read `cloudAccess` instead where it is present. */
             cloudSessions?: boolean;
+            cloudAccess?: components["schemas"]["RemoteHostCloudAccess"];
         };
+        /**
+         * @description What the account's own Cloud sessions may do on a machine (`ao spawn --host`): `off` nothing, `start` start sessions that the machine keeps in a sandbox, `full` start normal sessions.
+         * @enum {string}
+         */
+        RemoteHostCloudAccess: "off" | "start" | "full";
         RemoteHostList: {
             hosts: components["schemas"]["RemoteHost"][];
             /** @description Whether this deployment gives machines fixed addresses; absent means false. Only then may a registration omit `url`. */
@@ -6502,7 +6512,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch, prWatchLimit and morningBrief; without it a client sends none of them. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -7279,7 +7289,7 @@ export interface components {
             /** @enum {string} */
             scope: "project" | "personal";
             mode: components["schemas"]["SecretMode"];
-            /** @description The hosts the secret proxy may send it to; *.example.com matches subdomains only. A wildcard on a public suffix (*.com, *.co.uk) or on shared hosting (*.amazonaws.com, *.vercel.app, *.github.io) is refused, since anyone can own a subdomain there. */
+            /** @description The hosts the secret proxy may send it to; *.example.com matches subdomains only. A wildcard is refused where others can own hosts, by the public suffix list's ICANN and private sections: on a suffix (*.co.uk, *.vercel.app), above one (*.amazonaws.com, *.run.app) or under a private one (*.storage.googleapis.com). */
             hosts: string[];
             /** @description The HTTP methods the secret proxy allows; empty is any. */
             methods: string[];
@@ -7315,7 +7325,7 @@ export interface components {
             file?: boolean;
             rateLimitPerMinute?: number;
         };
-        /** @description The secret's whole rules, as CreateSecretInput's; value to rotate it. A change that lets the value go somewhere it could not before (to machine mode, a host the old list did not match, or a different injection) needs the value again: without it the answer is 422 SECRET_VALUE_REQUIRED. */
+        /** @description The secret's whole rules, as CreateSecretInput's; value to rotate it. A change of where the value goes (its mode, hosts or injection, in either direction) needs the value again: without it the answer is 422 SECRET_VALUE_REQUIRED. A proxy secret sent in a header refuses a value with a line break or another control character. */
         UpdateSecretInput: {
             value?: string;
             mode?: components["schemas"]["SecretMode"];
@@ -7640,24 +7650,36 @@ export interface components {
             name: string;
             color: string;
             objective?: string;
+            /** @description How the orchestrator works toward its objective, separate from the user's orchestratorRules, which win over these. */
+            objectiveRules?: string;
+            /** @description Whether the orchestrator has the PR watch tool. */
+            prWatch?: boolean;
+            /** @description How many different PRs it may watch at once. Absent means the default, 5. */
+            prWatchLimit?: number;
             /** @description Whether its first-open setup (look and name) is done. */
             setUp: boolean;
             nameSet: boolean;
         };
-        /** @description The stored part of OrchestratorIdentityView (config.identity). Written with PATCH .../identity, and at creation from POST .../orchestrators' name, color and objective; never through a project's config on create or a settings PATCH. Fields a newer client stores are kept by older servers' saves. Limits shared with local orchestrators: name up to 64 characters with no control characters or '@' and no leading or trailing spaces; color "colour" or "colour.character", up to 32 characters; objective up to 16 KB. */
+        /** @description The stored part of OrchestratorIdentityView (config.identity). Written with PATCH .../identity, and at creation from POST .../orchestrators' name, color and objective; never through a project's config on create or a settings PATCH. Fields a newer client stores are kept by older servers' saves. Limits shared with local orchestrators: name up to 64 characters with no control characters or '@' and no leading or trailing spaces; color "colour" or "colour.character", up to 32 characters; objective up to 16 KB; objectiveRules up to 8 KB; prWatchLimit 1 to 50. A changed objective clears objectiveTemplate, objectiveRules, prWatch and prWatchLimit. */
         OrchestratorIdentity: {
             name?: string;
             color?: string;
             objective?: string;
+            /** @description The ready objective it was made from, empty for one the user wrote. */
+            objectiveTemplate?: string;
+            objectiveRules?: string;
+            prWatch?: boolean;
+            prWatchLimit?: number;
             setUp?: boolean;
         } & {
             [key: string]: unknown;
         };
-        /** @description name, color and objective are trimmed, then held to OrchestratorIdentity's limits (name must not be empty); a value that breaks them is refused with 422 validation_error. */
+        /** @description name, color and objective are trimmed, then held to OrchestratorIdentity's limits (name must not be empty); a value that breaks them is refused with 422 validation_error. objectiveTemplate, sent only with an objective and only to a control plane whose offering lists orchestrator.objectives, names the ready objective it was made from: the orchestrator starts with that template's objectiveRules, prWatch and objective-managed routines. An unknown template is ignored. */
         CreateOrchestratorInput: {
             name: string;
             color: string;
             objective?: string;
+            objectiveTemplate?: string;
             orchestratorId?: components["schemas"]["OrchestratorId"];
             /** @description Other project settings, as a repository project's create takes them (agents, rules, Setup). The orchestrator's identity is name, color and objective above only, and it starts with no repository: a config carrying identity, source, layout, repos or the legacy coder.extraRepos is refused with 422 validation_error. Add repositories with POST .../repos. */
             config?: components["schemas"]["ProjectConfig"] & unknown;
@@ -7687,6 +7709,18 @@ export interface components {
             nextRunAt: string;
             /** Format: date-time */
             lastRunAt?: string;
+            /**
+             * @description What the last due run did: it ran (woke), was skipped because nothing in the project changed, waits while the orchestrator is paused, or could not start and is being tried again (failed). Absent when it has not come due, and from an older control plane.
+             * @enum {string}
+             */
+            lastResult?: "woke" | "skipped_unchanged" | "held_paused" | "failed";
+            /** @description Set up by the control plane for the orchestrator's objective, such as its morning brief, rather than asked for by the user. A client lists only the others. Absent means false. */
+            objectiveManaged?: boolean;
+            /**
+             * @description worker runs it in a hidden worker that reports back to the orchestrator; orchestrator runs it in the orchestrator's own conversation. Absent means orchestrator.
+             * @enum {string}
+             */
+            runAs?: "worker" | "orchestrator";
         };
         ProjectRoutineList: {
             routines: components["schemas"]["ProjectRoutine"][];
@@ -7697,11 +7731,15 @@ export interface components {
         SetOrchestratorModeInput: {
             mode: components["schemas"]["OrchestratorMode"];
         };
-        /** @description Omitted or null fields keep their stored value. Name, color and objective are trimmed, then held to OrchestratorIdentity's limits; a value that breaks them is refused with 422 validation_error. */
+        /** @description Omitted or null fields keep their stored value. Name, color and objective are trimmed, then held to OrchestratorIdentity's limits; a value that breaks them is refused with 422 validation_error. objectiveRules, prWatch, prWatchLimit and morningBrief are sent only to a control plane whose offering lists orchestrator.objectives. They need an objective: objectiveRules that are not empty, prWatch true, a prWatchLimit or morningBrief true without one are refused with 422 validation_error. An empty objectiveRules clears them. prWatchLimit is 1 to 50 (50 is "all"). morningBrief true adds the objective-managed daily 9 am brief and false removes it. */
         SetOrchestratorIdentityInput: {
             name?: string | null;
             color?: string | null;
             objective?: string | null;
+            objectiveRules?: string | null;
+            prWatch?: boolean | null;
+            prWatchLimit?: number | null;
+            morningBrief?: boolean | null;
             setUp?: boolean | null;
         };
         ProjectRepositoryEntry: {
@@ -8420,7 +8458,7 @@ export interface components {
             deniedCommands?: string[];
             /** Format: uuid */
             sandboxProviderConnectionId?: string;
-            /** @description Starts the worker on one of the session creator's linked machines instead, by id or name (`ao spawn --host`), in that machine's project for this project's repository. Refused with 403 HOST_REFUSED, naming the rule, unless the session was started by its creator (not by an automation, a bot or a service key) in a project shared with no one else, the machine's cloudSessions is on, every service key that has messaged the session can itself start sessions on the machine, and the machine has exactly one project for the repository; 503 HOST_OFFLINE when the machine is offline. The created session is the machine's: it carries id, displayName, status, kind, harness, projectId and branch. */
+            /** @description Starts the worker on one of the session creator's linked machines instead, by id or name (`ao spawn --host`), in that machine's project for this project's repository. Refused with 403 HOST_REFUSED, naming the rule, unless the session was started by its creator (not by an automation, a bot or a service key) in a project shared with no one else, the machine's cloudAccess is `start` or `full`, every service key that has messaged the session can itself start sessions on the machine, and the machine has exactly one project for the repository; 503 HOST_OFFLINE when the machine is offline. The created session is the machine's: it carries id, displayName, status, kind, harness, projectId and branch. */
             host?: string;
             /** @description Git branch for the worker. A branch that already exists on the remote is continued from its commits; omitted, the control plane names a new branch. A name that breaks git's branch rules or reads as another ref, the project's default branch, the session prefix, and an additional repository's base branch are refused with 422 invalid_branch; a branch a live session of the project already works on is refused with 409 branch_in_use. The error's details carry the reason and, for branch_in_use, the session id. */
             branch?: string;
@@ -8544,6 +8582,12 @@ export interface components {
             accountListed?: boolean;
             /** @description On a session's list, true when its worker marks the models it added for the session (sessionOnly). A Claude Code list without it does not become the user's catalog. */
             sessionOnlyMarked?: boolean;
+            newSessionDefault?: components["schemas"]["NewSessionDefault"];
+        };
+        /** @description On listUserAgentModels, the model and effort the control plane starts a new session on when the request, the project and the orchestrator that spawned it name no model. The model is an id in models. Present only while the control plane applies it; a client then shows it and leaves model and reasoningEffort out of a session nobody chose them for. An effort named without a model still applies to it. */
+        NewSessionDefault: {
+            model: string;
+            reasoningEffort?: string;
         };
         SendMessageInput: {
             text: string;
@@ -8553,7 +8597,7 @@ export interface components {
              */
             composerEpoch?: number;
         };
-        /** @description Guidance for the running turn. SendMessageInput with the mentions a message may carry. */
+        /** @description Guidance for the running turn. SendMessageInput with the mentions a message may carry. It takes no files: guidance with files is sent as a message (sendMessage), which queues behind the running turn, and then steered in with steerQueuedMessage. */
         SteerTurnInput: {
             text: string;
             /**
@@ -9875,6 +9919,8 @@ export interface components {
             textHash: string;
             /** @description Up to 120 characters of the element's text, kept for the agent message and diagnostics. Never shown in the comments UI. */
             excerpt: string;
+            /** @description The exact text the thread was started on, when a reader selected text rather than a whole element: a viewer finds it again in the page and highlights it. Element anchors only. Not only whitespace, and no NUL. A control plane from before quote drops it. */
+            quote?: string;
             /**
              * @description What the thread is on. Absent means element: an element of an HTML or rendered Markdown page, picked by the comment bridge. lines: a line or range of lines of a text page (rows of a table page); path, tag, textHash and excerpt describe the first line and lines holds the range. image: a point or rectangle of an image (region). video: a moment of a video (time), optionally a point or rectangle of that frame (region). For image and video the path is body>img:1 or body>video:1, the tag img or video, the textHash that of empty text (e3b0c44298fc1c14) and the excerpt empty. Clients skip threads whose kind they don't know. lines only with kind lines; region only with image (required) or video (optional); time only with video (required).
              * @enum {string}
@@ -10558,7 +10604,7 @@ export interface components {
              * @enum {string}
              */
             state: "working" | "needs_input" | "done" | "stopped" | "failed";
-            /** @description Its final message when done, why it stopped or failed, or what it asks. */
+            /** @description Its final message when done, why it stopped or failed, or what it asks. listSubagents leaves out a finished one's message; read it with getSubagent. */
             result?: string;
             /** @description An agent started it, so its result is reported to that agent. */
             startedByAgent: boolean;
@@ -11199,6 +11245,10 @@ export interface components {
                  */
                 turnId: string;
                 text: string;
+                /** @description With queuedTurnId: the files the message carries. The agent is handed them in its workspace. */
+                attachments?: components["schemas"]["MessageAttachment"][];
+                /** @description Empty when the message is files alone: text then names them, for a client that shows no files on a steer. */
+                displayText?: string;
                 clientMessageId: string;
                 /**
                  * Format: uuid
@@ -11250,6 +11300,10 @@ export interface components {
                 /** Format: uuid */
                 turnId: string;
                 text: string;
+                /** @description With queuedTurnId: the files the message carries. The agent is handed them in its workspace. */
+                attachments?: components["schemas"]["MessageAttachment"][];
+                /** @description Empty when the message is files alone: text then names them, for a client that shows no files on a steer. */
+                displayText?: string;
                 clientMessageId: string;
                 /**
                  * Format: uuid
@@ -11281,6 +11335,10 @@ export interface components {
                  */
                 turnId: string;
                 text: string;
+                /** @description With queuedTurnId: the files the message carries. The agent is handed them in its workspace. */
+                attachments?: components["schemas"]["MessageAttachment"][];
+                /** @description Empty when the message is files alone: text then names them, for a client that shows no files on a steer. */
+                displayText?: string;
                 clientMessageId: string;
                 /**
                  * Format: uuid
@@ -11551,6 +11609,8 @@ export interface components {
                 };
                 /** @description With mode url, the https URL to open. */
                 url?: string;
+                /** @description The agent asked without waiting (a Codex async question): its turn ends, the question stays open, and an accepted answer is sent as the person's next message. */
+                async?: boolean;
             };
             /** Format: date-time */
             createdAt: string;
@@ -13619,6 +13679,8 @@ export interface operations {
             query?: {
                 /** @description The link version to read; defaults to the current one. */
                 version?: number;
+                /** @description all for the threads of every version. Not with version: both together, or any other value, is 400. */
+                versions?: "all";
             };
             header?: {
                 /** @description The ETag of the copy the client already has. */
@@ -13632,10 +13694,10 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Every thread on the version read, with its comments, and the link's currentVersion as of this response. */
+            /** @description Every thread on the version read (or on every version, with versions=all), with its comments, and the link's currentVersion as of this response. */
             200: {
                 headers: {
-                    /** @description "r<revision>-v<version>", quoted; version is the version read, not necessarily the current one. */
+                    /** @description "r<revision>-v<version>", quoted; version is the version read, not necessarily the current one. With versions=all, "r<revision>-v<version>-all", version the current one. */
                     ETag?: string;
                     [name: string]: unknown;
                 };
@@ -14675,7 +14737,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description SECRET_VALUE_REQUIRED: the change widens where the value can go and the value was not sent again; invalid_request for rules the proxy cannot apply. */
+            /** @description SECRET_VALUE_REQUIRED: the change moves where the value goes and the value was not sent again; invalid_request for rules the proxy cannot apply. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -14837,7 +14899,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description SECRET_VALUE_REQUIRED: the change widens where the value can go and the value was not sent again; invalid_request for rules the proxy cannot apply. */
+            /** @description SECRET_VALUE_REQUIRED: the change moves where the value goes and the value was not sent again; invalid_request for rules the proxy cannot apply. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19523,7 +19585,7 @@ export interface operations {
                 "application/json": {
                     /**
                      * Format: int64
-                     * @description The composer lease grant the caller holds; 0 or absent for none.
+                     * @description The composer lease grant the caller holds, or the one they sent the queued message with; 0 or absent for none.
                      */
                     composerEpoch?: number;
                 };
@@ -19550,7 +19612,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description TURN_NOT_QUEUED: the agent started on the message, or it ended. TURN_NOT_STEERABLE: no running turn can take guidance (nothing is running, or its agent cannot steer); the message stays queued. STEER_CONTENT_UNSUPPORTED: the message has files or no text, which a steer cannot carry; it stays queued. STEER_IN_PROGRESS: a steer of this message is already in flight. COMPOSER_LOCKED, COMPOSER_LEASE_LOST: someone else holds the composer. */
+            /** @description TURN_NOT_QUEUED: the agent started on the message, or it ended. TURN_NOT_STEERABLE: no running turn can take guidance (nothing is running, or its agent cannot steer); the message stays queued. STEER_CONTENT_UNSUPPORTED: the message has files the session's worker cannot bring into a running turn; it stays queued and runs next with them. STEER_IN_PROGRESS: a steer of this message is already in flight. COMPOSER_LOCKED, COMPOSER_LEASE_LOST: someone else holds the composer. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -22624,7 +22686,9 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    on: boolean;
+                    level?: components["schemas"]["RemoteHostCloudAccess"];
+                    /** @description The older switch; send `level` instead. */
+                    on?: boolean;
                 };
             };
         };
@@ -22639,6 +22703,8 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             /** @description `not_found`: the account does not list this machine. */
             404: components["responses"]["Error"];
+            /** @description `validation_error`: the body has neither or both of `level` and `on`, or an unknown level. */
+            422: components["responses"]["ValidationError"];
             default: components["responses"]["Error"];
         };
     };

@@ -56,7 +56,7 @@ export function RequestCard(props: RequestCardProps) {
 	return <QuestionRequest {...props} />;
 }
 
-function useAnswer(modelBusy: boolean) {
+export function useAnswer(modelBusy: boolean) {
 	const [sending, setSending] = useState<string>();
 	const [error, setError] = useState<string>();
 	const run = (id: string, work: Promise<void>) => {
@@ -447,7 +447,7 @@ function Choice({ option, multi, selected, divided, busy, sending, onPress }: { 
 	);
 }
 
-function SendButton({ label, icon, disabled, sending, onPress }: { label: string; icon: "send" | "next"; disabled: boolean; sending: boolean; onPress(): void }) {
+export function SendButton({ label, icon, disabled, sending, onPress }: { label: string; icon: "send" | "next"; disabled: boolean; sending: boolean; onPress(): void }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("button", { tone: "onAccent" });
@@ -468,14 +468,14 @@ function SendButton({ label, icon, disabled, sending, onPress }: { label: string
 	);
 }
 
-function CloseButton({ onPress }: { onPress(): void }) {
+export function CloseButton({ onPress, label = "Dismiss and type instead" }: { onPress(): void; label?: string }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("icon");
 	return (
 		<Pressable
 			accessibilityRole="button"
-			accessibilityLabel="Dismiss and type instead"
+			accessibilityLabel={label}
 			android_ripple={feedback.android_ripple}
 			onPress={onPress}
 			style={({ pressed }) => [styles.iconButton, pressed && feedback.pressed]}
@@ -503,7 +503,7 @@ function SkipButton({ label, disabled, onPress }: { label: string; disabled: boo
 	);
 }
 
-function CodeBlock({ children }: { children: ReactNode }) {
+export function CodeBlock({ children }: { children: ReactNode }) {
 	const styles = useThemedStyles(makeStyles);
 	return <View style={styles.code}><Text selectable maxFontSizeMultiplier={fontScaleCap.body} style={styles.codeText}>{children}</Text></View>;
 }

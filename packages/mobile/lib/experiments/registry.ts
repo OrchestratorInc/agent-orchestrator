@@ -66,6 +66,12 @@ export const EXPERIMENTS: readonly ExperimentDefinition[] = [
 		devOnly: true,
 		addedIn: "2.5.0",
 	},
+	{
+		id: "orchestrator-v2",
+		title: "Orchestrator V2",
+		description: "Shows a V2 machine's orchestrators with their own names and faces.",
+		addedIn: "2.6.0",
+	},
 ];
 
 export const EXPERIMENT_IDS: readonly string[] = EXPERIMENTS.map((experiment) => experiment.id);

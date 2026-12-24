@@ -42,6 +42,8 @@ export const QUEUED_DELETE_FEATURE = "queued-delete";
  * running turn (steerQueuedMessage), with the outcome recorded on the queued turn's events.
  */
 export const QUEUED_STEER_FEATURE = "queued-steer";
+/** Offering feature the control plane sends when a queued message steered into the running turn brings its files. */
+export const QUEUED_STEER_ATTACHMENTS_FEATURE = "queued-steer-attachments";
 /** Offering feature the control plane sends when a message can continue the turn a Stop interrupted (continuation). */
 export const TURN_CONTINUE_FEATURE = "turn-continue";
 export const TURN_RETRY_FEATURE = "turn-retry";
@@ -68,12 +70,23 @@ export const NAME_FROM_PROMPT_FEATURE = "session.nameFromPrompt";
  */
 export const ORCHESTRATOR_ON_CODER_FEATURE = "orchestrator-on-coder";
 /**
+ * Offering feature of a control plane that takes createOrchestrator's objectiveTemplate and the identity's objective
+ * rules and PR watch settings. Only then may a client send them: an older control plane rejects them.
+ */
+export const ORCHESTRATOR_OBJECTIVES_FEATURE = "orchestrator.objectives";
+/**
  * Offering feature the control plane sends while @mentions and comment threads
  * are on for its deployment: the @ menu's people and teams, comments
  * on messages and passages, "Also send to agent", the Threads view, and the
  * mention and thread notifications. Without it none of them show.
  */
 export const MENTIONS_FEATURE = "mentions";
+/**
+ * Offering feature the control plane sends while Cloud Desktop is on for its
+ * deployment (AO_CLOUD_DESKTOP): each Cloud session's virtual Linux desktop.
+ * Without it the Desktop tab doesn't show and nothing polls the desktop.
+ */
+export const CLOUD_DESKTOP_FEATURE = "cloud-desktop";
 /**
  * Offering feature the control plane sends when the org may run sessions on
  * its own compute accounts (bring-your-own compute): Settings > Compute, the

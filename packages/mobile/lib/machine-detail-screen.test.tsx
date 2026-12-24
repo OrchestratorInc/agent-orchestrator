@@ -14,6 +14,7 @@ const fixtures = vi.hoisted(() => ({
 	configForHost: vi.fn((_id: string): unknown => null),
 	ping: vi.fn(async (_config: unknown) => {}),
 	phoneOffline: false,
+	v2: false,
 	routeId: "a",
 	routeKey: undefined as string | undefined,
 	forget: vi.fn(),
@@ -94,6 +95,8 @@ vi.mock("./store", () => ({
 	}),
 }));
 vi.mock("./haptics", () => ({ haptics: fixtures.haptics }));
+vi.mock("./experiments/store", () => ({ useExperiment: () => fixtures.v2 }));
+vi.mock("./orchestratorMode", () => ({ useOrchestratorMode: () => (fixtures.v2 ? "v2" : "v1") }));
 vi.mock("./Spinner", () => ({ Spinner: "Spinner" }));
 vi.mock("./ui", () => ({ EmptyState: "EmptyState" }));
 vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
@@ -126,6 +129,7 @@ beforeEach(() => {
 	for (const mock of [fixtures.loadHosts, fixtures.activeHost, fixtures.switchHost, fixtures.reloadConfig, fixtures.reloadHostMetadata, fixtures.refresh, fixtures.refreshHost, fixtures.configForHost, fixtures.ping, fixtures.forget, fixtures.alert, fixtures.push, fixtures.back, fixtures.setParams, fixtures.setSheetOptions, fixtures.setPageOptions, fixtures.copy, ...Object.values(fixtures.haptics)]) mock.mockReset();
 	fixtures.focused.current = true;
 	fixtures.phoneOffline = false;
+	fixtures.v2 = false;
 	fixtures.routeId = "a";
 	fixtures.routeKey = undefined;
 	fixtures.followHostId.mockReset();
@@ -173,6 +177,16 @@ describe("a machine's page on iOS", () => {
 		expect(edit.props).toMatchObject({ accessibilityLabel: "Edit Studio Mac", children: "Edit" });
 		act(() => edit.props.onPress());
 		expect(fixtures.push).toHaveBeenCalledWith({ pathname: "/settings/machine/[id]/edit", params: { id: "a" } });
+	});
+
+	it("opens orchestrator notifications only on a V2 machine with the experiment on", async () => {
+		await open();
+		expect(queryTestID("environment-orchestrator-notifications-a")).toHaveLength(0);
+		await act(async () => renderer?.unmount());
+		fixtures.v2 = true;
+		await open();
+		act(() => byTestID("environment-orchestrator-notifications-a").props.onPress());
+		expect(fixtures.push).toHaveBeenCalledWith({ pathname: "/settings/machine/[id]/orchestrators", params: { id: "a" } });
 	});
 
 	// Each new options object sets the header again, and the page re-renders on

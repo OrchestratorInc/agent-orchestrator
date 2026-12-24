@@ -654,18 +654,24 @@ func (q *Queries) ListTimedOutOrchestratorWatches(ctx context.Context, dueAt sql
 
 const matchOrchestratorPRWatch = `-- name: MatchOrchestratorPRWatch :execrows
 UPDATE orchestrator_follow_ups
-SET due_at = ?1, outcome = ?2
-WHERE id = ?3 AND status = 'open' AND target_kind = 'pr' AND due_at IS NULL
+SET due_at = ?1, outcome = ?2, pr_seen = ?3
+WHERE id = ?4 AND status = 'open' AND target_kind = 'pr' AND due_at IS NULL
 `
 
 type MatchOrchestratorPRWatchParams struct {
 	DueAt   sql.NullTime
 	Outcome string
+	PRSeen  string
 	ID      string
 }
 
 func (q *Queries) MatchOrchestratorPRWatch(ctx context.Context, arg MatchOrchestratorPRWatchParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, matchOrchestratorPRWatch, arg.DueAt, arg.Outcome, arg.ID)
+	result, err := q.db.ExecContext(ctx, matchOrchestratorPRWatch,
+		arg.DueAt,
+		arg.Outcome,
+		arg.PRSeen,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}

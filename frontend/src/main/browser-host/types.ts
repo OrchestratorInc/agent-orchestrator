@@ -42,6 +42,8 @@ export type BrowserNavState = {
   viewId: string;
   instanceId?: number;
   url: string;
+  /** Destination URL of an in-flight navigation before the document commits. */
+  pendingUrl?: string;
   title: string;
   canGoBack: boolean;
   canGoForward: boolean;
@@ -54,8 +56,10 @@ export type BrowserNavState = {
 export type BrowserTabState = {
   id: string;
   url: string;
+  pendingUrl?: string;
   title: string;
   active: boolean;
+  isLoading?: boolean;
   favicon?: string;
   // Whether this tab's page is currently muted (person's choice) and whether
   // it is playing sound right now. The tab strip shows a mute toggle on a tab
@@ -178,6 +182,9 @@ export type BrowserOpenTabInput = {
   viewId: string;
   url?: string;
   preview?: boolean;
+  show?: boolean;
+  // With show: loads in the sandbox page that opens, whatever tab is in front by then.
+  address?: string;
 };
 
 export type BrowserShortcutInput = {
@@ -488,6 +495,8 @@ export type BrowserEntry = {
   // (openAgentTab). Until then it has no viewer, so no socket or CDP session
   // on the agent's host.
   viewer?: string;
+  // An address typed before the viewer reached the agent's browser.
+  pendingRemoteURL?: string;
   // Its page as the viewers' tab lists show it: what the tab shows until its
   // own viewer reports.
   listed?: { title: string; url: string };
@@ -503,8 +512,12 @@ export type BrowserEntry = {
   // first response arrives, getURL() still returns the previous page, so the
   // switch reloads this URL instead of dropping the page the user asked for.
   // Compared by identity: an older, aborted load of the same URL must not clear
-  // a newer one.
-  pendingNavigation?: { url: string };
+  // a newer one. `adopted` marks an Electron-owned popup guest whose navigation
+  // is not driven by loadEntry and is cleared by webContents lifecycle events.
+  pendingNavigation?: { url: string; adopted?: boolean };
+  // Main-frame navigation started inside the page (clicking a link, script
+  // location change, reload) before the document commits or finishes loading.
+  navigatingUrl?: string;
   /** Who started this tab's navigations, for usage counts (navigation-usage.ts). */
   navigationUsage?: NavigationUsageState;
   findState: BrowserFindState & { requestId?: number };
@@ -617,6 +630,14 @@ export type BrowserSessionEntry = {
   // Agent tabs are numbered apart (a1, a2, ...) and kept from agent-browser:
   // it numbers the tabs it knows t1, t2, ... and AO relies on those matching.
   agentTabNumber?: number;
+  // A Cloud session: the person's new tabs open in the sandbox's browser.
+  newTabsInCloud?: boolean;
+  // New sandbox pages the person asked for that no viewer has listed yet.
+  personAgentPages?: Array<{
+    resolve: (entry: BrowserEntry) => void;
+    reject: (error: unknown) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }>;
   snapshotDeltaBaseline?: {
     tabId: string;
     interactive: boolean;

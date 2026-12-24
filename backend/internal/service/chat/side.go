@@ -2088,7 +2088,13 @@ func (s *Service) ResolveSideInput(ctx context.Context, session domain.SessionID
 	if !ok {
 		return ErrSideProviderUnsupported
 	}
-	return responder.ResolveInput(ctx, requestID, response)
+	err := responder.ResolveInput(ctx, requestID, response)
+	var asMessage *ports.ChatInputAnswerMessage
+	if !errors.As(err, &asMessage) {
+		return err
+	}
+	_, err = s.SendSideQuestion(ctx, session, sideID, asMessage.UserMessage(requestID))
+	return err
 }
 
 func (m *sideManager) ownedSide(ctx context.Context, session domain.SessionID, sideID string) (domain.SideConversation, error) {
