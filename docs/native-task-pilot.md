@@ -152,6 +152,11 @@ desktop app build also needs Node 22 or newer with npm.
 4. `ao-pilot update rollback` puts back the files of the last update.
    `ao-pilot update status` shows the state.
 
+In the desktop app, **Check for updates** in Settings runs `check`. The download
+control runs `build --gui`. The restart control writes the restart settings,
+starts `apply --detach` and closes the app. The app keeps the agent sessions
+alive while it closes.
+
 The updater stops only the processes that it started. On Windows it waits for
 the desktop app and the pilot daemon to exit and never ends them. On Linux the
 unit must have `KillMode=process` so that a restart keeps the detached chat
