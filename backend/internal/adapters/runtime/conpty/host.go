@@ -216,7 +216,7 @@ func (h *host) applyLargestLocked() {
 func (h *host) run(ctx context.Context) error {
 	// Pump PTY output to ring + broadcast.
 	if answersDeviceAttributes {
-		h.deviceReplyC = make(chan []byte, 4)
+		h.deviceReplyC = make(chan []byte, modeReplyLimit+da1Reserve)
 		go h.writeDeviceReplies()
 	}
 	go h.pumpPTY()
@@ -283,21 +283,13 @@ func (h *host) shutdown() {
 // update but does NOT close the listener (keep-alive).
 func (h *host) pumpPTY() {
 	buf := make([]byte, 32*1024)
-	queries := &modeTracker{replies: []byte{}}
+	queries := &modeTracker{replies: h.deviceReplyC}
 	var titles oscTitleScanner
 	for {
 		n, err := h.cfg.PTY.Read(buf)
 		if n > 0 {
 			if answersDeviceAttributes {
 				_, _ = queries.Write(buf[:n])
-				if len(queries.replies) > 0 {
-					select {
-					case h.deviceReplyC <- queries.replies:
-						queries.replies = []byte{}
-					default:
-						queries.replies = queries.replies[:0]
-					}
-				}
 			}
 			if raw, ok := titles.scan(buf[:n]); ok {
 				h.setTitle(domain.NormalizeTerminalTitle(raw))

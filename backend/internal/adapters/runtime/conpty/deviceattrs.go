@@ -25,7 +25,24 @@ var answersDeviceAttributes = runtime.GOOS != "windows"
 // da1Reply is what xterm.js answers: a VT100 with Advanced Video Option.
 var da1Reply = []byte("\x1b[?1;2c")
 
+const (
+	modeReplyLimit = 64
+	da1Reserve     = 4
+)
+
+var (
+	syncSetReply   = []byte("\x1b[?2026;1$y")
+	syncResetReply = []byte("\x1b[?2026;2$y")
+)
+
 var deviceReplies = regexp.MustCompile(`^(?:\x1b\[\?(?:[0-9;]*c|2026;[0-4]\$y))+$`)
+
+func (m *modeTracker) queueReply(reply []byte) {
+	select {
+	case m.replies <- reply:
+	default:
+	}
+}
 
 func (h *host) writeDeviceReplies() {
 	for {
