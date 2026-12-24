@@ -240,12 +240,22 @@ function listenForScroll() {
 			if (aim) moveAim(lastPointer);
 			if (!awaitingPointerMove || !moved) return;
 			awaitingPointerMove = false;
+			if (aim) return;
 			const target = event.target instanceof Element ? event.target : null;
 			const row = target?.closest(PREVIEW_ROW) ?? null;
 			if (row) hoveredRow = row;
 			if ((row && row === activePreviewRow) || target?.closest(PREVIEW_CARD)) return;
 			if (row && rowControllers.get(row)?.request(false, true)) return;
 			if (activePreviewRow) rowControllers.get(activePreviewRow)?.leave();
+		},
+		{ capture: true, passive: true },
+	);
+	document.addEventListener(
+		"pointerout",
+		(event) => {
+			if (event.relatedTarget) return;
+			lastPointer = undefined;
+			lastPointerTarget = undefined;
 		},
 		{ capture: true, passive: true },
 	);
@@ -498,8 +508,11 @@ export function useSessionPreviewHover(suppressed: boolean) {
 					pointerOverOtherNavRow = isOtherNavRow(event.relatedTarget, activePreviewRow);
 					syncPreviewLit();
 				}
-				// A scroll's hover update names the row now under the pointer; leaving the window names nothing.
-				if (awaitingPointerMove && event.relatedTarget) return;
+				if (awaitingPointerMove) {
+					// A scroll's hover update carries the still pointer's position; a real move does not.
+					if (lastPointer?.x === event.clientX && lastPointer?.y === event.clientY) return;
+					awaitingPointerMove = false;
+				}
 				if (event.pointerType !== "touch" && beginAim({ x: event.clientX, y: event.clientY })) return;
 				leave();
 			},

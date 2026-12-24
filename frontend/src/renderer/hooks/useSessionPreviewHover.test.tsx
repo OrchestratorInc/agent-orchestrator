@@ -213,9 +213,10 @@ describe("useSessionPreviewHover safe triangle", () => {
 		fireEvent.scroll(list);
 		expect(screen.getByTestId("card-a")).toBeInTheDocument();
 
-		// Leaving the window straight after the scroll still closes it.
+		// Leaving the window straight after the scroll closes it, even while the list keeps scrolling.
 		fireEvent.pointerLeave(rowA, { clientX: -1, clientY: 40 });
-		wait(400);
+		fireEvent.pointerOut(document.documentElement);
+		fireEvent.scroll(list);
 		expect(screen.queryByTestId("card-a")).not.toBeInTheDocument();
 	});
 
