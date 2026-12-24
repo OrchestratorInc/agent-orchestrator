@@ -602,7 +602,6 @@ type ConversationSettings struct {
 type UnfinishedPrompt struct {
 	SessionID SessionID
 	TurnID    string
-	Text      string
 	SentAt    time.Time
 	First     bool
 }

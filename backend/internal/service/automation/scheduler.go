@@ -427,8 +427,10 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 			}
 			continue
 		}
-		starting := session.ProvisionState.IsProvisioning() || session.ProvisionError == sessionmanager.StartCutOffMessage
-		if run.Manual && session.Activity.State == domain.ActivityExited && !starting {
+		if run.Manual && chatStarting(session) {
+			continue
+		}
+		if run.Manual && session.Activity.State == domain.ActivityExited {
 			if err := s.failExitedManualRun(ctx, store, run, session, now); err != nil {
 				problems = append(problems, err)
 			}
@@ -490,6 +492,12 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 		}
 	}
 	return errors.Join(problems...)
+}
+
+// chatStarting reports whether the chat is starting, or starts again because a
+// stop cut it off.
+func chatStarting(session domain.SessionRecord) bool {
+	return session.ProvisionState.IsProvisioning() || session.ProvisionError == sessionmanager.StartCutOffMessage
 }
 
 func (s *Service) failExitedManualRun(ctx context.Context, store schedulerStore, run domain.AutomationRun, session domain.SessionRecord, now time.Time) error {

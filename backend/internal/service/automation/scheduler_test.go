@@ -324,17 +324,25 @@ func TestReconcileFailsExitedManualRunUnlessItsChatStartsAgain(t *testing.T) {
 	} {
 		store := newSchedulerStore()
 		runID, sessionID := domain.AutomationRunID("run"), domain.SessionID("session")
-		store.automations["task"] = domain.Automation{ID: "task"}
-		store.runs[runID] = domain.AutomationRun{ID: runID, AutomationID: "task", Manual: true, Status: domain.AutomationRunRunning, SessionID: &sessionID}
+		due := time.Now()
+		store.automations["task"] = domain.Automation{ID: "task", LastRunAt: &due}
+		run := domain.AutomationRun{ID: runID, AutomationID: "task", Manual: true, Status: domain.AutomationRunRunning, SessionID: &sessionID}
 		store.sessions[sessionID] = domain.SessionRecord{
 			ID: sessionID, Kind: domain.KindWorker, AutomationRunID: &runID, ProvisionState: tc.state, ProvisionError: tc.cause,
 			Activity: domain.Activity{State: domain.ActivityExited},
 		}
-		if err := New(Deps{Store: store, Spawner: &recordingSpawner{store: store}}).Reconcile(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		if got := store.runs[runID].Status; got != tc.want {
-			t.Errorf("provision %q %q: run is %q, want %q", tc.state, tc.cause, got, tc.want)
+		svc := New(Deps{Store: store, Spawner: &recordingSpawner{store: store}})
+		for name, settle := range map[string]func() error{
+			"scheduler": func() error { return svc.Reconcile(t.Context()) },
+			"run now":   func() error { return svc.closeEndedManualRun(t.Context(), run, due) },
+		} {
+			store.runs[runID] = run
+			if err := settle(); err != nil {
+				t.Fatal(err)
+			}
+			if got := store.runs[runID].Status; got != tc.want {
+				t.Errorf("%s, provision %q %q: run is %q, want %q", name, tc.state, tc.cause, got, tc.want)
+			}
 		}
 	}
 }

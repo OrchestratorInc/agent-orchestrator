@@ -1011,7 +1011,7 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
 -- The prompts that agents work on, are being given, or were stopped on since the
 -- given time.
 -- name: ListUnfinishedPrompts :many
-SELECT turn.id, turn.handled_by_session_id, message.text, turn.requested_at, turn.promotion_started_at,
+SELECT turn.id, turn.handled_by_session_id, turn.requested_at, turn.promotion_started_at,
        CAST(NOT EXISTS (
            SELECT 1 FROM conversation_turns AS other
            WHERE other.handled_by_session_id = turn.handled_by_session_id AND other.id <> turn.id AND other.started_at IS NOT NULL

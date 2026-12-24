@@ -394,7 +394,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 		return
 	}
 	m.logAsyncChatSpawnStage(id, "mark_ready", stageStarted)
-	progress.complete(ctx, domain.SessionProvisionStepAgent)
+	progress.complete(handOverCtx, domain.SessionProvisionStepAgent)
 	// Only a start that succeeded gets a generated branch name.
 	namingHandedOff = true
 	m.nameTaskBranchLater(ctx, record, ws, workspaceProject, taskName, cancelNaming)

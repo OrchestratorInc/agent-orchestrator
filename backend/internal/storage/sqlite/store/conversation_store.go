@@ -4363,7 +4363,7 @@ func (s *Store) UnfinishedPrompts(ctx context.Context, stoppedSince time.Time) (
 		if row.PromotionStartedAt.Valid {
 			sentAt = row.PromotionStartedAt.Time
 		}
-		prompts = append(prompts, domain.UnfinishedPrompt{SessionID: row.HandledBySessionID, TurnID: row.ID, Text: row.Text, SentAt: sentAt, First: row.IsFirst})
+		prompts = append(prompts, domain.UnfinishedPrompt{SessionID: row.HandledBySessionID, TurnID: row.ID, SentAt: sentAt, First: row.IsFirst})
 	}
 	return prompts, nil
 }

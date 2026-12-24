@@ -2156,7 +2156,7 @@ func (q *Queries) ListSubagentOutcomes(ctx context.Context, sessionID *domain.Se
 }
 
 const listUnfinishedPrompts = `-- name: ListUnfinishedPrompts :many
-SELECT turn.id, turn.handled_by_session_id, message.text, turn.requested_at, turn.promotion_started_at,
+SELECT turn.id, turn.handled_by_session_id, turn.requested_at, turn.promotion_started_at,
        CAST(NOT EXISTS (
            SELECT 1 FROM conversation_turns AS other
            WHERE other.handled_by_session_id = turn.handled_by_session_id AND other.id <> turn.id AND other.started_at IS NOT NULL
@@ -2173,7 +2173,6 @@ GROUP BY turn.id
 type ListUnfinishedPromptsRow struct {
 	ID                 string
 	HandledBySessionID domain.SessionID
-	Text               string
 	RequestedAt        time.Time
 	PromotionStartedAt sql.NullTime
 	IsFirst            bool
@@ -2193,7 +2192,6 @@ func (q *Queries) ListUnfinishedPrompts(ctx context.Context, stoppedSince sql.Nu
 		if err := rows.Scan(
 			&i.ID,
 			&i.HandledBySessionID,
-			&i.Text,
 			&i.RequestedAt,
 			&i.PromotionStartedAt,
 			&i.IsFirst,

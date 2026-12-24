@@ -54,15 +54,16 @@ func TestPromptTakenIgnoresOlderPromptsOfACopiedHistory(t *testing.T) {
 	dir := t.TempDir()
 	m.agents = singleAgent{agent: transcriptAgent{dir: dir}}
 	started := time.Date(2026, time.August, 25, 12, 0, 0, 500_000, time.UTC)
+	const instructions = `{"timestamp":"2026-08-25T12:00:00.000Z","type":"response_item","payload":{"role":"user","content":[{"text":"# AGENTS.md\nSay yes"}]}}` + "\n"
 	for harness, line := range map[domain.AgentHarness]string{
 		domain.HarnessClaudeCode: `{"type":"user","message":{"content":"yes"},"timestamp":"%s"}` + "\n",
-		domain.HarnessCodex:      `{"timestamp":"%s","type":"response_item","payload":{"role":"user","content":[{"text":"yes"}]}}` + "\n",
+		domain.HarnessCodex:      `{"timestamp":"%s","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"text":"yes"}]}}}` + "\n",
 	} {
 		id := domain.SessionID(harness)
 		st.sessions[id] = domain.SessionRecord{ID: id, ProjectID: "mer", Kind: domain.KindWorker, Harness: harness, Mode: domain.SessionModeChat,
 			Metadata: domain.SessionMetadata{ProviderConversationID: string(harness)}}
-		history := fmt.Sprintf(line, "2026-08-25T11:00:00.000Z")
-		prompt := domain.UnfinishedPrompt{SessionID: id, Text: "yes", SentAt: started}
+		history := fmt.Sprintf(line, "2026-08-25T11:00:00.000Z") + instructions
+		prompt := domain.UnfinishedPrompt{SessionID: id, SentAt: started}
 		for _, want := range []bool{false, true} {
 			if err := os.WriteFile(filepath.Join(dir, string(harness)+".jsonl"), []byte(history), 0o600); err != nil {
 				t.Fatal(err)

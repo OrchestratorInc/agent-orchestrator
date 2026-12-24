@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -37,6 +36,8 @@ func (m *Manager) unfinishedPrompts(ctx context.Context) []domain.UnfinishedProm
 	if !ok {
 		return nil
 	}
+	// The stop time is recorded in the background, so it can still be missing.
+	m.stoppingSince.CompareAndSwap(0, m.clock().UnixNano())
 	prompts, err := store.UnfinishedPrompts(ctx, time.Unix(0, m.stoppingSince.Load()).UTC())
 	if err != nil {
 		m.logger.Warn("stop: list unfinished prompts", "error", err)
@@ -101,7 +102,8 @@ func (m *Manager) promptTaken(ctx context.Context, prompt domain.UnfinishedPromp
 	}
 	mark := []byte(`"type":"user"`)
 	if rec.Harness == domain.HarnessCodex {
-		mark = jsonFirstLine(prompt.Text)
+		// Codex also records its instructions with the user role; only prompts get this event.
+		mark = []byte(`"type":"UserMessage"`)
 	}
 	for _, line := range slices.Backward(bytes.Split(history, []byte("\n"))) {
 		var record struct {
@@ -112,16 +114,6 @@ func (m *Manager) promptTaken(ctx context.Context, prompt domain.UnfinishedPromp
 		}
 	}
 	return false
-}
-
-// jsonFirstLine is the first line of text as Codex writes it inside a JSON string.
-func jsonFirstLine(text string) []byte {
-	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-	var out bytes.Buffer
-	encoder := json.NewEncoder(&out)
-	encoder.SetEscapeHTML(false)
-	_ = encoder.Encode(line)
-	return bytes.Trim(out.Bytes(), "\"\n")
 }
 
 // keepPrompts makes the next launch go on with each prompt the quit cut off: an

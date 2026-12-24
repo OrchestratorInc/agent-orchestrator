@@ -1422,7 +1422,7 @@ func TestRequeueFirstPromptOnlyBeforeTheAgentWorksOnIt(t *testing.T) {
 				t.Fatal(err)
 			}
 			prompts, err := s.UnfinishedPrompts(ctx, histClock)
-			if err != nil || len(prompts) != 1 || !prompts[0].First || prompts[0].Text != "do it" {
+			if err != nil || len(prompts) != 1 || !prompts[0].First || prompts[0].TurnID != "turn" {
 				t.Fatalf("unfinished prompts = %+v, %v", prompts, err)
 			}
 			requeued, err := s.RequeueFirstPrompt(ctx, prompts[0])
