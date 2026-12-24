@@ -4330,23 +4330,27 @@ func (s *Store) TurnByID(ctx context.Context, turnID string) (domain.Conversatio
 	return turnToDomain(row), nil
 }
 
-// UnfinishedFirstPrompts lists each session's first prompt that its agent works
-// on, is being given, or was stopped on since the given time.
-func (s *Store) UnfinishedFirstPrompts(ctx context.Context, stoppedSince time.Time) ([]domain.FirstPrompt, error) {
-	rows, err := s.qr.ListUnfinishedFirstPrompts(ctx, timeToNullTime(stoppedSince))
+// UnfinishedPrompts lists the prompts that agents work on, are being given, or
+// were stopped on since the given time.
+func (s *Store) UnfinishedPrompts(ctx context.Context, stoppedSince time.Time) ([]domain.UnfinishedPrompt, error) {
+	rows, err := s.qr.ListUnfinishedPrompts(ctx, timeToNullTime(stoppedSince))
 	if err != nil {
-		return nil, errors.Errorf("list unfinished first prompts: %w", err)
+		return nil, errors.Errorf("list unfinished prompts: %w", err)
 	}
-	prompts := make([]domain.FirstPrompt, 0, len(rows))
+	prompts := make([]domain.UnfinishedPrompt, 0, len(rows))
 	for _, row := range rows {
-		prompts = append(prompts, domain.FirstPrompt{SessionID: row.HandledBySessionID, TurnID: row.ID, Text: row.Text})
+		sentAt := row.RequestedAt
+		if row.PromotionStartedAt.Valid {
+			sentAt = row.PromotionStartedAt.Time
+		}
+		prompts = append(prompts, domain.UnfinishedPrompt{SessionID: row.HandledBySessionID, TurnID: row.ID, Text: row.Text, SentAt: sentAt, First: row.IsFirst})
 	}
 	return prompts, nil
 }
 
 // RequeueFirstPrompt puts a chat back to before its agent started, with the
 // prompt in the queue. It reports false when the turn is over.
-func (s *Store) RequeueFirstPrompt(ctx context.Context, prompt domain.FirstPrompt) (requeued bool, err error) {
+func (s *Store) RequeueFirstPrompt(ctx context.Context, prompt domain.UnfinishedPrompt) (requeued bool, err error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	err = s.inTx(ctx, "requeue first prompt of "+string(prompt.SessionID), func(q *gen.Queries) error {

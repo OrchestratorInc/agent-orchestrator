@@ -311,6 +311,34 @@ func TestReconcileAdoptsSessionForExpiredClaim(t *testing.T) {
 	}
 }
 
+func TestReconcileFailsExitedManualRunUnlessItsChatStartsAgain(t *testing.T) {
+	for _, tc := range []struct {
+		state domain.SessionProvisionState
+		cause string
+		want  domain.AutomationRunStatus
+	}{
+		{domain.SessionProvisionFailed, sessionmanager.StartCutOffMessage, domain.AutomationRunRunning},
+		{domain.SessionProvisionProvisioning, "", domain.AutomationRunRunning},
+		{domain.SessionProvisionFailed, "agent is missing", domain.AutomationRunFailed},
+		{domain.SessionProvisionReady, "", domain.AutomationRunFailed},
+	} {
+		store := newSchedulerStore()
+		runID, sessionID := domain.AutomationRunID("run"), domain.SessionID("session")
+		store.automations["task"] = domain.Automation{ID: "task"}
+		store.runs[runID] = domain.AutomationRun{ID: runID, AutomationID: "task", Manual: true, Status: domain.AutomationRunRunning, SessionID: &sessionID}
+		store.sessions[sessionID] = domain.SessionRecord{
+			ID: sessionID, Kind: domain.KindWorker, AutomationRunID: &runID, ProvisionState: tc.state, ProvisionError: tc.cause,
+			Activity: domain.Activity{State: domain.ActivityExited},
+		}
+		if err := New(Deps{Store: store, Spawner: &recordingSpawner{store: store}}).Reconcile(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := store.runs[runID].Status; got != tc.want {
+			t.Errorf("provision %q %q: run is %q, want %q", tc.state, tc.cause, got, tc.want)
+		}
+	}
+}
+
 func TestReconcileCompletesTerminatedSessionForExpiredClaim(t *testing.T) {
 	now := time.Date(2026, time.August, 25, 12, 0, 0, 0, time.UTC)
 	store := newSchedulerStore()

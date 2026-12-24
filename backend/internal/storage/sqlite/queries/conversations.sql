@@ -1003,20 +1003,20 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
         AND conversation_turns.state IN ('queued', 'running')
   );
 
--- The first prompt of each session, when its agent works on it, is being given it,
--- or was stopped since the given time.
--- name: ListUnfinishedFirstPrompts :many
-SELECT turn.id, turn.handled_by_session_id, message.text
+-- The prompts that agents work on, are being given, or were stopped on since the
+-- given time.
+-- name: ListUnfinishedPrompts :many
+SELECT turn.id, turn.handled_by_session_id, message.text, turn.requested_at, turn.promotion_started_at,
+       CAST(NOT EXISTS (
+           SELECT 1 FROM conversation_turns AS other
+           WHERE other.handled_by_session_id = turn.handled_by_session_id AND other.id <> turn.id AND other.started_at IS NOT NULL
+       ) AS BOOLEAN) AS is_first
 FROM conversation_turns AS turn
 JOIN conversation_messages AS message ON message.turn_id = turn.id AND message.role = 'user'
 WHERE (turn.state = 'running'
        OR (turn.state = 'queued' AND turn.promotion_started_at IS NOT NULL)
        OR (turn.state IN ('interrupted', 'failed') AND turn.completed_at >= sqlc.arg(stopped_since)))
   AND turn.handled_by_review_id IS NULL
-  AND NOT EXISTS (
-      SELECT 1 FROM conversation_turns AS other
-      WHERE other.handled_by_session_id = turn.handled_by_session_id AND other.id <> turn.id AND other.started_at IS NOT NULL
-  )
 GROUP BY turn.id;
 
 -- A turn the agent has worked on stays: asking again would do the work twice.

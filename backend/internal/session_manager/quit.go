@@ -15,41 +15,43 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// firstPromptLimit bounds how long a quit waits for the agents it is about to
-// stop to take their first prompt.
-const firstPromptLimit = 2 * time.Second
+// promptLimit bounds how long a quit waits for the agents it is about to stop to
+// take the prompts they were just given.
+const promptLimit = 2 * time.Second
 
-const startCutOffMessage = "Orchestrator stopped while this chat was starting."
+// StartCutOffMessage is the provision error of a start that a stop cut off. The
+// next launch begins it again.
+const StartCutOffMessage = "Orchestrator stopped while this chat was starting."
 
-type firstPromptStore interface {
-	UnfinishedFirstPrompts(ctx context.Context, stoppedSince time.Time) ([]domain.FirstPrompt, error)
-	RequeueFirstPrompt(ctx context.Context, prompt domain.FirstPrompt) (bool, error)
+type unfinishedPromptStore interface {
+	UnfinishedPrompts(ctx context.Context, stoppedSince time.Time) ([]domain.UnfinishedPrompt, error)
+	RequeueFirstPrompt(ctx context.Context, prompt domain.UnfinishedPrompt) (bool, error)
 	ForgetUnusedProvider(ctx context.Context, id domain.SessionID) error
 	TurnByID(ctx context.Context, turnID string) (domain.ConversationTurn, error)
 }
 
-// unfinishedFirstPrompts lists the first prompts that agents work on, or that
-// this stop ended.
-func (m *Manager) unfinishedFirstPrompts(ctx context.Context) []domain.FirstPrompt {
-	store, ok := m.store.(firstPromptStore)
+// unfinishedPrompts lists the prompts that agents work on, or that this stop
+// ended.
+func (m *Manager) unfinishedPrompts(ctx context.Context) []domain.UnfinishedPrompt {
+	store, ok := m.store.(unfinishedPromptStore)
 	if !ok {
 		return nil
 	}
-	prompts, err := store.UnfinishedFirstPrompts(ctx, time.Unix(0, m.stoppingSince.Load()).UTC())
+	prompts, err := store.UnfinishedPrompts(ctx, time.Unix(0, m.stoppingSince.Load()).UTC())
 	if err != nil {
-		m.logger.Warn("stop: list first prompts", "error", err)
+		m.logger.Warn("stop: list unfinished prompts", "error", err)
 	}
 	return prompts
 }
 
-// waitFirstPromptsTaken waits until each agent on its first prompt has it in
-// its own history, or the limit is over.
-func (m *Manager) waitFirstPromptsTaken(ctx context.Context) {
-	prompts := m.unfinishedFirstPrompts(ctx)
-	ctx, cancel := context.WithTimeout(ctx, firstPromptLimit)
+// waitPromptsTaken waits until each agent has its prompt in its own history, or
+// the limit is over.
+func (m *Manager) waitPromptsTaken(ctx context.Context) {
+	prompts := m.unfinishedPrompts(ctx)
+	ctx, cancel := context.WithTimeout(ctx, promptLimit)
 	defer cancel()
 	for _, prompt := range prompts {
-		for !m.firstPromptTaken(ctx, prompt) {
+		for !m.promptTaken(ctx, prompt) {
 			select {
 			case <-ctx.Done():
 				return
@@ -59,9 +61,9 @@ func (m *Manager) waitFirstPromptsTaken(ctx context.Context) {
 	}
 }
 
-// firstPromptTaken reports whether the agent's own history has the prompt. When
+// promptTaken reports whether the agent's own history has the prompt. When
 // that cannot be told it reports true: asking twice is worse than not asking.
-func (m *Manager) firstPromptTaken(ctx context.Context, prompt domain.FirstPrompt) bool {
+func (m *Manager) promptTaken(ctx context.Context, prompt domain.UnfinishedPrompt) bool {
 	rec, err := m.getRecord(ctx, prompt.SessionID)
 	if err != nil || rec.Harness != domain.HarnessClaudeCode && rec.Harness != domain.HarnessCodex {
 		return true
@@ -84,31 +86,55 @@ func (m *Manager) firstPromptTaken(ctx context.Context, prompt domain.FirstPromp
 	if err != nil || !found {
 		return err != nil
 	}
+	// The history can be a copy with older prompts, so only this turn's lines count.
+	since := prompt.SentAt.Truncate(time.Millisecond)
+	info, err := os.Stat(path)
+	if err != nil {
+		return true
+	}
+	if info.ModTime().Before(since) {
+		return false
+	}
 	history, err := os.ReadFile(path) //nolint:gosec // the agent adapter found this file
 	if err != nil {
 		return true
 	}
-	if rec.Harness == domain.HarnessClaudeCode {
-		return bytes.Contains(history, []byte(`"type":"user"`))
+	mark := []byte(`"type":"user"`)
+	if rec.Harness == domain.HarnessCodex {
+		mark = jsonFirstLine(prompt.Text)
 	}
-	line, _, _ := strings.Cut(strings.TrimSpace(prompt.Text), "\n")
-	var text bytes.Buffer
-	encoder := json.NewEncoder(&text)
+	for _, line := range slices.Backward(bytes.Split(history, []byte("\n"))) {
+		var record struct {
+			Timestamp time.Time `json:"timestamp"`
+		}
+		if bytes.Contains(line, mark) && json.Unmarshal(line, &record) == nil && !record.Timestamp.Before(since) {
+			return true
+		}
+	}
+	return false
+}
+
+// jsonFirstLine is the first line of text as Codex writes it inside a JSON string.
+func jsonFirstLine(text string) []byte {
+	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
 	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(line); err != nil {
-		return true
-	}
-	return bytes.Contains(history, bytes.Trim(text.Bytes(), "\"\n"))
+	_ = encoder.Encode(line)
+	return bytes.Trim(out.Bytes(), "\"\n")
 }
 
 // keepFirstPrompts makes the next launch go on with each first prompt the quit
 // cut off: an agent that has it is asked to continue, any other starts again
 // with the prompt back in its queue.
-func (m *Manager) keepFirstPrompts(ctx context.Context, prompts []domain.FirstPrompt) error {
-	store, _ := m.store.(firstPromptStore)
+func (m *Manager) keepFirstPrompts(ctx context.Context, prompts []domain.UnfinishedPrompt) error {
+	store, _ := m.store.(unfinishedPromptStore)
 	var errs []error
 	for _, prompt := range prompts {
-		if m.firstPromptTaken(ctx, prompt) {
+		if !prompt.First {
+			continue
+		}
+		if m.promptTaken(ctx, prompt) {
 			turn, err := store.TurnByID(ctx, prompt.TurnID)
 			if err == nil && turn.State != domain.TurnStateCompleted {
 				err = m.noteResumeAfterQuit(prompt.SessionID)
@@ -121,7 +147,7 @@ func (m *Manager) keepFirstPrompts(ctx context.Context, prompts []domain.FirstPr
 			errs = append(errs, err)
 			continue
 		}
-		_, err = m.setProvisionState(ctx, prompt.SessionID, domain.SessionProvisionFailed, startCutOffMessage)
+		_, err = m.setProvisionState(ctx, prompt.SessionID, domain.SessionProvisionFailed, StartCutOffMessage)
 		m.clearResumeAfterQuit(prompt.SessionID)
 		errs = append(errs, err, m.noteStartAfterRestart(prompt.SessionID))
 	}
@@ -130,9 +156,9 @@ func (m *Manager) keepFirstPrompts(ctx context.Context, prompts []domain.FirstPr
 
 // beginAgainAfterRestart marks a start the stop cut off.
 func (m *Manager) beginAgainAfterRestart(ctx context.Context, id domain.SessionID) error {
-	prompts := slices.DeleteFunc(m.unfinishedFirstPrompts(ctx), func(prompt domain.FirstPrompt) bool { return prompt.SessionID != id })
+	prompts := slices.DeleteFunc(m.unfinishedPrompts(ctx), func(prompt domain.UnfinishedPrompt) bool { return prompt.SessionID != id })
 	err := m.keepFirstPrompts(ctx, prompts)
-	if store, ok := m.store.(firstPromptStore); ok {
+	if store, ok := m.store.(unfinishedPromptStore); ok {
 		err = errors.Join(err, store.ForgetUnusedProvider(ctx, id))
 	}
 	return errors.Join(err, m.noteStartAfterRestart(id))
@@ -142,7 +168,7 @@ func (m *Manager) beginAgainAfterRestart(ctx context.Context, id domain.SessionI
 // worktrees. An agent stopped mid-turn is recorded so the next launch resumes
 // it (see ResumeAfterQuit).
 func (m *Manager) StopAgentsForQuit(ctx context.Context) error {
-	m.waitFirstPromptsTaken(ctx)
+	m.waitPromptsTaken(ctx)
 	records, err := m.store.ListAllSessions(ctx)
 	if err != nil {
 		return errors.Errorf("stop agents for quit: %w", err)
@@ -206,5 +232,5 @@ func (m *Manager) StopAgentsForQuit(ctx context.Context) error {
 	for err := range errs {
 		failures = append(failures, err)
 	}
-	return errors.Join(append(failures, m.keepFirstPrompts(ctx, m.unfinishedFirstPrompts(ctx)))...)
+	return errors.Join(append(failures, m.keepFirstPrompts(ctx, m.unfinishedPrompts(ctx)))...)
 }

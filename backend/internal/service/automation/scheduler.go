@@ -427,7 +427,8 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 			}
 			continue
 		}
-		if run.Manual && session.Activity.State == domain.ActivityExited && session.ProvisionState != domain.SessionProvisionFailed {
+		starting := session.ProvisionState.IsProvisioning() || session.ProvisionError == sessionmanager.StartCutOffMessage
+		if run.Manual && session.Activity.State == domain.ActivityExited && !starting {
 			if err := s.failExitedManualRun(ctx, store, run, session, now); err != nil {
 				problems = append(problems, err)
 			}

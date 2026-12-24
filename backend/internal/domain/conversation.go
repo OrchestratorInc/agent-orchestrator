@@ -597,11 +597,14 @@ type ConversationSettings struct {
 	AutoCompactWindow string `json:"autoCompactWindow,omitempty"`
 }
 
-// FirstPrompt is the prompt of a session's only started turn.
-type FirstPrompt struct {
+// UnfinishedPrompt is a prompt whose turn has not completed. SentAt is when its
+// delivery to the agent began. First is true for the session's only started turn.
+type UnfinishedPrompt struct {
 	SessionID SessionID
 	TurnID    string
 	Text      string
+	SentAt    time.Time
+	First     bool
 }
 
 // ConversationTurn is one user or automation request plus the agent work it

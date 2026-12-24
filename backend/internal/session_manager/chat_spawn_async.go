@@ -527,7 +527,7 @@ func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, c
 	// A failed Setup step already explains itself; the spawn stage prefix is noise.
 	message := cause.Error()
 	if cutOff {
-		message = startCutOffMessage
+		message = StartCutOffMessage
 	}
 	var setupErr *SetupStepError
 	if errors.As(cause, &setupErr) {

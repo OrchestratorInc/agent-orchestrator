@@ -2138,39 +2138,49 @@ func (q *Queries) ListSubagentOutcomes(ctx context.Context, sessionID *domain.Se
 	return items, nil
 }
 
-const listUnfinishedFirstPrompts = `-- name: ListUnfinishedFirstPrompts :many
-SELECT turn.id, turn.handled_by_session_id, message.text
+const listUnfinishedPrompts = `-- name: ListUnfinishedPrompts :many
+SELECT turn.id, turn.handled_by_session_id, message.text, turn.requested_at, turn.promotion_started_at,
+       CAST(NOT EXISTS (
+           SELECT 1 FROM conversation_turns AS other
+           WHERE other.handled_by_session_id = turn.handled_by_session_id AND other.id <> turn.id AND other.started_at IS NOT NULL
+       ) AS BOOLEAN) AS is_first
 FROM conversation_turns AS turn
 JOIN conversation_messages AS message ON message.turn_id = turn.id AND message.role = 'user'
 WHERE (turn.state = 'running'
        OR (turn.state = 'queued' AND turn.promotion_started_at IS NOT NULL)
        OR (turn.state IN ('interrupted', 'failed') AND turn.completed_at >= ?1))
   AND turn.handled_by_review_id IS NULL
-  AND NOT EXISTS (
-      SELECT 1 FROM conversation_turns AS other
-      WHERE other.handled_by_session_id = turn.handled_by_session_id AND other.id <> turn.id AND other.started_at IS NOT NULL
-  )
 GROUP BY turn.id
 `
 
-type ListUnfinishedFirstPromptsRow struct {
+type ListUnfinishedPromptsRow struct {
 	ID                 string
 	HandledBySessionID domain.SessionID
 	Text               string
+	RequestedAt        time.Time
+	PromotionStartedAt sql.NullTime
+	IsFirst            bool
 }
 
-// The first prompt of each session, when its agent works on it, is being given it,
-// or was stopped since the given time.
-func (q *Queries) ListUnfinishedFirstPrompts(ctx context.Context, stoppedSince sql.NullTime) ([]ListUnfinishedFirstPromptsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listUnfinishedFirstPrompts, stoppedSince)
+// The prompts that agents work on, are being given, or were stopped on since the
+// given time.
+func (q *Queries) ListUnfinishedPrompts(ctx context.Context, stoppedSince sql.NullTime) ([]ListUnfinishedPromptsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listUnfinishedPrompts, stoppedSince)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListUnfinishedFirstPromptsRow{}
+	items := []ListUnfinishedPromptsRow{}
 	for rows.Next() {
-		var i ListUnfinishedFirstPromptsRow
-		if err := rows.Scan(&i.ID, &i.HandledBySessionID, &i.Text); err != nil {
+		var i ListUnfinishedPromptsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.HandledBySessionID,
+			&i.Text,
+			&i.RequestedAt,
+			&i.PromotionStartedAt,
+			&i.IsFirst,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

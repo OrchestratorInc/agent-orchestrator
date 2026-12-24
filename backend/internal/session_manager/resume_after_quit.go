@@ -333,7 +333,10 @@ func (m *Manager) startCutOffChats(ctx context.Context, recs []domain.SessionRec
 		}
 		m.runInBackground(func() {
 			_, err := m.resumeAgentWithMode(ctx, rec.ID, true, nil)
-			if err == nil {
+			if err != nil {
+				_, stateErr := m.setProvisionStateCause(ctx, rec.ID, domain.SessionProvisionFailed, err.Error(), err)
+				err = errors.Join(err, stateErr)
+			} else {
 				err = m.noteResumedAfterQuit(rec.ID)
 			}
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
