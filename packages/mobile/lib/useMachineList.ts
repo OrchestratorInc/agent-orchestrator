@@ -54,13 +54,14 @@ export function useMachineList(notify: (text: string) => void): MachineListProps
 	const sorted = useMemo(() => sortWorkerEnvironments(JSON.parse(key) as ListedMachine[]), [key]);
 	const machines = useMachineOrder(sorted);
 
-	const forget = useCallback(async (machine: ListedMachine, host: Host | undefined): Promise<boolean> => {
+	const forget = useCallback(async (machine: ListedMachine, saved: Promise<Host[]>): Promise<boolean> => {
 		if (isEmulatedHost(machine.id)) {
 			forgetEmulatedMachine(machine.id);
 			return true;
 		}
-		if (!host) return false;
 		try {
+			const host = (await saved).find((candidate) => candidate.id === machine.id);
+			if (!host) return false;
 			const result = await forgetEnvironmentMachine(host, defaultId);
 			haptics.success();
 			notify(result.notice);
@@ -74,15 +75,16 @@ export function useMachineList(notify: (text: string) => void): MachineListProps
 		}
 	}, [defaultId, notify, reloadConfig, reloadHostMetadata]);
 
-	const onForget = useCallback(async (machine: ListedMachine) => {
+	const onForget = useCallback((machine: ListedMachine) => new Promise<boolean>((resolve) => {
 		haptics.warning();
 		// Read before asking: a machine saved without an id can adopt one while the question is up.
-		const host = (await loadHosts().catch(() => [])).find((candidate) => candidate.id === machine.id);
-		return new Promise<boolean>((resolve) => Alert.alert(`Forget ${machine.name}?`, FORGET_MACHINE_MESSAGE, [
+		const saved = loadHosts();
+		saved.catch(() => {});
+		Alert.alert(`Forget ${machine.name}?`, FORGET_MACHINE_MESSAGE, [
 			{ text: "Cancel", style: "cancel", onPress: () => resolve(false) },
-			{ text: "Forget", style: "destructive", onPress: () => void forget(machine, host).then(resolve) },
-		], { cancelable: true, onDismiss: () => resolve(false) }));
-	}, [forget]);
+			{ text: "Forget", style: "destructive", onPress: () => void forget(machine, saved).then(resolve) },
+		], { cancelable: true, onDismiss: () => resolve(false) });
+	}), [forget]);
 
 	return { machines, onReorder: saveMachineOrder, onForget };
 }
