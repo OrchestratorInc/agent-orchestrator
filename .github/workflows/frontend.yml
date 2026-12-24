@@ -419,6 +419,9 @@ jobs:
     if: contains(fromJSON(inputs.lanes), 'frontend')
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
     defaults:
       run:
         working-directory: frontend
@@ -449,6 +452,15 @@ jobs:
 
       - name: Prepare pinned agent-browser runtime
         run: npm run browser-runtime:prepare -- --quiet
+
+      # The engine is a private package that a fork may not be able to read.
+      - name: Prepare browser engine
+        continue-on-error: ${{ github.repository != 'OrchestratorInc/agent-orchestrator' || github.event.pull_request.head.repo.fork == true }}
+        env:
+          AO_BROWSER_ENGINE_TOKEN: ${{ github.token }}
+        run: |
+          npm run browser-engine:prepare
+          echo "AO_REQUIRE_BROWSER_ENGINE=1" >> "$GITHUB_ENV"
 
       - name: Run guarded-navigation browser integration
         run: npm run test:browser-postcondition-integration

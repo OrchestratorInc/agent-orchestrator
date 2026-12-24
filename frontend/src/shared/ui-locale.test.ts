@@ -38,6 +38,8 @@ describe("shared UI locale schema", () => {
 
 	it("defaults soundNotificationsEnabled to true and accepts a persisted boolean", () => {
 		expect(DEFAULT_UI_SETTINGS).toEqual({
+			browserCookieValues: "ask",
+			browserScripts: null,
 			locale: "en",
 			notificationsEnabled: true,
 			soundNotificationsEnabled: true,

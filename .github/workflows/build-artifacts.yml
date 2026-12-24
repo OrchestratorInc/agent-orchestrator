@@ -33,6 +33,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 env:
   VITE_WORKOS_CLIENT_ID: ${{ vars.VITE_WORKOS_CLIENT_ID }}
@@ -202,6 +203,13 @@ jobs:
             && rm -rf /var/lib/apt/lists/*
           RUN groupadd -g "${GID}" -o builder && useradd -u "${UID}" -g "${GID}" -o -M -d "${HOME}" builder
           EOF
+      # A fork cannot read the private package, so its builds go without scripts.
+      - name: Prepare browser engine
+        if: hashFiles('frontend/scripts/prepare-browser-engine.mjs') != ''
+        env:
+          AO_BROWSER_ENGINE_TOKEN: ${{ github.repository == 'OrchestratorInc/agent-orchestrator' && github.token || '' }}
+          AO_REQUIRE_BROWSER_ENGINE: ${{ github.repository == 'OrchestratorInc/agent-orchestrator' && '1' || '' }}
+        run: node scripts/prepare-browser-engine.mjs
       - name: Build (unsigned, no publish)
         if: matrix.platform != 'linux-x64'
         shell: bash

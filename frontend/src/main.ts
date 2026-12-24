@@ -298,6 +298,7 @@ import {
 	writeWindowTranslucencyPreference,
 } from "./main/window-state";
 import { AgentBrowserRuntime } from "./main/agent-browser-runtime";
+import { createBrowserScripts } from "./main/browser-scripts";
 import { sameBrowserRuntimeIdentity, type BrowserRuntimeIdentity } from "./main/browser-runtime-identity";
 import { connectSupervisor, type SupervisorLinkHandle } from "./main/supervisor-link";
 import {
@@ -1740,6 +1741,7 @@ async function createWindowInternal(): Promise<void> {
 		isKeybindingRecording: () => keybindingRecordingActive,
 		agentBrowserRuntime,
 		credentialFiller: browserCredentialFiller,
+		browserScripts,
 		isCloseShellTerminalShortcutEnabled: () => closeShellTerminalShortcutEnabled,
 		browserProfileStore,
 		isProjectBrowserTemporary: createProjectBrowserTemporaryLookup({
@@ -1975,6 +1977,14 @@ function resolveAgentBrowserBinaryPath(): string {
 		? path.join(process.resourcesPath, "agent-browser", binary)
 		: path.join(app.getAppPath(), "agent-browser", binary);
 }
+
+const browserScripts = createBrowserScripts({
+	engineDir: process.env.AO_BROWSER_ENGINE_PATH?.trim() ||
+		path.join(app.isPackaged ? process.resourcesPath : app.getAppPath(), "browser-engine"),
+	onByDefault: !app.isPackaged || app.getVersion().includes("-nightly."),
+	daemonBaseUrl: () => (daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null),
+	onGuideChange: (guide) => void browserRuntimeLink?.sendScriptGuide(guide),
+});
 
 // How long the supervisor waits for the daemon to confirm its bound port (via
 // the listen log line or running.json). A daemon that cannot confirm startup in
@@ -2503,6 +2513,7 @@ function establishBrowserRuntimeLink(): void {
 			return host.execute(command.sessionId, command.action, command.args, signal);
 		},
 		log: (message) => console.log(`AO: ${message}`),
+		scriptGuide: browserScripts.guide,
 		onStateChange: publishBrowserRuntimeState,
 		onHandshakeRejected: handleBrowserRuntimeRejection,
 	});
@@ -4974,6 +4985,13 @@ ipcMain.handle("uiSettings:get", async (): Promise<UiSettings> => {
 	return result;
 	});
 
+ipcMain.handle("browserScripts:get", () => browserScripts.state());
+ipcMain.handle("browserScripts:set", async (_event, patch: Partial<Pick<UiSettings, "browserScripts" | "browserCookieValues">>) => {
+	const runFile = runFilePath();
+	await browserScripts.apply(runFile ? await writeUiSettings(path.dirname(runFile), patch) : coerceUiSettings(patch));
+	return browserScripts.state();
+});
+
 ipcMain.handle("keybindings:get", (): KeybindingOverrides => keybindingOverrides);
 ipcMain.handle("keybindings:set", async (_event, overrides: KeybindingOverrides): Promise<KeybindingOverrides> => {
 	const runFile = runFilePath();
@@ -5894,6 +5912,7 @@ void app.whenReady().then(async () => {
 	]);
 	keybindingOverrides = loadedKeybindings;
 	cachedUiLocale = initialUiSettings.locale;
+	void browserScripts.apply(initialUiSettings);
 
 	registerRendererProtocol();
 	// Frames in the shell show pages the app didn't make, such as other people's shared pages:

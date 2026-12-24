@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/mcpserver"
 )
 
 type browserStatusDTO struct {
@@ -62,8 +64,8 @@ type browserScreenshotFileResult struct {
 const browserCapabilityHeader = "X-AO-Browser-Capability"
 const maxBrowserWaitMillis = 55_000
 const (
-	browserUntrustedBegin = "<<<BEGIN UNTRUSTED EXTERNAL CONTENT>>>"
-	browserUntrustedEnd   = "<<<END UNTRUSTED EXTERNAL CONTENT>>>"
+	browserUntrustedBegin = mcpserver.UntrustedBegin
+	browserUntrustedEnd   = mcpserver.UntrustedEnd
 )
 
 func newBrowserCommand(ctx *commandContext) *cobra.Command {
@@ -834,8 +836,8 @@ func (c *commandContext) browserAction(ctx context.Context, action string, args 
 	return out, err
 }
 
-// Outlasts the daemon's 3-minute browserCommandBudget (Chrome consent + execution).
-const browserCommandTimeout = 3*time.Minute + 10*time.Second
+// Outlasts the daemon's 4-minute browserCommandBudget.
+const browserCommandTimeout = 4*time.Minute + 10*time.Second
 
 func (c *commandContext) runBrowserAction(cmd *cobra.Command, action string, args map[string]any, jsonOutput bool) error {
 	resp, err := c.browserAction(cmd.Context(), action, args)
@@ -948,12 +950,7 @@ func writeBrowserResult(cmd *cobra.Command, action string, result map[string]any
 }
 
 func browserUntrustedText(value string) string {
-	// Page-controlled text must not be able to inject a delimiter that looks
-	// like the end of AO's trust boundary. Escape only exact marker collisions;
-	// the surrounding fixed markers remain easy for humans and agents to parse.
-	value = strings.ReplaceAll(value, browserUntrustedBegin, `\u003c`+browserUntrustedBegin[1:])
-	value = strings.ReplaceAll(value, browserUntrustedEnd, `\u003c`+browserUntrustedEnd[1:])
-	return browserUntrustedBegin + "\n" + value + "\n" + browserUntrustedEnd
+	return mcpserver.UntrustedText(value)
 }
 
 func writeBrowserSnapshotDelta(cmd *cobra.Command, kind string, result map[string]any) error {

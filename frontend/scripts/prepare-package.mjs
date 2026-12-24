@@ -9,6 +9,7 @@ const DESKTOP_TASKS = [
 	{ name: "build:daemon", script: "build-daemon.mjs" },
 	{ name: "build:browser-extension", script: "build-browser-extension.mjs" },
 	{ name: "browser-runtime:prepare", script: "prepare-agent-browser.mjs" },
+	{ name: "browser-engine:prepare", script: "prepare-browser-engine.mjs" },
 	{ name: "cloudflared:prepare", script: "prepare-cloudflared.mjs" },
 	{ name: "build:acp-runtime", script: "build-acp-runtime.mjs" },
 ];

@@ -27000,6 +27000,8 @@ components:
           type: string
         runsOn:
           type: string
+        scriptGuide:
+          type: string
         sessionId:
           type: string
         target:

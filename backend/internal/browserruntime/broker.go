@@ -100,6 +100,9 @@ type Status struct {
 	Target string
 	// RunsOn names the lending Mac while one serves this runtime.
 	RunsOn string
+	// ScriptGuide tells an agent how to write scripts for the "run" action. A
+	// runtime that cannot run scripts, or has them turned off, reports none.
+	ScriptGuide string
 }
 
 // Command is one session-scoped operation sent to the Electron browser runtime.
@@ -144,6 +147,7 @@ type wireMessage struct {
 	Result        json.RawMessage        `json:"result,omitempty"`
 	Error         *CommandError          `json:"error,omitempty"`
 	Rows          []string               `json:"rows,omitempty"`
+	ScriptGuide   string                 `json:"scriptGuide,omitempty"`
 }
 
 type pendingResult struct {
@@ -173,6 +177,7 @@ type Broker struct {
 	transport             string
 	client                string
 	clientVersion         string
+	scriptGuide           string
 	verifyPeer            func(net.Conn) error
 	exclusive             bool
 	pongAt                time.Time
@@ -286,6 +291,7 @@ func (b *Broker) Status() Status {
 		Transport:     b.transport,
 		Client:        b.client,
 		ClientVersion: b.clientVersion,
+		ScriptGuide:   b.scriptGuide,
 	}
 }
 
@@ -543,6 +549,7 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 	b.connectedAt = time.Now().UTC()
 	b.client = hello.Client
 	b.clientVersion = hello.ClientVersion
+	b.scriptGuide = hello.ScriptGuide
 	b.signalConnectionChangedLocked()
 	pending := b.takePendingLocked()
 	// A v3 runtime is probed; v2 peers keep their connection but are never pinged.
@@ -587,6 +594,14 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 		}
 		if msg.Type == "rows" {
 			b.reportRows(conn, msg.Rows)
+			continue
+		}
+		if msg.Type == "scripts" {
+			b.mu.Lock()
+			if b.conn == conn {
+				b.scriptGuide = msg.ScriptGuide
+			}
+			b.mu.Unlock()
 			continue
 		}
 		if msg.Type != "result" || msg.RequestID == "" {
@@ -798,6 +813,7 @@ func (b *Broker) Detach(conn net.Conn) bool {
 	b.connectedAt = time.Time{}
 	b.client = ""
 	b.clientVersion = ""
+	b.scriptGuide = ""
 	b.signalConnectionChangedLocked()
 	pending := b.takePendingLocked()
 	if b.writing == conn {

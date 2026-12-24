@@ -61,6 +61,7 @@ import {
   vaultCdp,
   vaultDocumentKey,
 } from "./webcontents-wiring";
+import type { ScriptSessions } from "./script-sessions";
 
 export type AgentCommandContext = {
   options: BrowserViewHostOptions;
@@ -122,6 +123,7 @@ export type AgentCommandContext = {
     signal?: AbortSignal,
   ) => Promise<NativeImage>;
   syncBackgroundThrottling: (session: BrowserSessionEntry) => void;
+  scriptSessions: ScriptSessions;
 };
 
 export function createAgentCommandExecutor(ctx: AgentCommandContext) {
@@ -146,6 +148,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     devtoolsAction,
     captureScreenshotFallback,
     syncBackgroundThrottling,
+    scriptSessions,
   } = ctx;
 
   return async (
@@ -431,6 +434,24 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
       );
     };
     switch (action) {
+      case "run":
+        return queueNativeOperation(
+          session,
+          async () => {
+            const result = await scriptSessions.run(session, args, signal).finally(() => {
+              session.nativeActiveTabId = undefined;
+              session.nativeFrameScoped = undefined;
+              session.snapshotDeltaBaseline = undefined;
+            });
+            reportedRetarget = session.agentRetargetPending === true;
+            return {
+              ...result,
+              ...(reportedRetarget ? { notice: "The tab you were using was closed, so page started on the tab the user has in front." } : {}),
+              untrustedExternalContent: true,
+            };
+          },
+          signal,
+        );
       case "open": {
         const url = stringArg(
           args,

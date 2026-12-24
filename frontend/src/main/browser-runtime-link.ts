@@ -56,6 +56,8 @@ export interface BrowserRuntimeLinkHandle {
 	/** Tears the link down without reporting a state; the caller publishes one. */
 	dispose(): void;
 	sendRows(rows: string[]): Promise<void>;
+	/** Tells the daemon whether agents can run scripts here: the guide they get, or "" for no. */
+	sendScriptGuide(guide: string): Promise<void>;
 }
 
 type BrowserRuntimeLinkOptions = {
@@ -72,6 +74,7 @@ type BrowserRuntimeLinkOptions = {
 	onHandshakeRejected?: (reason: string) => void;
 	dial?: () => Duplex;
 	rows?: () => string[];
+	scriptGuide?: () => string;
 };
 
 /**
@@ -94,6 +97,7 @@ export function connectBrowserRuntime(
 	let state = CONNECTING;
 	let unansweredStreak = 0;
 	let socket: Duplex | null = null;
+	let greeted: Duplex | null = null;
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
 	let backoff = BACKOFF_INIT_MS;
 	let buffer = "";
@@ -279,6 +283,11 @@ export function connectBrowserRuntime(
 		) {
 			return;
 		}
+		if (command.action === "__destroy-session") {
+			for (const [requestId, active] of activeCommands) {
+				if (active.command.sessionId === command.sessionId) commandControllers.get(requestId)?.abort();
+			}
+		}
 		const controller = new AbortController();
 		commandControllers.set(command.requestId, controller);
 		activeCommands.set(command.requestId, { command, target, epoch });
@@ -366,8 +375,10 @@ export function connectBrowserRuntime(
 				return;
 			}
 			opened = true;
+			greeted = next;
 			const rows = options.rows?.();
-			void send({ type: "hello", version: PROTOCOL_VERSION, token: options.token, ...(rows ? { rows } : {}) }, next, epoch).catch((error) => {
+			const scriptGuide = options.scriptGuide?.();
+			void send({ type: "hello", version: PROTOCOL_VERSION, token: options.token, ...(rows ? { rows } : {}), ...(scriptGuide ? { scriptGuide } : {}) }, next, epoch).catch((error) => {
 				log(`browser-runtime-link: hello failed: ${String(error)}`);
 				next.destroy();
 			});
@@ -421,9 +432,14 @@ export function connectBrowserRuntime(
 			clearRetry();
 			destroySocket();
 		},
+		// The hello carries both, and the daemon refuses any frame before it.
 		async sendRows(rows: string[]) {
-			if (!socket) return;
+			if (!socket || greeted !== socket) return;
 			await send({ type: "rows", rows }, socket, connectionEpoch).catch(() => undefined);
+		},
+		async sendScriptGuide(scriptGuide: string) {
+			if (!socket || greeted !== socket) return;
+			await send({ type: "scripts", scriptGuide }, socket, connectionEpoch).catch(() => undefined);
 		},
 	};
 }

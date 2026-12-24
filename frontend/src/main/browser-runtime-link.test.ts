@@ -446,6 +446,34 @@ describe("browser runtime link", () => {
 		);
 	});
 
+	it("stops a session's running command when the session is destroyed", async () => {
+		let serverSocket: net.Socket | null = null;
+		const actions: string[] = [];
+		const execute = vi.fn(async ({ sessionId, action }: { sessionId: string; action: string }, signal: AbortSignal) => {
+			if (action === "run") {
+				await new Promise<void>((_, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true })).finally(() =>
+					actions.push(`stopped ${sessionId}`),
+				);
+			}
+			actions.push(`${action} ${sessionId}`);
+		});
+		const address = await listen(net.createServer((socket) => {
+			serverSocket = socket;
+			ackHello(socket);
+		}));
+		const handle = connectBrowserRuntime(address, { execute });
+		handles.push(handle);
+		await vi.waitFor(() => expect(handle.state.connected).toBe(true));
+
+		const send = (requestId: string, sessionId: string, action: string) =>
+			serverSocket!.write(`${JSON.stringify({ type: "command", requestId, sessionId, action })}\n`);
+		send("r1", "s1", "run");
+		send("r2", "s2", "run");
+		await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(2));
+		send("r3", "s1", "__destroy-session");
+		await vi.waitFor(() => expect(actions).toEqual(["stopped s1", "__destroy-session s1"]));
+	});
+
 	it("stops on hello-rejected, reports it once, and never redials with the refused token (#6466)", async () => {
 		useBackoffTimers();
 		let connections = 0;

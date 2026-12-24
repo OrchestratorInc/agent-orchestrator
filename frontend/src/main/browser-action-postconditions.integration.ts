@@ -9,6 +9,7 @@ import { TrustedInput } from "../browser-extension/trusted-input";
 import { AgentBrowserRuntime } from "./agent-browser-runtime";
 import { createBrowserViewHost } from "./browser-view-host";
 import type { BrowserTabsState } from "./browser-view-host";
+import { testBrowserScripts } from "./browser-scripts.integration";
 
 function requiredEnvironmentVariable(name: string): string {
 	const value = process.env[name];
@@ -901,6 +902,8 @@ async function run(): Promise<void> {
 			await nativeCommand(sessionId, "__destroy-session");
 			process.stdout.write(`browser native tab numbering gap, exact close and ${restart ? "daemon restart" : "queued renderer selection"} integration passed\n`);
 		}
+
+		await testBrowserScripts((options) => createBrowserViewHost({ ...hostOptions, ...options }));
 
 		process.stdout.write("browser action postcondition integration passed\n");
 	} finally {

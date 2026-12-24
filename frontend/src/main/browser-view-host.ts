@@ -158,6 +158,7 @@ import {
   ensureDebugger,
 } from "./browser-host/network-capture";
 import { createAgentCommandExecutor } from "./browser-host/agent-commands";
+import { createScriptSessions } from "./browser-host/script-sessions";
 import { registerBrowserIpcHandlers } from "./browser-host/ipc-handlers";
 import {
   hardenWebContents,
@@ -870,6 +871,7 @@ export function createBrowserViewHost(
             activateTab(session, popup.tabId, false);
           queueNativeActiveTabSync(session);
           pushTabsState(options, session, { kind: "popup", tabId: popup.tabId });
+          scriptSessions.popupOpened(session, entry, popup);
         });
         return popup.view.webContents as WebContents;
       },
@@ -1908,6 +1910,7 @@ export function createBrowserViewHost(
   };
 
   const teardownRetainedSession = (session: BrowserSessionEntry): void => {
+    void scriptSessions.dispose(session);
     for (const entry of session.tabs.values()) {
       cancelAnnotation(options, entry, "disabled");
       disposeNetworkCapture(entry, "session-closed");
@@ -2149,6 +2152,7 @@ export function createBrowserViewHost(
     if (wasLastTab)
       unregisterBrowserSignalWatcher(session, closedContents?.session);
     session.tabs.delete(tabId);
+    scriptSessions.tabClosed(session, tabId);
     // The replacement was selected while capture still exempted every tab.
     if (wasCapturing) syncTabThrottling(session);
     tabsByWebContentsId.delete(closedContents?.id ?? tab.view.webContents.id);
@@ -2501,6 +2505,8 @@ export function createBrowserViewHost(
       },
     };
   }
+
+  const scriptSessions = createScriptSessions({ options, keepAgentTabPainted, agentBrowserTargets });
 
   const retargetDevTools = async (
     session: BrowserSessionEntry,
@@ -3097,6 +3103,7 @@ export function createBrowserViewHost(
     if (options.mainWindow.isDestroyed?.()) session.devtools = undefined;
     else destroyDevTools(session);
     if (closeRuntime) void options.agentBrowserRuntime?.closeSession(session.sessionId);
+    void scriptSessions.dispose(session);
     options.credentialFiller?.forget(session.sessionId);
     entries.delete(viewId);
     viewIdsBySessionId.delete(session.sessionId);
@@ -3147,6 +3154,7 @@ export function createBrowserViewHost(
 
   const disposeSessionTabs = (session: BrowserSessionEntry): void => {
     options.credentialFiller?.forget(session.sessionId);
+    void scriptSessions.dispose(session);
     for (const entry of session.tabs.values()) {
       tabsByWebContentsId.delete(entry.view.webContents.id);
       disposeNetworkCapture(entry, "profile-switch");
@@ -4130,6 +4138,7 @@ export function createBrowserViewHost(
       devtoolsAction,
       captureScreenshotFallback,
       syncBackgroundThrottling,
+      scriptSessions,
     }),
     dispose: () => {
       if (disposePromise) return disposePromise;

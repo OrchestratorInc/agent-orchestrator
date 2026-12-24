@@ -28,6 +28,17 @@ export interface UiSettings {
 	notificationFilters: NotificationFilters;
 	/** Shell used for newly opened standalone terminal panes. */
 	terminalShell: TerminalShellPreference;
+	/** Whether agents may run scripts in the Browser panel; null leaves it to the build. */
+	browserScripts: boolean | null;
+	/** Whether a script may ask to read a real site's cookie values. */
+	browserCookieValues: "ask" | "never";
+}
+
+/** What Settings shows about browser scripts: `available` is false in a build without the engine. */
+export interface BrowserScriptsState {
+	available: boolean;
+	enabled: boolean;
+	cookieValues: UiSettings["browserCookieValues"];
 }
 
 /**
@@ -49,6 +60,8 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
 	soundNotificationsEnabled: true,
 	notificationFilters: { mutedKinds: [], mutedSources: [] },
 	terminalShell: DEFAULT_TERMINAL_SHELL,
+	browserScripts: null,
+	browserCookieValues: "ask",
 };
 
 /** Normalize an unknown value to a supported UI locale. */
@@ -99,5 +112,7 @@ export function coerceUiSettings(raw: unknown): UiSettings {
 		soundNotificationsEnabled,
 		notificationFilters: coerceNotificationFilters(record.notificationFilters),
 		terminalShell: coerceTerminalShell(record.terminalShell),
+		browserScripts: typeof record.browserScripts === "boolean" ? record.browserScripts : null,
+		browserCookieValues: record.browserCookieValues === "never" ? "never" : "ask",
 	};
 }

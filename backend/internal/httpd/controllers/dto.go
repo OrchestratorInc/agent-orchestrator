@@ -1436,6 +1436,9 @@ type BrowserStatusResponse struct {
 	ClientVersion string `json:"clientVersion,omitempty"`
 	// RunsOn names the Mac whose Browser panel runs this computer's steps.
 	RunsOn string `json:"runsOn,omitempty"`
+	// ScriptGuide tells an agent how to write scripts for the run command. It
+	// is left out when this session's browser cannot run scripts.
+	ScriptGuide string `json:"scriptGuide,omitempty"`
 }
 
 // BrowserChromeChannel is Chrome-mode registration for one Chrome channel.

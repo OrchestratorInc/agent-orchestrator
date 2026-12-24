@@ -3,6 +3,8 @@ package browser
 import (
 	"context"
 	"errors"
+	"maps"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
@@ -20,20 +22,23 @@ func (f fakeSessions) Get(_ context.Context, _ domain.SessionID) (domain.Session
 }
 
 type fakeRuntime struct {
-	action string
+	action      string
+	args        map[string]interface{}
+	scriptGuide string
 }
 
 func (f *fakeRuntime) Status() browserruntime.Status {
-	return browserruntime.Status{Connected: true}
+	return browserruntime.Status{Connected: true, ScriptGuide: f.scriptGuide}
 }
 
 func (f *fakeRuntime) Execute(
 	_ context.Context,
 	_ domain.SessionID,
 	action string,
-	_ map[string]interface{},
+	args map[string]interface{},
 ) (browserruntime.Result, error) {
 	f.action = action
+	f.args = args
 	return browserruntime.Result{RequestID: "r1"}, nil
 }
 
@@ -155,4 +160,39 @@ func apiErrorCode(err error) string {
 		return target.Code
 	}
 	return ""
+}
+
+func TestServiceRunNeedsScriptsAndStampsTheArtifactFolder(t *testing.T) {
+	authority := NewAuthority()
+	token, verifier, err := authority.Issue("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := &fakeRuntime{}
+	service := New(fakeSessions{session: domain.Session{SessionRecord: domain.SessionRecord{
+		ID:       "s1",
+		Metadata: domain.SessionMetadata{BrowserCapabilityVerifier: verifier, ArtifactDir: "/data/artifacts/s1"},
+	}}}, runtime, authority)
+	run := func(args map[string]interface{}) error {
+		_, _, err := service.Execute(context.Background(), "s1", token, "run", args)
+		return err
+	}
+	forged := map[string]interface{}{"code": "1", "timeoutMs": 5000.0, "_artifactDir": "/etc", "projectId": "other"}
+
+	if err := run(forged); apiErrorCode(err) != "BROWSER_SCRIPTS_UNAVAILABLE" || runtime.action != "" {
+		t.Fatalf("run without scripts: action=%q err=%v", runtime.action, err)
+	}
+	runtime.scriptGuide = "guide"
+	if err := run(forged); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]interface{}{"code": "1", "timeoutMs": 5000.0, "_artifactDir": "/data/artifacts/s1"}
+	if !maps.Equal(runtime.args, want) {
+		t.Fatalf("args = %v, want %v", runtime.args, want)
+	}
+	for _, args := range []map[string]interface{}{nil, {"code": " "}, {"code": "1", "timeoutMs": 120_001.0}, {"code": strings.Repeat("x", maxScriptBytes+1)}} {
+		if err := run(args); apiErrorCode(err) != "INVALID_ARGUMENT" {
+			t.Fatalf("run(%v) error = %v", args["timeoutMs"], err)
+		}
+	}
 }

@@ -1289,6 +1289,19 @@ Electron attaches its debugger directly to the selected session's
 AO renderer or a different session. The loopback `/api/v1/browser` surface is
 blocked entirely on the opt-in LAN listener.
 
+Agents can also run a whole script against the panel with the `browser_run` MCP
+tool. The scripts run in Electron main, in a script engine that official builds
+ship in `resources/browser-engine` (`@orchestratorinc/browser-engine`, a private
+package; the app compiles against the types in
+`frontend/src/main/browser-host/script-engine-contract.ts`). The desktop sends the
+engine's guide over the socket while scripts are available: the setting is on and
+the engine is there. The daemon returns that guide as `scriptGuide` in
+`GET /api/v1/browser/status`, and the MCP server offers `browser_run` only while it
+is set, with the guide as the tool's description. The engine enforces what a
+script may do. Cookie values of any site that is not local need the user's yes in
+the chat, kept per site for the session, and a script closes only tabs that
+scripts opened. Single commands keep using agent-browser.
+
 Temporary browser profiles isolate sessions by default. Named persistent profiles can be reused across sessions, sharing their cookies/storage deliberately. Browser import reads supported source profiles without modifying them and stores results under AO data.
 
 Request observation is an explicit, temporary browser command rather than a
