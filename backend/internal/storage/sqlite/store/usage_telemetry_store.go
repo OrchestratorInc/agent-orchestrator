@@ -3,12 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
@@ -123,7 +123,7 @@ type UsagePRFact struct {
 // slug nor repository data contributes to the exported ID.
 func (s *Store) UsageProjectID(ctx context.Context, projectID, installID string) (string, error) {
 	if projectID == "" || installID == "" {
-		return "", fmt.Errorf("usage identity requires project and install")
+		return "", errors.Errorf("usage identity requires project and install")
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -142,7 +142,7 @@ func (s *Store) UsageProjectID(ctx context.Context, projectID, installID string)
 // The retained row is bounded even if the daemon restarts before a flush.
 func (s *Store) DrainUsageMessages(ctx context.Context, limit int, terminatedOnly bool, installID string) ([]UsageMessageBatch, error) {
 	if installID == "" {
-		return nil, fmt.Errorf("usage identity requires install")
+		return nil, errors.Errorf("usage identity requires install")
 	}
 	if limit < 1 || limit > 1000 {
 		limit = 1000

@@ -1,6 +1,5 @@
 import {
 	AgentAvatar as ProductAgentAvatar,
-	getAgentIdentity,
 	type AgentAvatarProps,
 	type AgentLogoSources,
 } from "@aoagents/product-ui";
@@ -53,6 +52,7 @@ import kimiLightLogo from "../assets/agents/kimi-light.svg";
 import kimchiLogo from "../assets/agents/kimchi.svg";
 import kiroLogo from "../assets/agents/kiro.svg";
 import museLogo from "../assets/agents/muse.svg";
+import mastraCodeLogo from "../assets/agents/mastra-code.svg";
 import mimoCodeLogo from "../assets/agents/mimo-code.svg";
 import minimaxCodeLogo from "../assets/agents/minimax-code.svg";
 import memcodeLogo from "../assets/agents/memcode.png";
@@ -63,6 +63,8 @@ import openhandsDarkLogo from "../assets/agents/openhands-dark.svg";
 import openhandsLightLogo from "../assets/agents/openhands-light.svg";
 import opencodeDarkLogo from "../assets/agents/opencode-dark.svg";
 import opencodeLightLogo from "../assets/agents/opencode-light.svg";
+// https://www.perplexity.ai/favicon.svg
+import perplexityLogo from "../assets/agents/perplexity.svg";
 import piDarkLogo from "../assets/agents/pi-dark.svg";
 import piLightLogo from "../assets/agents/pi-light.svg";
 import primeAgentDarkLogo from "../assets/agents/prime-agent-dark.svg";
@@ -81,6 +83,7 @@ import vibeLogo from "../assets/agents/vibe.svg";
 // background; a single mark reads on both. Agents without an asset fall back to
 // a lettered tile.
 const LOGOS: AgentLogoSources = {
+	"mastra-code": mastraCodeLogo,
 	codex: codexLogo,
 	codewhale: { light: codewhaleLightLogo, dark: codewhaleDarkLogo },
 	"command-code": { light: commandCodeLightLogo, dark: commandCodeDarkLogo },
@@ -106,6 +109,7 @@ const LOGOS: AgentLogoSources = {
 	muse: museLogo,
 	memcode: memcodeLogo,
 	stakpak: stakpakLogo,
+	perplexity: perplexityLogo,
 	omp: ompLogo,
 	openhands: { light: openhandsLightLogo, dark: openhandsDarkLogo },
 	"open-interpreter": { light: openInterpreterLogo, dark: openInterpreterDarkLogo },
@@ -139,25 +143,6 @@ const LOGOS: AgentLogoSources = {
  */
 export function AgentAvatar({ provider, className, decorative = false }: AgentAvatarProps) {
 	return <ProductAgentAvatar className={className} decorative={decorative} logoSources={LOGOS} provider={provider} />;
-}
-
-/** The logo an agent draws, or none. */
-function logoFor(provider: string): AgentLogoSources[string] {
-	const key = getAgentIdentity(provider).logoKey;
-	return key ? LOGOS[key] : undefined;
-}
-
-function sameLogo(a: AgentLogoSources[string], b: AgentLogoSources[string]): boolean {
-	if (!a || !b) return false;
-	if (typeof a === "string" || typeof b === "string") return a === b;
-	return a.light === b.light && a.dark === b.dark;
-}
-
-/** Whether another agent draws the same logo (OpenCode and OpenCode 2), so the mark alone does not name the agent. */
-export function sharesAgentMark(provider: string): boolean {
-	const logo = logoFor(provider);
-	const own = getAgentIdentity(provider).logoKey;
-	return Object.entries(LOGOS).some(([key, other]) => key !== own && sameLogo(logo, other));
 }
 
 export type { AgentAvatarProps };

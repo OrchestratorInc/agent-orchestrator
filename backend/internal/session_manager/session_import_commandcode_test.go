@@ -33,7 +33,7 @@ func commandCodeChatImport(t *testing.T) (*Manager, *fakeStore, *recordingLaunch
 		t.Fatal(err)
 	}
 	launcher := &recordingLauncher{startErr: errors.New("synthetic driver boundary")}
-	m, st, _ := newChatManager(launcher)
+	m, st, _ := newChatManager(t, launcher)
 	m.dataDir = t.TempDir()
 	m.agents = testAgentRegistry{domain.HarnessCommandCode: commandcode.New()}
 	rec := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCommandCode, Mode: domain.SessionModeChat}
@@ -52,7 +52,7 @@ func TestCommandCodeChatImportRefusesUnwritablePrivateHomeBeforeLaunch(t *testin
 		t.Fatal(err)
 	}
 	m.dataDir = blocked
-	_, err := m.resumeChatController(context.Background(), "resume", rec, st.projects[string(rec.ProjectID)], ws, true, false, "", domain.SessionInterfaceTransitionHistoryStrict)
+	_, err := m.resumeChatController(context.Background(), "resume", rec, st.projects[string(rec.ProjectID)], ws, true, false, "")
 	if err == nil || errors.Is(err, launcher.startErr) || len(launcher.started) != 0 {
 		t.Fatalf("private preparation failure reached Chat launch: started=%d err=%v", len(launcher.started), err)
 	}
@@ -63,7 +63,7 @@ func TestCommandCodeChatImportRefusesUnwritablePrivateHomeBeforeLaunch(t *testin
 
 func TestCommandCodeChatImportCheckpointsPrivateHistoryBeforeLaunch(t *testing.T) {
 	m, st, launcher, rec, ws := commandCodeChatImport(t)
-	_, err := m.resumeChatController(context.Background(), "resume", rec, st.projects[string(rec.ProjectID)], ws, true, false, "", domain.SessionInterfaceTransitionHistoryStrict)
+	_, err := m.resumeChatController(context.Background(), "resume", rec, st.projects[string(rec.ProjectID)], ws, true, false, "")
 	if !errors.Is(err, launcher.startErr) || len(launcher.started) != 1 {
 		t.Fatalf("first open did not reach the driver after preparation: %v", err)
 	}

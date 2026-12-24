@@ -1,6 +1,6 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
-import { StyleSheet, View } from "react-native";
+import { Alert, StyleSheet, View } from "react-native";
 import { AgentLogo } from "../../../lib/AgentLogo";
 import { agentConnection, agentConnectionState, CLOUD_AGENT_LABELS, CLOUD_AGENTS, credentialTypeLabel, type CloudAgent } from "../../../lib/cloud/agents";
 import type { CloudClient } from "../../../lib/cloud/client";
@@ -8,11 +8,12 @@ import { CloudSignIn } from "../../../lib/cloud/components";
 import { useCloud } from "../../../lib/cloud/CloudProvider";
 import { CloudError, cloudErrorMessage } from "../../../lib/cloud/errors";
 import { installGitHubApp } from "../../../lib/cloud/githubInstall";
-import { cloudAgentsOffered, cloudPlanView, freePlanSummary } from "../../../lib/cloud/plan";
+import { useCreditOverflow } from "../../../lib/cloud/credits";
+import { canManageCredits, cloudAgentsOffered, cloudCredits, cloudPlanView, CREDITS_DESKTOP_NOTE, creditsLabel, FREE_HOUR_USED_NOTE, freePlanSummary, PLAN_DESKTOP_NOTE, planLimitReached } from "../../../lib/cloud/plan";
 import { useCloudPlan, type CloudPlanState } from "../../../lib/cloud/planStore";
 import type { CloudGitHubInstallation, CloudOffering, CloudProviderConnection } from "../../../lib/cloud/types";
 import { haptics } from "../../../lib/haptics";
-import { SettingsButtonRow, SettingsForm, SettingsMeterRow, SettingsSection, SettingsStatusRow, SettingsValueRow, type SettingsTone } from "../../../lib/SettingsForm";
+import { SettingsButtonRow, SettingsForm, SettingsMeterRow, SettingsSection, SettingsStatusRow, SettingsToggleRow, SettingsValueRow, type SettingsTone } from "../../../lib/SettingsForm";
 import { Spinner } from "../../../lib/Spinner";
 import { useTheme } from "../../../lib/ThemeProvider";
 import { rowIconWidth } from "../../../lib/tokens";
@@ -161,6 +162,7 @@ export default function CloudSettingsScreen() {
 	const { status, org, error, client, connections, connectionsLoaded, refresh, refreshConnections } = useCloud();
 	const github = useGitHubAccess(client, org?.id);
 	const plan = useCloudPlan(client, org?.id);
+	const creditOverflow = useCreditOverflow(client, org?.id);
 	const [retrying, setRetrying] = useState(false);
 	const { load: loadGitHub } = github;
 	const reloadPlan = plan?.reload;
@@ -207,6 +209,8 @@ export default function CloudSettingsScreen() {
 
 				{planSection(plan, org.offering)}
 
+				{creditsSection(plan, org.role, creditOverflow)}
+
 				{/* Agents' sign-ins, GitHub and new projects only matter where the plan runs cloud agents. */}
 				{agentsOffered ? (
 					<SettingsSection title="Coding agents" footer={!connectionsLoaded && error ? error : undefined}>
@@ -230,11 +234,10 @@ export default function CloudSettingsScreen() {
 
 				{agentsOffered ? githubSection(github) : null}
 
-				{agentsOffered ? (
-					<SettingsSection>
-						<SettingsButtonRow icon="add" label="New cloud project" onPress={() => router.push("/cloud/new-project")} testID="cloud-settings-new-project" />
-					</SettingsSection>
-				) : null}
+				<SettingsSection>
+					{agentsOffered ? <SettingsButtonRow icon="add" label="New cloud project" onPress={() => router.push("/cloud/new-project")} testID="cloud-settings-new-project" /> : null}
+					<SettingsButtonRow icon="shared" label="Open a shared session" onPress={() => router.push("/cloud/share")} testID="cloud-settings-open-share-link" />
+				</SettingsSection>
 			</SettingsForm>
 		</View>
 	);
@@ -266,13 +269,22 @@ function planSection(plan: CloudPlanState | undefined, offering: CloudOffering |
 	if (view.kind === "none") return null;
 	if (view.kind === "free") {
 		return (
-			<SettingsSection title="Plan">
-				<SettingsValueRow icon="plan" label="Free" value={freePlanSummary(offering)} testID="cloud-settings-plan" />
+			<SettingsSection title="Plan" footer={view.freeHourUsed ? FREE_HOUR_USED_NOTE : PLAN_DESKTOP_NOTE}>
+				<SettingsValueRow icon="plan" label="Free" value={view.freeHourUsed ? "Free hour used" : freePlanSummary(offering)} testID="cloud-settings-plan" />
+			</SettingsSection>
+		);
+	}
+	if (view.kind === "freeHour") {
+		// Free, running cloud agents on its free first hour: what is left of it, as the desktop's chip says.
+		return (
+			<SettingsSection title="Plan" footer={PLAN_DESKTOP_NOTE}>
+				<SettingsMeterRow icon="plan" label={view.meter.label} value={view.meter.value} fraction={view.meter.fraction} severity={view.meter.severity} testID="cloud-settings-plan" />
 			</SettingsSection>
 		);
 	}
 	return (
-		<SettingsSection title="Plan">
+		// A failed payment is fixed where plans are managed.
+		<SettingsSection title="Plan" footer={view.tone === "bad" ? PLAN_DESKTOP_NOTE : undefined}>
 			{/* A meter row without a bar, so every row of the card shares one layout. */}
 			<SettingsMeterRow icon="plan" label={view.name} value={view.status ?? ""} tone={view.tone === "bad" ? "bad" : undefined} testID="cloud-settings-plan" />
 			{view.meters.map((meter) => (
@@ -303,6 +315,57 @@ function planSection(plan: CloudPlanState | undefined, offering: CloudOffering |
 					value={view.total.value}
 					tone={view.total.full ? "bad" : undefined}
 					testID="cloud-settings-plan-total"
+				/>
+			) : null}
+		</SettingsSection>
+	);
+}
+
+/**
+ * The organization's usage credits: what is left, and (for owners and admins)
+ * whether sessions keep running on them past the plan's limits. Nothing where
+ * the control plane doesn't meter credits. Credits are bought on the desktop:
+ * the phone says so only once they run low, with no link (see lib/cloud/plan).
+ */
+function creditsSection(plan: CloudPlanState | undefined, role: string | undefined, overflow: ReturnType<typeof useCreditOverflow>): ReactElement | null {
+	const summary = plan?.summary;
+	const credits = cloudCredits(summary);
+	if (!summary || !credits) return null;
+	// Running on credits extends a plan: Free pauses at its limit either way,
+	// so it is offered no switch, unless one is still on.
+	const showSwitch = canManageCredits(role) && (summary.entitled || credits.overflowEnabled);
+	const change = (enabled: boolean) => {
+		// Off past the limit pauses the sessions running on credits, so it asks first.
+		if (!enabled && planLimitReached(summary)) {
+			Alert.alert("Stop running on credits?", "Sessions past your plan's limit pause.", [
+				{ text: "Cancel", style: "cancel" },
+				{ text: "Turn off", style: "destructive", onPress: () => void overflow.set(false) },
+			]);
+			return;
+		}
+		void overflow.set(enabled);
+	};
+	const footer = overflow.error
+		?? (credits.balanceMinutes < 0 ? `Credits already used were refunded. New credits pay this off first. ${CREDITS_DESKTOP_NOTE}`
+			: credits.low || credits.balanceMinutes <= 0 ? CREDITS_DESKTOP_NOTE
+				: undefined);
+	return (
+		<SettingsSection title="Usage credits" footer={footer}>
+			<SettingsValueRow
+				icon="credits"
+				label="Balance"
+				value={creditsLabel(credits.balance)}
+				tone={credits.low || credits.balanceMinutes <= 0 ? "bad" : undefined}
+				testID="cloud-settings-credits-balance"
+			/>
+			{showSwitch ? (
+				<SettingsToggleRow
+					icon="creditOverflow"
+					label="Use credits past plan limits"
+					value={credits.overflowEnabled}
+					disabled={overflow.pending}
+					onValueChange={change}
+					testID="cloud-settings-credits-overflow"
 				/>
 			) : null}
 		</SettingsSection>

@@ -295,6 +295,13 @@ func TestConfigureImportedHistoryCannotBeReseeded(t *testing.T) {
 			if _, _, err := configure(context.Background(), cfg); err != nil {
 				t.Fatalf("valid imported copy refused: %v", err)
 			}
+			for _, other := range []string{"", "22222222-2222-4333-8444-555555555555"} {
+				fresh := cfg
+				fresh.ProviderConversationID = other
+				if _, _, err := configure(context.Background(), fresh); err != nil {
+					t.Fatalf("conversation %q started after the import refused: %v", other, err)
+				}
+			}
 			switch broken {
 			case "missing":
 				err = os.Remove(ref.TranscriptPath)

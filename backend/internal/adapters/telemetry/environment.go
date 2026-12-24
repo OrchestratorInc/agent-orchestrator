@@ -163,6 +163,9 @@ var ciEnvVars = []string{
 func detectCI(getenv func(string) string, exists func(string) bool) (bool, bool) {
 	isContainer := getenv("KUBERNETES_SERVICE_HOST") != "" || getenv("container") != "" ||
 		exists("/.dockerenv") || exists("/run/.containerenv")
+	if v := strings.TrimSpace(getenv("AO_TELEMETRY_CI")); v != "" {
+		return v == "1" || strings.EqualFold(v, "true"), isContainer
+	}
 	if v := strings.ToLower(strings.TrimSpace(getenv("CI"))); v != "" && v != "false" && v != "0" {
 		return true, isContainer
 	}
@@ -172,6 +175,13 @@ func detectCI(getenv func(string) string, exists func(string) bool) (bool, bool)
 		}
 	}
 	return false, isContainer
+}
+
+// RemoteEnvironmentSuppressed keeps automatic export out of CI and containers.
+// An explicit posthog selection is retained for deliberate exporter testing.
+func RemoteEnvironmentSuppressed() bool {
+	ci, container := DetectExecutionEnvironment()
+	return (ci || container) && os.Getenv("AO_TELEMETRY_REMOTE") != "posthog"
 }
 
 func fileExists(path string) bool {
@@ -270,4 +280,9 @@ func readJSON(path string, out any) bool {
 		return false
 	}
 	return json.Unmarshal(b, out) == nil
+}
+
+// DetectExecutionEnvironment captures CI/container facts before startup scrubs env.
+func DetectExecutionEnvironment() (bool, bool) {
+	return detectCI(os.Getenv, fileExists)
 }

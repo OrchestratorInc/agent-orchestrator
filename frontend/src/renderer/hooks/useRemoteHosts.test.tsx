@@ -15,7 +15,8 @@ vi.mock("../lib/cloud-session", () => ({ useCloudSession: () => ({ status: accou
 vi.mock("./useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: "" } }) }));
 
 import { baseUrlForHost, connectedHosts } from "../lib/host-clients";
-import { requestRemoteHostCheck, requestRemoteHostsRefresh, retryDelayMs, useRemoteHosts } from "./useRemoteHosts";
+import { keepUnchangedHosts, requestRemoteHostCheck, requestRemoteHostsRefresh, retryDelayMs, useRemoteHosts, type RemoteHost } from "./useRemoteHosts";
+import { savedRemoteHosts } from "../lib/saved-remote-hosts";
 
 beforeEach(() => {
 	account.status = "authenticated";
@@ -68,6 +69,12 @@ it("connects both saved boxes and exposes their stable IDs", async () => {
 		{ hostId: "box-a", label: "Box A", url: "http://box-a:3001", status: "connected" },
 		{ hostId: "box-b", label: "Box B", url: "http://box-b:3001", status: "connected" },
 	]));
+	// Search across machines reads the saved machines from here, without
+	// connecting to them a second time.
+	await waitFor(() => expect(savedRemoteHosts()).toEqual([
+		{ hostId: "box-a", label: "Box A", status: "connected" },
+		{ hostId: "box-b", label: "Box B", status: "connected" },
+	]));
 });
 
 it("disconnects the prior proxy when a connected host becomes unreachable", async () => {
@@ -91,6 +98,28 @@ it("shows password rejected when a connected host rejects its saved credential",
 	await act(async () => result.current.refresh());
 	expect(result.current.hosts[0]).toMatchObject({ status: "offline", failureReason: "unauthorized" });
 	expect(connectedHosts()).not.toContain("box-a");
+	// Search across machines names the reason too, rather than "offline".
+	await waitFor(() => expect(savedRemoteHosts()).toEqual([
+		{ hostId: "box-a", label: "Box A", status: "offline", failureReason: "unauthorized" },
+	]));
+});
+
+// The account sync re-checks every saved machine each 30 s. A machine already
+// known to be down stays shown as down, with its reason, while it is checked,
+// rather than flickering to "connecting"; a refresh someone asks for shows it.
+it("keeps an offline host offline during a quiet re-check, and shows connecting on a requested one", async () => {
+	remotes.list.mockResolvedValue([{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }]);
+	remotes.connect.mockRejectedValueOnce(new Error("host http://box-a:3001 is unauthorized"));
+	useUiStore.setState({ remoteHosts: true });
+	const { result } = renderHook(() => useRemoteHosts());
+	await waitFor(() => expect(result.current.hosts[0]).toMatchObject({ status: "offline", failureReason: "unauthorized" }));
+	remotes.connect.mockImplementation(() => new Promise(() => {}));
+	act(() => { void result.current.refresh({ quiet: true }); });
+	await waitFor(() => expect(remotes.connect).toHaveBeenCalledTimes(2));
+	expect(result.current.hosts[0]).toMatchObject({ status: "offline", failureReason: "unauthorized" });
+	act(() => { void result.current.refresh(); });
+	await waitFor(() => expect(result.current.hosts[0]?.status).toBe("connecting"));
+	expect(result.current.hosts[0]).not.toHaveProperty("failureReason");
 });
 
 it("turns a connected host offline when a remote request asks for a connection recheck", async () => {
@@ -288,6 +317,18 @@ it("rereads the saved hosts when the saved list changes", async () => {
 	remotes.list.mockResolvedValue([{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }, { hostId: "box-b", label: "Box B", url: "http://box-b:3001" }]);
 	act(() => requestRemoteHostsRefresh());
 	await waitFor(() => expect(result.current.hosts.map(({ hostId, status }) => [hostId, status])).toEqual([["box-a", "connected"], ["box-b", "connected"]]));
+});
+
+it("keeps the host list when a retry leaves every host as it was", () => {
+	const offline: RemoteHost = { hostId: "box-a", label: "Box A", url: "http://a", status: "offline" };
+	const connected: RemoteHost = { hostId: "box-b", label: "Box B", url: "http://b", status: "connected" };
+	const previous = [offline, connected];
+	expect(keepUnchangedHosts(previous, [{ ...offline }, { ...connected }])).toBe(previous);
+	const next = keepUnchangedHosts(previous, [{ ...offline, status: "connected" }, { ...connected }]);
+	expect(next).not.toBe(previous);
+	expect(next[0]).toEqual({ ...offline, status: "connected" });
+	expect(next[1]).toBe(connected);
+	expect(keepUnchangedHosts(previous, [{ ...offline }])).toEqual([offline]);
 });
 
 it("backs off reconnect attempts from 1 s to 10 s", () => {

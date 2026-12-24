@@ -1,8 +1,11 @@
 package claudecode
 
 import (
+	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // ReviewerAllowedTools is the read-only tool allowlist an AO code reviewer runs
@@ -42,6 +45,34 @@ var ReviewerAllowedTools = []string{
 	"Bash(git status:*)",
 }
 
+// WorkspaceEditDenials are Claude Code deny rules for every file edit under
+// dirs. An Orchestrator V2 orchestrator launches with them: it coordinates
+// workers, who edit, and writes only its own artifacts, which AO approves edit
+// by edit. Deny rules hold in every permission mode and outrank a user's allow
+// rules, so the workspace stays read-only even then. An Edit rule covers every
+// built-in tool that edits files; Write is named too in case a version does not.
+func WorkspaceEditDenials(dirs ...string) []string {
+	var rules []string
+	for _, dir := range dirs {
+		if dir == "" || !filepath.IsAbs(dir) {
+			continue
+		}
+		pattern := claudeAbsolutePattern(filepath.Clean(dir)) + "/**"
+		rules = append(rules, "Edit("+pattern+")", "Write("+pattern+")")
+	}
+	return rules
+}
+
+// claudeAbsolutePattern writes an absolute path the way Claude Code permission
+// rules take one: "//" then the path, with a Windows drive as its letter.
+func claudeAbsolutePattern(path string) string {
+	slashed := filepath.ToSlash(path)
+	if volume := filepath.VolumeName(path); len(volume) == 2 && volume[1] == ':' {
+		slashed = "/" + strings.ToLower(volume[:1]) + strings.TrimPrefix(slashed, volume)
+	}
+	return "/" + strings.TrimSuffix(slashed, "/")
+}
+
 // ReviewerDisallowedTools hard-denies the write paths as defense in depth, so a
 // misbehaving model cannot edit files or move the branch even if a future
 // allowlist entry would otherwise admit it.
@@ -68,27 +99,34 @@ var ReviewerDisallowedTools = []string{
 // anything, and models pick either one for apostrophes in review text.
 const reviewerSubmitJSONLiteral = `'[^']*(?:(?:'\\''|'"'"')[^']*)*'`
 
-// reviewerSubmitCommandPattern matches the exact command shapes the review
-// prompt dictates: a single-quoted JSON literal fed through `printf '%s'` into
-// either the GitHub review POST or `ao review submit`. Claude Code ≥ 2.1.257
-// prompts on any Bash command its analyzer cannot verify statically, and allow
-// rules never match such commands, so the headless reviewer would hang. The
-// shape is safe to auto-allow: `printf '%s'` performs no format interpretation
-// and a single-quoted operand cannot expand or run anything.
-var reviewerSubmitCommandPattern = regexp.MustCompile(`^printf '%s' ` + reviewerSubmitJSONLiteral + ` \| (?:` +
-	`gh api --method POST repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pulls/[0-9]+/reviews --input - --jq '\.id'` +
-	`|ao review submit --session (?P<session>[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*) --reviews -)$`)
+// Both transports accept only the same two downstream commands.
+const reviewerSubmitCommand = `(?:` + ports.ReviewPostCommandPattern +
+	`|ao review submit --session (?P<session>[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*) ` + ports.ReviewRunArgsPattern + `)`
 
-// ReviewerSubmitCommandAllowed reports whether a reviewer's Bash command is one
-// of the exact submit shapes the review prompt dictates. The `ao review submit`
-// shape must name workerSessionID (dotted like the project id it inherits); an
-// empty workerSessionID means a broken
-// launch (the launcher always sets it), so nothing is admitted.
+var reviewerSubmitPipe = regexp.MustCompile(`^printf '%s' ` + reviewerSubmitJSONLiteral + ` \| ` + reviewerSubmitCommand + `$`)
+var reviewerSubmitHeredoc = regexp.MustCompile(`^` + reviewerSubmitCommand + ` <<'` + ports.ReviewSubmitHeredocDelimiter + `'\n(?P<body>(?s:.*\n)?)` + ports.ReviewSubmitHeredocDelimiter + `\n?$`)
+
+// ReviewerSubmitCommandAllowed validates the whole shell command for both a
+// reviewer pane and Chat. A missing worker id indicates a broken launch.
 func ReviewerSubmitCommandAllowed(command, workerSessionID string) bool {
-	m := reviewerSubmitCommandPattern.FindStringSubmatch(strings.TrimSpace(command))
-	if m == nil || workerSessionID == "" {
+	if workerSessionID == "" {
 		return false
 	}
-	session := m[reviewerSubmitCommandPattern.SubexpIndex("session")]
+	command = strings.TrimSpace(command)
+	if m := reviewerSubmitPipe.FindStringSubmatch(command); m != nil {
+		session := m[reviewerSubmitPipe.SubexpIndex("session")]
+		return session == "" || session == workerSessionID
+	}
+	m := reviewerSubmitHeredoc.FindStringSubmatch(command)
+	if m == nil {
+		return false
+	}
+	// An interior terminator would end the body before the validated end.
+	for _, line := range strings.Split(m[reviewerSubmitHeredoc.SubexpIndex("body")], "\n") {
+		if line == ports.ReviewSubmitHeredocDelimiter {
+			return false
+		}
+	}
+	session := m[reviewerSubmitHeredoc.SubexpIndex("session")]
 	return session == "" || session == workerSessionID
 }

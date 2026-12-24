@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/commandcode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 func TestCommandCodeV3ActiveBranch(t *testing.T) {
@@ -23,11 +26,15 @@ func TestCommandCodeV3ActiveBranch(t *testing.T) {
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	svc := New(&importStore{}, "", chatSupported)
+	svc.SetTranscriptCheck(func(ctx context.Context, _ domain.AgentHarness, root, path, id string) error {
+		return commandcode.New().CheckImportTranscript(ctx, root, path, id)
+	})
 	files, err := discoverCommandCode(context.Background(), root)
 	if err != nil || len(files) != 1 || files[0].nativeID() != id {
 		t.Fatalf("discovery=%+v err=%v", files, err)
 	}
-	got, err := readCommandCodeTranscript(context.Background(), root, path)
+	got, err := svc.readChecked(context.Background(), domain.HarnessCommandCode, root, nil, path)
 	if err != nil || got.cwd != "/work/repo" || got.title != "repair widget" || len(got.messages) != 2 || got.messages[1].Text != "repaired" {
 		t.Fatalf("transcript=%+v err=%v", got, err)
 	}
@@ -36,13 +43,13 @@ func TestCommandCodeV3ActiveBranch(t *testing.T) {
 	if err := os.WriteFile(path, []byte(invalid), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readCommandCodeTranscript(context.Background(), root, path); err == nil {
+	if _, err := svc.readChecked(context.Background(), domain.HarnessCommandCode, root, nil, path); err == nil {
 		t.Fatal("accepted history the native loader would discard")
 	}
 	if err := os.WriteFile(path, []byte(strings.Replace(text, `"version":3`, `"version":2`, 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readCommandCodeTranscript(context.Background(), root, path); err == nil {
+	if _, err := svc.readChecked(context.Background(), domain.HarnessCommandCode, root, nil, path); err == nil {
 		t.Fatal("accepted unsupported native format")
 	}
 }

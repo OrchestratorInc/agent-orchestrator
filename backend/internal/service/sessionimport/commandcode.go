@@ -2,14 +2,13 @@ package sessionimport
 
 import (
 	"context"
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/commandcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 func commandCodeRoot(home string) string { return filepath.Join(home, ".commandcode") }
@@ -21,10 +20,6 @@ func readCommandCodeTranscript(ctx context.Context, root string, paths ...string
 	t := transcript{harness: domain.HarnessCommandCode, root: canonical(root)}
 	if len(paths) != 1 {
 		return t, errors.New("no command-code transcript")
-	}
-	id := strings.TrimSuffix(filepath.Base(paths[0]), ".jsonl")
-	if err := commandcode.ValidateNativeImport(ctx, t.root, paths[0], id); err != nil {
-		return t, err
 	}
 	t, err := readPiFamilyTranscript(ctx, domain.HarnessCommandCode, t.root, paths...)
 	t.harness = domain.HarnessCommandCode

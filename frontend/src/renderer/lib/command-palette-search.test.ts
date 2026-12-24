@@ -1,3 +1,4 @@
+import type { WorkspaceSummary } from "../types/workspace";
 import { describe, expect, it } from "vitest";
 import {
 	buildChatSearchCommands,
@@ -21,6 +22,31 @@ const hit: SessionSearchCommandHit = {
 };
 
 describe("buildSessionSearchCommands", () => {
+	it("uses a matching host conversation and never the matched document date", () => {
+		const workspaces = [undefined, "h_remote"].map((hostId) => ({
+			id: "proj", hostId, sessions: [{ id: "proj-1", lastInteractionAt: hostId ? "2026-12-10T00:00:00Z" : "2026-06-10T00:00:00Z" }],
+		})) as WorkspaceSummary[];
+		const items = buildSessionSearchCommands([hit, { ...hit, hostId: "h_remote" }, { ...hit, sessionId: "unloaded" }], "login", undefined, workspaces);
+		expect(items.map((item) => [item.action?.kind === "open-search-result" ? item.action.hostId : undefined, item.lastInteractionAt])).toEqual([
+			[undefined, "2026-06-10T00:00:00Z"],
+			["h_remote", "2026-12-10T00:00:00Z"],
+			[undefined, undefined],
+		]);
+	});
+
+	it("preserves daemon relevance for transcript hits with incomplete dates", () => {
+		const hits = [
+			{ ...hit, sessionId: "undated", sessionName: "Older transcript match" },
+			{ ...hit, sessionId: "dated", sessionName: "flaky login test" },
+			{ ...hit, sessionId: "also-undated", sessionName: "Login notes" },
+		];
+		const workspaces = [{ id: "proj", sessions: [{ id: "dated", lastInteractionAt: "2026-12-16T00:00:00Z" }] }] as WorkspaceSummary[];
+		for (const query of ["flaky", "flaky login"]) {
+			expect(buildSessionSearchCommands(hits, query, undefined, workspaces).map((item) => item.title))
+				.toEqual(hits.map((item) => item.sessionName));
+		}
+	});
+
 	it("labels a reviewer-chat match and carries its review to the open action", () => {
 		const [command] = buildSessionSearchCommands([{ ...hit, reviewId: "review-1" }], "flaky");
 		expect(command?.subtitle).toBe("Reviewer · proj · claude-code");
@@ -90,6 +116,21 @@ describe("buildSessionSearchCommands", () => {
 		expect(recent?.snippet).toBeUndefined();
 	});
 
+	it("names the machine a remote session is on, opens it there, and offers no local resume command", () => {
+		const [row] = buildSessionSearchCommands([{ ...hit, hostId: "h_azure", machineLabel: "AzureLinux" }], "flaky");
+		// The machine is its own badge beside the title, so a long title cannot
+		// truncate it away; the subtitle carries the rest.
+		expect(row?.machine).toBe("AzureLinux");
+		expect(row?.subtitle).not.toContain("AzureLinux");
+		expect(row?.action).toMatchObject({ kind: "open-search-result", hostId: "h_azure", sessionId: "proj-1" });
+		// The resume command talks to this machine's daemon.
+		expect(row?.secondaryAction).toBeUndefined();
+		const [local] = buildSessionSearchCommands([hit], "flaky");
+		expect(local?.id).not.toBe(row?.id);
+		expect(local?.action).not.toHaveProperty("hostId");
+		expect(local?.machine).toBeUndefined();
+	});
+
 	it("gives every row a stable, distinct id even for repeated session matches", () => {
 		const commands = buildSessionSearchCommands([hit, { ...hit }, { ...hit, messageId: "msg-2" }], "flaky");
 		const ids = commands.map((command) => command.id);
@@ -136,6 +177,13 @@ describe("withoutChatHitsCoveredBySessionSearch", () => {
 		const sessionRows = buildSessionSearchCommands([hit], "flaky");
 		const chatRows = buildChatSearchCommands([chatHit("proj-1", "m1", "review-1"), chatHit("proj-1", "m2"), chatHit("proj-9", "m3")] as never);
 		expect(withoutChatHitsCoveredBySessionSearch(chatRows, sessionRows).map((item) => item.id)).toEqual(["message:m3"]);
+	});
+
+	it("does not let a session on another machine hide this machine's chat row", () => {
+		// Session ids repeat across machines: proj-1 on AzureLinux is not proj-1 here.
+		const remoteRows = buildSessionSearchCommands([{ ...hit, hostId: "h_azure", machineLabel: "AzureLinux" }], "flaky");
+		const chatRows = buildChatSearchCommands([chatHit("proj-1", "m1")] as never);
+		expect(withoutChatHitsCoveredBySessionSearch(chatRows, remoteRows)).toHaveLength(1);
 	});
 
 	it("keeps every chat row when there are no session-text rows", () => {

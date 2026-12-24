@@ -3,13 +3,13 @@ package systeminstall
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -44,7 +44,7 @@ func newManagedVersionChecker(commands ports.CommandRunner, client *http.Client)
 			if result, ok := nodeManagerVersion(ctx, commands, plan, scheme); ok {
 				return result, nil
 			}
-			return "", fmt.Errorf("%s registry lookup failed: %w", plan.Method, registryErr)
+			return "", errors.Errorf("%s registry lookup failed: %w", plan.Method, registryErr)
 		case "homebrew":
 			return homebrewManagedVersion(ctx, commands, client, plan, scheme)
 		case "winget":
@@ -52,7 +52,7 @@ func newManagedVersionChecker(commands ports.CommandRunner, client *http.Client)
 		case "uv", "pipx":
 			return pypiManagedVersion(ctx, client, plan.Package, scheme)
 		default:
-			return "", fmt.Errorf("unsupported version source %s", plan.Method)
+			return "", errors.Errorf("unsupported version source %s", plan.Method)
 		}
 	}
 }
@@ -167,11 +167,11 @@ func homebrewManagedVersion(ctx context.Context, commands ports.CommandRunner, c
 			if result, ok := managedResult(latest, scheme); ok {
 				return result, nil
 			}
-			return "", fmt.Errorf("%w: Homebrew API version", errLatestUnparseable)
+			return "", errors.Errorf("%w: Homebrew API version", errLatestUnparseable)
 		}
 	}
 	if commands == nil {
-		return "", fmt.Errorf("homebrew command runner unavailable")
+		return "", errors.Errorf("homebrew command runner unavailable")
 	}
 	selector := "--formula"
 	if plan.PackageCask {
@@ -183,7 +183,7 @@ func homebrewManagedVersion(ctx context.Context, commands ports.CommandRunner, c
 		if result, ok := managedResult(latest, scheme); ok {
 			return result, nil
 		}
-		return "", fmt.Errorf("%w: Homebrew outdated version", errLatestUnparseable)
+		return "", errors.Errorf("%w: Homebrew outdated version", errLatestUnparseable)
 	}
 	infoArgv := []string{"brew", "info", "--json=v2", selector, plan.Package}
 	out, infoErr := runProbe(ctx, commands, managerProbeTimeout, false, infoArgv)
@@ -191,7 +191,7 @@ func homebrewManagedVersion(ctx context.Context, commands ports.CommandRunner, c
 		if result, ok := managedResult(latest, scheme); ok {
 			return result, nil
 		}
-		return "", fmt.Errorf("%w: Homebrew current version", errLatestUnparseable)
+		return "", errors.Errorf("%w: Homebrew current version", errLatestUnparseable)
 	}
 	if infoErr != nil {
 		return "", infoErr
@@ -199,7 +199,7 @@ func homebrewManagedVersion(ctx context.Context, commands ports.CommandRunner, c
 	if outdatedErr != nil {
 		return "", outdatedErr
 	}
-	return "", fmt.Errorf("homebrew returned no version for %s", plan.Package)
+	return "", errors.Errorf("homebrew returned no version for %s", plan.Package)
 }
 
 func parseHomebrewVersion(raw, pkg string, cask, outdated bool) string {
@@ -258,7 +258,7 @@ func parseHomebrewVersion(raw, pkg string, cask, outdated bool) string {
 
 func wingetManagedVersion(ctx context.Context, commands ports.CommandRunner, plan Plan, scheme versionScheme) (string, error) {
 	if commands == nil {
-		return "", fmt.Errorf("winget command runner unavailable")
+		return "", errors.Errorf("winget command runner unavailable")
 	}
 	// Supplying --id makes winget upgrade install the selected update. Listing
 	// without a package selector is read-only; filter the exact ID in the output.
@@ -269,10 +269,10 @@ func wingetManagedVersion(ctx context.Context, commands ports.CommandRunner, pla
 		if result, ok := managedResult(latest, scheme); ok {
 			return result, nil
 		}
-		return "", fmt.Errorf("%w: Winget version for %s", errLatestUnparseable, plan.Package)
+		return "", errors.Errorf("%w: Winget version for %s", errLatestUnparseable, plan.Package)
 	}
 	if matches > 1 {
-		return "", fmt.Errorf("winget returned ambiguous rows for %s", plan.Package)
+		return "", errors.Errorf("winget returned ambiguous rows for %s", plan.Package)
 	}
 	showArgv := []string{"winget", "show", "--id", plan.Package, "--exact", "--source", "winget", "--versions", "--accept-source-agreements", "--disable-interactivity"}
 	showOutput, showErr := runProbe(ctx, commands, managerProbeTimeout, false, showArgv)
@@ -287,7 +287,7 @@ func wingetManagedVersion(ctx context.Context, commands ports.CommandRunner, pla
 	if commandErr != nil {
 		return "", commandErr
 	}
-	return "", fmt.Errorf("winget returned no version for %s", plan.Package)
+	return "", errors.Errorf("winget returned no version for %s", plan.Package)
 }
 
 func parseWingetUpgrade(raw, pkg string) (string, int) {
@@ -343,7 +343,7 @@ func npmRegistryVersion(ctx context.Context, client *http.Client, pkg string, sc
 	if result, ok := managedResult(raw, scheme); ok {
 		return result, nil
 	}
-	return "", fmt.Errorf("%w: npm package %s latest dist-tag %q", errLatestUnparseable, pkg, raw)
+	return "", errors.Errorf("%w: npm package %s latest dist-tag %q", errLatestUnparseable, pkg, raw)
 }
 
 func pypiManagedVersion(ctx context.Context, client *http.Client, pkg string, scheme versionScheme) (string, error) {
@@ -354,7 +354,7 @@ func pypiManagedVersion(ctx context.Context, client *http.Client, pkg string, sc
 	if result, ok := managedResult(raw, scheme); ok {
 		return result, nil
 	}
-	return "", fmt.Errorf("%w: PyPI version for %s", errLatestUnparseable, pkg)
+	return "", errors.Errorf("%w: PyPI version for %s", errLatestUnparseable, pkg)
 }
 
 // npmLatestTag reads the release the npm registry tags latest. The dist-tags
@@ -394,7 +394,7 @@ func fetchRegistryJSON(ctx context.Context, client *http.Client, endpoint string
 // maxRegistryMetadataBytes. accept, when set, is sent as the Accept header.
 func fetchRegistry(ctx context.Context, client *http.Client, endpoint, accept string) ([]byte, error) {
 	if client == nil {
-		return nil, fmt.Errorf("registry client unavailable")
+		return nil, errors.Errorf("registry client unavailable")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, http.NoBody)
 	if err != nil {
@@ -409,14 +409,14 @@ func fetchRegistry(ctx context.Context, client *http.Client, endpoint, accept st
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s returned status %d", endpoint, response.StatusCode)
+		return nil, errors.Errorf("%s returned status %d", endpoint, response.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxRegistryMetadataBytes+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(body) > maxRegistryMetadataBytes {
-		return nil, fmt.Errorf("registry metadata exceeds %d bytes", maxRegistryMetadataBytes)
+		return nil, errors.Errorf("registry metadata exceeds %d bytes", maxRegistryMetadataBytes)
 	}
 	return body, nil
 }
@@ -453,7 +453,7 @@ func homebrewAPIVersion(ctx context.Context, client *http.Client, pkg string, ca
 	// 1.2.3,abcdef; only the release before it is a comparable version.
 	latest, _, _ = strings.Cut(latest, ",")
 	if latest == "" {
-		return "", fmt.Errorf("homebrew API returned no version for %s", pkg)
+		return "", errors.Errorf("homebrew API returned no version for %s", pkg)
 	}
 	return latest, nil
 }

@@ -7,12 +7,16 @@ import { getSessions, type DashboardSession, type OrchestratorLink, resetArchive
 import type { ServerConfig } from "../config";
 import { lookUpSession } from "./sessionLookup";
 import {
+	archivedRouteSession,
+	archivedSessionHref,
 	currentSessionLookup,
 	isRuntimeGone,
+	rememberArchivedRow,
 	sessionLookupDue,
 	sessionLookupKey,
 	sessionLookupSettled,
 	sessionRouteView,
+	showsArchivedChat,
 	type SessionLookup,
 } from "./sessionRoute";
 
@@ -35,7 +39,7 @@ const pending: SessionLookup = { state: "pending" };
 
 type ViewArgs = Parameters<typeof sessionRouteView>[0];
 const view = (over: Partial<ViewArgs> = {}) =>
-	sessionRouteView({ listed: undefined, paired: true, connection: "open", loading: false, lookup: pending, routeHostId: "host-a", currentHostId: "host-a", ...over });
+	sessionRouteView({ listed: undefined, paired: true, unreachable: false, connection: "open", error: null, errorStatus: null, loading: false, lookup: pending, routeHostId: "host-a", currentHostId: "host-a", ...over });
 
 type DueArgs = Parameters<typeof sessionLookupDue>[0];
 const due = (over: Partial<DueArgs> = {}) =>
@@ -50,8 +54,16 @@ describe("sessionRouteView", () => {
 	it("waits for the saved config before judging anything", () => {
 		expect(view({ paired: null, loading: true, listed: orchestrator(), lookup: failed(404) })).toEqual({ kind: "loading" });
 	});
-	it("shows an offline paired host instead of another-machine or a permanent loader", () => {
-		expect(view({ paired: null, connection: "closed" })).toEqual({ kind: "offline" });
+	it("shows an unreachable paired host as offline instead of another-machine or a permanent loader", () => {
+		expect(view({ paired: null, connection: "closed", unreachable: true })).toEqual({ kind: "offline" });
+		expect(view({ paired: null, connection: "closed", unreachable: true, currentHostId: "host-b" })).toEqual({ kind: "wrongHost" });
+	});
+
+	// Before the first resolution a closed connection is not an outage either.
+	it("waits for a host that has not resolved yet unless it is unreachable", () => {
+		for (const connection of ["closed", "connecting"] as const) {
+			expect(view({ paired: null, connection })).toEqual({ kind: "loading" });
+		}
 		expect(view({ paired: null, connection: "closed", currentHostId: "host-b" })).toEqual({ kind: "wrongHost" });
 	});
 
@@ -107,12 +119,28 @@ describe("sessionRouteView", () => {
 
 	// The bug this replaces: "Session not found" was the fallback for anything the
 	// cache did not hold, including a request that never reached the daemon.
-	it.each([undefined, 401, 403, 429, 500])("leaves a %s failure to the board while it is disconnected", (status) => {
+	it.each([undefined, 500])("waits out a %s failure while the board reconnects, and asks again once it is open", (status) => {
+		expect(view({ connection: "closed", lookup: failed(status) })).toEqual({ kind: "loading" });
+		expect(view({ connection: "closed", lookup: failed(status), unreachable: true })).toEqual({ kind: "offline" });
+	});
+
+	// A rejection is the daemon's answer: the board's poll stops on it too, so
+	// waiting would spin for good.
+	it.each([401, 403, 429])("leaves a %s failure to the board while it is disconnected", (status) => {
 		expect(view({ connection: "closed", lookup: failed(status) })).toEqual({ kind: "offline" });
 	});
 
-	it("reports the board disconnected before anything was asked", () => {
-		expect(view({ connection: "closed" })).toEqual({ kind: "offline" });
+	// The app closes its connection on purpose every time it goes to the
+	// background, so a session opened from a notification (not in the lists)
+	// flashed "This machine is offline" during every reconnect.
+	it("waits through the closed connection an app switch leaves behind", () => {
+		expect(view({ connection: "closed" })).toEqual({ kind: "loading" });
+		expect(view({ connection: "closed", lookup: failed(undefined) })).toEqual({ kind: "loading" });
+	});
+
+	it("reports the machine offline by the shared rule: unreachable after the link tracker gave up", () => {
+		expect(view({ connection: "closed", unreachable: true })).toEqual({ kind: "offline" });
+		expect(view({ connection: "closed", unreachable: true, lookup: failed(undefined) })).toEqual({ kind: "offline" });
 	});
 
 	it("waits while the board is still reaching the machine", () => {
@@ -137,6 +165,29 @@ describe("sessionRouteView", () => {
 	// them because `classifyConnectionFailure` groups it as "auth".
 	it.each([401, 403, 429])("hands a %s lookup to the board instead of offering a retry", (status) => {
 		expect(view({ lookup: failed(status) })).toEqual({ kind: "offline" });
+	});
+
+	// The board's own poll was refused (a password change, a removed device): it
+	// has stopped, and nothing asks again, so the route used to spin for good.
+	it.each([401, 403, 429])("says the machine refused this phone when the board's poll got a %s", (status) => {
+		const refused = { connection: "closed" as const, error: "Your machine rejected this phone's password.", errorStatus: status };
+		for (const lookup of [pending, failed(undefined), failed(status)]) {
+			expect(view({ ...refused, lookup })).toEqual({ kind: "rejected" });
+		}
+		expect(view({ ...refused, paired: null })).toEqual({ kind: "rejected" });
+		// The lists and settled answers still win.
+		const listed = orchestrator();
+		expect(view({ ...refused, listed })).toEqual({ kind: "screen", session: listed });
+		expect(view({ ...refused, lookup: failed(404) })).toEqual({ kind: "missing" });
+		// Asking again after the app came back is waited for, not a refusal.
+		expect(view({ ...refused, connection: "connecting" })).toEqual({ kind: "loading" });
+	});
+
+	it("keeps waiting through an app switch and saying offline for an outage, apart from a refusal", () => {
+		expect(view({ connection: "closed" })).toEqual({ kind: "loading" });
+		expect(view({ connection: "closed", unreachable: true, error: "Couldn't reach your machine." })).toEqual({ kind: "offline" });
+		// A 5xx answered, and the poll keeps going: waited for, as before.
+		expect(view({ connection: "closed", error: "Something went wrong on your machine.", errorStatus: 500 })).toEqual({ kind: "loading" });
 	});
 });
 
@@ -303,5 +354,72 @@ describe("isRuntimeGone", () => {
 		expect(isRuntimeGone(orchestrator({ status: "merged" }))).toBe(false);
 		expect(isRuntimeGone(orchestrator({ isTerminal: true }))).toBe(true);
 		expect(isRuntimeGone(orchestrator({ hasRuntime: false }))).toBe(true);
+	});
+});
+
+describe("showsArchivedChat", () => {
+	const ended = worker({ isTerminated: true, status: "terminated" });
+
+	it("shows an archived chat opened from the archive read-only", () => {
+		expect(showsArchivedChat(ended, "1")).toBe(true);
+	});
+
+	it("shows the live chat once it is restored, or when it was not opened from the archive", () => {
+		expect(showsArchivedChat(worker({ status: "working" }), "1")).toBe(false);
+		expect(showsArchivedChat(ended, undefined)).toBe(false);
+	});
+
+	it("leaves a terminal session and an orchestrator to their own screens", () => {
+		expect(showsArchivedChat(worker({ isTerminated: true, mode: "tui" }), "1")).toBe(false);
+		expect(showsArchivedChat(orchestrator({ isTerminal: true }), "1")).toBe(false);
+	});
+});
+
+describe("archivedSessionHref", () => {
+	it("opens the session on its own machine, marked archived", () => {
+		expect(archivedSessionHref({ ...worker(), hostId: "mac" } as DashboardSession, "host-1")).toEqual({
+			pathname: "/session/[id]",
+			params: { id: "proj-1", projectId: "proj", hostId: "mac", archived: "1" },
+		});
+		expect(archivedSessionHref(worker(), "host-1").params.hostId).toBe("host-1");
+	});
+
+	it("opens a session shared from another organization in that organization", () => {
+		const shared = worker({ cloudShare: { orgId: "org-2" } as DashboardSession["cloudShare"] });
+		expect(archivedSessionHref(shared, "cloud").params).toMatchObject({ orgId: "org-2", archived: "1" });
+	});
+});
+
+describe("archivedRouteSession", () => {
+	const row = worker({ id: "old-1", status: "terminated", isTerminated: true });
+	beforeEach(() => rememberArchivedRow(row, "host-a"));
+
+	// A paged archive row is in neither list, and offline the route never asks the
+	// daemon: it said "This machine is offline" instead of showing the chat.
+	it("shows the row an archived route was opened from while offline", () => {
+		const shown = archivedRouteSession("1", "host-a", "old-1", pending);
+		expect(shown).toBe(row);
+		const offline = view({ listed: shown, connection: "closed", unreachable: true });
+		expect(offline).toEqual({ kind: "screen", session: row });
+		expect(offline.kind === "screen" && showsArchivedChat(offline.session, "1")).toBe(true);
+	});
+
+	it("stands in only for an archived route on the machine it was opened on", () => {
+		expect(archivedRouteSession(undefined, "host-a", "old-1", pending)).toBeUndefined();
+		expect(archivedRouteSession("1", "host-b", "old-1", pending)).toBeUndefined();
+		expect(archivedRouteSession("1", "host-a", "old-2", pending)).toBeUndefined();
+	});
+
+	it("gives way to the daemon's answer, and to a session that is gone", () => {
+		const fresh = worker({ id: "old-1", status: "terminated", isTerminated: true, displayName: "Renamed" });
+		expect(archivedRouteSession("1", "host-a", "old-1", found(fresh))).toBeUndefined();
+		expect(archivedRouteSession("1", "host-a", "old-1", failed(404))).toBeUndefined();
+		expect(archivedRouteSession("1", "host-a", "old-1", failed(undefined))).toBe(row);
+	});
+
+	it("keeps only the rows opened most recently", () => {
+		for (let n = 0; n < 20; n += 1) rememberArchivedRow(worker({ id: `later-${n}` }), "host-a");
+		expect(archivedRouteSession("1", "host-a", "old-1", pending)).toBeUndefined();
+		expect(archivedRouteSession("1", "host-a", "later-19", pending)?.id).toBe("later-19");
 	});
 });

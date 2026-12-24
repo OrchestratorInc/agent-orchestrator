@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -189,7 +188,7 @@ func readCommandImportProof(dataDir string, id domain.SessionID) (commandImportP
 
 // PrepareImportedSession publishes only the selected native conversation into
 // the existing AO session home and checkpoints that private identity in AO.
-func (*Plugin) PrepareImportedSession(ctx context.Context, r ports.ImportedSessionRelocation) (ports.NativeSessionRef, error) {
+func (p *Plugin) PrepareImportedSession(ctx context.Context, r ports.ImportedSessionRelocation) (ports.NativeSessionRef, error) {
 	var ref ports.NativeSessionRef
 	id := domain.SessionID(r.Env["AO_SESSION_ID"])
 	if !commandNativeID.MatchString(r.NativeSessionID) || id == "" || filepath.Base(string(id)) != string(id) || id == "." || id == ".." || SessionHomeDir(r.DataDir, id) == "" {
@@ -211,7 +210,7 @@ func (*Plugin) PrepareImportedSession(ctx context.Context, r ports.ImportedSessi
 		}
 		return ref, verifyImportedCommandResume(ctx, r.DataDir, id, r.LaunchCWD, r.NativeSessionID)
 	}
-	if err := ValidateNativeImport(ctx, r.ConfigDir, r.TranscriptPath, r.NativeSessionID); err != nil {
+	if err := p.CheckImportTranscript(ctx, r.ConfigDir, r.TranscriptPath, r.NativeSessionID); err != nil {
 		return ports.NativeSessionRef{}, err
 	}
 	if _, err := PrepareSessionHome(r.DataDir, id, ""); err != nil {
@@ -244,8 +243,8 @@ func (*Plugin) PrepareImportedSession(ctx context.Context, r ports.ImportedSessi
 }
 
 // PrepareNativeHistory is called by both Terminal restore and ACP configure.
-// Imported profiles are mandatory once checkpointed; ordinary older AO sessions
-// retain the existing best-effort migration behavior.
+// The imported conversation must keep its private copy once checkpointed; any
+// other conversation keeps the best-effort migration.
 func PrepareNativeHistory(ctx context.Context, dataDir string, sessionID domain.SessionID, nativeID, cwd string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -254,7 +253,7 @@ func PrepareNativeHistory(ctx context.Context, dataDir string, sessionID domain.
 	if err != nil {
 		return err
 	}
-	if !imported {
+	if !imported || proof.NativeID != nativeID {
 		MigrateNativeHistory(dataDir, sessionID, nativeID)
 		return nil
 	}
@@ -262,8 +261,8 @@ func PrepareNativeHistory(ctx context.Context, dataDir string, sessionID domain.
 	if err != nil {
 		return err
 	}
-	if proof.NativeID != nativeID || proof.Bucket != bucket {
-		return errors.New("command-code imported identity or workspace changed")
+	if proof.Bucket != bucket {
+		return errors.New("command-code imported workspace changed")
 	}
 	return verifyImportedCommandResume(ctx, dataDir, sessionID, cwd, nativeID)
 }
@@ -288,10 +287,12 @@ func verifyImportedCommandResume(ctx context.Context, dataDir string, sessionID 
 	return commandReadable(ctx, root, filepath.Join("projects", bucket, nativeID+".jsonl"), nativeID)
 }
 
-// ValidateNativeImport verifies the selected v3 native tree without running the
+var _ ports.AgentImportTranscriptChecker = (*Plugin)(nil)
+
+// CheckImportTranscript verifies the selected v3 native tree without running the
 // provider. Sharing this with discovery prevents admitting a file the native
 // loader would discard and replace with an empty conversation.
-func ValidateNativeImport(ctx context.Context, root, path, id string) error {
+func (*Plugin) CheckImportTranscript(ctx context.Context, root, path, id string) error {
 	if !commandNativeID.MatchString(id) {
 		return errors.New("invalid command-code native session id")
 	}
@@ -475,7 +476,7 @@ func copyCommandBundle(ctx context.Context, root *os.Root, sourceDir, targetRoot
 		closeErr := out.Close()
 		_ = f.Close()
 		if err := errors.Join(copyErr, closeErr); err != nil {
-			return fmt.Errorf("copy command-code native history: %w", err)
+			return errors.Errorf("copy command-code native history: %w", err)
 		}
 		if copied != info.Size() {
 			return errors.New("command-code native history changed during copy")

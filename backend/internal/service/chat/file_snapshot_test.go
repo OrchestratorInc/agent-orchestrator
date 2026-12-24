@@ -9,7 +9,9 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
@@ -329,4 +331,427 @@ func TestForksDontSnapshotAnAgentThatOnlyForksItsLatestTurn(t *testing.T) {
 	if artifactSnapshots != 0 {
 		t.Fatalf("artifacts were kept %d times, want none", artifactSnapshots)
 	}
+}
+
+// A standalone agent's plain folder keeps its snapshots in a store outside
+// it, so rolling a turn back restores its files like a git worktree's, and
+// nothing is ever written into the folder but the files themselves.
+func TestRollbackWithFilesRestoresAPlainFolder(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace := filepath.Join(root, "folder")
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	filesnapshot.SetDetachedStores(func(path string) (string, bool) {
+		return filepath.Join(root, "stores", "s.git"), filepath.Clean(path) == workspace
+	})
+	t.Cleanup(func() { filesnapshot.SetDetachedStores(nil) })
+	recorder := newHistoryRecorder()
+	h := newGitHarness(t, recorder, workspace)
+	ctx := context.Background()
+
+	completeTurn(t, h, "first", "provider-turn-1")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	writeWorkspaceFile(t, workspace, "a.txt", "first turn\n")
+	second := completeTurn(t, h, "second", "provider-turn-2")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+	writeWorkspaceFile(t, workspace, "a.txt", "second turn\n")
+	writeWorkspaceFile(t, workspace, "added.txt", "second turn\n")
+
+	preview, err := h.svc.RollbackPreview(ctx, testSession, second)
+	if err != nil {
+		t.Fatalf("RollbackPreview: %v", err)
+	}
+	want := []filesnapshot.Change{
+		{Path: "a.txt", Kind: filesnapshot.ChangeReverted},
+		{Path: "added.txt", Kind: filesnapshot.ChangeRemoved},
+	}
+	if preview.Unavailable != "" || !reflect.DeepEqual(preview.Changes, want) {
+		t.Fatalf("preview = %+v, want restorable %+v", preview, want)
+	}
+	if _, err := h.svc.Rollback(ctx, testSession, second, preview.PlanID); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	if got := readWorkspaceFile(t, workspace, "a.txt"); got != "first turn\n" {
+		t.Fatalf("a.txt = %q, want the first turn's edit", got)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "added.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("added.txt survived the rollback: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(workspace, ".git")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("snapshots wrote .git into the plain folder: %v", err)
+	}
+}
+
+type deferredHistoryRecorder struct {
+	*historyRecorder
+	started chan string
+	onStart func(string)
+}
+
+func (d *deferredHistoryRecorder) StartDeferredTurn(providerTurnID string) error {
+	if d.onStart != nil {
+		d.onStart(providerTurnID)
+	}
+	if d.started != nil {
+		d.started <- providerTurnID
+	}
+	return nil
+}
+
+func (*deferredHistoryRecorder) DiscardDeferredTurn(string) {}
+
+func TestPreparedCleanSnapshotDoesNotBlockDeferredTurnAndRollbackAwaitsRefWrite(t *testing.T) {
+	ctx := context.Background()
+	workspace := gitWorkspace(t)
+	if err := filesnapshot.PrecomputeClean(ctx, workspace); err != nil {
+		t.Fatalf("PrecomputeClean: %v", err)
+	}
+	writeStarted := make(chan struct{})
+	releaseWrite := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseWrite) }) }
+	restoreHook := chatsvc.SetWriteSnapshotRefs(func(callCtx context.Context, top, snapshot string, refs ...string) error {
+		close(writeStarted)
+		select {
+		case <-releaseWrite:
+		case <-callCtx.Done():
+			return callCtx.Err()
+		}
+		return filesnapshot.WriteRefs(callCtx, top, snapshot, refs...)
+	})
+	t.Cleanup(restoreHook)
+
+	recorder := &deferredHistoryRecorder{
+		historyRecorder: newHistoryRecorder(),
+		started:         make(chan string, 2),
+	}
+	h := newGitHarness(t, recorder, workspace)
+	t.Cleanup(release)
+
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "first"})
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	select {
+	case providerTurnID := <-recorder.started:
+		if providerTurnID == "" {
+			t.Fatal("StartDeferredTurn received empty providerTurnID")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("StartDeferredTurn blocked waiting on WriteRefs")
+	}
+	select {
+	case <-writeStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("WriteRefs was not invoked")
+	}
+
+	writeWorkspaceFile(t, workspace, "a.txt", "agent edit\n")
+	previewDone := make(chan chatsvc.RollbackPreview, 1)
+	previewErr := make(chan error, 1)
+	go func() {
+		preview, err := h.svc.RollbackPreview(ctx, testSession, turn.ID)
+		if err != nil {
+			previewErr <- err
+			return
+		}
+		previewDone <- preview
+	}()
+	select {
+	case p := <-previewDone:
+		t.Fatalf("RollbackPreview returned before ref write completed: %+v", p)
+	case err := <-previewErr:
+		t.Fatalf("RollbackPreview failed early: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	release()
+	var preview chatsvc.RollbackPreview
+	select {
+	case err := <-previewErr:
+		t.Fatalf("RollbackPreview: %v", err)
+	case preview = <-previewDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("RollbackPreview did not complete after releasing WriteRefs")
+	}
+	want := []filesnapshot.Change{{Path: "a.txt", Kind: filesnapshot.ChangeReverted}}
+	if preview.Unavailable != "" || !reflect.DeepEqual(preview.Changes, want) {
+		t.Fatalf("preview = %+v, want %+v", preview, want)
+	}
+
+	recorder.emit(ports.ChatEvent{
+		Kind:           ports.ChatEventMessageDelta,
+		ProviderTurnID: turn.ProviderTurnID,
+		ProviderItemID: "msg-1",
+		Delta:          "done",
+	})
+	recorder.emit(ports.ChatEvent{
+		Kind:           ports.ChatEventTurnCompleted,
+		ProviderTurnID: turn.ProviderTurnID,
+		TurnState:      domain.TurnStateCompleted,
+	})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+
+	if _, err := h.svc.Rollback(ctx, testSession, turn.ID, preview.PlanID); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	if got := readWorkspaceFile(t, workspace, "a.txt"); got != "base\n" {
+		t.Fatalf("a.txt after rollback = %q, want base", got)
+	}
+}
+
+func TestPreparedCleanSnapshotFallsBackWhenDirtyOrInvalidated(t *testing.T) {
+	t.Run("index changed", func(t *testing.T) {
+		ctx := context.Background()
+		workspace := gitWorkspace(t)
+		if err := filesnapshot.PrecomputeClean(ctx, workspace); err != nil {
+			t.Fatalf("PrecomputeClean: %v", err)
+		}
+		writeWorkspaceFile(t, workspace, "staged.txt", "before turn 1\n")
+		gitOutputIn(t, workspace, "add", "staged.txt")
+
+		var fastCalls atomic.Int32
+		restoreHook := chatsvc.SetWriteSnapshotRefs(func(callCtx context.Context, top, snapshot string, refs ...string) error {
+			fastCalls.Add(1)
+			return filesnapshot.WriteRefs(callCtx, top, snapshot, refs...)
+		})
+		t.Cleanup(restoreHook)
+
+		recorder := &deferredHistoryRecorder{
+			historyRecorder: newHistoryRecorder(),
+			started:         make(chan string, 2),
+		}
+		h := newGitHarness(t, recorder, workspace)
+		turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "first"})
+		if err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+		<-recorder.started
+		if fastCalls.Load() != 0 {
+			t.Fatalf("WriteSnapshotRefs called %d times on dirty index, want 0", fastCalls.Load())
+		}
+		recorder.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateCompleted})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateCompleted
+		})
+
+		writeWorkspaceFile(t, workspace, "staged.txt", "agent overwrite\n")
+		preview, err := h.svc.RollbackPreview(ctx, testSession, turn.ID)
+		if err != nil || preview.Unavailable != "" {
+			t.Fatalf("RollbackPreview = %+v, %v", preview, err)
+		}
+		if _, err := h.svc.Rollback(ctx, testSession, turn.ID, preview.PlanID); err != nil {
+			t.Fatalf("Rollback: %v", err)
+		}
+		if got := readWorkspaceFile(t, workspace, "staged.txt"); got != "before turn 1\n" {
+			t.Fatalf("staged.txt after rollback = %q, want before turn 1", got)
+		}
+	})
+
+	t.Run("invalidated by attachments", func(t *testing.T) {
+		ctx := context.Background()
+		workspace := gitWorkspace(t)
+		if err := filesnapshot.PrecomputeClean(ctx, workspace); err != nil {
+			t.Fatalf("PrecomputeClean: %v", err)
+		}
+		writeWorkspaceFile(t, workspace, "untracked.txt", "pre-turn\n")
+		filesnapshot.InvalidatePreparedClean(workspace)
+
+		var fastCalls atomic.Int32
+		restoreHook := chatsvc.SetWriteSnapshotRefs(func(callCtx context.Context, top, snapshot string, refs ...string) error {
+			fastCalls.Add(1)
+			return filesnapshot.WriteRefs(callCtx, top, snapshot, refs...)
+		})
+		t.Cleanup(restoreHook)
+
+		recorder := &deferredHistoryRecorder{
+			historyRecorder: newHistoryRecorder(),
+			started:         make(chan string, 2),
+		}
+		h := newGitHarness(t, recorder, workspace)
+		turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "first"})
+		if err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+		<-recorder.started
+		if fastCalls.Load() != 0 {
+			t.Fatalf("WriteSnapshotRefs called %d times after invalidation, want 0", fastCalls.Load())
+		}
+		recorder.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateCompleted})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateCompleted
+		})
+
+		writeWorkspaceFile(t, workspace, "untracked.txt", "agent changed\n")
+		preview, err := h.svc.RollbackPreview(ctx, testSession, turn.ID)
+		if err != nil || preview.Unavailable != "" {
+			t.Fatalf("RollbackPreview = %+v, %v", preview, err)
+		}
+		if _, err := h.svc.Rollback(ctx, testSession, turn.ID, preview.PlanID); err != nil {
+			t.Fatalf("Rollback: %v", err)
+		}
+		if got := readWorkspaceFile(t, workspace, "untracked.txt"); got != "pre-turn\n" {
+			t.Fatalf("untracked.txt after rollback = %q, want pre-turn", got)
+		}
+	})
+
+	t.Run("unstaged tracked edit before send", func(t *testing.T) {
+		ctx := context.Background()
+		workspace := gitWorkspace(t)
+		if err := filesnapshot.PrecomputeClean(ctx, workspace); err != nil {
+			t.Fatalf("PrecomputeClean: %v", err)
+		}
+		writeWorkspaceFile(t, workspace, "a.txt", "user edit before send\n")
+
+		var fastCalls atomic.Int32
+		restoreHook := chatsvc.SetWriteSnapshotRefs(func(callCtx context.Context, top, snapshot string, refs ...string) error {
+			fastCalls.Add(1)
+			return filesnapshot.WriteRefs(callCtx, top, snapshot, refs...)
+		})
+		t.Cleanup(restoreHook)
+
+		recorder := &deferredHistoryRecorder{
+			historyRecorder: newHistoryRecorder(),
+			started:         make(chan string, 2),
+			onStart: func(string) {
+				writeWorkspaceFile(t, workspace, "a.txt", "agent overwrite\n")
+			},
+		}
+		h := newGitHarness(t, recorder, workspace)
+		turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "first"})
+		if err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+		<-recorder.started
+		if fastCalls.Load() != 0 {
+			t.Fatalf("WriteSnapshotRefs called %d times on unstaged tracked edit, want 0", fastCalls.Load())
+		}
+		if got := gitOutputIn(t, workspace, "rev-parse", "--verify", filesnapshot.Ref(testSession, turn.ID)); got == "" {
+			t.Fatal("snapshot ref missing when StartDeferredTurn unblocked on dirty tracked edit")
+		}
+		recorder.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateCompleted})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateCompleted
+		})
+
+		preview, err := h.svc.RollbackPreview(ctx, testSession, turn.ID)
+		if err != nil || preview.Unavailable != "" {
+			t.Fatalf("RollbackPreview = %+v, %v", preview, err)
+		}
+		if _, err := h.svc.Rollback(ctx, testSession, turn.ID, preview.PlanID); err != nil {
+			t.Fatalf("Rollback: %v", err)
+		}
+		if got := readWorkspaceFile(t, workspace, "a.txt"); got != "user edit before send\n" {
+			t.Fatalf("a.txt after rollback = %q, want user edit before send", got)
+		}
+	})
+
+	t.Run("untracked file before send without invalidation", func(t *testing.T) {
+		ctx := context.Background()
+		workspace := gitWorkspace(t)
+		if err := filesnapshot.PrecomputeClean(ctx, workspace); err != nil {
+			t.Fatalf("PrecomputeClean: %v", err)
+		}
+		writeWorkspaceFile(t, workspace, "draft.txt", "user draft\n")
+
+		var fastCalls atomic.Int32
+		restoreHook := chatsvc.SetWriteSnapshotRefs(func(callCtx context.Context, top, snapshot string, refs ...string) error {
+			fastCalls.Add(1)
+			return filesnapshot.WriteRefs(callCtx, top, snapshot, refs...)
+		})
+		t.Cleanup(restoreHook)
+
+		var removeErr error
+		recorder := &deferredHistoryRecorder{
+			historyRecorder: newHistoryRecorder(),
+			started:         make(chan string, 2),
+			onStart: func(string) {
+				removeErr = os.Remove(filepath.Join(workspace, "draft.txt"))
+			},
+		}
+		h := newGitHarness(t, recorder, workspace)
+		turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "first"})
+		if err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+		<-recorder.started
+		if removeErr != nil {
+			t.Fatalf("remove draft.txt: %v", removeErr)
+		}
+		if fastCalls.Load() != 0 {
+			t.Fatalf("WriteSnapshotRefs called %d times with untracked file, want 0", fastCalls.Load())
+		}
+		if got := gitOutputIn(t, workspace, "rev-parse", "--verify", filesnapshot.Ref(testSession, turn.ID)); got == "" {
+			t.Fatal("snapshot ref missing when StartDeferredTurn unblocked on untracked file")
+		}
+		recorder.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateCompleted})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateCompleted
+		})
+
+		preview, err := h.svc.RollbackPreview(ctx, testSession, turn.ID)
+		if err != nil || preview.Unavailable != "" {
+			t.Fatalf("RollbackPreview = %+v, %v", preview, err)
+		}
+		if _, err := h.svc.Rollback(ctx, testSession, turn.ID, preview.PlanID); err != nil {
+			t.Fatalf("Rollback: %v", err)
+		}
+		if got := readWorkspaceFile(t, workspace, "draft.txt"); got != "user draft\n" {
+			t.Fatalf("draft.txt after rollback = %q, want user draft", got)
+		}
+	})
+
+	t.Run("pruned prepared commit before send", func(t *testing.T) {
+		ctx := context.Background()
+		workspace := gitWorkspace(t)
+		if err := filesnapshot.PrecomputeClean(ctx, workspace); err != nil {
+			t.Fatalf("PrecomputeClean: %v", err)
+		}
+		gitOutputIn(t, workspace, "prune", "--expire=now")
+
+		var fastCalls atomic.Int32
+		restoreHook := chatsvc.SetWriteSnapshotRefs(func(callCtx context.Context, top, snapshot string, refs ...string) error {
+			fastCalls.Add(1)
+			return filesnapshot.WriteRefs(callCtx, top, snapshot, refs...)
+		})
+		t.Cleanup(restoreHook)
+
+		recorder := &deferredHistoryRecorder{
+			historyRecorder: newHistoryRecorder(),
+			started:         make(chan string, 2),
+			onStart: func(string) {
+				writeWorkspaceFile(t, workspace, "a.txt", "agent overwrite\n")
+			},
+		}
+		h := newGitHarness(t, recorder, workspace)
+		turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "first"})
+		if err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+		<-recorder.started
+		if fastCalls.Load() != 0 {
+			t.Fatalf("WriteSnapshotRefs called %d times after pruned prepared commit, want 0", fastCalls.Load())
+		}
+		if got := gitOutputIn(t, workspace, "rev-parse", "--verify", filesnapshot.Ref(testSession, turn.ID)); got == "" {
+			t.Fatal("snapshot ref missing when StartDeferredTurn unblocked after pruned prepared commit")
+		}
+		recorder.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateCompleted})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateCompleted
+		})
+
+		preview, err := h.svc.RollbackPreview(ctx, testSession, turn.ID)
+		if err != nil || preview.Unavailable != "" {
+			t.Fatalf("RollbackPreview = %+v, %v", preview, err)
+		}
+		if _, err := h.svc.Rollback(ctx, testSession, turn.ID, preview.PlanID); err != nil {
+			t.Fatalf("Rollback: %v", err)
+		}
+		if got := readWorkspaceFile(t, workspace, "a.txt"); got != "base\n" {
+			t.Fatalf("a.txt after rollback = %q, want base", got)
+		}
+	})
 }

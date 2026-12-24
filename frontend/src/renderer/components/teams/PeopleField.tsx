@@ -52,6 +52,7 @@ export function PeopleField({
 	invalid,
 	className,
 	inputRef: externalInputRef,
+	commitOnBlur = true,
 }: {
 	orgId: string;
 	value: Recipient[];
@@ -75,6 +76,11 @@ export function PeopleField({
 	className?: string;
 	/** The text input, for a caller that moves focus back to the field. */
 	inputRef?: RefObject<HTMLInputElement | null>;
+	/**
+	 * Leaving the field picks a typed email. Off where a pick acts at once (an
+	 * artifact link shares on Enter), so a click elsewhere never shares.
+	 */
+	commitOnBlur?: boolean;
 }) {
 	const { t } = useTranslation();
 	const listId = useId();
@@ -275,12 +281,12 @@ export function PeopleField({
 						}}
 						data-people-field=""
 					>
-						{value.length === 0 ? <Search className="size-icon-md shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
+						{value.length === 0 ? <Search className="size-icon-sm shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
 						{value.map((recipient) => (
 							<span
 								key={recipientKey(recipient)}
 								className={cn(
-									"inline-flex h-6.5 max-w-full items-center gap-1.5 rounded-sm py-0 pr-1 pl-0.75 text-[12.5px] text-foreground",
+									"inline-flex h-6.5 max-w-full items-center gap-1.5 rounded-sm py-0 pr-1 pl-0.75 text-control text-foreground",
 									recipient.kind === "person" && !recipient.name ? "ring-1 ring-foreground/15 ring-inset" : "bg-foreground/10",
 								)}
 								data-people-token={recipient.kind}
@@ -291,7 +297,7 @@ export function PeopleField({
 									type="button"
 									variant="quiet"
 									size="none"
-									className="size-4 rounded-xs [&_svg]:size-2.5"
+									className="size-4 rounded-xs [&_svg]:size-icon-xs"
 									aria-label={t("teams.field.remove", { name: recipient.kind === "team" ? recipient.name : recipient.name || recipient.email })}
 									onClick={() => onChange(value.filter((other) => recipientKey(other) !== recipientKey(recipient)))}
 								>
@@ -312,10 +318,12 @@ export function PeopleField({
 							// with focus here would cover what it shows. A click, typing
 							// or an arrow key does.
 							onClick={() => setOpen(true)}
+							// Back in the field before the blur's close fires: keep the list.
+							onFocus={() => window.clearTimeout(blurCloseTimer.current)}
 							onBlur={() => {
 								window.clearTimeout(blurCloseTimer.current);
 								blurCloseTimer.current = window.setTimeout(() => setOpen(false), 120);
-								commitTyped();
+								if (commitOnBlur) commitTyped();
 							}}
 							onKeyDown={onKeyDown}
 							placeholder={value.length === 0 ? placeholder : ""}
@@ -367,7 +375,7 @@ export function PeopleField({
 									aria-selected={index === highlight}
 									aria-disabled={option.disabled || undefined}
 									className={cn(
-										"flex min-h-8 cursor-default items-center gap-2.5 rounded-md px-2 py-1.5 text-control",
+										"flex min-h-8 items-center gap-2.5 rounded-md px-2 py-1.5 text-control",
 										option.disabled ? "text-muted-foreground" : "text-foreground",
 										index === highlight && !option.disabled ? "bg-foreground/10" : "",
 									)}
@@ -406,7 +414,7 @@ export function PeopleField({
 										</>
 									) : (
 										<>
-											<Plus className="size-icon-md text-muted-foreground" aria-hidden="true" />
+											<Plus className="size-icon-sm text-muted-foreground" aria-hidden="true" />
 											<span className="text-muted-foreground">{t("teams.field.newTeam")}</span>
 										</>
 									)}

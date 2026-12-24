@@ -153,6 +153,15 @@ func parseProviderSnapshot(raw []byte, piRules bool) ports.AgentModelCatalog {
 }
 
 func parseProviderModelRecords(raw []byte, provider string, piRules bool) []ports.AgentModelInfo {
+	return parseModelRecordsWithEfforts(raw, provider, func(r map[string]any) []string {
+		return piThinkingLevels(r, piRules)
+	})
+}
+
+// parseModelRecordsWithEfforts is the shared record parser for all provider
+// catalogs. effortFn extracts effort levels from a raw record; callers supply
+// their own function so Pi/OpenCode rules and OMP rules stay independent.
+func parseModelRecordsWithEfforts(raw []byte, provider string, effortFn func(map[string]any) []string) []ports.AgentModelInfo {
 	var records []map[string]any
 	if json.Unmarshal(raw, &records) != nil {
 		var keyed map[string]map[string]any
@@ -189,7 +198,7 @@ func parseProviderModelRecords(raw []byte, provider string, piRules bool) []port
 		}
 		// These native catalogs store unqualified model IDs, including org/model.
 		models = append(models, ports.AgentModelInfo{ID: modelProvider + "/" + id, Label: label, Provider: modelProvider,
-			ContextWindow: catalogContextWindow(record), Inputs: catalogInputs(record), Efforts: piThinkingLevels(record, piRules)})
+			ContextWindow: catalogContextWindow(record), Inputs: catalogInputs(record), Efforts: effortFn(record)})
 	}
 	return models
 }
@@ -239,12 +248,60 @@ func ompProviderCatalog(ctx context.Context, path string) ports.AgentModelCatalo
 		}
 		// Cache keys can include account-specific suffixes: trust model.provider,
 		// never expose the cache key as a provider or infer it from a selector.
-		result.Models = append(result.Models, parseProviderModelRecords(raw, "", false)...)
+		result.Models = append(result.Models, parseOMPModelRecords(raw)...)
 	}
 	if rows.Err() != nil {
 		return ports.AgentModelCatalog{}
 	}
 	return result
+}
+
+// parseOMPModelRecords parses OMP's models.db rows using ompRecordEfforts for
+// thinking levels, keeping it separate from the Pi/OpenCode path so changes to
+// piThinkingLevels do not affect OMP and vice versa.
+func parseOMPModelRecords(raw []byte) []ports.AgentModelInfo {
+	// OMP records carry their own provider field (not a catalog key), so pass ""
+	// as the provider and let parseModelRecordsWithEfforts fall back to the
+	// record's own provider field. Use ompRecordEfforts, not piThinkingLevels,
+	// so changes to Pi's level logic never affect OMP.
+	return parseModelRecordsWithEfforts(raw, "", ompRecordEfforts)
+}
+
+// ompRecordEfforts extracts thinking effort levels from an OMP model record.
+// It reads the thinking.efforts list that OMP writes for all reasoning-capable
+// models (not just Anthropic adaptive ones). When thinking.efforts is present
+// it is used as-is — even if it filters to nothing — so the caller never falls
+// back to Pi's minimal–high defaults for OMP records. Records without
+// thinking.efforts return nil (no known levels).
+func ompRecordEfforts(record map[string]any) []string {
+	if reasoning, _ := record["reasoning"].(bool); !reasoning {
+		return nil
+	}
+	// Use the thinking.efforts list OMP writes for reasoning models, e.g.:
+	//   "thinking":{"efforts":["low","medium","high","xhigh","max"]}
+	if thinkingObj, ok := record["thinking"].(map[string]any); ok {
+		if rawEfforts, ok := thinkingObj["efforts"].([]any); ok {
+			efforts := make([]string, 0, len(rawEfforts))
+			seen := make(map[string]bool, len(rawEfforts))
+			for _, v := range rawEfforts {
+				if s, ok := v.(string); ok {
+					switch s {
+					case "minimal", "low", "medium", "high", "xhigh", "max":
+						if !seen[s] {
+							efforts = append(efforts, s)
+							seen[s] = true
+						}
+					}
+				}
+			}
+			// Return even if empty: thinking.efforts present means OMP chose to
+			// advertise no supported levels, not that we should invent them.
+			return efforts
+		}
+	}
+	// No thinking.efforts: no known levels. Return nil so the picker offers
+	// nothing rather than inventing levels OMP may not support.
+	return nil
 }
 
 // Resolve Pi's own installed dependency, never a package from the repository or
@@ -303,16 +360,41 @@ func piInstalledModels(ctx context.Context, binary, workingDir string, env map[s
 }
 
 func providerCatalogFingerprint(agentID string, env map[string]string) string {
-	var paths []string
+	var paths, modelConfigs []string
 	switch agentID {
 	case "opencode", "kilocode", "mimo-code":
 		paths = []string{providerCachePath(agentID, env)}
+		if home := catalogHome(env); agentID == "kilocode" && home != "" {
+			// Project files are per-session worktree content (see repoMayHoldConfig).
+			dirs := []string{filepath.Join(xdgDir(home, env, "XDG_CONFIG_HOME", ".config"), "kilo"), filepath.Join(home, ".kilo"), filepath.Join(home, ".kilocode"), envValue(env, "KILO_CONFIG_DIR")}
+			modelConfigs = []string{filepath.Join(dirs[0], "config.json"), envValue(env, "KILO_CONFIG")}
+			for _, dir := range dirs {
+				for _, name := range []string{"kilo.jsonc", "kilo.json", "opencode.jsonc", "opencode.json"} {
+					if dir != "" {
+						modelConfigs = append(modelConfigs, filepath.Join(dir, name))
+					}
+				}
+			}
+		}
 	case "pi", "kimchi":
 		dir := piCatalogDir(agentID, env)
 		paths = []string{filepath.Join(dir, "models-store.json"), filepath.Join(dir, "models.json")}
 	case "omp":
-		path := filepath.Join(piCatalogDir(agentID, env), "models.db")
+		dir := piCatalogDir(agentID, env)
+		path := filepath.Join(dir, "models.db")
 		paths = []string{path, path + "-wal"}
+		// OMP migrates a legacy models.json when neither YAML file exists.
+		modelConfigs = []string{filepath.Join(dir, "models.yml"), filepath.Join(dir, "models.yaml"), filepath.Join(dir, "models.json")}
+	}
+	var existing []string
+	for _, path := range modelConfigs {
+		if info, err := os.Stat(path); path != "" && err == nil && info.Mode().IsRegular() {
+			existing = append(existing, path)
+		}
+	}
+	var models string
+	if len(existing) > 0 {
+		models = ";models=" + fingerprintConfigPaths(existing)
 	}
 	if agentID == "pi" || agentID == "kimchi" {
 		// Pi and Kimchi rewrite these files with the same contents on every
@@ -325,7 +407,7 @@ func providerCatalogFingerprint(agentID string, env map[string]string) string {
 			_, _ = fmt.Fprintf(&stamp, ";%s:%d:%d", path, info.Size(), info.ModTime().UnixNano())
 		}
 	}
-	return stamp.String()
+	return stamp.String() + models
 }
 
 // Preserve explicit JSON provider containers even when their model array is empty.

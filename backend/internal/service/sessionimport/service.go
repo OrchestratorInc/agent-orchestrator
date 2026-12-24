@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -17,7 +16,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"golang.org/x/sync/errgroup"
+
+	kimiadapter "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kimi"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -103,6 +106,37 @@ type Service struct {
 	selections   map[string]selection
 	cache        map[string]parsed
 	now          func() time.Time
+	// importVersion reports whether harness's installed CLI can prepare a new
+	// import; nil skips the check. It is late-bound by the daemon.
+	importVersion func(context.Context, domain.AgentHarness) error
+	// checkTranscript reports whether harness's CLI would load a transcript; nil
+	// skips the check. It is late-bound by the daemon.
+	checkTranscript TranscriptCheck
+}
+
+// TranscriptCheck refuses a transcript that harness's CLI would not load.
+type TranscriptCheck func(ctx context.Context, harness domain.AgentHarness, root, path, nativeID string) error
+
+// SetImportVersionCheck late-binds the installed-CLI version gate for import.
+func (s *Service) SetImportVersionCheck(check func(context.Context, domain.AgentHarness) error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.importVersion = check
+}
+
+// SetTranscriptCheck late-binds the adapters' own transcript validation.
+func (s *Service) SetTranscriptCheck(check TranscriptCheck) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.checkTranscript = check
+}
+
+func (s *Service) readChecked(ctx context.Context, harness domain.AgentHarness, root string, projects []string, paths ...string) (transcript, error) {
+	t, err := readTranscriptForProjects(ctx, harness, root, projects, paths...)
+	if err == nil && s.checkTranscript != nil {
+		err = s.checkTranscript(ctx, harness, t.root, t.path, t.nativeID)
+	}
+	return t, err
 }
 
 // New uses the same provider homes as ordinary native AO launches. AO's own
@@ -290,7 +324,7 @@ func (s *Service) destinations(ctx context.Context) (*destinations, error) {
 			return nil, err
 		}
 		for _, repo := range repos {
-			addRoot(project.ID, filepath.Join(project.Path, filepath.FromSlash(repo.RelativePath)))
+			addRoot(project.ID, repo.SourcePathUnder(project.Path))
 		}
 	}
 	return d, nil
@@ -596,7 +630,7 @@ func (s *Service) Scan(ctx context.Context) (Preview, error) {
 				continue
 			}
 			group.Go(func() error {
-				source, err := readTranscriptForProjects(groupCtx, harness, file.root, projects, file.paths...)
+				source, err := s.readChecked(groupCtx, harness, file.root, projects, file.paths...)
 				if ctxErr := groupCtx.Err(); ctxErr != nil {
 					return ctxErr
 				}
@@ -673,18 +707,41 @@ func (s *Service) Scan(ctx context.Context) (Preview, error) {
 // RefreshArchive rereads an imported conversation just before its first open,
 // so turns added in another app since the import stay in the visible history.
 // Once native preparation is checkpointed, retain the matching archive on
-// retries: later source turns need not exist in the pinned native copy.
+// retries: later source turns need not exist in the pinned native copy. Kilo
+// and CodeWhale refresh their verified prepared copies until adoption.
 func (s *Service) RefreshArchive(ctx context.Context, rec domain.SessionRecord) error {
 	source := rec.Metadata.ImportSource
-	if source == nil || source.Adopted || source.ResumeNativeID != "" || source.ResumeCwd != "" {
+	if source == nil || source.Adopted {
 		return nil
+	}
+	preparedKilo := rec.Harness == domain.HarnessKilocode && source.ResumeNativeID != ""
+	preparedCodewhale := rec.Harness == domain.HarnessCodewhale && source.ResumeNativeID != ""
+	preparedNative := preparedKilo || preparedCodewhale
+	if !preparedNative && (source.ResumeNativeID != "" || source.ResumeCwd != "") {
+		return nil
+	}
+	root, nativeID, cwd := source.ConfigDir, source.NativeID, source.CWD
+	paths := []string{rec.Metadata.NativeTranscriptPath}
+	if preparedNative {
+		if source.ResumeConfigDir == "" || source.ResumeCwd == "" {
+			return errors.New("prepared native history has an incomplete binding")
+		}
+		root, nativeID, cwd = source.ResumeConfigDir, source.ResumeNativeID, source.ResumeCwd
+		if preparedKilo {
+			// Kilo's reader takes the row ID, not its db/id locator path.
+			paths = []string{nativeID}
+		} else {
+			if source.ResumeTranscriptPath == "" {
+				return errors.New("prepared CodeWhale history has no snapshot path")
+			}
+			paths = []string{source.ResumeTranscriptPath}
+		}
 	}
 	dests, err := s.destinations(ctx)
 	if err != nil {
 		return err
 	}
 	projects := s.registeredDiscoveryRoots(dests)
-	paths := []string{rec.Metadata.NativeTranscriptPath}
 	if rec.Harness == domain.HarnessCodex {
 		// Long Codex threads continue in later segment files.
 		segments, err := codexThreadSegments(ctx, source.ConfigDir, source.NativeID)
@@ -695,15 +752,18 @@ func (s *Service) RefreshArchive(ctx context.Context, rec domain.SessionRecord) 
 			paths = segments
 		}
 	}
-	fresh, err := readTranscriptForProjects(ctx, rec.Harness, source.ConfigDir, projects, paths...)
+	fresh, err := s.readChecked(ctx, rec.Harness, root, projects, paths...)
 	if err != nil {
 		return err
 	}
-	if fresh.nativeID != source.NativeID {
+	if fresh.nativeID != nativeID {
 		return errors.New("the source no longer holds this conversation")
 	}
+	if preparedNative && canonical(fresh.cwd) != canonical(cwd) {
+		return errors.New("prepared native history no longer matches its workspace")
+	}
 	if len(fresh.messages) == 0 {
-		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI && fresh.cwd == source.CWD {
+		if !preparedNative && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI && fresh.cwd == cwd {
 			return nil // A native server-side conversation need not expose a transcript.
 		}
 		return errors.New("the source no longer holds readable conversation history")
@@ -712,7 +772,7 @@ func (s *Service) RefreshArchive(ctx context.Context, rec domain.SessionRecord) 
 }
 
 // importOne registers one selected conversation from its fresh read. s.mu is held.
-func (s *Service) importOne(ctx context.Context, dests *destinations, id string, source transcript, readErr error) Result {
+func (s *Service) importOne(ctx context.Context, dests *destinations, id string, source transcript, readErr error, versions map[domain.AgentHarness]error) Result {
 	result := Result{ID: id, Status: "failed"}
 	// Out of time: report every row, so the dialog shows what was created.
 	if ctx.Err() != nil {
@@ -737,6 +797,25 @@ func (s *Service) importOne(ctx context.Context, dests *destinations, id string,
 		result.Error = "The source or project changed. Scan again before importing."
 		return result
 	}
+	// A pinned native CLI must be the verified version now; otherwise the
+	// import would be created and then fail on first open.
+	if s.importVersion != nil {
+		err, checked := versions[source.harness]
+		if !checked {
+			err = s.importVersion(ctx, source.harness)
+			versions[source.harness] = err
+		}
+		if err != nil {
+			result.Error = err.Error()
+			return result
+		}
+	}
+	if source.harness == domain.HarnessKimi {
+		if err := kimiadapter.CheckImportedOAuth(ctx, source.root, source.model); err != nil {
+			result.Error = err.Error()
+			return result
+		}
+	}
 	adopt := harnessImporters[source.harness].adopt
 	if adopt != nil {
 		written, err := adopt(ctx, source)
@@ -754,7 +833,7 @@ func (s *Service) importOne(ctx context.Context, dests *destinations, id string,
 	if harnessImporters[source.harness].mode == domain.SessionModeTUI {
 		mode = domain.SessionModeTUI
 	}
-	rec := domain.SessionRecord{ProjectID: project, Kind: domain.KindWorker, Harness: source.harness, Mode: mode, DisplayName: item.candidate.Title, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: source.last}, CreatedAt: now, UpdatedAt: source.last, ProvisionState: domain.SessionProvisionReady}
+	rec := domain.SessionRecord{ProjectID: project, Kind: domain.KindWorker, Harness: source.harness, Mode: mode, DisplayName: item.candidate.Title, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: source.last}, CreatedAt: now, UpdatedAt: source.last, ProvisionState: domain.SessionProvisionReady, StartedByUser: true}
 	rec.Metadata = domain.SessionMetadata{ProviderConversationID: source.nativeID, AgentSessionID: source.nativeID, NativeTranscriptPath: source.path, ImportSource: &domain.SessionImportSource{NativeID: source.nativeID, ConfigDir: source.root, CWD: source.cwd, Fingerprint: item.source.fingerprint}}
 	created, fresh, createErr := s.store.CreateImportedSession(ctx, rec, source.messages)
 	if createErr != nil {
@@ -786,6 +865,7 @@ func (s *Service) Import(ctx context.Context, ids []string) ([]Result, error) {
 		return nil, err
 	}
 	results := make([]Result, 0, len(ids))
+	versions := map[domain.AgentHarness]error{}
 	// Histories are read in parallel, as Scan reads them, a batch at a time so
 	// only one batch of full histories is held; each batch then registers in
 	// order.
@@ -806,13 +886,13 @@ func (s *Service) Import(ctx context.Context, ids []string) ([]Result, error) {
 			}
 			group.Go(func() error {
 				// The fresh read is what gets stored, so ordinary growth since the scan is fine.
-				reads[i].source, reads[i].err = readTranscriptForProjects(ctx, item.source.harness, item.source.root, projects, item.source.paths...)
+				reads[i].source, reads[i].err = s.readChecked(ctx, item.source.harness, item.source.root, projects, item.source.paths...)
 				return nil
 			})
 		}
 		_ = group.Wait()
 		for i, id := range chunk {
-			results = append(results, s.importOne(ctx, dests, id, reads[i].source, reads[i].err))
+			results = append(results, s.importOne(ctx, dests, id, reads[i].source, reads[i].err, versions))
 		}
 	}
 	return results, nil

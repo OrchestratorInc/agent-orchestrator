@@ -52,7 +52,7 @@ export function TurnWorkSummary({
 		>
 			<AccordionItem value="worked" className="border-0">
 				<AccordionTrigger
-					className="chat-worked-trigger h-7 select-none gap-1 px-1 py-0 text-sm font-normal text-muted-foreground hover:text-foreground"
+					className="h-7 select-none gap-1 px-1 py-0 text-sm font-normal text-muted-foreground hover:text-foreground"
 					headerClassName="hover:bg-transparent data-[state=open]:bg-transparent"
 					trailing={null}
 				>
@@ -60,7 +60,7 @@ export function TurnWorkSummary({
 						{label}
 						<ChevronRight
 							aria-hidden="true"
-							className="size-3.5 shrink-0 transition-transform duration-200 group-data-[state=open]/row:rotate-90"
+							className="size-icon-sm shrink-0 transition-transform duration-moderate group-data-[state=open]/row:rotate-90"
 						/>
 					</span>
 				</AccordionTrigger>

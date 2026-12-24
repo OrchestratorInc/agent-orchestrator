@@ -222,7 +222,7 @@ func TestCommandCodeNativeHistoryRequiresCompleteActiveAncestry(t *testing.T) {
 			root := filepath.Join(SessionHomeDir(data, "imported"), ".commandcode")
 			path := filepath.Join(root, "projects", bucket, id+".jsonl")
 			writeHomeFile(t, path, []byte(commandImportHeader(t, id)+tc.entries))
-			if err := ValidateNativeImport(context.Background(), root, path, id); (err == nil) != tc.valid {
+			if err := New().CheckImportTranscript(context.Background(), root, path, id); (err == nil) != tc.valid {
 				t.Fatalf("import valid=%v: %v", tc.valid, err)
 			}
 			if err := verifyImportedCommandResume(context.Background(), data, "imported", cwd, id); (err == nil) != tc.valid {

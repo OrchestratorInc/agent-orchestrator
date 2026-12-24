@@ -11,6 +11,7 @@ import { agentReadinessQueryKey, useAgentReadinessQuery, type AgentReadiness } f
 import type { TerminalSessionState } from "../../hooks/useTerminalSession";
 import { agentReadiness } from "../../test/agent-readiness-fixtures";
 import { useUiStore } from "../../stores/ui-store";
+import { harnessAutoUpdateStorageKey, useHarnessAutoUpdateStore } from "../../stores/harness-auto-update-store";
 import { TooltipProvider } from "../ui/tooltip";
 import { HarnessSettingsSection } from "./HarnessSettingsSection";
 
@@ -503,6 +504,30 @@ describe("HarnessSettingsSection", () => {
 		expect(await within(page).findByRole("region", { name: "Sign in to Codex" })).toBeVisible();
 	});
 
+	it("turns automatic agent updates on and off from the toolbar, and remembers the choice", async () => {
+		useHarnessAutoUpdateStore.setState({ enabled: false });
+		renderSection();
+		const toggle = await screen.findByRole("switch", { name: "Update agents automatically" });
+		expect(toggle.closest("label")?.parentElement).toContainElement(screen.getByRole("textbox", { name: "Search agents" }));
+		expect(toggle).not.toBeChecked();
+		await userEvent.click(toggle);
+		expect(toggle).toBeChecked();
+		expect(useHarnessAutoUpdateStore.getState().enabled).toBe(true);
+		expect(localStorage.getItem(harnessAutoUpdateStorageKey)).toBe("true");
+		await userEvent.click(toggle);
+		expect(useHarnessAutoUpdateStore.getState().enabled).toBe(false);
+	});
+
+	it("updates agents automatically until the user turns it off", async () => {
+		localStorage.removeItem(harnessAutoUpdateStorageKey);
+		vi.resetModules();
+		expect((await import("../../stores/harness-auto-update-store")).useHarnessAutoUpdateStore.getState().enabled).toBe(true);
+		localStorage.setItem(harnessAutoUpdateStorageKey, "false");
+		vi.resetModules();
+		expect((await import("../../stores/harness-auto-update-store")).useHarnessAutoUpdateStore.getState().enabled).toBe(false);
+		localStorage.removeItem(harnessAutoUpdateStorageKey);
+	});
+
 	it("lists names with a status and update mark, then opens one harness page with its actions", async () => {
 		mockInstalledOperations("npm");
 		renderSection();
@@ -518,7 +543,7 @@ describe("HarnessSettingsSection", () => {
 		listRow.focus();
 		await userEvent.keyboard("{Enter}");
 		const page = await findAgentRow("codex");
-		expect(screen.queryByRole("textbox", { name: "Search harnesses" })).toBeNull();
+		expect(screen.queryByRole("textbox", { name: "Search agents" })).toBeNull();
 		expect(within(page).getByRole("tab", { name: "Account" })).toHaveAttribute("aria-selected", "true");
 		expect(within(page).getByRole("button", { name: "Update" })).toBeEnabled();
 		expect(within(page).getByText("Installed version")).toBeInTheDocument();
@@ -528,7 +553,7 @@ describe("HarnessSettingsSection", () => {
 		expect(within(page).queryByRole("button", { name: "Refresh login" })).toBeNull();
 		backToList();
 		expect(await findListRow("claude-code")).toBeInTheDocument();
-		expect(screen.getByRole("textbox", { name: "Search harnesses" })).toBeInTheDocument();
+		expect(screen.getByRole("textbox", { name: "Search agents" })).toBeInTheDocument();
 	});
 
 	it("lists model metadata without a manual refresh button", async () => {
@@ -562,7 +587,8 @@ describe("HarnessSettingsSection", () => {
 		const unreported = within(list).getByText("gpt-5.3-mini").closest("li") as HTMLElement;
 		expect(within(unreported).queryByText(/Context|Inputs|Unknown/)).toBeNull();
 		expect(within(page).queryByText("Defaults for new sessions")).toBeNull();
-		expect(within(page).queryByRole("button", { name: "Default model" })).toBeNull();
+		// The model new Codex sessions start on, when neither the task nor the project names one.
+		expect(within(page).getByRole("button", { name: "Default model" })).toBeInTheDocument();
 		expect(within(page).queryByRole("button", { name: "Save defaults" })).toBeNull();
 		expect(within(list).getByText("Context (tokens): 200,000")).toBeInTheDocument();
 		expect(within(page).queryByRole("button", { name: /Refresh/ })).toBeNull();
@@ -610,20 +636,20 @@ describe("HarnessSettingsSection", () => {
 
 	it("shows cached models at once and picks up the background refresh", async () => {
 		mockInstalledOperations("npm");
-		let reads = 0;
+		let refreshed = false;
 		const get = vi.mocked(apiClient.GET).getMockImplementation()!;
 		vi.mocked(apiClient.GET).mockImplementation(async (path, options) => {
 			if (path !== "/api/v1/agents/{agent}/models") return (get as (path: string, options: unknown) => Promise<never>)(path, options);
-			reads += 1;
 			// The daemon serves its cache while it refreshes, then the new catalog.
-			return { data: reads === 1
+			return { data: !refreshed
 				? { agentId: "codex", refreshState: "refreshing", models: [{ id: "gpt-cached", label: "GPT Cached", isDefault: true }] }
 				: { agentId: "codex", models: [{ id: "gpt-fresh", label: "GPT Fresh", isDefault: true }] } } as never;
 		});
 		renderSection();
 		const page = await findAgentRow("codex");
 		await userEvent.click(within(page).getByRole("tab", { name: "Models" }));
-		expect(await within(page).findByText("GPT Cached")).toBeInTheDocument();
+		expect((await within(page).findAllByText("GPT Cached")).length).toBeGreaterThan(0);
+		refreshed = true;
 		expect(within(page).queryByText("Loading models…")).toBeNull();
 		expect(await within(page).findByText("GPT Fresh", undefined, { timeout: 6_000 })).toBeInTheDocument();
 	}, 15_000);
@@ -711,6 +737,44 @@ describe("HarnessSettingsSection", () => {
 		await within(page).findByRole("list", { name: "Available models" });
 		return page;
 	}
+
+	function mockDefaultModel(defaultModel: string, defaultEffort = "") {
+		const patch = mockModelSwitches([]);
+		const get = vi.mocked(apiClient.GET).getMockImplementation()!;
+		vi.mocked(apiClient.GET).mockImplementation(async (path, options) => path === "/api/v1/settings"
+			? { data: { harnessDefaults: { codex: { defaultModel, defaultEffort } } } } as never
+			: (get as (path: string, options: unknown) => Promise<never>)(path, options));
+		return patch;
+	}
+
+	it("saves the model new sessions start on without touching the offered models", async () => {
+		const patch = mockDefaultModel("");
+		const page = await openModels();
+		await userEvent.click(within(page).getByRole("button", { name: "Default model" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: /GPT B/ }));
+		await waitFor(() => expect(patch).toHaveBeenLastCalledWith("/api/v1/settings/harness-defaults/{agent}",
+			{ params: { path: { agent: "codex" } }, body: { defaultModel: "gpt-b", defaultEffort: "" } }));
+	});
+
+	it("drops a saved effort the newly picked default model does not offer", async () => {
+		const patch = mockDefaultModel("gpt-a", "xhigh");
+		const page = await openModels();
+		await userEvent.click(within(page).getByRole("button", { name: "Default model" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: /GPT B/ }));
+		await waitFor(() => expect(patch).toHaveBeenCalledWith("/api/v1/settings/harness-defaults/{agent}",
+			{ params: { path: { agent: "codex" } }, body: { defaultModel: "gpt-b", defaultEffort: "" } }));
+		expect(patch).not.toHaveBeenCalledWith("/api/v1/settings/harness-defaults/{agent}",
+			{ params: { path: { agent: "codex" } }, body: { defaultModel: "gpt-b", defaultEffort: "xhigh" } });
+	});
+
+	it("marks a saved default model the catalog no longer lists", async () => {
+		mockDefaultModel("gpt-gone");
+		const page = await openModels();
+		const trigger = within(page).getByRole("button", { name: "Default model" });
+		await waitFor(() => expect(trigger).toHaveTextContent("gpt-gone"));
+		await userEvent.click(trigger);
+		expect(await screen.findByText("Codex doesn't list it · new sessions start on its default model")).toBeInTheDocument();
+	});
 
 	it("shows every model in pickers until one is switched off", async () => {
 		const patch = mockModelSwitches([]);
@@ -860,6 +924,32 @@ describe("HarnessSettingsSection", () => {
 		expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining("Latest version: 1.3.0"));
 	});
 
+	it("opens a failed update without a job of its own in the Account tab's update diagnostics", async () => {
+		mockInstalledOperations("npm");
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<TooltipProvider>
+					<HarnessSettingsSection focusAgentId="codex" showDiagnostics={{ error: "npm ERR! EACCES" }} />
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		const page = await waitFor(() => {
+			const detail = document.querySelector<HTMLElement>('div[data-agent="codex"]');
+			if (!detail) throw new Error("harness page codex has not opened");
+			return detail;
+		});
+		await waitFor(() => expect(within(page).getByRole("tab", { name: "Account" })).toHaveAttribute("aria-selected", "true"));
+		const diagnostics = await waitFor(() => {
+			const panel = page.querySelector<HTMLElement>("[data-harness-diagnostics]");
+			if (!panel) throw new Error("update diagnostics are not open");
+			return panel;
+		});
+		expect(within(diagnostics).getByText("npm ERR! EACCES")).toBeInTheDocument();
+		expect(within(page).getByRole("button", { name: "Hide diagnostics" })).toHaveAttribute("aria-expanded", "true");
+		await userEvent.click(within(diagnostics).getByRole("button", { name: "Copy diagnostics" }));
+		await waitFor(() => expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining("Codex update diagnostics\nError: npm ERR! EACCES")));
+	});
+
 	it("keeps auth attempt details in the report instead of the Health UI", async () => {
 		const readiness = readyCatalog();
 		Object.assign(readiness.agents[1].authentication, {
@@ -871,6 +961,9 @@ describe("HarnessSettingsSection", () => {
 		renderSection();
 		const page = await findAgentRow("codex");
 		await userEvent.click(within(page).getByRole("tab", { name: "Health" }));
+		expect(within(page).getByText("Sign-in check timed out")).toBeInTheDocument();
+		expect(within(page).getByText(/does not mean you are signed out/)).toBeInTheDocument();
+		expect(within(page).getByText("Last attempted")).toBeInTheDocument();
 		expect(within(page).queryByText("Authentication check timed out.")).toBeNull();
 		expect(within(page).queryByText("Last completed auth check")).toBeNull();
 		expect(within(page).queryByText("Latest auth attempt")).toBeNull();
@@ -1219,7 +1312,7 @@ describe("HarnessSettingsSection", () => {
 			await waitFor(() => expect(first).toHaveAttribute("aria-current", "true"));
 			expect(document.querySelector('div[data-agent="claude-code"]')).not.toBeNull();
 			expect(screen.queryByRole("button", { name: "All harnesses" })).toBeNull();
-			expect(screen.getByRole("textbox", { name: "Search harnesses" })).toBeInTheDocument();
+			expect(screen.getByRole("textbox", { name: "Search agents" })).toBeInTheDocument();
 			await userEvent.click(await findListRow("codex"));
 			const page = await waitFor(() => document.querySelector<HTMLElement>('div[data-agent="codex"]')!);
 			expect(await within(page).findByRole("button", { name: "Update" })).toBeEnabled();
@@ -1252,7 +1345,7 @@ describe("HarnessSettingsSection", () => {
 			const body = screen.getByTestId("settings-body");
 			const row = await findListRow("codex");
 			// A search that matches nothing leaves no harness open beside the list.
-			await userEvent.type(screen.getByRole("textbox", { name: "Search harnesses" }), "no-such-harness");
+			await userEvent.type(screen.getByRole("textbox", { name: "Search agents" }), "no-such-harness");
 			await waitFor(() => expect(screen.queryByRole("button", { name: /codex/i })).toBeNull());
 			expect(document.querySelector("[data-harness-detail]")).not.toBeNull();
 			expect(row.isConnected).toBe(false);
@@ -1429,7 +1522,7 @@ describe("HarnessSettingsSection", () => {
 		});
 		renderSection();
 		await userEvent.click(await within(await findAgentRow("codex")).findByRole("button", { name: "Update" }));
-		await waitFor(() => expect(screen.queryByRole("button", { name: "Updating…" })).toBeNull());
+		await waitFor(() => expect(screen.queryByRole("button", { name: "Updating", busy: true })).toBeNull());
 		expect(apiClient.GET).toHaveBeenCalledWith("/api/v1/agents/{agent}/update-advisory", { params: { path: { agent: "codex" }, query: { refresh: true } } });
 		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/install", expect.anything());
 	});
@@ -1470,7 +1563,7 @@ describe("HarnessSettingsSection", () => {
 		await userEvent.click(await within(row).findByRole("button", { name: "Update" }));
 		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/install", { params: { path: { agent: "codex" } }, body: { method: "npm", operation: "update", expectedVersion: "1.3.0" } });
 		expect(within(row).getByRole("status")).toHaveTextContent("Updating");
-		expect(within(row).getByRole("button", { name: "Updating…" })).toBeDisabled();
+		expect(within(row).getByRole("button", { name: "Updating", busy: true })).toBeDisabled();
 		expect(within(row).queryByRole("button", { name: "Show diagnostics" })).toBeNull();
 		backToList();
 		expect(within(await findListRow("codex")).getByRole("status")).toHaveTextContent("Updating…");
@@ -1690,7 +1783,7 @@ describe("HarnessSettingsSection", () => {
 		try {
 			renderSection();
 			await within(await findListRow("codex")).findByRole("img", { name: "v1.3.0 available" });
-			await userEvent.click(screen.getByRole("button", { name: "Host" }));
+			await userEvent.click(screen.getByRole("button", { name: "Runs on" }));
 			await userEvent.click(screen.getByRole("menuitem", { name: "remote-1" }));
 			await waitFor(() => expect(within(document.querySelector<HTMLElement>('button[data-agent="codex"]')!).getByRole("img", { name: "v9.5.0 available" })).toBeInTheDocument());
 			const row = await findAgentRow("codex");
@@ -1714,7 +1807,7 @@ describe("HarnessSettingsSection", () => {
 		renderSection();
 
 		const claudeRow = await findListRow("claude-code");
-		expect(screen.getByRole("radio", { name: "Local" })).toHaveAttribute("aria-checked", "true");
+		expect(screen.getByRole("button", { name: "Runs on" })).toHaveTextContent("This computer");
 		expect(screen.queryByRole("button", { name: "Login" })).toBeNull();
 		expect(within(claudeRow).queryByText(/Cloud/)).toBeNull();
 		expect(screen.getByText("Goose")).toBeInTheDocument();
@@ -1728,27 +1821,53 @@ describe("HarnessSettingsSection", () => {
 		renderSection();
 		await screen.findByText("Goose");
 
-		await user.click(screen.getByRole("radio", { name: "Cloud" }));
-		// Only cloud-supported harnesses, with no local install or login controls.
+		await user.click(screen.getByRole("button", { name: "Runs on" }));
+		await user.click(screen.getByRole("menuitem", { name: "Cloud" }));
+		// Only cloud-supported harnesses, listed like the local view.
 		expect(screen.queryByText("Goose")).toBeNull();
-		const claudeRow = screen.getByText("Claude Code").closest('[data-agent="claude-code"]') as HTMLElement;
-		expect(within(claudeRow).getByText("Not connected")).toBeInTheDocument();
-		// A disclosure and one cloud login action; no local install controls.
-		expect(within(claudeRow).getAllByRole("button")).toHaveLength(2);
-		expect(within(claudeRow).getByText("API version not reported")).toBeInTheDocument();
-		await user.click(within(claudeRow).getByRole("button", { name: "Login" }));
-		expect(within(claudeRow).getByTestId("cloud-harness-login")).toBeInTheDocument();
-		expect(within(claudeRow).queryByRole("button", { name: "Login" })).toBeNull();
-		await user.click(within(claudeRow).getByRole("button", { name: "Cancel" }));
-		expect(within(claudeRow).queryByTestId("cloud-harness-login")).toBeNull();
+		const claudeListRow = await findListRow("claude-code");
+		expect(within(claudeListRow).getByText("Not connected")).toBeInTheDocument();
+		expect(within(claudeListRow).queryByRole("button", { name: "Login" })).toBeNull();
 
-		const codexRow = screen.getByText("Codex").closest('[data-agent="codex"]') as HTMLElement;
-		expect(within(codexRow).getByText("Connected")).toBeInTheDocument();
-		expect(within(codexRow).queryByRole("button", { name: "Install" })).toBeNull();
-		expect(within(codexRow).queryByRole("button", { name: "Refresh login" })).toBeNull();
-		await user.click(within(codexRow).getByRole("button", { name: "Expand Codex options" }));
-		await user.click(within(codexRow).getByRole("button", { name: "Refresh login" }));
-		expect(within(codexRow).getByRole("button", { name: "Log in with ChatGPT" })).toBeInTheDocument();
+		// Its page has only Account and Models tabs, and no local install controls.
+		const claudePage = await findAgentRow("claude-code");
+		expect(within(claudePage).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Account", "Models"]);
+		expect(within(claudePage).queryByRole("button", { name: "Install" })).toBeNull();
+		expect(within(claudePage).getByText("Not connected")).toBeInTheDocument();
+		// The version sits in its own Installation card, as on the local Account tab.
+		expect(within(claudePage).getByRole("heading", { name: "Installation" })).toBeInTheDocument();
+		expect(within(claudePage).getByText("Installed version")).toBeInTheDocument();
+		expect(within(claudePage).getByText("Version unavailable")).toBeInTheDocument();
+		await user.click(within(claudePage).getByRole("button", { name: "Login" }));
+		expect(within(claudePage).getByTestId("cloud-harness-login")).toBeInTheDocument();
+		expect(within(claudePage).queryByRole("button", { name: "Login" })).toBeNull();
+		await user.click(within(claudePage).getByRole("button", { name: "Cancel" }));
+		expect(within(claudePage).queryByTestId("cloud-harness-login")).toBeNull();
+
+		const codexPage = await findAgentRow("codex");
+		expect(within(codexPage).getByText("Connected")).toBeInTheDocument();
+		expect(within(codexPage).queryByRole("button", { name: "Login" })).toBeNull();
+		await user.click(within(codexPage).getByRole("button", { name: "Log in again" }));
+		expect(within(codexPage).getByRole("button", { name: "Log in with ChatGPT" })).toBeInTheDocument();
+	});
+
+	it("switches between this computer and Cloud from the one Runs on menu", async () => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.org = { id: "org-1" };
+		const onViewChange = vi.fn();
+		const user = userEvent.setup();
+		render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TooltipProvider><HarnessSettingsSection onViewChange={onViewChange} /></TooltipProvider></QueryClientProvider>);
+		await screen.findByText("Goose");
+
+		await user.click(screen.getByRole("button", { name: "Runs on" }));
+		await user.click(screen.getByRole("menuitem", { name: "Cloud" }));
+		await waitFor(() => expect(screen.queryByText("Goose")).toBeNull());
+		expect(screen.getByRole("button", { name: "Runs on" })).toHaveTextContent("Cloud");
+
+		await user.click(screen.getByRole("button", { name: "Runs on" }));
+		await user.click(screen.getByRole("menuitem", { name: "This computer" }));
+		expect(await screen.findByText("Goose")).toBeInTheDocument();
+		expect(onViewChange.mock.calls).toEqual([["cloud"], ["local"]]);
 	});
 
 	it("reads a harness as connected only from its valid default connection", async () => {
@@ -1763,10 +1882,8 @@ describe("HarnessSettingsSection", () => {
 		];
 		renderSection(undefined, undefined, "cloud");
 
-		const codexRow = await findAgentRow("codex");
-		expect(within(codexRow).getByText("Connected")).toBeInTheDocument();
-		const claudeRow = screen.getByText("Claude Code").closest('[data-agent="claude-code"]') as HTMLElement;
-		expect(within(claudeRow).getByText("Not connected")).toBeInTheDocument();
+		expect(within(await findListRow("codex")).getByText("Connected")).toBeInTheDocument();
+		expect(within(await findListRow("claude-code")).getByText("Not connected")).toBeInTheDocument();
 	});
 
 	it("opens straight into the cloud view when asked", async () => {
@@ -1774,8 +1891,8 @@ describe("HarnessSettingsSection", () => {
 		cloudMocks.org = { id: "org-1" };
 		renderSection(undefined, undefined, "cloud");
 
-		expect(await screen.findByRole("radio", { name: "Cloud" })).toHaveAttribute("aria-checked", "true");
-		expect((await screen.findAllByRole("button", { name: "Login" })).length).toBeGreaterThan(0);
+		expect(await screen.findByRole("button", { name: "Runs on" })).toHaveTextContent("Cloud");
+		expect(await findListRow("claude-code")).toBeInTheDocument();
 		expect(screen.queryByText("Goose")).toBeNull();
 	});
 
@@ -1795,7 +1912,8 @@ describe("HarnessSettingsSection", () => {
 		renderSection(undefined, undefined, "cloud");
 
 		const claudeRow = await findListRow("claude-code");
-		expect(screen.queryByRole("radio", { name: "Cloud" })).toBeNull();
+		// With no Cloud and no remote machine there is nowhere else to pick.
+		expect(screen.queryByRole("button", { name: "Runs on" })).toBeNull();
 		expect(within(claudeRow).queryByRole("button", { name: "Login" })).toBeNull();
 		expect(screen.getByText("Goose")).toBeInTheDocument();
 	});
@@ -1915,7 +2033,7 @@ describe("HarnessSettingsSection", () => {
 		expect(scrollIntoView).not.toHaveBeenCalled();
 		expect(row).toHaveAttribute("data-focus-highlighted");
 		// The page replaces the list, so its search steps aside.
-		expect(screen.queryByRole("textbox", { name: "Search harnesses" })).toBeNull();
+		expect(screen.queryByRole("textbox", { name: "Search agents" })).toBeNull();
 
 		const highlightTimeout = setTimeoutSpy.mock.calls.find(([, delay]) => delay === 2_000)?.[0];
 		expect(highlightTimeout).toBeTypeOf("function");
@@ -2090,6 +2208,38 @@ describe("HarnessSettingsSection", () => {
 		expect(openExternal).toHaveBeenCalledWith(documentationUrl);
 		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/auth", expect.anything());
 		expect(within(row).queryByText("Connected")).toBeNull();
+	});
+
+	it("shows View documentation instead of Open terminal login for documentation-only plans with provider-key methods", async () => {
+		const aiderCatalog = { agents: [agentReadiness("aider", "Aider", { authentication: "unknown" })] };
+		const documentationUrl = "https://aider.chat/docs/config/api-keys.html";
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: aiderCatalog } as never;
+			if (path === "/api/v1/agents/auth-plans") return {
+				data: {
+					plans: [{
+						agentId: "aider",
+						action: "setup",
+						launchMode: "documentation",
+						available: true,
+						documentationUrl,
+						methods: [{ id: "env_OPENAI_API_KEY", label: "OpenAI API key", secret: true }],
+					}],
+				},
+			} as never;
+			if (path === "/api/v1/agents/installers") return { data: { agents: [] } } as never;
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [] } } as never;
+			return { data: undefined } as never;
+		});
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+
+		renderSection();
+		const row = await findAgentRow("aider");
+		await userEvent.click(within(row).getByRole("button", { name: "Set up" }));
+		expect(within(row).queryByRole("button", { name: "Open terminal login" })).toBeNull();
+		await userEvent.click(within(row).getByRole("button", { name: "View documentation" }));
+		expect(openExternal).toHaveBeenCalledWith(documentationUrl);
+		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/auth", expect.anything());
 	});
 
 	it("shows cached readiness while silently refreshing when the page opens", async () => {
@@ -2792,7 +2942,7 @@ describe("HarnessSettingsSection", () => {
 			params: { path: { agent: "cursor" } },
 			body: { method: "official-installer", operation: "install" },
 		}));
-		expect(row).toHaveTextContent("Installing…");
+		expect(row).toHaveTextContent("Installing");
 	});
 
 	it("shows the official Goose installer", async () => {
@@ -2888,6 +3038,74 @@ describe("HarnessSettingsSection", () => {
 		expect(screen.getByTestId("originating-selector")).toBe(selector);
 	});
 
+	it("keeps a succeeded install verifying until readiness confirms it, then shows Done", async () => {
+		const initial = { agents: [
+			agentReadiness("claude-code", "Claude Code"),
+			agentReadiness("codex", "Codex", { installation: "not_installed", authentication: "unknown" }),
+		] };
+		const installed = { agents: [initial.agents[0], agentReadiness("codex", "Codex", { authentication: "unauthorized" })] };
+		let probed = false;
+		let releaseProbe = () => {};
+		const probeHeld = new Promise<void>((resolve) => { releaseProbe = resolve; });
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: initial } as never;
+			if (path === "/api/v1/agents/installers") return { data: plans } as never;
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [] } } as never;
+			return { data: undefined } as never;
+		});
+		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness/ensure") return { data: probed ? installed : initial } as never;
+			if (path === "/api/v1/agents/{agent}/install") return { data: { target: "codex", status: "succeeded", method: "homebrew", startedAt: "2026-09-19T00:00:00Z", updatedAt: "2026-09-19T00:00:00Z" } } as never;
+			if (path === "/api/v1/agents/{agent}/probe") {
+				await probeHeld;
+				probed = true;
+				return { data: { agent: { id: "codex", authStatus: "unauthorized" }, installed: true } } as never;
+			}
+			return { data: undefined } as never;
+		});
+		renderSection(undefined, "codex");
+		const row = await findAgentRow("codex");
+		await userEvent.click(await within(row).findByRole("button", { name: "Install" }));
+
+		// The job succeeded, but readiness has not answered yet: no Done beside Not installed.
+		await waitFor(() => expect(within(row).getByRole("progressbar", { name: "Verifying…" })).toBeInTheDocument());
+		expect(within(row).queryByText("Done")).not.toBeInTheDocument();
+		expect(within(row).queryByRole("button", { name: "Install" })).not.toBeInTheDocument();
+
+		act(() => releaseProbe());
+		await waitFor(() => expect(within(row).getByRole("progressbar", { name: "Done" })).toBeInTheDocument());
+		expect(within(row).queryByText("Not installed")).not.toBeInTheDocument();
+	});
+
+	it("says why a succeeded install still reads not installed and offers a retry", async () => {
+		const notInstalled = agentReadiness("codex", "Codex", { installation: "not_installed", authentication: "unknown" });
+		const initial = { agents: [agentReadiness("claude-code", "Claude Code"), notInstalled] };
+		const timedOut = { agents: [{ ...notInstalled, installation: { ...notInstalled.installation, freshness: "stale" as const, reasonCode: "install_check_timeout", reason: "Installation check timed out." } }] };
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: initial } as never;
+			if (path === "/api/v1/agents/installers") return { data: plans } as never;
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [] } } as never;
+			return { data: undefined } as never;
+		});
+		let probed = false;
+		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness/ensure") return { data: probed ? timedOut : initial } as never;
+			if (path === "/api/v1/agents/{agent}/install") return { data: { target: "codex", status: "succeeded", method: "homebrew", startedAt: "2026-09-19T00:00:00Z" } } as never;
+			if (path === "/api/v1/agents/{agent}/probe") {
+				probed = true;
+				return { data: { agent: { id: "codex", authStatus: "unknown" }, installed: false } } as never;
+			}
+			return { data: undefined } as never;
+		});
+		renderSection(undefined, "codex");
+		const row = await findAgentRow("codex");
+		await userEvent.click(await within(row).findByRole("button", { name: "Install" }));
+
+		await waitFor(() => expect(within(row).getByRole("alert")).toHaveTextContent("Installation check timed out."));
+		expect(within(row).getByRole("button", { name: "Retry install" })).toBeInTheDocument();
+		expect(within(row).queryByRole("progressbar", { name: "Done" })).not.toBeInTheDocument();
+	});
+
 	it("updates a mounted readiness consumer when the Harness authentication terminal completes", async () => {
 		const initial = { agents: [
 			agentReadiness("claude-code", "Claude Code"),
@@ -2946,7 +3164,7 @@ describe("HarnessSettingsSection", () => {
 		await user.dblClick(button);
 		expect(installCalls).toBe(1);
 		resolveInstall({ data: { target: "codex", status: "installing", method: "homebrew" } });
-		await waitFor(() => expect(row).toHaveTextContent("Installing…"));
+		await waitFor(() => expect(row).toHaveTextContent("Installing"));
 	});
 
 	it("keeps concurrent installs independent with only one spinner status per row", async () => {
@@ -2962,10 +3180,10 @@ describe("HarnessSettingsSection", () => {
 		const codexPage = await findAgentRow("codex");
 		await waitFor(() => expect(within(codexPage).getByRole("button", { name: "Install" })).toBeEnabled());
 		await user.click(within(codexPage).getByRole("button", { name: "Install" }));
-		expect(await within(codexPage).findByRole("status")).toHaveTextContent("Installing…");
+		expect(await within(codexPage).findByRole("status")).toHaveTextContent(/^Installing$/);
 		const aiderPage = await findAgentRow("aider");
 		await user.click(within(aiderPage).getByRole("button", { name: "Install" }));
-		expect(await within(aiderPage).findByRole("status")).toHaveTextContent("Installing…");
+		expect(await within(aiderPage).findByRole("status")).toHaveTextContent(/^Installing$/);
 		backToList();
 
 		const codexRow = await findListRow("codex");
@@ -3017,7 +3235,7 @@ describe("HarnessSettingsSection", () => {
 		renderSection();
 		const page = await findAgentRow("codex");
 		// No phase named, so the label stays the generic one for a job this page did not start.
-		expect(await within(page).findByRole("status")).toHaveTextContent("Working…");
+		expect(await within(page).findByRole("status")).toHaveTextContent(/^Working$/);
 		const bar = within(page).getByRole("progressbar", { name: "Working…" });
 		expect(bar).toHaveAttribute("aria-valuenow", "45");
 		expect(bar.firstElementChild).toHaveStyle({ width: "45%" });
@@ -3041,7 +3259,29 @@ describe("HarnessSettingsSection", () => {
 		await waitFor(() => expect(row).toHaveTextContent("Interrupted"));
 		await user.click(within(row).getByRole("button", { name: "Verify again" }));
 		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/verify", { params: { path: { agent: "codex" } } });
-		await waitFor(() => expect(row).toHaveTextContent("Verifying…"));
+		await waitFor(() => expect(row).toHaveTextContent("Verifying"));
+	});
+
+	it("does not show Done when readiness cannot be refreshed after a job succeeds", async () => {
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: { agents: [agentReadiness("codex", "Codex", { authentication: "unauthorized" })] } } as never;
+			if (path === "/api/v1/agents/installers") return { data: plans } as never;
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [{ target: "codex", status: "interrupted", method: "npm", error: "AO restarted", startedAt: "2026-09-19T00:00:00Z" }] } } as never;
+			return { data: undefined } as never;
+		});
+		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/{agent}/verify") return { data: { target: "codex", status: "succeeded", method: "npm", startedAt: "2026-09-19T00:00:00Z" } } as never;
+			if (path === "/api/v1/agents/{agent}/probe") return { error: { message: "probe failed" }, response: { status: 500 } } as never;
+			return { data: undefined } as never;
+		});
+		const user = userEvent.setup();
+		renderSection();
+		const row = await findAgentRow("codex");
+		await user.click(await within(row).findByRole("button", { name: "Verify again" }));
+
+		// The earlier snapshot already reads installed; that is not a confirmation.
+		await waitFor(() => expect(row).toHaveTextContent("Could not complete the check. Try again or copy diagnostics."));
+		expect(within(row).queryByRole("progressbar", { name: "Done" })).not.toBeInTheDocument();
 	});
 
 	it("shows Autohand component repair after verified CLI success", async () => {
@@ -3090,6 +3330,9 @@ describe("HarnessSettingsSection", () => {
 		expect(copied).toContain("Memory: Orchestrator 2.0 GB · available 4.0 GB of 32.0 GB");
 		expect(copied).toContain("CPU: 30% of 8 cores · load 1.25");
 		expect(copied).toContain("Live sessions: 1 · 612 MB");
+		// The button confirms the copy, then goes back to its own label.
+		expect(await within(row).findByRole("button", { name: "Copied" })).toBeInTheDocument();
+		await waitFor(() => expect(within(row).getByRole("button", { name: "Copy diagnostics" })).toBeInTheDocument(), { timeout: 3_000 });
 	});
 
 	it("copies the remote host's machine numbers, not this computer's", async () => {
