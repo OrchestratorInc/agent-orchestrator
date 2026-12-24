@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import type { AoBridge } from "../../../preload";
 import { aoBridge } from "../../lib/bridge";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./SettingsRow";
@@ -10,9 +11,10 @@ const queryKey = ["browser-scripts"] as const;
 export function BrowserAgentsSection() {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const { data: state } = useQuery({ queryKey, queryFn: () => aoBridge.browserScripts.get() });
+	const bridge = (aoBridge as Partial<AoBridge>).browserScripts;
+	const { data: state } = useQuery({ queryKey, queryFn: () => bridge!.get(), enabled: Boolean(bridge) });
 	const save = useMutation({
-		mutationFn: aoBridge.browserScripts.set,
+		mutationFn: (patch: Parameters<AoBridge["browserScripts"]["set"]>[0]) => bridge!.set(patch),
 		onSuccess: (next) => queryClient.setQueryData(queryKey, next),
 	});
 	if (!state?.available) return null;
@@ -34,6 +36,11 @@ export function BrowserAgentsSection() {
 					onCheckedChange={(ask) => save.mutate({ browserCookieValues: ask ? "ask" : "never" })}
 				/>
 			</SettingsRow>
+			{save.error ? (
+				<div className="settings-row-bar text-xs text-error" role="alert">
+					{save.error.message}
+				</div>
+			) : null}
 		</SettingsSection>
 	);
 }

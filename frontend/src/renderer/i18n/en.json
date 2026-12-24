@@ -2366,7 +2366,7 @@
 	"settings.browserAgents.scripts": "Browser scripts",
 	"settings.browserAgents.scriptsDescription": "Agents finish a whole browser task in one script instead of going step by step. Applies to new chats.",
 	"settings.browserAgents.cookies": "Ask to read cookies",
-	"settings.browserAgents.cookiesDescription": "An agent that needs a site's cookie values asks you first. When off, it never gets them. Sites on this computer don't need permission.",
+	"settings.browserAgents.cookiesDescription": "An agent that needs a site's cookie values asks you first. When off, it is refused without asking. Sites on this computer don't need permission.",
 	"settings.computerUse": "Computer use agents",
 	"settings.computerUse.driver": "Cua Driver",
 	"settings.computerUse.driverStatus": "Driver",

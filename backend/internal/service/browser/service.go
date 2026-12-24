@@ -190,7 +190,8 @@ func (s *Service) Execute(
 }
 
 const (
-	maxScriptBytes     = 512 << 10
+	// JSON escaping can grow a script six times, and the desktop takes 1 MiB per command.
+	maxScriptBytes     = 128 << 10
 	maxScriptTimeoutMS = 120_000
 )
 
@@ -198,16 +199,15 @@ const (
 // read files from and write them to.
 func (s *Service) scriptArgs(session domain.Session, args map[string]interface{}) (map[string]interface{}, error) {
 	if status := s.status(session.ID); status.Connected && status.ScriptGuide == "" {
-		return nil, apierr.Conflict(
+		return nil, apierr.Unavailable(
 			"BROWSER_SCRIPTS_UNAVAILABLE",
 			"Browser scripts can't run here: they need the Orchestrator Browser panel on this computer, with scripts on in Settings > Browser. Use the browser tool instead",
-			nil,
 		)
 	}
 	code, _ := args["code"].(string)
 	reset, _ := args["reset"].(bool)
 	if len(code) > maxScriptBytes || (strings.TrimSpace(code) == "" && !reset) {
-		return nil, apierr.Invalid("INVALID_ARGUMENT", "code must be a script of up to 512 KiB", nil)
+		return nil, apierr.Invalid("INVALID_ARGUMENT", "code must be a script of up to 128 KiB", nil)
 	}
 	stamped := map[string]interface{}{"code": code, "reset": reset}
 	if raw, ok := args["timeoutMs"]; ok {

@@ -438,10 +438,11 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
         return queueNativeOperation(
           session,
           async () => {
-            const result = await scriptSessions.run(session, args, signal);
-            session.nativeActiveTabId = undefined;
-            session.nativeFrameScoped = undefined;
-            session.snapshotDeltaBaseline = undefined;
+            const result = await scriptSessions.run(session, args, signal).finally(() => {
+              session.nativeActiveTabId = undefined;
+              session.nativeFrameScoped = undefined;
+              session.snapshotDeltaBaseline = undefined;
+            });
             reportedRetarget = session.agentRetargetPending === true;
             return {
               ...result,

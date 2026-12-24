@@ -3602,7 +3602,7 @@
 	"settings.browserAgents.scripts": "Scripts do navegador",
 	"settings.browserAgents.scriptsDescription": "Os agentes concluem uma tarefa inteira do navegador em um único script, em vez de ir passo a passo. Vale para novos chats.",
 	"settings.browserAgents.cookies": "Perguntar antes de ler cookies",
-	"settings.browserAgents.cookiesDescription": "Um agente que precisa dos valores dos cookies de um site pergunta a você primeiro. Quando desativado, ele nunca os recebe. Sites neste computador não precisam de permissão.",
+	"settings.browserAgents.cookiesDescription": "Um agente que precisa dos valores dos cookies de um site pergunta a você primeiro. Quando desativado, o pedido é recusado sem perguntar. Sites neste computador não precisam de permissão.",
 	"settings.computerUse": "Agentes de uso do computador",
 	"settings.computerUse.driver": "Cua Driver",
 	"settings.computerUse.driverStatus": "Driver",

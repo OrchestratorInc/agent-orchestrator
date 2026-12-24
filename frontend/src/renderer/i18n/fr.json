@@ -3602,7 +3602,7 @@
 	"settings.browserAgents.scripts": "Scripts de navigateur",
 	"settings.browserAgents.scriptsDescription": "Les agents accomplissent toute une tâche de navigateur en un seul script au lieu de procéder étape par étape. S’applique aux nouvelles discussions.",
 	"settings.browserAgents.cookies": "Demander avant de lire les cookies",
-	"settings.browserAgents.cookiesDescription": "Un agent qui a besoin des valeurs des cookies d’un site vous le demande d’abord. Si l’option est désactivée, il ne les obtient jamais. Les sites sur cet ordinateur ne nécessitent pas d’autorisation.",
+	"settings.browserAgents.cookiesDescription": "Un agent qui a besoin des valeurs des cookies d’un site vous le demande d’abord. Si l’option est désactivée, la demande est refusée sans vous consulter. Les sites sur cet ordinateur ne nécessitent pas d’autorisation.",
 	"settings.computerUse": "Agents d'utilisation de l'ordinateur",
 	"settings.computerUse.driver": "Cua Driver",
 	"settings.computerUse.driverStatus": "Pilote",

@@ -2280,7 +2280,7 @@
 	"settings.browserAgents.scripts": "Tarayıcı betikleri",
 	"settings.browserAgents.scriptsDescription": "Ajanlar bir tarayıcı görevinin tamamını adım adım değil, tek bir betikle bitirir. Yeni sohbetlerde geçerlidir.",
 	"settings.browserAgents.cookies": "Çerezleri okumadan önce sor",
-	"settings.browserAgents.cookiesDescription": "Bir sitenin çerez değerlerine ihtiyaç duyan ajan önce size sorar. Kapalıyken bunları hiçbir zaman alamaz. Bu bilgisayardaki siteler için izin gerekmez.",
+	"settings.browserAgents.cookiesDescription": "Bir sitenin çerez değerlerine ihtiyaç duyan ajan önce size sorar. Kapalıyken istek size sorulmadan reddedilir. Bu bilgisayardaki siteler için izin gerekmez.",
 	"settings.computerUse": "Bilgisayar kullanan aracılar",
 	"settings.computerUse.driver": "Cua Driver",
 	"settings.computerUse.driverStatus": "Sürücü",

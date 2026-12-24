@@ -1982,7 +1982,7 @@ const browserScripts = createBrowserScripts({
 	engineDir: process.env.AO_BROWSER_ENGINE_PATH?.trim() ||
 		path.join(app.isPackaged ? process.resourcesPath : app.getAppPath(), "browser-engine"),
 	onByDefault: !app.isPackaged || app.getVersion().includes("-nightly."),
-	daemonPort: () => (daemonStatus.state === "ready" ? daemonStatus.port : undefined),
+	daemonBaseUrl: () => (daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null),
 	onGuideChange: (guide) => void browserRuntimeLink?.sendScriptGuide(guide),
 });
 
@@ -4986,7 +4986,7 @@ ipcMain.handle("uiSettings:get", async (): Promise<UiSettings> => {
 	});
 
 ipcMain.handle("browserScripts:get", () => browserScripts.state());
-ipcMain.handle("browserScripts:set", async (_event, patch: Partial<UiSettings>) => {
+ipcMain.handle("browserScripts:set", async (_event, patch: Partial<Pick<UiSettings, "browserScripts" | "browserCookieValues">>) => {
 	const runFile = runFilePath();
 	await browserScripts.apply(runFile ? await writeUiSettings(path.dirname(runFile), patch) : coerceUiSettings(patch));
 	return browserScripts.state();

@@ -3154,6 +3154,7 @@ export function createBrowserViewHost(
 
   const disposeSessionTabs = (session: BrowserSessionEntry): void => {
     options.credentialFiller?.forget(session.sessionId);
+    void scriptSessions.dispose(session);
     for (const entry of session.tabs.values()) {
       tabsByWebContentsId.delete(entry.view.webContents.id);
       disposeNetworkCapture(entry, "profile-switch");

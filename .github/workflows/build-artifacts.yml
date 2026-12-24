@@ -217,7 +217,7 @@ jobs:
       - name: Prepare browser engine
         if: hashFiles('frontend/scripts/prepare-browser-engine.mjs') != ''
         env:
-          AO_BROWSER_ENGINE_TOKEN: ${{ github.token }}
+          AO_BROWSER_ENGINE_TOKEN: ${{ github.repository == 'OrchestratorInc/agent-orchestrator' && github.token || '' }}
           AO_REQUIRE_BROWSER_ENGINE: ${{ github.repository == 'OrchestratorInc/agent-orchestrator' && '1' || '' }}
         run: node scripts/prepare-browser-engine.mjs
       - name: Build (unsigned, no publish)

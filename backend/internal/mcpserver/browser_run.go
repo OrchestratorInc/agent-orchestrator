@@ -15,9 +15,10 @@ const (
 	browserRunName      = "browser_run"
 	browserCommandsPath = "browser/commands"
 
-	defaultScriptTimeoutMS = 60_000
-	// browserRunCallTimeout outlasts the daemon's 3-minute browser command budget.
-	browserRunCallTimeout = 3*time.Minute + 10*time.Second
+	// Many MCP clients give up on a call after 60 seconds.
+	defaultScriptTimeoutMS = 50_000
+	// browserRunCallTimeout outlasts the daemon's 4-minute browser command budget.
+	browserRunCallTimeout = 4*time.Minute + 10*time.Second
 )
 
 // The markers that fence text a web page controls.
@@ -39,7 +40,7 @@ func UntrustedText(value string) string {
 type browserRunInput struct {
 	Code      string `json:"code" jsonschema:"Async JavaScript to run"`
 	Title     string `json:"title,omitempty" jsonschema:"What the script does, in a few words the user sees, such as: Checking availability"`
-	TimeoutMS int    `json:"timeout_ms,omitempty" jsonschema:"Longest time the script may take, up to 120000. Defaults to 60000"`
+	TimeoutMS int    `json:"timeout_ms,omitempty" jsonschema:"Longest time the script may take, up to 120000. Defaults to 50000"`
 	Reset     bool   `json:"reset,omitempty" jsonschema:"Forget the variables of earlier scripts first"`
 }
 
@@ -75,8 +76,9 @@ func needsBrowserRun(method string, req mcp.Request) bool {
 }
 
 // loadBrowserRun offers browser_run while this session's browser can run
-// scripts, described by the guide that browser reports.
-func (s *server) loadBrowserRun(ctx context.Context) {
+// scripts, described by the guide that browser reports. Only a listing takes it
+// away again: a call to a tool the agent still has should say why it can't run.
+func (s *server) loadBrowserRun(ctx context.Context, listing bool) {
 	if s.cfg.sessionID() == "" || strings.TrimSpace(s.cfg.BrowserCapability) == "" || strings.TrimSpace(s.cfg.AgentBrowserURL) != "" {
 		return
 	}
@@ -88,7 +90,7 @@ func (s *server) loadBrowserRun(ctx context.Context) {
 	}
 	s.scriptMu.Lock()
 	defer s.scriptMu.Unlock()
-	if status.ScriptGuide == s.scriptGuide {
+	if status.ScriptGuide == s.scriptGuide || (status.ScriptGuide == "" && !listing) {
 		return
 	}
 	s.scriptGuide = status.ScriptGuide

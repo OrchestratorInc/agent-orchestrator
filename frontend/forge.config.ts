@@ -125,7 +125,7 @@ export function extraResourcesForPlatform(platform: NodeJS.Platform): string[] {
 		// AO Browser Bridge (Chrome extension); the daemon finds it beside daemon/.
 		"browser-extension",
 		"agent-browser",
-		...(existsSync(path.resolve("browser-engine/package.json")) ? ["browser-engine"] : []),
+		...(existsSync(path.resolve("browser-engine/dist/host/index.js")) ? ["browser-engine"] : []),
 		"resources/acp-runtime",
 		...(platform === "darwin" ? ["update-helper", "wake-helper", "dictation-helper", "cloudflared", "assets/mac/en.lproj"] : []),
 		// macOS 26+ Liquid Glass app icon (CFBundleIconName below), precompiled

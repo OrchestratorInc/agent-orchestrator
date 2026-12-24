@@ -27,7 +27,7 @@ async function scriptsAnswering(...replies: Array<object | undefined>) {
 	const scripts = createBrowserScripts({
 		engineDir,
 		onByDefault: true,
-		daemonPort: () => 1,
+		daemonBaseUrl: () => "http://daemon",
 		onGuideChange: (guide) => guides.push(guide),
 		fetch,
 		log: () => undefined,
@@ -61,6 +61,21 @@ describe("cookie access", () => {
 		expect(guides).toEqual(["guide", ""]);
 		expect(() => scripts.engine()).toThrow(/off/);
 	});
+
+	it("asks once for reads at the same time, and drops a yes that comes after it was turned off", async () => {
+		const yes = { status: "answered", answers: [{ answers: ["Allow for this chat"] }] };
+		const { scripts, fetch } = await scriptsAnswering(yes, yes);
+		const both = Promise.all([scripts.cookieAccess(question("a.com")), scripts.cookieAccess(question("a.com"))]);
+		expect(await both).toEqual([{ allowed: true }, { allowed: true }]);
+		expect(fetch).toHaveBeenCalledTimes(1);
+
+		const late = scripts.cookieAccess(question("b.com"));
+		await scripts.apply({ browserScripts: null, browserCookieValues: "never" });
+		expect(await late).toMatchObject({ allowed: false });
+		await scripts.apply({ browserScripts: null, browserCookieValues: "ask" });
+		expect(await scripts.cookieAccess(question("a.com"))).toMatchObject({ allowed: false });
+		expect(fetch).toHaveBeenCalledTimes(3);
+	});
 });
 
 it("lets a script close only the tabs scripts opened", async () => {
@@ -70,13 +85,15 @@ it("lets a script close only the tabs scripts opened", async () => {
 	const session = { sessionId: "s1", activeTabId: "mine", agentTargetTabId: "mine", tabs } as unknown as BrowserSessionEntry;
 	const closed: string[] = [];
 	let opened: ScriptSessionOptions | undefined;
+	let script = async () => {};
 	const sessions = createScriptSessions({
 		options: {
 			browserScripts: {
+				signal: () => new AbortController().signal,
 				engine: () => ({
 					openSession: (options: ScriptSessionOptions) => {
 						opened = options;
-						return { run: async () => ({ ok: true }), pageEvent: () => undefined, dispose: async () => undefined };
+						return { run: () => script().then(() => ({ ok: true })), pageEvent: () => undefined, dispose: async () => undefined };
 					},
 				}),
 			},
@@ -91,15 +108,21 @@ it("lets a script close only the tabs scripts opened", async () => {
 			closeTarget: async (id: string) => void closed.push(id),
 		}) as never,
 	});
+	const popup = (opener: string, id: string) => {
+		tabs.set(id, tab(id));
+		sessions.popupOpened(session, tabs.get(opener)!, tabs.get(id)!);
+	};
+	script = async () => {
+		await opened?.tabs.createTarget("https://b.com/");
+		popup("agent", "popup");
+		popup("mine", "theirs");
+	};
 	await sessions.run(session, { code: "1" });
-	await opened?.tabs.createTarget("https://b.com/");
-	tabs.set("popup", tab("popup"));
-	sessions.popupOpened(session, tabs.get("agent")!, tabs.get("popup")!);
-	tabs.set("theirs", tab("theirs"));
-	sessions.popupOpened(session, tabs.get("mine")!, tabs.get("theirs")!);
+	popup("agent", "clicked");
 
 	const close = (id: string) => opened?.tabs.closeTarget(id);
-	expect([await close("mine"), await close("theirs"), await close("agent"), await close("popup")]).toEqual([
+	expect([await close("mine"), await close("theirs"), await close("clicked"), await close("agent"), await close("popup")]).toEqual([
+		"outside-agent-tabs",
 		"outside-agent-tabs",
 		"outside-agent-tabs",
 		"closed",

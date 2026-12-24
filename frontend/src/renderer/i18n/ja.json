@@ -3511,7 +3511,7 @@
 	"settings.browserAgents.scripts": "ブラウザスクリプト",
 	"settings.browserAgents.scriptsDescription": "エージェントがブラウザの作業を1手順ずつではなく、1つのスクリプトでまとめて行います。新しいチャットから適用されます。",
 	"settings.browserAgents.cookies": "Cookie を読む前に確認",
-	"settings.browserAgents.cookiesDescription": "エージェントがサイトの Cookie の値を必要とするときは、先に確認します。オフにすると、値は一切渡されません。このコンピューター上のサイトには許可は不要です。",
+	"settings.browserAgents.cookiesDescription": "エージェントがサイトの Cookie の値を必要とするときは、先に確認します。オフにすると、確認せずに拒否します。このコンピューター上のサイトには許可は不要です。",
 	"settings.computerUse": "コンピューター操作エージェント",
 	"settings.computerUse.driver": "Cua Driver",
 	"settings.computerUse.driverStatus": "ドライバー",

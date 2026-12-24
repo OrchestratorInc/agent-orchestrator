@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 // Orchestrator's browser script engine (browser_run) is a private package. A
@@ -10,6 +10,7 @@ const PACKAGE = "@orchestratorinc/browser-engine";
 const VERSION = "0.6.0";
 const INTEGRITY = "sha512-PENDING";
 const OUTPUT_DIR = path.resolve("browser-engine");
+const ENTRY = "dist/host/index.js";
 const CONTRACT = path.resolve("src/main/browser-host/script-engine-contract.ts");
 const quiet = process.argv.includes("--quiet");
 const required = process.env.AO_REQUIRE_BROWSER_ENGINE === "1";
@@ -39,17 +40,21 @@ async function install() {
 	const staging = `${OUTPUT_DIR}.download`;
 	await rm(staging, { recursive: true, force: true });
 	await mkdir(staging, { recursive: true });
-	await writeFile(path.join(staging, "engine.tgz"), archive);
-	execFileSync("tar", ["-xzf", "engine.tgz"], { cwd: staging });
-	const [published, copied] = await Promise.all([
-		readFile(path.join(staging, "package/src/host/contract.ts"), "utf8"),
-		readFile(CONTRACT, "utf8"),
-	]);
-	if (published !== copied.replaceAll("\r\n", "\n"))
-		throw new Error(`${path.relative(process.cwd(), CONTRACT)} differs from ${PACKAGE} ${VERSION}; copy src/host/contract.ts from the package`);
-	await rm(OUTPUT_DIR, { recursive: true, force: true });
-	await rename(path.join(staging, "package"), OUTPUT_DIR);
-	await rm(staging, { recursive: true, force: true });
+	try {
+		await writeFile(path.join(staging, "engine.tgz"), archive);
+		execFileSync("tar", ["-xzf", "engine.tgz"], { cwd: staging });
+		await access(path.join(staging, "package", ENTRY));
+		const [published, copied] = await Promise.all([
+			readFile(path.join(staging, "package/src/host/contract.ts"), "utf8"),
+			readFile(CONTRACT, "utf8"),
+		]);
+		if (published !== copied.replaceAll("\r\n", "\n"))
+			throw new Error(`${path.relative(process.cwd(), CONTRACT)} differs from ${PACKAGE} ${VERSION}; copy src/host/contract.ts from the package`);
+		await rm(OUTPUT_DIR, { recursive: true, force: true });
+		await rename(path.join(staging, "package"), OUTPUT_DIR);
+	} finally {
+		await rm(staging, { recursive: true, force: true });
+	}
 }
 
 async function request(url, headers) {

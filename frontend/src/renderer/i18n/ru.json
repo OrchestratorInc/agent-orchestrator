@@ -2359,7 +2359,7 @@
 	"settings.browserAgents.scripts": "Скрипты браузера",
 	"settings.browserAgents.scriptsDescription": "Агенты выполняют всю задачу в браузере одним скриптом, а не шаг за шагом. Действует для новых чатов.",
 	"settings.browserAgents.cookies": "Спрашивать перед чтением файлов cookie",
-	"settings.browserAgents.cookiesDescription": "Если агенту нужны значения файлов cookie сайта, он сначала спросит вас. Если выключено, он их никогда не получит. Для сайтов на этом компьютере разрешение не нужно.",
+	"settings.browserAgents.cookiesDescription": "Если агенту нужны значения файлов cookie сайта, он сначала спросит вас. Если выключено, запрос отклоняется без вопроса. Для сайтов на этом компьютере разрешение не нужно.",
 	"settings.computerUse": "Агенты для управления компьютером",
 	"settings.computerUse.driver": "Cua Driver",
 	"settings.computerUse.driverStatus": "Драйвер",

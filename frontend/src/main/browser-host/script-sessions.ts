@@ -21,6 +21,7 @@ const MAX_TOTAL_IMAGE_BYTES = 660 * 1024;
 
 export type BrowserScriptsHost = {
 	engine(): ScriptEngine;
+	signal(): AbortSignal;
 	cookieAccess(request: CookieAccessRequest): Promise<CookieAccessDecision>;
 	forgetSession(sessionId: string): void;
 };
@@ -38,7 +39,7 @@ export type ScriptSessions = {
 	dispose(session: BrowserSessionEntry): Promise<void>;
 };
 
-type Managed = { script: ScriptSession; ownedTabs: Set<string> };
+type Managed = { script: ScriptSession; ownedTabs: Set<string>; running: number };
 
 const decodedImage = (image: NativeImage): DecodedImage => ({
 	...image.getSize(),
@@ -52,7 +53,7 @@ function decodeImage(bytes: Uint8Array): DecodedImage | null {
 	return image.isEmpty() ? null : decodedImage(image);
 }
 
-export function vaultSecretGuard(
+function vaultSecretGuard(
 	filler: NonNullable<BrowserViewHostOptions["credentialFiller"]>,
 	session: BrowserSessionEntry,
 ): SecretGuard {
@@ -97,10 +98,11 @@ export function createScriptSessions(deps: ScriptSessionsDeps): ScriptSessions {
 	};
 
 	const open = (session: BrowserSessionEntry): Managed => {
-		const existing = sessions.get(session);
-		if (existing) return existing;
 		const scripts = options.browserScripts;
 		if (!scripts) throw browserError("BROWSER_SCRIPTS_UNAVAILABLE", "Browser scripts are unavailable");
+		const engine = scripts.engine();
+		const existing = sessions.get(session);
+		if (existing) return existing;
 		const ownedTabs = new Set<string>();
 		const targets = agentBrowserTargets(session);
 		const tabs: ScriptTabs = {
@@ -137,7 +139,8 @@ export function createScriptSessions(deps: ScriptSessionsDeps): ScriptSessions {
 		};
 		const managed: Managed = {
 			ownedTabs,
-			script: scripts.engine().openSession({
+			running: 0,
+			script: engine.openSession({
 				sessionId: session.sessionId,
 				tabs,
 				...(options.credentialFiller ? { secretGuard: vaultSecretGuard(options.credentialFiller, session) } : {}),
@@ -156,23 +159,30 @@ export function createScriptSessions(deps: ScriptSessionsDeps): ScriptSessions {
 
 	return {
 		async run(session, args, signal) {
-			options.browserScripts?.engine();
+			const managed = open(session);
 			const tabId = agentEntry(session).tabId;
 			await turnTo(session, tabId);
-			const result = await open(session).script.run(typeof args.code === "string" ? args.code : "", {
-				tabId,
-				signal,
-				reset: args.reset === true,
-				...(typeof args.timeoutMs === "number" ? { timeoutMs: args.timeoutMs } : {}),
-				...(typeof args._artifactDir === "string" ? { artifactDir: args._artifactDir } : {}),
-			});
-			if (result.tabId && session.tabs.has(result.tabId)) session.agentTargetTabId = result.tabId;
-			return result;
+			const on = options.browserScripts?.signal();
+			managed.running += 1;
+			try {
+				const result = await managed.script.run(typeof args.code === "string" ? args.code : "", {
+					tabId,
+					signal: AbortSignal.any([signal, on].filter((one) => one !== undefined)),
+					reset: args.reset === true,
+					...(typeof args.timeoutMs === "number" ? { timeoutMs: args.timeoutMs } : {}),
+					...(typeof args._artifactDir === "string" ? { artifactDir: args._artifactDir } : {}),
+				});
+				on?.throwIfAborted();
+				if (result.tabId && session.tabs.has(result.tabId)) session.agentTargetTabId = result.tabId;
+				return result;
+			} finally {
+				managed.running -= 1;
+			}
 		},
 		popupOpened(session, opener, popup) {
 			const managed = sessions.get(session);
 			if (!managed) return;
-			if (managed.ownedTabs.has(opener.tabId)) managed.ownedTabs.add(popup.tabId);
+			if (managed.running && managed.ownedTabs.has(opener.tabId)) managed.ownedTabs.add(popup.tabId);
 			managed.script.pageEvent(opener.tabId, "popup", {
 				targetId: popup.tabId,
 				url: popup.view.webContents.getURL() || popup.state.url,

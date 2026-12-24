@@ -422,7 +422,7 @@ func TestMCPBrowserRunFollowsTheBrowserAndFencesPageText(t *testing.T) {
 		t.Fatalf("description = %q", got)
 	}
 	reply := runMCP(t, mcpCall(browserRunName, map[string]any{"code": "1"}))[0].Result
-	if sent.SessionID != "ao-1" || sent.Action != "run" || sent.Args["code"] != "1" || sent.Args["timeoutMs"] != 60000.0 {
+	if sent.SessionID != "ao-1" || sent.Action != "run" || sent.Args["code"] != "1" || sent.Args["timeoutMs"] != float64(defaultScriptTimeoutMS) {
 		t.Fatalf("sent = %+v", sent)
 	}
 	if reply.IsError || len(reply.Content) != 3 || reply.Content[2].MimeType != "image/png" {

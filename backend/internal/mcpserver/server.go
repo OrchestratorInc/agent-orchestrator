@@ -116,7 +116,7 @@ func newServer(daemon Daemon, cfg SessionConfig, version string) *server {
 				s.loadCuaTools(ctx)
 			}
 			if needsBrowserRun(method, req) {
-				s.loadBrowserRun(ctx)
+				s.loadBrowserRun(ctx, method == "tools/list")
 			}
 			res, err := next(ctx, method, req)
 			if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && call.Params != nil && s.toolCalled != nil {
