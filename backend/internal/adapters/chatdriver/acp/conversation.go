@@ -103,15 +103,9 @@ type nestedMessageState struct {
 }
 
 type conversation struct {
-	// rejectedEffort is a saved effort the agent refused when this
-	// conversation resumed. The controller's settings still name it, so it is
-	// left out of turns until a turn asks for another effort or the agent takes
-	// an effort pick. After that, choosing it again is the user's new choice and
-	// is applied.
+	// rejectedEffort is a saved effort the agent refused; turns leave it out until another is picked.
 	rejectedEffort string
-	// restoredEffort is the saved effort a live reattach marked as applied. The
-	// first turn after it sends that effort again, and it gets the same
-	// fallback as a cold resume. See applyRestoredSettings.
+	// restoredEffort is the saved effort a live reattach sends again with its first turn.
 	restoredEffort       string
 	harness              domain.AgentHarness
 	suppressSessionModes bool
@@ -784,12 +778,8 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	c.mu.Lock()
 	apply := c.applyTurnSettings
 	if msg.Settings.Effort != c.restoredEffort {
-		// Another effort was asked for, even if this turn fails before any
-		// setting is sent, so choosing the restored one again is a new choice
-		// and is checked as one.
 		c.restoredEffort = ""
 	} else if c.reapplySettings {
-		// The first turn after a live reattach sends the restored settings again.
 		apply = c.applyRestoredSettings
 	}
 	c.mu.Unlock()
@@ -1067,12 +1057,7 @@ func (c *conversation) SetApprovalMode(mode ports.PermissionMode, revision uint6
 	c.mu.Unlock()
 }
 
-// applyRestoredSettings applies the saved settings a resumed conversation
-// restores. A saved effort the model no longer offers (OpenCode names efforts
-// after a model's variants, which a provider can rename) must not make the
-// conversation unrecoverable. When the agent rejects it as invalid params, the
-// agent keeps the effort it has, which it offers, and later turns leave the
-// saved one out too.
+// applyRestoredSettings drops a saved effort the model no longer offers, so the conversation can still resume.
 func (c *conversation) applyRestoredSettings(ctx context.Context, settings ports.ChatTurnSettings) error {
 	err := c.applyTurnSettings(ctx, settings)
 	if err == nil || settings.Effort == "" || !isACPInvalidParams(err) {
@@ -1081,8 +1066,6 @@ func (c *conversation) applyRestoredSettings(ctx context.Context, settings ports
 	withoutEffort := settings
 	withoutEffort.Effort = ""
 	if c.applyTurnSettings(ctx, withoutEffort) != nil {
-		// The settings fail without the effort too, so the agent rejected the
-		// model or mode, not the effort.
 		return err
 	}
 	c.mu.Lock()
@@ -1354,7 +1337,6 @@ func (c *conversation) setSessionOption(ctx context.Context, sessionID string, o
 	})
 	if err != nil {
 		if isACPInvalidParams(err) {
-			// The catalog must not claim a restored value the provider refused.
 			c.revertRestored(option.ID)
 			// An optional setting the chosen model lacks is skipped; session/set_model
 			// does not return the new model's options to check in advance.

@@ -157,10 +157,6 @@ func (c *conversation) SetConfigOption(
 		c.mu.Unlock()
 	}
 	if id == "effort" || option.Category == "thought_level" {
-		// The agent took an effort pick, which the service now saves, so a
-		// rejected saved effort no longer needs leaving out, and choosing the
-		// restored one again is a new choice. Other picks, such as the OpenCode
-		// mode restored right after resume, change neither.
 		c.mu.Lock()
 		c.rejectedEffort = ""
 		c.restoredEffort = ""

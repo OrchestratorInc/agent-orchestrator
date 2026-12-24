@@ -888,9 +888,8 @@ type fakeAgent struct {
 	modeRequiresOption SessionOption
 	configNotFound     bool // SetSessionConfigOption returns -32601
 	configErr          error
-	// rejectOptionID answers invalid params for that one config option only.
-	rejectOptionID    string
-	newSessionUpdates []acpsdk.SessionUpdate
+	rejectOptionID     string
+	newSessionUpdates  []acpsdk.SessionUpdate
 	// afterNewSession sends notifications concurrently with the session/new response.
 	afterNewSession     func(conn *acpsdk.AgentSideConnection)
 	options             map[string]string
@@ -1928,9 +1927,6 @@ func TestACPDriverNegotiatesRichClientCapabilitiesAndNativePromptContent(t *test
 	}
 }
 
-// A saved effort the model no longer offers (an OpenCode variant renamed by its
-// provider) is dropped on resume instead of making the conversation
-// unrecoverable. A rejected model still fails the resume.
 func TestACPDriverResumesWithoutASavedEffortTheModelRejects(t *testing.T) {
 	resume := func(agent *fakeAgent) (ports.ChatConversation, error) {
 		driver := New(Config{
@@ -1968,8 +1964,6 @@ func TestACPDriverResumesWithoutASavedEffortTheModelRejects(t *testing.T) {
 	if model != "bifrost/reasoning" || effort != "" {
 		t.Fatalf("resumed options model=%q effort=%q, want the model and no effort", model, effort)
 	}
-	// The controller's settings still name the rejected effort, so the next
-	// turn carries it; it must not fail the turn.
 	if _, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{
 		Text: "next", Settings: ports.ChatTurnSettings{Model: "bifrost/reasoning", Effort: "medium"},
 	}); err != nil {
@@ -1982,8 +1976,6 @@ func TestACPDriverResumesWithoutASavedEffortTheModelRejects(t *testing.T) {
 		t.Fatalf("turn set effort %q, want the agent's own left in place", effort)
 	}
 
-	// Once the user replaces the restored effort, picking the rejected value
-	// again is their new choice and is applied (the agent now offers it).
 	effortAfterTurn := func(agent *fakeAgent, conv ports.ChatConversation, effort string) string {
 		t.Helper()
 		settings := ports.ChatTurnSettings{Model: "bifrost/reasoning", Effort: effort}
@@ -2026,9 +2018,6 @@ func TestACPDriverResumesWithoutASavedEffortTheModelRejects(t *testing.T) {
 		}
 	}
 
-	// A live reattach marks the saved settings applied without sending them, so
-	// the first turn after it sends the saved effort again. The agent rejecting
-	// it there must not fail that turn and every later one.
 	reattached := &fakeAgent{}
 	conv3, err := resume(reattached)
 	if err != nil {
@@ -2039,7 +2028,6 @@ func TestACPDriverResumesWithoutASavedEffortTheModelRejects(t *testing.T) {
 	reattached.rejectOptionID = "effort"
 	reattached.mu.Unlock()
 	c3 := conv3.(*conversation)
-	// The host's old snapshot lists medium, so the reattach marks it current.
 	c3.mu.Lock()
 	c3.configOptions = append(c3.configOptions, ports.ChatConfigOption{
 		ID: "effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
@@ -2063,20 +2051,15 @@ func TestACPDriverResumesWithoutASavedEffortTheModelRejects(t *testing.T) {
 	if current := c3.configOptionCurrent("effort"); current != "high" {
 		t.Fatalf("effort reported after the agent refused medium = %q, want the snapshot's high", current)
 	}
-	// An effort picked after the reattach is still checked, not dropped.
 	c3.markSettingsApplied(saved)
 	if _, err := conv3.SendTurn(context.Background(), ports.ChatUserMessage{
 		Text: "low", Settings: ports.ChatTurnSettings{Model: "bifrost/reasoning", Effort: "low"},
 	}); err == nil {
 		t.Fatal("an effort picked after a reattach was dropped instead of being checked")
 	}
-	// That pick ended the fallback even though its turn failed: choosing the
-	// restored effort again is a new choice and is checked too.
 	if _, err := conv3.SendTurn(context.Background(), ports.ChatUserMessage{Text: "medium again", Settings: saved}); err == nil {
 		t.Fatal("choosing the restored effort again after another pick was dropped instead of being checked")
 	}
-	// A reattach whose model the agent rejects fails the turn without blaming
-	// the saved effort, which later turns would then leave out.
 	modelRejected := &fakeAgent{}
 	conv4, err := resume(modelRejected)
 	if err != nil {
@@ -2098,9 +2081,6 @@ func TestACPDriverResumesWithoutASavedEffortTheModelRejects(t *testing.T) {
 		t.Fatalf("a rejected model recorded the saved effort %q as rejected", rejected)
 	}
 
-	// After a reattach, a turn asking for another effort ends the fallback even
-	// when it fails before any setting is sent, and so does an effort pick the
-	// agent takes: choosing the restored effort again is then checked.
 	for _, end := range []string{"turn refused before its settings", "accepted effort pick"} {
 		agent := &fakeAgent{}
 		conv, err := resume(agent)
