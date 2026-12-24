@@ -287,6 +287,53 @@ const restrictToListBounds: Modifier = ({ activeNodeRect, containerNodeRect, tra
 	};
 };
 
+/** Clips workers under their stuck orchestrator row (a translucent sidebar has no fill) and starts the top fade below it. */
+function keepStuckOrchestratorRowsClear(list: HTMLElement, scroller: HTMLElement): () => void {
+	const wrapper = scroller.parentElement;
+	const clipped = new Map<HTMLElement, number>();
+	let fadeOffset: number | null = null;
+	const update = () => {
+		const scrollerTop = scroller.getBoundingClientRect().top;
+		let nextFadeOffset: number | null = null;
+		for (const workers of list.querySelectorAll<HTMLElement>("[data-orchestrator-group] > [data-orchestrator-workers]")) {
+			const row = workers.parentElement?.querySelector<HTMLElement>(":scope > [data-orchestrator-row]");
+			if (!row) continue;
+			const rowRect = row.getBoundingClientRect();
+			const covered = Math.max(0, Math.round(rowRect.bottom - workers.getBoundingClientRect().top));
+			if ((clipped.get(workers) ?? 0) !== covered) {
+				clipped.set(workers, covered);
+				if (covered > 0) workers.style.clipPath = `inset(${covered}px 0 0 0)`;
+				else workers.style.removeProperty("clip-path");
+			}
+			if (covered > 0 && rowRect.top >= scrollerTop - 1) nextFadeOffset = Math.round(rowRect.bottom - scrollerTop);
+		}
+		if (nextFadeOffset === fadeOffset) return;
+		fadeOffset = nextFadeOffset;
+		if (nextFadeOffset === null) {
+			wrapper?.style.removeProperty("--edge-fade-start-offset");
+			scroller.removeAttribute("data-fade-start-offset");
+		} else {
+			wrapper?.style.setProperty("--edge-fade-start-offset", `${nextFadeOffset}px`);
+			scroller.setAttribute("data-fade-start-offset", "");
+		}
+	};
+	update();
+	scroller.addEventListener("scroll", update, { passive: true });
+	const resizeObserver = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update);
+	resizeObserver?.observe(scroller);
+	resizeObserver?.observe(list);
+	const mutationObserver = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(update);
+	mutationObserver?.observe(list, { childList: true });
+	return () => {
+		scroller.removeEventListener("scroll", update);
+		resizeObserver?.disconnect();
+		mutationObserver?.disconnect();
+		for (const workers of clipped.keys()) workers.style.removeProperty("clip-path");
+		wrapper?.style.removeProperty("--edge-fade-start-offset");
+		scroller.removeAttribute("data-fade-start-offset");
+	};
+}
+
 function reorderById(ids: string[], activeId: string, overId: string): string[] | null {
 	if (activeId === overId) return null;
 	const from = ids.indexOf(activeId);
@@ -1547,6 +1594,14 @@ function OrchestratorsSection({
 	const [dropTransitionDisabledId, setDropTransitionDisabledId] = useState<string | null>(null);
 	const dropTransitionFrameRef = useRef<number | null>(null);
 	useGrabbingCursor(listDragging);
+	const listRef = useRef<HTMLDivElement>(null);
+	const hasStickyRows = listedIds.some((key) => expandedBots.has(key) && Boolean(workersByProject.get(key)?.length));
+	useLayoutEffect(() => {
+		const list = listRef.current;
+		const scroller = list?.closest<HTMLElement>("[data-sidebar-section-scroller]");
+		if (!hasStickyRows || !list || !scroller) return;
+		return keepStuckOrchestratorRowsClear(list, scroller);
+	}, [hasStickyRows]);
 
 	const clearDropTransitionFrame = useCallback(() => {
 		if (dropTransitionFrameRef.current !== null) {
@@ -1647,7 +1702,7 @@ function OrchestratorsSection({
 					sensors={sensors}
 				>
 					<SortableContext items={listedIds} strategy={verticalListSortingStrategy}>
-						<div className={cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5")}>
+						<div className={cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5")} ref={listRef}>
 							{listed.map((project) => {
 								const key = sessionUiKey(project.id, project.hostId);
 								return (
@@ -1898,6 +1953,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [contextMenuOpen, setContextMenuOpen] = useState(false);
 	const dragging = Boolean(reorder?.isDragging || listIsDragging);
+	const sticky = expanded && Boolean(workers?.length);
 	const showRowActions = !dragging && !contextMenuOpen;
 	const preview = useSessionPreviewHover(Boolean(menuOpen || contextMenuOpen || dragging));
 	const setPreviewRow = preview.rowRef;
@@ -1931,7 +1987,8 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	);
 
 	return (
-		<>
+		// Its own box, so the next orchestrator pushes a stuck row out.
+		<div className="flex flex-col gap-1.5" data-orchestrator-group="">
 		<ContextMenu
 			onOpenChange={(open) => {
 				setContextMenuOpen(open);
@@ -1949,6 +2006,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								"group/orch-row flex items-center gap-1 rounded-lg",
 								detailed ? cn("h-12 pr-10", DETAILED_ROW_REACH_CLASS) : "h-8 pr-16",
 								active || unreadCount > 0 ? "text-foreground" : "text-muted-foreground",
+								sticky && "sticky top-0 z-[2] bg-sidebar",
 								reorder?.isDragging && "z-chrome cursor-grabbing opacity-60",
 							)}
 							data-dragging={reorder?.isDragging ? "true" : undefined}
@@ -2128,7 +2186,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 			</SessionRowDisplayContext.Provider>
 			</WorkerLabelContext.Provider>
 		) : null}
-		</>
+		</div>
 	);
 });
 
