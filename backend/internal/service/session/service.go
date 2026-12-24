@@ -39,6 +39,7 @@ type Store interface {
 	GetSessionByClientRequestID(ctx context.Context, id string) (domain.SessionRecord, bool, error)
 	ListSessions(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error)
 	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
+	ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error)
 	AddSessionArtifacts(ctx context.Context, id domain.SessionID, registrations []domain.SessionArtifactRegistration, registeredAt time.Time) ([]string, bool, error)
 	ListSessionArtifactsForSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID][]domain.SessionArtifactRecord, error)
 	RemoveSessionArtifact(ctx context.Context, id domain.SessionID, path string) error
@@ -2104,7 +2105,8 @@ func (s *Service) TeardownProject(ctx context.Context, project domain.ProjectID)
 
 // List returns sessions as enriched display models after applying API filters.
 func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.Session, error) {
-	page, err := s.ListPage(ctx, filter)
+	liveOnly := filter.ProjectID == "" && filter.Active != nil && *filter.Active
+	page, err := s.listPage(ctx, filter, liveOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -2118,6 +2120,10 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.Session
 // A PR-state filter adds one narrow read of the PR table (session and time
 // only), not the card facts of every candidate.
 func (s *Service) ListPage(ctx context.Context, filter ListFilter) (ListPage, error) {
+	return s.listPage(ctx, filter, false)
+}
+
+func (s *Service) listPage(ctx context.Context, filter ListFilter, liveOnly bool) (ListPage, error) {
 	recoveryRevision := s.statusRecoveryRevision()
 	if filter.Limit < 0 || filter.Limit > MaxListLimit {
 		return ListPage{}, apierr.Invalid("INVALID_SESSION_LIMIT", fmt.Sprintf("Session list limit must be between 1 and %d", MaxListLimit), nil)
@@ -2133,7 +2139,13 @@ func (s *Service) ListPage(ctx context.Context, filter ListFilter) (ListPage, er
 		}
 		after = &key
 	}
-	recs, err := s.listRecords(ctx, filter.ProjectID)
+	var recs []domain.SessionRecord
+	var err error
+	if liveOnly {
+		recs, err = s.store.ListLiveSessions(ctx)
+	} else {
+		recs, err = s.listRecords(ctx, filter.ProjectID)
+	}
 	if err != nil {
 		return ListPage{}, err
 	}
