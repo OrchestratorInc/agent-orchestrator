@@ -7,6 +7,22 @@ export type BotMention = { projectId: string; name: string };
 export const BOT_MENTION_FILES_COPY = "Files and quotes cannot be shared with another orchestrator yet. Remove them, or remove the mention.";
 export const BOT_MENTION_SWITCH_COPY = "Switch the agent without mentioning another orchestrator, or mention it in the next message.";
 
+export const BOT_MENTION_UPDATE_COPY = "Update Orchestrator on this machine to mention another orchestrator. Your draft is saved.";
+
+/** The first release whose daemon delivers a mention (#12358). An older one takes the message and silently ignores who it names. */
+const FIRST_WITH_MENTIONS = { version: [0, 16, 3], nightly: "202612231938" };
+
+/** Whether a machine's version cannot deliver a mention; one it did not report, or a development build, is taken at its word. */
+export function tooOldToMention(daemonVersion: string | undefined): boolean {
+	const parsed = /^(\d+)\.(\d+)\.(\d+)(?:-nightly\.(\d{12}))?$/.exec(daemonVersion ?? "");
+	if (!parsed) return false;
+	for (const [index, first] of FIRST_WITH_MENTIONS.version.entries()) {
+		const part = Number(parsed[index + 1]);
+		if (part !== first) return part < first;
+	}
+	return parsed[4] !== undefined && parsed[4] < FIRST_WITH_MENTIONS.nightly;
+}
+
 /** The whole message was refused over a mention: nothing was sent to anyone. */
 export function mentionRefused(code: string | undefined): boolean {
 	return code !== undefined && (code.startsWith("BOT_") || code === "TOO_MANY_BOT_MENTIONS");

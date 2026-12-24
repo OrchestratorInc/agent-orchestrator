@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { mentionedBots, replacedBotNotices, type BotReply } from "./botMentions";
+import { mentionedBots, replacedBotNotices, tooOldToMention, type BotReply } from "./botMentions";
 import { findComposerSuggestion, replaceComposerSuggestion } from "./composerSuggestions";
 import { rankMentions } from "./mentionMenu";
 import { sharedFrom } from "./automationMessages";
@@ -19,6 +19,12 @@ describe("who a message mentions", () => {
 	it("takes no address, path or longer word for a name", () => {
 		expect(named("mail me@bo.dev, see @bo/index.ts, @bo.ts, @Bob and @QAs")).toEqual([]);
 		expect(mentionedBots("@Bo", undefined)).toEqual([]);
+	});
+
+	it("knows the machines that would silently ignore a mention", () => {
+		const old = ["0.16.2", "0.9.12", "0.16.3-nightly.202612230110"];
+		const able = ["0.16.3", "0.16.3-nightly.202612231938", "0.17.0-nightly.202701010000", "0.16.10", "1.0.0", "dev", undefined];
+		expect([...old, ...able].filter(tooOldToMention)).toEqual(old);
 	});
 
 	it("still mentions the one picked from the list", () => {

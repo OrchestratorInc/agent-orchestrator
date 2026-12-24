@@ -12,6 +12,7 @@ import { InlineBanner, type InlineBannerProps } from "../InlineBanner";
 import { pendingSwitchFor, requestedSwitchModel, switchOffersFast, type PendingAgentSwitch } from "../agentSwitch";
 import { useAgentSwitchMenu } from "./useAgentSwitchMenu";
 import { prewarmChatAgent } from "./api";
+import { mobileDaemonVersion } from "../sentry";
 import { useAppSelector, useAppSnapshot } from "../store";
 import { useRefreshActions } from "../useRefreshActions";
 import {
@@ -72,7 +73,7 @@ import { clientMessageId, useMobileConversation } from "./useConversation";
 import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
 import { SettingUpPage } from "../orchestrator/SettingUpPage";
 import { onlyGreetingNote } from "./orchestratorChat";
-import { BOT_MENTION_SWITCH_COPY, mentionedBots } from "./botMentions";
+import { BOT_MENTION_SWITCH_COPY, BOT_MENTION_UPDATE_COPY, mentionedBots, tooOldToMention } from "./botMentions";
 import { referenceCandidates } from "./composerReferences";
 import { useComposerBots } from "./useComposerBots";
 import { useOrchestratorSetup } from "./useOrchestratorSetup";
@@ -468,6 +469,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 			const plain = !attachments?.length && !resources?.length && !excerpts?.length;
 			const mentions = mentionedBots(text, bots);
 			if (mentions.length && pendingSwitch) throw new Error(BOT_MENTION_SWITCH_COPY);
+			if (mentions.length && tooOldToMention(mobileDaemonVersion(currentHostId))) throw new Error(BOT_MENTION_UPDATE_COPY);
 			const anchor = anchorSend("send", plain && !agentBusy ? text : undefined, resume?.id);
 			const wakes = wakesOnSend && latestSnapshot.current?.controller.state === "stopped";
 			if (wakes) {
@@ -508,7 +510,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 			}
 		},
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-		[agentBusy, agentSwitchMenu?.fast, bots, config, pendingSwitch, sendConversation, session.id, wakesOnSend],
+		[agentBusy, agentSwitchMenu?.fast, bots, config, currentHostId, pendingSwitch, sendConversation, session.id, wakesOnSend],
 	);
 	const send = useCallback(
 		(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], typed?: string) => sendThroughPick(text, attachments, resources, excerpts, undefined, typed),
