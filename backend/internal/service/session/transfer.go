@@ -339,7 +339,7 @@ func transferError(err error) error {
 	case errors.Is(err, ports.ErrWorkspaceBranchInvalid):
 		return apierr.Invalid("TRANSFER_UNSUPPORTED", msg, nil)
 	}
-	// Receive spawns a session, so spawn failures (missing tmux, agent binary) keep their codes.
+	// Receive spawns a session, so spawn failures (a missing agent binary) keep their codes.
 	mapped := mapSessionError(err)
 	var apiErr *apierr.Error
 	if errors.As(mapped, &apiErr) {

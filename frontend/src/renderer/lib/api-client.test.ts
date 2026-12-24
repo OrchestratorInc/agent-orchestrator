@@ -581,10 +581,10 @@ describe("apiErrorMessage", () => {
 	it("preserves the message when it contains parenthetical detail", () => {
 		expect(
 			apiErrorMessage({
-				code: "RUNTIME_PREREQUISITE_MISSING",
-				message: "tmux required (RUNTIME_PREREQUISITE_MISSING)",
+				code: "AGENT_BINARY_NOT_FOUND",
+				message: "claude not found (AGENT_BINARY_NOT_FOUND)",
 			}),
-		).toBe("tmux required (RUNTIME_PREREQUISITE_MISSING)");
+		).toBe("claude not found (AGENT_BINARY_NOT_FOUND)");
 	});
 
 	it("reads the nested daemon error envelope", () => {

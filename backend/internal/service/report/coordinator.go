@@ -956,6 +956,7 @@ func (c *Coordinator) AcceptPiggyback(ctx context.Context, batch PreparedBatch, 
 	if len(batch.Reports) == 0 {
 		return nil
 	}
+	ctx = context.WithoutCancel(ctx)
 	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID)
 	if err == nil {
 		c.mu.Lock()
@@ -975,6 +976,7 @@ func (c *Coordinator) ReleasePiggyback(ctx context.Context, batch PreparedBatch,
 	if len(batch.Reports) == 0 {
 		return nil
 	}
+	ctx = context.WithoutCancel(ctx)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.release(ctx, batch, cause)
