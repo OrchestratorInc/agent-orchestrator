@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { publishSavedRemoteHosts } from "../../lib/saved-remote-hosts";
@@ -12,6 +12,8 @@ const { state, navigate, create, createCloud, addRepos, prepare, upgrade, machin
 		features: [] as string[],
 		offeringLoading: false,
 		session: "authenticated" as string,
+		agents: ["codex"] as string[],
+		agentsLoaded: true,
 		signIn: vi.fn(),
 		granted: [] as { url: string; fullName: string; owner: string; isPrivate: boolean }[],
 		connected: true,
@@ -51,6 +53,10 @@ vi.mock("../../hooks/useCloudOffering", () => ({
 }));
 vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org-1" }, isLoading: false, error: undefined, refetch: async () => ({}) }) }));
 vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: state.session, signIn: state.signIn }) }));
+vi.mock("../../hooks/useProviderConnections", () => ({
+	providerConnectionsQueryKey: ["cloud-provider-connections"],
+	useProviderConnections: () => ({ isSuccess: state.agentsLoaded, isLoading: false, data: state.agents.map((provider) => ({ id: provider, provider, label: "default", validationState: "valid" })) }),
+}));
 vi.mock("../../lib/cloud-upgrade", () => ({ openCloudUpgrade: upgrade }));
 vi.mock("../../hooks/useRepoSetup", () => ({ checkRepo: async (path: string, hostId?: string) => (await check(path, hostId), { ready: true }), isRepoFolderRefusal: (code?: string) => code === "REPO_FOLDER_NESTED_REPOS" }));
 vi.mock("../../lib/bridge", async (importOriginal) => {
@@ -94,8 +100,9 @@ const renderOnboarding = () => render(<TooltipProvider><NewOrchestratorOnboardin
 const next = () => userEvent.click(screen.getByRole("button", { name: "Continue" }));
 /** Opens it and picks PR Reviewer, which brings the violet Listener. */
 const start = async () => {
-	renderOnboarding();
+	const view = renderOnboarding();
 	await userEvent.click(screen.getByRole("radio", { name: /PR Reviewer/ }));
+	return view;
 };
 
 describe("NewOrchestratorOnboarding", () => {
@@ -108,6 +115,8 @@ describe("NewOrchestratorOnboarding", () => {
 		state.features = [];
 		state.offeringLoading = false;
 		state.session = "authenticated";
+		state.agents = ["codex"];
+		state.agentsLoaded = true;
 		state.granted = [];
 		state.connected = true;
 		state.authorizationRequired = false;
@@ -215,6 +224,8 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Kiki");
 		await next();
 		expect(screen.getByRole("checkbox", { name: "web-app" })).not.toBeChecked();
+		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		expect(create).toHaveBeenCalledWith(expect.objectContaining({ name: "Kiki" }));
 	});
 
 	it("picks a character from the grid and makes it in that look", async () => {
@@ -295,6 +306,26 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(screen.getByRole("button", { name: "Add later" })).toBeDisabled();
 	});
 
+	it("asks for a coding agent before Cloud can make one that has none to run on", async () => {
+		state.features = ["orchestrators"];
+		state.agents = [];
+		const view = await start();
+		await next();
+		await next();
+		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
+		expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+		expect(screen.getByRole("button", { name: "Add later" })).toBeDisabled();
+		await userEvent.click(screen.getByRole("button", { name: "Go to Agents settings" }));
+		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "harness", harnessView: "cloud" });
+		expect(screen.queryByRole("dialog")).toBeNull();
+		state.agentsLoaded = false;
+		view.rerender(<TooltipProvider><NewOrchestratorOnboarding /></TooltipProvider>);
+		act(() => useUiStore.getState().closeSettings());
+		expect(await screen.findByRole("radio", { name: "Cloud" })).toBeChecked();
+		expect(screen.getByRole("button", { name: "Add later" })).toBeDisabled();
+		expect(createCloud).not.toHaveBeenCalled();
+	});
+
 	it("makes it in Cloud with the repos picked from GitHub", async () => {
 		state.features = ["orchestrators"];
 		state.connected = false;
@@ -359,11 +390,17 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(screen.getByRole("alert")).toHaveClass("sr-only");
 		expect(screen.getByRole("alert")).toHaveTextContent("It holds other repos.");
 		expect(screen.getAllByRole("checkbox", { checked: true }).map((box) => box.getAttribute("aria-label"))).toEqual(["api", "api", "web-app"]);
+		expect(screen.queryByRole("checkbox", { name: "nested" })).toBeNull();
+		await userEvent.click(screen.getByRole("checkbox", { name: "web-app" }));
+		check.mockRejectedValue({ code: "REPO_FOLDER_NESTED_REPOS", message: "It holds other repos." });
+		await userEvent.click(screen.getByRole("checkbox", { name: "web-app" }));
+		await waitFor(() => expect(screen.queryByRole("checkbox", { name: "web-app" })).toBeNull());
+		check.mockResolvedValue(undefined);
 		// Cancelling the folder dialog changes nothing.
 		chooseDirectories.mockResolvedValue([]);
 		await userEvent.click(screen.getByRole("button", { name: "Add a local folder" }));
 		await next();
-		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/src/web", "/a/api", "/b/api"]);
+		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/a/api", "/b/api"]);
 	});
 
 	it("asks to authorize GitHub in place of Add repositories, only for Cloud", async () => {
