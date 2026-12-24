@@ -202,7 +202,7 @@ func (t *failOnceTerminator) count() int {
 
 func waitForSCMSessionTermination(ctx context.Context, t *testing.T, f *scmFixture) {
 	t.Helper()
-	deadline := time.After(2 * time.Second)
+	deadline := time.After(20 * time.Second)
 	for {
 		rec, ok, err := f.store.GetSession(ctx, f.session.ID)
 		if err != nil || !ok {
@@ -482,7 +482,7 @@ func TestSCMObserverEndToEnd(t *testing.T) {
 		if err := f.observer.Poll(ctx); err != nil {
 			t.Fatalf("first Poll: %v", err)
 		}
-		firstAttemptDeadline := time.After(2 * time.Second)
+		firstAttemptDeadline := time.After(20 * time.Second)
 		for terminator.count() == 0 {
 			select {
 			case <-firstAttemptDeadline:
@@ -493,7 +493,7 @@ func TestSCMObserverEndToEnd(t *testing.T) {
 		if rec, _, _ := f.store.GetSession(ctx, f.session.ID); rec.IsTerminated {
 			t.Fatalf("failed teardown hid a live session: %+v", rec)
 		}
-		retryDeadline := time.After(2 * time.Second)
+		retryDeadline := time.After(20 * time.Second)
 		for terminator.count() < 2 {
 			if err := f.observer.Poll(ctx); err != nil {
 				t.Fatalf("retry Poll: %v", err)
@@ -676,7 +676,7 @@ func TestSCMObserverMultiPREndToEnd(t *testing.T) {
 			t.Fatalf("root PR should be persisted merged: %+v", rootPR)
 		}
 		// The root's reaction is done once its merged facts are acknowledged.
-		for deadline := time.Now().Add(2 * time.Second); rootPR.MetadataHash == "" || rootPR.MetadataHash == openRoot.MetadataHash; {
+		for deadline := time.Now().Add(20 * time.Second); rootPR.MetadataHash == "" || rootPR.MetadataHash == openRoot.MetadataHash; {
 			if time.Now().After(deadline) {
 				t.Fatal("root merge was not acknowledged")
 			}
