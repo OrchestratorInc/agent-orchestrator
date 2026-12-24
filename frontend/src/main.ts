@@ -207,6 +207,7 @@ import {
 	completeCloudSignInFromPaste,
 	handleCloudDeepLink,
 	getCloudAccessToken,
+	getCloudCredential,
 	getCloudSession,
 	getCloudSessionCached,
 	installCloudIPC,
@@ -229,6 +230,7 @@ import {
 	registerSessionProtocol,
 } from "./main/session-deep-link";
 import { clearShareSnapshots } from "./main/cloud-share";
+import { registerCloudMoveArtifactsIpc } from "./main/cloud-move-artifacts";
 import { registerCloudShareIpc } from "./main/cloud-share-ipc";
 import { DaemonShareLinkRecords } from "./main/cloud-share-links";
 import { registerSessionShareUrlsIpc, SessionShareUrls } from "./main/session-share-urls";
@@ -1755,6 +1757,7 @@ async function createWindowInternal(): Promise<void> {
 		openInUserBrowser: (url) => userBrowser.open(url),
 		describeUserBrowser: () => userBrowser.describe(),
 		openSessionLink: (url) => void handleCloudDeepLinkAndFocus(url),
+		artifactViewerOrigins: SHARED_ARTIFACT_VIEWER_ORIGINS,
 		prepareBrowserPartition: (partition) =>
 			applyBrowserIdentity(session.fromPartition(partition), {
 				chromeVersion: process.versions.chrome,
@@ -5451,6 +5454,17 @@ registerCloudSigninsIpc(ipcMain, {
 	},
 	controlPlaneUrl: cloudControlPlaneUrl,
 	getToken: () => getCloudAccessToken(cloudDataDir()),
+	trustedSender: (sender) => {
+		const contents = sender as WebContents;
+		return trustedShellWebContents.get(contents?.id) === contents;
+	},
+});
+// A moving session's artifact files are read and sent from here, so they are
+// streamed from disk and the token stays in main.
+registerCloudMoveArtifactsIpc(ipcMain, {
+	controlPlaneUrl: cloudControlPlaneUrl,
+	getCredential: () => getCloudCredential(cloudDataDir()),
+	dataDir: resolvedDaemonDataDir,
 	trustedSender: (sender) => {
 		const contents = sender as WebContents;
 		return trustedShellWebContents.get(contents?.id) === contents;

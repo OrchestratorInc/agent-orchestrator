@@ -3473,6 +3473,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/background-tasks/{taskId}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The id of a task in SessionLiveState.backgroundTasks. */
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Stop one background task the session's agent left running. Allowed to whoever may stop the session's turn; anyone else gets 403. It never wakes a paused session: a task that already ended, that the agent cannot stop, or whose session has no running worker answers 409 BACKGROUND_TASK_NOT_STOPPABLE. The stopped task leaves SessionLiveState.backgroundTasks on the live stream. */
+        post: operations["sessionStopBackgroundTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-settings": {
         parameters: {
             query?: never;
@@ -9286,6 +9308,11 @@ export interface components {
              * @enum {string}
              */
             currentReasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /**
+             * @description Approval mode a Chat turn sent without one runs with: the session owner's Chat pick, else the one its project's settings chose for its role when it started. Omitted when the project chose none; the session's mode then decides. An orchestrator in Orchestrator V2 always runs without approvals, whatever this says.
+             * @enum {string}
+             */
+            currentApprovalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             /** @description The custom model connection the session's agent runs on now; null or absent when it runs on the harness's own login, and from a control plane without custom-model-sessions. */
             customModel?: components["schemas"]["SessionCustomModel"] | null;
             deniedCommands: string[];
@@ -10801,6 +10828,26 @@ export interface components {
             /** @description Everyone with the session open right now, once each, in the order they joined. */
             viewers: components["schemas"]["SessionViewer"][];
             composer: components["schemas"]["ComposerLeaseState"];
+            /** @description Work the session's agent left running in the background, plus tasks that failed moments ago, oldest first. Absent while there is none, while the session is paused, and from a control plane or worker that does not report it. */
+            backgroundTasks?: components["schemas"]["SessionBackgroundTask"][];
+        };
+        /** @description One background task of a session's agent. */
+        SessionBackgroundTask: {
+            id: string;
+            /** @description Tells apart two runs under the same task id, when the agent reports it. */
+            runId?: string;
+            /** @enum {string} */
+            kind: "shell" | "agent" | "other";
+            /** @description One line, at most 240 characters, with obvious credentials redacted before it left the sandbox. */
+            description: string;
+            /** @enum {string} */
+            state: "running" | "paused" | "completed" | "failed" | "stopped";
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            endedAt?: string;
+            /** @description Whether the person reading this stream may stop the task now (sessionStopBackgroundTask). */
+            stoppable: boolean;
         };
         /** @description A guest's request that a shared project's owner merge a pull request. */
         MergeRequest: {
@@ -19269,6 +19316,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ComposerLeaseAnswer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    sessionStopBackgroundTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The id of a task in SessionLiveState.backgroundTasks. */
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agent stopped the task. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ok: boolean;
+                    };
                 };
             };
             default: components["responses"]["Error"];

@@ -656,7 +656,7 @@ func TestImportMoveReplayNeedsTheRecordedPlacement(t *testing.T) {
 
 type failingMoveNoter struct{}
 
-func (failingMoveNoter) MoveNote(context.Context, domain.SessionRecord, string, string, int) (string, error) {
+func (failingMoveNoter) MoveNote(context.Context, domain.SessionRecord, string, string, bool, int) (string, error) {
 	return "", errors.New("note failed")
 }
 
