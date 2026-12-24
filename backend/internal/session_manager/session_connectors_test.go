@@ -113,7 +113,7 @@ func TestASessionGetsNoConnectorsWhenTheDaemonCannotStartItsHelper(t *testing.T)
 			{Name: "paper", Type: "stdio", URL: "http://127.0.0.1:1/mcp/s/mer-1/connectors/paper/launch", Headers: map[string]string{"Authorization": "Bearer t"}},
 		}
 	})
-	if got := m.connectorServers(context.Background(), domain.HarnessCursor, "p1", "/work", map[string]string{EnvSessionID: "mer-1"}); len(got) != 0 {
+	if got := m.connectorServers(context.Background(), domain.HarnessCursor, "p1", "/work", map[string]string{EnvSessionID: "mer-1"}, false); len(got) != 0 {
 		t.Fatalf("connectors without the helper = %+v", got)
 	}
 }
