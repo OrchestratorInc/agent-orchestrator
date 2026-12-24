@@ -248,8 +248,8 @@ import {
 	workerUpdatesOf,
 	isOpeningBrief,
 	OpeningBrief,
-	OpeningBriefContext,
-	useOpeningBriefSource,
+	OpeningBriefTitle,
+	openingBriefTitle,
 } from "./WorkerUpdates";
 import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motion";
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
@@ -1631,7 +1631,7 @@ function ChatWorkspaceContent({
 			return next.length === current.length ? current : next;
 		});
 	}, [pendingSteerEchoes]);
-	const openingBrief = useOpeningBriefSource(session, sessionTitle || session?.title, snapshot.items, Boolean(hasOlder || snapshot.hasMoreBefore));
+	const briefTitle = openingBriefTitle(session, sessionTitle || session?.title);
 	const timelineSnapshot = useMemo(() => {
 		const steering = steerInQueue ? [] : queuedMessages.filter(({ turnId }) => steerStartedAt.has(turnId));
 		if (turn?.state !== "running" || (steering.length === 0 && pendingSteerEchoes.length === 0)) return snapshot;
@@ -3238,7 +3238,7 @@ function ChatWorkspaceContent({
 
 								{conversationEmpty ? <ForkTextCopyNotice /> : null}
 								<BotQuestion.Provider value={botQuestion}>
-								<OpeningBriefContext.Provider value={openingBrief}>
+								<OpeningBriefTitle.Provider value={briefTitle}>
 								<Timeline
 									shownAt={panelShownAt}
 									timelineStart={timelineStart}
@@ -3315,7 +3315,7 @@ function ChatWorkspaceContent({
 									pendingTurnLabel={session?.cloud ? t(session.runtimeConnected ? "chat.startup.settingUpProject" : "chat.startup.startingSession") : undefined}
 									arriving={arrivingInChat}
 								/>
-								</OpeningBriefContext.Provider>
+								</OpeningBriefTitle.Provider>
 								</BotQuestion.Provider>
 							</ChatReviewerProvider>
 							</ChatTokenSkills.Provider>
@@ -8858,7 +8858,6 @@ const TimelineItem = memo(function TimelineItem({
 }) {
 	// A bot's chat (drawn as bubbles) offers no Edit on the user's messages.
 	const bubbleChat = useContext(BubbleReplies);
-	const openingBrief = useContext(OpeningBriefContext);
 	if (item.kind === "message") {
 		if (item.role === "assistant") {
 			return (
@@ -8926,11 +8925,12 @@ const TimelineItem = memo(function TimelineItem({
 				/>
 				</CommentTarget>
 			);
-			if (!isOpeningBrief(item, openingBrief) || editing) return human;
+			if (!isOpeningBrief(item) || editing) return human;
 			return (
 				<OpeningBrief
 					message={item}
 					queued={queued}
+					status={status}
 					open={disclosureOpen}
 					onOpenChange={(open) => disclosureKey && onDisclosureChange?.(disclosureKey, open)}
 				>

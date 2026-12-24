@@ -792,30 +792,22 @@ export function FromAgent({ item, queued, children }: { item: ConversationItem; 
 	) : row;
 }
 
-/** This chat's own title and the session that spawned it, for drawing its opening brief ({@link OpeningBrief}). */
-export interface OpeningBriefSource {
-	title?: string;
-	parentSessionId?: string;
-	/** A brief stored before AO named its sender: the chat's first user message, when the whole history is loaded. */
-	unattributedId?: string;
+/** This chat's own title, the headline of its opening brief ({@link OpeningBrief}). */
+export const OpeningBriefTitle = createContext<string | undefined>(undefined);
+
+export function openingBriefTitle(session: WorkspaceSession | undefined, title: string | undefined): string | undefined {
+	const own = title?.trim();
+	return own && own !== session?.id ? own : undefined;
 }
 
-export const OpeningBriefContext = createContext<OpeningBriefSource | null>(null);
-
-export function useOpeningBriefSource(session: WorkspaceSession | undefined, title: string | undefined, items: readonly ConversationItem[], hasOlder: boolean): OpeningBriefSource {
-	const parentSessionId = session?.parentSessionId;
-	const unattributedId = useMemo(() => {
-		if (!parentSessionId || hasOlder) return undefined;
-		const first = items.find((item) => item.kind === "message" && item.role === "user");
-		return first?.kind === "message" && first.origin === "human" && !first.senderSessionId ? first.id : undefined;
-	}, [parentSessionId, hasOlder, items]);
-	const ownTitle = title?.trim() && title.trim() !== session?.id ? title.trim() : undefined;
-	return useMemo(() => ({ title: ownTitle, parentSessionId, unattributedId }), [ownTitle, parentSessionId, unattributedId]);
-}
-
-/** Whether a user message is the brief another session opened this chat with, rather than the user's own words. */
-export function isOpeningBrief(message: ConversationMessage, source: OpeningBriefSource | null): boolean {
-	return Boolean(message.senderSessionId?.trim()) || message.id === source?.unattributedId;
+/**
+ * Whether a user message is the brief another session opened this chat with
+ * (the daemon records its sender), rather than the user's own words. A brief
+ * from before the daemon recorded one keeps the user's bubble: a promptless
+ * spawn's first message is the user's, and nothing tells the two apart.
+ */
+export function isOpeningBrief(message: ConversationMessage): boolean {
+	return Boolean(message.senderSessionId?.trim());
 }
 
 /**
@@ -825,25 +817,26 @@ export function isOpeningBrief(message: ConversationMessage, source: OpeningBrie
  * and the brief's first line, the whole brief one click away. A sender the
  * session list cannot find keeps `children`, the user's bubble.
  */
-export function OpeningBrief({ message, queued, open, onOpenChange, children }: {
+export function OpeningBrief({ message, queued, status, open, onOpenChange, children }: {
 	message: ConversationMessage;
 	queued?: boolean;
+	/** Where the brief's turn stands (a login refusal), under the card as under the bubble. */
+	status?: ReactNode;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	children: ReactNode;
 }) {
 	const { t } = useTranslation();
-	const brief = useContext(OpeningBriefContext);
-	const unattributed = !message.senderSessionId?.trim();
-	const source = useWorkerSource(unattributed ? brief?.parentSessionId : message.senderSessionId?.trim(), message.senderProjectId);
-	if (!source || (unattributed && source.session.kind !== "orchestrator")) return <>{children}</>;
+	const title = useContext(OpeningBriefTitle);
+	const source = useWorkerSource(message.senderSessionId?.trim(), message.senderProjectId);
+	if (!source) return <>{children}</>;
 	const { session, workspace } = source;
 	const orchestrator = session.kind === "orchestrator";
 	const name = orchestrator ? t("shell.orchestrator") : session.title || message.senderDisplayName || session.id;
 	const href = sessionHref({ sessionId: session.id, projectId: message.senderProjectId ?? session.workspaceId });
 	const body = humanVisibleText(message.text);
 	const summary = (lead?: ReactNode) => (
-		<BriefSummary messageId={message.id} title={brief?.title} body={body} open={open} onOpenChange={onOpenChange} lead={lead} />
+		<BriefSummary messageId={message.id} title={title} body={body} open={open} onOpenChange={onOpenChange} lead={lead} />
 	);
 	const row = (
 		<div className="relative min-w-0 pl-6" data-testid="agent-message">
@@ -866,6 +859,7 @@ export function OpeningBrief({ message, queued, open, onOpenChange, children }: 
 					{summary()}
 				</OrchestratorSender>
 			) : row}
+			{status ? <div className="mt-1 flex items-center">{status}</div> : null}
 		</div>
 	);
 }
@@ -887,22 +881,23 @@ function BriefSummary({ messageId, title, body, open, onOpenChange, lead }: {
 	const heading = title ?? lines[0];
 	const line = title ? lines[0] : lines[1];
 	const shown = title ? 1 : 2;
+	const headingRef = useRef<HTMLParagraphElement>(null);
 	const lineRef = useRef<HTMLParagraphElement>(null);
 	const [cut, setCut] = useState(false);
 	useLayoutEffect(() => {
-		const element = lineRef.current;
-		if (!element || open) return;
-		const measure = () => setCut(element.scrollWidth > element.clientWidth + 1);
+		const elements = [headingRef.current, lineRef.current].filter((element): element is HTMLParagraphElement => element !== null);
+		if (elements.length === 0 || open) return;
+		const measure = () => setCut(elements.some((element) => element.scrollWidth > element.clientWidth + 1));
 		measure();
 		const observer = new ResizeObserver(measure);
-		observer.observe(element);
+		elements.forEach((element) => observer.observe(element));
 		return () => observer.disconnect();
-	}, [open, line]);
+	}, [open, heading, line]);
 	const folds = lines.length > shown || cut;
 	return (
 		<div className="min-w-0" data-find-message-id={open ? messageId : undefined} data-opening-brief="">
 			{lead}
-			{heading && !(open && !title) ? <p className="truncate text-foreground">{heading}</p> : null}
+			{heading && !(open && !title) ? <p ref={headingRef} className="truncate text-foreground">{heading}</p> : null}
 			{open ? (
 				<div data-chat-message-body="">
 					<AgentProse text={body} />
