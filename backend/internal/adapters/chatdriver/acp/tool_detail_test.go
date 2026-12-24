@@ -1,18 +1,173 @@
 package acp
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 type smallToolCase struct {
 	name string
 	tool *toolState
+}
+
+func TestOpenCodeCreatedWriteFiles(t *testing.T) {
+	for _, mixed := range []bool{false, true} {
+		t.Run(fmt.Sprint("mixed=", mixed), func(t *testing.T) {
+			repo := t.TempDir()
+			if output, err := exec.Command("git", "init", repo).CombinedOutput(); err != nil {
+				t.Fatalf("git init: %v: %s", err, output)
+			}
+			path := filepath.Join(repo, "test_calc.py")
+			if err := os.WriteFile(path, []byte("one\ntwo\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			driver := New(Config{
+				Harness: domain.HarnessOpenCodeV2,
+				Probe:   func(context.Context) error { return nil },
+				Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			driver.useTestProcess(fakeSpawn(&fakeAgent{}))
+			opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: repo})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer opened.Close()
+			_ = nextEvent(t, opened.Events())
+			c := opened.(*conversation)
+			c.mu.Lock()
+			c.activeTurn = "turn"
+			c.mu.Unlock()
+			var diff *ports.ChatTurnDiff
+			emit := func(event ports.ChatEvent) { diff = event.Diff }
+			if mixed {
+				c.emitDiffs("turn", "edit", []acpsdk.ToolCallContent{acpsdk.ToolDiffContent("calc.py", "return a + b\n", "return a - b\n")}, emit)
+			}
+			call := &acpsdk.SessionUpdateToolCall{
+				SessionUpdate: "tool_call",
+				ToolCallId:    "write", Title: "write", Kind: acpsdk.ToolKindEdit, Status: acpsdk.ToolCallStatusPending,
+				RawInput: map[string]any{"path": path, "content": "one\ntwo\n"},
+			}
+			if err := c.processUpdate(acpsdk.SessionNotification{SessionId: acpsdk.SessionId(opened.ProviderConversationID()), Update: acpsdk.SessionUpdate{ToolCall: call}}); err != nil {
+				t.Fatal(err)
+			}
+			_ = nextEvent(t, c.events)
+			status := acpsdk.ToolCallStatusCompleted
+			update := acpsdk.SessionNotification{SessionId: acpsdk.SessionId(opened.ProviderConversationID()), Update: acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
+				SessionUpdate: "tool_call_update",
+				ToolCallId:    "write", Status: &status,
+				Content: []acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock("Created file successfully: test_calc.py"))},
+			}}}
+			if err := c.processUpdate(update); err != nil {
+				t.Fatal(err)
+			}
+			completed := nextEvent(t, c.events)
+			select {
+			case event := <-c.events:
+				emit(event)
+			default:
+			}
+			want := 1
+			if mixed {
+				want = 2
+			}
+			if diff == nil || len(diff.Files) != want {
+				t.Errorf("card diff = %+v, want %d files", diff, want)
+			}
+			var detail struct {
+				Files []ports.ChatDiffFile `json:"files"`
+			}
+			if err := json.Unmarshal(completed.Detail, &detail); err != nil {
+				t.Fatal(err)
+			}
+			if len(detail.Files) != 1 || detail.Files[0].Additions != 2 || detail.Files[0].Status != "added" {
+				t.Fatalf("stored files = %+v", detail.Files)
+			}
+			if err := c.processUpdate(update); err != nil {
+				t.Fatal(err)
+			}
+			_ = nextEvent(t, c.events)
+			select {
+			case event := <-c.events:
+				emit(event)
+			default:
+			}
+			if len(diff.Files) != want || diff.Files[want-1].Additions != 2 {
+				t.Fatalf("duplicate update changed counts: %+v", diff.Files)
+			}
+		})
+	}
+}
+
+func TestOpenCodeWriteCreationEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		result  string
+		status  acpsdk.ToolCallStatus
+		harness domain.AgentHarness
+		input   map[string]any
+		diff    bool
+		want    bool
+	}{
+		{name: "overwrite", result: "Wrote file successfully: file.txt"},
+		{name: "ambiguous", result: "Success"},
+		{name: "other path", result: "Created file successfully: other.txt"},
+		{name: "failed", status: acpsdk.ToolCallStatusFailed},
+		{name: "pending", status: acpsdk.ToolCallStatusPending},
+		{name: "other provider", harness: domain.HarnessClaudeCode},
+		{name: "missing content", input: map[string]any{"path": "file.txt"}},
+		{name: "normalized relative path", input: map[string]any{"path": "./file.txt", "content": "new\n"}, want: true},
+		{name: "empty file", input: map[string]any{"path": "file.txt", "content": ""}, want: true},
+		{name: "explicit diff wins", diff: true, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.result == "" {
+				tc.result = "Created file successfully: file.txt"
+			}
+			if tc.status == "" {
+				tc.status = acpsdk.ToolCallStatusCompleted
+			}
+			if tc.harness == "" {
+				tc.harness = domain.HarnessOpenCodeV2
+			}
+			if tc.input == nil {
+				tc.input = map[string]any{"path": "file.txt", "content": "new\n"}
+			}
+			tool := &toolState{id: "write", kind: acpsdk.ToolKindEdit, status: tc.status, rawInput: tc.input,
+				content: []acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock(tc.result))}}
+			if tc.diff {
+				tool.content = append(tool.content, acpsdk.ToolDiffContent("file.txt", "new\n", "old\n"))
+			}
+			c := &conversation{harness: tc.harness, workDir: t.TempDir()}
+			var diff *ports.ChatTurnDiff
+			c.emitDiffs("turn", tool.id, c.toolDiffContent(tool), func(event ports.ChatEvent) { diff = event.Diff })
+			var detail struct {
+				Files []ports.ChatDiffFile `json:"files"`
+			}
+			if err := json.Unmarshal(c.toolEvent("turn", tool, true).Detail, &detail); err != nil {
+				t.Fatal(err)
+			}
+			if (diff != nil) != tc.want || (len(detail.Files) > 0) != tc.want {
+				t.Fatalf("diff=%+v stored=%+v, want files=%v", diff, detail.Files, tc.want)
+			}
+			if tc.diff && (diff.Files[0].Status != "modified" || diff.Files[0].Additions != 1 || diff.Files[0].Deletions != 1) {
+				t.Fatalf("explicit diff changed: %+v", diff.Files)
+			}
+		})
+	}
 }
 
 // smallToolCases are tool snapshots well under every detail cap.

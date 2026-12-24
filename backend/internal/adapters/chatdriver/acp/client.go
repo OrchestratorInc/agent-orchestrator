@@ -1394,7 +1394,7 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 			ended = append(ended, c.endTextItem(inTurn, tool.id)...)
 		}
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
-		c.emitDiffs(turnID, tool.id, tool.content, emit)
+		c.emitDiffs(turnID, tool.id, c.toolDiffContent(tool), emit)
 		c.observeChildLaunch(tool, sessionID)
 		c.observeRecordedLaunch(tool)
 		c.observeSubagentLaunch(turnID, tool, emit)
@@ -1424,7 +1424,7 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 			ended = append(ended, c.endTextItem(inTurn, tool.id)...)
 		}
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
-		c.emitDiffs(turnID, tool.id, tool.content, emit)
+		c.emitDiffs(turnID, tool.id, c.toolDiffContent(tool), emit)
 		c.observeChildLaunch(tool, sessionID)
 		c.observeRecordedLaunch(tool)
 		c.observeSubagentLaunch(turnID, tool, emit)
@@ -1848,7 +1848,7 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 	}
 	if activityKind == domain.ActivityKindFileChange {
 		files := make([]map[string]any, 0)
-		for _, item := range tool.content {
+		for _, item := range c.toolDiffContent(tool) {
 			if item.Diff == nil {
 				continue
 			}
@@ -2430,6 +2430,52 @@ func activityStatusFromTool(status acpsdk.ToolCallStatus) domain.ActivityStatus 
 
 func toolTerminal(status acpsdk.ToolCallStatus) bool {
 	return status == acpsdk.ToolCallStatusCompleted || status == acpsdk.ToolCallStatusFailed
+}
+
+func (c *conversation) toolDiffContent(tool *toolState) []acpsdk.ToolCallContent {
+	for _, item := range tool.content {
+		if item.Diff != nil {
+			return tool.content
+		}
+	}
+	if c.harness != domain.HarnessOpenCodeV2 || tool.kind != acpsdk.ToolKindEdit || tool.status != acpsdk.ToolCallStatusCompleted {
+		return tool.content
+	}
+	input, ok := tool.rawInput.(map[string]any)
+	if !ok {
+		return tool.content
+	}
+	path, pathOK := input["path"].(string)
+	text, textOK := input["content"].(string)
+	if !pathOK || strings.TrimSpace(path) == "" || !textOK {
+		return tool.content
+	}
+	for _, item := range tool.content {
+		if item.Content == nil {
+			continue
+		}
+		resource, created := strings.CutPrefix(contentText(item.Content.Content), "Created file successfully: ")
+		if !created || resource == "" {
+			continue
+		}
+		if resource != path {
+			if c.workDir == "" {
+				continue
+			}
+			target, reported := path, resource
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(c.workDir, target)
+			}
+			if !filepath.IsAbs(reported) {
+				reported = filepath.Join(c.workDir, reported)
+			}
+			if filepath.Clean(target) != filepath.Clean(reported) {
+				continue
+			}
+		}
+		return []acpsdk.ToolCallContent{acpsdk.ToolDiffContent(path, text)}
+	}
+	return tool.content
 }
 
 func (c *conversation) emitDiffs(
