@@ -517,7 +517,9 @@ describe("NewOrchestratorOnboarding", () => {
 		renderOnboarding();
 		await next();
 		await next();
-		expect(screen.getByRole("radiogroup", { name: "Where should its agents work?" }).parentElement?.contains(picker())).toBe(true);
+		const modelRow = picker().closest("[data-new-orchestrator-model-row]");
+		expect(modelRow).toHaveTextContent(/^Model/);
+		expect(screen.getByRole("radiogroup", { name: "Where should its agents work?" }).compareDocumentPosition(modelRow as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		expect(picker()).toHaveAttribute("data-agent", "codex");
 		expect(picker()).toHaveAttribute("data-model", "gpt-5.5");
 		expect(picker()).toHaveAttribute("data-view", "local");

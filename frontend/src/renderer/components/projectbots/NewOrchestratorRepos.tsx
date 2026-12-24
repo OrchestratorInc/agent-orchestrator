@@ -694,10 +694,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				</>
 			)}
 		>
-			<div className="flex items-center gap-2">
-				{cloudEnabled || cloudLoading ? <PlaceCards cloud={cloud} machines={hosts.length > 0} disabled={busy || Boolean(made) || Boolean(toSetUp)} onCloud={(value) => update({ cloud: value })} /> : null}
-				{canMake && !toSetUp ? <div className="contents" inert={busy}>{agent}</div> : null}
-			</div>
+			{cloudEnabled || cloudLoading ? <PlaceCards cloud={cloud} machines={hosts.length > 0} disabled={busy || Boolean(made) || Boolean(toSetUp)} onCloud={(value) => update({ cloud: value })} /> : null}
 			{!cloud && (hosts.length > 0 || hostId) ? (
 				<div className="mt-3 flex items-center justify-between gap-3">
 					<Label htmlFor="new-orchestrator-machine">{t("createProject.machine")}</Label>
@@ -708,6 +705,12 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 							{hosts.map((item) => <SelectItem key={item.hostId} value={item.hostId} disabled={item.status !== "connected"}>{item.label}</SelectItem>)}
 						</SelectContent>
 					</Select>
+				</div>
+			) : null}
+			{canMake && !toSetUp && agent ? (
+				<div className="mt-3 flex items-center gap-3" inert={busy} data-new-orchestrator-model-row="">
+					<Label>{t("newTask.model")}</Label>
+					{agent}
 				</div>
 			) : null}
 			{toSetUp ? (
