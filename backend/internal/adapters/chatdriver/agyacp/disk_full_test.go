@@ -6,9 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
+
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 func TestPromptErrorTrackerFreshDiskFullCrossPlatform(t *testing.T) {
@@ -120,5 +124,27 @@ func TestPromptErrorTrackerBoundedTailAndUsageLimitPrecedence(t *testing.T) {
 	got := tracker.PromptFailed(usageErr, false)
 	if got == nil || got.Error() != usageErr.Message {
 		t.Fatalf("usage limit = %v, want %q", got, usageErr.Message)
+	}
+}
+
+func TestResolveLaunchLogPathReattachedAndExplicitEmpty(t *testing.T) {
+	dataDir := t.TempDir()
+	cfg := acpdriver.LaunchConfig{DataDir: dataDir, SessionID: domain.SessionID("sess-1")}
+	logPath := rollbackLogPath(cfg)
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(logPath, []byte("started\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var launchLogs sync.Map
+	if got := resolveLaunchLogPath(&launchLogs, cfg); got != logPath {
+		t.Fatalf("reattached log path = %q, want %q", got, logPath)
+	}
+
+	launchLogs.Store(cfg.SessionID, "")
+	if got := resolveLaunchLogPath(&launchLogs, cfg); got != "" {
+		t.Fatalf("explicit non-CLI launch log path = %q, want empty", got)
 	}
 }
