@@ -329,6 +329,8 @@ vi.mock("../hooks/useCloudCp", () => ({
 	},
 }));
 
+vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => undefined }));
+
 // Holds Cloud model lists through react-query, which this provider-free harness stubs out.
 vi.mock("../components/CloudModelCatalogWarmer", () => ({ CloudModelCatalogWarmer: () => null }));
 
@@ -342,6 +344,9 @@ vi.mock("../hooks/useCloudOrg", () => ({
 // The shell layout opens standalone terminals; this suite only covers the
 // shortcut subscriptions, so the mutation is stubbed rather than driven.
 vi.mock("../hooks/useShellTerminals", () => ({
+	adoptedShellHandle: () => undefined,
+	isPendingShellHandle: (handleId: string) => handleId.startsWith("pending-shell:"),
+	shellTabIdentity: (handleId: string) => handleId,
 	useShellTerminals: () => ({ data: [], isSuccess: true }),
 	useOpenShellTerminal: (hostId?: string) => ({
 		open: (input: { projectId?: string; sessionId?: string }) => {
@@ -659,7 +664,7 @@ describe("shell workspace startup", () => {
 	// that needs it resolves within findBy's default timeout.
 	beforeAll(async () => {
 		await import("../components/chat/OrchestratorStartingChat");
-	}, 30_000);
+	}, 120_000);
 	it("reports the first frame that shows the workspace, for launch timing", async () => {
 		shellMocks.reportSessionsShown.mockClear();
 		shellMocks.state.daemonStatus = { state: "ready", port: 4777 };

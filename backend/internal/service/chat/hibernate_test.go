@@ -1076,7 +1076,8 @@ func TestSendDuringPromptRestartIsDeliveredAfterAFailedStart(t *testing.T) {
 				want = domain.TurnStateFailed
 			}
 			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-				return s.Turns[len(s.Turns)-1].State == want
+				last := s.Turns[len(s.Turns)-1]
+				return last.State == want && (failures > 1 || last.ProviderTurnID != "")
 			})
 			if failures > 1 {
 				if got := attempts.Load(); got != 3 {
@@ -2273,6 +2274,34 @@ func TestStaleEndpointRefreshPreservesQueueHoldAfterFailure(t *testing.T) {
 			t.Fatalf("stale provider received %d SendTurn calls, want 0", staleConv.sendCallCount())
 		}
 	}
+
+	t.Run("send_now_is_accepted_while_the_refresh_runs", func(t *testing.T) {
+		ctx := context.Background()
+		h, staleConv, freshConv, wakeCalls := setup(t, false, nil)
+		staleCtrl := h.ctrl
+		staleConv.needsRefresh.Store(false)
+		staleConv.emit(ports.ChatEvent{
+			Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1",
+			TurnState: domain.TurnStateFailed, Err: errors.New("provider unavailable"),
+		})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return turnStateByText(t, s)["first turn"] == domain.TurnStateFailed
+		})
+		next, err := h.st.NextQueuedTurn(ctx, "conv-stale-hold")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		staleConv.needsRefresh.Store(true)
+		if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, next.TurnID); err != nil {
+			t.Fatalf("PromoteQueuedTurn: %v", err)
+		}
+		awaitRefreshed(t, h, staleCtrl, staleConv, wakeCalls)
+		h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(freshConv.sentTexts()) > 0 })
+		if got := freshConv.sentTexts(); len(got) != 1 || got[0] != "queued follow-up" {
+			t.Fatalf("refreshed agent received %q, want the message once", got)
+		}
+	})
 
 	t.Run("failure_holds_queue_across_refresh_until_retry", func(t *testing.T) {
 		ctx := context.Background()

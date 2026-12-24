@@ -49,7 +49,7 @@ Run the narrowest check first, then the full one for each area you touched. `npm
 - The desktop typecheck and tests need `npm ci` in **both** `frontend/` and `packages/product-ui/`; the first compiles the second from source.
 - CI starts only the lanes your changed paths need (`scripts/ci-lanes.mjs`). Watch the `ci-ok` check. Draft PRs and PRs stacked on another branch run no lanes.
 
-To see a desktop change running, follow `.agents/skills/ao-desktop-dev/SKILL.md`. Never use the user's real `~/.ao` data for this.
+For desktop frontend screenshots, GIFs, and renderer visual verification, use the headless web path by default (`npm run web:capture` or `npm run web:preview` in `frontend/` — picks a free port, uses the Rosé Pine dark theme at a fixed viewport, strips `AO_*` env vars, and never touches `~/.ao`). Fall back to the full Electron app (`.agents/skills/ao-desktop-dev/SKILL.md`) only when a change needs real Electron, native OS behavior, or a live daemon/PTY (main/preload/IPC, macOS vibrancy or native chrome, `WebContentsView` browser composition, live tmux terminals, mutating daemon/SQLite flows, OS pickers/editor handoff, auto-updater, Cloud OAuth, or native dictation). Never use the user's real `~/.ao` data.
 
 ## Coding conventions
 
@@ -133,7 +133,7 @@ The CLI's hand-mirrored DTOs are a deliberate manual boundary and are not genera
 
 ## PR hygiene
 
-- Follow `.agents/skills/pr-description/SKILL.md` for every PR description: verified change counts first, then before-and-after evidence, with screenshots or recordings for UI changes.
+- Follow `.agents/skills/pr-description/SKILL.md` for every PR description: verified change counts first, then the impact, then before-and-after evidence, with screenshots or recordings for UI changes.
 - Before handing over a PR, run the CI jobs for the areas you touched locally, with the workflow's commands, pinned runtimes and complete suites, not only focused tests. Fix failures and rerun the affected suites, then check the remote results too. If a job cannot run locally (another OS, Docker, credentials), say exactly which one and verify it in CI; never label it locally passed. Never run publishing or a production deployment as a validation step.
 - Branch from `main` unless explicitly continuing an existing PR.
 - Keep one issue per PR. If asked for separate work, create a separate branch and PR.

@@ -380,6 +380,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			if (wsRef.current !== ws) return;
 			wsRef.current = null;
 			setHolding(false);
+			setOwner("none");
 			setRetryToken(++retrySeqRef.current);
 			setStatus((prev) => (prev === "idle" ? prev : "unavailable"));
 		};
@@ -501,6 +502,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			releaseHeldInput();
 			closeSocket();
 			setHolding(false);
+			setOwner("none");
 			setStatus("ended");
 			return;
 		}
@@ -542,9 +544,24 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		}
 	}, [connectStream, detectedRunning, ended, probeDesktop, status]);
 
+	// The app seeing the desktop running wakes a failed panel once, after any probe in flight and any Retry-After.
+	const wakeRef = useRef(false);
 	useEffect(() => {
-		if (detectedRunning) retryRef.current.attempt = 0;
+		if (!detectedRunning) return;
+		retryRef.current.attempt = 0;
+		wakeRef.current = true;
 	}, [detectedRunning]);
+
+	useEffect(() => {
+		if (status === "connected" || status === "idle") wakeRef.current = false;
+		if (!wakeRef.current || ended || !detectedRunning || wsRef.current) return;
+		if (status !== "unavailable" && status !== "error") return;
+		const timer = window.setTimeout(() => {
+			wakeRef.current = false;
+			void probeDesktop();
+		}, Math.max(0, retryRef.current.notBefore - Date.now()));
+		return () => window.clearTimeout(timer);
+	}, [detectedRunning, ended, probeDesktop, status]);
 
 	useEffect(() => {
 		if (ended || !shown || status !== "unavailable" || retryToken === 0) return;
@@ -587,6 +604,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			opIdRef.current += 1;
 			closeSocket();
 			setHolding(false);
+			setOwner("none");
 			setStatus("loading");
 		}, HIDDEN_DISCONNECT_MS);
 		return () => window.clearTimeout(timer);
@@ -601,6 +619,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 				pressedButtonsRef.current.clear();
 				closeSocket();
 				setHolding(false);
+				setOwner("none");
 				setRetryToken(++retrySeqRef.current);
 				setErrorText(t("cloudDesktop.error.interrupted"));
 				setStatus("unavailable");
@@ -799,8 +818,15 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		}
 		if (!holding) return;
 		event.preventDefault();
+		if (event.repeat) return;
+		// macOS sends no key-up for a key pressed while Cmd is held, so it is tapped.
+		if (event.metaKey && !MODIFIER_KEYS.has(event.key)) {
+			sendMessage({ type: "key", key: event.key, down: true });
+			sendMessage({ type: "key", key: event.key, down: false });
+			return;
+		}
 		const code = event.code || event.key;
-		if (event.repeat || pressedKeysRef.current.has(code)) return;
+		if (pressedKeysRef.current.has(code)) return;
 		pressedKeysRef.current.set(code, event.key);
 		sendMessage({ type: "key", key: event.key, down: true });
 	};
@@ -810,7 +836,8 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		event.preventDefault();
 		const pressed = pressedKeysRef.current;
 		const code = event.code || event.key;
-		const key = pressed.get(code) ?? event.key;
+		const key = pressed.get(code);
+		if (key === undefined) return;
 		pressed.delete(code);
 		sendMessage({ type: "key", key, down: false });
 		// macOS swallows the key-up of any key pressed while Cmd is held.
@@ -886,6 +913,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 	};
 
 	const handleCommentKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+		if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 		if (event.key === "Escape") {
 			event.preventDefault();
 			clearSelection();
@@ -895,14 +923,15 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		}
 	};
 
-	const statusLabel = status === "ended"
-		? t("cloudDesktop.status.ended")
-		: holding
-		? t("cloudDesktop.status.controlling")
-		: owner === "person"
-			? t("cloudDesktop.status.otherViewer")
+	const statusLabel =
+		status === "ended"
+			? t("cloudDesktop.status.ended")
 			: status === "connected"
-				? t("cloudDesktop.status.viewOnly")
+				? holding
+					? t("cloudDesktop.status.controlling")
+					: owner === "person"
+						? t("cloudDesktop.status.otherViewer")
+						: t("cloudDesktop.status.viewOnly")
 				: status === "starting"
 					? t("cloudDesktop.status.starting")
 					: status === "connecting"
