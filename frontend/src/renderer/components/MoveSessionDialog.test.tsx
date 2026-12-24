@@ -1062,12 +1062,13 @@ describe("moving a Cloud session to this computer", () => {
 		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "set-2" });
 	});
 
-	it("agrees only to the files it showed, when the preview was read again behind a failed attempt", async () => {
+	it("agrees only to the files it showed, when the preview failed and was read again behind a failed attempt", async () => {
 		const preview = { branch: "feat/login", changes: [] };
 		cloud.previewSessionMove.mockImplementation(async (_org: string, _session: string, options: { repositories?: boolean }) =>
 			({ ...preview, looseFiles: options.repositories ? { id: "unseen", total: 2, paths: ["PLAN.md", "unseen.md"] } : { id: "seen", total: 1, paths: ["PLAN.md"] } }));
 		cloud.exportSessionMove.mockImplementationOnce(async () => {
 			cloud.features = ["session.branch", "session.repositories"];
+			cloud.previewSessionMove.mockRejectedValueOnce(new CloudCpError("worker offline", { status: 503 }));
 			throw new CloudCpError("The worker did not answer in time.", { status: 504, code: "WORKER_TIMEOUT" });
 		});
 		renderHere();
@@ -1075,6 +1076,10 @@ describe("moving a Cloud session to this computer", () => {
 		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
 		await waitFor(() => expect(cloud.previewSessionMove).toHaveBeenCalledTimes(2));
 		await user.click(await screen.findByRole("button", { name: "Try again" }));
+		await waitFor(() => expect(cloud.previewSessionMove).toHaveBeenCalledTimes(3));
+		expect(cloud.exportSessionMove).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(screen.getByRole("button", { name: "Try again" }).hasAttribute("disabled")).toBe(false));
+		await user.click(screen.getByRole("button", { name: "Try again" }));
 		await waitFor(() => expect(cloud.exportSessionMove).toHaveBeenCalledTimes(2));
 		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "seen" });
 	});

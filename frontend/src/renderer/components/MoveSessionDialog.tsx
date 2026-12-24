@@ -536,19 +536,19 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 									: target?.refusal?.message;
 	// Try again moves into the project the first attempt chose or cloned, so it needs neither.
 	const ready = !loading && !unavailable && (step !== undefined || savedHere !== undefined || target !== undefined || cloneInto !== undefined);
-	const previewFailed = step === undefined && !loading && Boolean(preview.error);
+	const previewFailed = !loading && Boolean(preview.error);
 	const changes = (preview.data?.changes ?? []).map((change) => (change.repository ? { ...change, path: `${change.repository}/${change.path}` } : change));
 	const looseFiles = preview.data?.looseFiles;
-	// The files shown when the person confirmed: the preview can be read again behind a running move.
-	const agreedFiles = useRef<string | undefined>(undefined);
+	// What the dialog showed when the person confirmed: the preview can be read again behind a running move.
+	const agreed = useRef<{ looseFilesId?: string; projectId?: string; projectName?: string }>({});
 	const transcript = ["claude-code", "codex", "opencode", "cursor"].includes(session.provider) ? preview.data?.transcript : undefined;
 
 	const start = async () => {
 		if (!ready || !cloudClient) return;
 		const picked = chosen && !importUnsettled.current ? target?.projectId : undefined;
-		const projectId = picked ?? cloned.current ?? target?.projectId;
+		const projectId = step === undefined ? picked ?? cloned.current ?? target?.projectId : agreed.current.projectId ?? cloned.current;
 		if (step === undefined) {
-			agreedFiles.current = looseFiles?.id;
+			agreed.current = { looseFilesId: looseFiles?.id, projectId, projectName: target?.name };
 			setSteps([...(projectId ? [] : ["clone" as const]), ...STEPS.flatMap((item) => (item === "import" && preview.data?.artifacts?.files ? ["artifacts" as const, item] : [item]))]);
 		}
 		setArtifactsProgress(undefined);
@@ -571,7 +571,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 						...(several ? { workspace: { name: cloneName, remoteUrls: repositories.slice(1).map((candidate) => candidate.url) } } : {}),
 					} }),
 					...(several ? { repositories: true } : {}),
-					...(agreedFiles.current ? { looseFilesId: agreedFiles.current } : {}),
+					...(agreed.current.looseFilesId ? { looseFilesId: agreed.current.looseFilesId } : {}),
 					moveId,
 					expectTranscript: Boolean(preview.data?.transcript),
 					cloudKeepsArtifacts: offering.artifacts || Boolean(preview.data?.artifacts),
@@ -625,7 +625,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			}
 			onClose();
 			navigateToSession(moved.projectId, moved.sessionId);
-			const body = [t("moveHere.doneBody", { title: session.title, project: target?.name ?? cloneName }), ...(moved.copyInUse ? [t("moveHere.keptInUse")] : moved.keptInCloud ? [t("moveHere.doneKeptInCloud")] : []),
+			const body = [t("moveHere.doneBody", { title: session.title, project: agreed.current.projectName ?? cloneName }), ...(moved.copyInUse ? [t("moveHere.keptInUse")] : moved.keptInCloud ? [t("moveHere.doneKeptInCloud")] : []),
 				...(moved.artifactsLeft ? [t("moveHere.artifactsLeft", { count: moved.artifactsLeft.files, size: formatBytes(moved.artifactsLeft.bytes) }), nameFiles(moved.artifactsLeft.paths ?? [])] : []),
 				...(moved.artifactsUnconfirmed ? [t("moveHere.artifactsUnconfirmed")] : []),
 				...(moved.artifactsUnlisted ? [t("moveHere.artifactsUnlisted")] : []),
