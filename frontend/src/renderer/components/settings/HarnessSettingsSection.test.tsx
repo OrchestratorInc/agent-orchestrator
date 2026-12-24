@@ -587,7 +587,8 @@ describe("HarnessSettingsSection", () => {
 		const unreported = within(list).getByText("gpt-5.3-mini").closest("li") as HTMLElement;
 		expect(within(unreported).queryByText(/Context|Inputs|Unknown/)).toBeNull();
 		expect(within(page).queryByText("Defaults for new sessions")).toBeNull();
-		expect(within(page).queryByRole("button", { name: "Default model" })).toBeNull();
+		// The model new Codex sessions start on, when neither the task nor the project names one.
+		expect(within(page).getByRole("button", { name: "Default model" })).toBeInTheDocument();
 		expect(within(page).queryByRole("button", { name: "Save defaults" })).toBeNull();
 		expect(within(list).getByText("Context (tokens): 200,000")).toBeInTheDocument();
 		expect(within(page).queryByRole("button", { name: /Refresh/ })).toBeNull();
@@ -635,20 +636,20 @@ describe("HarnessSettingsSection", () => {
 
 	it("shows cached models at once and picks up the background refresh", async () => {
 		mockInstalledOperations("npm");
-		let reads = 0;
+		let refreshed = false;
 		const get = vi.mocked(apiClient.GET).getMockImplementation()!;
 		vi.mocked(apiClient.GET).mockImplementation(async (path, options) => {
 			if (path !== "/api/v1/agents/{agent}/models") return (get as (path: string, options: unknown) => Promise<never>)(path, options);
-			reads += 1;
 			// The daemon serves its cache while it refreshes, then the new catalog.
-			return { data: reads === 1
+			return { data: !refreshed
 				? { agentId: "codex", refreshState: "refreshing", models: [{ id: "gpt-cached", label: "GPT Cached", isDefault: true }] }
 				: { agentId: "codex", models: [{ id: "gpt-fresh", label: "GPT Fresh", isDefault: true }] } } as never;
 		});
 		renderSection();
 		const page = await findAgentRow("codex");
 		await userEvent.click(within(page).getByRole("tab", { name: "Models" }));
-		expect(await within(page).findByText("GPT Cached")).toBeInTheDocument();
+		expect((await within(page).findAllByText("GPT Cached")).length).toBeGreaterThan(0);
+		refreshed = true;
 		expect(within(page).queryByText("Loading models…")).toBeNull();
 		expect(await within(page).findByText("GPT Fresh", undefined, { timeout: 6_000 })).toBeInTheDocument();
 	}, 15_000);
@@ -736,6 +737,44 @@ describe("HarnessSettingsSection", () => {
 		await within(page).findByRole("list", { name: "Available models" });
 		return page;
 	}
+
+	function mockDefaultModel(defaultModel: string, defaultEffort = "") {
+		const patch = mockModelSwitches([]);
+		const get = vi.mocked(apiClient.GET).getMockImplementation()!;
+		vi.mocked(apiClient.GET).mockImplementation(async (path, options) => path === "/api/v1/settings"
+			? { data: { harnessDefaults: { codex: { defaultModel, defaultEffort } } } } as never
+			: (get as (path: string, options: unknown) => Promise<never>)(path, options));
+		return patch;
+	}
+
+	it("saves the model new sessions start on without touching the offered models", async () => {
+		const patch = mockDefaultModel("");
+		const page = await openModels();
+		await userEvent.click(within(page).getByRole("button", { name: "Default model" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: /GPT B/ }));
+		await waitFor(() => expect(patch).toHaveBeenLastCalledWith("/api/v1/settings/harness-defaults/{agent}",
+			{ params: { path: { agent: "codex" } }, body: { defaultModel: "gpt-b", defaultEffort: "" } }));
+	});
+
+	it("drops a saved effort the newly picked default model does not offer", async () => {
+		const patch = mockDefaultModel("gpt-a", "xhigh");
+		const page = await openModels();
+		await userEvent.click(within(page).getByRole("button", { name: "Default model" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: /GPT B/ }));
+		await waitFor(() => expect(patch).toHaveBeenCalledWith("/api/v1/settings/harness-defaults/{agent}",
+			{ params: { path: { agent: "codex" } }, body: { defaultModel: "gpt-b", defaultEffort: "" } }));
+		expect(patch).not.toHaveBeenCalledWith("/api/v1/settings/harness-defaults/{agent}",
+			{ params: { path: { agent: "codex" } }, body: { defaultModel: "gpt-b", defaultEffort: "xhigh" } });
+	});
+
+	it("marks a saved default model the catalog no longer lists", async () => {
+		mockDefaultModel("gpt-gone");
+		const page = await openModels();
+		const trigger = within(page).getByRole("button", { name: "Default model" });
+		await waitFor(() => expect(trigger).toHaveTextContent("gpt-gone"));
+		await userEvent.click(trigger);
+		expect(await screen.findByText("Codex doesn't list it · new sessions start on its default model")).toBeInTheDocument();
+	});
 
 	it("shows every model in pickers until one is switched off", async () => {
 		const patch = mockModelSwitches([]);
@@ -2169,6 +2208,38 @@ describe("HarnessSettingsSection", () => {
 		expect(openExternal).toHaveBeenCalledWith(documentationUrl);
 		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/auth", expect.anything());
 		expect(within(row).queryByText("Connected")).toBeNull();
+	});
+
+	it("shows View documentation instead of Open terminal login for documentation-only plans with provider-key methods", async () => {
+		const aiderCatalog = { agents: [agentReadiness("aider", "Aider", { authentication: "unknown" })] };
+		const documentationUrl = "https://aider.chat/docs/config/api-keys.html";
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: aiderCatalog } as never;
+			if (path === "/api/v1/agents/auth-plans") return {
+				data: {
+					plans: [{
+						agentId: "aider",
+						action: "setup",
+						launchMode: "documentation",
+						available: true,
+						documentationUrl,
+						methods: [{ id: "env_OPENAI_API_KEY", label: "OpenAI API key", secret: true }],
+					}],
+				},
+			} as never;
+			if (path === "/api/v1/agents/installers") return { data: { agents: [] } } as never;
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [] } } as never;
+			return { data: undefined } as never;
+		});
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+
+		renderSection();
+		const row = await findAgentRow("aider");
+		await userEvent.click(within(row).getByRole("button", { name: "Set up" }));
+		expect(within(row).queryByRole("button", { name: "Open terminal login" })).toBeNull();
+		await userEvent.click(within(row).getByRole("button", { name: "View documentation" }));
+		expect(openExternal).toHaveBeenCalledWith(documentationUrl);
+		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/auth", expect.anything());
 	});
 
 	it("shows cached readiness while silently refreshing when the page opens", async () => {

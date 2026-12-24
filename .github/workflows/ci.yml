@@ -76,6 +76,41 @@ jobs:
     if: contains(fromJSON(needs.changes.outputs.lanes), 'mobile')
     uses: ./.github/workflows/mobile.yml
 
+  hooks-lint:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.lanes), 'frontend') || contains(fromJSON(needs.changes.outputs.lanes), 'mobile')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.npm
+          key: npm-frontend-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('frontend/package-lock.json', 'packages/product-ui/package-lock.json') }}
+          restore-keys: npm-frontend-${{ runner.os }}-${{ runner.arch }}-node24-
+
+      - name: Install frontend dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Fetch the commit before this push
+        if: github.event_name == 'push'
+        run: git fetch --depth=1 origin ${{ github.event.before }}
+
+      - name: React hooks lint
+        env:
+          AO_LINT_BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+        run: npm run lint:hooks
+
   config:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.lanes), 'config')
@@ -91,12 +126,21 @@ jobs:
       - name: Test CI scripts
         run: node --test scripts/ci-lanes.test.mjs scripts/ci-go-affected.test.mjs scripts/ci-sharding.test.mjs scripts/create-migration.test.mjs scripts/ci-test-delta.test.mjs
 
+  doc-links:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check links and paths in Markdown files
+        run: node scripts/check-doc-links.mjs
+
   ci-ok:
     # Run on any success/failure/skip outcome, but skip when the run itself is
     # cancelled so a superseded PR run does not queue a zombie ci-ok job that
     # blocks the new push in `pending`.
     if: always() && !cancelled() && !contains(needs.*.result, 'cancelled')
-    needs: [changes, go, cli-e2e, frontend, mobile, config]
+    needs: [changes, go, cli-e2e, frontend, mobile, hooks-lint, config, doc-links]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -51,6 +51,7 @@ import { useCloudOffering } from "../hooks/useCloudOffering";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
 import { terminalResetNonce, terminalStallNonce, useTerminalResetStore } from "../stores/terminal-reset-store";
 import { useSessionContentExpired } from "../stores/content-expired-sessions-store";
+import { cloudPaneRequestId } from "../lib/cloud-pane";
 import { createCloudTerminalMux } from "../lib/cloud-terminal-mux";
 import { LazyChunkBoundary } from "./LazyChunkBoundary";
 
@@ -439,7 +440,6 @@ export function TerminalCacheProvider({
 			if (cached) return cached;
 			const sessionId = paneSession.id;
 			const orgId = cloud.orgId;
-			const reviewerTerminalID = terminalTarget?.kind === "reviewer" ? terminalTarget.handleId : undefined;
 			// One replay cursor per pane, shared across every mux the hook rebuilds
 			// on reconnect (the factory closure captures it and is itself cached
 			// per factoryKey). A rebuilt mux resumes from the last sequence it
@@ -447,11 +447,14 @@ export function TerminalCacheProvider({
 			// terminal settles instead of flickering. A different pane gets a
 			// different factory and therefore its own cursor starting at 0.
 			const cursor = { value: 0 };
-			const factory = () =>
-				createCloudTerminalMux({
+			const factory = () => {
+				const ticketTerminalId = terminalTarget?.kind === "reviewer"
+					? terminalTarget.handleId
+					: terminalTarget?.kind === "shell" ? cloudPaneRequestId(terminalTarget.handleId) : undefined;
+				return createCloudTerminalMux({
 					wsBaseUrl: `${cloudCpRef.current.baseUrl.replace(/^http/i, "ws").replace(/\/+$/, "")}/api/cloud/v1`,
 					kind,
-					terminalId: reviewerTerminalID,
+					terminalId: ticketTerminalId,
 					cursor,
 					// Both kinds open their socket directly; the CP's find-or-create
 					// OpenTerminal + starting/ready messages drive readiness. There is
@@ -462,11 +465,12 @@ export function TerminalCacheProvider({
 					mintTicket: async (ticketKind) => {
 						const response = await cloudCpRef.current.client.createTerminalTicket(orgId, sessionId, {
 							kind: ticketKind,
-							...(reviewerTerminalID ? { terminalId: reviewerTerminalID } : {}),
+							...(ticketTerminalId ? { terminalId: ticketTerminalId } : {}),
 						});
 						return response.ticket;
 					},
 				});
+			};
 			cloudMuxFactoriesRef.current.set(factoryKey, factory);
 			return factory;
 		},
@@ -1445,14 +1449,6 @@ function AttachedTerminal({
 		};
 	}, [terminal, handleId, attach, attachSession?.id]);
 
-	if (initFailed) {
-		return (
-			<div className="terminal-surface grid h-full place-items-center p-4 font-mono text-xs text-muted-foreground">
-				{t("terminal.initFailed")}
-			</div>
-		);
-	}
-
 	// A cloud pane that hit the connect-failure breaker (ticket minted but the
 	// WebSocket kept failing) shows a dedicated retryable overlay instead of the
 	// generic banner. Any other error (PTY crash, pane error) keeps the banner.
@@ -1558,6 +1554,14 @@ function AttachedTerminal({
 	const cloudEnded = Boolean(session?.cloud) && terminalTarget?.kind !== "reviewer" && terminalTarget?.kind !== "shell" &&
 		(sessionAgentExited(session) || (!isSessionActive && !sharedCloudSession));
 	const showEndedState = showEndedStatePreview && (!session?.cloud || cloudEnded) && !isBoxComingUp && !booting && !coverLabel;
+
+	if (initFailed) {
+		return (
+			<div className="terminal-surface grid h-full place-items-center p-4 font-mono text-xs text-muted-foreground">
+				{t("terminal.initFailed")}
+			</div>
+		);
+	}
 
 	return (
 		<div className="terminal-surface flex h-full min-h-0 flex-col" data-telemetry-surface="terminal" data-testid="session-terminal">

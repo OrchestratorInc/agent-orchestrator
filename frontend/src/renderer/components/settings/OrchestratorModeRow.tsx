@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useOrchestratorMode, useOrchestratorModeSupported, useUpdateOrchestratorMode } from "../../hooks/useOrchestratorMode";
+import { type OrchestratorMode, useOrchestratorMode, useOrchestratorModeSupported, useUpdateOrchestratorMode } from "../../hooks/useOrchestratorMode";
+import { useSwitchMyCloudProjects } from "../../hooks/useCloudOrchestratorMode";
+import { captureRendererEvent, type OrchestratorModeChangeSource } from "../../lib/telemetry";
 import { cn } from "../../lib/utils";
 import { useLeaveSettingsForOrchestrator } from "../projectbots/ProjectBotsSidebar";
 import { OrchestratorV2Intro } from "../projectbots/OrchestratorV2Intro";
@@ -17,8 +19,28 @@ export function OrchestratorModeRow() {
 	const { t } = useTranslation();
 	const supported = useOrchestratorModeSupported();
 	const mode = useOrchestratorMode();
-	const { update, save, saving, error } = useUpdateOrchestratorMode();
+	const { save: saveMode, saving, error } = useUpdateOrchestratorMode();
+	// The Cloud projects this person made follow the switch, for everyone in them.
+	const switchMine = useSwitchMyCloudProjects();
+	const save = async (next: OrchestratorMode) => {
+		const saved = await saveMode(next);
+		if (saved) switchMine(next);
+		return saved;
+	};
+	const reportChange = (from: OrchestratorMode, to: OrchestratorMode, source: OrchestratorModeChangeSource) => {
+		void captureRendererEvent("ao.orchestrators.mode_changed", { from, to, source });
+	};
+	// Turning V2 on changes only this app until the pop-up is answered: the Cloud
+	// projects this person made, which everyone in them sees, move only once V2
+	// is kept (Got it, or closing the pop-up). Not now never touches them.
 	const turnedOn = useRef<Promise<boolean>>(Promise.resolve(false));
+	const keepV2 = (source: OrchestratorModeChangeSource) => turnedOn.current.then((saved) => {
+		if (saved) {
+			switchMine("v2");
+			reportChange("v1", "v2", source);
+		}
+		return saved;
+	});
 	const toggle = useRef<HTMLButtonElement>(null);
 	// Not now saves V1 while the pop-up closes, and the switch is disabled while it saves, so
 	// focus cannot come back to it then. It comes back once the save is done.
@@ -48,32 +70,40 @@ export function OrchestratorModeRow() {
 				disabled={saving}
 				onCheckedChange={(on) => {
 					if (!on) {
-						update("v1");
+						void save("v1").then((saved) => {
+							if (saved) reportChange("v2", "v1", "settings");
+						});
 						return;
 					}
 					// Turning V2 on shows once what changes.
-					turnedOn.current = save("v2");
+					turnedOn.current = saveMode("v2");
 					setIntroOpen(true);
 				}}
 			/>
 		</SettingsRow>
 		<OrchestratorV2Intro
 			open={introOpen}
-			onOpenChange={setIntroOpen}
+			onOpenChange={(open) => {
+				setIntroOpen(open);
+				// Escape only closes it, leaving V2 on.
+				if (!open) void keepV2("intro_dismissed");
+			}}
 			// Got it leaves Settings for the orchestrators once V2 is saved; if it did not save, Settings stays to show why.
 			onContinue={() => {
 				setIntroOpen(false);
-				void turnedOn.current.then((saved) => {
+				void keepV2("intro_got_it").then((saved) => {
 					if (saved) leaveSettings();
 				});
 			}}
-			// Not now turns it back off once the V2 save settles, so V1 is the one that lands.
+			// Not now turns this app back off once the V2 save settles, so V1 is the one that lands.
 			onNotNow={() => {
 				setIntroOpen(false);
 				void turnedOn.current.then((saved) => {
 					if (!saved) return;
 					refocus.current = true;
-					update("v1");
+					void saveMode("v1").then((reverted) => {
+						if (reverted) reportChange("v1", "v1", "intro_not_now");
+					});
 				});
 			}}
 		/>

@@ -13,7 +13,7 @@ import type { OnboardingStep } from "../lib/onboarding-steps";
 import type { OnboardingAction } from "../lib/onboarding-telemetry-schema";
 import { apiErrorCode, finishOnboardingAction, installJobOutcome, startOnboardingAction } from "../lib/onboarding-telemetry";
 import { cn } from "../lib/utils";
-import type { SystemRequirement } from "./SystemRequirementsChecklist";
+import type { SystemRequirement } from "../hooks/useSystemRequirementsGate";
 import { Button } from "./ui/button";
 import {
 	Dialog,

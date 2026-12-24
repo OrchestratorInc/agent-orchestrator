@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { cloudSessionsQueryKey, useWorkspaceQuery, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
+import { isNewChatLocation, openNewTask } from "../lib/open-new-task";
 import { apiClient, apiErrorCode } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import { spawnCloudOrchestrator } from "../lib/cloud-orchestrator";
@@ -70,6 +71,7 @@ import { useSoundNotificationsStore } from "../stores/sound-notifications-store"
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog } from "./SessionArchiveDialog";
+import { WorkerLabelContext } from "./WorkerLabelContext";
 import { useCopyToClipboard, useSessionMenuEntries } from "./SessionContextMenuItems";
 import type { MenuEntry } from "./menu-model";
 import { useSplitPanesEnabled } from "../lib/split-panes";
@@ -95,6 +97,8 @@ import {
 	CLOUD_PROJECT_KIND,
 	findProjectOrchestrator,
 	isOrchestratorSession,
+	isProjectBotWorkspace,
+	isWorkerTarget,
 	openPRs,
 	STANDALONE_WORKSPACE_ID,
 	workerSessions,
@@ -639,15 +643,17 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		: view.mode === "menu-submenu" || view.mode === "rename-session"
 			? findSession(workspaces, view.sessionId)?.session
 			: undefined;
-	const [archiveTarget, setArchiveTarget] = useState<WorkspaceSession | null>(null);
+	const [archiveTarget, setArchiveTarget] = useState<{ session: WorkspaceSession; worker: boolean } | null>(null);
 	const [removeTarget, setRemoveTarget] = useState<WorkspaceSummary | null>(null);
 	const { mutate: terminateSession } = useTerminateSession();
 	const copyToClipboard = useCopyToClipboard();
 	const pinnedProjectIds = useSidebarOrderStore((state) => state.pinnedProjectIds);
+	const worker = isWorkerTarget(menuSession, workspaces);
 	const sessionMenuEntries = useSessionMenuEntries(menuSession, {
+		workerLabels: worker,
 		// Archive asks first, as from the sidebar; the confirm outlives the palette.
 		onArchive: menuSession && !menuSession.cloud?.shared ? () => {
-			setArchiveTarget(menuSession);
+			setArchiveTarget({ session: menuSession, worker });
 			closePalette();
 		} : undefined,
 		onRename: menuSession && !isOrchestratorSession(menuSession) ? () => {
@@ -1298,7 +1304,13 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 						// New task opens the new chat page (a cloud project, the New task
 						// modal), like ⌘N, after the palette closes.
 						closePalette();
-						useUiStore.getState().requestNewTask(action.projectId, params.hostId);
+						openNewTask({
+							projectId: action.projectId,
+							hostId: params.hostId,
+							isNewChatRoute: isNewChatLocation(),
+							localWorkspaces: workspaces,
+							navigate,
+						});
 						break;
 					case "open-new-project":
 						openNewProject();
@@ -1643,21 +1655,23 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					</>
 			</CommandDialog>
 
-			<SessionArchiveDialog
-				open={archiveTarget !== null}
-				session={archiveTarget ?? undefined}
-				onOpenChange={(open) => { if (!open) setArchiveTarget(null); }}
-				onConfirm={({ deleteArtifacts }) => {
-					if (archiveTarget) terminateSession({ ...archiveTarget, deleteArtifacts });
-					setArchiveTarget(null);
-				}}
-			/>
+			<WorkerLabelContext.Provider value={archiveTarget?.worker ?? false}>
+				<SessionArchiveDialog
+					open={archiveTarget !== null}
+					session={archiveTarget?.session}
+					onOpenChange={(open) => { if (!open) setArchiveTarget(null); }}
+					onConfirm={({ deleteArtifacts }) => {
+						if (archiveTarget) terminateSession({ ...archiveTarget.session, deleteArtifacts });
+						setArchiveTarget(null);
+					}}
+				/>
+			</WorkerLabelContext.Provider>
 			<ConfirmDialog
 				open={removeTarget !== null}
 				title={removeTarget?.kind === CLOUD_PROJECT_KIND ? t("shell.deleteCloudProjectTitle") : t("shell.removeProjectTitle")}
 				description={removeTarget?.kind === CLOUD_PROJECT_KIND
 					? t("shell.deleteCloudProjectLead", { name: removeTarget.name })
-					: t("shell.removeProjectBody")}
+					: t(removeTarget && isProjectBotWorkspace(removeTarget) ? "shell.removeOrchestratorBody" : "shell.removeProjectBody")}
 				confirmLabel={removeTarget?.kind === CLOUD_PROJECT_KIND ? t("shell.deleteCloudProjectConfirm") : t("shell.remove")}
 				destructive
 				onOpenChange={(open) => { if (!open) setRemoveTarget(null); }}
@@ -1674,7 +1688,13 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					onActiveChange={handleCreateProjectFlowActiveChange}
 					onCloneProject={cloneProject}
 					onCreateProject={createProject}
-					onCreateStandaloneAgent={() => useUiStore.getState().requestNewTask(STANDALONE_WORKSPACE_ID)}
+					onCreateStandaloneAgent={() =>
+						openNewTask({
+							projectId: STANDALONE_WORKSPACE_ID,
+							isNewChatRoute: isNewChatLocation(),
+							navigate,
+						})
+					}
 					onInitializeProject={initializeProjectRepository}
 					onOpenExistingProject={openExistingProject}
 					existingProjectPaths={workspaces.map((workspace) => workspace.path)}

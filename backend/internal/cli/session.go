@@ -526,7 +526,7 @@ func newSessionDeleteCommand(ctx *commandContext) *cobra.Command {
 		Use:   "delete <id>",
 		Short: "Permanently delete a terminated session",
 		Long: "Permanently delete a terminated session's record and its Orchestrator history (conversation, PR facts and attachments). " +
-			"Its artifact files are kept, view only, on the Artifacts page, the way the desktop app keeps them; pass --delete-artifacts to delete them too. " +
+			"Its artifact files are kept on the Artifacts page, the way the desktop app keeps them: they can't be edited, and comments on them don't go to an agent. Pass --delete-artifacts to delete them too. " +
 			"The session must be terminated and its worktree cleaned up first (ao session cleanup, or --cleanup). Git branches, pull requests and agent account usage totals are kept.",
 		Args: oneSessionIDArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -540,7 +540,7 @@ func newSessionDeleteCommand(ctx *commandContext) *cobra.Command {
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
 	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Skip confirmation prompt")
 	cmd.Flags().BoolVar(&opts.cleanup, "cleanup", false, "Clean up a worktree still on disk first (never forced; a dirty or locked one refuses the delete)")
-	cmd.Flags().BoolVar(&opts.deleteArtifacts, "delete-artifacts", false, "Also delete the session's artifact files instead of keeping them, view only, on the Artifacts page")
+	cmd.Flags().BoolVar(&opts.deleteArtifacts, "delete-artifacts", false, "Also delete the session's artifact files instead of keeping them on the Artifacts page")
 	ctx.bindJSON(cmd, &opts.json)
 	cmd.Flags().BoolVar(&opts.keepArtifacts, "keep-artifacts", false, "Keep the session's artifact files (the default)")
 	_ = cmd.Flags().MarkHidden("keep-artifacts")
@@ -941,6 +941,39 @@ func (c *commandContext) countHiddenTerminated(ctx context.Context, project, par
 	return len(filterAndSortSessions(res.Sessions, includeOrchestrators)), hiddenOrchestratorCount, nil
 }
 
+// sessionReportDTO is a worker's report as `ao session get` shows it.
+type sessionReportDTO struct {
+	State     string    `json:"state,omitempty"`
+	Note      string    `json:"note,omitempty"`
+	Message   string    `json:"message,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	Outputs   []struct {
+		Kind      string `json:"kind"`
+		Reference string `json:"reference"`
+	} `json:"outputs,omitempty"`
+}
+
+type sessionDetailsResponse struct {
+	Session      sessionDTO        `json:"session"`
+	LatestReport *sessionReportDTO `json:"latestReport,omitempty"`
+}
+
+// latestReport is a worker's newest report, or nil. The session's own details do not depend on it, so a failed read
+// only leaves it out.
+func (c *commandContext) latestReport(ctx context.Context, sess sessionDTO) *sessionReportDTO {
+	if sess.Kind != "worker" || sess.ProjectID == "" {
+		return nil
+	}
+	var got struct {
+		Reports []sessionReportDTO `json:"reports"`
+	}
+	query := url.Values{"projectId": {sess.ProjectID}, "sessionId": {sess.ID}}
+	if err := c.getJSON(ctx, "reports?"+query.Encode(), &got); err != nil || len(got.Reports) == 0 {
+		return nil
+	}
+	return &got.Reports[len(got.Reports)-1]
+}
+
 func (c *commandContext) getSession(ctx context.Context, cmd *cobra.Command, id string, opts sessionOptions) error {
 	req, err := transcriptRequestFrom(cmd)
 	if err != nil {
@@ -952,9 +985,9 @@ func (c *commandContext) getSession(ctx context.Context, cmd *cobra.Command, id 
 	}
 	if !req.enabled {
 		if opts.json {
-			return writeJSON(cmd.OutOrStdout(), sessionResponse{Session: sess})
+			return writeJSON(cmd.OutOrStdout(), sessionDetailsResponse{Session: sess, LatestReport: c.latestReport(ctx, sess)})
 		}
-		return writeSessionDetails(cmd, sess)
+		return writeSessionDetails(cmd, sess, c.latestReport(ctx, sess))
 	}
 	if sess.Mode == sessionModeTUI {
 		return transcriptUnavailable(id)
@@ -972,7 +1005,7 @@ func (c *commandContext) getSession(ctx context.Context, cmd *cobra.Command, id 
 	if opts.json {
 		return writeJSON(cmd.OutOrStdout(), sessionTranscriptResponse{Session: sess, Transcript: view})
 	}
-	if err := writeSessionDetails(cmd, sess); err != nil {
+	if err := writeSessionDetails(cmd, sess, nil); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(cmd.OutOrStdout()); err != nil {
@@ -1606,7 +1639,7 @@ func sessionAge(now, at time.Time) string {
 	return formatSessionAge(now.Sub(at)) + " ago"
 }
 
-func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
+func writeSessionDetails(cmd *cobra.Command, sess sessionDTO, report *sessionReportDTO) error {
 	out := cmd.OutOrStdout()
 	model := sess.Model
 	if sess.ModelPending {
@@ -1651,6 +1684,16 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 	if !sess.UpdatedAt.IsZero() {
 		if _, err := fmt.Fprintf(out, "updated: %s\n", sess.UpdatedAt.Format(time.RFC3339)); err != nil {
 			return err
+		}
+	}
+	if report != nil {
+		if _, err := fmt.Fprintf(out, "latest report: %s at %s: %s\n", cmp.Or(report.State, "information"), report.CreatedAt.Format(time.RFC3339), cmp.Or(report.Note, report.Message)); err != nil {
+			return err
+		}
+		for _, output := range report.Outputs {
+			if _, err := fmt.Fprintf(out, "  %s: %s\n", output.Kind, output.Reference); err != nil {
+				return err
+			}
 		}
 	}
 	if len(sess.ArtifactFiles) > 0 {

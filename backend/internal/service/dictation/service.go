@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -44,14 +45,19 @@ type Model struct {
 	Description       string   `json:"description,omitempty"`
 	Languages         []string `json:"languages,omitempty"`
 	License           string   `json:"license,omitempty"`
+	// LanguageControl is true when the engine can be forced to one language.
+	// Phonon recognizes its languages on its own; GGUF models take a decoder language.
+	LanguageControl bool `json:"languageControl"`
 }
 
 // Status reports model selection and live installation/recording state.
 type Status struct {
-	Selected   string  `json:"selected"`
-	Models     []Model `json:"models"`
-	Installing string  `json:"installing"`
-	Stage      string  `json:"stage"`
+	Selected           string  `json:"selected"`
+	Language           string  `json:"language"`
+	LanguageConfigured bool    `json:"languageConfigured,omitempty"`
+	Models             []Model `json:"models"`
+	Installing         string  `json:"installing"`
+	Stage              string  `json:"stage"`
 	// ProgressDone runs from 0 to ProgressTotal across the whole installation
 	// (runtime, speech engine and model together) and never goes backwards. It
 	// follows real bytes where they can be measured and eases toward the end of
@@ -63,6 +69,16 @@ type Status struct {
 	// Preparing is true while the selected local model is still loading into memory. Dictation
 	// works then, but its first result waits for the load.
 	Preparing bool `json:"preparing"`
+	// Platform, Arch, Supported and PlatformReason say what this machine can run,
+	// so a chooser can explain a limit instead of failing mid-recording.
+	Platform       string `json:"platform"`
+	Arch           string `json:"arch"`
+	Supported      bool   `json:"supported"`
+	PlatformReason string `json:"platformReason"`
+	// Compute is the accelerator local models use here: "mlx" or "cpu".
+	Compute string `json:"compute"`
+	// Loaded is true while the selected local model is in memory.
+	Loaded bool `json:"loaded"`
 }
 
 // Event carries a local recognizer result to its owning client.
@@ -158,15 +174,16 @@ func (b *tailBuffer) lastLine() string {
 
 // Service serializes model installation and owns the reusable inference worker.
 type Service struct {
-	mu                                                   sync.Mutex
-	host                                                 hostEnv
-	root, selected, installing, deleting, stage, failure string
-	progressDone, progressTotal                          int64
-	stepFrom, stepTo                                     int64
-	cancelInstall                                        context.CancelFunc
-	installDone                                          chan struct{}
-	worker                                               *worker
-	recording, closed                                    bool
+	mu                                                             sync.Mutex
+	host                                                           hostEnv
+	root, selected, language, installing, deleting, stage, failure string
+	languageSet                                                    bool
+	progressDone, progressTotal                                    int64
+	stepFrom, stepTo                                               int64
+	cancelInstall                                                  context.CancelFunc
+	installDone                                                    chan struct{}
+	worker                                                         *worker
+	recording, closed                                              bool
 }
 
 func (s *Service) marker(m modelSpec) string {
@@ -183,6 +200,12 @@ func New(dataDir string) *Service {
 		id := strings.TrimSpace(string(data))
 		if _, ok := findModel(id); ok || (id == "native-macos" && runtime.GOOS == "darwin") {
 			s.selected = id
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(s.root, "language")); err == nil {
+		if lang, err := validateLanguagePreference(string(data)); err == nil {
+			s.language = lang
+			s.languageSet = true
 		}
 	}
 	return s
@@ -230,14 +253,20 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	result := Status{Selected: s.selected, Models: []Model{}, Installing: s.installing, Stage: s.stage, ProgressDone: s.progressDone, ProgressTotal: s.progressTotal, Error: s.failure, Recording: s.recording}
+	supported, reason := platformSupport(s.host)
+	result := Status{
+		Selected: s.selected, Language: s.language, LanguageConfigured: s.languageSet, Models: []Model{}, Installing: s.installing, Stage: s.stage,
+		ProgressDone: s.progressDone, ProgressTotal: s.progressTotal, Error: s.failure, Recording: s.recording,
+		Platform: s.host.goos, Arch: s.host.goarch, Supported: supported, PlatformReason: reason,
+		Compute: computeFor(s.host), Loaded: s.worker != nil,
+	}
 	result.Preparing = s.worker != nil && !s.worker.ready
 	if runtime.GOOS == "darwin" {
-		result.Models = append(result.Models, Model{ID: "native-macos", Name: "macOS · on-device", Installed: true, Available: true})
+		result.Models = append(result.Models, Model{ID: "native-macos", Name: "macOS · on-device", Installed: true, Available: true, LanguageControl: true})
 	}
 	for _, m := range models {
 		available, reason := modelAvailability(m, s.host)
-		result.Models = append(result.Models, Model{ID: m.id, Name: m.name, DownloadBytes: m.bytes, Installed: s.installed(m), Available: available, UnavailableReason: reason, Description: m.description, Languages: m.languages, License: m.license})
+		result.Models = append(result.Models, Model{ID: m.id, Name: m.name, DownloadBytes: m.bytes, Installed: s.installed(m), Available: available, UnavailableReason: reason, Description: m.description, Languages: m.languages, License: m.license, LanguageControl: m.gguf()})
 	}
 	return result, nil
 }
@@ -276,6 +305,96 @@ func (s *Service) Select(ctx context.Context, id string) error {
 	}
 	s.stopWorker()
 	s.selected = id
+	return nil
+}
+
+func validateLanguagePreference(language string) (string, error) {
+	language = strings.ReplaceAll(strings.TrimSpace(language), "_", "-")
+	if language == "" || strings.EqualFold(language, "system") {
+		return "", nil
+	}
+	if len(language) > 32 {
+		return "", InvalidError("invalid dictation language tag")
+	}
+	prevDash := true
+	for i := 0; i < len(language); i++ {
+		c := language[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if c == '-' {
+			if prevDash {
+				return "", InvalidError("invalid dictation language tag")
+			}
+			prevDash = true
+			continue
+		}
+		if !isAlphaNum {
+			return "", InvalidError("invalid dictation language tag")
+		}
+		prevDash = false
+	}
+	if prevDash {
+		return "", InvalidError("invalid dictation language tag")
+	}
+	return language, nil
+}
+
+// SetLanguage persists the shared dictation language preference. An empty value
+// or "system" follows the client locale and leaves recognition automatic.
+func (s *Service) SetLanguage(ctx context.Context, language string) error {
+	return s.setLanguage(ctx, language, false)
+}
+
+// SetLanguageIfUnset persists a legacy preference only when no explicit choice
+// (including automatic) has been saved yet.
+func (s *Service) SetLanguageIfUnset(ctx context.Context, language string) error {
+	return s.setLanguage(ctx, language, true)
+}
+
+func (s *Service) setLanguage(ctx context.Context, language string, ifUnset bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	normalized, err := validateLanguagePreference(language)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return ConflictError("dictation is shutting down")
+	}
+	if ifUnset && s.languageSet {
+		return nil
+	}
+	if s.languageSet && s.language == normalized {
+		return nil
+	}
+	path := filepath.Join(s.root, "language")
+	if err := os.MkdirAll(s.root, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path+".tmp", []byte(normalized), 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(path+".tmp", path); err != nil {
+		return err
+	}
+	s.language = normalized
+	s.languageSet = true
+	return nil
+}
+
+// Unload releases the selected model from memory. The next recording loads it again.
+func (s *Service) Unload(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.recording || s.installing != "" || s.deleting != "" {
+		return ConflictError("wait for dictation or installation to finish")
+	}
+	s.stopWorker()
 	return nil
 }
 
@@ -482,8 +601,69 @@ func (s *Service) ensureWorker(m modelSpec) error {
 	return nil
 }
 
-// Open reserves the selected worker for one streaming recording.
-func (s *Service) Open(ctx context.Context) (*Session, error) {
+// normalizeLanguage reduces a BCP-47 tag to the base language the engines name ("de-DE" -> "de").
+func normalizeLanguage(language string) string {
+	language = strings.TrimSpace(strings.ToLower(language))
+	base, _, _ := strings.Cut(language, "-")
+	return base
+}
+
+// languageSupported checks a forced language against what the selected engine can do.
+// An empty language means automatic and is always allowed.
+func languageSupported(m modelSpec, language string) error {
+	if language == "" {
+		return nil
+	}
+	if !m.gguf() {
+		return InvalidError("Phonon recognizes its languages automatically and cannot be forced to one: leave the language automatic, or choose a Whisper or Parakeet model")
+	}
+	if len(m.languages) > 0 && !slices.Contains(m.languages, language) {
+		return InvalidError("this model does not support " + language + "; it supports: " + strings.Join(m.languages, ", "))
+	}
+	return nil
+}
+
+// startCommand is the first line of the worker protocol, carrying the forced language when there is one.
+func startCommand(language string) string {
+	if language == "" {
+		return "{\"type\":\"start\"}\n"
+	}
+	data, _ := json.Marshal(struct {
+		Type     string `json:"type"`
+		Language string `json:"language"`
+	}{"start", language})
+	return string(data) + "\n"
+}
+
+func (s *Service) resolveOpenLanguage(m modelSpec, language string, explicit bool) (string, error) {
+	if explicit {
+		language = normalizeLanguage(language)
+		return language, languageSupported(m, language)
+	}
+	if s.language == "" || !m.gguf() {
+		return "", nil
+	}
+	base := normalizeLanguage(s.language)
+	if base != "" && len(m.languages) > 0 && !slices.Contains(m.languages, base) {
+		base = ""
+	}
+	return base, nil
+}
+
+// Open reserves the selected worker for one streaming recording. An empty
+// language leaves the engine's own detection in place.
+func (s *Service) Open(ctx context.Context, language string) (*Session, error) {
+	return s.open(ctx, language, true)
+}
+
+// OpenStream reserves the selected worker for a stream request. When explicit
+// is false, the shared language preference is applied only if the active engine
+// reports language control and supports that language.
+func (s *Service) OpenStream(ctx context.Context, language string, explicit bool) (*Session, error) {
+	return s.open(ctx, language, explicit)
+}
+
+func (s *Service) open(ctx context.Context, language string, explicit bool) (*Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -506,8 +686,15 @@ func (s *Service) Open(ctx context.Context) (*Session, error) {
 	if s.closed || s.recording || s.installing != "" || s.deleting != "" {
 		return nil, ConflictError("dictation is busy")
 	}
+	if s.selected == "native-macos" {
+		return nil, errors.New("macOS on-device dictation runs only in the desktop app; choose a downloaded model in Settings → Dictation")
+	}
 	if !ok || !s.installed(m) {
 		return nil, errors.New("select an installed local model in Settings → Dictation")
+	}
+	language, err := s.resolveOpenLanguage(m, language, explicit)
+	if err != nil {
+		return nil, err
 	}
 	if err := s.ensureWorker(m); err != nil {
 		return nil, err
@@ -515,7 +702,7 @@ func (s *Service) Open(ctx context.Context) (*Session, error) {
 
 	s.recording = true
 	session := &Session{svc: s, worker: s.worker}
-	if _, err := io.WriteString(s.worker.input, "{\"type\":\"start\"}\n"); err != nil {
+	if _, err := io.WriteString(s.worker.input, startCommand(language)); err != nil {
 		s.recording = false
 		s.stopWorker()
 		return nil, err

@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/dictation"
 )
 
@@ -47,6 +48,10 @@ func (c *DictationController) change(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_DICTATION_REQUEST", "Invalid dictation request", nil)
 		return
 	}
+	if requestscope.IsLAN(r.Context()) && request.Action != "language" {
+		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "DICTATION_LOOPBACK_REQUIRED", "Model management must be performed on the desktop machine", nil)
+		return
+	}
 	var err error
 	switch request.Action {
 	case "install":
@@ -57,6 +62,14 @@ func (c *DictationController) change(w http.ResponseWriter, r *http.Request) {
 		err = c.Svc.Delete(r.Context(), request.Model)
 	case "cancel":
 		c.Svc.CancelInstall()
+	case "unload":
+		err = c.Svc.Unload(r.Context())
+	case "language":
+		if request.IfUnset {
+			err = c.Svc.SetLanguageIfUnset(r.Context(), request.Language)
+		} else {
+			err = c.Svc.SetLanguage(r.Context(), request.Language)
+		}
 	default:
 		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_DICTATION_ACTION", "Unknown dictation action", nil)
 		return
@@ -95,7 +108,7 @@ func (c *DictationController) stream(w http.ResponseWriter, r *http.Request) {
 		defer done()
 		return conn.Write(writeCtx, websocket.MessageText, data)
 	}
-	session, err := c.Svc.Open(ctx)
+	session, err := c.Svc.OpenStream(ctx, r.URL.Query().Get("language"), r.URL.Query().Has("language"))
 	if err != nil {
 		_ = write(dictation.Event{Type: "error", Message: err.Error()})
 		return
@@ -166,6 +179,11 @@ func writeDictation(w http.ResponseWriter, r *http.Request) func(dictation.Statu
 		if err != nil {
 			envelope.WriteError(w, r, err)
 			return
+		}
+		if requestscope.IsLAN(r.Context()) {
+			// A raw installation failure can name local paths. Remote clients
+			// cannot manage models anyway, so they get no diagnostic.
+			status.Error = ""
 		}
 		envelope.WriteJSON(w, http.StatusOK, status)
 	}

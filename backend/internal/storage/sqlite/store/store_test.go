@@ -243,6 +243,11 @@ func TestTaskPreparationPromotionPreservesWorkspace(t *testing.T) {
 	visible := sampleRecord("mer")
 	visible.Harness = domain.HarnessCodex
 	visible.Metadata.Effort = "high"
+	visible.StartedByUser = true
+	visible.Metadata.ArtifactDir = "/data/artifacts/mer-1"
+	visible.OutputType = domain.SessionOutputArtifact
+	visible.Metadata.Prompt = "implement feature"
+	visible.BranchNaming = true
 	if ok, err := s.PromoteTaskPreparation(ctx, created.ID, visible); err != nil || !ok {
 		t.Fatalf("promote preparation = %v, %v", ok, err)
 	}
@@ -250,7 +255,10 @@ func TestTaskPreparationPromotionPreservesWorkspace(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("get promoted session = %v, %v", ok, err)
 	}
-	if got.IsTaskPreparation || got.Harness != domain.HarnessCodex || got.Metadata.Effort != "high" || got.Metadata.Branch != "ao/mer-1/root" || got.Metadata.WorkspacePath != "/prepared" {
+	if !got.StartedByUser || got.IsTaskPreparation || got.Harness != domain.HarnessCodex || got.Metadata.Effort != "high" ||
+		got.Metadata.Branch != "ao/mer-1/root" || got.Metadata.WorkspacePath != "/prepared" ||
+		got.Metadata.ArtifactDir != "/data/artifacts/mer-1" || got.OutputType != domain.SessionOutputArtifact ||
+		got.Metadata.Prompt != "implement feature" || !got.BranchNaming {
 		t.Fatalf("promoted session = %+v", got)
 	}
 }
@@ -445,6 +453,59 @@ func TestDeleteTaskPreparationRemovesItsCDC(t *testing.T) {
 	// A preparation is never listed, so its delete asks no client to refetch.
 	if events, err := s.EventsAfter(ctx, before, 10); err != nil || len(events) != 0 {
 		t.Fatalf("events after deleting a preparation = %+v, %v; want none", events, err)
+	}
+}
+
+func TestClearTaskPreparationChatOnlyTouchesAnUnclaimedRow(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	for _, hidden := range []bool{true, false} {
+		seed := sampleRecord("mer")
+		seed.IsTaskPreparation, seed.Mode = hidden, domain.SessionModeChat
+		rec, err := s.CreateSession(ctx, seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.Metadata.ProviderConversationID, rec.Metadata.ControllerGeneration = "thread-1", "gen-1"
+		if err := s.UpdateSession(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+		conversationID := "conversation-" + string(rec.ID)
+		if _, err := s.CreateConversation(ctx, conversationID, domain.ConversationScopeSession, "mer", rec.ID, time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ClearTaskPreparationChat(ctx, rec.ID); err != nil {
+			t.Fatal(err)
+		}
+		got, _, err := s.GetSession(ctx, rec.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = s.ConversationFindSource(ctx, conversationID)
+		kept := err == nil
+		if cleared := got.Metadata.ControllerGeneration == "" && got.Metadata.ProviderConversationID == ""; cleared != hidden || kept == hidden {
+			t.Fatalf("hidden=%v: cleared=%v conversation kept=%v", hidden, cleared, kept)
+		}
+	}
+}
+
+func TestDeleteTaskPreparationAfterAnEarlyAgent(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	seed := sampleRecord("mer")
+	seed.IsTaskPreparation, seed.Mode = true, domain.SessionModeChat
+	rec, err := s.CreateSession(ctx, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Metadata.AgentSessionID, rec.Metadata.ControllerGeneration = "claude-session-1", "gen-1"
+	if err := s.UpdateSession(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if deleted, err := s.DeleteTaskPreparation(ctx, rec.ID); err != nil || !deleted {
+		t.Fatalf("delete preparation = %v, %v", deleted, err)
 	}
 }
 
@@ -988,6 +1049,43 @@ func TestSessionCreateAssignsPerProjectID(t *testing.T) {
 	}
 	if all, _ := s.ListAllSessions(ctx); len(all) != 3 {
 		t.Fatalf("list all = %d, want 3", len(all))
+	}
+}
+
+func TestListLiveSessionsMatchesTheLiveRowsOfListAllSessions(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	seedProject(t, s, "ao")
+	for i, project := range []string{"mer", "ao", "", "mer", "ao", "mer"} {
+		rec := sampleRecord(project)
+		rec.Metadata.Prompt = fmt.Sprintf("prompt %d", i)
+		rec.IsTerminated = i == 1 || i == 3
+		switch i {
+		case 1:
+			rec.Harness = domain.HarnessCodex
+		case 2:
+			rec.Harness, rec.Activity.State = domain.HarnessPrimeAgent, domain.ActivityIdle
+		case 5:
+			rec.Harness, rec.Activity.State = domain.HarnessGoose, domain.ActivityExited
+		}
+		if _, err := s.CreateSession(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := s.ListAllSessions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := slices.DeleteFunc(all, func(rec domain.SessionRecord) bool { return rec.IsTerminated })
+	live, err := s.ListLiveSessions(ctx)
+	if err != nil || len(live) != 4 || !reflect.DeepEqual(live, want) {
+		t.Fatalf("live = %+v, %v; want %+v", live, err, want)
+	}
+	harnesses, err := s.ListRunningHarnesses(ctx)
+	slices.Sort(harnesses)
+	if err != nil || !slices.Equal(harnesses, []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessPrimeAgent}) {
+		t.Fatalf("running harnesses = %v, %v", harnesses, err)
 	}
 }
 
@@ -3043,7 +3141,7 @@ func TestProjectConfigWritesKeepBotAndRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale, _, _ := s.GetProject(ctx, "ao")
-	if ok, err := s.SetProjectIdentity(ctx, "ao", domain.OrchestratorIdentity{Name: "Ops", Color: "green"}); err != nil || !ok {
+	if ok, err := s.SetProjectIdentity(ctx, "ao", domain.OrchestratorIdentity{Name: "Ops", Color: "green"}, nil); err != nil || !ok {
 		t.Fatalf("set bot: ok=%v err=%v", ok, err)
 	}
 	staleConfig := stale.Config

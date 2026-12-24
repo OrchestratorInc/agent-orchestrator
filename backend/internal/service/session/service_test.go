@@ -531,6 +531,11 @@ func (f *fakeStore) ListAllSessions(_ context.Context) ([]domain.SessionRecord, 
 	return out, nil
 }
 
+func (f *fakeStore) ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	records, err := f.ListAllSessions(ctx)
+	return slices.DeleteFunc(records, func(rec domain.SessionRecord) bool { return rec.IsTerminated }), err
+}
+
 func (f *fakeStore) RenameSession(_ context.Context, id domain.SessionID, displayName string, updatedAt time.Time) (bool, error) {
 	r, ok := f.sessions[id]
 	if !ok {
@@ -4164,6 +4169,9 @@ func TestToAPIErrorMapsWorkspaceBranchSentinels(t *testing.T) {
 		{"chat driver unavailable", fmt.Errorf("spawn: %w", ports.ErrChatDriverUnavailable), apierr.KindConflict, "CHAT_DRIVER_UNAVAILABLE"},
 		{"chat driver incompatible", fmt.Errorf("spawn: %w", ports.ErrChatDriverIncompatible), apierr.KindConflict, "CHAT_DRIVER_INCOMPATIBLE"},
 		{"chat auth required", fmt.Errorf("spawn: %w", ports.ErrChatAuthRequired), apierr.KindConflict, "CHAT_AUTH_REQUIRED"},
+		{"chat agent too old", fmt.Errorf("spawn: %w: %w", ports.ErrChatDriverIncompatible,
+			&ports.ChatAgentVersionError{Harness: domain.HarnessCopilot, Product: "GitHub Copilot CLI", Installed: "1.0.80", Minimum: "1.0.93"}),
+			apierr.KindConflict, "CHAT_AGENT_UPDATE_REQUIRED"},
 		{"agent auth required", fmt.Errorf("spawn: %w", ports.ErrAgentAuthRequired), apierr.KindConflict, "AGENT_AUTH_REQUIRED"},
 		{"chat resume refused its login", &sessionmanager.RelaunchError{Step: "chat start", Err: fmt.Errorf(
 			"resume agent mer-1: resume chat: %w: persistent ACP host: %w", ports.ErrChatDriverUnavailable, ports.ErrAgentAuthRequired)},
@@ -4186,6 +4194,9 @@ func TestToAPIErrorMapsWorkspaceBranchSentinels(t *testing.T) {
 			}
 			if strings.Contains(e.Message, "secret output") {
 				t.Fatalf("mapped message leaked script output: %q", e.Message)
+			}
+			if tc.wantCode == ChatAgentUpdateRequiredCode && (e.Details["agent"] != "copilot" || e.Details["minimumVersion"] != "1.0.93" || e.Details["installedVersion"] != "1.0.80") {
+				t.Fatalf("details = %v, want the agent and its versions", e.Details)
 			}
 		})
 	}
@@ -4214,6 +4225,14 @@ func TestToSpawnAPIErrorMapsProjectNotARepo(t *testing.T) {
 	}
 	if e.Details["path"] != "/work/ws" || e.Details["suggestedFix"] == "" {
 		t.Fatalf("details = %v, want path and suggestedFix", e.Details)
+	}
+}
+
+func TestMapSessionErrorDescribesResumeDeadline(t *testing.T) {
+	err := mapSessionError(fmt.Errorf("initialize: %w: %w", ports.ErrChatResumeFailed, context.DeadlineExceeded))
+	var mapped *apierr.Error
+	if !errors.As(err, &mapped) || mapped.Code != "CHAT_RESUME_FAILED" || !strings.Contains(mapped.Message, "timed out") {
+		t.Fatalf("mapSessionError() = %v, want CHAT_RESUME_FAILED describing the timeout", err)
 	}
 }
 

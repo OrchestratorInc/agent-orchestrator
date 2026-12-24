@@ -18,6 +18,7 @@ const fixtures = vi.hoisted(() => {
 		projects: [] as HostedProject[],
 		refreshAll: vi.fn(async () => {}),
 		refreshHost: vi.fn(async (_hostId: string) => {}),
+		getArchivedSessions: vi.fn(async () => ({ sessions: [], nextCursor: null })),
 		select: vi.fn(),
 		showMenu: vi.fn(),
 		push,
@@ -93,7 +94,7 @@ vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => ({
 vi.mock("./cloud/useSharedProjects", () => ({ useSharedProjects: () => ({ entries: fixtures.sharedEntries, loaded: true, error: null }) }));
 vi.mock("./store", () => ({ useApp: () => ({
 	configured: fixtures.configured, configResolved: true, connection: fixtures.connection, loading: false, error: fixtures.error, cloud: fixtures.cloud,
-	config: { hostId: "mac" },
+	config: { hostId: "mac" }, configForHost: (hostId: string) => ({ hostId }),
 	refreshAll: fixtures.refreshAll, refreshHost: fixtures.refreshHost,
 	allSessions: fixtures.hostStates.flatMap((host) => host.sessions.map((session) => ({ ...session, hostId: host.hostId }))), allProjects: fixtures.projects,
 	hostStates: fixtures.hostStates, notificationsUnread: fixtures.notificationsUnread,
@@ -127,7 +128,8 @@ vi.mock("./worker-board-list", async () => {
 });
 // The real one draws nothing on iOS; this stands in for Android's FAB on both.
 vi.mock("./workers-idle-state", () => ({ WorkersIdleState: "WorkersIdleState" }));
-vi.mock("./archive/useLatestArchivedAt", () => ({ useLatestArchivedAt: () => undefined }));
+// Every archive page read goes through this; the screen itself must make none.
+vi.mock("./api", () => ({ getArchivedSessions: fixtures.getArchivedSessions }));
 vi.mock("./frost", () => ({
 	useTabBarFrost: () => ({ inset: 0, frost: null }),
 	Frost: "Frost", FROST_TAIL: 56, frostStops: () => [], pillFrostStops: () => [],
@@ -248,6 +250,7 @@ beforeEach(() => {
 	fixtures.refreshAll.mockClear();
 	fixtures.scrollToOffset.mockClear();
 	fixtures.refreshHost.mockClear();
+	fixtures.getArchivedSessions.mockClear();
 	fixtures.select.mockClear();
 	fixtures.showMenu.mockClear();
 	fixtures.push.mockClear();
@@ -613,6 +616,23 @@ describe("Workers spawn action", () => {
 		expect(strip().rows).toHaveLength(3);
 	});
 
+	it("redraws the strip when only an orchestrator's name or look changes", () => {
+		const identity = { name: "Release Captain", nameSet: true, color: "teal.trumpeter", setUp: true, chatUnsupported: false };
+		const look = () => (renderer.root.findByType("OrchestratorStrip" as never).props as { rows: { project: { identity?: { color: string } } }[] }).rows[0].project.identity?.color;
+		const show = (value?: typeof identity) => {
+			fixtures.hostStates = [snapshot({ hostId: "mac", name: "Mac", ...CONNECTED, error: null, projects: [{ id: "ao", name: "AO", ...(value ? { identity: value } : {}) }] as never })];
+		};
+		show();
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(look()).toBeUndefined();
+		show(identity);
+		act(() => renderer.update(<FleetScreen />));
+		expect(look()).toBe("teal.trumpeter");
+		show({ ...identity, color: "blue" });
+		act(() => renderer.update(<FleetScreen />));
+		expect(look()).toBe("blue");
+	});
+
 	it("shows the strip for a Cloud user's one project, keeping the title until it can draw", () => {
 		fixtures.configured = false;
 		fixtures.hostStates = [];
@@ -931,5 +951,30 @@ describe("Workers selected-machine reachability", () => {
 		selectWindows();
 		expect(renderer.root.findByType("WorkerBoardList" as never).props.sessions).toHaveLength(1);
 		expect(renderer.root.findAllByType("EmptyState" as never)).toHaveLength(0);
+	});
+});
+
+describe("Workers idle line", () => {
+	const idleLine = () => renderer.root.findByType(WorkerBoardList).props.ListEmptyComponent.props;
+
+	// A machine that pages its archive sends only counts with the poll. Nothing is
+	// read from an archive until Archive is opened, an idle board included, so the
+	// line names no finish time for it rather than reading pages to find one.
+	it("reads nothing from a paged archive while the board is idle", async () => {
+		fixtures.hostStates = [snapshot({ hostId: "mac", name: "Mac", ...CONNECTED, error: null, archive: { total: 3, byProject: { "project-1": 3 } } })];
+		act(() => { renderer = create(<FleetScreen />); });
+		await act(async () => { await Promise.resolve(); });
+		expect(renderer.root.findAllByType("WorkersIdleState" as never)).toHaveLength(1);
+		expect(idleLine().lastFinishedAt).toBeUndefined();
+		expect(fixtures.getArchivedSessions).not.toHaveBeenCalled();
+	});
+
+	// An older machine sends its archived workers with the poll: those say when.
+	it("names the newest finish a machine sent with its poll", () => {
+		const done = { ...session("done"), status: "terminated", isTerminated: true, lastEventAt: "2026-10-30T15:00:00Z" } as DashboardSession;
+		fixtures.hostStates = [snapshot({ hostId: "mac", name: "Mac", ...CONNECTED, error: null, sessions: [done] })];
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(idleLine().lastFinishedAt).toBe("2026-10-30T15:00:00Z");
+		expect(fixtures.getArchivedSessions).not.toHaveBeenCalled();
 	});
 });

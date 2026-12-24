@@ -85,6 +85,8 @@ vi.mock("./worker-row-actions", () => ({ WorkerRowActions: "WorkerRowActions" })
 // A host that keeps the row's handlers, so a test can press, act and swipe.
 vi.mock("./worker-row-interaction", () => ({ WorkerRowInteraction: (props: { children: React.ReactNode }) => createElement("RowInteraction", props, props.children) }));
 vi.mock("./ui", () => ({ ListSectionHeader: "ListSectionHeader" }));
+vi.mock("./orchestrator/OrchestratorFace", () => ({ OrchestratorFace: "OrchestratorFace" }));
+vi.mock("./orchestrator/useWorkerOwners", () => { const none = () => undefined; return { useWorkerOwners: () => none }; });
 vi.mock("./store", () => ({ useApp: () => ({ ...boardStore, ...useContext(appContext) }) }));
 vi.mock("./useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaListener: "SafeAreaListener" }));
@@ -437,10 +439,12 @@ describe("archived workers", () => {
 	);
 	const restoreButtons = (renderer: ReactTestRenderer) =>
 		renderer.root.findAllByType("Pressable" as never).filter((node) => node.props.accessibilityLabel?.startsWith("Restore "));
+	const openButtons = (renderer: ReactTestRenderer) =>
+		renderer.root.findAllByType("Pressable" as never).filter((node) => node.props.accessibilityLabel?.startsWith("Polish workers."));
 	const flush = async () => { await act(async () => { await Promise.resolve(); }); };
 
-	// Desktop's archive card has one action, Restore, and does not open the
-	// session. Matching it here is what keeps an open Archive cheap: no menu,
+	// Desktop's archive card has one action, Restore; a press opens the session
+	// read-only. Matching it here is what keeps an open Archive cheap: no menu,
 	// swipe container or gesture handlers behind every archived row.
 	it("renders archived sessions read-only with Restore as their only action", () => {
 		let renderer!: ReactTestRenderer;
@@ -472,6 +476,27 @@ describe("archived workers", () => {
 		// Folding it keeps the live matches and hides only the archived ones.
 		act(() => archive().props.onPress());
 		expect(kinds()).toEqual(["header", "session", "archive"]);
+		act(() => renderer.unmount());
+	});
+
+	it.each([["the board", ""], ["search results", "polish"]])("opens an archived row in %s read-only on its host, without restoring it", (_where, query) => {
+		router.push.mockClear();
+		boardStore.restore.mockReset();
+		let renderer!: ReactTestRenderer;
+		act(() => { renderer = create(board([archivedA], query)); });
+		// A search's Archive is folded until tapped.
+		if (query) {
+			const archive = renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel === "Archive")!;
+			act(() => archive.props.onPress());
+		}
+		const [open] = openButtons(renderer);
+		expect(open.props.accessibilityRole).toBe("button");
+		act(() => { open.props.onPress(); });
+		expect(router.push).toHaveBeenCalledWith({
+			pathname: "/session/[id]",
+			params: { id: "old-a", projectId: "project-1", hostId: "mac", archived: "1" },
+		});
+		expect(boardStore.restore).not.toHaveBeenCalled();
 		act(() => renderer.unmount());
 	});
 
@@ -623,6 +648,23 @@ describe("a machine that pages its archive", () => {
 		await answer({ sessions: [arch("a1", 1)], nextCursor: null });
 		expect(archivedIds(renderer)).toEqual(["a3", "a2", "a1"]);
 		expect(rows(renderer).some((row) => row.kind === "archive-status")).toBe(false);
+		// Opening a row only navigates: its transcript is read by the page it opens.
+		router.push.mockClear();
+		act(() => { renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel?.startsWith("Polish workers."))!.props.onPress(); });
+		expect(router.push).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ id: "a3", archived: "1" }) }));
+		expect(archivePages.requests).toHaveLength(0);
+		act(() => renderer.unmount());
+	});
+
+	it("reads nothing from a closed Archive however the board changes", async () => {
+		archivePages.requests.length = 0;
+		let renderer!: ReactTestRenderer;
+		act(() => { renderer = create(board([live])); });
+		act(() => { renderer.update(board([live], source(5))); });
+		act(() => { list(renderer).props.onEndReached?.(); });
+		await act(async () => { await Promise.resolve(); });
+		expect(archiveHeader(renderer).props.accessibilityLabel).toBe("Archive, 5 sessions");
+		expect(archivePages.requests).toHaveLength(0);
 		act(() => renderer.unmount());
 	});
 
@@ -808,6 +850,18 @@ describe("a machine that pages its archive", () => {
 		await answer({ sessions: [arch("a1", 1)], nextCursor: null });
 		expect(archivedIds(renderer)).toEqual(["a1"]);
 		act(() => renderer.unmount());
+	});
+});
+
+describe("a worker a V2 orchestrator started", () => {
+	// The board passes "by {name}" as the project (workerRowPresentation is mocked here).
+	it("leads its project line with the orchestrator's face", () => {
+		const h = { onSwipeOpen: vi.fn(), onSwipeClose: vi.fn(), onRenameStart: vi.fn(), onRenameCancel: vi.fn(), onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onSetRead: vi.fn(async () => {}), onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn() };
+		let renderer!: ReactTestRenderer;
+		act(() => { renderer = create(<WorkerListRow session={session} projectName="by QA" ownerLook="teal.tuner" isRenaming={false} nowBucket={1} {...h} />); });
+		expect(renderer.root.findByType("OrchestratorFace" as never).props).toMatchObject({ look: "teal.tuner", size: 14 });
+		act(() => { renderer.update(<WorkerListRow session={session} projectName="Agent Orchestrator" isRenaming={false} nowBucket={1} {...h} />); });
+		expect(renderer.root.findAllByType("OrchestratorFace" as never)).toHaveLength(0);
 	});
 });
 

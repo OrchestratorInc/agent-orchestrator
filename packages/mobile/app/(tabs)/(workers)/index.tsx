@@ -27,12 +27,11 @@ import { Button, EmptyState } from "../../../lib/ui";
 import { WorkerBoardList, type BoardRow } from "../../../lib/worker-board-list";
 import { useMenuRowWidths } from "../../../lib/useMenuRowWidth";
 import type { ArchiveSource } from "../../../lib/archive/useArchivedSessions";
-import { isArchived } from "../../../lib/agentsView";
 import { latestEventAt } from "../../../lib/archive/archiveOrder";
-import { useLatestArchivedAt } from "../../../lib/archive/useLatestArchivedAt";
 import { idleFleet } from "../../../lib/workers-idle-copy";
 import { WorkersIdleState } from "../../../lib/workers-idle-state";
 import { hostedProjectKey, type HostedProjectRow } from "../../../lib/hostedRows";
+import { sameJson } from "../../../lib/keepUnchanged";
 import { workerFilterMenu } from "../../../lib/worker-filter-menu";
 import { useWorkerSearch, WorkerSearchBackdrop, WorkerSearchField, WorkerSearchSpacer } from "../../../lib/worker-search-bar";
 import { classifyLink, EMPTY_LINK_TRACKER } from "../../../lib/linkHealth";
@@ -121,6 +120,7 @@ export default function FleetScreen() {
 					row.project.name === other.project.name &&
 					row.project.hostName === other.project.hostName &&
 					row.project.repo === other.project.repo &&
+					sameJson(row.project.identity, other.project.identity) &&
 					row.action === other.action &&
 					row.link?.id === other.link?.id &&
 					row.link?.status === other.link?.status &&
@@ -202,17 +202,12 @@ export default function FleetScreen() {
 	const boardMachine = selectedHost ?? (cloudSelected ? cloud ?? undefined : onlyEnvironment);
 	// The idle state's facts: which machines in scope are quiet, and when anything
 	// in this scope last happened. Older machines send their archive inline with
-	// the poll; newer ones page it, so their newest finish is read only while the
-	// idle board is on screen.
+	// the poll. Newer ones page it, and nothing is read from an archive until
+	// Archive is opened, so their idle line names no finish time.
 	// Orchestrator Cloud counts as one more machine while signed in, so an idle
 	// Cloud is named rather than the board saying the offline machines alone.
 	const fleet = idleFleet(selectedHost ? [selectedHost] : [...hostStates, ...(cloud ? [cloud] : [])], connection);
-	const boardIdle = projectSessions.every(isArchived);
-	const inlineFinishedAt = useMemo(() => latestEventAt(projectSessions), [projectSessions]);
-	const pagedFinishedAt = useLatestArchivedAt(archiveSources, boardIdle);
-	const lastFinishedAt = pagedFinishedAt && (!inlineFinishedAt || Date.parse(pagedFinishedAt) > Date.parse(inlineFinishedAt))
-		? pagedFinishedAt
-		: inlineFinishedAt;
+	const lastFinishedAt = useMemo(() => latestEventAt(projectSessions), [projectSessions]);
 	const selectEnvironment = useCallback((environmentId: string) => {
 		// Resolve both selectors in one React event. Letting the project reset in the
 		// effect below creates an intermediate empty board and a second board change.

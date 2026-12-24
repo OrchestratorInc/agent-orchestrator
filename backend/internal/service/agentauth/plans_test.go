@@ -28,7 +28,7 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 		{"opencode-v2", "Log in to OpenCode 2", "opencode", "Native provider chooser", "https://opencode.ai/v2/docs", "", ActionLogin, []string{"opencode", "auth", "login", "--standalone"}},
 		{"mimo-code", "Log in to MiMo Code", "mimo", "Native provider chooser", "https://mimo.mi.com/docs/en-US/tokenplan/integration/mimo-code", "", ActionLogin, []string{"mimo", "auth", "login"}},
 		{"minimax-code", "Log in to MiniMax Code", "mcode", "Select Open login after MiniMax Code finishes starting", "https://agent.minimax.io/docs/cli/quick-start", "/login\r", ActionLogin, []string{"mcode"}},
-		{"memcode", "Set up memcode", "", "Configure a native endpoint and provider credentials before launching Orchestrator", "https://github.com/memcode-ai/memcode", "", ActionSetup, nil},
+		{"memcode", "Set up memcode", "memcode", "Choose a provider subscription, API key, or native endpoint in Memcode's interactive setup", "https://github.com/memcode-ai/memcode", "", ActionSetup, []string{"memcode", "auth"}},
 		{"aider", "Set up Aider", "", "Configure provider credentials using Aider's documented environment or configuration-file options", "https://aider.chat/docs/config/api-keys.html", "", ActionSetup, nil},
 		{"copilot", "Log in to GitHub Copilot", "copilot", "Copilot opens its account picker automatically", "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli", "", ActionLogin, []string{"copilot"}},
 		{"grok", "Log in to Grok", "grok", "Native login; device-auth remains available inside the CLI", "https://docs.x.ai/build/overview", "", ActionLogin, []string{"grok", "login"}},
@@ -43,7 +43,7 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 		{"goose", "Set up Goose", "goose", "Native provider configuration; Orchestrator forwards terminal input without persisting or logging the raw input, while Goose controls credential storage", "https://block.github.io/goose/index.html", "", ActionSetup, []string{"goose", "configure"}},
 		{"gemini", "Set up Gemini CLI", "gemini", "Gemini opens its authentication picker automatically; if /auth remains in the editor, press Enter once command completion appears", "https://geminicli.com/docs/get-started/authentication/", "", ActionSetup, []string{"gemini"}},
 		{"qwen", "Set up Qwen", "qwen", "Select Open setup after Qwen finishes starting to configure a model provider", "https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/", "i\x7f/auth\r", ActionSetup, []string{"qwen"}},
-		{"continue", "Log in to Continue", "cn", "Native browser flow", "https://docs.continue.dev/cli/quickstart", "", ActionLogin, []string{"cn", "login"}},
+		{"continue", "Set up Continue", "cn", "Native CLI onboarding flow", "https://docs.continue.dev/cli/quickstart", "", ActionSetup, []string{"cn"}},
 		{"devin", "Log in to Devin", "devin", "Native browser flow; manual-token flow remains available from the CLI", "https://docs.devin.ai/get-started/devin-intro", "", ActionLogin, []string{"devin", "auth", "login"}},
 		{"kiro", "Log in to Kiro", "kiro-cli", "Native browser flow; device flow remains a CLI option", "https://kiro.dev/docs/getting-started/installation/", "", ActionLogin, []string{"kiro-cli", "login"}},
 		{"kilocode", "Log in to Kilo Code", "kilo", "Native browser flow", "https://kilo.ai/docs/code-with-ai/platforms/cli", "", ActionLogin, []string{"kilo", "auth", "login"}},
@@ -63,6 +63,7 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 		{"hermes", "Set up Hermes Agent", "hermes", "Native provider setup: choose a provider, then paste an API key or finish its OAuth flow", "https://hermes-agent.nousresearch.com/docs", "", ActionSetup, []string{"hermes", "model"}},
 		{"stakpak", "Log in to Stakpak", "stakpak", "Native provider login: create a Stakpak API key in the browser, or paste an Anthropic, OpenAI or Gemini key", "https://github.com/stakpak/agent#authentication", "", ActionLogin, []string{"stakpak", "auth", "login"}},
 		{"open-interpreter", "Log in to Open Interpreter", "interpreter", "Native sign-in for the built-in OpenAI provider; other providers use a saved API key", "https://www.openinterpreter.com/docs/terminal/install", "", ActionLogin, []string{"interpreter", "login"}},
+		{"perplexity", "Log in to Perplexity", "perplexity", "Native Perplexity account sign-in; approve the code shown in the terminal in your browser", "https://github.com/perplexityai/perplexity", "", ActionLogin, []string{"perplexity", "login"}},
 	}
 
 	svc := New(foundExecutables(cases), nil)
@@ -79,7 +80,7 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 		// with no command to drive. DeepSeek Harness has no login subcommand either,
 		// but its web profile serves the Models page that writes the credential, so
 		// its setup is a terminal plan.
-		case "aider", "unreal-agent", "memcode":
+		case "aider", "unreal-agent":
 			wantLaunchMode = LaunchDocumentation
 		}
 		if seen[got.AgentID] {
@@ -106,6 +107,9 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 	}
 	if want := []string{"auggie", "auth", "logout"}; !reflect.DeepEqual(logoutCommand("auggie"), want) {
 		t.Fatalf("logoutCommand(auggie) = %#v, want %#v", logoutCommand("auggie"), want)
+	}
+	if want := []string{"openhands", "logout"}; !reflect.DeepEqual(logoutCommand("openhands"), want) {
+		t.Fatalf("logoutCommand(openhands) = %#v, want %#v", logoutCommand("openhands"), want)
 	}
 }
 func TestUnknownPlanReturnsStableTargetError(t *testing.T) {
