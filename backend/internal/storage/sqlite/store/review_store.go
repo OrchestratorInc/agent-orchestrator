@@ -11,6 +11,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
+var _ domain.NoInjectReviewSource = (*Store)(nil)
+
 // UpsertReview inserts the per-worker, per-harness review row, or reuses the
 // existing one by refreshing its handle/native-session state.
 func (s *Store) UpsertReview(ctx context.Context, r domain.Review) error {
