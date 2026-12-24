@@ -22,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/terminalui"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -51,21 +52,21 @@ func (*Plugin) ResolveBinary(ctx context.Context) (string, error) {
 		cmd.WaitDelay = 100 * time.Millisecond
 		b, err := cmd.CombinedOutput()
 		if ctx.Err() != nil {
-			identityErr = fmt.Errorf("native --version probe of %s timed out: %w", path, ctx.Err())
+			identityErr = errors.Errorf("native --version probe of %s timed out: %w", path, ctx.Err())
 			return false
 		}
 		if err != nil {
-			identityErr = fmt.Errorf("native --version probe: %w", err)
+			identityErr = errors.Errorf("native --version probe: %w", err)
 			return false
 		}
 		if !reportsPinnedVersion(string(b)) {
-			identityErr = fmt.Errorf("native CLI did not report pinned OpenJarvis 1.0.4 identity")
+			identityErr = errors.Errorf("native CLI did not report pinned OpenJarvis 1.0.4 identity")
 			return false
 		}
 		return true
 	}})
 	if resolveErr != nil && identityErr != nil {
-		return "", fmt.Errorf("%w: %w", resolveErr, identityErr)
+		return "", errors.Errorf("%w: %w", resolveErr, identityErr)
 	}
 	return path, resolveErr
 }
@@ -91,21 +92,21 @@ func (*Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 }
 func validateLine(message string) error {
 	if !utf8.ValidString(message) || len(message) > 3000 {
-		return fmt.Errorf("%w: openjarvis input must be valid UTF-8 and at most 3000 bytes", ports.ErrAgentInputRejected)
+		return errors.Errorf("%w: openjarvis input must be valid UTF-8 and at most 3000 bytes", ports.ErrAgentInputRejected)
 	}
 	if strings.TrimSpace(message) != message || message == "" {
-		return fmt.Errorf("%w: openjarvis requires a nonempty plain line without surrounding whitespace", ports.ErrAgentInputRejected)
+		return errors.Errorf("%w: openjarvis requires a nonempty plain line without surrounding whitespace", ports.ErrAgentInputRejected)
 	}
 	for _, r := range message {
 		if unicode.IsControl(r) {
-			return fmt.Errorf("%w: openjarvis multiline and control-character input are unsupported", ports.ErrAgentInputRejected)
+			return errors.Errorf("%w: openjarvis multiline and control-character input are unsupported", ports.ErrAgentInputRejected)
 		}
 	}
 	if strings.Contains(message, "You>") || strings.Contains(message, "Confirm:") {
-		return fmt.Errorf("%w: openjarvis native composer/decision markers are reserved in programmatic input", ports.ErrAgentInputRejected)
+		return errors.Errorf("%w: openjarvis native composer/decision markers are reserved in programmatic input", ports.ErrAgentInputRejected)
 	}
 	if strings.HasPrefix(message, "/") {
-		return fmt.Errorf("%w: openjarvis native slash commands must be entered directly in the terminal", ports.ErrAgentInputRejected)
+		return errors.Errorf("%w: openjarvis native slash commands must be entered directly in the terminal", ports.ErrAgentInputRejected)
 	}
 	return nil
 }
@@ -119,7 +120,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		return nil, err
 	}
 	if len(cfg.AllowedTools)+len(cfg.DisallowedTools) > 0 {
-		return nil, fmt.Errorf("openjarvis: AO tool restriction overrides unsupported; configure native tools/security")
+		return nil, errors.Errorf("openjarvis: AO tool restriction overrides unsupported; configure native tools/security")
 	}
 	// OpenJarvis has no per-launch approval flags; every AO mode runs with the
 	// native security policy and confirmations.
@@ -153,7 +154,7 @@ func (*Plugin) GetRestoreCommand(ctx context.Context, _ ports.RestoreConfig) ([]
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
-	return nil, false, fmt.Errorf("%w: openjarvis native chat history is in memory; start a new session explicitly", ports.ErrAgentRestoreUnsupported)
+	return nil, false, errors.Errorf("%w: openjarvis native chat history is in memory; start a new session explicitly", ports.ErrAgentRestoreUnsupported)
 }
 
 // GetAgentHooks implements the scoped native adapter contract.
@@ -162,7 +163,7 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 		return err
 	}
 	if cfg.Env == nil {
-		return fmt.Errorf("openjarvis: process environment required")
+		return errors.Errorf("openjarvis: process environment required")
 	}
 	home, err := resolveNativePath(nativeHome(cfg.Env), cfg.WorkspacePath, cfg.Env)
 	if err != nil {
@@ -189,10 +190,10 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 	switch {
 	case err == nil:
 		if err := toml.Unmarshal(b, &config); err != nil {
-			return fmt.Errorf("openjarvis: invalid native configuration: %w", err)
+			return errors.Errorf("openjarvis: invalid native configuration: %w", err)
 		}
 	case !os.IsNotExist(err):
-		return fmt.Errorf("openjarvis: read native configuration: %w", err)
+		return errors.Errorf("openjarvis: read native configuration: %w", err)
 	}
 	applyCodeAssistantDefaults(config, cfg.Env)
 	instructions := cfg.SystemPrompt
@@ -242,7 +243,7 @@ func (p *Plugin) ValidateTerminalMessage(screen, message string) error {
 	}
 	state, ok := p.DetectTerminalActivity(screen)
 	if !ok || state != domain.ActivityIdle {
-		return fmt.Errorf("%w: openjarvis terminal is not at an observed empty input composer; active turns and native decisions refuse AO sends", ports.ErrAgentInputRejected)
+		return errors.Errorf("%w: openjarvis terminal is not at an observed empty input composer; active turns and native decisions refuse AO sends", ports.ErrAgentInputRejected)
 	}
 	return nil
 }
@@ -373,7 +374,7 @@ func resolveNativePath(path, workspace string, env map[string]string) (string, e
 	if path == "~" || strings.HasPrefix(path, "~/") {
 		home := envValue(env, "HOME")
 		if home == "" {
-			return "", fmt.Errorf("openjarvis: native HOME unavailable")
+			return "", errors.Errorf("openjarvis: native HOME unavailable")
 		}
 		path = filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(path, "~"), "/"))
 	}

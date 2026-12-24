@@ -32088,6 +32088,7 @@ components:
           - tau
           - perplexity
           - freebuff
+          - openjarvis
           - fake
           type: string
         approvalMode:
@@ -33590,6 +33591,7 @@ components:
           - tau
           - perplexity
           - freebuff
+          - openjarvis
           - cloudflared
           - cua-driver
           type: string
@@ -40192,6 +40194,7 @@ components:
           - tau
           - perplexity
           - freebuff
+          - openjarvis
           type: string
         isolation:
           enum:
