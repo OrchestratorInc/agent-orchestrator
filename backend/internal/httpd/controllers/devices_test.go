@@ -17,6 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/devices"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -623,5 +624,52 @@ func TestDevicesAPI_WirelessPairing(t *testing.T) {
 	}
 	if code, _ := do(http.MethodGet, path); code != http.StatusNotFound {
 		t.Fatalf("get after cancel = %d, want 404", code)
+	}
+}
+
+// phoneProvider has one connected Android phone.
+type phoneProvider struct{ hubOnlyProvider }
+
+func (phoneProvider) Platforms(context.Context) []ports.DevicePlatformAvailability {
+	return []ports.DevicePlatformAvailability{{Platform: ports.DevicePlatformAndroid, Phones: true}}
+}
+func (phoneProvider) List(context.Context) ([]ports.DeviceInfo, error) {
+	return []ports.DeviceInfo{{ID: "PHONE", Name: "Demo phone", Platform: ports.DevicePlatformAndroid, Booted: true, Physical: true}}, nil
+}
+
+// A session's agent gets a connected phone only after a request that is not
+// an agent's opened it: the Device tab's, or a paired phone's.
+func TestDevicesAPI_AgentCannotOpenAPhoneNobodyPicked(t *testing.T) {
+	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: phoneProvider{}})
+	if _, err := svc.Setup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil,
+		httpd.APIDeps{Sessions: newFakeSessionService(), Devices: svc, SessionCapabilities: fixedCapabilities{}}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+	open := func(header, value string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/sessions/ao-1/device/open", strings.NewReader(`{"deviceId":"PHONE"}`))
+		if header != "" {
+			req.Header.Set(header, value)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		raw, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(raw)
+	}
+	for header, value := range map[string]string{caller.Header: "ao-1", "X-AO-Browser-Capability": "good"} {
+		if code, raw := open(header, value); code != http.StatusConflict || !strings.Contains(raw, "PHONE_NOT_PICKED") {
+			t.Fatalf("open with %s = %d %s, want 409 PHONE_NOT_PICKED", header, code, raw)
+		}
+	}
+	if code, raw := open("", ""); code != http.StatusOK {
+		t.Fatalf("a person's open = %d %s", code, raw)
+	}
+	if code, raw := open(caller.Header, "ao-1"); code != http.StatusOK || !strings.Contains(raw, "Demo phone") {
+		t.Fatalf("the agent's open after the pick = %d %s", code, raw)
 	}
 }

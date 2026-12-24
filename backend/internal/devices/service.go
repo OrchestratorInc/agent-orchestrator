@@ -1416,6 +1416,12 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 	s.forgetStoppedLocked(devices, listGen)
 	s.forgetRebootedLocked(devices, listGen)
 	device, err := s.pickLocked(devices, decision.Platform, req.Platform, req.DeviceID, id)
+	if err == nil && device.Physical && !IsViewer(ctx) {
+		held := s.leasePtrLocked(slot{session: id, platform: device.Platform})
+		if held == nil || deviceKey(held.Device) != deviceKey(device) {
+			err = phoneNotPicked(device)
+		}
+	}
 	var plan roomPlan
 	if err == nil {
 		// The slot of the device picked: a device named by id may be of either
@@ -1680,6 +1686,12 @@ func agentControlFailed(device ports.DeviceInfo, err error) error {
 	return apierr.Unavailable("DEVICE_CONTROL_FAILED", "Could not set up the agent's command for "+device.Name+": "+err.Error())
 }
 
+// phoneNotPicked refuses an agent a phone no person opened for its session: a
+// connected phone may be someone's own.
+func phoneNotPicked(d ports.DeviceInfo) error {
+	return apierr.Conflict("PHONE_NOT_PICKED", d.Name+" is a connected phone, which only a person can open. Ask the user to pick it in this session's Device tab, then run `ao device open --platform "+string(d.Platform)+"`.", nil)
+}
+
 // phoneNotReady says what to do so a connected phone can be used.
 func phoneNotReady(d ports.DeviceInfo) error {
 	why := d.Name + " is not ready."
@@ -1790,7 +1802,7 @@ func pickDevice(devices []ports.DeviceInfo, platform ports.DevicePlatform, wantI
 	}
 	var free []ports.DeviceInfo
 	for _, d := range devices {
-		// A connected phone is its owner's: used only when picked by name.
+		// A connected phone is its owner's: used only when a person picks it.
 		if d.Platform != platform || d.Physical {
 			continue
 		}
@@ -1820,11 +1832,11 @@ func pickDevice(devices []ports.DeviceInfo, platform ports.DevicePlatform, wantI
 	hint := "Create an iOS Simulator in Xcode (Window → Devices and Simulators)."
 	if platform == ports.DevicePlatformAndroid {
 		hint = "Create a virtual device in Android Studio's Device Manager."
-		// A connected phone is never picked unnamed: say how to name one.
+		// A connected phone is a person's to pick: say so.
 		for _, d := range devices {
 			if d.Platform == platform && d.Physical && d.Problem == "" && d.Booted {
 				if _, ok := taken[deviceKey(d)]; !ok {
-					phone := "Or use the connected " + d.Name + ": `ao device open --device " + d.ID + "`."
+					phone := "Or ask the user to pick the connected " + d.Name + " in this session's Device tab."
 					details = map[string]any{"connectedPhone": phone}
 					hint = phone + " " + hint
 					break

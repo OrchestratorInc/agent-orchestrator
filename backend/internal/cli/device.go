@@ -145,7 +145,8 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 			"session's existing device of that platform; opening the other platform adds a\n" +
 			"second device, so the session holds one of each.\n\n" +
 			"When none is free, Orchestrator makes one. --own asks for one made for this session, and\n" +
-			"--model for one of that model. Orchestrator deletes a device it made a few days after the\n" +
+			"--model for one of that model. A connected phone opens only once the user picked it in\n" +
+			"the Device tab. Orchestrator deletes a device it made a few days after the\n" +
 			"session ends.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -181,7 +182,7 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 			return writeDeviceLease(cmd.OutOrStdout(), out, jsonOutput, true)
 		},
 	}
-	open.Flags().StringVar(&deviceID, "device", "", "simulator UDID, emulator or connected phone serial, or device name")
+	open.Flags().StringVar(&deviceID, "device", "", "simulator UDID, emulator serial, or device name")
 	open.Flags().BoolVar(&own, "own", false, "use a simulator or emulator made for this session")
 	open.Flags().StringVar(&model, "model", "", "use one of this model made for this session, e.g. \"iPhone 17 Pro\" or \"Pixel 9\"")
 	cmd.AddCommand(open)

@@ -274,7 +274,9 @@ func TestModelNamesItsPlatform(t *testing.T) {
 func TestOwnNeverOpensAPhone(t *testing.T) {
 	lab := newMadeLab(t, ports.DeviceInfo{ID: "PHONE", Name: "Pixel 10a", Platform: ports.DevicePlatformAndroid, Booted: true, Physical: true})
 	lab.p.platforms[1] = ports.DevicePlatformAvailability{Platform: ports.DevicePlatformAndroid, Reason: "No emulator.", Phones: true}
-	lab.open("s2", OpenRequest{DeviceID: "PHONE", Platform: ports.DevicePlatformAndroid})
+	if _, err := lab.svc.Open(AsViewer(context.Background()), "s2", OpenRequest{DeviceID: "PHONE", Platform: ports.DevicePlatformAndroid}); err != nil {
+		t.Fatal(err)
+	}
 	for _, id := range []domain.SessionID{"s1", "s2"} {
 		for _, req := range []OpenRequest{{Model: "Pixel 9"}, {Own: true, Platform: ports.DevicePlatformAndroid}} {
 			lease, err := lab.svc.Open(context.Background(), id, req)

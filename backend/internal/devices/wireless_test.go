@@ -267,7 +267,7 @@ func TestAPhoneOnUSBAndWiFiIsOnePhone(t *testing.T) {
 	if got := physicalIDs(svc.Status(ctx).Devices); len(got) != 1 || got[0] != "69101XEA33V537" {
 		t.Fatalf("listed phones %v, want the Pixel once, over USB", got)
 	}
-	if _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: pixelOverWiFi.ID}); err != nil {
+	if _, err := svc.Open(AsViewer(ctx), "s-1", OpenRequest{DeviceID: pixelOverWiFi.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if got := physicalIDs(svc.Status(ctx).Devices); len(got) != 1 || got[0] != pixelOverWiFi.ID {
@@ -284,7 +284,7 @@ func TestSwitchingAPhonesConnectionClosesItsStreams(t *testing.T) {
 	p.addDevice(pixelOverWiFi)
 	svc, _ := budgetService(t, p, 3*iosDeviceMemory)
 	ctx := context.Background()
-	if _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
+	if _, err := svc.Open(AsViewer(ctx), "s-1", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
 		t.Fatal(err)
 	}
 	_, _, watch, err := svc.HubTarget(ctx, "s-1", "")
@@ -371,7 +371,7 @@ func TestAPhoneHeldOverWiFiIsDisconnectedWithoutIt(t *testing.T) {
 	p.addDevice(pixelOverWiFi)
 	svc, clock := budgetService(t, p, 3*iosDeviceMemory)
 	ctx := context.Background()
-	if _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: pixelOverWiFi.ID}); err != nil {
+	if _, err := svc.Open(AsViewer(ctx), "s-1", OpenRequest{DeviceID: pixelOverWiFi.ID}); err != nil {
 		t.Fatal(err)
 	}
 	p.removeDevice(pixelOverWiFi.ID)
