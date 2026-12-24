@@ -64,18 +64,14 @@ function kanbanColumnFor(status) {
 }
 
 function mapDaemonSession(session, projectId, projectName) {
-	const status = session.isTerminated ? "terminated" : (session.status || "working");
+	const statusReadiness = session.statusReadiness ?? "ready";
+	const status = statusReadiness === "ready" ? (session.isTerminated ? "terminated" : (session.status || "working")) : "unknown";
 	return {
-		id: session.id,
-		url: session.url,
-		terminalHandleId: session.terminalHandleId,
-		terminalGeneration: session.terminalGeneration,
+		...session,
 		workspaceId: projectId,
 		workspaceName: projectName,
 		title: session.terminalTitle ?? session.displayName ?? session.issueId ?? session.id,
-		issueId: session.issueId,
 		provider: session.harness || "claude-code",
-		roleAgent: session.roleAgent,
 		kind: session.kind === "orchestrator" ? "orchestrator" : session.kind === "worker" ? "worker" : undefined,
 		mode: session.mode === "chat" ? "chat" : "tui",
 		branch: session.branch || undefined,
@@ -83,19 +79,14 @@ function mapDaemonSession(session, projectId, projectName) {
 		scmStatus: session.scmStatus || undefined,
 		kanbanColumn: session.kanbanColumn || kanbanColumnFor(status),
 		displayStatus: session.displayStatus || undefined,
-		statusReadiness: session.statusReadiness ?? "ready",
+		statusReadiness,
 		isTerminated: Boolean(session.isTerminated),
-		createdAt: session.createdAt,
-		updatedAt: session.updatedAt,
 		unread: Boolean(session.unread),
 		latestMessage: session.latestMessage || undefined,
-		activity: session.activity ?? { state: "idle", lastActivityAt: session.updatedAt },
-		previewUrl: session.previewUrl,
-		previewRevision: session.previewRevision,
+		activity: statusReadiness === "ready" ? (session.activity ?? { state: "idle", lastActivityAt: session.updatedAt }) : undefined,
 		isPinned: Boolean(session.isPinned),
 		pinnedAt: session.pinnedAt ?? undefined,
 		prs: Array.isArray(session.prs) ? session.prs : [],
-		outputType: session.outputType,
 		artifactFiles: Array.isArray(session.artifactFiles) ? session.artifactFiles : undefined,
 	};
 }
