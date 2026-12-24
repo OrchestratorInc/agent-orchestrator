@@ -111,11 +111,11 @@ export function GitHubRepoPicker({
 					aria-haspopup="listbox"
 					aria-expanded={open}
 					disabled={disabled}
-					className="flex h-control-form w-full items-center gap-2 rounded-md border border-transparent bg-[var(--color-bg-import-card)] px-3 text-[13px] transition-colors hover:bg-foreground/5 focus-visible:bg-foreground/10 disabled:pointer-events-none disabled:opacity-50"
+					className="flex h-control-form w-full items-center gap-2 rounded-md border border-transparent bg-[var(--color-bg-import-card)] px-3 text-control transition-colors hover:bg-foreground/5 focus-visible:bg-foreground/10 disabled:pointer-events-none disabled:opacity-50"
 				>
-					<Link2 className="size-4 shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />
+					<Link2 className="size-icon-md shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />
 					<span className={`min-w-0 flex-1 truncate ${label ? "" : "text-muted-foreground"}`}>{label || t("firstRun.chooseRepo")}</span>
-					<ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+					<ChevronsUpDown className="size-icon-md shrink-0 text-muted-foreground" aria-hidden="true" />
 				</Pressable>
 			</PopoverTrigger>
 			<PopoverContent align="start" className="z-overlay w-(--radix-popover-trigger-width) overflow-hidden p-0">
@@ -126,20 +126,20 @@ export function GitHubRepoPicker({
 						value={query}
 						onValueChange={setQuery}
 						className="h-8"
-						trailing={loading ? <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-label={t("firstRun.reposLoading")} /> : null}
+						trailing={loading ? <LoaderCircle className="size-icon-sm shrink-0 animate-spin text-muted-foreground" aria-label={t("firstRun.reposLoading")} /> : null}
 					/>
 					<CommandList className="pb-1" style={{ maxHeight: "13rem" }}>
 						{pastedUrl ? (
-							<CommandItem className="min-h-7 py-0.5 text-[13px]" value={`url:${pastedUrl}`} onSelect={() => choose(pastedUrl)}>
+							<CommandItem className="min-h-7 py-0.5 text-control" value={`url:${pastedUrl}`} onSelect={() => choose(pastedUrl)}>
 								<Link2 aria-hidden="true" />
 								<span className="min-w-0 flex-1 truncate">{t("firstRun.useUrl", { url: pastedUrl })}</span>
 							</CommandItem>
 						) : null}
 						{rows.map((repo) => (
-							<CommandItem className="min-h-7 py-0 text-[13px]" key={repo.fullName} value={repo.fullName} onSelect={() => choose(repo.url)}>
-								<img alt="" className="size-icon-base shrink-0 rounded-full" decoding="async" draggable={false} src={repo.avatarUrl} referrerPolicy="no-referrer" />
+							<CommandItem className="min-h-7 py-0 text-control" key={repo.fullName} value={repo.fullName} onSelect={() => choose(repo.url)}>
+								<img alt="" className="size-icon-md shrink-0 rounded-full" decoding="async" draggable={false} src={repo.avatarUrl} referrerPolicy="no-referrer" />
 								<span className="min-w-0 flex-1 truncate">{repo.fullName}</span>
-								{repo.isPrivate ? <Lock aria-label={t("firstRun.privateRepo")} className="!size-3" /> : null}
+								{repo.isPrivate ? <Lock aria-label={t("firstRun.privateRepo")} className="!size-icon-xs" /> : null}
 							</CommandItem>
 						))}
 						{!loading && rows.length === 0 && !pastedUrl ? (

@@ -4,11 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // SessionSearchNames resolves display names for search results. Session names
@@ -26,13 +25,13 @@ func (s *Store) SessionSearchNames(ctx context.Context, sessionIDs, projectIDs [
 SELECT id, display_name FROM sessions
 WHERE id IN (SELECT value FROM json_each(?))`, jsonArray(sessionIDs))
 		if err != nil {
-			return nil, nil, fmt.Errorf("resolve session search session names: %w", err)
+			return nil, nil, errors.Errorf("resolve session search session names: %w", err)
 		}
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var id, name string
 			if err := rows.Scan(&id, &name); err != nil {
-				return nil, nil, fmt.Errorf("scan session search session name: %w", err)
+				return nil, nil, errors.Errorf("scan session search session name: %w", err)
 			}
 			if name == "" {
 				name = id
@@ -40,7 +39,7 @@ WHERE id IN (SELECT value FROM json_each(?))`, jsonArray(sessionIDs))
 			sessions[id] = name
 		}
 		if err := rows.Err(); err != nil {
-			return nil, nil, fmt.Errorf("iterate session search session names: %w", err)
+			return nil, nil, errors.Errorf("iterate session search session names: %w", err)
 		}
 	}
 	if len(projectIDs) > 0 {
@@ -48,13 +47,13 @@ WHERE id IN (SELECT value FROM json_each(?))`, jsonArray(sessionIDs))
 SELECT id, display_name FROM projects
 WHERE id IN (SELECT value FROM json_each(?))`, jsonArray(projectIDs))
 		if err != nil {
-			return nil, nil, fmt.Errorf("resolve session search project names: %w", err)
+			return nil, nil, errors.Errorf("resolve session search project names: %w", err)
 		}
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var id, name string
 			if err := rows.Scan(&id, &name); err != nil {
-				return nil, nil, fmt.Errorf("scan session search project name: %w", err)
+				return nil, nil, errors.Errorf("scan session search project name: %w", err)
 			}
 			if name == "" {
 				name = id
@@ -62,7 +61,7 @@ WHERE id IN (SELECT value FROM json_each(?))`, jsonArray(projectIDs))
 			projects[id] = name
 		}
 		if err := rows.Err(); err != nil {
-			return nil, nil, fmt.Errorf("iterate session search project names: %w", err)
+			return nil, nil, errors.Errorf("iterate session search project names: %w", err)
 		}
 	}
 	return sessions, projects, nil
@@ -80,14 +79,14 @@ func (s *Store) SessionSearchStates(ctx context.Context, sessionIDs []string) (m
 SELECT id, is_terminated, hibernated_at IS NOT NULL FROM sessions
 WHERE id IN (SELECT value FROM json_each(?))`, jsonArray(sessionIDs))
 	if err != nil {
-		return nil, fmt.Errorf("resolve session search states: %w", err)
+		return nil, errors.Errorf("resolve session search states: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var id string
 		var terminated, hibernated bool
 		if err := rows.Scan(&id, &terminated, &hibernated); err != nil {
-			return nil, fmt.Errorf("scan session search state: %w", err)
+			return nil, errors.Errorf("scan session search state: %w", err)
 		}
 		switch {
 		case terminated:
@@ -99,7 +98,7 @@ WHERE id IN (SELECT value FROM json_each(?))`, jsonArray(sessionIDs))
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate session search states: %w", err)
+		return nil, errors.Errorf("iterate session search states: %w", err)
 	}
 	return states, nil
 }
@@ -132,21 +131,21 @@ func (s *Store) sessionsNamedFor(ctx context.Context, terms []domain.SessionSear
 SELECT id, display_name FROM sessions
 WHERE display_name <> '' AND display_name <> id`)
 	if err != nil {
-		return "", fmt.Errorf("list session names for search: %w", err)
+		return "", errors.Errorf("list session names for search: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var named []string
 	for rows.Next() {
 		var id, name string
 		if err := rows.Scan(&id, &name); err != nil {
-			return "", fmt.Errorf("scan session name for search: %w", err)
+			return "", errors.Errorf("scan session name for search: %w", err)
 		}
 		if domain.SessionSearchTextHasAllTerms(name, terms) {
 			named = append(named, id)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return "", fmt.Errorf("iterate session names for search: %w", err)
+		return "", errors.Errorf("iterate session names for search: %w", err)
 	}
 	if len(named) == 0 {
 		return "", nil
@@ -177,7 +176,7 @@ func (s *Store) SessionSearchSessionForPR(ctx context.Context, rawURL string) (s
 		return "", false, nil
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("resolve session for PR: %w", err)
+		return "", false, errors.Errorf("resolve session for PR: %w", err)
 	}
 	return sessionID, true, nil
 }

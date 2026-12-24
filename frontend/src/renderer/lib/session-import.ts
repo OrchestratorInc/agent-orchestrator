@@ -8,6 +8,7 @@ import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } fr
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode } from "./api-client";
 import { apiErrorException } from "./api-error-exception";
+import { chosenProjectConfig, readProjectDefaults } from "./project-defaults";
 import { captureRendererEvent } from "./telemetry";
 
 export type ImportCandidate = components["schemas"]["SessionImportCandidate"];
@@ -15,6 +16,8 @@ export type ImportResult = components["schemas"]["SessionImportResult"];
 export type AgentBlock = "not_installed" | "signed_out";
 
 export const MAX_IMPORT = 500;
+/** Longest onboarding's import waits for the project list once it is done. */
+const ONBOARDING_REFRESH_WAIT_MS = 5_000;
 
 export const sessionImportPreviewQuery = queryOptions({
 	queryKey: ["session-import-preview"],
@@ -116,8 +119,11 @@ export async function importChats(queryClient: QueryClient, source: ImportSource
 	const results: ImportResult[] = [];
 	let threw = true;
 	try {
+		// Onboarding's import sits under its defaults page, whose choices are
+		// saved before the picker opens: its projects start with them.
+		const config = source === "onboarding" && folders.length ? chosenProjectConfig(readProjectDefaults()) : {};
 		for (const path of folders) {
-			const added = await apiClient.POST("/api/v1/projects", { body: { path } });
+			const added = await apiClient.POST("/api/v1/projects", { body: { path, ...(Object.keys(config).length ? { config } : {}) } });
 			if (added.error && apiErrorCode(added.error) !== "PATH_ALREADY_REGISTERED") throw apiErrorException(added.error);
 		}
 		if (folders.length) {
@@ -156,6 +162,11 @@ export async function importChats(queryClient: QueryClient, source: ImportSource
 				data && { ...data, candidates: data.candidates.map((c) => (imported.has(c.id) ? { ...c, sessionId: imported.get(c.id) } : c)) },
 			);
 		}
-		void queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
+		const refreshed = queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
+		// Onboarding decides where to land, and the first-task funnel takes its
+		// list of known projects, from the project list: it has the new projects
+		// before onboarding's picker closes. Not for long: the picker can't be
+		// left while it waits, so a slow daemon doesn't hold it.
+		if (source === "onboarding") await Promise.race([refreshed, new Promise((resolve) => setTimeout(resolve, ONBOARDING_REFRESH_WAIT_MS))]);
 	}
 }

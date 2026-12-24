@@ -10,14 +10,17 @@ import { ChatMarkdown } from "../../../lib/chat/ChatMarkdown";
 import { userFacingError } from "../../../lib/connectionError";
 import { rowDividerWidth } from "../../../lib/divider";
 import { haptics } from "../../../lib/haptics";
-import { hostRouteMatches } from "../../../lib/hostRoute";
+import { hostRouteMatches, machineState } from "../../../lib/hostRoute";
+import { MachineOfflineState } from "../../../lib/MachineOfflineState";
+import { MachineRejectedState } from "../../../lib/MachineRejectedState";
+import { retryWhenVerified, useOpenWhenVerified, useVerifiedOnMount } from "../../../lib/heldBackend";
 import { ImageViewer } from "../../../lib/ImageViewer";
 import { usePressFeedback } from "../../../lib/pressFeedback";
 import { useGlassBarInset } from "../../../lib/useHeaderOverlap";
 import { Spinner } from "../../../lib/Spinner";
-import { HostScope, useApp } from "../../../lib/store";
+import { HostScope, useAppSelector } from "../../../lib/store";
 import type { Theme } from "../../../lib/theme";
-import { useThemedStyles } from "../../../lib/ThemeProvider";
+import { useTheme, useThemedStyles } from "../../../lib/ThemeProvider";
 import { ToastHost } from "../../../lib/Toast";
 import { font, fontScaleCap, radius, space, type } from "../../../lib/tokens";
 import { Button, EmptyState } from "../../../lib/ui";
@@ -61,6 +64,7 @@ import { useBranchBackend, useChangeList, useRouteSelection } from "../../../lib
 export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
 
 type Mode = "diff" | "file";
+const diffRowKey = (row: DisplayRow) => row.key;
 /** The one control over how the file reads: its diff, its text, or a markdown file rendered. */
 type ViewChoice = "diff" | "file" | "preview" | "source";
 type Selection = { anchor: number; focus: number };
@@ -99,10 +103,13 @@ function SessionFileContent() {
 	const path = String(params.path ?? "");
 	const router = useRouter();
 	const navigation = useNavigation();
-	const { currentHostId, connection, loading: appLoading } = useApp();
+	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const appLoading = useAppSelector((state) => state.loading);
+	const appMachine = useAppSelector(machineState);
 	// The paired machine's daemon, or Orchestrator Cloud for a cloud session.
 	const { backend, cloud, signedOut, unreachable } = useFilesBackend();
 	const hostMatches = hostRouteMatches(params.hostId, currentHostId);
+	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const { width, height } = useWindowDimensions();
 	// The list's own height, under the header and the notes above it.
@@ -152,12 +159,19 @@ function SessionFileContent() {
 	// whole workspace version for a file the manifest does not list.
 	// Another branch moves on its own, with nothing in the worktree's version to say so.
 	const fingerprint = listed?.fileFingerprint || (viewing ? "" : manifest?.workspaceVersion) || "";
+	// The read in flight, cancelled by the next one and when the page closes, so
+	// one still waiting for the connection is never sent for a page that has gone.
+	const reading = useRef<AbortController | null>(null);
+	useEffect(() => () => reading.current?.abort(), []);
 	const load = useCallback(async (quiet: boolean) => {
 		if (!branchBackend || !hostMatches || !path) return;
 		const ticket = ++request.current;
+		reading.current?.abort();
+		const controller = new AbortController();
+		reading.current = controller;
 		if (!quiet) setLoading(true);
 		try {
-			const next = await branchBackend.file(id, path, read);
+			const next = await branchBackend.file(id, path, read, controller.signal);
 			if (ticket !== request.current) return;
 			setDetail(next);
 			setLoadError(undefined);
@@ -353,7 +367,7 @@ function SessionFileContent() {
 	// The composer covers the bottom of the list. When the end of a selection
 	// lands among the last rows on screen, lift it into view above the composer.
 	const lastVisible = useRef(0);
-	const onViewable = useRef(({ viewableItems }: { viewableItems: Array<{ index: number | null }> }) => {
+	const onViewable = useRef(({ viewableItems }: { viewableItems: Array<{ index: number | null | undefined }> }) => {
 		lastVisible.current = viewableItems.reduce((max, item) => Math.max(max, item.index ?? 0), 0);
 	}).current;
 	useEffect(() => {
@@ -421,13 +435,38 @@ function SessionFileContent() {
 		showToast(`Copied ${label.toLowerCase()}.`);
 	}, [chosen, label, showToast]);
 
+	const renderDiffRow = useCallback(({ item, index }: { item: DisplayRow; index: number }) => item.type === "fold" ? (
+		<FoldRow hidden={item.hidden} section={item.section} expandable={item.expandable} onExpand={() => expand(item.id)} />
+	) : item.type === "comment" ? (
+		commentById.get(item.commentId) ? <InlineComment comment={commentById.get(item.commentId)!} digits={digits} onRemove={review.remove} /> : null
+	) : (
+		<DiffLine
+			row={item.row}
+			index={index}
+			language={language}
+			wrap={wrap}
+			digits={digits}
+			selected={index >= selectionStart && index <= selectionEnd}
+			cited={index === citedIndex && !selection}
+			edge={index === selectionStart && index === selectionEnd ? "both" : index === selectionStart ? "start" : index === selectionEnd ? "end" : undefined}
+			commented={commented.has(item.row.kind === "del" ? `old:${item.row.oldNo}` : `new:${item.row.newNo}`)}
+			selectionActive={Boolean(selection)}
+			onSelect={onSelect}
+			onExtend={onExtend}
+		/>
+	), [citedIndex, commentById, commented, digits, expand, language, onExtend, onSelect, review.remove, selection, selectionEnd, selectionStart, wrap]);
+
 	if (!hostMatches) return <View style={styles.center}><EmptyState icon="monitor" title="This file belongs to another machine" message="Open it from that machine's session." action={<Button title="Open board" icon="workers" onPress={() => router.dismissTo("/")} />} /></View>;
 	// A cold start (a deep link, a notification) lands before the saved pairing
 	// loads; that is not "offline" yet.
 	if (signedOut) return <View style={styles.center}>{headerItems}<EmptyState icon="cloud" title="Signed out of Orchestrator Cloud" message="Sign in from Settings to see this file." /></View>;
 	if (unreachable) return <View style={styles.center}>{headerItems}<EmptyState icon="cloud" title="Can't reach Orchestrator Cloud" message={unreachable.message} action={<Button title="Retry" icon="refresh" onPress={unreachable.retry} />} /></View>;
 	if (!backend && (appLoading || cloud)) return <View style={styles.center}>{headerItems}<Spinner size="large" accessibilityLabel="Connecting" /></View>;
-	if (!backend && connection === "closed") return <View style={styles.center}>{headerItems}<EmptyState icon="wifi-off" title="Machine offline" message="The file loads once the app reconnects." /></View>;
+	// Not for a connection an app switch closed: that one reconnects. A machine
+	// that refused this phone says so rather than spinning (see machineState).
+	const machine = !backend ? appMachine : "ok";
+	if (machine === "rejected") return <View style={styles.center}>{headerItems}<MachineRejectedState /></View>;
+	if (machine === "offline") return <View style={styles.center}>{headerItems}<MachineOfflineState message="The file loads once the app reconnects." /></View>;
 
 	// Where the file lives and how much changed, under the title that names it;
 	// then the one control over how it reads. iOS adds the file's place among the
@@ -464,14 +503,16 @@ function SessionFileContent() {
 	) : null;
 
 	// Android's previous/next: Material's floating toolbar over the bottom of the
-	// page, out of the way while a selection's composer has the bottom edge.
+	// page, out of the way while a selection's composer has the bottom edge. The
+	// toolbar's own tint covers a disabled button's dimming, so the arrow that
+	// can't step (at the first or last file) takes the dimmed ink itself.
 	const stepper = !STEP_IN_HEADER && canStep && !selection ? (
 		<Stack.Toolbar placement="bottom">
-			<Stack.Toolbar.Button icon={fileIcon("previous")} accessibilityLabel="Previous changed file" disabled={atFirst} onPress={() => go(-1)} />
+			<Stack.Toolbar.Button icon={fileIcon("previous")} accessibilityLabel="Previous changed file" disabled={atFirst} tintColor={atFirst ? t.textTertiary : undefined} onPress={() => go(-1)} />
 			<Stack.Toolbar.View>
 				<Text accessibilityLabel={`File ${stepLabel}`} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.stepCount}>{stepLabel}</Text>
 			</Stack.Toolbar.View>
-			<Stack.Toolbar.Button icon={fileIcon("next")} accessibilityLabel="Next changed file" disabled={atLast} onPress={() => go(1)} />
+			<Stack.Toolbar.Button icon={fileIcon("next")} accessibilityLabel="Next changed file" disabled={atLast} tintColor={atLast ? t.textTertiary : undefined} onPress={() => go(1)} />
 		</Stack.Toolbar>
 	) : null;
 	const composing = Boolean(selection && chosen.length && !drag.dragging);
@@ -487,7 +528,7 @@ function SessionFileContent() {
 		body = <View style={styles.center}><EmptyState icon="image" title={`No image preview for ${changesLabel(pick.changes)}`} message="Images are compared in All changes, a single commit, or another branch." /></View>;
 	} else if (detail && image && !imageSources.unavailable) {
 		body = imageSources.resolved
-			? <ImageCompare detail={detail} name={name} sources={imageSources} />
+			? <ImageCompare backend={backend} detail={detail} name={name} sources={imageSources} />
 			: <View style={styles.center}><EmptyState busy title={`Opening ${name}…`} /></View>;
 	} else if (detail && svg && effectiveMode === "file" && lines && !detail.binary) {
 		body = <ScrollView contentContainerStyle={styles.preview}><SvgXml xml={detail.content} width="100%" height={width} /></ScrollView>;
@@ -506,36 +547,17 @@ function SessionFileContent() {
 				{...drag.listProps}
 				scrollEnabled={!drag.dragging}
 				data={rows}
-				keyExtractor={(row) => row.key}
+				keyExtractor={diffRowKey}
 				extraData={`${selection?.anchor}:${selection?.focus}:${wrap}:${commented.size}:${commentById.size}`}
-				initialNumToRender={60}
-				maxToRenderPerBatch={60}
-				windowSize={15}
+				initialNumToRender={28}
+				maxToRenderPerBatch={24}
+				windowSize={7}
 				onViewableItemsChanged={onViewable}
 				getItemLayout={uniformRows ? rowLayout : undefined}
 				initialScrollIndex={uniformRows && openAt > 0 ? openAt : undefined}
 				onScrollToIndexFailed={({ index }) => list.current?.scrollToOffset({ offset: index * CODE_LINE_HEIGHT * codeScale, animated: true })}
 				contentContainerStyle={{ paddingBottom: (selection ? 260 : review.comments.length ? 140 : 96) + stepperClearance }}
-				renderItem={({ item, index }) => item.type === "fold" ? (
-					<FoldRow hidden={item.hidden} section={item.section} expandable={item.expandable} onExpand={() => expand(item.id)} />
-				) : item.type === "comment" ? (
-					commentById.get(item.commentId) ? <InlineComment comment={commentById.get(item.commentId)!} digits={digits} onRemove={review.remove} /> : null
-				) : (
-					<DiffLine
-						row={item.row}
-						index={index}
-						language={language}
-						wrap={wrap}
-						digits={digits}
-						selected={index >= selectionStart && index <= selectionEnd}
-						cited={index === citedIndex && !selection}
-						edge={index === selectionStart && index === selectionEnd ? "both" : index === selectionStart ? "start" : index === selectionEnd ? "end" : undefined}
-						commented={commented.has(item.row.kind === "del" ? `old:${item.row.oldNo}` : `new:${item.row.newNo}`)}
-						selectionActive={Boolean(selection)}
-						onSelect={onSelect}
-						onExtend={onExtend}
-					/>
-				)}
+				renderItem={renderDiffRow}
 			/>
 			</GestureDetector>
 		);
@@ -592,20 +614,25 @@ function useImageSources(backend: FilesBackend | null, sessionId: string, path: 
 	const key = JSON.stringify([backend?.key, sessionId, path, version, wantBefore, wantAfter, read]);
 	useEffect(() => {
 		if (!backend || !detail || !image) return;
-		let current = true;
+		// Cancelled with the page or the image it was for, even while waiting for the connection.
+		const controller = new AbortController();
 		// A side that can't be read is no side: the page then says the image is
-		// unavailable rather than staying on Opening… with the read rejected.
-		const side = (which: "before" | "after") => backend.imageSource(sessionId, path, which, version, read).catch(() => undefined);
+		// unavailable rather than staying on Opening… with the read rejected. One
+		// that timed out waiting for the connection is not an answer: it is read
+		// again once the machine is verified, not kept as missing.
+		const side = (which: "before" | "after") => retryWhenVerified(backend, (signal) => backend.imageSource(sessionId, path, which, version, read, signal), controller.signal).catch(() => undefined);
 		void Promise.all([
 			wantBefore ? side("before") : undefined,
 			wantAfter ? side("after") : undefined,
-		]).then(([before, after]) => { if (current) setSources({ key, before, after }); });
-		return () => { current = false; };
+		]).then(([before, after]) => { if (!controller.signal.aborted) setSources({ key, before, after }); });
+		return () => controller.abort();
 		// `key` covers what the effect reads from `detail`.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [key, image]);
 	const resolved = sources?.key === key;
-	return { before: resolved ? sources.before : undefined, after: resolved ? sources.after : undefined, resolved, unavailable: resolved && !sources.before && !sources.after };
+	// One side again, through the connection the machine answers on now (see ImageCompare).
+	const resolveSide = useCallback((which: "before" | "after", signal?: AbortSignal) => backend ? backend.imageSource(sessionId, path, which, version, read, signal) : Promise.resolve(undefined), [backend, path, read, sessionId, version]);
+	return { before: resolved ? sources.before : undefined, after: resolved ? sources.after : undefined, resolved, unavailable: resolved && !sources.before && !sources.after, resolveSide };
 }
 
 /**
@@ -613,14 +640,51 @@ function useImageSources(backend: FilesBackend | null, sessionId: string, path: 
  * where it zooms. The daemon's images need the connection's Bearer header,
  * which React Native's Android image loader forwards only for an array source.
  */
-function ImageCompare({ detail, name, sources }: { detail: WorkspaceFileDetail; name: string; sources: { before?: ImageSide; after?: ImageSide } }) {
+function ImageCompare({ backend, detail, name, sources }: { backend: FilesBackend | null; detail: WorkspaceFileDetail; name: string; sources: { before?: ImageSide; after?: ImageSide; resolveSide(which: "before" | "after", signal?: AbortSignal): Promise<ImageSide | undefined> } }) {
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("button", { foreground: true });
 	const [viewing, setViewing] = useState<{ label: string; source: ImageSide }>();
+	// The images load with the machine's credential: drawn afresh (or opened
+	// full screen) only once the machine has answered as itself, while what is
+	// already on screen stays through a reconnect (see heldBackend).
+	const verified = useVerifiedOnMount(backend);
+	// The pane being opened shows it is, while it waits for the connection too;
+	// one the connection stays away from (or can't resolve) says so, and a tap
+	// tries again.
+	const opener = useOpenWhenVerified<ImageSide>(backend);
+	// The sides drawn are read again through the connection verified for this
+	// mount, never the page's stored ones: those may be an earlier connection's
+	// (read before an app switch), whose address may now be another device's,
+	// and they carry the credential. Cloud's sides are data, read once, and are
+	// drawn as they are. Read once: the page mounts this again for another file.
+	const rereads = Boolean(backend?.whenVerified);
+	const [drawn, setDrawn] = useState<{ before?: ImageSide; after?: ImageSide }>();
+	useEffect(() => {
+		if (!verified || !rereads) return;
+		const controller = new AbortController();
+		const side = (which: "before" | "after", had: ImageSide | undefined) => had ? sources.resolveSide(which, controller.signal).catch(() => undefined) : Promise.resolve(undefined);
+		void Promise.all([side("before", sources.before), side("after", sources.after)]).then(([before, after]) => { if (!controller.signal.aborted) setDrawn({ before, after }); });
+		return () => controller.abort();
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [verified]);
+	const shown = rereads ? drawn : sources;
+	if (!verified || !shown) return <View style={styles.center}><EmptyState busy title={`Opening ${name}…`} /></View>;
 	const panes = [
-		sources.before ? { label: detail.deleted ? "Deleted" : "Before", source: sources.before } : null,
-		sources.after ? { label: detail.status === "added" ? "Added" : sources.before ? "After" : statusLabel[detail.status], source: sources.after } : null,
+		shown.before ? { label: detail.deleted ? "Deleted" : "Before", side: "before" as const, source: shown.before } : null,
+		shown.after ? { label: detail.status === "added" ? "Added" : shown.before ? "After" : statusLabel[detail.status], side: "after" as const, source: shown.after } : null,
 	].filter((pane): pane is NonNullable<typeof pane> => Boolean(pane));
+	if (!panes.length) return <View style={styles.center}><EmptyState icon="alert-triangle" title={`Couldn't open ${name}`} /></View>;
+	// The viewer is a new request with the credential. The pane's source may be
+	// the last connection's (an address the machine answered on before the app
+	// switch), so it is resolved again through the verified connection; the
+	// comparison already on screen stays as it is. Cloud's sources are data, read once.
+	const open = (pane: (typeof panes)[number]) => {
+		if (!backend?.whenVerified) {
+			setViewing(pane);
+			return;
+		}
+		opener.open(pane.side, (signal) => sources.resolveSide(pane.side, signal), (source) => setViewing({ label: pane.label, source }));
+	};
 	return (
 		<ScrollView contentContainerStyle={styles.images}>
 			{panes.map((pane) => (
@@ -630,12 +694,15 @@ function ImageCompare({ detail, name, sources }: { detail: WorkspaceFileDetail; 
 						accessibilityRole="imagebutton"
 						accessibilityLabel={`${pane.label} image`}
 						accessibilityHint="Opens it full screen to zoom"
-						onPress={() => setViewing(pane)}
+						accessibilityState={{ busy: opener.pending === pane.side }}
+						onPress={() => open(pane)}
 						android_ripple={feedback.android_ripple}
 						style={({ pressed }) => [styles.imageFrame, pressed && feedback.pressed]}
 					>
 						<Image accessibilityIgnoresInvertColors source={Platform.OS === "android" ? [pane.source] : pane.source} resizeMode="contain" style={styles.image} />
+						{opener.pending === pane.side ? <View style={styles.imageOpening}><Spinner /></View> : null}
 					</Pressable>
+					{opener.failed === pane.side ? <Text accessibilityRole="alert" style={styles.imageOpenError}>Couldn't open this image full screen. Tap it to try again.</Text> : null}
 				</View>
 			))}
 			{viewing ? <ImageViewer visible name={`${name}, ${viewing.label.toLowerCase()}`} source={viewing.source} onClose={() => setViewing(undefined)} /> : null}
@@ -662,5 +729,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	imagePane: { gap: space.xs },
 	imageLabel: { ...type.footnote, fontFamily: font.semibold, color: t.textSecondary },
 	imageFrame: { borderRadius: radius.md, borderCurve: "continuous", overflow: "hidden", backgroundColor: t.bgElevated, borderWidth: rowDividerWidth, borderColor: t.borderSubtle },
+	imageOpening: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center" },
+	imageOpenError: { ...type.footnote, color: t.red },
 	image: { width: "100%", aspectRatio: 1 },
 });

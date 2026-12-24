@@ -2,7 +2,6 @@ package controllers
 
 import (
 	"encoding/base64"
-	"errors"
 	"io"
 	"net/http"
 	"regexp"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
@@ -25,10 +25,12 @@ type PRsController struct {
 // Register mounts the PR action routes on the supplied router.
 func (c *PRsController) Register(r chi.Router) {
 	r.Post("/prs/{id}/merge", c.merge)
+	r.Post("/prs/{id}/dequeue", c.dequeue)
 	r.Post("/prs/{id}/resolve-comments", c.resolveComments)
 	r.Post("/prs/{id}/state", c.changeState)
 	r.Post("/prs/{id}/comments", c.postComment)
 	r.Get("/prs/{id}/attachment-access", c.attachmentAccess)
+	r.Get("/prs/{id}/merge-access", c.mergeAccess)
 	r.Get("/prs/{id}/stack", c.stack)
 	r.Post("/prs/{id}/stack", c.addToStack)
 	r.Post("/prs/{id}/stack/merge", c.mergeStack)
@@ -52,6 +54,7 @@ func writeStackResult(w http.ResponseWriter, res prsvc.StackResult) {
 				Mergeability:   layer.Mergeability,
 				NoChecks:       layer.NoChecks,
 				SessionID:      layer.SessionID,
+				BehindParent:   layer.BehindParent,
 			})
 		}
 		out.Stack = &stack
@@ -205,7 +208,7 @@ func (c *PRsController) merge(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_ACTION", "Merge method must be squash, merge, or rebase", nil)
 		return
 	}
-	res, err := c.Svc.Merge(r.Context(), prsvc.MergeRequest{PRID: prID, PRURL: in.PRURL, ExpectedHeadSHA: in.ExpectedHeadSHA, Method: in.Method, AllowNoChecks: in.AllowNoChecks})
+	res, err := c.Svc.Merge(r.Context(), prsvc.MergeRequest{PRID: prID, PRURL: in.PRURL, ExpectedHeadSHA: in.ExpectedHeadSHA, Method: in.Method, AllowNoChecks: in.AllowNoChecks, Admin: in.Admin})
 	if err != nil {
 		writePRError(w, r, err)
 		return
@@ -216,7 +219,36 @@ func (c *PRsController) merge(w http.ResponseWriter, r *http.Request) {
 		Method:         res.Method,
 		State:          res.State,
 		StateChangedAt: res.StateChangedAt,
+		Queue:          newSessionPRMergeQueueEntryFromDomain(res.Queue),
 	})
+}
+
+// dequeue removes a PR from its base branch's merge queue.
+func (c *PRsController) dequeue(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/prs/{id}/dequeue")
+		return
+	}
+	prID := chi.URLParam(r, "id")
+	if !prIDPattern.MatchString(prID) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_PR", "Invalid PR number", nil)
+		return
+	}
+	var in DequeuePRRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if strings.TrimSpace(in.PRURL) == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_PR", "PR URL is required", nil)
+		return
+	}
+	res, err := c.Svc.Dequeue(r.Context(), prID, in.PRURL)
+	if err != nil {
+		writePRError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, DequeuePRResponse{OK: true, PRNumber: res.PRNumber, ChangedAt: res.ChangedAt})
 }
 
 func (c *PRsController) resolveComments(w http.ResponseWriter, r *http.Request) {
@@ -346,6 +378,29 @@ var maxPRAttachmentDataChars = base64.StdEncoding.EncodedLen(prsvc.MaxAttachment
 // plus headroom for the text, URL, and JSON envelope.
 var maxPRCommentBodyBytes = int64(base64.StdEncoding.EncodedLen(prsvc.MaxCommentAttachmentsBytes)) + (1 << 20)
 
+func (c *PRsController) mergeAccess(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/prs/{id}/merge-access")
+		return
+	}
+	prID := chi.URLParam(r, "id")
+	if !prIDPattern.MatchString(prID) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_PR", "Invalid PR number", nil)
+		return
+	}
+	prURL := strings.TrimSpace(r.URL.Query().Get("prUrl"))
+	if prURL == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_PR", "PR URL is required", nil)
+		return
+	}
+	res, err := c.Svc.MergeAccess(r.Context(), prID, prURL)
+	if err != nil {
+		writePRError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, PRMergeAccessResponse{CanMergeAsAdmin: res.CanMergeAsAdmin})
+}
+
 func (c *PRsController) attachmentAccess(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "GET", "/api/v1/prs/{id}/attachment-access")
@@ -403,6 +458,10 @@ func writePRError(w http.ResponseWriter, r *http.Request, err error) {
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "PR_NOT_FOUND", "Unknown PR", nil)
 	case errors.Is(err, prsvc.ErrPRStacked):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "PR_STACKED", "This pull request has unmerged layers below it; merge the stack instead", nil)
+	case errors.Is(err, prsvc.ErrPRQueued):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "PR_ALREADY_QUEUED", "This pull request is already in the merge queue", nil)
+	case errors.Is(err, prsvc.ErrPRNotQueued):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "PR_NOT_QUEUED", "This pull request is not in a merge queue", nil)
 	case errors.Is(err, prsvc.ErrPRNotMergeable):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "PR_NOT_MERGEABLE", "PR is not mergeable", nil)
 	case errors.Is(err, prsvc.ErrPRHeadChanged):

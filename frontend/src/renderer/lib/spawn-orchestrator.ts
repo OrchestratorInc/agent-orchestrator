@@ -20,11 +20,13 @@ const CHAT_PREFLIGHT_CODES = new Set([
 	"SESSION_MODE_UNSUPPORTED",
 	"CHAT_DRIVER_UNAVAILABLE",
 	"CHAT_DRIVER_INCOMPATIBLE",
+	"CHAT_AGENT_UPDATE_REQUIRED",
 	"CHAT_AUTH_REQUIRED",
 ]);
 
 /** A rejected orchestrator spawn without flattening the daemon's error envelope. */
 export class OrchestratorSpawnError extends Error {
+	readonly telemetryCode: string = "ORCHESTRATOR_SPAWN_ERROR";
 	constructor(
 		message: string,
 		readonly code?: string,

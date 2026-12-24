@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toKanbanColumn } from "@aoagents/product-ui";
+import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import {
 	STANDALONE_PROJECT_KIND,
 	STANDALONE_WORKSPACE_ID,
@@ -72,6 +73,7 @@ import { appI18n } from "../i18n";
 import { aoBridge } from "../lib/bridge";
 import { StandaloneArchiveView } from "./StandaloneArchiveView";
 import { ArchivedSessionCardAdapter } from "./SessionsBoardAdapters";
+import { useContentExpiredSessionsStore } from "../stores/content-expired-sessions-store";
 import { TooltipProvider } from "./ui/tooltip";
 
 function renderArchive() {
@@ -209,6 +211,28 @@ describe("StandaloneArchiveView with Cloud standalone agents", () => {
 	});
 });
 
+describe("an archived Cloud session that moved to another computer", () => {
+	it("offers no Restore and says where it continues", () => {
+		workspaceQueryMock.mockReturnValue({
+			data: [{
+				id: "agent-1", name: "Fix the flake", kind: "cloud", cloudOrgId: "org-1", standaloneAgent: true, path: "",
+				sessions: [terminatedSession({
+					id: "cloud-agent", title: "Fix the flake", workspaceId: "agent-1", workspaceName: "Fix the flake",
+					branch: undefined, cloud: { orgId: "org-1", movedAway: true },
+				})],
+			}],
+			isError: false,
+			isSuccess: true,
+		});
+
+		renderArchive();
+		const list = screen.getByRole("list", { name: "Archived sessions" });
+		expect(within(list).getByText("Fix the flake")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Restore Fix the flake" })).toBeNull();
+		expect(screen.getByTestId("moved-away")).toHaveTextContent("This session moved to another computer and continues there.");
+	});
+});
+
 describe("archived session card accessible labels", () => {
 	const branchSession = () =>
 		standaloneWorkspaceWithSessions([
@@ -342,24 +366,50 @@ describe("archived session delete", () => {
 		],
 	});
 
+	const threadKey = artifactCommentsKey("standalone-dead", "notes.md");
+	const addThread = () => {
+		useArtifactCommentsStore.setState({ pending: {} });
+		useArtifactCommentsStore.getState().addThread(threadKey, { sessionId: "standalone-dead", path: "notes.md", name: "notes.md" }, { place: { kind: "file" }, body: "Tighten this." });
+	};
+
 	it("keeps a deleted session's artifacts unless the person also deletes them", async () => {
 		workspaceQueryMock.mockReturnValue({ data: [withArtifacts()], isError: false, isSuccess: true });
+		addThread();
 		renderArchive();
 
 		await userEvent.click(screen.getByRole("button", { name: "Delete archived ad hoc permanently" }));
 		const dialog = await screen.findByRole("dialog", { name: "Delete this session permanently?" });
 		const box = within(dialog).getByRole("checkbox", { name: "Also delete its 2 artifacts" });
 		expect(box).not.toBeChecked();
-		expect(dialog).toHaveTextContent("Otherwise they stay on the Artifacts page, view only.");
+		expect(dialog).toHaveTextContent("Otherwise they stay on the Artifacts page. They can't be edited, and comments on them don't go to an agent.");
 		await userEvent.click(within(dialog).getByRole("button", { name: "Confirm, delete session permanently" }));
 
 		await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}", {
 			params: { path: { sessionId: "standalone-dead" }, query: { cleanup: true, keepArtifacts: true } },
 		}));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(useArtifactCommentsStore.getState().pending[threadKey]?.threads).toHaveLength(1);
+	});
+
+	it("says a single kept artifact stays on the Artifacts page, not editable, its comments not sent", async () => {
+		const one = archived({
+			workspaceCleanup: "removed",
+			outputType: "artifact",
+			artifactFiles: [{ kind: "html", name: "report.html", path: "report.html", size: 1, updatedAt: "2026-11-16T00:00:00Z", registered: true }],
+		});
+		workspaceQueryMock.mockReturnValue({ data: [one], isError: false, isSuccess: true });
+		renderArchive();
+
+		await userEvent.click(screen.getByRole("button", { name: "Delete archived ad hoc permanently" }));
+		const dialog = await screen.findByRole("dialog", { name: "Delete this session permanently?" });
+		expect(within(dialog).getByRole("checkbox", { name: "Also delete its artifact" })).not.toBeChecked();
+		expect(dialog).toHaveTextContent("Otherwise it stays on the Artifacts page. It can't be edited, and comments on it don't go to an agent.");
+		expect(dialog).not.toHaveTextContent("view only");
 	});
 
 	it("deletes the artifacts with the session when the box is checked", async () => {
 		workspaceQueryMock.mockReturnValue({ data: [withArtifacts()], isError: false, isSuccess: true });
+		addThread();
 		renderArchive();
 
 		await userEvent.click(screen.getByRole("button", { name: "Delete archived ad hoc permanently" }));
@@ -371,6 +421,7 @@ describe("archived session delete", () => {
 		await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}", {
 			params: { path: { sessionId: "standalone-dead" }, query: { cleanup: true } },
 		}));
+		await waitFor(() => expect(useArtifactCommentsStore.getState().pending[threadKey]).toBeUndefined());
 	});
 
 	it("warns that a worktree still on disk is cleaned up first, and keeps the dialog open when the delete is refused", async () => {
@@ -402,6 +453,31 @@ describe("archived session delete", () => {
 		);
 		expect(screen.getByRole("button", { name: "Restore cloud worker" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Delete cloud worker permanently" })).not.toBeInTheDocument();
+	});
+
+	it("offers no restore for a cloud session refused for its data retention, and says why", () => {
+		const session = terminatedSession({ title: "cloud worker", cloud: { orgId: "org-1" } });
+		useContentExpiredSessionsStore.getState().mark(session.id);
+		try {
+			render(
+				<QueryClientProvider client={new QueryClient()}>
+					<TooltipProvider>
+						<ArchivedSessionCardAdapter
+							isRestoreDisabled={false}
+							isRestoring={false}
+							restoreAction={vi.fn()}
+							session={session}
+						/>
+					</TooltipProvider>
+				</QueryClientProvider>,
+			);
+			expect(screen.queryByRole("button", { name: "Restore cloud worker" })).not.toBeInTheDocument();
+			expect(screen.getByRole("alert")).toHaveTextContent(
+				"This session is past its data retention period, so its content is being removed. It can't be restored.",
+			);
+		} finally {
+			useContentExpiredSessionsStore.setState({ ids: {} });
+		}
 	});
 });
 

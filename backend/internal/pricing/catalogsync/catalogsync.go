@@ -6,14 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"math/big"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
 )
@@ -96,10 +96,10 @@ func (u *upstreamRecord) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	if err := decodeString(fields["litellm_provider"], &u.Provider); err != nil {
-		return fmt.Errorf("litellm_provider: %w", err)
+		return errors.Errorf("litellm_provider: %w", err)
 	}
 	if err := decodeString(fields["mode"], &u.Mode); err != nil {
-		return fmt.Errorf("mode: %w", err)
+		return errors.Errorf("mode: %w", err)
 	}
 	var err error
 	if u.upstreamRates, err = decodeRates(fields, ""); err != nil {
@@ -115,7 +115,7 @@ func (u *upstreamRecord) UnmarshalJSON(data []byte) error {
 		}
 		aboveK, err := strconv.ParseInt(match[1], 10, 64)
 		if err != nil || aboveK <= 0 {
-			return fmt.Errorf("%s: size out of range", name)
+			return errors.Errorf("%s: size out of range", name)
 		}
 		suffix := "_above_" + match[1] + "k_tokens"
 		long := longContextRates{}
@@ -133,7 +133,7 @@ func (u *upstreamRecord) UnmarshalJSON(data []byte) error {
 	var entry map[string]json.RawMessage
 	if raw := fields["provider_specific_entry"]; len(raw) > 0 && json.Unmarshal(raw, &entry) == nil {
 		if u.FastMultiple, err = decodeNumber(entry["fast"]); err != nil {
-			return fmt.Errorf("provider_specific_entry.fast: %w", err)
+			return errors.Errorf("provider_specific_entry.fast: %w", err)
 		}
 	}
 	return nil
@@ -171,7 +171,7 @@ func decodeRates(fields map[string]json.RawMessage, suffix string) (upstreamRate
 		name := field.name + suffix
 		number, err := decodeNumber(fields[name])
 		if err != nil {
-			return upstreamRates{}, fmt.Errorf("%s: %w", name, err)
+			return upstreamRates{}, errors.Errorf("%s: %w", name, err)
 		}
 		*field.target = number
 	}
@@ -210,7 +210,7 @@ func build(upstream []byte) (generatedCatalog, error) {
 	decoder := json.NewDecoder(bytes.NewReader(upstream))
 	var records map[string]json.RawMessage
 	if err := decoder.Decode(&records); err != nil {
-		return generatedCatalog{}, fmt.Errorf("decode upstream catalog: %w", err)
+		return generatedCatalog{}, errors.Errorf("decode upstream catalog: %w", err)
 	}
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
 		return generatedCatalog{}, errors.New("upstream catalog must contain one JSON object")
@@ -266,7 +266,7 @@ func build(upstream []byte) (generatedCatalog, error) {
 
 	for _, providerID := range pricing.RequiredProviderIDs {
 		if len(modelsByProvider[providerID]) == 0 {
-			return generatedCatalog{}, fmt.Errorf("provider %q produced zero supported models", providerID)
+			return generatedCatalog{}, errors.Errorf("provider %q produced zero supported models", providerID)
 		}
 	}
 	providers := make([]string, 0, len(modelsByProvider))
@@ -321,7 +321,7 @@ func serviceTierRows(modelID string, record upstreamRecord, standard rates) (map
 		}
 		r, err := normalizeRates(upstream)
 		if err != nil {
-			return nil, fmt.Errorf("%s tier: %w", tier, err)
+			return nil, errors.Errorf("%s tier: %w", tier, err)
 		}
 		if !coversCacheRates(r, standard) {
 			continue
@@ -331,12 +331,12 @@ func serviceTierRows(modelID string, record upstreamRecord, standard rates) (map
 	if record.FastMultiple != nil {
 		multiple, err := normalizeDecimal(record.FastMultiple.String())
 		if err != nil {
-			return nil, fmt.Errorf("fast multiple: %w", err)
+			return nil, errors.Errorf("fast multiple: %w", err)
 		}
 		if multiple != "0" {
 			r, err := scaleRates(standard, multiple)
 			if err != nil {
-				return nil, fmt.Errorf("fast tier: %w", err)
+				return nil, errors.Errorf("fast tier: %w", err)
 			}
 			rows[pricing.TierModelID(modelID, pricing.ServiceTierFast)] = r
 		}
@@ -359,7 +359,7 @@ func addLongContextRows(rows map[string]rates, modelID string, record upstreamRe
 			}
 			r, err := normalizeRates(upstream)
 			if err != nil {
-				return fmt.Errorf("above %dk: %w", aboveK, err)
+				return errors.Errorf("above %dk: %w", aboveK, err)
 			}
 			if !coversCacheRates(r, base) {
 				return nil
@@ -427,23 +427,23 @@ func fractionDigits(decimal string) int {
 func normalizeRates(record upstreamRates) (rates, error) {
 	input, err := normalizeRequired(record.Input)
 	if err != nil {
-		return rates{}, fmt.Errorf("input: %w", err)
+		return rates{}, errors.Errorf("input: %w", err)
 	}
 	output, err := normalizeRequired(record.Output)
 	if err != nil {
-		return rates{}, fmt.Errorf("output: %w", err)
+		return rates{}, errors.Errorf("output: %w", err)
 	}
 	read, err := normalizeOptional(record.Read)
 	if err != nil {
-		return rates{}, fmt.Errorf("cache read: %w", err)
+		return rates{}, errors.Errorf("cache read: %w", err)
 	}
 	write, err := normalizeOptional(record.Write)
 	if err != nil {
-		return rates{}, fmt.Errorf("cache write: %w", err)
+		return rates{}, errors.Errorf("cache write: %w", err)
 	}
 	write1H, err := normalizeOptional(record.Write1H)
 	if err != nil {
-		return rates{}, fmt.Errorf("1h cache write: %w", err)
+		return rates{}, errors.Errorf("1h cache write: %w", err)
 	}
 	return rates{input, read, write, write1H, output}, nil
 }
@@ -558,10 +558,10 @@ func canonicalModel(providerID, value string) (string, error) {
 	modelID := strings.ToLower(strings.TrimSpace(value))
 	modelID = strings.TrimPrefix(modelID, providerID+"/")
 	if modelID == "" {
-		return "", fmt.Errorf("%s: empty model identifier", providerID)
+		return "", errors.Errorf("%s: empty model identifier", providerID)
 	}
 	if pricing.CanonicalModelID(providerID, modelID) != modelID {
-		return "", fmt.Errorf("%s: model identifier %q is not canonical", providerID, modelID)
+		return "", errors.Errorf("%s: model identifier %q is not canonical", providerID, modelID)
 	}
 	return modelID, nil
 }
@@ -647,7 +647,7 @@ var maxAnthropicWriteMultiple = big.NewRat(5, 2)
 func checkAnthropicCacheTiers(r rates) error {
 	input, ok := new(big.Rat).SetString(r.UncachedInputUSDPerToken)
 	if !ok {
-		return fmt.Errorf("uninterpretable input rate %q", r.UncachedInputUSDPerToken)
+		return errors.Errorf("uninterpretable input rate %q", r.UncachedInputUSDPerToken)
 	}
 	write, err := optionalRat(r.CacheWriteUSDPerToken)
 	if err != nil {
@@ -658,14 +658,14 @@ func checkAnthropicCacheTiers(r rates) error {
 		return err
 	}
 	if write != nil && write.Cmp(input) < 0 {
-		return fmt.Errorf("5m write %s is below input %s", write.RatString(), input.RatString())
+		return errors.Errorf("5m write %s is below input %s", write.RatString(), input.RatString())
 	}
 	if write1H != nil {
 		if write != nil && write1H.Cmp(write) < 0 {
-			return fmt.Errorf("1h write %s is below the 5m write %s", write1H.RatString(), write.RatString())
+			return errors.Errorf("1h write %s is below the 5m write %s", write1H.RatString(), write.RatString())
 		}
 		if ceiling := new(big.Rat).Mul(input, maxAnthropicWriteMultiple); write1H.Cmp(ceiling) > 0 {
-			return fmt.Errorf("1h write %s exceeds %s times input %s",
+			return errors.Errorf("1h write %s exceeds %s times input %s",
 				write1H.RatString(), maxAnthropicWriteMultiple.RatString(), input.RatString())
 		}
 	}
@@ -678,7 +678,7 @@ func optionalRat(value *string) (*big.Rat, error) {
 	}
 	parsed, ok := new(big.Rat).SetString(*value)
 	if !ok {
-		return nil, fmt.Errorf("uninterpretable rate %q", *value)
+		return nil, errors.Errorf("uninterpretable rate %q", *value)
 	}
 	return parsed, nil
 }

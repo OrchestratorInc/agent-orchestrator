@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"time"
 )
@@ -159,6 +160,9 @@ func SuppressNoInjectAOReviews(ctx context.Context, src NoInjectReviewSource, po
 		login = ""
 	}
 	login = strings.TrimSpace(login)
+	if login == "" {
+		slog.Default().WarnContext(ctx, "no-inject review: posting account unknown; holding back every author's feedback from the pass's time window", "pr", pr.URL, "err", err)
+	}
 	SuppressNoInjectWindowRows(windows, login, unknownAt, reviews, comments)
 	return nil
 }

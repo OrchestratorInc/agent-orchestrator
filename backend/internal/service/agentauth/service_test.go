@@ -10,10 +10,31 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/primeagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
 )
+
+func TestStartPrimeAgentLoginUsesTheSessionProfile(t *testing.T) {
+	t.Parallel()
+
+	dataDir := t.TempDir()
+	opener := &recordingTerminalOpener{terminal: shellterm.ShellTerminal{HandleID: "shellterm-123", Title: "Log in to Prime Agent"}}
+	svc := NewWithAgentResolver(foundExecutable("prime-agent"), nil, opener, dataDir)
+
+	if _, err := svc.Start(context.Background(), "prime-agent"); err != nil {
+		t.Fatalf("Start(prime-agent): %v", err)
+	}
+	if got, want := opener.input.Env["PRIME_AGENT_CODING_AGENT_DIR"], filepath.Join(dataDir, "agent-runtime", "prime-agent"); got != want {
+		t.Fatalf("login profile = %q, want %q", got, want)
+	}
+	session := map[string]string{}
+	primeagent.New().AugmentRuntimeEnv(session, dataDir)
+	if !reflect.DeepEqual(opener.input.Env, session) {
+		t.Fatalf("login env = %#v, want the session env %#v", opener.input.Env, session)
+	}
+}
 
 func TestStartRejectsUnstartablePlans(t *testing.T) {
 	t.Parallel()
@@ -214,6 +235,9 @@ func TestStartOMPOpensNativeProviderSetupWithoutInjectingInput(t *testing.T) {
 	wantInput := shellterm.OpenCommandTerminalInput{
 		Owner: "agentauth:omp",
 		Argv:  []string{"/test/bin/omp", "setup"},
+		// OMP's provider picker includes Antigravity CLI, whose sign-in would
+		// otherwise write the user's own agy login in the keychain.
+		Env:   map[string]string{"AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"},
 		Title: "Log in to OMP",
 	}
 	if !reflect.DeepEqual(opener.input, wantInput) {
@@ -526,6 +550,8 @@ func (o *recordingTerminalOpener) CommandTerminalHandles(_ context.Context, owne
 }
 
 func TestLogoutUsesAdapterExecutableAndNeverLoginLauncher(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("OPENCODE_DB", filepath.Join(t.TempDir(), "external.db"))
 	for _, tc := range []struct {
 		agent string
 		args  []string
@@ -534,18 +560,27 @@ func TestLogoutUsesAdapterExecutableAndNeverLoginLauncher(t *testing.T) {
 		{"codex", []string{"logout"}},
 		{"cursor", []string{"logout"}},
 		{"opencode", []string{"auth", "logout"}},
+		{"opencode-v2", []string{"opencode-v2-auth", "--executable", "/managed/agent", "logout"}},
 	} {
 		t.Run(tc.agent, func(t *testing.T) {
 			opener := &recordingTerminalOpener{terminal: shellterm.ShellTerminal{HandleID: "logout-terminal"}}
 			resolver := managedExecutableResolver{agentID: tc.agent, path: "/managed/agent"}
 			svc := NewWithAgentResolver(nil, resolver, opener, "")
+			svc.selfExecutable = func() (string, error) { return "/managed/ao", nil }
 			result, err := svc.Logout(context.Background(), tc.agent)
 			if err != nil {
 				t.Fatal(err)
 			}
 			want := append([]string{"/managed/agent"}, tc.args...)
+			if tc.agent == "opencode-v2" {
+				want[0] = "/managed/ao"
+			}
 			if !reflect.DeepEqual(opener.input.Argv, want) {
 				t.Fatalf("argv = %v, want %v", opener.input.Argv, want)
+			}
+			if tc.agent == "opencode-v2" && (opener.input.Env["OPENCODE_DB"] != "opencode.db" ||
+				opener.input.Env["XDG_DATA_HOME"] != filepath.Join(os.Getenv("XDG_DATA_HOME"), "opencode-v2-home")) {
+				t.Fatal("native logout would not affect the isolated accounts")
 			}
 			if result.Action != "logout" || result.Terminal.HandleID != "logout-terminal" || result.TerminalInput != "" || opener.input.InitialInput != "" {
 				t.Fatalf("unexpected logout: %+v, input %+v", result, opener.input)

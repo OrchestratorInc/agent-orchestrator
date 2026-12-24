@@ -32,7 +32,10 @@ vi.mock("../lib/host-clients", () => ({
 	},
 }));
 
-vi.mock("../lib/platform", () => ({ isWindowsPlatform: isWindowsMock }));
+vi.mock("../lib/platform", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/platform")>()),
+	isWindowsPlatform: isWindowsMock,
+}));
 vi.mock("./useCloudCp", () => ({
 	useCloudCp: () => ({ client: { resumeSession: cloudResumeMock } }),
 }));
@@ -42,10 +45,13 @@ vi.mock("../stores/terminal-shell-store", () => ({
 		useTerminalShellStore: { getState: () => shellStoreMock },
 }));
 
+import { cloudPaneRequestId, takeCloudPaneSplit } from "../lib/cloud-pane";
 import {
 	adoptedShellHandle,
 	reloadCloudShellTerminalsForTest,
+	resetFailedShellTerminalsForTest,
 	type ShellTerminal,
+	shellTerminalsQueryOptions,
 	shellTerminalsQueryKey,
 	shellTerminalsQueryKeyForHost,
 	useCloseShellTerminal,
@@ -55,7 +61,8 @@ import {
 	useReopenShellTerminal,
 	useShellTerminals,
 } from "./useShellTerminals";
-import { takeCloudShellInput } from "../lib/cloud-shell-input";
+import { resetOptimisticRenamesForTest } from "./optimistic-renames";
+import { useUiStore } from "../stores/ui-store";
 import { useShellAgentStore } from "../stores/shell-agent-store";
 
 const shells: ShellTerminal[] = [
@@ -88,6 +95,8 @@ function queryClientWithShells() {
 }
 
 beforeEach(() => {
+	resetOptimisticRenamesForTest();
+	useUiStore.getState().clearGlobalToast();
 	useShellAgentStore.setState({ agents: {}, resuming: {} });
 	deleteMock.mockReset();
 	getMock.mockReset();
@@ -101,6 +110,7 @@ beforeEach(() => {
 	}
 	cloudResumeMock.mockReset();
 	cloudResumeMock.mockResolvedValue({ session: { desiredState: "running" } });
+	resetFailedShellTerminalsForTest();
 	isWindowsMock.mockReturnValue(false);
 	shellStoreMock.load.mockClear();
 	shellStoreMock.setPreference.mockClear();
@@ -263,6 +273,33 @@ describe("useOpenShellTerminal", () => {
 		await waitFor(() => expect(shellStoreMock.setPreference).toHaveBeenCalledWith({ kind: "auto" }));
 	});
 
+	it("routes a fresh split to one Cloud shell without persisting the request", async () => {
+		const queryClient = new QueryClient();
+		queryClient.setQueryData(shellTerminalsQueryKey, []);
+		const open = renderHook(() => useOpenShellTerminal(), { wrapper: wrapper(queryClient) });
+		const requestId = "a58fcec9-a677-448e-a510-4ce9862a7110";
+		const event = {
+			type: "pane.split", sequence: 1, sessionId: "cloud-session", createdAt: new Date().toISOString(),
+			payload: { requestId, side: "bottom" },
+		};
+		expect(takeCloudPaneSplit(event, "another-session", true)).toBeUndefined();
+		expect(takeCloudPaneSplit({ ...event, createdAt: new Date(Date.now() - 31_000).toISOString() }, event.sessionId, true)).toBeUndefined();
+		const hidden = { ...event, payload: { ...event.payload, requestId: "94ee6f94-4d25-4296-9e13-4a54cbbec11f" } };
+		expect(takeCloudPaneSplit(hidden, event.sessionId, false)).toBeUndefined();
+		expect(takeCloudPaneSplit(hidden, event.sessionId, true)).toBeUndefined();
+		const split = takeCloudPaneSplit(event, event.sessionId, true);
+		expect(split).toEqual(event.payload);
+		expect(takeCloudPaneSplit(event, event.sessionId, true)).toBeUndefined();
+		const shell = (await act(async () => open.result.current.mutateAsync({
+			projectId: "cloud-project", sessionId: event.sessionId, cloud: { orgId: "cloud-org" }, paneRequestId: split?.requestId,
+		})))!;
+		expect(cloudPaneRequestId(shell.handleId)).toBe(requestId);
+		expect(window.localStorage.getItem("ao.cloudShellTerminals")).not.toContain(requestId);
+		expect(postMock).not.toHaveBeenCalled();
+		const close = renderHook(() => useCloseShellTerminal(), { wrapper: wrapper(queryClient) });
+		await act(async () => close.result.current.mutateAsync(shell.handleId));
+	});
+
 	it("creates cloud shell metadata without asking the local daemon", async () => {
 		const queryClient = new QueryClient({
 			defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
@@ -339,40 +376,6 @@ describe("Cloud shell tabs across a restart", () => {
 	});
 });
 
-describe("useOpenShellTerminal initial input", () => {
-	it("queues a cloud shell's input before the shell is listed, so its terminal always finds it", async () => {
-		const queryClient = new QueryClient({
-			defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
-		});
-		queryClient.setQueryData(shellTerminalsQueryKey, []);
-		// What a terminal connecting to the shell the moment it is listed would find.
-		const foundOnListing = new Map<string, string | undefined>();
-		const unsubscribe = queryClient.getQueryCache().subscribe(() => {
-			for (const shell of queryClient.getQueryData<ShellTerminal[]>(shellTerminalsQueryKey) ?? []) {
-				if (!shell.optimistic && !foundOnListing.has(shell.handleId)) foundOnListing.set(shell.handleId, takeCloudShellInput(shell.handleId));
-			}
-		});
-		const open = renderHook(() => useOpenShellTerminal(), { wrapper: wrapper(queryClient) });
-
-		const shell = (await act(async () =>
-			open.result.current.mutateAsync({
-				projectId: "cloud-project",
-				sessionId: "cloud-session",
-				cloud: { orgId: "cloud-org" },
-				initialInput: "npm test\r",
-			}),
-		))!;
-		unsubscribe();
-		try {
-			expect(foundOnListing.get(shell.handleId)).toBe("npm test\r");
-			expect(takeCloudShellInput(shell.handleId)).toBeUndefined();
-		} finally {
-			const close = renderHook(() => useCloseShellTerminal(), { wrapper: wrapper(queryClient) });
-			await act(async () => close.result.current.mutateAsync(shell.handleId));
-		}
-	});
-});
-
 describe("useRenameShellTerminal", () => {
 	it("updates the visible tab title before the daemon responds", async () => {
 		let finishRename!: (result: { data: { shellTerminal: ShellTerminal } }) => void;
@@ -387,6 +390,154 @@ describe("useRenameShellTerminal", () => {
 		);
 		act(() => finishRename({ data: { shellTerminal: { ...shells[0], title: "server — zsh" } } }));
 		await waitFor(() => expect(result.current.isPending).toBe(false));
+	});
+
+	type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void };
+	const deferred = <T,>(): Deferred<T> => {
+		let resolve!: (value: T) => void;
+		let reject!: (error: unknown) => void;
+		const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+		return { promise, resolve, reject };
+	};
+	// A program set the first tab's title ("vim"); a given name hides it.
+	const titled = [{ ...shells[0], terminalTitle: "vim" }, shells[1]];
+	/** The daemon's list, read back after each rename settles. */
+	let stored = titled;
+	const renderTabs = () => {
+		const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } });
+		queryClient.setQueryData(shellTerminalsQueryKey, titled);
+		const hook = renderHook(() => ({ list: useShellTerminals(), rename: useRenameShellTerminal() }), { wrapper: wrapper(queryClient) });
+		renderedRename = (title) => hook.result.current.rename.mutate({ handleId: shells[0].handleId, title });
+		return { queryClient, hook, first: () => hook.result.current.list.data?.[0] };
+	};
+	const answerWith = (title: string) => ({ data: { shellTerminal: { ...shells[0], title } } });
+
+	beforeEach(() => {
+		stored = titled;
+		getMock.mockImplementation(async () => ({ data: { shellTerminals: stored } }));
+	});
+
+	it("shows the new name, not the program's title, in the commit that closes the editor", async () => {
+		patchMock.mockReturnValue(new Promise(() => {}));
+		const { first } = renderTabs();
+		await waitFor(() => expect(getMock).toHaveBeenCalled());
+		expect(first()).toMatchObject({ title: "one", terminalTitle: "vim" });
+
+		// TanStack delivers cache writes on setTimeout(0); hold it.
+		vi.useFakeTimers();
+		try {
+			act(() => renderedRename("server"));
+			expect(first()?.title).toBe("server");
+			expect(first()?.terminalTitle).toBeUndefined();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("keeps the new name through a slow answer and a read that still has the old one", async () => {
+		const answer = deferred<ReturnType<typeof answerWith>>();
+		patchMock.mockReturnValue(answer.promise);
+		const { first, queryClient } = renderTabs();
+		await waitFor(() => expect(getMock).toHaveBeenCalled());
+
+		act(() => renderedRename("server"));
+		await act(async () => { await queryClient.refetchQueries({ queryKey: shellTerminalsQueryKey }); });
+		expect(first()).toMatchObject({ title: "server" });
+		expect(first()?.terminalTitle).toBeUndefined();
+
+		stored = [{ ...shells[0], title: "server" }, shells[1]];
+		await act(async () => answer.resolve(answerWith("server")));
+		await waitFor(() => expect(first()?.title).toBe("server"));
+	});
+
+	it("sends a newer name after the older request answers, which never replaces it", async () => {
+		const older = deferred<ReturnType<typeof answerWith>>();
+		const newer = deferred<ReturnType<typeof answerWith>>();
+		patchMock.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+		const { first } = renderTabs();
+		await waitFor(() => expect(getMock).toHaveBeenCalled());
+
+		act(() => renderedRename("server"));
+		act(() => renderedRename("logs"));
+		// Hold the reads after each answer, so only the answers decide what shows.
+		getMock.mockReturnValue(new Promise(() => {}));
+		// The daemon stores renames in arrival order, so the newer one waits.
+		await waitFor(() => expect(patchMock).toHaveBeenCalledTimes(1));
+		await act(async () => undefined);
+		expect(patchMock).toHaveBeenCalledTimes(1);
+		await act(async () => older.resolve(answerWith("server")));
+		await waitFor(() => expect(patchMock).toHaveBeenCalledTimes(2));
+		expect(patchMock).toHaveBeenLastCalledWith("/api/v1/shell-terminals/{handleId}", expect.objectContaining({ body: { title: "logs" } }));
+		expect(first()?.title).toBe("logs");
+		await act(async () => newer.resolve(answerWith("logs")));
+		await act(async () => undefined);
+		expect(first()?.title).toBe("logs");
+	});
+
+	it("rolls a failed rename back to the program's title and says so", async () => {
+		patchMock.mockRejectedValue(new Error("disk full"));
+		const { first } = renderTabs();
+		await waitFor(() => expect(getMock).toHaveBeenCalled());
+
+		act(() => renderedRename("server"));
+		await waitFor(() => expect(first()).toMatchObject({ title: "one", terminalTitle: "vim" }));
+		expect(useUiStore.getState().globalToasts).toEqual([
+			expect.objectContaining({ title: "Couldn't rename to server", body: "disk full", tone: "error" }),
+		]);
+	});
+
+	it("rolls a failure back to the stored name, not an old snapshot, after a quiet spell", async () => {
+		const { first } = renderTabs();
+		await waitFor(() => expect(getMock).toHaveBeenCalled());
+		stored = [{ ...shells[0], title: "server" }, shells[1]];
+		patchMock.mockResolvedValueOnce(answerWith("server"));
+		act(() => renderedRename("server"));
+		await waitFor(() => expect(patchMock).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(first()).toMatchObject({ title: "server" }));
+
+		// Minutes pass with no list read, so nothing prunes the settled rename.
+		const later = Date.now() + 10 * 60_000;
+		const now = vi.spyOn(Date, "now").mockReturnValue(later);
+		try {
+			getMock.mockReturnValue(new Promise(() => {}));
+			patchMock.mockRejectedValueOnce(new Error("disk full"));
+			act(() => renderedRename("logs"));
+			await waitFor(() => expect(useUiStore.getState().globalToasts).toHaveLength(1));
+			expect(first()?.title).toBe("server");
+			expect(first()?.terminalTitle).toBeUndefined();
+		} finally {
+			now.mockRestore();
+		}
+	});
+
+	it("rolls a failure back to a program title that appeared after an earlier rename", async () => {
+		const { first, queryClient } = renderTabs();
+		await waitFor(() => expect(getMock).toHaveBeenCalled());
+		stored = [{ ...shells[0], title: "server" }, shells[1]];
+		patchMock.mockResolvedValueOnce(answerWith("server"));
+		act(() => renderedRename("server"));
+		await waitFor(() => expect(first()).toMatchObject({ title: "server" }));
+		// Let the read after the answer land before the program's title arrives.
+		await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+		// A program sets its title within the two minutes the stored rename is kept.
+		getMock.mockReturnValue(new Promise(() => {}));
+		act(() => {
+			queryClient.setQueryData<ShellTerminal[]>(shellTerminalsQueryKey, (current) =>
+				current?.map((shell, index) => (index === 0 ? { ...shell, terminalTitle: "htop" } : shell)));
+		});
+		await waitFor(() => expect(first()?.terminalTitle).toBe("htop"));
+		patchMock.mockRejectedValueOnce(new Error("disk full"));
+		act(() => renderedRename("logs"));
+		await waitFor(() => expect(useUiStore.getState().globalToasts).toHaveLength(1));
+
+		// The program's title stays a program's title, over the given name "server".
+		expect(first()).toMatchObject({ title: "server", terminalTitle: "htop" });
+	});
+
+	let renderedRename: (title: string) => void = () => {};
+	beforeEach(() => {
+		renderedRename = () => { throw new Error("render the tabs first"); };
 	});
 });
 
@@ -665,5 +816,71 @@ describe("closing an ended tab while it reopens", () => {
 		await expectReplacementDestroyed(deletes, queryClient);
 		deletes[0].finish({ error: { code: "SHELL_TERMINAL_NOT_FOUND" } });
 		await waitFor(() => expect(result.current.close.isSuccess).toBe(true));
+	});
+});
+
+describe("a shell tab whose create request fails", () => {
+	const cloudInput = { projectId: "cloud-project", sessionId: "cloud-session", cloud: { orgId: "cloud-org" } };
+	const newQueryClient = () => {
+		const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } });
+		queryClient.setQueryData(shellTerminalsQueryKey, []);
+		return queryClient;
+	};
+	const listed = (queryClient: QueryClient) => queryClient.getQueryData<ShellTerminal[]>(shellTerminalsQueryKey);
+
+	it("keeps the tab with the reason when the Cloud session cannot be woken, and retries it in place", async () => {
+		const refusal = Object.assign(new Error("The organization has reached its running-session limit."), { code: "SESSION_LIMIT_REACHED" });
+		cloudResumeMock.mockRejectedValueOnce(refusal);
+		getMock.mockResolvedValue({ data: { shellTerminals: [] } });
+		const queryClient = newQueryClient();
+		const { result } = renderHook(() => useOpenShellTerminal(), { wrapper: wrapper(queryClient) });
+
+		let pending!: ShellTerminal;
+		const paneRequestId = "26558454-8abe-41df-9363-b661eeafce23";
+		takeCloudPaneSplit({
+			type: "pane.split", sequence: 2, sessionId: cloudInput.sessionId, createdAt: new Date().toISOString(),
+			payload: { requestId: paneRequestId, side: "right" },
+		}, cloudInput.sessionId, true);
+		act(() => { pending = result.current.open({ ...cloudInput, paneRequestId }); });
+		await waitFor(() => expect(listed(queryClient)).toEqual([{ ...pending, openError: refusal }]));
+
+		// A list refetch (another tab opening or closing) keeps the failed tab.
+		await act(async () => { await queryClient.fetchQuery(shellTerminalsQueryOptions); });
+		expect(listed(queryClient)).toEqual([{ ...pending, openError: refusal }]);
+
+		// Retrying sends the request again under the same tab, which becomes the shell.
+		act(() => result.current.retry(pending.handleId));
+		expect(listed(queryClient)?.[0]?.openError).toBeUndefined();
+		await waitFor(() => expect(listed(queryClient)?.[0]?.handleId).toMatch(/^cloud-shell-/));
+		expect(listed(queryClient)).toHaveLength(1);
+		expect(adoptedShellHandle(pending.handleId)).toBe(listed(queryClient)?.[0]?.handleId);
+		expect(cloudPaneRequestId(listed(queryClient)?.[0]?.handleId ?? "")).toBe(paneRequestId);
+		expect(cloudResumeMock).toHaveBeenCalledTimes(2);
+
+		window.localStorage.removeItem("ao.cloudShellTerminals");
+		reloadCloudShellTerminalsForTest();
+	});
+
+	it("forgets a failed tab the person closes", async () => {
+		const failure = { code: "SHELL_TERMINAL_START_FAILED", message: "could not start the shell" };
+		postMock.mockResolvedValue({ error: failure });
+		getMock.mockResolvedValue({ data: { shellTerminals: [] } });
+		const queryClient = newQueryClient();
+		const open = renderHook(() => useOpenShellTerminal(), { wrapper: wrapper(queryClient) });
+		const close = renderHook(() => useCloseShellTerminal(), { wrapper: wrapper(queryClient) });
+
+		let pending!: ShellTerminal;
+		act(() => { pending = open.result.current.open({}); });
+		await waitFor(() => expect(listed(queryClient)?.[0]?.openError).toEqual(failure));
+
+		await act(async () => close.result.current.mutateAsync(pending.handleId));
+		expect(listed(queryClient)).toEqual([]);
+		expect(deleteMock).not.toHaveBeenCalled();
+		await act(async () => { await queryClient.fetchQuery(shellTerminalsQueryOptions); });
+		expect(listed(queryClient)).toEqual([]);
+
+		// A closed tab cannot be retried.
+		act(() => open.result.current.retry(pending.handleId));
+		expect(postMock).toHaveBeenCalledTimes(1);
 	});
 });

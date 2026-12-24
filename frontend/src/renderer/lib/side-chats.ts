@@ -3,25 +3,28 @@ import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 
 /**
- * Side chats are a Developer mode experiment for local desktop chat sessions
- * whose harness the daemon supports. This keeps existing sides accessible;
- * creation and AO slash commands also require the live resume capability.
+ * Side chats are for this computer's chat sessions whose harness the daemon
+ * supports, and for Cloud chat sessions whose control plane offers them to
+ * this person. This keeps existing sides accessible; creation and AO slash
+ * commands also require the live resume capability.
  */
 export function useSideChatsAvailable(session: WorkspaceSession | undefined, hostId?: string): boolean {
-	const enabled = useUiStore((state) => state.developerMode && state.sideChats);
 	// Keep existing side chats accessible while the parent controller hibernates.
 	return Boolean(
-		enabled &&
-			session &&
+		session &&
 			!hostId &&
 			session.mode === "chat" &&
-			!session.cloud &&
+			(!session.cloud || session.cloud.sideChats?.available === true) &&
 			!session.isTerminated,
 	);
 }
 
-/** What the chat surface knows about a session's side chats once their list has loaded. */
-export type SideChatsState = { present: boolean; creating: boolean };
+/**
+ * What the chat surface knows about a session's side chats. `present` is
+ * undefined until their list has loaded. `unavailable` means the surface will
+ * not host side chats right now, such as for a Cloud viewer who cannot compose.
+ */
+export type SideChatsState = { present: boolean | undefined; creating: boolean; unavailable?: boolean };
 
 /**
  * The inspector's Side chat tab shows only while the session has a side chat,
@@ -36,9 +39,10 @@ export function useSideChatTab(uiSessionId: string, available: boolean) {
 	const onSideChatsChange = useCallback((next: SideChatsState) => setReported({ ...next, key: uiSessionId }), [uiSessionId]);
 	const present = current?.present;
 	const creating = current?.creating ?? false;
+	const unavailable = current?.unavailable === true;
 	useEffect(() => {
-		if (present !== false || creating) return;
+		if (!unavailable && (present !== false || creating)) return;
 		if (useUiStore.getState().inspectorSessions[uiSessionId]?.view === "sideChat") setInspectorView(uiSessionId, "summary");
-	}, [creating, present, setInspectorView, uiSessionId]);
-	return { showTab: available && (present === true || view === "sideChat"), onSideChatsChange };
+	}, [creating, present, unavailable, setInspectorView, uiSessionId]);
+	return { showTab: available && !unavailable && (present === true || view === "sideChat"), onSideChatsChange };
 }

@@ -76,7 +76,7 @@ describe("Report a problem", () => {
 		let reject!: (error: Error) => void;
 		vi.spyOn(aoBridge.triage, "launch").mockReturnValue(new Promise((_, fail) => { reject = fail; }));
 		renderReport(); fireEvent.click(screen.getByRole("button", { name: "Report a problem" }));
-		expect(screen.getByRole("button", { name: "Opening..." })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Opening", busy: true })).toBeDisabled();
 		reject(new Error("IPC unavailable"));
 		expect(await screen.findByRole("alert")).toHaveTextContent("Could not start the report. Try again.");
 		expect(screen.getByRole("button", { name: "Report a problem" })).toBeEnabled();
@@ -100,7 +100,7 @@ describe("Report a problem", () => {
 		expect(url.searchParams.get("body")).toContain("[redacted-local-path]");
 		expect(url.searchParams.get("body")).not.toContain("private");
 		await waitFor(() => expect(captureRendererEvent).toHaveBeenCalledWith("ao.renderer.support_submitted", { destination: "github", outcome: "succeeded" }));
-		for (const [name, href] of [["Discord", "https://discord.gg/WjKNa7EbB8"], ["Email", "mailto:prasad@untrivial.ai?cc=prateek@untrivial.ai"]]) {
+		for (const [name, href] of [["Discord", "https://discord.gg/WjKNa7EbB8"], ["Email", "mailto:prasad@untrivial.ai?cc=prateek@orchestrator.inc"]]) {
 			expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
 			fireEvent.click(screen.getByRole("link", { name }));
 			expect(open).toHaveBeenLastCalledWith(href);

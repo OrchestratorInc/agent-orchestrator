@@ -42,12 +42,12 @@ export function CenterPanelShell({
 	// With the sidebar closed the traffic lights and nav cluster float over the
 	// panel's top-left corner, so the band stays even when the page has no bar.
 	const reservesTopbarBand = topbar || titlebarClearance;
-	// On macOS the top bar floats on the window chrome, except in native fullscreen.
-	const floatingTopbar = align && !isFullScreen;
+	const floatingTopbar = align;
 	const bare = floatingTopbar && !reservesTopbarBand;
-	// Tabs are pills on every macOS bar, the fullscreen one included; only the
-	// band's layout differs.
-	const pillTabs = align && (isFullScreen || reservesTopbarBand);
+	const floatingFrame = floatingTopbar;
+	// Tabs are pills on every macOS panel, whatever its band, so no frame can
+	// draw them in the other platforms' flat strip.
+	const pillTabs = align;
 
 	return (
 		<div
@@ -55,7 +55,7 @@ export function CenterPanelShell({
 				"center-panel-shell",
 				align && "center-panel-shell--mac",
 				// The top bar floats on the window chrome; the panel starts below it.
-				floatingTopbar && reservesTopbarBand && "center-panel-shell--floating-topbar",
+				floatingFrame && "center-panel-shell--floating-topbar",
 				bare && "center-panel-shell--bare",
 				pillTabs && "center-panel-shell--tab-pills",
 				titlebarClearance && "center-panel-shell--titlebar-clearance",

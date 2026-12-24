@@ -10,7 +10,6 @@ package systeminstall
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -22,6 +21,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
@@ -93,6 +94,7 @@ const (
 	TargetStakpak         Target = "stakpak"
 	TargetOpenInterpreter Target = "open-interpreter"
 	TargetTau             Target = "tau"
+	TargetPerplexity      Target = "perplexity"
 	// TargetCloudflared is the optional connector that makes a paired phone
 	// reachable from outside the local network.
 	TargetCloudflared Target = "cloudflared"
@@ -109,7 +111,7 @@ var agentTargets = []Target{
 	TargetContinue, TargetDevin, TargetKiro, TargetKilocode, TargetVibe,
 	TargetMuse, TargetAgy, TargetAutohand, TargetKimchi, TargetPrimeAgent,
 	TargetOMP, TargetFX, TargetUnreal, TargetCodewhale, TargetMiMoCode, TargetMiniMaxCode, TargetDeepSeek, TargetOpenHands,
-	TargetCommandCode, TargetMastraCode, TargetDockerAgent, TargetMemcode, TargetHermes, TargetStakpak, TargetOpenInterpreter, TargetTau,
+	TargetCommandCode, TargetMastraCode, TargetDockerAgent, TargetMemcode, TargetHermes, TargetStakpak, TargetOpenInterpreter, TargetTau, TargetPerplexity,
 }
 
 var agentTargetSet = func() map[Target]bool {
@@ -346,9 +348,13 @@ const defaultPersistenceTimeout = 2 * time.Second
 
 var devinInstalledLine = regexp.MustCompile(`Installed devin v\S+ to [^\r\n]+/devin\.`)
 
+// homebrewFormulaBuiltLine is Homebrew's warning after only its post-install
+// relinking failed.
+var homebrewFormulaBuiltLine = regexp.MustCompile(`The formula built, but you may encounter issues using it`)
+
 // Job is the tracked state of one harness operation for a Target.
 type Job struct {
-	Target              Target    `json:"target" enum:"tmux,gh,claude,claude-code,codex,cursor,opencode,opencode-v2,aider,copilot,grok,kimi,pi,amp,auggie,droid,crush,cline,goose,qwen,gemini,continue,devin,kiro,kilocode,vibe,muse,agy,autohand,kimchi,prime-agent,omp,fx,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau,cloudflared,cua-driver" description:"Fixed install target this job ran (or is running) for."`
+	Target              Target    `json:"target" enum:"tmux,gh,claude,claude-code,codex,cursor,opencode,opencode-v2,aider,copilot,grok,kimi,pi,amp,auggie,droid,crush,cline,goose,qwen,gemini,continue,devin,kiro,kilocode,vibe,muse,agy,autohand,kimchi,prime-agent,omp,fx,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau,perplexity,cloudflared,cua-driver" description:"Fixed install target this job ran (or is running) for."`
 	Status              Status    `json:"status" enum:"idle,running,waiting_for_idle,installing,verifying,succeeded,failed,unsupported,interrupted" description:"Current lifecycle state of the job. waiting_for_idle: the update runs once every session using the harness is idle (Windows)."`
 	Method              string    `json:"method,omitempty" description:"Server-owned installation method selected for this harness job."`
 	Command             string    `json:"command,omitempty" description:"Human-readable install command, e.g. \"brew install tmux\", for display even before/without output."`
@@ -356,7 +362,10 @@ type Job struct {
 	Output              string    `json:"output,omitempty" description:"Combined stdout+stderr from the install command, tail-capped to the last ~4000 bytes. Published while the command runs."`
 	Progress            *Progress `json:"progress,omitempty" description:"While installing, the phase and percentage the installer's output reports. Absent in every other status."`
 	Error               string    `json:"error,omitempty" description:"Set on failure or when the target is unsupported on this machine: the exec error, the Unsupported reason, or a timeout message."`
-	Notice              string    `json:"notice,omitempty" description:"Fixed user-visible consequence to acknowledge before running this install."`
+	// FailureCause is derived from Error and Output and carries none of
+	// their text, so the desktop may send it as analytics.
+	FailureCause FailureCause `json:"failureCause,omitempty" enum:"timeout,not_found_after_install,verify_failed,node_missing,npm_missing,brew_missing,tool_missing,xcode_tools_missing,disk_full,permission_denied,network,locked,exit_nonzero,other" description:"Set only when status is failed: why, from a closed list read from the error and output."`
+	Notice       string       `json:"notice,omitempty" description:"Fixed user-visible consequence to acknowledge before running this install."`
 	// Pointers, not time.Time: omitempty has no effect on a struct, so a bare
 	// time.Time always serializes (as the zero value's "0001-01-01..."
 	// timestamp) even when nothing has happened yet. A nil pointer actually
@@ -466,7 +475,10 @@ type Service struct {
 	// updateWhileRunningDisabled forces every update to wait for sessions.
 	updateWhileRunningDisabled bool
 	// managedRoot holds AO's versioned harness installs; "" turns them off.
-	managedRoot string
+	managedRoot                string
+	managedReleasesPrunedEmpty bool
+	managedReleasesPrunedAt    time.Time
+	now                        func() time.Time
 	// releases tracks the managed release each session launch runs.
 	releases ManagedReleaseStore
 	// invalidateBinary makes a harness adapter resolve its executable again.
@@ -539,12 +551,6 @@ func (s *Service) SetOnSucceeded(callback func(Target)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.onSucceeded = callback
-}
-
-// New returns a Service backed by explicit host-operation ports. The daemon
-// supplies their concrete adapter; core service code never invokes os/exec.
-func New(executables ports.ExecutableFinder, commands ports.CommandRunner) *Service {
-	return NewWithDeps(executables, commands, Deps{})
 }
 
 // NewWithDeps returns a Service with durable harness-job and verification
@@ -703,7 +709,7 @@ func (s *Service) Start(ctx context.Context, target Target) (Job, error) {
 		return Job{}, err
 	}
 	if !Valid(target) {
-		return Job{}, fmt.Errorf("systeminstall: unknown target %q", target)
+		return Job{}, errors.Errorf("systeminstall: unknown target %q", target)
 	}
 	if IsAgentTarget(target) {
 		return s.StartAgent(ctx, target, "")
@@ -785,7 +791,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 		return Job{}, err
 	}
 	if !operation.valid() {
-		return Job{}, fmt.Errorf("%w: unknown install operation %q", ErrInstallMethod, operation)
+		return Job{}, errors.Errorf("%w: unknown install operation %q", ErrInstallMethod, operation)
 	}
 	if expected != "" {
 		if _, ok := parseUpdateVersion(expected); !ok || operation != AgentOperationUpdate {
@@ -793,7 +799,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 		}
 	}
 	if !IsAgentTarget(target) {
-		return Job{}, fmt.Errorf("systeminstall: unknown harness target %q", target)
+		return Job{}, errors.Errorf("systeminstall: unknown harness target %q", target)
 	}
 	var releaseHarness func()
 	requiresHarnessGate := target == TargetDroid || target == TargetFX || operation == AgentOperationReinstall || operation == AgentOperationUpdate
@@ -857,7 +863,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 			// installed copy's prefix and its Node do not apply.
 			plannedPrefix := plan.PackagePrefix
 			if baseline != nil && baseline.path != "" {
-				plan = targetInstalledCopy(s.goos, plan, target, baseline.path)
+				plan = targetInstalledCopy(s.goos, plan, target, baseline.installed)
 			}
 			if target == TargetKimi {
 				binaryPath := ""
@@ -868,6 +874,15 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 				plan = bindKimiInstallerUpdate(s.goos, plan, binaryPath, home, os.Getenv("PATH"))
 			}
 			plan = s.validateNPMUpdateTarget(ctx, plan, plannedPrefix)
+		}
+	}
+	if target == TargetGrok && baseline != nil {
+		installed, ok := baseline.scheme.parse(baseline.version)
+		if latest, valid := baseline.scheme.parse(baseline.latest); !ok || !valid || latest.core[0] != installed.core[0] {
+			baseline.latest = ""
+		}
+		if approved, valid := baseline.scheme.parse(expected); expected != "" && (!ok || !valid || approved.core[0] != installed.core[0]) {
+			return Job{}, ErrUpdateVersion
 		}
 	}
 	if operation == AgentOperationUpdate && expected != "" {
@@ -1064,6 +1079,27 @@ func (s *Service) TryBeginHarnessUse(harness domain.AgentHarness) (func(), bool)
 	return gate.RUnlock, true
 }
 
+// TryBeginHarnessUseNow lets background recovery skip an active installer
+// without waiting or claiming a stopped session that the installer will resume.
+func (s *Service) TryBeginHarnessUseNow(harness domain.AgentHarness) (func(), bool) {
+	gate := s.harnessGate(harness)
+	if !gate.TryRLock() {
+		return nil, false
+	}
+	s.mu.Lock()
+	job := s.jobs[Target(harness)]
+	installing := job != nil && activeStatus(job.Status) && job.Status != StatusWaitingForIdle
+	s.mu.Unlock()
+	if installing {
+		gate.RUnlock()
+		return nil, false
+	}
+	if IsAgentTarget(Target(harness)) {
+		s.forgetReplacedBinary(Target(harness))
+	}
+	return gate.RUnlock, true
+}
+
 // Status returns the current or last known Job for target. A target that has
 // never been started returns a plan preview: Idle when the daemon can run it,
 // or Unsupported with a manual command/reason when it cannot. An error is
@@ -1073,7 +1109,7 @@ func (s *Service) Status(ctx context.Context, target Target) (Job, error) {
 		return Job{}, err
 	}
 	if !Valid(target) {
-		return Job{}, fmt.Errorf("systeminstall: unknown target %q", target)
+		return Job{}, errors.Errorf("systeminstall: unknown target %q", target)
 	}
 	s.mu.Lock()
 	inMemory, ok := s.jobs[target]
@@ -1184,7 +1220,7 @@ func (s *Service) Recover(ctx context.Context) error {
 // Verify starts adapter-backed verification without rerunning an installer.
 func (s *Service) Verify(ctx context.Context, target Target) (Job, error) {
 	if !IsAgentTarget(target) {
-		return Job{}, fmt.Errorf("systeminstall: unknown harness target %q", target)
+		return Job{}, errors.Errorf("systeminstall: unknown harness target %q", target)
 	}
 	s.mu.Lock()
 	if current, ok := s.jobs[target]; ok && activeStatus(current.Status) {
@@ -1271,7 +1307,7 @@ func (s *Service) Close(ctx context.Context) error {
 	case <-done:
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("systeminstall: drain workers: %w", ctx.Err())
+		return errors.Errorf("systeminstall: drain workers: %w", ctx.Err())
 	}
 }
 
@@ -1323,6 +1359,7 @@ func (s *Service) run(parent context.Context, plan Plan, job *Job) {
 	if ctx.Err() == context.DeadlineExceeded {
 		job.Status = StatusFailed
 		job.Error = fmt.Sprintf("install timed out after %s", s.installTimeout)
+		job.FailureCause = classifyFailure(job.Status, job.Error, job.Output)
 		s.mu.Unlock()
 		return
 	}
@@ -1335,12 +1372,14 @@ func (s *Service) run(parent context.Context, plan Plan, job *Job) {
 	if runErr != nil {
 		job.Status = StatusFailed
 		job.Error = runErr.Error()
+		job.FailureCause = classifyFailure(job.Status, job.Error, job.Output)
 		s.mu.Unlock()
 		return
 	}
 	if !found {
 		job.Status = StatusFailed
 		job.Error = fmt.Sprintf("install command finished but %s is still not in PATH", job.Target)
+		job.FailureCause = classifyFailure(job.Status, job.Error, job.Output)
 		s.mu.Unlock()
 		return
 	}
@@ -1396,18 +1435,51 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		return
 	}
 	defer release()
+	ctx, cancel := context.WithTimeout(parent, s.installTimeout)
+	defer cancel()
+	out := &capturedOutput{max: maxOutputBytes}
+	interrupted := func() bool {
+		if ctx.Err() == context.DeadlineExceeded {
+			s.finishAgentJob(job, StatusFailed, out.String(), fmt.Sprintf("%s timed out after %s", operation, s.installTimeout), "")
+			return true
+		}
+		if ctx.Err() == context.Canceled {
+			s.finishAgentJob(job, StatusInterrupted, out.String(), fmt.Sprintf("daemon shutdown interrupted %s", operation), "")
+			return true
+		}
+		return false
+	}
+	var grokEnv []string
+	if operation == AgentOperationUpdate && plan.Target == TargetGrok && plan.Method == "official-installer" && baseline != nil && baseline.path != "" {
+		current, err := s.verifier.Verify(ctx, TargetGrok)
+		if interrupted() {
+			return
+		}
+		version, ok := baseline.scheme.find(installedVersionText(TargetGrok, current.ResolvedPath, current.Output))
+		legacyRepair := plan.Script != nil && strings.HasPrefix(baseline.version, "1.") && (err != nil || !ok) && (!ok || version.core[0] == 1)
+		if current.ResolvedPath != baseline.path || !legacyRepair && (err != nil || !ok || version.display != baseline.version) {
+			s.finishAgentJob(job, StatusFailed, "", "Could not confirm the same Grok installation. Refresh and retry the update.", "")
+			return
+		}
+		if s.goos == "windows" && version.core[0] == 2 && plan.Script != nil {
+			grokEnv = plan.Script.Env
+			plan.Script = nil
+			plan.Command = []string{baseline.path, "update"}
+		}
+	}
 	plan = plan.withLinkedOpenCodeV1()
 	s.mu.Lock()
 	job.Command = displayCommand(plan)
 	s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(parent, s.installTimeout)
-	defer cancel()
-	out := &capturedOutput{max: maxOutputBytes}
 	outputWriter := io.Writer(out)
-	var devinOutput *devinInstallOutput
+	var devinOutput, homebrewOutput *markedOutput
 	if plan.Target == TargetDevin && plan.Method == "official-installer" && plan.Script != nil {
-		devinOutput = &devinInstallOutput{dst: out, maxPending: maxOutputBytes}
+		devinOutput = &markedOutput{dst: out, marker: devinInstalledLine, maxPending: maxOutputBytes}
 		outputWriter = devinOutput
+	}
+	if operation == AgentOperationUpdate && plan.Method == "homebrew" {
+		homebrewOutput = &markedOutput{dst: out, marker: homebrewFormulaBuiltLine, maxPending: maxOutputBytes}
+		outputWriter = homebrewOutput
 	}
 	env := []string{
 		"CI=1", "NONINTERACTIVE=1", "HOMEBREW_NO_AUTO_UPDATE=1",
@@ -1421,6 +1493,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	progress := newProgressTracker(outputWriter)
 	stopProgress := s.publishAgentProgress(job, out, progress)
 	var runErr error
+	cleanupFailed := false
 	if plan.managed {
 		runErr = s.runManagedInstall(ctx, plan, baseline, env, progress)
 	} else if plan.Script != nil {
@@ -1438,6 +1511,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	} else {
 		if plan.Method == "official-installer" {
 			env = append(env, vendorUpdateEnv[plan.Target]...)
+			env = append(env, grokEnv...)
 		}
 		runCommand := func(ctx context.Context, argv []string) error {
 			if s.installCommands != nil {
@@ -1462,19 +1536,15 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 			cancelCleanup()
 			if err != nil {
 				_, _ = fmt.Fprintf(out, "\n%s failed (%v).\n", strings.Join(argv, " "), err)
+				cleanupFailed = true
 				if runErr == nil && ctx.Err() == nil {
-					runErr = fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
+					runErr = errors.Errorf("%s: %w", strings.Join(argv, " "), err)
 				}
 			}
 		}
 	}
 	stopProgress()
-	if ctx.Err() == context.DeadlineExceeded {
-		s.finishAgentJob(job, StatusFailed, out.String(), fmt.Sprintf("%s timed out after %s", operation, s.installTimeout), "")
-		return
-	}
-	if ctx.Err() == context.Canceled {
-		s.finishAgentJob(job, StatusInterrupted, out.String(), fmt.Sprintf("daemon shutdown interrupted %s", operation), "")
+	if interrupted() {
 		return
 	}
 	installConfirmed := runErr != nil && devinOutput != nil && devinOutput.Confirmed()
@@ -1488,7 +1558,16 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	if autohandCLIInstalled {
 		_, _ = io.WriteString(out, "\nAutohand CLI install will be verified. Computer control needs a separate repair: autohand computer install\n")
 	}
-	if runErr != nil && !installConfirmed && !autohandCLIInstalled {
+	// Homebrew exits 1 when only its post-install relinking of a bundled
+	// dylib fails, after the formula is built and linked.
+	homebrewBuilt := runErr != nil && !cleanupFailed && homebrewOutput != nil && homebrewOutput.Confirmed()
+	if homebrewBuilt {
+		if baseline != nil {
+			baseline.commandFailed = true
+		}
+		_, _ = io.WriteString(out, "\nHomebrew built the formula but could not finish relinking it; the installed CLI will be verified.\n")
+	}
+	if runErr != nil && !installConfirmed && !autohandCLIInstalled && !homebrewBuilt {
 		message := failureSummary(runErr, out)
 		if plan.Target == TargetAutohand && plan.Method == "official-installer" &&
 			strings.Contains(out.String(), "Downloaded Autohand CLI failed to start") &&
@@ -1500,6 +1579,12 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		// reports as logged in. Without a stored login the update succeeds.
 		if plan.Target == TargetCursor && strings.Contains(out.String(), "[unauthenticated]") {
 			message = fmt.Sprintf("Cursor's update service rejected the CLI's saved login. Log out of Cursor, update, then log in again. (%v)", runErr)
+		}
+		// winget reports "no package found" for an ID its catalog dropped, and
+		// also when its local source data is stale. Suggest refreshing the
+		// sources first; if it still fails, the package is gone from the catalog.
+		if plan.Method == "winget" && wingetPackageNotFound(runErr) {
+			message = fmt.Sprintf("winget could not find package %s. Run `winget source update` and retry. If it still fails, the package is no longer in the winget catalog, so install it another way, then choose Verify again. (%v)", plan.Package, runErr)
 		}
 		s.finishAgentJob(job, StatusFailed, out.String(), message, "")
 		return
@@ -1517,6 +1602,18 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		updaterReport = lastOutputLine(out.String())
 	}
 	s.runAgentVerification(s.backgroundContext, job, baseline, updaterReport)
+}
+
+// wingetNoApplicationsFound is APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND,
+// winget's exit code for an ID its catalog does not have. Matching the code,
+// not winget's "No package found" text, keeps this working in every locale.
+const wingetNoApplicationsFound uint32 = 0x8A150014
+
+func wingetPackageNotFound(err error) bool {
+	var exited interface{ ExitCode() int }
+	// Go reports Windows exit codes unsigned; compare the low 32 bits so a
+	// signed report of the same code matches too.
+	return errors.As(err, &exited) && uint32(exited.ExitCode()) == wingetNoApplicationsFound //nolint:gosec // exit codes are 32-bit
 }
 
 // maxUpdaterReportRunes keeps the updater line quoted in a failed update
@@ -1629,6 +1726,7 @@ func (s *Service) transitionAgentJob(job *Job, status Status, output, errorMessa
 	job.Status = status
 	job.Output = combineOutput(job.Output, output)
 	job.Error = errorMessage
+	job.FailureCause = classifyFailure(status, errorMessage, job.Output)
 	if resolvedPath != "" {
 		job.ExpectedDestination = resolvedPath
 	}
@@ -1644,6 +1742,7 @@ func (s *Service) finishAgentJob(job *Job, status Status, output, errorMessage, 
 	job.Status = status
 	job.Output = combineOutput(job.Output, output)
 	job.Error = errorMessage
+	job.FailureCause = classifyFailure(status, errorMessage, job.Output)
 	if resolvedPath != "" {
 		job.ExpectedDestination = resolvedPath
 	}
@@ -1663,6 +1762,7 @@ func (s *Service) finishAgentJob(job *Job, status Status, output, errorMessage, 
 		s.mu.Lock()
 		job.Status = StatusFailed
 		job.Error = fmt.Sprintf("persist terminal operation state: %v", err)
+		job.FailureCause = FailureOther
 		s.mu.Unlock()
 		return
 	}
@@ -1689,7 +1789,7 @@ func (s *Service) persistJob(ctx context.Context, job Job) error {
 		return nil
 	}
 	if job.StartedAt == nil {
-		return fmt.Errorf("systeminstall: persist job without startedAt")
+		return errors.Errorf("systeminstall: persist job without startedAt")
 	}
 	updatedAt := *job.StartedAt
 	if job.UpdatedAt != nil {
@@ -1711,6 +1811,8 @@ func jobFromRecord(record ports.AgentInstallJobRecord) Job {
 		Command: record.Command, ExpectedDestination: record.ExpectedDestination,
 		Output: record.Output, Error: record.Error, StartedAt: &startedAt,
 		FinishedAt: record.FinishedAt, UpdatedAt: &updatedAt,
+		// Not stored: read again from the error and output it came from.
+		FailureCause: classifyFailure(Status(record.Status), record.Error, record.Output),
 	}
 }
 
@@ -1789,17 +1891,19 @@ func (c *capturedOutput) String() string {
 	return c.buf.String()
 }
 
-// devinInstallOutput remembers whether Devin reported a completed binary
-// install, even after the bounded destination evicts that line from diagnostics.
-type devinInstallOutput struct {
+// markedOutput remembers whether a command printed marker, such as Devin's
+// completed binary install, even after the bounded destination evicts that
+// line from diagnostics.
+type markedOutput struct {
 	mu         sync.Mutex
 	dst        io.Writer
+	marker     *regexp.Regexp
 	pending    []byte
 	maxPending int
 	confirmed  bool
 }
 
-func (w *devinInstallOutput) Write(p []byte) (int, error) {
+func (w *markedOutput) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
@@ -1808,7 +1912,7 @@ func (w *devinInstallOutput) Write(p []byte) (int, error) {
 		return n, err
 	}
 	w.pending = append(w.pending, p...)
-	if devinInstalledLine.Match(w.pending) {
+	if w.marker.Match(w.pending) {
 		w.confirmed = true
 		w.pending = nil
 		return n, err
@@ -1822,7 +1926,7 @@ func (w *devinInstallOutput) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (w *devinInstallOutput) Confirmed() bool {
+func (w *markedOutput) Confirmed() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.confirmed
@@ -2200,9 +2304,10 @@ func (s *Service) planWinget(target Target, id string) Plan {
 		}
 		return plan
 	}
-	command := []string{"winget", "install", "-e", "--id", id}
+	// Pin the community source so a fresh Windows profile never opens msstore's
+	// interactive source-agreement prompt in this background process.
+	command := []string{"winget", "install", "-e", "--id", id, "--source", "winget", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"}
 	if IsAgentTarget(target) {
-		command = append(command, "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity")
 		return Plan{Target: target, Command: command, Method: "winget", Package: id}
 	}
 	return Plan{Target: target, Command: command}

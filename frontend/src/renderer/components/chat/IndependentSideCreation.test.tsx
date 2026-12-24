@@ -2,6 +2,7 @@ import { act, render, renderHook, screen, waitFor } from "@testing-library/react
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
+import { cloudSideChatBackend } from "../../lib/cloud-side-chats";
 import type { SideCloseRequest } from "../../../shared/side-close";
 import { TooltipProvider } from "../ui/tooltip";
 
@@ -227,4 +228,62 @@ describe("selection creation activation", () => {
 		await act(async () => { fail(new Error("old failure")); await expect(request).rejects.toThrow("old failure"); });
 		expect(hook.result.current.error).toBeUndefined();
 	});
+});
+
+describe("side list polling", () => {
+	it("does not re-render when a poll returns the same empty list", async () => {
+		listed = [];
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			let renders = 0;
+			const hook = renderHook(() => { renders++; return useIndependentSideChats("session", [], [], async () => [], false); });
+			await waitFor(() => expect(hook.result.current.loaded).toBe(true));
+			await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+			const listCalls = () => get.mock.calls.filter(([path]) => String(path).endsWith("/side-chats")).length;
+			const before = { renders, calls: listCalls() };
+			await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+			expect(listCalls()).toBeGreaterThanOrEqual(before.calls + 3);
+			expect(renders).toBe(before.renders);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
+
+it("reads the side chat list every 2 seconds only while one is on screen or working, or a read failed", async () => {
+	vi.useFakeTimers();
+	try {
+		const row = (hasWork: boolean) => ({ id: "side", sessionId: "session", label: "Side", manualLabel: false, state: "ready", contextMode: "fresh", hasWork, createdAt: "2026-12-23T00:00:00Z", updatedAt: "2026-12-23T00:00:00Z" });
+		let answer = async () => ({ sideChats: [row(false)] });
+		const listSideChats = vi.fn(() => answer());
+		const client = new Proxy({ listSideChats }, { get: (target, key) => Reflect.get(target, key) ?? (async () => ({ events: [], hasMore: false, nextAfter: 0 })) });
+		const backend = cloudSideChatBackend({ client: client as never, orgId: "org", toMessage: () => ({ text: "" }) });
+		const stage = async () => [];
+		const hook = renderHook(({ shown }) => useIndependentSideChats("session", [], [], stage, false, true, undefined, undefined, true, undefined, backend, undefined, undefined, shown),
+			{ initialProps: { shown: false } });
+		const readsIn = async (milliseconds: number) => {
+			listSideChats.mockClear();
+			await act(async () => { await vi.advanceTimersByTimeAsync(milliseconds); });
+			return listSideChats.mock.calls.length;
+		};
+		await readsIn(1_000);
+		// The idle side is selected by itself; nobody opened it.
+		expect(hook.result.current.activeId).toBe("side");
+		expect(await readsIn(60_000)).toBeLessThanOrEqual(2);
+
+		hook.rerender({ shown: true });
+		expect(await readsIn(20_000)).toBe(10);
+		hook.rerender({ shown: false });
+		expect(await readsIn(20_000)).toBe(0);
+
+		answer = async () => { throw new Error("offline"); };
+		await readsIn(12_000);
+		expect(await readsIn(10_000)).toBe(5);
+		answer = async () => ({ sideChats: [row(true)] });
+		await readsIn(2_000);
+		expect(await readsIn(20_000)).toBe(10);
+		hook.unmount();
+	} finally {
+		vi.useRealTimers();
+	}
 });

@@ -1,6 +1,6 @@
 -- name: UpsertReview :exec
-INSERT INTO review (id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO review (id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (session_id, harness) DO UPDATE SET
     project_id = excluded.project_id,
     pr_url = excluded.pr_url,
@@ -13,22 +13,23 @@ ON CONFLICT (session_id, harness) DO UPDATE SET
 	controller_generation = CASE WHEN excluded.controller_generation != '' THEN excluded.controller_generation ELSE review.controller_generation END,
 	controller_error = excluded.controller_error,
     is_archived = excluded.is_archived,
+    workspace_checkout_run_id = excluded.workspace_checkout_run_id,
     updated_at = excluded.updated_at;
 
 -- name: GetReviewBySession :one
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id
 FROM review WHERE session_id = ? ORDER BY updated_at DESC, created_at DESC, id DESC LIMIT 1;
 
 -- name: GetReviewBySessionAndHarness :one
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id
 FROM review WHERE session_id = ? AND harness = ?;
 
 -- name: GetReviewByID :one
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id
 FROM review WHERE id = ?;
 
 -- name: ListReviewsBySession :many
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id
 FROM review WHERE session_id = ? ORDER BY updated_at DESC, created_at DESC, id DESC;
 
 -- name: ListLiveReviewerHandles :many
@@ -49,7 +50,7 @@ UPDATE review SET interface_mode = ?, reviewer_handle_id = CASE WHEN ? = 'chat' 
 -- name: RestoreReviewLaunchState :execrows
 UPDATE review SET pr_url = ?, interface_mode = ?, reviewer_handle_id = ?, agent_session_id = ?,
     reviewer_activity_state = ?, reviewer_launch_id = ?, provider_conversation_id = ?,
-    controller_generation = ?, controller_error = ?, is_archived = ?, updated_at = ? WHERE id = ?;
+    controller_generation = ?, controller_error = ?, is_archived = ?, workspace_checkout_run_id = ?, updated_at = ? WHERE id = ?;
 
 -- name: ClaimReviewChatController :execrows
 UPDATE review SET provider_conversation_id = ?, controller_generation = ?, controller_error = '', updated_at = ?
@@ -62,7 +63,7 @@ UPDATE review SET controller_error = ?, updated_at = ? WHERE id = ? AND interfac
 UPDATE review SET controller_generation = '', updated_at = ? WHERE id = ? AND interface_mode = 'chat' AND is_archived = FALSE;
 
 -- name: ListRecoverableChatReviews :many
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id
 FROM review WHERE interface_mode = 'chat' AND is_archived = FALSE AND provider_conversation_id != '' ORDER BY updated_at, id;
 
 -- name: ClearReviewerHandle :exec
@@ -211,6 +212,9 @@ WHERE review_run.worker_notice = 'pending' AND review_run.worker_notice_attempts
 -- name: MarkReviewRunNoticeSent :execrows
 UPDATE review_run SET worker_notice = 'sent' WHERE id = ? AND worker_notice = 'pending';
 
+-- name: ClearReviewRunNotice :execrows
+UPDATE review_run SET worker_notice = '' WHERE id = ? AND worker_notice = 'pending';
+
 -- name: RecordReviewRunNoticeFailure :execrows
 -- A failed delivery keeps the notice pending and records why, for the retry
 -- backoff and for diagnosis.
@@ -221,8 +225,9 @@ WHERE id = ? AND worker_notice = 'pending';
 -- name: ListCurrentHeadReviewRunsBySession :many
 -- AO review passes recorded against each PR's CURRENT head commit. Passes for
 -- an earlier head are excluded here so a stale run can never decide the
--- session's Kanban column. The latest same-head pass per (pr, harness) wins,
--- so a superseded retry cannot outvote the rerun that replaced it.
+-- session's Kanban column. Keep the latest pass and latest settled verdict per
+-- (pr, harness), at most two rows. A verdict-free rerun must not hide a posted
+-- request, and the service orders verdicts across PR aliases.
 -- failed_auto_runs counts every failed auto pass on that head, the number auto
 -- review compares against its retry limit. auto_retry_blocked mirrors the other
 -- reasons auto review will not run this head again for this harness: any
@@ -254,7 +259,7 @@ JOIN pr ON pr.url = review_run.pr_url
 WHERE review_run.session_id = ?
   AND pr.head_sha != ''
   AND review_run.target_sha = pr.head_sha
-  AND NOT EXISTS (
+  AND (NOT EXISTS (
       SELECT 1
       FROM review_run newer
       WHERE newer.session_id = review_run.session_id
@@ -265,12 +270,24 @@ WHERE review_run.session_id = ?
             newer.created_at > review_run.created_at
             OR (newer.created_at = review_run.created_at AND newer.id > review_run.id)
         )
-  );
+  ) OR (review_run.verdict IN ('approved', 'changes_requested') AND NOT EXISTS (
+      SELECT 1
+      FROM review_run newer
+      WHERE newer.session_id = review_run.session_id
+        AND newer.pr_url = review_run.pr_url
+        AND newer.target_sha = review_run.target_sha
+        AND newer.harness = review_run.harness
+        AND newer.verdict IN ('approved', 'changes_requested')
+        AND (
+            newer.created_at > review_run.created_at
+            OR (newer.created_at = review_run.created_at AND newer.id > review_run.id)
+        )
+  )));
 
 -- name: ListCurrentHeadReviewRunsBySessions :many
 -- Batch form of ListCurrentHeadReviewRunsBySession for session-list reads.
--- The latest same-head pass per (session, pr, harness) wins, so the board does
--- not read a superseded retry beside the run that replaced it.
+-- The latest pass and latest settled verdict per (session, pr, harness) are
+-- both returned so the service can preserve a verdict across a pending rerun.
 WITH wanted_session AS (
     SELECT CAST(j.value AS TEXT) AS session_id
     FROM json_each(?) AS j
@@ -301,7 +318,7 @@ JOIN pr ON pr.url = review_run.pr_url
 JOIN wanted_session ON wanted_session.session_id = review_run.session_id
 WHERE pr.head_sha != ''
   AND review_run.target_sha = pr.head_sha
-  AND NOT EXISTS (
+  AND (NOT EXISTS (
       SELECT 1
       FROM review_run newer
       WHERE newer.session_id = review_run.session_id
@@ -312,10 +329,27 @@ WHERE pr.head_sha != ''
             newer.created_at > review_run.created_at
             OR (newer.created_at = review_run.created_at AND newer.id > review_run.id)
         )
-  );
+  ) OR (review_run.verdict IN ('approved', 'changes_requested') AND NOT EXISTS (
+      SELECT 1
+      FROM review_run newer
+      WHERE newer.session_id = review_run.session_id
+        AND newer.pr_url = review_run.pr_url
+        AND newer.target_sha = review_run.target_sha
+        AND newer.harness = review_run.harness
+        AND newer.verdict IN ('approved', 'changes_requested')
+        AND (
+            newer.created_at > review_run.created_at
+            OR (newer.created_at = review_run.created_at AND newer.id > review_run.id)
+        )
+  )));
 
 -- name: FailUnsubmittedReviewBatchForChatTurn :exec
-UPDATE review_run SET status = 'failed', failure_reason = 'turn_ended_without_submit', ended_at = sqlc.arg(ended_at)
+UPDATE review_run SET status = 'failed', failure_reason = 'turn_ended_without_submit',
+  body = CASE
+    WHEN review_run.body != '' THEN review_run.body
+    ELSE sqlc.arg(detail)
+  END,
+  ended_at = sqlc.arg(ended_at)
 WHERE status IN ('launching', 'running') AND batch_id != ''
   AND EXISTS (
     SELECT 1 FROM conversation_turns AS turn

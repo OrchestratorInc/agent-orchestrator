@@ -15,6 +15,23 @@ import (
 type fakePreviewSessions struct {
 	sessions []domain.SessionRecord
 	sets     []previewSet
+	// listCancellable records, per listing, whether its context could be cancelled.
+	listCancellable []bool
+}
+
+// A cancellable context makes the SQLite driver and database/sql start two
+// watcher goroutines per query; the 250 ms poll must not pay that.
+func TestPollerListsWithoutCancellableContext(t *testing.T) {
+	src := &fakePreviewSessions{}
+	p := NewPoller(src, src, "http://127.0.0.1:3001", PollerConfig{Logger: discardLogger()})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := p.Poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(src.listCancellable) != 1 || src.listCancellable[0] {
+		t.Fatalf("poll listed with a cancellable context: %v", src.listCancellable)
+	}
 }
 
 type previewSet struct {
@@ -22,8 +39,17 @@ type previewSet struct {
 	url string
 }
 
-func (f *fakePreviewSessions) ListPreviewSessions(_ context.Context) ([]domain.SessionRecord, error) {
-	return append([]domain.SessionRecord(nil), f.sessions...), nil
+func (f *fakePreviewSessions) ListPreviewSessions(ctx context.Context) ([]domain.PreviewSession, error) {
+	f.listCancellable = append(f.listCancellable, ctx.Done() != nil)
+	out := make([]domain.PreviewSession, len(f.sessions))
+	for i, sess := range f.sessions {
+		out[i] = domain.PreviewSession{
+			ID: sess.ID, Kind: sess.Kind, IsTerminated: sess.IsTerminated,
+			WorkspacePath: sess.Metadata.WorkspacePath, PreviewURL: sess.Metadata.PreviewURL,
+			PreviewRevision: sess.Metadata.PreviewRevision,
+		}
+	}
+	return out, nil
 }
 
 func (f *fakePreviewSessions) SetPreview(_ context.Context, id domain.SessionID, previewURL string) (domain.Session, error) {

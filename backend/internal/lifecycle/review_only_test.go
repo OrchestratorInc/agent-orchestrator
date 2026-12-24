@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -36,8 +37,11 @@ func TestPRObservation_ReviewOnlyPRSendsNoNudges(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) < 3 {
-		t.Fatalf("owned PR nudges = %d (%v), want CI, review, and merge-conflict nudges", len(msg.msgs), msg.msgs)
+	got := strings.Join(msg.msgs, "\n")
+	for _, want := range []string{"boom", "fix this", "merge conflict"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("owned PR nudges = %v, want CI, review, and merge-conflict nudges (missing %q)", msg.msgs, want)
+		}
 	}
 }
 

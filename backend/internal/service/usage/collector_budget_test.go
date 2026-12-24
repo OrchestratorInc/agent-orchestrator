@@ -411,7 +411,7 @@ func testCollectorCodexBudgetFinalizationWaitsThenPersistsPartialAcrossRestart(t
 	assertCodexBudgetMarker(t, store, session.ID, domain.UsageBindingPartial)
 
 	mustNoError(t, store.Close())
-	store, err = sqlite.Open(dataDir)
+	store, err = sqlite.OpenPreMigrated(dataDir)
 	mustNoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	restarted := newCollectorWithCodexSourceLimit(store, SourceRoots{

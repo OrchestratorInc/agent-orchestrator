@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen, waitFor, type RenderOptions } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactElement, ReactNode } from "react";
+import { useContext, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as appLinks from "../AppLink";
 import { captureExcerptSnapshot } from "../../lib/chat-excerpt-snapshot";
@@ -10,7 +10,31 @@ import { findBlocks, findRange, findTextOccurrences, renderedFindBlocks } from "
 import { setApiBaseUrl } from "../../lib/api-client";
 import { renderMermaidDiagram } from "../../lib/mermaid-diagram";
 import { useUiStore } from "../../stores/ui-store";
-import { ActivityTitle, ArtifactPathCode, ChatLinkProvider, ChatMarkdown, ChatOpeningRef } from "./ChatMarkdown";
+import { TooltipProvider } from "../ui/tooltip";
+
+/** Code blocks carry icon buttons, whose tooltips need the app's provider. */
+function render(ui: ReactElement, options?: RenderOptions) {
+	const Outer = options?.wrapper;
+	return rtlRender(ui, {
+		...options,
+		wrapper: ({ children }) => <TooltipProvider>{Outer ? <Outer>{children}</Outer> : children}</TooltipProvider>,
+	});
+}
+import {
+	ActivityTitle,
+	ArtifactPathCode,
+	ChatLinkProvider,
+	ChatLinkSessionScope,
+	ChatMarkdown,
+	getSettledMarkdownCacheStatsForTests,
+	ReplyArtifactCards,
+	resetSettledMarkdownCacheForTests,
+	SETTLED_MARKDOWN_CACHE_MAX_CHARS,
+	UserMarkdown,
+} from "./ChatMarkdown";
+import { ChatPathMenuContext } from "../ChatPathMenu";
+import { ChatEntrance, createChatEntranceGate, STREAM_OPEN_QUIET_MS } from "./chat-entrance";
+import { TurnResults } from "./ChatTimelineItems";
 import { WorkerUpdateRows } from "./WorkerUpdates";
 import { ChatImageSourceProvider } from "./chat-image-source";
 
@@ -23,7 +47,7 @@ vi.mock("../SessionLinkPreviewCard", () => ({
 	},
 }));
 
-const linkSource = vi.hoisted(() => ({ reads: 0, workspaces: [] as Array<{ id: string; sessions: Array<{ id: string; title?: string; artifactFiles?: Array<{ path: string }> }> }> }));
+const linkSource = vi.hoisted(() => ({ reads: 0, ready: true, workspaces: [] as Array<{ id: string; sessions: Array<{ id: string; title?: string; provider?: string; url?: string; artifactFiles?: Array<{ path: string }> }> }> }));
 // Like the real source, this reads through the query client, so a render
 // without one fails here as it would in the app.
 vi.mock("../../lib/use-session-link-navigation", async () => {
@@ -33,7 +57,7 @@ vi.mock("../../lib/use-session-link-navigation", async () => {
 			useQueryClient();
 			linkSource.reads += 1;
 			// A real source with no data answers a fresh [] on every render.
-			return { ready: true, isLoading: false, isError: false, workspaces: linkSource.workspaces.length > 0 ? linkSource.workspaces : [] };
+			return { ready: linkSource.ready, isLoading: false, isError: false, workspaces: linkSource.workspaces.length > 0 ? linkSource.workspaces : [] };
 		},
 	};
 });
@@ -49,6 +73,7 @@ beforeEach(() => {
 	vi.mocked(renderMermaidDiagram).mockClear();
 	linkSource.workspaces = [];
 	linkSource.reads = 0;
+	linkSource.ready = true;
 });
 
 /** Render inside a query client, which a chat's link workspaces are read through. */
@@ -78,6 +103,35 @@ function renderWithSessionLinkHandler(text: string, onSessionLinkOpen: (url: str
 }
 
 describe("ChatMarkdown", () => {
+	it("draws a markdown link to a workspace file as that file's chip, and opens it in Files", async () => {
+		const onFileOpen = vi.fn();
+		renderWithLinkHandler("See [src/app.ts](src/app.ts) and [the app](src/app.ts).", vi.fn(), ["src/app.ts"], onFileOpen);
+		for (const name of ["src/app.ts", "the app"]) {
+			const link = screen.getByRole("link", { name });
+			expect(link).toHaveAttribute("data-chat-chip", "");
+			expect(link.querySelector("[data-file-icon]")).not.toBeNull();
+		}
+		await userEvent.click(screen.getByRole("link", { name: "the app" }));
+		expect(onFileOpen).toHaveBeenCalledWith("src/app.ts");
+	});
+
+	it("draws inline code in a file chip on the chip's own surface", () => {
+		renderWithLinkHandler("See [`cart.ts`](src/cart.ts).", vi.fn(), ["src/cart.ts"], vi.fn());
+		const code = screen.getByRole("link", { name: "cart.ts" }).querySelector("code")!;
+		expect(code).toHaveTextContent("cart.ts");
+		expect(code.className).not.toMatch(/bg-surface|text-markdown-code/);
+		// A long unbroken name still wraps inside the chip.
+		expect(code).toHaveClass("[overflow-wrap:anywhere]");
+	});
+
+	it("keeps a linked image in a file chip to one action", () => {
+		const { container } = renderWithLinkHandler("[**![preview](https://example.com/preview.png)**](src/app.ts)", vi.fn(), ["src/app.ts"], vi.fn());
+		const link = container.querySelector("a[data-chat-chip]");
+		expect(link).not.toBeNull();
+		// The image is not a second button inside the file's link.
+		expect(link!.querySelector("button")).toBeNull();
+	});
+
 	for (const streaming of [false, true]) {
 		it.each(["hello  \nneedle", "hello\\\nneedle", "hello  \n**needle**", "hello  \n\\\nneedle", "hello\nneedle", "😀  \nneedle", "```text\n  hello\n\n  needle\n```"])(`keeps find offsets across hard breaks (streaming=${streaming}): %s`, (source) => {
 			const { container } = render(<ChatMarkdown text={source} streaming={streaming} />);
@@ -126,6 +180,29 @@ describe("ChatMarkdown", () => {
 		expect(after).toHaveBeenCalledExactlyOnceWith("ao://sessions/project/session");
 	});
 
+	it("draws a session a person named as the composer's session chip, and leaves an agent's a link", () => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "session", title: "Fix login redirect", provider: "codex" }] }];
+		const text = "compare with [Fix login](ao://sessions/project/session) and ao://sessions/project/session";
+		const { container, unmount } = renderWithQueries(
+			<ChatLinkProvider onSessionLinkOpen={vi.fn()}><UserMarkdown text={text} /></ChatLinkProvider>,
+		);
+		expect(container.querySelectorAll('[data-message-token="session"]')).toHaveLength(2);
+		const named = screen.getByRole("link", { name: "Fix login" });
+		expect(named).toHaveAttribute("data-message-token", "session");
+		expect(named).toHaveClass("bg-interactive-active", "text-foreground");
+		expect(named).toHaveAttribute("href", "ao://sessions/project/session");
+		// A bare link shows the session's title, as the composer's chip did, and keeps
+		// the link it is in the message for find, excerpts and copy.
+		const bare = screen.getByRole("link", { name: "ao://sessions/project/session" });
+		expect(bare).toHaveAttribute("data-message-token", "session");
+		expect(bare.querySelector("[data-chip-label]")).toHaveTextContent(/^Fix login redirect$/);
+		unmount();
+
+		const agent = renderWithQueries(<ChatLinkProvider onSessionLinkOpen={vi.fn()}><ChatMarkdown text={text} /></ChatLinkProvider>);
+		expect(agent.container.querySelector("[data-message-token]")).toBeNull();
+		expect(screen.getByRole("link", { name: "Fix login" })).not.toHaveClass("bg-interactive-active");
+	});
+
 	it("renders headings as headings rather than literal hashes", () => {
 		render(<ChatMarkdown text={"## Findings\n\nTwo files changed."} />);
 		expect(screen.getByRole("heading", { name: "Findings" })).toBeInTheDocument();
@@ -164,6 +241,22 @@ describe("ChatMarkdown", () => {
 		expect(scroller?.className).toContain("overflow-x-auto");
 	});
 
+	it("renders <br> in a table cell as a line break, not literal text", () => {
+		const { container } = render(
+			<ChatMarkdown text={"| notes |\n| --- |\n| first<br>second<BR/>third<br />fourth |"} />,
+		);
+		const cell = screen.getByRole("cell");
+		expect(cell.querySelectorAll("br")).toHaveLength(3);
+		expect(cell.textContent).not.toMatch(/<br/i);
+		expect(container.textContent).toContain("fourth");
+	});
+
+	it("still escapes other raw HTML", () => {
+		const { container } = render(<ChatMarkdown text={"a <b>bold</b> <img src=x onerror=alert(1)> z"} />);
+		expect(container.querySelector("b")).toBeNull();
+		expect(container.querySelector("img")).toBeNull();
+	});
+
 	it("compacts emoji status markers inside markdown tables", () => {
 		render(<ChatMarkdown text={"| status |\n| --- |\n| 🟡 idle |\n| ✅ merged |"} />);
 		const idle = screen.getByRole("cell", { name: "🟡 idle" });
@@ -182,7 +275,7 @@ describe("ChatMarkdown", () => {
 	it("renders a fenced code block with its language and a copy control, and no stray backticks", () => {
 		render(<ChatMarkdown text={"```go\nfunc main() {}\n```"} />);
 		expect(screen.getByText("go")).toBeInTheDocument();
-		expect(screen.getByText("func main() {}")).toBeInTheDocument();
+		expect(document.querySelector("pre")?.textContent).toBe("func main() {}");
 		expect(screen.getByRole("button", { name: /copy code/i })).toBeInTheDocument();
 		expect(document.body.textContent).not.toContain("```");
 	});
@@ -195,22 +288,22 @@ describe("ChatMarkdown", () => {
 		expect(code).toHaveClass("text-markdown-code");
 	});
 
-	it("uses the AO logo colour for file paths and inline notation", () => {
+	it("gives a folder path its icon and keeps inline notation in the code colour", () => {
 		render(
 			<ChatMarkdown
 				text={"See `backend/internal/adapters/agent/` and then pass `--resume` to `ao`."}
 			/>,
 		);
 
-		expect(screen.getByText("backend/internal/adapters/agent/")).toHaveClass("text-markdown-code");
+		expect(screen.getByText("backend/internal/adapters/agent/").closest("[data-named-path]")).toHaveAttribute("data-named-path", "dir");
 		expect(screen.getByText("--resume")).toHaveClass("text-markdown-code");
 		expect(screen.getByText("ao")).toHaveClass("text-markdown-code");
 	});
 
 	it("recognizes standalone filenames and paths with line locations", () => {
 		render(<ChatMarkdown text={"Compare `README.md` with `backend/service.go:42`."} />);
-		expect(screen.getByText("README.md")).toHaveClass("text-markdown-code");
-		expect(screen.getByText("backend/service.go:42")).toHaveClass("text-markdown-code");
+		expect(screen.getByText("README.md").closest("[data-named-path]")?.querySelector("[data-file-icon]")).toHaveAttribute("data-file-icon", "markdown");
+		expect(screen.getByText("backend/service.go:42").closest("[data-named-path]")?.querySelector("[data-file-icon]")).toHaveAttribute("data-file-icon", "go");
 	});
 
 	it("opens a known inline-code file path in Files", async () => {
@@ -226,6 +319,62 @@ describe("ChatMarkdown", () => {
 
 		expect(onFileOpen).toHaveBeenCalledWith("backend/service.go", 42);
 		expect(screen.getByText("--resume").closest("button")).toBeNull();
+	});
+
+	it("keeps shell commands mentioning workspace files as plain wrapping inline code", () => {
+		const command = "vitest run src/renderer/components/chat/SessionChatSurface.test.tsx src/renderer/components/chat/ChatWorkspace.test.tsx";
+		renderWithLinkHandler(
+			`- \`${command}\``,
+			vi.fn(),
+			[
+				"frontend/src/renderer/components/chat/SessionChatSurface.test.tsx",
+				"frontend/src/renderer/components/chat/ChatWorkspace.test.tsx",
+			],
+			vi.fn(),
+		);
+
+		const code = screen.getByText(command);
+		expect(code.tagName).toBe("CODE");
+		expect(code.closest("button")).toBeNull();
+		expect(code).toHaveClass("text-markdown-code", "[overflow-wrap:anywhere]");
+		expect(document.querySelector("[data-file-icon]")).toBeNull();
+	});
+
+	it("shows an openable file with its Files-tree icon and leaves code names plain", () => {
+		renderWithLinkHandler("Open `backend/service.go:42` but keep `--resume` as code.", vi.fn(), ["backend/service.go"], vi.fn());
+
+		const button = screen.getByRole("button", { name: "Open backend/service.go in Files" });
+		expect(button.querySelector("code")).toHaveClass("text-chat-file-foreground");
+		expect(button.querySelector("svg")).toHaveAttribute("data-file-icon", "go");
+		expect(screen.getByText("--resume")).toHaveClass("text-markdown-code");
+	});
+
+	it("gives a file or folder name its icon even when it opens nothing", () => {
+		renderWithLinkHandler(
+			"`client.ts` opens; `middleware.ts` is two files, `error.tsx` is missing, `photo-1416…jpg` is cut short, `src/lib/supabase/` and `public/catalog` are folders, `process.env` is code.",
+			vi.fn(),
+			["src/lib/supabase/client.ts", "src/middleware.ts", "src/lib/supabase/middleware.ts", "public/catalog/a.jpg"],
+			vi.fn(),
+		);
+		expect(screen.getByRole("button", { name: "Open src/lib/supabase/client.ts in Files" })).toBeInTheDocument();
+		for (const name of ["middleware.ts", "error.tsx", "photo-1416…jpg"]) {
+			const chip = screen.getByText(name).closest("[data-named-path]");
+			expect(chip).toHaveAttribute("data-named-path", "file");
+			expect(chip?.querySelector("[data-file-icon]")).not.toBeNull();
+			expect(screen.getByText(name).closest("button")).toBeNull();
+		}
+		expect(screen.getByText("src/lib/supabase/").closest("[data-named-path]")).toHaveAttribute("data-named-path", "dir");
+		expect(screen.getByText("public/catalog").closest("[data-named-path]")).toHaveAttribute("data-named-path", "dir");
+		expect(screen.getByText("process.env").closest("[data-named-path]")).toBeNull();
+	});
+
+	it("keeps find offsets after a <br> in a table cell, and leaves a block <br> literal", () => {
+		const text = "| Notes |\n| --- |\n| first<br>second<BR />needle |\n\n<br>";
+		const { container } = render(<ChatMarkdown text={text} />);
+		const rendered = renderedFindBlocks(container);
+		expect(rendered.map((block) => block.text)).toEqual(findBlocks(text, true));
+		const [hit] = findTextOccurrences(findBlocks(text, true)[1], "needle");
+		expect(findRange(rendered[1].nodes, hit.start, hit.end)?.toString()).toBe("needle");
 	});
 
 	it("reveals filename matches in clickable inline code using the same offsets as search", () => {
@@ -284,18 +433,68 @@ describe("ChatMarkdown", () => {
 		expect(onFileOpen).toHaveBeenNthCalledWith(2, "/other-repo/README.md", 3);
 	});
 
-	it("opens an explicit relative file link before the workspace catalog catches up", async () => {
+	it("opens a top-level file link or inline path with a line suffix in Files", async () => {
 		const onFileOpen = vi.fn();
 		renderWithLinkHandler(
-			"See [the new file](src/generated/new-file.ts#L8).",
+			"See [README.md:5](README.md:5) and `main.go:42:3`.",
 			vi.fn(),
+			["README.md", "main.go"],
+			onFileOpen,
+		);
+
+		await userEvent.click(screen.getByRole("link", { name: "README.md:5" }));
+		await userEvent.click(screen.getByRole("button", { name: "Open main.go in Files" }));
+
+		expect(onFileOpen).toHaveBeenNthCalledWith(1, "README.md", 5);
+		expect(onFileOpen).toHaveBeenNthCalledWith(2, "main.go", 42);
+	});
+
+	it("opens an HTML file link with a line in Files instead of the Browser", async () => {
+		const onFileOpen = vi.fn();
+		const onLinkOpen = vi.fn();
+		renderWithLinkHandler("See [index.html:5](index.html:5).", onLinkOpen, ["index.html"], onFileOpen);
+
+		await userEvent.click(screen.getByRole("link", { name: "index.html:5" }));
+
+		expect(onFileOpen).toHaveBeenCalledExactlyOnceWith("index.html", 5);
+		expect(onLinkOpen).not.toHaveBeenCalled();
+	});
+
+	it("routes HTML links by their file location while preserving the preview query", async () => {
+		const onFileOpen = vi.fn();
+		const onLinkOpen = vi.fn();
+		renderWithLinkHandler(
+			"[preview](docs/index.html?server=http://localhost:3000) and [source](docs/index.html?time=12:30#L5)",
+			onLinkOpen,
+			["docs/index.html"],
+			onFileOpen,
+		);
+
+		await userEvent.click(screen.getByRole("link", { name: "preview" }));
+		await userEvent.click(screen.getByRole("link", { name: "source" }));
+
+		expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith("docs/index.html?server=http://localhost:3000");
+		expect(onFileOpen).toHaveBeenCalledExactlyOnceWith("docs/index.html", 5);
+	});
+
+	it("opens an explicit relative file link before the workspace catalog catches up", async () => {
+		const onFileOpen = vi.fn();
+		const onLinkOpen = vi.fn();
+		renderWithLinkHandler(
+			"See [the new file](src/generated/new-file.ts#L8), [NEW.md:5](NEW.md:5), and [notes](./notes.foo:5).",
+			onLinkOpen,
 			[],
 			onFileOpen,
 		);
 
 		await userEvent.click(screen.getByRole("link", { name: "the new file" }));
+		await userEvent.click(screen.getByRole("link", { name: "NEW.md:5" }));
+		await userEvent.click(screen.getByRole("link", { name: "notes" }));
 
-		expect(onFileOpen).toHaveBeenCalledWith("src/generated/new-file.ts", 8);
+		expect(onFileOpen).toHaveBeenNthCalledWith(1, "src/generated/new-file.ts", 8);
+		expect(onFileOpen).toHaveBeenNthCalledWith(2, "NEW.md", 5);
+		expect(onFileOpen).toHaveBeenNthCalledWith(3, "notes.foo", 5);
+		expect(onLinkOpen).not.toHaveBeenCalled();
 	});
 
 	it("escapes raw HTML instead of rendering it", () => {
@@ -348,6 +547,26 @@ describe("ChatMarkdown", () => {
 		fireEvent.contextMenu(preview);
 		expect(onLinkOpen).not.toHaveBeenCalled();
 		expect(openExternal).not.toHaveBeenCalled();
+		openExternal.mockRestore();
+	});
+
+	it("opens a remote host-local link only in the Browser when the host shares its localhost", async () => {
+		const onLinkOpen = vi.fn();
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		render(<ChatLinkProvider onLinkOpen={onLinkOpen} remoteHost hostLocalLinks sessionLinkHostId="box-a"><ChatMarkdown text="[preview](http://localhost:5173/app)" /></ChatLinkProvider>);
+		const link = screen.getByRole("link", { name: "preview" });
+		fireEvent.click(link);
+		fireEvent.click(link, { metaKey: true });
+		fireEvent(link, new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }));
+		expect(onLinkOpen.mock.calls).toEqual([["http://localhost:5173/app"], ["http://localhost:5173/app"], ["http://localhost:5173/app"]]);
+
+		fireEvent.contextMenu(link);
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Copy link" }));
+		expect(writeText).toHaveBeenCalledWith("http://localhost:5173/app");
+		expect(screen.queryByRole("menuitem", { name: "Open in external browser" })).not.toBeInTheDocument();
+		expect(openExternal).not.toHaveBeenCalled();
+		writeText.mockRestore();
 		openExternal.mockRestore();
 	});
 
@@ -462,7 +681,7 @@ describe("ChatMarkdown", () => {
 		expect(openExternal).not.toHaveBeenCalled();
 	});
 
-	it("preserves Windows workspace paths and offers the verified file in Files", async () => {
+	it("keeps the absolute Windows path when opening an HTML link in Files", async () => {
 		const user = userEvent.setup();
 		const onLinkOpen = vi.fn();
 		const onFileOpen = vi.fn();
@@ -477,7 +696,7 @@ describe("ChatMarkdown", () => {
 		fireEvent.contextMenu(link);
 		await user.click(await screen.findByRole("menuitem", { name: "Open in Orchestrator" }));
 
-		expect(onFileOpen).toHaveBeenCalledWith("reports/final.html");
+		expect(onFileOpen).toHaveBeenCalledWith("C:/worktree/reports/final.html");
 		expect(onLinkOpen).not.toHaveBeenCalled();
 	});
 
@@ -493,6 +712,79 @@ describe("ChatMarkdown", () => {
 		expect(onSessionLinkOpen).toHaveBeenCalledWith("ao://sessions/project/session");
 	});
 
+	it("opens a web link to a session this chat lists in the app and leaves another host's as a web link", async () => {
+		const url = "https://orchestrator.inc/open/session/project/session?host=h_1";
+		const otherHost = "https://orchestrator.inc/open/session/project/session?host=h_2";
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "session", url }] }];
+		const onSessionLinkOpen = vi.fn();
+		renderWithSessionLinkHandler(`${url} and ${otherHost}`, onSessionLinkOpen);
+		const [own, other] = screen.getAllByRole("link");
+		expect(own).toHaveAttribute("href", url);
+		sessionPreview.mockClear();
+		fireEvent.pointerOver(own, { pointerType: "mouse" });
+		await waitFor(() => expect(sessionPreview).toHaveBeenCalledWith(expect.objectContaining({ href: "ao://sessions/project/session" })));
+		await userEvent.setup().click(own);
+		expect(onSessionLinkOpen).toHaveBeenCalledExactlyOnceWith("ao://sessions/project/session");
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		fireEvent.click(own, { metaKey: true });
+		await waitFor(() => expect(openExternal).toHaveBeenCalledWith(url));
+		await userEvent.setup().click(other);
+		expect(openExternal).toHaveBeenCalledWith(otherHost);
+		expect(onSessionLinkOpen).toHaveBeenCalledOnce();
+		openExternal.mockRestore();
+	});
+
+	it("keeps a listed session's web link a web link while its source is not ready", async () => {
+		const url = "https://orchestrator.inc/open/session/project/session?host=h_1";
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "session", url }] }];
+		linkSource.ready = false;
+		const onSessionLinkOpen = vi.fn();
+		renderWithSessionLinkHandler(url, onSessionLinkOpen);
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		await userEvent.setup().click(screen.getByRole("link"));
+		expect(openExternal).toHaveBeenCalledWith(url);
+		expect(onSessionLinkOpen).not.toHaveBeenCalled();
+		openExternal.mockRestore();
+	});
+
+	describe("a pull request link", () => {
+		const prUrl = "https://github.com/org/repo/pull/7";
+		const renderPRLink = (onPullRequestOpen: (url: string) => boolean, onLinkOpen = vi.fn()) => {
+			renderWithQueries(
+				<ChatLinkProvider onLinkOpen={onLinkOpen} onPullRequestOpen={onPullRequestOpen}>
+					<ChatMarkdown text={`[the PR](${prUrl})`} />
+				</ChatLinkProvider>,
+			);
+			return { link: screen.getByRole("link"), onLinkOpen };
+		};
+
+		it("opens in the PR view of the session that owns it", async () => {
+			const onPullRequestOpen = vi.fn(() => true);
+			const { link, onLinkOpen } = renderPRLink(onPullRequestOpen);
+			await userEvent.setup().click(link);
+			expect(onPullRequestOpen).toHaveBeenCalledExactlyOnceWith(prUrl);
+			expect(onLinkOpen).not.toHaveBeenCalled();
+		});
+
+		it("opens in the Browser when no session owns it", async () => {
+			const onPullRequestOpen = vi.fn(() => false);
+			const { link, onLinkOpen } = renderPRLink(onPullRequestOpen);
+			await userEvent.setup().click(link);
+			expect(onPullRequestOpen).toHaveBeenCalledExactlyOnceWith(prUrl);
+			expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith(prUrl);
+		});
+
+		it("leaves a modified click to the system browser", () => {
+			const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+			const onPullRequestOpen = vi.fn(() => true);
+			const { link, onLinkOpen } = renderPRLink(onPullRequestOpen);
+			fireEvent.click(link, { metaKey: true });
+			expect(onPullRequestOpen).not.toHaveBeenCalled();
+			expect(onLinkOpen).not.toHaveBeenCalled();
+			expect(openExternal).toHaveBeenCalledWith(prUrl);
+		});
+	});
+
 	it("shows the worker name and hover card for an inline session ID", async () => {
 		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-94", title: "Trace session sharing" }] }];
 		const open = vi.fn();
@@ -504,6 +796,12 @@ describe("ChatMarkdown", () => {
 		await screen.findByTestId("session-link-preview");
 		await userEvent.click(link);
 		expect(open).toHaveBeenCalledWith("ao://sessions/project/worker-94");
+	});
+
+	it("names an inline session ID while streaming, as once settled", () => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-94", title: "Trace session sharing" }] }];
+		renderWithQueries(<ChatLinkProvider onSessionLinkOpen={vi.fn()}><ChatMarkdown streaming text="Ask `worker-94` now." /></ChatLinkProvider>);
+		expect(screen.getByRole("link", { name: "Trace session sharing" })).toHaveAttribute("href", "ao://sessions/project/worker-94");
 	});
 
 	it("updates a late or renamed session title and skips rendering the link on unrelated refreshes", () => {
@@ -561,11 +859,65 @@ describe("ChatMarkdown", () => {
 		expect(screen.getByText("worker-1").tagName).toBe("CODE");
 	});
 
-	it("does not auto-activate a session link while streaming", () => {
+	it("keeps a web link clickable without fetching its icon or preview when link previews are off", () => {
+		const { container } = renderWithQueries(<><ChatMarkdown linkPreviews={false} text="[details](https://example.com/run)" /><ChatMarkdown text="[site](https://example.com/)" /></>);
+		const link = screen.getByRole("link", { name: "details" });
+		expect(link).toHaveAttribute("href", "https://example.com/run");
+		expect(link.querySelector("[data-link-favicon]")).toBeNull();
+		// No hover preview either, so nothing is preloaded or fetched on hover or focus.
+		expect(link).not.toHaveAttribute("data-slot", "hover-card-trigger");
+		expect(screen.getByRole("link", { name: "site" })).toHaveAttribute("data-slot", "hover-card-trigger");
+		expect(container.querySelectorAll("[data-link-favicon]")).toHaveLength(1);
+	});
+
+	it("opens links while streaming, as once settled", async () => {
 		const onSessionLinkOpen = vi.fn();
-		render(<ChatLinkProvider onSessionLinkOpen={onSessionLinkOpen}><ChatMarkdown streaming text="ao://sessions/project/session" /></ChatLinkProvider>);
-		expect(screen.getByRole("link")).toBeInTheDocument();
-		expect(onSessionLinkOpen).not.toHaveBeenCalled();
+		const onLinkOpen = vi.fn();
+		const { container } = renderWithQueries(<ChatLinkProvider onSessionLinkOpen={onSessionLinkOpen} onLinkOpen={onLinkOpen}><ChatMarkdown streaming text="[open](ao://sessions/project/session), ao://sessions/project/other and [site](https://example.com)" /></ChatLinkProvider>);
+		expect(screen.getByRole("link", { name: "site" })).toHaveAttribute("href", "https://example.com");
+		expect(container.querySelector("[data-link-favicon]")).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "ao://sessions/project/other" })).toHaveAttribute("href", "ao://sessions/project/other");
+		const user = userEvent.setup();
+		await user.click(screen.getByRole("link", { name: "open" }));
+		expect(onSessionLinkOpen).toHaveBeenCalledWith("ao://sessions/project/session");
+		await user.click(screen.getByRole("link", { name: "site" }));
+		expect(onLinkOpen).toHaveBeenCalledWith("https://example.com");
+	});
+
+	it("shows a finished image while streaming and still escapes raw HTML", () => {
+		const { unmount } = render(<ChatMarkdown streaming text={"Chart:\n\n![the chart](https://example.com/chart.png)\n\nmore"} />);
+		expect(screen.getByRole("img", { name: "the chart" })).toHaveAttribute("src", "https://example.com/chart.png");
+		unmount();
+		const badge = render(<ChatMarkdown streaming text={"[![CI](https://example.com/ci.svg)](https://ci.example.com) done"} />);
+		expect(screen.getByRole("img", { name: "CI" }).closest("a")).toHaveAttribute("href", "https://ci.example.com");
+		expect(badge.container.querySelector("[data-link-favicon]")).toBeNull();
+		badge.unmount();
+		const linked = (container: HTMLElement) => [...container.querySelectorAll("a")].map((link) => ({
+			href: link.getAttribute("href"),
+			text: link.textContent,
+			images: [...link.querySelectorAll("img")].map((image) => `${image.getAttribute("alt")} ${image.getAttribute("src")}`),
+			favicon: Boolean(link.querySelector("[data-link-favicon]")),
+		}));
+		for (const text of ["[![CI](https://example.com/ci.svg) build **passing**](https://ci.example.com) done", "[*![Docs](https://example.com/d.svg)* the docs](https://docs.example.com)"]) {
+			const streamed = render(<ChatMarkdown streaming text={text} />);
+			const settled = render(<ChatMarkdown text={text} />);
+			expect(linked(streamed.container)).toEqual(linked(settled.container));
+			expect(linked(streamed.container)[0]!.images).toHaveLength(1);
+			streamed.unmount();
+			settled.unmount();
+		}
+		render(<ChatMarkdown streaming text={'before <img src=x onerror="alert(1)"> after'} />);
+		expect(document.querySelector("img")).toBeNull();
+	});
+
+	it("opens inline-code file paths while streaming and keeps code inside a link plain", async () => {
+		const onFileOpen = vi.fn();
+		const text = "Open `backend/service.go:42` or [`backend/service.go`](https://example.com/s) now";
+		const { container } = render(<ChatLinkProvider onLinkOpen={vi.fn()} onFileOpen={onFileOpen} workspacePaths={["backend/service.go"]}><ChatMarkdown streaming text={text} /></ChatLinkProvider>);
+		expect(screen.getAllByRole("button", { name: /in Files$/ })).toHaveLength(1);
+		await userEvent.click(screen.getByRole("button", { name: "Open backend/service.go in Files" }));
+		expect(onFileOpen).toHaveBeenCalledWith("backend/service.go", 42);
+		expect(renderedFindBlocks(container).map((block) => block.text)).toEqual(findBlocks(text, true));
 	});
 
 	it.each([
@@ -782,6 +1134,27 @@ describe("ChatMarkdown", () => {
 		]);
 	});
 
+	it("skips markdown hover preview for a link pointing to the session's own artifact", () => {
+		const onFileOpen = vi.fn();
+		renderWithQueries(
+			<ChatLinkProvider
+				sessionId="s1"
+				markdownFileSource={{ kind: "workspace", sessionId: "s1" }}
+				onFileOpen={onFileOpen}
+				workspacePaths={["notes/doc.md"]}
+			>
+				<ChatMarkdown text="[own plan](/workspace/.ao/worker/artifacts/s1/plan.md) and [workspace doc](notes/doc.md)" />
+			</ChatLinkProvider>,
+		);
+		const ownLink = screen.getByRole("link", { name: "own plan" });
+		const docLink = screen.getByRole("link", { name: "workspace doc" });
+
+		// An ordinary workspace markdown link configures hover preview (wrapped in HoverCard with hover-card-trigger slot)
+		expect(docLink).toHaveAttribute("data-slot", "hover-card-trigger");
+		// The session's own artifact link skips markdown hover preview (no hover-card-trigger slot)
+		expect(ownLink).not.toHaveAttribute("data-slot", "hover-card-trigger");
+	});
+
 	it("leaves inline code naming an unlisted artifact as plain code", () => {
 		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", artifactFiles: [{ path: "plan.md" }] }] }];
 		renderWithSessionLinkHandler("`worker-1/other.md` and `/tmp/ao/artifacts/worker-2/plan.md`", vi.fn());
@@ -846,6 +1219,54 @@ describe("ChatMarkdown", () => {
 		expect(screen.getByText("plan.md")).toBeInTheDocument();
 	});
 
+	it("shows a linked turn artifact once and keeps a worker’s same-named preview clickable", async () => {
+		const artifact = { kind: "markdown" as const, path: "plan.md", name: "plan.md", size: 10, updatedAt: "2026-11-10T10:00:00Z" };
+		linkSource.workspaces = [{ id: "project", sessions: ["home", "worker"].map((id) => ({ id, artifactFiles: [artifact] })) }];
+		const openSession = vi.fn();
+		const openArtifact = vi.fn();
+		const workerLink = "ao://sessions/project/worker/artifacts/plan.md";
+		vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+		try {
+			renderWithQueries(
+				<ChatLinkProvider onSessionLinkOpen={openSession}>
+					<ChatImageSourceProvider sessionId="home" artifacts={[artifact]}>
+						<TurnResults reportedArtifacts={[{ path: "plan.md", status: "added" }]} onOpenArtifact={openArtifact}>
+							<ReplyArtifactCards hrefs={["ao://sessions/project/home/artifacts/plan.md", workerLink]} />
+						</TurnResults>
+					</ChatImageSourceProvider>
+				</ChatLinkProvider>,
+			);
+			await userEvent.click(screen.getByRole("button", { name: "plan.md" }));
+			expect(openSession).toHaveBeenCalledWith(workerLink);
+			await userEvent.click(screen.getByRole("button", { name: "Open plan.md, created in this turn" }));
+			expect(openArtifact).toHaveBeenCalledWith({ path: "plan.md" });
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("reads the list again, once, for a linked worker artifact it does not list yet, then draws its card", () => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", artifactFiles: [] }] }];
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const reread = vi.spyOn(client, "invalidateQueries");
+		const cards = () => <QueryClientProvider client={client}><ChatLinkProvider onSessionLinkOpen={vi.fn()}>
+			<ReplyArtifactCards hrefs={["ao://sessions/project/worker-1/artifacts/shot.png"]} />
+		</ChatLinkProvider></QueryClientProvider>;
+		const view = render(cards());
+		expect(screen.queryByRole("button", { name: /shot\.png/ })).not.toBeInTheDocument();
+		view.rerender(cards());
+		expect(reread).toHaveBeenCalledTimes(1);
+		expect(reread).toHaveBeenCalledWith({ queryKey: ["workspaces"] });
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", artifactFiles: [{ path: "shot.png", name: "shot.png" } as { path: string }] }] }];
+		vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+		try {
+			view.rerender(cards());
+			expect(screen.getByRole("button", { name: /shot\.png/ })).toBeInTheDocument();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("keeps a worker report renderable when its artifact is removed from the catalog", async () => {
 		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", artifactFiles: [{ path: "plan.md" }] }] }];
 		const copy = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
@@ -863,6 +1284,43 @@ describe("ChatMarkdown", () => {
 			fireEvent.contextMenu(screen.getByText("plan.md"));
 			await userEvent.click(screen.getByRole("menuitem", { name: "Copy path" }));
 			expect(copy).toHaveBeenCalledExactlyOnceWith("worker-1/plan.md");
+		} finally {
+			copy.mockRestore();
+		}
+	});
+
+	it.each([
+		["a plain chat", () => render(<ChatMarkdown text={"Hosting runs `~\\$235/mo` today."} />)],
+		["a chat that opens session links", () => renderWithSessionLinkHandler("Hosting runs `~\\$235/mo` today.", vi.fn())],
+		["a workspace holding a file named like its tail", () => renderWithLinkHandler("Hosting runs `~\\$235/mo` today.", vi.fn(), ["billing/mo"], vi.fn())],
+	])("offers no path actions for an escaped amount in inline code in %s", async (_, renderAmount) => {
+		const copy = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		try {
+			renderAmount();
+			const amount = screen.getByText("~\\$235/mo");
+			expect(amount.tagName).toBe("CODE");
+			expect(screen.queryByRole("link")).not.toBeInTheDocument();
+			expect(screen.queryByRole("button")).not.toBeInTheDocument();
+			fireEvent.contextMenu(amount);
+			expect(screen.queryByRole("menuitem")).not.toBeInTheDocument();
+			expect(copy).not.toHaveBeenCalled();
+		} finally {
+			copy.mockRestore();
+		}
+	});
+
+	it.each([
+		["`C:\\$Recycle.Bin\\S-1\\notes.txt`", "C:\\$Recycle.Bin\\S-1\\notes.txt", "C:/$Recycle.Bin/S-1/notes.txt"],
+		["`src/routes/$id.tsx`", "src/routes/$id.tsx", "src/routes/$id.tsx"],
+		["`docs\\$2024\\report.md`", "docs\\$2024\\report.md", "docs/$2024/report.md"],
+		["`C:/build\\$2\\out.txt`", "C:/build\\$2\\out.txt", "C:/build/$2/out.txt"],
+	])("still offers Copy path for a path that names a $ file: %s", async (text, shown, copied) => {
+		const copy = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		try {
+			render(<ChatMarkdown text={text} />);
+			fireEvent.contextMenu(screen.getByText(shown));
+			await userEvent.click(screen.getByRole("menuitem", { name: "Copy path" }));
+			expect(copy).toHaveBeenCalledExactlyOnceWith(copied);
 		} finally {
 			copy.mockRestore();
 		}
@@ -991,7 +1449,7 @@ describe("ChatMarkdown", () => {
 		render(<ChatMarkdown text={"```mermaid\nflowchart TD\n    A --> B\n```"} streaming />);
 
 		expect(screen.queryByTestId("mermaid-diagram")).not.toBeInTheDocument();
-		expect(screen.getByText(/A --> B/)).toBeInTheDocument();
+		expect(document.querySelector("pre")?.textContent).toContain("A --> B");
 		expect(vi.mocked(renderMermaidDiagram)).not.toHaveBeenCalled();
 	});
 
@@ -1047,9 +1505,16 @@ describe("ChatMarkdown images", () => {
 		expect(screen.getByRole("img", { name: "a" }).closest("p")).not.toBeNull();
 	});
 
-	it("opens a clicked image at full size in a dialog that Escape dismisses", async () => {
+	it("opens a clicked image at full size and restores the focused editor on Escape", async () => {
 		const user = userEvent.setup();
-		render(<ChatMarkdown text={"![diagram](https://example.com/a.png)"} />);
+		render(
+			<>
+				<ChatMarkdown text={"![diagram](https://example.com/a.png)"} />
+				<textarea aria-label="Draft" />
+			</>,
+		);
+		const editor = screen.getByRole("textbox", { name: "Draft" });
+		await user.click(editor);
 
 		await user.click(screen.getByRole("button", { name: "Open image: diagram" }));
 
@@ -1059,6 +1524,19 @@ describe("ChatMarkdown images", () => {
 
 		await user.keyboard("{Escape}");
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		await waitFor(() => expect(editor).toHaveFocus());
+	});
+
+	it("returns focus to the image button when opened from the keyboard", async () => {
+		const user = userEvent.setup();
+		render(<ChatMarkdown text={"![diagram](https://example.com/a.png)"} />);
+		const button = screen.getByRole("button", { name: "Open image: diagram" });
+
+		await user.tab();
+		await user.keyboard("{Enter}");
+		await screen.findByRole("dialog", { name: "diagram" });
+		await user.keyboard("{Escape}");
+		await waitFor(() => expect(button).toHaveFocus());
 	});
 
 	it("falls back to the alt text when an image fails to load", () => {
@@ -1168,9 +1646,8 @@ describe("ChatMarkdown image sources", () => {
 describe("ChatMarkdown code highlighting", () => {
 	const block = (language: string, code: string) => `\`\`\`${language}\n${code}\n\`\`\``;
 
-	/** The tokens land as `hljs-*` classes; `code-theme.css` colours them. */
 	function tokens(): Element[] {
-		return [...document.querySelectorAll("pre [class*='hljs-']")];
+		return [...document.querySelectorAll("pre [class*='hljs-'], pre [style*='--ao-code-']")];
 	}
 
 	it("highlights a known language, leaving the code itself untouched", async () => {
@@ -1188,11 +1665,11 @@ describe("ChatMarkdown code highlighting", () => {
 		expect(screen.getByText("brainfuck")).toBeInTheDocument();
 	});
 
-	it("does not tokenize a fence that is still streaming, and does once it settles", async () => {
+	it("highlights a streaming fence and keeps it highlighted when it settles", async () => {
 		const code = "type Session struct {\n\tID string\n}";
 		const { rerender } = render(<ChatMarkdown text={block("go", code)} streaming />);
-		expect(tokens()).toHaveLength(0);
-		expect(document.querySelector("pre")?.textContent).toBe(code);
+		expect(tokens().length).toBeGreaterThan(0);
+		expect(document.querySelector("pre")?.textContent?.replace(/\n$/, "")).toBe(code);
 
 		rerender(<ChatMarkdown text={block("go", code)} />);
 		await waitFor(() => expect(tokens().length).toBeGreaterThan(0));
@@ -1238,7 +1715,7 @@ describe("ChatMarkdown block streaming", () => {
 		["[ref]: https://example.com\n\n    **literal", "**literal"],
 	])("preserves streamed code source: %s", (text, code) => {
 		const { container } = render(<ChatMarkdown text={text} streaming />);
-		expect(container.querySelector("pre")?.textContent).toBe(code);
+		expect(container.querySelector("pre")?.textContent?.replace(/\n$/, "")).toBe(code);
 	});
 
 	it("repairs incomplete inline formatting for display only and keeps partial links inert", () => {
@@ -1248,18 +1725,44 @@ describe("ChatMarkdown block streaming", () => {
 		expect(container.querySelector("strong")).toBeNull();
 		expect(container.textContent).toBe("Some **unfinished");
 		rerender(<ChatMarkdown text="See [docs](https://exam" streaming />);
-		expect(container.querySelector("a")).toBeNull();
-		expect(container.textContent).toBe("See docs");
+		expect(container.querySelector("a[href]")).toBeNull();
+		expect(container.textContent?.trim()).toBe("See docs");
 	});
 
 	it("leaves open fences literal and highlights a completed fence before the reply ends", async () => {
 		const code = 'const literal = "**unfinished";';
 		const fence = "```js\n" + code;
 		const { container, rerender } = render(<ChatMarkdown text={fence} streaming />);
-		expect(container.querySelector("pre")?.textContent).toBe(code);
+		expect(container.querySelector("pre")?.textContent?.replace(/\n$/, "")).toBe(code);
 		rerender(<ChatMarkdown text={fence + "\n```\n\nMore prose"} streaming />);
-		await waitFor(() => expect(container.querySelector("pre .hljs-keyword")).toBeInTheDocument());
-		expect(container.querySelector("pre")?.textContent).toBe(code);
+		await waitFor(() => expect(container.querySelector("pre [style*='--ao-code-keyword']")).toBeInTheDocument());
+		expect(container.querySelector("pre")?.textContent?.replace(/\n$/, "")).toBe(code);
+	});
+
+	it("offers Copy on a finished code block while the reply is still streaming", async () => {
+		const copy = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		const code = "func main() {\n\tfmt.Println(\"<hi>\")\n}";
+		const fence = "```go\n" + code;
+		const { container, rerender } = render(<ChatMarkdown text={fence} streaming />);
+		expect(screen.queryByRole("button", { name: "Copy code" })).toBeNull();
+		rerender(<ChatMarkdown text={fence + "\n```\n\nThen:\n\n```sh\nls"} streaming />);
+		await userEvent.click(screen.getByRole("button", { name: "Copy code" }));
+		expect(copy).toHaveBeenCalledExactlyOnceWith(code);
+		rerender(<ChatMarkdown text={fence + "\n```\n\nThen:\n\n```sh\nls\n```\n\nDone"} streaming />);
+		const buttons = container.querySelectorAll<HTMLElement>('[data-markdown="code-header"] button');
+		expect(buttons).toHaveLength(2);
+		await userEvent.click(buttons[1]!);
+		expect(copy).toHaveBeenLastCalledWith("ls");
+		copy.mockRestore();
+	});
+
+	it("copies an indented code block's current source as it grows", async () => {
+		const copy = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		const { rerender } = render(<ChatMarkdown text={"Run:\n\n    echo one"} streaming />);
+		rerender(<ChatMarkdown text={"Run:\n\n    echo one\n    echo two"} streaming />);
+		await userEvent.click(screen.getByRole("button", { name: "Copy code" }));
+		expect(copy).toHaveBeenCalledExactlyOnceWith("echo one\necho two");
+		copy.mockRestore();
 	});
 
 	it("resolves late reference definitions and keeps footnote IDs document-wide", () => {
@@ -1274,17 +1777,37 @@ describe("ChatMarkdown block streaming", () => {
 		expect(container.textContent).toContain("Beta");
 	});
 
-	it("keeps source-relative fade offsets when a chat opens across several blocks", () => {
-		const text = "First\n\nSecond\n\nAlready visible";
-		const view = (source: string) => <ChatOpeningRef.Provider value={{ current: true }}><ChatMarkdown text={source} streaming /></ChatOpeningRef.Provider>;
-		const { container, rerender } = render(view(text));
-		expect(container.querySelectorAll(".stream-char")).toHaveLength(0);
-		rerender(view(text + " new"));
-		expect(container.querySelectorAll(".stream-char")).toHaveLength(4);
-		const first = container.querySelector("p");
-		rerender(view(text + " new\n\nTail"));
-		expect(container.querySelector("p")).toBe(first);
+	it("skips streaming fade-in while the chat entrance gate is quiet, and animates live chunks after", () => {
+		let wallMs = 1_700_000_000_000;
+		let monoMs = 10_000;
+		const dateNow = vi.spyOn(Date, "now").mockImplementation(() => wallMs);
+		const perfNow = vi.spyOn(performance, "now").mockImplementation(() => monoMs);
+		try {
+			const gate = createChatEntranceGate();
+			gate.settled = true;
+			const { container, rerender } = render(
+				<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello" streaming /></ChatEntrance.Provider>,
+			);
+			// Catch-up chunk arriving right after open must not stamp animated spans.
+			rerender(<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello world from catch-up" streaming /></ChatEntrance.Provider>);
+			expect(container.querySelectorAll('[data-animated="true"]')).toHaveLength(0);
+
+			// Once the open quiet window has elapsed, live chunks animate normally.
+			wallMs += STREAM_OPEN_QUIET_MS + 50;
+			rerender(<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello world from catch-up live token" streaming /></ChatEntrance.Provider>);
+			const liveAnimated = container.querySelectorAll('[data-animated="true"]').length;
+			expect(liveAnimated).toBeGreaterThan(0);
+
+			// A later catch-up batch suppresses new fade-in spans again.
+			gate.catchUpAt = monoMs;
+			rerender(<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello world from catch-up live token synced silently" streaming /></ChatEntrance.Provider>);
+			expect(container.querySelectorAll('[data-animated="true"]').length).toBeLessThanOrEqual(liveAnimated);
+		} finally {
+			dateNow.mockRestore();
+			perfNow.mockRestore();
+		}
 	});
+
 });
 
 
@@ -1304,140 +1827,41 @@ describe("ActivityTitle", () => {
 	});
 });
 
-describe("ChatMarkdown streaming fade", () => {
-	afterEach(() => {
-		vi.useRealTimers();
-		vi.restoreAllMocks();
-	});
-	const fading = (container: HTMLElement) => container.querySelectorAll(".stream-char").length;
-
-	it("never wraps a reply that mounts settled", () => {
-		const { container } = render(<ChatMarkdown text="from history" />);
-		expect(fading(container)).toBe(0);
-	});
-
-	it("fades a grapheme cluster in one span and keeps emoji plain", () => {
-		const { container } = render(<ChatMarkdown text={"é a👨‍👩‍👧b"} streaming />);
-		expect(fading(container)).toBe(4);
-		expect(container.querySelector(".chat-md-emoji")).toHaveTextContent("👨‍👩‍👧");
-		expect(container.querySelector(".stream-char .chat-md-emoji")).toBeNull();
-	});
-
-	it("keeps a fading character's element while earlier text settles", () => {
-		let now = 1_000;
-		vi.spyOn(performance, "now").mockImplementation(() => now);
-		const { container, rerender } = render(<ChatMarkdown text="foo **bar**" streaming />);
-		now += 200;
-		rerender(<ChatMarkdown text="foo **bar** baz" streaming />);
-		const z = [...container.querySelectorAll(".stream-char")].at(-1);
-		expect(z).toHaveTextContent("z");
-		// "foo bar" arrived 350 ms ago and has finished fading; " baz" has not.
-		now += 150;
-		rerender(<ChatMarkdown text="foo **bar** bazz" streaming />);
-		expect(fading(container)).toBe(" bazz".length);
-		expect(container.querySelectorAll(".stream-char")[3]).toBe(z);
-		expect(container.textContent).toBe("foo bar bazz");
-	});
-
-	it("does not fade text already on screen when a chat opens mid-stream", () => {
-		const opening = { current: true };
-		const reply = (text: string) => (
-			<ChatOpeningRef.Provider value={opening}>
-				<ChatMarkdown text={text} streaming />
-			</ChatOpeningRef.Provider>
-		);
-		const { container, rerender } = render(reply("already shown"));
-		opening.current = false;
-		expect(fading(container)).toBe(0);
-		expect(container.textContent).toBe("already shown");
-
-		rerender(reply("already shown and more"));
-		expect(fading(container)).toBe(" and more".length);
-		expect(container.textContent).toBe("already shown and more");
-	});
-
-	it("does not fade text that streamed while the window was hidden", () => {
-		const { container, rerender } = render(<ChatMarkdown text="seen" streaming />);
-		Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
-		try {
-			// Its fade could only play once the reader is back, replaying the whole stretch.
-			rerender(<ChatMarkdown text="seen while away" streaming />);
-		} finally {
-			Reflect.deleteProperty(document, "visibilityState");
-		}
-		const afterReturn = fading(container);
-		expect(container.textContent).toBe("seen while away");
-		// Only what arrives once the reader is back fades in.
-		rerender(<ChatMarkdown text="seen while away, back" streaming />);
-		expect(fading(container)).toBe(afterReturn + ", back".length);
-		expect(afterReturn).toBeLessThanOrEqual("seen".length);
-	});
-
-	it("fades while streaming and sheds the spans shortly after it settles", () => {
-		vi.useFakeTimers();
-		const { container, rerender } = render(<ChatMarkdown text="live text" streaming />);
-		expect(fading(container)).toBeGreaterThan(0);
-		expect(container.textContent).toBe("live text");
-
-		rerender(<ChatMarkdown text="live text" />);
-		expect(fading(container)).toBeGreaterThan(0);
-		act(() => vi.advanceTimersByTime(500));
-		expect(fading(container)).toBe(0);
-		expect(container.textContent).toBe("live text");
-	});
-
-	it("keeps fading across a retry that restarts the stream inside the grace period", () => {
-		vi.useFakeTimers();
-		const { container, rerender } = render(<ChatMarkdown text="one" streaming />);
-		rerender(<ChatMarkdown text="one" />);
-		act(() => vi.advanceTimersByTime(200));
-		rerender(<ChatMarkdown text="one two" streaming />);
-		act(() => vi.advanceTimersByTime(500));
-		expect(fading(container)).toBeGreaterThan(0);
-	});
-
-	it("renders plain text under reduced motion", () => {
-		vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
-			matches: query === "(prefers-reduced-motion: reduce)",
-			media: query,
-			onchange: null,
-			addEventListener: vi.fn(),
-			removeEventListener: vi.fn(),
-			addListener: vi.fn(),
-			removeListener: vi.fn(),
-			dispatchEvent: vi.fn(() => false),
-		}));
-		const { container } = render(<ChatMarkdown text="no motion" streaming />);
-		expect(fading(container)).toBe(0);
-		expect(screen.getByText("no motion")).toBeInTheDocument();
-	});
-
-	it("still compacts emoji while the fade is on", () => {
-		const { container } = render(<ChatMarkdown text="done ✅ now" streaming />);
-		expect(container.querySelector(".chat-md-emoji")).toHaveTextContent("✅");
-		expect(container.textContent).toBe("done ✅ now");
-	});
-
-	it("keeps links working while their text fades", () => {
-		const onLinkOpen = vi.fn();
-		render(
-			<ChatLinkProvider onLinkOpen={onLinkOpen}>
-				<ChatMarkdown text="see [docs](https://example.com/docs)" streaming />
-			</ChatLinkProvider>,
-		);
-		expect(screen.getByRole("link")).toHaveTextContent("docs");
-	});
-});
 
 describe("ChatMarkdown math", () => {
 	afterEach(() => useUiStore.setState({ renderMath: false }));
 
 	it("stops repairing a paused stream's prose once math turns it into a formula", async () => {
-		// With math off, `$a~b$` is prose, and streaming repair escapes its `~`.
 		const { container } = render(<ChatMarkdown text="Paused at $a~b$" streaming />);
 		act(() => useUiStore.setState({ renderMath: true }));
 		await waitFor(() => expect(container.querySelector('[data-math="inline"] .katex')).not.toBeNull());
 		expect(container.querySelector("[data-tex]")).toHaveAttribute("data-tex", "a~b");
+	});
+
+	it("typesets the same formulas while streaming as once settled", async () => {
+		useUiStore.setState({ renderMath: true });
+		const text = "Euler $e^{i\\pi}+1=0$, \\(x^2\\), \\[y\\] and $$z$$.\n\n\\[\n\\int_0^1 x\\,dx\n\\]\n\n$$\nE=mc^2\n$$\n\n$$\n\nF=ma\n$$\n\n```math\na^2\n```\n\nCode `\\(no\\)` stays.\n\n```ts\nconst s = \"\\\\(no\\\\)\";\n```\n\n    \\(indented\\)\n\n> ~~~\n> \\(quoted\\)\n> ~~~\n\n\\[w\\]";
+		const formulas = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>("[data-math]")].map((node) => `${node.dataset.math} ${node.dataset.tex} ${node.querySelector(".katex") ? "typeset" : "source"}`);
+		const streamed = render(<ChatMarkdown text={text} streaming />).container;
+		await waitFor(() => expect(streamed.querySelector(".katex")).not.toBeNull());
+		const settled = render(<ChatMarkdown text={text} />).container;
+		expect(formulas(streamed)).toEqual(formulas(settled));
+		expect(formulas(streamed)).toHaveLength(9);
+		expect(formulas(streamed)).toContain("display F=ma typeset");
+		expect(streamed.querySelector("code")).toHaveTextContent("\\(no\\)");
+		expect([...streamed.querySelectorAll("pre")].map((pre) => pre.textContent)).toEqual(['const s = "\\\\(no\\\\)";\n', "\\(indented\\)\n", "\\(quoted\\)\n"]);
+	});
+
+	it("typesets padded and digit-followed dollar formulas while streaming as once settled", async () => {
+		useUiStore.setState({ renderMath: true });
+		const text = "The result is $ x^2 $. Costs $5 and $10, $  w $ or $$ y $$.";
+		const formulas = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>("[data-math]")].map((node) => `${node.dataset.math} ${node.dataset.tex} ${node.querySelector(".katex") ? "typeset" : "source"}`);
+		const streamed = render(<ChatMarkdown text={text} streaming />).container;
+		await waitFor(() => expect(streamed.querySelector(".katex")).not.toBeNull());
+		const settled = render(<ChatMarkdown text={text} />).container;
+		await waitFor(() => expect(settled.querySelector(".katex")).not.toBeNull());
+		expect(formulas(streamed)).toEqual(formulas(settled));
+		expect(formulas(settled)).toHaveLength(4);
 	});
 
 	it("leaves dollar signs as text while the setting is off", () => {
@@ -1468,5 +1892,154 @@ describe("ChatMarkdown math", () => {
 		await waitFor(() => expect(container.querySelector('[data-math="inline"] .katex')).not.toBeNull());
 		expect(container.querySelectorAll('[data-math="inline"] .katex')).toHaveLength(1);
 		expect(container).toHaveTextContent("$\\notacommand{x}$");
+	});
+});
+
+describe("ChatLinkSessionScope", () => {
+	it("points the path menu at the child session and keeps the parent's remote flag", () => {
+		function Probe() {
+			const scope = useContext(ChatPathMenuContext);
+			return <span>{`${scope?.sessionId}:${scope?.remote}`}</span>;
+		}
+		rtlRender(
+			<ChatLinkProvider sessionId="parent-1" sessionLinkHostId="h_b">
+				<ChatLinkSessionScope sessionId="kid">
+					<Probe />
+				</ChatLinkSessionScope>
+			</ChatLinkProvider>,
+		);
+		expect(screen.getByText("kid:true")).toBeInTheDocument();
+	});
+});
+
+describe("ChatMarkdown settled LRU cache", () => {
+	beforeEach(() => {
+		resetSettledMarkdownCacheForTests();
+		useUiStore.setState({ renderMath: false });
+	});
+
+	it("reuses cached settled markdown across remounts and isolates renderMath and sourceOffset keys", () => {
+		const text = "## Summary\n\nCheck `src/app.ts:7` and [docs](https://example.com).";
+		const first = render(<ChatMarkdown text={text} />);
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(1);
+		first.unmount();
+
+		const second = render(<ChatMarkdown text={text} />);
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(1);
+		expect(screen.getByRole("heading", { name: "Summary" })).toBeInTheDocument();
+		second.unmount();
+
+		const offsetView = render(<ChatMarkdown text={text} sourceOffset={25} />);
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(2);
+		expect(offsetView.container.querySelector("[data-excerpt-start]")).toHaveAttribute("data-excerpt-start", "28");
+		offsetView.unmount();
+
+		useUiStore.setState({ renderMath: true });
+		const mathView = render(<ChatMarkdown text={text} />);
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(3);
+		mathView.unmount();
+	});
+
+	it("bypasses the shared cache when custom remarkPlugins or rehypePlugins are passed", () => {
+		const customRemark = () => (tree: unknown) => tree;
+		const text = "Custom plugin text";
+		const first = render(<ChatMarkdown text={text} remarkPlugins={[customRemark]} />);
+		expect(getSettledMarkdownCacheStatsForTests().entries).toBe(0);
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(0);
+		first.unmount();
+	});
+
+	it("evicts least-recently-used entries to stay within the character budget", () => {
+		const chunkSize = Math.floor(SETTLED_MARKDOWN_CACHE_MAX_CHARS / 2) - 10;
+		const a = `A${"a".repeat(chunkSize - 1)}`;
+		const b = `B${"b".repeat(chunkSize - 1)}`;
+		const c = `C${"c".repeat(chunkSize - 1)}`;
+
+		const viewA = render(<ChatMarkdown text={a} />);
+		viewA.unmount();
+		const viewB = render(<ChatMarkdown text={b} />);
+		viewB.unmount();
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(2);
+		expect(getSettledMarkdownCacheStatsForTests().entries).toBe(2);
+		expect(getSettledMarkdownCacheStatsForTests().chars).toBeLessThanOrEqual(SETTLED_MARKDOWN_CACHE_MAX_CHARS);
+
+		const hitA = render(<ChatMarkdown text={a} />);
+		hitA.unmount();
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(2);
+
+		const viewC = render(<ChatMarkdown text={c} />);
+		viewC.unmount();
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(3);
+		expect(getSettledMarkdownCacheStatsForTests().chars).toBeLessThanOrEqual(SETTLED_MARKDOWN_CACHE_MAX_CHARS);
+
+		const hitA2 = render(<ChatMarkdown text={a} />);
+		hitA2.unmount();
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(3);
+
+		const missB = render(<ChatMarkdown text={b} />);
+		missB.unmount();
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(4);
+	});
+
+	it("keeps per-session callbacks, workspace paths, and session context fresh on cache hits", async () => {
+		const text = "Open `src/app.ts:12`, [docs](https://example.com), and [worker](ao://sessions/proj/sess-1).";
+		const openFileA = vi.fn();
+		const openLinkA = vi.fn();
+		const openSessionA = vi.fn();
+		const openFileB = vi.fn();
+		const openLinkB = vi.fn();
+		const openSessionB = vi.fn();
+
+		const sessionA = render(
+			<ChatLinkProvider
+				sessionId="sess-a"
+				workspacePaths={["src/app.ts"]}
+				onFileOpen={openFileA}
+				onLinkOpen={openLinkA}
+				onSessionLinkOpen={openSessionA}
+			>
+				<ChatMarkdown text={text} />
+			</ChatLinkProvider>,
+		);
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(1);
+		await userEvent.click(screen.getByRole("button", { name: "Open src/app.ts in Files" }));
+		await userEvent.click(screen.getByRole("link", { name: "docs" }));
+		await userEvent.click(screen.getByRole("link", { name: "worker" }));
+		expect(openFileA).toHaveBeenCalledExactlyOnceWith("src/app.ts", 12);
+		expect(openLinkA).toHaveBeenCalledExactlyOnceWith("https://example.com");
+		expect(openSessionA).toHaveBeenCalledExactlyOnceWith("ao://sessions/proj/sess-1");
+		sessionA.unmount();
+
+		const sessionB = render(
+			<ChatLinkProvider
+				sessionId="sess-b"
+				workspacePaths={["src/app.ts"]}
+				onFileOpen={openFileB}
+				onLinkOpen={openLinkB}
+				onSessionLinkOpen={openSessionB}
+			>
+				<ChatMarkdown text={text} />
+			</ChatLinkProvider>,
+		);
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(1);
+		await userEvent.click(screen.getByRole("button", { name: "Open src/app.ts in Files" }));
+		await userEvent.click(screen.getByRole("link", { name: "docs" }));
+		await userEvent.click(screen.getByRole("link", { name: "worker" }));
+		expect(openFileA).toHaveBeenCalledTimes(1);
+		expect(openLinkA).toHaveBeenCalledTimes(1);
+		expect(openSessionA).toHaveBeenCalledTimes(1);
+		expect(openFileB).toHaveBeenCalledExactlyOnceWith("src/app.ts", 12);
+		expect(openLinkB).toHaveBeenCalledExactlyOnceWith("https://example.com");
+		expect(openSessionB).toHaveBeenCalledExactlyOnceWith("ao://sessions/proj/sess-1");
+		sessionB.unmount();
+
+		const sessionC = render(
+			<ChatLinkProvider sessionId="sess-c" workspacePaths={[]} onFileOpen={vi.fn()}>
+				<ChatMarkdown text={text} />
+			</ChatLinkProvider>,
+		);
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(1);
+		expect(screen.queryByRole("button", { name: "Open src/app.ts in Files" })).not.toBeInTheDocument();
+		sessionC.unmount();
 	});
 });

@@ -12,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -467,4 +468,9 @@ func grokMatcherForCommand(groups []hooksjson.MatcherGroup, command string) *str
 		}
 	}
 	return nil
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).RelocateImportedSession(context.Background(), ports.ImportedSessionRelocation{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/grok")
 }
