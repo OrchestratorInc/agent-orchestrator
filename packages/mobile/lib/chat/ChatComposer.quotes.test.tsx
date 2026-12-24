@@ -55,6 +55,8 @@ vi.mock("../pull-request-picker", () => ({ PullRequestPickerOverlay: "PullReques
 vi.mock("./PRChip", () => ({ PRChipContent: "PRChipContent", prChipAccessibilityLabel: () => "Pull request" }));
 
 import { ChatComposer } from "./ChatComposer";
+import { CLOUD_HOST_ID } from "../cloud/mapping";
+import { cloudDraftKey, keepUnansweredSend, readUnansweredSend } from "../cloud/unansweredSend";
 import { ComposerGlass } from "./composer-glass";
 import { decodeResponseDraft, encodeResponseDraft } from "./responseQuotes";
 import { useMobileConversation } from "./useConversation";
@@ -485,4 +487,24 @@ it("offers the switch's own Fast mode while a switch is picked, never the runnin
 	// A model of the switch with no Fast mode: no bolt, and not the running agent's either.
 	await act(async () => renderer.update(<ChatComposer {...withPick({ harness: "codex", model: "gpt-5.1-mini", modelLabel: "mini" })} />));
 	expect(sliderHost().props.fast).toBeUndefined();
+});
+
+it("forgets a Cloud send without an answer once its draft is cleared by hand", async () => {
+	const unanswered = { id: "sent-1", text: "fix it" };
+	const draftKey = cloudDraftKey("s1");
+	await keepUnansweredSend(draftKey, unanswered);
+	vi.useFakeTimers();
+	await act(async () => { renderer = create(<ChatComposer {...props()} machine={CLOUD_HOST_ID} sessionId="cloud.s1" cloud />); });
+	const saved = () => act(async () => { await vi.advanceTimersByTimeAsync(300); });
+	const type = async (text: string) => {
+		await act(async () => { renderer.root.findByType(TextInput).props.onChangeText(text); });
+		await saved();
+	};
+	// Opening on an empty field clears nothing.
+	await saved();
+	expect(await readUnansweredSend(draftKey)).toEqual(unanswered);
+	await type("fix it");
+	expect(await readUnansweredSend(draftKey)).toEqual(unanswered);
+	await type("");
+	expect(await readUnansweredSend(draftKey)).toBeUndefined();
 });

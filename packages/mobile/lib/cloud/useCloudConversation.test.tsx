@@ -11,6 +11,7 @@ import { DELETE_UNCONFIRMED, QUEUED_STEER_STALE_MS, STEER_UNCONFIRMED } from "./
 import { CloudError } from "./errors";
 import { isAbortError } from "../request";
 import type { CloudChatEventsPage, CloudClientEvent, CloudSession } from "./types";
+import { cloudDraftKey, forgetHeldSends, forgetUnansweredSend } from "./unansweredSend";
 import { SETTINGS_SHARE_RETRY_MS, useCloudConversation, type CloudConversation } from "./useCloudConversation";
 
 const storage = vi.hoisted(() => ({
@@ -91,6 +92,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	close(); vi.unstubAllGlobals(); vi.useRealTimers();
+	forgetHeldSends();
 	storage.getItem = async () => null;
 	storage.setItem = async () => undefined;
 	storage.removeItem = async () => undefined;
@@ -1167,9 +1169,6 @@ describe("a message whose answer is lost", () => {
 		expect(await send("fix it")).toBeUndefined();
 		expect(ids()).toHaveLength(3);
 		expect(new Set(sendMessage.mock.calls.map((call) => JSON.stringify(call))).size).toBe(1);
-		// Answered: the same words again are a new message.
-		await send("fix it");
-		expect(ids()[3]).not.toBe(ids()[0]);
 	});
 
 	it("keeps its id for a later try, even after the app was closed, and gives other text its own", async () => {
@@ -1178,6 +1177,7 @@ describe("a message whose answer is lost", () => {
 		expect(await send("fix it")).toMatchObject({ status: 0 });
 		vi.useRealTimers();
 		close();
+		forgetHeldSends();
 		await open(client);
 		await settle();
 		vi.useFakeTimers();
@@ -1192,15 +1192,55 @@ describe("a message whose answer is lost", () => {
 		expect(ids().at(-1)).not.toBe(ids()[0]);
 	});
 
-	it("is settled by the chat showing it, so its draft is not sent twice", async () => {
+	it("keeps its id until the composer has dropped the draft, or the draft is cleared", async () => {
+		const { ids } = await setup();
+		await send("fix it");
+		await send("fix it");
+		expect(ids()[1]).toBe(ids()[0]);
+		await act(async () => { await chat.acknowledgeSend("another send"); });
+		await send("fix it");
+		expect(ids()[2]).toBe(ids()[0]);
+		await act(async () => { await chat.acknowledgeSend(ids()[0]); });
+		await send("fix it");
+		expect(ids()[3]).not.toBe(ids()[0]);
+		await act(async () => { await forgetUnansweredSend(cloudDraftKey("s1")); });
+		await send("fix it");
+		expect(ids()[4]).not.toBe(ids()[3]);
+	});
+
+	it("tells files by their contents", async () => {
+		const { sendMessage } = await setup();
+		const keys: string[] = [];
+		for (const files of ["a", "a", "b"]) {
+			await act(async () => { await chat.send("look", ["upload"], { files }); });
+			keys.push(sendMessage.mock.calls.at(-1)![3]);
+		}
+		expect(keys[1]).toBe(keys[0]);
+		expect(keys[2]).not.toBe(keys[0]);
+	});
+
+	it("keeps its id while the phone's storage fails", async () => {
+		const { sendMessage, ids } = await setup();
+		storage.getItem = async () => { throw new Error("storage"); };
+		storage.setItem = async () => { throw new Error("storage"); };
+		sendMessage.mockImplementation(async () => { throw lost(); });
+		expect(await send("fix it")).toMatchObject({ status: 0 });
+		await send("fix it");
+		expect(new Set(ids()).size).toBe(1);
+	});
+
+	it("does not go again once the phone slept past the window", async () => {
 		const { sendMessage, ids } = await setup();
 		sendMessage.mockImplementation(async () => { throw lost(); });
-		await send("fix it");
-		expect(chat.completedRetry).toBeUndefined();
-		await act(async () => { streams.onEvents?.([{ ...event(451), type: "chat.user_message", payload: { turnId: "t10", text: "fix it" } }]); });
-		expect(chat.completedRetry).toEqual({ id: ids()[0], draftText: "fix it" });
-		sendMessage.mockImplementation(async () => ({ event: {} }));
-		await send("fix it");
-		expect(ids().at(-1)).not.toBe(ids()[0]);
+		let failure: unknown;
+		await act(async () => {
+			const sent = chat.send("fix it").catch((cause: unknown) => { failure = cause; });
+			await vi.advanceTimersByTimeAsync(0);
+			vi.setSystemTime(Date.now() + LOST_SEND_RESEND_WINDOW_MS);
+			await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_WINDOW_MS);
+			await sent;
+		});
+		expect(failure).toMatchObject({ status: 0 });
+		expect(ids()).toHaveLength(1);
 	});
 });

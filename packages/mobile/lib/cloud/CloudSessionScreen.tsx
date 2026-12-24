@@ -22,7 +22,6 @@ import { ConversationTitle } from "../chat/ConversationTitle";
 import { FloatingComposerLayout } from "../chat/FloatingComposerLayout";
 import { MessageFileSourceContext } from "../chat/messageFiles";
 import { questionInChat } from "../chat/orchestratorQuestion";
-import { attachmentFingerprint } from "../chat/pendingSend";
 import { requestDockModel } from "../chat/requestDockModel";
 import { SessionStartupStatus } from "../chat/SessionStartup";
 import { sendWaitsInQueue, type ChatConfigOption, type ChatImage, type ChatResource, type InputResponse, type MessageFile, type TurnSettings } from "../chat/types";
@@ -558,28 +557,35 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		sendClosesKeyboard.current = closes;
 		leaseRef.current.beginSend();
 	}, []);
-	const showWhileSending = useCallback(async (text: string | undefined, turnId: string | undefined, deliver: () => Promise<void>) => {
+	const showWhileSending = useCallback(async (sentText: string, waits: boolean, turnId: string | undefined, deliver: () => Promise<string | undefined>): Promise<string> => {
 		const current = latestSnapshot.current;
 		const at = Date.now();
+		const text = waits ? undefined : sentText;
 		if (current) setSendAnchor({
-			conversationId: current.conversationId, after: newestSequence(current.items), at, text,
+			conversationId: current.conversationId, after: newestSequence(current.items), at, text, sentText: sentText || undefined,
 			kind: turnId ? "steer" : "send", turnId, closesKeyboard: sendClosesKeyboard.current,
 		});
 		try {
-			await deliver();
+			const id = await deliver();
+			setTimeout(() => setSendAnchor((shown) => shown?.at === at ? { ...shown, text: undefined } : shown), OPTIMISTIC_SETTLED_MS);
+			return id ?? "";
 		} catch (cause) {
 			setSendAnchor((shown) => shown?.at === at ? undefined : shown);
 			throw cause;
 		}
-		setTimeout(() => setSendAnchor((shown) => shown?.at === at ? { ...shown, text: undefined } : shown), OPTIMISTIC_SETTLED_MS);
 	}, []);
 	const sendUntracked = useCallback(async (text: string, images?: ChatImage[], resources?: ChatResource[]) => {
 		const sources = composerUploadSources(images, resources, cloudUploadDeps.readBytes);
 		if (sources.length && (!attachmentLimit || !orgId)) throw new AoError("CLOUD_ATTACHMENTS_UNAVAILABLE", "This organization's plan doesn't take attachments.");
 		if (sources.length > MAX_CLOUD_ATTACHMENTS) throw new AoError("CLOUD_ATTACHMENTS_TOO_MANY", `A message can carry up to ${MAX_CLOUD_ATTACHMENTS} files.`);
 		const attachmentIds: string[] = [];
+		const files: string[][] = [];
 		for (const source of sources) {
-			const uploaded = await uploadCloudSource(client, { orgId: orgId!, sessionId }, source, attachmentLimit!, cloudUploadDeps.sha256);
+			const uploaded = await uploadCloudSource(client, { orgId: orgId!, sessionId }, source, attachmentLimit!, async (bytes) => {
+				const digest = await cloudUploadDeps.sha256(bytes);
+				files.push([source.name, digest]);
+				return digest;
+			});
 			attachmentIds.push(uploaded.id);
 		}
 		// A picked agent takes over first; the message waits for it. One sent
@@ -587,11 +593,10 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		// before the switched session is read, is the new agent's too.
 		const afterSwitch = Boolean(pendingSwitch) || Boolean(agentSwitchRunning) || Boolean(switchedTo);
 		if (pendingSwitch) await startAgentSwitch(pendingSwitch);
-		const files = await attachmentFingerprint(images, resources);
-		await showWhileSending(sources.length || sendWaitsInQueue(latestSnapshot.current ?? undefined) ? undefined : text, undefined, () =>
-			sendMessage(text, attachmentIds, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}), ...(files ? { files } : {}) }));
+		const id = await showWhileSending(text, sources.length > 0 || sendWaitsInQueue(latestSnapshot.current ?? undefined), undefined, () =>
+			sendMessage(text, attachmentIds, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}), ...(files.length ? { files: JSON.stringify(files) } : {}) }));
 		leaseRef.current.sent();
-		return `${Date.now()}`;
+		return id;
 	}, [agentSwitchRunning, attachmentLimit, client, orgId, pendingSwitch, sendMessage, sessionId, showWhileSending, startAgentSwitch, switchedTo]);
 	// Each message from the composer counts once, delivered or not (messagesSent.ts).
 	const send = useCallback(
@@ -626,9 +631,9 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		// A steer with no turn left to join is sent as a message: the new agent's, after a switch.
 		const afterSwitch = Boolean(agentSwitchRunning) || Boolean(switchedTo);
 		return trackMessageSent("chat", async () => {
-			await showWhileSending(text, latestSnapshot.current ? runningCloudTurnId(latestSnapshot.current) : undefined, () => steerTurn(text, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}) }));
+			const id = await showWhileSending(text, false, latestSnapshot.current ? runningCloudTurnId(latestSnapshot.current) : undefined, () => steerTurn(text, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}) }));
 			leaseRef.current.sent();
-			return `${Date.now()}`;
+			return id;
 		});
 	}, [agentSwitchRunning, pendingSwitch, send, showWhileSending, steerTurn, switchedTo]);
 
@@ -1198,7 +1203,6 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 					presence={presence}
 					onDraftChange={lease.noteDraft}
 					onSendStart={noteSendStart}
-					completedRetry={conversation.completedRetry}
 					// Held while the switch stops this interface: the next one takes the message.
 					pending={conversation.sending || mobileInterfaceTransitionIsBusy(transition)}
 					interrupting={conversation.stopping}

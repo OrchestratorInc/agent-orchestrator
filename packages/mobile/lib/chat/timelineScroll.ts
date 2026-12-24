@@ -200,6 +200,8 @@ export type SendAnchor = {
 	 * an earlier send keeps that one's).
 	 */
 	clientMessageId?: string;
+	/** What was sent, to tell its message by in a chat whose messages carry no key (Cloud's). */
+	sentText?: string;
 	/**
 	 * The send closes the keyboard (the send button does). Its room is laid out
 	 * for the keyboard closed, and its move waits for the keyboard to finish.
@@ -228,6 +230,7 @@ export function sentItemId(item: ConversationItem): string | undefined {
  */
 export function matchesSend(item: ConversationItem, anchor: SendAnchor): boolean {
 	if (!isSentItem(item, anchor.after)) return false;
+	if (anchor.sentText !== undefined) return (item.kind === "message" ? item.text : item.detail?.text) === anchor.sentText.trim();
 	const id = sentItemId(item);
 	return !anchor.clientMessageId || id === undefined || id === anchor.clientMessageId;
 }

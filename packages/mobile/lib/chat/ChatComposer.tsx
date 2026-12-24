@@ -81,6 +81,7 @@ import type { DashboardPR } from "../api";
 import { PRChipContent, prChipAccessibilityLabel } from "./PRChip";
 import { decodeResponseDraft, encodeResponseDraft, responseReplyText, responseExcerpts, isChatExcerpt, type ResponseQuote, type ResponseQuoteRequest } from "./responseQuotes";
 import { afterDraftWrites } from "./pendingSend";
+import { forgetUnansweredSend } from "../cloud/unansweredSend";
 import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
 import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
 import { useImagePaste } from "./useImagePaste";
@@ -618,15 +619,16 @@ function Composer({
 		draftTimer.current = setTimeout(() => {
 			const value = encodeResponseDraft(text, quotes, pickedReferences.current);
 			void afterDraftWrites(draftKey, () => value ? AsyncStorage.setItem(draftKey, value) : AsyncStorage.removeItem(draftKey)).catch(() => {});
+			// Cleared by hand: the same words typed later are a new message.
+			if (cloud && !value && !attachments.length && heldSinceSend.current) void forgetUnansweredSend(draftKey);
 		}, 250);
 		return () => { if (draftTimer.current) clearTimeout(draftTimer.current); };
-	}, [draftKey, draftLoaded, text, quotes]);
+	}, [draftKey, draftLoaded, text, quotes, cloud, attachments.length]);
 	useEffect(() => {
 		if (resumedSwitch) keepUltracode.current(resumedSwitch.ultracode);
 	}, [resumedSwitch]);
 	useEffect(() => {
-		// Once the stored draft is in the field: before that it can't be compared, and would come back after.
-		if (!completedRetry || (draftKey && !draftLoaded)) return;
+		if (!completedRetry) return;
 		// A switch delivered by Retry: Ultracode stays as picked for it, as when the send lands at once.
 		if (completedRetry.switchUltracode !== undefined) keepUltracode.current(completedRetry.switchUltracode);
 		if (draftTimer.current) clearTimeout(draftTimer.current);
@@ -647,7 +649,7 @@ function Composer({
 			}
 			await onAcknowledgeSend(completedRetry.id);
 		})().catch((cause) => setLocalError(userFacingError(cause)));
-	}, [completedRetry, draftKey, draftLoaded, onAcknowledgeSend, clearAttachments]);
+	}, [completedRetry, draftKey, onAcknowledgeSend, clearAttachments]);
 	// Discarding an uncertain send from its banner gives its text back to edit,
 	// unless something was typed since.
 	const restoredDiscard = useRef<string | undefined>(undefined);
