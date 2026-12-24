@@ -38,6 +38,8 @@ const (
 	vibeOIDCKeyringService = "ai.mistral.vibe.oidc"
 	vibeOIDCKeyringEntry   = "cli-oidc:v1:tokens"
 	vibeKeyringTimeout     = 3 * time.Second
+
+	secretServiceDefaultCollection = "/org/freedesktop/secrets/aliases/default"
 )
 
 var (
@@ -112,40 +114,52 @@ func vibeKeyringCredentialMethod(ctx context.Context, envVars []string, envFile 
 	}
 	ctx, cancel := context.WithTimeout(ctx, vibeKeyringTimeout)
 	defer cancel()
+	// Vibe's keyring library reads one collection, never the others.
+	collection := vibeSetting(envFile, "KEYRING_PROPERTY_PREFERRED_COLLECTION")
+	if collection == "" {
+		collection = secretServiceDefaultCollection
+	}
 	for _, envVar := range envVars {
 		if ctx.Err() != nil {
 			return "", false
 		}
-		if vibeKeyringFound(ctx, vibeKeyringService, envVar) {
+		if vibeKeyringFound(ctx, collection, vibeKeyringService, envVar) {
 			return domain.AgentAccountMethodAPIKey, true
 		}
 	}
-	switch strings.ToLower(vibeTokenStore(envFile)) {
+	if strings.EqualFold(vibeSetting(envFile, "VIBE_AUTH_MECHANISM"), "api_key") {
+		return "", false
+	}
+	switch strings.ToLower(vibeSetting(envFile, "VIBE_TOKEN_STORE")) {
 	case "", "keyring":
-		if ctx.Err() == nil && vibeKeyringFound(ctx, vibeOIDCKeyringService, vibeOIDCKeyringEntry) {
+		if ctx.Err() == nil && vibeKeyringFound(ctx, collection, vibeOIDCKeyringService, vibeOIDCKeyringEntry) {
 			return domain.AgentAccountMethodAccount, true
 		}
 	}
 	return "", false
 }
 
-func vibeTokenStore(envFile string) string {
-	if value := strings.TrimSpace(os.Getenv("VIBE_TOKEN_STORE")); value != "" {
+// vibeSetting reads name as Vibe does: the process value, then VIBE_HOME/.env.
+func vibeSetting(envFile, name string) string {
+	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
 		return value
 	}
 	data, err := os.ReadFile(envFile)
 	if err != nil {
 		return ""
 	}
-	store := ""
+	setting := ""
 	for _, line := range strings.Split(string(data), "\n") {
-		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
-		key = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(key), "export "))
-		if ok && key == "VIBE_TOKEN_STORE" {
-			store = dotenvValue(value)
+		key, value, ok := strings.Cut(line, "=")
+		fields := strings.Fields(key)
+		if len(fields) == 2 && fields[0] == "export" {
+			fields = fields[1:]
+		}
+		if ok && len(fields) == 1 && fields[0] == name {
+			setting = dotenvValue(value)
 		}
 	}
-	return store
+	return setting
 }
 
 func dotenvValue(raw string) string {
@@ -164,21 +178,15 @@ func dotenvValue(raw string) string {
 	return strings.TrimSpace(raw)
 }
 
-func secretServiceItemExists(ctx context.Context, service, username string) bool {
-	cmd := aoprocess.CommandContext(ctx, "busctl", "--user", "call", "org.freedesktop.secrets", "/org/freedesktop/secrets", "org.freedesktop.Secret.Service", "SearchItems", "a{ss}", "2", "service", service, "username", username) //nolint:gosec // fixed argv; values are package constants or config env var names.
+func secretServiceItemExists(ctx context.Context, collection, service, username string) bool {
+	cmd := aoprocess.CommandContext(ctx, "busctl", "--user", "--", "call", "org.freedesktop.secrets", collection, "org.freedesktop.Secret.Collection", "SearchItems", "a{ss}", "2", "service", service, "username", username) //nolint:gosec // no shell; values are constants, config env var names and Vibe's own collection setting.
 	out, err := cmd.Output()
 	return err == nil && searchItemsReplyHasItems(string(out))
 }
 
 func searchItemsReplyHasItems(out string) bool {
 	fields := strings.Fields(out)
-	if len(fields) < 3 || fields[0] != "aoao" {
-		return false
-	}
-	if fields[1] != "0" {
-		return true
-	}
-	return fields[2] != "0"
+	return len(fields) >= 2 && fields[0] == "ao" && fields[1] != "0"
 }
 
 func vibeAPIKeyEnvVars(configPath string) ([]string, error) {
