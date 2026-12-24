@@ -385,10 +385,10 @@ export function BotSetupStack({ children, ...rest }: { children: ReactNode; "dat
 
 /** The bot's greeting, opening its setup and, once setup is done, its chat: the time, then its face and hello (`plain`: the hello alone, once the onboarding asked its repos). */
 export function BotSetupGreeting({ bot, plain }: { bot: BotView; plain?: boolean }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	return (
 		<>
-			<p className="self-center text-xs tabular-nums text-muted-foreground">{bot.createdAt ? formatDayStamp(bot.createdAt) : null}</p>
+			<p className="self-center text-xs tabular-nums text-muted-foreground">{bot.createdAt ? formatDayStamp(bot.createdAt, undefined, i18n.language) : null}</p>
 			<BotLine bot={bot}>{plain ? t("bots.setup.hello", { name: bot.name }) : t("bots.setup.intro", { name: bot.name })}</BotLine>
 		</>
 	);

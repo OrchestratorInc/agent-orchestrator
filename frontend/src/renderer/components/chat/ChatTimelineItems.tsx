@@ -1684,13 +1684,13 @@ const stampDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "num
 const stampDateWithYear = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 /** The line above a message that opens a new stretch of a chat, in the reader's locale: "Today 4:12 pm", "Yesterday 9:30 am", "Dec 3, 9:30 am". */
-export function formatDayStamp(iso: string, now = new Date()): string {
+export function formatDayStamp(iso: string, now = new Date(), language?: string): string {
 	const parsed = new Date(iso);
 	if (Number.isNaN(parsed.getTime())) return "";
 	const daysAgo = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()).getTime()) / 86_400_000);
 	if (daysAgo < 0 || daysAgo > 1) return (parsed.getFullYear() === now.getFullYear() ? stampDate : stampDateWithYear).format(parsed);
-	const day = dayWords.format(-daysAgo, "day");
-	return `${day.charAt(0).toUpperCase()}${day.slice(1)} ${stampTime.format(parsed)}`;
+	const day = (language ? new Intl.RelativeTimeFormat(language, { numeric: "auto" }) : dayWords).format(-daysAgo, "day");
+	return `${day.charAt(0).toLocaleUpperCase(language)}${day.slice(1)} ${stampTime.format(parsed)}`;
 }
 
 /** The time over a message that opens a new group in a bubbles chat: after a quiet spell, or the first of a day (chatTimeStamps). */
