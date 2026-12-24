@@ -43,7 +43,7 @@ export function OrchestratorLookSettings({ projectId, target, name, look, onSave
 
 	return <>
 		<ProjectSettingsRow label={t("settings.orchestrator.look")}>
-			<BotLookPopover name={name} look={shown} size="sm" onChange={change} />
+			<BotLookPopover name={name} look={shown} size="md" className="-my-1 p-0.5" onChange={change} />
 		</ProjectSettingsRow>
 		{error ? <p role="alert" className="px-(--settings-row-inset) text-xs text-error">{error}</p> : null}
 	</>;
