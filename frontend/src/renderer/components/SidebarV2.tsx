@@ -1619,7 +1619,7 @@ function OrchestratorsSection({
 		(args) => restrictToListBounds({ ...args, containerNodeRect: listRef.current?.getBoundingClientRect() ?? args.containerNodeRect }),
 		[],
 	);
-	const hasStickyRows = listedIds.some((key) => expandedBots.has(key) && Boolean(workersByProject.get(key)?.length));
+	const hasStickyRows = listedIds.some((key) => Boolean(workersByProject.get(key)?.length));
 	// Off while dragging: dnd-kit's transforms would be measured as covered rows.
 	useLayoutEffect(() => {
 		const list = listRef.current;
@@ -2013,7 +2013,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 
 	return (
 		// Its own box, so the next orchestrator pushes a stuck row out.
-		<div className="flex flex-col gap-1.5" data-orchestrator-group="">
+		<div className="flex flex-col [gap:inherit]" data-orchestrator-group="">
 		<ContextMenu
 			onOpenChange={(open) => {
 				setContextMenuOpen(open);
