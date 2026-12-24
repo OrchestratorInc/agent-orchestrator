@@ -85,7 +85,7 @@ func ServeMCP(ctx context.Context, in io.Reader, out io.Writer, publish Publishe
 	if publish == nil {
 		return errors.New("chatrender: a publisher is required")
 	}
-	return mcpserver.ServeRender(ctx, in, out, publisherDaemon{publish: publish}, version, false)
+	return mcpserver.ServeRender(ctx, in, out, publisherDaemon{publish: publish}, version, true, false)
 }
 
 // Asker shows an agent's questions in the chat of session sessionID and waits
@@ -93,12 +93,13 @@ func ServeMCP(ctx context.Context, in io.Reader, out io.Writer, publish Publishe
 // /api/v1/sessions/{sessionId}/conversation/questions does.
 type Asker func(ctx context.Context, sessionID string, req askuser.Request) (askuser.Response, error)
 
-// ServeMCPWithAsk is ServeMCP offering ask_user too, answered by ask.
+// ServeMCPWithAsk is ServeMCP offering ask_user too, answered by ask. A nil
+// publish offers ask_user alone, for a session that keeps no pages.
 func ServeMCPWithAsk(ctx context.Context, in io.Reader, out io.Writer, publish Publisher, ask Asker, version string) error {
-	if publish == nil || ask == nil {
-		return errors.New("chatrender: a publisher and an asker are required")
+	if ask == nil {
+		return errors.New("chatrender: an asker is required")
 	}
-	return mcpserver.ServeRender(ctx, in, out, publisherDaemon{publish: publish, ask: ask}, version, true)
+	return mcpserver.ServeRender(ctx, in, out, publisherDaemon{publish: publish, ask: ask}, version, publish != nil, true)
 }
 
 // publisherDaemon is the daemon API html_render and ask_user call, answered by
@@ -130,7 +131,7 @@ func (d publisherDaemon) PostJSON(ctx context.Context, path string, body, out an
 			return err
 		}
 		resp = answer
-	} else if sessionID, ok := sessionRoute(path, "/renders"); ok {
+	} else if sessionID, ok := sessionRoute(path, "/renders"); ok && d.publish != nil {
 		req, ok := body.(Request)
 		if !ok {
 			return fmt.Errorf("chatrender: unexpected request %T", body)
