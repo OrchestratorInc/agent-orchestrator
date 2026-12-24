@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -63,7 +64,7 @@ func TestClineRestoreProbesRecoveredConversation(t *testing.T) {
 				t.Setenv("HOME", home)
 				t.Setenv("USERPROFILE", home)
 
-				rt := &fakeRuntime{}
+				rt := &fakeRuntime{outputs: []string{"Type a message"}}
 				m, st, ws := newExitedResumeManager(t, rt, cline.New())
 				ws.path = workspace
 				rec := st.sessions["mer-1"]
@@ -91,8 +92,8 @@ func TestClineRestoreProbesRecoveredConversation(t *testing.T) {
 					t.Fatal(err)
 				}
 				launchID := rt.lastCfg.Env["AO_RUNTIME_LAUNCH_ID"]
-				if launchID == "" || !strings.Contains(string(hook), "AO_RUNTIME_LAUNCH_ID='"+launchID+"'") ||
-					!strings.Contains(string(hook), "AO_SESSION_ID='"+string(rec.ID)+"'") {
+				if launchID == "" || !strings.Contains(string(hook), "AO_CLINE_OWNER_LAUNCH_ID='"+launchID+"'") ||
+					!strings.Contains(string(hook), "AO_CLINE_OWNER_SESSION_ID='"+string(rec.ID)+"'") {
 					t.Fatalf("%s hook is not bound to resumed runtime: %s", operation, hook)
 				}
 				wantMode := RestoreModeSavedPrompt
@@ -107,9 +108,26 @@ func TestClineRestoreProbesRecoveredConversation(t *testing.T) {
 					if idFlag < 0 || idFlag+1 >= len(rt.lastCfg.Argv) || rt.lastCfg.Argv[idFlag+1] != recoveredID {
 						t.Fatalf("runtime did not resume recovered ID: %q", rt.lastCfg.Argv)
 					}
+					if !strings.Contains(string(hook), "AO_CLINE_OWNER_NATIVE_ID='"+recoveredID+"'") {
+						t.Fatalf("hook does not name the recovered conversation: %s", hook)
+					}
 					if len(msg.msgs) != 0 {
 						t.Fatalf("native restore replayed the saved prompt: %q", msg.msgs)
 					}
+				}
+				if operation != "restore" {
+					return
+				}
+				rec = st.sessions[rec.ID]
+				rec.IsTerminated = true
+				st.sessions[rec.ID] = rec
+				rt.createErr = errors.New("runtime refused to start")
+				if _, err = m.RestoreWithMode(ctx, rec.ID); !errors.Is(err, rt.createErr) {
+					t.Fatalf("relaunch error = %v", err)
+				}
+				hook, err = os.ReadFile(filepath.Join(workspace, ".clinerules", "hooks", "TaskStart"))
+				if err != nil || !strings.Contains(string(hook), "AO_CLINE_OWNER_LAUNCH_ID='"+launchID+"'") {
+					t.Fatalf("failed %s left the hook on an uncommitted launch (%v): %s", operation, err, hook)
 				}
 			})
 		}

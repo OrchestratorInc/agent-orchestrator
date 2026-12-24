@@ -38,7 +38,7 @@ func buildClineHookDispatcher(t *testing.T) (string, string) {
 	return dir, executable
 }
 
-func TestClineHookWrappersOverrideSharedHubEnvironment(t *testing.T) {
+func TestClineHookWrappersAddOwnerRoute(t *testing.T) {
 	dir, executable := buildClineHookDispatcher(t)
 	for _, shell := range []string{"bash", "powershell"} {
 		t.Run(shell, func(t *testing.T) {
@@ -47,14 +47,14 @@ func TestClineHookWrappersOverrideSharedHubEnvironment(t *testing.T) {
 				t.Skipf("%s unavailable: %v", shell, err)
 			}
 			for _, key := range []string{"AO_SESSION_ID", "AO_RUNTIME_LAUNCH_ID", "AO_DATA_DIR", "AO_RUN_FILE", "AO_REVIEW_SESSION_ID", "AO_REVIEW_WORKER_SESSION_ID"} {
-				t.Setenv(key, "wrong-hub-owner")
+				t.Setenv(key, "inherited")
 			}
 			t.Setenv("CLINE_TEST_PROVIDER_ENV", "provider-env-kept")
 			capturePath := filepath.Join(dir, "capture.json")
 			t.Setenv("CLINE_TEST_CAPTURE", capturePath)
 			for _, sessionID := range []string{"cl-4", "cl-5"} {
 				cfg := ports.WorkspaceHookConfig{
-					SessionID: sessionID, DataDir: dir,
+					SessionID: sessionID, DataDir: dir, NativeSessionID: "native-" + sessionID,
 					Env: map[string]string{"AO_RUNTIME_LAUNCH_ID": "launch-" + sessionID, "AO_RUN_FILE": filepath.Join(dir, "running.json"), "SECRET": "must-not-be-written"},
 				}
 				for _, event := range []string{"session-start", "permission-resolved", "stop"} {
@@ -92,9 +92,10 @@ func TestClineHookWrappersOverrideSharedHubEnvironment(t *testing.T) {
 						t.Fatal(err)
 					}
 					wantEnv := map[string]string{
-						"AO_SESSION_ID": sessionID, "AO_RUNTIME_LAUNCH_ID": "launch-" + sessionID,
-						"AO_DATA_DIR": dir, "AO_RUN_FILE": filepath.Join(dir, "running.json"),
-						"AO_REVIEW_SESSION_ID": "", "AO_REVIEW_WORKER_SESSION_ID": "", "CLINE_TEST_PROVIDER_ENV": "provider-env-kept",
+						envHookOwnerSession: sessionID, envHookOwnerLaunch: "launch-" + sessionID, envHookOwnerNativeID: "native-" + sessionID,
+						envHookOwnerDataDir: dir, envHookOwnerRunFile: filepath.Join(dir, "running.json"),
+						"AO_SESSION_ID": "inherited", "AO_RUNTIME_LAUNCH_ID": "inherited", "AO_DATA_DIR": "inherited", "AO_RUN_FILE": "inherited",
+						"AO_REVIEW_SESSION_ID": "inherited", "AO_REVIEW_WORKER_SESSION_ID": "inherited", "CLINE_TEST_PROVIDER_ENV": "provider-env-kept",
 					}
 					if !reflect.DeepEqual(got.Env, wantEnv) || !reflect.DeepEqual(got.Args, []string{"hooks", "cline", event}) || got.Payload != payload {
 						t.Fatalf("%s/%s wrong callback: %+v", sessionID, event, got)
@@ -105,72 +106,72 @@ func TestClineHookWrappersOverrideSharedHubEnvironment(t *testing.T) {
 	}
 }
 
-func TestClineHookWrappersPreserveReviewerEnvironment(t *testing.T) {
-	dir, executable := buildClineHookDispatcher(t)
-	for _, shell := range []string{"bash", "powershell"} {
-		t.Run(shell, func(t *testing.T) {
-			shellPath, err := exec.LookPath(shell)
+func TestClineHookRoute(t *testing.T) {
+	home := t.TempDir()
+	const rootID = "1792275014518_yyjbm"
+	dir := filepath.Join(home, ".cline", "data", "sessions", rootID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	type inherited struct{ session, owner, review, reviewWorker string }
+	worker, otherWorker := inherited{session: "cl-5"}, inherited{session: "cl-4"}
+	reviewer, borrower := inherited{review: "review-1", reviewWorker: "cl-5"}, inherited{session: "cl-6", owner: "cl-5"}
+	own := MarkSystemPrompt("work", "cl-5")
+	for _, tc := range []struct {
+		name   string
+		env    inherited
+		prompt string
+		native string
+		want   string
+	}{
+		{"worker in its own hub", worker, own, "", "owner"},
+		{"worker in another worker's hub", otherWorker, own, "", "owner"},
+		{"worker in its reviewer's hub", reviewer, own, "", "owner"},
+		{"resumed conversation from before the marker", otherWorker, "work", rootID, "owner"},
+		{"conversation started by hand in the worker's hub", worker, "default prompt", "older", "none"},
+		{"conversation of a session with a longer ID", worker, MarkSystemPrompt("work", "cl-55"), "", "none"},
+		{"reviewer in its own hub", reviewer, MarkReviewerPrompt("review", "cl-5"), "", "inherited"},
+		{"reviewer in the worker's hub", worker, MarkReviewerPrompt("review", "cl-5"), "", "none"},
+		{"conversation started by hand in the reviewer's hub", reviewer, "default prompt", "", "none"},
+		{"borrower in its own hub", borrower, MarkSystemPrompt("help", "cl-6"), "", "inherited"},
+		{"borrower in the worker's hub", worker, MarkSystemPrompt("help", "cl-6"), "", "none"},
+		{"worker in its own process", worker, "", "", "inherited"},
+		{"reviewer in its own process", reviewer, "", "", "inherited"},
+		{"older reviewer in its own process", inherited{review: "review-1"}, "", "", "inherited"},
+		{"borrower in its own process", borrower, "", "", "inherited"},
+		{"other worker in its own process", otherWorker, "", "", "none"},
+		{"reviewer of another worker", inherited{review: "review-2", reviewWorker: "cl-4"}, "", "", "none"},
+		{"no Orchestrator session", inherited{}, "", "", "none"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			metadata := map[string]any{"title": "x"}
+			if tc.prompt != "" {
+				metadata["systemPrompt"] = tc.prompt
+			}
+			data, err := json.Marshal(map[string]any{"session_id": rootID, "metadata": metadata})
 			if err != nil {
-				t.Skipf("%s unavailable: %v", shell, err)
+				t.Fatal(err)
 			}
-			capturePath := filepath.Join(dir, "review-capture.json")
-			t.Setenv("CLINE_TEST_CAPTURE", capturePath)
-			cfg := ports.WorkspaceHookConfig{
-				SessionID: "cl-5", DataDir: dir,
-				Env: map[string]string{"AO_RUNTIME_LAUNCH_ID": "worker-launch", "AO_RUN_FILE": "worker-running.json"},
+			if err := os.WriteFile(filepath.Join(dir, rootID+".json"), data, 0o600); err != nil {
+				t.Fatal(err)
 			}
-			// A current reviewer names its worker. Older reviewer environments
-			// may only name the review; neither may inherit the worker's launch.
-			// A subagent borrowing the folder names its owner and keeps its own route.
-			for _, route := range []struct{ session, review, workerID, owner string }{
-				{review: "review-cl-5", workerID: "cl-5"},
-				{review: "review-cl-5"},
-				{session: "cl-6", owner: "cl-5"},
+			for key, value := range map[string]string{
+				"HOME": home, "USERPROFILE": home, "CLINE_DIR": "", "CLINE_DATA_DIR": "", "CLINE_SESSION_DATA_DIR": "",
+				"AO_SESSION_ID": tc.env.session, ports.EnvWorkspaceOwnerSessionID: tc.env.owner,
+				"AO_REVIEW_SESSION_ID": tc.env.review, "AO_REVIEW_WORKER_SESSION_ID": tc.env.reviewWorker,
+				envHookOwnerSession: "cl-5", envHookOwnerLaunch: "launch-5", envHookOwnerNativeID: tc.native,
 			} {
-				t.Setenv(ports.EnvWorkspaceOwnerSessionID, route.owner)
-				wantEnv := map[string]string{
-					"AO_SESSION_ID": route.session, "AO_REVIEW_SESSION_ID": route.review, "AO_REVIEW_WORKER_SESSION_ID": route.workerID,
-					"AO_RUNTIME_LAUNCH_ID": "review-launch", "AO_DATA_DIR": "review-data-dir", "AO_RUN_FILE": "review-running.json",
-					"CLINE_TEST_PROVIDER_ENV": "provider-env-kept",
-				}
-				for key, value := range wantEnv {
-					t.Setenv(key, value)
-				}
-				for _, event := range []string{"session-start", "permission-resolved", "stop"} {
-					script := renderBashClineHookScript(event, filepath.ToSlash(executable), cfg)
-					scriptPath := filepath.Join(dir, "review-hook")
-					args := []string{filepath.ToSlash(scriptPath)}
-					if shell == "powershell" {
-						script = renderPowerShellClineHookScript(event, executable, cfg)
-						scriptPath += ".ps1"
-						args = []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath}
-					}
-					if err := os.WriteFile(scriptPath, []byte(script), 0o700); err != nil {
-						t.Fatal(err)
-					}
-					payload := `{"sessionContext":{"rootSessionId":"review-native-root"}}`
-					cmd := process.CommandContext(t.Context(), shellPath, args...)
-					cmd.Stdin = strings.NewReader(payload)
-					out, err := cmd.CombinedOutput()
-					if err != nil || strings.TrimSpace(string(out)) != `{"cancel": false}` {
-						t.Fatalf("%s continuation: %v\n%s", event, err, out)
-					}
-					data, err := os.ReadFile(capturePath)
-					if err != nil {
-						t.Fatal(err)
-					}
-					var got struct {
-						Args    []string
-						Env     map[string]string
-						Payload string
-					}
-					if err := json.Unmarshal(data, &got); err != nil {
-						t.Fatal(err)
-					}
-					if !reflect.DeepEqual(got.Env, wantEnv) || !reflect.DeepEqual(got.Args, []string{"hooks", "cline", event}) || got.Payload != payload {
-						t.Fatalf("%s (%+v) lost its own routing: %+v", event, route, got)
-					}
-				}
+				t.Setenv(key, value)
+			}
+			route, ok := HookRoute([]byte(`{"sessionContext":{"rootSessionId":"` + rootID + `"}}`))
+			got := "none"
+			if ok && route == nil {
+				got = "inherited"
+			} else if ok && route["AO_SESSION_ID"] == "cl-5" && route["AO_RUNTIME_LAUNCH_ID"] == "launch-5" && route["AO_REVIEW_SESSION_ID"] == "" {
+				got = "owner"
+			}
+			if got != tc.want {
+				t.Fatalf("route = %q (%v), want %q", got, route, tc.want)
 			}
 		})
 	}

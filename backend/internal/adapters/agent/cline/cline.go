@@ -8,11 +8,10 @@
 // attachments stay readable and Cline's startup command parser is bypassed.
 //
 // AO-managed sessions prefer native session identity from Cline hooks (the
-// workspace-local `.clinerules/hooks/` executable scripts AO installs). Interactive
-// hooks carry root session IDs. Wrappers bind worker callbacks to the installed
-// worker's launch while preserving inherited routing for its reviewer. A shared
-// hub can still supply indistinguishable worker/reviewer environments within
-// one worktree; workspace wrappers cannot resolve that attribution (#7478).
+// workspace-local `.clinerules/hooks/` executable scripts AO installs). A shared
+// hub runs every conversation's hooks with the environment of whoever started
+// the hub, so each launch puts its session in the system prompt, which the hub
+// saves with the conversation, and HookRoute reads it back (#7478).
 // Restore retains worktree-scoped history recovery for missing hook identities
 // and identities misattributed by older wrappers.
 package cline
@@ -40,6 +39,7 @@ type Plugin struct {
 	agentbase.Base
 	binaryMu       sync.Mutex
 	resolvedBinary string
+	resumedIDs     sync.Map // session ID to the native ID its restore command names
 }
 
 // New returns a ready-to-register Cline adapter.
@@ -95,8 +95,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	appendModelFlag(&cmd, cfg.Config)
 
 	if cfg.SystemPrompt != "" {
-		cmd = append(cmd, "-s", cfg.SystemPrompt)
+		cmd = append(cmd, "-s", MarkSystemPrompt(cfg.SystemPrompt, cfg.SessionID))
 	}
+	p.resumedIDs.Delete(cfg.SessionID)
 
 	return cmd, nil
 }
@@ -183,9 +184,10 @@ func (p *Plugin) GetRestoreCommandWithSessionID(ctx context.Context, cfg ports.R
 	appendApprovalFlags(&cmd, cfg.Permissions)
 	appendModelFlag(&cmd, cfg.Config)
 	if cfg.SystemPrompt != "" {
-		cmd = append(cmd, "-s", cfg.SystemPrompt)
+		cmd = append(cmd, "-s", MarkSystemPrompt(cfg.SystemPrompt, cfg.Session.ID))
 	}
 	cmd = append(cmd, "--id", agentSessionID)
+	p.resumedIDs.Store(cfg.Session.ID, agentSessionID)
 	return cmd, agentSessionID, true, nil
 }
 

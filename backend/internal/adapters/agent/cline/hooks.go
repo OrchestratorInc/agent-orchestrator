@@ -106,11 +106,15 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		return errors.Errorf("cline.GetAgentHooks: resolve Orchestrator executable: %w", err)
 	}
 
-	// A subagent in its parent's folder keeps the parent's scripts: they
-	// recognize a borrower by its environment.
+	// A subagent in its parent's folder keeps the parent's scripts: HookRoute
+	// recognizes a borrower.
 	owner := cfg.Env[ports.EnvWorkspaceOwnerSessionID]
 	if owner != "" {
 		cfg.SessionID = owner
+	}
+
+	if resumed, ok := p.resumedIDs.Load(cfg.SessionID); ok {
+		cfg.NativeSessionID, _ = resumed.(string)
 	}
 
 	hooksDir := clineHooksDir(cfg.WorkspacePath)
@@ -165,9 +169,14 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 }
 
 // PrepareRuntimeLaunch refreshes workspace hooks after AO assigns the new
-// runtime launch ID. Worker callbacks use the workspace's route; reviewers of
-// that worker retain their inherited review route and launch generation.
+// runtime launch ID.
 func (p *Plugin) PrepareRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
+	return p.GetAgentHooks(ctx, cfg)
+}
+
+// RevertRuntimeLaunch points the hooks back at the launch a failed relaunch
+// was meant to replace.
+func (p *Plugin) RevertRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
 	return p.GetAgentHooks(ctx, cfg)
 }
 
@@ -275,17 +284,15 @@ func renderClineHookScript(subcommand, executable string, cfg ports.WorkspaceHoo
 	return renderBashClineHookScript(subcommand, executable, cfg)
 }
 
+// The scripts only add the folder owner's route: HookRoute decides whether it
+// applies. Never pin provider credentials or project env.
 func clineHookEnvironment(cfg ports.WorkspaceHookConfig) map[string]string {
-	// These are worker defaults, applied only when the inherited environment
-	// does not identify this worker's reviewer. Never pin provider credentials
-	// or project env. An explicitly different worker's reviewer route is cleared.
 	return map[string]string{
-		"AO_SESSION_ID":               cfg.SessionID,
-		"AO_RUNTIME_LAUNCH_ID":        cfg.Env["AO_RUNTIME_LAUNCH_ID"],
-		"AO_DATA_DIR":                 cfg.DataDir,
-		"AO_RUN_FILE":                 cfg.Env["AO_RUN_FILE"],
-		"AO_REVIEW_SESSION_ID":        "",
-		"AO_REVIEW_WORKER_SESSION_ID": "",
+		envHookOwnerSession:  cfg.SessionID,
+		envHookOwnerLaunch:   cfg.Env["AO_RUNTIME_LAUNCH_ID"],
+		envHookOwnerDataDir:  cfg.DataDir,
+		envHookOwnerRunFile:  cfg.Env["AO_RUN_FILE"],
+		envHookOwnerNativeID: cfg.NativeSessionID,
 	}
 }
 
@@ -293,26 +300,19 @@ func renderBashClineHookScript(subcommand, executable string, cfg ports.Workspac
 	var b strings.Builder
 	b.WriteString("#!/usr/bin/env bash\n")
 	b.WriteString(clineHookMarker + "\n")
-	command := "'" + strings.ReplaceAll(executable, "'", `'"'"'`) + "' " + clineHookArgumentsPrefix + subcommand + " || true\n"
-	// The reviewer shares this worktree's scripts but owns a different launch.
-	// Older reviewers may omit the worker id; retain their review route too.
-	b.WriteString("if [[ \"${" + ports.EnvWorkspaceOwnerSessionID + ":-}\" = '" + strings.ReplaceAll(cfg.SessionID, "'", `'"'"'`) + "' ]] ||\n")
-	b.WriteString("   { [[ \"${AO_REVIEW_SESSION_ID:-}\" =~ [^[:space:]] ]] &&\n")
-	b.WriteString("   { [[ -z \"${AO_REVIEW_WORKER_SESSION_ID:-}\" ]] || [[ \"${AO_REVIEW_WORKER_SESSION_ID}\" = '" + strings.ReplaceAll(cfg.SessionID, "'", `'"'"'`) + "' ]]; }; }; then\n")
-	b.WriteString("  " + command)
-	b.WriteString("else\n")
 	env := clineHookEnvironment(cfg)
 	for _, key := range slices.Sorted(maps.Keys(env)) {
-		b.WriteString(key + "='" + strings.ReplaceAll(env[key], "'", `'"'"'`) + "' ")
+		b.WriteString(key + "=" + quoteBash(env[key]) + " ")
 	}
 	// Forward stdin to the AO dispatcher; ignore its exit code so a missing/old
 	// `ao` binary can never block Cline's own execution.
-	b.WriteString(command)
-	b.WriteString("fi\n")
+	b.WriteString(quoteBash(executable) + " " + clineHookArgumentsPrefix + subcommand + " || true\n")
 	// Cline requires a JSON result on stdout; never block the agent.
 	b.WriteString(`echo '{"cancel": false}'` + "\n")
 	return b.String()
 }
+
+func quoteBash(value string) string { return "'" + strings.ReplaceAll(value, "'", `'"'"'`) + "'" }
 
 func renderPowerShellClineHookScript(subcommand, executable string, cfg ports.WorkspaceHookConfig) string {
 	var b strings.Builder
@@ -333,12 +333,10 @@ func renderPowerShellClineHookScript(subcommand, executable string, cfg ports.Wo
 	b.WriteString("  $psi.UseShellExecute = $false\n")
 	b.WriteString("  $psi.CreateNoWindow = $true\n")
 	b.WriteString("  $psi.RedirectStandardInput = $true\n")
-	b.WriteString("  if ($env:" + ports.EnvWorkspaceOwnerSessionID + " -cne " + quotePowerShell(cfg.SessionID) + " -and ([string]::IsNullOrWhiteSpace($env:AO_REVIEW_SESSION_ID) -or (-not [string]::IsNullOrEmpty($env:AO_REVIEW_WORKER_SESSION_ID) -and $env:AO_REVIEW_WORKER_SESSION_ID -cne " + quotePowerShell(cfg.SessionID) + "))) {\n")
 	env := clineHookEnvironment(cfg)
 	for _, key := range slices.Sorted(maps.Keys(env)) {
-		b.WriteString("    $psi.EnvironmentVariables['" + key + "'] = " + quotePowerShell(env[key]) + "\n")
+		b.WriteString("  $psi.EnvironmentVariables['" + key + "'] = " + quotePowerShell(env[key]) + "\n")
 	}
-	b.WriteString("  }\n")
 	b.WriteString("  $p = [System.Diagnostics.Process]::Start($psi)\n")
 	b.WriteString("  if ([Console]::IsInputRedirected) { [Console]::OpenStandardInput().CopyTo($p.StandardInput.BaseStream) }\n")
 	b.WriteString("  $p.StandardInput.Close()\n")

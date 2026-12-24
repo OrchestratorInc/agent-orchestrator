@@ -14,7 +14,8 @@ func main() {
 		panic(err)
 	}
 	env := map[string]string{}
-	for _, key := range []string{"AO_SESSION_ID", "AO_RUNTIME_LAUNCH_ID", "AO_DATA_DIR", "AO_RUN_FILE", "AO_REVIEW_SESSION_ID", "AO_REVIEW_WORKER_SESSION_ID", "CLINE_TEST_PROVIDER_ENV"} {
+	for _, key := range []string{"AO_SESSION_ID", "AO_RUNTIME_LAUNCH_ID", "AO_DATA_DIR", "AO_RUN_FILE", "AO_REVIEW_SESSION_ID", "AO_REVIEW_WORKER_SESSION_ID", "CLINE_TEST_PROVIDER_ENV",
+		"AO_CLINE_OWNER_SESSION_ID", "AO_CLINE_OWNER_LAUNCH_ID", "AO_CLINE_OWNER_DATA_DIR", "AO_CLINE_OWNER_RUN_FILE", "AO_CLINE_OWNER_NATIVE_ID"} {
 		env[key] = os.Getenv(key)
 	}
 	data, err := json.Marshal(struct {

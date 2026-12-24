@@ -5437,6 +5437,12 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 			return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ports.ErrAgentAuthRequired)
 		}
 	}
+	launchCommitted := false
+	defer func() {
+		if !launchCommitted {
+			m.revertRuntimeLaunch(ctx, agent, rec, launchPath, env)
+		}
+	}()
 	if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, systemPromptFile, agentConfig, env, restoredWorkspaceContext(rec, forceFresh), false); err != nil {
 		return RestoreResult{}, relaunchFailed("agent hooks", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 	}
@@ -5659,6 +5665,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		m.cleanupSystemPromptDir(rec.ID)
 		return RestoreResult{}, relaunchFailed("record launch", errors.Errorf("%s %s: completed: %w", operation, rec.ID, err))
 	}
+	launchCommitted = true
 	if initialization != nil {
 		if err := m.initializeNativeRestore(ctx, rec, handle, launchID, initialization); err != nil {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
@@ -9546,6 +9553,12 @@ type runtimeLaunchPreparer interface {
 	PrepareRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHookConfig) error
 }
 
+// runtimeLaunchReverter is an optional Agent capability for undoing
+// PrepareRuntimeLaunch when a relaunch fails before its generation commits.
+type runtimeLaunchReverter interface {
+	RevertRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHookConfig) error
+}
+
 // workspaceCleaner is an optional Agent capability for durable agent-side state
 // that should be released only after AO has actually removed the workspace.
 type workspaceCleaner interface {
@@ -9628,6 +9641,22 @@ func (m *Manager) prepareRuntimeLaunch(ctx context.Context, agent ports.Agent, i
 	}
 	restore.apply(&cfg)
 	return preparer.PrepareRuntimeLaunch(ctx, cfg)
+}
+
+func (m *Manager) revertRuntimeLaunch(ctx context.Context, agent ports.Agent, rec domain.SessionRecord, workspacePath string, env map[string]string) {
+	reverter, ok := agent.(runtimeLaunchReverter)
+	if !ok {
+		return
+	}
+	previous := maps.Clone(env)
+	previous[EnvRuntimeLaunchID] = rec.Metadata.RuntimeLaunchID
+	cfg := ports.WorkspaceHookConfig{SessionID: string(rec.ID), WorkspacePath: workspacePath, DataDir: m.dataDir, Env: previous}
+	restoredWorkspaceContext(rec, false).apply(&cfg)
+	revertCtx, cancel := spawnRollbackContext(ctx)
+	defer cancel()
+	if err := reverter.RevertRuntimeLaunch(revertCtx, cfg); err != nil {
+		m.logger.Warn("relaunch rollback: failed to restore agent hooks", "sessionID", rec.ID, "error", err)
+	}
 }
 
 func (m *Manager) cleanupPreparedAgentWorkspace(ctx context.Context, agent ports.Agent, id domain.SessionID, workspacePath string, env map[string]string) {

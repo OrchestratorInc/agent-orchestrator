@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cline"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
@@ -1461,6 +1462,43 @@ func TestHooksClineReportsDurableRootSession(t *testing.T) {
 	}
 	if req.AgentSessionID != "1792275014518_yyjbm" {
 		t.Fatalf("reported native ID = %q", req.AgentSessionID)
+	}
+
+	home := t.TempDir()
+	saved := filepath.Join(home, ".cline", "data", "sessions", "root-1", "root-1.json")
+	if err := os.MkdirAll(filepath.Dir(saved), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range map[string]string{
+		"HOME": home, "USERPROFILE": home, "CLINE_DIR": "", "CLINE_DATA_DIR": "", "CLINE_SESSION_DATA_DIR": "",
+		"AO_RUNTIME_LAUNCH_ID": "launch-7", "AO_CLINE_OWNER_SESSION_ID": "ao-8", "AO_CLINE_OWNER_LAUNCH_ID": "launch-8",
+		"AO_CLINE_OWNER_DATA_DIR": os.Getenv("AO_DATA_DIR"), "AO_CLINE_OWNER_RUN_FILE": os.Getenv("AO_RUN_FILE"),
+		"AO_REVIEW_SESSION_ID": "", "AO_REVIEW_WORKER_SESSION_ID": "",
+	} {
+		t.Setenv(key, value)
+	}
+	for _, tc := range []struct{ prompt, want string }{
+		{cline.MarkSystemPrompt("work", "ao-8"), "/api/v1/sessions/ao-8/activity"},
+		{"started by hand", ""},
+	} {
+		t.Setenv("AO_SESSION_ID", "ao-7")
+		data, err := json.Marshal(map[string]any{"metadata": map[string]string{"systemPrompt": tc.prompt}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(saved, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		capture.path, capture.body = "", ""
+		if _, _, err := executeCLI(t, Deps{
+			In:           strings.NewReader(`{"sessionContext":{"rootSessionId":"root-1"}}`),
+			ProcessAlive: func(int) bool { return true },
+		}, "hooks", "cline", "session-start"); err != nil {
+			t.Fatal(err)
+		}
+		if capture.path != tc.want || (tc.want != "" && !strings.Contains(capture.body, `"launch-8"`)) {
+			t.Fatalf("%q reported to %q: %s", tc.prompt, capture.path, capture.body)
+		}
 	}
 }
 

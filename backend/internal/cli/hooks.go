@@ -933,6 +933,22 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 		// when the command is running outside an AO-managed session.
 		_, _ = fmt.Fprintln(c.deps.Out, "{}")
 	}
+	if activitydispatch.RoutesHooks(agent) {
+		payload, err := c.readHookPayload(ctx)
+		if err != nil {
+			c.reportHookFailure(agent, event, os.Getenv("AO_SESSION_ID"), fmt.Errorf("read stdin: %w", err))
+		}
+		route, ok := activitydispatch.RouteHook(payload)
+		if !ok {
+			return nil
+		}
+		for key, value := range route {
+			if err := os.Setenv(key, value); err != nil {
+				return nil
+			}
+		}
+		c.deps.In = bytes.NewReader(payload)
+	}
 	reviewSessionID := strings.TrimSpace(os.Getenv("AO_REVIEW_SESSION_ID"))
 	if reviewSessionID != "" {
 		if !sessionIDPattern.MatchString(reviewSessionID) {
