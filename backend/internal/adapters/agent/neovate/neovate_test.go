@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -280,4 +282,47 @@ func TestRestoreRejectsSavedApprovalsBroaderThanRequestedMode(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPluginKeepsRequestLogsPrivate(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("needs node and POSIX permissions")
+	}
+	workspace, project := t.TempDir(), filepath.Join(t.TempDir(), "project")
+	if err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: workspace, SessionID: "ao-session"}); err != nil {
+		t.Fatal(err)
+	}
+	script := `const {default: plugin} = await import(process.argv[1]);
+const context = {cwd: process.argv[2], argvConfig: {}, config: {model: 'ao/test'}, paths: {globalProjectDir: process.argv[3], getSessionLogPath: id => process.argv[3] + '/' + id + '.jsonl'}};
+plugin.userPrompt.call(context, 'task', {sessionId: 'native'});`
+	submit := func() {
+		t.Helper()
+		out, err := exec.Command(node, "--input-type=module", "-e", script, pluginPath(workspace, "ao-session"), workspace, project).CombinedOutput()
+		if err != nil {
+			t.Fatalf("userPrompt: %v\n%s", err, out)
+		}
+	}
+	requests := filepath.Join(project, "requests")
+	assertPrivate := func() {
+		t.Helper()
+		info, err := os.Stat(requests)
+		if err != nil || info.Mode().Perm() != 0o700 {
+			t.Fatalf("request log directory = %v, %v, want mode 700", info, err)
+		}
+	}
+	submit()
+	assertPrivate()
+	if err := os.Chmod(requests, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	submit()
+	assertPrivate()
+	if err := os.Remove(requests); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(requests, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	submit()
 }

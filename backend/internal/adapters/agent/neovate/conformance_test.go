@@ -31,7 +31,7 @@ type conformanceRequest struct {
 	} `json:"messages"`
 }
 
-// TestReleasedNeovateTUIConformance runs only in the dedicated remote workflow.
+// TestReleasedNeovateTUIConformance needs AO_NEOVATE_BINARY; no CI workflow sets it.
 // It drives the released TUI through a PTY against a local, credential-free model.
 func TestReleasedNeovateTUIConformance(t *testing.T) {
 	binary := os.Getenv("AO_NEOVATE_BINARY")
@@ -52,6 +52,7 @@ func TestReleasedNeovateTUIConformance(t *testing.T) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		assertPrivateRequestLogs(t, home)
 		select {
 		case requests <- request:
 		default:
@@ -120,6 +121,11 @@ func TestReleasedNeovateTUIConformance(t *testing.T) {
 	}
 	first.stop()
 
+	for _, dir := range requestLogDirs(t, home) {
+		if err := os.Chmod(dir, 0o775); err != nil {
+			t.Fatal(err)
+		}
+	}
 	install("AO_HIDDEN_RESTORED")
 	argv, ok, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{Session: ports.SessionRef{ID: "ao-session", WorkspacePath: workspace, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: marker.NativeID}}, Prompt: "AO_RESTORE_FOLLOWUP", Config: ports.AgentConfig{Model: "ao/test"}})
 	if err != nil || !ok {
@@ -229,6 +235,33 @@ func TestReleasedNeovateTUIConformance(t *testing.T) {
 			default:
 			}
 		})
+	}
+}
+
+func requestLogDirs(t *testing.T, home string) []string {
+	t.Helper()
+	dirs, err := filepath.Glob(filepath.Join(home, ".neovate", "projects", "*", "requests"))
+	if err != nil {
+		t.Error(err)
+	}
+	return dirs
+}
+
+func assertPrivateRequestLogs(t *testing.T, home string) {
+	t.Helper()
+	dirs := requestLogDirs(t, home)
+	if len(dirs) != 1 {
+		t.Errorf("request log directories = %v, want one", dirs)
+		return
+	}
+	info, err := os.Stat(dirs[0])
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	logs, err := filepath.Glob(filepath.Join(dirs[0], "*.jsonl"))
+	if err != nil || len(logs) == 0 || info.Mode().Perm() != 0o700 {
+		t.Errorf("request logs = %v (%v) in a %o directory, want logs in a 700 directory", logs, err, info.Mode().Perm())
 	}
 }
 

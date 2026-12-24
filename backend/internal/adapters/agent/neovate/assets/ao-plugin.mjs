@@ -57,6 +57,16 @@ function report(event, nativeID, extra = {}) {
   } catch { /* Reporting must not break provider work. */ }
 }
 
+function protectRequestLogs({paths}) {
+  if (process.platform === 'win32') return;
+  try {
+    const dir = path.join(paths.globalProjectDir, 'requests');
+    fs.mkdirSync(paths.globalProjectDir, {recursive: true});
+    fs.mkdirSync(dir, {recursive: true, mode: 0o700});
+    fs.chmodSync(dir, 0o700);
+  } catch { /* Log privacy must not break provider work. */ }
+}
+
 // The native userPrompt hook precedes context construction and JSONL append.
 // Its next provider-resolution hook occurs after the user row is durable.
 // Confirm that row before reporting semantic acceptance or binding its ID.
@@ -96,6 +106,7 @@ export default {
   },
   userPrompt(prompt, {sessionId}) {
     if (path.resolve(this.cwd) !== config.workspace) return prompt;
+    protectRequestLogs(this);
     if (!mainID) mainID = sessionId;
     if (sessionId !== mainID) return prompt;
     checkRestore(this, !initialAccepted);
