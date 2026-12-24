@@ -9141,6 +9141,7 @@ export interface components {
             name?: null | string;
             projectId?: null | string;
             remoteUrl: string;
+            workspaceRemoteUrls?: string[];
         };
         CloseSessionDeviceRequest: {
             /**
@@ -10039,6 +10040,8 @@ export interface components {
             refusal?: components["schemas"]["ControllersMoveRefusal"];
         };
         ControllersMoveTargetsResponse: {
+            /** @description Every repoKey was taken into account. */
+            repositories?: boolean;
             targets: components["schemas"]["ControllersMoveTargetView"][];
         };
         ControllersMoveTranscriptInfo: {
@@ -11927,6 +11930,7 @@ export interface components {
         };
         MoveChange: {
             path: string;
+            repository?: string;
             /** @enum {string} */
             status: "added" | "modified" | "deleted";
             untracked?: boolean;
@@ -11941,6 +11945,7 @@ export interface components {
         };
         MoveExportRequest: {
             moveId: string;
+            repositories?: boolean;
             sourceLabel?: string;
         };
         MoveExportResponse: {
@@ -11978,12 +11983,24 @@ export interface components {
             permissions?: string;
             pullRequests?: string[];
             repoKey: string;
+            repositories?: components["schemas"]["MoveRepository"][];
             requestedOutput?: string;
             sourceLabel: string;
             sourceSessionId: string;
             terminateOnPrMerge: boolean;
             tip: string;
             wip: boolean;
+        };
+        MovePreviewRepository: {
+            /** @description The move pushes its branch. One with nothing its origin lacks goes by its commit alone. */
+            changed: boolean;
+            defaultBranch?: string;
+            /** @description The folder the session has it in. */
+            directory: string;
+            main?: boolean;
+            /** @description Lower-case github.com/<owner>/<name>. */
+            repoKey: string;
+            url: string;
         };
         MovePreviewResponse: {
             /** @description The session's artifact files, which stay on this computer. Absent when they cannot be read. */
@@ -11992,9 +12009,19 @@ export interface components {
             changes: components["schemas"]["MoveChange"][];
             /** @description The repository's default branch: the project's configured one, else origin's. Absent when neither is known. */
             defaultBranch?: string;
+            /** @description Every repository the move carries, the main one first, for a session of several. */
+            repositories?: components["schemas"]["MovePreviewRepository"][];
             transcript: components["schemas"]["ControllersMoveTranscriptInfo"];
             /** @description Secret environment files (.env, .env.<name>, not .env.example) with changes the move leaves out. They stay on this computer and never reach origin or Orchestrator Cloud. */
             withheld?: string[];
+        };
+        MoveRepository: {
+            directory: string;
+            main?: boolean;
+            repoKey: string;
+            tip?: string;
+            url: string;
+            wip?: boolean;
         };
         MoveRequest: {
             /** Format: date-time */
@@ -37719,7 +37746,10 @@ export interface operations {
     };
     previewSessionMove: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description True when the caller carries every repository of the session. Without it a session of several is refused with MOVE_UNSUPPORTED_PROJECT. */
+                repositories?: boolean;
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */
@@ -42476,8 +42506,8 @@ export interface operations {
     listSessionMoveTargets: {
         parameters: {
             query: {
-                /** @description The repository's key, lower-case github.com/<owner>/<name>. */
-                repoKey: string;
+                /** @description The repository's key, lower-case github.com/<owner>/<name>; repeated for a session of several, which lists the workspace projects with exactly those. */
+                repoKey: string[];
                 /** @description The branch the session continues on. */
                 branch: string;
             };
