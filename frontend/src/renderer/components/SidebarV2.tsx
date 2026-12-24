@@ -2071,17 +2071,20 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		{expanded && workers?.length ? (
 			<WorkerLabelContext.Provider value>
 			<SessionRowDisplayContext.Provider value={compactWorkerDisplay}>
-				<SidebarMenuSub className={cn(FLAT_LIST_CLASS, "-mt-1.5 pl-8", dragging && "invisible")}>
-					{workers.map((entry) => (
-						<ListSessionRow
-							active={entry === activeWorker}
-							entry={entry}
-							key={entry.key}
-							onKilled={(session) => { if (session.id === activeSessionId) openBotView(); }}
-							onOpenEntry={onOpenEntry}
-						/>
-					))}
-				</SidebarMenuSub>
+				<div className={cn("sidebar-tree -mt-1.5", dragging && "invisible")} data-orchestrator-workers="">
+					<SidebarMenuSub className={FLAT_LIST_CLASS}>
+						{workers.map((entry) => (
+							<ListSessionRow
+								active={entry === activeWorker}
+								entry={entry}
+								key={entry.key}
+								onKilled={(session) => { if (session.id === activeSessionId) openBotView(); }}
+								onOpenEntry={onOpenEntry}
+								tree
+							/>
+						))}
+					</SidebarMenuSub>
+				</div>
 			</SessionRowDisplayContext.Provider>
 			</WorkerLabelContext.Provider>
 		) : null}
@@ -2484,11 +2487,13 @@ const ListSessionRow = memo(function ListSessionRow({
 	active,
 	onOpenEntry,
 	onKilled,
+	tree = false,
 }: {
 	entry: SidebarListEntry;
 	active: boolean;
 	onOpenEntry: (entry: SidebarListEntry) => void;
 	onKilled: (session: WorkspaceSession) => void;
+	tree?: boolean;
 }) {
 	const open = useCallback(() => onOpenEntry(entry), [entry, onOpenEntry]);
 	return (
@@ -2500,6 +2505,7 @@ const ListSessionRow = memo(function ListSessionRow({
 			onKilled={onKilled}
 			onOpen={open}
 			session={entry.session}
+			tree={tree}
 		/>
 	);
 });
