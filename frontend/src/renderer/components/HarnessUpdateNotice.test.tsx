@@ -847,8 +847,8 @@ describe("harness updates while sessions run", () => {
 	});
 
 	it("still asks for an update Chat needs when it was dismissed before or automatic updates cannot run it", async () => {
-		localStorage.setItem("ao.harness-update-dismissals.v1", JSON.stringify([JSON.stringify(["local", "claude-code", "2.1.292"])]));
-		advisories["claude-code"] = { ...claudeAdvisory, chatMinimumVersion: "2.1.327" };
+		localStorage.setItem("ao.harness-update-dismissals.v1", JSON.stringify([JSON.stringify(["local", "claude-code", "2.1.330"])]));
+		advisories["claude-code"] = { ...claudeAdvisory, latestVersion: "2.1.330", chatMinimumVersion: "2.1.327" };
 		const dismissedBefore = mountNotice();
 		expect(await screen.findByText("Chat needs Claude Code v2.1.327 or newer. Update to use Chat.")).toBeInTheDocument();
 		dismissedBefore.unmount();

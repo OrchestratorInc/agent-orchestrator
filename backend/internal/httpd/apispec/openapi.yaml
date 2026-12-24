@@ -26046,7 +26046,7 @@ components:
           type: string
         chatMinimumVersion:
           description: Oldest release that runs Chat, set only when the installed
-            one is older.
+            one is older and the latest one is new enough.
           type: string
         checkedAt:
           format: date-time
