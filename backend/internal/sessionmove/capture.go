@@ -255,22 +255,17 @@ func untrackedPaths(ctx context.Context, wt string) (map[string]bool, error) {
 // refuseOperation stops a capture in the middle of a merge, rebase,
 // cherry-pick or revert: the capture would keep one parent and drop that state.
 func refuseOperation(ctx context.Context, wt string) error {
-	names := []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"}
-	args := make([]string, 0, 1+2*len(names))
-	args = append(args, "rev-parse")
-	for _, n := range names {
-		args = append(args, "--git-path", n)
-	}
-	out, err := runGit(ctx, wt, nil, nil, args...)
-	if err != nil {
-		return err
-	}
-	for i, p := range strings.Split(strings.TrimSpace(out), "\n") {
+	for _, name := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"} {
+		out, err := runGit(ctx, wt, nil, nil, "rev-parse", "--git-path", name)
+		if err != nil {
+			return err
+		}
+		p := strings.TrimSuffix(out, "\n")
 		if !filepath.IsAbs(p) {
 			p = filepath.Join(wt, p)
 		}
 		if _, err := os.Stat(p); err == nil {
-			return errors.Errorf("%w: %s exists", ErrOperationInProgress, names[i])
+			return errors.Errorf("%w: %s exists", ErrOperationInProgress, name)
 		}
 	}
 	return nil

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -264,6 +266,35 @@ func TestCaptureInLinkedWorktree(t *testing.T) {
 	}
 	if _, err := CaptureWorktree(t.Context(), CaptureOptions{Worktree: session}); err != nil {
 		t.Fatalf("session blocked by the main checkout's merge: %v", err)
+	}
+}
+
+// The part of the path before the newline exists in one case and not in the other.
+func TestCaptureWithNewlineInGitDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows file names cannot contain a newline")
+	}
+	for _, name := range []string{"\nmeta", "git\nmeta"} {
+		t.Run(strconv.Quote(name), func(t *testing.T) {
+			f := newFixture(t)
+			parent := filepath.Join(f.tmp, "metadata")
+			if err := os.Mkdir(parent, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			g(t, f.src, "init", "-q", "--separate-git-dir", filepath.Join(parent, name))
+			if _, err := CaptureWorktree(t.Context(), CaptureOptions{Worktree: f.src}); err != nil {
+				t.Fatalf("clean worktree: %v", err)
+			}
+			g(t, f.src, "switch", "-q", "-c", "other", "main")
+			writeFile(t, filepath.Join(f.src, "other.txt"), "other\n", 0o644)
+			g(t, f.src, "add", "other.txt")
+			g(t, f.src, "commit", "-q", "-m", "other")
+			g(t, f.src, "switch", "-q", "feat/x")
+			g(t, f.src, "merge", "-q", "--no-commit", "other")
+			if _, err := CaptureWorktree(t.Context(), CaptureOptions{Worktree: f.src}); !errors.Is(err, ErrOperationInProgress) {
+				t.Fatalf("merge in progress: err = %v, want ErrOperationInProgress", err)
+			}
+		})
 	}
 }
 
