@@ -142,6 +142,13 @@ func TestRestoredReviewerModelFollowsNativeConversation(t *testing.T) {
 		t.Fatalf("new-session update accepted = %v, err = %v", ok, err)
 	}
 	assertModel("")
+	if err := s.UpsertReview(ctx, review); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.UpdateReviewAgentSessionID(ctx, review.ID, ""); err != nil || !ok {
+		t.Fatalf("clear native session accepted = %v, err = %v", ok, err)
+	}
+	assertModel("")
 }
 
 func TestCreateAndActivateReviewConversationBranchClaimsReview(t *testing.T) {

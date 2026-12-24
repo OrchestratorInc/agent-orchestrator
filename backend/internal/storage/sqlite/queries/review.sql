@@ -76,7 +76,7 @@ UPDATE review SET reviewer_handle_id = '', updated_at = CURRENT_TIMESTAMP WHERE 
 -- name: UpdateReviewAgentSessionID :execrows
 UPDATE review SET agent_session_id = sqlc.arg(agent_session_id),
     restored_reviewer_model = CASE WHEN agent_session_id = sqlc.arg(agent_session_id) THEN restored_reviewer_model ELSE '' END,
-    updated_at = CURRENT_TIMESTAMP WHERE id = ?;
+    updated_at = CURRENT_TIMESTAMP WHERE id = sqlc.arg(id);
 
 -- name: UpdateReviewActivity :execrows
 UPDATE review SET

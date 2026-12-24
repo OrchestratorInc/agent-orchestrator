@@ -1677,9 +1677,9 @@ func (q *Queries) UpdateReviewActivity(ctx context.Context, arg UpdateReviewActi
 }
 
 const updateReviewAgentSessionID = `-- name: UpdateReviewAgentSessionID :execrows
-UPDATE review SET agent_session_id = ?2,
-    restored_reviewer_model = CASE WHEN agent_session_id = ?2 THEN restored_reviewer_model ELSE '' END,
-    updated_at = CURRENT_TIMESTAMP WHERE id = ?
+UPDATE review SET agent_session_id = ?1,
+    restored_reviewer_model = CASE WHEN agent_session_id = ?1 THEN restored_reviewer_model ELSE '' END,
+    updated_at = CURRENT_TIMESTAMP WHERE id = ?2
 `
 
 type UpdateReviewAgentSessionIDParams struct {
