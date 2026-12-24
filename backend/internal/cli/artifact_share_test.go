@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -526,5 +527,68 @@ func TestArtifactShareOnAHostedDaemonNeedsNoLogin(t *testing.T) {
 		if !slices.Contains(calls, want) {
 			t.Fatalf("calls = %q, want %s", calls, want)
 		}
+	}
+}
+
+func TestCloudOnlyCommandsNeedAHostedDaemon(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "w1")
+	poll := repoRequestPoll
+	repoRequestPoll = 0
+	t.Cleanup(func() { repoRequestPoll = poll })
+	commands := [][]string{{"secrets"}, {"skills", "list"}, {"skills", "fetch", "review"}, {"skills", "save", "my-skill"},
+		{"repo-request", "o/r", "--wait"}, {"worker", "pause", "child-1"}}
+	for _, args := range commands {
+		if _, _, err := executeCLI(t, Deps{}, args...); err == nil || !strings.Contains(err.Error(), "works only in an Orchestrator Cloud session") {
+			t.Fatalf("%v outside Cloud: %v", args, err)
+		}
+	}
+
+	var mu sync.Mutex
+	var calls []string
+	bodies := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		bodies[r.Method+" "+r.URL.Path] = string(raw)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/sessions/w1/secrets":
+			_, _ = w.Write([]byte(`{"secrets":[{"name":"GH","mode":"proxy","placeholder":"ao-secret-GH","use":"base URL http://relay/GH/api.github.com"}],"note":"A proxy secret's value never reaches this machine."}`))
+		case "GET /api/v1/sessions/w1/personal-skills":
+			_, _ = w.Write([]byte(`{"skills":[{"folder":"review","preload":true,"description":"Reviews\n  code"}]}`))
+		case "POST /api/v1/sessions/w1/personal-skills/review/fetch":
+			_, _ = w.Write([]byte(`{"path":"/home/u/.claude/skills/review"}`))
+		case "POST /api/v1/sessions/w1/personal-skills":
+			_, _ = w.Write([]byte(`{"name":"My skill","files":2,"folder":"my-skill"}`))
+		case "POST /api/v1/sessions/w1/repo-requests":
+			_, _ = w.Write([]byte(`{"id":"rr1","repository":"o/r","status":"pending","message":"asked"}`))
+		case "GET /api/v1/sessions/w1/repo-requests/rr1":
+			_, _ = w.Write([]byte(`{"id":"rr1","repository":"o/r","status":"approved","message":"Checked out o/r at /w/r"}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	if err := runfile.Write(cfg.runFile, runfile.Info{PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), Hosted: true}); err != nil {
+		t.Fatal(err)
+	}
+	wants := []string{"GH    proxy  ao-secret-GH  base URL http://relay/GH/api.github.com", "review  yes        Reviews code",
+		"/home/u/.claude/skills/review", `saved My skill (2 files) to your skill library as "my-skill"`,
+		"Waiting for the project's owner to decide on o/r...\nChecked out o/r at /w/r", "worker child-1 pausing"}
+	for i, args := range commands {
+		if out, _, err := executeCLI(t, Deps{}, args...); err != nil || !strings.Contains(out, wants[i]) {
+			t.Fatalf("%v: %q (%v), want %q", args, out, err, wants[i])
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Contains(calls, "POST /api/v1/sessions/child-1/pause") || !slices.Contains(calls, "GET /api/v1/sessions/w1/repo-requests/rr1") {
+		t.Fatalf("calls = %q", calls)
+	}
+	if got := bodies["POST /api/v1/sessions/w1/personal-skills"]; !strings.Contains(got, `"folder":""`) || !strings.Contains(got, `"dir":"/`) {
+		t.Fatalf("save body = %s, want an absolute dir", got)
 	}
 }
