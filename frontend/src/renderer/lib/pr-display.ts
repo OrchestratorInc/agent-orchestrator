@@ -29,7 +29,8 @@ export {
 	prSummaryBlockReason,
 };
 export type { PRBlockReason, PRReviewer };
-import type { PRState, PullRequestFacts, SessionBranchState, WorkspaceSession } from "../types/workspace";
+import { LOCAL_HOST } from "./hosts";
+import { isOrchestratorSession, type PRState, type PullRequestFacts, type SessionBranchState, type WorkspaceSession } from "../types/workspace";
 import { appI18n, type PluralMessageKey } from "../i18n";
 import type {
 	PRCardPresentation,
@@ -130,20 +131,8 @@ function mergeReasons(pr: SessionPRSummary): string[] {
 	return pr.mergeability.reasons ?? [];
 }
 
-/**
- * Canonical identity key for deduplication. Reuses the URL normalization
- * from `prURL` (which normalizes GitHub issues→pull, strips query/fragment,
- * and handles GitLab MR paths). When the URL is absent or unrecognized
- * (e.g. API URLs), falls back to `number:${number}` so the enriched summary
- * still matches the session fact.
- */
-function canonicalKey(url: string, number: number): string {
-	return canonicalPRUrl(url) || `number:${number}`;
-}
-
-/** The key that tells two observations of one pull request apart from others. */
 export function prDisplayKey(pr: { url: string; number: number }): string {
-	return canonicalKey(pr.url, pr.number);
+	return canonicalPRUrl(pr.url) || `number:${pr.number}`;
 }
 
 /**
@@ -180,6 +169,43 @@ function latestByUrl<T extends Pick<PullRequestFacts, "url" | "number" | "state"
 	return latest;
 }
 
+type SessionPR = { session: WorkspaceSession; pr: PullRequestFacts | SessionPRSummary };
+
+export function sessionPRLookup(current?: WorkspaceSession, sessions: readonly WorkspaceSession[] = [], summaries?: SessionPRSummary[]) {
+	const prs = current ? sessionPRDisplaySummaries(current, summaries).filter((pr) => pr.url) : [];
+	const byUrl = new Map<string, SessionPR[]>();
+	function add(session: WorkspaceSession, items: Iterable<SessionPR["pr"]>) {
+		for (const pr of items) {
+			const url = ("htmlUrl" in pr && pr.htmlUrl) || pr.url;
+			const key = canonicalPRUrl(url) ?? url;
+			if (!key || (key.startsWith("https://github.com/") && !key.endsWith(`/pull/${pr.number}`))) continue;
+			const candidates = byUrl.get(key) ?? [];
+			candidates.push({ session, pr });
+			byUrl.set(key, candidates);
+			if (url !== pr.url && pr.url) byUrl.set(pr.url, candidates);
+		}
+	}
+	if (current) {
+		// An orchestrator lists its project’s PRs, including its workers’ PRs.
+		const aggregate = isOrchestratorSession(current);
+		if (!aggregate) add(current, prs);
+		for (const session of sessions) {
+			if (session.id === current.id || isOrchestratorSession(session) || !session.prs?.length) continue;
+			if (session.cloud?.orgId !== current.cloud?.orgId || (session.hostId ?? LOCAL_HOST) !== (current.hostId ?? LOCAL_HOST)) continue;
+			add(session, session.prs.length === 1 ? session.prs : latestByUrl(session.prs).values());
+		}
+		if (aggregate) add(current, prs);
+	}
+	function findPR(url: string, preferred?: string) {
+		const candidates = byUrl.get(canonicalPRUrl(url) ?? url);
+		const owner = candidates?.find(({ session }) => session.id === preferred) ?? candidates?.[0];
+		if (!owner) return;
+		const { session, pr } = owner;
+		return { session, pr: "headSha" in pr ? pr : sessionPRFactToSummary(session, pr) };
+	}
+	return { prs, findPR };
+}
+
 // Workspace updates and the detailed SCM read arrive independently. Keep
 // the details, but don't undo a newer state or display its old timestamp.
 function withLatestFacts(summary: SessionPRSummary, fact: PullRequestFacts): SessionPRSummary {
@@ -212,7 +238,7 @@ export function sessionPRDisplaySummaries(
 	summaries: SessionPRSummary[] = [],
 ): SessionPRSummary[] {
 	const byUrl = latestByUrl(summaries);
-	for (const [key, fact] of latestByUrl(session.prs)) {
+	for (const [key, fact] of latestByUrl(session.prs ?? [])) {
 		const summary = byUrl.get(key);
 		byUrl.set(key, summary ? withLatestFacts(summary, fact) : sessionPRFactToSummary(session, fact));
 	}
