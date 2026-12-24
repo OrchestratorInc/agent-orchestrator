@@ -101,7 +101,7 @@ func openImportConfig(path string) (*os.File, error) {
 		return nil, err
 	}
 	defer func() { _ = dir.Close() }()
-	return dir.Open(filepath.Base(path))
+	return openImportSourceFile(dir, filepath.Base(path))
 }
 
 func importOrganization(env map[string]string) (string, error) {
