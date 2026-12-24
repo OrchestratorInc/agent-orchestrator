@@ -625,7 +625,8 @@ function Composer({
 		if (resumedSwitch) keepUltracode.current(resumedSwitch.ultracode);
 	}, [resumedSwitch]);
 	useEffect(() => {
-		if (!completedRetry) return;
+		// Once the stored draft is in the field: before that it can't be compared, and would come back after.
+		if (!completedRetry || (draftKey && !draftLoaded)) return;
 		// A switch delivered by Retry: Ultracode stays as picked for it, as when the send lands at once.
 		if (completedRetry.switchUltracode !== undefined) keepUltracode.current(completedRetry.switchUltracode);
 		if (draftTimer.current) clearTimeout(draftTimer.current);
@@ -646,7 +647,7 @@ function Composer({
 			}
 			await onAcknowledgeSend(completedRetry.id);
 		})().catch((cause) => setLocalError(userFacingError(cause)));
-	}, [completedRetry, draftKey, onAcknowledgeSend, clearAttachments]);
+	}, [completedRetry, draftKey, draftLoaded, onAcknowledgeSend, clearAttachments]);
 	// Discarding an uncertain send from its banner gives its text back to edit,
 	// unless something was typed since.
 	const restoredDiscard = useRef<string | undefined>(undefined);

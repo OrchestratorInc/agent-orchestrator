@@ -17,6 +17,7 @@ import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
 import { ALREADY_DELIVERED, DELETE_UNCONFIRMED, nextQueuedSteerDeadline, QUEUED_STEER_STALE_MS, queuedDeleteOutcome, queuedDeleteRefusal, queuedSteerOutcome, queuedSteerRefusal, STEER_UNCONFIRMED } from "./queuedMessages";
 import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
 import { cloudTurnSettings, withSessionEffort } from "./turnEffort";
+import { answerLost, keepUnansweredSend, readUnansweredSend, sendUntilAnswered, showsSend, type UnansweredSend } from "./unansweredSend";
 import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEvent, CloudSession, CloudSessionChatSettings, CloudSessionLive } from "./types";
 
 // Chat events arrive over the session's event stream as they are committed.
@@ -93,6 +94,8 @@ export type CloudSendOptions = {
 	 * mode, approvals) don't go with it, as on the desktop.
 	 */
 	afterSwitch?: boolean;
+	/** Which files go with it (attachmentFingerprint), so a retry with the same ones is the same message. */
+	files?: string;
 };
 
 /**
@@ -213,6 +216,9 @@ export type CloudConversation = {
 	planAvailable: boolean;
 	sending: boolean;
 	stopping: boolean;
+	/** A send that failed and arrived after all: the composer drops the draft it gave back. */
+	completedRetry?: { id: string; draftText: string };
+	acknowledgeSend(id: string): Promise<void>;
 	/**
 	 * Appends a message. While a turn runs it waits behind it: the control plane
 	 * keeps the session's messages in order, as the composer's "Send after this" says.
@@ -731,12 +737,55 @@ export function useCloudConversation(input: {
 	}, [chatKey, holdsConversation, loadOlder, readBackReady]);
 	const snapshot = readingBack ? null : conversation;
 
+	// A message or steer goes again by itself when its answer is lost, as a
+	// paired chat's does, until the chat closes (see unansweredSend.ts).
+	const [unanswered, setUnanswered] = useState<UnansweredSend>();
+	const [completedRetry, setCompletedRetry] = useState<{ id: string; draftText: string }>();
+	useEffect(() => {
+		let current = true;
+		setUnanswered(undefined);
+		setCompletedRetry(undefined);
+		void readUnansweredSend(sessionId).then((saved) => { if (current) setUnanswered(saved); });
+		return () => { current = false; };
+	}, [sessionId]);
+	// The newest message Cloud answered for, which the events held here may not show yet.
+	const answeredThrough = useRef(0);
+	useEffect(() => { answeredThrough.current = 0; }, [sessionId]);
+	const post = useCallback(async (text: string, files: string | undefined, request: (id: string) => Promise<{ event: unknown }>) => {
+		const { signal } = checkoutAbort.current;
+		const held = await readUnansweredSend(sessionId);
+		const sent = held && held.text === text && held.files === files ? held
+			: { id: client.newKey(), text, ...(files ? { files } : {}), after: Math.max(answeredThrough.current, eventsRef.current.at(-1)?.sequence ?? 0) };
+		setUnanswered(undefined);
+		await keepUnansweredSend(sessionId, sent);
+		try {
+			const answer = await sendUntilAnswered(() => request(sent.id), () => showsSend(eventsRef.current, sent), signal);
+			if (!signal.aborted) answeredThrough.current = Math.max(answeredThrough.current, (answer?.event as CloudClientEvent | undefined)?.sequence ?? 0);
+		} catch (cause) {
+			if (!answerLost(cause)) await keepUnansweredSend(sessionId, undefined);
+			else if (!signal.aborted) setUnanswered(sent);
+			throw cause;
+		}
+		await keepUnansweredSend(sessionId, undefined);
+	}, [client, sessionId]);
+	// It had arrived after all: the composer drops the draft it gave back, so
+	// that isn't sent a second time.
+	useEffect(() => {
+		if (!unanswered || !showsSend(events, unanswered)) return;
+		setUnanswered(undefined);
+		void keepUnansweredSend(sessionId, undefined);
+		setCompletedRetry({ id: unanswered.id, draftText: unanswered.text });
+	}, [events, sessionId, unanswered]);
+	const acknowledgeSend = useCallback(async (id: string) => {
+		setCompletedRetry((current) => current?.id === id ? undefined : current);
+	}, []);
+
 	const send = useCallback(async (text: string, attachmentIds: readonly string[] = [], sendOptions: CloudSendOptions = {}) => {
 		const body = text.trim();
 		if (!orgId || !session || (!body && !attachmentIds.length)) return;
 		setSending(true);
 		try {
-			await client.sendMessage(orgId, sessionId, {
+			const message = {
 				text: body,
 				...(attachmentIds.length ? { attachmentIds: [...attachmentIds] } : {}),
 				// The model and effort the composer shows, so a woken worker does not run its own.
@@ -745,7 +794,8 @@ export function useCloudConversation(input: {
 				...(settings.plan && !sendOptions.afterSwitch ? { mode: "read-only" as const } : {}),
 				...(settings.approvalMode && !sendOptions.afterSwitch ? { approvalMode: settings.approvalMode } : {}),
 				...(sendOptions.composerEpoch !== undefined ? { composerEpoch: sendOptions.composerEpoch } : {}),
-			});
+			};
+			await post(body, sendOptions.files, (id) => client.sendMessage(orgId, sessionId, message, id));
 			await loadEvents();
 		} catch (cause) {
 			// A message to a paused session wakes it, so it meets the same plan
@@ -755,7 +805,7 @@ export function useCloudConversation(input: {
 		} finally {
 			setSending(false);
 		}
-	}, [client, loadEvents, models, orgId, session, sessionId, settings, snapshot]);
+	}, [client, loadEvents, models, orgId, post, session, sessionId, settings]);
 
 	const steer = useCallback(async (text: string, sendOptions: CloudSendOptions = {}) => {
 		const body = text.trim();
@@ -765,12 +815,12 @@ export function useCloudConversation(input: {
 		if (!running || !snapshot?.capabilities?.includes("steer")) return send(body, [], sendOptions);
 		setSending(true);
 		try {
-			await client.steerTurn(orgId, sessionId, running, body, undefined, sendOptions.composerEpoch);
+			await post(body, undefined, (id) => client.steerTurn(orgId, sessionId, running, body, id, sendOptions.composerEpoch));
 			await loadEvents();
 		} finally {
 			setSending(false);
 		}
-	}, [client, loadEvents, orgId, send, sessionId, snapshot]);
+	}, [client, loadEvents, orgId, post, send, sessionId, snapshot]);
 
 	const stop = useCallback(async () => {
 		const running = snapshot ? runningCloudTurnId(snapshot) : undefined;
@@ -974,6 +1024,8 @@ export function useCloudConversation(input: {
 		planAvailable: harness === "claude-code" && modes.includes("plan"),
 		sending,
 		stopping,
+		completedRetry,
+		acknowledgeSend,
 		send,
 		steer,
 		stop,

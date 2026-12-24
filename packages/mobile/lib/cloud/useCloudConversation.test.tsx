@@ -1,5 +1,6 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LOST_SEND_RESEND_WINDOW_MS } from "../chat/pendingSend";
 import { forgetCloudAccountCaches } from "./accountCaches";
 import type { ConversationSnapshot } from "../chat/types";
 import { NOT_REPORTED, turnSettingsRows } from "../chat/turnSettingsModel";
@@ -53,6 +54,7 @@ const range = (from: number, to: number) => Array.from({ length: to - from + 1 }
 const page = (events: CloudClientEvent[], extra: Partial<CloudChatEventsPage> = {}): CloudChatEventsPage => ({ events, hasMore: false, nextAfter: events.at(-1)?.sequence ?? 0, ...extra });
 
 type Query = { after?: number; before?: number; since?: string; limit?: number };
+let keys = 0;
 /** A control plane holding events 1–450 that reads back. */
 function cloud(newest = 450) {
 	const listChatEvents = vi.fn(async (_org: string, _session: string, query: Query): Promise<CloudChatEventsPage> => {
@@ -63,6 +65,7 @@ function cloud(newest = 450) {
 	});
 	return {
 		baseUrl: "https://cloud",
+		newKey: () => `key-${++keys}`,
 		listChatEvents,
 		getSession: vi.fn(async () => ({ session: SESSION })),
 		touchPresence: vi.fn(async () => undefined),
@@ -554,7 +557,7 @@ describe("a shared session's owner-set settings", () => {
 			expect(effort?.choices.map((choice) => choice.value).sort(), stage).toEqual(models.map((item) => item.id));
 			expect(chat.session?.currentModel).toBe(model);
 			await act(async () => { await chat.send(stage); });
-			expect(client.sendMessage).toHaveBeenCalledWith("org", "s1", { text: stage });
+			expect(client.sendMessage).toHaveBeenCalledWith("org", "s1", { text: stage }, expect.any(String));
 		}
 		await act(async () => { await chat.chooseSettings({ model }); });
 		await act(async () => { await chat.chooseSettings({ ...chat.snapshot!.settings, approvalMode: "auto" }); });
@@ -1130,5 +1133,74 @@ describe("queued messages", () => {
 		await act(async () => { await chat.cancelQueuedTurn("later"); });
 		expect(queuedIds()).toEqual([]);
 		expect(chat.snapshot!.items.some((item) => item.kind === "message" && item.text === "Use staging")).toBe(false);
+	});
+});
+
+describe("a message whose answer is lost", () => {
+	const lost = () => new CloudError("Couldn't reach Orchestrator Cloud.", { status: 0 });
+	const setup = async () => {
+		const saved = new Map<string, string>();
+		storage.getItem = async (key) => saved.get(key) ?? null;
+		storage.setItem = async (key, value) => { saved.set(key, value); };
+		storage.removeItem = async (key) => { saved.delete(key); };
+		const sendMessage = vi.fn(async (_org: string, _session: string, _input: object, _id: string) => ({ event: {} }));
+		const client = Object.assign(cloud(), { sendMessage });
+		await open(client);
+		await settle();
+		vi.useFakeTimers();
+		return { client, sendMessage, ids: () => sendMessage.mock.calls.map((call) => call[3]) };
+	};
+	/** Sends and lets every resend run; the failure, or undefined once sent. */
+	const send = async (text: string) => {
+		let failure: unknown;
+		await act(async () => {
+			const sent = chat.send(text).catch((cause: unknown) => { failure = cause; });
+			await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_WINDOW_MS);
+			await sent;
+		});
+		return failure;
+	};
+
+	it("goes again as the same message until it is answered", async () => {
+		const { sendMessage, ids } = await setup();
+		sendMessage.mockRejectedValueOnce(lost()).mockRejectedValueOnce(new CloudError("Bad gateway", { status: 502 }));
+		expect(await send("fix it")).toBeUndefined();
+		expect(ids()).toHaveLength(3);
+		expect(new Set(sendMessage.mock.calls.map((call) => JSON.stringify(call))).size).toBe(1);
+		// Answered: the same words again are a new message.
+		await send("fix it");
+		expect(ids()[3]).not.toBe(ids()[0]);
+	});
+
+	it("keeps its id for a later try, even after the app was closed, and gives other text its own", async () => {
+		const { client, sendMessage, ids } = await setup();
+		sendMessage.mockImplementation(async () => { throw lost(); });
+		expect(await send("fix it")).toMatchObject({ status: 0 });
+		vi.useRealTimers();
+		close();
+		await open(client);
+		await settle();
+		vi.useFakeTimers();
+		// The first one had arrived, with other settings: Cloud refuses its id for this one.
+		const before = ids().length;
+		sendMessage.mockImplementation(async () => { throw new CloudError("Used", { status: 409, code: "IDEMPOTENCY_CONFLICT" }); });
+		expect(await send("fix it")).toBeUndefined();
+		expect(ids().slice(before)).toEqual([ids()[0]]);
+		sendMessage.mockImplementation(async () => { throw new CloudError("Archived", { status: 409, code: "SESSION_TERMINATED" }); });
+		expect(await send("other")).toMatchObject({ code: "SESSION_TERMINATED" });
+		expect(ids()).toHaveLength(before + 2);
+		expect(ids().at(-1)).not.toBe(ids()[0]);
+	});
+
+	it("is settled by the chat showing it, so its draft is not sent twice", async () => {
+		const { sendMessage, ids } = await setup();
+		sendMessage.mockImplementation(async () => { throw lost(); });
+		await send("fix it");
+		expect(chat.completedRetry).toBeUndefined();
+		await act(async () => { streams.onEvents?.([{ ...event(451), type: "chat.user_message", payload: { turnId: "t10", text: "fix it" } }]); });
+		expect(chat.completedRetry).toEqual({ id: ids()[0], draftText: "fix it" });
+		sendMessage.mockImplementation(async () => ({ event: {} }));
+		await send("fix it");
+		expect(ids().at(-1)).not.toBe(ids()[0]);
 	});
 });
