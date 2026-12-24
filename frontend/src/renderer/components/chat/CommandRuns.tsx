@@ -183,6 +183,7 @@ export function commandOutputMessage(run: CloudCpCommandRun, intro: string, cut:
 	return [
 		intro,
 		block(run.command, "sh"),
+		...(run.message ? [block(run.message)] : []),
 		...(shown ? [...(run.outputTruncated || shown.length < output.length ? [cut] : []), block(shown)] : []),
 	].join("\n\n");
 }
