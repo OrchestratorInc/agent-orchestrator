@@ -892,7 +892,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const [resetContext, setResetContext] = useState(() => Boolean(draftScope && readChatSessionDraft(draftScope).composer.resetContext));
 	const [trigger, setTrigger] = useState<ComposerTrigger>();
 	/**
-	 * The trigger position the user dismissed with Escape. Held so the menu stays
+	 * The trigger position the user dismissed with Escape or an outside press. Held so the menu stays
 	 * shut for the completion they rejected, while a new `/` or `@` still opens one.
 	 */
 	const [dismissedKey, setDismissedKey] = useState<string | null>(null);
@@ -1743,6 +1743,20 @@ export const ChatComposer = memo(function ChatComposer({
 	const skillsNote = (skillsLoading || skillsFailed) && trigger?.kind === "skill" && trigger.key !== dismissedKey;
 	const filesNote = filePathsLoading && trigger?.kind === "file" && trigger.key !== dismissedKey;
 	const menuShown = menuOpen || skillsNote || filesNote;
+	const dismissTrigger = useCallback((key: string | null) => {
+		dismissedKeyRef.current = key;
+		setDismissedKey(key);
+	}, []);
+	const shownTriggerKey = menuShown ? trigger?.key : undefined;
+	useEffect(() => {
+		if (shownTriggerKey === undefined) return;
+		const onPointerDown = (event: PointerEvent) => {
+			if (event.target instanceof Node && formRef.current?.contains(event.target)) return;
+			dismissTrigger(shownTriggerKey);
+		};
+		document.addEventListener("pointerdown", onPointerDown, true);
+		return () => document.removeEventListener("pointerdown", onPointerDown, true);
+	}, [dismissTrigger, shownTriggerKey]);
 	const markSlashPick = useTelemetrySurface("slash_menu", Boolean(menuShown && trigger?.kind === "skill"), { choice: true });
 	const markMentionPick = useTelemetrySurface("mention_menu", Boolean(menuShown && trigger?.kind === "file"), { choice: true });
 	useTelemetrySurface("composer");
@@ -3829,8 +3843,7 @@ export const ChatComposer = memo(function ChatComposer({
 			if (event.key === "Escape") {
 				event.preventDefault();
 				event.stopPropagation();
-				dismissedKeyRef.current = liveTrigger?.key ?? null;
-				setDismissedKey(dismissedKeyRef.current);
+				dismissTrigger(liveTrigger?.key ?? null);
 				return;
 			}
 		}
@@ -3838,8 +3851,7 @@ export const ChatComposer = memo(function ChatComposer({
 		if (event.key === "Escape" && liveTrigger && (((skillsLoading || skillsFailed) && liveTrigger.kind === "skill") || (filePathsLoading && liveTrigger.kind === "file")) && liveTrigger.key !== dismissedKeyRef.current) {
 			event.preventDefault();
 			event.stopPropagation();
-			dismissedKeyRef.current = liveTrigger.key;
-			setDismissedKey(dismissedKeyRef.current);
+			dismissTrigger(liveTrigger.key);
 			return;
 		}
 
