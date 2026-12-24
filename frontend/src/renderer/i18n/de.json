@@ -636,6 +636,8 @@
 	"agentSwitch.agents": "Agenten",
 	"agentSwitch.notInstalled": "Nicht installiert",
 	"agentSwitch.notSignedIn": "Nicht angemeldet",
+	"agentSwitch.notConnected": "Nicht verbunden",
+	"agentSwitch.orchestratorUnsupported": "Kann keinen Orchestrator ausführen",
 	"agentSwitch.chatUnavailable": "Chat nicht eingerichtet",
 	"agentSwitch.agentWithReason": "{{agent}} · {{reason}}",
 	"agentSwitch.model": "Modell",

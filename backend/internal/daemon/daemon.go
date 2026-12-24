@@ -2412,7 +2412,7 @@ func (d reportSemanticDelivery) Interrupt(ctx context.Context, id domain.Session
 	if d.chat == nil {
 		return reportsvc.ErrReportDeliveryModeUnsupported
 	}
-	err = d.chat.Interrupt(ctx, id)
+	err = d.chat.InterruptPreservingQueue(ctx, id)
 	if errors.Is(err, chatsvc.ErrNoActiveTurn) {
 		return nil
 	}

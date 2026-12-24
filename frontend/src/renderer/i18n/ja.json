@@ -636,6 +636,8 @@
 	"agentSwitch.agents": "エージェント",
 	"agentSwitch.notInstalled": "未インストール",
 	"agentSwitch.notSignedIn": "未サインイン",
+	"agentSwitch.notConnected": "未接続",
+	"agentSwitch.orchestratorUnsupported": "オーケストレーターを実行できません",
 	"agentSwitch.chatUnavailable": "チャット未設定",
 	"agentSwitch.agentWithReason": "{{agent}} · {{reason}}",
 	"agentSwitch.model": "モデル",
