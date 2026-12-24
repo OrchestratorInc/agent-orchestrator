@@ -5216,11 +5216,11 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	}
 }
 
-/* A bubble arriving in a bubbles chat fades in and scales from 0.96 where it
-   will sit, from the corner nearest its sender: the bot's top left, the
-   user's top right. It does not rise: the view's own glide to the end (shared
-   with every chat) brings it into sight, and a rise on top of that read as two
-   motions at once. */
+/* The user's bubble arriving in a bubbles chat fades in and scales from 0.96
+   where it will sit, from its top right. It does not rise: the view's own glide
+   to the end brings it into sight, and a rise on top of that read as two
+   motions at once. A reply only fades in: it takes the working row's line and
+   streams downward from there, so a scale would move its edges as it grows. */
 @keyframes chat-bubble-in {
 	from {
 		opacity: 0;
@@ -5229,8 +5229,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 }
 
 .chat-reply-enter {
-	transform-origin: 0 0;
-	animation: chat-bubble-in var(--duration-moderate) var(--ease-out) both;
+	animation: chat-bot-row-in var(--duration-moderate) var(--ease-out) both;
 }
 
 [data-bubble-turn] .chat-human-message-enter {
