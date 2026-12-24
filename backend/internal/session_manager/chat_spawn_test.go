@@ -229,7 +229,7 @@ func (l *recordingLauncher) StartChat(ctx context.Context, cfg ChatStart) (ChatS
 	return started, nil
 }
 
-func (l *recordingLauncher) StartChatTurn(_ context.Context, _ domain.SessionID, text string) (string, error) {
+func (l *recordingLauncher) StartChatTurn(_ context.Context, _ domain.SessionID, text string, _ domain.SessionID) (string, error) {
 	l.turns = append(l.turns, text)
 	return "turn-1", l.turnErr
 }
@@ -2274,7 +2274,7 @@ type deadlineConsumingChatLauncher struct {
 	cancel context.CancelFunc
 }
 
-func (l *deadlineConsumingChatLauncher) StartChatTurn(_ context.Context, _ domain.SessionID, text string) (string, error) {
+func (l *deadlineConsumingChatLauncher) StartChatTurn(_ context.Context, _ domain.SessionID, text string, _ domain.SessionID) (string, error) {
 	l.turns = append(l.turns, text)
 	l.cancel()
 	return "", context.DeadlineExceeded

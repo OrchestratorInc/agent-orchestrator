@@ -17,12 +17,13 @@ import type { Options } from "react-markdown";
 import { getSessionRowMarker } from "../../lib/session-presentation";
 import { isSessionLink, remarkPlainReferences } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
-import { isSteer, type BatchedDelivery, type ConversationItem } from "../../types/conversation";
+import { isSteer, type BatchedDelivery, type ConversationItem, type ConversationMessage } from "../../types/conversation";
 import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
 import { ChatFileIcon } from "./ChatFileIcon";
 import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "./ChatMarkdown";
 import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, withoutBotContext } from "./ChatTimelineItems";
 import { ConversationContentItems } from "./ConversationContentItems";
+import { markdownPreviewLines } from "./AsideMarker";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
 import { BotMascot } from "../bots/BotMascot";
 import { useProjectOrchestratorBot } from "../projectbots/ProjectBotsSidebar";
@@ -779,21 +780,148 @@ export function FromAgent({ item, queued, children }: { item: ConversationItem; 
 	const href = sessionHref({ sessionId: update.sessionId, projectId: update.projectId ?? session.workspaceId });
 	const row = (
 		<SenderRow avatar={<SenderAvatar provider={session.provider} />} createdAt={update.createdAt} body={update.body}>
-			{href ? (
-				<SessionLabelLink href={href} className={cn(SENDER_NAME, "decoration-foreground/40 underline-offset-2 hover:underline")}>
-					{name}
-				</SessionLabelLink>
-			) : null}
+			{href ? <SenderLink href={href} name={name} /> : null}
 		</SenderRow>
 	);
 	return session.kind === "orchestrator" && workspace.identity && href ? (
-		<OrchestratorSender workspace={workspace} href={href} update={update}>{row}</OrchestratorSender>
+		<OrchestratorSender workspace={workspace} href={href} createdAt={update.createdAt} fallback={row}>
+			<Folded watch={update.body}>
+				<AgentProse text={update.body} />
+			</Folded>
+		</OrchestratorSender>
 	) : row;
 }
 
-function OrchestratorSender({ workspace, href, update, children }: { workspace: WorkspaceSummary; href: string; update: WorkerUpdate; children: ReactNode }) {
+/** This chat's own title and the session that spawned it, for drawing its opening brief ({@link OpeningBrief}). */
+export interface OpeningBriefSource {
+	title?: string;
+	parentSessionId?: string;
+	/** A brief stored before AO named its sender: the chat's first user message, when the whole history is loaded. */
+	unattributedId?: string;
+}
+
+export const OpeningBriefContext = createContext<OpeningBriefSource | null>(null);
+
+export function useOpeningBriefSource(session: WorkspaceSession | undefined, title: string | undefined, items: readonly ConversationItem[], hasOlder: boolean): OpeningBriefSource {
+	const parentSessionId = session?.parentSessionId;
+	const unattributedId = useMemo(() => {
+		if (!parentSessionId || hasOlder) return undefined;
+		const first = items.find((item) => item.kind === "message" && item.role === "user");
+		return first?.kind === "message" && first.origin === "human" && !first.senderSessionId ? first.id : undefined;
+	}, [parentSessionId, hasOlder, items]);
+	const ownTitle = title?.trim() && title.trim() !== session?.id ? title.trim() : undefined;
+	return useMemo(() => ({ title: ownTitle, parentSessionId, unattributedId }), [ownTitle, parentSessionId, unattributedId]);
+}
+
+/** Whether a user message is the brief another session opened this chat with, rather than the user's own words. */
+export function isOpeningBrief(message: ConversationMessage, source: OpeningBriefSource | null): boolean {
+	return Boolean(message.senderSessionId?.trim()) || message.id === source?.unattributedId;
+}
+
+/**
+ * The brief an agent started this session with (an orchestrator's `ao spawn`),
+ * drawn as that agent's message, as {@link FromAgent} draws what it sends later:
+ * its bot's mascot and name, or its avatar and name. Under it, the task's title
+ * and the brief's first line, the whole brief one click away. A sender the
+ * session list cannot find keeps `children`, the user's bubble.
+ */
+export function OpeningBrief({ message, queued, open, onOpenChange, children }: {
+	message: ConversationMessage;
+	queued?: boolean;
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	children: ReactNode;
+}) {
+	const { t } = useTranslation();
+	const brief = useContext(OpeningBriefContext);
+	const unattributed = !message.senderSessionId?.trim();
+	const source = useWorkerSource(unattributed ? brief?.parentSessionId : message.senderSessionId?.trim(), message.senderProjectId);
+	if (!source || (unattributed && source.session.kind !== "orchestrator")) return <>{children}</>;
+	const { session, workspace } = source;
+	const orchestrator = session.kind === "orchestrator";
+	const name = orchestrator ? t("shell.orchestrator") : session.title || message.senderDisplayName || session.id;
+	const href = sessionHref({ sessionId: session.id, projectId: message.senderProjectId ?? session.workspaceId });
+	const body = humanVisibleText(message.text);
+	const summary = (lead?: ReactNode) => (
+		<BriefSummary messageId={message.id} title={brief?.title} body={body} open={open} onOpenChange={onOpenChange} lead={lead} />
+	);
+	const row = (
+		<div className="relative min-w-0 pl-6" data-testid="agent-message">
+			<SenderAvatar provider={session.provider} />
+			<div className="text-[length:var(--chat-readable-font-size)] leading-[1.58]">
+				{summary(
+					<>
+						<SenderTime createdAt={message.createdAt} />
+						{href ? <SenderLink href={href} name={name} /> : <span className={SENDER_NAME}>{name}</span>}
+					</>,
+				)}
+			</div>
+			{queued ? <div className="mt-1"><QueuedNote /></div> : null}
+		</div>
+	);
+	return orchestrator && workspace.identity && href ? (
+		<OrchestratorSender workspace={workspace} href={href} createdAt={message.createdAt} fallback={row}>
+			{summary()}
+		</OrchestratorSender>
+	) : row;
+}
+
+/**
+ * The brief folded to the task's title and its first line (the brief's first
+ * two lines when the chat has no title), opening in place to the whole brief.
+ * Open, it is the message Find searches and highlights.
+ */
+function BriefSummary({ messageId, title, body, open, onOpenChange, lead }: {
+	messageId: string;
+	title?: string;
+	body: string;
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	lead?: ReactNode;
+}) {
+	const lines = useMemo(() => markdownPreviewLines(body), [body]);
+	const heading = title ?? lines[0];
+	const line = title ? lines[0] : lines[1];
+	const shown = title ? 1 : 2;
+	const lineRef = useRef<HTMLParagraphElement>(null);
+	const [cut, setCut] = useState(false);
+	useLayoutEffect(() => {
+		const element = lineRef.current;
+		if (!element || open) return;
+		const measure = () => setCut(element.scrollWidth > element.clientWidth + 1);
+		measure();
+		const observer = new ResizeObserver(measure);
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, [open, line]);
+	const folds = lines.length > shown || cut;
+	return (
+		<div className="min-w-0" data-find-message-id={open ? messageId : undefined} data-opening-brief="">
+			{lead}
+			{heading && !(open && !title) ? <p className="truncate text-foreground">{heading}</p> : null}
+			{open ? (
+				<div data-chat-message-body="">
+					<AgentProse text={body} />
+				</div>
+			) : line ? (
+				<p ref={lineRef} className="truncate text-muted-foreground">{line}</p>
+			) : null}
+			{folds || open ? <FoldToggle open={open} onClick={() => onOpenChange(!open)} /> : null}
+		</div>
+	);
+}
+
+function SenderLink({ href, name }: { href: string; name: string }) {
+	return (
+		<SessionLabelLink href={href} className={cn(SENDER_NAME, "decoration-foreground/40 underline-offset-2 hover:underline")}>
+			{name}
+		</SessionLabelLink>
+	);
+}
+
+function OrchestratorSender({ workspace, href, createdAt, fallback, children }: { workspace: WorkspaceSummary; href: string; createdAt: string; fallback: ReactNode; children: ReactNode }) {
 	const bot = useProjectOrchestratorBot(workspace);
-	if (!bot) return <>{children}</>;
+	if (!bot) return <>{fallback}</>;
 	return (
 		<div className={cn(REPLY_BUBBLE_CLASS, "min-w-0 self-start")} data-testid="agent-message">
 			<div className="mb-1 flex items-center gap-2">
@@ -801,11 +929,9 @@ function OrchestratorSender({ workspace, href, update, children }: { workspace: 
 				<SessionLabelLink href={href} className="min-w-0 truncate font-medium text-foreground decoration-foreground/40 underline-offset-2 hover:underline">
 					{bot.name}
 				</SessionLabelLink>
-				<span className="shrink-0 text-xs tabular-nums text-muted-foreground">{formatTime(update.createdAt)}</span>
+				<span className="shrink-0 text-xs tabular-nums text-muted-foreground">{formatTime(createdAt)}</span>
 			</div>
-			<Folded watch={update.body}>
-				<AgentProse text={update.body} />
-			</Folded>
+			{children}
 		</div>
 	);
 }
@@ -825,14 +951,20 @@ function SenderRow({ avatar, createdAt, body, queued, children }: { avatar: Reac
 			{avatar}
 			<Folded watch={body}>
 				{/* The name and time float into the message's first line; the rest wraps under the name. */}
-				<span className="float-right ml-3 text-xs leading-[calc(var(--chat-readable-font-size)*1.58)] tabular-nums text-muted-foreground">
-					{formatMessageTimestamp(createdAt)}
-				</span>
+				<SenderTime createdAt={createdAt} />
 				{children}
 				<AgentProse text={body} />
 			</Folded>
 			{queued ? <div className="mt-1"><QueuedNote /></div> : null}
 		</div>
+	);
+}
+
+function SenderTime({ createdAt }: { createdAt: string }) {
+	return (
+		<span className="float-right ml-3 text-xs leading-[calc(var(--chat-readable-font-size)*1.58)] tabular-nums text-muted-foreground">
+			{formatMessageTimestamp(createdAt)}
+		</span>
 	);
 }
 
@@ -842,7 +974,6 @@ function SenderRow({ avatar, createdAt, body, queued, children }: { avatar: Reac
  * way to open it.
  */
 export function Folded({ watch, children }: { watch: unknown; children: ReactNode }) {
-	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const [folds, setFolds] = useState(false);
 	const body = useRef<HTMLDivElement>(null);
@@ -861,19 +992,29 @@ export function Folded({ watch, children }: { watch: unknown; children: ReactNod
 				<div>{children}</div>
 			</div>
 			{folds || open ? (
-				<Pressable
-					aria-expanded={open}
+				<FoldToggle
+					open={open}
 					onClick={() => {
 						if (open) body.current?.querySelectorAll("details[open]").forEach((details) => details.removeAttribute("open"));
 						setOpen(!open);
 					}}
-					className="mt-1 inline-flex items-center gap-1 rounded text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-				>
-					{t(open ? "shell.showLess" : "shell.showMore")}
-					<ChevronDown aria-hidden="true" className={cn("size-icon-xs transition-transform motion-reduce:transition-none", open && "rotate-180")} />
-				</Pressable>
+				/>
 			) : null}
 		</>
+	);
+}
+
+function FoldToggle({ open, onClick }: { open: boolean; onClick: () => void }) {
+	const { t } = useTranslation();
+	return (
+		<Pressable
+			aria-expanded={open}
+			onClick={onClick}
+			className="mt-1 inline-flex items-center gap-1 rounded text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+		>
+			{t(open ? "shell.showLess" : "shell.showMore")}
+			<ChevronDown aria-hidden="true" className={cn("size-icon-xs transition-transform motion-reduce:transition-none", open && "rotate-180")} />
+		</Pressable>
 	);
 }
 
