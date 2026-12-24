@@ -161,9 +161,9 @@ describe("Electron main Sentry configuration", () => {
 	it("scrubs side-chat recovery faults before the SDK sends them", async () => {
 		const transport = await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
 		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent | null;
-		transport.captureMain?.({ category: "side_chat", reason: "recovery", error: new TypeError("Could not restore session-123 from /Users/private token=secret"), detail: "private-project" });
+		transport.captureMain?.({ category: "ipc", reason: "recovery", error: new TypeError("Could not restore session-123 from /Users/private token=secret"), detail: "private-project" });
 		const event = beforeSend(sdk.captureEvent.mock.calls[0][0]);
-		expect(event).toMatchObject({ message: "Could not restore <id> from <path> <credential>", tags: { category: "side_chat", reason: "recovery" }, exception: { values: [{ type: "TypeError", value: "Could not restore <id> from <path> <credential> (in electron-main, side_chat/recovery)" }] } });
+		expect(event).toMatchObject({ message: "Could not restore <id> from <path> <credential>", tags: { category: "ipc", reason: "recovery" }, exception: { values: [{ type: "TypeError", value: "Could not restore <id> from <path> <credential> (in electron-main, ipc/recovery)" }] } });
 		expect(JSON.stringify(event)).not.toMatch(/private|Users|secret/);
 	});
 

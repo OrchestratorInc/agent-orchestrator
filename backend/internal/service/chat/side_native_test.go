@@ -117,7 +117,7 @@ func TestSideFirstSendWakesHibernatedParentBeforeNativeFork(t *testing.T) {
 	driver := &connectedSideForkDriver{fakeDriver: fakeDriver{conv: resumed}}
 	svc := chatsvc.New(chatsvc.Options{
 		Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st,
-		Drivers: fakeRegistry{driver: driver}, AppRunID: "wake-side",
+		Drivers:  fakeRegistry{driver: driver},
 		Activity: h.activity, Now: h.now,
 		NewID: uuid.NewString,
 	})
@@ -139,9 +139,7 @@ func TestSideFirstSendWakesHibernatedParentBeforeNativeFork(t *testing.T) {
 		})
 		return err
 	})
-	if err := svc.InitializeSideChats(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	svc.InitializeSideChats()
 	side, err := svc.CreateIndependentSideChat(t.Context(), testSession, chatsvc.SideCreateRequest{IdempotencyKey: "wake"})
 	if err != nil {
 		t.Fatal(err)

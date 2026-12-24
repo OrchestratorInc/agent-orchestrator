@@ -194,10 +194,6 @@ client failures. The sender excludes query keys, mutation inputs and route
 parameters. API failures retain a local ownership marker through message wrapping,
 so these callbacks do not duplicate the API client's report or escalate expected
 API state. Repeated observations of the same exception object are reported once.
-Background side-chat restore and snapshot failures use the same main-owned
-consent gate and message rules, with no launch-state payload. Expected connection,
-authentication, cancellation and stale-attachment states stay out. Repeated
-recovery reports are limited to five per minute and 200 per UTC day.
 Turning off Share error events drains the sender and removes that queue before
 the opt-out is complete. If the app exits during that cleanup, startup purges
 the leftover queue while sharing is off, before a later opt-in can start the

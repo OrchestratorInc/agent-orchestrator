@@ -2,13 +2,15 @@ package chat_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -281,24 +283,11 @@ func TestDeferredSideRestoreDraftStaysUnused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	records, err := h.svc.ExportSideChatLaunch(t.Context(), "workflow")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Electron transports recovery records through JSON, not Go values.
-	wire, err := json.Marshal(records)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(wire, &records); err != nil {
-		t.Fatal(err)
-	}
-	replacement := chatsvc.New(chatsvc.Options{Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st, Drivers: fakeRegistry{driver: h.driver}, AppRunID: "workflow"})
+	h.svc.StopAll(context.Background())
+	replacement := chatsvc.New(chatsvc.Options{Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st, Drivers: fakeRegistry{driver: h.driver}, NewID: uuid.NewString})
 	t.Cleanup(func() { replacement.StopAll(context.Background()) })
-	if err := replacement.InitializeSideChats(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := replacement.RecoverSideChatLaunch(t.Context(), "workflow", records); err != nil {
+	replacement.InitializeSideChats()
+	if err := replacement.ResumeSideChats(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	snap, err := replacement.SideSnapshot(t.Context(), testSession, side.ID, time.Time{}, 50)
@@ -307,81 +296,34 @@ func TestDeferredSideRestoreDraftStaysUnused(t *testing.T) {
 	}
 }
 
-func TestDeferredSideRestoreUncertainFirstSendRequiresRecreation(t *testing.T) {
+func TestDeferredSideRestoreAcceptsRetryOfUnacceptedFirstSend(t *testing.T) {
 	h := newSideWorkflow(t, "")
 	side := draftSide(t, h, "uncertain-draft")
 	if err := h.svc.SaveSideDraft(t.Context(), testSession, side.ID, `{"version":1,"text":"newer edit","pendingDelivery":{"clientMessageId":"frozen","request":{"text":"original question"}},"attachments":[],"references":[]}`); err != nil {
 		t.Fatal(err)
 	}
-	records, err := h.svc.ExportSideChatLaunch(t.Context(), "workflow")
-	if err != nil {
-		t.Fatal(err)
-	}
-	wire, err := json.Marshal(records)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(wire, &records); err != nil {
-		t.Fatal(err)
-	}
-	replacement := chatsvc.New(chatsvc.Options{Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st, Drivers: fakeRegistry{driver: h.driver}, AppRunID: "workflow"})
+	h.svc.StopAll(context.Background())
+	replacement := chatsvc.New(chatsvc.Options{Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st, Drivers: fakeRegistry{driver: h.driver}, NewID: uuid.NewString})
 	t.Cleanup(func() { replacement.StopAll(context.Background()) })
-	if err := replacement.InitializeSideChats(t.Context()); err != nil {
+	replacement.InitializeSideChats()
+	if err := replacement.ResumeSideChats(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := replacement.RecoverSideChatLaunch(t.Context(), "workflow", records); err != nil {
-		t.Fatal(err)
+	draft, err := replacement.SideDraft(t.Context(), testSession, side.ID)
+	if err != nil || !strings.Contains(draft, "newer edit") {
+		t.Fatalf("draft after restart: %q %v", draft, err)
 	}
-	snap, err := replacement.SideSnapshot(t.Context(), testSession, side.ID, time.Time{}, 50)
-	if err != nil || snap.Side.State != "failed" || !snap.Side.RecreateRequired || sideProviderCount(h) != 0 {
-		t.Fatalf("unsafe restore: %+v %v", snap.Side, err)
+	h.driver.resume = func(ports.ChatResumeConfig) (ports.ChatConversation, error) { return newFakeConversation(), nil }
+	startMain(t, h, replacement)
+	if _, err := replacement.SendSideQuestion(t.Context(), testSession, side.ID, ports.ChatUserMessage{Text: "original question", ClientMessageID: "frozen"}); err != nil {
+		t.Fatalf("question that never arrived could not be sent again: %v", err)
 	}
-	if _, err := replacement.SendSideQuestion(t.Context(), testSession, side.ID, ports.ChatUserMessage{Text: "original question", ClientMessageID: "frozen"}); !errors.Is(err, chatsvc.ErrSideNotReady) {
-		t.Fatalf("uncertain delivery resubmitted: %v", err)
+	if sent := h.awaitSent(t); len(sent) != 1 || !strings.Contains(sent[0], "original question") {
+		t.Fatalf("sent %v", sent)
 	}
 }
 
-func TestDeferredSideRecoveryDistinguishesAbsentAndFrozenLaunchConfig(t *testing.T) {
-	for _, tc := range []struct {
-		name, config, pending, state string
-		recreate                     bool
-	}{
-		{name: "absent", state: "draft"},
-		{name: "null", config: "null", state: "draft"},
-		{name: "whitespace null", config: " \nnull\t", state: "draft"},
-		{name: "null pending delivery", config: "null", pending: "null", state: "draft"},
-		{name: "frozen config", config: `{}`, state: "failed"},
-		{name: "string null is not absent", config: `"null"`, state: "failed"},
-		{name: "uncertain receipt", config: "null", pending: `{"clientMessageId":"first","request":{"text":"original question"}}`, state: "failed", recreate: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := newSideWorkflow(t, "")
-			side := draftSide(t, h, "recover")
-			records, err := h.svc.ExportSideChatLaunch(t.Context(), "workflow")
-			if err != nil {
-				t.Fatal(err)
-			}
-			records[0].LaunchConfig = json.RawMessage(tc.config)
-			if tc.pending != "" {
-				records[0].Draft = `{"version":1,"text":"keep my question","attachments":[],"references":[],"pendingDelivery":` + tc.pending + `}`
-			}
-			replacement := chatsvc.New(chatsvc.Options{Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st, Drivers: fakeRegistry{driver: h.driver}, AppRunID: "workflow"})
-			t.Cleanup(func() { replacement.StopAll(context.Background()) })
-			if err := replacement.InitializeSideChats(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if err := replacement.RecoverSideChatLaunch(t.Context(), "workflow", records); err != nil {
-				t.Fatal(err)
-			}
-			snap, err := replacement.SideSnapshot(t.Context(), testSession, side.ID, time.Time{}, 50)
-			if err != nil || snap.Side.State != tc.state || snap.Side.RecreateRequired != tc.recreate || sideProviderCount(h) != 0 {
-				t.Fatalf("unsafe restore: %+v %v (provider count %d)", snap.Side, err, sideProviderCount(h))
-			}
-		})
-	}
-}
-
-func TestDeferredSideKnownForkDoesNotProveQueuedOpeningWasUnsent(t *testing.T) {
+func TestDeferredSideInterruptedOpeningIsSentOnceAfterRestart(t *testing.T) {
 	h := newSideWorkflow(t, "")
 	h.source(t)
 	recorded := make(chan struct{})
@@ -396,31 +338,64 @@ func TestDeferredSideKnownForkDoesNotProveQueuedOpeningWasUnsent(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("fork ownership was not recorded")
 	}
-	records, err := h.svc.ExportSideChatLaunch(t.Context(), "workflow")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(records) != 1 || records[0].ProviderForkID == "" {
-		t.Fatal("missing known fork fixture")
-	}
 	h.svc.StopAll(context.Background())
-	replacement := chatsvc.New(chatsvc.Options{Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st, Drivers: fakeRegistry{driver: h.driver}, AppRunID: "workflow"})
+	resumed := newFakeConversation()
+	h.driver.resume = func(cfg ports.ChatResumeConfig) (ports.ChatConversation, error) {
+		if cfg.SessionID == testSession {
+			return newFakeConversation(), nil
+		}
+		if cfg.ProviderConversationID != "fork-"+string(cfg.SessionID) {
+			t.Errorf("resumed %q, want the recorded fork", cfg.ProviderConversationID)
+		}
+		return resumed, nil
+	}
+	replacement := chatsvc.New(chatsvc.Options{Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st, Drivers: fakeRegistry{driver: h.driver}, NewID: uuid.NewString})
 	t.Cleanup(func() { replacement.StopAll(context.Background()) })
-	if err := replacement.InitializeSideChats(t.Context()); err != nil {
+	replacement.InitializeSideChats()
+	startMain(t, h, replacement)
+	if err := replacement.ResumeSideChats(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := replacement.RecoverSideChatLaunch(t.Context(), "workflow", records); err != nil {
-		t.Fatal(err)
-	}
-	snap, err := replacement.SideSnapshot(t.Context(), testSession, side.ID, time.Time{}, 50)
-	if err != nil || !snap.Side.RecreateRequired || snap.Side.State != "failed" || snap.Side.OpeningTurnID != first.ID || len(snap.Messages) != 1 || snap.Messages[0].Text != "Keep this question" {
-		t.Fatalf("unsafe queued opening recovery: %+v %v", snap, err)
-	}
-	if err := replacement.RetrySideConnection(t.Context(), testSession, side.ID); !errors.Is(err, chatsvc.ErrSidePolicyRecreate) {
-		t.Fatalf("uncertain first question was replayed: %v", err)
+	h.svc = replacement
+	snap := h.awaitSide(t, side.ID, func(s domain.SideSnapshot) bool { return len(s.Turns) == 1 && s.Turns[0].ProviderTurnID != "" })
+	if sent := resumed.sentTexts(); len(sent) != 1 || !strings.Contains(sent[0], "Keep this question") || snap.Turns[0].ID != first.ID {
+		t.Fatalf("interrupted opening sent %v, snapshot %+v", sent, snap)
 	}
 	if sideProviderCount(h) != 0 {
-		t.Fatal("unverified first question started a provider")
+		t.Fatal("interrupted opening forked the main chat again")
+	}
+}
+
+func TestDeferredSideInterruptedForkStopsTheOldProviderFirst(t *testing.T) {
+	h := newSideWorkflow(t, "")
+	h.source(t)
+	forking := make(chan struct{})
+	h.driver.onFork = func(ctx context.Context) error { close(forking); <-ctx.Done(); return ctx.Err() }
+	side := draftSide(t, h, "unrecorded-opening")
+	if _, err := h.svc.SendSideQuestion(t.Context(), testSession, side.ID, ports.ChatUserMessage{Text: "Keep this question", ClientMessageID: "first"}); err != nil {
+		t.Fatal(err)
+	}
+	<-forking
+	h.svc.StopAll(context.Background())
+	h.driver.resume = func(ports.ChatResumeConfig) (ports.ChatConversation, error) { return newFakeConversation(), nil }
+	var stopped atomic.Bool
+	h.driver.onFork = func(context.Context) error {
+		if !stopped.Load() {
+			return ports.ErrChatRecoveryInconclusive
+		}
+		return nil
+	}
+	h.svc = chatsvc.New(chatsvc.Options{Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st, Drivers: fakeRegistry{driver: h.driver}, NewID: uuid.NewString,
+		StopProviderHost: func(context.Context, domain.SessionID) error { stopped.Store(true); return nil }})
+	t.Cleanup(func() { h.svc.StopAll(context.Background()) })
+	h.svc.InitializeSideChats()
+	startMain(t, h, h.svc)
+	if err := h.svc.ResumeSideChats(t.Context(), []string{side.ProviderHostID}); err != nil {
+		t.Fatal(err)
+	}
+	h.awaitSide(t, side.ID, func(s domain.SideSnapshot) bool { return s.Turns[0].ProviderTurnID != "" })
+	if sent := h.provider(0).sentTexts(); len(sent) != 1 || !strings.Contains(sent[0], "Keep this question") {
+		t.Fatalf("sent %v", sent)
 	}
 }
 

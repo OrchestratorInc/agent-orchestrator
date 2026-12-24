@@ -12,21 +12,18 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-func newSideTitleStore(t *testing.T) (*memorySideStore, domain.SideConversation) {
+func newSideTitleStore(t *testing.T) (*sideStore, domain.SideConversation, func() *sideStore) {
 	t.Helper()
 	ctx := context.Background()
-	store := newMemorySideStore()
-	if _, err := store.ClaimSideLaunch(ctx, "run", time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	store, reopen := savedSideStore(t)
 	side, _, err := store.CreateSideConversation(ctx, domain.SideConversation{
-		ID: "side", AppRunID: "run", SessionID: "session", MainConversationID: "main", State: "opening",
+		ID: "side", SessionID: "session-1", MainConversationID: "main", State: "opening",
 		PolicyVersion: sidePolicyVersion, ProviderHostID: "btw-run-side",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return store, side
+	return store, side, reopen
 }
 
 func TestSideFirstQuestionTitle(t *testing.T) {
@@ -37,11 +34,11 @@ func TestSideFirstQuestionTitle(t *testing.T) {
 		{"unusable", "***", "Side Chat"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store, side := newSideTitleStore(t)
+			store, side, _ := newSideTitleStore(t)
 			ctx := context.Background()
 			now := time.Now().UTC()
 			turn := domain.SideTurn{ID: "first", SideID: side.ID, ClientMessageID: "first", Text: tc.text, CreatedAt: now}
-			if _, created, err := store.ReserveSideTurn(ctx, turn, "run"); err != nil || !created {
+			if _, created, err := store.ReserveSideTurn(ctx, turn); err != nil || !created {
 				t.Fatalf("reserve = %v, %v", created, err)
 			}
 			got, _ := store.SideConversation(ctx, side.ID)
@@ -52,11 +49,11 @@ func TestSideFirstQuestionTitle(t *testing.T) {
 				t.Fatalf("title timestamp = %v, want %v", got.UpdatedAt, now)
 			}
 			// Retries, edits, cancellation, and subsequent messages never rename it.
-			if _, created, err := store.ReserveSideTurn(ctx, turn, "run"); err != nil || created {
+			if _, created, err := store.ReserveSideTurn(ctx, turn); err != nil || created {
 				t.Fatalf("duplicate = %v, %v", created, err)
 			}
 			turn.Text = "conflicting request"
-			if _, _, err := store.ReserveSideTurn(ctx, turn, "run"); !errors.Is(err, ErrSideIdempotencyConflict) {
+			if _, _, err := store.ReserveSideTurn(ctx, turn); !errors.Is(err, ErrSideIdempotencyConflict) {
 				t.Fatalf("conflict = %v", err)
 			}
 			if err := store.EditQueuedSideTurn(ctx, side.ID, "first", "Edited question"); err != nil {
@@ -66,7 +63,7 @@ func TestSideFirstQuestionTitle(t *testing.T) {
 				t.Fatal(err)
 			}
 			turn.ID, turn.ClientMessageID = "second", "second"
-			if _, _, err := store.ReserveSideTurn(ctx, turn, "run"); err != nil {
+			if _, _, err := store.ReserveSideTurn(ctx, turn); err != nil {
 				t.Fatal(err)
 			}
 			got, _ = store.SideConversation(ctx, side.ID)
@@ -80,7 +77,7 @@ func TestSideFirstQuestionTitle(t *testing.T) {
 func TestSideTitleManualRenameAndRecovery(t *testing.T) {
 	for _, timing := range []string{"before", "after", "concurrent", "automatic"} {
 		t.Run(timing, func(t *testing.T) {
-			store, side := newSideTitleStore(t)
+			store, side, reopen := newSideTitleStore(t)
 			ctx := context.Background()
 			now := time.Now().UTC()
 			rename := func() {
@@ -89,7 +86,7 @@ func TestSideTitleManualRenameAndRecovery(t *testing.T) {
 				}
 			}
 			send := func() {
-				if _, _, err := store.ReserveSideTurn(ctx, domain.SideTurn{ID: "first", SideID: side.ID, ClientMessageID: "first", Text: "Explain this code", CreatedAt: now}, "run"); err != nil {
+				if _, _, err := store.ReserveSideTurn(ctx, domain.SideTurn{ID: "first", SideID: side.ID, ClientMessageID: "first", Text: "Explain this code", CreatedAt: now}); err != nil {
 					t.Error(err)
 				}
 			}
@@ -117,14 +114,7 @@ func TestSideTitleManualRenameAndRecovery(t *testing.T) {
 			if got.Label != want || got.ManualLabel != manual {
 				t.Fatalf("label = %q, manual = %v", got.Label, got.ManualLabel)
 			}
-			after := newMemorySideStore()
-			if _, err := after.ClaimSideLaunch(ctx, "run", now); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := after.recover("run", store.export("run"), now); err != nil {
-				t.Fatal(err)
-			}
-			got, err := after.SideConversation(ctx, side.ID)
+			got, err := reopen().SideConversation(ctx, side.ID)
 			if err != nil || got.Label != want || got.ManualLabel != manual {
 				t.Fatalf("recovered title = %+v, %v", got, err)
 			}
@@ -134,14 +124,11 @@ func TestSideTitleManualRenameAndRecovery(t *testing.T) {
 
 func TestSideTitleRejectedAndExistingTurns(t *testing.T) {
 	ctx := context.Background()
-	store, side := newSideTitleStore(t)
+	store, side, _ := newSideTitleStore(t)
 	turn := domain.SideTurn{ID: "first", SideID: side.ID, ClientMessageID: "first", Text: "Explain this code"}
-	if _, _, err := store.ReserveSideTurn(ctx, turn, "wrong-run"); !errors.Is(err, ErrSideClosed) {
-		t.Fatalf("wrong launch = %v", err)
-	}
 	side.State = "failed"
 	store.sides[side.ID] = side
-	if _, _, err := store.ReserveSideTurn(ctx, turn, "run"); !errors.Is(err, ErrSideNotReady) {
+	if _, _, err := store.ReserveSideTurn(ctx, turn); !errors.Is(err, ErrSideNotReady) {
 		t.Fatalf("failed side = %v", err)
 	}
 	got, _ := store.SideConversation(ctx, side.ID)
@@ -151,7 +138,7 @@ func TestSideTitleRejectedAndExistingTurns(t *testing.T) {
 	side.State = "opening"
 	store.sides[side.ID] = side
 	store.turns[side.ID] = []domain.SideTurn{{ID: "old", ClientMessageID: "old"}}
-	if _, _, err := store.ReserveSideTurn(ctx, turn, "run"); err != nil {
+	if _, _, err := store.ReserveSideTurn(ctx, turn); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = store.SideConversation(ctx, side.ID)
@@ -167,8 +154,8 @@ func (engagedStore) RecordSessionEngaged(context.Context, domain.SessionID, time
 }
 
 func TestSideTitleAttachmentOnlyQuestion(t *testing.T) {
-	store, side := newSideTitleStore(t)
-	svc := New(Options{AppRunID: "run", Store: engagedStore{}, Sessions: sideSessionReader{}, NewID: func() string { return "attachment-turn" }})
+	store, side, _ := newSideTitleStore(t)
+	svc := New(Options{Store: engagedStore{}, Sessions: sideSessionReader{}, NewID: func() string { return "attachment-turn" }})
 	svc.sides.store = store
 	if _, err := svc.SendSideQuestion(context.Background(), side.SessionID, side.ID, ports.ChatUserMessage{
 		ClientMessageID: "attachment", Content: []ports.ChatContent{{Type: "text", Text: "attached context"}},

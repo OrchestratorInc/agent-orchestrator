@@ -8,7 +8,7 @@ import { DesktopTelemetryController, telemetryRetryDelayMs } from "./desktop-tel
 import { nodeTelemetryPolicyFileSystem, TelemetryPolicyAuthority } from "./telemetry-policy-file";
 
 describe("DesktopTelemetryController", () => {
-	it.each(["daemon", "side_chat"] as const)("gates held %s errors on consent and discards them before a later opt-in", async (category) => {
+	it.each(["daemon"] as const)("gates held %s errors on consent and discards them before a later opt-in", async (category) => {
 		const { captureMainError, resetMainErrorCaptureForTests, setMainErrorSink } = await import("./main-error-capture");
 		resetMainErrorCaptureForTests();
 		try {

@@ -22,7 +22,7 @@ describe("main error capture", () => {
 		expect(sink).toHaveBeenCalledTimes(20);
 	});
 
-	it.each(["daemon", "update", "ipc", "window", "acp_runtime", "side_chat"] as const)("bounds fresh errors for %s independently of object identity", (category) => {
+	it.each(["daemon", "update", "ipc", "window", "acp_runtime"] as const)("bounds fresh errors for %s independently of object identity", (category) => {
 		const sink = vi.fn(); setMainErrorSink(sink);
 		for (let i = 0; i < 20; i++) captureMainError({ category, reason: "handler", error: new Error(`private ${i}`), detail: "channel:cloudCp:request" });
 		expect(sink).toHaveBeenCalledTimes(5);
@@ -53,17 +53,17 @@ describe("main error capture", () => {
 		} finally { clock.mockRestore(); }
 	});
 
-	it("deduplicates side-chat recovery errors across IPC and bounds retry storms", () => {
+	it("deduplicates errors across categories and bounds retry storms", () => {
 		const sink = vi.fn(); setMainErrorSink(sink);
 		const error = new TypeError("private failure");
-		captureMainError({ category: "side_chat", reason: "recovery", error });
+		captureMainError({ category: "daemon", reason: "recovery", error });
 		captureMainError({ category: "ipc", reason: "handler", error });
 		expect(sink).toHaveBeenCalledOnce();
-		for (let i = 0; i < 10; i++) captureMainError({ category: "side_chat", reason: "recovery", error: new Error("retry") });
+		for (let i = 0; i < 10; i++) captureMainError({ category: "daemon", reason: "recovery", error: new Error("retry") });
 		expect(sink).toHaveBeenCalledTimes(5);
 	});
 
-	it.each(["daemon", "update", "ipc", "window", "acp_runtime", "side_chat"] as const)("caps %s across minutes until the next day", (category) => {
+	it.each(["daemon", "update", "ipc", "window", "acp_runtime"] as const)("caps %s across minutes until the next day", (category) => {
 		const clock = vi.spyOn(Date, "now");
 		try {
 			const base = Date.UTC(2026, 10, 4, 0, 0, 0);

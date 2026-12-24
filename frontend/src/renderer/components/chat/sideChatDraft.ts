@@ -18,7 +18,6 @@ export type SideDeliveryReceipt = {
 	};
 };
 
-// Serialized only into the daemon's launch-scoped side store and Electron RAM.
 export type SideChatDraft = {
 	version: 1;
 	text: string;
@@ -47,6 +46,21 @@ export function sideDeliveryHoldsPath(draft: SideChatDraft | undefined, path: st
 	if (!draft) return false;
 	return [draft.pendingDelivery, draft.openingDelivery, draft.pendingCommand?.receipt, draft.lastHandoffDelivery]
 		.some((receipt) => receipt?.submitted.attachments.some((file) => file.path === path));
+}
+
+const savedDrafts = new Map<string, { contentJson: string }>();
+
+/** The draft this window last saved for a side chat. Every save makes a new object. */
+export function savedSideChatDraft(sessionId: string, sideId: string): { contentJson: string } | undefined {
+	return savedDrafts.get(JSON.stringify([sessionId, sideId]));
+}
+
+export function noteSavedSideChatDraft(sessionId: string, sideId: string, contentJson: string): void {
+	savedDrafts.set(JSON.stringify([sessionId, sideId]), { contentJson });
+}
+
+export function forgetSavedSideChatDraft(sessionId: string, sideId: string): void {
+	savedDrafts.delete(JSON.stringify([sessionId, sideId]));
 }
 
 export function emptySideChatDraft(): SideChatDraft {

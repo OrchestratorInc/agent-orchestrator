@@ -37,7 +37,7 @@ type sideHTTPService struct {
 
 func (s *sideHTTPService) ListIndependentSideChats(context.Context, domain.SessionID) ([]domain.SideConversation, error) {
 	s.calls++
-	return []domain.SideConversation{{ID: "side", SessionID: "session", MainConversationID: "main", State: "ready", ProviderHostID: "private-host", ProviderForkID: "private-fork", SourceProviderID: "private-source", AppRunID: "private-launch", NativeAnchorID: "private-anchor", LaunchConfig: json.RawMessage(`{"private":"config"}`)}}, nil
+	return []domain.SideConversation{{ID: "side", SessionID: "session", MainConversationID: "main", State: "ready", ProviderHostID: "private-host", ProviderForkID: "private-fork", SourceProviderID: "private-source", NativeAnchorID: "private-anchor", LaunchConfig: json.RawMessage(`{"private":"config"}`)}}, nil
 }
 func (s *sideHTTPService) CreateIndependentSideChat(_ context.Context, _ domain.SessionID, req chatsvc.SideCreateRequest) (domain.SideConversation, error) {
 	s.calls++

@@ -88,3 +88,6 @@ func (c *Controller) QueuedSwitchDeferred() bool {
 	defer c.mu.Unlock()
 	return c.queuedSwitchDeferred
 }
+
+// EncodeSide builds the saved form of a side chat.
+var EncodeSide = encodeSide

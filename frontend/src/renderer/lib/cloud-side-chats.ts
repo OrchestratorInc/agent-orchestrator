@@ -1,7 +1,7 @@
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { QueryClient } from "@tanstack/react-query";
-import type { SideCloseEntry, SideCloseState } from "../../shared/side-close";
-import { SIDE_CLOSE_PROTOCOL_VERSION } from "../../shared/side-close";
+import { createSideCloser } from "./side-close";
+import { noteSavedSideChatDraft } from "../components/chat/sideChatDraft";
 import type { SideChatBackend, SideChatResult, SideChatSendRequest, SideChatSide, SideChatSnapshot } from "../components/chat/sideChatBackend";
 import { CLOUD_ATTACHMENT_REFERENCE_PREFIX } from "./cloud-attachment-reference";
 import type { CloudCpClient } from "./cloud-cp/client";
@@ -265,30 +265,29 @@ function heldInMemory() {
 
 /**
  * Side chats of one Cloud session, kept by its control plane and run in the
- * session's own sandbox. Closing has no main-process coordinator here: the
- * close state lives in this backend and follows the control plane's answer.
+ * session's own sandbox. The close state follows the control plane's answer.
  */
 export function cloudSideChatBackend({ client, orgId, toMessage, storage, held = heldInMemory() }: CloudSideChatBackendOptions): SideChatBackend {
 	const sides = new Map<string, SideChatSide>();
 	const pushed = new Set<string>();
 	const reads = new Map<string, Promise<CloudCpSideChatEvent[]>>();
 	const drafts = new Map<string, string>();
-	const epoch = crypto.randomUUID();
-	let revision = 0;
-	const entries = new Map<string, SideCloseEntry>();
-	const listeners = new Set<(state: SideCloseState) => void>();
 	const draftKey = (sessionId: string, sideId: string) => `cloud-side-chat-draft:${orgId}:${sessionId}:${sideId}`;
-	const closeState = (sessionId: string): SideCloseState => ({
-		protocolVersion: SIDE_CLOSE_PROTOCOL_VERSION, sessionId, epoch, revision, recovery: "ready",
-		sides: [...entries.values()].filter((entry) => entry.sessionId === sessionId),
-	});
-	const setEntry = (entry: SideCloseEntry) => {
-		entries.set(entry.id, entry);
-		revision += 1;
-		const state = closeState(entry.sessionId);
-		for (const listener of listeners) listener(state);
-		return state;
-	};
+	const closer = createSideCloser(async (sessionId, sideId) => {
+		try {
+			await client.closeSideChat(orgId, sessionId, sideId);
+		} catch (error) {
+			if (!(error instanceof CloudCpError && error.status === 404)) throw error;
+		}
+		sides.delete(sideId);
+		const kept = held(sessionId);
+		kept.closed.add(sideId);
+		kept.events.delete(sideId);
+		kept.sides = kept.sides.filter((side) => side.id !== sideId);
+		const key = draftKey(sessionId, sideId);
+		drafts.delete(key);
+		try { storage?.removeItem(key); } catch { /* Nothing to remove. */ }
+	}, (sideId) => sides.get(sideId)?.label ?? "");
 	const cacheOf = (sessionId: string, sideId: string) => {
 		const { events } = held(sessionId);
 		const cache = events.get(sideId) ?? { list: [], after: 0, complete: false };
@@ -427,41 +426,17 @@ export function cloudSideChatBackend({ client, orgId, toMessage, storage, held =
 			const key = draftKey(sessionId, sideId);
 			drafts.set(key, contentJson);
 			const notSaved = (cause?: unknown) => ({ error: new AoError("CLOUD_SIDE_CHAT_DRAFT_NOT_SAVED", appI18n.t("sideChat.receiptNotSaved"), { cause }) });
-			if (!storage) return durable ? notSaved() : {};
+			if (!storage && durable) return notSaved();
 			try {
-				storage.setItem(key, contentJson);
+				storage?.setItem(key, contentJson);
 			} catch (cause) {
 				// A full store keeps an ordinary draft for this launch only; a receipt must survive a relaunch.
 				if (durable) return notSaved(cause);
 			}
+			noteSavedSideChatDraft(sessionId, sideId, contentJson);
 			return {};
 		},
-		capture: async () => undefined,
-		closeState: async (sessionId) => closeState(sessionId),
-		onCloseStateChanged: (listener) => {
-			listeners.add(listener);
-			return () => { listeners.delete(listener); };
-		},
-		requestClose: async ({ sessionId, sideId, requestId, expectedVersion }) => {
-			const label = sides.get(sideId)?.label ?? "";
-			setEntry({ id: sideId, sessionId, label, version: expectedVersion + 1, operationId: requestId, status: "closing" });
-			try {
-				await client.closeSideChat(orgId, sessionId, sideId);
-			} catch (error) {
-				if (!(error instanceof CloudCpError && error.status === 404)) {
-					return setEntry({ id: sideId, sessionId, label, version: expectedVersion + 2, operationId: requestId, status: "rejected_open", error: { code: error instanceof CloudCpError ? error.code : undefined } });
-				}
-			}
-			sides.delete(sideId);
-			const kept = held(sessionId);
-			kept.closed.add(sideId);
-			kept.events.delete(sideId);
-			kept.sides = kept.sides.filter((side) => side.id !== sideId);
-			const key = draftKey(sessionId, sideId);
-			drafts.delete(key);
-			try { storage?.removeItem(key); } catch { /* Nothing to remove. */ }
-			return setEntry({ id: sideId, sessionId, label, version: expectedVersion + 2, operationId: requestId, status: "closed" });
-		},
+		...closer,
 		onConnectionChanged: () => () => undefined,
 		kept: (sessionId) => {
 			const kept = held(sessionId);

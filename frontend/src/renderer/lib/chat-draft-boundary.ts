@@ -18,7 +18,9 @@ const boundaries = new Map<
 >();
 const boundarySnapshots = new Map<string, readonly ChatDraftBoundaryKind[]>();
 const windowDraftRisks = new Set<ChatDraftBoundaryKind>();
-const draftFlushers = new Set<() => void>();
+/** Returns whether an asynchronous write was saved. */
+type ChatDraftFlusher = () => void | Promise<boolean>;
+const draftFlushers = new Set<ChatDraftFlusher>();
 const retainedDraftFlushers = new Set<() => void>();
 const listeners = new Set<() => void>();
 
@@ -95,7 +97,7 @@ export function subscribeChatDraftBoundaries(listener: () => void): () => void {
 	return () => listeners.delete(listener);
 }
 
-export function registerChatDraftFlusher(flush: () => void): () => void {
+export function registerChatDraftFlusher(flush: ChatDraftFlusher): () => void {
 	draftFlushers.add(flush);
 	return () => {
 		draftFlushers.delete(flush);
@@ -110,7 +112,7 @@ export function registerRetainedChatDraftFlusher(flush: () => void): () => void 
 }
 
 export function flushPendingChatDrafts(): void {
-	for (const flush of Array.from(draftFlushers)) flush();
+	for (const flush of Array.from(draftFlushers)) void flush();
 	for (const flush of Array.from(retainedDraftFlushers)) flush();
 }
 
@@ -136,6 +138,28 @@ export function getWindowChatDraftRisks(excludeSessionId?: string): readonly Cha
 export function flushAndGetWindowChatDraftRisks(): readonly ChatDraftBoundaryKind[] {
 	flushPendingChatDrafts();
 	return getWindowChatDraftRisks();
+}
+
+// Below the time the main process waits before it quits.
+const DRAFT_SETTLE_LIMIT_MS = 800;
+
+export async function settleWindowChatDraftRisks(): Promise<readonly ChatDraftBoundaryKind[]> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const limit = new Promise<false>((resolve) => {
+		timer = setTimeout(() => resolve(false), DRAFT_SETTLE_LIMIT_MS);
+	});
+	let flushing: Set<ChatDraftFlusher>;
+	let saved: false | (void | boolean)[];
+	do {
+		flushing = new Set(draftFlushers);
+		saved = await Promise.race([limit, Promise.all(Array.from(flushing, (flush) => flush()))]);
+		// An edit during the wait registers a new flusher.
+	} while (saved && Array.from(draftFlushers).some((flush) => !flushing.has(flush)));
+	clearTimeout(timer);
+	for (const flush of Array.from(retainedDraftFlushers)) flush();
+	const risks = getWindowChatDraftRisks();
+	const unsaved = !saved || saved.includes(false);
+	return unsaved && !risks.includes("persistence-failed") ? [...risks, "persistence-failed"] : risks;
 }
 
 export function confirmDiscardChatDraft(

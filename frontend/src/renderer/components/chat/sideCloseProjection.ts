@@ -1,4 +1,4 @@
-import { SIDE_CLOSE_PROTOCOL_VERSION, type SideCloseEntry, type SideCloseState } from "../../../shared/side-close";
+import { SIDE_CLOSE_PROTOCOL_VERSION, type SideCloseEntry, type SideCloseState } from "../../lib/side-close";
 
 export interface SideCloseAttempt {
 	requestId: string;
@@ -46,15 +46,14 @@ export function unavailableCloseProjection(state: SideCloseProjection, newAttach
 	if (state.hydrated && !newAttachment) return state;
 	return {
 		...state, hydrated: false, recovery: "unavailable", epoch: newAttachment ? undefined : state.epoch,
-		entries: newAttachment ? Object.fromEntries(Object.entries(state.entries).map(([id, entry]) => [id, entry.status === "rejected_open" ? { ...entry, status: "unconfirmed" as const } : entry])) : state.entries,
 		attempts: Object.fromEntries(Object.entries(state.attempts).map(([id, attempt]) => [id, { ...attempt, busy: false }])),
 	};
 }
 
 export function applyCloseSummary(state: SideCloseProjection, summary: SideCloseState, adoptEpoch = false): SideCloseProjection {
 	if (!summary || summary.protocolVersion !== SIDE_CLOSE_PROTOCOL_VERSION || !summary.epoch || !Number.isSafeInteger(summary.revision) || summary.revision < 0 ||
-		!["ready", "restoring", "unavailable"].includes(summary.recovery) || !Array.isArray(summary.sides) ||
-		summary.sides.some(entry => !entry || typeof entry.id !== "string" || typeof entry.sessionId !== "string" || !Number.isSafeInteger(entry.version) || entry.version < 0 || !["closing", "rejected_open", "unconfirmed", "cleanup_pending", "closed"].includes(entry.status)) ||
+		!["ready", "unavailable"].includes(summary.recovery) || !Array.isArray(summary.sides) ||
+		summary.sides.some(entry => !entry || typeof entry.id !== "string" || typeof entry.sessionId !== "string" || !Number.isSafeInteger(entry.version) || entry.version < 0 || !["closing", "rejected_open", "unconfirmed", "closed"].includes(entry.status)) ||
 		(summary.sessionId !== null && summary.sessionId !== state.sessionId) ||
 		(!adoptEpoch && summary.epoch !== state.epoch)) return state;
 	const sameEpoch = summary.epoch === state.epoch;

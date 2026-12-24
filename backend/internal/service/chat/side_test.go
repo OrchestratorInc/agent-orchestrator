@@ -2,7 +2,6 @@ package chat
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -38,11 +37,10 @@ func (c *compactSideTestConversation) Compact(context.Context) (ports.ChatCompac
 
 func TestSideCompactionUsesOnlySideProviderAndRejectsBusyTurn(t *testing.T) {
 	ctx := context.Background()
-	svc := New(Options{AppRunID: "launch-1", Sessions: sideSessionReader{}})
+	svc := New(Options{Sessions: sideSessionReader{}})
 	store := svc.sides.store
 	now := time.Now().UTC()
-	_, _ = store.ClaimSideLaunch(ctx, "launch-1", now)
-	side := domain.SideConversation{PolicyVersion: 1, ID: "side-1", SessionID: "session-1", MainConversationID: "main-1", AppRunID: "launch-1", Generation: "g", State: "opening"}
+	side := domain.SideConversation{PolicyVersion: 1, ID: "side-1", SessionID: "session-1", MainConversationID: "main-1", Generation: "g", State: "opening"}
 	if _, _, err := store.CreateSideConversation(ctx, side); err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +135,7 @@ func TestSideQuestionDeliversCommentsOnReferencesWithoutSnapshots(t *testing.T) 
 }
 
 func TestSideRejectsOtherSideOriginAnnotations(t *testing.T) {
-	svc := New(Options{AppRunID: "run"})
+	svc := New(Options{})
 	side := domain.SideConversation{PolicyVersion: 1, ID: "side", MainConversationID: "main"}
 	_, err := svc.validateSideReferences(context.Background(), "session", side, []ports.ChatExcerptReference{{ConversationID: "other-side", MessageID: "present", Revision: 1, Text: "sun"}})
 	if !errors.Is(err, ErrExcerptInvalid) {
@@ -147,14 +145,11 @@ func TestSideRejectsOtherSideOriginAnnotations(t *testing.T) {
 
 func TestSideTurnStartsAndAcknowledgesDeferredACPProviderTurn(t *testing.T) {
 	ctx := context.Background()
-	svc := New(Options{AppRunID: "launch-1", Sessions: sideSessionReader{}})
+	svc := New(Options{Sessions: sideSessionReader{}})
 	manager := svc.sides
 	now := time.Now().UTC()
-	if _, err := manager.store.ClaimSideLaunch(ctx, "launch-1", now); err != nil {
-		t.Fatal(err)
-	}
 	side := domain.SideConversation{PolicyVersion: 1, ID: "side-1", SessionID: "session-1", MainConversationID: "main-1",
-		AppRunID: "launch-1", Generation: "generation-1", State: "opening"}
+		Generation: "generation-1", State: "opening"}
 	if _, _, err := manager.store.CreateSideConversation(ctx, side); err != nil {
 		t.Fatal(err)
 	}
@@ -164,10 +159,10 @@ func TestSideTurnStartsAndAcknowledgesDeferredACPProviderTurn(t *testing.T) {
 	side.State = "ready"
 	if _, _, err := manager.store.ReserveSideTurn(ctx, domain.SideTurn{
 		ID: "turn-1", SideID: side.ID, ClientMessageID: "client-1", Text: "Hello", CreatedAt: now,
-	}, "launch-1"); err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
-	turn, _, found, err := manager.store.ClaimNextSideTurn(ctx, "launch-1", nil, now)
+	turn, _, found, err := manager.store.ClaimNextSideTurn(ctx, map[string]bool{side.ID: true}, now)
 	if err != nil || !found {
 		t.Fatalf("claim side turn: found=%v err=%v", found, err)
 	}
@@ -176,7 +171,7 @@ func TestSideTurnStartsAndAcknowledgesDeferredACPProviderTurn(t *testing.T) {
 	conv := &deferredSideTestConversation{started: started, acknowledged: acknowledged}
 	runtimeCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	runtime := &sideRuntime{side: side, conv: conv, done: runtimeCtx.Done(),
+	runtime := &sideRuntime{side: side, conv: conv, ctx: runtimeCtx,
 		completed: make(chan ports.ChatEvent, 1)}
 	finished := make(chan struct{})
 	go func() { manager.runTurn(runtime, side, turn); close(finished) }()
@@ -207,10 +202,10 @@ func TestSideTurnStartsAndAcknowledgesDeferredACPProviderTurn(t *testing.T) {
 	}
 	if _, _, err := manager.store.ReserveSideTurn(ctx, domain.SideTurn{
 		ID: "turn-2", SideID: side.ID, ClientMessageID: "client-2", Text: "Another question", CreatedAt: now.Add(time.Second),
-	}, "launch-1"); err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
-	next, _, found, err := manager.store.ClaimNextSideTurn(ctx, "launch-1", nil, now.Add(time.Second))
+	next, _, found, err := manager.store.ClaimNextSideTurn(ctx, map[string]bool{side.ID: true}, now.Add(time.Second))
 	if err != nil || !found || next.ID != "turn-2" {
 		t.Fatalf("claim second side turn: %#v, found=%v err=%v", next, found, err)
 	}
@@ -239,19 +234,18 @@ func TestSideTurnStartsAndAcknowledgesDeferredACPProviderTurn(t *testing.T) {
 
 func TestSideSchedulerStartsOtherSideBeforeCompletion(t *testing.T) {
 	ctx := context.Background()
-	svc := New(Options{AppRunID: "run"})
+	svc := New(Options{})
 	m := svc.sides
 	defer m.cancel()
-	_, _ = m.store.ClaimSideLaunch(ctx, "run", time.Now())
 	runtimes := map[string]*sideRuntime{}
 	for _, id := range []string{"a", "b"} {
-		side := domain.SideConversation{PolicyVersion: 1, ID: id, MainConversationID: id, AppRunID: "run", State: "ready", Generation: "g"}
+		side := domain.SideConversation{PolicyVersion: 1, ID: id, MainConversationID: id, State: "ready", Generation: "g"}
 		_, _, _ = m.store.CreateSideConversation(ctx, side)
 		conv := &deferredSideTestConversation{started: make(chan string, 2), acknowledged: make(chan string, 2)}
 		rt := &sideRuntime{side: side, conv: conv, completed: make(chan ports.ChatEvent, 2), messageText: map[string]string{}, messageIDs: map[string]string{}}
 		m.runtimes[id] = rt
 		runtimes[id] = rt
-		_, _, _ = m.store.ReserveSideTurn(ctx, domain.SideTurn{ID: id, SideID: id, ClientMessageID: id, Text: "q", CreatedAt: time.Now()}, "run")
+		_, _, _ = m.store.ReserveSideTurn(ctx, domain.SideTurn{ID: id, SideID: id, ClientMessageID: id, Text: "q", CreatedAt: time.Now()})
 	}
 	go m.schedule()
 	m.signal()
@@ -265,17 +259,15 @@ func TestSideSchedulerStartsOtherSideBeforeCompletion(t *testing.T) {
 }
 
 func TestSideRecoveryTimeoutKeepsDraftAndFails(t *testing.T) {
-	svc := New(Options{AppRunID: "run"})
+	svc := New(Options{})
 	m := svc.sides
 	defer m.cancel()
-	now := time.Now()
-	_, _ = m.store.ClaimSideLaunch(context.Background(), "run", now)
-	side := domain.SideConversation{PolicyVersion: 1, ID: "side", AppRunID: "run", SessionID: "missing", Generation: "g", State: "recovering"}
+	side := domain.SideConversation{PolicyVersion: 1, ID: "side", SessionID: "missing", Generation: "g", State: "recovering"}
 	_, _, _ = m.store.CreateSideConversation(context.Background(), side)
-	_ = m.store.SetSideDraft(context.Background(), side.ID, "run", "draft", now)
+	_ = m.store.SetSideDraft(context.Background(), side.ID, "draft")
 	ctx, cancel := context.WithTimeout(m.ctx, 5*time.Millisecond)
 	defer cancel()
-	m.restore(ctx, side)
+	m.restore(ctx, side, false)
 	after, err := m.store.SideConversation(context.Background(), side.ID)
 	if err != nil || after.State != "failed" || after.ErrorMessage == "" {
 		t.Fatalf("timed-out recovery: %+v %v", after, err)
@@ -287,18 +279,17 @@ func TestSideRecoveryTimeoutKeepsDraftAndFails(t *testing.T) {
 }
 
 func TestSideDisconnectSettlesRunningTurn(t *testing.T) {
-	svc := New(Options{AppRunID: "run"})
+	svc := New(Options{})
 	m := svc.sides
 	defer m.cancel()
 	now := time.Now()
-	_, _ = m.store.ClaimSideLaunch(context.Background(), "run", now)
-	side := domain.SideConversation{PolicyVersion: 1, ID: "side", AppRunID: "run", State: "ready", Generation: "g"}
+	side := domain.SideConversation{PolicyVersion: 1, ID: "side", State: "ready", Generation: "g"}
 	_, _, _ = m.store.CreateSideConversation(context.Background(), side)
-	_, _, _ = m.store.ReserveSideTurn(context.Background(), domain.SideTurn{ID: "turn", SideID: "side", ClientMessageID: "client", Text: "q", CreatedAt: now}, "run")
-	turn, _, _, _ := m.store.ClaimNextSideTurn(context.Background(), "run", nil, now)
+	_, _, _ = m.store.ReserveSideTurn(context.Background(), domain.SideTurn{ID: "turn", SideID: "side", ClientMessageID: "client", Text: "q", CreatedAt: now})
+	turn, _, _, _ := m.store.ClaimNextSideTurn(context.Background(), map[string]bool{side.ID: true}, now)
 	ctx, cancel := context.WithCancel(m.ctx)
 	conv := &deferredSideTestConversation{started: make(chan string, 1), acknowledged: make(chan string, 1)}
-	rt := &sideRuntime{side: side, conv: conv, ctx: ctx, done: ctx.Done(), completed: make(chan ports.ChatEvent)}
+	rt := &sideRuntime{side: side, conv: conv, ctx: ctx, completed: make(chan ports.ChatEvent)}
 	finished := make(chan struct{})
 	go func() { m.runTurn(rt, side, turn); close(finished) }()
 	select {
@@ -334,34 +325,25 @@ func (c *recoveredSideTestConversation) Events() <-chan ports.ChatEvent { return
 func TestSideRecoveryResumesAcceptedTurnWithoutResending(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now()
-	before := newMemorySideStore()
-	_, _ = before.ClaimSideLaunch(ctx, "launch", now)
-	side := domain.SideConversation{PolicyVersion: 1, ID: "side", SessionID: "session", MainConversationID: "main", AppRunID: "launch", ProviderHostID: "btw-launch-side", ProviderForkID: "provider-side-1", State: "ready", Generation: "g"}
+	before, reopen := savedSideStore(t)
+	side := domain.SideConversation{PolicyVersion: 1, ID: "side", SessionID: "session-1", MainConversationID: "main", ProviderHostID: "btw-launch-side", ProviderForkID: "provider-side-1", State: "ready", Generation: "g"}
 	_, _, _ = before.CreateSideConversation(ctx, side)
-	_, _, _ = before.ReserveSideTurn(ctx, domain.SideTurn{ID: "turn", SideID: side.ID, Text: "question", ClientMessageID: "receipt", CreatedAt: now}, "launch")
-	_, _, _, _ = before.ClaimNextSideTurn(ctx, "launch", nil, now)
+	_, _, _ = before.ReserveSideTurn(ctx, domain.SideTurn{ID: "turn", SideID: side.ID, Text: "question", ClientMessageID: "receipt", CreatedAt: now})
+	_, _, _, _ = before.ClaimNextSideTurn(ctx, map[string]bool{side.ID: true}, now)
 	if err := before.SetSideTurnProviderID(ctx, side.ID, "turn", "g", "provider-turn-1"); err != nil {
 		t.Fatal(err)
 	}
 	_ = before.UpsertSideMessage(ctx, domain.SideMessage{ID: "answer", SideID: side.ID, TurnID: "turn", ProviderItemID: "native-answer", Role: "assistant", Text: "partial", Streaming: true}, "g")
-	raw, err := json.Marshal(before.export("launch"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var records []SideRecoveryRecord
-	if err := json.Unmarshal(raw, &records); err != nil {
-		t.Fatal(err)
-	}
-	svc := New(Options{AppRunID: "launch", Sessions: sideSessionReader{}})
+	svc := New(Options{Sessions: sideSessionReader{}})
 	m := svc.sides
 	defer m.stopAll()
-	_, _ = m.store.ClaimSideLaunch(ctx, "launch", now)
-	recovered, err := m.store.(*memorySideStore).recover("launch", records, now)
+	m.store = reopen()
+	recovered, err := m.store.SideConversation(ctx, side.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	conv := &recoveredSideTestConversation{events: make(chan ports.ChatEvent, 4)}
-	if !m.attach(recovered[0], conv) {
+	if !m.attach(ctx, recovered, conv, sideAttachment{}) {
 		t.Fatal("recovered side did not attach")
 	}
 	conv.events <- ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: "provider-turn-1", ProviderItemID: "native-answer", Text: "complete answer"}
@@ -386,10 +368,9 @@ func TestSideRecoveryResumesAcceptedTurnWithoutResending(t *testing.T) {
 
 func TestSideSelfReferencesValidateAuthoritativePairedTurn(t *testing.T) {
 	ctx := context.Background()
-	svc := New(Options{AppRunID: "run"})
-	store := svc.sides.store.(*memorySideStore)
-	_, _ = store.ClaimSideLaunch(ctx, "run", time.Now())
-	side, _, err := store.CreateSideConversation(ctx, domain.SideConversation{PolicyVersion: 1, ID: "side", AppRunID: "run", SessionID: "session", MainConversationID: "main", State: "ready", Generation: "g"})
+	svc := New(Options{})
+	store := svc.sides.store
+	side, _, err := store.CreateSideConversation(ctx, domain.SideConversation{PolicyVersion: 1, ID: "side", SessionID: "session-1", MainConversationID: "main", State: "ready", Generation: "g"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,14 +409,13 @@ func TestSideIdentityInstructionsAreStable(t *testing.T) {
 		t.Fatal("identity duplicated on reconnect")
 	}
 }
-func TestSideNumberingResetsAfterAllTabsCloseAndIgnoresLegacyCounters(t *testing.T) {
+func TestSideNumberingResetsAfterAllTabsClose(t *testing.T) {
 	ctx := context.Background()
-	svc := New(Options{AppRunID: "run"})
-	store := svc.sides.store.(*memorySideStore)
-	_, _ = store.ClaimSideLaunch(ctx, "run", time.Now())
+	svc := New(Options{})
+	store := svc.sides.store
 	create := func(id string) domain.SideConversation {
 		t.Helper()
-		side, _, err := store.CreateSideConversation(ctx, domain.SideConversation{PolicyVersion: 1, ID: id, SessionID: "session", MainConversationID: "main", AppRunID: "run", ForceNew: true, State: "ready"})
+		side, _, err := store.CreateSideConversation(ctx, domain.SideConversation{PolicyVersion: 1, ID: id, SessionID: "session-1", MainConversationID: "main", ForceNew: true, State: "ready"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -450,7 +430,7 @@ func TestSideNumberingResetsAfterAllTabsCloseAndIgnoresLegacyCounters(t *testing
 	if two.Label != "Side Chat" {
 		t.Fatal(two.Label)
 	}
-	_, _, _ = store.ReserveSideTurn(ctx, domain.SideTurn{ID: "q", SideID: two.ID, Text: "Name from first question", ClientMessageID: "q"}, "run")
+	_, _, _ = store.ReserveSideTurn(ctx, domain.SideTurn{ID: "q", SideID: two.ID, Text: "Name from first question", ClientMessageID: "q"})
 	two, _ = store.SideConversation(ctx, two.ID)
 	if two.Label != "Name from first question" {
 		t.Fatal(two.Label)
@@ -461,12 +441,8 @@ func TestSideNumberingResetsAfterAllTabsCloseAndIgnoresLegacyCounters(t *testing
 		t.Fatal(two.Label)
 	}
 	_, _ = store.CloseSideConversation(ctx, two.ID, time.Now())
-	numbers := svc.SideChatNumbers("run", nil)
-	recovered := New(Options{AppRunID: "run"})
-	_, _ = recovered.sides.store.ClaimSideLaunch(ctx, "run", time.Now())
-	recovered.SideChatNumbers("run", numbers)
-	third, _, err := recovered.sides.store.CreateSideConversation(ctx, domain.SideConversation{PolicyVersion: 1, ID: "third", SessionID: "session", MainConversationID: "main", AppRunID: "run", ForceNew: true})
+	third, _, err := store.CreateSideConversation(ctx, domain.SideConversation{PolicyVersion: 1, ID: "third", SessionID: "session-1", MainConversationID: "main", ForceNew: true})
 	if err != nil || third.Label != "Side Chat" {
-		t.Fatalf("recovery=%+v %v", third, err)
+		t.Fatalf("third=%+v %v", third, err)
 	}
 }

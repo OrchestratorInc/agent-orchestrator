@@ -98,7 +98,6 @@
 	"awake.pausedTooltip": "Stay Awake est en pause. Cliquez pour le désactiver.",
 	"sideChat.deleting": "Suppression du chat latéral",
 	"sideChat.closeFailedOpen": "Impossible de supprimer ce chat latéral. Vous pouvez continuer à l’utiliser.",
-	"sideChat.closeCleanupPending": "Ce chat latéral est fermé, mais son agent est encore en cours d’arrêt. Le nettoyage sera réessayé automatiquement.",
 	"sideChat.closeUnconfirmed": "Impossible de confirmer l’arrêt. Ce chat latéral est temporairement en lecture seule.",
 	"sideChat.needsSessionPage": "Les chats latéraux s'ouvrent sur la page de la session. Ouvrez la session, puis envoyez /btw là-bas.",
 	"tabDock.toCenter": "Relâchez pour l’ouvrir dans un onglet",

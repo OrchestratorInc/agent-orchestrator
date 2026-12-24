@@ -51,7 +51,7 @@ func TestCapturedExcerptSurvivesQueueAndSourceDeletion(t *testing.T) {
 // the excerpt has been accepted. The invalid case simulates a malformed stored
 // reference, which must use the same terminal queue handling as stale sources.
 type changedExcerptStore struct {
-	chatsvc.Store
+	*store.Store
 	mode    string
 	changed atomic.Bool
 }

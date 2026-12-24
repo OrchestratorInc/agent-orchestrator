@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { emptySideChatDraft, parseSideChatDraft, sideDeliveryHoldsPath, type SideDeliveryReceipt } from "./sideChatDraft";
 
-describe("launch-scoped side draft", () => {
+describe("side draft", () => {
 	it("restores text, files, and multiple references", () => {
 		const draft = {
 			...emptySideChatDraft(),
