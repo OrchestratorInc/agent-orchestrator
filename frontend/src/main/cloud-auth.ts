@@ -271,7 +271,7 @@ function unlockKeyringWithoutPrompt(): boolean {
 // Choosing a keyring that needs a password would block startup on its prompt.
 export function selectLinuxKeyring(env: Record<string, string | undefined>): void {
   if (process.platform !== "linux" || app.commandLine.hasSwitch("password-store")) return;
-  const usesKWallet = env.KDE_FULL_SESSION || /kde|plasma/i.test(`${env.XDG_CURRENT_DESKTOP} ${env.DESKTOP_SESSION}`);
+  const usesKWallet = env.XDG_CURRENT_DESKTOP?.split(":").includes("KDE");
   if (!usesKWallet && unlockKeyringWithoutPrompt()) app.commandLine.appendSwitch("password-store", "gnome-libsecret");
 }
 
