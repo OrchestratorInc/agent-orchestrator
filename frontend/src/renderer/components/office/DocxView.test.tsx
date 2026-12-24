@@ -64,4 +64,26 @@ describe("DocxView", () => {
 		fireEvent.load(screen.getByTitle("a.docx"));
 		await waitFor(() => expect(onError).toHaveBeenCalled());
 	});
+
+	it("normalizes Symbol-font private-use bullets before rendering", async () => {
+		const domNumberings = [
+			{ format: "bullet", levelText: "\uF0B7", rStyle: { "font-family": "Symbol" } },
+			{ format: "bullet", levelText: "\uF0A7", rStyle: { "font-family": "'Symbol', Arial" } },
+			{ format: "bullet", levelText: "\uF0B7", rStyle: { "font-family": "Arial" } },
+			{ format: "decimal", levelText: "\uF0B7", rStyle: { "font-family": "Symbol" } },
+		];
+		const parsed = { loadDocumentImage: vi.fn(), numberingPart: { domNumberings } };
+		parseAsync.mockResolvedValue(parsed);
+		frameDocument = loaded();
+		const onShown = vi.fn();
+		render(<DocxView bytes={bytes} onError={vi.fn()} onShown={onShown} path="report.docx" />);
+		fireEvent.load(screen.getByTitle("report.docx"));
+		await waitFor(() => expect(onShown).toHaveBeenCalled());
+		expect(domNumberings).toEqual([
+			{ format: "bullet", levelText: "•", rStyle: {} },
+			{ format: "bullet", levelText: "▪", rStyle: { "font-family": "Arial" } },
+			{ format: "bullet", levelText: "\uF0B7", rStyle: { "font-family": "Arial" } },
+			{ format: "decimal", levelText: "\uF0B7", rStyle: { "font-family": "Symbol" } },
+		]);
+	});
 });
