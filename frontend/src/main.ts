@@ -152,7 +152,7 @@ import {
 import { OPEN_SESSION_DEEP_LINK_CHANNEL, normalizeProjectDeepLink, normalizeSessionDeepLink } from "./shared/deep-links";
 import { createTrayController, type TrayController } from "./main/tray";
 import { createTrayLifecycle, isTrayEnabled } from "./main/tray-lifecycle";
-import { createLinuxTrayCloseGate, hasLinuxTrayHost } from "./main/linux-tray-close";
+import { canMinimizeInsteadOfTray, createLinuxTrayCloseGate, hasLinuxTrayHost } from "./main/linux-tray-close";
 import { createDesktopQuitController, hideWindowsForQuit } from "./main/desktop-quit";
 import { requestDesktopShutdown } from "./main/desktop-shutdown";
 import { createDesktopAttention, type DesktopAttention } from "./main/desktop-attention";
@@ -1651,6 +1651,7 @@ async function createWindowInternal(): Promise<void> {
 		const quitTeardownActive = isChatDraftQuitTeardownActive(quitTeardownState);
 		if (
 			process.platform === "linux" &&
+			canMinimizeInsteadOfTray(process.env) &&
 			trayController &&
 			!quitTeardownActive &&
 			!systemSessionEnding &&

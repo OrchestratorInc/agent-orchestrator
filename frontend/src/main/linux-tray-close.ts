@@ -3,6 +3,11 @@ import { promisify } from "node:util";
 
 const WATCHER = "org.kde.StatusNotifierWatcher";
 
+/** GNOME has no tray without an extension. Tiling compositors ignore minimize, so only GNOME can use it as the fallback. */
+export function canMinimizeInsteadOfTray(env: NodeJS.ProcessEnv): boolean {
+	return /gnome/i.test(env.XDG_CURRENT_DESKTOP ?? "");
+}
+
 export async function hasLinuxTrayHost(): Promise<boolean> {
 	try {
 		const { stdout } = await promisify(execFile)(
