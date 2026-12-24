@@ -170,6 +170,11 @@ func TestEnrolledWorkerRoute(t *testing.T) {
 	if !strings.Contains(roles, `"session":"ao-7"`) || !strings.Contains(roles, `"tier":"planner"`) {
 		t.Fatalf("role list: %s", roles)
 	}
+	request(w.Peer, path, `{"action":"create","title":"Split this task"`+definition, cert, 200)
+	const split = `{"action":"split","task":"T-3","revision":1,"tasks":[{"key":"part","title":"Check one part"` + definition + `]}`
+	request(w.Peer, path, split, planner, 200)
+	request(w.Peer, path, `{"action":"claim","task":"T-3"}`, cert, 409)
+	request(w.Peer, path, `{"action":"cancel","task":"T-3","revision":2,"reason":"Cancel this plan"}`, planner, 200)
 	w.Agent = "someone-else"
 	if _, err = team.OpenPilot(t.Context(), dir, "demo", []team.PilotWorker{w}); err == nil {
 		t.Fatal("existing host ID changed hands")
