@@ -20,7 +20,7 @@ import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
+import { getI18n, useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { agentModelsQueryOptions } from "../../hooks/useAgentModelsQuery";
 import { agentLabel } from "../../lib/agent-options";
@@ -1733,14 +1733,18 @@ function dayWords(language: string | undefined): Intl.RelativeTimeFormat {
 	return words;
 }
 
+function relativeDay(daysAgo: number, language: string | undefined): string {
+	const day = dayWords(language).format(-daysAgo, "day");
+	return `${day.charAt(0).toLocaleUpperCase(language)}${day.slice(1)}`;
+}
+
 /** The line above a message that opens a new stretch of a chat: "Today 4:12 pm", "Yesterday 9:30 am", "Dec 3, 9:30 am". The day word is in `language` (the app's), the time in the reader's locale and hour cycle. */
 export function formatDayStamp(iso: string, now = new Date(), language?: string): string {
 	const parsed = new Date(iso);
 	if (Number.isNaN(parsed.getTime())) return "";
 	const daysAgo = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()).getTime()) / 86_400_000);
 	if (daysAgo < 0 || daysAgo > 1) return (parsed.getFullYear() === now.getFullYear() ? stampDate : stampDateWithYear).format(parsed);
-	const day = dayWords(language).format(-daysAgo, "day");
-	return `${day.charAt(0).toLocaleUpperCase(language)}${day.slice(1)} ${stampTime.format(parsed)}`;
+	return `${relativeDay(daysAgo, language)} ${stampTime.format(parsed)}`;
 }
 
 function formatStampTime(iso: string): string {
@@ -1758,7 +1762,7 @@ export function MessageTimeStamp({ createdAt, className }: { createdAt: string; 
 	);
 }
 
-export function formatMessageTimestamp(iso: string, now = new Date()): string {
+export function formatMessageTimestamp(iso: string, now = new Date(), language: string | undefined = getI18n()?.language): string {
 	const parsed = new Date(iso);
 	if (Number.isNaN(parsed.getTime())) return "";
 
@@ -1766,7 +1770,7 @@ export function formatMessageTimestamp(iso: string, now = new Date()): string {
 	const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
 	const daysAgo = Math.round((today - messageDay) / 86_400_000);
 	if (daysAgo === 0) return timeFormatter.format(parsed);
-	if (daysAgo === 1) return `Yesterday · ${timeFormatter.format(parsed)}`;
+	if (daysAgo === 1) return `${relativeDay(daysAgo, language)} · ${timeFormatter.format(parsed)}`;
 	return (parsed.getFullYear() === now.getFullYear() ? dateTimeFormatter : yearDateTimeFormatter).format(parsed);
 }
 

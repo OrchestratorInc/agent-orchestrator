@@ -107,6 +107,17 @@ describe("ChatWorkspace refused login", () => {
 		expect(document.querySelector("[data-turn-worked]")).toBeNull();
 	});
 
+	it("keeps the login line under an automation run's prompt", () => {
+		const snapshot = signedOutSnapshot({ didWork: false });
+		snapshot.items = snapshot.items.map((item) => item.kind === "message"
+			? { ...item, clientMessageId: "automation-run-1", senderDisplayName: "Nightly triage" }
+			: item);
+		render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn() }} />);
+
+		expect(screen.getByTestId("agent-message")).toHaveTextContent("Nightly triage");
+		expect(screen.getByTestId("login-status")).toHaveTextContent("Queued");
+	});
+
 	it("opens the Harness page on the login, then sends the message again once it takes", async () => {
 		const retry = vi.fn();
 		render(<ChatWorkspace snapshot={signedOutSnapshot({ didWork: false })} retryControl={{ retry }} />);

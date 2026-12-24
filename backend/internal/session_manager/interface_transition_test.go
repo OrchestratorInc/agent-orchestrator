@@ -332,7 +332,7 @@ func (s *transitionStore) EnqueueSessionInterfaceTransitionMessage(_ context.Con
 	s.nextMessage++
 	s.messages[transitionID] = append(s.messages[transitionID], domain.SessionInterfaceTransitionMessage{
 		ID: s.nextMessage, TransitionID: transitionID, ClientMessageID: clientMessageID,
-		Message: message, CreatedAt: now, SenderSessionID: opts.SenderSessionID, AuthoredByUser: opts.AuthoredByUser,
+		Message: message, CreatedAt: now, SenderSessionID: opts.SenderSessionID, SenderName: opts.SenderName, AuthoredByUser: opts.AuthoredByUser,
 	})
 	return nil
 }

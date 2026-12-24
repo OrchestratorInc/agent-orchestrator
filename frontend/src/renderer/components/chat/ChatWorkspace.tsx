@@ -8961,6 +8961,7 @@ const TimelineItem = memo(function TimelineItem({
 				<FromAgent item={item} queued={queued}>
 					<AutomationMessage message={item} queued={queued} burst={pullRequestBurst} fallback={<OriginMessage message={item} queued={queued} />} />
 				</FromAgent>
+				{status ? <div className="mt-1 flex items-center">{status}</div> : null}
 			</div>
 		);
 	}
