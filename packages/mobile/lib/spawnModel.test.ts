@@ -20,11 +20,6 @@ describe("spawn agent resolution", () => {
 			availableAgents: ["codex", "claude-code"],
 		})).toBe("codex");
 	});
-
-	it("runs a saved OpenCode version the machine lacks on the one it has", () => {
-		expect(resolveSpawnAgent({ projectWorkerAgent: "opencode", availableAgents: ["codex", "opencode-v2"] })).toBe("opencode-v2");
-		expect(resolveSpawnAgent({ projectWorkerAgent: "opencode", availableAgents: ["opencode-v2", "opencode"] })).toBe("opencode");
-	});
 });
 
 describe("spawn model resolution", () => {

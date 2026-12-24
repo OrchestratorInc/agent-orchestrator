@@ -2293,7 +2293,7 @@ func (e *Engine) savedReviewerSelection(
 			harness = projectHarness
 		}
 		baseConfig := domain.AgentConfig{}
-		if harness == projectHarness {
+		if e.installedReviewer(ctx, harness) == e.installedReviewer(ctx, projectHarness) {
 			baseConfig = projectConfig
 		}
 		return harness, mergeReviewerAgentConfig(baseConfig, worker.ReviewerConfig), nil

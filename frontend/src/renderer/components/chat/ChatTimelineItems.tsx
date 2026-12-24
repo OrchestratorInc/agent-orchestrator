@@ -717,12 +717,12 @@ function compactionFigures(activity: ConversationActivity, t: TFunction): string
 export const ChatHostId = createContext<string | undefined>(undefined);
 
 /** One side of a handoff: the agent's mark, then its model by name when one was recorded, else the agent's name. */
-function HandoffSide({ harness, model, effort, compactWindow, bright }: { harness: string; model?: string; effort?: string; compactWindow?: string; bright?: boolean }) {
+function HandoffSide({ harness, peer, model, effort, compactWindow, bright }: { harness: string; peer: string; model?: string; effort?: string; compactWindow?: string; bright?: boolean }) {
 	const { t } = useTranslation();
 	// The marker stores the model id. Its name comes from the agent's catalog on the session's host.
 	const hostId = useContext(ChatHostId);
 	const catalog = useQuery({ ...agentModelsQueryOptions(harness, "", hostId), enabled: Boolean(model) }).data;
-	const name = model ? recordedModelName(harness, model, catalog?.models ?? []) : agentLabel(harness);
+	const name = model ? recordedModelName(harness, model, catalog?.models ?? []) : agentLabel(harness, [peer]);
 	return (
 		<span className={cn("flex min-w-0 items-center gap-1.5", bright ? "text-foreground" : undefined)}>
 			<ProviderMark provider={harness} />
@@ -777,9 +777,9 @@ export function ProviderSwitchMarker({ activity, response }: {
 					>
 						<div className="min-w-0 overflow-hidden">
 							<span className="flex min-w-0 items-center gap-3 whitespace-nowrap pl-3">
-								<HandoffSide harness={detail?.sourceHarness ?? ""} model={detail?.sourceModel} />
+								<HandoffSide harness={detail?.sourceHarness ?? ""} peer={detail?.targetHarness ?? ""} model={detail?.sourceModel} />
 								<ArrowRight aria-hidden="true" className="size-icon-xs shrink-0" />
-								<HandoffSide harness={detail?.targetHarness ?? ""} model={detail?.targetModel} effort={detail?.targetEffort} compactWindow={detail?.targetAutoCompactWindow} bright />
+								<HandoffSide harness={detail?.targetHarness ?? ""} peer={detail?.sourceHarness ?? ""} model={detail?.targetModel} effort={detail?.targetEffort} compactWindow={detail?.targetAutoCompactWindow} bright />
 							</span>
 						</div>
 					</div>

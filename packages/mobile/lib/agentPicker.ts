@@ -102,9 +102,10 @@ export function defaultAgent(ranked: RankedAgent[]): string | null {
 }
 
 /** A saved agent as this machine offers it: a missing OpenCode version runs as the other one. */
-export function offeredAgentId(id: string, offered: readonly string[]): string {
+export function offeredAgentId(id: string, ranked: readonly RankedAgent[]): string {
 	const other = otherOpenCode(id);
-	return other && !offered.includes(id) && offered.includes(other) ? other : id;
+	const listed = (agentId?: string) => ranked.some((agent) => agent.id === agentId);
+	return other && !listed(id) && listed(other) ? other : id;
 }
 
 /** The agents that can run in Chat, where the machine names them. */
@@ -116,9 +117,8 @@ export type AgentDefault = { agent: string; model?: string; effort?: string };
 
 /** The machine's Settings default where it can be picked, else the best usable agent with no model or effort. */
 export function defaultAgentChoice(ranked: RankedAgent[], settingsDefault?: AgentDefault): AgentDefault | null {
-	const usable = ranked.filter((agent) => agent.selectable).map((agent) => agent.id);
-	const saved = settingsDefault && offeredAgentId(settingsDefault.agent, usable);
-	if (saved && usable.includes(saved)) return { ...settingsDefault, agent: saved };
+	const saved = settingsDefault && offeredAgentId(settingsDefault.agent, ranked);
+	if (saved && ranked.some((agent) => agent.id === saved && agent.selectable)) return saved === settingsDefault.agent ? settingsDefault : { agent: saved };
 	const agent = defaultAgent(ranked);
 	return agent ? { agent } : null;
 }

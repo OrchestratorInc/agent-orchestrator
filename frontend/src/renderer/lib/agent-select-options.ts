@@ -53,10 +53,11 @@ export function unknownAgentReadiness(id: string, label: string): AgentInfo {
 
 /** Both OpenCode versions read as one agent: OpenCode 1 is its own entry only where both are installed. */
 export function withOneOpenCode<T extends AgentInfo>(agents: readonly T[]): T[] {
-	const installed = (id: string) => agents.some((agent) => agent.id === id && agent.installation.state === "installed");
+	const rank = (id: string) => ["not_installed", "unknown", "installed"].indexOf(agents.find((agent) => agent.id === id)?.installation.state ?? "");
+	const [v1, v2] = [rank("opencode"), rank("opencode-v2")];
 	const shown = agents.map((agent) => agent.id).filter((id) =>
-		id === "opencode" ? installed(id) || !agents.some((agent) => agent.id === "opencode-v2")
-		: id === "opencode-v2" ? installed(id) || !installed("opencode")
+		id === "opencode" ? v1 === 2 || v1 > v2
+		: id === "opencode-v2" ? v2 === 2 || v2 >= v1
 		: true);
 	return agents.filter((agent) => shown.includes(agent.id))
 		.map((agent) => agent.id === "opencode" || agent.id === "opencode-v2" ? { ...agent, label: agentLabel(agent.id, shown) } : agent);

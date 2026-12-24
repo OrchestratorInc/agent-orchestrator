@@ -3709,7 +3709,7 @@ func effectiveAgentConfig(harness domain.AgentHarness, kind domain.SessionKind, 
 	merged := cfg.AgentConfig
 	role := roleOverride(kind, cfg)
 	override := role.AgentConfig
-	harnessMatches := role.Harness == "" || domain.SameAgent(role.Harness, harness)
+	harnessMatches := role.Harness == "" || role.Harness == harness
 	if harnessMatches && (override.Model != "" || override.DefaultModel) {
 		merged.Model = override.Model
 		merged.DefaultModel = override.DefaultModel

@@ -63,10 +63,12 @@ export function useOrchestratorAgentChoices({ cloud, hostId }: { cloud: boolean;
 	const failed = cloud ? connections.isError : readiness.isError;
 	const loading = !loaded && !failed;
 	const usable = (id: string | undefined) => Boolean(id && choices.some((choice) => choice.id === id && !choice.unavailable));
-	const preferred = cloud ? selectCloudOrchestratorHarness(connections.data ?? []) : listedAgentId(settings?.standaloneDefault?.agent ?? "", readiness.data?.agents);
+	const saved = cloud ? undefined : settings?.standaloneDefault;
+	const preferred = cloud ? selectCloudOrchestratorHarness(connections.data ?? []) : listedAgentId(saved?.agent ?? "", readiness.data?.agents);
+	const savedTuning = saved?.agent === preferred ? saved : undefined;
 	const firstReady = choices.find((choice) => !choice.unavailable)?.id ?? "";
 	const defaultPick: OrchestratorAgentPick = !loaded || !firstReady ? NO_PICK
-		: usable(preferred) ? { harness: preferred as string, model: cloud ? "" : settings?.standaloneDefault?.model ?? "", mode: "", effort: cloud ? "" : settings?.standaloneDefault?.effort ?? "" }
+		: usable(preferred) ? { harness: preferred as string, model: savedTuning?.model ?? "", mode: "", effort: savedTuning?.effort ?? "" }
 		: { ...NO_PICK, harness: firstReady };
 	return { choices, loading, defaultPick, usable };
 }

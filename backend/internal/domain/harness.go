@@ -91,7 +91,6 @@ func SameAgent(a, b AgentHarness) bool {
 }
 
 // ListedAgentLabel names h in a list of agents, or reports false where the other OpenCode version stands for it.
-// The desktop renderer has the same rule in withOneOpenCode.
 func ListedAgentLabel(h AgentHarness, label string, installed map[AgentHarness]bool) (string, bool) {
 	v1, v2 := installed[HarnessOpenCode], installed[HarnessOpenCodeV2]
 	switch {

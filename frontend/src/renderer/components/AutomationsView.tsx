@@ -1407,7 +1407,7 @@ function AutomationFormDialog({
 	};
 	const awaitingInheritedHarness = Boolean(automation && !automation.harness && !harness && !projectDefaults.loaded);
 	// Match the daemon's base config plus overrides for a matching worker harness.
-	const inheritedWorker = !projectDefaults.worker?.agent || projectDefaults.worker.agent === selectedHarness ? projectDefaults.worker?.agentConfig : undefined;
+	const inheritedWorker = !projectDefaults.worker?.agent || listedAgentId(projectDefaults.worker.agent, harnesses) === selectedHarness ? projectDefaults.worker?.agentConfig : undefined;
 	const inheritedModel = inheritedWorker?.model || projectDefaults.agentConfig?.model || "";
 	const inheritedMode = inheritedWorker?.mode || projectDefaults.agentConfig?.mode || "";
 	const inheritedEffort = inheritedWorker?.effort || projectDefaults.agentConfig?.effort || "";
@@ -1430,11 +1430,12 @@ function AutomationFormDialog({
 			previousHarness.current = { automation: edited, harness: edited?.harness || pickerHarness };
 			return;
 		}
-		if (previousHarness.current.harness !== pickerHarness) {
+		const previous = previousHarness.current.harness;
+		if ((isCloud ? previous : listedAgentId(previous, harnesses)) !== pickerHarness) {
 			setModel(""); setMode(""); setEffort(""); setModelValid(true);
 			previousHarness.current.harness = pickerHarness;
 		}
-	}, [open, edited, pickerHarness, awaitingInheritedHarness]);
+	}, [open, edited, pickerHarness, awaitingInheritedHarness, isCloud, harnesses]);
 
 	function clearValidationError(field: AutomationField) {
 		setValidationErrors((current) => {

@@ -727,7 +727,9 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		if readiness.Installation.State == domain.AgentInstallationNotInstalled {
 			return domain.Session{}, 0, 0, apierr.Invalid("AGENT_BINARY_NOT_FOUND", "The selected agent harness is not installed", map[string]any{"agentId": cfg.Harness})
 		}
-		if installed := domain.AgentHarness(readiness.ID); domain.SameAgent(cfg.Harness, installed) {
+		if installed := domain.AgentHarness(readiness.ID); installed != cfg.Harness && domain.SameAgent(cfg.Harness, installed) {
+			saved := sessionmanager.EffectiveSpawnAgentConfig(cfg, project.Config)
+			cfg.AgentConfig.Model, cfg.AgentConfig.Mode, cfg.AgentConfig.Effort = saved.Model, saved.Mode, saved.Effort
 			cfg.Harness = installed
 		}
 		if cfg.Harness == domain.HarnessCodex &&

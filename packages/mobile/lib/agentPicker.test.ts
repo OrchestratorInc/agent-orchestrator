@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { availabilityOf, chatAgents, defaultAgent, defaultAgentChoice, isSelectable, noOrchestratorAgentReason, orchestratorAgents, rankAgents, statusLabel } from "./agentPicker";
+import { availabilityOf, chatAgents, defaultAgent, defaultAgentChoice, isSelectable, noOrchestratorAgentReason, offeredAgentId, orchestratorAgents, rankAgents, statusLabel } from "./agentPicker";
 import type { AgentCatalog, AgentInfo } from "./api";
 
 const agent = (id: string, label = id): AgentInfo => ({ id, label });
@@ -147,6 +147,17 @@ describe("defaultAgent", () => {
 	it("preselects nothing when no agent is usable", () => {
 		const c = catalog({ supported: [agent("goose"), agent("aider")] });
 		expect(defaultAgent(rankAgents(c))).toBeNull();
+	});
+});
+
+describe("offeredAgentId", () => {
+	it("stands in for an OpenCode version only when it is not installed", () => {
+		const v2 = agent("opencode-v2");
+		const v1 = { id: "opencode", label: "OpenCode 1", authStatus: "unauthorized" as const };
+		const only2 = rankAgents(catalog({ supported: [v2], installed: [v2] }));
+		expect(offeredAgentId("opencode", only2)).toBe("opencode-v2");
+		expect(defaultAgentChoice(only2, { agent: "opencode", model: "a/b" })).toEqual({ agent: "opencode-v2" });
+		expect(offeredAgentId("opencode", rankAgents(catalog({ supported: [v1, v2], installed: [v1, v2] })))).toBe("opencode");
 	});
 });
 

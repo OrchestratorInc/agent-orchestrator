@@ -355,7 +355,7 @@ export function AgentModelPicker({
 	const railAgents = useMemo<RailAgent[]>(() => {
 		const targets: readonly string[] = terminal ? TERMINAL_SWITCH_TARGETS : chatTargets;
 		const oneOpenCode = withOneOpenCode(targets.map((id): AgentInfo => readiness?.find((agent) => agent.id === id) ?? unknownAgentReadiness(id, agentLabel(id))));
-		const shown = targets.filter((id) => id === currentHarness || oneOpenCode.some((agent) => agent.id === id));
+		const shown = targets.filter((id) => id === currentHarness || id === pending?.harness || oneOpenCode.some((agent) => agent.id === id));
 		const listed: RailAgent[] = choices
 			? choices.map((agent) => (agent.id === currentHarness ? { id: agent.id, label: agent.label } : agent))
 			: shown.map((id) => {
@@ -372,7 +372,7 @@ export function AgentModelPicker({
 		return ordered.some((agent) => agent.id === currentHarness)
 			? ordered
 			: [{ id: currentHarness, label: agentLabel(currentHarness, shown) }, ...ordered];
-	}, [chatTargets, chatUnavailable, choices, currentHarness, readiness, t, terminal]);
+	}, [chatTargets, chatUnavailable, choices, currentHarness, pending?.harness, readiness, t, terminal]);
 	// Only agents that can be used are on the rail: one that is not installed, not signed in or has
 	// no chat here is left out rather than dimmed. The running agent and a pending one stay, so the
 	// rail never loses its selection: a pending agent that stops being usable (its readiness arrives
