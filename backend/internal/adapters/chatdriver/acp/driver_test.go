@@ -5039,6 +5039,37 @@ func TestACPDriverRestatesPromptErrorThroughBinding(t *testing.T) {
 	}
 }
 
+type fakePromptErrorTracker struct {
+	started int
+	failed  int
+	err     error
+}
+
+func (f *fakePromptErrorTracker) PromptStarted() { f.started++ }
+func (f *fakePromptErrorTracker) PromptFailed(err error, _ bool) error {
+	f.failed++
+	if f.err != nil {
+		return f.err
+	}
+	return nil
+}
+
+func TestACPDriverPromptErrorTrackerSkipsCancellation(t *testing.T) {
+	tracker := &fakePromptErrorTracker{err: ports.NewChatProviderFailure("disk full", "", nil)}
+	conv := &conversation{
+		promptErrorTracker: tracker,
+		events:             make(chan ports.ChatEvent, 16),
+	}
+	conv.finishPrompt("turn-cancel", acpsdk.PromptResponse{}, context.Canceled)
+	if tracker.failed != 0 {
+		t.Fatalf("PromptFailed called %d times on context.Canceled, want 0", tracker.failed)
+	}
+	conv.finishPrompt("turn-fail", acpsdk.PromptResponse{}, errors.New("unexpected EOF"))
+	if tracker.failed != 1 {
+		t.Fatalf("PromptFailed called %d times on failure, want 1", tracker.failed)
+	}
+}
+
 func TestACPDriverNormalizesClaudeRetryStatus(t *testing.T) {
 	agent := &fakeAgent{
 		promptBlock:   true,
