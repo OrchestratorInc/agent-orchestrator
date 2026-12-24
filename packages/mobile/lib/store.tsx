@@ -326,6 +326,11 @@ export function useAppSnapshot(): () => AppState {
 	return channel.getSnapshot;
 }
 
+/** The connection to `hostId`, or to the current machine when none is named. */
+export function hostConfig(state: AppState, hostId?: string): ServerConfig | null {
+	return hostId ? state.hostStates.find((host) => host.hostId === hostId)?.config ?? null : state.config;
+}
+
 export function useAppSelector<T>(selector: (state: AppState) => T, isEqual: (a: T, b: T) => boolean = Object.is): T {
 	const channel = useContext(AppStoreContext);
 	if (!channel) throw new AoError("APP_SELECTOR_OUTSIDE_PROVIDER", "useAppSelector must be used within <AppProvider>");

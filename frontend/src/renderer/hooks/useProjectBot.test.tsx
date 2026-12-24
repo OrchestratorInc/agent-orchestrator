@@ -49,6 +49,17 @@ describe("useCreateOrchestratorProject", () => {
 		// The daemon refuses an unknown config key, so the retired name must not come back.
 		expect(postMock.mock.calls[0][1].body.config).not.toHaveProperty("bot");
 	});
+
+	it("sends the picked agent as the orchestrator role, with only the model, mode and effort set", async () => {
+		postMock.mockResolvedValue({ data: { project: { id: "nova" } } });
+		const { result } = renderHook(() => useCreateOrchestratorProject(), { wrapper });
+		await act(() => result.current.mutateAsync({ name: "Nova", color: "violet", agent: { harness: "codex", model: "gpt-5.5", mode: "", effort: "high" } }));
+		expect(postMock.mock.calls[0][1].body.config.orchestrator).toEqual({ agent: "codex", agentConfig: { model: "gpt-5.5", effort: "high" } });
+		await act(() => result.current.mutateAsync({ name: "Nova", color: "violet", agent: { harness: "amp", model: "", mode: "high", effort: "" } }));
+		expect(postMock.mock.calls[1][1].body.config.orchestrator).toEqual({ agent: "amp", agentConfig: { mode: "high" } });
+		await act(() => result.current.mutateAsync({ name: "Nova", color: "violet", agent: { harness: "claude-code", model: "", mode: "", effort: "" } }));
+		expect(postMock.mock.calls[2][1].body.config.orchestrator).toEqual({ agent: "claude-code" });
+	});
 });
 
 describe("useCreateCloudOrchestrator", () => {
@@ -85,6 +96,12 @@ describe("useCreateCloudOrchestrator", () => {
 		const { result } = renderHook(() => useCreateCloudOrchestrator("org-1"), { wrapper });
 		await act(() => expect(result.current.mutateAsync(input)).rejects.toThrow("offline"));
 		expect(cloud.client.createOrchestrator).not.toHaveBeenCalled();
+	});
+
+	it("sends the picked agent as config.orchestrator, as Cloud's project config takes it", async () => {
+		const { result } = renderHook(() => useCreateCloudOrchestrator("org-1"), { wrapper });
+		await act(() => result.current.mutateAsync({ name: "Nova", color: "violet", agent: { harness: "codex", model: "gpt-5.5", mode: "plan", effort: "low" } }));
+		expect(cloud.client.createOrchestrator).toHaveBeenCalledWith("org-1", { name: "Nova", color: "violet", config: { orchestrator: { agent: "codex", agentConfig: { model: "gpt-5.5", effort: "low" } } } });
 	});
 
 	it("does not read the offering without a template", async () => {
