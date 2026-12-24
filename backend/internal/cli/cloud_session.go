@@ -42,7 +42,8 @@ func newSecretsCommand(ctx *commandContext) *cobra.Command {
 					Placeholder string `json:"placeholder"`
 					Use         string `json:"use"`
 				} `json:"secrets"`
-				Note string `json:"note"`
+				Note     string `json:"note"`
+				Withheld string `json:"withheld,omitempty"`
 			}
 			if err := ctx.getJSON(cmd.Context(), base+"/secrets", &res); err != nil {
 				return err
@@ -50,6 +51,10 @@ func newSecretsCommand(ctx *commandContext) *cobra.Command {
 			out := cmd.OutOrStdout()
 			if asJSON {
 				return writeJSON(out, res)
+			}
+			if res.Withheld != "" {
+				_, err := fmt.Fprintln(out, res.Withheld)
+				return err
 			}
 			if len(res.Secrets) == 0 {
 				_, err := fmt.Fprintln(out, "no secrets: add them in the project's or your settings under Secrets")

@@ -557,6 +557,8 @@ func TestCloudOnlyCommandsNeedAHostedDaemon(t *testing.T) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /api/v1/sessions/w1/secrets":
 			_, _ = w.Write([]byte(`{"secrets":[{"name":"GH","mode":"proxy","placeholder":"ao-secret-GH","use":"base URL http://relay/GH/api.github.com"}],"note":"A proxy secret's value never reaches this machine."}`))
+		case "GET /api/v1/sessions/w2/secrets":
+			_, _ = w.Write([]byte(`{"secrets":[],"note":"n","withheld":"This session gets no secrets."}`))
 		case "GET /api/v1/sessions/w1/personal-skills":
 			_, _ = w.Write([]byte(`{"skills":[{"folder":"review","preload":true,"description":"Reviews\n  code"}]}`))
 		case "POST /api/v1/sessions/w1/personal-skills/review/fetch":
@@ -582,6 +584,10 @@ func TestCloudOnlyCommandsNeedAHostedDaemon(t *testing.T) {
 		if out, _, err := executeCLI(t, Deps{}, args...); err != nil || !strings.Contains(out, wants[i]) {
 			t.Fatalf("%v: %q (%v), want %q", args, out, err, wants[i])
 		}
+	}
+	t.Setenv("AO_SESSION_ID", "w2")
+	if out, _, err := executeCLI(t, Deps{}, "secrets"); err != nil || out != "This session gets no secrets.\n" {
+		t.Fatalf("withheld secrets: %q (%v)", out, err)
 	}
 	mu.Lock()
 	defer mu.Unlock()
