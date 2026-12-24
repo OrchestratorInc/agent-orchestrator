@@ -1070,7 +1070,8 @@ function workerCardState(session: WorkspaceSession | undefined, report: WorkerUp
 			? { glyph: "fixing", label: t("shell.activityFixingCi") }
 			: { glyph: "working", label: t("shell.activityWorking") };
 	}
-	if ((report?.state && STATES[report.state]?.attention) || sessionNeedsInput(session)) return { glyph: "input", label: t("chat.subagent.state.waiting") };
+	const reportWaiting = !!report?.state && !!STATES[report.state]?.attention && !(Date.parse(session.lastInteractionAt ?? "") > Date.parse(report.createdAt));
+	if (reportWaiting || sessionNeedsInput(session)) return { glyph: "input", label: t("chat.subagent.state.waiting") };
 	const marker = getSessionRowMarker(session);
 	if (marker === "attention") return { glyph: "attention", label: t(attentionLabelKey(session.displayStatus)) };
 	if (marker === "review") return { glyph: "review", label: t("inspector.workersState.review") };
