@@ -583,13 +583,13 @@ it("keeps this computer in the account when it was listed before a failed turn-o
 });
 
 it("puts a paired phone's LAN-only access back when linking fails", async () => {
-	Object.assign(fake.daemon, { enabled: true, password: "pw-phone", noPublicTunnel: true });
+	Object.assign(fake.daemon, { enabled: true, password: "pw-phone", noPublicTunnel: true, viewOnly: true });
 	fake.cloud.failPut = true;
 	renderAccess();
 	flip(await readyAccess());
 
 	expect(await screen.findByRole("alert")).toBeVisible();
-	expect(fake.daemon).toMatchObject({ enabled: true, noPublicTunnel: true, password: "pw-phone", tunnelHost: "" });
+	expect(fake.daemon).toMatchObject({ enabled: true, noPublicTunnel: true, password: "pw-phone", tunnelHost: "", viewOnly: true });
 });
 
 it("leaves remote access that was already on running when linking fails", async () => {

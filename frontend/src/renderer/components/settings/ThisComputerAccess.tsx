@@ -35,6 +35,7 @@ async function disableRemoteAccess() {
 
 /** Puts remote access back the way it was before a turn-on that did not link this computer. */
 async function restoreRemoteAccess(before: MobileStatus) {
+	if (before.viewOnly) await setViewOnly(true);
 	if (!before.enabled) await disableRemoteAccess();
 	// Remote access that was already on stays on. A LAN-only bridge loses the
 	// tunnel again but keeps its password, so a paired phone stays paired.
@@ -96,6 +97,7 @@ export function ThisComputerAccess() {
 
 	const turnOn = async (level: DeviceAccess) => {
 		const before = await fetchMobileStatus();
+		await setViewOnly(level === "view");
 		// Only a listing this turn-on added is taken back when it fails: one Connect Mobile or an earlier turn-on made stays.
 		let hostId = "";
 		let added = false;
@@ -158,8 +160,8 @@ export function ThisComputerAccess() {
 		setCloudAccessError("");
 		const apply = async () => {
 			if (next === "off") return turnOff(current.hostId ?? "");
-			await setViewOnly(next === "view");
-			if (!on) await turnOn(next);
+			if (on) return setViewOnly(next === "view");
+			await turnOn(next);
 		};
 		void apply()
 			.catch((cause: unknown) => setError(cause instanceof Error && cause.message ? cause.message : t("remote.shareThisComputerFailed")))
