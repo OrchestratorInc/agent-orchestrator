@@ -217,6 +217,33 @@ func TestVibeAuthStatusIgnoresOIDCKeyringWhenAPIKeyIsForced(t *testing.T) {
 	}
 }
 
+func TestVibeAuthStatusHonorsSavedAuthMechanism(t *testing.T) {
+	clearVibeAuthEnv(t, vibeDefaultAPIKeyEnvVar, "VIBE_CODE_API_KEY", "VIBE_TOKEN_STORE")
+	vibeHome := t.TempDir()
+	t.Setenv("VIBE_HOME", vibeHome)
+	prevGOOS, prevFound := vibeGOOS, vibeKeyringFound
+	t.Cleanup(func() { vibeGOOS, vibeKeyringFound = prevGOOS, prevFound })
+	vibeGOOS = "linux"
+	for _, tt := range []struct {
+		saved, service string
+		want           ports.AgentAuthStatus
+	}{
+		{`{"version":1,"mechanism":"api_key","source":"explicit"}`, vibeOIDCKeyringService, ports.AgentAuthStatusUnknown},
+		{`{"version":1,"mechanism":"api_key","source":"explicit"}`, vibeKeyringService, ports.AgentAuthStatusAuthorized},
+		{`{"version":1,"mechanism":"oidc","source":"explicit"}`, vibeOIDCKeyringService, ports.AgentAuthStatusAuthorized},
+		{`{"mechanism":"api_key"`, vibeOIDCKeyringService, ports.AgentAuthStatusAuthorized},
+	} {
+		if err := os.WriteFile(filepath.Join(vibeHome, "auth_mechanism.json"), []byte(tt.saved), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		vibeKeyringFound = func(_ context.Context, _, service, _ string) bool { return service == tt.service }
+		got, err := (&Plugin{resolvedBinary: "vibe"}).AuthStatus(context.Background())
+		if err != nil || got != tt.want {
+			t.Errorf("saved %s with %s item: AuthStatus = %q, %v; want %q", tt.saved, tt.service, got, err, tt.want)
+		}
+	}
+}
+
 func TestVibeKeyringSearchesOnlyTheCollectionVibeReads(t *testing.T) {
 	clearVibeAuthEnv(t, vibeDefaultAPIKeyEnvVar, "VIBE_CODE_API_KEY")
 	t.Setenv("VIBE_HOME", filepath.Join(t.TempDir(), ".vibe"))

@@ -2,6 +2,7 @@ package vibe
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -127,7 +128,7 @@ func vibeKeyringCredentialMethod(ctx context.Context, envVars []string, envFile 
 			return domain.AgentAccountMethodAPIKey, true
 		}
 	}
-	if strings.EqualFold(vibeSetting(envFile, "VIBE_AUTH_MECHANISM"), "api_key") {
+	if strings.EqualFold(vibeSetting(envFile, "VIBE_AUTH_MECHANISM"), "api_key") || vibeSavedAuthMechanism(filepath.Dir(envFile)) == "api_key" {
 		return "", false
 	}
 	switch strings.ToLower(vibeSetting(envFile, "VIBE_TOKEN_STORE")) {
@@ -137,6 +138,22 @@ func vibeKeyringCredentialMethod(ctx context.Context, envVars []string, envFile 
 		}
 	}
 	return "", false
+}
+
+// vibeSavedAuthMechanism returns the sign-in choice Vibe saved at setup. Like
+// Vibe, it treats an unreadable or malformed file as no choice.
+func vibeSavedAuthMechanism(vibeHome string) string {
+	data, err := os.ReadFile(filepath.Join(vibeHome, "auth_mechanism.json"))
+	if err != nil {
+		return ""
+	}
+	var saved struct {
+		Mechanism string `json:"mechanism"`
+	}
+	if json.Unmarshal(data, &saved) != nil {
+		return ""
+	}
+	return saved.Mechanism
 }
 
 // vibeSetting reads name as Vibe does: the process value, then VIBE_HOME/.env.
