@@ -71,19 +71,20 @@ describe("OrchestratorDetails", () => {
 		expect(texts(tree)).toContain("Offline");
 	});
 
-	it("edits the objective's rules, gives it a template and clears it", async () => {
+	it("edits the objective and its rules, offers no templates, and clears it", async () => {
 		api.setOrchestratorIdentity.mockResolvedValue(undefined);
 		const tree = await render(<OrchestratorDetails {...props({ presentation: { ...presentation, objectiveRules: "- Ship daily" } })} />);
+		expect(tree.root.findAll((node) => typeof node.props.testID === "string" && node.props.testID.startsWith("details-template-"))).toHaveLength(0);
 		expect(tree.root.findByProps({ testID: "details-objective-rules" }).props.value).toBe("- Ship daily");
 		act(() => tree.root.findByProps({ testID: "details-objective-rules" }).props.onChangeText("- Ship hourly"));
 		await act(async () => tree.root.findByProps({ title: "Save objective" }).props.onPress());
 		expect(api.setOrchestratorIdentity).toHaveBeenLastCalledWith({}, "release", { objectiveRules: "- Ship hourly" });
 
-		act(() => tree.root.findByProps({ testID: "details-template-pr-reviewer" }).props.onPress());
-		expect(texts(tree)).toContain("Saving gives it the PR Reviewer template's rules.");
+		act(() => tree.root.findByProps({ testID: "details-objective" }).props.onChangeText("Ship faster."));
+		expect(texts(tree)).toContain("A new objective clears these rules, and it writes new ones.");
 		await act(async () => tree.root.findByProps({ title: "Save objective" }).props.onPress());
-		expect(api.setOrchestratorIdentity).toHaveBeenLastCalledWith({}, "release", { objective: "Keep my PR review queue clear and tell me which reviews need me.", objectiveTemplate: "pr-reviewer" });
-		expect(texts(tree)).toContain("From the PR Reviewer template");
+		expect(api.setOrchestratorIdentity).toHaveBeenLastCalledWith({}, "release", { objective: "Ship faster." });
+		expect(tree.root.findByProps({ testID: "details-objective-rules" }).props.value).toBe("");
 
 		await act(async () => tree.root.findByProps({ title: "Clear objective" }).props.onPress());
 		const clear = alert.mock.calls.at(-1)?.[2]?.find((button: { text: string }) => button.text === "Clear objective");
@@ -92,23 +93,15 @@ describe("OrchestratorDetails", () => {
 		expect(tree.root.findByProps({ testID: "details-objective" }).props.value).toBe("");
 	});
 
-	it("shows the template's rules the machine stored, and no template a machine that predates them dropped", async () => {
-		const objective = "Keep my PR review queue clear and tell me which reviews need me.";
-		const stored = { name: "Release Captain", nameSet: true, color: "orange.drummer", objective, setUp: true, chatUnsupported: false };
-		api.setOrchestratorIdentity.mockResolvedValueOnce({ ...stored, objectiveTemplate: "pr-reviewer", objectiveRules: "- Review every PR" });
+	it("shows the objective and rules the machine stored", async () => {
+		const stored = { name: "Release Captain", nameSet: true, color: "orange.drummer", objective: "Ship from main.", objectiveRules: "- Ship from main", setUp: true, chatUnsupported: false };
+		api.setOrchestratorIdentity.mockResolvedValueOnce(stored);
 		const tree = await render(<OrchestratorDetails {...props()} />);
-		act(() => tree.root.findByProps({ testID: "details-template-pr-reviewer" }).props.onPress());
+		act(() => tree.root.findByProps({ testID: "details-objective" }).props.onChangeText("  Ship from main.  "));
 		await act(async () => tree.root.findByProps({ title: "Save objective" }).props.onPress());
-		expect(tree.root.findByProps({ testID: "details-objective-rules" }).props.value).toBe("- Review every PR");
-		expect(texts(tree)).toContain("From the PR Reviewer template");
-
-		api.setOrchestratorIdentity.mockResolvedValueOnce({ ...stored, objective: "Ship it." });
-		const older = await render(<OrchestratorDetails {...props()} />);
-		act(() => older.root.findByProps({ testID: "details-template-pr-reviewer" }).props.onPress());
-		act(() => older.root.findByProps({ testID: "details-objective" }).props.onChangeText("Ship it."));
-		await act(async () => older.root.findByProps({ title: "Save objective" }).props.onPress());
-		expect(texts(older)).not.toContain("From the PR Reviewer template");
-		expect(older.root.findByProps({ testID: "details-template-own" }).props.accessibilityState.checked).toBe(true);
+		expect(api.setOrchestratorIdentity).toHaveBeenLastCalledWith({}, "release", { objective: "Ship from main." });
+		expect(tree.root.findByProps({ testID: "details-objective" }).props.value).toBe("Ship from main.");
+		expect(tree.root.findByProps({ testID: "details-objective-rules" }).props.value).toBe("- Ship from main");
 	});
 
 	it("takes no objective or rules edits while a save is on its way", async () => {

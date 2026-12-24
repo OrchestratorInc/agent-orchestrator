@@ -102,7 +102,7 @@ const roleFields: Record<ProjectSettingsRole, RoleFields> = {
 
 // Both persistence adapters render this page. Drafts, validation, autosave and
 // common controls live here so a UI change applies to local and Cloud projects.
-export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, defaultPermissions, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, intakeWarning, generalExtra, orchestratorExtra, repositories, objective, refreshOrchestratorDefaults = false }: {
+export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, defaultPermissions, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, intakeWarning, generalExtra, orchestratorExtra, repositories, objective, look, refreshOrchestratorDefaults = false }: {
 	initialValues: ProjectSettingsDraft;
 	section: SettingsSection;
 	capabilities: Capabilities;
@@ -138,6 +138,8 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	repositories?: ReactNode;
 	/** Orchestrator V2: its objective and how it works toward it, shown on General under its name. */
 	objective?: ReactNode;
+	/** Orchestrator V2: its colour and character, under its name. */
+	look?: ReactNode;
 	/** Pauses autosave and submit, e.g. while the owning host is offline. */
 	disabled?: boolean;
 }) {
@@ -284,6 +286,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 			{section === "general" && capabilities.orchestrator ? <>
 				<ProjectSettingsSection title={t("settings.orchestrator.details")} titleHidden grouped>
 					{nameRow}
+					{look}
 				</ProjectSettingsSection>
 				{objective}
 				{repositories}

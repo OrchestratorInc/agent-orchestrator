@@ -498,7 +498,7 @@ describe("Cloud project settings", () => {
 			activeOrganizationId: "active",
 			organizations: [
 				{ id: "active", name: "Active", role: "owner", offering: offering([]) },
-				{ id: "org", name: "Project's", role: "owner", offering: offering(["orchestrator.objectives", "orchestrator.objective-template"]) },
+				{ id: "org", name: "Project's", role: "owner", offering: offering(["orchestrator.objectives"]) },
 			],
 		});
 		project.identity = { name: "Nova", color: "blue", objective: "Keep CI green.", objectiveRules: "- Fix flaky tests" } as CloudCpProject["identity"];
