@@ -147,9 +147,14 @@ export interface CloudCpProxyOptions {
 	controlPlaneUrl: ControlPlaneUrlResolver;
 	/** Transport override for tests; defaults to the main-process global fetch. */
 	fetchImpl?: typeof fetch;
-	/** Transport for text requests that are safe to send twice; defaults to fetchImpl. */
+	/** Transport for reads and REPEATABLE_WRITE, which may send one twice; defaults to fetchImpl. */
 	repeatableFetchImpl?: typeof fetch;
 }
+
+// Writes the control plane answers with the first result when their
+// Idempotency-Key comes again: a message, a steer, a new session. A key alone
+// does not say so: a second "Run now" with the same one starts another run.
+const REPEATABLE_WRITE = /\/(?:messages|steer|sessions)$/;
 
 function invalid(detail: string): Error {
 	return new Error(`Invalid cloud control-plane request: ${detail}`);
@@ -475,7 +480,8 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		if (!publicRead && (token === null || token === undefined || token === "")) return unauthorizedResponse();
 		const method = valid.method.toUpperCase();
 		const requestHeaders = buildHeaders(valid.headers, token ?? undefined);
-		const repeatable = method === "GET" || method === "HEAD" || requestHeaders.has("Idempotency-Key");
+		const repeatable = method === "GET" || method === "HEAD" ||
+			(method === "POST" && requestHeaders.has("Idempotency-Key") && REPEATABLE_WRITE.test(new URL(url).pathname));
 		const response = await doFetch(url, {
 			method,
 			headers: requestHeaders,
@@ -490,6 +496,8 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		try {
 			body = await response.text();
 		} catch (error) {
+			// An abort nobody here asked for is the transport's own time limit.
+			if ((error as Error).name === "AbortError" && !internal?.signal?.aborted) throw new ExpectedIpcError("fetch failed", { cause: error });
 			throw withAppOrigin(chromiumFetchError(error));
 		}
 		if (response.status === 401 && token) signOutIfDeleted(token, body);
