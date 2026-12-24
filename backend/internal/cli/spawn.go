@@ -380,6 +380,9 @@ func (c *commandContext) resolveSpawnProject(ctx context.Context, explicit strin
 		}
 		return project, nil
 	}
+	if c.host != "" {
+		return projectDetails{}, usageError{fmt.Errorf("--host needs --project: this folder names no project on that machine")}
+	}
 	project, ok, err := c.resolveProjectFromCWD(ctx)
 	if err != nil {
 		return projectDetails{}, err

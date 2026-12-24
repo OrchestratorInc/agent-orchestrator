@@ -62,6 +62,9 @@ func (s *RoutineStatuses) List(ctx context.Context, projectID domain.ProjectID) 
 	out := make([]RoutineStatus, 0, len(project.Config.Routines))
 	for _, r := range project.Config.Routines {
 		status := RoutineStatus{Routine: r, ScheduleText: domain.DescribeCron(r.Schedule), Run: byID[r.ID]}
+		if r.Timezone != "" {
+			status.ScheduleText += " (" + r.Timezone + ")"
+		}
 		if schedule, err := r.Cron(); err == nil && !r.Paused {
 			status.NextRunAt = schedule.Next(now.In(r.Location(s.loc))).UTC()
 		}
