@@ -279,8 +279,11 @@ func (p *Plugin) NativeConversationExists(
 	sessionsDir := filepath.Join(codexHome, "sessions")
 	// An account home links its sessions to the computer's own; WalkDir does
 	// not descend into a root that is itself a link.
-	if resolved, err := filepath.EvalSymlinks(sessionsDir); err == nil {
+	resolved, err := filepath.EvalSymlinks(sessionsDir)
+	if err == nil {
 		sessionsDir = resolved
+	} else if !os.IsNotExist(err) {
+		return false, errors.Errorf("codex: resolve rollout root %s: %w", sessionsDir, err)
 	}
 	var deniedErr error
 	continuePastDenied := func(err error) error {
@@ -292,7 +295,7 @@ func (p *Plugin) NativeConversationExists(
 		}
 		return nil
 	}
-	err := filepath.WalkDir(sessionsDir, func(path string, entry fs.DirEntry, walkErr error) error {
+	err = filepath.WalkDir(sessionsDir, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if path == sessionsDir {
 				return walkErr

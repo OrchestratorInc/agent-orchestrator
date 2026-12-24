@@ -241,6 +241,15 @@ func TestNativeConversationExistsLinkedSessionsWithUnreadableSubfolder(t *testin
 	if err != nil || !exists {
 		t.Fatalf("rollout past unreadable folder via linked sessions: exists=%v err=%v", exists, err)
 	}
+
+	if err := os.Chmod(shared, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(shared, 0o755) })
+	exists, err = p.NativeConversationExists(context.Background(), ports.SessionRef{}, id, env)
+	if exists || !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("unreachable linked sessions: exists=%v err=%v; want permission error", exists, err)
+	}
 }
 
 // canonicalTempDir returns a t.TempDir() with symlinks resolved so the
