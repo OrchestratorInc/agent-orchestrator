@@ -11,7 +11,7 @@ vi.mock("../ThemeProvider", () => ({
 	useThemedStyles: (factory: (theme: object) => object) => factory(new Proxy({}, { get: (_, key) => typeof key === "string" ? `theme.${key}` : undefined })),
 	useThemeState: () => ({ scheme: "dark" }),
 }));
-vi.mock("./elicitation-native-controls", () => ({ ElicitationChoiceList: "ElicitationChoiceList", ElicitationTextField: "ElicitationTextField" }));
+vi.mock("./elicitation-native-controls", () => ({ ElicitationChoiceList: "ElicitationChoiceList", ElicitationTextField: "ElicitationTextField", switchModifiers: [] }));
 
 import { ElicitationInputField } from "./ElicitationInputField";
 import { RevealFocusedField } from "./fieldReveal";

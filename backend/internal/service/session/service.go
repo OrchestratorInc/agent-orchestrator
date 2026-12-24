@@ -39,6 +39,7 @@ type Store interface {
 	GetSessionByClientRequestID(ctx context.Context, id string) (domain.SessionRecord, bool, error)
 	ListSessions(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error)
 	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
+	ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error)
 	AddSessionArtifacts(ctx context.Context, id domain.SessionID, registrations []domain.SessionArtifactRegistration, registeredAt time.Time) ([]string, bool, error)
 	ListSessionArtifactsForSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID][]domain.SessionArtifactRecord, error)
 	RemoveSessionArtifact(ctx context.Context, id domain.SessionID, path string) error
@@ -2104,7 +2105,8 @@ func (s *Service) TeardownProject(ctx context.Context, project domain.ProjectID)
 
 // List returns sessions as enriched display models after applying API filters.
 func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.Session, error) {
-	page, err := s.ListPage(ctx, filter)
+	liveOnly := filter.ProjectID == "" && filter.Active != nil && *filter.Active
+	page, err := s.listPage(ctx, filter, liveOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -2118,6 +2120,10 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.Session
 // A PR-state filter adds one narrow read of the PR table (session and time
 // only), not the card facts of every candidate.
 func (s *Service) ListPage(ctx context.Context, filter ListFilter) (ListPage, error) {
+	return s.listPage(ctx, filter, false)
+}
+
+func (s *Service) listPage(ctx context.Context, filter ListFilter, liveOnly bool) (ListPage, error) {
 	recoveryRevision := s.statusRecoveryRevision()
 	if filter.Limit < 0 || filter.Limit > MaxListLimit {
 		return ListPage{}, apierr.Invalid("INVALID_SESSION_LIMIT", fmt.Sprintf("Session list limit must be between 1 and %d", MaxListLimit), nil)
@@ -2133,7 +2139,13 @@ func (s *Service) ListPage(ctx context.Context, filter ListFilter) (ListPage, er
 		}
 		after = &key
 	}
-	recs, err := s.listRecords(ctx, filter.ProjectID)
+	var recs []domain.SessionRecord
+	var err error
+	if liveOnly {
+		recs, err = s.store.ListLiveSessions(ctx)
+	} else {
+		recs, err = s.listRecords(ctx, filter.ProjectID)
+	}
 	if err != nil {
 		return ListPage{}, err
 	}
@@ -2460,6 +2472,7 @@ func mapSessionError(err error) error {
 	var relaunchErr *sessionmanager.RelaunchError
 	var importRefusedErr *ports.ImportRefusedError
 	var cleanupRefused *sessionmanager.CleanupRefusedError
+	var tooOldErr *ports.ChatAgentVersionError
 	switch {
 	case err == nil:
 		return nil
@@ -2551,6 +2564,8 @@ func mapSessionError(err error) error {
 	case errors.Is(err, sessionmanager.ErrInterfaceProviderHistoryRecoveryUnavailable):
 		return apierr.Conflict("PROVIDER_HISTORY_RECOVERY_UNAVAILABLE",
 			"Provider history can be used only after Orchestrator identifies a legacy text-only mismatch", nil)
+	case errors.Is(err, ports.ErrWalledUnsupported):
+		return apierr.Conflict("WALLED_UNSUPPORTED", ports.ErrWalledUnsupported.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrOrchestratorChatOnly):
 		return apierr.Conflict("ORCHESTRATOR_CHAT_ONLY", "An orchestrator runs in Chat only; its workers can switch to a terminal", nil)
 	case errors.Is(err, sessionmanager.ErrSubagentInvalid):
@@ -2647,6 +2662,8 @@ func mapSessionError(err error) error {
 		// unavailable".
 		return apierr.Conflict("CHAT_RECOVERY_INCONCLUSIVE",
 			"Orchestrator could not safely reconnect to the session's still-running chat process: "+err.Error(), nil)
+	case errors.As(err, &tooOldErr):
+		return apierr.Conflict(ChatAgentUpdateRequiredCode, tooOldErr.Error(), ChatAgentUpdateRequiredDetails(tooOldErr))
 	case errors.Is(err, ports.ErrChatDriverUnavailable):
 		return apierr.Conflict("CHAT_DRIVER_UNAVAILABLE", err.Error(), nil)
 	case errors.Is(err, ports.ErrChatDriverIncompatible):
@@ -2660,12 +2677,19 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("CHAT_USAGE_LIMITED",
 			"The agent's account reached its usage limit. Move the session to another account, or resume it after the limit resets.", nil)
 	case errors.Is(err, ports.ErrChatResumeFailed):
+		if errors.Is(err, context.DeadlineExceeded) {
+			return apierr.Conflict("CHAT_RESUME_FAILED",
+				"The agent timed out while resuming. Your Orchestrator history is still available.", nil)
+		}
 		return apierr.Conflict("CHAT_RESUME_FAILED",
 			"The agent could not resume its saved conversation. Your Orchestrator history is still available.", nil)
 	case errors.Is(err, ports.ErrAgentAuthRequired):
 		return apierr.Conflict("AGENT_AUTH_REQUIRED", "The agent is installed but the project credential was rejected", nil)
 	case errors.Is(err, ports.ErrUnsupportedEffort):
 		return apierr.Invalid("UNSUPPORTED_EFFORT", err.Error(), nil)
+	case errors.Is(err, ports.ErrStandingInstructionsUnsupported):
+		return apierr.Invalid("STANDING_INSTRUCTIONS_UNSUPPORTED",
+			"This agent has no private channel for Orchestrator's standing instructions, so Orchestrator will not start it.", nil)
 	case errors.Is(err, ports.ErrModelCapabilitiesUnavailable):
 		return apierr.Invalid("MODEL_CAPABILITIES_UNAVAILABLE", err.Error(), nil)
 	case errors.Is(err, ports.ErrRuntimeWorkspaceCwdMismatch):
@@ -2692,6 +2716,26 @@ func mapSessionError(err error) error {
 	default:
 		return err
 	}
+}
+
+// ChatAgentUpdateRequiredCode is the API code for an agent too old for Chat.
+const ChatAgentUpdateRequiredCode = "CHAT_AGENT_UPDATE_REQUIRED"
+
+// ChatAgentUpdateRequiredDetails tells a client which agent to update and to
+// which version, so it can offer the update itself.
+func ChatAgentUpdateRequiredDetails(err *ports.ChatAgentVersionError) map[string]any {
+	details := map[string]any{
+		"agent":          string(err.Harness),
+		"product":        err.Product,
+		"minimumVersion": err.Minimum,
+	}
+	if err.Installed != "" {
+		details["installedVersion"] = err.Installed
+	}
+	if err.UpdateCommand != "" {
+		details["updateCommand"] = err.UpdateCommand
+	}
+	return details
 }
 
 // projectNotARepoError turns git's raw "not a git repository" exit 128 for a

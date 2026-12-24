@@ -1,3 +1,4 @@
+import { SESSION_UNAVAILABLE_AGENTS, canStartSessions } from "../../../../packages/shared/session/session-unavailable-agents";
 import { defaultReviewerHarness } from "./reviewer-harnesses";
 
 export type AgentInfo = {
@@ -138,6 +139,10 @@ export function defaultProjectAgents(agents: readonly AgentInfo[]): ProjectAgent
 }
 
 function agentStatus(agent: AgentInfo): Pick<RankedAgentOption, "status" | "statusTone"> {
+	const unavailable = SESSION_UNAVAILABLE_AGENTS.get(agent.id);
+	if (unavailable) {
+		return { status: unavailable, statusTone: "muted" };
+	}
 	if (agent.installation.state === "not_installed") {
 		return { status: "Needs install", statusTone: "muted" };
 	}
@@ -163,13 +168,13 @@ function agentStatus(agent: AgentInfo): Pick<RankedAgentOption, "status" | "stat
 
 /** Cached known-good agents remain usable while the daemon refreshes them. */
 export function isReadyAgent(agent: AgentInfo): boolean {
-	return agent.installation.state === "installed" &&
+	return canStartSessions(agent.id) && agent.installation.state === "installed" &&
 		(agent.authentication.state === "authorized" || agent.authentication.state === "not_applicable");
 }
 
 /** Unknown readiness is not a rejection; only definite failures block launch. */
 export function isLaunchableAgent(agent: AgentInfo): boolean {
-	return agent.installation.state !== "not_installed" && agent.authentication.state !== "unauthorized";
+	return canStartSessions(agent.id) && agent.installation.state !== "not_installed" && agent.authentication.state !== "unauthorized";
 }
 
 /**
@@ -203,11 +208,12 @@ export function buildRankedAgentOptions({
 				agent.authentication.state === "unknown" || agent.authentication.state === "configured";
 			const isAuthorized =
 				agent.authentication.state === "authorized" || agent.authentication.state === "not_applicable";
-			const isDefinitelyUnavailable =
+			const isDefinitelyUnavailable = !canStartSessions(agent.id) ||
 				agent.installation.state === "not_installed" || agent.authentication.state === "unauthorized";
 			const isSelectable = !isDefinitelyUnavailable;
-			const rank =
-				isAuthorized && agent.installation.state === "installed"
+			const rank = !canStartSessions(agent.id)
+				? 3
+				: isAuthorized && agent.installation.state === "installed"
 					? 0
 					: !isDefinitelyUnavailable && (isInstallationUnknown || isAuthUnknown)
 						? 1

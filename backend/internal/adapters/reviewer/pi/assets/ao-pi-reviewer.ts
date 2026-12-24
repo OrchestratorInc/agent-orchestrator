@@ -1,12 +1,13 @@
 import { Type } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const workspace = mustEnv("AO_PI_REVIEW_WORKSPACE");
 const promptRoot = mustEnv("AO_PI_REVIEW_PROMPT_ROOT");
 const workerSession = mustValue("AO_PI_REVIEW_SESSION");
 const manifestPointer = mustEnv("AO_PI_REVIEW_MANIFEST_POINTER");
+const signIns = mustEnv("AO_PI_REVIEW_SIGN_INS");
 const maxOutput = 100_000;
 
 type ReviewTask = { runId: string; prUrl: string; targetSha: string };
@@ -88,7 +89,36 @@ async function authorizedTask(runId: string, prUrl: string, targetSha: string): 
 	return task;
 }
 
+async function recordSignIn(provider: string): Promise<void> {
+	const recorded = await readFile(signIns, "utf8").then((text) => JSON.parse(text) as Record<string, true>).catch(() => ({}));
+	const pending = `${signIns}.tmp`;
+	await writeFile(pending, JSON.stringify({ ...recorded, [provider]: true }), { mode: 0o600 });
+	await rename(pending, signIns);
+}
+
+type Login = (provider: string, ...rest: unknown[]) => Promise<unknown>;
+
+// Pi has no sign-in event, and every /login goes through this method while token refreshes do not.
+function recordSignIns(registry: unknown): void {
+	const runtime = (registry as { runtime?: { login?: Login } }).runtime;
+	if (typeof runtime?.login !== "function" || Object.hasOwn(runtime, "login")) return;
+	const login = runtime.login.bind(runtime);
+	runtime.login = async (provider, ...rest) => {
+		try {
+			const credential = await login(provider, ...rest);
+			await recordSignIn(provider);
+			return credential;
+		} catch (error) {
+			// Pi saved the credential but could not reload its models.
+			if ((error as { operation?: string }).operation === "login") await recordSignIn(provider);
+			throw error;
+		}
+	};
+}
+
 export default function (pi: ExtensionAPI) {
+	pi.on("session_start", (_event, ctx) => recordSignIns(ctx.modelRegistry));
+
 	pi.registerTool({
 		name: "ao_read",
 		label: "Read",

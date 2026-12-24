@@ -332,6 +332,14 @@ type SessionImportSource struct {
 	HistoryThrough int64 `json:"historyThrough,omitempty"`
 }
 
+// CloudOrigin names the Cloud session that started a session on this computer.
+type CloudOrigin struct {
+	SessionID   string `json:"sessionId"`
+	Name        string `json:"name"`
+	ProjectName string `json:"projectName"`
+	Walled      bool   `json:"walled"`
+}
+
 // SessionMetadata is the typed, off-status metadata for a session: operational
 // handles and seed inputs used by Session Manager and reaper.
 type SessionMetadata struct {
@@ -370,7 +378,7 @@ type SessionMetadata struct {
 	LatestUserPromptAt time.Time `json:"-"`
 	// LatestInteractionAt records deliberate direction independently of human authorship.
 	LatestInteractionAt time.Time `json:"-"`
-	// EngagedAt is when the session was last restored, or last took a person's steer, queued message, answer, or side-chat question.
+	// EngagedAt is when the session was last restored, had a manual desktop merge, or last took a person's steer, queued message, answer, or side-chat question.
 	EngagedAt time.Time `json:"-"`
 	// LatestAssistantUpdate is the latest user-facing assistant update observed
 	// before any internal agent-switch coordination turn.
@@ -478,9 +486,11 @@ type SessionRecord struct {
 	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
 	// StartedByUser marks a worker the user started themselves, not an orchestrator, issue intake or a
 	// schedule. Orchestrator V2 saves its reports without delivering them.
-	StartedByUser bool   `json:"-"`
-	OwnerID       string `json:"-"`
-	OwnerName     string `json:"ownerName,omitempty"`
+	StartedByUser bool `json:"-"`
+	// CloudOrigin is the Cloud session that started this one on this computer.
+	CloudOrigin *CloudOrigin `json:"cloudOrigin,omitempty"`
+	OwnerID     string       `json:"-"`
+	OwnerName   string       `json:"ownerName,omitempty"`
 	// WorkspaceLayout is the folder shape the session was created with.
 	WorkspaceLayout SessionWorkspaceLayout `json:"-"`
 	// IdentityRevisionTold is the identity revision this orchestrator was last told of.

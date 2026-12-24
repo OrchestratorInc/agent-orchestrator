@@ -548,21 +548,35 @@ func (q *Queries) CancelQueuedConversationTurnByID(ctx context.Context, arg Canc
 const cancelQueuedConversationTurns = `-- name: CancelQueuedConversationTurns :exec
 UPDATE conversation_turns
 SET state = 'interrupted', completed_at = ?
-WHERE conversation_id = ? AND state = 'queued' AND requested_at <= ?
+WHERE conversation_turns.conversation_id = ?2
+  AND conversation_turns.state = 'queued'
+  AND conversation_turns.requested_at <= ?3
+  AND NOT EXISTS (
+      SELECT 1 FROM conversation_turns AS handoff
+      WHERE CAST(?4 AS TEXT) <> ''
+        AND handoff.conversation_id = conversation_turns.conversation_id
+        AND handoff.state = 'queued'
+        AND (handoff.requested_at, handoff.rowid) <= (conversation_turns.requested_at, conversation_turns.rowid)
+        AND CASE WHEN json_valid(handoff.provider_switch_json)
+                 THEN json_extract(handoff.provider_switch_json, '$.targetHarness') <> CAST(?4 AS TEXT)
+            END
+  )
 `
 
 type CancelQueuedConversationTurnsParams struct {
 	CompletedAt    sql.NullTime
 	ConversationID string
 	RequestedAt    time.Time
+	CurrentHarness string
 }
 
-// Stopping the agent stops the queue with it: a brake that starts new work
-// instead of ending it would be the wrong shape for the button the user pressed.
-// The cutoff is the moment the user pressed stop, so a message typed after that
-// is still delivered rather than swept up by a cancellation it predates.
 func (q *Queries) CancelQueuedConversationTurns(ctx context.Context, arg CancelQueuedConversationTurnsParams) error {
-	_, err := q.db.ExecContext(ctx, cancelQueuedConversationTurns, arg.CompletedAt, arg.ConversationID, arg.RequestedAt)
+	_, err := q.db.ExecContext(ctx, cancelQueuedConversationTurns,
+		arg.CompletedAt,
+		arg.ConversationID,
+		arg.RequestedAt,
+		arg.CurrentHarness,
+	)
 	return err
 }
 
@@ -2656,6 +2670,32 @@ type ReleaseConversationQueueHeldByTurnParams struct {
 
 func (q *Queries) ReleaseConversationQueueHeldByTurn(ctx context.Context, arg ReleaseConversationQueueHeldByTurnParams) error {
 	_, err := q.db.ExecContext(ctx, releaseConversationQueueHeldByTurn, arg.ConversationID, arg.TurnID)
+	return err
+}
+
+const releaseQueuedComposerSwitch = `-- name: ReleaseQueuedComposerSwitch :exec
+UPDATE conversation_turns
+SET provider_switch_json = ''
+WHERE conversation_turns.conversation_id = ?1
+  AND conversation_turns.state = 'queued'
+  AND conversation_turns.provider_switch_json = ?2
+  AND NOT EXISTS (
+      SELECT 1 FROM conversation_turns AS boundary
+      WHERE boundary.conversation_id = conversation_turns.conversation_id
+        AND boundary.state = 'queued'
+        AND boundary.provider_switch_json <> ''
+        AND boundary.provider_switch_json <> ?2
+        AND (boundary.requested_at, boundary.rowid) < (conversation_turns.requested_at, conversation_turns.rowid)
+  )
+`
+
+type ReleaseQueuedComposerSwitchParams struct {
+	ConversationID     string
+	ProviderSwitchJson string
+}
+
+func (q *Queries) ReleaseQueuedComposerSwitch(ctx context.Context, arg ReleaseQueuedComposerSwitchParams) error {
+	_, err := q.db.ExecContext(ctx, releaseQueuedComposerSwitch, arg.ConversationID, arg.ProviderSwitchJson)
 	return err
 }
 
@@ -6149,6 +6189,33 @@ type SetConversationTurnUsageLimitResetParams struct {
 
 func (q *Queries) SetConversationTurnUsageLimitReset(ctx context.Context, arg SetConversationTurnUsageLimitResetParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setConversationTurnUsageLimitReset, arg.ResetsAt, arg.ID, arg.ConversationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setQueuedComposerSwitch = `-- name: SetQueuedComposerSwitch :execrows
+UPDATE conversation_turns
+SET provider_switch_json = ?1
+WHERE conversation_turns.conversation_id = ?2
+  AND state = 'queued' AND promotion_started_at IS NULL
+  AND CASE WHEN json_valid(provider_switch_json)
+           THEN coalesce(json_extract(provider_switch_json, '$.resetContext'), 0) = 0
+           ELSE provider_switch_json = '' END
+  AND EXISTS (
+      SELECT 1 FROM conversation_messages m
+      WHERE m.turn_id = conversation_turns.id AND m.role = 'user' AND m.origin = 'human'
+  )
+`
+
+type SetQueuedComposerSwitchParams struct {
+	ProviderSwitchJson string
+	ConversationID     string
+}
+
+func (q *Queries) SetQueuedComposerSwitch(ctx context.Context, arg SetQueuedComposerSwitchParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setQueuedComposerSwitch, arg.ProviderSwitchJson, arg.ConversationID)
 	if err != nil {
 		return 0, err
 	}

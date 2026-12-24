@@ -1,0 +1,25 @@
+{
+	"$schema": "./node_modules/oxlint/configuration_schema.json",
+	"jsPlugins": ["./oxlint-plugin-ao/index.mjs"],
+	"categories": { "correctness": "off" },
+	"rules": { "ao/no-undeclared-package": "error" },
+	"overrides": [
+		{
+			// A path alias in the docs site's tsconfig.
+			"files": ["**/src/docs/**"],
+			"rules": { "ao/no-undeclared-package": ["error", { "allow": ["collections"] }] }
+		},
+		{
+			// Expo advises against installing this directly, and editing a plugin to use
+			// "expo/config-plugins" changes the app fingerprint, which ends over-the-air
+			// updates for installed builds. Switch at the next native build.
+			"files": ["**/packages/mobile/plugins/**"],
+			"rules": { "ao/no-undeclared-package": ["error", { "allow": ["@expo/config-plugins"] }] }
+		},
+		{
+			// Resolves from frontend/, not from the mobile app.
+			"files": ["**/packages/mobile/scripts/generate-file-icons.mjs"],
+			"rules": { "ao/no-undeclared-package": ["error", { "allow": ["react-dom"] }] }
+		}
+	]
+}

@@ -64,7 +64,7 @@ import {
 } from "react";
 import { Image as ImageIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
-import { continuesMentionName, mentionSplitter, mentionText, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
+import { continuesMentionName, countMentionText, mentionSplitter, mentionText, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
 import { cn } from "../../lib/utils";
 import { createDraftFaviconWarmer } from "../../lib/link-preload";
 import { AppLink } from "../AppLink";
@@ -253,7 +253,7 @@ function ComposerLinkChip({ href }: { href: string }) {
 	);
 }
 
-type TokenKind = "skill" | "file" | "image" | "person" | "team" | "link" | "session";
+type TokenKind = "skill" | "file" | "image" | "person" | "team" | "bot" | "link" | "session";
 
 export type ComposerTokenValue = string | ComposerMention | ComposerReference | ComposerFeature;
 
@@ -373,9 +373,10 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 	override decorate(): JSX.Element {
 		if (this.__kind === "image") return <ComposerImageChip path={this.__value} />;
 		if (this.__kind === "link") return <ComposerLinkChip href={this.__value} />;
-		if (this.__kind === "person" || this.__kind === "team") {
+		if (this.__kind === "person" || this.__kind === "team" || this.__kind === "bot") {
 			return (
 				<MentionChip
+					look={readMention(this)?.look}
 					className="select-none"
 					contentEditable={false}
 					data-composer-token={this.__kind}
@@ -452,7 +453,7 @@ function $createTokenNode(kind: TriggerKind, value: ComposerTokenValue): Compose
 }
 
 function readMention(node: ComposerTokenNode): ComposerMention | undefined {
-	if (node.__kind !== "person" && node.__kind !== "team") return undefined;
+	if (node.__kind !== "person" && node.__kind !== "team" && node.__kind !== "bot") return undefined;
 	try {
 		const value = JSON.parse(node.__value) as Partial<ComposerMention>;
 		if (value.kind !== node.__kind || typeof value.id !== "string" || typeof value.name !== "string") return undefined;
@@ -484,17 +485,29 @@ function $unchip(node: ComposerTokenNode): void {
  * $chipStandsAlone) is not one: what is sent mentions only what readers see.
  */
 function $mentionChips(): ComposerMention[] {
-	const found: ComposerMention[] = [];
+	const found: Array<{ mention: ComposerMention; before: string }> = [];
+	let text = "";
 	const visit = (node: LexicalNode) => {
-		if (node instanceof ComposerTokenNode) {
-			const mention = readMention(node);
-			if (mention && $chipStandsAlone(node)) found.push(mention);
+		if ($isElementNode(node)) {
+			for (const child of node.getChildren()) visit(child);
 			return;
 		}
-		if ($isElementNode(node)) for (const child of node.getChildren()) visit(child);
+		if (node instanceof ComposerTokenNode) {
+			const mention = readMention(node);
+			if (mention && $chipStandsAlone(node)) found.push({ mention, before: text });
+		}
+		// The restore reads the text after an image from its start, so a name there counts.
+		const image = node instanceof ComposerTokenNode && node.__kind === "image";
+		text += image ? ` ${node.getTextContent()} ` : node.getTextContent();
 	};
-	visit($getRoot());
-	return found;
+	for (const paragraph of $getRoot().getChildren()) {
+		visit(paragraph);
+		text += "\n";
+	}
+	const names = found.map(({ mention }) => mention.name);
+	return found.map(({ mention, before }) => mention.kind === "bot"
+		? { ...mention, at: countMentionText(before, names, mention.name) }
+		: mention);
 }
 
 function $insertComposerReference(path: string, display: string, wire: string): void {

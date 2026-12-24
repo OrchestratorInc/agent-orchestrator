@@ -44,6 +44,10 @@ func (c *ConversationsController) switchProviderRequest(w http.ResponseWriter, r
 	// malformed one refuses the switch instead of following it.
 	var message ports.ChatUserMessage
 	if req.Message != nil {
+		if len(req.Message.BotMentions) > 0 {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "BOT_MENTIONS_UNSUPPORTED", "Another orchestrator cannot be mentioned while switching agents. Send it as a normal message.", nil)
+			return
+		}
 		var invalid *attachmentError
 		if message, invalid = chatUserMessage(*req.Message, chi.URLParam(r, "sessionId")); invalid != nil {
 			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", invalid.code, invalid.message, nil)
@@ -69,7 +73,7 @@ func (c *ConversationsController) switchProviderRequest(w http.ResponseWriter, r
 		Effort:   capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.Effort))),
 		FastMode: req.FastMode, Ultracode: req.Ultracode, AutoCompactWindow: req.AutoCompactWindow,
 		PermissionMode: domain.PermissionMode(strings.TrimSpace(req.PermissionMode)), Force: req.Force,
-		QueueWhenBusy: req.QueueWhenBusy && req.Message != nil,
+		QueueWhenBusy: req.QueueWhenBusy,
 		ResumeTurnID:  strings.TrimSpace(req.ResumeTurnID),
 	}
 	warnings, err := c.checkSwitchPicks(ctx, &request)

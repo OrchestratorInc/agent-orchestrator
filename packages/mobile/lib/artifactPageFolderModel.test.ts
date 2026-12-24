@@ -39,7 +39,7 @@ describe("localAssetName", () => {
 });
 
 describe("page manifests", () => {
-	const manifest: PageManifest = { v: 1, html: "<img src=\"f-1.png\">", files: { "a.png": "t1", "shots/b.png": "stamp:\"5-99\"" } };
+	const manifest: PageManifest = { v: 2, html: "<img src=\"f-1.png\">", files: { "a.png": "t1", "shots/b.png": "stamp:\"5-99\"" } };
 
 	it("is current while every copied file is as it was copied", () => {
 		const versions: Record<string, string> = { "a.png": "t1" };
@@ -56,13 +56,13 @@ describe("page manifests", () => {
 	});
 
 	it("is stale for a file recorded with nothing to tell when it changes", () => {
-		expect(pageManifestCurrent({ v: 1, html: "", files: { "a.png": "" } }, () => undefined)).toBe(false);
+		expect(pageManifestCurrent({ v: 2, html: "", files: { "a.png": "" } }, () => undefined)).toBe(false);
 	});
 
 	it("reads back what was written, and nothing cut short or from another format", () => {
 		expect(parsePageManifest(JSON.stringify(manifest))).toEqual(manifest);
 		expect(parsePageManifest(JSON.stringify(manifest).slice(0, 20))).toBeUndefined();
-		expect(parsePageManifest(JSON.stringify({ ...manifest, v: 2 }))).toBeUndefined();
+		expect(parsePageManifest(JSON.stringify({ ...manifest, v: 1 }))).toBeUndefined();
 		expect(parsePageManifest(JSON.stringify({ ...manifest, files: { "a.png": 1 } }))).toBeUndefined();
 		expect(parsePageManifest("null")).toBeUndefined();
 	});

@@ -6,14 +6,6 @@
 // than guessed; the control plane may send more, and nothing here validates
 // responses strictly (its contract lags the server in places).
 
-export type CloudErrorEnvelope = {
-	error: string;
-	code: string;
-	message: string;
-	requestId: string;
-	details?: Record<string, unknown>;
-};
-
 export type CloudPageInfo = { hasMore: boolean; nextCursor?: string };
 export type CloudPage<T> = { items: T[]; page: CloudPageInfo };
 
@@ -61,7 +53,7 @@ export type CloudMe = {
 
 // ---- Projects ---------------------------------------------------------------
 
-export type CloudRoleConfig = { agent?: string; agentConfig?: { model?: string; reasoningEffort?: string } };
+export type CloudRoleConfig = { agent?: string; agentConfig?: { model?: string; effort?: string; reasoningEffort?: string } };
 
 export type CloudProjectConfig = {
 	worker?: CloudRoleConfig;
@@ -504,6 +496,7 @@ export type CloudChatModels = {
 	source?: string;
 	cliVersion?: string;
 	accountListed?: boolean;
+	newSessionDefault?: { model: string; reasoningEffort?: string };
 };
 
 // ---- Terminal ---------------------------------------------------------------

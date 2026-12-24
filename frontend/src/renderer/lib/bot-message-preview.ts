@@ -10,7 +10,9 @@
  * line the way a messaging app previews a chat: no routing marker, no
  * Markdown, HTML or link targets, only its first sentence.
  */
+import { daemonTurnIds, isOrchestratorMessage, replacedBotNotices, shownWakeItems } from "../components/chat/background-turns";
 import { stagedAttachmentParts } from "../components/chat/messageAttachments";
+import { orchestratorMessageText, type ConversationItem, type ConversationSnapshot } from "../types/conversation";
 import { findBlocks } from "./chat-find";
 
 export type PreviewableMessage = {
@@ -33,6 +35,42 @@ export type BotMessagePreview = {
 	assistantMessageTimes?: readonly number[];
 	truncated?: boolean;
 };
+
+/**
+ * A local chat's messages as its chat draws them: a tell, digest or mentioned
+ * bot's answer reads as a reply, and with `hideWakes`
+ * (an orchestrator in Orchestrator V2) a turn AO
+ * opened keeps only those, as `shownWakeItems` does, so a reply the chat hides
+ * is neither the preview nor unread.
+ */
+export function shownChatMessages(snapshot: Pick<ConversationSnapshot, "items" | "turns">, hideWakes: boolean): PreviewableMessage[] {
+	const daemonTurns = hideWakes ? daemonTurnIds(snapshot.items) : new Set<string>();
+	const wakes = new Map<string, ConversationItem[]>();
+	for (const item of snapshot.items) {
+		if (item.turnId && daemonTurns.has(item.turnId)) wakes.set(item.turnId, [...(wakes.get(item.turnId) ?? []), item]);
+	}
+	const shownInWakes = new Map<string, ConversationItem>();
+	for (const [turnId, items] of wakes) {
+		for (const item of shownWakeItems(items, snapshot.turns.find((turn) => turn.id === turnId), daemonTurns)) shownInWakes.set(item.id, item);
+	}
+	const replaced = replacedBotNotices(snapshot.items);
+	const messages: PreviewableMessage[] = [];
+	for (const recorded of snapshot.items) {
+		if (replaced.has(recorded.id)) continue;
+		const item = recorded.turnId && wakes.has(recorded.turnId) ? shownInWakes.get(recorded.id) : recorded;
+		if (!item) continue;
+		if (item.kind === "message") messages.push(item);
+		else if (isOrchestratorMessage(item)) {
+			const tell = item.detail?.orchestratorMessage;
+			const reply = item.detail?.botReply;
+			// A bot still working, or one that did not answer, has said nothing.
+			const said = reply?.status === "answered" || reply?.status === "needs_input" ? reply.text : undefined;
+			const text = tell ? orchestratorMessageText(tell) : said;
+			if (text) messages.push({ role: "assistant", origin: "provider", text, createdAt: item.createdAt, sequence: item.sequence });
+		}
+	}
+	return messages;
+}
 
 function shownInBotChat(message: PreviewableMessage): boolean {
 	if (message.role === "assistant") return true;

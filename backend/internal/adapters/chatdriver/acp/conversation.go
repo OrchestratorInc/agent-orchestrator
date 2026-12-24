@@ -105,6 +105,9 @@ type nestedMessageState struct {
 type conversation struct {
 	harness              domain.AgentHarness
 	suppressSessionModes bool
+	// probeConfig, when set, collects config-option updates for a discovery
+	// probe; guarded by mu. See probe_settle.go.
+	probeConfig          *probeConfigRecorder
 	backgroundObserved   backgroundtasks.Tracker
 	conn                 *acpsdk.ClientSideConnection
 	legacyWire           *legacyACPTransport
@@ -237,11 +240,12 @@ type conversation struct {
 	liveApprovalRev uint64
 	autoModeRefusal string
 	permissionFor   PermissionPolicy
-	// noFileEdits refuses every edit-kind tool call outside writableDir, whatever
-	// the permission mode: an Orchestrator V2 orchestrator writes only its
-	// artifacts.
+	// noFileEdits marks an Orchestrator V2 orchestrator: whatever the permission
+	// mode, it may not change a repo or workDir, or publish (localshell.Policy).
+	// writableDir is its artifacts folder.
 	noFileEdits       bool
 	writableDir       string
+	workDir           string
 	initialPermission ports.PermissionMode
 	validateSettings  TurnSettingsValidator
 	extensionFor      ClientExtensionHandler
@@ -351,6 +355,8 @@ type conversation struct {
 	compactionMessage func(string, map[string]any) (CompactionReport, bool)
 	// promptErrorFailure: see Config.PromptErrorFailure.
 	promptErrorFailure func(error, bool) error
+	// sessionCloseWait: see Config.SessionCloseWait.
+	sessionCloseWait time.Duration
 	// historyUserChunkIsMessage: see Config.HistoryUserChunkIsMessage.
 	historyUserChunkIsMessage bool
 	// historyReconciler: see Config.HistoryReconciler.
@@ -1486,6 +1492,9 @@ func (c *conversation) finishPrompt(
 			state = domain.TurnStateFailed
 			turnErr = c.markSessionLost(errors.Errorf("ACP session/prompt: %w", err))
 			sessionLost = true
+		} else if isACPStopUnconfirmed(err) {
+			state = domain.TurnStateFailed
+			turnErr = errors.Errorf("the agent did not confirm that it stopped and may still be working: %w", err)
 		} else if interruptedLocally || errors.Is(err, context.Canceled) || isACPRequestCancelled(err) {
 			state = domain.TurnStateInterrupted
 		} else {
@@ -2509,6 +2518,9 @@ func (c *conversation) closeProvider(terminate, closeSession bool) error {
 			wait := sessionCloseWait
 			if c.proc != nil && c.proc.quickStop.Load() {
 				wait = quickSessionCloseWait
+			}
+			if c.sessionCloseWait > 0 {
+				wait = c.sessionCloseWait
 			}
 			closeCtx, cancelClose := context.WithTimeout(context.Background(), wait)
 			if _, err := c.conn.CloseSession(closeCtx, acpsdk.CloseSessionRequest{SessionId: acpsdk.SessionId(sessionID)}); err == nil && c.proc != nil {

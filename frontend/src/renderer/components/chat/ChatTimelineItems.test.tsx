@@ -24,7 +24,7 @@ import claudeCodeLogo from "../../assets/agents/claude-code.svg";
 import codexLogo from "../../assets/agents/codex.svg";
 import { agentModelsQueryKey } from "../../hooks/useAgentModelsQuery";
 import { groupScriptRuns } from "../../lib/cloud-script-runs";
-import type { ConversationMessage } from "../../types/conversation";
+import { orchestratorTellText, type ConversationMessage } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 import { formatArtifactBatchesWithMessage } from "../../../shared/artifact-comment-batch";
 
@@ -1335,6 +1335,27 @@ describe("TurnActions", () => {
 			</TooltipProvider>,
 		);
 		expect(container.querySelector("[data-turn-actions]")).toBeNull();
+	});
+});
+
+describe("orchestratorTellText", () => {
+	const target = "ao://sessions/orchestrators-issue-triage/orchestrators-issue-triage-13/artifacts/pr-12322-before-after.png";
+	it("rejoins a tell that was cut inside a link's text", () => {
+		expect(orchestratorTellText("Nothing merged: [before and…", `after](${target}).\n\nThe V2 pickers changed.`))
+			.toBe(`Nothing merged: [before and after](${target}).\n\nThe V2 pickers changed.`);
+	});
+	it("rejoins a tell that ended on a line break inside a link's text", () => {
+		expect(orchestratorTellText("Nothing merged: [before and", `after](${target}).`)).toBe(`Nothing merged: [before and\nafter](${target}).`);
+	});
+	it("rejoins a tell that was cut inside a link's target", () => {
+		const head = `${"a".repeat(204)} [shot](ao://sessions/orchestrators-`;
+		expect([...head]).toHaveLength(240);
+		expect(orchestratorTellText(`${head}…`, "issue-triage/s/artifacts/a.png) is up.")).toBe(`${head}issue-triage/s/artifacts/a.png) is up.`);
+	});
+	it("keeps a whole tell and its detail as two paragraphs", () => {
+		expect(orchestratorTellText(`See [the shot](${target}).`, "More [here](https://example.com).")).toBe(`See [the shot](${target}).\n\nMore [here](https://example.com).`);
+		expect(orchestratorTellText("A long sentence that was cut…", "short] (not a link)")).toBe("A long sentence that was cut…\n\nshort] (not a link)");
+		expect(orchestratorTellText("Only a tell.")).toBe("Only a tell.");
 	});
 });
 
