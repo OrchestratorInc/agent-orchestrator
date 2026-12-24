@@ -60,7 +60,7 @@ delivery key that Chat and terminals deduplicate on.
 | claimed → pending       | Daemon boot                                                                    | `Store.RequeueClaimedReports`, called from `daemon/daemon.go`            |
 | claimed → failed        | 24 hours old, or ten submissions nobody acknowledged                           | `Coordinator.fail`, `Store.RetryUnacknowledgedReportBatch`               |
 | pending → pending, held | Project paused; clears the batch id                                            | `holdLane`, `Store.HoldPendingProjectReports`                            |
-| pending → acknowledged  | Retired without a message: a newer checkpoint replaced it, a repeat was counted on another report, or no wake took a checkpoint, waiting or silent report within a day | `Store.RetireFilteredReport`, from `Filter.retireSuperseded` and `HealthLoop.sweepRideAlong`; `Store.AbsorbRepeatReport`, `Store.HoldRepeatReport` |
+| pending → acknowledged  | Retired without a message: a newer checkpoint or done report from its worker replaced it, a repeat was counted on another report, or it was a checkpoint, waiting or silent report still riding along after 23 hours (`RideAlongLimit`). The sweep skips reports held for a pause and projects that are paused or being unpaused | `Store.RetireFilteredReport`, from `Filter.retireSuperseded` (called by `hold` and `applyDefault`) and `HealthLoop.sweepRideAlong`; `Store.AbsorbRepeatReport`, `Store.HoldRepeatReport` |
 | pending → abandoned     | Subagent or its parent ended                                                   | `Store.AbandonSubagentReports`, `Store.AbandonReportsFrom`               |
 
 So `acknowledged` does not always mean delivered. A report retired without a message
@@ -90,6 +90,7 @@ fence. A queue can also be held after a usage limit or a failed turn.
 | running → failed          | Send failed, so acceptance is unknown; never resent             | `SettleRefusedBatchLead`, `Store.SettleTurnByID`                           |
 | queued → cancelled        | User, a stale PR nudge, or an interrupting handoff              | `Store.CancelAllQueuedTurns`, `service/chat/queued_revalidate.go`                       |
 | running → terminal        | Boot or live reconnect finds no owner                           | `Store.SettleOrphanedTurns`, `Store.SettleUnboundRunningTurn`, `Store.FailReservedQueuedBatch` |
+| queued → failed           | Chat starts again after its controller died, unless the same conversation resumes and keeps its queue | `Store.SettleOrphanedTurns`                                              |
 
 Two driver shapes matter. A normal driver runs the turn inside `SendTurn`, before
 the bind. A deferred driver (ACP) prepares in `SendTurn` and runs only after the bind.
@@ -112,7 +113,8 @@ active row per session is allowed.
 | → cancelled             | User, only before `source_stopping`                | `CancelInterfaceTransition`                                    |
 | fence cleared           | The worker failed or was cancelled                 | `abortSourceHandoff`, `Controller.AbortHandoff`                |
 | → failed with rollback  | Target did not start; the source is resumed        | `rollbackInterfaceTransition`                                  |
-| → recovery_required     | Source or target liveness unproven                 | `runInterfaceTransition`, `rollbackInterfaceTransition`        |
+| → recovery_required     | Source liveness unproven, or the rollback could not restore the source | `runInterfaceTransition`, `rollbackInterfaceTransition`        |
+| stays target_starting   | The target could not be confirmed stopped (`TARGET_STOP_UNCONFIRMED`); the next boot tries again | `retainUnconfirmedTransitionTarget` |
 | → recovery_required     | Daemon boot                                        | `recoverInterfaceTransitions`                                  |
 
 Messages sent meanwhile wait in `session_interface_transition_messages` and are
@@ -275,7 +277,7 @@ an attempt count. `recoverVersionMoves` finishes or undoes it at boot.
 | Usage bindings            | discovering, active, finalizing, complete, partial                      | `observe/usage/coordinator.go`, `queries/usage.sql`              |
 | Usage sources             | pending, active, complete, error                                        | `observe/usage/ingestor.go`                                      |
 | Session search sources    | pending, active, unavailable, unsupported, no_transcript                | `domain/session_search.go`, `service/sessionsearch`              |
-| Agent install jobs        | installing, verifying, finished; interrupted at boot                    | `service/systeminstall`, `queries/agent_install_jobs.sql`        |
+| Agent install jobs        | waiting_for_idle, installing, verifying, then succeeded, failed, unsupported or interrupted                    | `service/systeminstall`, `queries/agent_install_jobs.sql`        |
 | Notifications             | unread, read; open, resolved, dismissed                                 | `notify/manager.go`, `queries/notifications.sql`                 |
 | Merge queue entry         | queued, awaiting_checks, mergeable, unmergeable, locked                 | `domain/pr.go`; owned by the provider, AO only mirrors it        |
 | Local PR facts            | open, merged, closed; merged never reverts                              | `queries/pr_actions.sql`                                         |

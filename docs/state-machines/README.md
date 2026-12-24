@@ -47,9 +47,14 @@ These must report a violation. Each switches one fix off, which is how `main` be
 half of a fix, and `ReportDelivery_JoinedBatch` shows what accepting a reworded retry
 (`ReportDelivery_RewordedRetry`) would cause if a pause still cleared the batch id. Every
 bug was reproduced with a Go test before it was called one. Each fix is its own pull
-request: the `ChatTurnDispatch` ones are in `main` (#12281), #12282 fixes
-`ReportDelivery_RewordedRetry` and `ReportDelivery_JoinedBatch` together, and
-`ReportDelivery_RefusedTurn` and `ReportDelivery_ExpiredAfterLoss` have no fix yet.
+request:
+
+- `ReportDelivery_CancelledRequest`: #12280.
+- `ReportDelivery_RewordedRetry` and `ReportDelivery_JoinedBatch`: #12282.
+- `ReportDelivery_RefusedTurn` and `ReportDelivery_ExpiredAfterLoss`: no fix yet.
+- `ChatTurnDispatch_*`: #12281, in `main`.
+- `InterfaceTransition_*`: #12289.
+- `SessionTransfer_RepeatedPrepare`: #12283.
 
 | Configuration                            | Violated                      | What happens                                                                             |
 | ---------------------------------------- | ----------------------------- | ---------------------------------------------------------------------------------------- |
@@ -73,8 +78,9 @@ request: the `ChatTurnDispatch` ones are in `main` (#12281), #12282 fixes
 - Only `ReportDelivery` and `InterfaceTransition` check that work eventually settles.
   The others check safety.
 - `ReportDelivery` lets any refused attempt be the one after 24 hours, instead of
-  modelling time. A provider error counts as a refusal, although the provider may
-  sometimes have taken the message.
+  modelling time. A provider error or a terminal that did not confirm the
+  prompt counts as a refusal, although the agent may have taken the message. So it
+  cannot show such a report being failed although it was heard.
 - `ReportDelivery` names a batch after its first report, so it does not check that
   random batch ids stay unique.
 - `AcknowledgedWasHeard` covers only reports that a delivery claimed. AO also
