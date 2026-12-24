@@ -1,14 +1,4 @@
 -- Add Freebuff to the sessions harness constraint without changing usage bindings.
--- SQLite cannot ALTER a CHECK constraint, so rewrite the sessions schema.
---
--- Every historical harness variant ends with the retained 'fake' fixture
--- harness, so anchoring on that tail widens whichever shape a database arrives
--- with instead of enumerating each one. writable_schema changes run outside a
--- transaction; RESET forces SQLite to reparse the schema.
---
--- usage_bindings carries its own narrower harness CHECK (harnesses whose usage AO
--- can bind to a provider account). Prior harness migrations left it alone and
--- this one does too.
 
 -- +goose NO TRANSACTION
 -- +goose Up
@@ -37,12 +27,7 @@ DROP TABLE freebuff_schema_guard;
 -- +goose StatementEnd
 
 -- +goose Down
--- Refuse a rollback if Freebuff rows would violate the restored CHECK or the
--- constraint no longer has the shape this migration knows how to reverse.
--- Freebuff need not precede fake immediately: later harnesses may follow it.
--- NO TRANSACTION means a stop after the rewrite leaves this version applied
--- with Freebuff already removed, so that restored shape is accepted too and a
--- retried Down finishes instead of needing a manual repair.
+-- Refuse a rollback if Freebuff rows would violate the restored CHECK or the constraint no longer has the shape this migration knows how to reverse.
 -- +goose StatementBegin
 CREATE TEMP TABLE IF NOT EXISTS freebuff_schema_guard (valid INTEGER NOT NULL CHECK (valid = 1));
 -- +goose StatementEnd

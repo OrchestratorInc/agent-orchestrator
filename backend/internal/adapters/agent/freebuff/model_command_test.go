@@ -9,8 +9,6 @@ import (
 )
 
 func startupModelAutocomplete() string {
-	// Captured native Freebuff0.2.32 menu: both suggestions are inside the
-	// composer's border, followed by a blank row and the exact input draft.
 	return freebuffTerminalScreen("unlimited",
 		"/model      Choose the model for your next message",
 		"/reasoning  Choose reasoning effort for your next message model",
@@ -69,8 +67,6 @@ func TestOpenNativeModelPickerNeverRetriesIntoChangedSurface(t *testing.T) {
 			}}
 			timeout := 30 * time.Millisecond
 			if name == "dialog" {
-				// Observe beyond the retry interval: a delayed retry into the
-				// dialog would select an unrelated action.
 				timeout = time.Second
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)

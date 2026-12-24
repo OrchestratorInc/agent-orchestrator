@@ -26,9 +26,7 @@ var (
 	// ErrAgentVersionTooOld means the provider rejected the selected model
 	// because the installed agent CLI predates it; updating the CLI fixes it.
 	ErrAgentVersionTooOld = errors.New("agent CLI is too old for the selected model")
-	// ErrStandingInstructionsUnsupported means the session carries AO's private
-	// standing instructions but the harness has no qualified native channel for
-	// them. AO refuses the launch rather than sending them as a visible turn.
+	// ErrStandingInstructionsUnsupported means the session carries AO's private standing instructions but the harness has no qualified native channel for them.
 	ErrStandingInstructionsUnsupported = errors.New("agent has no private channel for standing instructions")
 	// ErrModelEffortProbeUnavailable means the agent cannot probe one model's
 	// advertised reasoning levels (for example a harness without an ACP probe).
@@ -689,10 +687,7 @@ type AgentAfterStartPromptBuilder interface {
 	BuildAfterStartPrompt(ctx context.Context, cfg LaunchConfig) (string, error)
 }
 
-// AgentTerminalMessageEncoder encodes semantic messages for native terminal
-// input. AO calls it once at the guarded write boundary for nonempty TUI
-// messages, retaining the unencoded body for metadata and acceptance checks.
-// The encoder must reject unsafe input without returning its contents in errors.
+// AgentTerminalMessageEncoder encodes semantic messages for native terminal input.
 type AgentTerminalMessageEncoder interface {
 	EncodeTerminalMessage(message string) (string, error)
 }
@@ -705,22 +700,19 @@ type AgentAfterStartCommand interface {
 	AfterStartCommandApplied(cfg LaunchConfig, output string) bool
 }
 
-// AfterStartSubmitState reports whether a first turn typed after startup has
-// been durably accepted by the native agent or remains in its current input.
+// AfterStartSubmitState reports whether a first turn typed after startup has been durably accepted by the native agent or remains in its current input.
 type AfterStartSubmitState string
 
 const (
 	// AfterStartSubmitted requires native acceptance evidence for this turn.
 	AfterStartSubmitted AfterStartSubmitState = "submitted"
-	// AfterStartDraftPending proves the typed turn remains in the current
-	// composer, where a bounded Enter-only retry can submit that draft.
+	// AfterStartDraftPending proves the typed turn remains in the current composer, where a bounded Enter-only retry can submit that draft.
 	AfterStartDraftPending AfterStartSubmitState = "draft"
 	// AfterStartSubmitUnknown proves neither. AO never retries Enter here.
 	AfterStartSubmitUnknown AfterStartSubmitState = "unknown"
 )
 
-// AgentAfterStartSubmitConfirmer confirms native acceptance of an after-start
-// turn. A readiness-only screen cannot establish that the first turn arrived.
+// AgentAfterStartSubmitConfirmer confirms native acceptance of an after-start turn.
 type AgentAfterStartSubmitConfirmer interface {
 	PrimesAfterStartSubmit() bool
 	AfterStartSubmitState(context.Context, LaunchConfig, string, string) (AfterStartSubmitState, error)

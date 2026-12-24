@@ -1122,8 +1122,6 @@ describe("TaskComposer", () => {
 	});
 
 	it("replaces a stale Freebuff effort when its model catalog changes", async () => {
-		// Freebuff cannot be picked while it cannot start sessions; a project
-		// whose configured worker is Freebuff still uses its effort ladder.
 		h.get.mockImplementation(async (path: string) => path.includes("/models")
 			? { data: { agent: "freebuff", selectionMode: "catalog", models: [
 				{ id: "z-ai/glm-5.3-flash", label: "GLM 5.3 Flash", isDefault: true, efforts: ["low", "high", "max"], defaultEffort: "high" },

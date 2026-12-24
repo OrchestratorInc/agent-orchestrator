@@ -15,10 +15,7 @@ import (
 
 const modelPickerHeading = "↑↓ choose model · Tab reasoning · Enter select · Esc cancel"
 
-// InitializeTerminal picks the requested model in the running session's native
-// /model picker, as a user would, then confirms the footer. AO never edits
-// Freebuff's settings file. The native label can differ from the compiled name
-// (e.g. a dated model release), so rows are matched by compatible label.
+// InitializeTerminal picks the requested model in the running session's native /model picker, as a user would, then confirms the footer.
 func (p *Plugin) InitializeTerminal(ctx context.Context, cfg ports.LaunchConfig, terminal ports.AgentStartupTerminal) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -62,8 +59,7 @@ func (p *Plugin) InitializeTerminal(ctx context.Context, cfg ports.LaunchConfig,
 			return err
 		}
 	}
-	// Enter only selects the model. Freebuff waits for the user's first task
-	// before admission and any native spending confirmation.
+	// Enter only selects the model.
 	if err := terminal.SendInput(selectionCtx, "\r"); err != nil {
 		return errors.Errorf("freebuff: select native model: %w", err)
 	}
@@ -76,9 +72,6 @@ func (p *Plugin) InitializeTerminal(ctx context.Context, cfg ports.LaunchConfig,
 }
 
 // openNativeModelPicker separates typed-command acknowledgment from submission.
-// An early Enter can be consumed while the slash menu renders. Retry only when
-// the complete current composer still proves that our exact command is pending;
-// once the picker opens, no Enter in this helper can select a model.
 func openNativeModelPicker(ctx context.Context, terminal ports.AgentStartupTerminal) (string, error) {
 	if err := terminal.SendInput(ctx, "/model"); err != nil {
 		return "", errors.Errorf("freebuff: open model picker: %w", err)
@@ -129,18 +122,13 @@ func openNativeModelPicker(ctx context.Context, terminal ports.AgentStartupTermi
 	}
 }
 
-// nativeModelNavigationSteps bounds picker navigation. The native picker lists
-// a handful of models; anything longer is an unknown surface.
+// nativeModelNavigationSteps bounds picker navigation.
 const nativeModelNavigationSteps = 24
 
-// nativeModelMoveSettle is how long a focus move may take to render before the
-// picker is treated as being at its first or last row.
+// nativeModelMoveSettle is how long a focus move may take to render before the picker is treated as being at its first or last row.
 var nativeModelMoveSettle = 1500 * time.Millisecond
 
-// focusNativeModel moves the open picker's focus to the row whose label is
-// compatible with want. It walks down, then up, without wrapping, and stops at
-// a repeated row, so it fails rather than cycling when want is not offered.
-// It never presses Enter.
+// focusNativeModel moves the open picker's focus to the row whose label is compatible with want.
 func focusNativeModel(ctx context.Context, terminal ports.AgentStartupTerminal, output, want string) (string, error) {
 	focused, ok := focusedNativeModel(output)
 	if !ok {
@@ -166,9 +154,7 @@ func focusNativeModel(ctx context.Context, terminal ports.AgentStartupTerminal, 
 				if ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
 					return "", errors.Errorf("native model navigation was not confirmed: %w", err)
 				}
-				// The focus did not move. Only the same picker row still in view
-				// proves a first or last row; anything else is an unknown screen
-				// that must not receive more input.
+				// The focus did not move.
 				latest, err := terminal.Output(ctx)
 				if err != nil {
 					return "", errors.Errorf("read native model picker: %w", err)
@@ -202,8 +188,7 @@ func pendingModelCommand(output string) bool {
 	if len(rows) == 1 {
 		return true
 	}
-	// Freebuff draws these slash suggestions above the draft, separated by a
-	// blank row. They are native menu chrome, not additional command content.
+	// Freebuff draws these slash suggestions above the draft, separated by a blank row.
 	if strings.TrimSpace(rows[len(rows)-2]) != "" {
 		return false
 	}
@@ -212,10 +197,7 @@ func pendingModelCommand(output string) bool {
 		menu == "/model Choose the model for your next message /reasoning Choose reasoning effort for your next message model"
 }
 
-// The online picker may append a release date to the same compiled model's
-// name (Freebuff 0.2.32: DeepSeek V4.1 Flash 10/17). Only that bounded suffix is
-// accepted after seeding the canonical id; another model or a Fast variant is
-// a native fallback, not confirmation of the requested model.
+// The online picker may append a release date to the same compiled model's name.
 func compatibleNativeModelLabel(compiled, native string) bool {
 	if native == compiled {
 		return true
@@ -362,7 +344,6 @@ func focusedNativeEffort(output, model string) (string, bool) {
 }
 
 // Native controls replace the input dock and retain its model/history footer.
-// Old picker rows above a current composer are transcript, not live controls.
 func nativePickerBody(output string) ([]string, []string, bool) {
 	if _, ok := currentComposer(output); ok {
 		return nil, nil, false

@@ -1658,7 +1658,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// Reject an unknown harness before any durable state is created. Doing this
 	// after CreateSession would leave a terminated orphan row and waste a
 	// worktree on a spawn that can never launch.
-	if _, ok := m.agents.Agent(cfg.Harness); !ok {
+	spawnAgent, ok := m.agents.Agent(cfg.Harness)
+	if !ok {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: %q", ErrUnknownHarness, cfg.Harness)
 	}
 	// A chat-only harness has no terminal interface, so Chat is its only mode
@@ -1761,6 +1762,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			}
 			cfg.AgentConfig = resolved
 			cfg.AgentConfigResolved = true
+		}
+	}
+	if refuser, refuses := spawnAgent.(ports.AgentStartRefuser); refuses && mode == domain.SessionModeTUI {
+		if err := refuser.RefuseTerminalStart(); err != nil {
+			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 		}
 	}
 	// Resolve inherited effort too, so a harness that cannot use it stores the
@@ -2705,9 +2711,7 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 		m.refreshModelCatalogInBackground(cfg.Harness, cfg.ProjectID)
 	}
 	if cfg.Harness == domain.HarnessFreebuff && resolved.Effort != "" && !freebuffCatalogConfirmsEffort(catalog, err, modelID, resolved.Effort) {
-		// Freebuff has no CLI that judges effort later: AO applies it in the
-		// native picker, so only a current catalog listing the model may
-		// confirm it. An explicit request fails; inherited effort is cleared.
+		// Freebuff has no CLI that judges effort later, so only a current catalog may confirm it.
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ports.AgentConfig{}, errors.Errorf("model catalog: %w", ctxErr)
 		}
@@ -2789,8 +2793,6 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	}
 	if cfg.Harness == domain.HarnessFreebuff && resolved.Model == "" {
 		// Freebuff selects effort through the chosen native model's picker.
-		// An effort-only override must name the default model we validated so
-		// the adapter can apply the choice rather than silently dropping it.
 		resolved.Model = modelID
 	}
 	return resolved, nil
@@ -9813,8 +9815,6 @@ var (
 )
 
 // confirmAfterStartSubmit requires native acceptance of the exact first turn.
-// Enter-only retries are bounded and require a continuously visible matching
-// draft. Unknown screens and unavailable evidence fail without extra input.
 func (m *Manager) confirmAfterStartSubmit(ctx context.Context, confirmer ports.AgentAfterStartSubmitConfirmer, cfg ports.LaunchConfig, handle ports.RuntimeHandle, id domain.SessionID, prompt string) error {
 	readScreen, ok := currentStyledScreen(m.runtime)
 	if !ok {
@@ -10432,11 +10432,7 @@ func firstNonEmptyString(values ...string) string {
 	return ""
 }
 
-// savedCatalogCovers reports whether a saved model catalog can answer a launch's
-// model and effort checks without a live rediscovery.
-// freebuffCatalogConfirmsEffort reports whether a readable, current catalog
-// lists the selected model (or its default) with a known effort list. Whether
-// that list contains effort is checked by the caller.
+// freebuffCatalogConfirmsEffort reports whether a readable, current catalog lists the selected model (or its default) with a known effort list.
 func freebuffCatalogConfirmsEffort(catalog ports.AgentModelCatalog, err error, modelID, effort string) bool {
 	if err != nil || catalog.Stale || effort == "" {
 		return false
@@ -10449,6 +10445,8 @@ func freebuffCatalogConfirmsEffort(catalog ports.AgentModelCatalog, err error, m
 	return false
 }
 
+// savedCatalogCovers reports whether a saved model catalog can answer a launch's
+// model and effort checks without a live rediscovery.
 func savedCatalogCovers(catalog ports.AgentModelCatalog, modelID, effort string) bool {
 	if catalog.Stale || len(catalog.Models) == 0 || (catalog.RefreshState != "" && catalog.RefreshState != "idle") {
 		return false

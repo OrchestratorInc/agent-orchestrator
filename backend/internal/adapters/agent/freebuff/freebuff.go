@@ -1,23 +1,4 @@
-// Package freebuff integrates the Freebuff terminal coding agent
-// (https://freebuff.com, npm package "freebuff").
-//
-// Freebuff's CLI exposes only `--cwd`, `--continue [conversation-id]` and the
-// `login` subcommand: there is no prompt argument, model flag or
-// system-prompt flag. AO therefore:
-//
-//   - launches `freebuff --cwd <workspace>` and pastes the task as the first
-//     turn after the composer is ready;
-//   - refuses any session that carries AO's standing instructions, because
-//     Freebuff has no private channel for them and AO never sends them as a
-//     visible user turn;
-//   - picks the requested model and reasoning effort in the running TUI's
-//     /model picker and confirms the selection before the first turn. AO never
-//     edits Freebuff's own settings file;
-//   - restores with `--continue <chat-id>`, resolving the exact chat by the
-//     project root Freebuff records in each chat's run-state.json.
-//
-// Freebuff has no approval prompts, so every AO permission mode launches the
-// same command.
+// Package freebuff integrates the Freebuff terminal coding agent (https://freebuff.com, npm package "freebuff").
 package freebuff
 
 import (
@@ -50,8 +31,7 @@ var freebuffBinarySpec = binaryutil.BinarySpec{
 	},
 }
 
-// Plugin is the Freebuff TUI adapter. The resolved binary path is cached under
-// binaryMu.
+// Plugin is the Freebuff TUI adapter.
 type Plugin struct {
 	agentbase.Base
 	binaryMu       sync.Mutex
@@ -81,22 +61,19 @@ func (p *Plugin) Manifest() adapters.Manifest {
 	}
 }
 
-// ExitDetectionMode opts Freebuff into AO's process supervisor: Freebuff has
-// no lifecycle hooks to report that its TUI exited.
+// ExitDetectionMode opts Freebuff into AO's process supervisor.
 func (*Plugin) ExitDetectionMode() ports.AgentExitDetectionMode {
 	return ports.AgentExitDetectionSupervisor
 }
 
-// GetConfigSpec reports the model and reasoning-effort choices AO applies via
-// Freebuff's native picker after launch.
+// GetConfigSpec reports the model and reasoning-effort choices AO applies via Freebuff's native picker after launch.
 func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 	return agentbase.ModelEffortConfigSpec(ctx,
 		"Freebuff model id, selected in the running session's native picker.",
 		"Reasoning effort selected in the chosen model's native picker.")
 }
 
-// GetLaunchCommand builds `freebuff --cwd <workspace>`. Selection happens in
-// the running process so concurrent launches cannot overwrite each other.
+// GetLaunchCommand builds `freebuff --cwd <workspace>`.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -104,7 +81,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	if err := refuseStandingInstructions(cfg.SystemPrompt, cfg.SystemPromptFile); err != nil {
 		return nil, err
 	}
-	workspace, err := validateWorkspace(cfg.WorkspacePath)
+	workspace, err := validateWorkspace(ctx, cfg.WorkspacePath)
 	if err != nil {
 		return nil, err
 	}
@@ -115,10 +92,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	return []string{binary, "--cwd", workspace}, nil
 }
 
-// GetPromptDeliveryStrategy keeps task text out of argv: Freebuff has no
-// prompt argument, so the first turn is typed once the composer is ready.
-// It is the first adapter call of a spawn, so a session carrying standing
-// instructions fails here, before any native state or process exists.
+// GetPromptDeliveryStrategy keeps task text out of argv.
 func (p *Plugin) GetPromptDeliveryStrategy(ctx context.Context, cfg ports.LaunchConfig) (ports.PromptDeliveryStrategy, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -129,8 +103,7 @@ func (p *Plugin) GetPromptDeliveryStrategy(ctx context.Context, cfg ports.Launch
 	return ports.PromptDeliveryAfterStart, nil
 }
 
-// BuildAfterStartPrompt returns only the task. Standing instructions never
-// enter a visible user turn.
+// BuildAfterStartPrompt returns only the task.
 func (p *Plugin) BuildAfterStartPrompt(ctx context.Context, cfg ports.LaunchConfig) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -141,10 +114,12 @@ func (p *Plugin) BuildAfterStartPrompt(ctx context.Context, cfg ports.LaunchConf
 	return strings.TrimSpace(cfg.Prompt), nil
 }
 
-// refuseStandingInstructions fails a session that carries AO's private
-// standing instructions. Freebuff has no system-prompt flag, file or config
-// channel AO has qualified, and pasting them into the conversation would make
-// private instructions visible.
+// RefuseTerminalStart refuses every AO session before anything is created for it, because each one carries standing instructions.
+func (p *Plugin) RefuseTerminalStart() error {
+	return errors.Errorf("freebuff: %w", ports.ErrStandingInstructionsUnsupported)
+}
+
+// refuseStandingInstructions fails a session that carries AO's private standing instructions.
 func refuseStandingInstructions(systemPrompt, systemPromptFile string) error {
 	if strings.TrimSpace(systemPrompt) != "" || strings.TrimSpace(systemPromptFile) != "" {
 		return errors.Errorf("freebuff: %w", ports.ErrStandingInstructionsUnsupported)
@@ -157,10 +132,7 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, _ ports.WorkspaceHookConfig)
 	return ctx.Err()
 }
 
-// GetRestoreCommand continues the session's exact Freebuff chat. A recorded
-// chat that no longer exists is an error, never a silent switch to another
-// conversation. With no recorded chat, it resumes only when exactly one chat
-// belongs to this workspace; otherwise it reports ok=false.
+// GetRestoreCommand continues the session's exact Freebuff chat.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
@@ -168,7 +140,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if err := refuseStandingInstructions(cfg.SystemPrompt, cfg.SystemPromptFile); err != nil {
 		return nil, false, err
 	}
-	workspace, err := validateWorkspace(cfg.Session.WorkspacePath)
+	workspace, err := validateWorkspace(ctx, cfg.Session.WorkspacePath)
 	if err != nil {
 		return nil, false, err
 	}
@@ -176,11 +148,14 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	chatID := strings.TrimSpace(cfg.Session.Metadata[ports.MetadataKeyAgentSessionID])
 	switch {
 	case chatID != "":
-		if !chatExists(dir, workspace, chatID) {
+		if !chatExists(ctx, dir, workspace, chatID) {
+			if err := ctx.Err(); err != nil {
+				return nil, false, err
+			}
 			return nil, false, errors.Errorf("freebuff: recorded chat %q is not in this workspace's Freebuff history, so it cannot be resumed without attaching a different conversation", chatID)
 		}
 	default:
-		chatID, err = soleChatID(dir, workspace)
+		chatID, err = soleChatID(ctx, dir, workspace)
 		if err != nil {
 			return nil, false, err
 		}
@@ -195,9 +170,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	return []string{binary, "--cwd", workspace, "--continue", chatID}, true, nil
 }
 
-// SessionInfo reports the Freebuff chat id AO recorded for this session. It
-// does not guess from Freebuff's history: the session's own config directory
-// is not part of SessionRef, so a lookup could read another profile's chats.
+// SessionInfo reports the Freebuff chat id AO recorded for this session.
 func (p *Plugin) SessionInfo(ctx context.Context, session ports.SessionRef) (ports.SessionInfo, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.SessionInfo{}, false, err
@@ -211,8 +184,7 @@ func (p *Plugin) ResolveBinary(ctx context.Context) (string, error) {
 	return p.freebuffBinary(ctx)
 }
 
-// InvalidateBinaryResolution forgets the cached executable path, so the next
-// launch resolves it again: after AO installs a managed copy, for example.
+// InvalidateBinaryResolution forgets the cached executable path, so the next launch resolves it again: after AO installs a managed copy, for example.
 func (p *Plugin) InvalidateBinaryResolution() {
 	p.binaryMu.Lock()
 	p.resolvedBinary = ""
@@ -233,7 +205,10 @@ func (p *Plugin) freebuffBinary(ctx context.Context) (string, error) {
 	return binary, nil
 }
 
-func validateWorkspace(path string) (string, error) {
+func validateWorkspace(ctx context.Context, path string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if !filepath.IsAbs(path) || strings.ContainsAny(path, "\x00\r\n") {
 		return "", errors.New("freebuff: workspace must be an absolute directory path")
 	}

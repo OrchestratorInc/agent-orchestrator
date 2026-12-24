@@ -171,8 +171,6 @@ func TestConfirmAfterStartSubmit_FreebuffPendingAttachmentRequiresNativeUserAcce
 				if tc.savedRole == "" || len(messenger.msgs) != 1 {
 					return
 				}
-				// Freebuff acknowledges a long paste by saving the entire native
-				// attachment as a user message in this workspace's own config.
 				state := map[string]any{"sessionState": map[string]any{
 					"fileContext": map[string]string{"projectRoot": cfg.WorkspacePath},
 					"mainAgentState": map[string]any{"messageHistory": []map[string]any{{

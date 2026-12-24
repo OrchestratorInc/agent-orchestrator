@@ -25,8 +25,6 @@ type startupTerminalFixture struct {
 
 func initializeStartupFixture(ctx context.Context, t *testing.T, cfg ports.LaunchConfig, terminal ports.AgentStartupTerminal) error {
 	t.Helper()
-	// Every test, including parallel fixtures, owns a separate native config.
-	// Never inherit the daemon's or developer's real Freebuff preferences.
 	cfg.SessionID = t.Name()
 	cfg.Env = map[string]string{configDirEnv: t.TempDir()}
 	p := New()
@@ -118,9 +116,6 @@ func TestInitializeTerminalSelectsNativeModelAndEffort(t *testing.T) {
 }
 
 func TestInitializeTerminalReselectsNativeModelEvenWhenFooterAlreadyMatches(t *testing.T) {
-	// Native nextModel is process-local. Explicitly picking the model protects
-	// this process from another launch changing the shared saved preference
-	// before the initial server catalog has arrived.
 	initial := startupComposer("DeepSeek V4.1 Flash 10/17", "high")
 	terminal := &startupTerminalFixture{t: t, output: initial, steps: []startupTerminalStep{
 		{"/model", startupModelCommand()},
@@ -193,8 +188,6 @@ func TestInitializeTerminalRequiresNativeSelectionConfirmation(t *testing.T) {
 	initial := startupComposer("GLM 5.3 Flash", "high")
 	terminal := &startupTerminalFixture{t: t, output: initial, steps: []startupTerminalStep{
 		{"/model", startupModelCommand()}, {"\r", startupModelPicker("GLM 5.3 Flash", "high")},
-		// A native rejection or changed layout must not report a successful
-		// startup or press Enter a second time into an arbitrary dialog.
 		{"\r", "Model unavailable\nEnter to confirm a different model\n"},
 	}}
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
@@ -230,8 +223,6 @@ func TestInitializeTerminalRejectsNativeFallbackModel(t *testing.T) {
 	}
 }
 
-// Without a seeded preference the picker opens on whatever model Freebuff last
-// used. AO walks the rows to the requested one instead of editing settings.
 func TestInitializeTerminalNavigatesPickerToRequestedModel(t *testing.T) {
 	shortModelMoveSettle(t)
 	initial := startupComposer("MiMo v2.6 Flash Fast", "")
@@ -289,8 +280,6 @@ func TestInitializeTerminalNavigatesUpWhenRequestedEffortIsAbove(t *testing.T) {
 	}
 }
 
-// A move that leaves the picker is not a list boundary: AO stops instead of
-// sending Up to a screen it does not recognize.
 func TestInitializeTerminalStopsWhenPickerIsLostDuringNavigation(t *testing.T) {
 	shortModelMoveSettle(t)
 	terminal := &startupTerminalFixture{t: t, output: startupComposer("MiMo v2.6 Flash Fast", ""), steps: []startupTerminalStep{
@@ -304,8 +293,6 @@ func TestInitializeTerminalStopsWhenPickerIsLostDuringNavigation(t *testing.T) {
 	}
 }
 
-// readFailingTerminal fails every read after the first Down, as a terminal
-// that went away would.
 type readFailingTerminal struct {
 	*startupTerminalFixture
 	failed bool

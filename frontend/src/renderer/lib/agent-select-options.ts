@@ -1,3 +1,4 @@
+import { SESSION_UNAVAILABLE_AGENTS, canStartSessions } from "../../../../packages/shared/session/session-unavailable-agents";
 import { defaultReviewerHarness } from "./reviewer-harnesses";
 
 export type AgentInfo = {
@@ -20,20 +21,6 @@ export const DEFAULT_AGENT_PRIORITY = ["claude-code", "codex", "cursor", "openco
 export const DEFAULT_AGENT_PRIORITY_RANK = new Map<string, number>(
 	DEFAULT_AGENT_PRIORITY.map((agent, index) => [agent, index]),
 );
-
-/**
- * Harnesses AO ships but cannot start sessions on yet. Freebuff has no private
- * channel for AO's standing instructions, so every spawn is refused
- * (STANDING_INSTRUCTIONS_UNSUPPORTED). Pickers show it disabled with this
- * status instead of offering a launch that always fails.
- */
-export const SESSION_UNAVAILABLE_AGENTS: ReadonlyMap<string, string> = new Map([
-	["freebuff", "Can't start yet"],
-]);
-
-export function canStartSessions(agentId: string): boolean {
-	return !SESSION_UNAVAILABLE_AGENTS.has(agentId);
-}
 
 export type AgentStatusTone = "success" | "warning" | "muted";
 

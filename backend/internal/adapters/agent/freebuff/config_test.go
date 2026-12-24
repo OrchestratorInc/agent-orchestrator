@@ -10,8 +10,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// Command preparation is also used for preflight. Only the guarded startup
-// transaction may seed native preferences.
 func TestLaunchNeverRewritesSharedPreferences(t *testing.T) {
 	for _, input := range []string{"null", `{"freebuffModel":"deepseek/deepseek-v4-flash"}`, `{"freebuffModel":"openai/gpt-6-luna","freebuffCatalogReasoningEfforts":{"server-row":"low"}}`} {
 		t.Run(input, func(t *testing.T) {
@@ -41,8 +39,6 @@ func startupConfig(session, dir, model string) ports.LaunchConfig {
 	return ports.LaunchConfig{SessionID: session, Env: map[string]string{configDirEnv: dir}, Config: ports.AgentConfig{Model: model}}
 }
 
-// AO picks the model in the running TUI only. Startup must leave the user's
-// own Freebuff settings byte-for-byte unchanged, and create nothing there.
 func TestBeginStartupNeverWritesNativeSettings(t *testing.T) {
 	for name, input := range map[string]string{
 		"missing":  "",
@@ -90,8 +86,6 @@ func TestBeginStartupDoesNotCreateConfigDirectory(t *testing.T) {
 	}
 }
 
-// Nothing is shared between launches any more, so a second session must not
-// wait for the first to finish its native initialization.
 func TestConcurrentStartupsDoNotBlockEachOther(t *testing.T) {
 	p, dir := New(), t.TempDir()
 	releaseFirst, err := p.BeginStartup(context.Background(), startupConfig("first", dir, "z-ai/glm-5.3-flash"))

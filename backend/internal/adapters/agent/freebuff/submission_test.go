@@ -223,9 +223,6 @@ func TestFirstTurnAcceptanceRequiresActiveStartupIdentity(t *testing.T) {
 	}
 }
 
-// This is a sanitized Freebuff 0.2.32 capture after a harmless 3,131-character
-// bracketed paste and before Enter. The native editor remains empty because
-// the paste became one text attachment below the composer.
 func TestFirstTurnPendingNativeTextAttachment(t *testing.T) {
 	data, err := os.ReadFile("testdata/pending-text-attachment.ansi.txt")
 	if err != nil {
@@ -288,8 +285,6 @@ func TestFirstTurnPendingNativeTextAttachment(t *testing.T) {
 			}
 		})
 	}
-	// Make the entire banner appear twice: a second attachment must not be
-	// mistaken for one matching paste, including when both have the same size.
 	lines := strings.Split(output, "\n")
 	extra := append([]string(nil), lines[:14]...)
 	extra = append(extra, lines[7:]...)

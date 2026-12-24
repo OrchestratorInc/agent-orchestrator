@@ -21,8 +21,6 @@ func TestGuard_TerminalEncoderUsesFreshRecordUnderLease(t *testing.T) {
 	leased := false
 	guard.SetInputLease(inputLeaseFunc(func(domain.SessionID) (func(), bool) {
 		leased = true
-		// Select the adapter from the durable read after admission, rather
-		// than from a caller's earlier view of the session's harness.
 		store.rec.Harness = domain.HarnessFreebuff
 		return func() { leased = false }, true
 	}))

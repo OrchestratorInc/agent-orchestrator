@@ -2525,9 +2525,7 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 		needsMastraCode = true
 	}
 	if !needsFreebuff {
-		// Freebuff's migration runs after Perplexity's, so it is last before
-		// 'fake' on a fresh database. Remove it the same way and append it
-		// again after Perplexity.
+		// Freebuff's migration runs after Perplexity's, so it is last before 'fake' on a fresh database.
 		if _, err := db.Exec(`UPDATE sqlite_master SET sql = replace(sql, '''freebuff'', ', '') WHERE type = 'table' AND name = 'sessions'`); err != nil {
 			return errors.Errorf("schema repair: normalize Freebuff constraint: %w", err)
 		}

@@ -191,10 +191,7 @@ func (g *Guard) SetStartupSignalGate(pred func(domain.AgentHarness) bool) {
 	g.startupGateMu.Unlock()
 }
 
-// SetTerminalMessageEncoder supplies native terminal framing at the final
-// write boundary. It runs after all safety checks, using the fresh session
-// record under the input lease (or the caller's exclusive mutation fence).
-// Nil preserves the semantic message; empty Enter-only input and chat bypass it.
+// SetTerminalMessageEncoder supplies native terminal framing at the final write boundary.
 func (g *Guard) SetTerminalMessageEncoder(encode func(domain.SessionRecord, string) (string, error)) {
 	g.encoderMu.Lock()
 	g.terminalMessageEncoder = encode

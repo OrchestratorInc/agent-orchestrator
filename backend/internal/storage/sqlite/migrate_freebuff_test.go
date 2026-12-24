@@ -9,9 +9,6 @@ import (
 
 const freebuffMigrationVersion = 20261224060000000
 
-// TestMigrationAllowsFreebuffAndReversesSchema checks that Freebuff becomes
-// insertable, unknown harnesses stay rejected, and the down migration restores
-// the exact prior constraint.
 func TestMigrationAllowsFreebuffAndReversesSchema(t *testing.T) {
 	db := openMigratedDatabaseCopy(t, 20261223150657288)
 	var before string
@@ -59,9 +56,6 @@ func TestFreebuffSchemaRepairAddsMissingHarness(t *testing.T) {
 	}
 }
 
-// Down runs without a transaction. If it stops after the schema rewrite, the
-// version stays applied with Freebuff already gone; a retried Down must finish
-// instead of rejecting that restored constraint.
 func TestFreebuffMigrationDownResumesAfterInterruptedRewrite(t *testing.T) {
 	const baseline int64 = 20261223150657288
 	db := openMigratedDatabaseCopy(t, baseline)
@@ -80,8 +74,6 @@ func TestFreebuffMigrationDownResumesAfterInterruptedRewrite(t *testing.T) {
 	}
 }
 
-// Freebuff sessions would violate the restored CHECK, so Down still refuses
-// while any exist.
 func TestFreebuffMigrationDownRefusesFreebuffSessions(t *testing.T) {
 	const baseline int64 = 20261223150657288
 	db := openMigratedDatabaseCopy(t, baseline)

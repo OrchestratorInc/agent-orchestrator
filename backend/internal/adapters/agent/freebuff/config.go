@@ -15,13 +15,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// configDirEnv is Freebuff's own override for its settings, credentials and
-// chat history directory. It must be absolute.
+// configDirEnv is Freebuff's own override for its settings, credentials and chat history directory.
 const configDirEnv = "FREEBUFF_CONFIG_DIR"
 
-// configDir mirrors Freebuff's getConfigDir. A present session override wins
-// even when empty (which clears a daemon override). An invalid relative
-// override cannot identify a native config directory.
+// configDir mirrors Freebuff's getConfigDir.
 func configDir(env map[string]string) string {
 	value, present := env[configDirEnv]
 	if !present {
@@ -46,11 +43,7 @@ type startupOwner struct {
 	startedAt time.Time
 }
 
-// BeginStartup records this launch's requested native selection and start
-// time for InitializeTerminal and first-turn confirmation. It never writes
-// Freebuff's own settings: the model is picked only through the running
-// session's native /model picker, as a user would. Nothing is shared between
-// launches, so concurrent Freebuff sessions do not wait on each other.
+// BeginStartup records this launch's requested native selection and start time for InitializeTerminal and first-turn confirmation.
 func (p *Plugin) BeginStartup(ctx context.Context, cfg ports.LaunchConfig) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -110,16 +103,13 @@ func (p *Plugin) startupOwnerFor(cfg ports.LaunchConfig) (startupOwner, bool) {
 	return *owner, true
 }
 
-// chatsDir is where Freebuff keeps a project's conversations:
-// <config>/projects/<basename(projectRoot)>/chats/<chat-id>.
+// chatsDir is where Freebuff keeps a project's conversations: <config>/projects/<basename(projectRoot)>/chats/<chat-id>.
 func chatsDir(dir, workspace string) string {
 	return filepath.Join(dir, "projects", filepath.Base(workspace), "chats")
 }
 
-// latestChatID returns the newest chat whose recorded project root is this
-// workspace. Projects sharing a basename share a chats directory, so the
-// directory name alone does not identify the workspace.
-func latestChatID(dir, workspace string) (string, error) {
+// latestChatID returns the newest chat whose recorded project root is this workspace.
+func latestChatID(ctx context.Context, dir, workspace string) (string, error) {
 	if dir == "" {
 		return "", nil
 	}
@@ -148,16 +138,18 @@ func latestChatID(dir, workspace string) (string, error) {
 	}
 	sort.Slice(chats, func(i, j int) bool { return chats[i].modTime.After(chats[j].modTime) })
 	for _, c := range chats {
-		if chatBelongsTo(filepath.Join(root, c.id), workspace) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if chatBelongsTo(ctx, filepath.Join(root, c.id), workspace) {
 			return c.id, nil
 		}
 	}
 	return "", nil
 }
 
-// soleChatID returns the only chat whose recorded project root is this
-// workspace, or "" when there is none or more than one.
-func soleChatID(dir, workspace string) (string, error) {
+// soleChatID returns the only chat whose recorded project root is this workspace, or "" when there is none or more than one.
+func soleChatID(ctx context.Context, dir, workspace string) (string, error) {
 	if dir == "" {
 		return "", nil
 	}
@@ -171,7 +163,10 @@ func soleChatID(dir, workspace string) (string, error) {
 	}
 	found := ""
 	for _, entry := range entries {
-		if !entry.IsDir() || !chatBelongsTo(filepath.Join(root, entry.Name()), workspace) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if !entry.IsDir() || !chatBelongsTo(ctx, filepath.Join(root, entry.Name()), workspace) {
 			continue
 		}
 		if found != "" {
@@ -179,17 +174,20 @@ func soleChatID(dir, workspace string) (string, error) {
 		}
 		found = entry.Name()
 	}
-	return found, nil
+	return found, ctx.Err()
 }
 
-func chatExists(dir, workspace, chatID string) bool {
+func chatExists(ctx context.Context, dir, workspace, chatID string) bool {
 	if dir == "" || chatID == "" || chatID == "." || chatID == ".." || chatID != filepath.Base(chatID) {
 		return false
 	}
-	return chatBelongsTo(filepath.Join(chatsDir(dir, workspace), chatID), workspace)
+	return chatBelongsTo(ctx, filepath.Join(chatsDir(dir, workspace), chatID), workspace)
 }
 
-func chatBelongsTo(chatDir, workspace string) bool {
+func chatBelongsTo(ctx context.Context, chatDir, workspace string) bool {
+	if ctx.Err() != nil {
+		return false
+	}
 	data, err := os.ReadFile(filepath.Join(chatDir, "run-state.json"))
 	if err != nil {
 		return false
@@ -204,11 +202,11 @@ func chatBelongsTo(chatDir, workspace string) bool {
 	if json.Unmarshal(data, &state) != nil {
 		return false
 	}
-	return samePath(state.SessionState.FileContext.ProjectRoot, workspace)
+	return samePath(ctx, state.SessionState.FileContext.ProjectRoot, workspace)
 }
 
-func samePath(a, b string) bool {
-	if a == "" || b == "" {
+func samePath(ctx context.Context, a, b string) bool {
+	if a == "" || b == "" || ctx.Err() != nil {
 		return false
 	}
 	if filepath.Clean(a) == filepath.Clean(b) {

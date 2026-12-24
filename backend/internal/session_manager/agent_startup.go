@@ -22,10 +22,7 @@ func (t startupTerminal) Output(ctx context.Context) (string, error) {
 	return read(ctx, t.handle, 100)
 }
 
-// currentStyledScreen returns the read native startup checks use. It prefers
-// the viewport, which excludes scrollback: history can end with an old
-// composer or picker that a parser would otherwise take as the current screen.
-// Runtimes without a separate viewport read fall back to styled output.
+// currentStyledScreen returns the read native startup checks use.
 func currentStyledScreen(runtime any) (func(context.Context, ports.RuntimeHandle, int) (string, error), bool) {
 	if reader, ok := runtime.(ports.StyledTerminalViewportReader); ok {
 		return reader.GetStyledViewport, true

@@ -13,10 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// Freebuff's composer placeholder names the run state: "Enter a coding task"
-// when idle, "Add to the current task" while a run is in flight (Enter steers
-// the running task). The status bar shows "thinking..." or "working..." next to
-// a "■ Esc" stop button during a run.
+// Freebuff's composer placeholder names the run state: "Enter a coding task" when idle, "Add to the current task" while a run is in flight (Enter steers the running task).
 const (
 	idlePlaceholder   = "Enter a coding task or / for commands"
 	activePlaceholder = "Add to the current task (/ for commands)"
@@ -26,8 +23,6 @@ var activeStatus = regexp.MustCompile(`^(?:thinking|working)\.{3}(?:\s.*)?\s■ 
 var nativeCursorSGR = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
 // PromptReadinessHints retains a short settling delay after initialization.
-// InitializeTerminal already requires a positively empty current composer;
-// raw text patterns could mistake a historical prompt for readiness.
 func (*Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig) (ports.PromptReadinessHints, error) {
 	return ports.PromptReadinessHints{
 		InitialDelay: 500 * time.Millisecond,
@@ -38,21 +33,15 @@ func (*Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig) (
 }
 
 // ComposerIsEmpty requires Freebuff's current input chrome and placeholder.
-// Unlike a dim-styled placeholder, Freebuff's placeholder uses a normal muted
-// color. Its focused empty input inserts a bold cursor before the placeholder;
-// a cursor over real draft text highlights its first character instead. Plain
-// captures and unfocused inputs cannot prove that distinction and fail closed.
 func (*Plugin) ComposerIsEmpty(output string) bool {
 	composer, ok := currentComposer(output)
 	return ok && composer.placeholder != "" && composer.placeholderCursor
 }
 
-// ContinuouslyDetectTerminalActivity samples Freebuff's screen every tick: it
-// has no hooks, so the terminal is the only activity signal.
+// ContinuouslyDetectTerminalActivity samples Freebuff's screen every tick: it has no hooks, so the terminal is the only activity signal.
 func (*Plugin) ContinuouslyDetectTerminalActivity() bool { return true }
 
-// TerminalActivityOptions retains the cursor styling needed to distinguish a
-// real placeholder from a human draft containing the same words.
+// TerminalActivityOptions retains the cursor styling needed to distinguish a real placeholder from a human draft containing the same words.
 func (*Plugin) TerminalActivityOptions() ports.TerminalActivityOptions {
 	return ports.TerminalActivityOptions{PreferStyledOutput: true}
 }
@@ -79,9 +68,7 @@ type terminalComposer struct {
 	placeholderCursor bool
 }
 
-// currentComposer recognizes the last complete composer immediately above
-// Freebuff's native footer. Transcript words, quoted prompts, partial captures
-// and changed layouts do not provide authoritative activity or draft evidence.
+// currentComposer recognizes the last complete composer immediately above Freebuff's native footer.
 func currentComposer(output string) (terminalComposer, bool) {
 	raw := strings.Split(strings.ReplaceAll(output, "\r", "\n"), "\n")
 	lines := terminalui.PlainTerminalLines(output)
@@ -95,8 +82,7 @@ func currentComposer(output string) (terminalComposer, bool) {
 	if last < 2 || strings.TrimSpace(lines[last]) != "← for history · ? for help" {
 		return terminalComposer{}, false
 	}
-	// The model/path/chat title can wrap. The closest complete bottom border
-	// separates that footer from the input; the title's text is never input.
+	// The model/path/chat title can wrap.
 	for bottom := last - 1; bottom >= 0 && bottom >= last-12; bottom-- {
 		width := composerBorderWidth(lines[bottom], '╰', '╯')
 		if width == 0 {
@@ -118,23 +104,19 @@ func currentComposer(output string) (terminalComposer, bool) {
 						return terminalComposer{}, false
 					}
 					contents = append(contents, string(row[1:len(row)-1]))
-					// The first visible border is outside the input; keep all
-					// subsequent SGR sequences, including the cursor's bold.
+					// The first visible border is outside the input; keep all subsequent SGR sequences, including the cursor's bold.
 					styled = append(styled, raw[i][strings.Index(raw[i], "│")+len("│"):])
 				}
 				return classifyComposer(lines, top, contents, styled), true
 			}
-			// Interior rows must be complete; do not look through another
-			// box or clipped content to an older transcript border.
+			// Interior rows must be complete; do not look through another box or clipped content to an older transcript border.
 			if !strings.HasPrefix(strings.TrimSpace(lines[top]), "│") {
 				return terminalComposer{}, false
 			}
 		}
 		return terminalComposer{}, false
 	}
-	// Short terminals use a borderless input with a native ❯ prompt. Require
-	// the full footer and placeholder cursor before accepting this narrower
-	// layout; arbitrary transcript prompts are insufficient.
+	// Short terminals use a borderless input with a native ❯ prompt.
 	for top := last - 2; top >= 0 && top >= last-12; top-- {
 		line := strings.TrimSpace(lines[top])
 		if strings.HasPrefix(line, "❯") {
@@ -201,9 +183,7 @@ func classifyComposer(lines []string, top int, contents, styled []string) termin
 	return composer
 }
 
-// The native cursor can sit at either end or inside an input row. Preserve
-// literal human-authored ▍ characters; remove only glyphs whose current SGR
-// state marks them as the native bold cursor.
+// The native cursor can sit at either end or inside an input row.
 func withoutNativeCursor(content, styled string) string {
 	var cursor []bool
 	for offset := 0; offset < len(styled); {

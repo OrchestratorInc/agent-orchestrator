@@ -16,12 +16,7 @@ import (
 
 var _ ports.AgentAuthChecker = (*Plugin)(nil)
 
-// AuthStatus reports whether Freebuff has local sign-in evidence. `freebuff
-// login` writes the "default" profile of credentials.json in Freebuff's config
-// directory, holding either the token itself or a pointer to the OS keychain;
-// CODEBUFF_API_KEY is Freebuff's environment fallback. None of these is checked
-// against Freebuff's servers, so their presence reports configured, never
-// authorized: a revoked token or orphaned keychain pointer looks the same.
+// AuthStatus reports whether Freebuff has local sign-in evidence.
 func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) {
 	if _, err := p.ResolveBinary(ctx); err != nil {
 		return ports.AgentAuthStatusUnknown, err

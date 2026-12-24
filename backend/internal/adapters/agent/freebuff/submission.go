@@ -22,8 +22,7 @@ import (
 var _ ports.AgentAfterStartSubmitConfirmer = (*Plugin)(nil)
 var _ ports.AgentTerminalMessageEncoder = (*Plugin)(nil)
 
-// EncodeTerminalMessage uses Freebuff's native paste handler rather than its
-// per-key multiline editor, whose newline handler can overwrite batched text.
+// EncodeTerminalMessage uses Freebuff's native paste handler rather than its per-key multiline editor, whose newline handler can overwrite batched text.
 func (*Plugin) EncodeTerminalMessage(message string) (string, error) {
 	if message == "" {
 		return "", nil
@@ -34,13 +33,10 @@ func (*Plugin) EncodeTerminalMessage(message string) (string, error) {
 	return "\x1b[200~" + message + "\x1b[201~", nil
 }
 
-// PrimesAfterStartSubmit is false because bracketed paste does not depend on
-// Freebuff's Return-versus-linefeed keyboard detection.
+// PrimesAfterStartSubmit is false because bracketed paste does not depend on Freebuff's Return-versus-linefeed keyboard detection.
 func (*Plugin) PrimesAfterStartSubmit() bool { return false }
 
-// AfterStartSubmitState reports success only when Freebuff saved the complete
-// first turn after this startup began. Empty/active terminal chrome alone can
-// be stale or precede native admission and cannot acknowledge user input.
+// AfterStartSubmitState reports success only when Freebuff saved the complete first turn after this startup began.
 func (p *Plugin) AfterStartSubmitState(ctx context.Context, cfg ports.LaunchConfig, output, prompt string) (ports.AfterStartSubmitState, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.AfterStartSubmitUnknown, err
@@ -69,10 +65,7 @@ func (p *Plugin) AfterStartSubmitState(ctx context.Context, cfg ports.LaunchConf
 	return ports.AfterStartSubmitUnknown, nil
 }
 
-// A long native paste leaves an empty editor and a removable text card below
-// it. Its fresh paste toast, complete card, UTF16 size and entire visible
-// preview acknowledge a pending paste, never submission. Require all of that
-// chrome together before allowing the manager's bounded Enter-only retry.
+// A long native paste leaves an empty editor and a removable text card below it.
 func pendingNativeTextAttachment(output, prompt string) bool {
 	units := utf16.Encode([]rune(prompt))
 	if len(units) <= 2000 || (units[39] >= 0xd800 && units[39] <= 0xdbff) {
@@ -109,9 +102,7 @@ func pendingNativeTextAttachment(output, prompt string) bool {
 		if !nativeFooter(lines[bottom+1 : last]) {
 			return false
 		}
-		// The 0.2.32 card has three preview rows, one count row and square
-		// borders, inside a bottom-only rounded banner. Nothing else may
-		// share it: another text/image/file card is an ambiguous pending turn.
+		// The 0.2.32 card has three preview rows, one count row and square borders, inside a bottom-only rounded banner.
 		start := bottom - 6
 		composerWidth := composerBorderWidth(lines[start-1], '╰', '╯')
 		if composerWidth != width && composerWidth != width+2 {
@@ -147,8 +138,7 @@ func pendingNativeTextAttachment(output, prompt string) bool {
 		if compact(visible.String()) != expectedPreview {
 			return false
 		}
-		// Keep the general activity parser unchanged: remove only this proven
-		// attachment banner, then require its current, focused idle composer.
+		// Keep the general activity parser unchanged: remove only this proven attachment banner, then require its current, focused idle composer.
 		withoutBanner := append(append([]string(nil), raw[:start]...), raw[bottom+1:]...)
 		composer, ok := currentComposer(strings.Join(withoutBanner, "\n"))
 		return ok && composer.placeholder == idlePlaceholder && composer.placeholderCursor && composer.status == toast
@@ -158,14 +148,13 @@ func pendingNativeTextAttachment(output, prompt string) bool {
 
 func nativePromptAccepted(ctx context.Context, cfg ports.LaunchConfig, startedAt time.Time, prompt string) (bool, error) {
 	expected := normalizedSavedPrompt(prompt)
-	// Freebuff turns a single paste longer than 2,000 characters into a text
-	// attachment and prefixes that complete payload before handing it to the SDK.
+	// Freebuff turns a single paste longer than 2,000 characters into a text attachment and prefixes that complete payload before handing it to the SDK.
 	wrappedExpected := normalizedSavedPrompt("[Pasted Text]\n" + prompt)
 	if expected == "" || startedAt.IsZero() {
 		return false, nil
 	}
 	dir := configDir(cfg.Env)
-	chatID, err := latestChatID(dir, cfg.WorkspacePath)
+	chatID, err := latestChatID(ctx, dir, cfg.WorkspacePath)
 	if err != nil || chatID == "" {
 		return false, err
 	}
@@ -196,9 +185,8 @@ func nativePromptAccepted(ctx context.Context, cfg ports.LaunchConfig, startedAt
 			} `json:"mainAgentState"`
 		} `json:"sessionState"`
 	}
-	// Native state can be between saves. Unreadable or unknown schemas never
-	// establish acceptance; the caller's bounded confirmation loop retries.
-	if json.Unmarshal(data, &state) != nil || !samePath(state.SessionState.FileContext.ProjectRoot, cfg.WorkspacePath) {
+	// Native state can be between saves.
+	if json.Unmarshal(data, &state) != nil || !samePath(ctx, state.SessionState.FileContext.ProjectRoot, cfg.WorkspacePath) {
 		//nolint:nilerr // A partial native save is not an acknowledgement; retry the read.
 		return false, nil
 	}
@@ -240,9 +228,6 @@ func pendingNativeDraft(content, prompt string) bool {
 	if visible == expected {
 		return true
 	}
-	// A vertically scrolled input retains complete native composer borders
-	// but only the tail of a large turn. Every visible character must match
-	// that turn's suffix, with at least 24 non-whitespace characters. A tail
-	// mentioned in transcript or embedded in another draft never qualifies.
+	// A vertically scrolled input retains complete native composer borders but only the tail of a large turn.
 	return len([]rune(visible)) >= 24 && len(visible) < len(expected) && strings.HasSuffix(expected, visible)
 }

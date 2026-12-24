@@ -77,9 +77,6 @@ func TestBuildAfterStartPromptSendsOnlyTheTask(t *testing.T) {
 	}
 }
 
-// Freebuff has no private system-prompt channel, so a session carrying AO's
-// standing instructions is refused at every entry point rather than sending
-// them as a visible user turn, and before any native state is written.
 func TestStandingInstructionsAreRefusedNotPasted(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "config")
 	t.Setenv(configDirEnv, dir)
@@ -163,8 +160,6 @@ func TestRestoreWithoutRecordedChatResumesOnlyAnUnambiguousChat(t *testing.T) {
 	}
 	now := time.Now()
 	writeChat(t, dir, workspace, "2026-10-20T10-00-00.000Z", workspace, now.Add(-time.Hour))
-	// Same basename, different project: shares the chats directory but is not
-	// this workspace's conversation, so it neither counts nor gets chosen.
 	writeChat(t, dir, other, "2026-10-20T12-00-00.000Z", other, now)
 	restore := func() ([]string, bool, error) {
 		return pluginWithBinary(t).GetRestoreCommand(context.Background(), ports.RestoreConfig{
@@ -203,8 +198,6 @@ func TestRestoreRefusesDotSegmentRecordedChat(t *testing.T) {
 	workspace := t.TempDir()
 	chats := chatsDir(dir, workspace)
 	state := []byte(`{"sessionState":{"fileContext":{"projectRoot":` + jsonString(workspace) + `}}}`)
-	// A matching run-state.json where "." and ".." would resolve must not make
-	// either one a resumable chat id.
 	for _, at := range []string{chats, filepath.Dir(chats)} {
 		if err := os.MkdirAll(at, 0o700); err != nil {
 			t.Fatal(err)

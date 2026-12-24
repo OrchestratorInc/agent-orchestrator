@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/freebuff"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
@@ -887,10 +888,6 @@ func TestResolveFreebuffTUIAgentConfigPreservesAndResetsInheritedEffort(t *testi
 	}
 }
 
-// A project effort the current catalog does not list for the selected Freebuff
-// model is cleared, as for other catalog-validated harnesses, rather than
-// failing the launch. A listed level is kept, and the same unsupported level
-// named by the request itself is still refused.
 func TestResolveFreebuffTUIAgentConfigClearsUnsupportedInheritedEffort(t *testing.T) {
 	m := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
 		{ID: "z-ai/glm-5.3-flash", IsDefault: true, Efforts: []string{"low", "high"}},
@@ -957,6 +954,28 @@ func TestResolveFreebuffTUIAgentConfigRequiresCapabilitiesForEffort(t *testing.T
 				t.Fatalf("error = %v, want ErrModelCapabilitiesUnavailable", err)
 			}
 		})
+	}
+}
+
+func TestSpawnFreebuffIsRefusedBeforeSetupRuns(t *testing.T) {
+	m, st, _, ws := newManager()
+	m.agents = singleAgent{agent: freebuff.New()}
+	sideEffect := filepath.Join(t.TempDir(), "setup-ran")
+	project := st.projects["mer"]
+	project.Config.PostCreate = []string{"touch '" + sideEffect + "'"}
+	st.projects["mer"] = project
+	before := len(st.sessions)
+	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
+		ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessFreebuff, RequestedMode: domain.SessionModeTUI,
+	})
+	if !errors.Is(err, ports.ErrStandingInstructionsUnsupported) {
+		t.Fatalf("spawn err = %v, want the standing-instructions refusal", err)
+	}
+	if _, statErr := os.Stat(sideEffect); !os.IsNotExist(statErr) {
+		t.Fatalf("project setup ran for a refused session: %v", statErr)
+	}
+	if len(st.sessions) != before || ws.createCount != 0 {
+		t.Fatalf("refused session left a row or worktree: %d sessions, %d worktrees", len(st.sessions), ws.createCount)
 	}
 }
 

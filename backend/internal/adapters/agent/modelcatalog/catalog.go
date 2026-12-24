@@ -244,10 +244,7 @@ func Base(agentID string) ports.AgentModelCatalog {
 			model("deepseek-v4-flash", "DeepSeek V4.1 Flash", false),
 		)
 	case "freebuff":
-		// Freebuff 0.2.30's regular /model picker (FREEBUFF_MODELS), in picker
-		// order, with each row's own reasoning ladder. AO saves the id as
-		// Freebuff's picker selection; models the account cannot use stay locked
-		// in Freebuff, as they are in its picker.
+		// Freebuff 0.2.30's regular /model picker (FREEBUFF_MODELS), in picker order, with each row's own reasoning ladder.
 		return catalog(agentID, "official-catalog", entryMode, now,
 			model("mimo/mimo-v2.5", "MiMo v2.6 Flash Fast", true),
 			withEfforts(model("z-ai/glm-5.3-flash", "GLM 5.3 Flash", false), "high", "low", "high"),

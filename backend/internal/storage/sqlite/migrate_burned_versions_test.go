@@ -431,10 +431,7 @@ func burnedVersion(v int64) bool {
 		// 20261217180000000 and 20261218054600000 were drop_bots' draft numbers
 		// before main's migrations through 20261219190000000 landed above them.
 		v == 20261217180000000 || v == 20261218054600000 ||
-		// 20261216120000000, 20261217225826186, 20261219171000000,
-		// 20261219191000000 and 20261219201000000 were the Freebuff harness
-		// migration's draft numbers before main's later migrations, last
-		// 20261221090000000, landed above them.
+		// Draft numbers of the Freebuff harness migration.
 		v == 20261216120000000 || v == 20261217225826186 || v == 20261219171000000 ||
 		v == 20261219191000000 || v == 20261219201000000
 }

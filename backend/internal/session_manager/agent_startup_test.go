@@ -111,8 +111,6 @@ func (styledOutputAndViewport) GetStyledViewport(context.Context, ports.RuntimeH
 	return "screen only", nil
 }
 
-// Startup checks read the viewport when the runtime offers it, so an old
-// composer or picker left in scrollback is never taken as the current screen.
 func TestCurrentStyledScreenPrefersViewport(t *testing.T) {
 	for _, tt := range []struct {
 		name    string

@@ -1304,8 +1304,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const effortOptions = isCloudProject && !selectedModelOrMode
 		? []
 		: effortModel?.efforts?.filter((option) => option && option.toLowerCase() !== "default") ?? [];
-	// Freebuff's native catalog enumerates each model's entire effort ladder;
-	// once it loads, an omitted ladder means the model has no effort setting.
+	// Freebuff's native catalog enumerates each model's entire effort ladder; once it loads, an omitted ladder means the model has no effort setting.
 	const freebuffEffortsKnown = selectedAgent === "freebuff" && !isCloudProject && localCatalog !== undefined;
 	const cloudStartEffort = cloudStartShown || ((modelTouched || rememberedModelIsValid) && cloudStartOption !== "" && selectedModel === cloudStartOption)
 		? cloudNewSessionDefault?.reasoningEffort ?? "" : "";
@@ -1317,9 +1316,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const resolvedEffort = effort !== undefined
 		? effort
 		: ((defaultEffortSupported ? defaultEffortForSelectedAgent : "") || cloudDefaultEffort);
-	// A refreshed Freebuff catalog can remove a rung without changing the
-	// selected model. Use only levels the model advertises rather than
-	// submitting a stale saved override.
+	// A refreshed Freebuff catalog can remove a rung without changing the selected model.
 	const selectedEffort = resolvedEffort && resolvedEffort !== "default" && (!freebuffEffortsKnown || effortOptions.includes(resolvedEffort)) ? resolvedEffort : "";
 	const inheritedEffortForAgent = selectedAgent === configuredProjectAgent ? defaultWorkerEffort : "";
 	const incompatibleInheritedEffort = Boolean(inheritedEffortForAgent && freebuffEffortsKnown && !effortOptions.includes(inheritedEffortForAgent));
@@ -1349,8 +1346,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const launchApproval = usesNativePermissions ? "default" : approvalMode;
 	// With no provider default for the reported levels AO picks one, shows it as
 	// selected, and sends it, so the picker matches what the task runs with.
-	// Freebuff has no Chat mode, and its Terminal UI takes effort, so its
-	// Chat-to-TUI fallback keeps the picker.
+	// Freebuff has no Chat mode, and its Terminal UI takes effort, so its Chat-to-TUI fallback keeps the picker.
 	const hidesFallbackEffort = requiresTuiFallback && selectedAgent !== "freebuff";
 	const aoDefaultEffort = hidesFallbackEffort ? undefined : fallbackEffort(effortOptions, implicitEffort);
 	const effectiveEffort = isCloudProject
