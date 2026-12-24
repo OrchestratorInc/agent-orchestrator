@@ -520,6 +520,33 @@ func TestDeviceInstall_WithoutAPathInstallsTheSavedBuild(t *testing.T) {
 	}
 }
 
+func TestFindExpoApp_InAPnpmProject(t *testing.T) {
+	app, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := filepath.Join(app, "node_modules", ".pnpm", "expo@58.1.3", "node_modules")
+	want := filepath.Join(store, "@expo", "fingerprint", "bin", "cli.js")
+	for path, body := range map[string]string{
+		filepath.Join(app, "package.json"):           `{"dependencies":{"expo":"58"}}`,
+		filepath.Join(store, "expo", "package.json"): "{}",
+		want: "",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(store, "expo"), filepath.Join(app, "node_modules", "expo")); err != nil {
+		t.Skip("links are not available:", err)
+	}
+	if dir, tool := findExpoApp(app); dir != app || tool != want {
+		t.Fatalf("found %q, %q, want %q, %q", dir, tool, app, want)
+	}
+}
+
 func TestDeviceInstall_WithoutAPathNeedsAnExpoApp(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "aa-47")
 	cfg := setConfigEnv(t)

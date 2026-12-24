@@ -103,8 +103,14 @@ func findExpoApp(dir string) (app, tool string) {
 		}
 	}
 	for at := dir; ; at = filepath.Dir(at) {
-		for _, under := range []string{"node_modules", filepath.Join("node_modules", "expo", "node_modules")} {
-			tool := filepath.Join(at, under, "@expo", "fingerprint", "bin", "cli.js")
+		modules := filepath.Join(at, "node_modules")
+		places := []string{modules, filepath.Join(modules, "expo", "node_modules")}
+		// pnpm keeps Expo's own dependencies beside the folder it links to.
+		if expo, err := filepath.EvalSymlinks(filepath.Join(modules, "expo")); err == nil {
+			places = append(places, filepath.Dir(expo))
+		}
+		for _, under := range places {
+			tool := filepath.Join(under, "@expo", "fingerprint", "bin", "cli.js")
 			if _, err := os.Stat(tool); err == nil {
 				return dir, tool
 			}

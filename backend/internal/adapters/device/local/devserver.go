@@ -38,8 +38,12 @@ func (p *Provider) SetDevServer(ctx context.Context, device ports.DeviceInfo, ap
 		if _, err := p.run(ctx, "xcrun", "simctl", "get_app_container", device.ID, appID); err != nil {
 			return errors.Errorf("%s is not installed on %s", appID, device.Name)
 		}
-		// Fails when the app is not running, which is as good.
-		_, _ = p.run(ctx, "xcrun", "simctl", "terminate", device.ID, appID)
+		// Also fails when the app is not running, which is as good.
+		if out, err := p.run(ctx, "xcrun", "simctl", "terminate", device.ID, appID); err != nil {
+			if running, listErr := p.run(ctx, "xcrun", "simctl", "spawn", device.ID, "launchctl", "list"); listErr == nil && strings.Contains(string(running), "UIKitApplication:"+appID+"[") {
+				return errors.Errorf("stop %s on %s: %w: %s", appID, device.Name, err, lastLines(string(out), 2))
+			}
+		}
 		return p.runTool(ctx, "xcrun", "simctl", "spawn", device.ID, "defaults", "write", appID, "RCT_jsLocation", address)
 	}
 	if !androidPackagePattern.MatchString(appID) {
@@ -74,15 +78,21 @@ func (p *Provider) ClearDevServer(ctx context.Context, device ports.DeviceInfo, 
 	if !androidPackagePattern.MatchString(appID) {
 		return errors.Errorf("%q is not an Android package name", appID)
 	}
-	// Fails when a restart dropped the forwarding already.
-	_, _ = p.run(ctx, adbPath(), "-s", device.ID, "reverse", "--remove", fmt.Sprintf("tcp:%d", port))
+	forward := fmt.Sprintf("tcp:%d", port)
+	removeErr := p.runTool(ctx, adbPath(), "-s", device.ID, "reverse", "--remove", forward)
+	if removeErr != nil {
+		// Also fails when a restart dropped the forwarding already.
+		if listed, err := p.run(ctx, adbPath(), "-s", device.ID, "reverse", "--list"); err == nil && !slices.Contains(strings.Fields(string(listed)), forward) {
+			removeErr = nil
+		}
+	}
 	if out, err := p.run(ctx, adbPath(), "-s", device.ID, "shell", "run-as", appID, "id"); err != nil {
 		if notDebugApp(out) {
-			return nil
+			return removeErr
 		}
 		return errors.Errorf("reach %s on %s: %w: %s", appID, device.Name, err, lastLines(string(out), 2))
 	}
-	return p.writeDevServerHost(ctx, device, appID, "")
+	return errors.Join(removeErr, p.writeDevServerHost(ctx, device, appID, ""))
 }
 
 // notDebugApp reads run-as's refusal: the app is gone, or a release build.

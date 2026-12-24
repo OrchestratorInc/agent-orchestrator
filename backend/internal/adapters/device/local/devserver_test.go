@@ -32,8 +32,9 @@ func writtenPrefs(t *testing.T, box *toolbox) string {
 }
 
 func TestDevServerOnASimulator(t *testing.T) {
+	const spawn = "xcrun simctl spawn " + testUDID + " "
 	box := &toolbox{answers: map[string]string{
-		"xcrun simctl get_app_container": "/x", "xcrun simctl terminate": "not running", "xcrun simctl spawn": "",
+		"xcrun simctl get_app_container": "/x", "xcrun simctl terminate": "not running", spawn + "defaults": "", spawn + "launchctl list": "",
 	}, fails: map[string]bool{"xcrun simctl terminate": true}}
 	p := newMaker(t, box)
 	if err := p.SetDevServer(context.Background(), devPhone, "com.example", 8090); err != nil {
@@ -45,12 +46,18 @@ func TestDevServerOnASimulator(t *testing.T) {
 		t.Fatalf("ran %v, want the app stopped, then the address written", box.ran)
 	}
 
-	box.answers["xcrun simctl spawn"] = "Domain (com.example) not found.\nDefaults have not been changed."
-	box.fails["xcrun simctl spawn"] = true
+	box.answers[spawn+"launchctl list"] = "123\t0\tUIKitApplication:com.example[1a2b][rb-legacy]"
+	box.ran = nil
+	if err := p.SetDevServer(context.Background(), devPhone, "com.example", 8090); err == nil || slices.Contains(box.ran, write) {
+		t.Fatalf("err = %v, ran %v, want no address written while the app runs", err, box.ran)
+	}
+
+	box.answers[spawn+"defaults"] = "Domain (com.example) not found.\nDefaults have not been changed."
+	box.fails[spawn+"defaults"] = true
 	if err := p.ClearDevServer(context.Background(), devPhone, "com.example", 8090); err != nil {
 		t.Fatalf("clearing an address that is gone failed: %v", err)
 	}
-	box.answers["xcrun simctl spawn"] = "Invalid device state"
+	box.answers[spawn+"defaults"] = "Invalid device state"
 	if err := p.ClearDevServer(context.Background(), devPhone, "com.example", 8090); err == nil {
 		t.Fatal("a failed clear passed as done")
 	}
@@ -93,6 +100,21 @@ func TestDevServerOnAndroid(t *testing.T) {
 		}
 		if !slices.Contains(box.ran, adb+"reverse --remove tcp:8081") {
 			t.Fatalf("forwarding left on: %v", box.ran)
+		}
+	})
+	t.Run("forwarding", func(t *testing.T) {
+		for listed, gone := range map[string]bool{"": true, "host-19 tcp:18081 tcp:18081\n": true, "host-19 tcp:8081 tcp:8081\n": false} {
+			box := newBox(prefs)
+			delete(box.answers, adb+"reverse")
+			box.answers[adb+"reverse --remove"], box.answers[adb+"reverse --list"] = "error", listed
+			box.fails[adb+"reverse --remove"] = true
+			err := newMaker(t, box).ClearDevServer(context.Background(), devEmulator, "com.example", 8081)
+			if (err == nil) != gone {
+				t.Fatalf("still forwarded %q: err = %v", listed, err)
+			}
+			if strings.Contains(writtenPrefs(t, box), "debug_http_host") {
+				t.Fatal("the app's address was left set")
+			}
 		}
 	})
 	t.Run("not a debug build", func(t *testing.T) {

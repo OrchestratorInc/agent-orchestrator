@@ -16,6 +16,7 @@ import (
 type devServerProvider struct {
 	*fakeProvider
 	onSet    func()
+	setErr   error
 	clearErr error
 }
 
@@ -30,7 +31,7 @@ func (p *devServerProvider) SetDevServer(_ context.Context, d ports.DeviceInfo, 
 	if p.onSet != nil {
 		p.onSet()
 	}
-	return nil
+	return p.setErr
 }
 
 func (p *devServerProvider) ClearDevServer(_ context.Context, d ports.DeviceInfo, app string, port int) error {
@@ -175,25 +176,48 @@ func TestADeviceGivenBackForgetsTheDevServer(t *testing.T) {
 		wantEvents(t, p, "clear:A:com.example:8090", "clear:A:com.example:8090")
 	})
 	t.Run("while the address is being set", func(t *testing.T) {
-		p := oneIPhone()
-		svc := devServerService(t, p, t.TempDir(), nil)
-		if _, err := svc.Open(ctx, "s-1", OpenRequest{}); err != nil {
-			t.Fatal(err)
-		}
-		p.take()
-		p.onSet = func() {
-			if err := svc.Close(ctx, "s-1", "", false); err != nil {
-				t.Error(err)
-			}
-			if _, err := svc.Open(ctx, "s-2", OpenRequest{DeviceID: "A"}); apiCode(err) != codeDeviceInUse {
-				t.Errorf("another session's open = %v, want it to wait", err)
+		for _, setErr := range []error{nil, errors.New("the port is forwarded, the app's settings are not")} {
+			p := oneIPhone()
+			p.setErr = setErr
+			svc := devServerService(t, p, t.TempDir(), nil)
+			if _, err := svc.Open(ctx, "s-1", OpenRequest{}); err != nil {
+				t.Fatal(err)
 			}
 			p.take()
+			p.onSet = func() {
+				if _, err := svc.Launch(ctx, "s-1", "", LaunchRequest{AppID: "com.other", DevServerPort: 8091}); apiCode(err) != "DEVICE_DEV_SERVER_BUSY" {
+					t.Errorf("a second launch = %v, want it to wait", err)
+				}
+				if err := svc.Close(ctx, "s-1", "", false); err != nil {
+					t.Error(err)
+				}
+				if _, err := svc.Open(ctx, "s-2", OpenRequest{DeviceID: "A"}); apiCode(err) != codeDeviceInUse {
+					t.Errorf("another session's open = %v, want it to wait", err)
+				}
+				p.take()
+			}
+			if _, err := svc.Launch(ctx, "s-1", "", LaunchRequest{AppID: "com.example", DevServerPort: 8090}); apiCode(err) != "NO_DEVICE_LEASE" {
+				t.Fatalf("err = %v, want NO_DEVICE_LEASE", err)
+			}
+			wantEvents(t, p, "clear:A:com.example:8090")
 		}
-		if _, err := svc.Launch(ctx, "s-1", "", LaunchRequest{AppID: "com.example", DevServerPort: 8090}); apiCode(err) != "NO_DEVICE_LEASE" {
+	})
+	t.Run("before the address is set", func(t *testing.T) {
+		p := oneIPhone()
+		svc := devServerService(t, p, t.TempDir(), nil)
+		stale, err := svc.Open(ctx, "s-1", OpenRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.Close(ctx, "s-1", "", false); err != nil {
+			t.Fatal(err)
+		}
+		openAndLaunch(t, svc, "s-2", 8092)
+		p.take()
+		if err := svc.setDevServer(ctx, stale, LaunchRequest{AppID: "com.example", DevServerPort: 8090}); apiCode(err) != "NO_DEVICE_LEASE" {
 			t.Fatalf("err = %v, want NO_DEVICE_LEASE", err)
 		}
-		wantEvents(t, p, "clear:A:com.example:8090")
+		wantEvents(t, p)
 	})
 }
 

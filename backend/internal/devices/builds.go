@@ -52,6 +52,13 @@ type InstallRequest struct {
 	Private bool
 }
 
+// namesNativeCode reports whether the request says which native code the app
+// has: its fingerprint and, for iOS, the Xcode that builds it.
+func (r InstallRequest) namesNativeCode(platform ports.DevicePlatform) bool {
+	return fingerprintPattern.MatchString(r.Fingerprint) && toolchainPattern.MatchString(r.Toolchain) &&
+		(platform != ports.DevicePlatformIOS || r.Toolchain != "")
+}
+
 // Installed is what an install did.
 type Installed struct {
 	Lease Lease
@@ -101,7 +108,7 @@ func (b savedBuild) runsOn(abis []string) bool {
 func (s *Service) buildsDir() string { return filepath.Join(s.cfg.DataDir, "devices", "builds") }
 
 func (s *Service) installSaved(ctx context.Context, l Lease, req InstallRequest) (Installed, error) {
-	if !fingerprintPattern.MatchString(req.Fingerprint) || !toolchainPattern.MatchString(req.Toolchain) {
+	if !req.namesNativeCode(l.Device.Platform) {
 		return Installed{}, apierr.Invalid("FINGERPRINT_INVALID", "Finding a saved build needs the fingerprint of the app's native code. Name a .app or .apk to install instead.", nil)
 	}
 	s.noteLookup(slotOf(l), req)
@@ -159,7 +166,7 @@ func (s *Service) buildOwner(ctx context.Context, id domain.SessionID) (domain.P
 // shareBuild saves an installed build for the project's other sessions. It
 // returns why not when it could not.
 func (s *Service) shareBuild(ctx context.Context, l Lease, req InstallRequest) (shared bool, why string) {
-	if req.Private || !fingerprintPattern.MatchString(req.Fingerprint) || !toolchainPattern.MatchString(req.Toolchain) {
+	if req.Private || !req.namesNativeCode(l.Device.Platform) {
 		return false, ""
 	}
 	project, workspace := s.buildOwner(ctx, l.SessionID)

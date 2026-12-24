@@ -250,6 +250,7 @@ func TestABuildThatIsNotSafeToShareStillInstalls(t *testing.T) {
 	t.Run("own JavaScript", ios(func(lab *buildLab, req *InstallRequest) { lab.write(filepath.Join(req.Path, "main.jsbundle"), "js") }))
 	t.Run("native code changed", ios(func(_ *buildLab, req *InstallRequest) { req.Fingerprint = printB }))
 	t.Run("another Xcode", ios(func(_ *buildLab, req *InstallRequest) { req.Toolchain = "26A1" }))
+	t.Run("unknown Xcode", ios(func(_ *buildLab, req *InstallRequest) { req.Toolchain = "" }))
 	t.Run("private", ios(func(_ *buildLab, req *InstallRequest) { req.Private = true }))
 	t.Run("not Expo", ios(func(_ *buildLab, req *InstallRequest) { req.Fingerprint = "" }))
 	t.Run("no lookup", ios(func(lab *buildLab, _ *InstallRequest) { lab.svc.lookups = nil }))
@@ -290,7 +291,7 @@ func (lab *buildLab) wantInstalledOnly(req InstallRequest) {
 	if err != nil || out.Shared {
 		lab.t.Fatalf("install = %+v, %v, want it installed and not saved", out, err)
 	}
-	if quiet := req.Private || req.Fingerprint == ""; quiet != (out.NotShared == "") {
+	if quiet := req.Private || req.Fingerprint == "" || req.Toolchain == ""; quiet != (out.NotShared == "") {
 		lab.t.Fatalf("reason it was not saved = %q", out.NotShared)
 	}
 	if !slices.Contains(lab.p.installed, req.Path) {

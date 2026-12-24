@@ -87,51 +87,78 @@ func (s *Service) setDevServer(ctx context.Context, l Lease, req LaunchRequest) 
 	}
 	key := deviceKey(l.Device)
 	server := devServer{Session: l.SessionID, AppID: req.AppID, Port: req.DevServerPort}
-	moved := func(old devServer) bool { return old.AppID == server.AppID && old.Port != server.Port }
 	s.mu.Lock()
-	old := slices.IndexFunc(s.devServers[key], moved)
-	var before devServer
-	if old >= 0 {
-		before = s.devServers[key][old]
+	if !s.holdsLocked(l) {
+		s.mu.Unlock()
+		return errNoLease(l.Device.Platform)
 	}
-	if !slices.Contains(s.devServers[key], server) {
-		s.devServers[key] = append(s.devServers[key], server)
-		s.saveDevServersLocked()
+	if s.settingServer[key] != "" {
+		s.mu.Unlock()
+		return apierr.Conflict("DEVICE_DEV_SERVER_BUSY", "Another launch is setting a dev server on "+l.Device.Name+". Try again in a moment.", nil)
 	}
 	if s.settingServer == nil {
 		s.settingServer = map[string]domain.SessionID{}
 	}
 	s.settingServer[key] = l.SessionID
+	s.recordDevServerLocked(key, server)
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		delete(s.settingServer, key)
 		s.mu.Unlock()
 	}()
-	if old >= 0 {
-		if err := setter.ClearDevServer(ctx, l.Device, before.AppID, before.Port); err != nil {
-			return apierr.Unavailable("DEVICE_DEV_SERVER_FAILED", err.Error())
-		}
-		s.mu.Lock()
-		s.forgetDevServersLocked(key, moved)
-		s.mu.Unlock()
-	}
-	if err := setter.SetDevServer(ctx, l.Device, req.AppID, req.DevServerPort); err != nil {
-		return apierr.Unavailable("DEVICE_DEV_SERVER_FAILED", err.Error())
-	}
+	err := s.moveDevServer(ctx, setter, l.Device, server)
 	s.mu.Lock()
-	now, held := s.leases[slotOf(l)]
-	held = held && now.OpenedAt.Equal(l.OpenedAt) && deviceKey(now.Device) == key
-	if !held && !slices.Contains(s.devServers[key], server) {
-		s.devServers[key] = append(s.devServers[key], server)
-		s.saveDevServersLocked()
+	held := s.holdsLocked(l)
+	if !held {
+		// Even a failed one may have forwarded the port.
+		s.recordDevServerLocked(key, server)
 	}
 	s.mu.Unlock()
 	if !held {
 		s.clearDevServers(ctx, l.Device, "")
 		return errNoLease(l.Device.Platform)
 	}
+	if err != nil {
+		return apierr.Unavailable("DEVICE_DEV_SERVER_FAILED", err.Error())
+	}
 	return nil
+}
+
+// moveDevServer clears the app's address on another port, then sets this one.
+func (s *Service) moveDevServer(ctx context.Context, setter ports.DeviceDevServer, device ports.DeviceInfo, to devServer) error {
+	key := deviceKey(device)
+	moved := func(old devServer) bool { return old.AppID == to.AppID && old.Port != to.Port }
+	s.mu.Lock()
+	old := slices.IndexFunc(s.devServers[key], moved)
+	var before devServer
+	if old >= 0 {
+		before = s.devServers[key][old]
+	}
+	s.mu.Unlock()
+	if old >= 0 {
+		if err := setter.ClearDevServer(ctx, device, before.AppID, before.Port); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		s.forgetDevServersLocked(key, moved)
+		s.mu.Unlock()
+	}
+	return setter.SetDevServer(ctx, device, to.AppID, to.Port)
+}
+
+// holdsLocked reports whether the lease is still the one its session has.
+// Callers hold s.mu.
+func (s *Service) holdsLocked(l Lease) bool {
+	now, ok := s.leases[slotOf(l)]
+	return ok && now.OpenedAt.Equal(l.OpenedAt) && deviceKey(now.Device) == deviceKey(l.Device)
+}
+
+func (s *Service) recordDevServerLocked(key string, server devServer) {
+	if !slices.Contains(s.devServers[key], server) {
+		s.devServers[key] = append(s.devServers[key], server)
+		s.saveDevServersLocked()
+	}
 }
 
 // clearDevServers clears the addresses sessions other than keep left on a
