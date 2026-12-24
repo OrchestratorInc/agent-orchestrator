@@ -113,6 +113,7 @@ export function ReviewerSelect({
 	const catalogDefaultLabel = options.find((agent) => agent.id === defaultHarness)?.label;
 	const defaultHarnessLabel = catalogDefaultLabel && catalogDefaultLabel !== defaultHarness ? catalogDefaultLabel : agentLabel(defaultHarness);
 	const effectiveHarness = value || defaultHarness;
+	const savedHarness = (harness: string) => harness && harness === value ? savedValue : harness;
 	const needsSetup = agents !== undefined && Boolean(effectiveHarness && !options.some((agent) => agent.id === effectiveHarness && isSelectable(agent)));
 	const management = useAgentManagementMenu(needsSetup ? effectiveHarness : undefined, hostId);
 	const menuProjectID = projectId ?? "";
@@ -162,8 +163,8 @@ export function ReviewerSelect({
 					currentMode={mode}
 					onSelect={(nextHarness, nextConfig) => {
 						setMenuOpen(false);
-						onChange(nextHarness);
-						onConfigChange?.(nextHarness, nextConfig);
+						onChange(savedHarness(nextHarness));
+						onConfigChange?.(savedHarness(nextHarness), nextConfig);
 					}}
 					projectId={menuProjectID}
 					hostId={hostId}
@@ -181,8 +182,8 @@ export function ReviewerSelect({
 						currentMode={mode}
 						onSelect={(nextHarness, nextConfig) => {
 							setMenuOpen(false);
-							onChange(nextHarness);
-							onConfigChange?.(nextHarness, nextConfig);
+							onChange(savedHarness(nextHarness));
+							onConfigChange?.(savedHarness(nextHarness), nextConfig);
 						}}
 						projectId={menuProjectID}
 						hostId={hostId}
