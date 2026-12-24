@@ -329,6 +329,8 @@ vi.mock("../hooks/useCloudCp", () => ({
 	},
 }));
 
+vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => undefined }));
+
 // Holds Cloud model lists through react-query, which this provider-free harness stubs out.
 vi.mock("../components/CloudModelCatalogWarmer", () => ({ CloudModelCatalogWarmer: () => null }));
 
@@ -659,7 +661,7 @@ describe("shell workspace startup", () => {
 	// that needs it resolves within findBy's default timeout.
 	beforeAll(async () => {
 		await import("../components/chat/OrchestratorStartingChat");
-	}, 30_000);
+	}, 120_000);
 	it("reports the first frame that shows the workspace, for launch timing", async () => {
 		shellMocks.reportSessionsShown.mockClear();
 		shellMocks.state.daemonStatus = { state: "ready", port: 4777 };

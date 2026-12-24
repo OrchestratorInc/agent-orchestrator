@@ -315,6 +315,14 @@ const firstRunLaunch = (() => {
 	}
 })();
 
+const sideBySide = (() => {
+	try {
+		return ipcRenderer.sendSync("appState:sideBySide") === true;
+	} catch {
+		return false;
+	}
+})();
+
 const api = {
 	triage: {
 		launch: () => ipcRenderer.invoke("triage.launch") as Promise<TriageResult>,
@@ -1121,6 +1129,8 @@ const api = {
 	appState: {
 		/** Whether this launch opens straight onto first-run onboarding (read once, at load). */
 		firstRunLaunch: () => firstRunLaunch,
+		/** Whether this is a dev build or runs on its own AO_DATA_DIR or AO_RUN_FILE, beside the user's real install. */
+		sideBySide: () => sideBySide,
 		getMigration: () => ipcRenderer.invoke("appState:getMigration") as Promise<MigrationState>,
 		setMigration: (migration: MigrationState) =>
 			ipcRenderer.invoke("appState:setMigration", migration) as Promise<void>,
