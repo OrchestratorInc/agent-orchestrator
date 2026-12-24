@@ -1185,6 +1185,22 @@ describe("annotation on an agent tab's viewer", () => {
 		expect(latestSession().annotations).toHaveLength(1);
 	});
 
+	it("stops annotating a page main has yet to hear of, whose saved batch it could not hand over", () => {
+		const start = () => electronMocks.listeners.get("browser:annotation:setMode")!({}, { enabled: true, remote: true, pageUrl: "https://agent.example/left" });
+		const moved = ["browser:annotation:cancel", { reason: "navigation" }];
+		setRemoteMode(false);
+		start();
+		expect(electronMocks.send).toHaveBeenCalledWith(...moved);
+		// The same when a reloaded viewer reports the page only afterwards.
+		fromViewer({ aoAnnotatePage: { url: "about:blank", title: "" } });
+		electronMocks.send.mockClear();
+		start();
+		expect(electronMocks.send).not.toHaveBeenCalledWith(...moved);
+		fromViewer({ aoAnnotatePage: page });
+		expect(electronMocks.send).toHaveBeenCalledWith(...moved);
+		expect(document.querySelector("[data-ao-annotation-root]")).toBeNull();
+	});
+
 	it("drops a pick asked for before annotating was turned off and on again", async () => {
 		const canvas = document.getElementById("c")!;
 		canvas.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 130, clientY: 215 }));

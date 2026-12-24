@@ -188,6 +188,14 @@ ipcRenderer.on("browser:annotation:setMode", (_event, input: BrowserAnnotationPa
 		ipcRenderer.send("browser:annotation:cancel", { reason: "cancel" });
 		return;
 	}
+	const mainPage = nextEnabled && remote ? (input?.pageUrl ?? null) : null;
+	// Main has yet to hear of this page, so it could not hand over its saved batch.
+	if (mainPage !== null && remotePage.url !== "" && !samePage(mainPage, remotePage.url)) {
+		if (enabled) setEnabled(false, "navigation");
+		else ipcRenderer.send("browser:annotation:cancel", { reason: "navigation" });
+		return;
+	}
+	heldPageUrl = mainPage;
 	// Clear any in-progress composer before applying the stored session when
 	// leaving mode, so a stale draft from main cannot reopen the input.
 	if (!nextEnabled) clearOpenDraft();
@@ -1984,6 +1992,8 @@ let remoteSeq = 0;
 let remoteRun = 0;
 /** The stored session after a viewer reload, until the viewer reports its page. */
 let heldSession: BrowserAnnotationSession | null = null;
+/** The page main took that session from. */
+let heldPageUrl: string | null = null;
 let standInRoot: HTMLDivElement | null = null;
 let hoverStandIn: HTMLElement | null = null;
 let hoverBusy = false;
@@ -2044,6 +2054,7 @@ function notePage(value: unknown): void {
 function startRemotePage(): void {
 	const held = heldSession;
 	heldSession = null;
+	if (heldPageUrl !== null && !samePage(heldPageUrl, remotePage.url)) return setEnabled(false, "navigation");
 	if (held && samePage(held.page.url, remotePage.url)) session = held;
 	else if (!samePage(session.page.url, remotePage.url)) session = createBrowserAnnotationSession(pageUrl(), pageTitle());
 	sanitizeSessionAdjustments();

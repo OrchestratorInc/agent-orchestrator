@@ -490,6 +490,8 @@ export type BrowserEntry = {
   agentTab?: string;
   // The agent browser page this tab shows, as its viewer last reported it.
   remote?: RemoteTabReport;
+  // Counts the agent's page changes, so a capture can tell one happened meanwhile.
+  remotePageMoves?: number;
   // Whether main last told its viewer to stream (show()); its reports lag.
   streaming?: boolean;
   // An agent tab not shown yet: the viewer it loads when first shown

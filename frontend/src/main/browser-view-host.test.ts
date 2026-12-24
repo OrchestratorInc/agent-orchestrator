@@ -6463,12 +6463,43 @@ describe("agent browser runtime", () => {
 			sent.length = 0;
 			sendFromTab("browser:annotation:state", agent.id, batch("https://left.example/"));
 			expect(sent.filter(({ channel }) => channel === "browser:annotation:state")).toEqual([]);
+			agent.send.mockClear();
 			sendFromTab("browser:annotation:discard", agent.id, { pageUrl: "https://left.example/" });
+			// Nor does a discard from a viewer that knows no page yet.
+			sendFromTab("browser:annotation:discard", agent.id, { pageUrl: "" });
+			expect(agent.send).not.toHaveBeenCalled();
 			expect(sent).toContainEqual({ channel: "browser:annotation:state", payload: { viewId, count: 1, screenshotCount: 0, hasDraft: false } });
 			// A person's tab annotates as before, as no remote page.
 			await invoke("browser:selectTab", { viewId, tabId: "t1" });
 			await invoke("browser:annotation:setMode", { viewId, enabled: true });
 			expect(views[0].webContents.send).toHaveBeenCalledWith("browser:annotation:setMode", expect.not.objectContaining({ remote: true }));
+		});
+
+		it.each([
+			["moved away and back", ["https://other.example/", "https://example.com/"], false],
+			["stayed", [], true],
+		])("sends an annotation snapshot only of the page it is about: the page %s", async (_name, moves, kept) => {
+			const { invoke, invokeFromTab, agent, viewId, sent } = await openAgent();
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			agent.emitConsoleMessage(0, report({ annotate: true, url: "https://example.com/" }));
+			await settle();
+			let release!: (image: unknown) => void;
+			const capturePage = vi.fn(() => new Promise((resolve) => { release = resolve; }));
+			Object.assign(agent, { capturePage });
+			const submit = invokeFromTab("browser:annotation:submit", agent.id, { session: submittedAnnotationSession("https://example.com/") });
+			await vi.waitFor(() => expect(capturePage).toHaveBeenCalled());
+			for (const url of moves) agent.emitConsoleMessage(0, report({ annotate: true, url }));
+			release({
+				isEmpty: () => false,
+				toJPEG: () => Buffer.from("snapshot"),
+				toPNG: () => Buffer.from("png-snapshot"),
+				getSize: () => ({ width: 640, height: 480 }),
+				resize: vi.fn(),
+			});
+			await submit;
+			const submitted = sent.find(({ channel }) => channel === "browser:annotation:submitted");
+			expect(submitted).toBeDefined();
+			expect("snapshot" in (submitted!.payload as object)).toBe(kept);
 		});
 
 		// How many viewers each view has loaded (a tab starts on about:blank).

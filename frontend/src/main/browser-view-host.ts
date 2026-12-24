@@ -914,8 +914,9 @@ export function createBrowserViewHost(
       const annotatedPage = annotationPageKey(annotationPageUrl(entry));
       entry.remote = report;
       entry.agentTab ||= report.tabId;
-      if (session.activeTabId === entry.tabId && annotationPageKey(annotationPageUrl(entry)) !== annotatedPage) {
-        pushAnnotationState(options, entry);
+      if (annotationPageKey(annotationPageUrl(entry)) !== annotatedPage) {
+        entry.remotePageMoves = (entry.remotePageMoves ?? 0) + 1;
+        if (session.activeTabId === entry.tabId) pushAnnotationState(options, entry);
       }
       if (entry.pendingRemoteURL && report.tabs.some(({ id }) => id === report.tabId)) {
         const pending = entry.pendingRemoteURL;
@@ -3590,7 +3591,7 @@ export function createBrowserViewHost(
     const annotationSession = annotationSessionFor(active);
     active.view.webContents.send("browser:annotation:setMode", {
       enabled: true,
-      ...(remote ? { remote: true } : {}),
+      ...(remote ? { remote: true, pageUrl: active.remote?.url } : {}),
       ...(annotationSession ? { session: annotationSession } : {}),
       ...(active.annotationTheme ? { theme: active.annotationTheme } : {}),
       ...(active.annotationDictation ? { dictation: true } : {}),
@@ -3644,6 +3645,7 @@ export function createBrowserViewHost(
       // highlight overlay after this handler resolves, so the frame we grab
       // here still has the selection ring(s) on it and not the prompt box
       // (the preload hides that synchronously before invoking).
+      const moves = entry.remotePageMoves;
       const snapshot = await captureAnnotationSnapshot(entry);
       if (
         entries.get(viewId) !== browserSession ||
@@ -3658,7 +3660,7 @@ export function createBrowserViewHost(
         pageKey,
         sessionToken,
         session: payload.session,
-        ...(snapshot && onAnnotatedPage(entry, pageKey) ? { snapshot } : {}),
+        ...(snapshot && moves === entry.remotePageMoves && onAnnotatedPage(entry, pageKey) ? { snapshot } : {}),
       };
       shellWebContents.send("browser:annotation:submitted", forwarded);
     });
@@ -3694,8 +3696,8 @@ export function createBrowserViewHost(
     return true;
   };
 
-  const discardAnnotationSession = (entry: BrowserEntry, pageUrl = annotationPageUrl(entry)): void => {
-    entry.annotationSessions.delete(annotationPageKey(pageUrl));
+  const discardAnnotationSession = (entry: BrowserEntry): void => {
+    entry.annotationSessions.delete(annotationPageKey(annotationPageUrl(entry)));
     entry.view.webContents.send("browser:annotation:setMode", {
       enabled: entry.annotationEnabled,
       ...(entry.agentTab !== undefined ? { remote: true } : {}),
@@ -3707,8 +3709,12 @@ export function createBrowserViewHost(
 
   const discardAnnotationFromPage = (event: IpcMainEvent, input?: { pageUrl?: unknown }): void => {
     const entry = tabsByWebContentsId.get(event.sender.id);
-    const pageUrl = typeof input?.pageUrl === "string" && input.pageUrl ? input.pageUrl : undefined;
-    if (entry) discardAnnotationSession(entry, pageUrl);
+    if (!entry) return;
+    if (entry.agentTab === undefined || typeof input?.pageUrl !== "string") return discardAnnotationSession(entry);
+    // Only the page discarded there: this tab may show another by now, or its viewer know none yet.
+    if (input.pageUrl && onAnnotatedPage(entry, annotationPageKey(input.pageUrl))) return discardAnnotationSession(entry);
+    entry.annotationSessions.delete(annotationPageKey(input.pageUrl));
+    pushAnnotationState(options, entry);
   };
 
   const completeAnnotation = (
