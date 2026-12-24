@@ -36,8 +36,7 @@ cloud session: ao browser click @e3
   not held for per-action approval; the consent prompt and the extension's
   stop button are the user's controls.
 - Refused through the relay: `target`, `profile`, `fill-secret`, `login`,
-  `app-highlight`, `devtools-open`, `devtools-close`. Saved credentials never
-  leave the machine.
+  `devtools-open`, `devtools-close`. Saved credentials never leave the machine.
 - One audit log line per relayed command, never its arguments. At most 16
   commands run at once; more are refused, not queued.
 - `end-session` is ordered against the session's own commands: from then on

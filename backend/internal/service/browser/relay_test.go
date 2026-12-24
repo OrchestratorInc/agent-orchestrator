@@ -68,7 +68,7 @@ func TestRelayedCommandsRunInChromeAsTheCloudSession(t *testing.T) {
 func TestRelayRefusesLocalOnlyActionsAndBadIDs(t *testing.T) {
 	chrome := &relayChrome{}
 	svc := relayService(t, chrome)
-	for _, action := range []string{"target", "profile", "fill-secret", "login", "app-highlight", "devtools-open"} {
+	for _, action := range []string{"target", "profile", "fill-secret", "login", "devtools-open"} {
 		if _, err := svc.ExecuteRelayed(context.Background(), "abc", action, nil); apiErrorCode(err) != "BROWSER_RELAY_ACTION_FORBIDDEN" {
 			t.Fatalf("%s: err = %v", action, err)
 		}

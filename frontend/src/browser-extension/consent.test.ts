@@ -158,4 +158,20 @@ describe("ConsentManager cancellation", () => {
 		await expect(consent.ensure("s1", controller.signal)).rejects.toMatchObject({ code: "BROWSER_COMMAND_CANCELED" });
 		expect(fake.created).toHaveLength(0);
 	});
+
+	it("opens no prompt when the session was revoked while its consent was being read", async () => {
+		const fake = fakeChrome();
+		const consent = new ConsentManager(fake.chrome);
+		const controller = new AbortController();
+		const cancelled = consent.ensure("s1", controller.signal);
+		const other = consent.ensure("s1");
+		const unrelated = consent.ensure("s2");
+		unrelated.catch(() => undefined);
+		controller.abort();
+		const revoked = consent.revoke("s1");
+		await expect(cancelled).rejects.toMatchObject({ code: "BROWSER_COMMAND_CANCELED" });
+		await expect(other).rejects.toMatchObject({ code: "BROWSER_CHROME_STOPPED" });
+		await revoked;
+		expect(fake.created.map((url) => new URL(url).searchParams.get("session"))).toEqual(["s2"]);
+	});
 });

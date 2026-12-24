@@ -22,11 +22,11 @@ var relaySessionPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // relayRefused are actions a relayed cloud session may not run in the user's
 // Chrome: choosing a browser and reading the profile belong to local
-// sessions, saved credentials never leave this machine, app highlights draw on
-// the desktop app, and DevTools would open on the user's screen.
+// sessions, saved credentials never leave this machine, and DevTools would open
+// on the user's screen.
 var relayRefused = map[string]struct{}{
 	"target": {}, "profile": {}, "fill-secret": {}, "login": {},
-	"app-highlight": {}, "devtools-open": {}, "devtools-close": {},
+	"devtools-open": {}, "devtools-close": {},
 }
 
 const (
