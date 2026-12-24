@@ -3192,7 +3192,7 @@ ipcMain.handle("usage:local", event => {
 	if (event.sender !== getShellWebContents() || event.senderFrame !== event.sender.mainFrame) throw new Error("Desktop window required");
 	return readLocalUsage();
 });
-async function pilotCommand<T>(args: string[], project: string): Promise<T> {
+async function pilotCommand<T>(args: string[], project: string, input?: string): Promise<T> {
 	if (!isSharedProject(project)) throw new Error("Invalid shared project");
 	const worker = process.env.AO_QUEUE_WORKER_CONFIG;
 	if (!pilotHostId || !worker || !path.isAbsolute(worker)) throw new Error("Pilot not configured");
@@ -3201,9 +3201,14 @@ async function pilotCommand<T>(args: string[], project: string): Promise<T> {
 	const planner = path.join(cwd, "planner", "worker.json");
 	const config = existsSync(planner) ? planner : worker;
 	if (JSON.parse(await readFile(config, "utf8")).project !== PILOT_PROJECT) throw new Error("Unexpected pilot project");
-	const { stdout } = await execFileAsync(path.join(cwd, "bin", "ao-pilot.exe"),
+	const execution = execFileAsync(path.join(cwd, "bin", "ao-pilot.exe"),
 		["run-project", config, project, path.join(cwd, "bin", "ao.exe"), "task", "--json", ...args],
 		{ cwd, windowsHide: true, timeout: 45000, maxBuffer: 8 * 1024 * 1024, encoding: "utf8" });
+	if (input !== undefined) {
+		execution.child.stdin?.on("error", () => { /* The command reports its exit error. */ });
+		execution.child.stdin?.end(input);
+	}
+	const { stdout } = await execution;
 	return JSON.parse(stdout);
 }
 ipcMain.handle("pilot:tree", (event, project = PILOT_PROJECT) => {
@@ -3218,8 +3223,12 @@ ipcMain.handle("pilot:details", (_, id: string, project = PILOT_PROJECT) => pilo
 ipcMain.handle("pilot:plan", async (event, change: PlanChange, project = PILOT_PROJECT): Promise<PlanResult> => {
 	if (event.sender !== getShellWebContents() || event.senderFrame !== event.sender.mainFrame) throw new Error("Desktop window required");
 	const args = planArgs(change);
+	const input = change.kind === "split" ? JSON.stringify(change.tasks) : undefined;
+	if (input && Buffer.byteLength(input) > 190000) {
+		return { code: "INVALID_ARGUMENT", error: "The subtask list is too large. Shorten the definitions." };
+	}
 	try {
-		const result = await pilotCommand<PlanResult>(args, project);
+		const result = await pilotCommand<PlanResult>(args, project, input);
 		await treeReads.get(project)?.catch(() => undefined);
 		return result;
 	} catch (err) {
