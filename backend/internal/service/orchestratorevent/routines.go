@@ -213,7 +213,12 @@ func (h *HealthLoop) runRoutines(ctx context.Context, t *tickState) error {
 				wake = append(wake, d)
 			}
 		}
-		errs = append(errs, h.deliverBriefDigest(ctx, projectID, workers, wake))
+		if err := h.deliverBriefDigest(ctx, projectID, workers, wake); err != nil {
+			// A brief runs only after its digest, so it waits for a later tick to deliver it.
+			errs = append(errs, err)
+			brief := func(d dueRoutine) bool { return d.routine.DeliversDigest }
+			workers, wake = slices.DeleteFunc(workers, brief), slices.DeleteFunc(wake, brief)
+		}
 		if len(workers) > 0 {
 			errs = append(errs, h.startRoutineWorkers(ctx, projectID, workers, t))
 		}

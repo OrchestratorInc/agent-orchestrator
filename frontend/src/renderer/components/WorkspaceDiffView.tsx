@@ -23,7 +23,6 @@ import { useParsedDiff } from "../hooks/useParsedDiff";
 import { useDiffHighlight } from "../hooks/useDiffHighlight";
 import { aoBridge } from "../lib/bridge";
 import { cn } from "../lib/utils";
-import { statusLabel, statusTone } from "../lib/workspace-file-status";
 import type { DiffRow, DiffRowKind } from "../lib/diff-parser";
 import type { DiffRun } from "../lib/diff-highlight";
 import { Button } from "./ui/button";
@@ -76,7 +75,7 @@ export function cancelFileAnnotations(annotation: FileAnnotationModel, match: (t
 
 export function fileAnnotationKey(target: ActiveFileAnnotationTarget): string {
 	// A range's last line only where there is one: other keys stay as they were saved.
-	return [target.surface ?? "", target.scope ?? "", target.side, target.line ?? "", target.path, target.quote ?? "", target.element ?? "", ...(target.endLine != null ? [target.endLine] : [])].join("\u0000");
+	return [target.surface ?? "", target.scope ?? "", target.side, target.line ?? "", target.path, target.quote ?? "", target.element ?? "", ...(target.endLine != null ? [target.endLine] : []), ...(target.elementPath ? [target.elementPath] : [])].join("\u0000");
 }
 
 /** A box on part of a rendered file: selected text, or a picked element with no text. */
@@ -733,7 +732,7 @@ function ArtifactNoteComposer({ add, annotation, target }: { add: NonNullable<Fi
 		<div className="p-2 font-sans">
 			<ArtifactNoteBox
 				// A line's box sits in the code column, which a narrow panel makes narrower than chat's box.
-				className="w-full max-w-80"
+				className={isPickedTarget(target) ? "w-80 max-w-full" : "w-full max-w-80"}
 				initialText={annotation.draftFor(target)}
 				label={t("files.feedbackLabel", { target: label })}
 				onAdd={(text) => add(target, text)}
@@ -954,15 +953,6 @@ function renderDiffRuns(runs: DiffRun[], add: boolean): ReactNode {
 	);
 }
 
-export function ChangeBadges({ additions, deletions }: { additions: number; deletions: number }) {
-	return (
-		<span className="flex shrink-0 items-center gap-1 font-mono text-caption font-medium">
-			{additions > 0 ? <span className="px-0.5 text-success">+{additions}</span> : null}
-			{deletions > 0 ? <span className="px-0.5 text-error">-{deletions}</span> : null}
-		</span>
-	);
-}
-
 export function PanelMessage({ action, children, compact = false }: { action?: ReactNode; children: ReactNode; compact?: boolean }) {
 	return (
 		<div
@@ -1005,21 +995,5 @@ export function RetryButton({ onClick, disabled = false }: { onClick: () => void
 		<Button disabled={disabled} onClick={onClick} size="sm" type="button" variant="secondary">
 			{t("files.retry")}
 		</Button>
-	);
-}
-
-export function StatusMark({ status }: { status: WorkspaceFileStatus }) {
-	const { t } = useTranslation();
-	const label = statusLabel[status];
-	return (
-		<span
-			className={cn(
-				"inline-flex w-5 shrink-0 items-center justify-center font-mono text-caption font-medium",
-				statusTone[status],
-			)}
-			title={t(`files.status.${status}`)}
-		>
-			{label}
-		</span>
 	);
 }

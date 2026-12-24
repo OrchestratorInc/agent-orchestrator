@@ -365,7 +365,7 @@ export function ArtifactActionsMenu({
 			{!sidebar || local || session.cloud ? <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
 				{iconOnly ? (
 					canShare && share ? (
-						<ShareArtifactMenuPopover file={share} intent={shareIntent} name={artifact.name} onOpenChange={setShareOpen} open={shareOpen}>
+						<ShareArtifactMenuPopover file={share} intent={shareIntent} name={artifact.name} onOpenChange={setShareOpen} open={shareOpen} revision={artifact.updatedAt}>
 							<span className="inline-flex">{menuTrigger}</span>
 						</ShareArtifactMenuPopover>
 					) : <span className="inline-flex">{menuTrigger}</span>

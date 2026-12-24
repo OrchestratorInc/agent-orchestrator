@@ -52,7 +52,7 @@ type RecheckSource interface {
 }
 
 type sessionSource interface {
-	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
+	ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error)
 }
 
 type activitySink interface {
@@ -156,7 +156,7 @@ func (o *Observer) Start(ctx context.Context) <-chan struct{} {
 
 // Poll performs one activity reconciliation pass.
 func (o *Observer) Poll(ctx context.Context) error {
-	sessions, err := o.sessions.ListAllSessions(ctx)
+	sessions, err := o.sessions.ListLiveSessions(ctx)
 	if err != nil {
 		return err
 	}

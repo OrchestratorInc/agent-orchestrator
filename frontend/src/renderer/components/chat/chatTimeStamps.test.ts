@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ConversationItem } from "../../types/conversation";
 import { timeStampedMessageIds } from "./chatTimeStamps";

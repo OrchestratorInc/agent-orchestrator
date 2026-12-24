@@ -69,6 +69,7 @@ export function PageTopbarSurface({ children, notifications = false }: { childre
 	return (
 		<TopbarTrailingActionsContext.Provider value={notifications && !settingsOpen ? actionsHost : null}>
 			<div className={cn("center-panel-surface relative", (revamp ? hasControls : notifications) && "has-topbar-controls")} ref={surfaceRef}>
+				{dragStyle ? <div aria-hidden="true" className="panel-topbar-drag-band" data-testid="panel-topbar-drag-band" style={dragStyle} /> : null}
 				{children}
 				{/* MUST follow the page in the DOM: Electron builds the macOS window-drag
 				    region in document order, so a no-drag group placed before the page

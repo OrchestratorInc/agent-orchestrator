@@ -256,6 +256,8 @@ export function steps({ platform = process.platform, arch = process.arch } = {})
 						"acp-runtime/package.json",
 						"acp-runtime/package-lock.json",
 						"acp-runtime/claude-host.mjs",
+						"acp-runtime/sandbox-launcher.mjs",
+						"acp-runtime/sandbox-policy.mjs",
 						"scripts/build-acp-runtime.mjs",
 						"scripts/build-acp-runtime-helpers.mjs",
 					].map(frontendFile),

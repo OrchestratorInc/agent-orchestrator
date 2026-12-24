@@ -25,9 +25,6 @@ function LeaveShareDialogBody({ target, onClose }: { target: LeaveShareTarget; o
 	const navigate = useNavigate();
 	const route = useParams({ strict: false }) as { hostId?: string; projectId?: string; sessionId?: string };
 	const sharedLists = () => queryClient.getQueriesData<WorkspaceSummary[]>({ queryKey: sharedCloudWorkspacesQueryKey });
-	// A project left keeps the sessions shared on their own, so the dialog says so.
-	const keepsSessions = target.kind === "project" && sharedLists().some(([, workspaces]) => workspaces?.some((workspace) =>
-		workspace.id === target.projectId && workspace.cloudOrgId === target.orgId && Object.keys(workspace.shared?.sessions ?? {}).length > 0));
 	const leave = useMutation({
 		mutationFn: () => target.kind === "project"
 			? client.leaveSharedProject(target.orgId, target.projectId)
@@ -53,21 +50,22 @@ function LeaveShareDialogBody({ target, onClose }: { target: LeaveShareTarget; o
 	async function finish() {
 		const { showGlobalToast } = useUiStore.getState();
 		onClose();
-		// Leave a page that shows what was left before it goes from the lists,
-		// so nothing renders a project or session that is gone: a session left,
-		// or a project that leaves the list altogether (its last shared session
-		// left included). Replace, so Back does not return to it either.
+		// Navigate off the left item before the lists drop it; replace so Back can't return.
 		const lists = sharedLists();
 		const left = new Set(lists.flatMap(([, workspaces]) => [...sessionsLeftBy(workspaces ?? [], target)]));
 		const projectGone = !lists.some(([, workspaces]) => workspaces && withoutLeftShare(workspaces, target)
 			.some((workspace) => workspace.id === target.projectId && workspace.cloudOrgId === target.orgId));
+		const onProject = route.projectId === target.projectId;
+		// A left project's pages go too, even if a refresh already dropped its sessions from the lists.
 		const viewing = !route.hostId && (
 			(route.sessionId !== undefined && left.has(route.sessionId)) ||
-			(route.projectId === target.projectId && route.sessionId === undefined && (target.kind === "project" || projectGone))
+			(onProject && (target.kind === "project" || (route.sessionId === undefined && projectGone)))
 		);
 		if (viewing) {
 			try {
-				await navigate({ to: "/", replace: true });
+				await navigate(projectGone
+					? { to: "/", replace: true }
+					: { to: "/projects/$projectId", params: { projectId: target.projectId }, replace: true });
 			} catch {
 				// The lists still drop it; the route falls back on its own.
 			}
@@ -85,12 +83,7 @@ function LeaveShareDialogBody({ target, onClose }: { target: LeaveShareTarget; o
 			open
 			destructive
 			title={t("share.leaveTitle", { name: target.name })}
-			description={
-				<>
-					<p>{t("share.leaveBody", { name: target.name })}</p>
-					{keepsSessions ? <p className="mt-1">{t("share.leaveProjectKeepsSessions")}</p> : null}
-				</>
-			}
+			description={<p>{t(target.kind === "project" ? "share.leaveProjectBody" : "share.leaveBody", { name: target.name })}</p>}
 			confirmLabel={t("share.leaveConfirm")}
 			busy={leave.isPending}
 			busyLabel={t("share.leaving")}

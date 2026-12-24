@@ -40,7 +40,7 @@ import { savedConversationQueryKey } from "../lib/local-chat-cache";
 import { warmChatMedia } from "../lib/chat-media-warm";
 import { toWireAttachments, type OutgoingAttachment } from "../lib/attachment-uploads";
 import { isMissingWorkspaceError, knownMissingWorkspace, recordWorkspaceResult, workspaceRecoveryEpoch } from "./useSessionWorkspaceFiles";
-import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { markSessionArchived, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { resumeAgentError, resumeOpenElsewhere } from "./useCanResumeAgent";
 import { useRestoreSession } from "./useRestoreSession";
 import { useLatestCallback } from "./useStable";
@@ -75,6 +75,7 @@ import type {
 	TurnSettings,
 	TurnState,
 } from "../types/conversation";
+import { sessionIsActive, type WorkspaceSummary } from "../types/workspace";
 
 type WireSnapshot = components["schemas"]["ConversationSnapshotResponse"];
 type WireMessage = components["schemas"]["ConversationMessageResponse"];
@@ -95,6 +96,8 @@ export interface ConversationSendInput {
 	clientMessageId?: string;
 	/** The user's one-click "continue" after stopping a turn. */
 	continuation?: boolean;
+	/** Other orchestrators picked with @; the daemon sends them the message too. */
+	botMentions?: components["schemas"]["ConversationBotMentionRequest"][];
 	/** Switches the agent first; the new agent answers this message as its first turn. */
 	providerSwitch?: Omit<components["schemas"]["ProviderSwitchRequest"], "idempotencyKey" | "message">;
 	/** What the transcript's "Switched" line shows while the switch runs. Never sent. */
@@ -218,6 +221,7 @@ type ConversationDispatchTrackingBySession = Record<string, ConversationDispatch
  * item, so treating it as a partial server update would make ordering unsafe.
  */
 export type ConversationLocalEcho = {
+	switchTo?: string;
 	resetContext?: boolean;
 	clientMessageId: string;
 	text: string;
@@ -264,6 +268,7 @@ function sendLocalEcho(clientMessageId: string, input: ConversationSendInput): C
 	return {
 		clientMessageId,
 		...(input.resetContext ? { resetContext: true } : {}),
+		switchTo: input.providerSwitch?.targetHarness,
 		text: input.text,
 		continuation: input.continuation,
 		fileReferences: input.fileReferences,
@@ -325,6 +330,90 @@ function settleAcceptedSendsWithDroppedConversation(queryClient: QueryClient): v
 			return next;
 		});
 	});
+}
+
+const SEEDED_CONVERSATION_PREFIX = "seed:";
+
+export interface SeedDelegatedConversationInput {
+	hostId?: string;
+	harness?: string;
+	text: string;
+	clientMessageId?: string;
+	createdAt?: string;
+	settings?: TurnSettings;
+	conversationId?: string;
+	activeBranchId?: string;
+	turnId?: string;
+	userMessageId?: string;
+	userMessageSequence?: number;
+	controllerState?: ControllerState;
+}
+
+export function isSeededConversationSnapshot(snapshot: ConversationSnapshot | undefined): boolean {
+	return Boolean(snapshot?.conversationId.startsWith(SEEDED_CONVERSATION_PREFIX));
+}
+
+export function seedDelegatedConversation(
+	queryClient: QueryClient,
+	sessionId: string,
+	input: SeedDelegatedConversationInput,
+): void {
+	const key = conversationQueryKey(sessionId, input.hostId);
+	if (queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)) return;
+	const createdAt = input.createdAt ?? new Date().toISOString();
+	const seq = input.userMessageSequence ?? 1;
+	const turnId = input.turnId ?? `seed-turn:${sessionId}`;
+	const userMessageId = input.userMessageId ?? `seed-msg:${input.clientMessageId ?? sessionId}`;
+	const seeded: ConversationSnapshot = {
+		continueTurnId: "",
+		conversationId: input.conversationId ?? `${SEEDED_CONVERSATION_PREFIX}${sessionId}`,
+		sessionId,
+		harness: input.harness ?? "",
+		mode: "chat",
+		controller: { state: input.controllerState ?? "connecting" },
+		latestSequence: seq,
+		oldestSequence: seq,
+		hasMoreBefore: false,
+		nativeForkAvailableAfterSequence: 0,
+		activeBranchId: input.activeBranchId ?? "branch-root",
+		branchedFromEarlierMessage: false,
+		branchPoints: [],
+		settings: input.settings ?? {},
+		mcpServers: [],
+		capabilities: [],
+		turns: [
+			{
+				id: turnId,
+				state: "running",
+				hasHumanPrompt: true,
+				requestedAt: createdAt,
+			},
+		],
+		items: [
+			{
+				kind: "message",
+				id: userMessageId,
+				turnId,
+				sequence: seq,
+				revision: 0,
+				role: "user",
+				origin: "human",
+				text: input.text,
+				content: [],
+				editAvailable: true,
+				streaming: false,
+				...(input.clientMessageId ? { clientMessageId: input.clientMessageId } : {}),
+				createdAt,
+			},
+		],
+	};
+	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(
+		key,
+		{ pages: [seeded], pageParams: [undefined] },
+		{ updatedAt: 0 },
+	);
+	void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "active" });
+	touchConversationLru(queryClient, sessionId, input.hostId);
 }
 
 /** Shows a new session's brief before its first conversation read lands. */
@@ -490,6 +579,15 @@ interface ConversationLruEntry {
 
 const conversationLruByClient = new WeakMap<QueryClient, Map<string, ConversationLruEntry>>();
 
+/** An orchestrator's chat stays cached and caught up while closed, so it reopens current at once. */
+export function keepsConversationCached(queryClient: QueryClient, sessionId: string): boolean {
+	for (const workspace of queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey) ?? []) {
+		const session = workspace.sessions.find((candidate) => candidate.id === sessionId);
+		if (session) return session.kind === "orchestrator" && session.mode === "chat" && sessionIsActive(session);
+	}
+	return false;
+}
+
 function hasActiveTurnOrDispatch(
 	queryClient: QueryClient,
 	entryUiKey: string,
@@ -530,6 +628,7 @@ function touchConversationLru(queryClient: QueryClient, sessionId: string, hostI
 		if (!entry.hostId && localConversationRefreshes.get(queryClient)?.has(entry.sessionId)) continue;
 		const data = query.state.data as InfiniteData<ConversationSnapshot> | undefined;
 		if (hasActiveTurnOrDispatch(queryClient, entryUiKey, data)) continue;
+		if (!entry.hostId && keepsConversationCached(queryClient, entry.sessionId)) continue;
 		if (rankFromNewest > MAX_CACHED_CONVERSATIONS) {
 			queryClient.removeQueries({ queryKey: entry.queryKey, exact: true });
 			if (!entry.hostId) clearLiveChatDeltas(queryClient, entry.sessionId);
@@ -1829,6 +1928,13 @@ function deferUntilLocalRefresh(queryClient: QueryClient, sessionId: string, the
 	return true;
 }
 
+const KEPT_CONVERSATION_CATCH_UP_MS = 150;
+
+function catchUpClosedConversation(queryClient: QueryClient, sessionId: string): void {
+	const query = queryClient.getQueryCache().find({ queryKey: conversationQueryKey(sessionId), exact: true });
+	if (query?.state.isInvalidated && query.getObserversCount() === 0) refreshLocalConversationOnce(queryClient, sessionId);
+}
+
 /**
  * Brings a local chat that changed while it was closed up to date as it opens.
  * Events only mark a closed chat stale, and refetching it as an infinite query
@@ -1921,12 +2027,19 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 					}
 				}
 				if (acceptedAnswers.get(hash) !== answers) continue;
+				if (!latest.conversationId && !latest.sessionId) {
+					void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
+					return;
+				}
 				const overlaid = applyLiveDeltaOverlayToPage(queryClient, sessionId, latest);
 				if (overlaid !== latest) liveDeltaOrigin.set(overlaid, latest);
 				applyLiveConversationPage(queryClient, key, overlaid);
 			} while (missed && queryClient.getQueryCache().find({ queryKey: key, exact: true, type: "active" }));
 			// Still closed: the next open reads what changed.
-			if (missed) void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
+			if (missed) {
+				void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
+				if (keepsConversationCached(queryClient, sessionId)) window.setTimeout(() => catchUpClosedConversation(queryClient, sessionId), KEPT_CONVERSATION_CATCH_UP_MS);
+			}
 		} catch {
 			// The query's own read retries and reports what keeps failing.
 			void queryClient.invalidateQueries({ queryKey: key });
@@ -2220,8 +2333,10 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 		queryFn: async (): Promise<ConversationSnapshot | null> => null,
 		enabled: false,
 	}).data;
+	const keptCached = useMemo(() => !hostId && Boolean(sessionId) && keepsConversationCached(queryClient, sessionId ?? ""), [hostId, queryClient, sessionId]);
 	const query = useInfiniteQuery({
 		...conversationQueryOptions(sessionId ?? "", hostId),
+		...(keptCached ? { gcTime: Number.POSITIVE_INFINITY } : {}),
 		enabled: Boolean(sessionId),
 	});
 	// The query already shares unchanged rows across updates. Flatten after
@@ -2344,6 +2459,7 @@ async function refreshAfterProviderSwitch(queryClient: QueryClient, sessionId: s
 export function useProviderSwitchCommand(sessionId: string, hostId?: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
+		scope: { id: JSON.stringify(["provider-switch", hostId, sessionId]) },
 		mutationFn: async (request: Omit<components["schemas"]["ProviderSwitchRequest"], "idempotencyKey">) => {
 			const { data, error, response } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/provider-switch", {
 				params: { path: { sessionId } },
@@ -2355,7 +2471,10 @@ export function useProviderSwitchCommand(sessionId: string, hostId?: string) {
 			}
 			return data;
 		},
-		onSuccess: () => {
+		onSuccess: (_, request) => {
+			if (request.queueWhenBusy && !request.message) {
+				return queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) });
+			}
 			markAgentSwitched(sessionId);
 			return refreshAfterProviderSwitch(queryClient, sessionId, hostId);
 		},
@@ -2704,8 +2823,12 @@ export function useConversationCommands(
 			invalidate();
 			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 		},
-		onError: () => {
+		onError: async (error) => {
 			invalidate();
+			if (sessionId && apiErrorCode(error) === "SESSION_TERMINATED") {
+				await markSessionArchived(queryClient, sessionId, hostId);
+				return;
+			}
 			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 		},
 	});
@@ -3150,17 +3273,22 @@ export function useConversationCommands(
 		}
 		recordDirectWorkerInteraction(sessionId, "chat", "worker", hostId);
 		const variables = { targetSessionId: sessionId, clientMessageId, input: normalizedInput };
-		if (!terminated && !whenReady) return send.mutateAsync(variables);
-		// An archived chat is restored by sending to it. The message shows at once,
-		// as any send's does, and goes out only after the restore succeeded, so it
-		// lands after it. A failed restore sent nothing: the composer gets the draft
-		// back with the reason, and the session stays archived.
+		const agentStopped = !terminated && !whenReady && !resumingAgent && conversationControllerState(queryClient, sessionId, hostId) === "stopped";
+		if (!terminated && !whenReady && !agentStopped) return send.mutateAsync(variables);
+		// An archived chat is restored by sending to it, and a stopped agent resumed. The
+		// message shows at once, as any send's does, and goes out only after the restore
+		// or resume succeeded, so it lands after it. A failed one sent nothing: the
+		// composer gets the draft back with the reason, and the session stays as it was.
 		const echo = {
 			...sendLocalEcho(clientMessageId, normalizedInput),
 			providerSwitch: switchEcho(normalizedInput.switchDisplay, normalizedInput.providerSwitch?.targetHarness, newestCachedSequence(queryClient, sessionId, hostId)),
 		};
 		addConversationLocalEcho(queryClient, stateKey(sessionId), whenReady ? { ...echo, delivery: "held" } : echo);
-		return (whenReady ?? resume.mutateAsync()).then(
+		const ready = whenReady ?? resume.mutateAsync().then(() => undefined, (error: unknown) => {
+			if (agentStopped && apiErrorCode(error) === "AGENT_NOT_EXITED") return;
+			throw error;
+		});
+		return ready.then(
 			() => send.mutateAsync(variables),
 			(error: unknown) => {
 				releaseConversationDispatch(queryClient, stateKey(sessionId), clientMessageId);
@@ -4080,6 +4208,8 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		turns: (wire.turns ?? []).map((turn) => ({
 			id: turn.id,
 			state: turn.state as TurnState,
+			switchTo: turn.switchTo,
+			resetContext: turn.resetContext,
 			providerTurnId: turn.providerTurnId,
 			retryOfTurnId: turn.retryOfTurnId,
 			// A message released from a held queue by a provider switch sorts after its "Switched" row.

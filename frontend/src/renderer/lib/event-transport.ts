@@ -8,7 +8,7 @@ import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { samePRUrl } from "./pr-display";
 import type { WorkspaceSummary } from "../types/workspace";
-import { applyLiveChatDelta, clearLiveChatDeltas, conversationConfigOptionsQueryKey, conversationControllerState, conversationQueryKey, conversationQueryRoot, forgetRemoteConversationRereads, type LiveChatDelta, readConversationConfigOptionsNow, refreshLocalConversationTail, refreshRemoteConversationOnce } from "../hooks/useConversation";
+import { applyLiveChatDelta, clearLiveChatDeltas, conversationConfigOptionsQueryKey, conversationControllerState, conversationQueryKey, conversationQueryRoot, forgetRemoteConversationRereads, isLocalConversationRefreshing, keepsConversationCached, type LiveChatDelta, readConversationConfigOptionsNow, refreshLocalConversationOnce, refreshLocalConversationTail, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import {
 	reviewerConversationQueryKey,
 	reviewerConversationQueryRoot,
@@ -237,6 +237,12 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					? query.getObserversCount() > 0
 					: Boolean(queryClient.getQueryCache().find({ queryKey, type: "active" }));
 				if (!isActive) {
+					// An event during the catch-up marks it, so the read goes round once more.
+					if (query?.state.data !== undefined && keepsConversationCached(queryClient, sessionId)) {
+						if (isLocalConversationRefreshing(queryClient, sessionId)) query.invalidate();
+						else refreshLocalConversationOnce(queryClient, sessionId);
+						return;
+					}
 					if (query && typeof query.getObserversCount === "function" && query.state.isInvalidated && query.state.fetchStatus !== "fetching") {
 						return;
 					}

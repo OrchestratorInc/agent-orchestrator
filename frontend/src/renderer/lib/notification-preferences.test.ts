@@ -34,6 +34,8 @@ describe("notification preferences", () => {
 					"automation_run_completed",
 					"automation_run_failed",
 					"automation_run_skipped",
+					"share_left",
+					"share_reinvited",
 				].map((type) => [type, notificationKind(type)]),
 			),
 		).toEqual({
@@ -54,6 +56,8 @@ describe("notification preferences", () => {
 			automation_run_completed: "automations",
 			automation_run_failed: "automations",
 			automation_run_skipped: "automations",
+			share_left: "sharing",
+			share_reinvited: "sharing",
 		});
 	});
 

@@ -58,6 +58,7 @@ function SessionDeviceContent() {
 	const sessionID = String(rawID ?? "");
 	const navigation = useNavigation();
 	const router = useRouter();
+	// Read via useApp() so device requests queue ahead of selector-driven covered chats on resume.
 	const { config, currentHostId, connection } = useApp();
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
 	const t = useTheme();
