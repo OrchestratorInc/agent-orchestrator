@@ -1558,6 +1558,16 @@ func TestIsAliveReturnsFalseNilOnTmux35NoSuchSession(t *testing.T) {
 	}
 }
 
+func TestReviewerProcessRootsNeedTheTmuxControlSocket(t *testing.T) {
+	r, fr := newTestRuntime(0)
+	fr.outputs = [][]byte{[]byte("no server running on /tmp/tmux-1000/default")}
+	fr.err = &exec.ExitError{}
+	roots, err := r.BoundedProcessRoots(t.Context(), ports.RuntimeHandle{ID: "review-worker"})
+	if len(roots) != 0 || !errors.Is(err, ports.ErrRuntimeUnavailable) {
+		t.Fatalf("reviewer roots = %v, err = %v, want unavailable runtime", roots, err)
+	}
+}
+
 func TestProcessRootPIDsTreatsTmux35NoSuchSessionAsNoPIDs(t *testing.T) {
 	r, fr := newTestRuntime(0)
 	fr.outputs = [][]byte{[]byte("no such session: =sess-1:")}
