@@ -89,7 +89,7 @@ ao review submit [worker-session-id] [flags]
 | `--body string` | Review body: a path to a Markdown file, or `-` to read from stdin | - |
 | `--body-json string` | Review body as one JSON string (a path, or `-` for stdin), so a shell-restricted reviewer can write any character as a JSON escape. Cannot be combined with `--body` | - |
 | `--comment-body stringArray` | Text of one inline comment; give `--comment-path`, `--comment-line` and `--comment-body` once per comment | - |
-| `--comment-line ints` | Line in the PR's version of the file for the matching `--comment-path` | - |
+| `--comment-line stringArray` | Line in the PR's version of the file for the matching `--comment-path`, or `LEFT:<n>` for a deleted line | - |
 | `--comment-path stringArray` | File of one inline comment | - |
 | `--review-id string` | Id of a GitHub PR review the reviewer already posted itself; Orchestrator then does not post one | - |
 | `--reviews string` | JSON review results array or object: a path, or `-` to read from stdin. Each review may carry `comments` (`path`, `line`, `side`, `body`) | - |
@@ -99,7 +99,7 @@ ao review submit [worker-session-id] [flags]
 
 If the local daemon is restarting when a result is submitted, Orchestrator retains the
 parsed result in memory and retries the same idempotent request for up to 30
-seconds. Validation errors return immediately. If the daemon remains unavailable,
+seconds. The command returns after Orchestrator posted the review to GitHub. Validation errors return immediately. If the daemon remains unavailable,
 the command reports failure and can be repeated safely; daemon idempotency
 handles the case where an earlier connection dropped after committing the result.
 

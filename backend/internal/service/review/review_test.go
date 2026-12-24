@@ -17,6 +17,7 @@ import (
 
 type fakeStore struct {
 	run                     domain.ReviewRun
+	beforeClaim             func()
 	ok                      bool
 	review                  domain.Review
 	reviewOK                bool
@@ -189,12 +190,18 @@ func (f *fakeStore) ResubmitReviewRunAfterFailedPublish(_ context.Context, id, b
 }
 
 func (f *fakeStore) ClaimReviewRunPublication(_ context.Context, id string) (bool, error) {
+	if f.beforeClaim != nil {
+		f.beforeClaim()
+	}
 	return f.updateRun(id, func(r domain.ReviewRun) bool {
 		return r.Status == domain.ReviewRunCompleted && r.PublishState == domain.ReviewPublishPending
 	}, func(r *domain.ReviewRun) { r.PublishState, r.PublishError = domain.ReviewPublishPublishing, "" }), nil
 }
 
-func (f *fakeStore) FinishReviewRunPublication(_ context.Context, id string, state domain.ReviewPublishState, publishError, githubReviewID string) error {
+func (f *fakeStore) FinishReviewRunPublication(ctx context.Context, id string, state domain.ReviewPublishState, publishError, githubReviewID string) error {
+	if _, bounded := ctx.Deadline(); bounded {
+		return errors.New("the outcome must outlive the post's deadline")
+	}
 	f.updateRun(id, func(r domain.ReviewRun) bool { return r.PublishState == domain.ReviewPublishPublishing }, func(r *domain.ReviewRun) {
 		r.PublishState, r.PublishError = state, publishError
 		if githubReviewID != "" {
@@ -1541,6 +1548,30 @@ func TestSubmitPublishesTheReviewItself(t *testing.T) {
 		run = submit(t, svc, finding)
 		if len(pub.requests) != 2 || pub.requests[1].Findings[0] != finding || run.PublishState != domain.ReviewPublishPublished || st.run.GithubReviewID != "555" {
 			t.Fatalf("after correction: posts %d, run %+v", len(pub.requests), run)
+		}
+	})
+
+	t.Run("a delayed submit posts the corrected review", func(t *testing.T) {
+		st, pub, svc := setup()
+		st.beforeClaim = func() { st.run.Findings = []domain.ReviewFinding{finding} }
+		run := submit(t, svc, domain.ReviewFinding{Path: "calc.py", Line: 99, Body: "x"})
+		if len(pub.requests) != 1 || pub.requests[0].Findings[0] != finding || run.Findings[0] != finding {
+			t.Fatalf("posts %+v, run %+v, want the stored finding posted", pub.requests, run)
+		}
+	})
+
+	t.Run("a submit that lost the claim reports the post in progress", func(t *testing.T) {
+		st, pub, svc := setup()
+		st.beforeClaim = func() { st.run.PublishState = domain.ReviewPublishPublishing }
+		if run := submit(t, svc, finding); len(pub.requests) != 0 || run.PublishState != domain.ReviewPublishPublishing {
+			t.Fatalf("posts %d, run %+v, want publishing", len(pub.requests), run)
+		}
+	})
+
+	t.Run("a blank body cannot request changes", func(t *testing.T) {
+		_, pub, svc := setup()
+		if _, err := svc.Submit(context.Background(), "mer-1", "run-1", domain.VerdictChangesRequested, " \n", ""); !errors.Is(err, ErrInvalid) || len(pub.requests) != 0 {
+			t.Fatalf("err = %v, posts %d, want ErrInvalid and no post", err, len(pub.requests))
 		}
 	})
 

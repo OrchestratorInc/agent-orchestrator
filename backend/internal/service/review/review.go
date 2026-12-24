@@ -172,7 +172,7 @@ type BranchPRs struct {
 // falling back to the PR facts AO already has.
 const prRefreshTimeout = 10 * time.Second
 
-const reviewPublishTimeout = 30 * time.Second
+const reviewPublishTimeout = 20 * time.Second
 
 // Option customizes the review service.
 type Option func(*Service)
@@ -965,7 +965,7 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 	if !verdict.Valid() {
 		return domain.ReviewRun{}, errors.Errorf("%w: verdict must be %q or %q", ErrInvalid, domain.VerdictApproved, domain.VerdictChangesRequested)
 	}
-	if verdict == domain.VerdictChangesRequested && body == "" {
+	if verdict == domain.VerdictChangesRequested && strings.TrimSpace(body) == "" {
 		return domain.ReviewRun{}, errors.Errorf("%w: a changes_requested review requires a body", ErrInvalid)
 	}
 	run, ok, err := s.store.GetReviewRun(ctx, runID)
@@ -1090,12 +1090,22 @@ func (s *Service) publish(ctx context.Context, run *domain.ReviewRun) {
 		return
 	}
 	claimed, err := s.store.ClaimReviewRunPublication(ctx, run.ID)
-	if err != nil || !claimed {
+	if err != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reviewPublishTimeout)
-	defer cancel()
-	state, publishErr, reviewID := s.postReview(ctx, *run)
+	// The stored run may carry a newer submission's body and findings than this caller's.
+	stored, ok, err := s.store.GetReviewRun(ctx, run.ID)
+	if err == nil && ok {
+		*run = stored
+	}
+	if !claimed {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	state, publishErr, reviewID := domain.ReviewPublishFailed, "could not read the recorded review", ""
+	if err == nil && ok {
+		state, publishErr, reviewID = s.postReview(ctx, *run)
+	}
 	if err := s.store.FinishReviewRunPublication(ctx, run.ID, state, publishErr, reviewID); err != nil {
 		slog.Warn("record review publication", "run", run.ID, "err", err)
 		return
@@ -1111,6 +1121,8 @@ func (s *Service) publish(ctx context.Context, run *domain.ReviewRun) {
 }
 
 func (s *Service) postReview(ctx context.Context, run domain.ReviewRun) (domain.ReviewPublishState, string, string) {
+	ctx, cancel := context.WithTimeout(ctx, reviewPublishTimeout)
+	defer cancel()
 	prs, err := s.store.ListPRsBySession(ctx, run.SessionID)
 	if err != nil {
 		return domain.ReviewPublishFailed, err.Error(), ""

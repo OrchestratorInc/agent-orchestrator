@@ -88,12 +88,13 @@ Do not retry a failing submit command more than twice. If step 1 still fails, go
 // verdict, Markdown and inline comments to AO, and AO posts the review.
 func submitOnlyReviewText(spec LaunchSpec) string {
 	const delimiter = ports.ReviewSubmitHeredocDelimiter
-	command := fmt.Sprintf("ao review submit --session %s --run <run-id> --verdict <approved|changes_requested> --body - --comment-path <file> --comment-line <n> --comment-body '<finding>' <<'%s'\n<your full review markdown>\n%s", spec.WorkerID, delimiter, delimiter)
-	finding := "its own `--comment-path <file> --comment-line <n> --comment-body '<finding>'` group"
+	command := fmt.Sprintf("ao review submit --session %s --run <run-id> --verdict <approved|changes_requested> --body - --comment-path '<file>' --comment-line <n> --comment-body '<finding>' <<'%s'\n<your full review markdown>\n%s", spec.WorkerID, delimiter, delimiter)
+	finding := "its own `--comment-path '<file>' --comment-line <n> --comment-body '<finding>'` group"
 	omit := "Leave out the --comment-* flags only when nothing needs to change."
 	rules := fmt.Sprintf(`Command rules:
 - The quoted heredoc passes the review text through exactly as written. Do not shell-escape anything inside it: apostrophes, quotes, backticks, and dollar signs are safe.
-- Write each --comment-body as one single-quoted string on the command line, and replace every single quote inside it with '\''. Keep each comment on one line.
+- Write each --comment-path and --comment-body as one single-quoted string on the command line, and replace every single quote inside it with '\''. Keep each comment on one line.
+- For a deleted line, write --comment-line LEFT:<n> with its line number on the base side.
 - Put the closing %[1]s alone on its own line with no indentation, write nothing after it, and never write a line that is exactly %[1]s inside the review text.
 - Run the command exactly as shown: no other commands, redirections, or files around it.
 

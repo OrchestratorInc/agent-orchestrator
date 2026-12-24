@@ -289,6 +289,22 @@ func TestReviewSubmitBatchSendsInlineComments(t *testing.T) {
 	}
 }
 
+func TestReviewSubmitBatchReportsEveryPost(t *testing.T) {
+	cfg := setReviewEnv(t)
+	srv, _ := reviewServer(t, http.StatusOK, `{"reviews":[{"id":"run-1","verdict":"approved","publishState":"failed","publishError":"line 99"},{"id":"run-2","verdict":"approved","publishState":"uncertain","publishError":"timeout"},{"id":"run-3","verdict":"approved","publishState":"published","githubReviewId":"555"}]}`)
+	writeRunFileFor(t, cfg, srv)
+
+	deps := aliveDeps()
+	deps.In = strings.NewReader(`[{"runId":"run-1","verdict":"approved"},{"runId":"run-2","verdict":"approved"},{"runId":"run-3","verdict":"approved"}]`)
+	out, _, err := executeCLI(t, deps, "review", "submit", "mer-1", "--reviews", "-")
+	if err == nil || !strings.Contains(err.Error(), "run-1, but GitHub refused the review: line 99") {
+		t.Fatalf("err = %v, want run-1's refusal", err)
+	}
+	if !strings.Contains(out, "run run-2; the GitHub post may or may not have gone through") || !strings.Contains(out, "run run-3; posted GitHub review 555") {
+		t.Fatalf("stdout = %q, want the other two outcomes", out)
+	}
+}
+
 func TestReviewSubmitBatchRetriesAcrossDaemonRestart(t *testing.T) {
 	cfg := setReviewEnv(t)
 	srv, capture := reviewServer(t, http.StatusOK, `{"reviews":[{"id":"run-1","verdict":"changes_requested"}]}`)

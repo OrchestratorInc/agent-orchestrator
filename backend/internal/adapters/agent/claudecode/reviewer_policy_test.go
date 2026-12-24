@@ -39,6 +39,9 @@ func TestReviewerSubmitCommandAllowed(t *testing.T) {
 		{"inline comment", comment(`[P2] returns the upper middle; it'\''s off by one`), "w-1", true},
 		{"inline comment with command substitution", comment(`x'"$(id)"'y`), "w-1", false},
 		{"inline comment path with a space", strings.Replace(comment("ok"), "calc.py", "my calc.py", 1), "w-1", false},
+		{"quoted inline comment path", strings.Replace(comment("ok"), "calc.py", "'src/[id]/my page.tsx'", 1), "w-1", true},
+		{"quoted path with command substitution", strings.Replace(comment("ok"), "calc.py", `'x'"$(id)"'y'`, 1), "w-1", false},
+		{"inline comment on a deleted line", strings.Replace(comment("ok"), "10", "LEFT:10", 1), "w-1", true},
 		{"launch without a worker", submit("w-1"), "", false},
 	}
 	for _, tt := range tests {

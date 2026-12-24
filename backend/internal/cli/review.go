@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -142,7 +143,7 @@ type reviewSubmitOptions struct {
 	reviewID      string
 	reviews       string
 	commentPaths  []string
-	commentLines  []int
+	commentLines  []string
 	commentBodies []string
 }
 
@@ -364,7 +365,7 @@ func newReviewSubmitCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&opts.reviewID, "review-id", "", "Id of the GitHub PR review just posted (the .id from the gh api POST that created the review)")
 	cmd.Flags().StringVar(&opts.reviews, "reviews", "", "JSON review results array or object: a path, or - to read from stdin")
 	cmd.Flags().StringArrayVar(&opts.commentPaths, "comment-path", nil, "File of one inline comment; repeat with --comment-line and --comment-body for each comment")
-	cmd.Flags().IntSliceVar(&opts.commentLines, "comment-line", nil, "Line in the PR's version of the file for the matching --comment-path")
+	cmd.Flags().StringArrayVar(&opts.commentLines, "comment-line", nil, "Line in the PR's version of the file for the matching --comment-path, or LEFT:<n> for a deleted line")
 	cmd.Flags().StringArrayVar(&opts.commentBodies, "comment-body", nil, "Text of the matching inline comment")
 	return markJSON(cmd)
 }
@@ -470,6 +471,8 @@ func publishOutcome(recorded string, run reviewRun) (string, error) {
 		return recorded + "; posted GitHub review " + run.GithubReviewID, nil
 	case "uncertain":
 		return recorded + "; the GitHub post may or may not have gone through, so do not submit again: " + run.PublishError, nil
+	case "pending", "publishing":
+		return "", fmt.Errorf("%s, but its GitHub post is still in progress. Wait a few seconds and run the same command again", recorded)
 	case "failed":
 		return "", fmt.Errorf("%s, but GitHub refused the review: %s. If it names an inline comment, fix that comment (its line must be in the PR diff) and run the same command again", recorded, run.PublishError)
 	}
@@ -484,7 +487,12 @@ func reviewComments(opts reviewSubmitOptions) ([]reviewComment, error) {
 	}
 	comments := make([]reviewComment, 0, n)
 	for i := range n {
-		comment := reviewComment{Path: strings.TrimSpace(opts.commentPaths[i]), Line: opts.commentLines[i], Body: strings.TrimSpace(opts.commentBodies[i])}
+		comment := reviewComment{Path: strings.TrimSpace(opts.commentPaths[i]), Body: strings.TrimSpace(opts.commentBodies[i])}
+		line, deleted := strings.CutPrefix(strings.TrimSpace(opts.commentLines[i]), "LEFT:")
+		if deleted {
+			comment.Side = "LEFT"
+		}
+		comment.Line, _ = strconv.Atoi(line)
 		if comment.Path == "" || comment.Line <= 0 || comment.Body == "" {
 			return nil, usageError{fmt.Errorf("usage: inline comment %d needs a file, a line above 0 and a body", i+1)}
 		}
@@ -524,12 +532,22 @@ func (c *commandContext) submitReviewBatch(cmd *cobra.Command, session string, o
 		count = len(reviews)
 	}
 	recorded := fmt.Sprintf("recorded %d review(s) for %s", count, session)
+	var unposted []error
 	for _, run := range res.Reviews {
-		if recorded, err = publishOutcome(recorded, run); err != nil {
-			return err
+		if run.PublishState == "" {
+			continue
 		}
+		outcome, err := publishOutcome(fmt.Sprintf("recorded %s review run %s", run.Verdict, run.ID), run)
+		if err != nil {
+			unposted = append(unposted, err)
+			continue
+		}
+		recorded += "\n" + outcome
 	}
-	return c.printResult(cmd.OutOrStdout(), res, recorded)
+	if err := c.printResult(cmd.OutOrStdout(), res, recorded); err != nil {
+		return err
+	}
+	return errors.Join(unposted...)
 }
 
 // getReviewJSON retries transport-level daemon unavailability while checking
@@ -561,7 +579,8 @@ func (c *commandContext) retryReviewDaemon(ctx context.Context, call func(contex
 
 	var lastErr error
 	for {
-		err := call(retryCtx)
+		// The window limits retries, not a submit that is still posting to GitHub.
+		err := call(ctx)
 		if err == nil {
 			return nil
 		}

@@ -97,9 +97,9 @@ var ReviewerDisallowedTools = []string{
 // anything, and models pick either one for apostrophes in review text.
 const reviewerSubmitJSONLiteral = `'[^']*(?:(?:'\\''|'"'"')[^']*)*'`
 
-// reviewerCommentArgs matches repeated inline comment groups. Each body is a
-// single-quoted literal, so it expands nothing.
-const reviewerCommentArgs = `(?: --comment-path [A-Za-z0-9_./@+-]+ --comment-line [0-9]+ --comment-body ` + reviewerSubmitJSONLiteral + `)*`
+// reviewerCommentArgs matches repeated inline comment groups. Paths and bodies
+// are plain words or single-quoted literals, so they expand nothing.
+const reviewerCommentArgs = `(?: --comment-path (?:[A-Za-z0-9_./@+-]+|` + reviewerSubmitJSONLiteral + `) --comment-line (?:LEFT:)?[0-9]+ --comment-body ` + reviewerSubmitJSONLiteral + `)*`
 
 // Both transports accept only the submit command.
 const reviewerSubmitCommand = `ao review submit --session (?P<session>[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*) ` + ports.ReviewRunArgsPattern + reviewerCommentArgs
