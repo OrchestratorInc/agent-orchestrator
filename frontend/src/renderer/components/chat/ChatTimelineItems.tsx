@@ -231,9 +231,26 @@ import { parseArtifactCommentMessage } from "../../../shared/artifact-comment-ba
 import { ArtifactCommentsLine } from "./AutomationMessage";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
-const timeFormatter = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-const dateTimeFormatter = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-const yearDateTimeFormatter = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const timeFormatter = new Intl.DateTimeFormat(undefined, {
+	hour: "2-digit",
+	minute: "2-digit",
+	hourCycle: "h23",
+});
+const dateTimeFormatter = new Intl.DateTimeFormat(undefined, {
+	month: "short",
+	day: "numeric",
+	hour: "2-digit",
+	minute: "2-digit",
+	hourCycle: "h23",
+});
+const yearDateTimeFormatter = new Intl.DateTimeFormat(undefined, {
+	year: "numeric",
+	month: "short",
+	day: "numeric",
+	hour: "2-digit",
+	minute: "2-digit",
+	hourCycle: "h23",
+});
 
 const ORIGIN_REPORT_PREVIEW_LENGTH = 240;
 
@@ -1701,6 +1718,9 @@ export function formatTime(iso: string): string {
 	return Number.isNaN(parsed.getTime()) ? "" : timeFormatter.format(parsed);
 }
 
+const stampTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const stampDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const stampDateWithYear = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const dayWordsByLanguage = new Map<string | undefined, Intl.RelativeTimeFormat>();
 function dayWords(language: string | undefined): Intl.RelativeTimeFormat {
 	let words = dayWordsByLanguage.get(language);
@@ -1708,14 +1728,19 @@ function dayWords(language: string | undefined): Intl.RelativeTimeFormat {
 	return words;
 }
 
-/** The line above a message that opens a new stretch of a chat: "Today 4:12 pm", "Yesterday 9:30 am", "Dec 3, 9:30 am". The day word is in `language` (the app's), the time in the reader's locale, as every chat time is. */
+/** The line above a message that opens a new stretch of a chat: "Today 4:12 pm", "Yesterday 9:30 am", "Dec 3, 9:30 am". The day word is in `language` (the app's), the time in the reader's locale and hour cycle. */
 export function formatDayStamp(iso: string, now = new Date(), language?: string): string {
 	const parsed = new Date(iso);
 	if (Number.isNaN(parsed.getTime())) return "";
 	const daysAgo = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()).getTime()) / 86_400_000);
-	if (daysAgo < 0 || daysAgo > 1) return (parsed.getFullYear() === now.getFullYear() ? dateTimeFormatter : yearDateTimeFormatter).format(parsed);
+	if (daysAgo < 0 || daysAgo > 1) return (parsed.getFullYear() === now.getFullYear() ? stampDate : stampDateWithYear).format(parsed);
 	const day = dayWords(language).format(-daysAgo, "day");
-	return `${day.charAt(0).toLocaleUpperCase(language)}${day.slice(1)} ${timeFormatter.format(parsed)}`;
+	return `${day.charAt(0).toLocaleUpperCase(language)}${day.slice(1)} ${stampTime.format(parsed)}`;
+}
+
+function formatStampTime(iso: string): string {
+	const parsed = new Date(iso);
+	return Number.isNaN(parsed.getTime()) ? "" : stampTime.format(parsed);
 }
 
 /** The time over a message that opens a new group in a bubbles chat: after a quiet spell, or the first of a day (chatTimeStamps). */
@@ -1753,9 +1778,10 @@ export function humanBubbleClass(queued?: boolean): string {
 	);
 }
 
-/** The time a message was sent. `timeOnly` leaves the day out, for a chat whose day stamps already say it. */
+/** The time a message was sent. `timeOnly` leaves the day out, for a chat whose day stamps already say it; a bubbles chat writes it as its stamps do. */
 export function MessageTimestamp({ createdAt, timeOnly }: { createdAt: string; timeOnly?: boolean }) {
-	const text = timeOnly ? formatTime(createdAt) : formatMessageTimestamp(createdAt);
+	const bubble = useContext(BubbleReplies);
+	const text = timeOnly ? (bubble ? formatStampTime(createdAt) : formatTime(createdAt)) : formatMessageTimestamp(createdAt);
 	return (
 		<span className="shrink-0 px-0.5 text-caption tabular-nums text-passive" aria-label={`Sent ${text}`}>
 			{text}
