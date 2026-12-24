@@ -1464,6 +1464,13 @@ func TestHooksClineReportsDurableRootSession(t *testing.T) {
 		t.Fatalf("reported native ID = %q", req.AgentSessionID)
 	}
 
+	inherited, inheritedDataDir := capture, os.Getenv("AO_DATA_DIR")
+	ownerDir := t.TempDir()
+	ownerCfg := testConfig{runFile: filepath.Join(ownerDir, "running.json")}
+	srv, capture = activityServer(t, http.StatusOK, `{"ok":true}`)
+	writeRunFileFor(t, ownerCfg, srv)
+	inherited.hits = 0
+
 	home := t.TempDir()
 	saved := filepath.Join(home, ".cline", "data", "sessions", "root-1", "root-1.json")
 	if err := os.MkdirAll(filepath.Dir(saved), 0o700); err != nil {
@@ -1472,7 +1479,7 @@ func TestHooksClineReportsDurableRootSession(t *testing.T) {
 	for key, value := range map[string]string{
 		"HOME": home, "USERPROFILE": home, "CLINE_DIR": "", "CLINE_DATA_DIR": "", "CLINE_SESSION_DATA_DIR": "",
 		"AO_RUNTIME_LAUNCH_ID": "launch-7", "AO_CLINE_OWNER_SESSION_ID": "ao-8", "AO_CLINE_OWNER_LAUNCH_ID": "launch-8",
-		"AO_CLINE_OWNER_DATA_DIR": os.Getenv("AO_DATA_DIR"), "AO_CLINE_OWNER_RUN_FILE": os.Getenv("AO_RUN_FILE"),
+		"AO_CLINE_OWNER_DATA_DIR": ownerDir, "AO_CLINE_OWNER_RUN_FILE": ownerCfg.runFile,
 		"AO_REVIEW_SESSION_ID": "", "AO_REVIEW_WORKER_SESSION_ID": "",
 	} {
 		t.Setenv(key, value)
@@ -1482,6 +1489,8 @@ func TestHooksClineReportsDurableRootSession(t *testing.T) {
 		{"started by hand", ""},
 	} {
 		t.Setenv("AO_SESSION_ID", "ao-7")
+		t.Setenv("AO_DATA_DIR", inheritedDataDir)
+		t.Setenv("AO_RUN_FILE", cfg.runFile)
 		data, err := json.Marshal(map[string]any{"metadata": map[string]string{"systemPrompt": tc.prompt}})
 		if err != nil {
 			t.Fatal(err)
@@ -1498,6 +1507,9 @@ func TestHooksClineReportsDurableRootSession(t *testing.T) {
 		}
 		if capture.path != tc.want || (tc.want != "" && !strings.Contains(capture.body, `"launch-8"`)) {
 			t.Fatalf("%q reported to %q: %s", tc.prompt, capture.path, capture.body)
+		}
+		if inherited.hits != 0 {
+			t.Fatalf("%q reached the inherited daemon at %q", tc.prompt, inherited.path)
 		}
 	}
 }

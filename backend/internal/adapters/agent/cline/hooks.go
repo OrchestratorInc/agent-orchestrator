@@ -177,6 +177,7 @@ func (p *Plugin) PrepareRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHo
 // RevertRuntimeLaunch points the hooks back at the launch a failed relaunch
 // was meant to replace.
 func (p *Plugin) RevertRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
+	p.resumedIDs.Delete(cfg.SessionID)
 	return p.GetAgentHooks(ctx, cfg)
 }
 

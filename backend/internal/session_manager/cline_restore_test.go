@@ -121,13 +121,20 @@ func TestClineRestoreProbesRecoveredConversation(t *testing.T) {
 				rec = st.sessions[rec.ID]
 				rec.IsTerminated = true
 				st.sessions[rec.ID] = rec
+				rec.Metadata.AgentSessionID = "conv_1793289582097_j8ibi1w"
+				rec.Metadata.RuntimeLaunchID = launchID
+				st.sessions[rec.ID] = rec
 				rt.createErr = errors.New("runtime refused to start")
+				m.newLaunchID = func() string { return "launch-failed" }
 				if _, err = m.RestoreWithMode(ctx, rec.ID); !errors.Is(err, rt.createErr) {
 					t.Fatalf("relaunch error = %v", err)
 				}
 				hook, err = os.ReadFile(filepath.Join(workspace, ".clinerules", "hooks", "TaskStart"))
 				if err != nil || !strings.Contains(string(hook), "AO_CLINE_OWNER_LAUNCH_ID='"+launchID+"'") {
 					t.Fatalf("failed %s left the hook on an uncommitted launch (%v): %s", operation, err, hook)
+				}
+				if !strings.Contains(string(hook), "AO_CLINE_OWNER_NATIVE_ID='"+rec.Metadata.AgentSessionID+"'") {
+					t.Fatalf("failed %s left the hook on the conversation it selected: %s", operation, hook)
 				}
 			})
 		}

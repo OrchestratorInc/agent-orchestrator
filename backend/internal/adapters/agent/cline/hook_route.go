@@ -47,9 +47,9 @@ func HookFromManagedScript() bool { return os.Getenv(envHookOwnerSession) != "" 
 // and false when the conversation belongs to no session.
 //
 // A shared hub runs every conversation's hooks with the environment of whoever
-// started the hub, so there only the saved prompt tells who owns the
-// conversation. A conversation in its own process has no saved prompt, and its
-// environment is its own.
+// started the hub, so there only the saved prompt, or the native ID the owner
+// resumed, tells who owns the conversation. A conversation in its own process
+// has no saved prompt, and its environment is its own.
 func HookRoute(payload []byte) (map[string]string, bool) {
 	owner := os.Getenv(envHookOwnerSession)
 	inherited := ""
@@ -63,10 +63,11 @@ func HookRoute(payload []byte) (map[string]string, bool) {
 	}
 	rootID, _ := SessionIDFromHook(payload)
 	prompt, hosted := hubSystemPrompt(rootID)
-	if !hosted {
+	resumed := rootID != "" && rootID == os.Getenv(envHookOwnerNativeID)
+	if !hosted && !resumed {
 		return nil, inherited != ""
 	}
-	if rootID == os.Getenv(envHookOwnerNativeID) || strings.Contains(prompt, conversationMarker(owner)) {
+	if resumed || strings.Contains(prompt, conversationMarker(owner)) {
 		return map[string]string{
 			"AO_SESSION_ID":               owner,
 			"AO_RUNTIME_LAUNCH_ID":        os.Getenv(envHookOwnerLaunch),

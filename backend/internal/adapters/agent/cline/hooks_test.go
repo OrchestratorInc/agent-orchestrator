@@ -128,6 +128,7 @@ func TestClineHookRoute(t *testing.T) {
 		{"worker in another worker's hub", otherWorker, own, "", "owner"},
 		{"worker in its reviewer's hub", reviewer, own, "", "owner"},
 		{"resumed conversation from before the marker", otherWorker, "work", rootID, "owner"},
+		{"resumed conversation without a saved prompt", otherWorker, "", rootID, "owner"},
 		{"conversation started by hand in the worker's hub", worker, "default prompt", "older", "none"},
 		{"conversation of a session with a longer ID", worker, MarkSystemPrompt("work", "cl-55"), "", "none"},
 		{"reviewer in its own hub", reviewer, MarkReviewerPrompt("review", "cl-5"), "", "inherited"},
