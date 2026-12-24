@@ -58,7 +58,7 @@ func TestSubagentOwesAResultUntilItsNewestTurnIsReported(t *testing.T) {
 	if claimed, err := s.ClaimPendingReportBatch(ctx, lane, "token", histClock); err != nil || len(claimed) != 1 {
 		t.Fatalf("claimed = %+v, %v", claimed, err)
 	}
-	if n, err := s.AcknowledgeReportBatch(ctx, "", "token", histClock); err != nil || n != 1 {
+	if n, err := s.AcknowledgeReportBatch(ctx, "", "token", histClock, ""); err != nil || n != 1 {
 		t.Fatalf("acknowledged = %d, %v", n, err)
 	}
 	awaits(false)

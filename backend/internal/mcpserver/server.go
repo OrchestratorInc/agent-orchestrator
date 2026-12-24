@@ -4,14 +4,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -44,9 +43,11 @@ type Daemon interface {
 
 type server struct {
 	daemon Daemon
+	cfg    SessionConfig
 	mcp    *mcp.Server
 
 	toolCalled func(name string, failed bool)
+	cuaTools   func(ctx context.Context) ([]cuaAgentTool, error)
 
 	// cuaMu guards the computer-use tools, which are added to mcp the first
 	// time the daemon can list them.
@@ -57,7 +58,20 @@ type server struct {
 
 // Serve answers MCP messages from in on out until in ends.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, version string) error {
-	return newServer(daemon, version).serve(ctx, in, out)
+	return newServer(daemon, SessionConfigFromEnv(), version).serve(ctx, in, out)
+}
+
+// ServeRender answers MCP messages with html_render as the only tool, for a
+// host with no desktop app to check a page and no catalog or canvas to offer:
+// an AO Cloud worker, whose daemon stand-in publishes through its control
+// plane. The tool, its arguments and its answers are html_render's here.
+func ServeRender(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, version string) error {
+	s := &server{daemon: daemon, cfg: SessionConfigFromEnv()}
+	s.mcp = mcp.NewServer(&mcp.Implementation{Name: "ao", Version: version}, &mcp.ServerOptions{
+		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+	})
+	s.mcp.AddTool(hostedRenderTool, s.callHTMLRender)
+	return s.serve(ctx, in, out)
 }
 
 func (s *server) serve(ctx context.Context, in io.Reader, out io.Writer) error {
@@ -65,18 +79,18 @@ func (s *server) serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	return s.mcp.Run(ctx, transport)
 }
 
-func newServer(daemon Daemon, version string) *server {
-	s := &server{daemon: daemon}
+func newServer(daemon Daemon, cfg SessionConfig, version string) *server {
+	s := &server{daemon: daemon, cfg: cfg}
 	s.mcp = mcp.NewServer(&mcp.Implementation{Name: "ao", Version: version}, &mcp.ServerOptions{
 		// Tools only; the SDK's default would also advertise logging.
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: true}},
 	})
-	if strings.TrimSpace(os.Getenv("AO_SESSION_ID")) != "" {
+	if s.cfg.sessionID() != "" {
 		s.mcp.AddTool(htmlPreviewTool, s.callHTMLPreview)
 		s.mcp.AddTool(htmlRenderTool, s.callHTMLRender)
 		s.mcp.AddTool(mediaPostTool, s.callMediaPost)
-		if strings.TrimSpace(os.Getenv("AO_BROWSER_CAPABILITY")) != "" {
-			mcp.AddTool(s.mcp, browserTool, callBrowser)
+		if strings.TrimSpace(s.cfg.BrowserCapability) != "" {
+			mcp.AddTool(s.mcp, browserTool, s.callBrowser)
 		}
 	}
 	s.addCatalogTools()
@@ -101,7 +115,7 @@ func newServer(daemon Daemon, version string) *server {
 }
 
 func (s *server) reportedToolName(name string) string {
-	if IsFixedTool(name) && (canvasOffered() || !isCanvasTool(name)) {
+	if IsFixedTool(name) && (s.cfg.Canvas || !isCanvasTool(name)) {
 		return name
 	}
 	s.cuaMu.Lock()
@@ -147,18 +161,18 @@ type mcpToolArgs struct {
 }
 
 // readMCPToolArgs decodes a call's arguments and returns the session it acts in.
-func readMCPToolArgs(req *mcp.CallToolRequest) (mcpToolArgs, string, error) {
+func (s *server) readMCPToolArgs(req *mcp.CallToolRequest) (mcpToolArgs, string, error) {
 	raw := req.Params.Arguments
 	var args mcpToolArgs
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &args); err != nil {
-			return args, "", fmt.Errorf("invalid arguments: %w", err)
+			return args, "", errors.Errorf("invalid arguments: %w", err)
 		}
 	}
 	if utf8.RuneCountInString(args.HTML) > maxMCPHTMLChars || len(args.HTML) > MaxRenderFileBytes {
-		return args, "", fmt.Errorf("html is too long; the limit is %d characters and %d bytes", maxMCPHTMLChars, MaxRenderFileBytes)
+		return args, "", errors.Errorf("html is too long; the limit is %d characters and %d bytes", maxMCPHTMLChars, MaxRenderFileBytes)
 	}
-	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+	sessionID := s.cfg.sessionID()
 	if sessionID == "" {
 		return args, "", errors.New("ao mcp must run inside an Orchestrator chat session (AO_SESSION_ID is not set)")
 	}
@@ -204,7 +218,7 @@ func mcpText(text string) *mcp.TextContent {
 }
 
 func (s *server) callHTMLPreview(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	args, sessionID, err := readMCPToolArgs(req)
+	args, sessionID, err := s.readMCPToolArgs(req)
 	if err != nil {
 		return mcpToolError(err), nil
 	}
@@ -217,7 +231,7 @@ func (s *server) callHTMLPreview(ctx context.Context, req *mcp.CallToolRequest) 
 	}
 	screenshot, err := base64.StdEncoding.DecodeString(resp.Screenshot.Data)
 	if err != nil {
-		return mcpToolError(fmt.Errorf("decode screenshot: %w", err)), nil
+		return mcpToolError(errors.Errorf("decode screenshot: %w", err)), nil
 	}
 	note := ""
 	if resp.Network == "none" {
@@ -240,7 +254,7 @@ func (s *server) callHTMLPreview(ctx context.Context, req *mcp.CallToolRequest) 
 }
 
 func (s *server) callHTMLRender(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	args, sessionID, err := readMCPToolArgs(req)
+	args, sessionID, err := s.readMCPToolArgs(req)
 	if err != nil {
 		return mcpToolError(err), nil
 	}
@@ -316,7 +330,29 @@ var htmlRenderTool = &mcp.Tool{
 		"Check with html_preview first, then call this before replying; do not introduce or repeat what the page already shows. " +
 		"Orchestrator shows pages from this tool only, not built-in visualization skills. " +
 		mcpPageRules + " " + mcpLayoutGuide + " " + mcpThemeGuide,
-	InputSchema: map[string]any{
+	InputSchema: htmlRenderSchema("Frame height in CSS pixels, 80-2000; defaults to 400. Orchestrator measures the page when " +
+		"you publish it, so this is used only when the desktop app is not running. The frame then fits the page."),
+	// Not read-only: with artifact it writes a file to the artifact directory.
+	Annotations: &mcp.ToolAnnotations{
+		Title: "Render HTML", ReadOnlyHint: false, DestructiveHint: boolPtr(false), IdempotentHint: false, OpenWorldHint: boolPtr(true),
+	},
+}
+
+// hostedRenderTool is html_render as ServeRender offers it, where no desktop
+// app checks or measures a page: its description names no html_preview, and
+// height is the frame's first paint wherever the page is shown.
+var hostedRenderTool = func() *mcp.Tool {
+	tool := *htmlRenderTool
+	tool.Description = strings.Replace(tool.Description,
+		"Check with html_preview first, then call this before replying;", "Call this before replying;", 1)
+	tool.InputSchema = htmlRenderSchema("First-paint frame height in CSS pixels, 80-2000; defaults to 400. The frame then fits the page.")
+	return &tool
+}()
+
+// htmlRenderSchema is html_render's input schema, with the height described
+// for where the page is shown.
+func htmlRenderSchema(heightDescription string) map[string]any {
+	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"html": mcpHTMLSchema,
@@ -325,8 +361,7 @@ var htmlRenderTool = &mcp.Tool{
 			},
 			"height": map[string]any{
 				"type": "integer", "minimum": 80, "maximum": 2000,
-				"description": "Frame height in CSS pixels, 80-2000; defaults to 400. Orchestrator measures the page when " +
-					"you publish it, so this is used only when the desktop app is not running. The frame then fits the page.",
+				"description": heightDescription,
 			},
 			"artifact": map[string]any{
 				"type": "boolean",
@@ -336,9 +371,5 @@ var htmlRenderTool = &mcp.Tool{
 			},
 		},
 		"required": []string{"html", "title"},
-	},
-	// Not read-only: with artifact it writes a file to the artifact directory.
-	Annotations: &mcp.ToolAnnotations{
-		Title: "Render HTML", ReadOnlyHint: false, DestructiveHint: boolPtr(false), IdempotentHint: false, OpenWorldHint: boolPtr(true),
-	},
+	}
 }

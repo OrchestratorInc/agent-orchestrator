@@ -106,13 +106,17 @@ export default class MakerNSIS extends MakerBase<MakerNSISConfig> {
 	name = "nsis";
 	defaultPlatforms: ForgePlatform[] = ["win32"];
 
-	isSupportedOnCurrentPlatform(): boolean {
+	override isSupportedOnCurrentPlatform(): boolean {
 		return true;
 	}
 
-	async make({ dir, targetArch, appName }: MakerOptions): Promise<string[]> {
+	override async make({ dir, targetArch, appName }: MakerOptions): Promise<string[]> {
 		const { buildForge } = await import("app-builder-lib");
 		const cfg = this.config ?? {};
+		// electron-updater has one Windows latest.yml for every architecture and
+		// picks the entry whose file name contains process.arch, so the ARM64
+		// installer must say arm64 while x64 keeps its existing name.
+		const archSuffix = targetArch === "arm64" ? "-arm64" : "";
 		// Mirror buildForge's own output layout (<dir>/../make) so artifacts land
 		// where Forge's publisher expects them.
 		const output = path.join(path.dirname(path.resolve(dir)), "make");
@@ -163,6 +167,7 @@ export default class MakerNSIS extends MakerBase<MakerNSISConfig> {
 						allowToChangeInstallationDirectory: true,
 						createDesktopShortcut: true,
 						createStartMenuShortcut: true,
+						artifactName: `Agent Orchestrator Setup \${version}${archSuffix}.\${ext}`,
 						...cfg.nsis,
 					},
 				},

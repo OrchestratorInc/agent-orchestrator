@@ -488,8 +488,7 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
 					aria-invalid={nameInvalid || problem !== undefined || undefined}
 					onChange={(event) => { setPending({ ...pending, name: event.target.value }); setError(null); }}
 				/>
-				<Button type="button" variant="secondary" size="sm" disabled={disabled || busy || nameInvalid || problem !== undefined} onClick={() => void upload()}>
-					{busy ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" /> : null}
+				<Button loading={busy} type="button" variant="secondary" size="sm" disabled={disabled || nameInvalid || problem !== undefined} onClick={() => void upload()}>
 					{phase === "creating"
 						? t("cloudWorkspace.creatingRepository", { defaultValue: "Creating repository" })
 						: phase === "uploading"

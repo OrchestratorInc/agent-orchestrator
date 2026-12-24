@@ -100,6 +100,7 @@ import {
 } from "@mynaui/icons-react";
 import {
 	ArrowDownUp as LucideArrowDownUp,
+	AudioLines as LucideAudioLines,
 	FileText as LucideFileText,
 	Globe as LucideGlobe,
 	Search as LucideSearch,
@@ -133,8 +134,8 @@ import {
 	QrCode as LucideQrCode,
 	Quote as LucideQuote,
 	Regex as LucideRegex,
+	Smile as LucideSmile,
 	RotateCcw as LucideRotateCcw,
-	Route as LucideRoute,
 	ScanSearch as LucideScanSearch,
 	Sheet as LucideSheet,
 	Cpu as LucideCpu,
@@ -239,6 +240,7 @@ export const ArrowUp = fromEditorial(editorialIcons.ArrowUp, "arrow-up");
 export const ArrowUpFromLine = fromMyna(MynaUpload, "arrow-up-from-line");
 export const ArrowUpRight = fromEditorial(editorialIcons.ArrowUpRight, "arrow-up-right");
 export const AtSign = fromMyna(MynaAt, "at-sign");
+export const AudioLines = fromLucide(LucideAudioLines, "audio-lines");
 export const BadgeCheck = fromMyna(MynaCheckWaves, "badge-check", "full");
 export const Ban = fromEditorial(editorialIcons.Ban, "ban");
 export const Bell = fromEditorial(editorialIcons.Bell, "bell");
@@ -421,10 +423,10 @@ export const QrCode = fromLucide(LucideQrCode, "qr-code");
 export const Quote = fromLucide(LucideQuote, "quote");
 export const RefreshCw = fromEditorial(editorialIcons.RefreshCw, "refresh-cw");
 export const Regex = fromLucide(LucideRegex, "regex");
+export const Smile = fromLucide(LucideSmile, "smile");
 export const Repeat = fromMyna(MynaRepeat, "repeat");
 export const RotateCcw = fromLucide(LucideRotateCcw, "rotate-ccw");
 export const RotateCw = fromEditorial(editorialIcons.RotateCw, "rotate-cw");
-export const Route = fromLucide(LucideRoute, "route");
 export const Rows3 = fromMyna(MynaRows, "rows-3");
 export const Save = fromMyna(MynaSave, "save");
 export const ScanSearch = fromLucide(LucideScanSearch, "scan-search");

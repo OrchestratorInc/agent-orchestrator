@@ -49,6 +49,8 @@ type notificationSink interface {
 // lifecycleStack owns the runtime reaper goroutine started with the lifecycle
 // reducer. The reducer itself is only used for wiring observations into storage.
 type lifecycleStack struct {
+	// orchestratorTurnEnded hears each orchestrator turn that ends; set once wake outcomes exist.
+	orchestratorTurnEnded *atomic.Pointer[func(domain.SessionRecord)]
 	// LCM is the Lifecycle Manager (the canonical write path). It is exposed so
 	// startSession can share the same reducer the reaper drives, rather than
 	// standing up a second store+LCM pair that would diverge under writes.
@@ -87,6 +89,7 @@ type lifecycleStack struct {
 const turnFailureIdleTick = 30 * time.Second
 
 func startLifecycle(ctx context.Context, dataDir string, store *sqlite.Store, runtime ports.Runtime, messenger ports.AgentMessenger, notifier notificationSink, agentEvents ports.AgentEvents, telemetry ports.EventSink, agents ports.AgentResolver, logger *slog.Logger, sessionChanges <-chan struct{}) *lifecycleStack {
+	orchestratorTurnEnded := &atomic.Pointer[func(domain.SessionRecord)]{}
 	lcm := lifecycle.New(store, messenger,
 		lifecycle.WithNotificationSink(notifier),
 		lifecycle.WithTelemetry(telemetry),
@@ -97,17 +100,20 @@ func startLifecycle(ctx context.Context, dataDir string, store *sqlite.Store, ru
 		lifecycle.WithActiveSteering(activeTurnSteering(agents)),
 		lifecycle.WithStartupSignalGate(startupSignalGatesInput(agents)),
 		lifecycle.WithUrgentNudgeGate(urgentNudgeWaitingInputSafe(agents)),
+		lifecycle.WithPromptReporting(activitydispatch.ReportsPrompts),
 		lifecycle.WithDataDir(dataDir),
 		lifecycle.WithAgentEvents(agentEvents),
+		lifecycle.WithTurnRecorder(workerTurnRecorder{store: store, logger: logger, orchestratorTurnEnded: orchestratorTurnEnded}),
 	)
 	reaperStart := make(chan struct{})
 	rp := reaper.New(lcm, store, runtime, reaper.Config{Logger: logger, StartAfter: reaperStart})
 	activityStart := make(chan struct{})
-	activityPoller := activityobserver.New(store, lcm, runtime, agents, activityobserver.Config{Logger: logger, DataDir: dataDir, StartAfter: activityStart, Rechecks: lcm})
+	activityPoller := activityobserver.New(store, lcm, runtime, agents, activityobserver.Config{Logger: logger, DataDir: dataDir, StartAfter: activityStart, StartDelay: 11 * time.Second, Rechecks: lcm})
 	turnFailurePoller := activityobserver.NewTurnFailureObserver(store, lcm, agents, activityobserver.TurnFailureConfig{
-		Logger:   logger,
-		Wake:     sessionChanges,
-		IdleTick: turnFailureIdleTick,
+		Logger:     logger,
+		Wake:       sessionChanges,
+		IdleTick:   turnFailureIdleTick,
+		StartDelay: 14 * time.Second,
 	})
 	nativeSessionPoller := activityobserver.NewNativeSessionObserver(store, lcm, agents, activityobserver.NativeSessionConfig{DataDir: dataDir, Logger: logger})
 	herdrServer, err := herdr.Start(ctx, dataDir, lcm, logger)
@@ -117,20 +123,21 @@ func startLifecycle(ctx context.Context, dataDir string, store *sqlite.Store, ru
 		logger.Warn("fx Herdr listener unavailable", "error", err)
 	}
 	artifactVersions := artifactversions.New(store, dataDir, logger)
-	artifactsPoller := artifactsobserver.New(store, lcm, artifactVersions, artifactsobserver.Config{Logger: logger})
+	artifactsPoller := artifactsobserver.New(store, lcm, artifactVersions, artifactsobserver.Config{Logger: logger, StartDelay: 6 * time.Second})
 	return &lifecycleStack{
-		LCM:              lcm,
-		ArtifactVersions: artifactVersions,
-		runtimeReaper:    rp,
-		reaperStart:      reaperStart,
-		reaperDone:       rp.Start(ctx),
-		activityDone:     activityPoller.Start(ctx),
-		turnFailureDone:  turnFailurePoller.Start(ctx),
-		nativeDone:       nativeSessionPoller.Start(ctx),
-		herdr:            herdrServer,
-		artifactsDone:    artifactsPoller.Start(ctx),
-		activity:         activityPoller,
-		activityStart:    activityStart,
+		orchestratorTurnEnded: orchestratorTurnEnded,
+		LCM:                   lcm,
+		ArtifactVersions:      artifactVersions,
+		runtimeReaper:         rp,
+		reaperStart:           reaperStart,
+		reaperDone:            rp.Start(ctx),
+		activityDone:          activityPoller.Start(ctx),
+		turnFailureDone:       turnFailurePoller.Start(ctx),
+		nativeDone:            nativeSessionPoller.Start(ctx),
+		herdr:                 herdrServer,
+		artifactsDone:         artifactsPoller.Start(ctx),
+		activity:              activityPoller,
+		activityStart:         activityStart,
 	}
 }
 
@@ -268,8 +275,10 @@ func (l *lifecycleStack) Stop() {
 // processes; ordinary daemon replacement still preserves them for adoption.
 type sessionLifecycle interface {
 	Reconcile(ctx context.Context) error
+	WriteProjectFiles(ctx context.Context, projectID domain.ProjectID) error
+	RefreshReposFiles(ctx context.Context) error
+	SetOwnedRootRepairer(repairer sessionmanager.OwnedRootRepairer)
 	ReconcileStartupSafety(ctx context.Context) error
-	ReconnectAwakeAgent(ctx context.Context, target domain.AwakeAgentTarget) error
 	ReconcileBackground(ctx context.Context) error
 	HibernateIdleChats(ctx context.Context) error
 	HibernateIdleSubagents(ctx context.Context) error
@@ -288,7 +297,12 @@ type sessionLifecycle interface {
 	SetVersionTelemetry(sink ports.EventSink)
 	SetVersionRefreshPolicy(policy func() sessionmanager.VersionRefreshPolicy)
 	SetComputerUseEnabled(enabled func(context.Context) bool)
+	SetOrchestratorMode(mode func(context.Context) (domain.OrchestratorMode, error))
+	RefreshOrchestratorPrompts(ctx context.Context, projectID domain.ProjectID) error
+	RefreshOrchestratorPromptsAfterStart(ctx context.Context) error
+	MoveTerminalOrchestratorsToChat(ctx context.Context) error
 	SetSessionConnectors(servers func(context.Context, sessionmanager.SessionConnectorsInput) []ports.ChatMCPServerConfig)
+	SetAOMCP(server func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool))
 	SetComputerUseRemote(target func(context.Context) (hostID, label string))
 	SetComputerUseBinding(bind func(sessionID, target string))
 	SetComputerUseSessionTarget(target func(ctx context.Context, sessionID string) (hostID, label string, ok bool))
@@ -300,6 +314,13 @@ type sessionLifecycle interface {
 	RefreshClaudeInChrome(ctx context.Context)
 	ClaudeInChromeProgress() domain.ClaudeInChromeProgress
 	RetryVersionMoves(ctx context.Context) error
+	// ResumeAfterQuit starts the agents the last desktop quit stopped mid-turn
+	// again and asks each to continue; the version refresh sweep drives it.
+	ResumeAfterQuit(ctx context.Context) error
+	// NoteInterruptedWork records the sessions the last run left mid-turn and
+	// the orchestrators it left running, by a quit or a crash, for
+	// ResumeAfterQuit. It runs once at startup, before agents are marked exited.
+	NoteInterruptedWork(ctx context.Context) error
 	ObserveChatVersionSwitch(id domain.SessionID, version, result string)
 	MarkHarnessUpdated(ctx context.Context, harness domain.AgentHarness, version string, at time.Time) error
 	CountStaleBinarySessions(ctx context.Context) (map[domain.AgentHarness]int64, error)
@@ -308,6 +329,7 @@ type sessionLifecycle interface {
 	WaitAgentSwitchWorkers(ctx context.Context) error
 	StopAgentsForQuit(ctx context.Context) error
 	Kill(ctx context.Context, id domain.SessionID) (bool, error)
+	HoldsArchive(ctx context.Context, id domain.SessionID) bool
 	StopTUITurn(ctx context.Context, id domain.SessionID) error
 	Send(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment) error
 	SendWithClientMessageID(ctx context.Context, id domain.SessionID, message, clientMessageID string) error
@@ -394,6 +416,9 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 	}
 	scratchWS, err := scratchworkspace.New(scratchworkspace.Options{
 		ManagedRoot: filepath.Join(cfg.DataDir, "worktrees"),
+		// Retired bot sessions became Scratchpad workers and keep their
+		// folders under <data>/bots, so they can still restore.
+		RetiredRoots: []string{filepath.Join(cfg.DataDir, "bots")},
 	})
 	if err != nil {
 		return nil, nil, nil, errors.Errorf("scratch session workspace: %w", err)
@@ -820,8 +845,9 @@ var _ sessionmanager.ChatVersionRefresher = chatLauncher{}
 var _ sessionmanager.ChatUpdateHibernator = chatLauncher{}
 var _ sessionmanager.ChatLaunchRestarter = chatLauncher{}
 var _ sessionmanager.ChatUsageLimitMover = chatLauncher{}
+var _ sessionmanager.ChatSettler = chatLauncher{}
 var _ interface {
-	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)
+	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string, ...ports.ChatContent) (string, error)
 	ArmChatHandoff(context.Context, domain.SessionID, domain.SessionInterfaceTransitionPolicy) error
 	PrepareChatHandoff(context.Context, domain.SessionID, domain.SessionInterfaceTransitionPolicy) error
 	AbortChatHandoff(domain.SessionID)
@@ -915,8 +941,8 @@ func (c chatLauncher) StartChat(ctx context.Context, cfg sessionmanager.ChatStar
 	return c.svc.StartChat(ctx, cfg)
 }
 
-func (c chatLauncher) RunBackgroundTask(ctx context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string) (string, error) {
-	return c.svc.RunBackgroundTask(ctx, harness, cfg, prompt)
+func (c chatLauncher) RunBackgroundTask(ctx context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string, content ...ports.ChatContent) (string, error) {
+	return c.svc.RunBackgroundTask(ctx, harness, cfg, prompt, content...)
 }
 
 func (c chatLauncher) StartChatTurn(ctx context.Context, id domain.SessionID, text string) (string, error) {
@@ -949,6 +975,10 @@ func (c chatLauncher) OpenChats() []domain.SessionID {
 	return c.svc.OpenChats()
 }
 
+func (c chatLauncher) ChatSettled(ctx context.Context, id domain.SessionID) (bool, error) {
+	return c.svc.ChatSettled(ctx, id)
+}
+
 func (c chatLauncher) HasLiveChatController(id domain.SessionID) bool {
 	return c.svc.HasLiveChatController(id)
 }
@@ -959,6 +989,10 @@ func (c chatLauncher) HibernateChat(ctx context.Context, id domain.SessionID) (b
 
 func (c chatLauncher) SwitchToInstalledRelease(ctx context.Context, id domain.SessionID, minIdle time.Duration) (bool, error) {
 	return c.svc.SwitchToInstalledRelease(ctx, id, minIdle)
+}
+
+func (c chatLauncher) RestartForNewPrompt(ctx context.Context, id domain.SessionID) (bool, error) {
+	return c.svc.RestartForNewPrompt(ctx, id)
 }
 
 func (c chatLauncher) HibernateChatForUpdate(ctx context.Context, id domain.SessionID) (bool, error) {
@@ -1085,5 +1119,43 @@ func (r reviewPRRefresher) RefreshPR(ctx context.Context, workerID domain.Sessio
 		return errors.Errorf("%w: Orchestrator could not fetch %s from the provider; try again shortly", reviewcore.ErrInvalid, prURL)
 	default:
 		return err
+	}
+}
+
+// SetOrchestratorTurnEnded makes fn hear each orchestrator turn that ends, off the lifecycle lock.
+func (s *lifecycleStack) SetOrchestratorTurnEnded(fn func(domain.SessionRecord)) {
+	s.orchestratorTurnEnded.Store(&fn)
+}
+
+// workerTurnRecorder keeps each worker's latest turn for the V2 silent-stop check, and passes each
+// orchestrator turn that ends on to wake outcomes, which end the wake it ran.
+type workerTurnRecorder struct {
+	store                 *sqlite.Store
+	logger                *slog.Logger
+	orchestratorTurnEnded *atomic.Pointer[func(domain.SessionRecord)]
+}
+
+func (r workerTurnRecorder) TurnStarted(rec domain.SessionRecord, at time.Time) {
+	if rec.Kind != domain.KindWorker {
+		return
+	}
+	if err := r.store.RecordWorkerTurnStarted(context.Background(), rec.ID, at); err != nil {
+		r.logger.Warn("record worker turn start", "sessionID", rec.ID, "error", err)
+	}
+}
+
+func (r workerTurnRecorder) TurnEnded(rec domain.SessionRecord, at time.Time) {
+	if rec.Kind == domain.KindOrchestrator && r.orchestratorTurnEnded != nil {
+		// Run apart: the recorder is called under the lifecycle lock and must not block.
+		if fn := r.orchestratorTurnEnded.Load(); fn != nil {
+			go (*fn)(rec)
+		}
+		return
+	}
+	if rec.Kind != domain.KindWorker {
+		return
+	}
+	if err := r.store.RecordWorkerTurnEnded(context.Background(), rec.ID, at); err != nil {
+		r.logger.Warn("record worker turn end", "sessionID", rec.ID, "error", err)
 	}
 }

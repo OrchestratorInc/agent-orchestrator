@@ -3,13 +3,12 @@ package local
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"regexp"
 	"runtime"
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -60,7 +59,7 @@ func (p *Provider) Pair(ctx context.Context, addr, code string) (string, error) 
 	// The phone is on the network (it was just discovered there), so on macOS
 	// no route to it is the Local Network privacy block, not a missing route.
 	if runtime.GOOS == "darwin" && bytes.Contains(out, []byte("No route to host")) {
-		return "", fmt.Errorf("%w: %s", ports.ErrLocalNetworkBlocked, strings.TrimSpace(string(out)))
+		return "", errors.Errorf("%w: %s", ports.ErrLocalNetworkBlocked, strings.TrimSpace(string(out)))
 	}
 	said := strings.TrimSpace(string(out))
 	switch {
@@ -69,7 +68,7 @@ func (p *Provider) Pair(ctx context.Context, addr, code string) (string, error) 
 	case said != "":
 		// adb's exit status alone says nothing: keep what it printed (a wrong
 		// code, a dropped connection).
-		err = fmt.Errorf("%w: %s", err, said)
+		err = errors.Errorf("%w: %s", err, said)
 	}
 	return "", err
 }

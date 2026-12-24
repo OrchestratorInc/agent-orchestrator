@@ -6,13 +6,14 @@ import type { components } from "../../api/schema";
 import type { MessageKey } from "../i18n";
 import { apiClient } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
+import { stripAnsi } from "../lib/ansi";
 import { aoBridge } from "../lib/bridge";
 import { installerProgress } from "../lib/installer-progress";
 import type { OnboardingStep } from "../lib/onboarding-steps";
 import type { OnboardingAction } from "../lib/onboarding-telemetry-schema";
 import { apiErrorCode, finishOnboardingAction, installJobOutcome, startOnboardingAction } from "../lib/onboarding-telemetry";
 import { cn } from "../lib/utils";
-import type { SystemRequirement } from "./SystemRequirementsChecklist";
+import type { SystemRequirement } from "../hooks/useSystemRequirementsGate";
 import { Button } from "./ui/button";
 import {
 	Dialog,
@@ -340,12 +341,13 @@ export function InstallDependencyDialog({
 						{t("startup.quit")}
 					</Button>
 					<Button
+						loading={isCheckingAgain} loadingLabel={t("startup.checkingAgain")}
 						type="button"
 						variant="primary"
-						disabled={isCheckingAgain || install.running}
+						disabled={install.running}
 						onClick={() => void checkAgain()}
 					>
-						{isCheckingAgain ? t("startup.checkingAgain") : t("startup.checkAgain")}
+						{t("startup.checkAgain")}
 					</Button>
 				</div>
 			</DialogContent>
@@ -409,6 +411,7 @@ function InstallRow({
 	const running = starting || isActiveInstallJob(job);
 	const failed = job?.status === "failed";
 	const unsupported = job?.status === "unsupported";
+	const output = job?.output ? stripAnsi(job.output).trim() : "";
 	// Download attempts and retry backoff first; otherwise what is running on this machine (brew, sudo, npm…), in full.
 	const runningDetail =
 		installerProgress(job?.progress, t) ??
@@ -450,9 +453,9 @@ function InstallRow({
 			) : null}
 			{error ? <p className="text-caption text-error">{error}</p> : null}
 			{failed && job?.error ? <p className="text-caption text-error">{job.error}</p> : null}
-			{failed && job?.output ? (
+			{failed && output ? (
 				<pre className="max-h-daemon-failure-details-max overflow-auto rounded-md bg-[var(--color-bg-settings-input)] px-2 py-1.5 font-mono text-caption leading-relaxed text-settings-muted">
-					{job.output}
+					{output}
 				</pre>
 			) : null}
 		</>
@@ -487,6 +490,7 @@ export function InstallAction({
 	const running = isActiveInstallJob(job);
 	const failed = job?.status === "failed";
 	const unsupported = job?.status === "unsupported";
+	const output = job?.output ? stripAnsi(job.output).trim() : "";
 
 	if (!planChecked) {
 		return <p className="text-caption text-settings-muted">{t("startup.checkingInstallOptions")}</p>;
@@ -529,9 +533,9 @@ export function InstallAction({
 			{failed ? (
 				<>
 					{job?.error ? <p className="text-caption text-error">{job.error}</p> : null}
-					{job?.output ? (
+					{output ? (
 						<pre className="max-h-daemon-failure-details-max overflow-auto rounded-md border border-(--color-border-settings-input) bg-[var(--color-bg-settings-input)] px-2 py-1.5 font-mono text-caption leading-relaxed text-settings-muted">
-							{job.output}
+							{output}
 						</pre>
 					) : null}
 				</>

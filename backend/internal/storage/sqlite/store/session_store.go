@@ -106,6 +106,22 @@ func (s *Store) CreateAutomationSession(ctx context.Context, rec domain.SessionR
 	return created, fresh, err
 }
 
+// sessionWorkspaceLayout reads the project's kind in the inserting transaction,
+// so a session records the shape its project had when the row was written.
+func sessionWorkspaceLayout(ctx context.Context, q *gen.Queries, rec domain.SessionRecord) (domain.SessionWorkspaceLayout, error) {
+	if rec.ProjectID == "" {
+		return domain.SessionWorkspaceLayoutScratch, nil
+	}
+	project, err := q.GetProject(ctx, rec.ProjectID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", errors.Errorf("read project %s for session layout: %w", rec.ProjectID, err)
+	}
+	return domain.ProjectKind(project.Kind).WorkspaceLayout(), nil
+}
+
 func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec domain.SessionRecord) (domain.SessionRecord, bool, error) {
 	if rec.ClientRequestID != "" {
 		existing, found, err := s.getSessionByClientRequestID(ctx, q, rec.ClientRequestID)
@@ -120,19 +136,6 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return domain.SessionRecord{}, false, errors.Errorf("find session for automation run %s: %w", *rec.AutomationRunID, err)
-		}
-	}
-
-	if rec.BotRepoID != "" {
-		owner, err := q.GetBotRepoOwner(ctx, rec.BotRepoID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return domain.SessionRecord{}, false, errors.Errorf("create session with bot repo %s: %w", rec.BotRepoID, domain.ErrInvalidBotRepo)
-		}
-		if err != nil {
-			return domain.SessionRecord{}, false, errors.Errorf("create session with bot repo %s: %w", rec.BotRepoID, err)
-		}
-		if owner != rec.BotID {
-			return domain.SessionRecord{}, false, errors.Errorf("create session with bot repo %s: %w", rec.BotRepoID, domain.ErrBotRepoNotOwned)
 		}
 	}
 
@@ -166,6 +169,13 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 			break
 		}
 		num++
+	}
+	if rec.WorkspaceLayout == "" {
+		layout, err := sessionWorkspaceLayout(ctx, q, rec)
+		if err != nil {
+			return domain.SessionRecord{}, false, err
+		}
+		rec.WorkspaceLayout = layout
 	}
 	if err := q.InsertSession(ctx, recordToInsert(rec, num)); err != nil {
 		if rec.ClientRequestID != "" {
@@ -354,6 +364,10 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 		Effort:              rec.Metadata.Effort,
 		SessionPermissions:  string(rec.Metadata.Permissions),
 		RequestedOutput:     string(rec.RequestedOutput),
+		ArtifactDir:         rec.Metadata.ArtifactDir,
+		SessionOutputType:   string(normalizeSessionOutputType(rec.OutputType)),
+		Prompt:              rec.Metadata.Prompt,
+		BranchNaming:        rec.BranchNaming,
 		CreatedAt:           rec.CreatedAt,
 		UpdatedAt:           rec.UpdatedAt,
 		AutoInjectReview:    rec.AutoInjectReview,
@@ -362,6 +376,7 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 		ProvisionState:      rec.ProvisionState.WithDefault(),
 		ClientRequestID:     rec.ClientRequestID,
 		ClientRequestHash:   rec.ClientRequestHash,
+		StartedByUser:       boolInt(rec.StartedByUser),
 		ID:                  id,
 	})
 	if err != nil {
@@ -379,6 +394,10 @@ func (s *Store) DeleteTaskPreparation(ctx context.Context, id domain.SessionID) 
 		return false, errors.Errorf("begin delete task preparation %s: %w", id, err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Before the change log cleanup: clearing the chat fires the change trigger.
+	if err := clearTaskPreparationChat(ctx, tx, id); err != nil {
+		return false, errors.Errorf("delete task preparation %s chat: %w", id, err)
+	}
 	if _, err := tx.ExecContext(ctx, `
 DELETE FROM change_log
 WHERE session_id = ?
@@ -397,6 +416,39 @@ WHERE session_id = ?
 		return false, errors.Errorf("commit delete task preparation %s: %w", id, err)
 	}
 	return rows > 0, nil
+}
+
+// ClearTaskPreparationChat removes the conversation and provider identity an
+// early agent left on an unclaimed row.
+func (s *Store) ClearTaskPreparationChat(ctx context.Context, id domain.SessionID) error {
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer s.writeMu.Unlock()
+	tx, err := s.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return errors.Errorf("begin clear task preparation %s chat: %w", id, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := clearTaskPreparationChat(ctx, tx, id); err != nil {
+		return errors.Errorf("clear task preparation %s chat: %w", id, err)
+	}
+	return tx.Commit()
+}
+
+func clearTaskPreparationChat(ctx context.Context, tx *sql.Tx, id domain.SessionID) error {
+	if _, err := tx.ExecContext(ctx, `
+DELETE FROM conversations
+WHERE current_session_id = ?
+  AND scope = 'session'
+  AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND is_task_preparation = 1)`, id, id); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `
+UPDATE sessions
+SET provider_conversation_id = '', controller_generation = '', agent_session_id = '', browser_capability_verifier = ''
+WHERE id = ? AND is_task_preparation = 1`, id)
+	return err
 }
 
 // UpdateSession writes the general mutable state of an existing session. The
@@ -1291,6 +1343,42 @@ func (s *Store) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, er
 	return mapListAllSessionsRows(rows), nil
 }
 
+// ListLiveSessions returns every session that is not terminated, in ListAllSessions order.
+func (s *Store) ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	rows, err := s.qr.ListLiveSessions(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list live sessions: %w", err)
+	}
+	out := make([]domain.SessionRecord, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, rowToRecord(gen.GetSessionRow(r)))
+	}
+	return out, nil
+}
+
+// ListRunningHarnesses returns the harnesses of live sessions whose agent has not exited.
+func (s *Store) ListRunningHarnesses(ctx context.Context) ([]domain.AgentHarness, error) {
+	harnesses, err := s.qr.ListRunningHarnesses(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list running harnesses: %w", err)
+	}
+	return harnesses, nil
+}
+
+// HasClaimingSession reports whether any non-preparation session claims the install's first-session slot.
+func (s *Store) HasClaimingSession(ctx context.Context) (bool, error) {
+	var exists int
+	err := s.readDB.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM sessions WHERE is_task_preparation = 0 AND COALESCE(requested_output, '') NOT IN (?, ?))`,
+		string(domain.RequestedOutputLegacyOnboarding),
+		string(domain.RequestedOutputRoutine),
+	).Scan(&exists)
+	if err != nil {
+		return false, errors.Errorf("has claiming session: %w", err)
+	}
+	return exists != 0, nil
+}
+
 // ListPreviewSessions avoids allocating full session records four times a second.
 func (s *Store) ListPreviewSessions(ctx context.Context) ([]domain.PreviewSession, error) {
 	rows, err := s.qr.ListPreviewSessions(ctx)
@@ -1388,6 +1476,22 @@ func mapListAllSessionsRows(rows []gen.ListAllSessionsRow) []domain.SessionRecor
 	return out
 }
 
+func cloudOriginText(origin *domain.CloudOrigin) string {
+	if origin == nil {
+		return ""
+	}
+	text, _ := json.Marshal(origin)
+	return string(text)
+}
+
+func cloudOriginValue(text string) *domain.CloudOrigin {
+	var origin domain.CloudOrigin
+	if text == "" || json.Unmarshal([]byte(text), &origin) != nil {
+		return nil
+	}
+	return &origin
+}
+
 func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 	return domain.SessionRecord{
 		Revision:                  row.Revision,
@@ -1397,11 +1501,13 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		ClientRequestCommitted:    row.ClientRequestCommitted,
 		ProjectID:                 projectIDValue(row.ProjectID),
 		AutomationRunID:           row.AutomationRunID,
-		BotID:                     idValue(row.BotID),
-		BotRepoID:                 idValue(row.BotRepoID),
 		ParentSessionID:           idValue(row.ParentSessionID),
+		StartedByUser:             row.StartedByUser != 0,
+		CloudOrigin:               cloudOriginValue(row.CloudOrigin),
 		OwnerID:                   row.OwnerID,
 		OwnerName:                 row.OwnerName,
+		WorkspaceLayout:           domain.SessionWorkspaceLayout(row.WorkspaceLayout),
+		IdentityRevisionTold:      row.IdentityRevisionTold,
 		AutomationLaunchCompleted: row.AutomationLaunchCompleted,
 		IssueID:                   row.IssueID,
 		Kind:                      row.Kind,
@@ -1446,6 +1552,7 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 			LatestUserPrompt:                 row.LatestUserPrompt,
 			LatestUserPromptAt:               nullTimeToTime(row.LatestUserPromptAt),
 			LatestInteractionAt:              nullTimeToTime(row.LatestInteractionAt),
+			EngagedAt:                        nullTimeToTime(row.EngagedAt),
 			LatestAssistantUpdate:            row.LatestAssistantUpdate,
 			LatestAssistantUpdateAt:          nullTimeToTime(row.LatestAssistantUpdateAt),
 			ConversationCheckpointState:      row.ConversationCheckpointState,
@@ -1606,9 +1713,10 @@ func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams
 		ProvisionError:                   rec.ProvisionError,
 		IsTaskPreparation:                rec.IsTaskPreparation,
 		AutomationRunID:                  rec.AutomationRunID,
-		BotID:                            optionalID(rec.BotID),
-		BotRepoID:                        optionalID(rec.BotRepoID),
 		ParentSessionID:                  optionalID(rec.ParentSessionID),
+		StartedByUser:                    boolInt(rec.StartedByUser),
+		CloudOrigin:                      cloudOriginText(rec.CloudOrigin),
+		WorkspaceLayout:                  string(rec.WorkspaceLayout),
 		AutomationLaunchCompleted:        rec.AutomationLaunchCompleted,
 		ClientRequestID:                  rec.ClientRequestID,
 		ClientRequestHash:                rec.ClientRequestHash,

@@ -1,0 +1,212 @@
+package perplexity
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+const (
+	firstID  = "92a74ac6-347b-44eb-bba5-3f41ebc1a8c6"
+	secondID = "19cdaf87-9bb6-4518-a44c-a939e694ec64"
+)
+
+func fakePlugin(t *testing.T, known string) (*Plugin, string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "known-session"), []byte(known), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(fakeDirEnv, dir)
+	t.Setenv(homeEnv, t.TempDir())
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Plugin{resolvedBinary: executable}, dir
+}
+
+func calls(t *testing.T, dir string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "calls.log"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestVersionIdentity(t *testing.T) {
+	if parseVersion("perplexity 2026.12.23.1797984783+5211dfa\n") == "" {
+		t.Fatal("official version output was rejected")
+	}
+	for _, other := range []string{"", "perplexity", "perplexity-mcp 1.2.3", "perplexity version unknown"} {
+		if parseVersion(other) != "" {
+			t.Errorf("%q was accepted as the Perplexity CLI", other)
+		}
+	}
+}
+
+func TestLaunchCommand(t *testing.T) {
+	p, _ := fakePlugin(t, "")
+	cfg := ports.LaunchConfig{WorkspacePath: "/work", Prompt: "- fix\nthe bug", SystemPrompt: "You are a worker.", Config: ports.AgentConfig{Model: "pplx_asi_glm", Effort: "high"}}
+	argv, err := p.GetLaunchCommand(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"computer", "--device", "here", "--no-project", "--cwd", "/work", "--model", "pplx_asi_glm", "--effort", "high", "--prompt=/ao-standing-instructions - fix\nthe bug"}
+	if !slices.Equal(argv[1:], want) {
+		t.Fatalf("argv = %q, want %q", argv[1:], want)
+	}
+	cfg.DisallowedTools = []string{"Edit"}
+	if _, err := p.GetLaunchCommand(context.Background(), cfg); err == nil {
+		t.Fatal("a tool restriction Perplexity cannot enforce was accepted")
+	}
+}
+
+func TestStandingInstructionsSkill(t *testing.T) {
+	p, workspace := New(), t.TempDir()
+	path := filepath.Join(workspace, ".agents", "skills", instructionsSkill, "SKILL.md")
+	cfg := ports.WorkspaceHookConfig{WorkspacePath: workspace, SystemPrompt: "Role code PLUM42."}
+	if err := p.GetAgentHooks(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.HasPrefix(string(data), "---\nname: "+instructionsSkill+"\n") || !strings.Contains(string(data), "PLUM42") {
+		t.Fatalf("skill = %q, %v", data, err)
+	}
+	cfg.SystemPrompt = ""
+	if err := p.GetAgentHooks(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("old instructions survived a launch without any: %v", err)
+	}
+	if err := os.WriteFile(path, []byte("the user's own skill"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.SystemPrompt = "Role."
+	if err := p.GetAgentHooks(context.Background(), cfg); err == nil {
+		t.Fatal("a skill AO did not write was overwritten")
+	}
+}
+
+func writePanes(t *testing.T, records ...paneRecord) {
+	t.Helper()
+	dir := filepath.Join(os.Getenv(homeEnv), ".perplexity", "computer", "runtime", "prod")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for _, r := range records {
+		_, _ = fmt.Fprintf(&b, "{\"pane\":%q,\"folder\":%q,\"task\":%q}\n", r.Pane, r.Folder, r.Task)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "panes.jsonl"), []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNativeSessionComesFromThisLaunchOnly(t *testing.T) {
+	p, _ := fakePlugin(t, firstID)
+	workspace := t.TempDir()
+	ctx := context.Background()
+	resolve := func(session, launch string) string {
+		id, _, err := p.ResolveNativeSessionID(ctx, ports.NativeSessionResolveConfig{SessionID: domain.SessionID(session), LaunchID: launch})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	if id := resolve("app-1", "l1"); id != "" {
+		t.Fatalf("resolved %q before Perplexity recorded anything", id)
+	}
+	writePanes(t,
+		paneRecord{"custom:ao:app-1:l1", workspace, firstID},
+		paneRecord{"custom:ao:app-10:l9", workspace, secondID},
+		paneRecord{"tmux:%4", workspace, secondID},
+	)
+	if id := resolve("app-1", "l1"); id != firstID {
+		t.Fatalf("resolved %q, want this launch's session", id)
+	}
+	if id := resolve("app-1", "l2"); id != "" {
+		t.Fatalf("a new launch resolved the earlier session %q", id)
+	}
+
+	argv, ok, err := p.GetRestoreCommand(ctx, ports.RestoreConfig{Session: ports.SessionRef{ID: "app-1", WorkspacePath: workspace}})
+	if err != nil || !ok || !slices.Equal(argv[1:], []string{"computer", "--resume", firstID}) {
+		t.Fatalf("restore = %q, %v, %v", argv, ok, err)
+	}
+	if _, ok, err := p.GetRestoreCommand(ctx, ports.RestoreConfig{Session: ports.SessionRef{ID: "app-1", WorkspacePath: t.TempDir()}}); ok || err != nil {
+		t.Fatalf("restored a same-named session of another folder: %v, %v", ok, err)
+	}
+}
+
+func TestRestoreDistinguishesAMissingSessionFromAFailure(t *testing.T) {
+	p, _ := fakePlugin(t, firstID)
+	ref := ports.SessionRef{ID: "app-1", Metadata: map[string]string{ports.MetadataKeyAgentSessionID: secondID}}
+	if _, ok, err := p.GetRestoreCommand(context.Background(), ports.RestoreConfig{Session: ref}); ok || err != nil {
+		t.Fatalf("missing session: ok=%v err=%v, want a fresh launch", ok, err)
+	}
+	if _, ok, err := p.GetRestoreCommand(context.Background(), ports.RestoreConfig{Session: ref, Env: map[string]string{homeEnv: "offline"}}); ok || err == nil {
+		t.Fatalf("outage: ok=%v err=%v, want an error that keeps the history", ok, err)
+	}
+}
+
+func TestTerminateStopsTheNativeSession(t *testing.T) {
+	p, dir := fakePlugin(t, firstID)
+	stop := func(id string) error {
+		return p.TerminateNativeSession(context.Background(), ports.SessionRef{Metadata: map[string]string{ports.MetadataKeyAgentSessionID: id}})
+	}
+	if err := stop(firstID); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(calls(t, dir), "computer session stop "+firstID+" --yes --json") {
+		t.Fatalf("calls = %s", calls(t, dir))
+	}
+	if err := stop(secondID); err != nil {
+		t.Fatalf("a deleted session blocked the kill: %v", err)
+	}
+	t.Setenv(homeEnv, "refused")
+	if err := stop(firstID); err == nil {
+		t.Fatal("a refused stop was reported as success")
+	}
+	t.Setenv(homeEnv, "offline")
+	if err := stop(firstID); err != nil {
+		t.Fatalf("being offline blocked the kill: %v", err)
+	}
+	if err := StopSession(context.Background(), p.resolvedBinary, firstID, ""); err == nil {
+		t.Fatal("Chat was told an unreached session stopped")
+	}
+	p.resolvedBinary = filepath.Join(dir, "uninstalled")
+	if err := stop(firstID); err != nil {
+		t.Fatalf("an uninstalled CLI blocked the kill: %v", err)
+	}
+}
+
+func TestLaunchEnvironmentKeepsUserSwitches(t *testing.T) {
+	env := map[string]string{disableEnv: "telemetry,OPENER"}
+	New().AugmentRuntimeLaunchEnv(env, "", "app-1", "l1")
+	if env[paneEnv] != "ao:app-1:l1" || env[disableEnv] != "telemetry,OPENER,update-check" {
+		t.Fatalf("env = %v", env)
+	}
+}
+
+func TestAuthStatus(t *testing.T) {
+	p, _ := fakePlugin(t, "")
+	status, identity, _, err := p.AuthStatusWithDiagnostics(context.Background())
+	if err != nil || status != ports.AgentAuthStatusAuthorized || identity.Email != "dev@example.test" || identity.Plan != "pro" {
+		t.Fatalf("signed in: %v %+v %v", status, identity, err)
+	}
+	for home, want := range map[string]ports.AgentAuthStatus{"signed-out": ports.AgentAuthStatusUnauthorized, "offline": ports.AgentAuthStatusUnknown} {
+		t.Setenv(homeEnv, home)
+		if status, err := p.AuthStatus(context.Background()); err != nil || status != want {
+			t.Errorf("%s: %v, %v; want %v", home, status, err, want)
+		}
+	}
+}
