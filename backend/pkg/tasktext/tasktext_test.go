@@ -99,6 +99,15 @@ func TestSanitizeDescriptionStrict(t *testing.T) {
 		{`TOKEN="abc def; API_KEY=xyz`, `TOKEN=[redacted]`},
 		{`deploy --api-key "abc def; API_KEY=xyz`, `deploy --api-key [redacted]`},
 		{`curl -u "user:pa ss; API_KEY=xyz`, `curl -u [redacted]`},
+		{`curl -H "x-api-key: abc" host`, `curl -H "x-api-key: [redacted]`},
+		{`curl -H 'Private-Token: abc' host`, `curl -H 'Private-Token: [redacted]`},
+		{`curl -H "Cookie: session=abc" host`, `curl -H "Cookie: [redacted]`},
+		{`http host X-Auth-Token:abc`, `http host X-Auth-Token:[redacted]`},
+		{`curl -H Authorization:Bearer abc`, `curl -H Authorization:Bearer [redacted]`},
+		{`GITHUB_PAT=abc npm run dev`, `GITHUB_PAT=[redacted]`},
+		{`echo ghp_abc | gh auth login`, `echo [redacted]`},
+		{`wget "https://host/f?X-Amz-Signature=abc"`, `wget "https://host/f?X-Amz-Signature=[redacted]`},
+		{`Fix auth: run COMPAT=1 test:auth:unit on keycloak:26`, `Fix auth: run COMPAT=1 test:auth:unit on keycloak:26`},
 	} {
 		if got := SanitizeDescriptionStrict(tc.input); got != tc.want {
 			t.Errorf("got %q, want %q", got, tc.want)

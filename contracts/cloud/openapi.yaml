@@ -7158,6 +7158,7 @@ paths:
           maxLength: 256
     post:
       operationId: sessionStopBackgroundTask
+      x-ao-key-level: operate
       tags: [Sessions]
       description: >-
         Stop one background task the session's agent left running. Allowed to

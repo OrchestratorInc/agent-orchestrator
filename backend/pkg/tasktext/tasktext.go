@@ -16,9 +16,12 @@ const taskRedactedValuePattern = `(?:"[^"]*"|'[^']*'|[^\s;&|"']+)`
 // TOKEN= must not swallow the next line. Descriptions are already one line.
 var taskWindowsSetCredential = regexp.MustCompile(`(?i)(\bset[ \t]+")(` + taskRedactedNamePattern + `)[ \t]*=[ \t]*[^"\n]*(")`)
 var taskCredentialAssignment = regexp.MustCompile(`(?i)(--[a-z0-9_-]+|\b` + taskRedactedNamePattern + `)[ \t]*=[ \t]*(?:(?:Bearer|Basic|token)[ \t]+)?` + taskRedactedValuePattern)
-var taskAssignmentStart = regexp.MustCompile(`(?i)(?:--[a-z0-9_-]+|\b` + taskRedactedNamePattern + `)[ \t]*=[ \t]*`)
+var taskAssignmentStart = regexp.MustCompile(`(?i)(?:--[a-z0-9_-]+|\b(?:` + taskRedactedNamePattern + `|(?:[A-Z_][A-Z0-9_]*_)?PAT|[A-Z0-9_]*SIGNATURE))[ \t]*=[ \t]*`)
+var taskHeaderStart = regexp.MustCompile(`((?:-H|(?i:--header))[ \t=]*["']?)?((?i)[a-z0-9_-]*(?:key|token|secret|auth|cookie)[a-z0-9_-]*)["']?[ \t]*:[ \t]*`)
+var taskKnownSecret = regexp.MustCompile(`(?:gh[opsur]_|github_pat_|glpat-|xox[a-z]-|AKIA|\bsk-[A-Za-z0-9_-]{12})[A-Za-z0-9_-]`)
 var taskUnclosedFlagValue = regexp.MustCompile(`(?i)(--[a-z0-9_-]*(?:key|token|secret|password|passwd|pass|pwd|credential|authorization))([ \t]*=[ \t]*|[ \t]+)["']`)
 var taskUnclosedUserValue = regexp.MustCompile(`(?i)(?:^|\s)(?:-u|--user)([ \t]+|=)(?:"[^"]*:|'[^']*:)`)
+var hiddenHeaderValue = regexp.MustCompile(`^(?i:(?:Basic|Bearer|token) )?\[redacted\]`)
 var taskCredentialFlag = regexp.MustCompile(`(?i)(--[a-z0-9_-]*(?:key|token|secret|password|passwd|pass|pwd|credential)\b)([ \t]*=[ \t]*|[ \t]+)` + taskRedactedValuePattern)
 var taskBasicOrTokenCredential = regexp.MustCompile(`(?i)(\bAuthorization[ \t]*:[ \t]*(?:Basic|token)[ \t]+)[A-Za-z0-9._~+/=-]+`)
 var taskBearerCredential = regexp.MustCompile(`(?i)\bBearer[ \t]+[A-Za-z0-9._~+/=-]+`)
@@ -32,9 +35,9 @@ func SanitizeDescription(text string) string {
 }
 
 // SanitizeDescriptionStrict is SanitizeDescription for text that leaves the
-// machine. It also hides a credential the shared rules miss, inside a flag's
-// value or an unclosed quote. Quoting can hide where a secret ends, so any
-// quoting in the text drops everything after the first hidden value.
+// machine. It also hides from the first credential the shared rules miss, such
+// as a header or a value in an unclosed quote. Quoting can hide where a secret
+// ends, so any quoting drops everything after the first hidden value.
 func SanitizeDescriptionStrict(text string) string {
 	text = descriptionLine(text)
 	shown := redactTaskCredentials(text)
@@ -66,7 +69,25 @@ func missedCredential(text string) int {
 	if at := taskUnclosedUserValue.FindStringSubmatchIndex(text); at != nil {
 		first = min(first, at[3])
 	}
+	for _, at := range taskHeaderStart.FindAllStringSubmatchIndex(text, -1) {
+		if (at[2] >= 0 || headerName(text[at[4]:at[5]], text[at[5]:at[1]])) && !hiddenHeaderValue.MatchString(text[at[1]:]) {
+			first = min(first, at[1])
+		}
+	}
+	if at := taskKnownSecret.FindStringIndex(text); at != nil {
+		first = min(first, at[0])
+	}
 	return first
+}
+
+// headerName tells a header outside a -H flag from prose such as "Fix auth:
+// tests" and from an image tag or script such as keycloak:26 or test:auth:unit.
+func headerName(name, colon string) bool {
+	name = strings.ToLower(name)
+	if strings.HasPrefix(name, "x-") || name == "authorization" {
+		return true
+	}
+	return (strings.Contains(name, "-") || name == "cookie") && strings.HasSuffix(colon, " ")
 }
 
 func exemptTaskFlag(name string) bool {
