@@ -12,12 +12,16 @@ it("defaults to one ungrouped list of compact rows and sorts orchestrators by re
 
 it("restores the view choices after a renderer restart", async () => {
 	const { useSidebarViewStore } = await import("./sidebar-view-store");
+	useSidebarViewStore.getState().setSessionsOpen(false);
+	useSidebarViewStore.getState().setWorkersExpanded("atlas", true);
 	useSidebarViewStore.getState().setDensity("detailed");
 	useSidebarViewStore.getState().setOrchestratorDensity("compact");
 	useSidebarViewStore.getState().setOrchestratorSort("name");
 
 	vi.resetModules();
 	const restarted = (await import("./sidebar-view-store")).useSidebarViewStore.getState();
+	expect(restarted.sessionsOpen).toBe(false);
+	expect(restarted.expandedBots.has("atlas")).toBe(true);
 	expect(restarted.density).toBe("detailed");
 	expect(restarted.orchestratorDensity).toBe("compact");
 	expect(restarted.orchestratorSort).toBe("name");

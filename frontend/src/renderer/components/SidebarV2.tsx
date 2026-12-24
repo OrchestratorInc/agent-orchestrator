@@ -782,19 +782,22 @@ export const SidebarV2 = memo(function SidebarV2({
 	const activeListKey = selection.activeRemoteHostId && selection.activeRemoteSessionId
 		? sessionUiKey(selection.activeRemoteSessionId, selection.activeRemoteHostId)
 		: selection.activeSessionId;
-	const [expandedBots, setExpandedBots] = useState<ReadonlySet<string>>(() => new Set());
-	const toggleWorkers = useCallback((key: string) => {
-		setExpandedBots((current) => {
-			const next = new Set(current);
-			if (next.has(key)) next.delete(key);
-			else next.add(key);
-			return next;
-		});
-	}, []);
-	const activeOwner = activeListKey ? nestedOwners.get(activeListKey) : undefined;
+	const expandedBots = useSidebarViewStore((state) => state.expandedBots);
+	const setWorkersExpanded = useSidebarViewStore((state) => state.setWorkersExpanded);
+	const sessionsOpen = useSidebarViewStore((state) => state.sessionsOpen);
+	const setSessionsOpen = useSidebarViewStore((state) => state.setSessionsOpen);
+	const toggleWorkers = useLatestCallback((key: string) => setWorkersExpanded(key, !expandedBots.has(key)));
+	const lastSelection = useRef(activeListKey);
 	useEffect(() => {
-		if (activeOwner) setExpandedBots((current) => current.has(activeOwner) ? current : new Set(current).add(activeOwner));
-	}, [activeOwner, activeListKey]);
+		if (lastSelection.current === activeListKey) return;
+		if (activeListKey) {
+			const owner = nestedOwners.get(activeListKey);
+			if (owner) setWorkersExpanded(owner, true);
+			else if (listEntries.some((entry) => entry.key === activeListKey)) setSessionsOpen(true);
+			else return;
+		}
+		lastSelection.current = activeListKey;
+	}, [activeListKey, nestedOwners, listEntries, setWorkersExpanded, setSessionsOpen]);
 	useEffect(() => {
 		const visible: string[] = [];
 		const all: string[] = [];
@@ -807,13 +810,13 @@ export const SidebarV2 = memo(function SidebarV2({
 		}
 		const sessions = listEntries.map((entry) => entry.key);
 		const { setSessionOrder, clearSessionOrder } = useSidebarOrderStore.getState();
-		setSessionOrder(FLAT_SESSION_ORDER_KEY, visible.concat(sessions));
+		setSessionOrder(FLAT_SESSION_ORDER_KEY, sessionsOpen ? visible.concat(sessions) : visible);
 		setSessionOrder(FLAT_ATTENTION_ORDER_KEY, all.concat(sessions));
 		return () => {
 			clearSessionOrder(FLAT_SESSION_ORDER_KEY);
 			clearSessionOrder(FLAT_ATTENTION_ORDER_KEY);
 		};
-	}, [expandedBots, listedBots, listEntries, workersByProject]);
+	}, [expandedBots, listedBots, listEntries, sessionsOpen, workersByProject]);
 	const openListEntry = useLatestCallback((entry: SidebarListEntry) => {
 		recordManualWorkerOpen(entry.key);
 		if (entry.hostId) void remoteNavigate(sessionNavigateTarget(entry.routeProjectId, entry.session.id, entry.hostId));
@@ -1118,7 +1121,7 @@ export const SidebarV2 = memo(function SidebarV2({
 								</div>
 							) : null}
 							{!workspaceError ? (
-								<SectionBody open className="min-h-0 flex-initial">
+								<SectionBody open={sessionsOpen} className="min-h-0 flex-initial">
 									<SidebarSectionScroller
 										className={`${SECTION_SCROLLER_CLASS} min-h-0 flex-1`}
 										testId="sidebar-sessions-scroller"
@@ -1673,10 +1676,20 @@ function OrchestratorsSection({
 /** A section's header: its name at the rows' text inset, with its buttons at the row's right end. */
 const SECTION_HEADER_BUTTON_CLASS = `size-6! text-muted-foreground hover:text-foreground ${ROW_ACTION_BUTTON_CLASS}`;
 
-function SidebarSectionHeader({ label, children, ...props }: { label: string; children?: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
+function SidebarSectionHeader({ label, disclosure, children, ...props }: { label: string; disclosure?: { open: boolean; toggle: () => void }; children?: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
 	return (
 		<div className="flex h-9 shrink-0 items-center gap-0.5 pl-1.5 pr-1 text-sm font-medium text-foreground" {...props}>
-			<span className="min-w-0 flex-1 truncate">{label}</span>
+			{disclosure ? (
+				<Pressable
+					aria-expanded={disclosure.open}
+					className="flex h-full min-w-0 flex-1 items-center gap-1 rounded-sm focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+					onClick={disclosure.toggle}
+					type="button"
+				>
+					<span className="truncate">{label}</span>
+					<ChevronDown aria-hidden="true" className={cn("size-icon-xs shrink-0 text-muted-foreground", !disclosure.open && "-rotate-90")} />
+				</Pressable>
+			) : <span className="min-w-0 flex-1 truncate">{label}</span>}
 			{children}
 		</div>
 	);
@@ -1693,6 +1706,8 @@ function SessionsSectionHeader({
 	onMarkAllRead: () => void;
 }) {
 	const { t } = useTranslation();
+	const sessionsOpen = useSidebarViewStore((state) => state.sessionsOpen);
+	const setSessionsOpen = useSidebarViewStore((state) => state.setSessionsOpen);
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	const navigate = useNavigate();
 	const router = useRouter({ warn: false });
@@ -1709,7 +1724,11 @@ function SessionsSectionHeader({
 	// standalone agent is one session, so neither takes a new one.
 	const takesNewSession = (project: WorkspaceSummary) => !project.shared && !project.standaloneAgent;
 	return (
-		<SidebarSectionHeader data-sessions-header="" label={t("shell.standaloneSessions")}>
+		<SidebarSectionHeader
+			data-sessions-header=""
+			label={t("shell.standaloneSessions")}
+			disclosure={{ open: sessionsOpen, toggle: () => setSessionsOpen(!sessionsOpen) }}
+		>
 			{/* A new chat in the project last worked in (Projectless when there is
 			    none); the chat page's picker changes it before the first message. */}
 			<Tooltip>

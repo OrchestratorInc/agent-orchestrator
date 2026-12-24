@@ -409,7 +409,7 @@ beforeEach(() => {
 	useUiStore.setState({ openOrchestratorOnProjectClick: true });
 	useSessionReadStore.setState({ baseline: Date.now(), readAt: {} });
 	useSidebarOrderStore.setState({ projectOrder: [], pendingCreatedProjectIds: [], pinnedProjectIds: [], sessionOrders: {} });
-	useSidebarViewStore.setState({ density: "compact", orchestratorDensity: "detailed", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {}, pinnedOrchestratorIds: [] });
+	useSidebarViewStore.setState({ sessionsOpen: true, expandedBots: new Set<string>(), density: "compact", orchestratorDensity: "detailed", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {}, pinnedOrchestratorIds: [] });
 	for (const key of Object.keys(botLastMessages)) delete botLastMessages[key];
 	useSessionImportStore.setState({ importedCounts: {} });
 	dragEnds.clear();
@@ -553,9 +553,17 @@ describe("Sessions and orchestrators", () => {
 		expect(sessionIds(true)).toContain(worker.id);
 
 		expect(flatTitles()).toEqual(["Open baby"]);
+		const standalone = screen.getByRole("button", { name: "Standalone sessions" });
+		await user.click(standalone);
+		expect(standalone).toHaveAttribute("aria-expanded", "false");
+		expect(screen.queryByRole("button", { name: "Open baby" })).toBeNull();
+		expect(sessionIds(false)).toEqual([]);
+		expect(sessionIds(true)).toContain("adhoc-1");
 		const toggle = screen.getByRole("button", { name: /Workers · Nova/ });
 		await user.click(toggle);
 		expect(sessionIds(false)).toContain(worker.id);
+		expect(sessionIds(false)).not.toContain("adhoc-1");
+		await user.click(standalone);
 		const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
 		expect(screen.getByText("Standalone sessions")).toBeInTheDocument();
 		expect(within(section).getAllByRole("button", { name: "Archive worker" })).toHaveLength(2);

@@ -18,6 +18,9 @@ export const SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY = "ao.sidebar.pinned-orche
 const SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY = "ao.sidebar.notifications-height";
 export const SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY = "ao.sidebar.orchestrators-height";
 
+const EXPANDED_BOTS_KEY = "ao.sidebar.expanded-orchestrators";
+const SESSIONS_OPEN_KEY = "ao.sidebar.sessions-open";
+
 const DENSITY_VALUES: readonly SidebarDensity[] = ["compact", "detailed"];
 const ORCHESTRATOR_SORT_VALUES: readonly SidebarOrchestratorSort[] = ["recent", "name", "manual"];
 
@@ -99,6 +102,10 @@ export function recentOrchestratorProjectIds(
 }
 
 type SidebarViewState = {
+	expandedBots: ReadonlySet<string>;
+	setWorkersExpanded: (key: string, expanded: boolean) => void;
+	sessionsOpen: boolean;
+	setSessionsOpen: (open: boolean) => void;
 	density: SidebarDensity;
 	orchestratorDensity: SidebarDensity;
 	/**
@@ -144,6 +151,20 @@ function readHeight(key: string): number | null {
  * under ~/.ao).
  */
 export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
+	expandedBots: new Set(readStringSet(EXPANDED_BOTS_KEY)),
+	setWorkersExpanded: (key, expanded) => {
+		if (get().expandedBots.has(key) === expanded) return;
+		const expandedBots = new Set(get().expandedBots);
+		if (expanded) expandedBots.add(key);
+		else expandedBots.delete(key);
+		write(EXPANDED_BOTS_KEY, [...expandedBots]);
+		set({ expandedBots });
+	},
+	sessionsOpen: read(SESSIONS_OPEN_KEY) !== false,
+	setSessionsOpen: (sessionsOpen) => {
+		write(SESSIONS_OPEN_KEY, sessionsOpen);
+		set({ sessionsOpen });
+	},
 	density: readChoice(SIDEBAR_DENSITY_STORAGE_KEY, DENSITY_VALUES, "compact"),
 	orchestratorProjectIds: read(SIDEBAR_ORCHESTRATORS_STORAGE_KEY) === null ? null : readStringSet(SIDEBAR_ORCHESTRATORS_STORAGE_KEY),
 	orchestratorOrder: readStringSet(SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY),
