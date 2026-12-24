@@ -2017,7 +2017,7 @@ describe("useBrowserView", () => {
 			}
 		});
 
-		it("asks again after 1, 2, then every 5 seconds while a cloud session's worker is reconnecting", async () => {
+		it("asks again after 1, 2, then every 5 seconds while a cloud session's worker is reconnecting, and from 1 second the next time", async () => {
 			vi.useFakeTimers();
 			try {
 				const browser = setupBridge();
@@ -2032,6 +2032,15 @@ describe("useBrowserView", () => {
 					await act(() => vi.advanceTimersByTimeAsync(1));
 					expect(lookup).toHaveBeenCalledTimes(++asked);
 				}
+				lookup.mockResolvedValueOnce("");
+				await act(() => vi.advanceTimersByTimeAsync(5_000));
+				expect(lookup).toHaveBeenCalledTimes(++asked);
+				await act(() => vi.advanceTimersByTimeAsync(2_000));
+				expect(lookup).toHaveBeenCalledTimes(++asked);
+				await act(() => vi.advanceTimersByTimeAsync(999));
+				expect(lookup).toHaveBeenCalledTimes(asked);
+				await act(() => vi.advanceTimersByTimeAsync(1));
+				expect(lookup).toHaveBeenCalledTimes(++asked);
 				expect(browser.openTab).not.toHaveBeenCalled();
 				lookup.mockResolvedValue(agentUrl);
 				await act(() => vi.advanceTimersByTimeAsync(5_000));
