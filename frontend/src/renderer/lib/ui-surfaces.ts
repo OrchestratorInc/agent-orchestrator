@@ -27,6 +27,7 @@ export const UI_SURFACES = [
 	"inspector_subagents",
 	"inspector_background_tasks",
 	"inspector_pull_requests",
+	"inspector_session",
 	"cmdk",
 	"notifications_panel",
 	"archive_modal",

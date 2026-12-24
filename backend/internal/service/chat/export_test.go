@@ -23,13 +23,6 @@ func SetRenderMeasureTimeout(timeout time.Duration) (restore func()) {
 	return func() { renderMeasureTimeout = previous }
 }
 
-// HoldProviderSwitch takes the session's provider switch lock, as a switch in
-// progress does, and returns its release.
-func (s *Service) HoldProviderSwitch(id domain.SessionID) func() {
-	unlock, _ := s.tryLockProviderSwitch(id)
-	return unlock
-}
-
 // SettleEvents waits until the projector finished every provider event it
 // already took, including the work it does after a projection commits.
 func (c *Controller) SettleEvents(ctx context.Context) { c.flushDeltas(ctx) }
@@ -107,4 +100,9 @@ func (c *Controller) QueuedSwitchDeferred() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.queuedSwitchDeferred
+}
+
+// HoldProviderSwitch keeps a session's agent switches waiting until it is released.
+func (s *Service) HoldProviderSwitch(id domain.SessionID) (release func(), err error) {
+	return s.lockProviderSwitch(context.Background(), id)
 }

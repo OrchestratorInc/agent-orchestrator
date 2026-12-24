@@ -384,6 +384,7 @@ export function cloudSideChatBackend({ client, orgId, toMessage, storage, held =
 		}),
 		watch,
 		pollMs: (live) => live ? LIVE_POLL_MS : POLL_MS,
+		quietListPollMs: 30_000,
 		create: (sessionId, body) => attempt(async () => {
 			try {
 				const { sideChat } = await client.createSideChat(orgId, sessionId, {}, { idempotencyKey: body.idempotencyKey });

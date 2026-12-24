@@ -530,6 +530,13 @@ Orchestrator.inc sends structured events in a few broad categories:
   (`enabled` boolean and `source`: `notice_modal` or `settings`) when you
   choose in the one-time notice or change it in Settings. Never a session,
   project, or path
+- Whether the app shows Orchestrator V1 or V2: `orchestrator_mode` (`v1` or
+  `v2`) on the daily `ao.app.active` heartbeat when the daemon can read the
+  setting, and `ao.orchestrators.mode_changed` (`from` and `to`, each `v1` or
+  `v2`, and `source`) when you change it in Settings. `source` is `settings`
+  for turning V2 off, `intro_got_it` or `intro_dismissed` for keeping V2 from
+  its pop-up, and `intro_not_now` (`from` and `to` both `v1`) for turning it
+  on and answering Not now. Never a project, session, or path
 - Coarse geographic location (country, and where available region and city),
   derived by PostHog from the connection's IP address when it receives each
   event. Orchestrator.inc does not resolve or send precise coordinates, and does not store
@@ -624,7 +631,7 @@ session; an earlier start that failed also counts.
 | `ao.agents.missing` | Agent readiness reports zero installed agents | Once per desktop launch |
 | `ao.agents.install_clicked` | User starts an agent install from Settings | One event per accepted click |
 
-`ao.setup.checked` reports the desktop's startup system check: `git`, `tmux`,
+`ao.setup.checked` reports the desktop's startup system check: `git`,
 `gh` and, once the app has already asked GitHub, `gh_signed_in` (booleans),
 `agents_installed` and `agents_signed_in` (counts), and
 `agents_installed_ids` and `agents_signed_in_ids` (sorted, comma-joined agent
@@ -835,6 +842,9 @@ product telemetry opt-out discards pending associations before export.
   request arrived; `cli` covers any local client without a browser origin.
 - `kind` (`orchestrator` or `worker`) and `harness` of the included project
   session. Standalone message counts are excluded as noted above.
+- `orchestrator_mode` (`v1` or `v2`), on orchestrator sessions only: the
+  Orchestrator mode saved when the summary is sent, so a summary that spans a
+  mode switch counts under the newer mode.
 
 `ao.usage.browser_tool_switch` is one summary per project session and browser
 tool family, with `project_telemetry_id`, `session_telemetry_id`, `kind`,
@@ -1354,7 +1364,8 @@ above.
   (the transcript), `composer`, `new_chat`, `board`, `pr_tab`,
   `inspector_summary`, `inspector_reviews`, `inspector_browser`, `inspector_desktop`,
   `inspector_device`, `inspector_computer_use`, `inspector_files`, `inspector_artifacts`, `inspector_canvas`, `inspector_side_chat`,
-  `inspector_subagents`, `inspector_background_tasks`, `inspector_pull_requests`, `cmdk`,
+  `inspector_subagents`, `inspector_background_tasks`, `inspector_pull_requests`,
+  `inspector_session` (a worker's chat in its orchestrator's right sidebar), `cmdk`,
   `notifications_panel`, `archive_modal`,
   `model_picker`, `slash_menu`, `mention_menu`, `split_view`, `terminal`,
   `onboarding`, `toast`, or a settings page: `settings_general`,
@@ -1413,7 +1424,12 @@ above.
   `CHAT_EXCERPT_STALE`, `CHAT_SIDE_UNAVAILABLE`, `CHAT_SIDE_UNSUPPORTED`,
   `CHAT_SIDE_ANCHOR_UNAVAILABLE`, `CHAT_SIDE_INVALID_REQUEST`,
   `CHAT_SIDE_NOT_READY`, `CHAT_SIDE_RECREATE_REQUIRED`, `CHAT_SIDE_CLOSED`,
-  `CHAT_SIDE_IDEMPOTENCY_CONFLICT`). Any other code is dropped, and it is
+  `CHAT_SIDE_IDEMPOTENCY_CONFLICT`, `CHAT_GOAL_INVALID`, `CHAT_GOALS_UNSUPPORTED`,
+  `BOT_MENTIONS_V2_ONLY`,
+  `BOT_MENTION_NEEDS_MESSAGE_ID`, `BOT_MENTIONS_ORCHESTRATOR_ONLY`,
+  `TOO_MANY_BOT_MENTIONS`, `BOT_MENTION_SELF`, `BOT_REMOVED`, `BOT_PAUSED`,
+  `BOT_UNAVAILABLE`, `BOT_MENTIONS_UNSUPPORTED`, `BOT_MENTIONS_USER_ONLY`,
+  `BOT_MENTION_ATTACHMENTS`, `BOT_MENTION_UNSUPPORTED`). Any other code is dropped, and it is
   omitted when there is none or no pattern matches.
 - A failed agent switch shows in its own notice above the composer, not as a
   send error, and reports `composer_send_failed` with `AGENT_SWITCH_FAILED`
@@ -1983,7 +1999,7 @@ identifier, or error message is sent.
 
 When desktop product telemetry is enabled, Orchestrator.inc records how new
 users move through first-run onboarding, so we can see where they stop and
-why. The flow is: the startup dependency dialog (only when git, tmux or a
+why. The flow is: the startup dependency dialog (only when git or a
 coding agent is missing, before onboarding), Your tools (the GitHub CLI and
 coding agents), how agents finish their work (defaults for the projects added
 next, beside a preview of the orchestrator chat starting its workers), the
@@ -2015,7 +2031,7 @@ by step name alone.
 Three steps are conditional sub-steps, not stages every run passes through,
 so `step_index` is an order, not a dense funnel:
 
-- `dependencies` shows only when git, tmux or a coding agent is missing, and
+- `dependencies` shows only when git or a coding agent is missing, and
   before `started`. It counts only while onboarding has not been seen yet; the
   same dialog after onboarding (a tool removed months later) sends nothing.
 - `github_auth` shows inside Your tools, or in the clone dialog opened while
@@ -2030,7 +2046,7 @@ Every step is identified by `step` and its position in the flow,
 
 | `step_index` | `step` | What it is |
 | --- | --- | --- |
-| 0 | `dependencies` | The startup dialog for missing git, tmux or a coding agent |
+| 0 | `dependencies` | The startup dialog for missing git or a coding agent |
 | 1 | `welcome` | The welcome page (not sent since it was removed; older runs only) |
 | 2 | `sign_in` | The optional AO Cloud account page |
 | 3 | `tools` | Your tools: the GitHub CLI and coding agents |
@@ -2126,7 +2142,7 @@ install (`sample_rate` `1`); the daily caps above still apply.
   by action and reason alone. Its tags are `category` `onboarding`, `code`
   `<action>:<reason>`, `action`, `reason`, `target` and `flow` `onboarding`.
   `target` is what the action was for, from a fixed list in
-  `shared/onboarding-failures.ts` (`gh`, `tmux`, `claude-code`, `codex` and
+  `shared/onboarding-failures.ts` (`gh`, `claude-code`, `codex` and
   the other registry agents), or `other` for any id not on it. An
   `install_failed` issue also carries `cause`, the same closed-list value as
   PostHog's `failure_cause` (below), and an install issue that knows its
@@ -2160,7 +2176,7 @@ install (`sample_rate` `1`); the daily caps above still apply.
   in development builds only, so published builds send `first_run`). A replay
   is a separate run with its own step counts and is never counted as
   activation.
-- `missing` is a comma-separated list of `git`, `tmux`, `gh` (GitHub CLI not
+- `missing` is a comma-separated list of `git`, `gh` (GitHub CLI not
   installed), `gh_auth` (installed, signed out), `agent` (no coding agent
   installed) and `agent_auth` (installed, none signed in).
 - `agents_ready` is the number of coding agents ready to use; `gh_ready` is
@@ -2194,7 +2210,7 @@ install (`sample_rate` `1`); the daily caps above still apply.
   the change.
 - `action` is `dependency_install`, `gh_install`, `gh_sign_in`,
   `agent_install`, `agent_sign_in` or `cloud_sign_in`. `target` is the install target or agent id from AO's own
-  registry, such as `gh`, `tmux` or `claude-code`.
+  registry, such as `gh` or `claude-code`.
 - `outcome` on `action_finished` is `succeeded`, `failed`, `cancelled` (the
   person closed the login or moved on), `timed_out` (a login left open 15
   minutes), `handed_off` (the agent signs in outside AO, so its guide
@@ -2218,7 +2234,7 @@ install (`sample_rate` `1`); the daily caps above still apply.
   install (`InstallJob.method`): `homebrew`, `npm`, `pnpm`, `yarn`, `bun`,
   `winget`, `uv`, `pipx`, `official-installer` (the vendor's install script),
   `download`, `manual`, or `other` for a method this build does not know.
-  System targets (`gh`, `git`, `tmux`) report `homebrew` on macOS and none
+  System targets (`gh`, `git`) report `homebrew` on macOS and none
   on Windows, where theirs is always winget. An attempt that ends before its
   job does carries none: one that never started (`start_failed`,
   `request_failed`), one the daemon stopped answering for (`lost_contact`),
@@ -2942,6 +2958,7 @@ renamed event. Events not listed keep their names.
 | (new) | `ao.renderer.project_placement_shown`, `ao.renderer.project_placement_chosen`, `ao.renderer.project_placement_backed_out`, `ao.renderer.cloud_free_card_shown`, `ao.renderer.cloud_trial_started_from_free` (see "Orchestrator Cloud placement, free hour and plans") |
 | (new) | `ao.projects.click_target_changed` |
 | (new) | `ao.sessions.archive_on_merge_changed` |
+| (new) | `ao.orchestrators.mode_changed` |
 
 
 ## Questions or corrections

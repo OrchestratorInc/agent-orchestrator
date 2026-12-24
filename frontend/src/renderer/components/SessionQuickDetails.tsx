@@ -1,3 +1,4 @@
+import { useWorkerLabels } from "./WorkerLabelContext";
 import { useQuery } from "@tanstack/react-query";
 import { branchTopic, limitBoardPullRequests } from "@aoagents/product-ui";
 import { useReducedMotion } from "motion/react";
@@ -224,6 +225,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	botRoutines,
 }: SessionQuickDetailsProps) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const copyToClipboard = useCopyToClipboard();
 	const hostId = hostIdProp ?? session.hostId;
 	const uiSessionId = sessionUiKey(session.id, hostId);
@@ -443,7 +445,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					<DropdownMenu>
 						<DropdownMenuTrigger asChild>
 							<Button
-								aria-label={t("quickDetails.actions")}
+								aria-label={t(workerLabels ? "worker.actions" : "quickDetails.actions")}
 								className="shrink-0 text-muted-foreground transition-none before:inset-0 before:transition-none! hover:text-foreground"
 								data-testid="quick-details-actions-trigger"
 								size="icon-xs"
@@ -1340,6 +1342,7 @@ export function SessionQuickDetailsFloatingPanel({
 	children: ReactNode;
 }) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const cardRef = useRef<HTMLElement>(null);
 	const { animate, motionMode, transition } = useQuickDetailsMotion(sessionKey, isOpen, inspectorOpen);
 
@@ -1435,7 +1438,7 @@ export function SessionQuickDetailsFloatingPanel({
 			) : null}
 			<aside
 				aria-hidden={hidden}
-				aria-label={t("quickDetails.aria")}
+				aria-label={t(workerLabels ? "worker.details" : "quickDetails.aria")}
 				className={cn(
 					"board-scrollbar absolute z-[calc(var(--z-chrome)-1)] overflow-x-hidden overflow-y-auto border border-border bg-(--quick-details-fill) text-card-foreground shadow-md [--quick-details-fill:color-mix(in_oklch,var(--background)_45%,var(--card))]",
 					hidden && "invisible",
