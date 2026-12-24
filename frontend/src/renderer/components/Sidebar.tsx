@@ -3591,6 +3591,7 @@ const SessionRow = memo(function SessionRow({
 					animation={preview.animation}
 					className="w-[17rem] border-0 bg-transparent p-0"
 					collisionPadding={8}
+					hideWhenDetached
 					side="right"
 					sideOffset={12}
 					{...preview.contentProps}

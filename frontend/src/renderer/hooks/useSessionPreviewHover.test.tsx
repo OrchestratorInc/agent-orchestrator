@@ -173,4 +173,54 @@ describe("useSessionPreviewHover safe triangle", () => {
 		wait(200);
 		expect(screen.getByTestId("card-a")).toBeInTheDocument();
 	});
+
+	it("closes on scroll and opens again only after real pointer movement over a row", () => {
+		render(
+			<div data-testid="list">
+				<Row id="a" />
+				<Row id="b" />
+			</div>,
+		);
+		const rowA = screen.getByTestId("row-a");
+		const rowB = screen.getByTestId("row-b");
+		fireEvent.pointerEnter(rowA, { clientX: 100, clientY: 40 });
+		fireEvent.pointerMove(rowA, { clientX: 100, clientY: 40 });
+		wait(200);
+		expect(screen.getByTestId("card-a")).toBeInTheDocument();
+
+		fireEvent.scroll(screen.getByTestId("list"));
+		expect(screen.queryByTestId("card-a")).not.toBeInTheDocument();
+
+		// Row b slides under the still pointer: no preview, even once the scroll settles.
+		fireEvent.pointerLeave(rowA, { clientX: 100, clientY: 40, relatedTarget: rowB });
+		fireEvent.pointerEnter(rowB, { clientX: 100, clientY: 40 });
+		wait(1000);
+		fireEvent.pointerMove(rowB, { clientX: 100, clientY: 40 });
+		wait(1000);
+		expect(screen.queryByTestId("card-a")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("card-b")).not.toBeInTheDocument();
+
+		fireEvent.pointerMove(rowB, { clientX: 102, clientY: 41 });
+		wait(200);
+		expect(screen.getByTestId("card-b")).toBeInTheDocument();
+		expect(screen.queryByTestId("card-a")).not.toBeInTheDocument();
+	});
+
+	it("keeps the card when an unrelated pane scrolls", () => {
+		render(
+			<>
+				<div data-testid="list">
+					<Row id="a" />
+				</div>
+				<div data-testid="chat" />
+			</>,
+		);
+		const rowA = screen.getByTestId("row-a");
+		fireEvent.pointerEnter(rowA, { clientX: 100, clientY: 40 });
+		fireEvent.pointerMove(rowA, { clientX: 100, clientY: 40 });
+		wait(200);
+		fireEvent.scroll(screen.getByTestId("chat"));
+		wait(1000);
+		expect(screen.getByTestId("card-a")).toBeInTheDocument();
+	});
 });

@@ -6,8 +6,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent, typ
 const OPEN_DELAY_MS = 140;
 const WARM_OPEN_DELAY_MS = 50;
 // For COOL_DOWN_MS after the last preview closes, re-entering a row uses the
-// shorter warm delay and scrolling under a still pointer keeps previewing.
+// shorter warm delay.
 const COOL_DOWN_MS = 300;
+// A list counts as scrolling until this long after its last scroll event.
+const SCROLL_SETTLE_MS = 150;
 // Time to cross the gap from the row to its card (or back) without closing it.
 const LEAVE_GRACE_MS = 60;
 // How long the pointer may sit in the safe triangle without getting closer to
@@ -182,14 +184,22 @@ function claimFromRadix(event: PointerEvent) {
 	event.preventDefault();
 }
 
-// Rows resolve under a still pointer while the list scrolls: the browser only
-// sends pointerenter once the mouse moves, so the scroll handler looks up the
-// row under the last pointer position itself.
-type RowController = { request: (immediate?: boolean) => boolean; leave: () => void };
+type RowController = { request: (immediate?: boolean, fromPointer?: boolean) => boolean; leave: () => void };
 const rowControllers = new WeakMap<Element, RowController>();
 let hoveredRow: Element | undefined;
 let lastPointer: { x: number; y: number } | undefined;
+let lastPointerTarget: Node | undefined;
 let listening = false;
+
+// Rows sliding under a still pointer while a list scrolls are not hovered:
+// pointer previews stay shut until the scroll settles and the pointer moves.
+let scrolling = false;
+let awaitingPointerMove = false;
+let scrollSettleTimer: ReturnType<typeof setTimeout> | undefined;
+
+function pointerPreviewBlocked() {
+	return scrolling || awaitingPointerMove;
+}
 
 function listenForScroll() {
 	if (listening || typeof window === "undefined") return;
@@ -197,28 +207,37 @@ function listenForScroll() {
 	window.addEventListener(
 		"pointermove",
 		(event) => {
+			const moved = !lastPointer || lastPointer.x !== event.clientX || lastPointer.y !== event.clientY;
 			lastPointer = { x: event.clientX, y: event.clientY };
-			if (event.pointerType !== "touch") syncLitFromTarget(event.target);
-			if (aim && event.pointerType !== "touch") moveAim(lastPointer);
+			if (event.pointerType === "touch") return;
+			lastPointerTarget = event.target instanceof Node ? event.target : undefined;
+			syncLitFromTarget(event.target);
+			if (aim) moveAim(lastPointer);
+			if (!awaitingPointerMove || scrolling || !moved) return;
+			awaitingPointerMove = false;
+			const row = event.target instanceof Element ? event.target.closest("[data-session-preview-row]") : null;
+			if (!row) return;
+			hoveredRow = row;
+			rowControllers.get(row)?.request(false, true);
 		},
 		{ capture: true, passive: true },
 	);
 	window.addEventListener(
 		"scroll",
 		(event) => {
-			if (!lastPointer || dragSuppressed || !(warm || activeHide)) return;
 			const scroller = event.target;
-			if (!(scroller instanceof Element)) return;
-			const under = document.elementFromPoint(lastPointer.x, lastPointer.y);
-			// Only the scrolled list decides; a pointer resting on the card stays put.
-			if (!under || !scroller.contains(under)) return;
-			syncLitFromTarget(under);
-			if (aim) return;
-			const row = under.closest("[data-session-preview-row]") ?? undefined;
-			if (row === hoveredRow) return;
-			if (hoveredRow) rowControllers.get(hoveredRow)?.leave();
-			hoveredRow = row;
-			if (row) rowControllers.get(row)?.request();
+			if (!(scroller instanceof Element) || scroller.closest("[data-session-preview-card]")) return;
+			const holdsCard = Boolean(activePreviewRow && scroller.contains(activePreviewRow));
+			if (!holdsCard && !(lastPointerTarget && scroller.contains(lastPointerTarget))) return;
+			scrolling = true;
+			awaitingPointerMove = true;
+			clearTimeout(scrollSettleTimer);
+			scrollSettleTimer = setTimeout(() => {
+				scrolling = false;
+			}, SCROLL_SETTLE_MS);
+			if (!holdsCard) return;
+			endAim();
+			activeHide?.();
 		},
 		{ capture: true, passive: true },
 	);
@@ -232,7 +251,11 @@ export function resetSessionPreviewWarmth() {
 	setActivePreviewRow(undefined);
 	pointerOverOtherNavRow = false;
 	hoveredRow = undefined;
+	lastPointerTarget = undefined;
 	dragSuppressed = false;
+	clearTimeout(scrollSettleTimer);
+	scrolling = false;
+	awaitingPointerMove = false;
 	endAim();
 }
 
@@ -300,17 +323,20 @@ export function useSessionPreviewHover(suppressed: boolean) {
 		[hide],
 	);
 
-	const request = useCallback((immediate = false): boolean => {
+	const request = useCallback((immediate = false, fromPointer = false): boolean => {
 		clearTimeout(leaveTimerRef.current);
 		clearTimeout(openTimerRef.current);
 		if (aim?.owner === hide) endAim();
 		if (dragSuppressed || suppressedRef.current || clickSuppressedRef.current || openRef.current) return false;
+		if (fromPointer && pointerPreviewBlocked()) return false;
 		if (immediate) {
 			show("none");
 			return true;
 		}
 		const delay = warm || activeHide ? WARM_OPEN_DELAY_MS : OPEN_DELAY_MS;
-		openTimerRef.current = setTimeout(() => show("none"), delay);
+		openTimerRef.current = setTimeout(() => {
+			if (!fromPointer || !pointerPreviewBlocked()) show("none");
+		}, delay);
 		return true;
 	}, [hide, show]);
 
@@ -342,7 +368,7 @@ export function useSessionPreviewHover(suppressed: boolean) {
 				endAim();
 				const next = hoveredRow ? rowControllers.get(hoveredRow) : undefined;
 				// Another row under the pointer takes over at once after aim release.
-				if (!next || next.request === request || !next.request(true)) leave();
+				if (!next || next.request === request || !next.request(true, true)) leave();
 			};
 			aim = {
 				owner: hide,
@@ -429,7 +455,7 @@ export function useSessionPreviewHover(suppressed: boolean) {
 				if (event.pointerType === "touch") return;
 				// Crossed on the way to another row's card: that card keeps the pointer.
 				if (aim && aim.owner !== hide) return;
-				request();
+				request(false, true);
 			},
 			onPointerLeave: (event: PointerEvent) => {
 				claimFromRadix(event);
