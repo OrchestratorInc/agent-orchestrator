@@ -71,6 +71,15 @@ type Manager interface {
 	// Remove unregisters a project, stopping its sessions and reclaiming
 	// managed workspaces.
 	Remove(ctx context.Context, id domain.ProjectID) (RemoveResult, error)
+	// ListRepos, AddRepo, UpdateRepo and RemoveRepo manage the repos of a
+	// project in either Orchestrator mode.
+	ListRepos(ctx context.Context, id domain.ProjectID) ([]WorkspaceRepo, error)
+	AddRepo(ctx context.Context, id domain.ProjectID, in AddRepoInput) (Project, error)
+	UpdateRepo(ctx context.Context, id domain.ProjectID, name string, in UpdateRepoInput) (Project, error)
+	RemoveRepo(ctx context.Context, id domain.ProjectID, name string) (Project, error)
+	// SetBot edits a project's V2 identity: name, color, objective and
+	// whether the user has seen the "Name your bot" card.
+	SetIdentity(ctx context.Context, id domain.ProjectID, in SetIdentityInput) (Project, error)
 }
 
 // SessionTeardowner is the narrow session-service surface project removal
@@ -96,6 +105,10 @@ type Service struct {
 	preferredAgent func(context.Context) domain.AgentHarness
 	logger         *slog.Logger
 	githubRepos    ports.GitHubRepositoryResolver
+	dataDir        string
+	projectFiles   FilesWriter
+	supportsChat   func(domain.AgentHarness) bool
+	mode           func(context.Context) (domain.OrchestratorMode, error)
 	// addMu serialises the whole body of Add. Workspace registration performs
 	// filesystem mutations (git init, .gitignore writes, commits) that are not
 	// covered by the store's own writeMu, so path/id conflict checks plus the
@@ -132,6 +145,18 @@ type Deps struct {
 	// GitHubRepos resolves a github.com origin to its current owner/name so
 	// Get can report CanonicalRepo after a rename. Left nil, it is omitted.
 	GitHubRepos ports.GitHubRepositoryResolver
+	// DataDir is where Orchestrator creates the roots it owns
+	// (<DataDir>/projects/<id>). Left empty, owned roots cannot be made.
+	DataDir string
+	// ProjectFiles rewrites REPOS.md and OBJECTIVE.md in a project's live
+	// orchestrator folders. Left nil, only the owned root's copy is written.
+	ProjectFiles FilesWriter
+	// SupportsChat reports whether an agent has a Chat driver, so a project
+	// whose orchestrator agent has none is not shown as an Orchestrator V2
+	// orchestrator. Left nil, every agent counts as supported.
+	SupportsChat func(domain.AgentHarness) bool
+	// OrchestratorMode is the V1/V2 setting; left nil, it is V1.
+	OrchestratorMode func(context.Context) (domain.OrchestratorMode, error)
 }
 
 // New returns a project service backed by the given durable store.
@@ -155,6 +180,10 @@ func NewWithDeps(d Deps) *Service {
 		preferredAgent: d.PreferredAgent,
 		logger:         d.Logger,
 		githubRepos:    d.GitHubRepos,
+		dataDir:        d.DataDir,
+		supportsChat:   d.SupportsChat,
+		projectFiles:   d.ProjectFiles,
+		mode:           d.OrchestratorMode,
 	}
 	if s.clock == nil {
 		s.clock = time.Now
@@ -172,6 +201,8 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 		return nil, apierr.Internal("PROJECTS_LIST_FAILED", "Failed to load projects")
 	}
 	out := make([]Summary, 0, len(projects))
+	views := m.identities(projects)
+	renames, _ := m.store.ListRepositoryRenames(ctx)
 	for _, row := range projects {
 		folderMissing := false
 		exists, err := folderExists(row.Path)
@@ -180,6 +211,7 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 		} else {
 			folderMissing = !exists
 		}
+		key := summaryRepoKey(row)
 		out = append(out, Summary{
 			ID:                domain.ProjectID(row.ID),
 			Name:              projectDisplayName(row),
@@ -188,12 +220,27 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 			SessionPrefix:     resolveSessionPrefix(row),
 			OrchestratorAgent: row.Config.Orchestrator.Harness,
 			FolderMissing:     folderMissing,
+			Repo:              domain.CloneURL(row.RepoOriginURL),
+			RepoKey:           key,
+			CurrentRepoKey:    domain.CurrentRepoKey(key, renames),
+			IntakeMovePending: row.Config.TrackerIntake.MoveHostID != "" && !row.Config.TrackerIntake.Enabled,
+			RootManaged:       row.RootManaged,
 		})
+		if view, ok := views[row.ID]; ok {
+			out[len(out)-1].Identity = &view
+		}
 		if pauser, ok := m.sessions.(autoSpawnPauser); ok {
 			out[len(out)-1].AutoSpawnPauses = pauser.AutoSpawnPauses(ctx, row)
 		}
 	}
 	return out, nil
+}
+
+func summaryRepoKey(row domain.ProjectRecord) string {
+	if row.Kind.WithDefault() != domain.ProjectKindSingleRepo || row.RepoOriginURL == "" {
+		return ""
+	}
+	return domain.TransferRepoKey(row.RepoOriginURL)
 }
 
 // Get returns one active project by id.
@@ -216,8 +263,13 @@ func (m *Service) Get(ctx context.Context, id domain.ProjectID) (GetResult, erro
 		}
 		p.WorkspaceRepos = workspaceReposFromRecords(row.Path, repos)
 	}
+	if projects, err := m.store.ListProjects(ctx); err == nil {
+		if view, ok := m.identities(projects)[row.ID]; ok {
+			p.Identity = &view
+		}
+	}
 	canonical := m.canonicalGitHubRepo(ctx, p.Repo)
-	p.CanonicalRepo, p.CanonicalOwnerAvatarURL = canonical.FullName, canonical.OwnerAvatarURL
+	p.CanonicalRepo, p.CanonicalRepoID, p.CanonicalOwnerAvatarURL = canonical.FullName, canonical.ID, canonical.OwnerAvatarURL
 	return GetResult{Status: "ok", Project: &p}, nil
 }
 
@@ -275,6 +327,9 @@ func (m *Service) canonicalGitHubRepo(ctx context.Context, origin string) ports.
 // check and the store write — two concurrent calls for the same path would both
 // pass FindProjectByPath and then race on those mutations.
 func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
+	if strings.TrimSpace(in.Path) == "" && (in.Name != nil || in.Repos != nil) {
+		return m.addOwned(ctx, in)
+	}
 	path, err := normalizePath(in.Path)
 	if err != nil {
 		return Project{}, err
@@ -302,7 +357,13 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 	allProjectsBefore, countErr := m.store.CountProjectsIncludingArchived(ctx)
 	prior := priorProjects{none: countErr == nil && allProjectsBefore == 0, known: countErr == nil}
 
-	name := string(id)
+	// Show the folder as the user named it ("Q3 plan (v2)", "日本語"), not the
+	// slug its id is made from; runs of whitespace (a tab, trailing spaces)
+	// become one space. A name with nothing left falls back to the id.
+	name := folderDisplayName(path)
+	if name == "" {
+		name = string(id)
+	}
 	if in.Name != nil {
 		name = strings.TrimSpace(*in.Name)
 		if utf8.RuneCountInString(name) > maxDisplayNameLen {
@@ -374,6 +435,19 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 		}
 		projectConfig = *in.Config
 	}
+	if err := m.routineIDsFree(ctx, string(id), projectConfig.Routines); err != nil {
+		return Project{}, err
+	}
+	// A name given to the project's orchestrator is unique, as SetIdentity
+	// keeps it. Without one the orchestrator goes by the project's name, which
+	// V1 has never kept unique, so that is left alone.
+	if projectConfig.Identity != nil {
+		if name := strings.TrimSpace(projectConfig.Identity.Name); name != "" {
+			if err := orchestratorNameTaken(activeProjects, string(id), name); err != nil {
+				return Project{}, err
+			}
+		}
+	}
 	// Two project IDs that share their first 12 characters (orch-setup-test,
 	// orch-setup-test2) would otherwise display the same derived prefix. Only a
 	// new project is given an explicit prefix, so existing projects keep the
@@ -415,7 +489,7 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 			row.Config.FillRoleAgents(m.PreferredAgent(ctx))
 		}
 		if err := m.store.UpsertWorkspaceProject(ctx, row, repos); err != nil {
-			return Project{}, apierr.Internal("PROJECT_ADD_FAILED", "Failed to register workspace project")
+			return Project{}, configWriteError(err, "PROJECT_ADD_FAILED", "Failed to register workspace project")
 		}
 		if in.ClonePreparationID != "" {
 			removeClonePreparationMarker(path)
@@ -468,7 +542,7 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 		row.Config.FillRoleAgents(m.PreferredAgent(ctx))
 	}
 	if err := m.store.UpsertProject(ctx, row); err != nil {
-		return Project{}, apierr.Internal("PROJECT_ADD_FAILED", "Failed to register project")
+		return Project{}, configWriteError(err, "PROJECT_ADD_FAILED", "Failed to register project")
 	}
 	if in.ClonePreparationID != "" {
 		removeClonePreparationMarker(path)
@@ -895,9 +969,18 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if err := in.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
+	// Routine runs are kept by routine id, so the same locked check as SetConfig.
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
+	if err := m.routineIDsFree(ctx, string(id), in.Config.Routines); err != nil {
+		return Project{}, err
+	}
+	if err := m.refuseAgentAccessChange(ctx, string(id), in.Config); err != nil {
+		return Project{}, err
+	}
 	updated, err := m.store.UpdateProjectSettings(ctx, string(id), inDisplayName, in.Config)
 	if err != nil {
-		return Project{}, apierr.Internal("PROJECT_SETTINGS_UPDATE_FAILED", "Failed to update project settings")
+		return Project{}, configWriteError(err, "PROJECT_SETTINGS_UPDATE_FAILED", "Failed to update project settings")
 	}
 	if !updated {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
@@ -911,6 +994,7 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if !ok || !row.ArchivedAt.IsZero() {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
+	m.refreshProjectFiles(ctx, row)
 	return m.projectFromRow(ctx, row), nil
 }
 
@@ -938,11 +1022,56 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if err := in.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
-	row.Config = in.Config
-	if err := m.store.UpsertProject(ctx, row); err != nil {
-		return Project{}, apierr.Internal("PROJECT_CONFIG_UPDATE_FAILED", "Failed to update project config")
+	// Routine runs are kept by routine id, so an id may belong to one project only; addMu keeps two saves from both passing.
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
+	if err := m.routineIDsFree(ctx, row.ID, in.Config.Routines); err != nil {
+		return Project{}, err
 	}
-	return m.projectFromRow(ctx, row), nil
+	if err := m.refuseAgentAccessChange(ctx, row.ID, in.Config); err != nil {
+		return Project{}, err
+	}
+	updated, err := m.store.ReplaceProjectConfigAt(ctx, row.ID, in.BaseRevision, in.Config)
+	if errors.Is(err, domain.ErrProjectConfigChanged) {
+		return Project{}, apierr.Conflict("PROJECT_CONFIG_CHANGED", "The config changed since it was read; read it again and retry", nil)
+	}
+	if err != nil {
+		return Project{}, configWriteError(err, "PROJECT_CONFIG_UPDATE_FAILED", "Failed to update project config")
+	}
+	if !updated {
+		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+	}
+	fresh, ok, err := m.store.GetProject(ctx, row.ID)
+	if err != nil || !ok {
+		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+	}
+	m.refreshProjectFiles(ctx, fresh)
+	return m.projectFromRow(ctx, fresh), nil
+}
+
+func (m *Service) routineIDsFree(ctx context.Context, id string, routines []domain.OrchestratorRoutine) error {
+	if len(routines) == 0 {
+		return nil
+	}
+	projects, err := m.store.ListProjects(ctx)
+	if err != nil {
+		return apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load projects")
+	}
+	taken := map[string]string{}
+	for _, other := range projects {
+		if other.ID == id || !other.ArchivedAt.IsZero() {
+			continue
+		}
+		for _, r := range other.Config.Routines {
+			taken[r.ID] = other.ID
+		}
+	}
+	for _, r := range routines {
+		if owner, ok := taken[r.ID]; ok {
+			return apierr.Invalid("INVALID_PROJECT_CONFIG", fmt.Sprintf("routine id %s is already used by %s; give this routine a new id", r.ID, owner), nil)
+		}
+	}
+	return nil
 }
 
 func validateScratchProjectConfig(cfg domain.ProjectConfig) error {
@@ -1053,8 +1182,10 @@ func (m *Service) projectFromRow(ctx context.Context, row domain.ProjectRecord) 
 		DefaultBranch: defaultBranch,
 		Agent:         string(m.defaultHarness),
 		FolderMissing: folderMissing,
+		RootManaged:   row.RootManaged,
 	}
 	p.Config = projectConfigPtr(row.Config)
+	p.ConfigRevision = row.ConfigRevision
 	return p
 }
 
@@ -1066,6 +1197,22 @@ func projectConfigPtr(projectConfig domain.ProjectConfig) *domain.ProjectConfig 
 	return &cfg
 }
 
+// folderDisplayName is the last element of path with each run of whitespace
+// (including control characters) made one space, as a project's default name.
+func folderDisplayName(path string) string {
+	base := filepath.Base(path)
+	if base == "." || base == string(filepath.Separator) {
+		return ""
+	}
+	base = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, base)
+	return strings.Join(strings.Fields(base), " ")
+}
+
 func projectDisplayName(row domain.ProjectRecord) string {
 	if strings.TrimSpace(row.DisplayName) != "" {
 		return row.DisplayName
@@ -1074,7 +1221,11 @@ func projectDisplayName(row domain.ProjectRecord) string {
 }
 
 func normalizePath(raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
+	// Keep a path that names an existing entry as given, since a folder's name
+	// may start or end with whitespace; trim only one that does not.
+	if _, err := os.Lstat(raw); err != nil || strings.TrimSpace(raw) == "" {
+		raw = strings.TrimSpace(raw)
+	}
 	if raw == "" {
 		return "", apierr.Invalid("PATH_REQUIRED", "Repository path is required", nil)
 	}
@@ -1220,7 +1371,8 @@ func isGitRepo(path string) bool {
 	if err != nil {
 		return false
 	}
-	top := normalizeGitReportedPath(path, strings.TrimSpace(string(out)))
+	// Trim only git's one "\n": a folder name may end in whitespace.
+	top := normalizeGitReportedPath(path, strings.TrimSuffix(string(out), "\n"))
 	return samePath(top, comparablePath(path))
 }
 
@@ -1374,11 +1526,12 @@ func (m *Service) ForgetPermissions(ctx context.Context, id domain.ProjectID) (P
 func (m *Service) storePermissions(ctx context.Context, id domain.ProjectID, permissions domain.PermissionMode) (Project, error) {
 	row, ok, err := m.store.SetProjectPermissions(ctx, string(id), permissions)
 	if err != nil {
-		return Project{}, apierr.Internal("PROJECT_PERMISSIONS_UPDATE_FAILED", "Failed to update project permissions")
+		return Project{}, configWriteError(err, "PROJECT_PERMISSIONS_UPDATE_FAILED", "Failed to update project permissions")
 	}
 	if !ok {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
+	m.refreshProjectFiles(ctx, row)
 	return m.projectFromRow(ctx, row), nil
 }
 
@@ -1404,10 +1557,35 @@ func (m *Service) SetInstructions(ctx context.Context, id domain.ProjectID, in S
 	}
 	row, ok, err := m.store.SetProjectInstructions(ctx, string(id), normalize(in.AgentRules), normalize(in.OrchestratorRules))
 	if err != nil {
-		return Project{}, apierr.Internal("PROJECT_INSTRUCTIONS_UPDATE_FAILED", "Failed to update project instructions")
+		return Project{}, configWriteError(err, "PROJECT_INSTRUCTIONS_UPDATE_FAILED", "Failed to update project instructions")
 	}
 	if !ok {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
+	m.refreshProjectFiles(ctx, row)
 	return m.projectFromRow(ctx, row), nil
+}
+
+// TrackerIntake returns a project's issue intake settings.
+func (m *Service) TrackerIntake(ctx context.Context, id domain.ProjectID) (domain.TrackerIntakeConfig, error) {
+	got, err := m.Get(ctx, id)
+	if err != nil || got.Project.Config == nil {
+		return domain.TrackerIntakeConfig{}, err
+	}
+	return got.Project.Config.TrackerIntake, nil
+}
+
+// SetTrackerIntake replaces a project's issue intake settings and keeps its other settings.
+func (m *Service) SetTrackerIntake(ctx context.Context, id domain.ProjectID, intake domain.TrackerIntakeConfig) error {
+	got, err := m.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	var cfg domain.ProjectConfig
+	if got.Project.Config != nil {
+		cfg = *got.Project.Config
+	}
+	cfg.TrackerIntake = intake
+	_, err = m.UpdateSettings(ctx, id, UpdateSettingsInput{DisplayName: got.Project.Name, Config: cfg})
+	return err
 }

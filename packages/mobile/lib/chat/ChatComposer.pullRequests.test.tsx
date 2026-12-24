@@ -4,7 +4,7 @@ import type { ComponentProps } from "react";
 import { Keyboard, TextInput } from "react-native";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true, requestAnimationFrame: (cb: () => void) => { cb(); return 1; } });
-const { request, storage, paste, keyboard, effortState } = vi.hoisted(() => ({ effortState: { toggled: 0 }, keyboard: { dismiss: (() => {}) as () => void, listeners: new Map<string, Set<() => void>>(), addListener(event: string, handler: () => void) { const set = keyboard.listeners.get(event) ?? new Set(); keyboard.listeners.set(event, set); set.add(handler); return { remove: () => set.delete(handler) }; } }, paste: { handler: null as null | ((assets: unknown[]) => void) }, request: vi.fn(), storage: { getItem: vi.fn(async (_key: string) => null as string | null), setItem: vi.fn(async (_key: string, _value: string) => {}), removeItem: vi.fn(async (_key: string) => {}) } }));
+const { request, storage, paste, keyboard, effortState } = vi.hoisted(() => ({ effortState: { toggled: 0 }, keyboard: { dismiss: (() => {}) as () => void, isVisible: () => true, listeners: new Map<string, Set<() => void>>(), addListener(event: string, handler: () => void) { const set = keyboard.listeners.get(event) ?? new Set(); keyboard.listeners.set(event, set); set.add(handler); return { remove: () => set.delete(handler) }; } }, paste: { handler: null as null | ((assets: unknown[]) => void) }, request: vi.fn(), storage: { getItem: vi.fn(async (_key: string) => null as string | null), setItem: vi.fn(async (_key: string, _value: string) => {}), removeItem: vi.fn(async (_key: string) => {}) } }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
 vi.mock("react-native", () => ({
 	Platform: { OS: "ios" },
@@ -20,8 +20,12 @@ vi.mock("react-native-reanimated", () => {
 vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Defs: "Defs", LinearGradient: "LinearGradient", Rect: "Rect", Stop: "Stop" }));
 vi.mock("../ui", () => ({ Button: "Button" }));
-vi.mock("react-native-keyboard-controller", () => ({ useReanimatedKeyboardAnimation: () => ({ progress: { value: 0 } }), useReanimatedFocusedInput: () => ({ input: { value: null } }), useKeyboardHandler: () => {} }));
-vi.mock("expo-router", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("react-native-keyboard-controller", () => ({ KeyboardController: { setFocusTo: () => {} }, useReanimatedKeyboardAnimation: () => ({ progress: { value: 0 }, height: { value: 0 } }), useReanimatedFocusedInput: () => ({ input: { value: null } }), useKeyboardHandler: () => {} }));
+vi.mock("../model-wheel", () => ({ ModelWheelHost: "ModelWheelHost" }));
+const focus = vi.hoisted(() => ({ on: true }));
+vi.mock("expo-router", () => ({ useRouter: () => ({ push: vi.fn() }), useIsFocused: () => focus.on }));
+// The full-screen editor opens over the window, outside what these tests draw.
+vi.mock("./ComposerEditor", () => ({ ComposerEditorHost: () => null }));
 vi.mock("expo-secure-store", () => ({}));
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: vi.fn() }));
@@ -43,20 +47,23 @@ vi.mock("./useImagePaste", () => ({ useImagePaste: (handler: typeof paste.handle
 vi.mock("./composer-glass", () => ({ ComposerGlass: "ComposerGlass", composerGlassSupported: false }));
 vi.mock("./ChatTurnSettingsControl", () => ({ ChatTurnSettingsControl: "ChatTurnSettingsControl" }));
 vi.mock("./RequestCard", () => ({ RequestCard: "RequestCard" }));
+vi.mock("./ConnectorRequestCard", () => ({ ConnectorRequestCard: "ConnectorRequestCard" }));
 vi.mock("../effort-slider", () => ({ EffortSliderOverlay: "EffortSliderOverlay" }));
 vi.mock("./PRChip", () => ({ PRChipContent: "PRChipContent", prChipAccessibilityLabel: (pr: { number: number }, _summary: unknown, badge?: { more: number }) => `Pull request ${pr.number}${badge?.more ? ` and ${badge.more} more` : ""}` }));
 vi.mock("../pull-request-picker", () => ({ PullRequestPickerOverlay: "PullRequestPickerOverlay" }));
-// A real open/close for the effort slider, with a level to pick, so the two overlays can close each other.
+vi.mock("../permission-picker", () => ({ PermissionPickerHost: "PermissionPickerHost", PermissionPickerButton: "PermissionPickerButton" }));
+// A real switch for the effort slider, with a level to pick, so the two overlays can close each other.
 vi.mock("./useChatEffort", async () => {
 	const React = await import("react");
+	const { createEffortSliderSwitch } = await import("../useEffortSlider");
 	return { useChatEffort: () => {
-		const [open, setOpen] = React.useState(false);
-		// Stable, as the real hook's are (useEffortSliderOpen's callbacks).
-		const toggle = React.useCallback(() => setOpen((v: boolean) => !v), []);
-		const close = React.useCallback(() => setOpen(false), []);
-		return { choices: [{ value: "high", label: "High", selected: true }], open, toggle, close, choose: () => {}, release: () => {} };
+		const [slider] = React.useState(createEffortSliderSwitch);
+		// Stable, as the real hook's are.
+		const close = React.useCallback(() => slider.setOpen(false), [slider]);
+		return { choices: [{ value: "high", label: "High", selected: true }], slider, busy: false, close, choose: () => {}, commit: () => {} };
 	} };
 });
+vi.mock("../effort-slider-host", () => ({ EffortSliderHost: "EffortSliderHost" }));
 
 import { ChatComposer } from "./ChatComposer";
 import { ChatTurnSettingsControl } from "./ChatTurnSettingsControl";
@@ -77,7 +84,7 @@ const props = (extra: Record<string, unknown> = {}) => ({
 } as unknown as ComponentProps<typeof ChatComposer>);
 
 let renderer: ReactTestRenderer;
-afterEach(() => { if (renderer) act(() => renderer.unmount()); vi.clearAllMocks(); keyboard.listeners.clear(); });
+afterEach(() => { if (renderer) act(() => renderer.unmount()); vi.clearAllMocks(); keyboard.listeners.clear(); focus.on = true; });
 
 const chip = () => renderer.root.find((n) => typeof n.props.accessibilityLabel === "string" && n.props.accessibilityLabel.startsWith("Pull request ") && typeof n.props.onPress === "function");
 const picker = () => renderer.root.findAll((n) => (n.type as unknown) === "PullRequestPickerOverlay");
@@ -119,15 +126,54 @@ it("several PRs open the list, and a row opens its review", async () => {
 
 it("the list and the effort slider close each other", async () => {
 	await render({ pullRequests: model(pr(9137, "open"), pr(9125, "merged")) });
-	const effortOpen = () => renderer.root.findByType(ChatTurnSettingsControl).props.effort.open;
+	const effortOpen = () => renderer.root.findByType(ChatTurnSettingsControl).props.effort.slider.isOpen();
 	act(() => chip().props.onPress());
 	expect(picker()).toHaveLength(1);
-	act(() => renderer.root.findByType(ChatTurnSettingsControl).props.effort.onToggle());
+	act(() => renderer.root.findByType(ChatTurnSettingsControl).props.effort.slider.setOpen(true));
 	expect(effortOpen()).toBe(true);
 	expect(picker()).toHaveLength(0);
 	act(() => chip().props.onPress());
 	expect(picker()).toHaveLength(1);
 	expect(effortOpen()).toBe(false);
+});
+
+it("the permission picker opening closes the list", async () => {
+	await render({ pullRequests: model(pr(9137, "open"), pr(9125, "merged")) });
+	act(() => chip().props.onPress());
+	expect(picker()).toHaveLength(1);
+	act(() => renderer.root.findByType(ChatTurnSettingsControl).props.permissions.slider.setOpen(true));
+	expect(picker()).toHaveLength(0);
+});
+
+it("a page pushed over the chat closes its pickers, so its first Back is not taken", async () => {
+	const p = await render({});
+	const control = () => renderer.root.findByType(ChatTurnSettingsControl).props;
+	act(() => control().effort.slider.setOpen(true));
+	focus.on = false;
+	await act(async () => renderer.update(<ChatComposer {...p} />));
+	expect(control().effort.slider.isOpen()).toBe(false);
+	focus.on = true;
+	await act(async () => renderer.update(<ChatComposer {...p} />));
+	act(() => control().permissions.slider.setOpen(true));
+	focus.on = false;
+	await act(async () => renderer.update(<ChatComposer {...p} />));
+	expect(control().permissions.slider.isOpen()).toBe(false);
+	focus.on = true;
+	await act(async () => renderer.update(<ChatComposer {...p} />));
+	const wheel = () => renderer.root.find((n) => (n.type as unknown) === "ModelWheelHost").props.slider;
+	act(() => wheel().setOpen(true));
+	focus.on = false;
+	await act(async () => renderer.update(<ChatComposer {...p} />));
+	expect(wheel().isOpen()).toBe(false);
+});
+
+it("offers no permission pick for a Cloud chat's pending agent switch, which cannot carry one", async () => {
+	const otherAgents = { agents: [{ id: "codex", label: "Codex" }], models: {}, pending: { harness: "codex" }, onPick: vi.fn() };
+	await render({ otherAgents });
+	expect(renderer.root.findByType(ChatTurnSettingsControl).props.permissions.choices.length).toBeGreaterThan(0);
+	act(() => renderer.unmount());
+	await render({ otherAgents, cloud: true });
+	expect(renderer.root.findByType(ChatTurnSettingsControl).props.permissions.choices).toEqual([]);
 });
 
 // Review Focus 3: the touch that closed the actions sheet is not a touch outside the list.

@@ -164,6 +164,336 @@
       : scrollable ? showScrollbar : "";
     wrap.textContent = wrapContent ? wrapCSS : "";
   }
+  // A page written for a browser's white canvas (the daemon marks it with
+  // #ao-recolor) fixes dark text and light panels of its own, which cannot be
+  // read on the dark theme. In dark theme, when some of its text has too little
+  // contrast on the theme background, every color it fixes is mirrored in
+  // lightness, keeping its hue: dark text turns light and light panels turn
+  // dark. Color attributes (SVG fill and stroke, a table's bgcolor) are
+  // mirrored with them. What the page draws on a dark background of its own,
+  // such as a dark wrapper, keeps its colors. Light theme puts the page's
+  // colors back.
+  var recolor = document.getElementById("ao-recolor"), recolorOn = false, recolored = [], recolorAttributed = [];
+  // Which elements paint their own background, and whether it is dark, read
+  // once before the first write so mirrored panels are not taken for dark ones.
+  var recolorPaint, recolorSkipped;
+  // What was written into each style, so a value the page changes since is
+  // seen as new, and is not overwritten when the page's colors are put back.
+  var recolorWritten = typeof WeakMap === "function" ? new WeakMap() : null, recolorCanvas, recolorTokens = {}, recolorTimer;
+  var recolorSkip = /^(?:inherit|initial|unset|revert|revert-layer|currentcolor|transparent|none|auto|canvas|canvastext|linktext|visitedtext|activetext|buttonface|buttontext|buttonborder|field|fieldtext|highlight|highlighttext|selecteditem|selecteditemtext|mark|marktext|graytext|accentcolor|accentcolortext)$/i;
+  function colorChannels(value) {
+    var m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,\/]\s*([\d.]+))?\s*\)$/.exec(value);
+    if (m) return [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]];
+    // A color in another space (oklch, lab, color()) computes to itself, so it
+    // is painted to read its sRGB value.
+    try {
+      if (!recolorCanvas) {
+        recolorCanvas = document.createElement("canvas");
+        recolorCanvas.width = recolorCanvas.height = 1;
+      }
+      var context = recolorCanvas.getContext("2d", { willReadFrequently: true });
+      context.fillStyle = "#000";
+      context.fillStyle = value;
+      var spelled = context.fillStyle, hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(spelled);
+      if (hex) return [parseInt(hex[1], 16), parseInt(hex[2], 16), parseInt(hex[3], 16), 1];
+      if (spelled !== value && /^rgba?\(/.test(spelled)) return colorChannels(spelled);
+      context.clearRect(0, 0, 1, 1);
+      context.fillRect(0, 0, 1, 1);
+      var pixel = context.getImageData(0, 0, 1, 1).data;
+      return pixel[3] ? [pixel[0], pixel[1], pixel[2], Math.round(pixel[3] / 2.55) / 100] : null;
+    } catch (e) { return null; }
+  }
+  function hsl(channels) {
+    var r = channels[0] / 255, g = channels[1] / 255, b = channels[2] / 255;
+    var max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min, h = 0, s = 0;
+    if (d) {
+      s = d / (1 - Math.abs(2 * l - 1));
+      h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    }
+    return [h, s, l];
+  }
+  function mirrorColor(value) {
+    var channels = colorChannels(value);
+    if (!channels) return null;
+    var parts = hsl(channels), h = parts[0], s = parts[1];
+    // White lands near the theme background and black near its text color.
+    var l = 0.1 + (1 - parts[2]) * 0.84;
+    var c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs(((h % 2) + 2) % 2 - 1)), base = l - c / 2;
+    var sector = Math.floor(((h % 6) + 6) % 6);
+    var rgb = [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]][sector].map(function (v) {
+      return Math.round((v + base) * 255);
+    });
+    return "rgba(" + rgb.join(", ") + ", " + channels[3] + ")";
+  }
+  // Any color the browser accepts, as its mirrored value. Read through the
+  // canvas, not a styled element, so the page's styles are never recalculated
+  // between writes.
+  function mirrorToken(token) {
+    if (recolorSkip.test(token)) return null;
+    if (Object.prototype.hasOwnProperty.call(recolorTokens, token)) return recolorTokens[token];
+    var next = window.CSS && CSS.supports("color", token) ? mirrorColor(token) : null;
+    recolorTokens[token] = next;
+    return next;
+  }
+  // Every color stop of a gradient, in whatever form it is written. A url or
+  // a string is kept whole, so a file named after a color is not renamed.
+  var gradientToken = /url\((?:\s*"(?:[^"\\]|\\.)*"\s*|\s*'(?:[^'\\]|\\.)*'\s*|(?:[^)\\]|\\.)*)\)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)|#[0-9a-f]{3,8}(?![\w-])|(?<![\w.#%-])[a-z][a-z-]*(?![\w(-])/gi;
+  function mirrorGradient(value) {
+    return value.replace(gradientToken, function (token) {
+      if (/^(?:url\(|["'])/i.test(token)) return token;
+      return mirrorToken(token) || token;
+    });
+  }
+  function mirrorValue(prop, value) {
+    value = value.trim();
+    if (!value || value.indexOf("var(") >= 0) return null;
+    var custom = prop.slice(0, 2) === "--";
+    // The page's own custom properties count when they hold a gradient or a color.
+    if ((custom || prop === "background-image") && value.indexOf("gradient(") >= 0) {
+      var next = mirrorGradient(value);
+      return next === value ? null : next;
+    }
+    return custom || /color$|^fill$|^stroke$/.test(prop) ? mirrorToken(value) : null;
+  }
+  // A saturated fill of middle lightness, such as a blue or red button, keeps
+  // about its lightness when mirrored, so the text on it is left as written.
+  function holdsTextColor(style) {
+    var fill = colorChannels(style.getPropertyValue("background-color").trim());
+    if (!fill || fill[3] < 0.5) return false;
+    var parts = hsl(fill);
+    return parts[1] >= 0.4 && parts[2] >= 0.25 && parts[2] <= 0.75;
+  }
+  // Whether element sits on a background the page paints dark itself: the
+  // nearest background behind it, from the snapshot.
+  function onDarkPaint(element) {
+    for (; element && recolorPaint; element = element.parentElement) {
+      if (recolorPaint.has(element)) return recolorPaint.get(element);
+    }
+    return false;
+  }
+  function snapshotPaint() {
+    recolorPaint = new WeakMap();
+    recolorSkipped = new WeakSet();
+    var all = document.body.getElementsByTagName("*");
+    for (var i = -1; i < all.length; i++) {
+      var element = i < 0 ? document.body : all[i], fill = colorChannels(getComputedStyle(element).backgroundColor);
+      if (fill && fill[3] >= 0.5) recolorPaint.set(element, luminance(fill) < 0.1);
+    }
+  }
+  // States a rule waits for, and boxes it draws, are matched on their element.
+  var selectorState = /::?(?:hover|focus|focus-visible|focus-within|active|visited|before|after|first-line|first-letter|marker|placeholder|selection)(?![\w-])/gi;
+  // Whether every element a rule matches sits on the page's own dark paint.
+  function onlyOnDarkPaint(selector) {
+    var matched;
+    try { matched = document.querySelectorAll(selector.replace(selectorState, "")); } catch (e) { return false; }
+    if (!matched.length) return false;
+    for (var i = 0; i < matched.length; i++) if (!onDarkPaint(matched[i])) return false;
+    return true;
+  }
+  function mirrorStyle(style, selector) {
+    if (!style || !recolorWritten || (recolorSkipped && recolorSkipped.has(style))) return;
+    var written = recolorWritten.get(style), changes = [], holdText;
+    for (var i = 0; i < style.length; i++) {
+      var prop = style[i], value = style.getPropertyValue(prop);
+      // Still what was written here: already mirrored.
+      if (written && written[prop] && written[prop][2] === value) continue;
+      if (prop === "color" && (holdText === undefined ? (holdText = holdsTextColor(style)) : holdText)) continue;
+      var next = mirrorValue(prop, value);
+      if (next) changes.push([prop, value, style.getPropertyPriority(prop), next]);
+    }
+    if (!changes.length) return;
+    if (!written && selector && onlyOnDarkPaint(selector)) {
+      recolorSkipped.add(style);
+      return;
+    }
+    if (!written) {
+      written = {};
+      recolorWritten.set(style, written);
+      recolored.push(style);
+    }
+    changes.forEach(function (change) {
+      style.setProperty(change[0], change[3], change[2]);
+      // Read back, since the browser stores its own spelling of the value.
+      written[change[0]] = [change[1], change[2], style.getPropertyValue(change[0])];
+    });
+  }
+  function mirrorRules(rules) {
+    for (var i = 0; i < rules.length; i++) {
+      mirrorStyle(rules[i].style, rules[i].selectorText);
+      if (rules[i].cssRules) mirrorRules(rules[i].cssRules);
+      // An @import holds its rules in a sheet of its own, unreadable when it is another origin's.
+      try { if (rules[i].styleSheet) mirrorRules(rules[i].styleSheet.cssRules); } catch (e) {}
+    }
+  }
+  function luminance(c) {
+    var v = [c[0], c[1], c[2]].map(function (x) {
+      x /= 255;
+      return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+  }
+  // Whether some of the page's text stands on the theme's own background with
+  // too little contrast to read. Text on a background the page paints itself,
+  // such as a dark wrapper or a light card, is left to the page.
+  function needsRecolor() {
+    var canvas = colorChannels(getComputedStyle(document.body).backgroundColor);
+    if (!canvas || !canvas[3]) canvas = colorChannels(getComputedStyle(document.documentElement).backgroundColor);
+    if (!canvas || !canvas[3]) return false;
+    var canvasLight = luminance(canvas), painted = new Map(), checked = 0;
+    function paintsOwn(element) {
+      if (!element || element === document.body || element === document.documentElement) return false;
+      if (painted.has(element)) return painted.get(element);
+      var style = getComputedStyle(element), fill = colorChannels(style.backgroundColor);
+      var own = (fill && fill[3] > 0) || style.backgroundImage !== "none" || paintsOwn(element.parentElement);
+      painted.set(element, own);
+      return own;
+    }
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), node, last;
+    while ((node = walker.nextNode()) && checked < 400) {
+      var element = node.parentElement;
+      if (!element || element === last || !node.data.trim() || /^(?:SCRIPT|STYLE|NOSCRIPT)$/.test(element.tagName)) continue;
+      last = element;
+      if (element instanceof SVGElement || !element.getClientRects().length) continue;
+      checked++;
+      var style = getComputedStyle(element), text = colorChannels(style.color);
+      if (!text || !text[3] || style.visibility !== "visible" || paintsOwn(element)) continue;
+      // Text that is partly transparent shows the background through it.
+      var shown = [0, 1, 2].map(function (i) { return text[i] * text[3] + canvas[i] * (1 - text[3]); });
+      var light = luminance(shown);
+      if ((Math.max(light, canvasLight) + 0.05) / (Math.min(light, canvasLight) + 0.05) < 3) return true;
+    }
+    return false;
+  }
+  function mirrorSheets() {
+    for (var i = 0; i < document.styleSheets.length; i++) {
+      var sheet = document.styleSheets[i], owner = sheet.ownerNode;
+      // AO's own sheets hold the theme, not the page's colors.
+      if (owner && (/^ao-/.test(owner.id || "") || owner.compareDocumentPosition(recolor) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      try { mirrorRules(sheet.cssRules); } catch (e) {}
+    }
+  }
+  // Color attributes: SVG paints, and the legacy bgcolor and <font color>.
+  var colorAttributes = "[style],[fill],[stroke],[stop-color],[bgcolor],font[color],svg[color],svg [color]";
+  var recolorAttributesWritten = new WeakMap();
+  function mirrorAttributes(element) {
+    var svg = element instanceof SVGElement;
+    var names = svg ? ["fill", "stroke", "stop-color", "color"] : element.tagName === "FONT" ? ["color"] : ["bgcolor"];
+    var written = recolorAttributesWritten.get(element);
+    names.forEach(function (name) {
+      var value = element.getAttribute(name);
+      if (value === null || (written && written[name] && written[name][1] === value)) return;
+      var token = value.trim();
+      // The legacy attributes also take a hex color without its #.
+      if (!svg && /^(?:[0-9a-f]{3}){1,2}$/i.test(token)) token = "#" + token;
+      var next = mirrorToken(token);
+      if (!next) return;
+      // HTML parses these attributes the legacy way, which reads only hex.
+      if (!svg) next = "#" + colorChannels(next).slice(0, 3).map(function (v) { return (256 | v).toString(16).slice(1); }).join("");
+      if (!written) {
+        written = {};
+        recolorAttributesWritten.set(element, written);
+        recolorAttributed.push(element);
+      }
+      element.setAttribute(name, next);
+      written[name] = [value, next];
+    });
+  }
+  function mirrorElement(element) {
+    if (onDarkPaint(element)) return;
+    if (element.hasAttribute("style")) mirrorStyle(element.style);
+    mirrorAttributes(element);
+  }
+  function mirrorInline(root) {
+    if (root.nodeType === 1 && root.matches(colorAttributes)) mirrorElement(root);
+    var inline = root.querySelectorAll ? root.querySelectorAll(colorAttributes) : [];
+    for (var j = 0; j < inline.length; j++) mirrorElement(inline[j]);
+  }
+  function syncRecolor() {
+    if (!recolor || !recolorWritten || !document.body) return;
+    var dark = getComputedStyle(document.documentElement).colorScheme === "dark";
+    if (!dark) {
+      if (!recolorOn) return;
+      recolorOn = false;
+      recolored.forEach(function (style) {
+        var written = recolorWritten.get(style);
+        Object.keys(written).forEach(function (prop) {
+          // A value the page set since then is the page's, and stays.
+          if (style.getPropertyValue(prop) === written[prop][2]) style.setProperty(prop, written[prop][0], written[prop][1]);
+        });
+        recolorWritten.delete(style);
+      });
+      recolored = [];
+      recolorAttributed.forEach(function (element) {
+        var written = recolorAttributesWritten.get(element);
+        Object.keys(written).forEach(function (name) {
+          if (element.getAttribute(name) === written[name][1]) element.setAttribute(name, written[name][0]);
+        });
+        recolorAttributesWritten.delete(element);
+      });
+      recolorAttributed = [];
+      recolorPaint = recolorSkipped = undefined;
+      if (recolorObserver) recolorObserver.takeRecords();
+      return;
+    }
+    // Decided before any write, while the page still shows its own colors.
+    if (!recolorOn) {
+      if (!needsRecolor()) return;
+      snapshotPaint();
+    }
+    // Runs again as the page loads, for styles that arrived or changed since.
+    recolorOn = true;
+    mirrorSheets();
+    mirrorInline(document.documentElement);
+    // Drop the records of these writes, so they are not taken for the page's.
+    if (recolorObserver) recolorObserver.takeRecords();
+  }
+  // Content a script adds or restyles after load is recolored too, a little
+  // later, in one pass for everything that changed meanwhile.
+  var recolorObserver, recolorPending = new Set(), recolorAll = false;
+  function flushRecolor() {
+    recolorTimer = undefined;
+    var pending = recolorPending, all = recolorAll;
+    recolorPending = new Set();
+    recolorAll = false;
+    if (!recolorOn || all) { syncRecolor(); return; }
+    if (getComputedStyle(document.documentElement).colorScheme !== "dark") { syncRecolor(); return; }
+    pending.forEach(function (element) { if (element.isConnected) mirrorInline(element); });
+    recolorObserver.takeRecords();
+  }
+  function queueRecolor(element) {
+    if (element) recolorPending.add(element);
+    else recolorAll = true;
+    if (!recolorTimer) recolorTimer = setTimeout(flushRecolor, 150);
+  }
+  function watchRecolor() {
+    if (recolorObserver || typeof MutationObserver !== "function") return;
+    recolorObserver = new MutationObserver(function (records) {
+      records.forEach(function (record) {
+        if (record.type === "attributes") {
+          // Text a class or attribute reveals is checked again until recoloring is on.
+          if (/^(?:class|hidden|open)$/.test(record.attributeName)) { if (!recolorOn) queueRecolor(null); return; }
+          queueRecolor(record.target);
+          return;
+        }
+        for (var i = 0; i < record.addedNodes.length; i++) {
+          var added = record.addedNodes[i];
+          if (added.nodeType !== 1) continue;
+          // A new sheet changes rules, not one element.
+          queueRecolor(/^(?:STYLE|LINK)$/.test(added.tagName) || added.querySelector("style,link") ? null : added);
+        }
+      });
+    });
+    recolorObserver.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class", "hidden", "open", "fill", "stroke", "stop-color", "bgcolor", "color"] });
+    // A linked sheet's rules arrive when it loads.
+    document.addEventListener("load", function (event) {
+      if (event.target && event.target.tagName === "LINK") queueRecolor(null);
+    }, true);
+  }
+  if (recolor) {
+    document.addEventListener("DOMContentLoaded", syncRecolor);
+    window.addEventListener("load", function () { syncRecolor(); watchRecolor(); });
+    try { window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncRecolor); } catch (e) {}
+  }
   function applyTheme(context) {
     if (!theme || !context || typeof context.variables !== "object" || !context.variables) return;
     theme.textContent = ":root{}";
@@ -173,6 +503,7 @@
     Object.keys(context.variables).forEach(function (name) {
       if (/^--[a-z0-9-]+$/.test(name)) declarations.setProperty(name, String(context.variables[name]));
     });
+    syncRecolor();
   }
   try {
     var fragment = new URLSearchParams(location.hash.slice(1));
@@ -225,8 +556,150 @@
     window.clearTimeout(restoreTimer);
     scheduleScrollReport();
   }
+  var isParked = false;
+  var audioContexts = [];
+  var suspendedAudio = typeof WeakSet === "function" ? new WeakSet() : null;
+  var resumingAudio = typeof WeakMap === "function" ? new WeakMap() : null;
+  var resumeSeq = 0;
+  function suspendAudioContext(ctx) {
+    if (typeof ctx.suspend !== "function") return;
+    if (suspendedAudio) suspendedAudio.add(ctx);
+    var p = ctx.suspend();
+    if (p && typeof p.catch === "function") p.catch(function () {});
+  }
+  if (framed) {
+    document.addEventListener("play", function (e) {
+      if (!isParked) return;
+      var target = e.target;
+      if (target && typeof target.pause === "function") {
+        try { target.pause(); } catch (err) {}
+      }
+    }, true);
+  }
+  // Media the page never puts in the document (`new Audio(src).play()`) or keeps in
+  // a shadow root is invisible to querySelectorAll and the capture listener above.
+  // Every element play() is called on is watched directly; only elements that are
+  // playing are held, so the set can't grow past what is audible.
+  var playingMedia = typeof Set === "function" ? new Set() : null;
+  var watchedMedia = typeof WeakSet === "function" ? new WeakSet() : null;
+  function onMediaPlay(e) {
+    var el = e.target;
+    if (!isParked) {
+      playingMedia.add(el);
+      return;
+    }
+    try { el.pause(); } catch (err) {}
+  }
+  function onMediaStop(e) {
+    playingMedia.delete(e.target);
+  }
+  function watchMedia(el) {
+    if (!el || watchedMedia.has(el) || typeof el.addEventListener !== "function") return;
+    watchedMedia.add(el);
+    el.addEventListener("play", onMediaPlay);
+    el.addEventListener("pause", onMediaStop);
+    el.addEventListener("ended", onMediaStop);
+    el.addEventListener("emptied", onMediaStop);
+  }
+  var mediaProto = window.HTMLMediaElement && window.HTMLMediaElement.prototype;
+  var nativePlay = mediaProto && mediaProto.play;
+  if (framed && playingMedia && watchedMedia && typeof nativePlay === "function") {
+    try {
+      mediaProto.play = function () {
+        watchMedia(this);
+        if (isParked) return Promise.resolve();
+        return nativePlay.apply(this, arguments);
+      };
+    } catch (e) {
+      playingMedia = null;
+    }
+  } else {
+    playingMedia = null;
+  }
+  if (framed && typeof window.WeakRef === "function") {
+    ["AudioContext", "webkitAudioContext"].forEach(function (ctorName) {
+      var Orig = window[ctorName];
+      if (typeof Orig !== "function") return;
+      try {
+        var Wrapped = function () {
+          var ctx = Reflect.construct(Orig, arguments, new.target || Orig);
+          audioContexts.push(new window.WeakRef(ctx));
+          var origResume = ctx.resume;
+          if (typeof origResume === "function") {
+            ctx.resume = function () {
+              if (isParked) {
+                suspendAudioContext(ctx);
+                return Promise.resolve();
+              }
+              return origResume.apply(this, arguments);
+            };
+          }
+          if (isParked) suspendAudioContext(ctx);
+          return ctx;
+        };
+        Wrapped.prototype = Orig.prototype;
+        Object.setPrototypeOf(Wrapped, Orig);
+        window[ctorName] = Wrapped;
+      } catch (e) {}
+    });
+  }
+  function setParked(parked) {
+    isParked = parked;
+    if (parked) {
+      try {
+        var media = document.querySelectorAll("audio, video");
+        for (var i = 0; i < media.length; i++) {
+          if (!media[i].paused) media[i].pause();
+        }
+      } catch (e) {}
+      if (playingMedia) {
+        playingMedia.forEach(function (el) {
+          try { if (!el.paused) el.pause(); } catch (e) {}
+        });
+      }
+    }
+    if (!audioContexts.length) return;
+    var alive = [];
+    for (var j = 0; j < audioContexts.length; j++) {
+      var ctx = audioContexts[j].deref();
+      if (!ctx) continue;
+      alive.push(audioContexts[j]);
+      try {
+        if (parked && (ctx.state === "running" || (resumingAudio && resumingAudio.has(ctx)))) {
+          suspendAudioContext(ctx);
+        } else if (!parked && suspendedAudio && suspendedAudio.has(ctx) && typeof ctx.resume === "function") {
+          suspendedAudio.delete(ctx);
+          var token = ++resumeSeq;
+          if (resumingAudio) resumingAudio.set(ctx, token);
+          var res = ctx.resume();
+          if (res && typeof res.then === "function") {
+            (function (targetCtx, targetToken) {
+              res.then(function () {
+                if (resumingAudio && resumingAudio.get(targetCtx) === targetToken) resumingAudio.delete(targetCtx);
+                if (isParked) suspendAudioContext(targetCtx);
+              }, function () {
+                if (resumingAudio && resumingAudio.get(targetCtx) === targetToken) resumingAudio.delete(targetCtx);
+              });
+            })(ctx, token);
+          } else if (resumingAudio && resumingAudio.get(ctx) === token) {
+            resumingAudio.delete(ctx);
+          }
+        }
+      } catch (e) {}
+    }
+    audioContexts = alive;
+  }
+  var pendingCopies = Object.create(null);
   window.addEventListener("message", function (e) {
     var d = e.data;
+    if (e.source === window.parent && d && d.jsonrpc === "2.0" && d.method === undefined && typeof d.id === "string" && pendingCopies[d.id] && (d.error !== undefined || "result" in d)) {
+      var pending = pendingCopies[d.id];
+      delete pendingCopies[d.id];
+      window.clearTimeout(pending.timer);
+      if (d.error !== undefined) pending.reject(pending.error);
+      else pending.resolve();
+      return;
+    }
     var p = d && d.params;
     if (e.source !== window.parent || !d || d.jsonrpc !== "2.0" ||
         d.method !== "ui/notifications/host-context-changed" || !p) return;
@@ -238,8 +711,9 @@
     if (typeof p.zoomRevealPx === "number" && p.zoomRevealPx >= 0) revealPx = p.zoomRevealPx;
     if (p.zoom !== undefined) setZoom(p.zoom, p.zoomAnchor);
     if (p.scrollReport !== undefined) scrollReport = p.scrollReport === true;
-    // The artifact viewer's comments (see applyComments below); only a framed page has them.
-    if (p.comments && framed) applyComments(p.comments);
+    if (p.parked !== undefined) setParked(p.parked === true);
+    // The artifact viewer's comments (see commentMode below); only a framed page has them.
+    if (p.comments && framed) commentMode.apply(p.comments);
     var to = p.scrollTo;
     if (to && typeof to.x === "number" && typeof to.y === "number" && isFinite(to.x) && isFinite(to.y)) {
       window.clearTimeout(restoreTimer);
@@ -258,6 +732,48 @@
     if (id !== undefined) message.id = id;
     window.parent.postMessage(message, "*");
   }
+  function hostCopyText(text, fallbackError) {
+    return new Promise(function (resolve, reject) {
+      var id = "ao-copy-" + (++seq);
+      var err = fallbackError || new Error("Clipboard write failed");
+      var timer = window.setTimeout(function () {
+        if (!pendingCopies[id]) return;
+        delete pendingCopies[id];
+        reject(err);
+      }, 2000);
+      pendingCopies[id] = { resolve: resolve, reject: reject, timer: timer, error: err };
+      notify("ao/clipboard-write", { text: String(text) }, id);
+    });
+  }
+  try {
+    var nav = window.navigator;
+    if (nav) {
+      var clip = nav.clipboard;
+      if (clip && typeof clip.writeText === "function") {
+        var nativeWriteText = clip.writeText.bind(clip);
+        var wrappedWriteText = function (text) {
+          try {
+            return Promise.resolve(nativeWriteText(text)).catch(function (err) {
+              return hostCopyText(text, err);
+            });
+          } catch (err) {
+            return hostCopyText(text, err);
+          }
+        };
+        try {
+          Object.defineProperty(clip, "writeText", { configurable: true, writable: true, value: wrappedWriteText });
+        } catch (e) {
+          var proto = Object.getPrototypeOf(clip);
+          if (proto) Object.defineProperty(proto, "writeText", { configurable: true, writable: true, value: wrappedWriteText });
+        }
+      } else {
+        Object.defineProperty(nav, "clipboard", {
+          configurable: true,
+          value: { writeText: function (text) { return hostCopyText(text); } },
+        });
+      }
+    }
+  } catch (e) {}
   function zoomRequest(params) {
     notify("ao/zoom", params);
   }
@@ -303,7 +819,7 @@
   }, true);
   document.addEventListener("click", function (event) {
     // In comment mode a click picks an element (below), and no link opens.
-    if (!event.isTrusted || picking) return;
+    if (!event.isTrusted || commentMode.picking()) return;
     for (var node of event.composedPath()) {
       if (!node || node.nodeType !== 1 || node.localName !== "a" || !node.hasAttribute("href")) continue;
       try {
@@ -369,229 +885,10 @@
     if (selectionShown) reportSelection(false);
   }, { capture: true, passive: true });
   var reportedHeight, scheduled = false;
-  // Comments on a local artifact page, for the artifact viewer only (it asks
-  // through host-context-changed). In comment mode the element under the
-  // pointer is outlined and a click on it is reported (ao/commentPick)
-  // instead of acting on the page. Unsent comments' text is tinted with a
-  // numbered pin beside it; a pin click is reported (ao/commentMark). The
-  // host can ask to bring one comment's text into view; its place is then
-  // reported (ao/commentRect) until the host lets it go. Escape is reported
-  // (ao/commentEscape) while the host has comments on, as the page has focus.
-  var commentOn = false, picking = false, accent = "#3b82f6", tint = "rgba(59,130,246,0.14)";
-  var marks = [], revealId = null, markLayer = null, pickBox = null, hovered = null, picked = null, commentStyle = null;
-  function commentUi(node) {
-    return node && node.closest && node.closest("[data-ao-comment-ui]");
-  }
-  function ensureCommentUi() {
-    if (commentStyle) return;
-    commentStyle = document.createElement("style");
-    (document.head || document.documentElement).appendChild(commentStyle);
-    markLayer = document.createElement("div");
-    markLayer.setAttribute("data-ao-comment-ui", "");
-    markLayer.style.cssText = "position:absolute;left:0;top:0;width:0;height:0;z-index:2147483646";
-    pickBox = document.createElement("div");
-    pickBox.setAttribute("data-ao-comment-ui", "");
-    pickBox.style.cssText = "position:fixed;pointer-events:none;z-index:2147483647;border-radius:3px;display:none";
-    // On the root, not the body: the pins are placed in the root's space, which a positioned body would offset.
-    document.documentElement.appendChild(markLayer);
-    document.documentElement.appendChild(pickBox);
-  }
-  function paintCommentStyle() {
-    if (!commentStyle) return;
-    commentStyle.textContent = "::highlight(ao-comment){background-color:" + tint + "}" +
-      (picking ? "html,html *{cursor:crosshair!important}" : "");
-    pickBox.style.outline = "2px solid " + accent;
-    pickBox.style.outlineOffset = "2px";
-    pickBox.style.background = tint;
-  }
-  // The smallest visible element under the pointer, at least 8x8, not the page itself.
-  function pickable(node) {
-    for (var el = node && node.nodeType === 1 ? node : node && node.parentElement; el; el = el.parentElement) {
-      if (el === document.documentElement || el === document.body) return null;
-      if (commentUi(el)) return null;
-      var r = el.getBoundingClientRect();
-      if (r.width >= 8 && r.height >= 8) return el;
-    }
-    return null;
-  }
-  function boxOf(r) {
-    return { x: r.left, y: r.top, w: r.width, h: r.height };
-  }
-  // The outline and pins sit inside the root, which a zoom transforms: a
-  // viewport rectangle (already scaled and scrolled) in the root's own,
-  // unscaled space, where they are placed.
-  function inRoot(r) {
-    var root = document.documentElement.getBoundingClientRect();
-    return { left: (r.left - root.left) / zoom, top: (r.top - root.top) / zoom, width: r.width / zoom, height: r.height / zoom };
-  }
-  function inRootless(r) {
-    return { left: r.left, top: r.top, width: r.width, height: r.height };
-  }
-  function showPickBox(el) {
-    hovered = el;
-    if (!el) { pickBox.style.display = "none"; return; }
-    // Fixed, the box is placed in the viewport, or in the transformed root while zoomed.
-    var r = zoom === 1 ? inRootless(el.getBoundingClientRect()) : inRoot(el.getBoundingClientRect());
-    pickBox.style.display = "block";
-    pickBox.style.left = r.left + "px";
-    pickBox.style.top = r.top + "px";
-    pickBox.style.width = r.width + "px";
-    pickBox.style.height = r.height + "px";
-  }
-  // The page's text without whitespace, each character with its place: built
-  // once per redraw and shared by every mark's search.
-  function textIndex() {
-    var text = "", at = [];
-    if (!document.body) return { text: text, at: at };
-    var walker = document.createTreeWalker(document.body, 4); // NodeFilter.SHOW_TEXT
-    for (var node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (commentUi(node.parentElement)) continue;
-      var tag = node.parentElement && node.parentElement.localName;
-      if (tag === "script" || tag === "style") continue;
-      for (var i = 0; i < node.data.length; i++) {
-        if (/\s/.test(node.data[i])) continue;
-        text += node.data[i];
-        at.push([node, i]);
-      }
-    }
-    return { text: text, at: at };
-  }
-  // The first range whose text reads as quote, ignoring whitespace.
-  function findQuote(quote, index) {
-    var wanted = String(quote || "").replace(/\s+/g, "");
-    if (!wanted || !document.body) return null;
-    index = index || textIndex();
-    var text = index.text, at = index.at;
-    var start = text.indexOf(wanted);
-    if (start < 0) return null;
-    var range = document.createRange();
-    range.setStart(at[start][0], at[start][1]);
-    range.setEnd(at[start + wanted.length - 1][0], at[start + wanted.length - 1][1] + 1);
-    return range;
-  }
-  var marksScheduled = false;
-  function scheduleMarks() {
-    if (marksScheduled || !commentOn) return;
-    marksScheduled = true;
-    window.requestAnimationFrame(function () {
-      marksScheduled = false;
-      drawMarks();
-    });
-  }
-  function drawMarks() {
-    if (!markLayer) return;
-    markLayer.textContent = "";
-    var ranges = [], revealed = null;
-    var index = marks.length ? textIndex() : null;
-    marks.forEach(function (mark) {
-      var range = findQuote(mark.quote, index);
-      if (!range) return;
-      ranges.push(range);
-      if (mark.id === revealId) revealed = range;
-      var r = inRoot(range.getBoundingClientRect());
-      var right = inRoot({ left: document.documentElement.clientWidth - 28, top: 0, width: 0, height: 0 }).left;
-      var pin = document.createElement("button");
-      pin.type = "button";
-      pin.setAttribute("data-ao-comment-ui", "");
-      pin.textContent = String(mark.n);
-      pin.style.cssText = "position:absolute;width:20px;height:20px;border-radius:10px 10px 10px 3px;border:0;padding:0;" +
-        "font:600 10px/20px system-ui,sans-serif;text-align:center;cursor:pointer;color:#fff;background:" + accent +
-        ";left:" + right + "px;top:" + r.top + "px";
-      pin.addEventListener("click", function (e) {
-        e.preventDefault();
-        e.stopPropagation();
-        notify("ao/commentMark", { id: mark.id });
-      });
-      markLayer.appendChild(pin);
-    });
-    var highlights = window.CSS && window.CSS.highlights;
-    if (highlights && window.Highlight) {
-      if (ranges.length) highlights.set("ao-comment", new window.Highlight(...ranges));
-      else highlights.delete("ao-comment");
-    }
-    if (revealId) notify("ao/commentRect", { id: revealId, rect: revealed ? boxOf(revealed.getBoundingClientRect()) : null });
-  }
-  function applyComments(c) {
-    commentOn = c.on === true;
-    if (!commentOn && !commentStyle) return;
-    ensureCommentUi();
-    picking = commentOn && c.picking === true;
-    if (!commentOn) picked = null;
-    if (typeof c.accent === "string") accent = c.accent;
-    if (typeof c.tint === "string") tint = c.tint;
-    marks = commentOn && Array.isArray(c.marks) ? c.marks.filter(function (m) {
-      return m && typeof m.id === "string" && typeof m.quote === "string" && typeof m.n === "number";
-    }) : [];
-    var nextReveal = commentOn && typeof c.reveal === "string" ? c.reveal : null;
-    var newlyRevealed = nextReveal && nextReveal !== revealId;
-    revealId = nextReveal;
-    if (!picking) showPickBox(null);
-    paintCommentStyle();
-    drawMarks();
-    if (newlyRevealed) {
-      var range = findQuote((marks.filter(function (m) { return m.id === revealId; })[0] || {}).quote);
-      var target = range && range.startContainer.parentElement;
-      if (target) target.scrollIntoView({ block: "center", behavior: "smooth" });
-    }
-  }
-  document.addEventListener("mousemove", function (e) {
-    if (picking) showPickBox(pickable(e.target));
-  }, true);
-  document.addEventListener("mouseleave", function () {
-    if (picking) showPickBox(null);
-  });
-  // Ahead of the page's own handlers (the bootstrap runs first), so nothing on
-  // the page acts in comment mode: no press opens a menu, no form submits, and
-  // a click on nothing pickable does nothing either.
-  function block(e) {
-    e.preventDefault();
-    e.stopPropagation();
-    e.stopImmediatePropagation();
-  }
-  ["pointerdown", "mousedown", "pointerup", "mouseup", "dblclick", "submit"].forEach(function (type) {
-    document.addEventListener(type, function (e) {
-      if (picking && e.isTrusted && !commentUi(e.target)) block(e);
-    }, true);
-  });
-  document.addEventListener("click", function (e) {
-    if (!picking || !e.isTrusted || commentUi(e.target)) return;
-    block(e);
-    var el = pickable(e.target);
-    if (!el) return;
-    picked = el;
-    // Its text as the page holds it, so findQuote finds it again for the pin; an element
-    // with no text (an image, a chart) sends its name instead, and is told by that.
-    var text = (el.textContent || "").replace(/\s+/g, " ").trim();
-    var name = text ? "" : (el.getAttribute("alt") || el.getAttribute("aria-label") || el.getAttribute("title") || "").replace(/\s+/g, " ").trim();
-    notify("ao/commentPick", { text: text.slice(0, 600), name: name.slice(0, 200), tag: el.localName, rect: boxOf(el.getBoundingClientRect()) });
-  }, true);
-  document.addEventListener("keydown", function (e) {
-    if (commentOn && e.key === "Escape") notify("ao/commentEscape", {});
-  }, true);
-  document.addEventListener("scroll", function () {
-    if (picking && hovered) showPickBox(hovered);
-    // Any scroller may move the commented text, the page's or one inside it.
-    if (revealId || marks.length) scheduleMarks();
-    // The new comment's box follows the element it was opened on.
-    if (picked && picked.isConnected) notify("ao/commentPickRect", { rect: boxOf(picked.getBoundingClientRect()) });
-  }, { passive: true, capture: true });
-  window.addEventListener("resize", scheduleMarks);
-  // A page that changes all the time (a counter, an animation) redraws the
-  // pins at most a few times a second, and not at all with none to draw.
-  var mutationTimer = null;
-  if (window.MutationObserver) {
-    new window.MutationObserver(function (list) {
-      if (mutationTimer !== null || !commentOn || (!marks.length && !revealId)) return;
-      for (var i = 0; i < list.length; i++) {
-        if (commentUi(list[i].target)) continue;
-        mutationTimer = window.setTimeout(function () {
-          mutationTimer = null;
-          scheduleMarks();
-        }, 200);
-        return;
-      }
-    }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-  }
+  // Comments on a local artifact page, for the artifact viewer only (see
+  // pkg/pagecomments/comment_mode.js). Created after the link handler above,
+  // so in comment mode a click on a link picks it instead of opening it.
+  var commentMode = createCommentMode(notify, function () { return zoom; });
   function scheduleHeight() {
     if (scheduled) return;
     scheduled = true;

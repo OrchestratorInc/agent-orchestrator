@@ -95,16 +95,19 @@ type SideCreateRequest struct {
 }
 
 type sideRuntime struct {
-	side            domain.SideConversation
-	conv            ports.ChatConversation
-	cancel          context.CancelFunc
-	done            <-chan struct{}
-	ctx             context.Context
-	completed       chan ports.ChatEvent
-	mu              sync.Mutex
-	activeTurnID    string
-	compacting      bool
-	dispatchBlocked bool
+	side                   domain.SideConversation
+	conv                   ports.ChatConversation
+	cancel                 context.CancelFunc
+	done                   <-chan struct{}
+	ctx                    context.Context
+	completed              chan ports.ChatEvent
+	mu                     sync.Mutex
+	activeTurnID           string
+	compacting             bool
+	dispatchBlocked        bool
+	endpointRefreshing     bool
+	endpointRefreshDrain   bool
+	allowStaleDispatchOnce bool
 	// stopRequested records that the user pressed Stop on the active turn. A
 	// stopped turn must not hold the queue the way a provider failure does.
 	stopRequested  bool
@@ -113,6 +116,10 @@ type sideRuntime struct {
 	messageIDs     map[string]string
 	activityIDs    map[string]string
 	activityText   map[string]string
+}
+
+type sideRefreshRun struct {
+	cancel context.CancelFunc
 }
 
 type sideManager struct {
@@ -125,6 +132,7 @@ type sideManager struct {
 	started     bool
 	runtimes    map[string]*sideRuntime
 	restoring   map[string]context.CancelFunc
+	refreshing  map[string]*sideRefreshRun
 	preparing   map[string]context.CancelFunc
 	submissions map[string]controllerGate
 	subscribers map[string]map[chan struct{}]struct{}
@@ -147,7 +155,8 @@ func newSideManager(s *Service, store SideStore, runID string) *sideManager {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &sideManager{service: s, store: store, runID: runID, ctx: ctx, cancel: cancel,
 		runtimes: make(map[string]*sideRuntime), restoring: make(map[string]context.CancelFunc),
-		preparing: make(map[string]context.CancelFunc), submissions: make(map[string]controllerGate),
+		refreshing: make(map[string]*sideRefreshRun),
+		preparing:  make(map[string]context.CancelFunc), submissions: make(map[string]controllerGate),
 		subscribers: make(map[string]map[chan struct{}]struct{}), wake: make(chan struct{}, 1), cleanupWork: make(map[string]*sideCleanupWork)}
 }
 
@@ -285,6 +294,9 @@ func (m *sideManager) claim(ctx context.Context, runID string) error {
 		}
 		if cancel := m.restoring[side.ID]; cancel != nil {
 			cancel()
+		}
+		if run := m.refreshing[side.ID]; run != nil {
+			run.cancel()
 		}
 		if runtime := m.runtimes[side.ID]; runtime != nil {
 			runtime.cancel()
@@ -463,7 +475,7 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 	if err != nil {
 		return domain.SideConversation{}, err
 	}
-	cfg, driver, err := s.branchLaunchConfig(source)
+	cfg, driver, err := s.branchLaunchConfig(ctx, source)
 	if err != nil {
 		return domain.SideConversation{}, err
 	}
@@ -544,14 +556,34 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 	// Tool servers inherit the main session's identity too. Rewrite it on a copy
 	// (the main controller still owns the original maps) so a side's `ao` tools,
 	// such as html_render, never attach output to the main chat's turn.
-	cfg.MCPServers = cloned.MCPServers
-	for i := range cfg.MCPServers {
-		if _, ok := cfg.MCPServers[i].Env["AO_SESSION_ID"]; ok {
-			cfg.MCPServers[i].Env["AO_SESSION_ID"] = cfg.Env["AO_SESSION_ID"]
-			cfg.MCPServers[i].Env["AO_SIDE_CONVERSATION_ID"] = idNew
+	sideSessionID := cfg.Env["AO_SESSION_ID"]
+	servers := make([]ports.ChatMCPServerConfig, 0, len(cloned.MCPServers))
+	for _, server := range cloned.MCPServers {
+		if _, ok := server.Env["AO_SESSION_ID"]; ok {
+			server.Env["AO_SESSION_ID"] = sideSessionID
+			server.Env["AO_SIDE_CONVERSATION_ID"] = idNew
 		}
+		if relay := server.Relay; relay != nil {
+			if _, ok := relay.Env["AO_SESSION_ID"]; ok {
+				relay.Env["AO_SESSION_ID"] = sideSessionID
+				relay.Env["AO_SIDE_CONVERSATION_ID"] = idNew
+			}
+		}
+		if strings.EqualFold(strings.TrimSpace(server.Type), "http") && server.Name == "ao" {
+			if sideAO, ok := s.aoMCPServer(sideSessionID, aoMCPComputerUseTarget(server)); ok {
+				sideAO.Relay = server.Relay
+				servers = append(servers, sideAO)
+				continue
+			}
+			if server.Relay != nil {
+				servers = append(servers, *server.Relay)
+			}
+			continue
+		}
+		servers = append(servers, server)
 	}
-	frozenConfig, err := json.Marshal(frozenSideConfig{DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: cfg.Env, Permissions: cfg.Permissions, ReadOnly: cfg.ReadOnly, SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt), AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers})
+	cfg.MCPServers = servers
+	frozenConfig, err := json.Marshal(frozenSideConfig{DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: cfg.Env, Permissions: cfg.Permissions, ReadOnly: cfg.ReadOnly, NoFileEdits: cfg.NoFileEdits, SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt), AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers})
 	if err != nil {
 		return domain.SideConversation{}, err
 	}
@@ -571,14 +603,6 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 		side.ContextMode = "reconstructed"
 	}
 	return side, nil
-}
-
-func (s *Service) resolveSideAnchor(ctx context.Context, source *Controller, ref *ports.ChatExcerptReference) (string, string, string, error) {
-	rows, err := s.reader.LoadConversationSnapshot(ctx, source.conversation.ID)
-	if err != nil {
-		return "", "", "", err
-	}
-	return resolveSideAnchor(rows, source, ref)
 }
 
 func resolveSideAnchor(rows ConversationRows, source *Controller, ref *ports.ChatExcerptReference) (string, string, string, error) {
@@ -666,13 +690,12 @@ func sideQuestionWithReferences(turn domain.SideTurn) string {
 }
 
 func (s *Service) validateSideReferences(ctx context.Context, session domain.SessionID, side domain.SideConversation, excerpts []ports.ChatExcerptReference) ([]domain.SideReference, error) {
-	if len(excerpts) > maxExcerptReferences {
-		return nil, errors.Errorf("%w: at most %d excerpts may be attached", ErrExcerptInvalid, maxExcerptReferences)
-	}
 	if len(excerpts) == 0 {
 		return nil, nil
 	}
 	var source *Controller
+	var rows ConversationRows
+	var transcript *excerptTranscript
 	var err error
 	result := make([]domain.SideReference, 0, len(excerpts))
 	total, rawTotal, contextBytes := 0, 0, 0
@@ -702,15 +725,20 @@ func (s *Service) validateSideReferences(ctx context.Context, session domain.Ses
 		switch ref.ConversationID {
 		case side.MainConversationID:
 			if source == nil {
-				source, err = s.Controller(session)
-				if err != nil {
+				if source, err = s.Controller(session); err != nil {
+					return nil, err
+				}
+				if rows, err = s.reader.LoadConversationSnapshot(ctx, source.conversation.ID); err != nil {
+					return nil, err
+				}
+				if transcript, err = loadExcerptTranscript(ctx, source); err != nil {
 					return nil, err
 				}
 			}
-			if _, _, _, err = s.resolveSideAnchor(ctx, source, &ref); err != nil {
+			if _, _, _, err = resolveSideAnchor(rows, source, &ref); err != nil {
 				return nil, err
 			}
-			frozen.Context, err = s.sideReferenceContext(ctx, source, ref)
+			frozen.Context, err = sideReferenceContext(ctx, transcript, ref)
 			if err != nil {
 				return nil, err
 			}
@@ -797,7 +825,7 @@ func (m *sideManager) open(side domain.SideConversation, cfg StartConfig, driver
 			forkConfig := ports.ChatStartConfig{
 				SessionID: domain.SessionID(side.ProviderHostID), SkillSessionID: side.SessionID, DataDir: cfg.DataDir,
 				WorkspacePath: cfg.WorkspacePath, Env: cfg.Env, Model: side.Model, Effort: side.Effort,
-				Permissions: cfg.Permissions, ReadOnly: cfg.ReadOnly, SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt),
+				Permissions: cfg.Permissions, ReadOnly: cfg.ReadOnly, NoFileEdits: cfg.NoFileEdits, SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt),
 				ProviderScopeID: side.ID, ProviderIDsScoped: true, RecordFork: recordFork,
 				AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers,
 			}
@@ -841,7 +869,7 @@ func (m *sideManager) open(side domain.SideConversation, cfg StartConfig, driver
 			SessionID: domain.SessionID(side.ProviderHostID), SkillSessionID: side.SessionID, ProviderConversationID: providerID,
 			DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: cfg.Env,
 			Model: side.Model, Effort: side.Effort, Permissions: cfg.Permissions,
-			ReadOnly: cfg.ReadOnly, SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt),
+			ReadOnly: cfg.ReadOnly, NoFileEdits: cfg.NoFileEdits, SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt),
 			AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers,
 			ProviderScopeID: side.ID, ProviderIDsScoped: true,
 		})
@@ -849,7 +877,7 @@ func (m *sideManager) open(side domain.SideConversation, cfg StartConfig, driver
 		conv, err = driver.Start(ctx, ports.ChatStartConfig{
 			SessionID: domain.SessionID(side.ProviderHostID), SkillSessionID: side.SessionID, DataDir: cfg.DataDir,
 			WorkspacePath: cfg.WorkspacePath, Env: cfg.Env, Model: side.Model, Effort: side.Effort,
-			Permissions: cfg.Permissions, ReadOnly: cfg.ReadOnly,
+			Permissions: cfg.Permissions, ReadOnly: cfg.ReadOnly, NoFileEdits: cfg.NoFileEdits,
 			SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt), ProviderScopeID: side.ID, ProviderIDsScoped: true,
 			AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers,
 		})
@@ -898,7 +926,7 @@ func (m *sideManager) ensureRestore(side domain.SideConversation) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.runtimes[side.ID] != nil || m.restoring[side.ID] != nil {
+	if m.runtimes[side.ID] != nil || m.restoring[side.ID] != nil || m.refreshing[side.ID] != nil {
 		return nil
 	}
 	if side.BoundaryState == "pending" {
@@ -1001,7 +1029,7 @@ func (m *sideManager) restore(ctx context.Context, side domain.SideConversation)
 		SessionID: domain.SessionID(side.ProviderHostID), SkillSessionID: side.SessionID, ProviderConversationID: side.ProviderForkID,
 		DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: cfg.Env,
 		Model: side.Model, Effort: side.Effort, Permissions: cfg.Permissions,
-		ReadOnly: cfg.ReadOnly, SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt),
+		ReadOnly: cfg.ReadOnly, NoFileEdits: cfg.NoFileEdits, SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt),
 		AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers,
 		ProviderScopeID: side.ID, ProviderIDsScoped: true,
 	})
@@ -1120,6 +1148,10 @@ func (m *sideManager) reconcileRestoredTurns(ctx context.Context, side domain.Si
 }
 
 func (m *sideManager) attach(side domain.SideConversation, conv ports.ChatConversation) bool {
+	return m.attachWithRefreshCheck(side, conv, true)
+}
+
+func (m *sideManager) attachWithRefreshCheck(side domain.SideConversation, conv ports.ChatConversation, checkRefresh bool) bool {
 	ctx, cancel := context.WithCancel(m.ctx)
 	runtime := &sideRuntime{side: side, conv: conv, cancel: cancel, done: ctx.Done(), ctx: ctx,
 		completed: make(chan ports.ChatEvent, 8), messageText: make(map[string]string),
@@ -1167,7 +1199,15 @@ func (m *sideManager) attach(side domain.SideConversation, conv ports.ChatConver
 	}
 	runtime.side.State = "ready"
 	m.runtimes[side.ID] = runtime
+	delete(m.refreshing, side.ID)
 	m.mu.Unlock()
+	if watcher, ok := conv.(ports.ChatBackgroundTaskWatcher); ok {
+		watcher.SetBackgroundTasksChanged(func() {
+			if runtime.needsEndpointRefresh() {
+				m.triggerEndpointRefresh(side.ID, runtime)
+			}
+		})
+	}
 	go m.consumeEvents(ctx, runtime)
 	if active != nil {
 		go func() {
@@ -1175,8 +1215,13 @@ func (m *sideManager) attach(side domain.SideConversation, conv ports.ChatConver
 			runtime.mu.Lock()
 			runtime.activeTurnID = ""
 			runtime.mu.Unlock()
+			if runtime.needsEndpointRefresh() && !m.hasQueuedTurn(side.ID) {
+				m.triggerEndpointRefresh(side.ID, runtime)
+			}
 			m.signal()
 		}()
+	} else if checkRefresh && runtime.needsEndpointRefresh() && !m.hasQueuedTurn(side.ID) {
+		m.triggerEndpointRefresh(side.ID, runtime)
 	}
 	m.signal()
 	return true
@@ -1233,15 +1278,25 @@ func (m *sideManager) consumeEvents(ctx context.Context, runtime *sideRuntime) {
 					runtime.mu.Lock()
 					runtime.compacting = false
 					runtime.mu.Unlock()
+					if runtime.needsEndpointRefresh() && !m.hasQueuedTurn(runtime.side.ID) {
+						m.triggerEndpointRefresh(runtime.side.ID, runtime)
+					}
 					m.signal()
 				}
 				if noActiveTurn {
+					if !compactionCompleted && runtime.needsEndpointRefresh() {
+						m.triggerEndpointRefresh(runtime.side.ID, runtime)
+					}
 					continue
 				}
 				select {
 				case runtime.completed <- event:
 				case <-ctx.Done():
 					return
+				}
+			case ports.ChatEventProviderState:
+				if event.ThreadState != nil && event.ThreadState.Status == domain.ThreadStatusIdle && runtime.needsEndpointRefresh() {
+					m.triggerEndpointRefresh(runtime.side.ID, runtime)
 				}
 			}
 		}
@@ -1379,7 +1434,7 @@ func (m *sideManager) schedule() {
 					continue
 				}
 				runtime.mu.Lock()
-				excluded[side.ID] = runtime.dispatchBlocked || runtime.compacting || runtime.activeTurnID != ""
+				excluded[side.ID] = runtime.dispatchBlocked || runtime.compacting || runtime.activeTurnID != "" || runtime.endpointRefreshing
 				runtime.mu.Unlock()
 			}
 			turn, side, found, err := m.store.ClaimNextSideTurn(m.ctx, m.runID, excluded, m.service.now())
@@ -1389,12 +1444,20 @@ func (m *sideManager) schedule() {
 			}
 			runtime := m.runtimes[side.ID]
 			runtime.mu.Lock()
-			if runtime.compacting || runtime.activeTurnID != "" {
+			if runtime.compacting || runtime.activeTurnID != "" || runtime.endpointRefreshing {
 				runtime.mu.Unlock()
 				_ = m.store.RequeueSideTurn(m.ctx, side.ID, turn.ID)
 				m.mu.Unlock()
 				continue
 			}
+			if runtime.needsEndpointRefresh() && !runtime.allowStaleDispatchOnce && m.canStartEndpointRefreshLocked(side, runtime, turn.ID) {
+				_ = m.store.RequeueSideTurn(m.ctx, side.ID, turn.ID)
+				m.startEndpointRefreshLocked(side, runtime, true)
+				runtime.mu.Unlock()
+				m.mu.Unlock()
+				continue
+			}
+			runtime.allowStaleDispatchOnce = false
 			runtime.activeTurnID = turn.ID
 			runtime.stopRequested = false
 			runtime.mu.Unlock()
@@ -1406,6 +1469,9 @@ func (m *sideManager) schedule() {
 						runtime.activeTurnID = ""
 					}
 					runtime.mu.Unlock()
+					if runtime.needsEndpointRefresh() && !m.hasQueuedTurn(side.ID) {
+						m.triggerEndpointRefresh(side.ID, runtime)
+					}
 					m.signal()
 				}()
 				m.runTurn(runtime, side, turn)
@@ -1615,11 +1681,316 @@ func (m *sideManager) awaitSideTurn(ctx context.Context, runtime *sideRuntime, s
 	}
 }
 
+func (r *sideRuntime) needsEndpointRefresh() bool {
+	if r == nil || r.conv == nil {
+		return false
+	}
+	refresher, ok := r.conv.(ports.ChatEndpointRefresher)
+	if !ok || !refresher.NeedsEndpointRefresh() {
+		return false
+	}
+	_, ok = r.conv.(ports.ChatProviderHibernator)
+	return ok && r.side.ProviderForkID != "" && r.conv.Capabilities().Has(ports.ChatCapabilityResume)
+}
+
+func (m *sideManager) refreshStaleEndpoints(ctx context.Context) {
+	m.mu.Lock()
+	var candidates []*sideRuntime
+	for _, runtime := range m.runtimes {
+		if runtime.needsEndpointRefresh() {
+			candidates = append(candidates, runtime)
+		}
+	}
+	m.mu.Unlock()
+	for _, runtime := range candidates {
+		if ctx.Err() != nil {
+			return
+		}
+		m.triggerEndpointRefresh(runtime.side.ID, runtime)
+	}
+}
+
+func (m *sideManager) noteEndpointRefreshDrain(sideID string) {
+	m.mu.Lock()
+	runtime := m.runtimes[sideID]
+	m.mu.Unlock()
+	if runtime == nil {
+		return
+	}
+	runtime.mu.Lock()
+	if runtime.endpointRefreshing {
+		runtime.endpointRefreshDrain = true
+	}
+	runtime.mu.Unlock()
+}
+
+func (m *sideManager) hasQueuedTurn(sideID string) bool {
+	turns, _, err := m.store.SideTurns(m.ctx, sideID, time.Time{}, 0)
+	if err != nil {
+		return false
+	}
+	for _, turn := range turns {
+		if turn.State == "queued" {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *sideManager) hasSideRunningOrPendingLocked(sideID, ignoreTurnID string) bool {
+	turns, _, err := m.store.SideTurns(m.ctx, sideID, time.Time{}, 0)
+	if err != nil {
+		return true
+	}
+	ids := make([]string, 0, len(turns))
+	for _, turn := range turns {
+		ids = append(ids, turn.ID)
+		if turn.State == "running" && turn.ID != ignoreTurnID {
+			return true
+		}
+	}
+	for _, activity := range m.store.SideActivities(sideID, ids) {
+		if (activity.Kind == "approval" || activity.Kind == "user_input") && activity.Status == "pending" {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *sideManager) canStartEndpointRefreshLocked(side domain.SideConversation, runtime *sideRuntime, ignoreTurnID string) bool {
+	if m.ctx.Err() != nil || m.runtimes[side.ID] != runtime || m.refreshing[side.ID] != nil || m.preparing[side.ID] != nil {
+		return false
+	}
+	if side.AppRunID != m.runID || side.Generation != runtime.side.Generation || side.State != "ready" ||
+		side.PolicyVersion != sidePolicyVersion || side.RecreateRequired ||
+		side.BoundaryState == "pending" || side.BoundaryState == "uncertain" || side.ProviderForkID == "" {
+		return false
+	}
+	if runtime.activeTurnID != "" || runtime.compacting || runtime.dispatchBlocked || runtime.endpointRefreshing {
+		return false
+	}
+	return !m.hasSideRunningOrPendingLocked(side.ID, ignoreTurnID)
+}
+
+func (m *sideManager) startEndpointRefreshLocked(side domain.SideConversation, runtime *sideRuntime, drain bool) {
+	ctx, cancel := context.WithTimeout(m.ctx, endpointRefreshTimeout)
+	run := &sideRefreshRun{cancel: cancel}
+	m.refreshing[side.ID] = run
+	runtime.endpointRefreshing = true
+	runtime.endpointRefreshDrain = drain
+	go m.refreshEndpoint(ctx, side, runtime, run)
+}
+
+func (m *sideManager) triggerEndpointRefresh(sideID string, target *sideRuntime) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ctx.Err() != nil {
+		return
+	}
+	runtime := m.runtimes[sideID]
+	if runtime == nil || (target != nil && runtime != target) || !runtime.needsEndpointRefresh() {
+		return
+	}
+	side, err := m.store.SideConversation(m.ctx, sideID)
+	if err != nil {
+		return
+	}
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	if runtime.endpointRefreshing {
+		return
+	}
+	if !m.canStartEndpointRefreshLocked(side, runtime, "") {
+		return
+	}
+	m.startEndpointRefreshLocked(side, runtime, false)
+}
+
+func (m *sideManager) clearEndpointRefreshRun(sideID string, run *sideRefreshRun) {
+	m.mu.Lock()
+	if m.refreshing[sideID] == run {
+		delete(m.refreshing, sideID)
+	}
+	m.mu.Unlock()
+}
+
+func (m *sideManager) abortEndpointRefresh(sideID string, runtime *sideRuntime, run *sideRefreshRun, allowDrain bool) {
+	m.mu.Lock()
+	if m.refreshing[sideID] == run {
+		delete(m.refreshing, sideID)
+	}
+	stillCurrent := m.runtimes[sideID] == runtime
+	m.mu.Unlock()
+	runtime.mu.Lock()
+	drain := allowDrain && runtime.endpointRefreshDrain
+	runtime.endpointRefreshing = false
+	runtime.endpointRefreshDrain = false
+	if drain && stillCurrent {
+		runtime.allowStaleDispatchOnce = true
+	}
+	runtime.mu.Unlock()
+	m.signal()
+}
+
+func (m *sideManager) finishFailedEndpointRefresh(side domain.SideConversation, run *sideRefreshRun, err error) {
+	m.mu.Lock()
+	if m.refreshing[side.ID] == run {
+		delete(m.refreshing, side.ID)
+	}
+	failed := false
+	if m.ctx.Err() == nil {
+		if current, lookupErr := m.store.SideConversation(context.Background(), side.ID); lookupErr == nil &&
+			current.AppRunID == m.runID && current.Generation == side.Generation {
+			m.recordOpenFailure(side, err)
+			failed = true
+		}
+	}
+	m.mu.Unlock()
+	if failed {
+		m.announce(side.ID)
+	}
+}
+
+func (m *sideManager) refreshEndpoint(ctx context.Context, side domain.SideConversation, runtime *sideRuntime, run *sideRefreshRun) {
+	defer run.cancel()
+	hibernator, ok := runtime.conv.(ports.ChatProviderHibernator)
+	if !ok {
+		m.abortEndpointRefresh(side.ID, runtime, run, false)
+		return
+	}
+	ready, err := hibernator.CanHibernate(ctx)
+	if err != nil {
+		m.service.log.Warn("check side chat provider background work failed", "side", side.ID, "error", err)
+		m.abortEndpointRefresh(side.ID, runtime, run, true)
+		return
+	}
+	if !ready {
+		m.abortEndpointRefresh(side.ID, runtime, run, true)
+		return
+	}
+
+	m.mu.Lock()
+	if ctx.Err() != nil || m.ctx.Err() != nil || m.refreshing[side.ID] != run || m.runtimes[side.ID] != runtime {
+		m.mu.Unlock()
+		m.abortEndpointRefresh(side.ID, runtime, run, false)
+		return
+	}
+	freshSide, err := m.store.SideConversation(ctx, side.ID)
+	if err != nil {
+		m.mu.Unlock()
+		m.abortEndpointRefresh(side.ID, runtime, run, false)
+		return
+	}
+	runtime.mu.Lock()
+	canRetire := freshSide.AppRunID == m.runID &&
+		freshSide.Generation == runtime.side.Generation &&
+		freshSide.State == "ready" &&
+		freshSide.PolicyVersion == sidePolicyVersion &&
+		!freshSide.RecreateRequired &&
+		freshSide.BoundaryState != "pending" &&
+		freshSide.BoundaryState != "uncertain" &&
+		freshSide.ProviderForkID != "" &&
+		runtime.activeTurnID == "" &&
+		!runtime.compacting &&
+		!runtime.dispatchBlocked &&
+		!m.hasSideRunningOrPendingLocked(side.ID, "")
+	if !canRetire {
+		runtime.mu.Unlock()
+		m.mu.Unlock()
+		m.abortEndpointRefresh(side.ID, runtime, run, true)
+		return
+	}
+	delete(m.runtimes, side.ID)
+	runtime.endpointRefreshing = false
+	runtime.endpointRefreshDrain = false
+	runtime.allowStaleDispatchOnce = false
+	runtime.mu.Unlock()
+	m.mu.Unlock()
+
+	runtime.cancel()
+	stopErr := hibernator.Hibernate()
+	if stopErr != nil {
+		if m.service.stopProviderHost == nil {
+			m.finishFailedEndpointRefresh(freshSide, run, errors.Errorf("hibernate side chat provider: %w", stopErr))
+			return
+		}
+		recoveryCtx, recoveryCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		err := m.service.stopProviderHost(recoveryCtx, domain.SessionID(freshSide.ProviderHostID))
+		recoveryCancel()
+		if err != nil {
+			m.finishFailedEndpointRefresh(freshSide, run, errors.Errorf("confirm hibernated side chat shutdown: %w", errors.Join(stopErr, err)))
+			return
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		if m.ctx.Err() != nil {
+			m.clearEndpointRefreshRun(side.ID, run)
+			return
+		}
+		m.finishFailedEndpointRefresh(freshSide, run, errors.Errorf("side provider could not resume; retry the connection: %w", err))
+		return
+	}
+	if latest, readErr := m.store.SideConversation(ctx, side.ID); readErr == nil && latest.Generation == freshSide.Generation {
+		freshSide = latest
+	}
+	cfg, driver, err := m.service.sideLaunchConfig(freshSide)
+	if err != nil {
+		m.finishFailedEndpointRefresh(freshSide, run, err)
+		return
+	}
+	conv, err := driver.Resume(ctx, ports.ChatResumeConfig{
+		SessionID: domain.SessionID(freshSide.ProviderHostID), SkillSessionID: freshSide.SessionID,
+		ProviderConversationID: freshSide.ProviderForkID,
+		DataDir:                cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: cfg.Env,
+		Model: freshSide.Model, Effort: freshSide.Effort, Permissions: cfg.Permissions,
+		ReadOnly: cfg.ReadOnly, NoFileEdits: cfg.NoFileEdits, SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt),
+		AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers,
+		ProviderScopeID: freshSide.ID, ProviderIDsScoped: true,
+	})
+	if err != nil {
+		if m.ctx.Err() != nil {
+			m.clearEndpointRefreshRun(side.ID, run)
+			return
+		}
+		m.finishFailedEndpointRefresh(freshSide, run, errors.Errorf("side provider could not resume; retry the connection: %w", err))
+		return
+	}
+	if m.ctx.Err() != nil {
+		_ = conv.Close()
+		m.clearEndpointRefreshRun(side.ID, run)
+		return
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		if h, ok := conv.(ports.ChatProviderHibernator); ok {
+			_ = h.Hibernate()
+		} else {
+			_ = conv.Close()
+		}
+		m.clearEndpointRefreshRun(side.ID, run)
+		return
+	}
+	if !m.attachWithRefreshCheck(freshSide, conv, false) {
+		if m.service.stopProviderHost != nil {
+			if _, lookupErr := m.store.SideConversation(context.Background(), freshSide.ID); errors.Is(lookupErr, ErrSideClosed) {
+				stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_ = m.service.stopProviderHost(stopCtx, domain.SessionID(freshSide.ProviderHostID))
+				stopCancel()
+			}
+		}
+		m.clearEndpointRefreshRun(side.ID, run)
+		return
+	}
+	m.announce(freshSide.ID)
+}
+
 func (m *sideManager) stopAll() {
 	m.cancel()
 	m.mu.Lock()
 	for _, cancel := range m.preparing {
 		cancel()
+	}
+	for _, run := range m.refreshing {
+		run.cancel()
 	}
 	runtimes := m.runtimes
 	m.runtimes = make(map[string]*sideRuntime)
@@ -1717,7 +2088,13 @@ func (s *Service) ResolveSideInput(ctx context.Context, session domain.SessionID
 	if !ok {
 		return ErrSideProviderUnsupported
 	}
-	return responder.ResolveInput(ctx, requestID, response)
+	err := responder.ResolveInput(ctx, requestID, response)
+	var asMessage *ports.ChatInputAnswerMessage
+	if !errors.As(err, &asMessage) {
+		return err
+	}
+	_, err = s.SendSideQuestion(ctx, session, sideID, asMessage.UserMessage(requestID))
+	return err
 }
 
 func (m *sideManager) ownedSide(ctx context.Context, session domain.SessionID, sideID string) (domain.SideConversation, error) {
@@ -1760,6 +2137,9 @@ func (s *Service) SendSideQuestion(ctx context.Context, session domain.SessionID
 	text := msg.Text
 	if (strings.TrimSpace(text) == "" && len(msg.Content) == 0 && len(msg.Excerpts) == 0) || len(text) > 128*1024 || strings.TrimSpace(msg.ClientMessageID) == "" {
 		return domain.SideTurn{}, ErrSideQuestionInvalid
+	}
+	if err := s.store.RecordSessionEngaged(ctx, session, s.now()); err != nil {
+		return domain.SideTurn{}, err
 	}
 	if strings.TrimSpace(text) == "" && len(msg.Excerpts) > 0 {
 		text = fmt.Sprintf("Use the attached %d chat excerpt(s) as context", len(msg.Excerpts))
@@ -1816,7 +2196,7 @@ func (s *Service) SendSideQuestion(ctx context.Context, session domain.SessionID
 		return domain.SideTurn{}, ErrSideNotReady
 	}
 	s.sides.mu.Lock()
-	connected := s.sides.runtimes[sideID] != nil
+	connected := s.sides.runtimes[sideID] != nil || s.sides.refreshing[sideID] != nil
 	s.sides.mu.Unlock()
 	if !connected && side.State != "opening" {
 		return domain.SideTurn{}, ErrSideNotReady
@@ -1862,6 +2242,7 @@ func (s *Service) SendSideQuestion(ctx context.Context, session domain.SessionID
 		return domain.SideTurn{}, err
 	}
 	if created {
+		s.sides.noteEndpointRefreshDrain(sideID)
 		s.sides.signal()
 		s.sides.announce(sideID)
 	}
@@ -2055,13 +2436,16 @@ func (s *Service) CompactSideChat(ctx context.Context, session domain.SessionID,
 	if !ok || !runtime.conv.Capabilities().Has(ports.ChatCapabilityCompaction) {
 		return ports.ChatCompactionResult{}, ErrCompactionUnsupported
 	}
+	s.sides.mu.Lock()
 	runtime.mu.Lock()
-	if runtime.activeTurnID != "" || runtime.compacting {
+	if s.sides.runtimes[sideID] != runtime || runtime.activeTurnID != "" || runtime.compacting || runtime.endpointRefreshing {
 		runtime.mu.Unlock()
+		s.sides.mu.Unlock()
 		return ports.ChatCompactionResult{}, ErrCompactionWhileBusy
 	}
 	runtime.compacting = true
 	runtime.mu.Unlock()
+	s.sides.mu.Unlock()
 	result, err := compactor.Compact(ctx)
 	if err != nil {
 		runtime.mu.Lock()
@@ -2148,6 +2532,9 @@ func (s *Service) closeSide(ctx context.Context, owned domain.SideConversation) 
 	}
 	if cancel := s.sides.restoring[sideID]; cancel != nil {
 		cancel()
+	}
+	if run := s.sides.refreshing[sideID]; run != nil {
+		run.cancel()
 	}
 	if cancel := s.sides.preparing[sideID]; cancel != nil {
 		cancel()
@@ -2264,34 +2651,31 @@ func (m *sideManager) deleteRegisteredForkOnce(ctx context.Context, side domain.
 	if side.Harness != "" && source.harness != side.Harness {
 		return
 	}
-	deleter, ok := source.conv.(ports.ChatForkDeleter)
-	if !ok {
-		_ = m.completeForkCleanup(ctx, side, id)
-		return
-	}
-	if err := deleter.DeleteFork(ctx, id); err != nil {
-		if errors.Is(err, ports.ErrChatCapabilityUnavailable) {
-			_ = m.completeForkCleanup(ctx, side, id)
-			return
+	// One attempt: a provider that answers with an error is not asked again.
+	if deleter, ok := source.conv.(ports.ChatForkDeleter); ok {
+		if err := deleter.DeleteFork(ctx, id); err != nil && !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
+			m.service.log.Warn("side provider cleanup failed", "side", side.ID, "error", err)
 		}
-		m.service.log.Warn("side provider cleanup deferred", "side", side.ID, "error", err)
-		return
 	}
-	if err := m.completeForkCleanup(ctx, side, id); err != nil {
+	if err := m.completeForkCleanup(context.WithoutCancel(ctx), side, id); err != nil {
 		m.service.log.Warn("side fork cleanup record removal failed", "side", side.ID, "error", err)
-		return
 	}
 }
 
 func (m *sideManager) cleanupLoop() {
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
+	firstWait := 30 * time.Second
+	if m.service.sideCleanupStartDelay > 0 {
+		firstWait += m.service.sideCleanupStartDelay
+	}
+	timer := time.NewTimer(firstWait)
+	defer timer.Stop()
 	m.retryCleanup()
 	for {
 		select {
 		case <-m.ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
+			timer.Reset(30 * time.Second)
 			m.retryCleanup()
 		}
 	}
@@ -2330,6 +2714,7 @@ type frozenSideConfig struct {
 	Env                   map[string]string
 	Permissions           domain.PermissionMode
 	ReadOnly              bool
+	NoFileEdits           bool `json:",omitempty"`
 	SystemPrompt          string
 	AdditionalDirectories []string
 	MCPServers            []ports.ChatMCPServerConfig
@@ -2341,7 +2726,74 @@ func (s *Service) sideLaunchConfig(side domain.SideConversation) (StartConfig, p
 		return StartConfig{}, nil, errors.Errorf("read frozen side configuration: %w", err)
 	}
 	driver, err := s.drivers.Driver(side.Harness)
-	return StartConfig{Harness: side.Harness, DataDir: frozen.DataDir, WorkspacePath: frozen.WorkspacePath, Env: frozen.Env, Permissions: frozen.Permissions, ReadOnly: frozen.ReadOnly, SystemPrompt: sideIdentityPrompt(frozen.SystemPrompt), AdditionalDirectories: frozen.AdditionalDirectories, MCPServers: frozen.MCPServers}, driver, err
+	hostID := side.ProviderHostID
+	if hostID == "" {
+		hostID = frozen.Env["AO_SESSION_ID"]
+	}
+	servers := s.refreshSideAOMCPServers(hostID, frozen.MCPServers)
+	return StartConfig{Harness: side.Harness, DataDir: frozen.DataDir, WorkspacePath: frozen.WorkspacePath, Env: frozen.Env, Permissions: frozen.Permissions, ReadOnly: frozen.ReadOnly, NoFileEdits: frozen.NoFileEdits, SystemPrompt: sideIdentityPrompt(frozen.SystemPrompt), AdditionalDirectories: frozen.AdditionalDirectories, MCPServers: servers}, driver, err
+}
+
+func (s *Service) refreshSideAOMCPServers(hostID string, servers []ports.ChatMCPServerConfig) []ports.ChatMCPServerConfig {
+	if len(servers) == 0 {
+		return servers
+	}
+	refreshed := make([]ports.ChatMCPServerConfig, 0, len(servers))
+	for _, server := range servers {
+		cloned := cloneMCPServerConfig(server)
+		if strings.EqualFold(strings.TrimSpace(cloned.Type), "http") && cloned.Name == "ao" {
+			if sideAO, ok := s.aoMCPServer(hostID, aoMCPComputerUseTarget(cloned)); ok {
+				sideAO.Relay = cloned.Relay
+				refreshed = append(refreshed, sideAO)
+				continue
+			}
+			if cloned.Relay != nil {
+				refreshed = append(refreshed, *cloned.Relay)
+				continue
+			}
+		}
+		refreshed = append(refreshed, cloned)
+	}
+	return refreshed
+}
+
+func aoMCPComputerUseTarget(server ports.ChatMCPServerConfig) string {
+	if target := strings.TrimSpace(server.Headers["X-AO-Computer-Use-Target"]); target != "" {
+		return target
+	}
+	if server.Relay != nil {
+		return strings.TrimSpace(server.Relay.Env["AO_COMPUTER_USE_TARGET"])
+	}
+	return ""
+}
+
+// SetAOMCP configures the loopback Streamable HTTP MCP server minting hook for side chats.
+func (s *Service) SetAOMCP(server func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool)) {
+	s.aoMCPMu.Lock()
+	defer s.aoMCPMu.Unlock()
+	s.aoMCP = server
+}
+
+func (s *Service) aoMCPServer(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool) {
+	s.aoMCPMu.Lock()
+	server := s.aoMCP
+	s.aoMCPMu.Unlock()
+	if server == nil || sessionID == "" {
+		return ports.ChatMCPServerConfig{}, false
+	}
+	return server(sessionID, computerUseTarget)
+}
+
+// SideByHostID returns the open side conversation for a btw-* provider host ID.
+func (s *Service) SideByHostID(hostID string) (domain.SideConversation, bool) {
+	if s.sides == nil || hostID == "" {
+		return domain.SideConversation{}, false
+	}
+	store, ok := s.sides.store.(*memorySideStore)
+	if !ok {
+		return domain.SideConversation{}, false
+	}
+	return store.sideByHostID(hostID)
 }
 
 // RenameSideChat updates a user-owned title without changing its context.

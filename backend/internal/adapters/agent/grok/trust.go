@@ -3,7 +3,6 @@ package grok
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +15,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -72,7 +72,7 @@ func ensureGrokFolderTrusted(trustPath, workspacePath string, now time.Time) err
 	}
 	folder, err := filepath.Abs(workspacePath)
 	if err != nil {
-		return fmt.Errorf("grok: resolve workspace: %w", err)
+		return errors.Errorf("grok: resolve workspace: %w", err)
 	}
 	folders := []string{folder}
 	// Record the real path too when it differs (macOS /tmp is /private/tmp),
@@ -83,7 +83,7 @@ func ensureGrokFolderTrusted(trustPath, workspacePath string, now time.Time) err
 
 	data, err := os.ReadFile(trustPath)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("grok: read %s: %w", trustPath, err)
+		return errors.Errorf("grok: read %s: %w", trustPath, err)
 	}
 	existing, ok := grokTrustedFolderKeys(data)
 	if !ok {
@@ -120,10 +120,10 @@ func ensureGrokFolderTrusted(trustPath, workspacePath string, now time.Time) err
 		return nil // Never write a file that would no longer parse as the trust table.
 	}
 	if err := os.MkdirAll(filepath.Dir(trustPath), 0o700); err != nil {
-		return fmt.Errorf("grok: create trust dir: %w", err)
+		return errors.Errorf("grok: create trust dir: %w", err)
 	}
 	if err := hookutil.AtomicWriteFile(trustPath, out, 0o600); err != nil {
-		return fmt.Errorf("grok: write %s: %w", trustPath, err)
+		return errors.Errorf("grok: write %s: %w", trustPath, err)
 	}
 	return nil
 }

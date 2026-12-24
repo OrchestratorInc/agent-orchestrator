@@ -206,6 +206,14 @@ describe("the Android settings form", () => {
 		(find(rows[1], "selectable")!.args[1] as () => void)();
 		expect(onValueChange).toHaveBeenCalledWith("ayu");
 	});
+
+	it("heads a choice section with its title, above the radio rows", () => {
+		const root = render(
+			<SettingsChoiceSection label="Who can open it" title="Who can open it" options={[{ value: "a", label: "A" }]} selectedValue="a" onValueChange={vi.fn()} />,
+		);
+		const texts = root.findAllByType("Text" as never).map((node) => node.props.children);
+		expect(texts[0]).toBe("Who can open it");
+	});
 });
 
 // Compose draws a bundled vector for each glyph, and the shared registry is

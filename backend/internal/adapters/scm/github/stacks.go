@@ -3,7 +3,6 @@ package github
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -73,7 +73,7 @@ func scmStack(repo ports.SCMRepo, in restStack) ports.SCMStack {
 // don't exist, such as an Enterprise Server without them, which is not an error.
 func (p *Provider) PullRequestStack(ctx context.Context, ref ports.SCMPRRef) (ports.SCMStack, bool, error) {
 	if p == nil || p.client == nil {
-		return ports.SCMStack{}, false, fmt.Errorf("github scm: stack provider is not configured")
+		return ports.SCMStack{}, false, errors.Errorf("github scm: stack provider is not configured")
 	}
 	resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(ref.Repo.Owner, ref.Repo.Name, "stacks"),
 		url.Values{"pull_request": {strconv.Itoa(ref.Number)}}, nil)
@@ -85,7 +85,7 @@ func (p *Provider) PullRequestStack(ctx context.Context, ref ports.SCMPRRef) (po
 	}
 	var stacks []restStack
 	if err := json.Unmarshal(resp.Body, &stacks); err != nil {
-		return ports.SCMStack{}, false, fmt.Errorf("github scm: decode stacks: %w", err)
+		return ports.SCMStack{}, false, errors.Errorf("github scm: decode stacks: %w", err)
 	}
 	if len(stacks) == 0 {
 		return ports.SCMStack{}, false, nil
@@ -97,7 +97,7 @@ func (p *Provider) PullRequestStack(ctx context.Context, ref ports.SCMPRRef) (po
 // layers all live. Two open pull requests from one branch name no single parent.
 func (p *Provider) FindOpenPullRequest(ctx context.Context, repo ports.SCMRepo, branch string) (ports.SCMPRRef, bool, error) {
 	if p == nil || p.client == nil {
-		return ports.SCMPRRef{}, false, fmt.Errorf("github scm: stack provider is not configured")
+		return ports.SCMPRRef{}, false, errors.Errorf("github scm: stack provider is not configured")
 	}
 	pulls, err := p.openPullsByHead(ctx, repo, branch, 2)
 	if err != nil {
@@ -113,7 +113,7 @@ func (p *Provider) FindOpenPullRequest(ctx context.Context, repo ports.SCMRepo, 
 // stack Parent tops. GitHub checks that each base follows the head below it.
 func (p *Provider) RegisterStacked(ctx context.Context, request ports.SCMStackRegisterRequest) (ports.SCMStack, error) {
 	if p == nil || p.client == nil {
-		return ports.SCMStack{}, fmt.Errorf("github scm: stack provider is not configured")
+		return ports.SCMStack{}, errors.Errorf("github scm: stack provider is not configured")
 	}
 	repo := request.Repo
 	parent, inStack, err := p.PullRequestStack(ctx, ports.SCMPRRef{Repo: repo, Number: request.Parent})
@@ -132,16 +132,16 @@ func (p *Provider) RegisterStacked(ctx context.Context, request ports.SCMStackRe
 	if err != nil {
 		switch resp.StatusCode {
 		case http.StatusNotFound:
-			return ports.SCMStack{}, fmt.Errorf("%w: %w", ports.ErrSCMUnsupported, err)
+			return ports.SCMStack{}, errors.Errorf("%w: %w", ports.ErrSCMUnsupported, err)
 		case http.StatusConflict, http.StatusUnprocessableEntity:
-			return ports.SCMStack{}, fmt.Errorf("%w: %w", ports.ErrSCMRejected, err)
+			return ports.SCMStack{}, errors.Errorf("%w: %w", ports.ErrSCMRejected, err)
 		default:
 			return ports.SCMStack{}, err
 		}
 	}
 	var stack restStack
 	if err := json.Unmarshal(resp.Body, &stack); err != nil {
-		return ports.SCMStack{}, fmt.Errorf("github scm: decode stack: %w", err)
+		return ports.SCMStack{}, errors.Errorf("github scm: decode stack: %w", err)
 	}
 	return scmStack(repo, stack), nil
 }
@@ -160,14 +160,14 @@ type asyncMerge struct {
 // on its parent's branch instead of the stack's base.
 func (p *Provider) MergeStack(ctx context.Context, request ports.SCMStackMergeRequest) (ports.SCMStackMergeStatus, error) {
 	if p == nil || p.client == nil {
-		return "", fmt.Errorf("github scm: stack provider is not configured")
+		return "", errors.Errorf("github scm: stack provider is not configured")
 	}
 	if !request.Method.Valid() {
-		return "", fmt.Errorf("github scm: unsupported merge method %q", request.Method)
+		return "", errors.Errorf("github scm: unsupported merge method %q", request.Method)
 	}
 	expectedHead := strings.TrimSpace(request.ExpectedHeadSHA)
 	if !mergeHeadSHAPattern.MatchString(expectedHead) {
-		return "", fmt.Errorf("github scm: invalid expected head sha")
+		return "", errors.Errorf("github scm: invalid expected head sha")
 	}
 	repo, number := request.PR.Repo, strconv.Itoa(request.PR.Number)
 	path := repoPath(repo.Owner, repo.Name, "pulls", number, "merge-async")
@@ -218,14 +218,14 @@ func (p *Provider) MergeStack(ctx context.Context, request ports.SCMStackMergeRe
 	case "pending":
 		return ports.SCMStackPending, nil
 	default:
-		return "", fmt.Errorf("%w: %s", ports.ErrSCMNotMergeable, strings.TrimSpace(result.Details.Message))
+		return "", errors.Errorf("%w: %s", ports.ErrSCMNotMergeable, strings.TrimSpace(result.Details.Message))
 	}
 }
 
 func decodeAsyncMerge(body []byte) (asyncMerge, error) {
 	var result asyncMerge
 	if err := json.Unmarshal(body, &result); err != nil {
-		return asyncMerge{}, fmt.Errorf("github scm: decode stack merge: %w", err)
+		return asyncMerge{}, errors.Errorf("github scm: decode stack merge: %w", err)
 	}
 	return result, nil
 }
@@ -233,11 +233,11 @@ func decodeAsyncMerge(body []byte) (asyncMerge, error) {
 func stackMergeError(status int, err error) error {
 	switch status {
 	case http.StatusNotFound:
-		return fmt.Errorf("%w: %w", ports.ErrSCMNotFound, err)
+		return errors.Errorf("%w: %w", ports.ErrSCMNotFound, err)
 	case http.StatusConflict:
-		return fmt.Errorf("%w: %w", ports.ErrSCMHeadChanged, err)
+		return errors.Errorf("%w: %w", ports.ErrSCMHeadChanged, err)
 	case http.StatusMethodNotAllowed, http.StatusUnprocessableEntity:
-		return fmt.Errorf("%w: %w", ports.ErrSCMNotMergeable, err)
+		return errors.Errorf("%w: %w", ports.ErrSCMNotMergeable, err)
 	default:
 		return err
 	}
@@ -248,10 +248,10 @@ func stackMergeError(status int, err error) error {
 // the commits it still needs to be rebased onto.
 func (p *Provider) CommitsBehind(ctx context.Context, repo ports.SCMRepo, base, head string) (int, error) {
 	if p == nil || p.client == nil {
-		return 0, fmt.Errorf("github scm: stack provider is not configured")
+		return 0, errors.Errorf("github scm: stack provider is not configured")
 	}
 	if !mergeHeadSHAPattern.MatchString(base) || !mergeHeadSHAPattern.MatchString(head) {
-		return 0, fmt.Errorf("github scm: invalid commit sha")
+		return 0, errors.Errorf("github scm: invalid commit sha")
 	}
 	// One commit is enough: only the counts are read.
 	resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, "compare", base+"..."+head),
@@ -263,7 +263,7 @@ func (p *Provider) CommitsBehind(ctx context.Context, repo ports.SCMRepo, base, 
 		BehindBy *int `json:"behind_by"`
 	}
 	if err := json.Unmarshal(resp.Body, &compare); err != nil {
-		return 0, fmt.Errorf("github scm: decode comparison: %w", err)
+		return 0, errors.Errorf("github scm: decode comparison: %w", err)
 	}
 	if compare.BehindBy == nil {
 		return 0, errors.New("github scm: comparison has no behind_by")

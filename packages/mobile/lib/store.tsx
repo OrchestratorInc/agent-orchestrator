@@ -1,12 +1,12 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AoError } from "../../shared/telemetry/ao-error";
-import { createContext, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 // Aliased: this file already declares its own `AppState` type for the
 // provider's context value, so the React Native app-lifecycle API imports
 // under a different name to avoid colliding with it.
 import { AppState as RNAppState } from "react-native";
 import { addNetworkStateListener, getNetworkStateAsync, type NetworkState } from "expo-network";
-import { shouldPoll } from "./appStatePoll";
+import { setAppStateForPolling, shouldPoll } from "./appStatePoll";
 import {
 	ApiError,
 	delegateTask,
@@ -16,6 +16,8 @@ import {
 	launchOrchestrator as apiLaunchOrchestrator,
 	mergePR as apiMergePR,
 	pinSession as apiPinSession,
+	markSessionRead as apiMarkSessionRead,
+	markSessionUnread as apiMarkSessionUnread,
 	renameSession as apiRenameSession,
 	restoreSession,
 	resumeSessionAgent,
@@ -30,13 +32,14 @@ import {
 	type SessionMode,
 	type SpawnAttachmentInput,
 } from "./api";
-import { hostMachineIdentity, isConfigured, machineIdentity, type ServerConfig } from "./config";
+import { hostMachineIdentity, isConfigured, loadConfig, machineIdentity, type ServerConfig } from "./config";
 import { createBoardSaver, loadBoard } from "./boardSnapshot";
 import { resolveActiveConfig, runtimeResolveDeps } from "./resolveConfig";
 import { pollIntervalFor } from "./pollInterval";
 import { endpointStillAnswers, fetchAdvertisedEndpoints, rejectedEndpointNeedsRace, type ConnectOptions } from "./connectRuntime";
 import type { Endpoint } from "./endpoints";
 import { activeHost, loadHosts, sameHostConnections, setActiveHost, updateHostEndpoints, type Host } from "./hosts";
+import { createLaunchConnect } from "./launchConnect";
 import { knowsRemoteAddress, learnRemoteAddress, LEARN_REMOTE_EVERY_MS, LEARN_REMOTE_FOR_MS } from "./learnRemoteAddress";
 import { loadAccount } from "./account";
 import { cancelAccountHostSync, syncAccountHosts } from "./accountHosts";
@@ -63,6 +66,7 @@ import {
 import { IncompatibleHostVersionError } from "./race";
 import { lastAnsweredRequestAt, onRequestAnswered } from "./answeredRequests";
 import { primeInstallId } from "./installId";
+import { syncSharedDictationLanguage } from "./voice/dictationSettings";
 import { collectPRs } from "./prView";
 import { rememberLastProject } from "./lastProject";
 import { ALL_PROJECTS, NO_PROJECTS_KNOWN, STANDALONE_PROJECT, projectsForMachine, resolveActiveProject, retainProjects, sessionRowsForMachine, type KnownProjects } from "./projectFilter";
@@ -87,6 +91,11 @@ import { viewMachine } from "./viewMachine";
 
 const ACTIVE_PROJECT_KEY = "ao.activeProject";
 
+// The dictation preference is shared, so a change made on the desktop must
+// reach a phone that is already connected. Refreshing it on every poll would
+// be wasteful; this keeps normal use within a minute without a settings visit.
+const DICTATION_SYNC_MS = 60_000;
+
 // Board-level connection state is derived from the REST poll. The session screen
 // tracks its own terminal mux connection separately.
 export type ConnStatus = "closed" | "connecting" | "open";
@@ -103,6 +112,11 @@ export type SpawnOptions = {
 	model?: string;
 	/** The model's effort level; omitted runs the model's default. */
 	effort?: string;
+	/**
+	 * Start the Chat on the model's faster tier. A machine's own tasks only: a
+	 * Cloud worker has no Fast mode, so it is never sent there.
+	 */
+	fastMode?: boolean;
 	/** The worker's starting approval mode; omitted keeps the project's. */
 	approvalMode?: ApprovalMode;
 	/** The subscription account the agent starts on; omitted uses the machine's default. */
@@ -238,6 +252,8 @@ type AppState = {
 	kill: (id: string, hostId?: string) => Promise<void>;
 	renameWorker: (id: string, displayName: string, hostId?: string) => Promise<void>;
 	setWorkerPinned: (id: string, pinned: boolean, hostId?: string) => Promise<void>;
+	/** Marks a worker's last reply read (up to `replyAt`, the one shown) or unread. Cloud keeps no read state. */
+	setWorkerRead: (id: string, read: boolean, replyAt?: string | null, hostId?: string) => Promise<void>;
 	restore: (id: string, hostId?: string) => Promise<void>;
 	/** Restart a stopped agent without restoring a terminated AO session. */
 	resumeAgent: (id: string, hostId?: string) => Promise<void>;
@@ -246,11 +262,88 @@ type AppState = {
 
 const AppContext = createContext<AppState | null>(null);
 
+type AppStoreChannel = {
+	getSnapshot(): AppState;
+	subscribe(listener: () => void): () => void;
+};
+
+const AppStoreContext = createContext<AppStoreChannel | null>(null);
+
+function AppStoreChannelProvider({ value, children }: { value: AppState; children: ReactNode }) {
+	const valueRef = useRef(value);
+	const listenersRef = useRef<Set<() => void>>(new Set());
+	const [channel] = useState<AppStoreChannel>(() => ({
+		getSnapshot: () => valueRef.current,
+		subscribe: (listener) => {
+			listenersRef.current.add(listener);
+			return () => {
+				listenersRef.current.delete(listener);
+			};
+		},
+	}));
+	useLayoutEffect(() => {
+		valueRef.current = value;
+		listenersRef.current.forEach((listener) => listener());
+	}, [value]);
+	return <AppStoreContext.Provider value={channel}>{children}</AppStoreContext.Provider>;
+}
+
+const launchConnect = createLaunchConnect({
+	activeHost: () => activeHost(),
+	storedConfig: () => loadConfig(),
+	answers: (route) => endpointStillAnswers(route),
+	sessions: (route, signal) => getSessions(route, "all", { signal }),
+	now: Date.now,
+});
+
+/**
+ * Starts the launch's first look for the selected machine. Called by the root
+ * layout as the bundle loads, so it runs beside the fonts and the first render
+ * instead of after them. A launch in the background (a notification woke the
+ * app) asks nothing until the app is in front, as the poll does.
+ */
+export function startLaunchConnect(): void {
+	if (!shouldPoll(RNAppState.currentState)) return;
+	launchConnect.start();
+	// Its read is this stay in front's alone: it stops with it, as the poll's own
+	// does, even after the store has taken it.
+	const sub = RNAppState.addEventListener("change", (state) => {
+		if (shouldPoll(state)) return;
+		launchConnect.leftFront();
+		sub.remove();
+	});
+}
 
 export function useApp(): AppState {
 	const ctx = useContext(AppContext);
 	if (!ctx) throw new Error("useApp must be used within <AppProvider>");
 	return ctx;
+}
+
+export function useAppSnapshot(): () => AppState {
+	const channel = useContext(AppStoreContext);
+	if (!channel) throw new AoError("APP_SNAPSHOT_OUTSIDE_PROVIDER", "useAppSnapshot must be used within <AppProvider>");
+	return channel.getSnapshot;
+}
+
+export function useAppSelector<T>(selector: (state: AppState) => T, isEqual: (a: T, b: T) => boolean = Object.is): T {
+	const channel = useContext(AppStoreContext);
+	if (!channel) throw new AoError("APP_SELECTOR_OUTSIDE_PROVIDER", "useAppSelector must be used within <AppProvider>");
+	const selectorRef = useRef(selector);
+	selectorRef.current = selector;
+	const isEqualRef = useRef(isEqual);
+	isEqualRef.current = isEqual;
+	const cacheRef = useRef<{ has: boolean; value: T }>({ has: false, value: undefined as T });
+	const subscribe = useCallback((listener: () => void) => channel.subscribe(listener), [channel]);
+	const getSnapshot = useCallback((): T => {
+		const next = selectorRef.current(channel.getSnapshot());
+		if (cacheRef.current.has && isEqualRef.current(cacheRef.current.value, next)) {
+			return cacheRef.current.value;
+		}
+		cacheRef.current = { has: true, value: next };
+		return next;
+	}, [channel]);
+	return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 /** Reuse the normal session/project screens with a different daemon behind them. */
@@ -268,7 +361,10 @@ export function HostScope({ hostId, children }: { hostId: string; children: Reac
 			...app,
 			config,
 			configured: !!config && isConfigured(config),
-			machine: config && isConfigured(config) ? machineIdentity(config) : host ? hostMachineIdentity(host.hostId) : "",
+			// Named as the selected machine is (viewMachine), so what a screen keys
+			// on the phone for a machine is the same whichever machine is selected:
+			// a New task keeps its chat's Ultracode under this.
+			machine: viewMachine({ config, selectedHostId: host?.hostId ?? null, configResolved: app.configResolved }).machine,
 			paired: host ? true : app.configResolved ? false : null,
 			currentHostId: host?.hostId,
 			selectedHostName: host?.name ?? null,
@@ -300,12 +396,13 @@ export function HostScope({ hostId, children }: { hostId: string; children: Reac
 			kill: (id) => app.kill(id, hostId),
 			renameWorker: (id, name) => app.renameWorker(id, name, hostId),
 			setWorkerPinned: (id, pinned) => app.setWorkerPinned(id, pinned, hostId),
+			setWorkerRead: (id, read, replyAt) => app.setWorkerRead(id, read, replyAt, hostId),
 			restore: (id) => app.restore(id, hostId),
 			resumeAgent: (id) => app.resumeAgent(id, hostId),
 			send: (id, message) => app.send(id, message, hostId),
 		};
 	}, [app, host, hostId, isSelected]);
-	return <AppContext.Provider value={scoped}>{children}</AppContext.Provider>;
+	return <AppContext.Provider value={scoped}><AppStoreChannelProvider value={scoped}>{children}</AppStoreChannelProvider></AppContext.Provider>;
 }
 
 /**
@@ -347,6 +444,7 @@ function cloudScope(app: AppState): AppState {
 		kill: (id) => app.kill(id, CLOUD_HOST_ID),
 		renameWorker: (id, name) => app.renameWorker(id, name, CLOUD_HOST_ID),
 		setWorkerPinned: (id, pinned) => app.setWorkerPinned(id, pinned, CLOUD_HOST_ID),
+		setWorkerRead: (id, read, replyAt) => app.setWorkerRead(id, read, replyAt, CLOUD_HOST_ID),
 		restore: (id) => app.restore(id, CLOUD_HOST_ID),
 		resumeAgent: (id) => app.resumeAgent(id, CLOUD_HOST_ID),
 		send: (id, message) => app.send(id, message, CLOUD_HOST_ID),
@@ -376,7 +474,7 @@ export function FrozenAppScope({ frozen, background = false, children }: { froze
 	useLayoutEffect(() => {
 		held.current = value;
 	}, [value]);
-	return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+	return <AppContext.Provider value={value}><AppStoreChannelProvider value={value}>{children}</AppStoreChannelProvider></AppContext.Provider>;
 }
 
 function HostConversationTransport({ config }: { config: ServerConfig }) {
@@ -562,6 +660,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	useEffect(() => {
 		mountedRef.current = true;
 		pollActiveRef.current = shouldPoll(RNAppState.currentState);
+		setAppStateForPolling(RNAppState.currentState);
 		return () => {
 			mountedRef.current = false;
 			pollActiveRef.current = false;
@@ -597,6 +696,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		void primeInstallId();
 	}, []);
 
+	const lastDictationSyncRef = useRef(0);
+	useEffect(() => {
+		lastDictationSyncRef.current = Date.now();
+		void syncSharedDictationLanguage(config, selectedHostId ?? undefined);
+	}, [config, selectedHostId]);
+
 	// Load persisted active project once.
 	useEffect(() => {
 		AsyncStorage.getItem(ACTIVE_PROJECT_KEY).then((v) => {
@@ -614,8 +719,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	// reloadConfig's `resumeFrom`), and times the return (resumeTiming.ts).
 	const resumeRouteRef = useRef<ServerConfig | null>(null);
 	const backgroundedAtRef = useRef<number | null>(null);
-	// The resolution of the race a return started, while it runs.
+	// The resolution of the race a return (or the launch) started, while it runs.
 	const resumeRaceRef = useRef(0);
+	// Whether the launch has asked its stored route; only the first look does.
+	const launchRouteAsked = useRef(false);
 	const [resumeTimer] = useState(() => createResumeTimer({
 		now: Date.now,
 		capture: (props) => { mobileTelemetry()?.capture(MOBILE_EVENTS.resumeTimed, props); },
@@ -635,6 +742,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		// failure that skipped every branch below must not leave it attempting.
 		let settled = false;
 		let attemptedHostId: string | null = null;
+		// The route from before leaving is asked who it is before anything is read
+		// from storage: the question carries no credential, and its answer is only
+		// used below once the selected machine is known to be the one it names.
+		const resumeAnswers = resumeFrom ? endpointStillAnswers(resumeFrom) : null;
 		try {
 			const selected = await activeHost();
 			if (resolution !== configResolution.current) return null;
@@ -674,7 +785,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			// The route from before leaving, once its own check below put it in
 			// use; null when it did not answer or was not wanted.
 			let previousRoute: Promise<ServerConfig | null> | null = null;
-			if (resumeFrom && selected && resumeFrom.hostId === selected.id) {
+			// A launch has no route from before leaving. Its first look for the
+			// machine takes the route the last launch stored instead, rebuilt from
+			// the machine as it is paired now and already asked who it is since the
+			// bundle loaded (see launchConnect). Beside the race, never ahead of it.
+			const launching = !launchRouteAsked.current && !resumeFrom && !cfgRef.current && selected !== null;
+			if (selected) launchRouteAsked.current = true;
+			const askFirst: Promise<ServerConfig | null> | null = launching
+				? launchConnect.route(selected)
+				: resumeFrom && resumeAnswers && selected && resumeFrom.hostId === selected.id
+					? resumeAnswers.then((answers) => answers ? resumeFrom : null)
+					: null;
+			if (askFirst && selected) {
 				resumeRaceRef.current = resolution;
 				// The race below asks every endpoint, keeps the best for a grace
 				// window, then refreshes the advertised endpoints before handing a
@@ -684,18 +806,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				// That identity check is the one the race makes, so a LAN address
 				// that is now another machine's still gets nothing. The race goes on
 				// and can still move to a better route; its result replaces this one.
-				previousRoute = endpointStillAnswers(resumeFrom).then((answers) => {
-					if (!answers || !mountedRef.current || !pollActiveRef.current) return null;
+				previousRoute = askFirst.then((route) => {
+					if (!route || !mountedRef.current || !pollActiveRef.current) return null;
 					// Superseded (another machine, leaving the app again), or the race
 					// already verified a route: that one stands.
-					if (resolution !== configResolution.current || cfgRef.current || selectedHostIdRef.current !== resumeFrom.hostId) return null;
-					cfgRef.current = resumeFrom;
-					setConfig(resumeFrom);
+					if (resolution !== configResolution.current || cfgRef.current || selected.id !== route.hostId) return null;
+					cfgRef.current = route;
+					setConfig(route);
 					// Set with the config so the poll starts once, not again when the
 					// race's `finally` marks the resolution done.
 					setConfigResolved(true);
-					resumeTimer.connected(selected.id, "previous", resumeFrom.endpointKind);
-					return resumeFrom;
+					resumeTimer.connected(selected.id, "previous", route.endpointKind);
+					return route;
 				});
 			}
 			// Let every other paired machine connect while the selected one's
@@ -763,6 +885,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			if (next !== prev) primaryLoadRef.current?.controller.abort();
 			cfgRef.current = next;
 			setConfig(next);
+			// Set with the config, not a storage read later in `finally`: the poll
+			// keys on both, so setting them apart started its first read, aborted
+			// it and sent it again on every launch.
+			setConfigResolved(true);
 			// Read alongside the config so a failure can be explained: a stored
 			// tunnel that no longer answers is a rotated hostname, not a machine
 			// that is merely out of range.
@@ -809,6 +935,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
 	useEffect(() => {
 		const sub = RNAppState.addEventListener("change", (state) => {
+			setAppStateForPolling(state);
 			const active = shouldPoll(state);
 			if (active === pollActiveRef.current) return;
 			pollActiveRef.current = active;
@@ -1141,7 +1268,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			// getSessions returns projects, so don't fetch /projects again alongside
 			// it — that duplicate doubled the auth attempts spent per failing tick.
 			const startedAt = Date.now();
-			const sess = await getSessions(c, "all", { signal: controller.signal });
+			// The launch's first read may already be on its way (see launchConnect).
+			const sess = await (launchConnect.takeSessions(c) ?? getSessions(c, "all", { signal: controller.signal }));
 			// A poll that started against the previous pairing must not publish any
 			// of its board state after the user has moved to another machine.
 			if (!isCurrent()) return false;
@@ -1351,6 +1479,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			// the candidates again and pick up the tunnel.
 			if (lastTickOkRef.current) {
 				failStreak.current = 0;
+				if (Date.now() - lastDictationSyncRef.current >= DICTATION_SYNC_MS) {
+					lastDictationSyncRef.current = Date.now();
+					void syncSharedDictationLanguage(config, selectedHostIdRef.current ?? undefined);
+				}
 			} else {
 				failStreak.current += 1;
 				const now = Date.now();
@@ -1558,14 +1690,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	}, [activeProjectId, projects]);
 
 	const spawn = useCallback(
-		async ({ hostId, projectId, prompt, harness, model, effort, approvalMode, accountId, mode, attachments, clientRequestId, onUploadProgress }: SpawnOptions) => {
+		async ({ hostId, projectId, prompt, harness, model, effort, fastMode, approvalMode, accountId, mode, attachments, clientRequestId, onUploadProgress }: SpawnOptions) => {
 			const resolvedMode = mode ?? "chat";
 			return trackFeature("spawn", async () => {
 				// Standalone on Cloud starts a standalone agent, which brings its own project.
 				if (isCloudHost(hostId)) return spawnCloudWorker(cloudActionsRef.current, { ...(projectId === STANDALONE_PROJECT ? { standalone: true } : { projectId }), prompt, harness, model, effort, approvalMode, mode: resolvedMode, attachments, clientRequestId, onProgress: onUploadProgress });
 				const c = requireConfig(hostId);
 				if (projectId === STANDALONE_PROJECT) {
-					const session = await spawnSession(c, { prompt, harness, model, effort, approvalMode, accountId, mode: resolvedMode, attachments, clientRequestId });
+					const session = await spawnSession(c, { prompt, harness, model, effort, fastMode, approvalMode, accountId, mode: resolvedMode, attachments, clientRequestId });
 					await refreshHost(hostId);
 					return session;
 				}
@@ -1578,6 +1710,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 					agent: harness,
 					model,
 					effort,
+					fastMode,
 					approvalMode,
 					accountId,
 					mode: resolvedMode,
@@ -1641,6 +1774,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			if (isCloudHost(hostId)) return setCloudSessionPinned(cloudActionsRef.current, id, pinned);
 			const c = requireConfig(hostId);
 			await (pinned ? apiPinSession(c, id) : apiUnpinSession(c, id));
+			await refreshHost(c.hostId ?? "");
+		},
+		[requireConfig, refreshHost],
+	);
+
+	const setWorkerRead = useCallback(
+		async (id: string, read: boolean, replyAt?: string | null, hostId?: string) => {
+			if (isCloudHost(hostId)) return;
+			if (read && !replyAt) return;
+			const c = requireConfig(hostId);
+			await (read && replyAt ? apiMarkSessionRead(c, id, replyAt) : apiMarkSessionUnread(c, id));
 			await refreshHost(c.hostId ?? "");
 		},
 		[requireConfig, refreshHost],
@@ -1740,6 +1884,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			kill,
 			renameWorker,
 			setWorkerPinned,
+			setWorkerRead,
 			restore,
 			resumeAgent,
 			send,
@@ -1791,6 +1936,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			kill,
 			renameWorker,
 			setWorkerPinned,
+			setWorkerRead,
 			restore,
 			resumeAgent,
 			send,
@@ -1798,11 +1944,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	);
 
 	return <AppContext.Provider value={value}>
-		{/* Exactly one live CDC stream per connected host, independent of which
-		    routes remain mounted in the navigation stack. */}
-		{hostStates.map((host) => host.config && host.connection === "open"
-			? <HostConversationTransport key={host.hostId} config={host.config} />
-			: null)}
-		{children}
+		<AppStoreChannelProvider value={value}>
+			{/* Exactly one live CDC stream per connected host, independent of which
+			    routes remain mounted in the navigation stack. */}
+			{hostStates.map((host) => host.config && host.connection === "open"
+				? <HostConversationTransport key={host.hostId} config={host.config} />
+				: null)}
+			{children}
+		</AppStoreChannelProvider>
 	</AppContext.Provider>;
 }

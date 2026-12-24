@@ -49,6 +49,10 @@ func newRateLimitedRemote(remote ports.EventSink) *telemetryadapter.RateLimitedS
 	// nor the default daily cap applies; the usage ceiling stays as a backstop.
 	rateLimited.SkipMinuteWindow("ao.notifications.sent")
 	rateLimited.UseUsageDailyWindow("ao.notifications.sent")
+	// One registration sends one event per content category and size band,
+	// all at once: the minute cap would drop the same kinds every time a
+	// batch has more than five. The day cap stays.
+	rateLimited.SkipMinuteWindow("ao.artifacts.registered")
 	return rateLimited
 }
 

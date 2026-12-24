@@ -1,4 +1,5 @@
 import { createWorkOS, type User } from "@workos-inc/node";
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { app, dialog, ipcMain, safeStorage, shell } from "electron";
 import { createHash } from "node:crypto";
 import {
@@ -7,10 +8,13 @@ import {
   readFile,
   rename,
   rm,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
+import type { CloudSignInFailureReason, CloudSignInLinkResult, CloudSignInLinkSource, CloudSignInState } from "../shared/cloud-sign-in";
+import { isLinuxAppImage } from "./linux-url-handler";
 import { isWebDistinctId, type CloudAccount, type CloudSignInContext } from "../shared/cloud-account";
 // Static import (not dynamic): the dynamic import created a static+dynamic
 // import cycle with cloud-auth-local that made the bundler split chunks
@@ -37,10 +41,14 @@ async function persistLocalClaudeOAuthToken(dataDir: string, token: string): Pro
 // The WorkOS AuthKit client id is public configuration (it appears in every
 // sign-in URL), so a baked default keeps sign-in working without build-time
 // setup; VITE_WORKOS_CLIENT_ID overrides it per build when needed.
-const DEFAULT_WORKOS_CLIENT_ID = "client_01KZ3VRKC374HS91XGRDPT3671";
+//
+// The production AuthKit client (auth.orchestrator.inc). Release builds (stable,
+// nightly and preview, all made by build-artifacts.yml) get it from the
+// VITE_WORKOS_CLIENT_ID repository variable.
+const PRODUCTION_WORKOS_CLIENT_ID = "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X";
 const CLIENT_ID =
   import.meta.env.VITE_WORKOS_CLIENT_ID?.trim() ||
-  (process.env.VITEST ? "client_test" : DEFAULT_WORKOS_CLIENT_ID);
+  (process.env.VITEST ? "client_test" : PRODUCTION_WORKOS_CLIENT_ID);
 // A loopback redirect is one we service with a local HTTP server: a dev build's
 // http://127.0.0.1 default, or an explicit 127.0.0.1/localhost override. An
 // HTTPS bounce page is NOT a loopback — it returns to the app via the ao-app://
@@ -68,8 +76,8 @@ function isLoopbackRedirect(redirectUri: string): boolean {
 // A build signing in with the production AuthKit client returns through the
 // website's page, orchestrator.inc/app/auth/return/ (the trailing slash is part
 // of the URL WorkOS has registered). Only the production WorkOS environment lists
-// that page, so any other client, such as the baked default, which belongs to
-// the staging environment, keeps the control plane's page at api.aoagents.dev.
+// that page, so any other client, such as the staging environment's, keeps the
+// control plane's page at api.aoagents.dev.
 //
 // A development build doesn't claim ao-app:// by default (see
 // registerCloudProtocol): owning it would take the scheme away from the
@@ -77,11 +85,6 @@ function isLoopbackRedirect(redirectUri: string): boolean {
 // standard desktop-OAuth pattern, with zero setup. AO_CLOUD_AUTH_REDIRECT
 // overrides every default (e.g. to point a packaged build at a staging bounce
 // page).
-//
-// The production AuthKit client (auth.orchestrator.inc). Release builds (stable,
-// nightly and preview, all made by build-artifacts.yml) get it from the
-// VITE_WORKOS_CLIENT_ID repository variable.
-const PRODUCTION_WORKOS_CLIENT_ID = "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X";
 const DEFAULT_PACKAGED_REDIRECT_URI = "https://orchestrator.inc/app/auth/return/";
 const CONTROL_PLANE_PACKAGED_REDIRECT_URI = "https://api.aoagents.dev/app/auth/return";
 const LOOPBACK_REDIRECT_URI = "http://127.0.0.1:3000/callback";
@@ -110,6 +113,8 @@ const workos = CLIENT_ID ? createWorkOS({ clientId: CLIENT_ID }) : null;
 // Set by installCloudIPC so the loopback callback server can push the new
 // session to the renderer exactly like the deep-link path does.
 let notifyRenderersFn: ((session: CloudAccount | null) => void) | null = null;
+// Set by installCloudIPC: what an explicit sign-out runs before it completes.
+let onSignedOutFn: () => Promise<void> = async () => undefined;
 // At most one loopback callback server is armed at a time.
 let loopbackServer: Server | null = null;
 
@@ -370,6 +375,21 @@ function noteFileRead(dataDir: string, store: AuthStore): void {
  */
 export function isSavedSignInHidden(dataDir: string): boolean {
   return unreadFiles.has(dataDir);
+}
+
+/**
+ * Whether a saved sign-in may still be there unread: it is hidden and its file
+ * exists (checked without decrypting it). A sign-in only ever held in memory,
+ * once removed, leaves no file, so a storage outage alone does not count.
+ */
+export async function savedSignInMayExist(dataDir: string): Promise<boolean> {
+  if (!isSavedSignInHidden(dataDir)) return false;
+  try {
+    await stat(storePath(dataDir));
+    return true;
+  } catch (error) {
+    return errorCode(error) !== "ENOENT";
+  }
 }
 
 /**
@@ -646,9 +666,20 @@ export async function getCloudSessionCached(
 export async function getCloudAccessToken(
   dataDir: string,
 ): Promise<string | null> {
+  return (await getCloudCredential(dataDir))?.token ?? null;
+}
+
+/**
+ * The bearer token with the id of the account it belongs to, read from the
+ * same stored session, so a caller can refuse to send work started for one
+ * account with another account's token. Main-process only, as the token is.
+ */
+export async function getCloudCredential(
+  dataDir: string,
+): Promise<{ token: string; userId: string } | null> {
   const store = await readAuthStore(dataDir);
   // The local opaque token is returned verbatim (no JWT refresh path).
-  if (isLocalSession(store.session)) return store.session.accessToken;
+  if (isLocalSession(store.session)) return { token: store.session.accessToken, userId: store.session.user.id };
   const account = await getCloudSession(dataDir);
   if (account === null) {
     // The auth store may also have been cleared by another dev-app process.
@@ -660,7 +691,7 @@ export async function getCloudAccessToken(
     return null;
   }
   const refreshed = await readAuthStore(dataDir);
-  return refreshed.session?.accessToken ?? null;
+  return refreshed.session ? { token: refreshed.session.accessToken, userId: refreshed.session.user.id } : null;
 }
 
 async function refreshCloudSession(
@@ -760,6 +791,7 @@ export async function beginCloudSignIn(dataDir: string): Promise<void> {
     startLoopbackCallbackServer(dataDir);
   }
   await shell.openExternal(url);
+  noteCloudSignInState({ phase: "waiting", startedAt: Date.now(), linkPrompt: process.platform === "linux" });
 }
 
 // What a verified callback produced: the signed-in account, and whether this
@@ -768,6 +800,8 @@ export async function beginCloudSignIn(dataDir: string): Promise<void> {
 interface CompletedCloudSignIn {
   account: CloudAccount;
   exchanged: boolean;
+  // A replayed callback left a newer sign-in pending, which it did not complete.
+  pendingKept: boolean;
 }
 
 // completeCloudSignIn validates the pending PKCE state and exchanges the code
@@ -792,7 +826,7 @@ async function completeCloudSignIn(
     ) {
       // With no login pending, returning to an already signed-in app cannot
       // change its account. This also covers sessions saved before deduping.
-      return { account: publicAccount(store.session), exchanged: false };
+      return { account: publicAccount(store.session), exchanged: false, pendingKept: Boolean(store.pkce) };
     }
     if (!store.pkce) throw new Error("No WorkOS sign-in is pending.");
     if (store.pkce.expiresAt < Date.now()) {
@@ -818,12 +852,14 @@ async function completeCloudSignIn(
       pkce: null,
       completedCallback: callbackDigest,
     });
-    return { account: publicAccount(session), exchanged: true };
+    return { account: publicAccount(session), exchanged: true, pendingKept: false };
   });
 }
 
 export interface CloudDeepLinkSignIn {
   account: CloudAccount;
+  exchanged: boolean;
+  pendingKept: boolean;
   // Present only when this link completed a new sign-in, so a repeated return
   // link never hands it over twice. It holds what the orchestrator.inc return
   // page adds: the website visitor id (web_distinct_id) for visitors who
@@ -835,28 +871,37 @@ export interface CloudDeepLinkSignIn {
 export async function handleCloudDeepLink(
   rawURL: string,
   dataDir: string,
+  source: CloudSignInLinkSource = "browser",
 ): Promise<CloudDeepLinkSignIn | null> {
   if (!workos) throw new Error("WorkOS is not configured.");
   const url = new URL(rawURL);
   if (url.protocol !== "ao-app:" || url.hostname !== "callback") return null;
-  const error = url.searchParams.get("error");
-  if (error) {
-    throw new Error(
-      url.searchParams.get("error_description") || `WorkOS sign-in failed: ${error}`,
+  let completed: CompletedCloudSignIn;
+  try {
+    const error = url.searchParams.get("error");
+    if (error) {
+      throw new Error(
+        url.searchParams.get("error_description") || `WorkOS sign-in failed: ${error}`,
+      );
+    }
+    completed = await completeCloudSignIn(
+      url.searchParams.get("code"),
+      url.searchParams.get("state"),
+      dataDir,
     );
+  } catch (error) {
+    noteCloudSignInState({ phase: "failed", reason: signInFailureReason(error), source });
+    throw error;
   }
-  const { account, exchanged } = await completeCloudSignIn(
-    url.searchParams.get("code"),
-    url.searchParams.get("state"),
-    dataDir,
-  );
-  if (!exchanged) return { account };
+  const { account, exchanged, pendingKept } = completed;
+  if (!exchanged) return { account, exchanged, pendingKept };
+  noteCloudSignInState({ phase: "completed" });
   // Read only once signing in has finished, so it cannot change how that went.
   // A sign-in without the website's id still hands over an empty context: it
   // tells the renderer a sign-in completed, even for the account already
   // signed in, which the session notification alone does not.
   const webDistinctId = url.searchParams.get("web_distinct_id");
-  return { account, signIn: isWebDistinctId(webDistinctId) ? { webDistinctId } : {} };
+  return { account, exchanged, pendingKept, signIn: isWebDistinctId(webDistinctId) ? { webDistinctId } : {} };
 }
 
 function closeLoopbackServer(): void {
@@ -889,15 +934,17 @@ function startLoopbackCallbackServer(dataDir: string): void {
               `WorkOS sign-in failed: ${error}`,
           );
         }
-        const { account } = await completeCloudSignIn(
+        const { account, exchanged } = await completeCloudSignIn(
           requestURL.searchParams.get("code"),
           requestURL.searchParams.get("state"),
           dataDir,
         );
+        if (exchanged) noteCloudSignInState({ phase: "completed" });
         notifyRenderersFn?.(account);
         res.writeHead(200, { "Content-Type": "text/html" });
         res.end(renderAuthCallbackPage({ provider: "cloud", ok: true, returnUrl: authCallbackReturnUrl(app.isPackaged) }));
       } catch (callbackError) {
+        noteCloudSignInState({ phase: "failed", reason: signInFailureReason(callbackError), source: "browser" });
         console.error("WorkOS loopback callback failed:", callbackError);
         res.writeHead(400, { "Content-Type": "text/html" });
         res.end(renderAuthCallbackPage({ provider: "cloud", ok: false, returnUrl: authCallbackReturnUrl(app.isPackaged) }));
@@ -916,33 +963,143 @@ function startLoopbackCallbackServer(dataDir: string): void {
   timer.unref?.();
 }
 
-export async function signOutCloud(dataDir: string): Promise<void> {
-  invalidateAuthOperations(dataDir);
-  await withAuthMutation(dataDir, () => removeAuthStore(dataDir));
+/**
+ * Removes the sign-in. With `account`, only that account's: one signed in
+ * since is kept, checked where the store is removed, and this answers false.
+ * A saved sign-in that cannot be read or is hidden by a storage outage is
+ * kept too, and this throws so the caller can try again.
+ */
+export async function signOutCloud(dataDir: string, account?: string): Promise<boolean> {
+  if (account === undefined) {
+    invalidateAuthOperations(dataDir);
+    await withAuthMutation(dataDir, () => removeAuthStore(dataDir));
+    return true;
+  }
+  return withAuthMutation(dataDir, async () => {
+    const store = await readAuthStore(dataDir);
+    if (store.session === null) {
+      if (await savedSignInMayExist(dataDir)) {
+        throw new Error("The saved Orchestrator Cloud sign-in can't be checked right now, so it was kept. Try again in a moment.");
+      }
+      // The account is already signed out; a sign-in started since stays pending.
+      return true;
+    }
+    if (store.session.user.id !== account) return false;
+    invalidateAuthOperations(dataDir);
+    await removeAuthStore(dataDir);
+    return true;
+  });
 }
 
-function signInFailureDetail(error: unknown): string {
-  if (error instanceof AuthStoreUnreadableError) {
-    return "Orchestrator could not read its saved sign-in just now. Nothing was changed. Try again in a moment.";
-  }
+/**
+ * The control plane answered that the account `token` belongs to is deleted,
+ * as when it was deleted on another device: this app signs out of it, as
+ * Sign out would. A sign-in made since, with another token, is kept.
+ */
+export async function signOutDeletedCloudAccount(dataDir: string, token: string): Promise<boolean> {
+  const store = await readAuthStore(dataDir).catch(() => null);
+  const session = store?.session;
+  if (!session || session.accessToken !== token) return false;
+  const signedOut = await withAuthMutation(dataDir, async () => {
+    const current = await readAuthStore(dataDir);
+    if (current.session?.accessToken !== token) return false;
+    invalidateAuthOperations(dataDir);
+    await removeAuthStore(dataDir);
+    return true;
+  }).catch(() => false);
+  if (!signedOut) return false;
+  await onSignedOutFn().catch(() => undefined);
+  const after = await withAuthMutation(dataDir, () => readAuthStore(dataDir)).catch(() => null);
+  if (after === null || after.session !== null || await savedSignInMayExist(dataDir)) return false;
+  notifyRenderersFn?.(null);
+  return true;
+}
+
+export function signInFailureReason(error: unknown): CloudSignInFailureReason {
+  if (error instanceof AuthStoreUnreadableError) return "store_unreadable";
   const message = error instanceof Error ? error.message.toLowerCase() : "";
-  if (message.includes("cancel") || message.includes("access_denied")) {
-    return "The WorkOS sign-in was cancelled. You can try again whenever you are ready.";
-  }
-  if (message.includes("expired")) {
-    return "The WorkOS sign-in request expired. Start sign-in again to continue.";
-  }
+  if (message.includes("cancel") || message.includes("access_denied")) return "cancelled";
+  if (message.includes("expired")) return "expired";
   if (
     message.includes("state") ||
     message.includes("pending") ||
     message.includes("incomplete")
   ) {
-    return "The WorkOS response could not be verified. Start sign-in again to continue.";
+    return "unverified";
   }
-  if (message.includes("network") || message.includes("fetch")) {
-    return "Orchestrator could not reach WorkOS. Check your connection and try again.";
+  if (message.includes("network") || message.includes("fetch")) return "network";
+  return "other";
+}
+
+function signInFailureDetail(error: unknown): string {
+  switch (signInFailureReason(error)) {
+    case "store_unreadable":
+      return "Orchestrator could not read its saved sign-in just now. Nothing was changed. Try again in a moment.";
+    case "cancelled":
+      return "The WorkOS sign-in was cancelled. You can try again whenever you are ready.";
+    case "expired":
+      return "The WorkOS sign-in request expired. Start sign-in again to continue.";
+    case "unverified":
+      return "The WorkOS response could not be verified. Start sign-in again to continue.";
+    case "network":
+      return "Orchestrator could not reach WorkOS. Check your connection and try again.";
+    default:
+      return "Orchestrator could not complete WorkOS sign-in. Please try again.";
   }
-  return "Orchestrator could not complete WorkOS sign-in. Please try again.";
+}
+
+let signInStateListener: ((state: CloudSignInState) => void) | null = null;
+
+export function setCloudSignInStateListener(listener: ((state: CloudSignInState) => void) | null): void {
+  signInStateListener = listener;
+}
+
+function noteCloudSignInState(state: CloudSignInState): void {
+  try {
+    signInStateListener?.(state);
+  } catch {
+    // Reporting the state must never break signing in.
+  }
+}
+
+// A real return link is a few hundred characters.
+const MAX_SIGN_IN_LINK_LENGTH = 4096;
+
+/** The ao-app://callback return link in pasted text, or null for anything else. */
+export function cloudSignInLinkFromText(text: unknown): string | null {
+  if (typeof text !== "string") return null;
+  const trimmed = text.trim();
+  if (trimmed === "" || trimmed.length > MAX_SIGN_IN_LINK_LENGTH) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "ao-app:" || url.hostname !== "callback") return null;
+  if (!url.searchParams.get("code") && !url.searchParams.get("error")) return null;
+  return url.toString();
+}
+
+/**
+ * Finishes a sign-in from a pasted return link, exactly as from the browser:
+ * only with this app's PKCE verifier, for the sign-in it started.
+ */
+export async function completeCloudSignInFromPaste(
+  text: unknown,
+  dataDir: string,
+): Promise<{ result: CloudSignInLinkResult; signedIn?: CloudDeepLinkSignIn }> {
+  const link = cloudSignInLinkFromText(text);
+  if (!link) return { result: { ok: false, reason: "invalid_link" } };
+  try {
+    const signedIn = await handleCloudDeepLink(link, dataDir, "paste");
+    if (!signedIn) return { result: { ok: false, reason: "invalid_link" } };
+    if (!signedIn.exchanged && signedIn.pendingKept) return { result: { ok: false, reason: "already_used" } };
+    return { result: { ok: true }, signedIn };
+  } catch (error) {
+    console.error("WorkOS callback failed:", error);
+    return { result: { ok: false, reason: signInFailureReason(error) } };
+  }
 }
 
 export async function showCloudSignInFailure(error: unknown): Promise<void> {
@@ -986,6 +1143,8 @@ export function registerCloudProtocol(): void {
     }
     return;
   }
+  // An AppImage registers its own entry for both schemes (linux-url-handler.ts).
+  if (isLinuxAppImage(process.platform, app.isPackaged)) return;
   app.setAsDefaultProtocolClient("ao-app", ...devApp);
   if (!app.isPackaged && canRelease) {
     app.once("will-quit", () => {
@@ -1028,7 +1187,44 @@ export function installCloudIPC(
   onSignedOut: () => Promise<void> = async () => undefined,
 ): void {
   notifyRenderersFn = notifyRenderers;
+  onSignedOutFn = onSignedOut;
   ipcMain.handle("cloud:getSession", () => getCloudSessionCached(getDataDir()));
+  const paneClaims = new Map<string, { owner: number; result: Promise<boolean>; finish: (opened: boolean) => void }>();
+  ipcMain.handle("cloud:claimPaneSplit", async ({ sender }, sessionId: unknown, requestId: unknown) => {
+    if (typeof sessionId !== "string" || !sessionId || typeof requestId !== "string" || requestId.length !== 36) return false;
+    const key = JSON.stringify([sessionId, requestId]);
+    for (;;) {
+      const current = paneClaims.get(key);
+      if (!current) break;
+      if (await current.result) return false;
+    }
+    if (sender.isDestroyed()) return false;
+    let settled = false;
+    let resolve: (opened: boolean) => void;
+    const result = new Promise<boolean>((done) => { resolve = done; });
+    const abandon = () => finish(false);
+    const finish = (opened: boolean) => {
+      if (settled) return;
+      settled = true;
+      sender.removeListener("destroyed", abandon);
+      if (!opened) {
+        clearTimeout(timeout);
+        paneClaims.delete(key);
+      }
+      resolve(opened);
+    };
+    const timeout = setTimeout(() => {
+      finish(true);
+      paneClaims.delete(key);
+    }, 60_000);
+    sender.once("destroyed", abandon);
+    paneClaims.set(key, { owner: sender.id, result, finish });
+    return true;
+  });
+  ipcMain.handle("cloud:finishPaneSplit", ({ sender }, sessionId: string, requestId: string, opened: boolean) => {
+    const claim = paneClaims.get(JSON.stringify([sessionId, requestId]));
+    if (claim?.owner === sender.id) claim.finish(opened);
+  });
   ipcMain.handle("cloud:signIn", async () => {
     if (!workos) {
       await dialog.showMessageBox({
@@ -1048,21 +1244,32 @@ export function installCloudIPC(
       await showCloudSignInFailure(error);
     }
   });
-  ipcMain.handle("cloud:signOut", async () => {
+  ipcMain.handle("cloud:signOut", async (_event, expected: unknown) => {
     const dataDir = getDataDir();
+    // Only `expected`'s sign-in, when the renderer names the account.
+    const account = typeof expected === "string" && expected !== "" ? expected : undefined;
     // A local (opaque-token) session is revoked server-side first, best-effort;
     // WorkOS sessions skip this. Store removal is uniform via signOutCloud.
     try {
       const store = await readAuthStore(dataDir);
-      if (isLocalSession(store.session)) {
+      if (isLocalSession(store.session) && (account === undefined || store.session.user.id === account)) {
         await revokeLocalSession(store.session);
       }
     } catch {
       // Sign-out must never fail on a revoke round-trip; clear the store anyway.
     }
-    await signOutCloud(dataDir);
+    if (!(await signOutCloud(dataDir, account))) return false;
     await onSignedOut().catch(() => undefined);
+    // An account signed in during the cleanup stays signed in, in every renderer
+    // too. A store that cannot be read or is hidden may hold one, so the caller
+    // is told to try again instead of being told it is signed out.
+    const store = await withAuthMutation(dataDir, () => readAuthStore(dataDir)).catch(() => null);
+    if (store?.session) return false;
+    if (store === null || await savedSignInMayExist(dataDir)) {
+      throw new AoError("CLOUD_SIGN_OUT_UNVERIFIED", "The saved Orchestrator Cloud sign-in can't be checked right now. Try again in a moment.");
+    }
     notifyRenderers(null);
+    return true;
   });
   ipcMain.handle("cloud:providerAuthAvailable", (_event, provider: unknown) =>
     typeof provider === "string" && providerAuthAvailable(provider),
@@ -1092,11 +1299,12 @@ export function installCloudIPC(
     const token = await getCloudAccessToken(dataDir);
     if (!token) throw new Error("Sign in to Orchestrator Cloud before connecting a provider.");
     
+    const basePath = base.pathname.replace(/\/+$/, "");
     if (activeProviderAuthAbort) activeProviderAuthAbort.abort();
     activeProviderAuthAbort = new AbortController();
     let credential;
     try {
-      credential = await providerAuthFlow(provider).authenticate(dataDir, activeProviderAuthAbort.signal);
+      credential = await providerAuthFlow(provider).authenticate(dataDir, activeProviderAuthAbort.signal, { apiBase: `${base.origin}${basePath}/api/cloud/v1`, token });
     } finally {
       activeProviderAuthAbort = null;
     }
@@ -1115,7 +1323,6 @@ export function installCloudIPC(
       };
     }
 
-    const basePath = base.pathname.replace(/\/+$/, "");
     // Cloud agent credentials are always personal: the caller's own connection,
     // usable in every org they belong to.
     const save = account === "new"

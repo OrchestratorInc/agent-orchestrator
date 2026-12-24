@@ -1,13 +1,13 @@
 ---
 name: pr-description
-description: Write and maintain pull request descriptions in this repository, including the required change-count header, the before-and-after section, and screenshots or recordings for visible changes.
+description: Write and maintain pull request descriptions in this repository, including the required change-count header, the impact line, the before-and-after section, and screenshots or recordings for visible changes.
 ---
 
 # PR description
 
 Use the section order in `.github/pull_request_template.md`: change-count header,
-What, Why, Before / After, How, Testing, Checklist. Preserve the rest of an existing
-PR description when updating it.
+Impact, What, Why, Before / After, How, Testing, Checklist. Preserve the rest of an
+existing PR description when updating it.
 
 ## Change-count header
 
@@ -36,6 +36,24 @@ Count every changed file exactly once:
 Show `+0 -0` for empty categories. Binary files have no line count; mention their
 count separately when present. Add a brief qualifier when useful, such as
 `Others: +11 -0 (generated sqlc)`.
+
+## Impact
+
+Right after the counts, say in one to three sentences what gets better, by how
+much, and what it costs. A reader who stops there should know whether the PR is
+worth merging.
+
+```markdown
+**Impact:** Settings opens in 0.2 s instead of 1.5 s with 500 sessions. It uses 3 MB more memory.
+```
+
+- Give the result, not the method: "Settings opens in 0.2 s", not "caches the
+  session list".
+- Use measured numbers with units, before and after. If nobody measured it, say
+  what changes for people without a number, and never estimate one silently.
+- Name the cost or risk when there is one: money, memory, slower paths, manual steps.
+- For a fix, say who hit the problem and what happens now. With no user-visible
+  effect, say so and give the reason for the change in a few words.
 
 ## Before / After
 
@@ -74,4 +92,5 @@ secrets, tokens, and personal data from every capture.
 After creating or updating the PR, read the published description and verify that:
 
 - its opening lines match the current GitHub diff counts and required order;
+- the impact line still matches the final change and the numbers below it;
 - every image and recording in Before / After, or in a PR comment, loads.

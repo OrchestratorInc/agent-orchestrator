@@ -2,11 +2,10 @@ package github
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -40,11 +39,11 @@ func mergeQueueEntryFromGraphQL(v any) *domain.MergeQueueEntry {
 // with why, and nothing is left armed to join later.
 func (p *Provider) EnqueuePullRequest(ctx context.Context, request ports.SCMEnqueueRequest) (domain.MergeQueueEntry, error) {
 	if p == nil || p.client == nil {
-		return domain.MergeQueueEntry{}, fmt.Errorf("github scm: merge queue provider is not configured")
+		return domain.MergeQueueEntry{}, errors.Errorf("github scm: merge queue provider is not configured")
 	}
 	expectedHead := strings.TrimSpace(request.ExpectedHeadSHA)
 	if !mergeHeadSHAPattern.MatchString(expectedHead) {
-		return domain.MergeQueueEntry{}, fmt.Errorf("github scm: invalid expected head sha")
+		return domain.MergeQueueEntry{}, errors.Errorf("github scm: invalid expected head sha")
 	}
 	nodeID, err := p.mergeQueueNodeID(ctx, request.PR, request.NodeID)
 	if err != nil {
@@ -59,7 +58,7 @@ func (p *Provider) EnqueuePullRequest(ctx context.Context, request ports.SCMEnqu
 	payload, _ := data["enqueuePullRequest"].(map[string]any)
 	entry := mergeQueueEntryFromGraphQL(payload["mergeQueueEntry"])
 	if entry == nil {
-		return domain.MergeQueueEntry{}, fmt.Errorf("%w: enqueuePullRequest returned no queue entry", ports.ErrSCMRejected)
+		return domain.MergeQueueEntry{}, errors.Errorf("%w: enqueuePullRequest returned no queue entry", ports.ErrSCMRejected)
 	}
 	return *entry, nil
 }
@@ -67,7 +66,7 @@ func (p *Provider) EnqueuePullRequest(ctx context.Context, request ports.SCMEnqu
 // DequeuePullRequest removes a pull request from its merge queue.
 func (p *Provider) DequeuePullRequest(ctx context.Context, request ports.SCMDequeueRequest) error {
 	if p == nil || p.client == nil {
-		return fmt.Errorf("github scm: merge queue provider is not configured")
+		return errors.Errorf("github scm: merge queue provider is not configured")
 	}
 	nodeID, err := p.mergeQueueNodeID(ctx, request.PR, request.NodeID)
 	if err != nil {
@@ -84,14 +83,14 @@ func (p *Provider) DequeuePullRequest(ctx context.Context, request ports.SCMDequ
 
 func (p *Provider) mergeQueueNodeID(ctx context.Context, ref ports.SCMPRRef, nodeID string) (string, error) {
 	if ref.Number <= 0 || strings.TrimSpace(ref.Repo.Owner) == "" || strings.TrimSpace(ref.Repo.Name) == "" {
-		return "", fmt.Errorf("github scm: invalid pull request reference")
+		return "", errors.Errorf("github scm: invalid pull request reference")
 	}
 	if id := strings.TrimSpace(nodeID); id != "" {
 		return id, nil
 	}
 	id, err := p.pullRequestNodeID(ctx, ref)
 	if errors.Is(err, ErrNotFound) {
-		return "", fmt.Errorf("%w: %w", ports.ErrSCMNotFound, err)
+		return "", errors.Errorf("%w: %w", ports.ErrSCMNotFound, err)
 	}
 	return id, err
 }
@@ -105,7 +104,7 @@ func mapMergeQueueError(err error) error {
 		// enqueue docs don't give one, so anything else stays a refusal.
 		msg := strings.ToLower(err.Error())
 		if strings.Contains(msg, "head branch was modified") || strings.Contains(msg, "expected head") {
-			return fmt.Errorf("%w: %w", ports.ErrSCMHeadChanged, err)
+			return errors.Errorf("%w: %w", ports.ErrSCMHeadChanged, err)
 		}
 	}
 	return mapGraphQLMutationError(err)

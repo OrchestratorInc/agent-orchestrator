@@ -1,6 +1,6 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import { isOwnPageRequest } from "../shared/agent-page-url";
+import { isAgentPageUrl, isCloudRenderPageUrl, isOwnPageRequest } from "../shared/agent-page-url";
 import { isLocalAddress } from "./render-check-proxy";
 
 type Resolve = (host: string) => Promise<Array<{ address: string; family: number }>>;
@@ -8,6 +8,22 @@ type Resolve = (host: string) => Promise<Array<{ address: string; family: number
 const resolveAll: Resolve = (host) => lookup(host, { all: true, verbatim: true }).catch(() => []);
 
 const SCHEMES = new Set(["http:", "https:", "ws:", "wss:"]);
+
+/** A frame as the request guard walks it: its URL, and the frame around it. */
+export type GuardedFrame = { url: string; parent: GuardedFrame | null };
+
+/**
+ * The agent page a request is judged by: the nearest frame, from the
+ * request's own outwards, showing a render or HTML artifact from the daemon,
+ * a remote host's render, or a cloud session's render page. undefined for a
+ * request of the app's own.
+ */
+export function nearestAgentPage(frame: GuardedFrame | null | undefined, isRemoteRender: (url: string) => boolean = () => false): string | undefined {
+	for (let current = frame; current; current = current.parent) {
+		if (isAgentPageUrl(current.url) || isCloudRenderPageUrl(current.url) || isRemoteRender(current.url)) return current.url;
+	}
+	return undefined;
+}
 
 /**
  * Whether a request made from agent page `pageUrl` in the chat may go out. A
