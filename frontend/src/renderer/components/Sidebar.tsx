@@ -4,7 +4,6 @@ import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { noteAddProjectClosed } from "./onboarding/FirstTaskFunnel";
 import { useQueryClient } from "@tanstack/react-query";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
-import { paidPlanBadge, useCloudBilling } from "../hooks/useCloudBilling";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useRouter, useRouterState } from "@tanstack/react-router";
 import {
@@ -42,7 +41,6 @@ import {
 	Smartphone,
 	Trash2,
 	TriangleAlert,
-	User,
 	ArrowLeft,
 	Monitor,
 	MessagesSquare,
@@ -172,7 +170,7 @@ import { FOOTER_RAIL_BUTTON_CLASS, SidebarUpdateRail, SidebarUpdateRow } from ".
 import { SettingsSaveStatus, useSettingsPage, type SettingsSearchResult } from "./SettingsDialog";
 import { Input } from "./ui/input";
 import { useUiStore } from "../stores/ui-store";
-import { useLeaveShareSupported } from "../lib/leave-share";
+import { canLeaveSharedProject, useLeaveShareSupported } from "../lib/leave-share";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
@@ -181,6 +179,7 @@ import { isUrgentMarker, useSidebarGroup } from "../hooks/useSidebarGroup";
 import { applyOrder, isPinnedWorker, pinnedFirst, splitGroupOrder } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { AccountAvatar, CloudAccountMenuHeader, useCloudAccountUser } from "./CloudAccount";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
 import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } from "./CreateProjectFlow";
 import { ResizeHandle } from "./ResizeHandle";
@@ -2108,7 +2107,7 @@ const ProjectItem = memo(function ProjectItem({
 	// A project another organization shared as a whole can be left; sessions
 	// shared on their own are left one at a time from their own menus.
 	const leaveSupported = useLeaveShareSupported();
-	const leaveOrgId = workspace.shared?.wholeProject && leaveSupported ? workspace.cloudOrgId : undefined;
+	const leaveOrgId = canLeaveSharedProject(workspace.shared) && leaveSupported ? workspace.cloudOrgId : undefined;
 	const copyToClipboard = useCopyToClipboard();
 	// Pins are a local list preference; remote host rows and the Scratchpad
 	// have their own sections and are not pinnable.
@@ -2649,7 +2648,7 @@ const ProjectItem = memo(function ProjectItem({
 										: t("shell.removeProjectLead", { name: workspace.name })}
 								</p>
 								{/* The lead already says a Cloud project is deleted for good. */}
-								{isCloudProject ? null : <p className="mt-1 text-xs text-muted-foreground">{t("shell.removeProjectBody")}</p>}
+								{isCloudProject ? null : <p className="mt-1 text-xs text-muted-foreground">{t(v2Bot ? "shell.removeOrchestratorBody" : "shell.removeProjectBody")}</p>}
 								{openPullRequestCount > 0 ? (
 									<p className="mt-2 text-xs font-medium text-error">
 										{t(v2Bot ? "shell.removeOrchestratorOpenPrWarning" : "shell.removeProjectOpenPrWarning", { count: openPullRequestCount })}
@@ -3459,7 +3458,7 @@ const SessionRow = memo(function SessionRow({
 					data-testid={session.hostId ? "remote-session-row" : undefined}
 					aria-keyshortcuts="F2"
 					data-telemetry-id="sidebar.session_row"
-					aria-label={t("shell.openSession", { title: [session.title, stackLabel, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
+					aria-label={t("shell.openSession", { title: [session.title, stackLabel, hostLabel, session.cloudOrigin ? t("session.cloudOrigin.badge") : undefined, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
 					className={cn(
 						"flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg py-0 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
 						// In the tree the pill starts after the arm, so the dot keeps the
@@ -3546,6 +3545,7 @@ const SessionRow = memo(function SessionRow({
 						</span>
 						{stack?.base ? <span className="flex shrink-0 text-muted-foreground" title={t("shell.stackBase")}><Layers aria-hidden="true" className="size-icon-xs" /></span> : null}
 						{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
+						{session.cloudOrigin ? <Badge variant="outline" className="h-4 shrink-0 px-1.5 text-caption">{t("session.cloudOrigin.badge")}</Badge> : null}
 						{cloud ? <CloudMark /> : null}
 					</span>
 				</Pressable>
@@ -3991,35 +3991,13 @@ function FooterMobileMenu({ onConnectMobile, tabIndex }: { onConnectMobile: () =
 
 /**
  * The signed-in account's menu; shared by the footer row and the icon rail.
- * The header carries the full name, email and plan, which the one-line footer
- * row leaves out so nothing there has to truncate.
+ * The header (picture, first name, plan) opens the Profile page.
  */
 function CloudAccountMenuContent({ side, onSignOut }: { side: "top" | "right"; onSignOut: () => void }) {
 	const { t } = useTranslation();
-	const { session } = useCloudSession();
-	// The plan badge is self-serve billing only; a contract org has no plan to show.
-	const billing = useCloudBilling();
-	const plan = billing.offering.selfServeBilling ? paidPlanBadge(billing.data) : null;
-	const name = accountName(session?.user);
-	const email = session?.user.email;
 	return (
 		<DropdownMenuContent side={side} align={side === "top" ? "start" : "end"} sideOffset={8} collisionPadding={8} className="w-56">
-			<div className="flex items-center gap-2.5 px-2 py-1.5">
-				<AccountAvatar size="lg" user={session?.user} />
-				<div className="flex min-w-0 flex-1 flex-col leading-tight">
-					<span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
-						<span className="break-words">{name}</span>
-						{plan ? (
-							<span className="shrink-0 rounded-full bg-[var(--color-status-working)] px-1.5 text-caption font-medium leading-4 text-white">
-								{plan}
-							</span>
-						) : null}
-					</span>
-					{email && email !== name ? (
-						<span className="break-all text-caption text-muted-foreground">{email}</span>
-					) : null}
-				</div>
-			</div>
+			<CloudAccountMenuHeader />
 			<DropdownMenuSeparator />
 			<DropdownMenuItem onSelect={onSignOut} variant="destructive">
 				<LogOut aria-hidden="true" />
@@ -4074,6 +4052,7 @@ function CloudAccountRow({ tabIndex }: { tabIndex: number }) {
 	const { t } = useTranslation();
 	const { configured, session, status } = useCloudSession();
 	const { requestSignOut, signOutDialog } = useConfirmedCloudSignOut();
+	const user = useCloudAccountUser();
 	if (!configured || status !== "authenticated") return null;
 	const email = session?.user.email;
 
@@ -4090,7 +4069,7 @@ function CloudAccountRow({ tabIndex }: { tabIndex: number }) {
 					tabIndex={tabIndex}
 					variant="quiet"
 				>
-					<AccountAvatar size="sm" user={session?.user} />
+					<AccountAvatar size="sm" user={user} />
 				</Button>
 			</DropdownMenuTrigger>
 			<CloudAccountMenuContent side="top" onSignOut={requestSignOut} />
@@ -4099,101 +4078,12 @@ function CloudAccountRow({ tabIndex }: { tabIndex: number }) {
 	);
 }
 
-/** The signed-in person's name, falling back to their email. */
-function accountName(user: { displayName?: string; email?: string } | undefined): string {
-	const display = user?.displayName?.trim();
-	if (display && display !== user?.email) return display;
-	return user?.email ?? "Orchestrator Cloud";
-}
-
-// Every account avatar shows the same picture, so one that loads tells the
-// others to retry a load that failed: the footer's avatar lives as long as the
-// window, and opening the account menu draws the picture again.
-const accountAvatarLoads = new EventTarget();
-
-/**
- * The profile picture from the sign-in provider, over the person's initials,
- * which stay while the picture loads and when it cannot. A failed load is
- * retried when the network comes back or another copy of the picture loads.
- */
-function AccountAvatar({
-	size = "md",
-	user,
-}: {
-	size?: "md" | "sm" | "lg";
-	user: { displayName?: string; email?: string; avatarUrl?: string } | undefined;
-}) {
-	const url = user?.avatarUrl;
-	const [loadedUrl, setLoadedUrl] = useState<string>();
-	const [failedUrl, setFailedUrl] = useState<string>();
-	useEffect(() => {
-		if (!failedUrl) return;
-		const retry = () => setFailedUrl(undefined);
-		window.addEventListener("online", retry);
-		accountAvatarLoads.addEventListener(failedUrl, retry);
-		return () => {
-			window.removeEventListener("online", retry);
-			accountAvatarLoads.removeEventListener(failedUrl, retry);
-		};
-	}, [failedUrl]);
-	const sizeClass = size === "lg" ? "size-6" : size === "sm" ? "size-5" : "size-icon-sm";
-	const showImage = Boolean(url) && failedUrl !== url;
-	const loaded = showImage && loadedUrl === url;
-	const markLoaded = (loadedSrc: string) => {
-		setLoadedUrl(loadedSrc);
-		accountAvatarLoads.dispatchEvent(new Event(loadedSrc));
-	};
-	const image = showImage && url ? (
-		<img
-			key={url}
-			src={url}
-			alt=""
-			aria-hidden="true"
-			referrerPolicy="no-referrer"
-			className={cn(sizeClass, "shrink-0 rounded-full object-cover", !loaded && "invisible absolute inset-0")}
-			onLoad={() => markLoaded(url)}
-			onError={() => {
-				setLoadedUrl(undefined);
-				setFailedUrl(url);
-			}}
-			// A cached picture can finish before React attaches onLoad.
-			ref={(node) => {
-				if (node?.complete && node.naturalWidth > 0 && loadedUrl !== url) markLoaded(url);
-			}}
-		/>
-	) : null;
-	return (
-		<span className="relative inline-grid shrink-0 place-items-center">
-			{loaded ? null : <AccountInitials sizeClass={sizeClass} size={size} user={user} />}
-			{image}
-		</span>
-	);
-}
-
-function AccountInitials({ size, sizeClass, user }: { size: "md" | "sm" | "lg"; sizeClass: string; user: { displayName?: string; email?: string } | undefined }) {
-	const source = accountName(user);
-	const initials = source.includes("@")
-		? source.charAt(0).toUpperCase()
-		: source.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join("");
-	if (!initials) {
-		return size === "lg" ? (
-			<span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-[var(--color-bg-tertiary)] text-settings-label [&_svg]:size-icon-sm">
-				<User />
-			</span>
-		) : <User aria-hidden="true" />;
-	}
-	return (
-		<span aria-hidden="true" className={cn(sizeClass, "grid shrink-0 place-items-center rounded-full bg-[var(--color-bg-tertiary)] text-caption font-medium leading-none text-settings-label")}>
-			{initials}
-		</span>
-	);
-}
-
 // Icon-rail variant for collapsed sidebar.
 function CloudAccountRailButton({ tabIndex }: { tabIndex: number }) {
 	const { t } = useTranslation();
 	const { configured, session, status } = useCloudSession();
 	const { requestSignOut, signOutDialog } = useConfirmedCloudSignOut();
+	const user = useCloudAccountUser();
 	if (!configured || status !== "authenticated") return null;
 	const label = t("shell.signedInAs", {
 		email: session?.user.email ?? "Orchestrator Cloud",
@@ -4212,7 +4102,7 @@ function CloudAccountRailButton({ tabIndex }: { tabIndex: number }) {
 						>
 							<NavRowHighlight />
 							<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-md">
-								<AccountAvatar user={session?.user} />
+								<AccountAvatar user={user} />
 							</span>
 						</Pressable>
 					</DropdownMenuTrigger>
@@ -4757,7 +4647,7 @@ function AddToComputerMenuItems({ workspace }: { workspace: WorkspaceSummary }) 
 	const remote = remoteQuery.data ?? [];
 	const requestCloneElsewhere = useUiStore((state) => state.requestCloneElsewhere);
 	if (!workspace.repoKey || !workspace.repo) return null;
-	const present = new Set(hostsWithRepo(local, remote, workspace.repoKey).map((host) => host.hostId));
+	const present = new Set(hostsWithRepo(local, remote, workspace).map((host) => host.hostId));
 	const candidates = [LOCAL_HOST, ...connected].filter((host) => !present.has(host) && (
 		host === LOCAL_HOST ? localQuery.isSuccess : remoteQuery.loadedProjectHostIds.includes(host) && !remoteQuery.failedHostIds.includes(host)
 	));

@@ -1,3 +1,4 @@
+import { BotReplyRow } from "./BotReplyRow";
 import { uiUsage } from "../../lib/ui-usage-telemetry";
 import { AppLink } from "../AppLink";
 import { TurnForkButton } from "../SessionForkControls";
@@ -152,9 +153,10 @@ import { readArtifactRef, readMediaRef, readRenderRef } from "../../lib/render-f
 import { aoToolView, formatMcpToolDisplay, mcpToolArguments, mcpToolName, type AOToolView, type McpIconKind } from "../../lib/mcp-tool";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { useComposerTokenRenderer } from "./sentComposerTokens";
-import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, ReplyArtifactCards, SessionLabelLink, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
+import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, ReplyArtifactCards, SessionLabelLink, TurnArtifactPaths, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
 import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
+import { BotMessageAction, BotMessageActions, BotReactionMarker, BotReplyPreview, ChatBotIdentity, REPLY_PREFIX } from "./BotMessageActions";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 import { FileDiffCard, FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
@@ -162,7 +164,7 @@ import { ChatFileIcon } from "./ChatFileIcon";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
-import { BubbleCopyMenu } from "./BubbleCopyMenu";
+import { BubbleCopyMenu, BubbleMoreMenu } from "./BubbleCopyMenu";
 import { CHAT_BUBBLE_SHAPE, REPLY_BUBBLE_CLASS, tightBubbleRef } from "./chatBubble";
 import { commandLines, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
 import type { TimelineMention } from "../../lib/cloud-mentions";
@@ -213,6 +215,7 @@ import {
 	type DiffStatus,
 	type FileChangeFile,
 	type ConversationItem,
+	orchestratorMessageText,
 	type OrchestratorMessageDetail,
 	type SessionEndedBy,
 	type TurnStoppedBy,
@@ -1072,24 +1075,40 @@ export function TurnOutcome({
 	usageLimit?: ConversationUsageLimit;
 } & TurnActionsProps) {
 	const bubble = useContext(BubbleReplies);
+	const { t } = useTranslation();
 	// No Stop in a bot's chat: an interrupted turn shows only when something else says why.
 	if (bubble && state === "interrupted" && !sessionEnded && !stoppedBy && !error) return null;
 	// A usage limit has its own notice, whose resume action stands in for Retry. The
 	// turn still closes on the shared row, so copy and undo stay where they always are.
 	if (state === "failed" && usageLimit) {
+		const limitNotice = retry ? (
+			<UsageLimitNotice
+				usageLimit={usageLimit}
+				onResume={retry.onRetry}
+				pending={retry.pending}
+				disabled={retry.disabled}
+				error={retry.error}
+			/>
+		) : null;
+		if (bubble) {
+			return (
+				<div className="group/message flex min-w-0 items-start gap-2" data-turn-outcome={state} data-outcome-bubble="">
+					<div className="flex min-w-0 flex-1 flex-col gap-1.5">
+						<div data-testid="usage-limit-marker" className={cn(REPLY_BUBBLE_CLASS, "whitespace-pre-wrap wrap-anywhere")}>
+							{t("chat.usageLimit.botSaid")}
+							{error ? <div className="mt-1.5 text-xs text-muted-foreground">{linkifiedProviderErrorText(error)}</div> : null}
+						</div>
+						{limitNotice}
+						<TurnActions copyText={copyText} onRollback={onRollback} rollbackDisabled={rollbackDisabled} timestamp={timestamp} />
+					</div>
+				</div>
+			);
+		}
 		return (
 			<div className="group/message flex min-w-0 flex-col gap-2" data-turn-outcome={state}>
 				<UsageLimitMarker />
 				{error ? <div className="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed text-foreground">{linkifiedProviderErrorText(error)}</div> : null}
-				{retry ? (
-					<UsageLimitNotice
-						usageLimit={usageLimit}
-						onResume={retry.onRetry}
-						pending={retry.pending}
-						disabled={retry.disabled}
-						error={retry.error}
-					/>
-				) : null}
+				{limitNotice}
 				<TurnActions
 					copyText={copyText}
 					onRollback={onRollback}
@@ -1362,14 +1381,16 @@ export function TurnActions({
 	rollbackDisabled = false,
 	timestamp,
 	className,
-}: TurnActionsProps & { className?: string }) {
+	messageActions,
+}: TurnActionsProps & { className?: string; messageActions?: ReactNode }) {
 	const copyOnly = useContext(TurnActionsCopyOnly);
 	// Copy-only hides Roll back, so a turn with only that has no row at all.
-	if (!retry && copyText === undefined && (!onRollback || copyOnly)) return null;
+	if (!messageActions && !retry && copyText === undefined && (!onRollback || copyOnly)) return null;
 	const time = timestamp ? formatMessageTimestamp(timestamp) : "";
 	return (
 		<div className={cn("flex min-w-0 flex-col gap-1", className)}>
 			<div className="-ml-1.5 flex h-7 items-center gap-0.5" data-turn-actions="">
+				{messageActions}
 				{retry ? <RetryTurnButton retry={retry} /> : null}
 				{copyText !== undefined ? (
 					<div className="size-7 shrink-0">
@@ -1584,6 +1605,9 @@ export const BubbleReplies = createContext(false);
 /** On in a project orchestrator's bubbles chat: the subagents it starts show only in the Subagents panel. */
 export const HideSubagentLaunches = createContext(false);
 
+/** On in a bot's chat: a turn shows no changed-files card, since what it writes is scratch, not code to review. */
+export const HideTurnChanges = createContext(false);
+
 
 /** The reply the "New messages" line sits above: the first that arrived while the reader was away. */
 export const FirstNewMessage = createContext<string | undefined>(undefined);
@@ -1629,8 +1653,12 @@ function ReplyCodeCard({ line: command, plain = false }: { line: string; plain?:
 /** On while a chat keeps its "Setting up session" row out of view (a bot nobody has written to yet); a failed start still shows. */
 export const HideLiveStartup = createContext(false);
 
-/** The bot a chat belongs to (a bot's chat): its name and face, for the line where its orchestrator became a bot. */
-export const ChatBotIdentity = createContext<{ name: string; face: ReactNode } | undefined>(undefined);
+/** Set while a loader covers a new orchestrator's chat: the chat calls it once it has something to read. */
+export const ReportChatSetUp = createContext<(() => void) | undefined>(undefined);
+/** How long a chat with nothing coming stays behind that loader. */
+export const STALLED_SETUP_MS = 30_000;
+
+export { ChatBotIdentity } from "./BotMessageActions";
 
 /**
  * Set on the orchestrator's own chat of a project that has been a bot: how the
@@ -1870,6 +1898,9 @@ export function HumanMessage({
 					<Pencil aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			) : null}
+			{!queued && !aside && !message.fromAside && body ? (
+				<BotMessageActions message={message} text={body} start={message.text.indexOf(body)} />
+			) : null}
 			<CopyButton
 				text={visibleMessageText}
 				label="Copy user message"
@@ -1893,7 +1924,7 @@ export function HumanMessage({
 			data-chat-message-role={!queued && !editing ? message.role : undefined}
 		>
 			{timeStamped ? (
-				<time className="self-center pb-2 text-xs tabular-nums text-muted-foreground" dateTime={message.createdAt} data-message-time-stamp="">
+				<time className={cn("self-center pb-2 text-xs tabular-nums text-muted-foreground", animateIn && "chat-bot-row-enter")} dateTime={message.createdAt} data-message-time-stamp="">
 					{formatDayStamp(message.createdAt)}
 				</time>
 			) : null}
@@ -1934,7 +1965,11 @@ export function HumanMessage({
 			) : (
 				<>
 					{/* Attachments sit above the text they came with, outside its bubble and fold. */}
-					{annotations.length > 0 ? (
+					{annotations.length === 1 && annotations[0].id?.startsWith(REPLY_PREFIX) && !annotations[0].comment ? (
+						<div className={cn("min-w-0 max-w-[min(78%,560px)]", animateIn && "chat-human-message-enter")}>
+							<BotReplyPreview quote={annotations[0]} onSelect={onSelectAnnotation} />
+						</div>
+					) : annotations.length > 0 ? (
 						<SentAnnotations annotations={annotations} onSelect={onSelectAnnotation} className={cn(animateIn && "chat-human-message-enter")} />
 					) : null}
 					{stripAttachments ? (
@@ -2277,7 +2312,9 @@ export const AssistantMessage = memo(function AssistantMessage({
 	const retryReady = Boolean(retry) && !live && !renderingStreaming;
 	// A bubble carries its Copy beside it, shown on hover, so the row below is for the rest.
 	const rowCopy = copyReady && !bubble;
-	const showActions = rowCopy || rollbackReady || retryReady;
+	const botAction = useContext(BotMessageAction);
+	const rowBotActions = botAction && !bubble && !live && !renderingStreaming && message.text.trim().length > 0;
+	const showActions = rowCopy || rowBotActions || rollbackReady || retryReady;
 	// Replies in a row read as one group: a reply that opens or closes on a text
 	// bubble joins the reply beside it (styles.css closes the gap and the corners).
 	const startsOnBubble = bubbleParts?.[0]?.kind === "text" && !firstNew;
@@ -2340,12 +2377,22 @@ export const AssistantMessage = memo(function AssistantMessage({
 							</div>
 							</BubbleMenu>
 							)}
+							<BotReactionMarker message={message} start={part.start} />
 							{copyReady ? (
-								<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
-									<div className="size-7 shrink-0">
-										<CopyButton text={cards ? cards.join("\n") : part.text} label={part.kind === "command" ? "Copy command" : "Copy message as markdown"} compact />
-									</div>
-									<MessageTimestamp createdAt={message.createdAt} timeOnly />
+								<div className="flex shrink-0 items-center opacity-0 has-[[data-state=open]]:opacity-100 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
+									{botAction && !renderingStreaming ? (
+										<>
+											<BotMessageActions message={message} text={part.text} start={part.start} />
+											<BubbleMoreMenu text={cards ? cards.join("\n") : part.text}>
+												<MessageTimestamp createdAt={message.createdAt} timeOnly />
+											</BubbleMoreMenu>
+										</>
+									) : (
+										<>
+											<CopyButton text={cards ? cards.join("\n") : part.text} label={part.kind === "command" ? "Copy command" : "Copy message as markdown"} compact />
+											<MessageTimestamp createdAt={message.createdAt} timeOnly />
+										</>
+									)}
 								</div>
 							) : null}
 						</div>
@@ -2369,6 +2416,14 @@ export const AssistantMessage = memo(function AssistantMessage({
 					className={bubble ? "mt-2" : "mt-1"}
 					retry={retryReady ? retry : undefined}
 					copyText={rowCopy ? message.text : undefined}
+					messageActions={rowBotActions ? (
+						<>
+							<BotReactionMarker message={message} start={0} />
+							<div className="flex items-center opacity-0 focus-within:opacity-100 group-hover/message:opacity-100">
+								<BotMessageActions message={message} text={message.text} start={0} />
+							</div>
+						</>
+					) : undefined}
 					onRollback={rollbackReady ? onRollback : undefined}
 					rollbackDisabled={rollbackDisabled}
 					// A bubble's time is beside its Copy, so the row does not repeat it.
@@ -2600,7 +2655,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// nothing else. A failed start and a provider retry keep the row that explains them.
 	if (bubbles && markOverride !== undefined && !failed && !(reconnect && !startupLabel)) {
 		return (
-			<div className="min-w-0" hidden={hideStartup && Boolean(startupLabel)}>
+			<div className={cn("min-w-0", labelEnters && entranceKey && "chat-bot-row-enter")} hidden={hideStartup && Boolean(startupLabel)}>
 				<BotWorkingBubble face={markOverride} label={said} phrase={phrase} resting={phrase === "waiting" || phrase === "you"} />
 			</div>
 		);
@@ -2849,6 +2904,9 @@ export const ActivityRow = memo(function ActivityRow({
 	else if (activity.detail?.event === "workspace.setup") content = <ProjectSetupRow activity={activity} />;
 	else if (activity.detail?.event === "account.switched") content = <AccountSwitchedRow accountId={activity.detail.accountId} />;
 	else if (activity.detail?.event === "account.limit_handoff") content = <AccountHandoffRow accountId={activity.detail.accountId} retry={activity.detail.retry} />;
+	else if (activity.detail?.event === "bot_reply" && activity.detail.botReply) content = (
+		<BotReplyRow reply={activity.detail.botReply} createdAt={activity.createdAt} />
+	);
 	else if (activity.detail?.event === "orchestrator_message" && activity.detail.orchestratorMessage) content = <OrchestratorMessageRow activity={activity} message={activity.detail.orchestratorMessage} />;
 	else if (renderRef || mediaRef || artifactRef) content = (
 		<div className="min-w-0" data-chat-activity-id={activity.id}>
@@ -5073,9 +5131,7 @@ function AccountSwitchedRow({ accountId }: { accountId?: string }) {
 
 /** Orchestrator V2: a tell, or background updates the user turned on, drawn as one of the orchestrator's own replies. */
 function OrchestratorMessageRow({ activity, message }: { activity: ConversationActivity; message: OrchestratorMessageDetail }) {
-	const text = message.kind === "digest"
-		? (message.items ?? []).join("\n\n")
-		: [message.text, message.detail].filter(Boolean).join("\n\n");
+	const text = orchestratorMessageText(message);
 	const reply: ConversationMessage = {
 		kind: "message", id: activity.id, turnId: activity.turnId, sequence: activity.sequence, revision: activity.revision,
 		role: "assistant", origin: "provider", streaming: false, createdAt: activity.createdAt, text,
@@ -5147,6 +5203,7 @@ export function SteerMessage({
 		: undefined;
 	const visibleText = senderSessionId ? stripSteerSenderPrefix(text, senderSessionId) : humanVisibleText(text);
 	const { body, attachments } = stagedAttachmentParts(visibleText);
+	const cloudAttachments = activity.detail?.cloudAttachments ?? [];
 	// Only the person's own steer is marked; a steer from another session is not theirs.
 	const renderText = useUserTextRenderer(sessionId, body, attachments, apiBaseUrl, activity.detail?.mentions);
 	// Guidance that tags people started an aside: a dashed box, as a message.
@@ -5175,6 +5232,7 @@ export function SteerMessage({
 					ariaLabel="Steered attachments"
 					className={cn((body || annotations.length > 0) && "mt-2")}
 				/>
+				<CloudMessageAttachments attachments={cloudAttachments} className={cn((body || annotations.length > 0) && "mt-2")} />
 				<ConversationContentItems
 					content={remainingContent}
 					ariaLabel={attachments.length > 0 ? "Steered content" : "Steered attachments"}
@@ -5218,7 +5276,7 @@ export function SteerMessage({
 				<>
 					{/* As on a sent message: attachments above the text, outside its bubble. */}
 					{annotations.length > 0 ? <SentAnnotations annotations={annotations} onSelect={onSelectAnnotation} /> : null}
-					{attachments.length > 0 || remainingContent.length > 0 ? (
+					{attachments.length > 0 || cloudAttachments.length > 0 || remainingContent.length > 0 ? (
 						<AttachmentStrip>
 							<StagedAttachmentItems
 								paths={attachments}
@@ -5227,6 +5285,7 @@ export function SteerMessage({
 								ariaLabel="Steered attachments"
 								className="contents"
 							/>
+							<CloudMessageAttachments attachments={cloudAttachments} className="contents" />
 							<ConversationContentItems
 								content={remainingContent}
 								ariaLabel={attachments.length > 0 ? "Steered content" : "Steered attachments"}
@@ -5248,7 +5307,7 @@ export function SteerMessage({
 								) : null}
 							</div>
 						</div>
-					) : body || (!carried && annotations.length === 0 && attachments.length === 0 && remainingContent.length === 0) ? (
+					) : body || (!carried && annotations.length === 0 && attachments.length === 0 && cloudAttachments.length === 0 && remainingContent.length === 0) ? (
 						<BubbleMenu text={bubbleChat ? body : undefined}>
 						<div className={cn("w-fit max-w-[min(78%,560px)] break-words bg-raised text-foreground", CHAT_BUBBLE_SHAPE)} data-chat-focus-bubble="" ref={bubbleChat ? tightBubbleRef : undefined}>
 							{body ? (
@@ -5729,6 +5788,7 @@ function fileChangeIcon(status: DiffStatus): StepIcon {
  * appears in both.
  */
 export function TurnResults({
+	children,
 	diff,
 	reportedArtifacts,
 	items,
@@ -5736,6 +5796,7 @@ export function TurnResults({
 	onOpenFile,
 	onOpenArtifact,
 }: {
+	children?: ReactNode;
 	/** Absent for an agent that reports no diffs, or a turn that only wrote artifacts. */
 	diff?: TurnDiff;
 	/** The artifacts the daemon saw the turn create or edit. */
@@ -5747,18 +5808,23 @@ export function TurnResults({
 	onOpenArtifact?: (target: { path: string }) => void;
 }) {
 	const source = useChatArtifactFiles();
-	const pathHints = useMemo(() => turnPathHints(items), [items]);
-	const split = useMemo(
-		() => splitTurnArtifacts(diff, source?.sessionId, source?.artifacts, (path) => resolveTurnFilePath(path, pathHints), reportedArtifacts),
-		[diff, source?.sessionId, source?.artifacts, pathHints, reportedArtifacts],
-	);
+	const hideChanges = useContext(HideTurnChanges);
+	const split = useMemo(() => {
+		if (!diff && !reportedArtifacts?.length) return { artifacts: [], files: [] };
+		const pathHints = turnPathHints(diff ? items : undefined);
+		return splitTurnArtifacts(diff, source?.sessionId, source?.artifacts, (path) => resolveTurnFilePath(path, pathHints), reportedArtifacts);
+	}, [diff, source?.sessionId, source?.artifacts, items, reportedArtifacts]);
 	const files = useMemo<TurnDiff | undefined>(() => (diff ? { ...diff, files: split.files } : undefined), [diff, split.files]);
+	const turnPaths = useMemo(() => source && split.artifacts.length
+		? { sessionId: source.sessionId, paths: new Set(split.artifacts.map(({ artifact }) => artifact.path)) }
+		: undefined, [source, split.artifacts]);
 	return (
 		<>
+			<TurnArtifactPaths.Provider value={turnPaths}>{children}</TurnArtifactPaths.Provider>
 			{split.artifacts.length > 0 && source ? (
 				<TurnArtifacts artifacts={split.artifacts} sessionId={source.sessionId} cloud={source.cloud} onOpenArtifact={onOpenArtifact} />
 			) : null}
-			{files ? <TurnChangedFiles diff={files} items={items} onReview={onReview} onOpenFile={onOpenFile} /> : null}
+			{files && !hideChanges ? <TurnChangedFiles diff={files} items={items} onReview={onReview} onOpenFile={onOpenFile} /> : null}
 		</>
 	);
 }

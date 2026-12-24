@@ -1,14 +1,17 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
-import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
-import { type OrchestratorTarget, orchestratorTargetKey, useEnsureChatOrchestrator, useProjectRepos, useSetOrchestratorIdentity, type EnsureChatResult, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
+import { type OrchestratorTarget, orchestratorTargetKey, useEnsureChatOrchestrator, useProjectRepos, useSetOrchestratorIdentity, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
+import { useProviderConnections } from "../../hooks/useProviderConnections";
 import { useRemoteHosts } from "../../hooks/useRemoteHosts";
 import { useCloudWorkspacesLoading, useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
+import { CloudCpError } from "../../lib/cloud-cp";
+import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
+import { useUiStore } from "../../stores/ui-store";
 import { newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
-import { BotChatSurface, BotNotice } from "../bots/BotChatSurface";
+import { BotChatSurface, BotNotice, BotSettingUp } from "../bots/BotChatSurface";
 import { BotOpsProvider, projectBotView, useProjectBotOps } from "../bots/bot-ops";
 import { CloudMark } from "../CloudMark";
 import { Button } from "../ui/button";
@@ -54,17 +57,6 @@ function useMarkOrchestratorSetUp(bot: OrchestratorIdentityView | undefined, pro
 	}, [needed, key, mutate]);
 }
 
-function ensureChatNotice(result: EnsureChatResult | undefined, t: TFunction): { text: string; alert: boolean } {
-	switch (result?.state) {
-		case "waiting":
-			return { text: t("projectBots.chat.waiting"), alert: false };
-		case "failed":
-			return { text: result.reason || t("projectBots.chat.failed"), alert: true };
-		default:
-			return { text: t("projectBots.chat.switching"), alert: false };
-	}
-}
-
 /**
  * A project as Orchestrator V2 shows it: the same page as a bot's
  * (BotChatSurface), on the project's orchestrator, changing the project
@@ -91,12 +83,40 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const ensure = useEnsureChatOrchestrator(projectId, target, Boolean(bot) && !offline && !guest, mode === "v2" && workspace?.cloudOrchestratorMode === "v1");
 	useMarkOrchestratorSetUp(offline || guest ? undefined : bot, projectId, target);
 	const guestHomeId = guest ? newestActiveOrchestrator(workspace?.sessions.filter((session) => session.mode === "chat") ?? [])?.id ?? "" : "";
-	const homeId = guest ? guestHomeId : ensure.data?.state === "ready" ? ensure.data.session?.id ?? "" : "";
+	// Until ensure-chat answers, the orchestrator it would answer with: the newest live one, already in Chat.
+	const listedHome = target.cloudOrgId ? undefined : newestActiveOrchestrator(workspace?.sessions ?? []);
+	const listedHomeId = listedHome?.mode === "chat" ? listedHome.id : "";
+	const homeId = guest
+		? guestHomeId
+		: ensure.data?.state === "ready"
+			? ensure.data.session?.id ?? ""
+			: ensure.data === undefined && !ensure.error ? listedHomeId : "";
 	// Another window can restart or switch the orchestrator after ready; ask
 	// again once the one this view is bound to stops being a live Chat session.
 	const homeStillLive = workspace?.sessions.some((session) =>
 		session.id === homeId && session.kind === "orchestrator" && session.isTerminated !== true && session.mode === "chat") ?? false;
 	const refetchEnsure = ensure.refetch;
+	const startFailed = Boolean(ensure.error) || ensure.data?.state === "failed";
+	const connections = useProviderConnections(Boolean(target.cloudOrgId) && !guest && startFailed);
+	// Only a start the control plane refused can be for want of an agent; a server fault or a request that never arrived keeps its own error and Retry.
+	const startRefused = ensure.data?.state === "failed" || (ensure.error instanceof CloudCpError && ensure.error.status >= 400 && ensure.error.status < 500);
+	const agentConnected = connections.isSuccess && Boolean(selectCloudOrchestratorHarness(connections.data));
+	const agentMissing = Boolean(target.cloudOrgId) && !guest && startRefused && connections.isSuccess && !agentConnected;
+	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
+	const agentWasMissing = useRef(false);
+	useEffect(() => {
+		agentWasMissing.current = false;
+	}, [projectId]);
+	useEffect(() => {
+		if (!startFailed) {
+			agentWasMissing.current = false;
+			return;
+		}
+		// A list that failed to refresh says nothing: what was seen last stands.
+		if (!connections.isSuccess) return;
+		if (agentWasMissing.current && agentConnected) void refetchEnsure();
+		agentWasMissing.current = agentMissing;
+	}, [agentConnected, agentMissing, connections.isSuccess, projectId, refetchEnsure, startFailed]);
 	const homeWasLive = useRef({ id: "", live: false });
 	useEffect(() => {
 		if (guest) return;
@@ -121,15 +141,23 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	}
 	if (offline) return <BotNotice alert>{t("projectBots.hostOffline", { host: host?.label ?? hostId ?? "" })}</BotNotice>;
 
-	const notice = ensureChatNotice(ensure.data, t);
 	const retry = <Button size="sm" variant="outline" onClick={() => void ensure.refetch()}>{t("projectBots.chat.retry")}</Button>;
 	const noHome = guest ? (
 		<BotNotice>{t("projectBots.chat.ownerStarts")}</BotNotice>
+	) : agentMissing ? (
+		<BotNotice action={<Button size="sm" variant="primary" onClick={() => openGlobalSettings("harness", { harnessView: "cloud" })}>{t("createProject.openHarnessSettings")}</Button>}>
+			{t("projectBots.create.cloudAgentNeeded")}
+		</BotNotice>
 	) : ensure.error ? (
 		<BotNotice alert action={retry}>{apiErrorMessage(ensure.error, t("projectBots.chat.failed"))}</BotNotice>
+	) : ensure.data?.state === "failed" ? (
+		<BotNotice alert action={retry}>{ensure.data.reason || t("projectBots.chat.failed")}</BotNotice>
+	) : ensure.data?.state === "waiting" ? (
+		<BotNotice>{t("projectBots.chat.waiting")}</BotNotice>
 	) : (
-		<BotNotice alert={notice.alert} action={ensure.data?.state === "failed" ? retry : undefined}>{notice.text}</BotNotice>
+		<BotSettingUp bot={bot} />
 	);
+	const noHomeFailed = guest || Boolean(ensure.error) || ensure.data?.state === "failed";
 	return (
 		<>
 			<ProjectOrchestrator
@@ -139,6 +167,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 				hostLabel={host?.label}
 				homeId={homeId}
 				noHome={noHome}
+				noHomeFailed={noHomeFailed}
 				panelOpen={panelOpen}
 				onPanelOpenChange={onPanelOpenChange}
 			/>
@@ -146,13 +175,14 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	);
 }
 
-function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome, panelOpen, onPanelOpenChange }: {
+function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome, noHomeFailed, panelOpen, onPanelOpenChange }: {
 	workspace: WorkspaceSummary;
 	bot: OrchestratorIdentityView;
 	target: OrchestratorTarget;
 	hostLabel?: string;
 	homeId: string;
 	noHome: React.ReactNode;
+	noHomeFailed: boolean;
 	panelOpen: boolean;
 	onPanelOpenChange: (open: boolean) => void;
 }) {
@@ -173,6 +203,7 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 					</span>
 				) : hostLabel ? <span className="shrink-0 rounded-md bg-muted px-1.5 text-xs text-muted-foreground">{hostLabel}</span> : null}
 				noHome={noHome}
+				noHomeFailed={noHomeFailed}
 				panelOpen={panelOpen}
 				onPanelOpenChange={onPanelOpenChange}
 			/>

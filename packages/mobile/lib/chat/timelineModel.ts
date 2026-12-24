@@ -9,6 +9,9 @@ import type {
 } from "./types";
 import { samePullRequest, type PullRequestRef } from "../../../shared/chat/pull-request-automation";
 import { pullRequestFeedbackOf } from "./automationMessages";
+import { isOrchestratorPlumbing } from "../../../shared/chat/activity-step";
+import { summarizeRun } from "../../../shared/chat/activity-summary";
+import { summarizeAOActions } from "./aoActions";
 
 export type ConversationGroup = {
 	key: string;
@@ -84,9 +87,14 @@ export function readableConversationItems(snapshot: ConversationSnapshot, openin
 		item.activityKind !== "reasoning" &&
 		// The model picker already names the model that answered.
 		item.detail?.event !== "model.rerouted" &&
+		// The phone has no bubble for a mentioned bot, so its progress would read as stuck.
+		!(item.detail?.event === "bot_reply" && (item.detail as { botReply?: { status?: string } }).botReply?.status === "working") &&
 		!(item.activityKind === "plan" && item.turnId && plannedTurns.has(item.turnId)) &&
 		// An older copy of a list that spans turns; a later turn or run carries it.
-		!(item.activityKind === "plan" && item.detail?.superseded)
+		!(item.activityKind === "plan" && item.detail?.superseded) &&
+		// The agent reading Orchestrator's own guides or `ao --help` is plumbing,
+		// not work the reader asked for.
+		!isOrchestratorPlumbing(item)
 	));
 }
 
@@ -579,51 +587,13 @@ export function compactionLine(activity: ConversationActivity): string {
 
 function formatTokens(value: number): string { return value >= 1_000 ? `${(value / 1_000).toFixed(value >= 10_000 ? 0 : 1)}k` : String(value); }
 
+/**
+ * The one line a run of tool calls folds into, worded as the desktop words it:
+ * "Read 4 files · Searched for 2 patterns", "Ran 6 tool calls · 2 files changed".
+ */
 export function summarizeActivities(activities: ConversationActivity[]): string {
-	let reads = 0;
-	let searches = 0;
-	let vcs = 0;
-	let commands = 0;
-	let tools = 0;
-	let reviews = 0;
-	let plans = 0;
-	let actions = 0;
-	for (const activity of activities) {
-		if (activity.activityKind === "ao_action") { actions++; continue; }
-		if (activity.activityKind === "mcp_tool") { tools++; continue; }
-		if (activity.activityKind === "auto_review") { reviews++; continue; }
-		if (activity.activityKind === "plan") { plans++; continue; }
-		switch (commandCategory(activity.detail?.command ?? activity.summary)) {
-			case "read": reads++; break;
-			case "search": searches++; break;
-			case "vcs": vcs++; break;
-			default: commands++;
-		}
-	}
-	const parts: string[] = [];
-	if (reads) parts.push(`${reads} ${reads === 1 ? "file" : "files"}`);
-	if (searches) parts.push(`${searches} ${searches === 1 ? "search" : "searches"}`);
-	if (vcs) parts.push(`${vcs} git ${vcs === 1 ? "check" : "checks"}`);
-	if (commands) parts.push(`${commands} ${commands === 1 ? "command" : "commands"}`);
-	if (tools) parts.push(`${tools} tool ${tools === 1 ? "call" : "calls"}`);
-	if (reviews) parts.push(`${reviews} auto-${reviews === 1 ? "decision" : "decisions"}`);
-	if (plans) parts.push("updated plan");
-	if (actions) parts.push(`${actions} ${actions === 1 ? "action" : "actions"}`);
-	const verb = reads || searches ? "Explored" : actions && parts.length === 1 ? "Performed" : "Ran";
-	return `${verb} ${parts.length ? parts.join(", ") : `${activities.length} steps`}`;
+	return summarizeRun(activities, { summarizeActions: summarizeAOActions });
 }
-
-function commandCategory(text: string): "read" | "search" | "vcs" | "run" {
-	const head = text.trim().split(/\s+/, 1)[0] ?? "";
-	const binary = head.slice(head.lastIndexOf("/") + 1);
-	if (READ_COMMANDS.has(binary)) return "read";
-	if (SEARCH_COMMANDS.has(binary)) return "search";
-	if (binary === "git" || binary === "gh") return "vcs";
-	return "run";
-}
-
-const READ_COMMANDS = new Set(["cat", "sed", "nl", "head", "tail", "bat", "less", "more", "wc", "jq"]);
-const SEARCH_COMMANDS = new Set(["rg", "grep", "find", "fd", "ls", "tree", "glob", "ag"]);
 
 function activityCycle(node: ActivityNode, parent: ActivityNode, byProvider: Map<string, ActivityNode>): boolean {
 	const visited = new Set<ActivityNode>([node]);

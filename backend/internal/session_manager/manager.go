@@ -31,6 +31,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
@@ -415,6 +416,7 @@ type Store interface {
 	GetSessionCleanupFacts(ctx context.Context, id domain.SessionID) (domain.SessionCleanupRecord, bool, error)
 	ListSessions(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error)
 	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
+	ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error)
 	ListChatHibernationCandidates(ctx context.Context) ([]domain.SessionID, error)
 	// DeleteSession removes a session row only if it is still in seed state
 	// (no workspace, runtime handle, agent session id, or prompt; not
@@ -447,6 +449,7 @@ type Store interface {
 	PromoteTaskPreparation(ctx context.Context, id domain.SessionID, rec domain.SessionRecord) (bool, error)
 	DeleteTaskPreparation(ctx context.Context, id domain.SessionID) (bool, error)
 	ClearTaskPreparationChat(ctx context.Context, id domain.SessionID) error
+	ListRepositoryRenames(ctx context.Context) ([]domain.RepositoryRename, error)
 }
 
 // conversationSettingsStore is the narrow optional read boundary for deriving
@@ -527,10 +530,14 @@ type Manager struct {
 	taskPreparationsMu          sync.Mutex
 	// taskAgentTail closes when the last queued early-agent change finishes;
 	// each change waits for the one before it. Guarded by taskPreparationsMu.
-	taskAgentTail      chan struct{}
-	taskPreparations   map[domain.TaskPreparationToken]*taskPreparation
-	taskNamingSlots    chan struct{}
-	taskPreparationTTL time.Duration
+	taskAgentTail          chan struct{}
+	taskPreparations       map[domain.TaskPreparationToken]*taskPreparation
+	taskNamingSlots        chan struct{}
+	taskNamingDelay        time.Duration
+	taskNamingQuietWindow  time.Duration
+	taskNamingMaxQuietWait time.Duration
+	lastTaskSpawnAt        atomic.Int64
+	taskPreparationTTL     time.Duration
 	// Snapshot before the listener binds; background cleanup must never reclaim
 	// a preparation opened in this daemon after the listener is live.
 	startupTaskPreparations []domain.SessionRecord
@@ -1381,6 +1388,9 @@ func New(d Deps) *Manager {
 		defaultBranchRefreshTimeout:    defaultBranchRefreshTimeout,
 		taskPreparations:               make(map[domain.TaskPreparationToken]*taskPreparation),
 		taskNamingSlots:                make(chan struct{}, 4),
+		taskNamingDelay:                defaultTaskNamingDelay,
+		taskNamingQuietWindow:          defaultTaskNamingQuietWindow,
+		taskNamingMaxQuietWait:         defaultTaskNamingMaxQuietWait,
 		asyncChatSpawns:                make(map[domain.SessionID]*asyncChatSpawnRun),
 		taskPreparationTTL:             defaultTaskPreparationTTL,
 		openTranscriptFile:             os.Open,
@@ -1452,6 +1462,7 @@ func New(d Deps) *Manager {
 // materialization fails the still-seed row is deleted outright; a later failure
 // parks the row as terminated and rolls back what was built.
 func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result domain.SessionRecord, promptSize, systemPromptSize int, resultErr error) {
+	m.noteTaskSpawnActivity()
 	// The Setup-extended budget is a child of ctx that expires just before it,
 	// so a stage killed by that deadline returns while ctx itself is still live.
 	requestCtx := ctx
@@ -1611,6 +1622,20 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if cfg.Harness == "" {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: configure project %s.agent or pass --harness", ErrMissingHarness, roleConfigName(cfg.Kind))
 	}
+	if cfg.Walled {
+		if cfg.Harness != domain.HarnessClaudeCode {
+			return domain.SessionRecord{}, 0, 0, ports.ErrWalledHarness
+		}
+		if cfg.Kind != domain.KindWorker || projectKind != domain.ProjectKindSingleRepo {
+			return domain.SessionRecord{}, 0, 0, ports.ErrWalledUnsupported
+		}
+		if err := box.Check(ctx); err != nil {
+			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+		}
+		cfg.RequestedMode = domain.SessionModeChat
+		cfg.AgentConfig.Permissions = domain.PermissionModeBypassPermissions
+		cfg.TaskPreparation, cfg.Fork = "", nil
+	}
 	releaseHarness, err := m.beginHarnessUse(cfg.Harness)
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
@@ -1703,7 +1728,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 					errors.Is(err, ports.ErrChatDriverUnavailable) ||
 					errors.Is(err, ports.ErrChatDriverIncompatible) ||
 					errors.Is(err, ports.ErrChatAuthRequired)
-				if modeExplicitlyRequested || !fallbackAllowed ||
+				// An agent too old for Chat is worth updating, so a task asks
+				// instead of quietly opening a terminal; an orchestrator keeps starting.
+				updateRequired := errors.Is(err, ports.ErrChatAgentUpdateRequired) && cfg.Kind != domain.KindOrchestrator
+				if modeExplicitlyRequested || updateRequired || !fallbackAllowed ||
 					errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 					return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", agentlaunch.RedactError(err, project.Config.Env))
 				}
@@ -1834,7 +1862,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 	}
 	id := rec.ID
-	if m.agentAccounts != nil || cfg.AgentAccountID != "" {
+	earlyAccountMatched := m.hasMatchingEarlyAccount(prep, id, cfg.Harness, cfg.AgentAccountID, project.Config.Env)
+	if (m.agentAccounts != nil || cfg.AgentAccountID != "") && !earlyAccountMatched {
 		err := ports.ErrAgentAccountUnknown
 		if m.agentAccounts != nil {
 			err = m.agentAccounts.BindSession(ctx, id, cfg.Harness, cfg.AgentAccountID)
@@ -1902,26 +1931,40 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	promptBytes := len(prompt)
 	systemPromptBytes := len(systemPrompt)
-	systemPromptFile, err := m.prepareSystemPromptFile(id, cfg.Harness, systemPrompt)
-	if err != nil {
-		m.cleanupArtifactDir(id)
-		if prep != nil {
-			cleanupCtx, cancel := spawnRollbackContext(ctx)
-			m.discardClaimedTaskPreparation(cleanupCtx, prep)
-			cancel()
-		} else {
-			m.rollbackSpawnSeedRowAfterFailure(ctx, id)
-		}
-		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnSystemPrompt, err)
-	}
 	earlyAgent := false
+	var systemPromptFile string
 	if prep != nil {
 		// Decided while the session is still hidden.
-		earlyAgent, err = m.takeTaskAgent(ctx, prep, cfg, project, systemPrompt, asyncChat)
+		earlyAgent, err = m.takeTaskAgent(ctx, prep, cfg, project, systemPrompt, asyncChat, earlyAccountMatched)
 		if err != nil {
 			m.returnTaskPreparation(prep)
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrChatController, err)
 		}
+		if earlyAgent {
+			prep.agentMu.Lock()
+			systemPromptFile = prep.systemPromptFile
+			prep.agentMu.Unlock()
+		}
+	}
+	if !earlyAgent || systemPromptFile == "" {
+		systemPromptFile, err = m.prepareSystemPromptFile(id, cfg.Harness, systemPrompt)
+		if err != nil {
+			m.cleanupArtifactDir(id)
+			if prep != nil {
+				cleanupCtx, cancel := spawnRollbackContext(ctx)
+				m.discardClaimedTaskPreparation(cleanupCtx, prep)
+				cancel()
+			} else {
+				m.rollbackSpawnSeedRowAfterFailure(ctx, id)
+			}
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnSystemPrompt, err)
+		}
+	}
+	queuedPrompt := ""
+	if asyncChat {
+		queuedPrompt = appendAttachmentReferences(prompt, spawnAttachmentRefs(cfg.Attachments))
+	}
+	if prep != nil {
 		// A synchronous spawn can be promoted as ready only after the hidden
 		// preparation has finished publishing its worktree. Otherwise its late
 		// publication loses the provisioning-state fence and deletes the worktree.
@@ -1942,6 +1985,12 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		seed.Metadata.Effort = resolvedSelection.Effort
 		if asyncChat {
 			seed.ProvisionState = domain.SessionProvisionProvisioning
+			if earlyAgent {
+				seed.Metadata.Prompt = queuedPrompt
+			}
+			if taskNamingApplies(cfg) {
+				seed.BranchNaming = true
+			}
 		}
 		rec, err = m.promoteTaskPreparation(ctx, prep, seed)
 		if err != nil {
@@ -1957,13 +2006,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 				}
 			}
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStageEarly(ErrSpawnCreate, err)
-		}
-		// PromoteTaskPreparation does not write the artifact columns and the
-		// full-row UpdateSession leaves them alone, so persist the directory
-		// through the dedicated write.
-		rec.Metadata.ArtifactDir = artifactDir
-		if _, err := m.store.UpdateSessionArtifactOutput(ctx, id, artifactDir, rec.OutputType); err != nil {
-			m.logger.Warn("persist artifact dir for prepared session", "session", id, "err", err)
 		}
 	}
 	// A speculative worktree may still be being created under this gate. Wait
@@ -2006,7 +2048,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			projectKind:       projectKind,
 			record:            rec,
 			branch:            branch,
-			prompt:            appendAttachmentReferences(prompt, spawnAttachmentRefs(cfg.Attachments)),
+			prompt:            queuedPrompt,
 			systemPrompt:      systemPrompt,
 			systemPromptFile:  systemPromptFile,
 			promptBytes:       promptBytes,
@@ -2563,7 +2605,7 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	// validated, so an unsupported choice is rejected rather than silently dropped.
 	inheritedCatalogEffort := !cfg.EffortOverride && strings.TrimSpace(requested.Effort) == "" &&
 		(cfg.Harness == domain.HarnessPi || cfg.Harness == domain.HarnessPrimeAgent || cfg.Harness == domain.HarnessOMP ||
-			cfg.Harness == domain.HarnessOpenInterpreter || cfg.Harness == domain.HarnessOpenCode || cfg.Harness == domain.HarnessOpenCodeV2)
+			cfg.Harness == domain.HarnessOpenInterpreter || cfg.Harness == domain.HarnessPerplexity || cfg.Harness == domain.HarnessOpenCode || cfg.Harness == domain.HarnessOpenCodeV2)
 	clearUnconfirmedInheritedEffort := inheritedCatalogEffort &&
 		(cfg.RequestedMode != domain.SessionModeTUI || modelChangedWithoutExplicitEffort)
 	if cfg.EffortOverride {
@@ -2936,7 +2978,7 @@ func (m *Manager) inheritedSpawnPermissions(ctx context.Context, projectID domai
 	if err != nil {
 		return "", "", false, false, errors.Errorf("load parent conversation %s: %w", parentID, err)
 	}
-	mode, err := m.savedApprovalMode(ctx, conversation)
+	mode, err := m.savedApprovalMode(ctx, parent.Kind, conversation)
 	if err != nil {
 		return "", "", false, false, err
 	}
@@ -3246,6 +3288,7 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 			RequireNewBranch: cfg.RequireNewBranch,
 			BaseBranch:       baseBranch,
 			BaseRef:          baseRefs[filepath.Clean(project.Path)],
+			Walled:           cfg.Walled,
 		}
 		if cfg.Fork != nil {
 			return m.createForkWorkspace(ctx, cfg.Fork, workspaceCfg)
@@ -4348,10 +4391,14 @@ func (m *Manager) stopPreviewBestEffort(ctx context.Context, id domain.SessionID
 }
 
 func (m *Manager) terminateNativeSession(ctx context.Context, rec domain.SessionRecord) error {
-	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI || strings.TrimSpace(rec.Metadata.AgentSessionID) == "" {
+	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI {
 		return nil
 	}
+	nativeID := strings.TrimSpace(rec.Metadata.AgentSessionID)
 	if m.agents == nil {
+		if nativeID == "" {
+			return nil
+		}
 		return errors.Errorf("%w: %s", ErrUnknownHarness, rec.Harness)
 	}
 	agent, ok := m.agents.Agent(rec.Harness)
@@ -4362,12 +4409,23 @@ func (m *Manager) terminateNativeSession(ctx context.Context, rec domain.Session
 	if !ok {
 		return nil
 	}
+	if nativeID == "" {
+		resolver, ok := agent.(ports.AgentNativeSessionResolver)
+		if !ok {
+			return nil
+		}
+		resolved, found, err := resolver.ResolveNativeSessionID(ctx, ports.NativeSessionResolveConfig{DataDir: m.dataDir, SessionID: rec.ID, LaunchID: rec.Metadata.RuntimeLaunchID})
+		if err != nil || !found {
+			return err
+		}
+		nativeID = resolved
+	}
 	return terminator.TerminateNativeSession(ctx, ports.SessionRef{
 		ID:            string(rec.ID),
 		WorkspacePath: rec.Metadata.WorkspacePath,
 		DataDir:       m.dataDir,
 		Metadata: map[string]string{
-			ports.MetadataKeyAgentSessionID: rec.Metadata.AgentSessionID,
+			ports.MetadataKeyAgentSessionID: nativeID,
 		},
 	})
 }
@@ -8065,6 +8123,7 @@ func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectCo
 		AutomationRunID:     cfg.AutomationRunID,
 		OwnerID:             cfg.AutomationOwnerID,
 		OwnerName:           cfg.AutomationOwnerName,
+		CloudOrigin:         cfg.CloudOrigin,
 		ClientRequestID:     cfg.ClientRequestID,
 		ClientRequestHash:   cfg.ClientRequestHash,
 		Kind:                cfg.Kind,
@@ -8417,6 +8476,9 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 			return "", err
 		}
 		cfg.ProjectRules = rules
+		if rec.CloudOrigin != nil && rec.CloudOrigin.Walled {
+			return walledSystemPrompt(rules, userTimeZone(ctx, m.dataDir)), nil
+		}
 	default:
 		return "", nil
 	}
@@ -8511,7 +8573,8 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 		pointer += "\n\n## AO Device panel\n\n" +
 			"For mobile app work, read `commands/device.md` and use `ao device open` to get an iOS Simulator or Android Emulator for this session; the user watches and taps it in the Device tab. " +
 			"Build with the project's own tools, then drive the device with the agent-device command `ao device open` prints; it is already bound to this session's device, so run it with a subcommand and nothing else. " +
-			"Do not boot simulators or emulators directly with `xcrun simctl boot` or `emulator`: a device opened outside `ao device` is invisible to the user and may belong to another session."
+			"Do not boot simulators or emulators directly with `xcrun simctl boot` or `emulator`: a device opened outside `ao device` is invisible to the user and may belong to another session. " +
+			"Do not create them either: `ao device open --own`, or `--model \"iPhone 17 Pro\"`, makes one for this session and Orchestrator deletes it after the session ends."
 	}
 	if !chat {
 		return pointer
@@ -9189,7 +9252,8 @@ func HookPATH(executable func() (string, error), getenv func(string) string, pro
 // .worktreeinclude names, then run any post-create commands. Symlinks go first
 // so the explicit project setting wins over the repository's file. Any step
 // failing aborts the spawn so a half-provisioned workspace never launches an
-// agent.
+// agent. A walled session gets neither links nor copies, because it could push
+// a file such as .env.
 func (m *Manager) provisionWorkspace(ctx context.Context, project domain.ProjectRecord, sessionID domain.SessionID, workspacePath string) error {
 	return m.provisionWorkspaceWith(ctx, project, sessionID, workspacePath, attributionFromSettings, "")
 }
@@ -9220,10 +9284,13 @@ func (m *Manager) provisionWorkspaceWith(ctx context.Context, project domain.Pro
 	} else if _, statErr := os.Lstat(filepath.Join(project.Path, ".worktreeinclude")); !errors.Is(statErr, fs.ErrNotExist) {
 		filesnapshot.InvalidatePreparedClean(workspacePath)
 	}
-	if err := applySymlinks(project.Path, workspacePath, project.Config.Symlinks); err != nil {
-		return err
+	walled := box.Root(workspacePath) != ""
+	if !walled {
+		if err := applySymlinks(project.Path, workspacePath, project.Config.Symlinks); err != nil {
+			return err
+		}
 	}
-	if project.Kind.WithDefault() != domain.ProjectKindScratch {
+	if !walled && project.Kind.WithDefault() != domain.ProjectKindScratch {
 		if err := copyWorktreeInclude(ctx, project, workspacePath, m.workspace); err != nil {
 			return err
 		}

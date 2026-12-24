@@ -371,10 +371,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		if (!taskRef.current.isCloudProject) await refreshAfterCreate(queryClient, sessionId, target.hostId);
 		// A Cloud standalone agent opens in the project the control plane made for it.
 		const sessionProjectId = target.projectId === CLOUD_STANDALONE_WORKSPACE_ID ? standaloneAgentProjectId(sessionId) : target.projectId;
-		// After the composer settles this send, so its draft never outlives the page.
-		// Someone who has since left, or opened another new task, stays where they are.
-		setTimeout(() => {
-			// Nobody is watching a background start, so its follow-up waits unsent in the session's box.
+		const finishOpen = () => {
 			if (live?.detached) {
 				if (sessionChat && live.followUp) handOffComposerDraft(sessionUiKey(sessionId, target.hostId), { ...live.followUp, send: false });
 				return;
@@ -382,17 +379,19 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			if (!mounted.current) return;
 			const here = targetRef.current;
 			if (here.projectId === target.projectId && here.hostId === target.hostId) {
-				// What was typed meanwhile, sent or not, waits in the session's composer.
 				const followUp = sessionChat ? composerRef.current?.takeDraft() : undefined;
 				if (followUp) handOffComposerDraft(sessionUiKey(sessionId, target.hostId), followUp);
 				void navigate({ ...sessionNavigateTarget(sessionProjectId, sessionId, target.hostId), replace: true });
 				return;
 			}
-			// The page now shows another project: the task is in the sidebar, and this
-			// page is a fresh new chat again.
 			setEcho(undefined);
 			setLaunched(undefined);
-		}, 0);
+		};
+		if (live?.detached || !live?.settled) {
+			finishOpen();
+		} else {
+			void live.settled.then(() => scheduleImmediateTask(finishOpen));
+		}
 	};
 
 	// Files sent with the brief show in it at once, under the paths the daemon
@@ -439,9 +438,11 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			release,
 		};
 		liveSend.current = live;
-		return Promise.race([startTask(text, attachments, clientMessageId, live), released]).finally(() => {
+		const settled = Promise.race([startTask(text, attachments, clientMessageId, live), released]).finally(() => {
 			if (liveSend.current === live) liveSend.current = null;
 		});
+		live.settled = settled;
+		return settled;
 	};
 	const detach = (live: LiveSend) => {
 		// A retry of a send whose answer was lost keeps its request id on this page, so it cannot start twice.
@@ -469,7 +470,11 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			if (saved && saved.projectId !== target.projectId) throw new Error(t("newTask.unableToStart"));
 			// A send right after opening waits for the project and agents to load,
 			// unless loading has already failed or the page has gone.
-			if (!(await until(() => !mounted.current || taskRef.current.canSubmit || Boolean(taskRef.current.remoteLoadError), 10_000)) || !mounted.current || !taskRef.current.canSubmit) {
+			const readyNow = taskRef.current.canSubmit;
+			if (!readyNow && !taskRef.current.remoteLoadError) {
+				await until(() => !mounted.current || taskRef.current.canSubmit || Boolean(taskRef.current.remoteLoadError), 10_000);
+			}
+			if (!mounted.current || !taskRef.current.canSubmit) {
 				// The composer shows this reason with the returned brief, so the notice below steps aside.
 				setReportedLoadError(taskRef.current.remoteLoadError);
 				throw Object.assign(new Error(taskRef.current.remoteLoadError ?? t("newTask.unableToStart")), { code: "TASK_NOT_READY" });
@@ -484,14 +489,14 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			const settings = saved?.settings ?? barRef.current;
 			const replay = saved?.replay ?? launch.launchSnapshot();
 			setLaunched(settings);
-			writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, replay, settings });
 			// Ultracode is the one saved with the send, so a retry asks for it as the first try did.
 			const launching = launch.launch(settings.ultracode ? withUltracode(text) : text, { clientRequestId: clientMessageId, replay, attachments });
+			writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, replay, settings });
 			live.inFlight = true;
 			if (live.resetRequested) detach(live);
 			const sessionId = await launching;
 			opening.showInSession(sessionId);
-			resolveLaunch(clientMessageId);
+			clearPendingLaunch(hostKey, clientMessageId);
 			await openSession(sessionId, brief, settings, replay.mode ?? launch.effectiveInterface, target, live);
 		} catch (error) {
 			if (live.detached) {
@@ -607,12 +612,15 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		if (!report && !frozen) dropReportPrompt(draftScope);
 	}, [draftScope, frozen, report]);
 	pendingRef.current = pending;
+	const startingStandaloneTitle = echo && !hostId && projectId === STANDALONE_WORKSPACE_ID
+		? briefName(echo.text) || t("chat.startup.startingSession")
+		: undefined;
 	// From the send on, the shell gives this page the session's top bar, before the
 	// first message paints, so the message sits where the session shows it.
 	useLayoutEffect(() => {
-		useUiStore.getState().setNewChatSending(pending);
+		useUiStore.getState().setNewChatSending(pending, startingStandaloneTitle);
 		return () => useUiStore.getState().setNewChatSending(false);
-	}, [pending]);
+	}, [pending, startingStandaloneTitle]);
 	// After a refused send the composer shows the load error itself, so the notice
 	// drops the text and keeps only the action, which the composer cannot show.
 	const loadErrorInComposer = task.remoteLoadError === reportedLoadError;
@@ -630,6 +638,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 					className="min-w-0 max-w-40 rounded border border-current bg-background px-2 py-1 text-foreground"
 				/> : null}
 				<Button size="sm" variant="ghost" disabled={Boolean(task.errorAction.input && !task.errorAction.input.value.trim())} onClick={task.errorAction.onClick}>{task.errorAction.label}</Button>
+				{task.fallbackAction ? <Button size="sm" variant="secondary" disabled={attachmentsPreparing} onClick={() => void sendFallback()}>{task.fallbackLabel}</Button> : null}
 			</div> : null}
 		</div>
 	) : task.status ? (
@@ -798,6 +807,7 @@ function draftProviderOptions(options: ChatConfigOption[], harness: string, mode
 	if (!modelValue) return undefined;
 	out.push({ ...model, choices: modelChoices, currentValue: modelValue });
 	const effort = grouped.effort[0];
+	if (!effort && chosen?.efforts?.some((value) => value !== "default")) return undefined;
 	if (effort) {
 		// Efforts belong to a model; the template's list must match the chosen one's.
 		const offered = new Set(chosen?.efforts ?? []);
@@ -851,6 +861,7 @@ type LiveSend = {
 	detached: boolean;
 	followUp?: ComposerHandoff;
 	release: () => void;
+	settled?: Promise<unknown>;
 };
 
 function briefName(text: string): string {
@@ -1033,8 +1044,8 @@ function NewChatHostPicker({ projectId, hostId, disabled, onChange }: { projectI
 	const local = useWorkspaceQuery().data ?? [];
 	const remote = useRemoteWorkspaces().data ?? [];
 	const current = hostId ?? LOCAL_HOST;
-	const repoKey = (hostId ? remote.filter((workspace) => workspace.hostId === hostId) : local).find((workspace) => workspace.id === projectId)?.repoKey;
-	const hosts = hostsWithRepo(local, remote, repoKey);
+	const source = (hostId ? remote.filter((workspace) => workspace.hostId === hostId) : local).find((workspace) => workspace.id === projectId);
+	const hosts = hostsWithRepo(local, remote, source);
 	if (hosts.length < 2) return null;
 	const label = (host: string) => (host === LOCAL_HOST ? t("remote.thisComputer") : labelForHost(host) ?? host);
 	return (
@@ -1078,6 +1089,20 @@ function NewChatProjectIcon({ project, projectId, avatarUrl, size, className }: 
 			<ProjectIcon avatarUrl={avatarUrl} expanded={false} name={project.name} seed={project.path || project.id} />
 		</span>
 	);
+}
+
+function scheduleImmediateTask(task: () => void): void {
+	if (typeof MessageChannel === "function") {
+		const channel = new MessageChannel();
+		channel.port1.onmessage = () => {
+			channel.port1.close();
+			channel.port2.close();
+			task();
+		};
+		channel.port2.postMessage(undefined);
+		return;
+	}
+	queueMicrotask(task);
 }
 
 function scheduleAfterPaint(task: () => void): () => void {

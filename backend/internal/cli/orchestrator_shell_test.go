@@ -9,11 +9,11 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/orchestratorshell"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/localshell"
 )
 
 // orchestratorRefusedCommands are the ao commands an Orchestrator V2 orchestrator may not run: they run a
-// program, change this machine, or grant access. A new command belongs here or in orchestratorshell's list.
+// program, change this machine, or grant access. A new command belongs here or in localshell's list.
 var orchestratorRefusedCommands = []string{
 	"account default", "agent-process", "browser batch", "browser chrome",
 	"browser-host", "chat-bridge", "chat-host", "claude-login", "codex-login", "completion", "connector add",
@@ -29,7 +29,7 @@ func TestEveryCommandIsAllowedOrRefusedForAnOrchestrator(t *testing.T) {
 		if group.Name() == "help" {
 			continue
 		}
-		if !orchestratorshell.AOCommandAllowed(group.Name()) {
+		if !localshell.Orchestrator.AOCommandAllowed(group.Name()) {
 			refused = append(refused, group.Name())
 			continue
 		}
@@ -37,11 +37,11 @@ func TestEveryCommandIsAllowedOrRefusedForAnOrchestrator(t *testing.T) {
 			t.Errorf("hidden command %q is allowed for an orchestrator", group.Name())
 		}
 		for _, sub := range group.Commands() {
-			if !orchestratorshell.AOCommandAllowed(group.Name(), sub.Name()) {
+			if !localshell.Orchestrator.AOCommandAllowed(group.Name(), sub.Name()) {
 				refused = append(refused, group.Name()+" "+sub.Name())
 			}
 			for _, alias := range sub.Aliases {
-				if orchestratorshell.AOCommandAllowed(group.Name(), alias) != orchestratorshell.AOCommandAllowed(group.Name(), sub.Name()) {
+				if localshell.Orchestrator.AOCommandAllowed(group.Name(), alias) != localshell.Orchestrator.AOCommandAllowed(group.Name(), sub.Name()) {
 					t.Errorf("%s %s and its alias %s differ", group.Name(), sub.Name(), alias)
 				}
 			}
@@ -59,7 +59,7 @@ func checkGroupAliases(t *testing.T, group *cobra.Command) {
 	t.Helper()
 	for _, alias := range group.Aliases {
 		for _, sub := range group.Commands() {
-			if orchestratorshell.AOCommandAllowed(alias, sub.Name()) != orchestratorshell.AOCommandAllowed(group.Name(), sub.Name()) {
+			if localshell.Orchestrator.AOCommandAllowed(alias, sub.Name()) != localshell.Orchestrator.AOCommandAllowed(group.Name(), sub.Name()) {
 				t.Errorf("%s %s and %s %s differ", group.Name(), sub.Name(), alias, sub.Name())
 			}
 		}
@@ -73,7 +73,7 @@ var (
 )
 
 // orchestratorSafeFlags look like they carry a command, but the orchestrator cannot run one with them. A new match
-// belongs here only if that holds; otherwise refuse the flag in orchestratorshell.
+// belongs here only if that holds; otherwise block the flag in localshell's Policy.
 var orchestratorSafeFlags = []string{
 	// Setup hooks: the daemon refuses them from a V2 agent (ORCHESTRATOR_ACCESS_USER_ONLY).
 	"orchestrator set-config --post-create", "orchestrator set-config --pre-remove",
@@ -86,7 +86,7 @@ func TestEveryCommandFlagIsRefusedOrKnownSafeForAnOrchestrator(t *testing.T) {
 	var allowed []string
 	var walk func(cmd *cobra.Command, path []string)
 	walk = func(cmd *cobra.Command, path []string) {
-		if len(path) > 0 && !orchestratorshell.AOCommandAllowed(path...) {
+		if len(path) > 0 && !localshell.Orchestrator.AOCommandAllowed(path...) {
 			return
 		}
 		cmd.LocalFlags().VisitAll(func(flag *pflag.Flag) {
@@ -94,7 +94,7 @@ func TestEveryCommandFlagIsRefusedOrKnownSafeForAnOrchestrator(t *testing.T) {
 				return
 			}
 			name := strings.Join(path, " ") + " --" + flag.Name
-			if ok, _ := orchestratorshell.Allowed("ao "+name+" x", ""); ok {
+			if (localshell.Policy{}).Command("ao "+name+" x", "") == "" {
 				allowed = append(allowed, name)
 			}
 		})

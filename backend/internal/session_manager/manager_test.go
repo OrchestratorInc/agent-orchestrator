@@ -77,6 +77,7 @@ type fakeStore struct {
 	promotedRows                       []domain.SessionRecord
 	pr                                 map[domain.SessionID]domain.PRFacts
 	projects                           map[string]domain.ProjectRecord
+	renames                            []domain.RepositoryRename
 	conversations                      map[domain.SessionID]domain.ConversationRecord
 	workspaceRepo                      map[string][]domain.WorkspaceRepoRecord
 	workspaceRepoErr                   error
@@ -427,6 +428,10 @@ func (f *fakeStore) SetSessionTerminateOnPRMerge(_ context.Context, id domain.Se
 	return true, nil
 }
 
+func (f *fakeStore) ListRepositoryRenames(context.Context) ([]domain.RepositoryRename, error) {
+	return f.renames, nil
+}
+
 func (f *fakeStore) DeleteTaskPreparation(_ context.Context, id domain.SessionID) (bool, error) {
 	if f.deletePrepErr != nil {
 		return false, f.deletePrepErr
@@ -508,6 +513,10 @@ func (f *fakeStore) ListAllSessions(context.Context) ([]domain.SessionRecord, er
 	}
 	slices.SortFunc(out, func(a, b domain.SessionRecord) int { return strings.Compare(string(a.ID), string(b.ID)) })
 	return out, nil
+}
+func (f *fakeStore) ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	records, err := f.ListAllSessions(ctx)
+	return slices.DeleteFunc(records, func(rec domain.SessionRecord) bool { return rec.IsTerminated }), err
 }
 func (f *fakeStore) ListChatHibernationCandidates(ctx context.Context) ([]domain.SessionID, error) {
 	records, err := f.ListAllSessions(ctx)
@@ -1814,6 +1823,7 @@ func newManager() (*Manager, *fakeStore, *fakeRuntime, *fakeWorkspace) {
 	// returns argv ["launch"] which is not a real binary on PATH.
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{Runtime: rt, Agents: fakeAgents{}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
+	m.taskNamingDelay = 0
 	return m, st, rt, ws
 }
 func testRoleAgents() domain.ProjectConfig {
@@ -14550,7 +14560,7 @@ func TestAOSkillPointerNamesDeviceGuideOnlyWhenOffered(t *testing.T) {
 	}
 	offered = true
 	pointer := m.aoSkillPointer(false)
-	for _, want := range []string{"## AO Device panel", "`commands/device.md`", "ao device open"} {
+	for _, want := range []string{"## AO Device panel", "`commands/device.md`", "ao device open", "ao device open --own"} {
 		if !strings.Contains(pointer, want) {
 			t.Fatalf("device section missing %q:\n%s", want, pointer)
 		}

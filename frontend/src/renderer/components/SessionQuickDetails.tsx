@@ -1,3 +1,4 @@
+import { useWorkerLabels } from "./WorkerLabelContext";
 import { useQuery } from "@tanstack/react-query";
 import { branchTopic, limitBoardPullRequests } from "@aoagents/product-ui";
 import { useReducedMotion } from "motion/react";
@@ -26,6 +27,7 @@ import {
 	Package,
 	Settings2,
 } from "@/components/app-icons";
+import { useSettings } from "../hooks/useSettings";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
 import {
@@ -38,11 +40,9 @@ import { aoBridge } from "../lib/bridge";
 import { prAwaitingChecks, prCanMerge, prChecksBreakdownLabel, prDisplayTitle, prHasNoChecks, prMergeQueueEntry, prQuickStatus, prRepositoryFromUrl, prReviewers, prSummaryBlockReason, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
-import { useAncestorFlag } from "../hooks/useElementFlag";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
 import { markCloudTried, useCloudTried } from "../lib/cloud-tried";
-import { useModularSidebarEnabled } from "../lib/modular-sidebar";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
@@ -225,6 +225,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	botRoutines,
 }: SessionQuickDetailsProps) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const copyToClipboard = useCopyToClipboard();
 	const hostId = hostIdProp ?? session.hostId;
 	const uiSessionId = sessionUiKey(session.id, hostId);
@@ -444,7 +445,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					<DropdownMenu>
 						<DropdownMenuTrigger asChild>
 							<Button
-								aria-label={t("quickDetails.actions")}
+								aria-label={t(workerLabels ? "worker.actions" : "quickDetails.actions")}
 								className="shrink-0 text-muted-foreground transition-none before:inset-0 before:transition-none! hover:text-foreground"
 								data-testid="quick-details-actions-trigger"
 								size="icon-xs"
@@ -705,9 +706,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 
 /**
  * Where the session runs, This computer or Cloud, as a menu of the two places
- * with the current one checked. With the modular sidebar on, this is the
- * move's only home (the top bar drops its Continue in cloud and Continue on
- * this computer buttons). Picking the other place opens the move dialog, which
+ * with the current one checked. Picking the other place opens the move dialog, which
  * says what moves and, signed out of Orchestrator Cloud, offers the sign-in
  * there: the menu itself never opens the browser. Shown only while that move
  * is offered. On a project where nobody has tried Cloud yet on this device, a
@@ -720,10 +719,8 @@ function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 	const toHere = useContinueHere(session);
 	const openMoveSession = useUiStore((state) => state.openMoveSession);
 	const cloudTried = useCloudTried(session.workspaceId);
-	// Only with the modular sidebar on: off, the top bar's Continue buttons are the move's one home.
-	const modularSidebar = useModularSidebarEnabled();
 	const available = session.cloud ? toHere.available : toCloud.available;
-	if (!available || !modularSidebar) return null;
+	if (!available) return null;
 	const place = session.cloud ? "cloud" : "local";
 	const Icon = session.cloud ? Cloud : Laptop;
 	const invite = !session.cloud && !cloudTried;
@@ -1345,6 +1342,7 @@ export function SessionQuickDetailsFloatingPanel({
 	children: ReactNode;
 }) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const cardRef = useRef<HTMLElement>(null);
 	const { animate, motionMode, transition } = useQuickDetailsMotion(sessionKey, isOpen, inspectorOpen);
 
@@ -1426,8 +1424,6 @@ export function SessionQuickDetailsFloatingPanel({
 	useLayoutEffect(() => () => {
 		onVisibleChange?.(false);
 	}, [onVisibleChange]);
-	const quickDetailsSliding = motionMode === "animated" && transition === "slide";
-	useAncestorFlag(cardRef, ".session-split", "data-quick-details-sliding", quickDetailsSliding);
 
 	return (
 		<>
@@ -1442,7 +1438,7 @@ export function SessionQuickDetailsFloatingPanel({
 			) : null}
 			<aside
 				aria-hidden={hidden}
-				aria-label={t("quickDetails.aria")}
+				aria-label={t(workerLabels ? "worker.details" : "quickDetails.aria")}
 				className={cn(
 					"board-scrollbar absolute z-[calc(var(--z-chrome)-1)] overflow-x-hidden overflow-y-auto border border-border bg-(--quick-details-fill) text-card-foreground shadow-md [--quick-details-fill:color-mix(in_oklch,var(--background)_45%,var(--card))]",
 					hidden && "invisible",
@@ -1483,13 +1479,17 @@ export function SessionQuickDetailsTrigger({
 	onToggle: () => void;
 }) {
 	const { t } = useTranslation();
+	const { settings } = useSettings(undefined, false);
+	const label = settings?.orchestratorMode === "v2"
+		? t("quickDetails.label")
+		: t(isOpen ? "quickDetails.close" : "quickDetails.open");
 
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
 				<Button
 					aria-expanded={isOpen}
-					aria-label={isOpen ? t("quickDetails.close") : t("quickDetails.open")}
+					aria-label={label}
 					aria-pressed={isOpen}
 					data-testid="quick-details-trigger"
 					onClick={onToggle}
@@ -1501,9 +1501,7 @@ export function SessionQuickDetailsTrigger({
 					<Settings2 aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			</TooltipTrigger>
-			<TooltipContent side="bottom">
-				{isOpen ? t("quickDetails.close") : t("quickDetails.open")}
-			</TooltipContent>
+			<TooltipContent side="bottom">{label}</TooltipContent>
 		</Tooltip>
 	);
 }

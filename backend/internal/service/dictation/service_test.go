@@ -244,6 +244,10 @@ func TestLanguageIsValidatedPerEngine(t *testing.T) {
 	if !ok {
 		t.Fatal("missing whisper fixture")
 	}
+	qwen, ok := findModel("handy-computer/Qwen3-ASR-0.6B-gguf")
+	if !ok {
+		t.Fatal("missing Qwen3 fixture")
+	}
 	cases := []struct {
 		name     string
 		model    modelSpec
@@ -255,6 +259,8 @@ func TestLanguageIsValidatedPerEngine(t *testing.T) {
 		{"english phonon cannot force one either", english, "de", "cannot be forced"},
 		{"whisper takes a language", whisper, "de-DE", ""},
 		{"whisper refuses an unknown one", whisper, "xx", "does not support"},
+		{"Qwen3 takes Hindi", qwen, "hi-IN", ""},
+		{"Qwen3 does not cover Bengali", qwen, "bn", "does not support"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -300,6 +306,68 @@ func TestStatusReportsLanguageControlPerModel(t *testing.T) {
 		wants := m.ID == "native-macos" || strings.Contains(m.ID, "/")
 		if m.LanguageControl != wants {
 			t.Fatalf("%s language control = %v, want %v", m.ID, m.LanguageControl, wants)
+		}
+	}
+}
+
+func TestSharedLanguagePreferencePersistenceAndResolution(t *testing.T) {
+	dir := t.TempDir()
+	s := New(dir)
+	defer s.Close()
+	if got := statusForTest(t, s).Language; got != "" {
+		t.Fatalf("initial language = %q, want empty", got)
+	}
+	if err := s.SetLanguage(context.Background(), "it_IT"); err != nil {
+		t.Fatal(err)
+	}
+	if got := statusForTest(t, s).Language; got != "it-IT" {
+		t.Fatalf("language = %q, want it-IT", got)
+	}
+	restored := New(dir)
+	defer restored.Close()
+	if got := statusForTest(t, restored).Language; got != "it-IT" {
+		t.Fatalf("restored language = %q, want it-IT", got)
+	}
+	phonon, _ := findModel("phonon-2.5")
+	whisper, _ := findModel("handy-computer/whisper-small-gguf")
+	parakeetEn, _ := findModel("handy-computer/parakeet-unified-en-0.6b-gguf")
+	if got, err := restored.resolveOpenLanguage(phonon, "", false); err != nil || got != "" {
+		t.Fatalf("phonon implicit language = (%q, %v), want (\"\", nil)", got, err)
+	}
+	if got, err := restored.resolveOpenLanguage(whisper, "", false); err != nil || got != "it" {
+		t.Fatalf("whisper implicit language = (%q, %v), want (\"it\", nil)", got, err)
+	}
+	if got, err := restored.resolveOpenLanguage(parakeetEn, "", false); err != nil || got != "" {
+		t.Fatalf("english-only parakeet implicit language = (%q, %v), want (\"\", nil)", got, err)
+	}
+	if _, err := restored.resolveOpenLanguage(phonon, "it", true); err == nil {
+		t.Fatal("explicit forced language on phonon must fail")
+	}
+	if err := restored.SetLanguage(context.Background(), "system"); err != nil {
+		t.Fatal(err)
+	}
+	cleared := statusForTest(t, restored)
+	if cleared.Language != "" || !cleared.LanguageConfigured {
+		t.Fatalf("cleared status = (%q, %v), want (\"\", true)", cleared.Language, cleared.LanguageConfigured)
+	}
+	if err := restored.SetLanguageIfUnset(context.Background(), "de"); err != nil {
+		t.Fatal(err)
+	}
+	if got := statusForTest(t, restored).Language; got != "" {
+		t.Fatalf("ifUnset overwrote explicit automatic choice: got %q, want empty", got)
+	}
+	if err := restored.SetLanguage(context.Background(), "fr"); err != nil {
+		t.Fatal(err)
+	}
+	if err := restored.SetLanguageIfUnset(context.Background(), "it"); err != nil {
+		t.Fatal(err)
+	}
+	if got := statusForTest(t, restored).Language; got != "fr" {
+		t.Fatalf("ifUnset overwrote saved language: got %q, want fr", got)
+	}
+	for _, bad := range []string{"../etc/passwd", "en;rm", "-de", "de-", "de--DE", strings.Repeat("a", 33)} {
+		if err := restored.SetLanguage(context.Background(), bad); err == nil {
+			t.Fatalf("accepted invalid language %q", bad)
 		}
 	}
 }

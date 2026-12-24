@@ -64,7 +64,7 @@ import {
 } from "react";
 import { Image as ImageIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
-import { continuesMentionName, mentionSplitter, mentionText, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
+import { continuesMentionName, countMentionText, mentionSplitter, mentionText, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
 import { cn } from "../../lib/utils";
 import { createDraftFaviconWarmer } from "../../lib/link-preload";
 import { AppLink } from "../AppLink";
@@ -160,7 +160,7 @@ export type ComposerEditorHandle = {
 	 * Drop chips whose image is not in `attached` (an undo can restore a chip
 	 * after its image was removed). Typed text is never touched.
 	 */
-	pruneImages(attached: string[]): void;
+	pruneImages(attached: string[]): boolean;
 	getSnapshot(): ComposerEditorSnapshot;
 	flushPendingSnapshot(): void;
 	/** The skill and file chips in the text, so the sent message can draw them again. */
@@ -253,7 +253,7 @@ function ComposerLinkChip({ href }: { href: string }) {
 	);
 }
 
-type TokenKind = "skill" | "file" | "image" | "person" | "team" | "link" | "session";
+type TokenKind = "skill" | "file" | "image" | "person" | "team" | "bot" | "link" | "session";
 
 export type ComposerTokenValue = string | ComposerMention | ComposerReference | ComposerFeature;
 
@@ -280,19 +280,19 @@ const COMPOSER_SCROLL_GUTTER = "chat-composer-scrollbar [scrollbar-gutter:stable
  * until recording ends, when the run becomes plain text.
  */
 class DictationLetterNode extends TextNode {
-	static getType(): string {
+	static override getType(): string {
 		return "dictation-letter";
 	}
 
-	static clone(node: DictationLetterNode): DictationLetterNode {
+	static override clone(node: DictationLetterNode): DictationLetterNode {
 		return new DictationLetterNode(node.__text, node.__key);
 	}
 
-	static importJSON(serialized: SerializedTextNode): DictationLetterNode {
+	static override importJSON(serialized: SerializedTextNode): DictationLetterNode {
 		return new DictationLetterNode(serialized.text).updateFromJSON(serialized);
 	}
 
-	createDOM(config: EditorConfig): HTMLElement {
+	override createDOM(config: EditorConfig): HTMLElement {
 		const dom = super.createDOM(config);
 		// Still being recognized: the final transcript replaces these with plain text.
 		dom.setAttribute("data-dictation-pending", "true");
@@ -307,11 +307,11 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 	__display: string;
 	__wire: string;
 
-	static getType(): string {
+	static override getType(): string {
 		return "composer-token";
 	}
 
-	static clone(node: ComposerTokenNode): ComposerTokenNode {
+	static override clone(node: ComposerTokenNode): ComposerTokenNode {
 		return new ComposerTokenNode(
 			node.__kind,
 			node.__value,
@@ -321,7 +321,7 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 		);
 	}
 
-	static importJSON(serialized: SerializedComposerTokenNode): ComposerTokenNode {
+	static override importJSON(serialized: SerializedComposerTokenNode): ComposerTokenNode {
 		return new ComposerTokenNode(
 			serialized.kind,
 			serialized.value,
@@ -338,7 +338,7 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 		this.__wire = wire;
 	}
 
-	exportJSON(): SerializedComposerTokenNode {
+	override exportJSON(): SerializedComposerTokenNode {
 		return {
 			...super.exportJSON(),
 			type: "composer-token",
@@ -350,32 +350,33 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 		};
 	}
 
-	createDOM(_config: EditorConfig): HTMLElement {
+	override createDOM(_config: EditorConfig): HTMLElement {
 		return document.createElement("span");
 	}
 
-	updateDOM(): false {
+	override updateDOM(): false {
 		return false;
 	}
 
-	isInline(): true {
+	override isInline(): true {
 		return true;
 	}
 
-	isKeyboardSelectable(): false {
+	override isKeyboardSelectable(): false {
 		return false;
 	}
 
-	getTextContent(): string {
+	override getTextContent(): string {
 		return this.__wire;
 	}
 
-	decorate(): JSX.Element {
+	override decorate(): JSX.Element {
 		if (this.__kind === "image") return <ComposerImageChip path={this.__value} />;
 		if (this.__kind === "link") return <ComposerLinkChip href={this.__value} />;
-		if (this.__kind === "person" || this.__kind === "team") {
+		if (this.__kind === "person" || this.__kind === "team" || this.__kind === "bot") {
 			return (
 				<MentionChip
+					look={readMention(this)?.look}
 					className="select-none"
 					contentEditable={false}
 					data-composer-token={this.__kind}
@@ -452,7 +453,7 @@ function $createTokenNode(kind: TriggerKind, value: ComposerTokenValue): Compose
 }
 
 function readMention(node: ComposerTokenNode): ComposerMention | undefined {
-	if (node.__kind !== "person" && node.__kind !== "team") return undefined;
+	if (node.__kind !== "person" && node.__kind !== "team" && node.__kind !== "bot") return undefined;
 	try {
 		const value = JSON.parse(node.__value) as Partial<ComposerMention>;
 		if (value.kind !== node.__kind || typeof value.id !== "string" || typeof value.name !== "string") return undefined;
@@ -484,17 +485,29 @@ function $unchip(node: ComposerTokenNode): void {
  * $chipStandsAlone) is not one: what is sent mentions only what readers see.
  */
 function $mentionChips(): ComposerMention[] {
-	const found: ComposerMention[] = [];
+	const found: Array<{ mention: ComposerMention; before: string }> = [];
+	let text = "";
 	const visit = (node: LexicalNode) => {
-		if (node instanceof ComposerTokenNode) {
-			const mention = readMention(node);
-			if (mention && $chipStandsAlone(node)) found.push(mention);
+		if ($isElementNode(node)) {
+			for (const child of node.getChildren()) visit(child);
 			return;
 		}
-		if ($isElementNode(node)) for (const child of node.getChildren()) visit(child);
+		if (node instanceof ComposerTokenNode) {
+			const mention = readMention(node);
+			if (mention && $chipStandsAlone(node)) found.push({ mention, before: text });
+		}
+		// The restore reads the text after an image from its start, so a name there counts.
+		const image = node instanceof ComposerTokenNode && node.__kind === "image";
+		text += image ? ` ${node.getTextContent()} ` : node.getTextContent();
 	};
-	visit($getRoot());
-	return found;
+	for (const paragraph of $getRoot().getChildren()) {
+		visit(paragraph);
+		text += "\n";
+	}
+	const names = found.map(({ mention }) => mention.name);
+	return found.map(({ mention, before }) => mention.kind === "bot"
+		? { ...mention, at: countMentionText(before, names, mention.name) }
+		: mention);
 }
 
 function $insertComposerReference(path: string, display: string, wire: string): void {
@@ -923,6 +936,18 @@ function $removeChip(chip: LexicalNode): void {
 		else next.setTextContent(next.getTextContent().slice(1));
 	}
 	chip.remove();
+}
+
+function $hasStaleImageTokens(attached: string[]): boolean {
+	for (const paragraph of $getRoot().getChildren()) {
+		if (!$isElementNode(paragraph)) continue;
+		for (const child of paragraph.getChildren()) {
+			if (child instanceof ComposerTokenNode && child.__kind === "image" && !attached.includes(child.__value)) {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 function $removeImageTokens(remove: (path: string) => boolean): void {
@@ -1647,8 +1672,10 @@ const EditorBridge = forwardRef<
 				flushPendingRef.current();
 			},
 			pruneImages: (attached) => {
+				if (!editor.getEditorState().read(() => $hasStaleImageTokens(attached))) return false;
 				editor.update(() => $removeImageTokens((candidate) => !attached.includes(candidate)), { discrete: true });
 				flushPendingRef.current();
+				return true;
 			},
 			getSnapshot: () => editor.getEditorState().read(editorSnapshot),
 			flushPendingSnapshot: () => flushPendingRef.current(),

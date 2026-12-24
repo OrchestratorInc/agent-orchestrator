@@ -1004,6 +1004,96 @@ func TestFailedWakeAfterLaunchChangeKeepsQueuedMessages(t *testing.T) {
 	}
 }
 
+// promptRestartHarness is an idle chat whose restart runs attempt, numbered from 1, then starts the resumed conversation.
+func promptRestartHarness(t *testing.T, attempt func(n int32) error) (*harness, *chatsvc.Service, *fakeConversation, *atomic.Int32) {
+	t.Helper()
+	resumed := newFakeConversation()
+	resumed.turnSeq = 1
+	h, old := hibernationHarnessWith(t, domain.TurnStateCompleted, func(opts *chatsvc.Options) {
+		first := opts.Drivers.(fakeRegistry).driver.(fakeDriver).conv
+		opts.Drivers = fakeRegistry{driver: &sequenceDriver{conversations: []ports.ChatConversation{first, resumed}}}
+	})
+	var calls atomic.Int32
+	h.svc.SetWakeCallback(func(ctx context.Context, id domain.SessionID) error {
+		if err := attempt(calls.Add(1)); err != nil {
+			return err
+		}
+		rec, _, err := h.st.GetSession(ctx, id)
+		if err != nil {
+			return err
+		}
+		if _, err := h.st.SetSessionHibernated(ctx, id, rec.Revision, nil); err != nil {
+			return err
+		}
+		_, err = h.svc.Start(ctx, chatsvc.StartConfig{
+			SessionID: id, ProjectID: testProject, Harness: domain.HarnessCodex,
+			WorkspacePath: t.TempDir(), ProviderConversationID: old.ProviderConversationID(),
+		})
+		return err
+	})
+	return h, h.svc, resumed, &calls
+}
+
+// A prompt restart is silent: a start that fails at first is tried again, and what arrived meanwhile is answered.
+func TestSendDuringPromptRestartIsDeliveredAfterAFailedStart(t *testing.T) {
+	restore := chatsvc.SetPromptWakeRetryDelaysForTest(10*time.Millisecond, 10*time.Millisecond)
+	t.Cleanup(restore)
+	exited := errors.New("the agent process exited")
+	for name, tc := range map[string]struct {
+		failures int32
+		err      error
+	}{
+		"starts on the second try": {1, exited},
+		"never starts":             {100, exited},
+		"always times out":         {100, context.DeadlineExceeded},
+	} {
+		t.Run(name, func(t *testing.T) {
+			failures := tc.failures
+			release := make(chan struct{})
+			started := make(chan struct{}, 200)
+			h, svc, resumed, attempts := promptRestartHarness(t, func(n int32) error {
+				started <- struct{}{}
+				if n == 1 {
+					<-release
+				}
+				if n <= failures {
+					return tc.err
+				}
+				return nil
+			})
+			ctx := context.Background()
+			if stopped, err := svc.RestartForNewPrompt(ctx, testSession); err != nil || !stopped {
+				t.Fatalf("restart = %v, %v", stopped, err)
+			}
+			<-started
+			turn, err := svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "during restart", ClientMessageID: "prompt-0"})
+			if err != nil || turn.State != domain.TurnStateQueued {
+				t.Fatalf("send during restart = %+v, %v", turn, err)
+			}
+			close(release)
+			want := domain.TurnStateRunning
+			if failures > 1 {
+				want = domain.TurnStateFailed
+			}
+			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				last := s.Turns[len(s.Turns)-1]
+				return last.State == want && (failures > 1 || last.ProviderTurnID != "")
+			})
+			if failures > 1 {
+				if got := attempts.Load(); got != 3 {
+					t.Fatalf("start attempts = %d, want 3", got)
+				}
+				return
+			}
+			resumed.mu.Lock()
+			defer resumed.mu.Unlock()
+			if len(resumed.sent) != 1 || resumed.sent[0].Text != "during restart" {
+				t.Fatalf("delivered %+v", resumed.sent)
+			}
+		})
+	}
+}
+
 // errSlowWake is how the provider reports AO's own deadline cutting a history
 // load short: a history-load failure, not a context error.
 var errSlowWake = errors.New(`chat conversation history load failed: ACP session/load: {"code":-32603,"message":"Internal error","data":{"error":"context deadline exceeded"}}`)

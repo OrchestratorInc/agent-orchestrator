@@ -3,7 +3,6 @@ import type { CloudCpClient } from "./cloud-cp";
 import { CloudCpError } from "./cloud-cp/errors";
 import { startsInPlace } from "./cloud-offering";
 import {
-	CLOUD_STARTUP_ERROR_CODES,
 	cloudLifecycleStage as sharedLifecycleStage,
 	cloudPausedByCoder,
 	cloudStartupProblem as sharedStartupProblem,
@@ -128,16 +127,6 @@ export function cloudStartupProblem(session?: WorkspaceSession): CloudStartupPro
 		case "startup_failed": return { phase: "failed", message: problem.message, code: problem.code, ...(problem.detail ? { detail: problem.detail } : {}), recovery: "startup_retry" };
 	}
 }
-
-/**
- * Startup errors the worker reports after it checked in, because it could not
- * prepare the workspace or start the terminal agent in it: the shared model's
- * worker-reported codes. The agent does not start until the user reopens the
- * session or selects Retry, so they are final even with the runtime connected.
- */
-export const WORKSPACE_STARTUP_ERROR_CODES: ReadonlySet<string> = new Set(
-	Object.entries(CLOUD_STARTUP_ERROR_CODES).filter(([, known]) => known.reported === "worker").map(([code]) => code),
-);
 
 export { isWorkspaceStartupError };
 

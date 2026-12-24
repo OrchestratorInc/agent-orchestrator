@@ -84,6 +84,7 @@ import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { formatCapturedFileReferences, type ChatFileReference } from "../../../shared/chat-file-reference";
 import { chatDraftAnnotations, writeChatFileReferences } from "../../lib/chat-drafts";
+import { BotReplyPreview, REPLY_PREFIX } from "./BotMessageActions";
 import { ChatAnnotationSummary } from "./ChatAnnotationSummary";
 import { UnsentMessageStrip } from "./UnsentMessageStrip";
 import { cn } from "../../lib/utils";
@@ -122,6 +123,7 @@ import { useTranslation } from "react-i18next";
 import { MAX_MENTIONS, isPathQuery, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
 import type { CloudCpMentionPerson, CloudCpMentionTeam } from "../../lib/cloud-cp/types";
 import { mentionSuggestions } from "./mentionSuggestions";
+import { botSuggestions, type ComposerBot } from "./botMentions";
 import { readDraftMentions, writeDraftMentions } from "../../lib/chat-draft-mentions";
 import {
 	attachmentPayload,
@@ -194,7 +196,7 @@ import {
 	setChatDraftBoundary,
 	setWindowChatDraftRisk,
 } from "../../lib/chat-draft-boundary";
-import { subscribeChatComposerReferences, subscribeChatComposerText, takeComposerHandoff, watchComposerHandoff, type ComposerHandoff } from "../../lib/chat-context-bus";
+import { subscribeChatComposerDesktopAnnotation, subscribeChatComposerReferences, subscribeChatComposerText, takeComposerHandoff, watchComposerHandoff, type ComposerHandoff, type DesktopAnnotationResult } from "../../lib/chat-context-bus";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 /**
@@ -516,6 +518,8 @@ export const ChatComposer = memo(function ChatComposer({
 	skills = [],
 	skillsLoading = false,
 	skillsFailed = false,
+	skillsError,
+	onRetrySkills,
 	filePathsLoading = false,
 	filePaths = [],
 	filePathsTruncated,
@@ -578,6 +582,7 @@ export const ChatComposer = memo(function ChatComposer({
 	parkUnsentSends = true,
 	freshSessionEnabled = false,
 	mentions: mentionSource,
+	bots,
 	references,
 }: {
 	freshSessionEnabled?: boolean;
@@ -606,6 +611,8 @@ export const ChatComposer = memo(function ChatComposer({
 	) => void | Promise<unknown>;
 	/** People and teams in the `@` menu; absent, `@` offers files only. */
 	mentions?: ComposerMentionSource;
+	/** Other orchestrators the @ menu offers, in a V2 orchestrator chat. */
+	bots?: readonly ComposerBot[];
 	/** Sessions, pull requests and changed files in the `@` menu of a local session. */
 	references?: ComposerReferenceSource;
 	settings?: ReactNode;
@@ -668,6 +675,10 @@ export const ChatComposer = memo(function ChatComposer({
 	skillsLoading?: boolean;
 	/** The agent's skills could not be read; the `/` menu says so instead of looking empty. */
 	skillsFailed?: boolean;
+	/** Why the skills could not be read, shown after the failure note. */
+	skillsError?: string;
+	/** Asks for the skills again from the failure note. */
+	onRetrySkills?: () => void;
 	filePathsLoading?: boolean;
 	/** Worktree-relative paths offered for `@`. Empty leaves `@` ordinary. */
 	filePaths?: string[];
@@ -919,6 +930,8 @@ export const ChatComposer = memo(function ChatComposer({
 	// A draft is saved as text; the people and teams its chips name are kept
 	// beside it, so a restored draft draws them as chips again.
 	const readSavedMentions = useCallback(() => (draftScopeKey ? readDraftMentions(draftScopeKey) : draftSeed?.mentions ?? []), [draftScopeKey, draftSeed?.mentions]);
+	// A bot takes a message as its own turn, so a draft naming one cannot steer.
+	const [draftMentionsBot, setDraftMentionsBot] = useState(() => readSavedMentions().some((mention) => mention.kind === "bot"));
 	const formRef = useRef<HTMLFormElement>(null);
 	const dictationUpgrade = useDictationUpgrade(attachmentScopeKey);
 	// A run that ended with its words kept can be taken back as one step; the count
@@ -1065,6 +1078,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const historyBrowse = useRef<{ entries: string[]; index: number; draft: string; draftMentions: ComposerMention[]; shown: string } | null>(null);
 	const plainPasteShortcut = useRef(false);
 	const pendingTextPastes = useRef(new Set<Promise<boolean>>());
+	const pendingDesktopAnnotations = useRef(new Set<Promise<boolean>>());
 	const textPasteUploads = useRef(new Map<string, { cancelled: boolean }>());
 	// Code selected in a file or diff view ("Ask in chat") arrives here as a
 	// reference chip. Only the session's ordinary prompt accepts it; a queued-turn
@@ -1123,6 +1137,9 @@ export const ChatComposer = memo(function ChatComposer({
  const contextReferences = chatDraftAnnotations({ revision: 0, text: "", attachments: [], excerpts: chatReferences, fileReferences }).map(annotation => annotation.kind === "chat"
   ? annotation.reference
   : { kind: "file" as const, id: annotation.reference.id, text: annotation.reference.path, order: annotation.reference.order, fileReference: annotation.reference });
+	const reply = chatReferences.find(ref => ref.id.startsWith(REPLY_PREFIX) && !ref.comment);
+	const stripReferences = reply ? contextReferences.filter(ref => ref.id !== reply.id) : contextReferences;
+	const reduceReplyMotion = useReducedMotion();
  const [appliedAcceptanceSequence, setAppliedAcceptanceSequence] = useState(0);
 	const composerRevision = useRef(persistedDraft?.composer.revision ?? 0);
 	const unsavedText = useRef<{ text: string; revision: number } | undefined>(undefined);
@@ -1506,6 +1523,7 @@ export const ChatComposer = memo(function ChatComposer({
 	// A queued message's edit carries its text and files only (the control plane's
 	// edit takes no mentions), so people and teams are not offered while editing one.
 	const mentionsOffered = Boolean(mentionSource) && !editingQueuedTurnId;
+	const offeredBots = editingQueuedTurnId ? undefined : bots;
 	const changedPaths = references?.changedPaths;
 	const changedAtOpen = useRef<{ key: string; paths: ReadonlySet<string> | undefined } | undefined>(undefined);
 	// Orchestrator's features in the `/` menu, each offered only where it works.
@@ -1572,6 +1590,7 @@ export const ChatComposer = memo(function ChatComposer({
 			);
 		}
 		// A bare `@` is the tree; typing more searches files, sessions and the rest at once.
+		const botRows = botSuggestions(offeredBots ?? [], currentTrigger.query, t("mention.section.orchestrators"));
 		if (currentTrigger.query === "") {
 			return mentionTree(
 				{
@@ -1579,6 +1598,7 @@ export const ChatComposer = memo(function ChatComposer({
 					sessions: references?.sessions ?? [],
 					pullRequests: references?.pullRequests ?? [],
 					artifacts: artifactCandidates,
+					bots: botRows,
 					people: mentionsOffered
 						? peopleRows(mentionSuggestions(mentionCandidates, "", mentionSelf, {
 							inSession: t("mention.section.inSession"),
@@ -1610,10 +1630,11 @@ export const ChatComposer = memo(function ChatComposer({
 		const files = rankFiles(rankedFilePaths, currentTrigger.query, changed ? { paths: changed, badge: t("mention.changed") } : undefined);
 		const artifacts = matchArtifacts(artifactCandidates, currentTrigger.query, TYPED_ARTIFACT_ROWS);
 		// A path query (a slash or a dot) is about files and folders, and an
-		// artifact named with its extension: everything else hides.
-		if (isPathQuery(currentTrigger.query)) return [...files, ...artifacts];
+		// artifact named with its extension: everything else hides, except a bot whose name matches.
+		if (isPathQuery(currentTrigger.query)) return [...botRows, ...files, ...artifacts];
 		if (!mentionsOffered) {
 			return [
+				...botRows,
 				...(references
 					? withReferences(files, references, currentTrigger.query, {
 						files: t("mention.section.files"),
@@ -1634,7 +1655,7 @@ export const ChatComposer = memo(function ChatComposer({
 			...files.map((file) => ({ ...file, section: t("mention.section.files") })),
 			...artifacts,
 		].slice(0, MAX_SUGGESTIONS);
-	}, [slashCommands, ownCommandNames, features, levelFor, artifactCandidates, filePaths, rankedFilePaths, filePathsTruncated, offersModelCommand, modelMenuUsable, mentionsOffered, mentionCandidates, mentionSelf, mentionWorkspaceName, references, changedPaths, t]);
+	}, [slashCommands, ownCommandNames, features, levelFor, artifactCandidates, filePaths, rankedFilePaths, filePathsTruncated, offersModelCommand, modelMenuUsable, mentionsOffered, mentionCandidates, mentionSelf, mentionWorkspaceName, references, changedPaths, offeredBots, t]);
 
 	const suggestions: Suggestion[] = useMemo(
 		() => suggestionsFor(trigger),
@@ -1821,7 +1842,7 @@ export const ChatComposer = memo(function ChatComposer({
 			!submitting,
 	);
 	const canSend =
-		(hasDraft || contextOnly) &&
+		(hasText || staged || stripReferences.length > 0 || pendingCanvasComments.length > 0 || contextOnly) &&
 		(savingQueuedEdit || !busy) &&
 		!disabled &&
 		!typingLocked &&
@@ -1851,7 +1872,7 @@ export const ChatComposer = memo(function ChatComposer({
 	// Steering has no excerpt payload, so attached excerpts would be cleared with
 	// the accepted draft without reaching the agent. Queue those drafts instead.
 	const canSteerDraft =
-		Boolean(canSteer && onSteer) && !resetContext && !savingQueuedEdit && contextReferences.length === 0;
+		Boolean(canSteer && onSteer) && !resetContext && !savingQueuedEdit && contextReferences.length === 0 && !draftMentionsBot;
 	const sendsDirectly = useContext(SendsDirectly);
 	const defaultSteers = (sendsDirectly || chatFollowUpMode === "steer") && canSteerDraft;
 	// A chat that sends directly has no other way to send: the modifier does not turn a steer into a queue.
@@ -1882,11 +1903,10 @@ export const ChatComposer = memo(function ChatComposer({
 			.finally(() => setContinuing(false));
 	};
 	const canSteerNext =
-		Boolean(canSteer && onSteer) &&
+		isValidElement<{ canSteer?: boolean }>(queuedDock) && queuedDock.props.canSteer &&
 		!disabled &&
 		!hasDraft &&
-		!savingQueuedEdit &&
-		Boolean(queuedDock);
+		!savingQueuedEdit;
 	const modEnterHint = isMacPlatform() ? "⌘Enter" : "Ctrl+Enter";
 	const sendKeyHint = enterSends ? "Enter" : "Cmd/Ctrl+Enter";
 	const newlineHint = enterSends ? "Shift+Enter for newline" : "Enter for newline";
@@ -2546,7 +2566,81 @@ export const ChatComposer = memo(function ChatComposer({
 		};
 	}, [draftSessionId, draftScope, flushPendingDraftPersist, persistComposerText]);
 
+	// Cloud Desktop region selections attach the cropped screenshot file and
+	// append the region coordinates + user comment so both reach the agent on send.
+	const desktopAttachRef = useRef<{
+		attach: (files: File[]) => Promise<FileAttachment[]>;
+		remove: (id: string) => void;
+		accepts: () => boolean;
+		hasRoom: () => boolean;
+	}>({
+		attach: async () => [],
+		remove: () => undefined,
+		accepts: () => false,
+		hasRoom: () => false,
+	});
+	desktopAttachRef.current = {
+		attach: attachFiles,
+		remove: fileAttachments.remove,
+		accepts: acceptsFiles,
+		hasRoom: () =>
+			Math.max(0, MAX_ATTACHMENTS - visibleRetainedAttachments.length - fileAttachments.attachments.length - pendingAttachments.length - artifactReads) > 0,
+	};
+	useEffect(() => {
+		if (!draftSessionId || !draftScope) return;
+		return subscribeChatComposerDesktopAnnotation(draftSessionId, (annotation) => {
+			if (getChatComposerMutation(draftScope).pending || readChatSessionDraft(draftScope).composer.delivery) {
+				return Promise.resolve({ accepted: false, reason: "composer_busy" });
+			}
+			if (annotation.file) {
+				if (!desktopAttachRef.current.accepts()) return Promise.resolve({ accepted: false, reason: "attachments_blocked" });
+				if (!desktopAttachRef.current.hasRoom()) return Promise.resolve({ accepted: false, reason: "attachment_limit" });
+			}
+			const restoreHeldDraft = () => {
+				editor.current?.flushPendingSnapshot();
+				const browse = historyBrowse.current;
+				if (!browse) return;
+				historyBrowse.current = null;
+				textRef.current = browse.draft;
+				editor.current?.setText(browse.draft, "end", browse.draftMentions);
+				hasTextRef.current = browse.draft.trim().length > 0;
+				setHasText(hasTextRef.current);
+				draftWorthDiscarding.current = false;
+			};
+			restoreHeldDraft();
+			const run = (async (): Promise<DesktopAnnotationResult> => {
+				if (annotation.file) {
+					const added = await desktopAttachRef.current.attach([annotation.file]);
+					if (!added.length) return { accepted: false, reason: "upload_failed" };
+					const otherMutationPending = getChatComposerMutation(draftScope).pending && !submitInFlight.current;
+					if (!composerMounted.current || otherMutationPending || readChatSessionDraft(draftScope).composer.delivery) {
+						for (const attachment of added) desktopAttachRef.current.remove(attachment.id);
+						return { accepted: false, reason: "composer_busy" };
+					}
+					restoreHeldDraft();
+				}
+				const mentions = editor.current?.getSnapshot().mentionChips ?? [];
+				const current = textRef.current.replace(/\s+$/, "");
+				const next = current ? `${current}\n\n${annotation.text}\n\n` : `${annotation.text}\n\n`;
+				textRef.current = next;
+				editor.current?.setText(next, "end", mentions);
+				hasTextRef.current = next.trim().length > 0;
+				setHasText(hasTextRef.current);
+				persistComposerText(next);
+				if (!getChatComposerMutation(draftScope).pending) {
+					window.requestAnimationFrame(() => window.requestAnimationFrame(() => editor.current?.focus()));
+				}
+				return { accepted: true };
+			})();
+			const settled = run.then((result) => result.accepted, () => false);
+			pendingDesktopAnnotations.current.add(settled);
+			void settled.finally(() => pendingDesktopAnnotations.current.delete(settled));
+			return run;
+		});
+	}, [draftSessionId, draftScope, persistComposerText]);
+
 	const draftCaretRef = useRef<number | undefined>(undefined);
+	const draftChipsRef = useRef("");
 	// Whether the draft being typed reached DISCARDED_DRAFT_MIN_CHARS, so erasing
 	// it a character at a time still counts as one discard.
 	const draftWorthDiscarding = useRef(false);
@@ -2554,20 +2648,27 @@ export const ChatComposer = memo(function ChatComposer({
 		draftWorthDiscarding.current = false;
 	}, [draftScope]);
 	const onEditorChange = useCallback((snapshot: ComposerEditorSnapshot) => {
+		const chips = snapshot.mentionChips ?? snapshot.mentions ?? EMPTY_MENTIONS;
+		const chipKey = chips.map((chip) => `${chip.kind}:${chip.id}:${chip.at ?? ""}`).join();
+		// Picking a mention can turn typed text into a chip without changing the text.
+		const chipsChanged = chipKey !== draftChipsRef.current;
+		draftChipsRef.current = chipKey;
+		const mentionsBot = chips.some((chip) => chip.kind === "bot");
 		if (!mountedRef.current || draftScopeKey !== activeDraftScopeKeyRef.current) {
 			if (historyBrowse.current && snapshot.text !== historyBrowse.current.shown) historyBrowse.current = null;
 			const sameScope = draftScopeKey === activeDraftScopeKeyRef.current;
-			if (snapshot.text !== textRef.current && !historyBrowse.current) {
+			if ((snapshot.text !== textRef.current || chipsChanged) && !historyBrowse.current) {
 				if (sameScope) {
 					textRef.current = snapshot.text;
 					hasTextRef.current = snapshot.hasText;
 				}
-				scheduleDraftPersist(snapshot.text, snapshot.mentionChips ?? snapshot.mentions ?? EMPTY_MENTIONS);
+				scheduleDraftPersist(snapshot.text, chips);
 				if (!draftScopeKey) onQueuedDraftChange?.(snapshot.text);
 			}
 			return;
 		}
 		// Changing Lexical's editability can publish the optimistic visual clear.
+		setDraftMentionsBot(mentionsBot);
 		if (optimisticSend && !snapshot.text && !textRef.current) return;
 		// The undo notice belongs to the completed run only while it is the latest change.
 		setDictationUndo(0);
@@ -2586,8 +2687,8 @@ export const ChatComposer = memo(function ChatComposer({
 			if (surfaceOf(document.activeElement) === "composer") uiUsage.draftDiscarded();
 		}
 		onQueuedDraftChange?.(snapshot.text);
-		if (snapshot.text !== previousText && !historyBrowse.current) {
-			scheduleDraftPersist(snapshot.text, snapshot.mentionChips ?? snapshot.mentions ?? EMPTY_MENTIONS);
+		if ((snapshot.text !== previousText || chipsChanged) && !historyBrowse.current) {
+			scheduleDraftPersist(snapshot.text, chips);
 		}
 		if (snapshot.text !== previousText || snapshot.caret !== draftCaretRef.current) {
 			draftCaretRef.current = snapshot.caret;
@@ -2947,9 +3048,9 @@ export const ChatComposer = memo(function ChatComposer({
 		// draft no longer holds is finished, so this Enter is a new message and not a
 		// retry that would resend the old id and clear the new text with it.
 		const savedDraft = durableDelivery && draftScope ? loadChatSessionDraft(draftScope) : undefined;
-		const recoveringDelivery = savedDraft?.ok &&
-			savedDraft.draft.composer.delivery?.clientMessageId !== durableDelivery?.clientMessageId
-			? undefined
+		// The saved delivery is the authority: a steer that went out as a message is retried as one.
+		const recoveringDelivery = savedDraft?.ok
+			? savedDraft.draft.composer.delivery?.clientMessageId !== durableDelivery?.clientMessageId ? undefined : savedDraft.draft.composer.delivery
 			: durableDelivery;
 		const sendResetContext = recoveringDelivery?.resetContext ?? Boolean(draftScope && readChatSessionDraft(draftScope).composer.resetContext);
 		const sendNativeImages = recoveringDelivery?.nativeImages ?? Boolean(nativeImages);
@@ -2961,7 +3062,7 @@ export const ChatComposer = memo(function ChatComposer({
 		setSteerOutcomeNotice(null);
 		setArtifactReadError(null);
 
-		if (!recoveringDelivery && !savingQueuedEdit && body === "/compact" && onCompact) {
+		if (!recoveringDelivery && !savingQueuedEdit && body === "/compact" && onCompact && pendingDesktopAnnotations.current.size === 0) {
 			if (fileReferences.length) { setSendError({ message: "chat.draft.fileReferencesCompactUnsupported", code: "FILE_REFERENCES_UNSUPPORTED" }); return; }
 			if (draftScope && !mutationToken) return;
 			let mutationFinished = false;
@@ -2997,14 +3098,16 @@ export const ChatComposer = memo(function ChatComposer({
 		}
 
 		const textPastes = [...pendingTextPastes.current];
+		const desktopAnnotations = [...pendingDesktopAnnotations.current];
 		// Artifacts still being read attach first, then settle with the other files.
 		// One that could not be read stops the send and keeps the draft, as a file
 		// that fails to stage does; its error says which.
-		if ((await Promise.all([...pendingArtifactReads.current])).includes(false)) return;
-		await fileAttachments.toSettledPayload();
+		if (pendingArtifactReads.current.size > 0 && (await Promise.all([...pendingArtifactReads.current])).includes(false)) return;
+		if (fileAttachments.hasPendingWork()) await fileAttachments.toSettledPayload();
 		// A replacement hook can still have staging work owned by the old surface.
 		if (fileAttachments.hasPendingReads()) return;
-		if ((await Promise.all(textPastes)).includes(false)) return;
+		if (textPastes.length > 0 && (await Promise.all(textPastes)).includes(false)) return;
+		if (desktopAnnotations.length > 0 && (await Promise.all(desktopAnnotations)).includes(false)) return;
 		const settledAttachments = fileAttachments.getAttachments();
 		const settledPaths = settledAttachments.flatMap((attachment) =>
 			attachment.stagedPath ? [attachment.stagedPath] : []);
@@ -3015,7 +3118,7 @@ export const ChatComposer = memo(function ChatComposer({
 		// Staging that just settled has filled its inline chips, so read the text the
 		// user sees now. First drop chips whose image is gone (an undo can restore
 		// one); typed paths are the user's text and stay.
-		editor.current?.pruneImages(attachedPaths);
+		if (editor.current?.pruneImages(attachedPaths)) await Promise.resolve();
 		flushPendingDraftPersist();
 		currentText = textRef.current;
 		body = proseBesideImages(currentText.trim(), attachedPaths);
@@ -3028,11 +3131,13 @@ export const ChatComposer = memo(function ChatComposer({
 				recordSentComposerTokens(boundarySessionId ? sessionTokenScope(boundarySessionId) : messageTokenScope(body), tokens);
 			}
 		}
+		const draftCommand = /^\/(\S+)/.exec(body)?.[1]?.toLowerCase();
+		const handledCommand = Boolean(draftCommand && ownCommandNames.has(draftCommand) && draftCommand !== "compact" && draftCommand !== MODEL_COMMAND);
 		// Canvas comments waiting as tiles go as an artifact comment batch with
 		// what was typed after it, as many as fit; the rest wait for the next
 		// message. A retry already carries the ones it was first sent with.
 		let sentCanvasIds: string[] = [];
-		if (!recoveringDelivery && !savingQueuedEdit && pendingCanvasComments.length > 0) {
+		if (!recoveringDelivery && !savingQueuedEdit && !handledCommand && pendingCanvasComments.length > 0) {
 			const carried = formatCanvasCommentsWithMessage(pendingCanvasComments, canvasFrames, body, LOCAL_CHAT_MESSAGE_BYTES);
 			if (carried) {
 				body = carried.message;
@@ -3040,13 +3145,18 @@ export const ChatComposer = memo(function ChatComposer({
 			}
 		}
 		const hasAttachments = settledAttachments.length > 0 || visibleRetainedAttachments.length > 0;
+		// A staged file would reach the bot only as a path in the text, which the daemon cannot refuse.
+		if (hasAttachments && !recoveringDelivery && sendMentions?.some((mention) => mention.kind === "bot")) {
+			setSendError({ message: "chat.draft.botMentionFiles", code: "BOT_MENTION_ATTACHMENTS" });
+			return;
+		}
 		// Files this chat cannot take stay with their reason (attachmentError);
 		// nothing new goes until they are removed. A send already under way
 		// keeps its identity and its files until its outcome is known, so its
 		// retry goes as it was and the chat settles it.
 		if (attachmentsRefusal && settledAttachments.length > 0 && !recoveringDelivery) return;
 		const canSubmitNow =
-			(body.length > 0 || hasAttachments || contextReferences.length > 0 || (contextOnly && !busy) || Boolean(recoveringDelivery)) &&
+			(body.length > 0 || hasAttachments || stripReferences.length > 0 || (contextOnly && !busy) || Boolean(recoveringDelivery)) &&
 			(!busy || savingQueuedEdit || recoveringDelivery?.state === "accepted") &&
 			!disabled && !steerPending && !savingQueuedEditPending &&
 			!composerMutation.pending &&
@@ -3090,7 +3200,8 @@ export const ChatComposer = memo(function ChatComposer({
 			const all = [...native, ...heldPayloads];
 			return all.length > 0 ? all : undefined;
 		};
-		const shouldSteer = Boolean(forceSteer && !sendResetContext && !savingQueuedEdit && contextReferences.length === 0);
+		const shouldSteer = Boolean(forceSteer && !sendResetContext && !savingQueuedEdit && contextReferences.length === 0 && !handledCommand &&
+			!sendMentions?.some((mention) => mention.kind === "bot"));
 		// The bytes are still here: leave them for the sent message's tiles, which would
 		// otherwise draw empty until they read each file back from the daemon.
 		// A cloud file is kept under its reference, which its message's tile looks up.
@@ -3117,8 +3228,11 @@ export const ChatComposer = memo(function ChatComposer({
 		});
 		let nativePayloads = nativeImageAttachments.flatMap(({ mimeType, data }) =>
 			data ? [{ mimeType, data }] : []);
+		const needsRestoreNativePayloads =
+			Boolean(attachmentScope && sendNativeImages && recoveringDelivery?.kind !== "steer" && recoveringDelivery?.state !== "accepted") &&
+			nativeImageAttachments.some((attachment) => !attachment.data);
 		const restoreNativePayloads = async (): Promise<boolean> => {
-			if (!attachmentScope || !sendNativeImages || recoveringDelivery?.kind === "steer" || recoveringDelivery?.state === "accepted") return true;
+			if (!attachmentScope || !needsRestoreNativePayloads) return true;
 			const restored: FileAttachmentPayload[] = [];
 			try {
 				for (const attachment of nativeImageAttachments) {
@@ -3149,7 +3263,7 @@ export const ChatComposer = memo(function ChatComposer({
 				return false;
 			}
 		};
-		if ((!draftScope || savingQueuedEdit) && !await restoreNativePayloads()) return;
+		if ((!draftScope || savingQueuedEdit) && needsRestoreNativePayloads && !await restoreNativePayloads()) return;
 
 		if (savingQueuedEdit && nativePayloads.length + retainedNativeImageCount > MAX_ATTACHMENTS) {
 			setSendError({ message: `You can attach up to ${MAX_ATTACHMENTS} images.`, code: "TOO_MANY_ATTACHMENTS" });
@@ -3315,7 +3429,7 @@ export const ChatComposer = memo(function ChatComposer({
 		let mutationFinished = false;
 		setSubmitting(true);
 		try {
-			if (!await restoreNativePayloads()) return;
+			if (needsRestoreNativePayloads && !await restoreNativePayloads()) return;
 			if (!isChatComposerMutationCurrent(draftScope, mutationToken)) return;
 			if (delivery.kind === "steer") {
 				if (!onSteer) throw new Error("Steering is unavailable");
@@ -3467,12 +3581,12 @@ export const ChatComposer = memo(function ChatComposer({
 		event: globalThis.KeyboardEvent,
 	): boolean {
 		textRef.current = snapshot.text;
-		return handleEnterKey(event);
+		return handleEnterKey(event, snapshot);
 	}
 
 	const handleEnterKey = useCallback(
-		(event: globalThis.KeyboardEvent): boolean => {
-			const liveSnapshot = editor.current?.getSnapshot();
+		(event: globalThis.KeyboardEvent, snapshot?: ComposerEditorSnapshot): boolean => {
+			const liveSnapshot = snapshot ?? editor.current?.getSnapshot();
 			if (liveSnapshot) textRef.current = liveSnapshot.text;
 			const liveTrigger = liveSnapshot?.trigger;
 			const liveSuggestions = suggestionsFor(liveTrigger);
@@ -4019,7 +4133,12 @@ export const ChatComposer = memo(function ChatComposer({
 						items={suggestions}
 						highlighted={activeIndex}
 						onPick={pick}
-						loadingNote={skillsNote ? (skillsLoading ? "Loading skills…" : "Couldn't load this session's skills.") : filesNote ? "Loading files…" : undefined}
+						loadingNote={skillsNote && skillsLoading ? t("chat.composer.skillsLoading") : filesNote ? t("chat.composer.filesLoading") : undefined}
+						failedNote={skillsNote && !skillsLoading ? {
+							text: skillsError ? t("chat.composer.skillsFailedReason", { reason: skillsError }) : t("chat.composer.skillsFailed"),
+							retryLabel: t("chat.composer.skillsRetry"),
+							onRetry: onRetrySkills,
+						} : undefined}
 					/>
 				) : null}
 				{artifactPicker && trigger?.kind === "file" && trigger.key !== dismissedKey ? (
@@ -4066,7 +4185,35 @@ export const ChatComposer = memo(function ChatComposer({
 						</Button>
 					</div>
 				) : null}
-				{contextChip || (staged && !stripConcealed) || pendingAttachments.length > 0 || artifactPreviews.length > 0 || contextReferences.length > 0 || pendingCanvasComments.length > 0 ? (
+				<AnimatePresence key={ownSendInFlight ? "sending" : "draft"} initial={false}>
+					{reply && !ownSendInFlight ? (
+						<motion.div
+							key="bot-reply"
+							className="-mb-2 min-w-0 overflow-hidden"
+							initial={{ height: 0, opacity: 0, y: 4 }}
+							animate={{ height: "auto", opacity: 1, y: 0 }}
+							exit={{ height: 0, opacity: 0, y: 4 }}
+							transition={{ duration: reduceReplyMotion ? 0 : MOTION_S.normal, ease: EASE_OUT }}
+						>
+							<div className="pb-2">
+								<BotReplyPreview
+									quote={reply}
+									onSelect={onSelectAnnotation}
+									disabled={controlsDisabled || draftMutationPending}
+									onClose={() => {
+										if (!draftScope || submitInFlight.current) return;
+										flushPendingDraftPersist();
+										const result = writeChatExcerptReferences(draftScope, chatReferences.filter(item => item.id !== reply.id));
+										composerRevision.current = result.draft.composer.revision;
+										setTextDraftPersistenceError(result.ok ? null : "chat.draft.saveFailed");
+										editor.current?.focus();
+									}}
+								/>
+							</div>
+						</motion.div>
+					) : null}
+				</AnimatePresence>
+				{contextChip || (staged && !stripConcealed) || pendingAttachments.length > 0 || artifactPreviews.length > 0 || stripReferences.length > 0 || pendingCanvasComments.length > 0 ? (
 					<AttachmentStrip
 						// The top and right padding leave room for each tile's corner remove control and its focus ring.
 						// The top is pulled back by as much, so the tiles keep the composer's own padding above them.
@@ -4189,17 +4336,17 @@ export const ChatComposer = memo(function ChatComposer({
 								})}
 							</ul>
 						) : null}
-						{contextReferences.length > 0 ? (
+						{stripReferences.length > 0 ? (
 							<ChatAnnotationSummary
 								appearance="card"
-								annotations={contextReferences}
+								annotations={stripReferences}
 								onSelect={onSelectAnnotation}
 								disabled={controlsDisabled || draftMutationPending}
 								onRemoveAll={() => {
 									if (!draftScope || submitInFlight.current) return;
          const removedFiles = writeChatFileReferences(draftScope, []);
          if (!removedFiles.ok) { setTextDraftPersistenceError("chat.draft.saveFailed"); return; }
-         const result = writeChatExcerptReferences(draftScope, []);
+         const result = writeChatExcerptReferences(draftScope, reply ? [reply] : []);
 									composerRevision.current = result.draft.composer.revision;
 									setTextDraftPersistenceError(result.ok ? null : "chat.draft.saveFailed");
 								}}
@@ -4409,7 +4556,7 @@ export const ChatComposer = memo(function ChatComposer({
 															onOpen={() => setAddMenuView("artifacts")}
 														/>
 													) : null}
-													{filePaths.length > 0 || references || mentionSource ? (
+													{filePaths.length > 0 || references || mentionSource || bots ? (
 														<ComposerMenuRow
 															icon={AtSign}
 															title="Mention"

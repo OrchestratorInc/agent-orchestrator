@@ -4,7 +4,7 @@ import type { ChatConfigOption, ConversationSnapshot } from "./types";
 
 vi.mock("react-native", () => ({ BackHandler: { addEventListener: () => ({ remove: () => {} }) }, Keyboard: { addListener: () => ({ remove: () => {} }) } }));
 
-import { pendingSwitchChoices, permissionChoices, switchBackMode, useChatPermissions } from "./useChatPermissions";
+import { pendingSwitchChoices, permissionChoices, permissionsFixed, switchBackMode, useChatPermissions } from "./useChatPermissions";
 
 const snapshot = (over: Partial<ConversationSnapshot> = {}): ConversationSnapshot => ({
 	conversationId: "c",
@@ -39,6 +39,13 @@ function render(over: { snapshot?: ConversationSnapshot; disabled?: boolean; pen
 }
 
 describe("chat permissions", () => {
+	it("fixes a V2 orchestrator's permissions only when its agent can bypass them", () => {
+		expect(permissionsFixed(true, "claude-code")).toBe(true);
+		expect(permissionsFixed(true, undefined)).toBe(true);
+		expect(permissionsFixed(true, "agy")).toBe(false);
+		expect(permissionsFixed(false, "claude-code")).toBe(false);
+	});
+
 	it("offers the modes in desktop's words, each with the look of what it does", () => {
 		render();
 		expect(permissions.choices.map((choice) => [choice.value, choice.label, choice.selected, choice.look])).toEqual([

@@ -368,8 +368,14 @@ var shippedMigrations = map[int64]string{
 	20261219210000000: "20261219210000000_drop_bots.sql",
 	20261220092013000: "20261220092013000_session_started_by_user.sql",
 	20261220140754261: "20261220140754261_orchestrator_pr_watches.sql",
+	20261220211156101: "20261220211156101_conversation_message_delta_cdc.sql",
 	20261220215437495: "20261220215437495_review_surface_and_config_cdc.sql",
 	20261221090000000: "20261221090000000_standalone_default.sql",
+	20261221150535087: "20261221150535087_session_cloud_origin.sql",
+	20261222063955221: "20261222063955221_orchestrator_prompt_launches.sql",
+	20261222090000782: "20261222090000782_bot_mentions.sql",
+	20261223095155257: "20261223095155257_allow_perplexity_harness.sql",
+	20261223150657288: "20261223150657288_session_search_stamp_indexes.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

@@ -1602,6 +1602,69 @@ paths:
         use
       tags:
       - agents
+  /api/v1/agents/{agent}/models/efforts:
+    get:
+      operationId: getAgentModelEfforts
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      - description: Model ID from the agent's catalog whose advertised reasoning
+          levels to probe.
+        in: query
+        name: model
+        required: true
+        schema:
+          description: Model ID from the agent's catalog whose advertised reasoning
+            levels to probe.
+          type: string
+      - description: 'Ignored: effort probes are device-local and never depend on
+          a project or cloud credential scope.'
+        in: query
+        name: projectId
+        schema:
+          description: 'Ignored: effort probes are device-local and never depend on
+            a project or cloud credential scope.'
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentModelEffortsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Probe the reasoning levels one advertised model offers, without rediscovering
+        the model list
+      tags:
+      - agents
   /api/v1/agents/{agent}/models/refresh:
     post:
       operationId: refreshAgentModels
@@ -2955,6 +3018,419 @@ paths:
       summary: Open an inline native login terminal for a new AO Codex account
       tags:
       - agents
+  /api/v1/agents/codex/marketplaces:
+    post:
+      operationId: addCodexMarketplace
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersAddCodexMarketplaceRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersAddCodexMarketplaceResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Add a Codex plugin marketplace from a Git URL, owner/repo or local
+        folder
+      tags:
+      - agents
+  /api/v1/agents/codex/marketplaces/remove:
+    post:
+      operationId: removeCodexMarketplace
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersCodexMarketplaceRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersCodexPluginOKResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Remove a Codex plugin marketplace the user added
+      tags:
+      - agents
+  /api/v1/agents/codex/marketplaces/upgrade:
+    post:
+      operationId: upgradeCodexMarketplaces
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersCodexMarketplaceRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersUpgradeCodexMarketplacesResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Refresh one Codex plugin marketplace, or all of them
+      tags:
+      - agents
+  /api/v1/agents/codex/plugins:
+    get:
+      operationId: getCodexPlugins
+      parameters:
+      - description: Read every marketplace again instead of the catalog read in the
+          last few minutes.
+        in: query
+        name: refresh
+        schema:
+          description: Read every marketplace again instead of the catalog read in
+            the last few minutes.
+          type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersCodexPluginsOverviewResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: List Codex's installed plugins and its plugin marketplaces
+      tags:
+      - agents
+  /api/v1/agents/codex/plugins/detail:
+    get:
+      operationId: getCodexPluginDetail
+      parameters:
+      - description: Plugin id, name@marketplace.
+        in: query
+        name: id
+        schema:
+          description: Plugin id, name@marketplace.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersCodexPluginDetailResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: 'Read what one Codex plugin brings: skills, tool servers, apps and
+        hooks'
+      tags:
+      - agents
+  /api/v1/agents/codex/plugins/install:
+    post:
+      operationId: installCodexPlugin
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersCodexPluginRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersCodexPluginInstallResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Install a Codex plugin through Codex itself
+      tags:
+      - agents
+  /api/v1/agents/codex/plugins/search:
+    get:
+      operationId: searchCodexPlugins
+      parameters:
+      - description: Words that must all appear in a plugin's name, description, developer,
+          category or keywords.
+        in: query
+        name: q
+        schema:
+          description: Words that must all appear in a plugin's name, description,
+            developer, category or keywords.
+          type: string
+      - description: Only plugins from this marketplace.
+        in: query
+        name: marketplace
+        schema:
+          description: Only plugins from this marketplace.
+          type: string
+      - description: Most plugins to return, at most 200; 50 when omitted.
+        in: query
+        name: limit
+        schema:
+          description: Most plugins to return, at most 200; 50 when omitted.
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersCodexPluginSearchResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Search Codex's plugin marketplaces, OpenAI's catalog included
+      tags:
+      - agents
+  /api/v1/agents/codex/plugins/uninstall:
+    post:
+      operationId: uninstallCodexPlugin
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersCodexPluginRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersCodexPluginOKResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Uninstall a Codex plugin
+      tags:
+      - agents
   /api/v1/agents/install-jobs:
     get:
       operationId: listAgentInstallJobs
@@ -4134,6 +4610,49 @@ paths:
       summary: Check whether the desktop browser runtime is connected for a session
       tags:
       - browser
+  /api/v1/cloud-spawns:
+    post:
+      operationId: cloudSpawnSession
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloudSpawnRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpawnSessionResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Start a session a Cloud session asked for
+      tags:
+      - sessions
   /api/v1/computer-use/agent-tools:
     get:
       operationId: listComputerUseAgentTools
@@ -6277,12 +6796,14 @@ paths:
       operationId: streamDictation
       parameters:
       - description: Force the recognizer's language, a BCP-47 tag such as de or pt-BR.
-          Omit to follow the app language and the engine's own detection.
+          Omit to use the saved shared preference when the engine supports it; send
+          an empty value to leave detection automatic.
         in: query
         name: language
         schema:
           description: Force the recognizer's language, a BCP-47 tag such as de or
-            pt-BR. Omit to follow the app language and the engine's own detection.
+            pt-BR. Omit to use the saved shared preference when the engine supports
+            it; send an empty value to leave detection automatic.
           type:
           - "null"
           - string
@@ -13453,6 +13974,207 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
       summary: Start a fresh provider session and deliver its first message
+      tags:
+      - conversations
+  /api/v1/sessions/{sessionId}/conversation/goal:
+    delete:
+      operationId: clearSessionConversationGoal
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersConversationGoalResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Remove a chat session's goal
+      tags:
+      - conversations
+    get:
+      operationId: getSessionConversationGoal
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersConversationGoalResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read a chat session's long-running goal
+      tags:
+      - conversations
+    patch:
+      operationId: setSessionConversationGoalStatus
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersSetConversationGoalStatusRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersConversationGoalResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Pause or resume a chat session's goal
+      tags:
+      - conversations
+    post:
+      operationId: startSessionConversationGoal
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersStartConversationGoalRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersConversationGoalResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Give a chat session a new active goal the agent works toward by itself
       tags:
       - conversations
   /api/v1/sessions/{sessionId}/conversation/inputs/{requestId}/resolve:
@@ -24786,6 +25508,17 @@ components:
       - authorizationUrl
       - needsAddress
       type: object
+    AgentModelEffortsResponse:
+      properties:
+        defaultEffort:
+          type: string
+        efforts:
+          items:
+            type: string
+          type: array
+      required:
+      - efforts
+      type: object
     AgentModelInfo:
       properties:
         contextWindow:
@@ -25281,6 +26014,17 @@ components:
       - file
       - partSize
       - parts
+      type: object
+    ArtifactTotals:
+      properties:
+        bytes:
+          format: int64
+          type: integer
+        files:
+          type: integer
+      required:
+      - files
+      - bytes
       type: object
     ArtifactVersionResponse:
       properties:
@@ -26668,6 +27412,65 @@ components:
       - recommend
       - reasons
       - wouldShow
+      type: object
+    CloudSpawnOrigin:
+      properties:
+        name:
+          maxLength: 200
+          type: string
+        projectName:
+          maxLength: 200
+          type: string
+        sessionId:
+          maxLength: 128
+          minLength: 1
+          type: string
+      required:
+      - sessionId
+      - name
+      - projectName
+      type: object
+    CloudSpawnRequest:
+      properties:
+        branch:
+          type: string
+        clientRequestId:
+          maxLength: 128
+          type: string
+        displayName:
+          maxLength: 100
+          type: string
+        effort:
+          maxLength: 32
+          type: string
+        harness:
+          type: string
+        kind:
+          enum:
+          - worker
+          - orchestrator
+          type: string
+        mode:
+          enum:
+          - chat
+          - tui
+          type: string
+        model:
+          maxLength: 256
+          type: string
+        origin:
+          $ref: '#/components/schemas/CloudSpawnOrigin'
+        projectId:
+          type: string
+        prompt:
+          maxLength: 102400
+          type: string
+        walled:
+          type: boolean
+      required:
+      - projectId
+      - walled
+      - origin
       type: object
     CloudSuggestionConfig:
       properties:
@@ -28225,6 +29028,25 @@ components:
       - provider
       - apiKey
       type: object
+    ControllersAddCodexMarketplaceRequest:
+      properties:
+        ref:
+          type: string
+        source:
+          type: string
+      required:
+      - source
+      type: object
+    ControllersAddCodexMarketplaceResponse:
+      properties:
+        alreadyAdded:
+          type: boolean
+        name:
+          type: string
+      required:
+      - name
+      - alreadyAdded
+      type: object
     ControllersBrowserChromeChannel:
       properties:
         available:
@@ -28344,12 +29166,228 @@ components:
       - progress
       - overrides
       type: object
+    ControllersCodexMarketplaceDTO:
+      properties:
+        displayName:
+          type: string
+        installed:
+          type: integer
+        name:
+          type: string
+        path:
+          type: string
+        pluginCount:
+          type: integer
+        remote:
+          type: boolean
+      required:
+      - name
+      - displayName
+      - remote
+      - pluginCount
+      - installed
+      type: object
+    ControllersCodexMarketplaceRequest:
+      properties:
+        name:
+          type: string
+      type: object
+    ControllersCodexPluginAppDTO:
+      properties:
+        installUrl:
+          type: string
+        name:
+          type: string
+      required:
+      - name
+      type: object
+    ControllersCodexPluginDTO:
+      properties:
+        authPolicy:
+          enum:
+          - ON_INSTALL
+          - ON_USE
+          type: string
+        availability:
+          enum:
+          - AVAILABLE
+          - DISABLED_BY_ADMIN
+          type: string
+        category:
+          type: string
+        developer:
+          type: string
+        displayName:
+          type: string
+        enabled:
+          type: boolean
+        id:
+          type: string
+        installPolicy:
+          enum:
+          - AVAILABLE
+          - NOT_AVAILABLE
+          - INSTALLED_BY_DEFAULT
+          type: string
+        installed:
+          type: boolean
+        keywords:
+          items:
+            type: string
+          type: array
+        localVersion:
+          type: string
+        marketplace:
+          type: string
+        name:
+          type: string
+        shortDescription:
+          type: string
+        version:
+          type: string
+        websiteUrl:
+          type: string
+      required:
+      - id
+      - name
+      - displayName
+      - marketplace
+      - installed
+      - enabled
+      - installPolicy
+      - authPolicy
+      - availability
+      - keywords
+      type: object
+    ControllersCodexPluginDetailResponse:
+      properties:
+        apps:
+          items:
+            type: string
+          type: array
+        description:
+          type: string
+        hooks:
+          items:
+            type: string
+          type: array
+        mcpServers:
+          items:
+            type: string
+          type: array
+        plugin:
+          $ref: '#/components/schemas/ControllersCodexPluginDTO'
+        skills:
+          items:
+            type: string
+          type: array
+      required:
+      - plugin
+      - skills
+      - mcpServers
+      - apps
+      - hooks
+      type: object
+    ControllersCodexPluginInstallResponse:
+      properties:
+        appsNeedingAuth:
+          items:
+            $ref: '#/components/schemas/ControllersCodexPluginAppDTO'
+          type: array
+      required:
+      - appsNeedingAuth
+      type: object
+    ControllersCodexPluginOKResponse:
+      properties:
+        ok:
+          type: boolean
+      required:
+      - ok
+      type: object
+    ControllersCodexPluginRequest:
+      properties:
+        id:
+          type: string
+      required:
+      - id
+      type: object
+    ControllersCodexPluginSearchResponse:
+      properties:
+        plugins:
+          items:
+            $ref: '#/components/schemas/ControllersCodexPluginDTO'
+          type: array
+        total:
+          type: integer
+      required:
+      - plugins
+      - total
+      type: object
+    ControllersCodexPluginsOverviewResponse:
+      properties:
+        installed:
+          items:
+            $ref: '#/components/schemas/ControllersCodexPluginDTO'
+          type: array
+        loadErrors:
+          items:
+            type: string
+          type: array
+        marketplaces:
+          items:
+            $ref: '#/components/schemas/ControllersCodexMarketplaceDTO'
+          type: array
+      required:
+      - installed
+      - marketplaces
+      - loadErrors
+      type: object
     ControllersComposerDraftRequest:
       properties:
         hasDraft:
           type: boolean
       required:
       - hasDraft
+      type: object
+    ControllersConversationGoal:
+      properties:
+        objective:
+          type: string
+        status:
+          enum:
+          - active
+          - paused
+          - blocked
+          - usage_limited
+          - budget_limited
+          - complete
+          type: string
+        timeUsedSeconds:
+          format: int64
+          type: integer
+        tokenBudget:
+          type:
+          - "null"
+          - integer
+        tokensUsed:
+          format: int64
+          type: integer
+        updatedAt:
+          type: string
+      required:
+      - objective
+      - status
+      - tokensUsed
+      - timeUsedSeconds
+      type: object
+    ControllersConversationGoalResponse:
+      properties:
+        goal:
+          $ref: '#/components/schemas/ControllersConversationGoal'
+        supported:
+          type: boolean
+      required:
+      - supported
       type: object
     ControllersConversationTurnArtifactResponse:
       properties:
@@ -29113,6 +30151,8 @@ components:
           $ref: '#/components/schemas/SessionBranchState'
         chatProviderPreserved:
           type: boolean
+        cloudOrigin:
+          $ref: '#/components/schemas/DomainCloudOrigin'
         createdAt:
           format: date-time
           type: string
@@ -29389,6 +30429,16 @@ components:
       - lastEventAt
       - prs
       type: object
+    ControllersSetConversationGoalStatusRequest:
+      properties:
+        status:
+          enum:
+          - active
+          - paused
+          type: string
+      required:
+      - status
+      type: object
     ControllersSetKeepAwakeRequest:
       properties:
         enabled:
@@ -29454,6 +30504,17 @@ components:
         secret:
           type: string
       type: object
+    ControllersStartConversationGoalRequest:
+      properties:
+        objective:
+          type: string
+        tokenBudget:
+          type:
+          - "null"
+          - integer
+      required:
+      - objective
+      type: object
     ControllersUpdateClaudeInChromeRequest:
       properties:
         mode:
@@ -29477,6 +30538,20 @@ components:
       - hostId
       - url
       - credential
+      type: object
+    ControllersUpgradeCodexMarketplacesResponse:
+      properties:
+        errors:
+          items:
+            type: string
+          type: array
+        upgraded:
+          items:
+            type: string
+          type: array
+      required:
+      - upgraded
+      - errors
       type: object
     ControllersUsageCloudHour:
       properties:
@@ -29646,6 +30721,15 @@ components:
       - status
       - summary
       - createdAt
+      type: object
+    ConversationBotMentionRequest:
+      properties:
+        name:
+          type: string
+        projectId:
+          type: string
+      required:
+      - projectId
       type: object
     ConversationBranchMaterializationResponse:
       properties:
@@ -30854,6 +31938,7 @@ components:
           - stakpak
           - open-interpreter
           - tau
+          - perplexity
           - fake
           type: string
         approvalMode:
@@ -30915,6 +32000,8 @@ components:
           type: boolean
         orchestratorId:
           type: string
+        session:
+          $ref: '#/components/schemas/ControllersSessionView'
         workerId:
           type: string
       required:
@@ -31108,6 +32195,10 @@ components:
       properties:
         available:
           type: boolean
+        canCreate:
+          description: Set when opening with own can make a new simulator or emulator
+            of this platform.
+          type: boolean
         phones:
           description: 'Set when only connected phones can be used: adb is installed
             but the emulator tools are not.'
@@ -31169,6 +32260,10 @@ components:
         id:
           description: Simulator UDID, emulator serial (AVD name while stopped) or
             phone serial.
+          type: string
+        madeFor:
+          description: 'In the device list: the session Orchestrator made this simulator
+            or emulator for. Opening with own answers that session with it.'
           type: string
         name:
           type: string
@@ -31245,6 +32340,11 @@ components:
           - delete
           - cancel
           - unload
+          - language
+          type: string
+        ifUnset:
+          type: boolean
+        language:
           type: string
         model:
           type: string
@@ -31261,6 +32361,10 @@ components:
           type: string
         installing:
           type: string
+        language:
+          type: string
+        languageConfigured:
+          type: boolean
         loaded:
           type: boolean
         models:
@@ -31289,6 +32393,7 @@ components:
           type: boolean
       required:
       - selected
+      - language
       - models
       - installing
       - stage
@@ -31314,6 +32419,22 @@ components:
       required:
       - state
       - lastActivityAt
+      type: object
+    DomainCloudOrigin:
+      properties:
+        name:
+          type: string
+        projectName:
+          type: string
+        sessionId:
+          type: string
+        walled:
+          type: boolean
+      required:
+      - sessionId
+      - name
+      - projectName
+      - walled
       type: object
     DomainConversationBatchedDelivery:
       properties:
@@ -32318,6 +33439,7 @@ components:
           - stakpak
           - open-interpreter
           - tau
+          - perplexity
           - cloudflared
           - cua-driver
           type: string
@@ -33380,6 +34502,10 @@ components:
       type: object
     MoveExportResponse:
       properties:
+        artifacts:
+          $ref: '#/components/schemas/ArtifactTotals'
+          description: The session's artifact files, which stay on this computer.
+            Absent when they cannot be read.
         changes:
           type: integer
         handoffNote:
@@ -33489,6 +34615,10 @@ components:
       type: object
     MovePreviewResponse:
       properties:
+        artifacts:
+          $ref: '#/components/schemas/ArtifactTotals'
+          description: The session's artifact files, which stay on this computer.
+            Absent when they cannot be read.
         branch:
           type: string
         changes:
@@ -33626,6 +34756,14 @@ components:
         deviceId:
           description: Simulator UDID, emulator serial, or device name.
           type: string
+        model:
+          description: Like own, for one of this model, such as iPhone 17 Pro or Pixel
+            9.
+          type: string
+        own:
+          description: Open a simulator or emulator made for this session, making
+            it if there is none.
+          type: boolean
         platform:
           enum:
           - ios
@@ -34360,6 +35498,8 @@ components:
           items:
             $ref: '#/components/schemas/AutoSpawnPause'
           type: array
+        currentRepoKey:
+          type: string
         folderMissing:
           type: boolean
         id:
@@ -34819,14 +35959,17 @@ components:
           description: Human-friendly device label.
           type: string
         hostName:
-          description: This phone's label for the host; used in OS push notification
-            titles.
+          description: This phone's label for the host; shown in OS push notifications.
           type: string
         installId:
           description: 'Stable per-install device id, keying the registry so a rotated
             push token updates the same row. Optional: older app builds omit it and
             the daemon synthesizes one.'
           type: string
+        onlyHost:
+          description: This phone is paired with no other host, so its push notifications
+            leave the host's name out.
+          type: boolean
         platform:
           description: Device platform.
           enum:
@@ -35900,6 +37043,11 @@ components:
           items:
             $ref: '#/components/schemas/ConversationImageContentRequest'
           type: array
+        botMentions:
+          items:
+            $ref: '#/components/schemas/ConversationBotMentionRequest'
+          maxItems: 5
+          type: array
         clientMessageId:
           type: string
         continuation:
@@ -36014,6 +37162,8 @@ components:
           $ref: '#/components/schemas/SessionBranchState'
         chatProviderPreserved:
           type: boolean
+        cloudOrigin:
+          $ref: '#/components/schemas/DomainCloudOrigin'
         createdAt:
           format: date-time
           type: string
@@ -37448,10 +38598,14 @@ components:
       properties:
         archive:
           $ref: '#/components/schemas/DomainSessionTransferArchive'
+        artifacts:
+          $ref: '#/components/schemas/ArtifactTotals'
         branch:
           type: string
         bundle:
           type: boolean
+        currentRepoKey:
+          type: string
         displayName:
           type: string
         effort:
@@ -38228,7 +39382,14 @@ components:
           description: For an HTML page, each file it used and its version then; empty
             for one that was missing.
           type: object
+        pageSha256:
+          description: For an HTML page, its own SHA-256 when published.
+          type: string
         shareId:
+          type: string
+        uploadedSha256:
+          description: For an HTML page, the SHA-256 of the copy its link was given,
+            which may be rewritten to load copied libraries.
           type: string
         url:
           description: The link's address while it is active.
@@ -38865,6 +40026,7 @@ components:
           - stakpak
           - open-interpreter
           - tau
+          - perplexity
           type: string
         isolation:
           enum:

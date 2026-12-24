@@ -268,6 +268,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersConversationMessageResponse":               "ConversationMessageResponse",
 	"ControllersConversationActivityResponse":              "ConversationActivityResponse",
 	"ControllersSendConversationMessageRequest":            "SendConversationMessageRequest",
+	"ControllersConversationBotMentionRequest":             "ConversationBotMentionRequest",
 	"ControllersSetChatViewRequest":                        "SetChatViewRequest",
 	"ControllersConversationPromptSuggestionRequest":       "ConversationPromptSuggestionRequest",
 	"ControllersConversationPromptSuggestionResponse":      "ConversationPromptSuggestionResponse",
@@ -430,6 +431,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersListSessionsResponse":                     "ListSessionsResponse",
 	"ControllersSessionArchiveSummary":                    "SessionArchiveSummary",
 	"ControllersSpawnSessionRequest":                      "SpawnSessionRequest",
+	"ControllersCloudSpawnRequest":                        "CloudSpawnRequest",
+	"ControllersCloudSpawnOrigin":                         "CloudSpawnOrigin",
 	"ControllersSpawnSessionResponse":                     "SpawnSessionResponse",
 	"ControllersSessionResponse":                          "SessionResponse",
 	"ControllersSessionArtifactView":                      "SessionArtifact",
@@ -492,6 +495,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSessionTransferStateResponse":             "SessionTransferStateResponse",
 	"DomainSessionTransfer":                               "SessionTransfer",
 	"DomainSessionTransferSource":                         "SessionTransferSource",
+	"DomainArtifactTotals":                                "ArtifactTotals",
 	"DomainSessionTransferNative":                         "SessionTransferNative",
 	"DomainSessionTransferDestination":                    "SessionTransferDestination",
 	"DomainSessionMovedTo":                                "SessionMovedTo",
@@ -743,6 +747,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersListCatalogModelsResponse":        "ListCatalogModelsResponse",
 	"ControllersRecordAgentSignInResponse":        "RecordAgentSignInResponse",
 	"PortsAgentModelCatalog":                      "AgentModelsResponse",
+	"PortsAgentModelEfforts":                      "AgentModelEffortsResponse",
 	"PortsAgentModelInfo":                         "AgentModelInfo",
 	"ControllersListNotificationsQuery":           "ListNotificationsQuery",
 	"ControllersNotificationStreamQuery":          "NotificationStreamQuery",
@@ -2047,7 +2052,7 @@ type terminalShellCheckQuery struct {
 }
 
 type dictationStreamQuery struct {
-	Language *string `query:"language,omitempty" description:"Force the recognizer's language, a BCP-47 tag such as de or pt-BR. Omit to follow the app language and the engine's own detection."`
+	Language *string `query:"language,omitempty" description:"Force the recognizer's language, a BCP-47 tag such as de or pt-BR. Omit to use the saved shared preference when the engine supports it; send an empty value to leave detection automatic."`
 }
 
 type renderSourceQuery struct {
@@ -2833,6 +2838,58 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/conversation/goal", id: "getSessionConversationGoal", tag: "conversations",
+			summary:    "Read a chat session's long-running goal",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ConversationGoalResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/goal", id: "startSessionConversationGoal", tag: "conversations",
+			summary:    "Give a chat session a new active goal the agent works toward by itself",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.StartConversationGoalRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ConversationGoalResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/sessions/{sessionId}/conversation/goal", id: "setSessionConversationGoalStatus", tag: "conversations",
+			summary:    "Pause or resume a chat session's goal",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.SetConversationGoalStatusRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ConversationGoalResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/sessions/{sessionId}/conversation/goal", id: "clearSessionConversationGoal", tag: "conversations",
+			summary:    "Remove a chat session's goal",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ConversationGoalResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/conversation/skills", id: "listSessionConversationSkills", tag: "conversations",
 			summary:    "List the named skills the provider offers for a chat session",
 			pathParams: []any{controllers.SessionIDParam{}},
@@ -3363,6 +3420,14 @@ func connectorOperations() []operation {
 }
 
 func agentOperations() []operation {
+	// codexPluginErrors are the failures every Codex plugin route can answer.
+	codexPluginErrors := []respUnit{
+		{http.StatusBadRequest, envelope.APIError{}},
+		{http.StatusNotFound, envelope.APIError{}},
+		{http.StatusConflict, envelope.APIError{}},
+		{http.StatusServiceUnavailable, envelope.APIError{}},
+		{http.StatusNotImplemented, envelope.APIError{}},
+	}
 	agentMCPErrors := []respUnit{
 		{http.StatusBadRequest, envelope.APIError{}},
 		{http.StatusNotFound, envelope.APIError{}},
@@ -3506,6 +3571,54 @@ func agentOperations() []operation {
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/agents/codex/plugins", id: "getCodexPlugins", tag: "agents",
+			summary:    "List Codex's installed plugins and its plugin marketplaces",
+			pathParams: []any{controllers.CodexPluginsOverviewQuery{}},
+			resps:      append([]respUnit{{http.StatusOK, controllers.CodexPluginsOverviewResponse{}}}, codexPluginErrors...),
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/agents/codex/plugins/search", id: "searchCodexPlugins", tag: "agents",
+			summary:    "Search Codex's plugin marketplaces, OpenAI's catalog included",
+			pathParams: []any{controllers.CodexPluginSearchQuery{}},
+			resps:      append([]respUnit{{http.StatusOK, controllers.CodexPluginSearchResponse{}}}, codexPluginErrors...),
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/agents/codex/plugins/detail", id: "getCodexPluginDetail", tag: "agents",
+			summary:    "Read what one Codex plugin brings: skills, tool servers, apps and hooks",
+			pathParams: []any{controllers.CodexPluginIDQuery{}},
+			resps:      append([]respUnit{{http.StatusOK, controllers.CodexPluginDetailResponse{}}}, codexPluginErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/codex/plugins/install", id: "installCodexPlugin", tag: "agents",
+			summary: "Install a Codex plugin through Codex itself",
+			reqBody: controllers.CodexPluginRequest{},
+			resps:   append([]respUnit{{http.StatusOK, controllers.CodexPluginInstallResponse{}}}, codexPluginErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/codex/plugins/uninstall", id: "uninstallCodexPlugin", tag: "agents",
+			summary: "Uninstall a Codex plugin",
+			reqBody: controllers.CodexPluginRequest{},
+			resps:   append([]respUnit{{http.StatusOK, controllers.CodexPluginOKResponse{}}}, codexPluginErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/codex/marketplaces", id: "addCodexMarketplace", tag: "agents",
+			summary: "Add a Codex plugin marketplace from a Git URL, owner/repo or local folder",
+			reqBody: controllers.AddCodexMarketplaceRequest{},
+			resps:   append([]respUnit{{http.StatusOK, controllers.AddCodexMarketplaceResponse{}}}, codexPluginErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/codex/marketplaces/remove", id: "removeCodexMarketplace", tag: "agents",
+			summary: "Remove a Codex plugin marketplace the user added",
+			reqBody: controllers.CodexMarketplaceRequest{},
+			resps:   append([]respUnit{{http.StatusOK, controllers.CodexPluginOKResponse{}}}, codexPluginErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/codex/marketplaces/upgrade", id: "upgradeCodexMarketplaces", tag: "agents",
+			summary: "Refresh one Codex plugin marketplace, or all of them",
+			reqBody: controllers.CodexMarketplaceRequest{},
+			resps:   append([]respUnit{{http.StatusOK, controllers.UpgradeCodexMarketplacesResponse{}}}, codexPluginErrors...),
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/agents/{agent}/mcp-servers", id: "listAgentMCPServers", tag: "agents",
@@ -3862,6 +3975,18 @@ func agentOperations() []operation {
 			pathParams: []any{controllers.AgentIDParam{}, controllers.AgentModelsQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.AgentModelsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/agents/{agent}/models/efforts", id: "getAgentModelEfforts", tag: "agents",
+			summary:    "Probe the reasoning levels one advertised model offers, without rediscovering the model list",
+			pathParams: []any{controllers.AgentIDParam{}, controllers.AgentModelEffortsQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.AgentModelEffortsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
@@ -4794,6 +4919,18 @@ func sessionOperations() []operation {
 				{http.StatusCreated, controllers.SpawnSessionResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/cloud-spawns", id: "cloudSpawnSession", tag: "sessions",
+			summary: "Start a session a Cloud session asked for",
+			reqBody: controllers.CloudSpawnRequest{},
+			resps: []respUnit{
+				{http.StatusCreated, controllers.SpawnSessionResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusUnprocessableEntity, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 			},
 		},

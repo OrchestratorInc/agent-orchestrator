@@ -106,11 +106,11 @@ export default class MakerNSIS extends MakerBase<MakerNSISConfig> {
 	name = "nsis";
 	defaultPlatforms: ForgePlatform[] = ["win32"];
 
-	isSupportedOnCurrentPlatform(): boolean {
+	override isSupportedOnCurrentPlatform(): boolean {
 		return true;
 	}
 
-	async make({ dir, targetArch, appName }: MakerOptions): Promise<string[]> {
+	override async make({ dir, targetArch, appName }: MakerOptions): Promise<string[]> {
 		const { buildForge } = await import("app-builder-lib");
 		const cfg = this.config ?? {};
 		// electron-updater has one Windows latest.yml for every architecture and

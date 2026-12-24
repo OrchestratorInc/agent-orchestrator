@@ -74,3 +74,17 @@ func SetWriteSnapshotRefs(fn func(context.Context, string, string, ...string) er
 	writeSnapshotRefs = fn
 	return func() { writeSnapshotRefs = previous }
 }
+
+// SetPromptWakeRetryDelaysForTest shortens the waits between starts on a new prompt.
+func SetPromptWakeRetryDelaysForTest(delays ...time.Duration) (restore func()) {
+	previous := promptWakeRetryDelays
+	promptWakeRetryDelays = delays
+	return func() { promptWakeRetryDelays = previous }
+}
+
+// QueuedSwitchDeferred reports when the drain has reached the cleanup barrier.
+func (c *Controller) QueuedSwitchDeferred() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.queuedSwitchDeferred
+}

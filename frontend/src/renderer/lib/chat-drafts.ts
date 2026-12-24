@@ -888,7 +888,7 @@ function draftEditRevision(): string {
 function isMention(value: unknown): value is ComposerMention {
 	if (!value || typeof value !== "object") return false;
 	const mention = value as Partial<ComposerMention>;
-	return (mention.kind === "person" || mention.kind === "team") && typeof mention.id === "string" && typeof mention.name === "string";
+	return (mention.kind === "person" || mention.kind === "team" || mention.kind === "bot") && typeof mention.id === "string" && typeof mention.name === "string";
 }
 
 function isFileReference(value: unknown): value is ChatFileReference {
@@ -1153,10 +1153,16 @@ export function prepareChatComposerDelivery(
 	}
 	const excerpts = input.excerpts ?? [];
 	const fileReferences = input.fileReferences ?? [];
+	const loadedExcerpts = loaded.draft.composer.excerpts ?? [];
+	const loadedFileReferences = loaded.draft.composer.fileReferences ?? [];
+	const excerptsEqual = (loadedExcerpts.length === 0 && excerpts.length === 0) ||
+		(loadedExcerpts.length === excerpts.length && JSON.stringify(loadedExcerpts) === JSON.stringify(excerpts));
+	const fileReferencesEqual = (loadedFileReferences.length === 0 && fileReferences.length === 0) ||
+		(loadedFileReferences.length === fileReferences.length && JSON.stringify(loadedFileReferences) === JSON.stringify(fileReferences));
 	const exact =
 		loaded.draft.composer.text === input.composerText &&
 		attachmentsEqual(loaded.draft.composer.attachments, input.attachments) &&
-		JSON.stringify(loaded.draft.composer.excerpts ?? []) === JSON.stringify(excerpts) && JSON.stringify(loaded.draft.composer.fileReferences ?? []) === JSON.stringify(fileReferences);
+		excerptsEqual && fileReferencesEqual;
 	const revision = exact
 		? loaded.draft.composer.revision
 		: loaded.draft.composer.revision + 1;
@@ -1223,6 +1229,20 @@ export function markChatComposerDeliveryAccepted(
 		},
 		storage,
 	);
+	return result.ok ? result : { ok: false, draft: loaded.draft };
+}
+
+/** A steer that goes out as a message instead (its turn had ended): a retry resends it as one, with the same id. */
+export function markChatComposerDeliveryAsSend(
+	scope: ChatDraftScopeInput,
+	clientMessageId: string,
+	storage: DraftStorage | undefined = rendererStorage(),
+): DraftWriteResult {
+	const loaded = loadChatSessionDraft(scope, storage);
+	const delivery = loaded.draft.composer.delivery;
+	if (!loaded.ok || !delivery || delivery.clientMessageId !== clientMessageId || delivery.state === "accepted") return { ok: false, draft: loaded.draft };
+	if (delivery.kind === "send") return { ok: true, draft: loaded.draft };
+	const result = persistDraftProven({ ...loaded.draft, composer: { ...loaded.draft.composer, delivery: { ...delivery, kind: "send" } } }, storage);
 	return result.ok ? result : { ok: false, draft: loaded.draft };
 }
 

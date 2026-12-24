@@ -67,10 +67,10 @@ export const EXPERIMENTS: readonly ExperimentDefinition[] = [
 		addedIn: "2.5.0",
 	},
 	{
-		id: "model-picker",
-		title: "Model picker",
-		description: "Picks the agent and model from a sliding picker in chat and New task, with every model each agent offers.",
-		addedIn: "2.5.0",
+		id: "orchestrator-v2",
+		title: "Orchestrator V2",
+		description: "Shows a V2 machine's orchestrators with their own names and faces.",
+		addedIn: "2.6.0",
 	},
 ];
 

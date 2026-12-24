@@ -17,7 +17,7 @@ on:
       storage_packages:
         type: string
         required: false
-        default: './internal/storage/sqlite ./internal/service/chat ./internal/session_manager ./internal/storage/sqlite/store'
+        default: '["./internal/storage/sqlite","./internal/service/chat","./internal/session_manager ./internal/storage/sqlite/store"]'
 
 permissions:
   contents: read
@@ -120,11 +120,15 @@ jobs:
           printf '%s\n' "$selected" | xargs go test -race -count=1 -timeout=10m
 
   # These packages run their tests serially inside one test binary, for minutes
-  # each, so this job splits each across processes to use the runner's cores.
+  # each, so each matrix entry gets a runner and splits across its cores.
   storage-race:
-    if: inputs.storage_packages != ''
+    if: inputs.storage_packages != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        packages: ${{ fromJSON(inputs.storage_packages) }}
     defaults:
       run:
         working-directory: backend
@@ -133,7 +137,7 @@ jobs:
 
       - uses: ./.github/actions/setup-go-cached
         with:
-          name: storage-race
+          name: storage-race-${{ strategy.job-index }}
 
       # Pre-build the immutable SQLite test snapshots once without -race into an
       # ephemeral directory shared across all parallel test processes below, then
@@ -144,7 +148,7 @@ jobs:
       # sqlitetest template (~3s) is pre-warmed.
       - name: Pre-warm SQLite snapshots and run historical migrations
         env:
-          STORAGE_PACKAGES: ${{ inputs.storage_packages }}
+          STORAGE_PACKAGES: ${{ matrix.packages }}
         run: |
           set -euo pipefail
           cache_dir="$(mktemp -d)"
@@ -188,9 +192,9 @@ jobs:
             exit 1
           ' _
 
-      - name: Test SQLite, chat, session manager and SQLite store
+      - name: Test storage packages
         env:
-          STORAGE_PACKAGES: ${{ inputs.storage_packages }}
+          STORAGE_PACKAGES: ${{ matrix.packages }}
         run: |
           read -ra storage_pkgs <<< "$STORAGE_PACKAGES"
           ../.github/scripts/go-test-parallel.sh 4 "${storage_pkgs[@]}"
@@ -213,7 +217,25 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
+          cache: false
+
+      - id: go-mod-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('backend/go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-
+
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-mod-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: go mod download
+
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-mod-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ steps.go-mod-cache.outputs.cache-primary-key }}
 
       - name: Test workspace path classification
         run: go test -race -count=1 -v -run '^TestResolveWorkspacePathClassifiesPaths$' ./internal/service/session

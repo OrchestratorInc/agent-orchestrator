@@ -354,6 +354,13 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--color-interactive-hover: var(--bridge-interactive-hover);
 	--color-interactive-active: var(--bridge-interactive-active);
 
+	/* The spreadsheet viewer's grid: white paper in either app theme, so these never follow it. */
+	--color-sheet-header: oklch(97% 0 0);
+	--color-sheet-line: oklch(92.2% 0 0);
+	--color-sheet-header-line: oklch(87% 0 0);
+	--color-sheet-header-foreground: oklch(55.6% 0 0);
+	--color-sheet-foreground: oklch(20.5% 0 0);
+
 	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 	--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 	/* Drawer settle for the sidebar and shell panel. */
@@ -571,10 +578,6 @@ html[data-modal-handoff] .dialog-overlay,
 	letter-spacing: var(--tracking-settings-section);
 }
 
-@utility tracking-settings-mono {
-	letter-spacing: var(--tracking-settings-mono);
-}
-
 @utility border-settings {
 	border-color: var(--color-border-settings);
 }
@@ -711,11 +714,6 @@ html[data-ao-platform="darwin"] .settings-dialog-body :is(button, a, input, sele
 .center-panel-shell--floating-topbar.center-panel-shell .has-topbar-controls .session-inspector__topbar--modular,
 .center-panel-shell--floating-topbar.center-panel-shell .has-topbar-controls .session-topbar-actions:not([data-fullscreen]) {
 	padding-right: calc(var(--topbar-trailing-width, 0px) + var(--gap-topbar-control) + var(--gap-topbar-control) - 1px);
-}
-
-.center-panel-shell--floating-topbar .session-inspector__tab-button {
-	width: var(--size-topbar-control);
-	height: var(--size-topbar-control);
 }
 
 .center-panel-shell--floating-topbar .session-inspector__topbar--modular {
@@ -893,26 +891,22 @@ html:not([data-theme="light"]) :is(.workspace-topbar-container, .session-inspect
 	background-color: var(--color-interactive-hover);
 }
 
-.session-inspector__tab-button[aria-selected="true"],
 :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active] {
 	color: var(--secondary-foreground);
 }
 
 @supports (color: contrast-color(red)) {
-	.session-inspector__tab-button[aria-selected="true"],
 	:is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active] {
 		color: contrast-color(color-mix(in srgb-linear, var(--secondary) 49.796664%, black));
 	}
 }
 
-.session-inspector__tab-button[aria-selected="true"],
 :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]::before {
 	inset: 0;
 	background-color: var(--secondary);
 	box-shadow: var(--shadow-control-inset);
 }
 
-.session-inspector__tab-button[aria-selected="true"]:hover,
 :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]:hover::before {
 	background-color: color-mix(in oklab, var(--secondary), #000 7%);
 }
@@ -937,7 +931,6 @@ html[data-theme="light"] .browser-popout-overlay--tab-pills [data-terminal-tab-f
 
 /* Muted gray icons wash out on the light chrome; bar icons use the full
  * foreground there. Disabled controls keep their own reduced opacity. */
-html[data-theme="light"] .center-panel-shell--floating-topbar .session-inspector__tab-button:not([aria-selected="true"]),
 html[data-theme="light"] .center-panel-shell--floating-topbar .workspace-topbar-actions .group\/button:not(.button-raised):not(:disabled),
 html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar-actions .group\/button:not(.button-raised):not(:disabled) {
 	color: var(--color-foreground);
@@ -1042,6 +1035,18 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	display: block;
 }
 
+/* The band drags even while a page draws no header yet (loading, a notice). */
+.panel-topbar-drag-band {
+	position: absolute;
+	inset: 0 0 auto;
+	z-index: -1;
+	height: var(--size-toolbar);
+}
+
+.center-panel-shell--bare .panel-topbar-drag-band {
+	display: none;
+}
+
 /* Arriving from a floating page the surface is square; the corners snap to
  * the frame instead of morphing while its edge is visible. */
 .center-panel-shell--bare > .center-panel-surface {
@@ -1065,10 +1070,54 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	container-type: size;
 }
 
+.sidebar-v2-sections {
+	--sidebar-edge-left: 1px;
+	--project-surface: color-mix(in srgb, var(--foreground) 2.8%, var(--sidebar));
+	--project-inset-left: calc(var(--sidebar-edge-left) + var(--space-2));
+	--project-inset-right: calc(1px + var(--space-2));
+	margin-inline: calc(-1 * var(--sidebar-edge-left)) -1px;
+	padding-inline: var(--project-inset-left) var(--project-inset-right);
+}
+
+html[data-new-desktop-ui][data-ao-platform="darwin"] .sidebar-v2-sections {
+	--sidebar-edge-left: 3px;
+}
+
+.sidebar-v2-projects,
+.sidebar-v2-sections [data-active-project] {
+	margin-inline: calc(-1 * var(--project-inset-left)) calc(-1 * var(--project-inset-right));
+}
+
+.sidebar-v2-projects [data-sidebar-section-scroller],
+.sidebar-v2-sections [data-active-project] {
+	padding-inline: var(--project-inset-left) var(--project-inset-right);
+}
+
+html[data-theme="light"] .sidebar-v2-sections {
+	--project-surface: color-mix(in srgb, var(--foreground) 1.6%, var(--sidebar));
+}
+
+html[data-window-translucent="true"] .sidebar-v2-sections {
+	--project-surface: color-mix(in oklch, var(--interactive-hover) 40%, transparent);
+}
+
+.sidebar-v2-sections [data-active-project] {
+	background-color: var(--project-surface);
+}
+
+html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-project] > [data-project-drag-row].sticky {
+	background-color: var(--project-surface);
+}
+
+.sidebar-v2-projects [data-project-at-end] ~ .edge-fade-cap--end,
+.sidebar-v2-projects [data-fade-start-offset] ~ .edge-fade-cap--start {
+	--edge-fade-surface: var(--project-surface);
+}
+
 /* The Orchestrators / Sessions split (SidebarSectionsSplit). Until its divider
  * is dragged both wrappers are display: contents, so the sections stay rows of
- * the grid above and share it as before. Once dragged, Orchestrators takes at
- * most the saved height and Sessions the rest; neither drops below a header and
+ * the grid above and share it as before. Once dragged, Orchestrators takes
+ * up to half the space and Sessions the rest; neither drops below a header and
  * about one row (--sidebar-section-min, SIDEBAR_SECTION_MIN_PX in the
  * component), against the real sidebar space (100cqh), as the window resizes. */
 .sidebar-sections-split,
@@ -1085,9 +1134,9 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 
 .sidebar-sections-split[data-split="custom"] > [data-orchestrators-section] {
 	flex: none;
-	max-height: max(
+	height: max(
 		var(--sidebar-section-min),
-		min(var(--sidebar-orchestrators-height), 100cqh - var(--sidebar-section-min) - var(--space-2))
+		min(var(--sidebar-orchestrators-height), (100cqh - var(--space-2)) / 2)
 	);
 }
 
@@ -1133,6 +1182,19 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	-webkit-app-region: no-drag;
 }
 
+/* Docked rows share the Sessions rows' edges; the scrollbar sits in their right padding. */
+.sidebar-notifications-list {
+	scrollbar-gutter: stable;
+}
+
+.sidebar-notifications-list .notification-row {
+	padding-inline: var(--space-0_75) var(--space-1);
+}
+
+.sidebar-notifications-list .notification-row-clear {
+	right: 0;
+}
+
 .sidebar-section-divider:focus-visible {
 	outline: none;
 }
@@ -1141,7 +1203,7 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 .sidebar-section-divider::after {
 	content: "";
 	position: absolute;
-	left: var(--space-2);
+	left: var(--space-1_5);
 	right: var(--space-2);
 	pointer-events: none;
 	opacity: 0;
@@ -1374,6 +1436,17 @@ button.settings-row-bar {
 	min-height: calc(var(--spacing) * 11.5);
 	padding-block: var(--space-1_5);
 	padding-inline: var(--space-3);
+}
+
+/* Project and orchestrator settings dialog: a dialog's solid surfaces make
+ * the card colour equal the dialog's own, so its groups take a faint tint of
+ * the text colour, and the same tint for the lines between their rows. */
+[data-project-settings] .settings-grouped-rows {
+	background-color: color-mix(in oklab, var(--color-text-primary) 5%, transparent);
+}
+
+[data-project-settings] .settings-grouped-rows > * + * {
+	border-top-color: color-mix(in oklab, var(--color-text-primary) 5%, transparent);
 }
 
 @utility settings-content-row {
@@ -1770,18 +1843,6 @@ button.settings-row-bar {
 	&[data-state="checked"] {
 		background-color: var(--color-bg-settings-menu-selected);
 		color: var(--color-text-settings-title);
-	}
-}
-
-@utility settings-mobile-steps {
-	list-style-type: decimal;
-	padding-left: var(--space-4);
-	font-size: var(--font-size-caption);
-	line-height: var(--leading-settings-mobile-hint);
-	color: var(--color-text-settings-muted);
-
-	& > li + li {
-		margin-top: calc(var(--spacing) * 1.5);
 	}
 }
 
@@ -3041,6 +3102,11 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 		--edge-fade-end var(--duration-normal) var(--ease-out);
 }
 
+/* The end fade flips on each streamed line; easing it repaints the mask every frame and delays typing. */
+:where(.chat-scroll-viewport).edge-fade {
+	transition: --edge-fade-start var(--duration-normal) var(--ease-out);
+}
+
 .edge-fade:is([data-fade-start], [data-fade-end]) {
 	mask-image: linear-gradient(
 		var(--edge-fade-direction),
@@ -3258,19 +3324,6 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-end]
 	}
 }
 
-@keyframes ao-startup-status-in {
-	from {
-		opacity: 0;
-		filter: blur(2px);
-		transform: translateY(3px);
-	}
-	to {
-		opacity: 1;
-		filter: blur(0);
-		transform: translateY(0);
-	}
-}
-
 .ao-startup-screen {
 	/* Startup precedes all app chrome, so it must not inherit the inset center
 	 * panel's asymmetric frame. Cover the renderer viewport until the board is
@@ -3283,13 +3336,6 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-end]
 .ao-startup-logo {
 	animation: ao-startup-logo-breathe 3.2s ease-in-out infinite;
 	filter: drop-shadow(0 7px 20px rgb(0 0 0 / 0.28));
-}
-
-/* Startup requirements checklist — each row fades/slides in on its own
- * staggered delay (set inline per-row via animation-delay). `both` holds the "from" state
- * (invisible) for the duration of that delay instead of flashing in early. */
-.ao-startup-checklist__row {
-	animation: ao-startup-status-in var(--duration-moderate) var(--ease-out) both;
 }
 
 /* Mobile device "Removed · Undo" row: a hairline at the row's bottom edge that
@@ -3500,9 +3546,8 @@ body.is-resizing-x [data-slot="inspector-container"] {
 	padding-right: var(--quick-details-reserve);
 }
 
-/* Published on `.session-split` by SessionQuickDetails (useAncestorFlag) so
- * streamed chat insertions do not pay an ancestor `:has()` check. */
-.session-split[data-quick-details-sliding] [data-session-content] {
+.session-split > [data-panel]:has(~ [data-quick-details-slide])[data-session-content],
+.session-split > [data-panel]:has(~ [data-quick-details-slide]) [data-session-content] {
 	transition: padding-right var(--session-inspector-motion-duration, 300ms)
 		var(--session-inspector-motion-easing, ease-out);
 }
@@ -3689,11 +3734,11 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 		--nav-row-reach: 2px;
 	}
 
-	[data-slot="sidebar"] [data-orchestrators-section] :is([data-orchestrator-row], [data-orchestrator-starter]):first-child :is([data-orchestrator-open], button.group\/nav-row)::after {
+	[data-slot="sidebar"] [data-orchestrators-section] [data-orchestrator-row]:first-child [data-orchestrator-open]::after {
 		top: 0;
 	}
 
-	[data-slot="sidebar"] [data-orchestrators-section] :is([data-orchestrator-row], [data-orchestrator-starter]):last-child :is([data-orchestrator-open], button.group\/nav-row)::after {
+	[data-slot="sidebar"] [data-orchestrators-section] [data-orchestrator-row]:last-child [data-orchestrator-open]::after {
 		bottom: 0;
 	}
 
@@ -3828,8 +3873,7 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.ao-startup-logo,
-	.ao-startup-checklist__row {
+	.ao-startup-logo {
 		animation: none;
 	}
 
@@ -4890,6 +4934,14 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	border-bottom-left-radius: 4px;
 }
 
+[data-bubble-user] > :has(+ div .cursor-chat-human-message) > [data-bot-reply] {
+	border-bottom-right-radius: 4px;
+}
+
+[data-bubble-user] > :has(> [data-bot-reply]) + div .cursor-chat-human-message {
+	border-top-right-radius: 4px;
+}
+
 /* The user's: a message with no time stamp between it and the one above. */
 [data-bubble-stack] > [data-bubble-user] + [data-bubble-user][data-bubble-starts] :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
 	border-top-right-radius: 4px;
@@ -4901,7 +4953,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 /* Each message the person sends opens its own turn, so a run of them (sent
    while the bot is busy) is a run of turns, not of siblings in one stack. The
-   turns sit 2px apart (ChatWorkspace's bubbleRowGapAbove), and where the second
+   turns sit 4px apart (ChatWorkspace's bubbleRowGapAbove), and where the second
    is marked data-bubble-joined the corners where they meet tighten as above. */
 [data-bubble-joined] > [data-bubble-stack]:first-child > [data-bubble-user]:first-child :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
 	border-top-right-radius: 4px;
@@ -4911,25 +4963,80 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	border-bottom-right-radius: 4px;
 }
 
-/* Bubbles in a row sit 2px apart. The gap is the rows' own padding (with a
+/* Bubbles in a row sit 4px apart. The gap is the rows' own padding (with a
    matching negative margin, so nothing moves), so the pointer passing from one
    bubble to the next never leaves a row and the hover actions do not flicker. */
 [data-bubble-turn] [data-bubble-row],
 [data-bubble-turn] [data-bubble-user] {
-	padding-block: 1px;
-	margin-block: -1px;
+	padding-block: 2px;
+	margin-block: -2px;
+}
+
+[data-bubble-row] > .chat-bot-reaction {
+	position: relative;
+	align-self: flex-end;
+	flex: none;
+	width: 0;
+	height: 0;
+	margin-left: -4px;
+	z-index: 1;
+}
+
+.chat-bot-reaction > button {
+	display: grid;
+	place-items: center;
+	width: 30px;
+	height: 30px;
+	border: 1px solid var(--color-border);
+	border-radius: 50%;
+	background: var(--color-raised);
+	font-size: var(--text-sm);
+	line-height: 1;
+	user-select: none;
+}
+
+:root:not([data-theme="light"]) .chat-bot-reaction > button {
+	background: var(--color-surface);
+}
+
+[data-bubble-row] > .chat-bot-reaction > button {
+	position: absolute;
+	top: 0;
+	left: 0;
+	translate: -50% -50%;
+}
+
+[data-bubble-turn] [data-bubble-row]:has(> .chat-bot-reaction) {
+	padding-bottom: 18px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	[data-bubble-turn] [data-bubble-row] {
+		transition: padding-bottom var(--duration-moderate) var(--ease-out);
+	}
+
+	.chat-bot-reaction > button {
+		animation: chat-reaction-in var(--duration-moderate) var(--ease-out);
+	}
+}
+
+@keyframes chat-reaction-in {
+	from {
+		transform: scale(0);
+		opacity: 0;
+	}
 }
 
 /* The pieces of one reply sit as close as its bubbles do. */
 [data-bubble-turn] [data-bubble-parts] {
-	row-gap: 2px;
+	row-gap: 4px;
 }
 
-/* Everything one side says in a row (bubbles, cards, a question) sits 2px
-   apart; the gap opens back to 10px where the other side takes over. A user
+/* Everything one side says in a row (bubbles, cards, a question) sits 4px
+   apart; the gap opens back to 12px where the other side takes over. A user
    message carries 2px of its own padding above, so it takes 2px less. */
 [data-bubble-stack] {
-	row-gap: 2px;
+	row-gap: 4px;
 }
 
 [data-bubble-stack] > [data-bubble-user] + :not([data-bubble-user]) {
@@ -4940,7 +5047,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	margin-top: 6px;
 }
 
-/* The live row under a reply is just one more bot bubble: the same 2px as the
+/* The live row under a reply is just one more bot bubble: the same 4px as the
    rest, not the pull-up it takes to meet the plain chat's 10px gap. With
    nothing to show (the reply is streaming) it takes no room at all: left in the
    flow at 0px it still took its gap and margin, so the turn came up 4px short
@@ -4964,20 +5071,52 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 :root:root [data-bot-bubbles] [data-bubble-turn] .cursor-chat-human-message.cursor-chat-human-message:not([data-queued]),
 /* A message sent while the bot worked is drawn by its own bubble. */
 :root:root [data-bot-bubbles] [data-bubble-turn] [data-chat-focus-bubble].bg-raised {
+	--color-chat-user-bubble-foreground: #fff;
 	background: color-mix(in oklch, var(--bot-bubble) 82%, black);
-	color: #fff;
+	color: var(--color-chat-user-bubble-foreground);
 	box-shadow: none;
 	border-color: transparent;
+
+	& .text-markdown-link {
+		color: inherit;
+		text-decoration-color: currentColor;
+	}
+
+	& .text-markdown-link:hover {
+		text-decoration-thickness: 2px;
+	}
+
+	& blockquote {
+		border-color: currentColor;
+	}
+
+	& blockquote,
+	& del,
+	& li::marker,
+	& [data-pr-chip] > span.text-muted-foreground,
+	& .bg-chat-file > code {
+		color: inherit;
+	}
+
+	& :is([data-message-token], [data-mention-chip], [data-pr-chip], [data-named-path], .bg-chat-file, code.text-markdown-code) {
+		background: color-mix(in oklch, var(--bot-bubble) 72%, black);
+		color: var(--color-chat-user-bubble-foreground);
+	}
+
+	& .group:hover > .bg-chat-file,
+	& a:is([data-pr-chip], [data-message-token]):hover {
+		background: color-mix(in oklch, var(--bot-bubble) 64%, black);
+	}
 }
 
-/* A question card is a big round box, so at the 2px a line of bubbles sits
+/* A question card is a big round box, so at the 4px a line of bubbles sits
    apart it read as stuck to the message next to it. The cards of a turn sit
-   10px apart, and 10px from the bubble above and below (the 2px row gap plus
+   12px apart, and 12px from the bubble above and below (the 4px row gap plus
    8px of their own). A card straight after the user's message keeps that
    message's own gap. */
 [data-bubble-stack] > :has(> .chat-question-card),
 [data-bubble-stack] > :has(> [data-bubble-row] > .chat-question-card) {
-	row-gap: 10px;
+	row-gap: 12px;
 	margin-block: 8px;
 }
 
@@ -5040,6 +5179,20 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 :root[data-theme="light"] .chat-agent-card:hover {
 	background: color-mix(in oklch, var(--color-raised) 92%, black);
+}
+
+@keyframes chat-bot-row-in {
+	from { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.chat-bot-row-enter {
+		animation: chat-bot-row-in var(--duration-moderate) var(--ease-out) both;
+	}
+
+	[data-turn-live-row] .chat-bot-row-enter {
+		animation-delay: var(--duration-quick);
+	}
 }
 
 /* A bubble arriving in a bubbles chat fades in and scales from 0.96 where it
@@ -5345,7 +5498,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 .chat-scroll-marker {
 	position: absolute;
-	right: 3px;
+	left: 3px;
 	top: 50%;
 	width: 7px;
 	height: 2px;
@@ -5357,11 +5510,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 		width var(--duration-moderate) var(--ease-out),
 		background-color var(--duration-fast) var(--ease-out),
 		opacity var(--duration-fast) var(--ease-out);
-}
-
-[data-minimap-side="left"] .chat-scroll-marker {
-	right: auto;
-	left: 3px;
 }
 
 .chat-scroll-marker-hit {
@@ -5412,10 +5560,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 }
 
 .chat-scroll-preview {
-	transform: translate(-6px, -50%);
-}
-
-[data-minimap-side="left"] .chat-scroll-preview {
 	transform: translate(6px, -50%);
 }
 
@@ -5578,10 +5722,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	padding-left: calc(var(--gap-topbar-control) - 1px);
 }
 
-.center-panel-shell--floating-topbar [data-slot="inspector-container"] .session-inspector__topbar > .session-inspector__tablist {
-	padding-left: 0;
-}
-
 .session-split[data-inspector-expanded] .workspace-topbar-actions .topbar-divider {
 	width: 1px;
 	margin-inline: var(--space-1);
@@ -5716,6 +5856,29 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	background: var(--color-bg-sidebar);
 	-webkit-app-region: drag;
 	user-select: none;
+}
+
+[data-sidebar-controls] {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--space-3);
+	width: var(--ao-sidebar-w, var(--size-sidebar-default));
+	padding-inline: calc(var(--space-3) + 1px);
+	left: 0;
+}
+
+[data-sidebar-controls="traffic-lights"] {
+	padding-left: calc(81px / var(--ao-window-zoom, 1) + var(--space-3) + 1px);
+}
+
+[data-sidebar-controls] > :last-child {
+	flex-shrink: 0;
+}
+
+.window-titlebar:has(> [data-sidebar-controls]) {
+	padding-left: 0;
 }
 
 .window-titlebar__toggle {
@@ -6067,71 +6230,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	max-width: none;
 }
 
-/* In browser mode, center the address field in the space between the tabs and
-   the pinned actions. Intrinsic side tracks follow the tab count, so the field
-   stays centered in that gap as Files or Artifacts tabs appear. */
-.session-inspector__topbar--browser {
-	display: grid;
-	grid-template-columns: max-content minmax(0, 1fr) max-content;
-	column-gap: var(--space-1);
-	padding-left: 0;
-}
-
-.session-inspector__topbar--browser > .session-inspector__tablist {
-	grid-column: 1;
-	padding-left: var(--space-1);
-}
-
-.session-inspector__topbar > .browser-panel__topbar-host {
-	grid-column: 2;
-	width: min(100%, 240px);
-	justify-self: center;
-	transition: width var(--duration-fast) var(--ease-out);
-}
-
-.session-inspector__topbar--browser:has(.browser-panel__address-bar--editing) > .browser-panel__topbar-host {
-	width: min(100%, 52cqw, 560px);
-}
-
-.session-inspector__topbar--browser > .session-inspector__trailing {
-	grid-column: 3;
-	justify-self: end;
-}
-
-/* Once zoom or a narrow window leaves too little horizontal room, put the URL
-   field on its own row. The inspector tabs and actions keep the first row, so
-   none of the controls can overlap. */
-@container inspector (max-width: 440px) {
-	.session-inspector__topbar--browser {
-		height: calc(var(--size-inspector-tabs) + var(--size-inspector-tabs));
-		grid-template-columns: minmax(0, 1fr) auto;
-		grid-template-rows: var(--size-inspector-tabs) var(--size-inspector-tabs);
-	}
-
-	.session-inspector__topbar--browser > .session-inspector__tablist {
-		grid-column: 1;
-		grid-row: 1;
-	}
-
-	.session-inspector__topbar--browser > .session-inspector__trailing {
-		grid-column: 2;
-		grid-row: 1;
-	}
-
-	.session-inspector__topbar--browser > .browser-panel__topbar-host {
-		grid-column: 1 / -1;
-		grid-row: 2;
-		width: 180px;
-		justify-self: center;
-		transition: width var(--duration-fast) var(--ease-out);
-	}
-
-	.session-inspector__topbar--browser:has(.browser-panel__address-bar--editing)
-		> .browser-panel__topbar-host {
-		width: min(400px, calc(100cqw - 16px));
-	}
-}
-
 /* Files filter field. Visually matches the browser address field, but is its
    own rule set so browser styles never change because of the Files panel. */
 .inspector-field-input {
@@ -6159,75 +6257,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	.inspector-field-input {
 		transition: none;
 	}
-}
-
-/* Files tab: center the filter in the space between the tabs and the pinned
-   actions. Intrinsic side tracks let it adjust when the review tab appears.
-   It still widens on focus and takes its own row in narrow panels (below). */
-.session-inspector__topbar:has(> .files-panel__topbar-host) {
-	display: grid;
-	grid-template-columns: max-content minmax(0, 1fr) max-content;
-	column-gap: var(--space-1);
-	padding-left: 0;
-}
-
-.session-inspector__topbar > .files-panel__topbar-host:focus-within {
-	width: min(100%, 52cqw, 560px);
-}
-
-.session-inspector__topbar:has(> .files-panel__topbar-host) > .session-inspector__tablist {
-	grid-column: 1;
-	padding-left: var(--space-1);
-}
-
-.session-inspector__topbar > .files-panel__topbar-host {
-	grid-column: 2;
-	width: min(100%, 240px);
-	justify-self: center;
-	transition: width var(--duration-fast) var(--ease-out);
-}
-
-.session-inspector__topbar:has(> .files-panel__topbar-host) > .session-inspector__trailing {
-	grid-column: 3;
-	justify-self: end;
-}
-
-/* Like the browser's URL field: once zoom or a narrow window leaves too little
-   room, the filter takes its own row so it cannot slide under the tabs. */
-@container inspector (max-width: 440px) {
-	.session-inspector__topbar:has(> .files-panel__topbar-host),
-	.session-inspector__topbar:has(> .files-panel__topbar-host :focus) {
-		height: calc(var(--size-inspector-tabs) + var(--size-inspector-tabs));
-		grid-template-columns: minmax(0, 1fr) auto;
-		grid-template-rows: var(--size-inspector-tabs) var(--size-inspector-tabs);
-	}
-
-	.session-inspector__topbar:has(> .files-panel__topbar-host) > .session-inspector__tablist {
-		grid-column: 1;
-		grid-row: 1;
-	}
-
-	.session-inspector__topbar:has(> .files-panel__topbar-host) > .session-inspector__trailing {
-		grid-column: 2;
-		grid-row: 1;
-	}
-
-	.session-inspector__topbar > .files-panel__topbar-host {
-		grid-column: 1 / -1;
-		grid-row: 2;
-		width: 180px;
-		justify-self: center;
-		transition: width var(--duration-fast) var(--ease-out);
-	}
-
-	.session-inspector__topbar > .files-panel__topbar-host:focus-within {
-		width: min(400px, calc(100cqw - 16px));
-	}
-}
-
-.session-inspector__tab-button {
-	flex: none;
-	gap: 0;
 }
 
 .session-inspector__toggle {
@@ -7718,8 +7747,60 @@ html[data-shell-linux] body > .files-popout-overlay {
 }
 
 .browser-panel__body {
+	position: relative;
 	padding: 4px;
 	background: var(--bg);
+}
+
+/* Sits in the 4px padding band above .browser-panel__viewport so it stays
+   outside the native WebContentsView bounds and never shifts layout height. */
+@keyframes browser-loading-bar-in {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+@keyframes browser-loading-bar-sweep {
+	0% {
+		transform: translateX(-100%);
+	}
+	100% {
+		transform: translateX(260%);
+	}
+}
+
+.browser-panel__loading-bar {
+	position: absolute;
+	top: 1px;
+	right: 4px;
+	left: 4px;
+	z-index: 2;
+	height: 2px;
+	overflow: hidden;
+	border-radius: var(--radius-full);
+	background: color-mix(in srgb, var(--color-status-working) 18%, transparent);
+	pointer-events: none;
+	animation: browser-loading-bar-in 120ms var(--ease-out) both;
+}
+
+.browser-panel__loading-bar-indicator {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	width: 42%;
+	border-radius: var(--radius-full);
+	background: linear-gradient(
+		90deg,
+		transparent,
+		var(--color-status-working) 30%,
+		var(--color-status-working) 70%,
+		transparent
+	);
+	animation: browser-loading-bar-sweep 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 .browser-panel__viewport {
@@ -7902,6 +7983,17 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
 	.browser-panel__toolbar > :not(.browser-panel__url-wrap),
 	.browser-panel__url-input {
 		transition: none;
+	}
+
+	.browser-panel__loading-bar {
+		animation: none;
+	}
+
+	.browser-panel__loading-bar-indicator {
+		width: 100%;
+		opacity: 0.55;
+		background: var(--color-status-working);
+		animation: none;
 	}
 }
 
@@ -9181,7 +9273,7 @@ html[data-new-desktop-ui] .center-panel-shell--mac .center-panel-titlebar {
 	);
 }
 
-html[data-new-desktop-ui] [data-rail-collapsed="true"] [data-sidebar-rail-footer] :is(button, a) {
+html[data-new-desktop-ui] [data-rail-collapsed="true"] :is([data-sidebar-rail-footer], [data-sidebar-rail-action]) :is(button, a) {
 	width: var(--sidebar-rail-button);
 	height: var(--sidebar-rail-button);
 }
@@ -9198,7 +9290,7 @@ html[data-new-desktop-ui] .native-fullscreen {
 }
 
 /* The utility inlines the theme's 8px, so the cluster's left is set here. */
-html[data-new-desktop-ui] .left-titlebar-cluster-left-fullscreen {
+html[data-new-desktop-ui] .left-titlebar-cluster-left-fullscreen:not([data-sidebar-controls]) {
 	left: var(--spacing-titlebar-cluster-left-fullscreen);
 }
 
@@ -9217,7 +9309,6 @@ html[data-new-desktop-ui][data-native-fullscreen] [data-slot="titlebar-history"]
 
 /* Selected tabs are flat: a plain fill, no edge or bevel. Tabs are places,
  * not buttons. */
-html[data-new-desktop-ui] .session-inspector__tab-button[aria-selected="true"],
 html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]::before {
 	border-color: transparent;
 	box-shadow: none;
@@ -9235,7 +9326,6 @@ html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-ov
 }
 
 /* The selected tab is where you already are, so hovering it changes nothing. */
-html[data-new-desktop-ui] .session-inspector__tab-button[aria-selected="true"]:hover,
 html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]:hover::before {
 	background-color: var(--secondary);
 }
@@ -9254,8 +9344,6 @@ html[data-new-desktop-ui]:not([data-theme="light"]) :is(.workspace-topbar-contai
 /* Dark: the theme's secondary sits too close to the frame to mark the tab you
  * are on, so the selected fill lifts a step toward the text colour, at rest
  * and on hover alike. */
-html[data-new-desktop-ui]:not([data-theme="light"]) .session-inspector__tab-button[aria-selected="true"],
-html[data-new-desktop-ui]:not([data-theme="light"]) .session-inspector__tab-button[aria-selected="true"]:hover,
 html[data-new-desktop-ui]:not([data-theme="light"]) :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]::before,
 html[data-new-desktop-ui]:not([data-theme="light"]) :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]:hover::before {
 	/* Mixed here, not on the root: translucent windows redefine --secondary
@@ -10869,6 +10957,7 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
 }
 
 .media-viewer-stage {
+	position: relative;
 	display: flex;
 	flex-direction: column;
 	align-items: center;
@@ -10899,28 +10988,21 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
 	box-shadow: var(--shadow-settings-dialog);
 }
 
+[data-has-minimap] {
+	--media-viewer-max-width: calc(100vw - 14rem);
+}
+
 [data-has-minimap] .media-viewer-image {
-	max-width: calc(100vw - 18rem);
+	max-width: var(--media-viewer-max-width);
 }
 
 [data-has-minimap] .media-viewer-video {
-	width: min(64rem, calc(100vw - 18rem));
+	width: min(64rem, var(--media-viewer-max-width));
 }
 
-.media-viewer-nav-prev {
-	position: fixed;
-	left: 1.25rem;
-	top: 50%;
-	transform: translateY(-50%);
-	z-index: 10;
-}
-
-.media-viewer-nav-next {
-	position: fixed;
-	right: 6.25rem;
-	top: 50%;
-	transform: translateY(-50%);
-	z-index: 10;
+[data-has-minimap] .media-viewer-fallback {
+	min-width: min(24rem, var(--media-viewer-max-width));
+	max-width: min(32rem, var(--media-viewer-max-width));
 }
 
 .media-viewer-fallback {
@@ -10944,12 +11026,12 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
 }
 
 [data-has-minimap] .media-viewer-caption {
-	max-width: calc(100vw - 18rem);
+	max-width: var(--media-viewer-max-width);
 }
 
 .media-viewer-minimap {
-	position: fixed;
-	right: 1.25rem;
+	position: absolute;
+	left: calc(100% + 1.125rem);
 	top: 50%;
 	transform: translateY(-50%);
 	z-index: 10;
