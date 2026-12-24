@@ -4959,6 +4959,9 @@ let firstRunLaunch = (() => {
 ipcMain.on("appState:firstRunLaunch", (event) => {
 	event.returnValue = firstRunLaunch;
 });
+ipcMain.on("appState:sideBySide", (event) => {
+	event.returnValue = !cliShadowEnabled(process.env, app.isPackaged);
+});
 ipcMain.handle("appState:getFirstRunProjectPrompt", async (): Promise<"pending" | "seen"> => {
 	const runFile = runFilePath();
 	return runFile ? readFirstRunProjectPrompt(path.dirname(runFile)) : "seen";
