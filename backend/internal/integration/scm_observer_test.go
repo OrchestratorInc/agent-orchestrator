@@ -657,6 +657,11 @@ func TestSCMObserverMultiPREndToEnd(t *testing.T) {
 			t.Fatal("session terminated with two open PRs")
 		}
 
+		openRoot, _, err := f.store.GetPR(ctx, rootURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+
 		// Poll 2: the root merges while the child stays open. One merged PR does
 		// not satisfy the completion bar while another PR is still open.
 		f.provider.observations[201] = mergedSCMObservationBranches(rootURL, 201, "sha-root", "feat/x", "main")
@@ -669,6 +674,16 @@ func TestSCMObserverMultiPREndToEnd(t *testing.T) {
 		}
 		if !rootPR.Merged {
 			t.Fatalf("root PR should be persisted merged: %+v", rootPR)
+		}
+		// The root's reaction is done once its merged facts are acknowledged.
+		for deadline := time.Now().Add(2 * time.Second); rootPR.MetadataHash == "" || rootPR.MetadataHash == openRoot.MetadataHash; {
+			if time.Now().After(deadline) {
+				t.Fatal("root merge was not acknowledged")
+			}
+			time.Sleep(5 * time.Millisecond)
+			if rootPR, _, err = f.store.GetPR(ctx, rootURL); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if rec, _, _ := f.store.GetSession(ctx, f.session.ID); rec.IsTerminated {
 			t.Fatal("session terminated while the stacked child PR is still open")
