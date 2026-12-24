@@ -996,8 +996,10 @@ func (r *Runtime) SendMessage(ctx context.Context, handle ports.RuntimeHandle, m
 		return err
 	}
 	// tmux adds the paste frame itself, so drop one the caller already applied.
-	if text, ok := strings.CutPrefix(message, "\x1b[200~"); ok {
-		message = strings.TrimSuffix(text, "\x1b[201~")
+	if text, opened := strings.CutPrefix(message, "\x1b[200~"); opened {
+		if text, closed := strings.CutSuffix(text, "\x1b[201~"); closed && text != "" {
+			message = text
+		}
 	}
 	enterCtx := ctx
 	if message != "" {

@@ -2225,6 +2225,14 @@ func TestSendMessageUsesBracketedPaste(t *testing.T) {
 	if got, want := fr.calls[1].args, pasteBufferArgs(buffer, "sess-1"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("paste args = %#v, want %#v", got, want)
 	}
+
+	r, fr = newTestRuntime(0)
+	if err := r.SendMessage(context.Background(), ports.RuntimeHandle{ID: "sess-1"}, "\x1b[200~unclosed"); err != nil {
+		t.Fatalf("SendMessage: %v", err)
+	}
+	if got := fr.calls[0].args; got[len(got)-1] != "\x1b[200~unclosed" {
+		t.Fatalf("staged text = %q, want an unclosed marker left alone", got[len(got)-1])
+	}
 }
 
 func TestSendMessageUsesDistinctBuffers(t *testing.T) {
