@@ -12,10 +12,10 @@ const WARN_PERCENT = 90;
 
 const normalize = (name: string) => name.trim().toLowerCase().replace(/[ _]/g, "-");
 
-function countsModel(window: AgentAccountLimitWindow, model: string | undefined): boolean {
+function countsModel(window: AgentAccountLimitWindow, model: string | undefined, provider: AgentAccount["provider"] | undefined): boolean {
 	if (!window.scope?.trim()) return true;
 	const own = normalize(model ?? "");
-	return own !== "" && window.scope.split(/[,&/]|\band\b|\bor\b/i).map(normalize).some((part) => part !== "" && (own.includes(part) || part.includes(own)));
+	return own !== "" && window.scope.split(/[,&/]|\band\b|\bor\b/i).map(normalize).some((part) => part !== "" && (own.includes(part) || (provider === "claude" && part.includes(own))));
 }
 
 /** The fullest window that could stop this chat soon. None with extra usage on, which can carry it past the limit. */
@@ -23,7 +23,7 @@ export function nearLimitWindow(account: AgentAccount | undefined, model: string
 	if (account?.limits?.extraUsage?.enabled) return undefined;
 	let fullest: AgentAccountLimitWindow | undefined;
 	for (const window of account?.limits?.windows ?? []) {
-		if (window.usedPercent < WARN_PERCENT || window.usedPercent >= 100 || !countsModel(window, model)) continue;
+		if (window.usedPercent < WARN_PERCENT || window.usedPercent >= 100 || !countsModel(window, model, account?.provider)) continue;
 		if (window.resetsAt && Date.parse(window.resetsAt) <= now.getTime()) continue;
 		if (!fullest || window.usedPercent > fullest.usedPercent) fullest = window;
 	}

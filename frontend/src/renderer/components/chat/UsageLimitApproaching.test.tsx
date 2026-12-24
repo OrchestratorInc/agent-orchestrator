@@ -51,6 +51,15 @@ describe("nearLimitWindow for this chat", () => {
 		expect(nearLimitWindow(account({ ...sonnet, scope: "Gemini 3 Pro & Flash" }), "gemini-3-pro-high", now)?.id).toBe("seven_day_sonnet");
 	});
 
+	it("tells a Codex model from a longer-named one, and still matches a short Claude name", () => {
+		const spark = { ...limitWindow("spark", 92), scope: "GPT-5.3-Codex-Spark" };
+		const codex = { ...account(spark), provider: "codex" } as AgentAccount;
+		expect(nearLimitWindow(codex, "gpt-5.3-codex", now)).toBeUndefined();
+		expect(nearLimitWindow(codex, "gpt-5.3-codex-spark", now)?.id).toBe("spark");
+		const claude = { ...account({ ...sonnet, scope: "Claude Sonnet 5" }), provider: "claude" } as AgentAccount;
+		expect(nearLimitWindow(claude, "sonnet", now)?.id).toBe("seven_day_sonnet");
+	});
+
 	it("finds nothing while extra usage can carry the chat past its limit", () => {
 		const extra = { id: "acct-1", limits: { fetchedAt: now.toISOString(), windows: [limitWindow("five-hour", 95)], extraUsage: { enabled: true } } } as unknown as AgentAccount;
 		expect(nearLimitWindow(extra, undefined, now)).toBeUndefined();
