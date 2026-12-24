@@ -828,6 +828,7 @@ export function sessionWorkspaceFileRevisionQueryOptions({
 		queryKey: hostId ? ["session-workspace-file-revision", hostId, sessionId, scope, selectionKey, side, path, workspaceVersion ?? ""] as const
 			: ["session-workspace-file-revision", sessionId, scope, selectionKey, side, path, workspaceVersion ?? ""] as const,
 		queryFn: () => fetchWorkspaceFileRevision({ sessionId, path, scope, side, workspaceVersion, commitSha, commitShas, view, hostId }),
+		retry: retryWorkspaceRead,
 	};
 }
 

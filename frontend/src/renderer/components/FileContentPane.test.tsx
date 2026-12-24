@@ -39,7 +39,7 @@ vi.mock("./ReadOnlyFileView", () => ({
 	) : editing ? (
 		<textarea
 			aria-label={`Edit ${detail.path}`}
-			defaultValue={detail.content}
+			value={detail.content}
 			onChange={(event) => onEditChange?.(event.target.value)}
 		/>
 	) : <code data-side={side} data-annotation-ready={String(annotationReady)}>{detail.content}</code>,
@@ -772,6 +772,7 @@ describe("FileContentPane", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
 		expect(await screen.findByRole("alert")).toHaveTextContent("The file changed. Saving will overwrite the newer version.");
+		expect(screen.getByRole("textbox", { name: "Edit a.ts" })).toHaveValue("mine");
 		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 		fireEvent.keyDown(window, { key: "s", metaKey: true });
 		expect(fingerprints()).toEqual(["file-1"]);
@@ -1164,7 +1165,7 @@ it("offers Retry when only the live revision fails during annotation navigation"
  const detail={sessionId:"sess-1",path:"src/revision.ts",status:"modified",content:"captured();",size:11,binary:false,deleted:false,contentTruncated:false,diff:"",diffTruncated:false};
  let failing=true;
  getMock.mockImplementation(async(path:string)=>path.endsWith("/revision")
-  ? failing?{error:new Error("revision failed")}:{data:{exists:true,binary:false,truncated:false,content:detail.content,size:11,revision:"fresh"}}
+  ? failing?{error:new Error("revision failed"),response:{status:422}}:{data:{exists:true,binary:false,truncated:false,content:detail.content,size:11,revision:"fresh"}}
   :{data:detail});
  const range={requestKey:21,side:"file" as const,line:1,endLine:1,lines:[{kind:"context" as const,oldNo:1,newNo:1,text:"captured();"}]};
  renderWithQuery(<FileContentPane annotation={noopAnnotation()} sessionId="sess-1" path={detail.path} split={false} initialMode="file" annotationRange={range}/>);
