@@ -57,7 +57,7 @@ const {
 		workspaceQueryMock: vi.fn(),
 		cloudProjectsMock: vi.fn((): { id: string; config?: object }[] | undefined => undefined),
 		spawnCloudOrchestratorMock: vi.fn(),
-		offeringMock: vi.fn((): Record<string, unknown> => ({ defaultProvider: "coder" })),
+		offeringMock: vi.fn((): Record<string, unknown> => ({ defaultProvider: "coder", features: [] })),
 		participantsMock: vi.fn((): ReadonlyMap<string, unknown[]> => new Map()),
 		shareDialogMock: vi.fn(),
 	};
@@ -207,7 +207,7 @@ beforeEach(() => {
 	workspaceQueryMock.mockReset().mockReturnValue({ data: [], isError: false });
 	appMemoryMock.mockReset().mockReturnValue({ data: undefined, isError: false });
 	sessionMemoryMock.mockReset().mockReturnValue({ data: undefined, isError: false });
-	offeringMock.mockReset().mockReturnValue({ defaultProvider: "coder" });
+	offeringMock.mockReset().mockReturnValue({ defaultProvider: "coder", features: [] });
 	participantsMock.mockReset().mockReturnValue(new Map());
 	shareDialogMock.mockReset();
 });
