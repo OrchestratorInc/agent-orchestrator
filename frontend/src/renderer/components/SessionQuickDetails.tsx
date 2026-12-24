@@ -616,7 +616,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 									: <span aria-hidden="true" className="size-icon-sm shrink-0" />}
 								key={botSession.id}
 								label={botSession.title || botSession.id}
-								onClick={(event) => onOpenSession?.(botSession.id, { mainView: opensInMainView(event) })}
+								onClick={(event) => (opensInMainView(event) ? onOpenSession?.(botSession.id, { mainView: true }) : onOpenSession?.(botSession.id))}
 								testId="quick-details-bot-session"
 							/>
 						))}

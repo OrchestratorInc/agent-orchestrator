@@ -842,7 +842,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			onFileOpen={onFileOpen}
 			hoverPreview={placeLink ? undefined : sessionLink
 				? () => isSessionLink(route!)
-					? <SessionLinkPreviewCard href={route!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} onOpen={onSessionLinkOpen && ((event) => onSessionLinkOpen(route!, { mainView: opensInMainView(event) }))} {...preview} />
+					? <SessionLinkPreviewCard href={route!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} onOpen={onSessionLinkOpen && ((event) => (opensInMainView(event) ? onSessionLinkOpen(route!, { mainView: true }) : onSessionLinkOpen(route!)))} {...preview} />
 					: <ArtifactLinkPreviewCard href={route!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
 				: pullRequest
 					? () => <PullRequestHoverCard url={href!} onBrowserOpen={onLinkOpen} />
@@ -863,7 +863,8 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				if (route && sessionLink) {
 					event.preventDefault();
 					if (sessionRoute && (event.metaKey || event.ctrlKey || event.altKey)) void openLinkInSystemBrowser(href!);
-					else onSessionLinkOpen?.(route, { mainView: opensInMainView(event) });
+					else if (opensInMainView(event)) onSessionLinkOpen?.(route, { mainView: true });
+					else onSessionLinkOpen?.(route);
 					return;
 				}
 				// A PR a local session owns opens in its PR view; a modified click,

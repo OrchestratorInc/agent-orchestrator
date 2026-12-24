@@ -34,7 +34,7 @@ vi.mock("./TerminalPane", () => ({ TerminalPane: ({ session, terminalTarget, inp
 import { baseUrlForHost, connectHost, disconnectHost } from "../lib/host-clients";
 import { conversationConfigOptionsQueryKey, conversationQueryKey, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import { reviewerConversationQueryKey } from "../hooks/useReviewerConversation";
-import { remoteWorkspaceQueryKey } from "../hooks/useWorkspaceQuery";
+import { remoteWorkspaceQueryKey, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { shellTerminalsQueryKey, shellTerminalsQueryKeyForHost } from "../hooks/useShellTerminals";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { SessionView } from "./SessionView";
@@ -1387,6 +1387,7 @@ it("opens a shell tab on Box B without attaching a local or Box A terminal", asy
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	queryClient.setQueryData(shellTerminalsQueryKey, "local-sentinel");
 	queryClient.setQueryData(shellTerminalsQueryKeyForHost("box-a"), "box-a-sentinel");
+	queryClient.setQueryData(workspaceQueryKey, []);
 	renderRemoteSession(queryClient, "box-b");
 	await userEvent.click(await screen.findByRole("button", { name: "New tab" }));
 	await userEvent.click(await screen.findByRole("menuitem", { name: "New terminal" }));

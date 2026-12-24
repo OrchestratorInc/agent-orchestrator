@@ -19,7 +19,7 @@ export function useSessionTabSessions(ids: readonly string[]): { sessions: reado
 	}, [key]);
 	const local = useQuery({ ...workspaceQueryOptions, select, enabled: ids.length > 0 });
 	const localSessions = local.data ?? NO_SESSIONS;
-	const needsCloud = ids.length > 0 && local.isSuccess && ids.some((id) => !localSessions.some((session) => session.id === id));
+	const needsCloud = ids.length > 0 && local.data !== undefined && ids.some((id) => !localSessions.some((session) => session.id === id));
 	const cloudProjects = useCloudProjectsQuery({ enabled: needsCloud, subscribed: needsCloud });
 	const cloudSessions = useCloudSessionsQuery({ enabled: needsCloud, subscribed: needsCloud });
 	const { org } = useCloudOrg();

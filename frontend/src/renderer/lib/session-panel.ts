@@ -13,6 +13,6 @@ export const sessionTabId = (view: string | undefined): string | undefined =>
 
 export type SessionOpenOptions = { mainView?: boolean };
 
-export function opensInMainView(event: { metaKey: boolean; ctrlKey: boolean }): boolean {
-	return isMacPlatform() ? event.metaKey : event.ctrlKey;
+export function opensInMainView(event?: { metaKey: boolean; ctrlKey: boolean }): boolean {
+	return Boolean(event && (isMacPlatform() ? event.metaKey : event.ctrlKey));
 }

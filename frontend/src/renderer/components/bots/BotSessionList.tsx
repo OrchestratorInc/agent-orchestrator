@@ -88,7 +88,7 @@ export function BotSessionList({ framed = true, filters = NO_WORKER_FILTERS, onF
 	// finishes after another click, or after they went to another bot or page, must not take them back.
 	const open = (session: WorkspaceSession, event?: { metaKey: boolean; ctrlKey: boolean }) => {
 		const click = ++latestClick.current;
-		if (!(event && opensInMainView(event)) && openInPanel?.(session.id)) return;
+		if (!opensInMainView(event) && openInPanel?.(session.id)) return;
 		const target = sessionNavigateTarget(undefined, session.id, session.hostId ?? LOCAL_HOST);
 		if (session.hostId || session.cloud) {
 			void navigate(target);

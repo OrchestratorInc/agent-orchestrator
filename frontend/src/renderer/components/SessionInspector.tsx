@@ -29,7 +29,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "@tanstack/react-router";
 import { createPortal } from "react-dom";
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import {
 	InspectorActivityTimelineView,
 	InspectorPullRequestCardView,
@@ -140,6 +140,7 @@ import { useNavigateToSession } from "../lib/navigate-to-session";
 import { sessionTabId, sessionTabView } from "../lib/session-panel";
 import { useSessionTabSessions } from "../hooks/useSessionTabSessions";
 import { SessionTabChat } from "./SessionTabChat";
+import { InspectorPanelVisibleContext } from "./InspectorPanelVisibleContext";
 import { prefetchSessionsMenu, SessionsSubmenu } from "./SessionsSubmenu";
 import { effectiveShortcutBindings, shortcutBindingLabel } from "../../shared/shortcuts";
 import { useKeybindingsStore } from "../stores/keybindings-store";
@@ -232,12 +233,7 @@ const prStateLabelKeys: Record<SessionPRSummary["state"], MessageKey> = {
 	closed: "pr.state.closed",
 };
 
-/**
- * Whether the inspector's rail is on screen: open, or still sliding closed.
- * The rail's host provides it, so opening or closing the rail re-renders only
- * what reads it, not the session view that built the inspector.
- */
-export const InspectorPanelVisibleContext = createContext(true);
+export { InspectorPanelVisibleContext };
 
 /**
  * Tabbed inspector rail beside the terminal (Summary · Files · Reviews · Browser · Computer use · Side chat · Artifacts).
