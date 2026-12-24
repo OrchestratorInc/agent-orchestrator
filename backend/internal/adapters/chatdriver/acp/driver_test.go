@@ -9576,3 +9576,79 @@ func TestACPPendingQuestionFallbackCancelEndsTurn(t *testing.T) {
 		t.Fatalf("turn state = %q, want interrupted", completed.TurnState)
 	}
 }
+
+func TestPermissionPolicyUsesTheProvidersLaunchSandbox(t *testing.T) {
+	caps := acpsdk.AgentCapabilities{SessionCapabilities: acpsdk.SessionCapabilities{Resume: &acpsdk.SessionResumeCapabilities{}}}
+	initialize, err := json.Marshal(acpsdk.InitializeResponse{ProtocolVersion: acpsdk.ProtocolVersionNumber, AgentCapabilities: caps})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, launched, current, want string
+		reconnected                   bool
+	}{
+		{"fresh launch uses the prepared env", "1", "", "1", false},
+		{"sandbox removed after launch", "1", "", "1", true},
+		{"sandbox added after launch", "0", "1", "0", true},
+		{"host without the record", "", "1", "1", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("IS_SANDBOX", "")
+			agent := &fakeAgent{capabilities: &caps}
+			clientToAgentR, clientToAgentW := io.Pipe()
+			agentToClientR, agentToClientW := io.Pipe()
+			agent.conn = acpsdk.NewAgentSideConnection(agent, agentToClientW, clientToAgentR)
+			agent.wire = agentToClientW
+			t.Cleanup(func() {
+				_ = clientToAgentW.Close()
+				_ = agentToClientW.Close()
+			})
+			var modeSandbox string
+			driver := New(Config{
+				Harness:      domain.HarnessClaudeCode,
+				Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true},
+				Launch: func(_ context.Context, cfg LaunchConfig) (Launch, error) {
+					return Launch{Command: "fake", Env: cfg.Env}, nil
+				},
+				SessionModeForAgent: func(cfg LaunchConfig, _ acpsdk.InitializeResponse) func(ports.PermissionMode) string {
+					modeSandbox = cfg.Env["IS_SANDBOX"]
+					return nil
+				},
+				PermissionNotice: func(cfg LaunchConfig, _ ports.PermissionMode) string { return cfg.Env["IS_SANDBOX"] },
+			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			driver.connectHost = func(ctx context.Context, host persistenthost.Config) (*persistenthost.Transport, error) {
+				transport := &persistenthost.Transport{Stdin: clientToAgentW, Stdout: agentToClientR, Reconnected: tt.reconnected}
+				if !tt.reconnected {
+					_, err := host.Prepare(ctx)
+					return transport, err
+				}
+				transport.ACPState = &persistenthost.ACPState{
+					Sandbox: tt.launched, InitializeResult: initialize,
+					SessionResult: json.RawMessage(`{"sessionId":"provider-session"}`), SessionID: "provider-session",
+				}
+				return transport, nil
+			}
+			opened, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+				SessionID: "ao-session", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+				ProviderConversationID: "provider-session", ProviderScopeID: "scope",
+				Env: map[string]string{"IS_SANDBOX": tt.current},
+				PrepareEnv: func(context.Context) (map[string]string, error) {
+					return map[string]string{"IS_SANDBOX": tt.launched}, nil
+				},
+			})
+			if err != nil {
+				t.Fatalf("Resume: %v", err)
+			}
+			t.Cleanup(func() { _ = opened.Close() })
+			notice := opened.(*conversation).permissionNotice(ports.PermissionModeBypassPermissions)
+			if modeSandbox != tt.want || notice != tt.want {
+				t.Fatalf("IS_SANDBOX for mode = %q, notice = %q; want %q", modeSandbox, notice, tt.want)
+			}
+			if !tt.reconnected {
+				if got := agent.initParams.Meta[persistenthost.ACPSandboxMetaKey]; got != tt.want {
+					t.Fatalf("recorded sandbox = %v; want %q", got, tt.want)
+				}
+			}
+		})
+	}
+}

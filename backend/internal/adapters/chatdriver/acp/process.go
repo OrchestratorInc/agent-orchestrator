@@ -28,6 +28,7 @@ type process struct {
 	shared            bool
 	reconnected       bool
 	browserCapability string
+	sandbox           string
 	gate              *gatedReader
 	acpState          *persistenthost.ACPState
 }
