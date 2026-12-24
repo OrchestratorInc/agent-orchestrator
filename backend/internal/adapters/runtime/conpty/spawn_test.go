@@ -323,6 +323,25 @@ func TestInteractiveTerminalEnvPreservesExplicitNoColor(t *testing.T) {
 	}
 }
 
+func TestInteractiveTerminalEnvDropsAmbientSessionMarkers(t *testing.T) {
+	env := interactiveTerminalEnv(
+		[]string{"PATH=/usr/bin", "CLAUDECODE=1", "CLAUDE_CODE_CHILD_SESSION=1"},
+		map[string]string{"CLAUDE_CODE_SUBAGENT_MODEL": "claude-haiku-5-5"},
+		nil,
+	)
+
+	for _, got := range env {
+		key, _, _ := strings.Cut(got, "=")
+		if key == "CLAUDECODE" || key == "CLAUDE_CODE_CHILD_SESSION" {
+			t.Fatalf("ambient marker %q leaked into interactive terminal env: %#v", key, env)
+		}
+	}
+	// User configuration is explicit and must survive the filter.
+	if !slices.Contains(env, "CLAUDE_CODE_SUBAGENT_MODEL=claude-haiku-5-5") {
+		t.Fatalf("explicit user configuration lost: %#v", env)
+	}
+}
+
 func TestCreatePassesHostOptionsToSpawner(t *testing.T) {
 	isolateRegistry(t)
 	spawnErr := errors.New("stop after capturing the options")

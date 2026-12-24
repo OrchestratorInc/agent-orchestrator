@@ -60,3 +60,51 @@ func TestMergeWindowsExactPATHWinsConflictingOverlaySpelling(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeWindowsDropsAmbientMarkersRegardlessOfSpelling(t *testing.T) {
+	in := []string{"PATH=/bin", "claudecode=1", "Claude_Code_Session_ID=abc", "CLAUDE_CODE_CHILD_SESSION=1"}
+
+	// Windows treats environment names as case-insensitive, so any spelling
+	// of an ambient marker is an effective marker there.
+	got := merge(in, nil, true)
+	for _, entry := range got {
+		key, _, _ := strings.Cut(entry, "=")
+		if strings.EqualFold(key, "CLAUDECODE") || strings.EqualFold(key, "CLAUDE_CODE_SESSION_ID") || strings.EqualFold(key, "CLAUDE_CODE_CHILD_SESSION") {
+			t.Fatalf("ambient marker %q survived the Windows filter: %v", key, got)
+		}
+	}
+
+	// POSIX lookups stay exact-case: unusual spellings are ordinary
+	// environment entries there, and the uppercase marker still drops.
+	posix := merge(in, nil, false)
+	if !slices.Contains(posix, "claudecode=1") || !slices.Contains(posix, "Claude_Code_Session_ID=abc") {
+		t.Fatalf("POSIX filtering must stay exact-case: %v", posix)
+	}
+	if slices.Contains(posix, "CLAUDE_CODE_CHILD_SESSION=1") {
+		t.Fatalf("uppercase marker must drop on POSIX too: %v", posix)
+	}
+
+	// Explicit overlay values are written after the filter and win.
+	overlayed := merge([]string{"CLAUDECODE=ambient"}, map[string]string{"CLAUDECODE": "user"}, true)
+	if !slices.Contains(overlayed, "CLAUDECODE=user") {
+		t.Fatalf("explicit overlay value lost: %v", overlayed)
+	}
+}
+
+func TestMergeKeepsUserConfigurationKnobs(t *testing.T) {
+	// Settings are not identity markers: an inherited value reaches the
+	// worker the way the user's own shell set it up, on every platform.
+	in := []string{
+		"CLAUDE_EFFORT=high",
+		"CLAUDE_CODE_MAX_CONTEXT_TOKENS=200000",
+		"CLAUDE_CODE_SUBAGENT_MODEL=claude-haiku-5-5",
+	}
+	for _, caseInsensitive := range []bool{false, true} {
+		got := merge(in, nil, caseInsensitive)
+		for _, entry := range in {
+			if !slices.Contains(got, entry) {
+				t.Fatalf("caseInsensitive=%v: user configuration %q lost: %v", caseInsensitive, entry, got)
+			}
+		}
+	}
+}
