@@ -143,7 +143,10 @@ func TestSettledDiscoveryCancellationStillRemovesProbeSession(t *testing.T) {
 	}
 	var removed []string
 	_, err := settledProbeDriver(agent).discoverConfigOptions(ctx, t.TempDir(), &probeCleanup{
-		fallback: func(_ context.Context, sessionID string) error {
+		fallback: func(cleanupCtx context.Context, sessionID string) error {
+			if _, bounded := cleanupCtx.Deadline(); !bounded || cleanupCtx.Err() != nil {
+				t.Errorf("cleanup context bounded = %v, err = %v, want a live bounded context", bounded, cleanupCtx.Err())
+			}
 			removed = append(removed, sessionID)
 			return nil
 		},
