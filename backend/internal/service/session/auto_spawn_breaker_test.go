@@ -837,6 +837,32 @@ func TestStaleFallbackOutcomeKeepsANewerTerminalPause(t *testing.T) {
 	}
 }
 
+func TestFallbackAdmissionKeepsATerminalPauseOfOtherSettings(t *testing.T) {
+	now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
+	for _, automatic := range []bool{true, false} {
+		var b autoSpawnBreaker
+		chat := autoSpawnKey{project: "mer", harness: domain.HarnessCodex, kind: domain.KindWorker, mode: domain.SessionModeChat}
+		terminal := chat
+		terminal.mode = domain.SessionModeTUI
+		stale, _ := b.begin(chat, "old", automatic, now)
+		for i := 0; i < autoSpawnFailureLimit; i++ {
+			newer, _ := b.begin(terminal, "new", true, now)
+			now = now.Add(autoSpawnFailureSpacing)
+			b.finish(newer, "RUNTIME_PREREQUISITE", "", now)
+		}
+		stale.implicit = true
+		b.pinFallback(stale)
+		b.relaunch(stale, domain.SessionModeTUI, now)
+		b.finish(stale, "", "", now)
+		if _, pause := b.begin(terminal, "new", true, now); pause == nil {
+			t.Fatalf("automatic=%v: a start admitted under old settings ended the newer Terminal pause", automatic)
+		}
+		if b.fallsBack(chat, "new", now) {
+			t.Fatalf("automatic=%v: a fallback under old settings still skips Chat", automatic)
+		}
+	}
+}
+
 func TestChatPauseKeepsV2OrchestratorsInChat(t *testing.T) {
 	for _, v2 := range []bool{false, true} {
 		st := newFakeStore()

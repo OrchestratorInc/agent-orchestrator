@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -217,15 +218,19 @@ func (c *Coordinator) evaluatePolicy(ctx context.Context, id domain.SessionID) (
 }
 
 // triggerStreakKey leaves out activity: a worker that goes busy and idle again
-// must not earn a fresh set of retries for the same heads.
+// must not earn a fresh set of retries for the same heads. The store lists the
+// last updated PR first, so the PRs are sorted for the same reason.
 func triggerStreakKey(session domain.SessionRecord, harness domain.ReviewerHarness, config domain.ProjectConfig, prs []domain.PullRequest) string {
 	session.Activity.State, session.Activity.LastActivityAt = "", time.Time{}
+	prs = slices.Clone(prs)
+	slices.SortFunc(prs, func(a, b domain.PullRequest) int { return strings.Compare(a.URL, b.URL) })
 	return nonRunPolicyFingerprint(session, harness, config, prs)
 }
 
 // EvaluateSession evaluates one worker against the current project, activity,
 // PR, and review-run facts.
 func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) (Result, error) {
+	resetGen := c.resetGeneration(id)
 	eval, err := c.evaluatePolicy(ctx, id)
 	if err != nil {
 		c.recordDecision(id, eval.fingerprint, Decision{
@@ -248,7 +253,6 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 	if c.publishPausedTrigger(id, eval.triggerKey, eval.fingerprint) {
 		return Result{Reason: "trigger_paused"}, nil
 	}
-	resetGen := c.resetGeneration(id)
 	result, err := c.reviews.TriggerAuto(ctx, id, eval.harness)
 	if err != nil {
 		fp := eval.fingerprint

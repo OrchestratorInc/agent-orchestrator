@@ -399,7 +399,7 @@ func TestRepeatedTriggerFailuresPauseAutomaticReview(t *testing.T) {
 			Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-time.Hour)},
 		},
 		project: domain.ProjectRecord{ID: "p1"},
-		prs:     []domain.PullRequest{{URL: "pr1", Number: 1, HeadSHA: "sha1"}},
+		prs:     []domain.PullRequest{{URL: "pr1", Number: 1, HeadSHA: "sha1"}, {URL: "pr2", Number: 2, HeadSHA: "sha3"}},
 	}
 	trigger := &fakeTrigger{err: errors.New("reviewer workspace setup failed")}
 	coord := New(store, trigger, Config{Clock: func() time.Time { return now }, IdleThreshold: time.Minute})
@@ -427,6 +427,11 @@ func TestRepeatedTriggerFailuresPauseAutomaticReview(t *testing.T) {
 	}
 	if res := sweep(); res.Reason != "trigger_paused" || trigger.calls != triggerFailureLimit {
 		t.Fatalf("after activity: result %+v, calls %d, want still paused", res, trigger.calls)
+	}
+	// Neither does the store listing the same heads in another order.
+	store.prs = []domain.PullRequest{store.prs[1], store.prs[0]}
+	if res := sweep(); res.Reason != "trigger_paused" || trigger.calls != triggerFailureLimit {
+		t.Fatalf("after reordering: result %+v, calls %d, want still paused", res, trigger.calls)
 	}
 	// After the cooldown one probe runs; failing, it pauses again at once.
 	now = now.Add(triggerPauseCooldown)
