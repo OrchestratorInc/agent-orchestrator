@@ -8424,6 +8424,111 @@ paths:
       summary: Replace a project's per-project config
       tags:
       - projects
+  /api/v1/projects/{id}/follow-ups:
+    get:
+      operationId: listProjectFollowUps
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListFollowUpsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List a project's open orchestrator follow-ups and those that fired
+        into its chat in the last 30 days (V2)
+      tags:
+      - projects
+  /api/v1/projects/{id}/follow-ups/{followUpId}/cancel:
+    post:
+      operationId: cancelProjectFollowUp
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Follow-up identifier.
+        in: path
+        name: followUpId
+        required: true
+        schema:
+          description: Follow-up identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FollowUpResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Cancel one of a project's open orchestrator follow-ups for the user
+        (V2)
+      tags:
+      - projects
   /api/v1/projects/{id}/identity:
     patch:
       operationId: setOrchestratorIdentity
@@ -33287,6 +33392,10 @@ components:
         createdAt:
           format: date-time
           type: string
+        createdTurnId:
+          description: The orchestrator chat turn whose reply set it up. Empty when
+            it was set outside a turn or before the daemon recorded it.
+          type: string
         dueAt:
           format: date-time
           type:
@@ -33310,6 +33419,10 @@ components:
           - unless_event_by
           type: string
         firedReportId:
+          type: string
+        firedTurnId:
+          description: The orchestrator chat turn its last firing was delivered into,
+            so that reply is the reminder the user asked for.
           type: string
         id:
           type: string

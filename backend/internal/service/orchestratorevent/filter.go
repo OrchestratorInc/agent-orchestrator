@@ -34,6 +34,7 @@ type FilterStore interface {
 	CloseOrchestratorFollowUp(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
 	CloseOrchestratorFollowUpAttempt(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
 	RearmOrchestratorFollowUp(ctx context.Context, id string, dueAt time.Time) (bool, error)
+	SetOrchestratorFollowUpFiredTurn(ctx context.Context, id, turnID string) error
 	RecentDeliveredReport(ctx context.Context, id domain.SessionID, state domain.ReportState, since time.Time) (domain.ReportRecord, bool, error)
 	HoldRepeatReport(ctx context.Context, report domain.ReportRecord, repeats int64, replaced []string, reason string, availableAt, at time.Time) (bool, error)
 	ListReportsBySession(ctx context.Context, id domain.SessionID) ([]domain.ReportRecord, error)
@@ -181,9 +182,11 @@ func (f *Filter) DueEvents(ctx context.Context, projectID domain.ProjectID, at t
 			why = "Watch " + fu.ID + " on " + f.plainName(ctx, fu.TargetSessionID) + " timed out."
 		}
 		id := fu.ID
-		out = append(out, reportsvc.DueEvent{Key: "follow_up:" + id, Text: text, Why: why, Commit: func(ctx context.Context) error {
-			_, err := f.store.CloseOrchestratorFollowUp(ctx, id, status, f.now().UTC())
-			return err
+		out = append(out, reportsvc.DueEvent{Key: "follow_up:" + id, Text: text, Why: why, Commit: func(ctx context.Context, turnID string) error {
+			if _, err := f.store.CloseOrchestratorFollowUp(ctx, id, status, f.now().UTC()); err != nil {
+				return err
+			}
+			return f.store.SetOrchestratorFollowUpFiredTurn(ctx, id, turnID)
 		}})
 	}
 	return out, nil
@@ -219,14 +222,18 @@ func (f *Filter) userDueEvent(fu domain.OrchestratorFollowUp, at time.Time) repo
 	}
 	id, rearm := fu.ID, fu.FireMode == domain.FollowUpUnlessEventBy
 	interval := UserFollowUpInterval(fu)
-	return reportsvc.DueEvent{Key: "follow_up:" + id + fmt.Sprintf(":%d", fu.Attempts), Text: text, Why: why, Commit: func(ctx context.Context) error {
+	return reportsvc.DueEvent{Key: "follow_up:" + id + fmt.Sprintf(":%d", fu.Attempts), Text: text, Why: why, Commit: func(ctx context.Context, turnID string) error {
 		now := f.now().UTC()
+		var err error
 		if rearm {
-			_, err := f.store.RearmOrchestratorFollowUp(ctx, id, now.Add(interval))
+			_, err = f.store.RearmOrchestratorFollowUp(ctx, id, now.Add(interval))
+		} else {
+			_, err = f.store.CloseOrchestratorFollowUpAttempt(ctx, id, domain.FollowUpFired, now)
+		}
+		if err != nil {
 			return err
 		}
-		_, err := f.store.CloseOrchestratorFollowUpAttempt(ctx, id, domain.FollowUpFired, now)
-		return err
+		return f.store.SetOrchestratorFollowUpFiredTurn(ctx, id, turnID)
 	}}
 }
 

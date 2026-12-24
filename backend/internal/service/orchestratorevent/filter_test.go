@@ -487,6 +487,34 @@ func TestEventsWakeWithRideAlongReports(t *testing.T) {
 	}
 }
 
+func TestFollowUpRemembersTheTurnsThatSetAndFiredIt(t *testing.T) {
+	f := newFlow(t)
+	orchestrator := f.orchestratorID()
+	if _, err := f.store.CreateConversation(f.ctx, "conv_o", domain.ConversationScopeProject, "proj", orchestrator, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.AdoptProviderTurn(f.ctx, "conv_o", orchestrator, "gen", "turn-setup", "p1", f.now); err != nil {
+		t.Fatal(err)
+	}
+	svc := f.followUps()
+	timer, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: orchestrator, Delay: time.Minute, User: true, Instruction: "remind me about the release"})
+	if err != nil || timer.CreatedTurnID != "turn-setup" {
+		t.Fatalf("created = %+v, %v; want the running turn", timer, err)
+	}
+	f.now = f.now.Add(2 * time.Minute)
+	if err := f.filter.Handle(f.ctx, domain.FollowUpDueEvent(timer, f.now)); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := svc.ListProject(f.ctx, "proj")
+	if err != nil || len(listed) != 1 || listed[0].Status != domain.FollowUpFired || listed[0].FiredTurnID != "turn-"+strconv.Itoa(len(f.delivery.sent)) {
+		t.Fatalf("listed = %+v, %v; want it fired into the delivered turn", listed, err)
+	}
+	f.now = f.now.Add(FiredFollowUpShown + time.Hour)
+	if listed, err := svc.ListProject(f.ctx, "proj"); err != nil || len(listed) != 0 {
+		t.Fatalf("listed long after = %+v, %v", listed, err)
+	}
+}
+
 func TestFollowUpsBelongToV2Orchestrators(t *testing.T) {
 	f := newFlow(t)
 	recs, err := f.store.ListSessions(f.ctx, "proj")

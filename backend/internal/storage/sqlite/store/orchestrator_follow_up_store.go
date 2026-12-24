@@ -68,6 +68,16 @@ func (s *Store) CreateOrchestratorFollowUp(ctx context.Context, f domain.Orchest
 	return followUpFromGen(row), nil
 }
 
+// SetOrchestratorFollowUpFiredTurn records the orchestrator chat turn a follow-up's firing was delivered into.
+func (s *Store) SetOrchestratorFollowUpFiredTurn(ctx context.Context, id, turnID string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetOrchestratorFollowUpFiredTurn(ctx, gen.SetOrchestratorFollowUpFiredTurnParams{FiredTurnID: turnID, ID: id}); err != nil {
+		return errors.Errorf("record fired turn of follow-up %s: %w", id, err)
+	}
+	return nil
+}
+
 // GetOrchestratorFollowUp returns one follow-up.
 func (s *Store) GetOrchestratorFollowUp(ctx context.Context, id string) (domain.OrchestratorFollowUp, bool, error) {
 	row, err := s.qr.GetOrchestratorFollowUp(ctx, id)
@@ -188,6 +198,7 @@ func followUpFromGen(r gen.OrchestratorFollowUp) domain.OrchestratorFollowUp {
 		TargetKind: domain.FollowUpTargetKind(r.TargetKind), MatchEvent: domain.FollowUpEvent(r.MatchEvent),
 		FireMode: domain.FollowUpFireMode(r.FireMode), RelatedRef: r.RelatedRef,
 		Attempts: int(r.Attempts), MaxAttempts: int(r.MaxAttempts), PRSeen: r.PRSeen, Outcome: r.Outcome,
+		CreatedTurnID: r.CreatedTurnID, FiredTurnID: r.FiredTurnID,
 	}
 }
 
