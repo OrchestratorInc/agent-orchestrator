@@ -14,6 +14,7 @@ it("restores the view choices after a renderer restart", async () => {
 	const { useSidebarViewStore } = await import("./sidebar-view-store");
 	useSidebarViewStore.getState().setSessionsOpen(false);
 	useSidebarViewStore.getState().setWorkersExpanded("atlas", true);
+	useSidebarViewStore.getState().setWorkersExpanded("nova", false);
 	useSidebarViewStore.getState().setDensity("detailed");
 	useSidebarViewStore.getState().setOrchestratorDensity("compact");
 	useSidebarViewStore.getState().setOrchestratorSort("name");
@@ -21,7 +22,9 @@ it("restores the view choices after a renderer restart", async () => {
 	vi.resetModules();
 	const restarted = (await import("./sidebar-view-store")).useSidebarViewStore.getState();
 	expect(restarted.sessionsOpen).toBe(false);
-	expect(restarted.expandedBots.has("atlas")).toBe(true);
+	expect(restarted.expandedBots.get("atlas")).toBe(true);
+	expect(restarted.expandedBots.get("nova")).toBe(false);
+	expect(restarted.expandedBots.has("iris")).toBe(false);
 	expect(restarted.density).toBe("detailed");
 	expect(restarted.orchestratorDensity).toBe("compact");
 	expect(restarted.orchestratorSort).toBe("name");

@@ -48,6 +48,17 @@ function readStringSet(key: string): string[] {
 	return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : [];
 }
 
+function readExpandedBots() {
+	const saved = read(EXPANDED_BOTS_KEY);
+	const expanded = new Map<string, boolean>();
+	if (saved && typeof saved === "object" && !Array.isArray(saved)) {
+		for (const [key, value] of Object.entries(saved)) {
+			if (typeof value === "boolean") expanded.set(key, value);
+		}
+	}
+	return expanded;
+}
+
 function readNumberRecord(key: string): Record<string, number> {
 	const saved = read(key);
 	if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
@@ -102,7 +113,7 @@ export function recentOrchestratorProjectIds(
 }
 
 type SidebarViewState = {
-	expandedBots: ReadonlySet<string>;
+	expandedBots: ReadonlyMap<string, boolean>;
 	setWorkersExpanded: (key: string, expanded: boolean) => void;
 	sessionsOpen: boolean;
 	setSessionsOpen: (open: boolean) => void;
@@ -151,13 +162,11 @@ function readHeight(key: string): number | null {
  * under ~/.ao).
  */
 export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
-	expandedBots: new Set(readStringSet(EXPANDED_BOTS_KEY)),
+	expandedBots: readExpandedBots(),
 	setWorkersExpanded: (key, expanded) => {
-		if (get().expandedBots.has(key) === expanded) return;
-		const expandedBots = new Set(get().expandedBots);
-		if (expanded) expandedBots.add(key);
-		else expandedBots.delete(key);
-		write(EXPANDED_BOTS_KEY, [...expandedBots]);
+		if (get().expandedBots.get(key) === expanded) return;
+		const expandedBots = new Map(get().expandedBots).set(key, expanded);
+		write(EXPANDED_BOTS_KEY, Object.fromEntries(expandedBots));
 		set({ expandedBots });
 	},
 	sessionsOpen: read(SESSIONS_OPEN_KEY) !== false,

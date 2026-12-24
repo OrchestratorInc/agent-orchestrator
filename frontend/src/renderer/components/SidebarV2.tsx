@@ -786,18 +786,21 @@ export const SidebarV2 = memo(function SidebarV2({
 	const setWorkersExpanded = useSidebarViewStore((state) => state.setWorkersExpanded);
 	const sessionsOpen = useSidebarViewStore((state) => state.sessionsOpen);
 	const setSessionsOpen = useSidebarViewStore((state) => state.setSessionsOpen);
-	const toggleWorkers = useLatestCallback((key: string) => setWorkersExpanded(key, !expandedBots.has(key)));
+	const toggleWorkers = useLatestCallback((key: string) => setWorkersExpanded(key, !expandedBots.get(key)));
 	const lastSelection = useRef(activeListKey);
 	useEffect(() => {
-		if (lastSelection.current === activeListKey) return;
+		const changed = lastSelection.current !== activeListKey;
 		if (activeListKey) {
 			const owner = nestedOwners.get(activeListKey);
-			if (owner) setWorkersExpanded(owner, true);
-			else if (listEntries.some((entry) => entry.key === activeListKey)) setSessionsOpen(true);
-			else return;
+			if (owner) {
+				if (changed || !expandedBots.has(owner)) setWorkersExpanded(owner, true);
+			} else if (changed) {
+				if (!listEntries.some((entry) => entry.key === activeListKey)) return;
+				setSessionsOpen(true);
+			}
 		}
 		lastSelection.current = activeListKey;
-	}, [activeListKey, nestedOwners, listEntries, setWorkersExpanded, setSessionsOpen]);
+	}, [activeListKey, expandedBots, nestedOwners, listEntries, setWorkersExpanded, setSessionsOpen]);
 	useEffect(() => {
 		const visible: string[] = [];
 		const all: string[] = [];
@@ -805,7 +808,7 @@ export const SidebarV2 = memo(function SidebarV2({
 			const key = sessionUiKey(project.id, project.hostId);
 			for (const worker of workersByProject.get(key) ?? []) {
 				all.push(worker.key);
-				if (expandedBots.has(key)) visible.push(worker.key);
+				if (expandedBots.get(key)) visible.push(worker.key);
 			}
 		}
 		const sessions = listEntries.map((entry) => entry.key);
@@ -1508,7 +1511,7 @@ function OrchestratorsSection({
 	activeSessionId,
 	onOpenSettings,
 }: {
-	expandedBots: ReadonlySet<string>;
+	expandedBots: ReadonlyMap<string, boolean>;
 	toggleWorkers: (key: string) => void;
 	workersByProject: Map<string, SidebarListEntry[]>;
 	onOpenEntry: (entry: SidebarListEntry) => void;
@@ -1645,7 +1648,7 @@ function OrchestratorsSection({
 								return (
 									<SortableOrchestratorListRow
 										detailed={detailed}
-										expanded={expandedBots.has(key)}
+										expanded={expandedBots.get(key) === true}
 										toggleWorkers={toggleWorkers}
 										workers={workersByProject.get(key)}
 										onOpenEntry={onOpenEntry}
