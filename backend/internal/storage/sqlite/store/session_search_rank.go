@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"math"
 	"strings"
@@ -19,9 +20,19 @@ const sessionLastUsedSQL = `MAX(COALESCE(s.latest_interaction_at, s.latest_user_
 const sessionLastUsedMillisSQL = `CAST(COALESCE(strftime('%s', substr(` + sessionLastUsedSQL + `, 1, 19)), '0') AS INTEGER) * 1000`
 
 // searchSessions ranks every matching session and returns one page of them,
-// each shown at its best-matching message.
+// each shown at its best-matching message. One read transaction keeps the text
+// it returns the text it ranked while the indexer writes.
 func (s *Store) searchSessions(ctx context.Context, params domain.SessionSearchParams) ([]domain.SessionSearchHit, error) {
-	ranked, err := s.rankedSessions(ctx, params)
+	facts, err := s.sessionSearchFacts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := s.searchReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, errors.Errorf("begin session search: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	ranked, err := rankedSessions(ctx, tx, params, facts)
 	if err != nil {
 		return nil, err
 	}
@@ -34,15 +45,14 @@ func (s *Store) searchSessions(ctx context.Context, params domain.SessionSearchP
 	for _, session := range page {
 		ids = append(ids, session.Shown.DocID)
 	}
-	documents, err := s.sessionSearchHitsByID(ctx, ids, params)
+	documents, err := sessionSearchHitsByID(ctx, tx, ids, params)
 	if err != nil {
 		return nil, err
 	}
 	hits := make([]domain.SessionSearchHit, 0, len(page))
 	for _, session := range page {
 		hit, found := documents[session.Shown.DocID]
-		// A reindex between the two reads can give the id to another session.
-		if !found || hit.SessionID != session.SessionID {
+		if !found {
 			continue
 		}
 		hit.Rank = -session.Score
@@ -53,12 +63,12 @@ func (s *Store) searchSessions(ctx context.Context, params domain.SessionSearchP
 	return hits, nil
 }
 
-func (s *Store) sessionSearchHitsByID(ctx context.Context, ids []int64, params domain.SessionSearchParams) (map[int64]domain.SessionSearchHit, error) {
+func sessionSearchHitsByID(ctx context.Context, tx *sql.Tx, ids []int64, params domain.SessionSearchParams) (map[int64]domain.SessionSearchHit, error) {
 	encoded, err := json.Marshal(ids)
 	if err != nil {
 		return nil, errors.Errorf("encode document ids: %w", err)
 	}
-	rows, err := s.searchReader().QueryContext(ctx, `
+	rows, err := tx.QueryContext(ctx, `
 SELECT d.id, `+sessionSearchHitColumnsSQL+`, d.seq, COALESCE(t.title, ''), d.created_at,
        CASE WHEN ? THEN NULL ELSE t.body END, COALESCE(rv.id, '')
 FROM session_search_docs d`+sessionSearchHitJoinsSQL+`
@@ -90,17 +100,13 @@ WHERE d.id IN (SELECT value FROM json_each(?))`, params.SkipSnippets, string(enc
 	return hits, nil
 }
 
-func (s *Store) rankedSessions(ctx context.Context, params domain.SessionSearchParams) ([]domain.SessionSearchEvidence, error) {
+func rankedSessions(ctx context.Context, tx *sql.Tx, params domain.SessionSearchParams, facts map[string]sessionSearchFact) ([]domain.SessionSearchEvidence, error) {
 	terms := sessionSearchRankTerms(params)
-	ranked, err := s.sessionSearchEvidence(ctx, params, terms)
+	ranked, err := sessionSearchEvidence(ctx, tx, params, terms)
 	if err != nil {
 		return nil, err
 	}
-	facts, err := s.sessionSearchFacts(ctx)
-	if err != nil {
-		return nil, err
-	}
-	documents, average, err := s.sessionSearchDocumentCounts(ctx)
+	documents, average, err := sessionSearchDocumentCounts(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +140,7 @@ const sessionSearchMaskTerms = 31
 // documents hold each term. Every term, and every word as typed, is one bit.
 // d.id is the document MIN(docs.raw) came from: SQLite takes bare columns from
 // the row holding the minimum.
-func (s *Store) sessionSearchEvidence(ctx context.Context, params domain.SessionSearchParams, terms []domain.SessionSearchRankTerm) ([]domain.SessionSearchEvidence, error) {
+func sessionSearchEvidence(ctx context.Context, tx *sql.Tx, params domain.SessionSearchParams, terms []domain.SessionSearchRankTerm) ([]domain.SessionSearchEvidence, error) {
 	scope := ""
 	for _, term := range terms {
 		if term.Required && len(terms) > 1 {
@@ -163,7 +169,7 @@ func (s *Store) sessionSearchEvidence(ctx context.Context, params domain.Session
 		args = append(args, params.MatchQuery)
 	}
 	args = append(args, sessionSearchFilterArgs(params)...)
-	rows, err := s.searchReader().QueryContext(ctx, `
+	rows, err := tx.QueryContext(ctx, `
 WITH hits AS MATERIALIZED (`+strings.Join(selects, " UNION ALL ")+`),
 docs AS (SELECT id, SUM(bit) AS mask, SUM(raw) AS raw FROM hits GROUP BY id)
 SELECT d.session_id, d.kind, docs.mask, d.message_id <> '', d.source_key LIKE 'review:%', COUNT(*), MIN(docs.raw), d.id
@@ -289,8 +295,8 @@ func (s *Store) SessionSearchGivenNames(ctx context.Context) ([]string, error) {
 	return names, nil
 }
 
-func (s *Store) sessionSearchDocumentCounts(ctx context.Context) (map[string]float64, float64, error) {
-	rows, err := s.searchReader().QueryContext(ctx, `
+func sessionSearchDocumentCounts(ctx context.Context, tx *sql.Tx) (map[string]float64, float64, error) {
+	rows, err := tx.QueryContext(ctx, `
 SELECT session_id, SUM(doc_count) FROM session_search_sources GROUP BY session_id HAVING SUM(doc_count) > 0`)
 	if err != nil {
 		return nil, 0, errors.Errorf("count documents per session: %w", err)
