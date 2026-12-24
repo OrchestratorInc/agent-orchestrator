@@ -578,7 +578,8 @@ function Composer({
 				// Text typed before the read finished wins, and so does its caret.
 				if (!latestText.current) {
 					setCursor(undefined);
-					if (!sending) pickedReferences.current = [...(draft.references ?? []), ...pickedReferences.current];
+					if (sending) sentReferences.current = draft.references ?? [];
+					else pickedReferences.current = [...(draft.references ?? []), ...pickedReferences.current];
 				}
 				setText((current) => current || text);
 				setQuotes((current) => [...draft.quotes.filter((quote) => !current.some((item) => item.id === quote.id)), ...current]);

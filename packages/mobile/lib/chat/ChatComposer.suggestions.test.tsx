@@ -304,3 +304,24 @@ it("still mentions an orchestrator beside a picked session of the same name", as
 	await send();
 	expect(vi.mocked(p.onSend).mock.calls[0]![0]).toBe("@Bo look at [Bo](ao://sessions/web/web-3)");
 });
+
+it("links a picked session again when its send is discarded in a chat left and reopened meanwhile", async () => {
+	const session = { href: "ao://sessions/web/web-3", title: "Login page" };
+	const picked = { kind: "session" as const, token: "@Login page", ...session };
+	const p = { ...props(), machine: "machine", onReferences: () => ({ sessions: [session], pullRequests: [] }) } as ComponentProps<typeof ChatComposer>;
+	let fail!: (cause: unknown) => void;
+	vi.mocked(p.onSend).mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	await type("ask @");
+	await pick("Sessions");
+	await pick("Login page");
+	await act(async () => { void renderer.root.findByProps({ accessibilityLabel: "Send message" }).props.onPress(); });
+	act(() => renderer.unmount());
+	storage.getItem.mockResolvedValueOnce(encodeResponseDraft("ask @Login page ", [], [picked]));
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	expect(renderer.root.findByType(TextInput).props.value).toBe("");
+	await act(async () => { fail(Object.assign(new Error("offline"), { deliveryUncertain: true })); });
+	await act(async () => renderer.update(<ChatComposer {...p} discardedSend={{ id: "send-id", text: "ask @Login page" }} />));
+	await send();
+	expect(vi.mocked(p.onSend).mock.calls[1]![0]).toBe("ask [Login page](ao://sessions/web/web-3)");
+});
