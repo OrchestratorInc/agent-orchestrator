@@ -21,7 +21,7 @@ import { haptics } from "../lib/haptics";
 import { autoSpawnHostId, connectedSpawnHosts, selectSpawnHost, spawnHostNeedsRetry, spawnHostRequestIsCurrent } from "../lib/hostRoute";
 import { rememberLastProject, useLastProject } from "../lib/lastProject";
 import { ALL_PROJECTS, STANDALONE_PROJECT, resolveSpawnProject } from "../lib/projectFilter";
-import { availableSpawnModel, claudeAliasModel, defaultEffortModel, defaultRowModelToSend, menuModelName, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelLabel, spawnModelSourceChanged, variantEffortModel } from "../lib/spawnModel";
+import { availableSpawnModel, claudeAliasModel, defaultEffortModel, defaultRowModelToSend, menuModelName, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelLabel, spawnModelSourceChanged, variantEffortModel, wholeMenuModels } from "../lib/spawnModel";
 import { appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
 import { handOnShare, onShareHanded, takeHandedShare, type IncomingShare } from "../lib/incomingShare";
 import { holdNewTaskPage } from "../lib/shareLink";
@@ -666,7 +666,7 @@ function SpawnPage() {
 	const agentMenuModels = useMemo(() => Object.fromEntries(agents.filter((agent) => agent.selectable).map((agent) => [
 		agent.id,
 		{
-			...menuModels(agent.id === harness ? currentModels : agentModelLists[agent.id] ?? [], agent.id === harness ? modelSelection : "__auto__", Number.POSITIVE_INFINITY, agent.id),
+			...wholeMenuModels(agent.id === harness ? currentModels : agentModelLists[agent.id] ?? [], agent.id === harness ? modelSelection : "__auto__", agent.id),
 			...(agent.id === harness && harnessTakesCustom ? { allowCustom: true } : {}),
 		},
 	])), [agentModelLists, agents, currentModels, harness, harnessTakesCustom, modelSelection]);
