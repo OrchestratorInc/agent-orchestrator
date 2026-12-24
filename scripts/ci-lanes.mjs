@@ -17,7 +17,7 @@ export const LANES = {
   // The app copies the desktop's harness marks; its parity tests read them, the daemon's harness list and its base page style.
   mobile: [/^packages\/(mobile|shared)\//, /^frontend\/src\/renderer\/(assets\/agents\/|components\/AgentAvatar\.tsx$)/, /^backend\/internal\/(domain\/harness|renderpage\/renderpage)\.go$/],
   'mac-native': [/^frontend\/native\//, /^frontend\/scripts\/build-(mac|update|wake|dictation)/, /^frontend\/assets\/(icon\.icns$|dmg\/)/],
-  config: [/^\.github\//, /^scripts\//, /^integrations\/grok-bot\//],
+  config: [/^\.github\//, /^scripts\//, /^test\/credential-vault\//, /^integrations\/grok-bot\//],
 };
 
 export const FRONTEND_WORKFLOW_LANES = ['frontend', 'docs', 'boundary', 'cloud', 'product-ui', 'mac-native'];
