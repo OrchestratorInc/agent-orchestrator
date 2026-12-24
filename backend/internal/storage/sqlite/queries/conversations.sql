@@ -797,6 +797,11 @@ UPDATE conversation_turns
 SET failure_code = 'start_unconfirmed'
 WHERE id = ? AND state IN ('queued', 'running');
 
+-- name: MarkFailedConversationTurnNeverSent :exec
+UPDATE conversation_turns
+SET failure_code = 'never_sent'
+WHERE id = ? AND state = 'failed' AND failure_code = '' AND provider_turn_id = '';
+
 -- name: ConfirmConversationTurnStart :exec
 UPDATE conversation_turns
 SET failure_code = ''

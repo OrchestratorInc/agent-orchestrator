@@ -503,6 +503,46 @@ func TestReportDeliverySendsAWakeAgainWhenItsQueueEndedWithoutTheUser(t *testing
 	}
 }
 
+func TestReportDeliverySendsAWakeAgainWhenTheAgentCouldNotBeStarted(t *testing.T) {
+	d := newRewordedDelivery(t)
+	d.chat.SetWakeCallback(func(context.Context, domain.SessionID) error { return errors.New("agent not installed") })
+	d.report("R1", domain.ReportNeedsInput, "")
+	d.loseFirstAcknowledgement(d.runDue)
+	for deadline := time.Now().Add(5 * time.Second); d.turns(1)[0].State != domain.TurnStateFailed; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the queued wake was not failed")
+		}
+	}
+	d.chat.SetWakeCallback(func(ctx context.Context, _ domain.SessionID) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	if err := d.runDue(); err != nil {
+		t.Fatalf("redelivery = %v", err)
+	}
+	d.wantDelivered("R1", d.turns(2)[1].ID)
+}
+
+func TestReportDeliveryStopsSendingAWakeThatNeverGoesOut(t *testing.T) {
+	d := newRewordedDelivery(t)
+	d.report("R1", domain.ReportNeedsInput, "")
+	for range maxUnsentWakes {
+		d.acks.lost = false
+		if err := d.runDue(); err == nil {
+			t.Fatal("the acknowledgement was not lost")
+		}
+		d.endQueue("daemon died")
+		d.restart()
+	}
+	if err := d.runDue(); !errors.Is(err, reportsvc.ErrDeliveryUnclear) {
+		t.Fatalf("last delivery = %v, want it given up", err)
+	}
+	d.turns(maxUnsentWakes)
+	if got := d.get("R1"); got.DeliveryState != domain.ReportFailed {
+		t.Fatalf("R1 = %s, want failed", got.DeliveryState)
+	}
+}
+
 func TestReportDeliveryAnUnclearUnpauseWakeDoesNotHoldTheProject(t *testing.T) {
 	d := newRewordedDelivery(t)
 	tick := func() error { return d.health.Tick(d.ctx) }

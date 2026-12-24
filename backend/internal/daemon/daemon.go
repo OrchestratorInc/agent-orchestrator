@@ -2355,7 +2355,10 @@ type reportSemanticDelivery struct {
 	}
 }
 
-var errWakeNeverSent = errors.New("the wake's queue ended before it was sent")
+var errWakeNeverSent = errors.New("the wake ended before it was sent")
+
+// maxUnsentWakes bounds how many turns one wake may use up, so an agent that never takes it cannot keep AO sending.
+const maxUnsentWakes = 5
 
 // wakeOutcome says why a recorded wake did not reach the agent; nil means it did or will.
 func wakeOutcome(turn domain.ConversationTurn) error {
@@ -2390,7 +2393,7 @@ func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID,
 	}
 	turnID, err := d.sessions.SendSemantic(ctx, id, message, idempotencyKey)
 	// The chat answers a retried wake with its first turn, or refuses its new text, whatever became of that turn.
-	for d.chat != nil && d.wentToChat(ctx, id, turnID, err) {
+	for unsent := 1; d.chat != nil && d.wentToChat(ctx, id, turnID, err); unsent++ {
 		turn, found, lookupErr := d.chat.TurnByClientMessageID(ctx, id, idempotencyKey)
 		if lookupErr != nil {
 			err = errors.Join(err, lookupErr)
@@ -2404,6 +2407,9 @@ func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID,
 		}
 		if !errors.Is(outcome, errWakeNeverSent) || (err != nil && !errors.Is(err, domain.ErrClientMessageConflict)) {
 			return "", errors.Errorf("turn %s: %w", turn.State, errors.Join(outcome, err))
+		}
+		if unsent == maxUnsentWakes {
+			return "", errors.Errorf("given up after %d unsent turns: %w", unsent, reportsvc.ErrDeliveryUnclear)
 		}
 		// Each unsent turn names the next key, so every later retry finds the same turns.
 		idempotencyKey = "delivery:" + uuid.NewSHA1(uuid.NameSpaceOID, []byte(idempotencyKey+turn.ID)).String()

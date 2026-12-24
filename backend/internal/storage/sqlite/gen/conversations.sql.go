@@ -2267,6 +2267,17 @@ func (q *Queries) MarkConversationTurnsRolledBack(ctx context.Context, arg MarkC
 	return result.RowsAffected()
 }
 
+const markFailedConversationTurnNeverSent = `-- name: MarkFailedConversationTurnNeverSent :exec
+UPDATE conversation_turns
+SET failure_code = 'never_sent'
+WHERE id = ? AND state = 'failed' AND failure_code = '' AND provider_turn_id = ''
+`
+
+func (q *Queries) MarkFailedConversationTurnNeverSent(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, markFailedConversationTurnNeverSent, id)
+	return err
+}
+
 const markQueuedConversationBatchStarted = `-- name: MarkQueuedConversationBatchStarted :exec
 UPDATE conversation_turns
 SET started_at = COALESCE(started_at, ?1)

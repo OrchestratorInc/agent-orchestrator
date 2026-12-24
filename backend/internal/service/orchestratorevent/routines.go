@@ -230,7 +230,7 @@ func (h *HealthLoop) runRoutines(ctx context.Context, t *tickState) error {
 			routines[i] = d.due
 		}
 		result := domain.RoutineRunWoke
-		if err := h.handle(ctx, domain.ScheduledTickEvent(projectID, routines, t.now)); err != nil {
+		if err := h.send(ctx, domain.ScheduledTickEvent(projectID, routines, t.now)); err != nil {
 			errs = append(errs, errors.Errorf("project %s routines: %w", projectID, err))
 			result = domain.RoutineRunFailed
 		}

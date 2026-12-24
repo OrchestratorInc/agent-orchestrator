@@ -143,7 +143,7 @@ func (h *HealthLoop) checkRoutineWorker(ctx context.Context, rec domain.SessionR
 		event := domain.RoutineWorkerEvent(rec.ProjectID, domain.RoutineWorkerPayload{
 			SessionID: rec.ID, Name: rec.DisplayName, Reason: domain.RoutineWorkerTimedOut, Since: rec.CreatedAt,
 		}, t.now)
-		if err := h.handle(ctx, event); err != nil {
+		if err := h.send(ctx, event); err != nil {
 			return err
 		}
 		return h.workers.Stop(ctx, rec.ID)
@@ -151,7 +151,7 @@ func (h *HealthLoop) checkRoutineWorker(ctx context.Context, rec domain.SessionR
 		event := domain.RoutineWorkerEvent(rec.ProjectID, domain.RoutineWorkerPayload{
 			SessionID: rec.ID, Name: rec.DisplayName, Reason: domain.RoutineWorkerWaiting, Since: rec.Activity.LastActivityAt,
 		}, t.now)
-		if err := h.handle(ctx, event); err != nil {
+		if err := h.send(ctx, event); err != nil {
 			return err
 		}
 		h.told[rec.ID] = rec.Activity.LastActivityAt

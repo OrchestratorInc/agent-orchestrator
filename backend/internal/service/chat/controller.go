@@ -86,6 +86,7 @@ type Store interface {
 	RecordProviderInput(ctx context.Context, turnID, text string) error
 	BindTurnToProvider(ctx context.Context, turnID, providerTurnID string, now time.Time) error
 	SetTurnStartUnconfirmed(ctx context.Context, turnID string) error
+	MarkFailedTurnNeverSent(ctx context.Context, turnID string) error
 	ConfirmTurnStart(ctx context.Context, conversationID, providerTurnID string) error
 	SettleTurn(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, errMessage string, now time.Time) error
 	SettleTurnWithFailureCode(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, errMessage string, failureCode domain.ConversationFailureCode, usageLimitResetsAt time.Time, now time.Time) error
@@ -2537,6 +2538,14 @@ func (c *Controller) dispatch(
 		}
 		if settleErr != nil {
 			c.log.Error("failed to settle turn after send error", "error", settleErr)
+		}
+		if hasDeferredStart {
+			// Such a send only prepares the turn; the prompt had not gone out yet.
+			for _, id := range append([]string{turnID}, followers...) {
+				if err := c.store.MarkFailedTurnNeverSent(context.WithoutCancel(ctx), id); err != nil {
+					c.log.Error("failed to record an unsent turn", "error", err)
+				}
+			}
 		}
 		return domain.ConversationTurn{
 			ID:                 turnID,

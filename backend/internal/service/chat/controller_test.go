@@ -3921,6 +3921,27 @@ func TestDeferredDriverStartsOnlyAfterProviderTurnIDIsDurable(t *testing.T) {
 	}
 }
 
+func TestRefusedSendIsRecordedAsNotSentOnlyWhenItsPromptStartsLater(t *testing.T) {
+	for _, deferred := range []bool{true, false} {
+		t.Run(fmt.Sprintf("deferred %v", deferred), func(t *testing.T) {
+			fake := newFakeConversation()
+			fake.sendErr = errors.New("model not offered")
+			var conv ports.ChatConversation = fake
+			if deferred {
+				conv = &deferredConversation{fakeConversation: fake, start: func(string) error { return nil }}
+			}
+			h := newHarnessWithConversation(t, conv)
+			if _, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{Text: "report", ClientMessageID: "wake"}); err == nil {
+				t.Fatal("a refused send was not reported")
+			}
+			turn, _, err := h.svc.TurnByClientMessageID(context.Background(), testSession, "wake")
+			if err != nil || turn.State != domain.TurnStateFailed || (turn.QueueEnd == domain.ConversationQueueEndNeverSent) != deferred {
+				t.Fatalf("turn = %+v, err = %v", turn, err)
+			}
+		})
+	}
+}
+
 func TestDeferredTurnThatNeverStartedIsRecordedAsNotSent(t *testing.T) {
 	h := newHarnessWithConversation(t, &deferredConversation{
 		fakeConversation: newFakeConversation(), start: func(string) error { return errors.New("conversation closed") },

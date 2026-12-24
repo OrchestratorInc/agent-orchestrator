@@ -1898,6 +1898,16 @@ func (s *Store) SetTurnStartUnconfirmed(ctx context.Context, turnID string) erro
 	return nil
 }
 
+// MarkFailedTurnNeverSent records that a failed turn certainly did not reach the provider.
+func (s *Store) MarkFailedTurnNeverSent(ctx context.Context, turnID string) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	if err := q.MarkFailedConversationTurnNeverSent(ctx, turnID); err != nil {
+		return errors.Errorf("record turn %s as never sent: %w", turnID, err)
+	}
+	return nil
+}
+
 // ConfirmTurnStart records that a running turn's prompt went out.
 func (s *Store) ConfirmTurnStart(ctx context.Context, conversationID, providerTurnID string) error {
 	q, unlock := s.conversationWriter(ctx)
