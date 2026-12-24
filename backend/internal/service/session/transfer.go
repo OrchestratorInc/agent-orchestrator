@@ -180,27 +180,20 @@ func (s *Service) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		unlock = s.lockOrchestratorProject(projectID)
 	}
 	prompt := transferResumeNote(t, orchestrator)
-	arriving := t
-	arriving.Parent = nil
 	if s.moveParents != nil && t.Kind != domain.KindOrchestrator {
 		kept, err := s.moveParents.OrchestratorOf(ctx, projectID, t.Parent)
 		if err != nil {
 			return domain.Session{}, false, nil, transferError(errors.Join(sessionmanager.ErrTransferUnconfirmed, err))
 		}
 		if kept != nil {
-			arriving.Parent = t.Parent
-			prompt = workerResumeNote(t, fmt.Sprintf("You still report to the orchestrator %s, which runs %s; `ao report` and `ao send` reach it from here.", kept.ID, kept.Where()))
+			prompt = workerResumeNote(t, stillReportsTo(kept))
+			t.HandoffNote = strings.TrimSpace(t.HandoffNote + "\n\n" + stillReportsTo(kept))
 		}
 	}
-	rec, err := tc.ReceiveTransfer(ctx, projectID, arriving, prompt)
+	rec, err := tc.ReceiveTransfer(ctx, projectID, t, prompt)
 	unlock()
 	if err != nil {
 		return domain.Session{}, false, nil, transferError(err)
-	}
-	if s.moveParents != nil {
-		if err := s.moveParents.MovedHere(ctx, rec.ID, t.Parent); err != nil {
-			return domain.Session{}, false, nil, transferError(errors.Join(sessionmanager.ErrTransferUnconfirmed, err))
-		}
 	}
 	var effects []sessionmanager.ReceiveEffect
 	if t.Mode == domain.SessionModeChat && t.Native != nil {
@@ -231,6 +224,10 @@ func (s *Service) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		return domain.Session{}, false, nil, transferError(errors.Join(sessionmanager.ErrTransferUnconfirmed, err))
 	}
 	return sess, resumed, warnings, nil
+}
+
+func stillReportsTo(orchestrator *domain.RemoteSession) string {
+	return fmt.Sprintf("You still report to the orchestrator %s, which runs %s; `ao report` and `ao send` reach it from here.", orchestrator.ID, orchestrator.Where())
 }
 
 // transferResumeNote is the first turn of a resumed moved conversation.

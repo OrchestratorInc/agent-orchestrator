@@ -1040,7 +1040,8 @@ func TestSessionSendReachesTheSessionWithThisIdInAnotherPlace(t *testing.T) {
 		if !want {
 			continue
 		}
-		if body := daemon.last(t, "POST", "/api/v1/sessions/ao-1/send").body; !strings.Contains(body, `"place":"`+place+`"`) || !strings.Contains(body, `"senderSessionId":"ao-1"`) || !strings.Contains(text, `"placeName":"Studio"`) {
+		if body := daemon.last(t, "POST", "/api/v1/sessions/ao-1/send").body; !strings.Contains(body, `"place":"`+place+`"`) || !strings.Contains(body, `"senderSessionId":"ao-1"`) || !strings.Contains(text, `"placeName":"Studio"`) ||
+			!strings.Contains(text, `"state":"waiting for that computer, for up to 24 hours. It arrives once, or not at all if that session's agent is not running then."`) {
 			t.Errorf("place %q: body = %s, answer = %s", place, body, text)
 		}
 	}

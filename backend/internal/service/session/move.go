@@ -54,8 +54,7 @@ func (s *Service) SetMoveNoter(n MoveNoter) { s.moveNotes = n }
 // to another place does not change it.
 type MoveParents interface {
 	ParentForMove(ctx context.Context, id domain.SessionID) (*domain.SessionRef, error)
-	MovedHere(ctx context.Context, id domain.SessionID, parent *domain.SessionRef) error
-	MovedFromCloud(ctx context.Context, rec domain.SessionRecord, cloudSession string) error
+	ParentInCloud(ctx context.Context, project domain.ProjectID, cloudSession string) (*domain.SessionRef, error)
 	// OrchestratorOf is the orchestrator in another place that hears of parent's sessions, or nil.
 	OrchestratorOf(ctx context.Context, project domain.ProjectID, parent *domain.SessionRef) (*domain.RemoteSession, error)
 }
@@ -63,13 +62,22 @@ type MoveParents interface {
 // SetMoveParents wires what linked projects know into session moves.
 func (s *Service) SetMoveParents(p MoveParents) { s.moveParents = p }
 
-func (s *Service) keepParentFromCloud(ctx context.Context, rec domain.SessionRecord, cloudSession domain.SessionID) {
+// parentFromCloud is whom a session that comes from Cloud reports to there, and
+// the orchestrator in another place that this still is, or nil for each.
+func (s *Service) parentFromCloud(ctx context.Context, project domain.ProjectID, cloudSession domain.SessionID) (*domain.SessionRef, *domain.RemoteSession) {
 	if s.moveParents == nil {
-		return
+		return nil, nil
 	}
-	if err := s.moveParents.MovedFromCloud(ctx, rec, string(cloudSession)); err != nil {
-		s.moveLog().WarnContext(ctx, "move: keep who the session reports to", "session", rec.ID, "err", err)
+	parent, err := s.moveParents.ParentInCloud(ctx, project, string(cloudSession))
+	if err != nil {
+		s.moveLog().WarnContext(ctx, "move: read who the session reports to", "cloudSession", cloudSession, "err", err)
+		return nil, nil
 	}
+	orchestrator, err := s.moveParents.OrchestratorOf(ctx, project, parent)
+	if err != nil {
+		s.moveLog().WarnContext(ctx, "move: read the orchestrator the session reports to", "cloudSession", cloudSession, "err", err)
+	}
+	return parent, orchestrator
 }
 
 // MoveExportInput asks this machine to push a session for a move to AO Cloud.
@@ -376,7 +384,6 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 		return MoveImportOutcome{}, err
 	} else if found {
 		sess, err := s.toSession(ctx, rec)
-		s.keepParentFromCloud(ctx, rec, m.SourceSessionID)
 		// Only a placement recorded after the spawn counts: a crash or a failed
 		// write in between leaves the source's copy in place.
 		incomplete := carriesConversation(in) && (!rec.MoveConversationPlaced || conversationNotPlaced(in, sess))
@@ -425,9 +432,13 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 	if wipNotice != "" && !strings.Contains(prompt, m.Tip) {
 		prompt += "\n\n" + wipNotice
 	}
+	parent, orchestrator := s.parentFromCloud(ctx, in.ProjectID, m.SourceSessionID)
+	if orchestrator != nil {
+		prompt += "\n\n" + stillReportsTo(orchestrator)
+	}
 	cfg := ports.SpawnConfig{
 		ProjectID: in.ProjectID, IssueID: m.IssueID, ClientRequestID: in.MoveID, ClientRequestHash: hash,
-		Kind: domain.KindWorker, Harness: m.Harness, Branch: m.Branch, Prompt: prompt, MovedHere: true,
+		Kind: domain.KindWorker, Harness: m.Harness, Branch: m.Branch, Prompt: prompt, MovedHere: true, ReportsTo: parent,
 		AgentConfig:     domain.AgentConfig{Model: m.Model, Effort: m.Effort, Permissions: m.Permissions},
 		EffortOverride:  m.Effort != "",
 		RequestedMode:   m.Mode,
@@ -491,7 +502,6 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 		warnings = append(warnings, "The conversation could not be placed here, so the session starts from the handoff note.")
 		incomplete = true
 	}
-	s.keepParentFromCloud(ctx, sess.SessionRecord, m.SourceSessionID)
 	out := MoveImportOutcome{Session: sess, Warnings: warnings, ConversationIncomplete: incomplete}
 	// A replay reads this; without it the replay reports the conversation
 	// incomplete, which only keeps the source's copy. So a failed write needs no warning.

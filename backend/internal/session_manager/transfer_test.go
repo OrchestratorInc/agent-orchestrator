@@ -82,9 +82,8 @@ func TestArrivedWorkerIsAnnouncedToTheOrchestrator(t *testing.T) {
 		}
 	}
 
-	keeps := transfer
-	keeps.Parent = &domain.SessionRef{Place: "h_a", SessionID: "web-1"}
-	m.tellOrchestratorAboutArrival(context.Background(), domain.SessionRecord{ID: "web-10", ProjectID: "web"}, keeps)
+	m.SetLinkedProjects(&linkedWithLaptop{parents: map[domain.SessionID]*domain.SessionRef{"web-10": parentOnLaptop}})
+	m.tellOrchestratorAboutArrival(context.Background(), domain.SessionRecord{ID: "web-10", ProjectID: "web"}, transfer)
 	if len(msg.msgs) != 1 {
 		t.Fatalf("told about a worker of an orchestrator elsewhere: %v", msg.msgs)
 	}

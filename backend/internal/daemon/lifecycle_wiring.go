@@ -310,7 +310,7 @@ type sessionLifecycle interface {
 	SetCommitAttributionEnabled(enabled func(context.Context) bool)
 	SetSkillSharingEnabled(enabled func(context.Context) bool)
 	SetCanvasEnabled(enabled func(context.Context) bool)
-	SetProjectRunsOn(runsOn func(ctx context.Context, project domain.ProjectID, hostID string) bool)
+	SetLinkedProjects(linked sessionmanager.LinkedProjects)
 	SetClaudeInChrome(mode func(context.Context) domain.ClaudeInChromeMode, enabled func(domain.ClaudeInChromeMode, map[string]string, string) bool)
 	RefreshClaudeInChrome(ctx context.Context)
 	ClaudeInChromeProgress() domain.ClaudeInChromeProgress

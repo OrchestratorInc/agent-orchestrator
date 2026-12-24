@@ -1005,11 +1005,16 @@ func TestAMovedWorkerReportsToTheSessionItLeft(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := ""
+		got, wantAddress := "", ""
 		if orchestrator != nil {
-			got = orchestrator.Place + "/" + orchestrator.ID
+			got, wantAddress = orchestrator.Place+"/"+orchestrator.ID, orchestrator.ID+" --place 'h_a name'"
 		}
 		requireEqual(t, what+": the orchestrator elsewhere", got, want)
+		address, err := b.OrchestratorAddress(ctx, arrived)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireEqual(t, what+": how to send to it", address, wantAddress)
 		for _, card := range c.projects["P"].computer["h_b"].cards {
 			if card.ID != string(arrived.ID) {
 				continue
@@ -1118,13 +1123,22 @@ func TestACloudSessionsWorkerReportsOnlyToThatSession(t *testing.T) {
 			t.Fatal(err)
 		}
 		requireEqual(t, "reports to an orchestrator in Cloud: "+string(rec.ID), got != nil && got.ID == "s1", rec.ID == ofOrchestrator.ID)
+		address, err := a.OrchestratorAddress(context.Background(), rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireEqual(t, "how "+string(rec.ID)+" sends to it", address == "s1 --place cloud", rec.ID == ofOrchestrator.ID)
 	}
 
 	c.projects["P"].cards = append(c.projects["P"].cards, domain.SessionCard{ID: "s4", Kind: domain.KindWorker, Place: domain.PlaceCloud, Parent: &domain.SessionRef{Place: domain.PlaceCloud, SessionID: "s1"}})
 	a.mustSync()
 	for from, want := range map[string]bool{"s4": true, "s3": false, "nope": false} {
 		rec := a.session("web", nil)
-		if err := a.MovedFromCloud(context.Background(), rec, from); err != nil {
+		parent, err := a.ParentInCloud(context.Background(), "web", from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := a.MovedHere(context.Background(), rec.ID, parent); err != nil {
 			t.Fatal(err)
 		}
 		got, err := a.OrchestratorElsewhere(context.Background(), rec)

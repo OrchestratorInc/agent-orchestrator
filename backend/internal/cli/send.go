@@ -90,7 +90,8 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 			"A session that a linked project runs in Cloud or on another of your\n" +
 			"computers gets the message too, unless a session here has the same id.\n" +
 			"--place names the place. A computer that is asleep gets the message when it\n" +
-			"wakes, for up to 24 hours. --steer and --wait reach only sessions here.",
+			"wakes, for up to 24 hours, if that session's agent is running then. --steer\n" +
+			"and --wait reach only sessions here.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if asJSON {
@@ -257,7 +258,7 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 		if receipt.Place != "" {
 			sent := "Sent to " + session + " " + onPlace(receipt.PlaceName) + "."
 			if receipt.State == "waiting" {
-				sent = "Message to " + session + " waits for " + receipt.PlaceName + ", for up to 24 hours. It arrives once."
+				sent = "Message to " + session + " waits for " + receipt.PlaceName + ", for up to 24 hours. It arrives once, or not at all if that session's agent is not running then."
 			}
 			_, err = fmt.Fprintln(c.deps.Out, sent)
 		}

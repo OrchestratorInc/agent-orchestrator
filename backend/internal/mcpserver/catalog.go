@@ -705,7 +705,13 @@ var catalog = []catalogTool{
 		},
 		[]string{"sessionId", "message"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/send",
-			body: func(caller string, _ map[string]any) map[string]any { return map[string]any{"senderSessionId": caller} }}))),
+			body: func(caller string, _ map[string]any) map[string]any { return map[string]any{"senderSessionId": caller} },
+			pick: func(m map[string]any) any {
+				if m["state"] == "waiting" {
+					m["state"] = "waiting for that computer, for up to 24 hours. It arrives once, or not at all if that session's agent is not running then."
+				}
+				return m
+			}}))),
 	destructive(onSubagents(otherSession(routed("session_interrupt", "Interrupt a session's turn", "Stops the turn a session runs now. The session stays, and a later message starts it again.", true,
 		map[string]any{"sessionId": otherSessionProp}, []string{"sessionId"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/stop-turn"})))),

@@ -289,10 +289,15 @@ func TestPrepareTransferCarriesACodexConversation(t *testing.T) {
 	if err := dest.StoreTransferArchive(transfer.TransferID, f); err != nil {
 		t.Fatal(err)
 	}
+	dest.SetLinkedProjects(&linkedWithLaptop{})
+	transfer.Parent = parentOnLaptop
 	const note = "This session just moved to another computer."
 	received, err := dest.ReceiveTransfer(ctx, "web", transfer, note)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(agent.lastRestore.SystemPrompt, sendToLaptop) {
+		t.Errorf("a resumed conversation's instructions do not name the orchestrator it keeps:\n%s", agent.lastRestore.SystemPrompt)
 	}
 	if received.Metadata.AgentSessionID != codexID {
 		t.Fatalf("received conversation %q, want %q", received.Metadata.AgentSessionID, codexID)
@@ -810,9 +815,9 @@ func TestTheOrchestratorLearnsWhetherAMovedWorkerCanBeReached(t *testing.T) {
 			ID: "mer-2", ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode, Activity: domain.Activity{State: domain.ActivityIdle},
 			Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-2", Branch: "ao/mer-2", RuntimeHandleID: "tmux-mer-1", RuntimeLaunchID: "launch-2"},
 		})
-		m.SetProjectRunsOn(func(_ context.Context, project domain.ProjectID, hostID string) bool {
-			return linked && project == "mer" && hostID == toB.HostID
-		})
+		if linked {
+			m.SetLinkedProjects(&linkedWithLaptop{})
+		}
 		if _, err := m.PrepareTransfer(ctx, "mer-1", "trnote000", toB, false); err != nil {
 			t.Fatal(err)
 		}

@@ -153,28 +153,23 @@ func (*receivingCommander) ConfirmReceive(_ context.Context, t domain.SessionTra
 }
 
 // linkedMoves is a project whose workers report to web-1 on MacBook A.
-type linkedMoves struct {
-	kept map[domain.SessionID]*domain.SessionRef
-	from string
-}
+type linkedMoves struct{}
 
 var parentOnA, endedOnA = &domain.SessionRef{Place: "h_a", SessionID: "web-1"}, &domain.SessionRef{Place: "h_a", SessionID: "web-0"}
 
-func (*linkedMoves) ParentForMove(context.Context, domain.SessionID) (*domain.SessionRef, error) {
+func (linkedMoves) ParentForMove(context.Context, domain.SessionID) (*domain.SessionRef, error) {
 	return parentOnA, nil
 }
 
-func (l *linkedMoves) MovedHere(_ context.Context, id domain.SessionID, parent *domain.SessionRef) error {
-	l.kept = map[domain.SessionID]*domain.SessionRef{id: parent}
-	return nil
+func (linkedMoves) ParentInCloud(_ context.Context, _ domain.ProjectID, cloudSession string) (*domain.SessionRef, error) {
+	parents := map[string]*domain.SessionRef{"s1": parentOnA, "s0": endedOnA}
+	if parent := parents[cloudSession]; parent != nil {
+		return parent, nil
+	}
+	return nil, errors.New("disk full")
 }
 
-func (l *linkedMoves) MovedFromCloud(_ context.Context, rec domain.SessionRecord, cloudSession string) error {
-	l.from = string(rec.ID) + " was " + cloudSession
-	return nil
-}
-
-func (*linkedMoves) OrchestratorOf(_ context.Context, _ domain.ProjectID, parent *domain.SessionRef) (*domain.RemoteSession, error) {
+func (linkedMoves) OrchestratorOf(_ context.Context, _ domain.ProjectID, parent *domain.SessionRef) (*domain.RemoteSession, error) {
 	if parent == nil || parent == endedOnA {
 		return nil, nil
 	}
@@ -184,12 +179,12 @@ func (*linkedMoves) OrchestratorOf(_ context.Context, _ domain.ProjectID, parent
 // promptCommander keeps what a moved session is told.
 type promptCommander struct {
 	*receivingCommander
-	prompt string
-	parent *domain.SessionRef
+	prompt, note string
+	parent       *domain.SessionRef
 }
 
 func (c *promptCommander) ReceiveTransfer(ctx context.Context, project domain.ProjectID, t domain.SessionTransfer, prompt string) (domain.SessionRecord, error) {
-	c.prompt, c.parent = prompt, t.Parent
+	c.prompt, c.note, c.parent = prompt, t.HandoffNote, t.Parent
 	return c.receivingCommander.ReceiveTransfer(ctx, project, t, prompt)
 }
 
@@ -198,11 +193,11 @@ func TestAMoveKeepsWhoTheWorkerReportsTo(t *testing.T) {
 	rec := domain.SessionRecord{ID: "mer-9", ProjectID: "mer", Kind: domain.KindWorker}
 	st.sessions[rec.ID] = rec
 	fc := &promptCommander{receivingCommander: &receivingCommander{chatMoveCommander: &chatMoveCommander{fakeCommander: &fakeCommander{}}, received: rec}}
-	svc, links := NewWithDeps(Deps{Manager: fc, Store: st}), &linkedMoves{}
+	svc := NewWithDeps(Deps{Manager: fc, Store: st})
 	if sent, err := svc.PrepareTransfer(ctx, rec.ID, "tr", "MacBook A", domain.SessionTransferDestination{}, false); err != nil || sent.Parent != nil {
 		t.Fatalf("a project with no link sends parent %+v, %v", sent.Parent, err)
 	}
-	svc.SetMoveParents(links)
+	svc.SetMoveParents(linkedMoves{})
 	sent, err := svc.PrepareTransfer(ctx, rec.ID, "tr", "MacBook A", domain.SessionTransferDestination{}, false)
 	if err != nil || sent.Parent != parentOnA {
 		t.Fatalf("sent parent %+v, %v", sent.Parent, err)
@@ -213,45 +208,43 @@ func TestAMoveKeepsWhoTheWorkerReportsTo(t *testing.T) {
 		parent    *domain.SessionRef
 		kind      domain.SessionKind
 		says, not string
-		stays     *domain.SessionRef
+		note      string
 	}{
-		{"linked", parentOnA, domain.KindWorker, still, now, parentOnA},
-		{"linked, but nothing runs there", endedOnA, domain.KindWorker, now, still, nil},
-		{"from an app that sends no parent", nil, domain.KindWorker, now, still, nil},
-		{"the orchestrator itself", parentOnA, domain.KindOrchestrator, "This orchestrator just moved", still, nil},
+		{"linked", parentOnA, domain.KindWorker, still, now, "NOTE\n\n" + still},
+		{"linked, but nothing runs there", endedOnA, domain.KindWorker, now, still, "NOTE"},
+		{"from an app that sends no parent", nil, domain.KindWorker, now, still, "NOTE"},
+		{"the orchestrator itself", parentOnA, domain.KindOrchestrator, "This orchestrator just moved", still, "NOTE"},
 	} {
-		transfer := domain.SessionTransfer{Source: domain.SessionTransferSource{Label: "MacBook A"}, Kind: tt.kind, Branch: "feat/x", Parent: tt.parent}
+		transfer := domain.SessionTransfer{Source: domain.SessionTransferSource{Label: "MacBook A"}, Kind: tt.kind, Branch: "feat/x", Parent: tt.parent, HandoffNote: "NOTE"}
 		if _, _, _, err := svc.ReceiveTransfer(ctx, "mer", transfer); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(fc.prompt, tt.says) || strings.Contains(fc.prompt, tt.not) || links.kept[rec.ID] != tt.parent || fc.parent != tt.stays {
-			t.Errorf("%s: kept %+v, received with parent %+v, told:\n%s", tt.name, links.kept, fc.parent, fc.prompt)
+		if !strings.Contains(fc.prompt, tt.says) || strings.Contains(fc.prompt, tt.not) || fc.parent != tt.parent || fc.note != tt.note {
+			t.Errorf("%s: received with parent %+v, told:\n%s\nor, on a new conversation:\n%s", tt.name, fc.parent, fc.prompt, fc.note)
 		}
 	}
 }
 
 func TestAMoveFromCloudKeepsWhoTheWorkerReportsTo(t *testing.T) {
-	clone, tip := pushedBranch(t)
-	st, links := newFakeStore(), &linkedMoves{}
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: clone, RepoOriginURL: "https://github.com/acme/app"}
-	fc := &fakeCommander{spawnFunc: func(cfg ports.SpawnConfig) domain.SessionRecord {
-		rec := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker,
-			ClientRequestID: cfg.ClientRequestID, ClientRequestHash: cfg.ClientRequestHash, ClientRequestCommitted: true}
-		st.sessions[rec.ID] = rec
-		return rec
-	}}
-	svc := NewWithDeps(Deps{Manager: fc, Store: moveStore{fakeStore: st}})
-	svc.SetMoveParents(links)
-	manifest := importManifest(tip)
-	manifest.SourceSessionID = "s1"
-	for _, attempt := range []string{"import", "its retry"} {
-		links.from = ""
-		out, err := svc.ImportMove(context.Background(), MoveImportInput{ProjectID: "mer", MoveID: "m-1", Manifest: manifest})
-		if err != nil || links.from != string(out.Session.ID)+" was s1" {
-			t.Fatalf("%s = %v, kept %q", attempt, err, links.from)
+	const still = "You still report to the orchestrator web-1, which runs on MacBook A; `ao report` and `ao send` reach it from here."
+	for from, want := range map[domain.SessionID]*domain.SessionRef{"s1": parentOnA, "s0": endedOnA, "unread": nil} {
+		clone, tip := pushedBranch(t)
+		st := newFakeStore()
+		st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: clone, RepoOriginURL: "https://github.com/acme/app"}
+		var spawned ports.SpawnConfig
+		fc := &fakeCommander{spawnFunc: func(cfg ports.SpawnConfig) domain.SessionRecord {
+			spawned = cfg
+			return domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker}
+		}}
+		svc := NewWithDeps(Deps{Manager: fc, Store: moveStore{fakeStore: st}})
+		svc.SetMoveParents(linkedMoves{})
+		manifest := importManifest(tip)
+		manifest.SourceSessionID = from
+		if _, err := svc.ImportMove(context.Background(), MoveImportInput{ProjectID: "mer", MoveID: "m-1", Manifest: manifest, HandoffNote: "NOTE"}); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if fc.spawnCalls != 1 {
-		t.Fatalf("%d sessions made, want one", fc.spawnCalls)
+		if spawned.ReportsTo != want || strings.HasSuffix(spawned.Prompt, "\n\n"+still) != (want == parentOnA) || !strings.HasPrefix(spawned.Prompt, "NOTE") {
+			t.Errorf("from %s: reports to %+v, told:\n%s", from, spawned.ReportsTo, spawned.Prompt)
+		}
 	}
 }

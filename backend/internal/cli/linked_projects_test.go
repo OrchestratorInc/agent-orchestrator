@@ -269,7 +269,7 @@ func TestSendReachesASessionInAnotherPlace(t *testing.T) {
 	const delivered, waiting = `{"ok":true,"sessionId":"c1","place":"cloud","placeName":"Cloud","state":"delivered"}`, `{"ok":true,"sessionId":"web-3","place":"h_studio","placeName":"Studio","state":"waiting"}`
 	for _, tc := range []struct{ args, answer, place, want string }{
 		{"--session c1", delivered, `"senderName":"ao send"`, "Sent to c1 in Cloud."},
-		{"--session web-3 --place Studio", waiting, `"place":"Studio"`, "Message to web-3 waits for Studio, for up to 24 hours. It arrives once."},
+		{"--session web-3 --place Studio", waiting, `"place":"Studio"`, "Message to web-3 waits for Studio, for up to 24 hours. It arrives once, or not at all if that session's agent is not running then."},
 		{"--session web-3 --place Studio --json", waiting, `"place":"Studio"`, `"state": "waiting"`},
 		{"--session web-1", `{"ok":true,"sessionId":"web-1"}`, `"senderName":"ao send"`, ""},
 	} {

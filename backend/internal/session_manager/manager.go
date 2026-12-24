@@ -485,7 +485,7 @@ type Manager struct {
 	chatUsageRoute      ChatUsageRouteRecorder
 	chatRouteMu         sync.Mutex
 	chatRouteSeq        map[domain.SessionID]uint64
-	projectRunsOn       func(ctx context.Context, project domain.ProjectID, hostID string) bool
+	linkedProjects      LinkedProjects
 	usageFlusher        UsageFlusher
 	importArchive       ImportArchiveRefresher
 	branchStates        BranchStateRecorder
@@ -1066,9 +1066,26 @@ type UsageFlusher interface {
 	Flush(ctx context.Context)
 }
 
-// SetProjectRunsOn tells which other computers a project is linked with. Set it before request handling begins.
-func (m *Manager) SetProjectRunsOn(runsOn func(ctx context.Context, project domain.ProjectID, hostID string) bool) {
-	m.projectRunsOn = runsOn
+// LinkedProjects knows the other places of the projects that are linked with some.
+type LinkedProjects interface {
+	RunsOn(ctx context.Context, project domain.ProjectID, hostID string) bool
+	// MovedHere records the session that one which moved here still reports to.
+	MovedHere(ctx context.Context, id domain.SessionID, parent *domain.SessionRef) error
+	// OrchestratorAddress is what `ao send --session` takes to reach the
+	// orchestrator in another place that a worker here reports to, or empty.
+	OrchestratorAddress(ctx context.Context, worker domain.SessionRecord) (string, error)
+}
+
+// SetLinkedProjects wires what linked projects know. Set it before request handling begins.
+func (m *Manager) SetLinkedProjects(linked LinkedProjects) {
+	m.linkedProjects = linked
+}
+
+func (m *Manager) orchestratorAddress(ctx context.Context, worker domain.SessionRecord) (string, error) {
+	if m.linkedProjects == nil {
+		return "", nil
+	}
+	return m.linkedProjects.OrchestratorAddress(ctx, worker)
 }
 
 // SetUsageFlusher completes daemon wiring before request handling begins.
@@ -1864,6 +1881,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		if err != nil {
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStageEarly(ErrSpawnCreate, err)
+		}
+		if cfg.ReportsTo != nil && m.linkedProjects != nil {
+			// The agent's first prompt names whom it reports to.
+			if err := m.linkedProjects.MovedHere(ctx, rec.ID, cfg.ReportsTo); err != nil {
+				m.rollbackSpawnSeedRow(ctx, rec.ID)
+				return domain.SessionRecord{}, 0, 0, wrapSpawnStageEarly(ErrSpawnCreate, err)
+			}
 		}
 	}
 	id := rec.ID
@@ -8471,6 +8495,13 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		}
 		starting, _ := ctx.Value(startedByUserKey{}).(bool)
 		cfg.StartedByUser = rec.StartedByUser || starting
+		elsewhere, err := m.orchestratorAddress(ctx, rec)
+		if err != nil {
+			return "", errors.Errorf("orchestrator of %s: %w", sessionID, err)
+		}
+		if elsewhere != "" {
+			cfg.OrchestratorSessionID, cfg.StartedByUser = elsewhere, false
+		}
 		rules, err := buildProjectRules(projectRulesConfig{
 			ProjectPath:    project.Path,
 			Rules:          project.Config.AgentRules,

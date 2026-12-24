@@ -1179,7 +1179,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	followUpSvc.OnCreated(healthLoop.Poke)
 	followUpSvc.SetLinkedProjects(linkedProjects)
 	sessionSvc.SetMoveParents(linkedProjects)
-	sessMgr.SetProjectRunsOn(linkedProjects.RunsOn)
+	sessMgr.SetLinkedProjects(linkedProjects)
 	healthLoop.SetLinkedProjects(linkedProjects)
 	healthLoop.SetRoutineWorkers(routineWorkers{sessions: sessionSvc})
 	wakeOutcomes := orchestratorevent.NewOutcomes(orchestratorevent.OutcomeDeps{

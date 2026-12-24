@@ -308,6 +308,26 @@ func (s *Service) OrchestratorOf(ctx context.Context, project domain.ProjectID, 
 	return nil, nil
 }
 
+// OrchestratorAddress is what `ao send --session` takes to reach the
+// orchestrator in another place that a worker here reports to, or empty.
+func (s *Service) OrchestratorAddress(ctx context.Context, worker domain.SessionRecord) (string, error) {
+	orchestrator, err := s.OrchestratorElsewhere(ctx, worker)
+	if err != nil || orchestrator == nil {
+		return "", err
+	}
+	links, err := s.d.Store.ProjectLinks(ctx)
+	if err != nil {
+		return "", err
+	}
+	at := remoteSession{card: orchestrator.SessionCard}
+	for _, link := range links {
+		if link.ProjectID == worker.ProjectID {
+			at.link = link
+		}
+	}
+	return shellQuote(at.card.ID) + " --place " + shellQuote(flagValue(at)), nil
+}
+
 // LeftElsewhere says that the reports of a worker here are not for the
 // orchestrator here: one in another place hears them, or none runs on either
 // side and the worker's card still names one there.
@@ -362,18 +382,18 @@ func (s *Service) MovedHere(ctx context.Context, id domain.SessionID, parent *do
 	return s.d.Store.SetSessionParentElsewhere(ctx, id, *parent)
 }
 
-// MovedFromCloud does the same for one that continues a Cloud session.
-func (s *Service) MovedFromCloud(ctx context.Context, rec domain.SessionRecord, cloudSession string) error {
-	cards, err := s.d.Store.RemoteSessionCards(ctx, rec.ProjectID)
+// ParentInCloud is the session that a Cloud session of the project reports to, or nil.
+func (s *Service) ParentInCloud(ctx context.Context, project domain.ProjectID, cloudSession string) (*domain.SessionRef, error) {
+	cards, err := s.d.Store.RemoteSessionCards(ctx, project)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, card := range cards {
 		if card.Place == domain.PlaceCloud && card.ID == cloudSession {
-			return s.MovedHere(ctx, rec.ID, card.Parent)
+			return card.Parent, nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // orchestrates reports a parent that is this project's orchestrator here, or
