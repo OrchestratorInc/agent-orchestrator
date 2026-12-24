@@ -173,6 +173,17 @@ func TestNativeConversationExistsSkipsUnreadableSiblingFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(denied, 0o755) })
+	listable := filepath.Join(sessions, "2026", "02")
+	if err := os.MkdirAll(listable, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(listable, "rollout-2026-02-01T10-00-00-"+id+".jsonl"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(listable, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(listable, 0o755) })
 
 	exists, err := p.NativeConversationExists(context.Background(), ports.SessionRef{}, id, env)
 	if exists || !errors.Is(err, fs.ErrPermission) {

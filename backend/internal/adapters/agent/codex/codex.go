@@ -283,15 +283,21 @@ func (p *Plugin) NativeConversationExists(
 		sessionsDir = resolved
 	}
 	var deniedErr error
+	continuePastDenied := func(err error) error {
+		if !errors.Is(err, fs.ErrPermission) {
+			return err
+		}
+		if deniedErr == nil {
+			deniedErr = err
+		}
+		return nil
+	}
 	err := filepath.WalkDir(sessionsDir, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			if path != sessionsDir && errors.Is(walkErr, fs.ErrPermission) {
-				if deniedErr == nil {
-					deniedErr = walkErr
-				}
-				return nil
+			if path == sessionsDir {
+				return walkErr
 			}
-			return walkErr
+			return continuePastDenied(walkErr)
 		}
 		if err := ctx.Err(); err != nil {
 			return err
@@ -301,7 +307,7 @@ func (p *Plugin) NativeConversationExists(
 		}
 		info, err := entry.Info()
 		if err != nil {
-			return err
+			return continuePastDenied(err)
 		}
 		if info.Mode().IsRegular() && info.Size() > 0 {
 			found = true
