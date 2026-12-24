@@ -110,10 +110,10 @@ func removeMarker(path string) error {
 	return nil
 }
 
-// cancelRestart drops both markers, so the sweep neither resumes nor starts
-// the session.
+// cancelRestart drops the markers, so neither the sweep nor a message from
+// another place starts the session's agent.
 func (m *Manager) cancelRestart(id domain.SessionID) error {
-	return errors.Join(removeMarker(m.resumeAfterQuitPath(id)), removeMarker(m.startAfterRestartPath(id)))
+	return errors.Join(removeMarker(m.resumeAfterQuitPath(id)), removeMarker(m.startAfterRestartPath(id)), removeMarker(m.startForMessagePath(id)))
 }
 
 func (m *Manager) clearResumeAfterQuit(id domain.SessionID) {
@@ -199,10 +199,14 @@ func (m *Manager) NoteInterruptedWork(ctx context.Context) error {
 	}
 	now := m.clock()
 	m.launchedAt.Store(now.UnixNano())
+	linked := m.projectsWithLinks(ctx)
 	var errs []error
 	for _, rec := range recs {
 		if rec.IsTerminated || rec.IsTaskPreparation {
 			continue
+		}
+		if linked[rec.ProjectID] {
+			errs = append(errs, m.noteStartForMessage(rec))
 		}
 		if rec.Activity.State == domain.ActivityActive {
 			if since := now.Sub(rec.Activity.LastActivityAt); rec.Activity.LastActivityAt.IsZero() || since > interruptedFor {

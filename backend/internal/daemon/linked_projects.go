@@ -136,23 +136,39 @@ func cloudRefusal(status int, code, message string) error {
 type placeMessageSender interface {
 	SendWithClientMessageID(ctx context.Context, id domain.SessionID, message, clientMessageID string) error
 	RestartPending(id domain.SessionID) bool
+	StartForMessage(ctx context.Context, id domain.SessionID) error
 }
 
 // deliverPlaceMessage gives a session a message from another place under an id,
-// so that the same message never starts two turns.
+// so that the same message never starts two turns. An agent that stopped with
+// this computer is started for it.
 func deliverPlaceMessage(sessions placeMessageSender) func(context.Context, domain.SessionID, string, string) error {
 	return func(ctx context.Context, id domain.SessionID, text, messageID string) error {
-		restarts := sessions.RestartPending(id)
-		err := sessions.SendWithClientMessageID(ctx, id, text, messageID)
-		for _, before := range placeMessageRefusals {
-			if errors.Is(err, before.err) {
-				if restarts && errors.Is(before.means, linkedproject.ErrAgentExited) {
-					return errors.Join(linkedproject.ErrNotYet, err)
+		send := func() error {
+			err := sessions.SendWithClientMessageID(ctx, id, text, messageID)
+			for _, before := range placeMessageRefusals {
+				if errors.Is(err, before.err) {
+					return errors.Join(before.means, err)
 				}
-				return errors.Join(before.means, err)
 			}
+			return err
 		}
-		return err
+		restarts := sessions.RestartPending(id)
+		err := send()
+		if !errors.Is(err, linkedproject.ErrAgentExited) {
+			return err
+		}
+		if restarts {
+			return errors.Join(linkedproject.ErrNotYet, errors.New("the agent starts again"))
+		}
+		switch startErr := sessions.StartForMessage(ctx, id); {
+		case startErr == nil:
+			return send()
+		case errors.Is(startErr, sessionmanager.ErrAgentExited):
+			return errors.Join(err, startErr)
+		default:
+			return errors.Join(linkedproject.ErrNotYet, startErr)
+		}
 	}
 }
 

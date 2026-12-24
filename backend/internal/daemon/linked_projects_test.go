@@ -104,13 +104,25 @@ func TestCloudProjectsUsesThisMachinesCredential(t *testing.T) {
 type placeSender struct {
 	err      error
 	restarts bool
+	// start is what starting the agent returns; nil makes the next send arrive.
+	start error
+	sent  *[]string
 }
 
-func (s placeSender) SendWithClientMessageID(context.Context, domain.SessionID, string, string) error {
+func (s placeSender) SendWithClientMessageID(_ context.Context, _ domain.SessionID, _, messageID string) error {
+	if s.sent == nil {
+		return s.err
+	}
+	*s.sent = append(*s.sent, messageID)
+	if len(*s.sent) > 1 {
+		return nil
+	}
 	return s.err
 }
 
 func (s placeSender) RestartPending(domain.SessionID) bool { return s.restarts }
+
+func (s placeSender) StartForMessage(context.Context, domain.SessionID) error { return s.start }
 
 func TestDeliverPlaceMessageSaysWhenTheSessionGotNothing(t *testing.T) {
 	unknown := errors.New("write to the terminal: broken pipe")
@@ -133,7 +145,7 @@ func TestDeliverPlaceMessageSaysWhenTheSessionGotNothing(t *testing.T) {
 		if err != nil {
 			sent = errors.Errorf("send web-1: %w", err)
 		}
-		got := deliverPlaceMessage(placeSender{err: sent})(context.Background(), "web-1", "hi", "m1")
+		got := deliverPlaceMessage(placeSender{err: sent, start: sessionmanager.ErrAgentExited})(context.Background(), "web-1", "hi", "m1")
 		if !errors.Is(got, want) || (got == nil) != (want == nil) {
 			t.Errorf("%v: %v, want %v", err, got, want)
 		}
@@ -154,6 +166,29 @@ func TestAMessageWaitsForAnAgentThatAORestarts(t *testing.T) {
 		got := deliverPlaceMessage(placeSender{err: sent, restarts: true})(context.Background(), "web-1", "hi", "m1")
 		if !errors.Is(got, want) || errors.Is(got, linkedproject.ErrAgentExited) {
 			t.Errorf("%v: %v, want %v", sent, got, want)
+		}
+	}
+}
+
+func TestAMessageStartsAnAgentThatStoppedWithTheComputer(t *testing.T) {
+	for _, tc := range []struct {
+		start, want error
+		sends       int
+	}{
+		{nil, nil, 2},
+		{errors.New("the agent did not start within 10 s"), linkedproject.ErrNotYet, 1},
+		{sessionmanager.ErrOperationInProgress, linkedproject.ErrNotYet, 1},
+		{sessionmanager.ErrAgentExited, linkedproject.ErrAgentExited, 1},
+	} {
+		var sent []string
+		got := deliverPlaceMessage(placeSender{err: chatsvc.ErrNoController, start: tc.start, sent: &sent})(context.Background(), "web-1", "hi", "m1")
+		if !errors.Is(got, tc.want) || (got == nil) != (tc.want == nil) || len(sent) != tc.sends || errors.Is(got, linkedproject.ErrNotYet) && errors.Is(got, linkedproject.ErrAgentExited) {
+			t.Errorf("start %v: %v after %d sends, want %v after %d", tc.start, got, len(sent), tc.want, tc.sends)
+		}
+		for _, id := range sent {
+			if id != "m1" {
+				t.Errorf("sent under id %q", id)
+			}
 		}
 	}
 }

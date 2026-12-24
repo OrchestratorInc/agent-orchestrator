@@ -266,7 +266,7 @@ func (c *commandContext) printSendDelivery(opts sendOptions, receipt sendAPIResp
 	if receipt.Place != "" {
 		sent := "Sent to " + session + " " + onPlace(receipt.PlaceName) + "."
 		if receipt.State == "waiting" {
-			sent = "Message to " + session + " waits for " + receipt.PlaceName + ", for up to 24 hours. It arrives once, or not at all if that session's agent is not running then."
+			sent = "Message to " + session + " waits for " + receipt.PlaceName + ", for up to 24 hours. It arrives once, unless that session ends or someone stops its agent first."
 		}
 		_, _ = fmt.Fprintln(c.deps.Out, sent)
 		return

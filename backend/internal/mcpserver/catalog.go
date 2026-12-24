@@ -708,7 +708,7 @@ var catalog = []catalogTool{
 			body: func(caller string, _ map[string]any) map[string]any { return map[string]any{"senderSessionId": caller} },
 			pick: func(m map[string]any) any {
 				if m["state"] == "waiting" {
-					m["state"] = "waiting for that computer, for up to 24 hours. It arrives once, or not at all if that session's agent is not running then."
+					m["state"] = "waiting for that computer, for up to 24 hours. It arrives once, unless that session ends or someone stops its agent first."
 				}
 				return m
 			}}))),

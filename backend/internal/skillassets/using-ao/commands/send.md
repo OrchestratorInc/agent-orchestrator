@@ -110,9 +110,10 @@ nothing and names the `--place` choices.
 
 The result says `delivered`, or `waiting` when that computer is asleep: the
 message then waits for it up to 24 hours and arrives once, so don't send it
-again (`place`, `placeName` and `state` with `--json`). It is not delivered if
-that session's agent is not running when the computer is back; a note then tells
-the sending session. `--steer` and `--wait` reach only sessions on this computer.
+again (`place`, `placeName` and `state` with `--json`). An agent that stopped
+with its computer starts again for it. It is not delivered if that session ended
+or someone stopped its agent; a note then tells the sending session. `--steer`
+and `--wait` reach only sessions on this computer.
 
 ## Steering and recovery
 
