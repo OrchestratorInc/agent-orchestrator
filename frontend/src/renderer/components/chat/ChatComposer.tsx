@@ -2213,16 +2213,16 @@ export const ChatComposer = memo(function ChatComposer({
 
 	const [heldSteerChecks, setHeldSteerChecks] = useState(0);
 	const { hasPendingWork, restoreAttachments } = fileAttachments;
-	const takeBackSteer = useCallback((clientMessageId: string, reason: string) => {
+	const takeBackSteer = useCallback((clientMessageId: string, reason: string, unsentReserved = false) => {
 		if (!draftScope) return false;
 		flushPendingDraftPersist();
 		flushPendingDraftsForScope(draftScopeKey);
 		if (unsavedText.current) return false;
-		const result = returnSteeredChatComposerDelivery(
-			draftScope, clientMessageId, crypto.randomUUID(), hasPendingWork() || pendingArtifactReads.current.size > 0);
+		const attachmentsPending = hasPendingWork() || pendingArtifactReads.current.size > 0;
+		const result = returnSteeredChatComposerDelivery(draftScope, clientMessageId, crypto.randomUUID(), { attachmentsPending, unsentReserved });
 		if (!result.ok) {
 			const held = result.draft.composer.delivery;
-			if (result.draft.unsent || (held && held.clientMessageId !== clientMessageId)) setSteerOutcomeNotice("chat.draft.steerWaiting");
+			if (unsentReserved || result.draft.unsent || (held && held.clientMessageId !== clientMessageId)) setSteerOutcomeNotice("chat.draft.steerWaiting");
 			else setTextDraftPersistenceError("chat.draft.saveFailed");
 			return false;
 		}
@@ -2399,8 +2399,12 @@ export const ChatComposer = memo(function ChatComposer({
 
 	useEffect(() => {
 		if (!draftScope || !steerOutcomes || submitting || composerMutation.pending || composerMutation.accepted) return;
+		const checkAgainIn = (wait: number) => {
+			const timer = window.setTimeout(() => setHeldSteerChecks((count) => count + 1), wait);
+			return () => window.clearTimeout(timer);
+		};
 		const loaded = loadChatSessionDraft(draftScope);
-		if (!loaded.ok) return;
+		if (!loaded.ok) return checkAgainIn(HELD_STEER_RETRY_MS);
 		const delivery = loaded.draft.composer.delivery;
 		const recorded = delivery?.kind === "steer" && delivery.state === "dispatching" ? steerOutcomes.get(delivery.clientMessageId) : undefined;
 		if (delivery && recorded && recorded.state !== "failed") {
@@ -2422,7 +2426,7 @@ export const ChatComposer = memo(function ChatComposer({
 		const unknown = steerHistoryRead ? steering.filter((steer) => !steerOutcomes.has(steer.clientMessageId)) : [];
 		const waits: number[] = [];
 		const takeBack = (clientMessageId: string, reason: string) => {
-			if (!takeBackSteer(clientMessageId, reason)) waits.push(HELD_STEER_RETRY_MS);
+			if (!takeBackSteer(clientMessageId, reason, Boolean(discardedUnsent))) waits.push(HELD_STEER_RETRY_MS);
 		};
 		for (const { clientMessageId, sentAt } of unknown) {
 			const wait = Date.parse(sentAt) + HELD_STEER_UNKNOWN_MS - Date.now();
@@ -2434,13 +2438,13 @@ export const ChatComposer = memo(function ChatComposer({
 			if (outcome?.state === "failed") takeBack(clientMessageId, outcome.reason ?? "chat.draft.steerRefused");
 		}
 		if (waits.length === 0) return;
-		const timer = window.setTimeout(() => setHeldSteerChecks((count) => count + 1), Math.min(...waits) + 250);
-		return () => window.clearTimeout(timer);
+		return checkAgainIn(Math.min(...waits) + 250);
 	}, [
 		acceptAndClearDurableDelivery,
 		composerMutation.accepted,
 		composerMutation.pending,
 		confirmCanvasComments,
+		discardedUnsent,
 		draftScope,
 		durableDelivery,
 		hasText,

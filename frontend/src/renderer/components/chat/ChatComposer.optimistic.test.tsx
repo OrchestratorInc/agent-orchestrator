@@ -157,16 +157,18 @@ describe("steers AO Cloud records", () => {
 		}
 	});
 
-	it("tries again to return a steer whose time is up when it could not be saved, with nothing else changing", async () => {
-		const sessionId = "cloud-steer-unknown-retry";
+	it.each(["setItem", "getItem"] as const)("tries again to return a steer whose time is up when storage failed (%s), with nothing else changing", async (call) => {
+		const sessionId = `cloud-steer-unknown-retry-${call}`;
 		const chat = setup(sessionId);
 		await chat.steer("keep the names");
 		await waitFor(() => expect(readChatSessionDraft(sessionId).steering).toHaveLength(1));
 		vi.useFakeTimers();
-		const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+		const full = vi.spyOn(localStorage, call);
 		try {
 			chat.reopen(true);
-			await act(async () => { await vi.advanceTimersByTimeAsync(95_000); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(80_000); });
+			full.mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
 			expect(chat.field().textContent).toBe("");
 			full.mockRestore();
 			await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
@@ -198,6 +200,23 @@ describe("steers AO Cloud records", () => {
 		if (strip === "free") return;
 		await userEvent.click(remove);
 		await waitFor(() => expect(chat.field()).toHaveTextContent("keep the names"), { timeout: 3_000 });
+	});
+
+	it("keeps Undo for a message just discarded when a steer is refused while files upload", async () => {
+		const sessionId = "cloud-steer-undo";
+		fillUnsent(sessionId);
+		const stage = vi.fn(() => new Promise<string[]>(() => {}));
+		const chat = setup(sessionId, { onStageAttachments: stage });
+		const id = await chat.steer("keep the names");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).steering).toHaveLength(1));
+		await userEvent.click(screen.getByRole("button", { name: "Discard unsent message" }));
+		fireEvent.paste(chat.field(), { clipboardData: { files: [new File(["x"], "newer.txt", { type: "text/plain" })], items: [], getData: () => "", setData: () => undefined } });
+		await waitFor(() => expect(stage).toHaveBeenCalled());
+		chat.answer(id, { state: "failed", reason: "The turn ended." });
+		expect(await screen.findByText(/An earlier steer that wasn’t delivered is saved/)).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+		expect(await screen.findByTestId("unsent-message-strip")).toHaveTextContent("other");
+		expect(readChatSessionDraft(sessionId)).toMatchObject({ unsent: { clientMessageId: "other-unsent" }, steering: [{ clientMessageId: id }] });
 	});
 
 	it("says a refused steer is saved while both places are taken, then returns it", async () => {
