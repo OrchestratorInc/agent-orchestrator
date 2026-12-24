@@ -26,6 +26,8 @@
 		"dev": "electron-forge start",
 		"dev:web": "node ./scripts/dev-web.mjs",
 		"dev:warm": "node ./scripts/dev-warm.mjs",
+		"web:preview": "node ./scripts/web-capture.mjs --serve",
+		"web:capture": "node ./scripts/web-capture.mjs",
 		"build": "npm run package",
 		"prepackage": "node ./scripts/prepare-package.mjs",
 		"package": "electron-forge package",
