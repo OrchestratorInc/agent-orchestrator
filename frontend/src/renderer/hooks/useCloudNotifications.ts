@@ -84,13 +84,13 @@ export function useCloudNotifications(
 		queryKey: inboxKey,
 		enabled: signedIn && (support !== "unsupported" || !confirmed),
 		retry: retryInboxRead,
-		queryFn: () => readInbox(queryClient, client, base, userId),
+		queryFn: ({ signal }) => readInbox(queryClient, client, base, userId, signal),
 	});
 	const legacyKey = cloudNotificationsQueryKey(base, orgId, userId, status);
 	const legacyQuery = useQuery({
 		queryKey: legacyKey,
 		enabled: signedIn && orgId !== "" && mode === "legacy",
-		queryFn: () => readWantedPages(queryClient, legacyKey, (page) => client.listNotifications(orgId, { status, ...page })),
+		queryFn: ({ signal }) => readWantedPages(queryClient, legacyKey, (page) => client.listNotifications(orgId, { status, ...page }), signal),
 	});
 
 	useInboxStream(live && mode === "inbox", client, base, userId, queryClient);
@@ -238,6 +238,7 @@ async function readWantedPages(
 	queryClient: QueryClient,
 	key: readonly unknown[],
 	read: (page: { cursor?: string }) => Promise<CloudCpNotificationListResponse>,
+	signal: AbortSignal,
 ): Promise<CloudNotificationPages> {
 	const wanted = queryClient.getQueryData<CloudNotificationPages>(key)?.pagesWanted ?? 1;
 	const first = await read({});
@@ -245,6 +246,7 @@ async function readWantedPages(
 	let last = first;
 	let loaded = 1;
 	while (loaded < wanted && last.page.hasMore && last.page.nextCursor) {
+		signal.throwIfAborted();
 		last = await read({ cursor: last.page.nextCursor });
 		for (const row of last.items) if (!items.has(row.id)) items.set(row.id, row);
 		loaded += 1;
@@ -252,8 +254,8 @@ async function readWantedPages(
 	return { ...first, items: [...items.values()], page: last.page, pagesWanted: loaded, pagesLoaded: loaded };
 }
 
-function readInbox(queryClient: QueryClient, client: CloudCpClient, base: string, userId: string): Promise<CloudNotificationPages> {
-	return probeCloudInbox(base, () => readWantedPages(queryClient, cloudInboxQueryKey(base, userId), (page) => client.listMyNotifications({ status: "all", ...page })));
+function readInbox(queryClient: QueryClient, client: CloudCpClient, base: string, userId: string, signal: AbortSignal): Promise<CloudNotificationPages> {
+	return probeCloudInbox(base, () => readWantedPages(queryClient, cloudInboxQueryKey(base, userId), (page) => client.listMyNotifications({ status: "all", ...page }), signal));
 }
 
 /**
@@ -365,7 +367,7 @@ function useInboxStream(enabled: boolean, client: CloudCpClient, base: string, u
 				try {
 					const page = await queryClient.fetchQuery({
 						queryKey: key,
-						queryFn: () => readInbox(queryClient, client, base, userId),
+						queryFn: ({ signal }) => readInbox(queryClient, client, base, userId, signal),
 						staleTime: STREAM_CURSOR_MAX_AGE_MS,
 					});
 					after = page.latestSequence;
