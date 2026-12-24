@@ -74,6 +74,7 @@ import { useCloudAgentSwitch, type AgentSwitchTransition } from "../../hooks/use
 import { apiErrorMessage } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, type ChatRetryControl } from "./ChatWorkspace";
+import { HiddenWorkerReportsContext, useWorkerUpdateIndex } from "./WorkerUpdates";
 import { createPortal } from "react-dom";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { useAttachSelectionToSide } from "./sideChatSelection";
@@ -3271,6 +3272,7 @@ export function CloudSessionChatSurface({
 	);
 	// Read before the filter drops the prompts that mark them.
 	const wakeTurnIds = useMemo(() => (itemFilter ? daemonTurnIds(snapshot.items) : undefined), [itemFilter, snapshot]);
+	const hiddenWorkerReports = useWorkerUpdateIndex(itemFilter ? snapshot.items : undefined);
 	// A turn that just failed may be the control plane refusing the agent's login,
 	// which it records on the connection: read the connections again to know.
 	const latestFailedTurn = snapshot.turns.findLast((turn) => turn.state === "failed")?.id;
@@ -4116,6 +4118,7 @@ export function CloudSessionChatSurface({
 		<ForkSessionContext.Provider value={session}>
 		<SubagentSourceContext.Provider value={subagentSource}>
 		<CommandRunsContext.Provider value={commandRuns}>
+		<HiddenWorkerReportsContext.Provider value={hiddenWorkerReports}>
 		<ChatWorkspace
 			snapshot={shownSnapshot}
 			onAddToSideChat={sideEnabled && sideBackend ? attachToSide : undefined}
@@ -4525,6 +4528,7 @@ export function CloudSessionChatSurface({
 			workspaceTabs={workspaceTabs}
 			workspaceActiveTabKey={workspaceActiveTabKey}
 		/>
+		</HiddenWorkerReportsContext.Provider>
 		</CommandRunsContext.Provider>
 		</SubagentSourceContext.Provider>
 		</ForkSessionContext.Provider>

@@ -2772,8 +2772,19 @@ textarea,
 	--tree-tail: calc(var(--spacing) * 4.5);
 }
 
+/* Detailed workers' arms meet the title line's centre, 15px down the 48px row. */
 .sidebar-tree[data-orchestrator-workers="detailed"] {
-	--tree-tail: calc(var(--spacing) * 7);
+	--tree-arm-y: calc(var(--spacing) * 3.75);
+	--tree-tail: calc(var(--spacing) * 9.25);
+}
+
+.sidebar-tree[data-orchestrator-workers="detailed"] .sidebar-tree-item::before {
+	bottom: auto;
+	height: calc(var(--tree-arm-y) * 2);
+}
+
+.sidebar-tree[data-orchestrator-workers="detailed"] [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child::after {
+	top: calc(var(--tree-arm-y) - var(--tree-elbow));
 }
 
 /* The same tree rail for nested lists in the chat (Interface v2): the calls in
