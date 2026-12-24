@@ -15,6 +15,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
+	nethtml "golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
 )
 
@@ -47,15 +48,24 @@ type localImage struct {
 
 // findLocalImages finds the absolute image paths a page names, each either a
 // whole one-line string in "…", '…' or `…`, or the unquoted argument of a CSS
-// url(…). URLs, data: and blob: URIs, and relative paths are left alone.
+// url(…). URLs, data: and blob: URIs, relative paths, and the text of a title
+// or textarea are left alone.
 func findLocalImages(html string) []localImage {
 	var refs []localImage
+	literals := literalTextSpans(html)
 	for at := 0; at < len(html); at++ {
 		skip := strings.IndexAny(html[at:], "\"'`uU")
 		if skip < 0 {
 			break
 		}
 		at += skip
+		for len(literals) > 0 && literals[0].end <= at {
+			literals = literals[1:]
+		}
+		if len(literals) > 0 && at >= literals[0].start {
+			at = literals[0].end - 1
+			continue
+		}
 		start, end, ok := referenceAt(html, at)
 		if ok && isLocalImagePath(html[start:end]) {
 			refs = append(refs, localImage{start: start, end: end, path: html[start:end]})
@@ -63,6 +73,37 @@ func findLocalImages(html string) []localImage {
 		}
 	}
 	return refs
+}
+
+type textSpan struct{ start, end int }
+
+// literalTextSpans finds title and textarea text, which a browser shows as written.
+func literalTextSpans(page string) []textSpan {
+	var spans []textSpan
+	tokens := nethtml.NewTokenizer(strings.NewReader(page))
+	at := 0
+	literal := false
+	for {
+		kind := tokens.Next()
+		if kind == nethtml.ErrorToken {
+			return spans
+		}
+		end := at + len(tokens.Raw())
+		if literal && kind == nethtml.TextToken {
+			spans = append(spans, textSpan{start: at, end: end})
+		}
+		at = end
+		literal = false
+		if kind == nethtml.StartTagToken || kind == nethtml.SelfClosingTagToken {
+			name, _ := tokens.TagName()
+			literal = string(name) == "title" || string(name) == "textarea"
+		}
+		// An SVG <title/> really is empty, so what follows it is markup.
+		if literal && kind == nethtml.SelfClosingTagToken {
+			tokens.NextIsNotRawText()
+			literal = false
+		}
+	}
 }
 
 // referenceAt returns the span of the string quoted at html[at], or of the
