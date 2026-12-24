@@ -61,7 +61,8 @@ Available harnesses: `claude-code`, `codex`, `aider`, `opencode`, `opencode-v2`,
 By default every session's browser uses the user's one signed-in profile, so
 workers share logins: signing in or out in one changes the others. If the
 project's "Sessions start in" setting is Temporary, every worker gets a temporary
-browser without the option.
+browser without the option. The desktop does not read that setting for a session
+on another computer, so pass the option there.
 
 - Pass `--temporary-browser` (`browserTemporary: true` on the `session_spawn`
   tool) when a worker needs a clean or separate login, for example to test as a
