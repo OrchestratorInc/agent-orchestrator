@@ -627,7 +627,7 @@ func TestKanbanFactsCarryHumanPromptAndSettleTimes(t *testing.T) {
 		{URL: "open", StateChangedAt: merged, UpdatedAt: prompt},
 		{URL: "merged", Merged: true, StateChangedAt: merged, UpdatedAt: prompt},
 		{URL: "closed", Closed: true, StateChangedAt: merged, UpdatedAt: prompt},
-	}, nil)
+	}, nil, nil)
 	for _, pr := range prs {
 		want := merged
 		if pr.URL == "open" {
@@ -636,5 +636,35 @@ func TestKanbanFactsCarryHumanPromptAndSettleTimes(t *testing.T) {
 		if !pr.SettledAt.Equal(want) {
 			t.Fatalf("%s SettledAt = %v, want %v (from StateChangedAt, never UpdatedAt)", pr.URL, pr.SettledAt, want)
 		}
+	}
+}
+
+// With several reviewers configured, a PR is ready only once each approved it.
+func TestSessionKanbanNeedsEveryConfiguredReviewersApproval(t *testing.T) {
+	t.Parallel()
+	reviewers := []domain.ReviewerHarness{domain.ReviewerClaudeCode, domain.ReviewerCodex}
+	prs := []domain.PRFacts{{URL: "pr/1", Number: 1, Mergeability: domain.MergeMergeable}}
+	run := func(harness domain.ReviewerHarness, status domain.ReviewRunStatus, verdict domain.ReviewVerdict) domain.CurrentHeadReviewRun {
+		return domain.CurrentHeadReviewRun{Harness: harness, PRURL: "pr/1", Status: status, Verdict: verdict}
+	}
+	approved := run(domain.ReviewerClaudeCode, domain.ReviewRunCompleted, domain.VerdictApproved)
+	for _, tt := range []struct {
+		name       string
+		autoReview bool
+		runs       []domain.CurrentHeadReviewRun
+		want       domain.KanbanColumn
+	}{
+		{"the other failed", true, []domain.CurrentHeadReviewRun{approved, run(domain.ReviewerCodex, domain.ReviewRunFailed, "")}, domain.KanbanValidating},
+		{"the other has no pass yet", true, []domain.CurrentHeadReviewRun{approved}, domain.KanbanValidating},
+		{"the other failed, auto review off", false, []domain.CurrentHeadReviewRun{approved, run(domain.ReviewerCodex, domain.ReviewRunFailed, "")}, domain.KanbanNeedsReview},
+		{"both approved", true, []domain.CurrentHeadReviewRun{approved, run(domain.ReviewerCodex, domain.ReviewRunCompleted, domain.VerdictApproved)}, domain.KanbanReady},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := domain.SessionRecord{Kind: domain.KindWorker, AutoReviewEnabled: tt.autoReview, Activity: domain.Activity{State: domain.ActivityIdle}}
+			got := deriveKanbanPresentation(rec, prs, tt.runs, reviewers, false, time.Now(), true)
+			if got.Column != tt.want {
+				t.Fatalf("column = %q (%s), want %q", got.Column, got.DisplayStatus, tt.want)
+			}
+		})
 	}
 }

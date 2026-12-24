@@ -606,6 +606,18 @@ func TestTriggerKeepsAnotherConfiguredReviewersIdlePane(t *testing.T) {
 	if launcher.destroyCalls != 0 {
 		t.Fatalf("destroy calls = %d, want claude-code's idle pane kept", launcher.destroyCalls)
 	}
+
+	// Listing the reviews keeps every configured reviewer's pane too.
+	for i := range store.runs {
+		store.runs[i].Status, store.runs[i].Verdict = domain.ReviewRunCompleted, domain.VerdictApproved
+	}
+	list, err := eng.List(context.Background(), "mer-1")
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if launcher.destroyCalls != 0 || len(list.ActiveReviewers) != 2 {
+		t.Fatalf("destroy calls = %d, active = %+v, want both reviewers kept", launcher.destroyCalls, list.ActiveReviewers)
+	}
 }
 
 func TestTriggerReportsReviewerSurfaceForConfiguredReviewers(t *testing.T) {

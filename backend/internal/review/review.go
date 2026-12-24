@@ -12,6 +12,7 @@ import (
 	stdctx "context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1382,7 +1383,7 @@ func (e *Engine) SwitchReviewer(
 	if _, err := e.restoreReviewerLocked(ctx, workerID, worker, selected, selectedConfig); err != nil {
 		return SessionReviews{}, err
 	}
-	return e.listLocked(ctx, workerID, selected)
+	return e.listLocked(ctx, workerID, selected, nil)
 }
 
 // launchedModel returns the model the reviewer's current launch started
@@ -1985,11 +1986,11 @@ func (e *Engine) List(ctx stdctx.Context, workerID domain.SessionID) (SessionRev
 	if err != nil {
 		return SessionReviews{}, err
 	}
-	res, err := e.listLocked(ctx, workerID, selectedHarness)
+	harnesses, err := e.multiReviewerHarnesses(ctx, worker)
 	if err != nil {
 		return SessionReviews{}, err
 	}
-	harnesses, err := e.multiReviewerHarnesses(ctx, worker)
+	res, err := e.listLocked(ctx, workerID, selectedHarness, harnesses)
 	if err != nil {
 		return SessionReviews{}, err
 	}
@@ -2003,7 +2004,7 @@ func (e *Engine) List(ctx stdctx.Context, workerID domain.SessionID) (SessionRev
 	return res, nil
 }
 
-func (e *Engine) listLocked(ctx stdctx.Context, workerID domain.SessionID, selectedHarness domain.ReviewerHarness) (SessionReviews, error) {
+func (e *Engine) listLocked(ctx stdctx.Context, workerID domain.SessionID, selectedHarness domain.ReviewerHarness, configured []domain.ReviewerHarness) (SessionReviews, error) {
 	// List never repairs state itself. It lets the run lifecycle settle this
 	// session first so a poll never shows a run the next tick would end.
 	if _, err := e.evaluateSessionLocked(ctx, workerID); err != nil {
@@ -2032,13 +2033,13 @@ func (e *Engine) listLocked(ctx stdctx.Context, workerID domain.SessionID, selec
 	}
 	// A pass-only override reviewer retires once its runs are terminal: the
 	// --agent flag documents "for this pass only", so a temporary reviewer must
-	// not linger in the pane forever (#6862). The session's selected reviewer
-	// and any reviewer with an active pass always stay. A live idle pane is
+	// not linger in the pane forever (#6862). The session's selected reviewer,
+	// every reviewer configured alongside it, and any reviewer with an active pass always stay. A live idle pane is
 	// destroyed with the row: retiring the record alone would orphan the
 	// reviewer process.
 	for i := range reviewRows {
 		row := reviewRows[i]
-		if row.IsArchived || row.Harness == selectedHarness {
+		if row.IsArchived || row.Harness == selectedHarness || slices.Contains(configured, row.Harness) {
 			continue
 		}
 		if reviewRunsContainRunningForReview(runs, row) {

@@ -254,6 +254,8 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 										values.reviewerPermissions,
 									),
 								},
+								// The form edits the first reviewer; the others stay configured.
+								...(config.reviewers ?? []).slice(1).filter(({ harness }) => harness !== values.reviewerHarness),
 							]
 						: undefined,
 					trackerIntake: buildIntake(

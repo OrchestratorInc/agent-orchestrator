@@ -235,11 +235,7 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 	}
 	result, err := c.reviews.TriggerAuto(ctx, id, eval.harness)
 	if err != nil {
-		fp := eval.fingerprint
-		if postEval, postErr := c.evaluatePolicy(ctx, id); postErr == nil && postEval.fingerprint != "" && postEval.nonRunFingerprint == eval.nonRunFingerprint {
-			fp = postEval.fingerprint
-		}
-		c.recordDecision(id, fp, Decision{
+		c.recordDecision(id, c.fingerprintAfterTrigger(ctx, id, eval), Decision{
 			Code:        "trigger_failed",
 			Reason:      "Automatic review failed to start: " + sanitizeTriggerError(err),
 			IsError:     true,
@@ -255,11 +251,20 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 		})
 		return Result{Reason: result.SkipReason}, nil
 	}
+	if len(result.ReviewerFailures) > 0 {
+		c.recordDecision(id, c.fingerprintAfterTrigger(ctx, id, eval), Decision{
+			Code:        "reviewer_failed",
+			Reason:      reviewerFailureReason(result.ReviewerFailures),
+			IsError:     true,
+			EvaluatedAt: c.clock(),
+		})
+		if result.Created {
+			return Result{Triggered: true, Reason: "triggered"}, nil
+		}
+		return Result{Reason: "reviewer_failed"}, nil
+	}
 	if !result.Created {
 		reason := triggerResultReason(eval.prs, result, eval.harness)
-		if len(result.ReviewerFailures) > 0 {
-			reason = "reviewer_failed"
-		}
 		c.recordDecision(id, eval.fingerprint, Decision{
 			Code:        reason,
 			Reason:      humanDecisionReason(reason),
@@ -273,6 +278,29 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 		EvaluatedAt: c.clock(),
 	})
 	return Result{Triggered: true, Reason: "triggered"}, nil
+}
+
+// fingerprintAfterTrigger is the policy fingerprint once a trigger has recorded
+// its failed runs, so the failure's decision still matches when it is read.
+func (c *Coordinator) fingerprintAfterTrigger(ctx context.Context, id domain.SessionID, eval policyEvaluation) string {
+	if after, err := c.evaluatePolicy(ctx, id); err == nil && after.fingerprint != "" && after.nonRunFingerprint == eval.nonRunFingerprint {
+		return after.fingerprint
+	}
+	return eval.fingerprint
+}
+
+func reviewerFailureReason(failures []reviewcore.ReviewerFailure) string {
+	parts := make([]string, 0, len(failures))
+	for _, failure := range failures {
+		parts = append(parts, string(failure.Harness)+": "+sanitizeTriggerError(errors.New(failure.Error)))
+	}
+	return humanDecisionReason("reviewer_failed") + " (" + strings.Join(parts, "; ") + ")"
+}
+
+// isTriggerFailure reports a decision only a trigger can make, which a later
+// read or skip of the same facts must not replace.
+func isTriggerFailure(code string) bool {
+	return code == "trigger_failed" || code == "reviewer_failed"
 }
 
 // InspectSession returns the most recent diagnostic auto-review decision for a
@@ -310,7 +338,7 @@ func (c *Coordinator) InspectSession(ctx context.Context, id domain.SessionID) (
 			continue
 		}
 
-		if hasRec && rec.fingerprint == eval.fingerprint && (rec.decision.Code == "trigger_failed" || ((eval.eligible || eval.hasRunning) && rec.decision.Code == "triggered")) {
+		if hasRec && rec.fingerprint == eval.fingerprint && (isTriggerFailure(rec.decision.Code) || ((eval.eligible || eval.hasRunning) && rec.decision.Code == "triggered")) {
 			c.mu.Unlock()
 			return rec.decision, true, nil
 		}
@@ -358,7 +386,7 @@ func (c *Coordinator) recordSkipUnlessTriggerFailed(id domain.SessionID, fp stri
 	if c.decisions == nil {
 		c.decisions = make(map[domain.SessionID]recordedDecision)
 	}
-	if rec, ok := c.decisions[id]; ok && rec.fingerprint == fp && rec.decision.Code == "trigger_failed" {
+	if rec, ok := c.decisions[id]; ok && rec.fingerprint == fp && isTriggerFailure(rec.decision.Code) {
 		return
 	}
 	c.generation++
@@ -413,21 +441,13 @@ func runsForHarness(runs []domain.ReviewRun, harness domain.ReviewerHarness, inc
 // a session preference, else every distinct configured project reviewer,
 // else the inherited default.
 func autoReviewerHarnesses(session domain.SessionRecord, config domain.ProjectConfig) []domain.ReviewerHarness {
-	if session.ReviewerHarness != "" || !session.ReviewerConfig.IsZero() || len(config.Reviewers) < 2 {
-		if h := effectiveReviewerHarness(session, config); h != "" {
-			return []domain.ReviewerHarness{h}
-		}
-		return nil
+	if several := domain.SideBySideReviewers(session, config); len(several) > 0 {
+		return several
 	}
-	seen := map[domain.ReviewerHarness]bool{}
-	var out []domain.ReviewerHarness
-	for _, rv := range config.Reviewers {
-		if !seen[rv.Harness] {
-			seen[rv.Harness] = true
-			out = append(out, rv.Harness)
-		}
+	if h := effectiveReviewerHarness(session, config); h != "" {
+		return []domain.ReviewerHarness{h}
 	}
-	return out
+	return nil
 }
 
 func existingHeadReason(runs []domain.ReviewRun, prURL, targetSHA string) string {

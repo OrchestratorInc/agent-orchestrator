@@ -1,6 +1,7 @@
 package session
 
 import (
+	"slices"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -11,13 +12,14 @@ func deriveKanbanPresentation(
 	rec domain.SessionRecord,
 	prs []domain.PRFacts,
 	runs []domain.CurrentHeadReviewRun,
+	reviewers []domain.ReviewerHarness,
 	interrupted bool,
 	now time.Time,
 	signalCapable bool,
 ) contract.KanbanPresentation {
 	return contract.DeriveKanbanPresentation(
 		toContractKanbanSessionFacts(rec, interrupted, signalCapable),
-		toContractKanbanPRFacts(prs, runs),
+		toContractKanbanPRFacts(prs, runs, reviewers),
 		now,
 		noSignalGrace,
 	)
@@ -51,7 +53,9 @@ func prSettledAt(pr domain.PRFacts) time.Time {
 	return pr.StateChangedAt
 }
 
-func toContractKanbanPRFacts(prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun) []contract.KanbanPRFacts {
+// toContractKanbanPRFacts takes the reviewers that must each approve, nil when
+// a single reviewer applies.
+func toContractKanbanPRFacts(prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, reviewers []domain.ReviewerHarness) []contract.KanbanPRFacts {
 	byPR := make(map[string]contract.KanbanReviewRunFacts, len(runs))
 	for _, run := range runs {
 		facts := byPR[run.PRURL]
@@ -64,6 +68,14 @@ func toContractKanbanPRFacts(prs []domain.PRFacts, runs []domain.CurrentHeadRevi
 		facts.RetryExhausted = facts.RetryExhausted ||
 			(run.Status == domain.ReviewRunFailed && (run.AutoRetryBlocked || run.FailedAutoRuns >= domain.AutoReviewFailedRetryLimit))
 		byPR[run.PRURL] = facts
+	}
+	for url, facts := range byPR {
+		facts.ApprovalMissing = slices.ContainsFunc(reviewers, func(reviewer domain.ReviewerHarness) bool {
+			return !slices.ContainsFunc(runs, func(run domain.CurrentHeadReviewRun) bool {
+				return run.PRURL == url && run.Harness == reviewer && run.Verdict == domain.VerdictApproved
+			})
+		})
+		byPR[url] = facts
 	}
 
 	out := make([]contract.KanbanPRFacts, len(prs))

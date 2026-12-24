@@ -462,9 +462,14 @@ func TestEvaluateSessionPartialReviewerFailure(t *testing.T) {
 
 	// Nothing new started and the only owed reviewer failed: a clear reason, no error.
 	trigger = &fakeTrigger{result: reviewcore.TriggerResult{ReviewerFailures: failure, Reviews: []reviewcore.PRReviewState{}}}
-	result, err = New(newStore(), trigger, Config{Clock: func() time.Time { return now }}).EvaluateSession(context.Background(), "s1")
+	coordinator := New(newStore(), trigger, Config{Clock: func() time.Time { return now }})
+	result, err = coordinator.EvaluateSession(context.Background(), "s1")
 	if err != nil || result.Triggered || result.Reason != "reviewer_failed" {
 		t.Fatalf("result=%+v err=%v, want reviewer_failed without error", result, err)
+	}
+	decision, ok, err := coordinator.InspectSession(context.Background(), "s1")
+	if err != nil || !ok || decision.Code != "reviewer_failed" || !decision.IsError || !strings.Contains(decision.Reason, "codex not installed") {
+		t.Fatalf("decision=%+v ok=%v err=%v, want the visible reviewer failure", decision, ok, err)
 	}
 }
 

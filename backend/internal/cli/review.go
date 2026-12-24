@@ -60,6 +60,15 @@ type reviewState struct {
 	Status      string     `json:"status"`
 	LatestRun   *reviewRun `json:"latestRun,omitempty"`
 	PreviousRun *reviewRun `json:"previousRun,omitempty"`
+	// Reviewers is set when the project configures several reviewers.
+	Reviewers []reviewerState `json:"reviewers,omitempty"`
+}
+
+// reviewerState mirrors review.ReviewerState.
+type reviewerState struct {
+	Harness   string     `json:"harness"`
+	Status    string     `json:"status"`
+	LatestRun *reviewRun `json:"latestRun,omitempty"`
 }
 
 type listReviewsResponse struct {
@@ -75,6 +84,14 @@ type triggerReviewResponse struct {
 	AutoInjectEnabled bool          `json:"autoInjectEnabled"`
 	Runs              []reviewRun   `json:"runs"`
 	Reviews           []reviewState `json:"reviews"`
+	// ReviewerFailures lists configured reviewers that could not start.
+	ReviewerFailures []reviewerFailure `json:"reviewerFailures,omitempty"`
+}
+
+// reviewerFailure mirrors review.ReviewerFailure.
+type reviewerFailure struct {
+	Harness string `json:"harness"`
+	Error   string `json:"error"`
 }
 
 // triggerReviewRequest mirrors controllers.TriggerReviewRequest.
@@ -596,6 +613,11 @@ func (c *commandContext) triggerReview(cmd *cobra.Command, args []string, opts r
 			return err
 		}
 	}
+	for _, failure := range res.ReviewerFailures {
+		if _, err := fmt.Fprintf(out, "  %s could not start: %s\n", failure.Harness, failure.Error); err != nil {
+			return err
+		}
+	}
 	switch {
 	case res.AutoInjectEnabled:
 		_, err := fmt.Fprintf(out, "turned on review auto-inject for %s; the reviewer's comments will be delivered to the session, and `ao review ls` shows the verdict\n", session)
@@ -622,6 +644,14 @@ func reviewRunActive(status string) bool {
 func startedRuns(res triggerReviewResponse) []reviewRun {
 	var out []reviewRun
 	for _, review := range res.Reviews {
+		if len(review.Reviewers) > 0 {
+			for _, reviewer := range review.Reviewers {
+				if reviewer.LatestRun != nil && reviewRunActive(reviewer.LatestRun.Status) {
+					out = append(out, *reviewer.LatestRun)
+				}
+			}
+			continue
+		}
 		if review.LatestRun != nil && reviewRunActive(review.LatestRun.Status) {
 			out = append(out, *review.LatestRun)
 		}
