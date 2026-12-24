@@ -140,12 +140,12 @@ func openCodeDirLayer(dir string, certain bool, names ...string) openCodeLayer {
 func openCodeDiscoveryFingerprint(major int, workingDir string, env map[string]string) string {
 	home, _ := os.UserHomeDir()
 	fingerprint := fingerprintConfigPaths(openCodeDiscoveryConfigPaths(major, home, workingDir, env))
-	content := strings.TrimSpace(env["OPENCODE_CONFIG_CONTENT"])
-	if major >= 2 {
+	content, ok := env["OPENCODE_CONFIG_CONTENT"]
+	if !ok && major >= 2 {
 		// Only the v2 ACP driver falls back to the daemon's own value.
-		content = envValue(env, "OPENCODE_CONFIG_CONTENT")
+		content = os.Getenv("OPENCODE_CONFIG_CONTENT")
 	}
-	if content != "" {
+	if content = strings.TrimSpace(content); content != "" {
 		sum := sha256.Sum256([]byte(content))
 		fingerprint += ";inline=" + hex.EncodeToString(sum[:8])
 	}
