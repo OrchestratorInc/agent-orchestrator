@@ -402,6 +402,26 @@ func TestAMistypedNameStillFindsItsSession(t *testing.T) {
 	}
 }
 
+func TestACorrectlySpelledWordIsNotReplacedByASimilarName(t *testing.T) {
+	f := newFixture(t, sessionsearch.TranscriptRoots{})
+	similar := seedChatSession(t, f.store, "proj", "sess-similar", "conv-similar")
+	renameForSearch(t, f, similar, "Fix pricing logic")
+	said := seedChatSession(t, f.store, "proj", "sess-said", "conv-said")
+	renameForSearch(t, f, said, "Release checklist")
+	appendUserMessage(t, f.store, said, "conv-said", "said-msg", "said-turn", "check the login page before the release")
+	if _, err := f.svc.IndexAll(context.Background()); err != nil {
+		t.Fatalf("IndexAll: %v", err)
+	}
+
+	results := search(t, f.svc, "login").Results
+	if got := strings.Join(sessionIDs(results), ","); got != ids(said, similar) {
+		t.Fatalf("results = %s, want the session that says login before the one named for logic", got)
+	}
+	if results[1].NamedForQuery {
+		t.Fatal("a session named for a similar word is marked as named for the query")
+	}
+}
+
 // Found on the MacBook Pro's archive: "amp smoke test" put the
 // session named "Amp ChatGPT AO smoke test" 8th, and its exact name put it 3rd.
 // Amp transcripts are not indexed, so its name was all it had, and the bounded

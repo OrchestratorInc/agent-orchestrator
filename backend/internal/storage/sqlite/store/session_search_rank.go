@@ -80,7 +80,7 @@ WHERE d.id IN (SELECT value FROM json_each(?))`, params.SkipSnippets, string(enc
 		hit.Kind = domain.SessionSearchKind(kind)
 		hit.CreatedAt = time.UnixMilli(createdAt).UTC()
 		if !params.SkipSnippets {
-			hit.Snippet = sessionSearchHitSnippet(hit, body, params.HighlightTerms)
+			hit.Snippet = sessionSearchHitSnippet(hit, body, params)
 		}
 		hits[hit.DocID] = hit
 	}
@@ -112,6 +112,7 @@ func (s *Store) rankedSessions(ctx context.Context, params domain.SessionSearchP
 		session.NamedForQuery = domain.SessionSearchNameHasAllTerms(known.name, terms)
 		for position := range session.Terms {
 			session.Terms[position].InName = domain.SessionSearchNameHasAllTerms(known.name, terms[position:position+1])
+			session.Terms[position].InCorrectedName = terms[position].CorrectedIn(known.name)
 		}
 	}
 	domain.RankSessionSearchEvidence(ranked, len(documents), average, time.Now())
@@ -149,6 +150,12 @@ func (s *Store) sessionSearchEvidence(ctx context.Context, params domain.Session
 		if term.Exact != "" {
 			selects = append(selects, `SELECT rowid, ?, 0.0 FROM session_search_fts WHERE session_search_fts MATCH ?`)
 			args = append(args, int64(1)<<(sessionSearchMaskTerms+index), scope+term.Exact)
+		}
+	}
+	for _, term := range terms {
+		if term.CorrectedMatch != "" {
+			selects = append(selects, `SELECT rowid, 0, 0.0 FROM session_search_fts WHERE session_search_fts MATCH ?`)
+			args = append(args, scope+"("+term.CorrectedMatch+")")
 		}
 	}
 	if len(terms) > len(masked) {

@@ -20,23 +20,31 @@ type SessionSearchRankTerm struct {
 	Tokens []SessionSearchHighlightTerm
 	// Corrections are session-name words the typed word is one edit away from.
 	Corrections []SessionSearchHighlightTerm
+	// CorrectedMatch finds the sessions named with a correction; empty without any.
+	CorrectedMatch string
 	// Required terms must match for a document to be a candidate.
 	Required bool
 }
 
-func (t SessionSearchRankTerm) in(text string) bool {
-	if SessionSearchTextHasAllTerms(text, t.Tokens) {
-		return true
-	}
+// CorrectedIn reports whether a session name holds one of the term's corrections.
+func (t SessionSearchRankTerm) CorrectedIn(name string) bool {
 	for _, correction := range t.Corrections {
-		if SessionSearchTextHasAllTerms(text, []SessionSearchHighlightTerm{correction}) {
+		if SessionSearchTextHasAllTerms(name, []SessionSearchHighlightTerm{correction}) {
 			return true
 		}
 	}
 	return false
 }
 
-// SessionSearchNameHasAllTerms reports whether a session name holds every term.
+func (t SessionSearchRankTerm) widened() string {
+	if t.CorrectedMatch == "" {
+		return t.Match
+	}
+	return "(" + t.Match + " OR " + t.CorrectedMatch + ")"
+}
+
+// SessionSearchNameHasAllTerms reports whether a session name holds every term
+// as typed. A correction does not count: the typed word may be spelled right.
 func SessionSearchNameHasAllTerms(name string, terms []SessionSearchRankTerm) bool {
 	searchable := false
 	for _, term := range terms {
@@ -44,7 +52,7 @@ func SessionSearchNameHasAllTerms(name string, terms []SessionSearchRankTerm) bo
 			continue
 		}
 		searchable = true
-		if !term.in(name) {
+		if !SessionSearchTextHasAllTerms(name, term.Tokens) {
 			return false
 		}
 	}
@@ -61,7 +69,6 @@ const (
 // other word are many, and rarely what was meant.
 func (q SessionSearchParsedQuery) CorrectTypos(names []string) SessionSearchParsedQuery {
 	terms := append([]SessionSearchRankTerm(nil), q.RankTerms...)
-	highlights := append([]SessionSearchHighlightTerm(nil), q.HighlightTerms...)
 	corrected := false
 	for index := range terms {
 		term := &terms[index]
@@ -75,17 +82,16 @@ func (q SessionSearchParsedQuery) CorrectTypos(names []string) SessionSearchPars
 			continue
 		}
 		corrected = true
-		highlights = append(highlights, term.Corrections...)
-		alternatives := []string{term.Match}
+		alternatives := make([]string, 0, len(term.Corrections))
 		for _, correction := range term.Corrections {
 			alternatives = append(alternatives, "title : "+quoteFTS(correction.Text))
 		}
-		term.Match = "(" + strings.Join(alternatives, " OR ") + ")"
+		term.CorrectedMatch = strings.Join(alternatives, " OR ")
 	}
 	if !corrected {
 		return q
 	}
-	q.RankTerms, q.HighlightTerms = terms, highlights
+	q.RankTerms = terms
 	q.MatchQuery = joinRankTerms(terms, q.HasOr)
 	return q
 }
@@ -161,9 +167,9 @@ func joinRankTerms(terms []SessionSearchRankTerm, useOr bool) string {
 	required, optional := make([]string, 0, len(terms)), make([]string, 0, len(terms))
 	for _, term := range terms {
 		if term.Required {
-			required = append(required, term.Match)
+			required = append(required, term.widened())
 		} else {
-			optional = append(optional, term.Match)
+			optional = append(optional, term.widened())
 		}
 	}
 	switch {
@@ -187,6 +193,8 @@ type SessionSearchTermEvidence struct {
 	// InName and InMetadata report the session's name, and its branch or project.
 	InName     bool
 	InMetadata bool
+	// InCorrectedName reports that only a correction of the word is in the name.
+	InCorrectedName bool
 }
 
 // SessionSearchEvidence is everything session ranking weighs about one session.
@@ -243,13 +251,15 @@ func (m SessionSearchMatch) ShownBefore(other SessionSearchMatch) bool {
 // sessionSearchRanking was tuned on known-item queries over a real index of
 // about 900 sessions, scored on queries held out from the tuning.
 var sessionSearchRanking = struct {
-	name, metadata, user, assistant, operational, exact float64
-	saturation, lengthDiscount                          float64
-	coverage, bestDocument                              float64
-	recency, recencyDays                                float64
-	size                                                float64
+	name, metadata, correctedName       float64
+	user, assistant, operational, exact float64
+	saturation, lengthDiscount          float64
+	coverage, bestDocument              float64
+	recency, recencyDays                float64
+	size                                float64
 }{
-	name: 3, metadata: 1, user: 3, assistant: 1.5, operational: 0.1, exact: 0.3,
+	name: 3, metadata: 1, correctedName: 0.5,
+	user: 3, assistant: 1.5, operational: 0.1, exact: 0.3,
 	saturation: 1.5, lengthDiscount: 0.5,
 	coverage: 0.6, bestDocument: 0.5,
 	recency: 0.3, recencyDays: 14,
@@ -299,6 +309,8 @@ func RankSessionSearchEvidence(sessions []SessionSearchEvidence, corpus int, ave
 				score += idf[position] * weights.name
 			} else if term.InMetadata {
 				score += idf[position] * weights.metadata
+			} else if term.InCorrectedName {
+				score += idf[position] * weights.correctedName
 			}
 		}
 		if terms := len(session.Terms); terms > 1 && session.Coverage > 1 {

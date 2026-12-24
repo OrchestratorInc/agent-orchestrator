@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -429,7 +430,7 @@ func (s *Store) searchSessionSearchDocs(ctx context.Context, params domain.Sessi
 		hit.MatchTotalCapped = capped > 0 && candidates >= int64(capped)
 		capReached = capReached || hit.MatchTotalCapped
 		if !params.SkipSnippets {
-			hit.Snippet = sessionSearchHitSnippet(hit, body, params.HighlightTerms)
+			hit.Snippet = sessionSearchHitSnippet(hit, body, params)
 		}
 		hits = append(hits, hit)
 	}
@@ -439,10 +440,14 @@ func (s *Store) searchSessionSearchDocs(ctx context.Context, params domain.Sessi
 	return hits, capReached, nil
 }
 
-func sessionSearchHitSnippet(hit domain.SessionSearchHit, body []byte, terms []domain.SessionSearchHighlightTerm) string {
-	text := hit.Title
+func sessionSearchHitSnippet(hit domain.SessionSearchHit, body []byte, params domain.SessionSearchParams) string {
+	text, terms := hit.Title, params.HighlightTerms
 	if hit.Kind != domain.SessionSearchKindTitle || hit.Title == "" {
 		text = searchtext.Decode(body)
+	} else {
+		for _, term := range params.RankTerms {
+			terms = slices.Concat(terms, term.Corrections)
+		}
 	}
 	return domain.SessionSearchSnippet(text, terms)
 }
