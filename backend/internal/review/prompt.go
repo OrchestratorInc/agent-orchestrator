@@ -22,7 +22,7 @@ func reviewTexts(spec LaunchSpec) (prompt, systemPrompt string) {
 
 	queueText := reviewQueueText(spec)
 	steps := postThenRecordReviewText(spec)
-	if spec.Harness == domain.ReviewerClaudeCode || spec.Harness == domain.ReviewerCodex {
+	if spec.Harness.SubmitsOnly() {
 		steps = submitOnlyReviewText(spec)
 	}
 	prompt = fmt.Sprintf(`Review the requested implementation pull request(s) owned by worker session %[1]s.

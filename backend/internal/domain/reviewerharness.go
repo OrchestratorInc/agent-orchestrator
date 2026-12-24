@@ -70,3 +70,9 @@ func (h ReviewerHarness) IsKnown() bool {
 	}
 	return false
 }
+
+// SubmitsOnly reports whether this reviewer leaves posting its review to AO.
+// The others post first, so AO must not post for them again.
+func (h ReviewerHarness) SubmitsOnly() bool {
+	return h == ReviewerClaudeCode || h == ReviewerCodex
+}

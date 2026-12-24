@@ -71,10 +71,11 @@ ao review ls mer-3
 
 ### ao review submit
 
-Record a reviewer's result for a worker's PR. Without `--review-id`, Orchestrator
-posts the review and its inline comments to the PR itself, so the reviewer needs
-no GitHub write access. The command fails if GitHub refuses the review; fix the
-inline comments and run it again.
+Record a reviewer's result for a worker's PR. For Claude Code and Codex reviewers,
+Orchestrator then posts the review and its inline comments to the PR, so the
+reviewer needs no GitHub write access. The command fails if GitHub refuses the
+review; fix the inline comments and run it again. Other reviewers post the review
+themselves first and pass its id with `--review-id`.
 
 **Syntax:**
 ```

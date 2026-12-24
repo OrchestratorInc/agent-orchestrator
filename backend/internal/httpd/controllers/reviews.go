@@ -100,18 +100,18 @@ type KillReviewResponse struct {
 type SubmitReviewItem struct {
 	RunID          string                 `json:"runId" description:"Review run id being completed."`
 	Verdict        string                 `json:"verdict" description:"Review verdict: approved or changes_requested."`
-	Body           string                 `json:"body,omitempty" description:"Review body AO records and posts to the PR. Required for changes_requested."`
-	Comments       []domain.ReviewFinding `json:"comments,omitempty" description:"Inline comments AO posts with the review."`
-	GithubReviewID string                 `json:"githubReviewId,omitempty" description:"Id of the GitHub PR review the reviewer posted itself, if any. AO posts the review when it is absent."`
+	Body           string                 `json:"body,omitempty" description:"Review body recorded by AO. Required for changes_requested."`
+	Comments       []domain.ReviewFinding `json:"comments,omitempty" description:"Inline comments for a review AO posts."`
+	GithubReviewID string                 `json:"githubReviewId,omitempty" description:"Id of the GitHub PR review the reviewer posted itself. Claude Code and Codex reviewers leave it out and AO posts their review."`
 }
 
 // SubmitReviewInput is the body of POST /api/v1/sessions/{sessionId}/reviews/submit.
 type SubmitReviewInput struct {
 	RunID          string                 `json:"runId,omitempty" description:"Review run id being completed."`
 	Verdict        string                 `json:"verdict,omitempty" description:"Review verdict: approved or changes_requested."`
-	Body           string                 `json:"body,omitempty" description:"Review body AO records and posts to the PR. Required for changes_requested."`
-	Comments       []domain.ReviewFinding `json:"comments,omitempty" description:"Inline comments AO posts with the review."`
-	GithubReviewID string                 `json:"githubReviewId,omitempty" description:"Id of the GitHub PR review the reviewer posted itself, if any. AO posts the review when it is absent."`
+	Body           string                 `json:"body,omitempty" description:"Review body recorded by AO. Required for changes_requested."`
+	Comments       []domain.ReviewFinding `json:"comments,omitempty" description:"Inline comments for a review AO posts."`
+	GithubReviewID string                 `json:"githubReviewId,omitempty" description:"Id of the GitHub PR review the reviewer posted itself. Claude Code and Codex reviewers leave it out and AO posts their review."`
 	Reviews        []SubmitReviewItem     `json:"reviews,omitempty" description:"Batched review results recorded by one reviewer CLI command."`
 }
 

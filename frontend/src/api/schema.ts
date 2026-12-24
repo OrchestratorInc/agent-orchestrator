@@ -14256,11 +14256,11 @@ export interface components {
             code: string;
         };
         SubmitReviewInput: {
-            /** @description Review body AO records and posts to the PR. Required for changes_requested. */
+            /** @description Review body recorded by AO. Required for changes_requested. */
             body?: string;
-            /** @description Inline comments AO posts with the review. */
+            /** @description Inline comments for a review AO posts. */
             comments?: components["schemas"]["ReviewFinding"][];
-            /** @description Id of the GitHub PR review the reviewer posted itself, if any. AO posts the review when it is absent. */
+            /** @description Id of the GitHub PR review the reviewer posted itself. Claude Code and Codex reviewers leave it out and AO posts their review. */
             githubReviewId?: string;
             /** @description Batched review results recorded by one reviewer CLI command. */
             reviews?: components["schemas"]["SubmitReviewItem"][];
@@ -14270,11 +14270,11 @@ export interface components {
             verdict?: string;
         };
         SubmitReviewItem: {
-            /** @description Review body AO records and posts to the PR. Required for changes_requested. */
+            /** @description Review body recorded by AO. Required for changes_requested. */
             body?: string;
-            /** @description Inline comments AO posts with the review. */
+            /** @description Inline comments for a review AO posts. */
             comments?: components["schemas"]["ReviewFinding"][];
-            /** @description Id of the GitHub PR review the reviewer posted itself, if any. AO posts the review when it is absent. */
+            /** @description Id of the GitHub PR review the reviewer posted itself. Claude Code and Codex reviewers leave it out and AO posts their review. */
             githubReviewId?: string;
             /** @description Review run id being completed. */
             runId: string;

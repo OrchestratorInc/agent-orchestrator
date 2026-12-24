@@ -1495,7 +1495,7 @@ func TestSubmitPublishesTheReviewItself(t *testing.T) {
 	setup := func(errs ...error) (*fakeStore, *fakeReviewPublisher, *Service) {
 		st := &fakeStore{
 			ok:  true,
-			run: domain.ReviewRun{ID: "run-1", SessionID: "mer-1", PRURL: prURL, TargetSHA: "sha1", Status: domain.ReviewRunRunning},
+			run: domain.ReviewRun{ID: "run-1", SessionID: "mer-1", Harness: domain.ReviewerCodex, PRURL: prURL, TargetSHA: "sha1", Status: domain.ReviewRunRunning},
 			prs: []domain.PullRequest{{URL: prURL, Provider: "github", Repo: "o/r", Number: 1, HeadSHA: "sha1"}},
 		}
 		pub := &fakeReviewPublisher{errs: errs}
@@ -1552,6 +1552,14 @@ func TestSubmitPublishesTheReviewItself(t *testing.T) {
 		submit(t, svc, finding)
 		if len(pub.requests) != 1 {
 			t.Fatalf("posts = %d, want 1", len(pub.requests))
+		}
+	})
+
+	t.Run("a reviewer that posts first is never posted for", func(t *testing.T) {
+		st, pub, svc := setup()
+		st.run.Harness = domain.ReviewerCursor
+		if run := submit(t, svc, finding); len(pub.requests) != 0 || run.PublishState != domain.ReviewPublishNone {
+			t.Fatalf("posts %d, run %+v, want the verdict recorded only", len(pub.requests), run)
 		}
 	})
 

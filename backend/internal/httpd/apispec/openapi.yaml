@@ -40495,16 +40495,16 @@ components:
     SubmitReviewInput:
       properties:
         body:
-          description: Review body AO records and posts to the PR. Required for changes_requested.
+          description: Review body recorded by AO. Required for changes_requested.
           type: string
         comments:
-          description: Inline comments AO posts with the review.
+          description: Inline comments for a review AO posts.
           items:
             $ref: '#/components/schemas/ReviewFinding'
           type: array
         githubReviewId:
-          description: Id of the GitHub PR review the reviewer posted itself, if any.
-            AO posts the review when it is absent.
+          description: Id of the GitHub PR review the reviewer posted itself. Claude
+            Code and Codex reviewers leave it out and AO posts their review.
           type: string
         reviews:
           description: Batched review results recorded by one reviewer CLI command.
@@ -40521,16 +40521,16 @@ components:
     SubmitReviewItem:
       properties:
         body:
-          description: Review body AO records and posts to the PR. Required for changes_requested.
+          description: Review body recorded by AO. Required for changes_requested.
           type: string
         comments:
-          description: Inline comments AO posts with the review.
+          description: Inline comments for a review AO posts.
           items:
             $ref: '#/components/schemas/ReviewFinding'
           type: array
         githubReviewId:
-          description: Id of the GitHub PR review the reviewer posted itself, if any.
-            AO posts the review when it is absent.
+          description: Id of the GitHub PR review the reviewer posted itself. Claude
+            Code and Codex reviewers leave it out and AO posts their review.
           type: string
         runId:
           description: Review run id being completed.

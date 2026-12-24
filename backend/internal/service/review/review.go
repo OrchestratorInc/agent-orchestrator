@@ -995,7 +995,7 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 		switch {
 		case githubReviewID != "":
 			publishState = domain.ReviewPublishPublished
-		case s.publisher != nil:
+		case s.publisher != nil && run.Harness.SubmitsOnly():
 			publishState = domain.ReviewPublishPending
 		}
 		patch := domain.ReviewRunPatch{
