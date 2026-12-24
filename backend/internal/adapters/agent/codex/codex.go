@@ -557,7 +557,7 @@ const codexLookupMarker = "AO_CODEX_PATH="
 
 const codexLookupScript = `printf '\n` + codexLookupMarker + `%s\n' "$(command -v codex)"`
 
-var loginShellLookupTimeout = 1500 * time.Millisecond
+var loginShellLookupTimeout = 1250 * time.Millisecond
 
 func lookupCodexInLoginShell(ctx context.Context) (string, error) {
 	shell := strings.TrimSpace(os.Getenv("SHELL"))
@@ -568,7 +568,7 @@ func lookupCodexInLoginShell(ctx context.Context) (string, error) {
 	defer cancel()
 	cmd := aoprocess.CommandContext(probeCtx, shell, "-l", "-c", codexLookupScript)
 	aoprocess.ConfigureTreeCancellation(cmd)
-	cmd.WaitDelay = 500 * time.Millisecond
+	cmd.WaitDelay = 250 * time.Millisecond
 	out, runErr := cmd.Output()
 	if err := ctx.Err(); err != nil {
 		return "", err
