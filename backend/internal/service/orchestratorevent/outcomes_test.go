@@ -453,32 +453,22 @@ func TestDigestMarkedReplyGoesToTheDigestOnlyWhenItIsOn(t *testing.T) {
 	}
 }
 
-func TestDigestReplyOutsideAWakeEndsLikeAWakes(t *testing.T) {
-	replied := func(r *outcomeRig, turnID, reply string, byUser ...bool) {
+func TestDigestReplyOutsideAWakeEndsAtOnce(t *testing.T) {
+	replied := func(r *outcomeRig, turnID, reply string) {
 		r.t.Helper()
 		orchestrator, _, err := r.store.GetSession(r.ctx, r.orchestratorID())
 		if err != nil {
 			r.t.Fatal(err)
 		}
-		r.o.TurnReplied(r.ctx, orchestrator, turnID, reply, len(byUser) > 0 && byUser[0])
-	}
-	afterGrace := func(r *outcomeRig) {
-		r.t.Helper()
-		r.now = r.now.Add(unclaimedGrace)
-		r.tick(r.h)
+		r.o.TurnReplied(r.ctx, orchestrator, turnID, reply)
 	}
 	for _, on := range []bool{true, false} {
 		r := newOutcomeRig(t)
 		r.setDigest(on)
 		replied(r, "turn-review", "**[digest]** #12688 passed review.")
-		r.tick(r.h)
-		if got := r.pendingDigestTexts(); len(got) != 0 {
-			t.Fatalf("digest on=%v: pending %v inside the grace, want none yet", on, got)
-		}
-		afterGrace(r)
 		got := r.pendingDigestTexts()
 		if on && (len(got) != 1 || got[0] != "#12688 passed review.") {
-			t.Fatalf("digest on: pending %v, want the line without its marker", got)
+			t.Fatalf("digest on: pending %v, want the line without its marker, stored before any tick", got)
 		}
 		if !on && len(got) != 0 {
 			t.Fatalf("digest off: pending %v, want it dropped", got)
@@ -492,22 +482,15 @@ func TestDigestReplyOutsideAWakeEndsLikeAWakes(t *testing.T) {
 	replied(r, "turn-bare", "[digest]")
 	replied(r, "turn-plain", "#12688 passed review.")
 	replied(r, "turn-question", "[digest] Both pass. Merge #12688 now?")
-	afterGrace(r)
-	if got := r.pendingDigestTexts(); len(got) != 0 {
-		t.Fatalf("pending %v, want nothing from a bare marker or an unmarked reply", got)
+	replied(r, "turn-ask", "\u00a0> **[Digest]** Nothing new since the merge.")
+	if got := r.pendingDigestTexts(); len(got) != 1 || got[0] != "Nothing new since the merge." {
+		t.Fatalf("pending %v, want only the marked statement, nothing from a bare marker or an unmarked reply", got)
 	}
 	if len(r.notes) != 1 || r.notes[0].Text != "Both pass. Merge #12688 now?" || r.notes[0].TurnID != "turn-question" {
 		t.Fatalf("notes = %+v, want the question told on its turn", r.notes)
 	}
 
-	// A reply to the user's own message ends at once: no wake can own its turn.
-	r = newOutcomeRig(t)
-	replied(r, "turn-ask", "\u00a0> **[Digest]** Nothing new since the merge.", true)
-	if got := r.pendingDigestTexts(); len(got) != 1 || got[0] != "Nothing new since the merge." {
-		t.Fatalf("pending %v, want the user's turn digested without waiting", got)
-	}
-
-	// A wake's reply is its wake's to end, even when its turn ended before the wake registered.
+	// A wake's reply is its wake's to end; one whose turn ended before it registered was already ended, and only once.
 	r = newOutcomeRig(t)
 	replied(r, "turn-1", "[digest] B picked us-east-1.")
 	worker := r.session(domain.KindWorker)
@@ -515,7 +498,7 @@ func TestDigestReplyOutsideAWakeEndsLikeAWakes(t *testing.T) {
 	r.afterGather()
 	r.endWakeTurn("[digest] B picked us-east-1.")
 	replied(r, "turn-1", "[digest] B picked us-east-1.")
-	afterGrace(r)
+	r.tick(r.h)
 	if got := r.pendingDigestTexts(); len(got) != 1 || got[0] != "B picked us-east-1." {
 		t.Fatalf("pending %v, want the wake's line once", got)
 	}

@@ -85,18 +85,18 @@ type Outcomes struct {
 	repos map[domain.SessionID][]string
 	// wakeTurns holds when each wake's turn was registered, so TurnReplied leaves that turn's reply to its wake.
 	wakeTurns map[string]time.Time
-	// unclaimed holds, by turn, digest-marked replies of turns no wake owned when they ended.
+	// repliedTurns holds when TurnReplied ended each turn's digest-marked reply, so a wake registering late for that
+	// turn leaves the reply alone.
+	repliedTurns map[string]time.Time
+	// unclaimed holds, by turn, digest-marked replies TurnReplied could not end, tried again on the next health tick.
 	unclaimed map[string]unclaimedReply
 }
 
-// unclaimedReply is a digest-marked reply waiting out unclaimedGrace, in case a wake still registering owns its turn.
+// unclaimedReply is a digest-marked reply of a turn no wake owned when it ended.
 type unclaimedReply struct {
 	wake openWake
 	line string
 }
-
-// unclaimedGrace is how long an unclaimed reply waits for its turn's wake, which can register after a short turn ends.
-const unclaimedGrace = 10 * time.Second
 
 type openWake struct {
 	Key         string
@@ -117,6 +117,8 @@ type openWake struct {
 	Routines []string
 	// NeedsUser marks a tell of plain facts about workers that need the user.
 	NeedsUser bool
+	// ReplyEnded marks a wake whose turn ended before it registered, its digest-marked reply already ended by TurnReplied.
+	ReplyEnded bool
 }
 
 type heldTell struct {
@@ -140,7 +142,7 @@ func NewOutcomes(d OutcomeDeps) *Outcomes {
 	}
 	return &Outcomes{
 		d: d, open: map[domain.SessionID][]*openWake{}, lastUser: map[domain.ProjectID]time.Time{}, repos: map[domain.SessionID][]string{},
-		wakeTurns: map[string]time.Time{}, unclaimed: map[string]unclaimedReply{},
+		wakeTurns: map[string]time.Time{}, repliedTurns: map[string]time.Time{}, unclaimed: map[string]unclaimedReply{},
 	}
 }
 
@@ -408,11 +410,12 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 		return
 	}
 	o.mu.Lock()
-	o.open[target] = append(o.open[target], wake)
 	if wake.TurnID != "" {
+		_, wake.ReplyEnded = o.repliedTurns[wake.TurnID]
 		o.wakeTurns[wake.TurnID] = wake.StartedAt
 		delete(o.unclaimed, wake.TurnID)
 	}
+	o.open[target] = append(o.open[target], wake)
 	o.mu.Unlock()
 	// A short turn can end before its wake is registered here, when its turn-end call found nothing to end:
 	// the health loop looks again now rather than at its next tick.
@@ -985,10 +988,9 @@ func (o *Outcomes) TurnEnded(ctx context.Context, rec domain.SessionRecord) {
 }
 
 // TurnReplied hears the final reply of a turn an orchestrator completed. One marked with DigestMarker on a turn no
-// wake owns, such as an answer to a review's result, ends like a wake's: its line goes to the digest, or is dropped
-// with the digest off, and one with a question is told in the chat. The chat hides the reply itself either way. A
-// turn the user's message led (byUser) is no wake's, so it ends now; any other waits out unclaimedGrace.
-func (o *Outcomes) TurnReplied(ctx context.Context, rec domain.SessionRecord, turnID, reply string, byUser bool) {
+// wake owns, such as an answer to a review's result, ends at once like a wake's: its line goes to the digest, or is
+// dropped with the digest off, and one with a question is told in the chat. The chat hides the reply itself either way.
+func (o *Outcomes) TurnReplied(ctx context.Context, rec domain.SessionRecord, turnID, reply string) {
 	if rec.Kind != domain.KindOrchestrator || turnID == "" || !o.v2(ctx) {
 		return
 	}
@@ -1000,44 +1002,62 @@ func (o *Outcomes) TurnReplied(ctx context.Context, rec domain.SessionRecord, tu
 		wake: openWake{Key: o.d.NewKey(), ProjectID: rec.ProjectID, SessionID: rec.ID, StartedAt: o.d.Now().UTC(), TurnID: turnID},
 		line: line,
 	}
-	o.mu.Lock()
-	_, owned := o.wakeTurns[turnID]
-	if !owned && !byUser {
-		o.unclaimed[turnID] = r
-	}
-	o.mu.Unlock()
-	if owned || !byUser {
-		return
-	}
-	if err := o.endUnclaimedReply(ctx, r); err != nil {
+	if err := o.endReply(ctx, r); err != nil {
 		o.d.Logger.Warn("orchestrator digest reply outside a wake", "sessionID", rec.ID, "turnID", turnID, "error", err)
 	}
 }
 
-// endUnclaimed ends the unclaimed replies past their grace, and forgets wake turns too old for a reply to come.
-func (o *Outcomes) endUnclaimed(ctx context.Context, now time.Time) error {
-	var due []unclaimedReply
+// endReply ends r unless a wake owns its turn, recording the turn so a wake registering for it later leaves the reply.
+// On failure the record is taken back, and r waits for the next health tick while no wake owns the turn.
+func (o *Outcomes) endReply(ctx context.Context, r unclaimedReply) error {
+	turnID := r.wake.TurnID
 	o.mu.Lock()
-	for turnID, r := range o.unclaimed {
-		if now.Sub(r.wake.StartedAt) >= unclaimedGrace {
-			due = append(due, r)
-			delete(o.unclaimed, turnID)
-		}
+	if _, owned := o.wakeTurns[turnID]; owned {
+		o.mu.Unlock()
+		return nil
 	}
-	for turnID, at := range o.wakeTurns {
-		if now.Sub(at) >= 2*WakeAbandonAfter {
-			delete(o.wakeTurns, turnID)
+	o.repliedTurns[turnID] = r.wake.StartedAt
+	o.mu.Unlock()
+	err := o.endUnclaimedReply(ctx, r)
+	if err == nil {
+		return nil
+	}
+	o.mu.Lock()
+	delete(o.repliedTurns, turnID)
+	if _, owned := o.wakeTurns[turnID]; owned {
+		for _, wakes := range o.open {
+			for _, w := range wakes {
+				if w.TurnID == turnID {
+					w.ReplyEnded = false
+				}
+			}
+		}
+	} else if o.d.Now().Sub(r.wake.StartedAt) < WakeAbandonAfter {
+		o.unclaimed[turnID] = r
+	}
+	o.mu.Unlock()
+	return err
+}
+
+// endUnclaimed tries the replies TurnReplied could not end again, and forgets turns too old for a wake or reply to come.
+func (o *Outcomes) endUnclaimed(ctx context.Context, now time.Time) error {
+	o.mu.Lock()
+	due := make([]unclaimedReply, 0, len(o.unclaimed))
+	for _, r := range o.unclaimed {
+		due = append(due, r)
+	}
+	clear(o.unclaimed)
+	for _, turns := range []map[string]time.Time{o.wakeTurns, o.repliedTurns} {
+		for turnID, at := range turns {
+			if now.Sub(at) >= 2*WakeAbandonAfter {
+				delete(turns, turnID)
+			}
 		}
 	}
 	o.mu.Unlock()
 	var errs []error
 	for _, r := range due {
-		if err := o.endUnclaimedReply(ctx, r); err != nil {
-			if now.Sub(r.wake.StartedAt) < WakeAbandonAfter {
-				o.mu.Lock()
-				o.unclaimed[r.wake.TurnID] = r
-				o.mu.Unlock()
-			}
+		if err := o.endReply(ctx, r); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -1141,6 +1161,11 @@ const DigestMarker = orchestratorv2.DigestMarker
 func (o *Outcomes) endWake(ctx context.Context, w openWake, reply, reason string) (wakeResult, error) {
 	res := wakeResult{Outcome: domain.WakeOutcomeSilent, Reason: "ended with no reply", DowngradedBy: domain.WakeDowngradeNone}
 	line, digest := digestLine(reply)
+	if digest && w.ReplyEnded {
+		res.Reason = "digest reply already ended with its turn"
+		o.log(w, res)
+		return res, nil
+	}
 	if digest && domain.MentionsQuestion(line) {
 		// A question always reaches the chat, wherever it stands and whatever it is marked as.
 		reply, digest = line, false
