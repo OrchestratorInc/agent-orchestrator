@@ -82,7 +82,12 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 			"answer, with the exit codes of `ao session wait`. A state the session was\n" +
 			"already in before the message does not count. With --json as well, the\n" +
 			"result includes the agent's reply.",
-		Args: noArgs,
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return usageError{errors.New(`usage: ao send --session <id> --message "<message>"`)}
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if asJSON {
 				opts.result = &sendResult{}
