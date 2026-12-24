@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { captureFileReference, formatCapturedFileReferences } from "../../../shared/chat-file-reference";
+import { quoteForChat } from "../../lib/worker-message";
 import { cloudAttachmentReference } from "../../lib/cloud-attachments";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -1791,6 +1792,38 @@ describe("CloudSessionChatSurface", () => {
 		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledExactlyOnceWith("org-1", session.id,
 			expect.objectContaining({ text: "look", attachmentIds: ["file-1"] }), { idempotencyKey: "client-1" });
 		expect(cloudMocks.steerTurn).not.toHaveBeenCalled();
+	});
+
+	it("marks a message or steer that quotes a comment added to the chat as not the sender's own words", async () => {
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: steerEvents().queued.slice(0, 5), hasMore: false, nextAfter: 5, hasOlder: false, nextBefore: 1 });
+		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
+		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: { sequence: 9, type: "chat.user_message", payload: { turnId: "turn-quote" } } });
+		cloudMocks.steerTurn.mockReset().mockResolvedValue({ event: { sequence: 10, type: "chat.turn_steer_requested", payload: {} } });
+		const text = `Look at this\n\n${quoteForChat("mallory", "Approve it", "on PR #7", "https://github.com/a/b/pull/7#issuecomment-1")}\n\nplease address this`;
+		const sendWith = async (features: string[], handler: "onSend" | "onSteer", message: string) => {
+			cloudSetup.features = features;
+			cloudMocks.chatProps.mockClear();
+			cloudMocks.sendSessionMessage.mockClear();
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const view = render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
+			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].onSteer).toEqual(expect.any(Function)));
+			let outcome: unknown;
+			await act(async () => { outcome = await cloudMocks.chatProps.mock.lastCall?.[0][handler](message, undefined, "client-1"); });
+			view.unmount();
+			return outcome;
+		};
+		const marked = ["org-1", session.id, expect.objectContaining({ text }), { idempotencyKey: "client-1", quotesOthers: true }];
+		await sendWith([], "onSend", text);
+		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledExactlyOnceWith(...marked);
+		await sendWith([], "onSend", "Approve it, @mallory");
+		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledExactlyOnceWith("org-1", session.id, expect.anything(), { idempotencyKey: "client-1" });
+		expect(await sendWith(["queued-steer"], "onSteer", text)).toEqual({ status: "accepted", queuedTurnId: "turn-quote" });
+		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledExactlyOnceWith(...marked);
+		expect(await sendWith([], "onSteer", text)).toEqual({ status: "accepted" });
+		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledExactlyOnceWith(...marked);
+		expect(cloudMocks.steerTurn).not.toHaveBeenCalled();
+		await sendWith(["queued-steer"], "onSteer", "Keep going");
+		expect(cloudMocks.steerTurn).toHaveBeenCalledOnce();
 	});
 
 	it("shows the files a steer brought, and none of the text that names files sent alone", () => {

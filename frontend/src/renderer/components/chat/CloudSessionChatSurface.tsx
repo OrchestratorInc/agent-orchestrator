@@ -11,6 +11,7 @@ import { useCachedQueryData } from "../../hooks/useCloudScriptRuns";
 import { invalidateCloudModelCatalogs, unavailableCloudModels } from "../../hooks/useCloudModelCatalog";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { COMMAND_RUNS_FEATURE, MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, TOOL_SIGN_INS_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
+import { quotesComment } from "../../lib/worker-message";
 import { useCloudChatControls } from "./useCloudChatControls";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useRestoreSession } from "../../hooks/useRestoreSession";
@@ -3050,7 +3051,7 @@ export function CloudSessionChatSurface({
 			// A session whose work is moving takes no messages; the user is told
 			// why in their language (SESSION_MOVING).
 			const post = (body: typeof request) =>
-				client.sendSessionMessage(orgId, sessionId, body, { idempotencyKey: clientMessageId }).catch((error: unknown) => {
+				client.sendSessionMessage(orgId, sessionId, body, { idempotencyKey: clientMessageId, ...(quotesComment(text) ? { quotesOthers: true } : {}) }).catch((error: unknown) => {
 					throw withMoveStateText(error);
 				});
 			try {
@@ -4350,19 +4351,21 @@ export function CloudSessionChatSurface({
 			} : undefined}
 			onSteer={workerTurn && snapshot.capabilities?.includes("steer") ? (text, attachments, clientMessageId, _recoverOnly, mentions) => {
 				const files = splitCloudAttachmentReferences(text);
-				if (files.attachmentIds.length && queuedSteerOffered && offering.features.includes(QUEUED_STEER_ATTACHMENTS_FEATURE)) {
-					// Sent as a message, which carries its files, then steered in from the queue: a steer
-					// the agent does not take leaves the message there, and one that comes as the turn ends runs.
+				if (files.attachmentIds.length
+					? queuedSteerOffered && offering.features.includes(QUEUED_STEER_ATTACHMENTS_FEATURE)
+					: !attachments?.length && quotesComment(files.text)) {
+					// Sent as a message, which carries its files or says it quotes a comment, then steered in from the queue: a
+					// steer the agent does not take leaves the message there, and one that comes as the turn ends runs.
 					const composerEpoch = leaseRef.current.epoch;
 					const key = clientMessageId ?? crypto.randomUUID();
 					showSend({
-						clientMessageId: key, kind: "message", steerInto: workerTurn.id,
-						payload: { text: files.text, attachments: sentCloudAttachments(text, files.attachmentIds), ...(mentions?.length ? { mentions } : {}) },
+						clientMessageId: key, kind: "message", ...(queuedSteerOffered ? { steerInto: workerTurn.id } : {}),
+						payload: { text: files.text, ...(files.attachmentIds.length ? { attachments: sentCloudAttachments(text, files.attachmentIds) } : {}), ...(mentions?.length ? { mentions } : {}) },
 					});
 					return send.mutateAsync({
 						sessionId: session.id, orgId: cloud?.orgId, text: files.text, attachmentIds: files.attachmentIds, clientMessageId: key, mentions,
 					}).then((sent) => {
-						if (conversationOf.current.session.id !== session.id) {
+						if (!queuedSteerOffered || conversationOf.current.session.id !== session.id) {
 							settleSend(cloud?.orgId, session.id, key, { steerInto: undefined });
 							return { status: "accepted" as const };
 						}

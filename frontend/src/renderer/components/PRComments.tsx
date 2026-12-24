@@ -12,7 +12,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { prCheckedOut, prDetailsStatus, prDetailsStatusMessage, prThreadDiffUrl } from "../lib/pr-display";
 import { usePRViewEnabled } from "../lib/pr-view";
 import { cn } from "../lib/utils";
-import { sanitizeWorkerMessagePart } from "../lib/worker-message";
+import { quoteForChat } from "../lib/worker-message";
 import type { WorkspaceSession } from "../types/workspace";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { PRCommentComposer } from "./PRCommentComposer";
@@ -47,12 +47,6 @@ const time = (value?: string | null) => {
 // font (styles.css), so the containers carry the text size.
 const foldHeaderClass = "flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs font-medium leading-4 text-muted-foreground transition-colors hover:bg-interactive-hover/20 hover:text-foreground";
 const showMoreClass = "inline-flex items-center rounded-sm font-medium text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
-
-/** Quotes a comment as markdown for the chat: who, where, and what they wrote. */
-export function quoteForChat(author: string, body: string, where: string, url?: string): string {
-	const head = `**@${sanitizeWorkerMessagePart(author)}** ${sanitizeWorkerMessagePart(where)}${url ? ` (${sanitizeWorkerMessagePart(url)})` : ""}:`;
-	return [head, ...sanitizeWorkerMessagePart(body.trim()).split("\n")].map((line) => `> ${line}`).join("\n");
-}
 
 /** How long a comment's menu says "Added to chat" before offering it again. */
 export const ADDED_TO_CHAT_MS = 2500;
