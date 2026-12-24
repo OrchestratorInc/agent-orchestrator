@@ -259,7 +259,7 @@ Important flags include:
 | `--review` | Claim the PR to review it, not work on it: automatic CI and review-comment fixing and native auto-review are turned off first. Implies `--no-takeover`. Requires `--claim-pr`. |
 | `--skip-agent-check` | Skip only the CLI-side install/auth preflight. |
 
-Orchestrator chooses a project in this order: `--project`, `AO_PROJECT_ID`, the project for `AO_SESSION_ID`, then the closest registered project containing the current directory. Before spawning, Orchestrator refreshes the selected agent's readiness unless you use `--skip-agent-check`. Readiness is advisory.
+Orchestrator chooses a project in this order: `--project`, `AO_PROJECT_ID`, the project for `AO_SESSION_ID`, then the closest registered project containing the current directory. A spawn with `--host` uses only `--project` or `AO_PROJECT_ID`, since this machine's folders and sessions name nothing on the other machine; without either it exits `2` unless `--standalone` is set. Before spawning, Orchestrator refreshes the selected agent's readiness unless you use `--skip-agent-check`. Readiness is advisory.
 
 ### `ao task`
 
