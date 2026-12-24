@@ -904,7 +904,7 @@ export function WorkspaceReviewPane({
 							{/* The same status, added and removed columns as the text cards; a binary file has no line counts, so its count columns stay empty. */}
 							<span className="ml-auto flex shrink-0 items-baseline pl-2 text-xs tabular-nums">
 								<span className={cn("w-4 text-center font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
-								<span aria-hidden={file.binary || undefined} className={cn("flex items-baseline", file.binary && "invisible")}>
+								<span aria-hidden={file.binary || undefined} className={cn("flex items-baseline @max-[25rem]/review:hidden", file.binary && "invisible")}>
 									<span className="min-w-11 text-right text-success">+{file.additions}</span>
 									<span className="min-w-9 text-right text-error">−{file.deletions}</span>
 								</span>
@@ -1121,7 +1121,7 @@ export function WorkspaceReviewPane({
 												    so the figures of every file line up under each other. */}
 												<span className="ml-auto flex shrink-0 items-baseline pl-2 text-xs tabular-nums">
 													<span className={cn("w-4 text-center font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
-													<span className="flex items-baseline">
+													<span className="flex items-baseline @max-[25rem]/review:hidden">
 														<span className="min-w-11 text-right text-success">+{file.additions}</span>
 														<span className="min-w-9 text-right text-error">−{file.deletions}</span>
 													</span>

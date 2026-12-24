@@ -32,9 +32,8 @@ test("inspector details can be drag-selected and copied @T0", async ({ page }) =
 	await page.goto("/#/projects/ao-demo/sessions/demo-needs-input");
 	const inspector = await openInspector(page);
 	await inspector.getByRole("button", { name: /^PR #318/ }).click();
-	await inspector.getByRole("tab", { name: /^Comments/ }).click();
-	const text = "The compact review layout reads well. One non-blocking spacing note remains for a later pass.";
-	await expectDragCopies(page, inspector.getByText(text, { exact: true }), text);
+	const text = "Resolve reviewer feedback on terminal polish";
+	await expectDragCopies(page, inspector.getByRole("heading", { name: text }), text);
 });
 
 test("Markdown file content and error copy can be drag-selected and copied @T0", async ({ page }) => {
