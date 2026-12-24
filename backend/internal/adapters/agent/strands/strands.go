@@ -4,8 +4,6 @@ package strands
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -155,7 +154,7 @@ func (p *Plugin) command(ctx context.Context, dataDir, id string, mode ports.Per
 		return nil, err
 	}
 	if native.Onboarding.Version < 1 {
-		return nil, fmt.Errorf("strands: native setup is not complete: %w", ports.ErrAgentSetupRequired)
+		return nil, errors.Errorf("strands: native setup is not complete: %w", ports.ErrAgentSetupRequired)
 	}
 	p.nativeHomeMu.Lock()
 	p.nativeHome = home
@@ -164,7 +163,7 @@ func (p *Plugin) command(ctx context.Context, dataDir, id string, mode ports.Per
 	if prompt == "" && file != "" {
 		data, err := os.ReadFile(file)
 		if err != nil {
-			return nil, fmt.Errorf("strands: read private instructions: %w", err)
+			return nil, errors.Errorf("strands: read private instructions: %w", err)
 		}
 		prompt = string(data)
 	} //nolint:gosec // AO-owned instruction path
@@ -232,7 +231,7 @@ func readLocator(ctx context.Context, dataDir, sessionID string) (sessionLocator
 	}
 	data, err := os.ReadFile(locatorPath(dataDir, sessionID))
 	if err != nil {
-		return loc, fmt.Errorf("strands: read launch identity: %w", err)
+		return loc, errors.Errorf("strands: read launch identity: %w", err)
 	} //nolint:gosec // validated AO-owned path
 	if err := json.Unmarshal(data, &loc); err != nil {
 		return loc, errors.New("strands: malformed launch identity")
@@ -254,7 +253,7 @@ func validateCheckpoint(ctx context.Context, dataDir, id string) error {
 	path := checkpointPath(dataDir, id)
 	info, err := os.Stat(path)
 	if err != nil {
-		return fmt.Errorf("strands: native history is unavailable: %w", err)
+		return errors.Errorf("strands: native history is unavailable: %w", err)
 	}
 	if !info.Mode().IsRegular() || info.Size() > 64<<20 {
 		return errors.New("strands: native checkpoint is not a bounded regular file")

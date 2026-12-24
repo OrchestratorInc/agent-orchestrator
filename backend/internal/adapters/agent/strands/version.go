@@ -2,11 +2,10 @@ package strands
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -17,7 +16,7 @@ func checkVersion(ctx context.Context, binary string) error {
 	defer cancel()
 	output, err := aoprocess.CommandContext(probe, binary, "--version").Output()
 	if err != nil {
-		return fmt.Errorf("strands: check CLI version: %w", err)
+		return errors.Errorf("strands: check CLI version: %w", err)
 	}
 	if strings.TrimSpace(string(output)) != "0.2.0" {
 		return errors.New("strands: this experimental adapter requires CLI 0.2.0")
