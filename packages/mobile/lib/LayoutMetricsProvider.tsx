@@ -1,7 +1,7 @@
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { createContext, useContext, useState, type ComponentType, type ReactElement, type ReactNode } from "react";
 import { Platform, StyleSheet, View, useWindowDimensions, type NativeSyntheticEvent, type ViewProps } from "react-native";
-import { contentSideInsets, deriveDeviceType, isDuo, NO_SIDE_INSETS, type DeviceType, type LayoutMetrics, type SideInsets } from "./layoutMetrics";
+import { contentSideInsets, deriveDeviceType, isDuo, type DeviceType, type LayoutMetrics, type SideInsets } from "./layoutMetrics";
 
 type ObserverProps = ViewProps & { onMetricsChange: (event: NativeSyntheticEvent<LayoutMetrics>) => void };
 
@@ -13,7 +13,7 @@ const NativeObserver: ComponentType<ObserverProps> | null = requireOptionalNativ
 const IS_PAD = Platform.OS === "ios" && Platform.isPad;
 
 const WindowMetrics = createContext<LayoutMetrics | null>(null);
-const ScreenSideInsets = createContext<SideInsets>(NO_SIDE_INSETS);
+const PageWidth = createContext<number | null>(null);
 
 function Observer({ onChange }: { onChange: (metrics: LayoutMetrics) => void }) {
 	if (!NativeObserver) return null;
@@ -34,11 +34,10 @@ export function useDeviceType(): DeviceType {
 	return deriveDeviceType(IS_PAD, useContext(WindowMetrics));
 }
 
-/** The window's width less the current screen's side insets. */
+/** The width a page has for its content: on a Duo what `DuoScreen` measured, elsewhere the window's. */
 export function useContentWidth(): number {
 	const { width } = useWindowDimensions();
-	const insets = useContext(ScreenSideInsets);
-	return width - insets.left - insets.right;
+	return useContext(PageWidth) ?? width;
 }
 
 /** A window overlay's sides on a Duo, clear of the vertical bar and a crease down the screen; null elsewhere. */
@@ -48,22 +47,23 @@ export function useDuoWindowInsets(): SideInsets | null {
 }
 
 /**
- * Keeps a page clear of the iPhone Duo's vertical bar and fold, measured where
- * the page is: a sheet is not the window. Other devices lay the page out as before.
+ * Keeps a page on one side of the iPhone Duo's crease, measured where the page is:
+ * the stack has already inset it from the vertical bar (see `stackScreenOptions`).
+ * Other devices lay the page out as before.
  */
 export function DuoScreen({ children }: { children: ReactNode }) {
 	const duo = isDuo(useDeviceType());
-	const windowMetrics = useContext(WindowMetrics);
 	const [own, setOwn] = useState<LayoutMetrics | null>(null);
-	const insets = duo ? contentSideInsets(own ?? windowMetrics) : NO_SIDE_INSETS;
+	const metrics = duo ? own : null;
+	const insets = contentSideInsets(metrics);
 	// Layout-only, so flattened away. Margins, since an absolute page root ignores padding; the observer, last, measures the whole page.
 	return (
-		<ScreenSideInsets.Provider value={insets}>
+		<PageWidth.Provider value={metrics && metrics.width - insets.left - insets.right}>
 			<View style={styles.fill}>
 				<View style={[styles.fill, { marginLeft: insets.left, marginRight: insets.right }]}>{children}</View>
 				{duo ? <Observer onChange={setOwn} /> : null}
 			</View>
-		</ScreenSideInsets.Provider>
+		</PageWidth.Provider>
 	);
 }
 
