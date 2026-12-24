@@ -68,6 +68,7 @@ func TestPoll_IdentityRecoveryRetriesMissedDiscoveries(t *testing.T) {
 			if obs.Cache.RepoPRListETag[key] != "" || !obs.Cache.LastSyncCursor[key].IsZero() {
 				t.Fatal("successful existing PR refresh acknowledged incomplete discovery")
 			}
+			store.prs["p-1"][0].Merged = true
 			now = now.Add(time.Hour) // beyond the five-minute overlap
 			provider.identityErr = nil
 			provider.identity = ports.SCMIdentity{Login: "alice", Human: true}
