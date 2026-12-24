@@ -116,6 +116,8 @@ export interface AgentSwitchProps {
 	onPendingChange: (next: PendingAgentSwitch | undefined) => void;
 	/** Switching is refused while the agent is working. */
 	disabled?: boolean;
+	/** Which edge of the trigger the menu lines up with; the trigger's left edge unless it sits at the right of its row. */
+	menuAlign?: "start" | "end";
 	/** Claude Code's Ultracode: its own workflows at any effort level, asked for by a keyword in each message. */
 	ultracode?: { on: boolean; onChange: (on: boolean) => void };
 	/** When the running agent compacts on its own. Applies the next time it starts. */
@@ -126,6 +128,8 @@ export interface AgentSwitchProps {
 	 * running or pending agent; then it shows dimmed with that reason and opens its setup.
 	 */
 	agents?: Array<{ id: string; label: string; unavailable?: string }>;
+	/** A side chat's picks are its own: they are not remembered for later agent switches. */
+	sideChat?: boolean;
 	/** Which agents settings "Manage agents" opens: a Cloud session's are the Cloud ones. */
 	harnessView?: "local" | "cloud";
 	account?: AccountChoice;
@@ -171,6 +175,8 @@ export interface PickerSource {
 	efforts: Array<{ value: string; label: string }>;
 	effort?: string;
 	onPickEffort?: (value: string) => void;
+	/** Resets the saved effort to the agent's default. */
+	onClearEffort?: () => void;
 	/** Undefined when the agent has no speed setting. */
 	fast?: boolean;
 	onToggleFast?: (next: boolean) => void;
@@ -384,7 +390,7 @@ export function AgentModelPicker({
 	// Ultracode stays live: it only adds a word to the chat's next message and never touches the agent.
 	const currentSource: PickerSource = disabled || starting
 		? {
-			...(starting ?? live), onPickModel: undefined, onPickEffort: undefined, onToggleFast: undefined, onToggleThinking: undefined,
+			...(starting ?? live), onPickModel: undefined, onPickEffort: undefined, onClearEffort: undefined, onToggleFast: undefined, onToggleThinking: undefined,
 			ultracode: live.ultracode, onToggleUltracode: live.onToggleUltracode,
 		}
 		: live;
@@ -466,7 +472,7 @@ export function AgentModelPicker({
 	const pickModel = (harness: string, id: string) => {
 		countModelPick(harness, [id]);
 		// Remembered in every chat, so this agent's list starts with it next time.
-		rememberLastModel(harness, id);
+		if (!agentSwitch.sideChat) rememberLastModel(harness, id);
 		if (harness !== currentHarness) {
 			// Another model for the pending agent, or one of another agent's found by search: either at
 			// the effort last picked for that agent.
@@ -603,7 +609,7 @@ export function AgentModelPicker({
 							onSelect={() => {
 								markModelPick();
 								// Remembered in every chat, so a switch to this agent starts at it next time.
-								if (source.onPickEffort) rememberLastEffort(shownHarness, choice.value);
+								if (source.onPickEffort && !agentSwitch.sideChat) rememberLastEffort(shownHarness, choice.value);
 								if (choice.value !== source.effort) source.onPickEffort?.(choice.value);
 							}}
 							className="text-xs text-foreground"
@@ -612,6 +618,17 @@ export function AgentModelPicker({
 							<span className={isUltraEffort(choice.value) ? "ultra-text" : undefined}>{choice.label}</span>
 						</OptionMenuItem>
 					))}
+					{source.onClearEffort ? (
+						<OptionMenuItem
+							className="text-xs text-foreground"
+							onSelect={() => {
+								markModelPick();
+								source.onClearEffort?.();
+							}}
+						>
+							{t("settings.models.clearEffort")}
+						</OptionMenuItem>
+					) : null}
 					{/* Claude Code's Ultracode works at any level, so it is a switch under them, not one of them. */}
 					{source.ultracode !== undefined ? (
 						<>
@@ -733,7 +750,7 @@ export function AgentModelPicker({
 			    the settings under the list outgrow the shared select-menu cap, which squeezed the
 			    list to two rows, so the menu is capped by the room beside the trigger instead. A
 			    window too short for it still shrinks the list, which then scrolls. */}
-			<OptionMenuContent align="start" side={terminal ? "right" : "top"} steady
+			<OptionMenuContent align={agentSwitch.menuAlign ?? "start"} side={terminal ? "right" : "top"} steady
 				className="w-64 max-h-(--radix-dropdown-menu-content-available-height)! text-label!"
 				onKeyDown={(event) => {
 					if (

@@ -64,6 +64,7 @@ export type UpdateSecretInput = Schemas["UpdateSecretInput"];
 export type SecretUse = Schemas["SecretUse"];
 export type SecretUseList = Schemas["SecretUseList"];
 export type ProjectIntakeStatus = Schemas["ProjectIntakeStatus"];
+export type BrowserSignins = Schemas["BrowserSignins"];
 export type Cue = Schemas["Cue"];
 export type CueDefinitionInput = Schemas["CueDefinitionInput"];
 export type InvokeCueInput = Schemas["InvokeCueInput"];

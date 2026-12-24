@@ -5814,9 +5814,47 @@ describe("agent browser runtime", () => {
 			// Laying the panel out reads the active tab: it must not throw in main.
 			expect(() => host.emit("browser:setBounds", { viewId, revision: 1, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true })).not.toThrow();
 		});
+		it("opens a person's new tab as a sandbox page in front, and keeps an address typed before its viewer connects", async () => {
+			const { agent, invoke, tabs, viewId, views } = await openAgent();
+			running(agent);
+			agent.emitConsoleMessage(0, report());
+			await settle();
+			const opening = invoke("browser:openTab", { viewId, url: viewer, show: true, address: "https://example.com/" });
+			await vi.waitFor(() => expect(agent.executeJavaScript).toHaveBeenCalledWith(expect.stringContaining("newtab")));
+			const listed = [{ id: "R1", title: "Starfish", url: "https://en.wikipedia.org/wiki/Starfish" }, { id: "R2", title: "", url: "about:blank" }];
+			agent.emitConsoleMessage(0, report({ tabs: listed }));
+			await opening;
+			expect(await tabs()).toMatchObject([{ id: "t1", active: false }, { id: "a1", active: false }, { id: "a2", active: true }]);
+			await invoke("browser:selectTab", { viewId, tabId: "t1" });
+			const page = views[2].webContents;
+			const navigated = () => page.executeJavaScript.mock.calls.filter(([script]) => String(script).includes("navigate("));
+			await vi.waitFor(() => expect(page.getURL()).toContain("tab=R2"));
+			page.emitConsoleMessage(0, report({ tabId: "R2", url: "", tabs: [] }));
+			expect(navigated()).toEqual([]);
+			page.emitConsoleMessage(0, report({ tabId: "R2", url: "", tabs: listed }));
+			expect(navigated()).toEqual([[expect.stringContaining('navigate("https://example.com/")')]]);
+		});
 		// A viewer page whose script runs: a failed load leaves an error page without __rbHost.
 		const running = (contents: { executeJavaScript: ReturnType<typeof vi.fn> }) =>
 			contents.executeJavaScript.mockImplementation(async (script: string) => script.startsWith("typeof window.__rbHost") || undefined);
+		it("reports a sandbox browser that did not start, keeps no broken tab, and loads a dead viewer again when asked", async () => {
+			const { invoke, tabs, viewId, views } = await openAgent();
+			const show = () => invoke("browser:openTab", { viewId, url: viewer, show: true });
+			views[1].webContents.loadURL.mockClear();
+			await expect(show()).rejects.toThrow("did not start");
+			expect(views[1].webContents.loadURL).toHaveBeenCalledTimes(1);
+			views[1].webContents.loadURL.mockImplementationOnce(async () => void running(views[1].webContents));
+			await show();
+			expect(views[1].webContents.loadURL).toHaveBeenCalledTimes(2);
+			await show();
+			expect(views[1].webContents.loadURL).toHaveBeenCalledTimes(2);
+			expect(await tabs()).toMatchObject([{ id: "t1", active: false }, { id: "a1", active: true }]);
+
+			const fresh = setupTabHost();
+			const { viewId: freshId } = (await fresh.invoke("browser:ensure", "sess-1")) as { viewId: string };
+			await expect(fresh.invoke("browser:openTab", { viewId: freshId, url: viewer, show: true })).rejects.toThrow("did not start");
+			expect(((await fresh.invoke("browser:getTabs", freshId)) as { tabs: Tab[] }).tabs.map((tab) => tab.id)).toEqual(["t1"]);
+		});
 		// agent-browser knows only the targets AO lists, never agent tabs.
 		const nativeSeesOnlyListed = (runtime: import("./agent-browser-runtime").AgentBrowserRuntime) => {
 			const native = vi.mocked(runtime.runAction).getMockImplementation()!;
@@ -6060,6 +6098,13 @@ describe("agent browser runtime", () => {
 			return host;
 		};
 
+		it("asks the shell for a Cloud session's Cmd+T instead of opening a tab here", async () => {
+			const { emit, sent, tabs, viewId, views } = await openAgent();
+			emit("browser:newTabsInCloud", { viewId, enabled: true });
+			press(views[1], { key: "t", control: true });
+			expect(sent).toContainEqual({ channel: "browser:newTab", payload: viewId });
+			expect(await tabs()).toHaveLength(2);
+		});
 		it("closes an agent tab on Cmd+W as its close button does: its page closes and stays closed, without agent-browser", async () => {
 			const { invoke, agent, views, viewId, tabs, runtime } = await openAgentPages();
 			nativeSeesOnlyListed(runtime);

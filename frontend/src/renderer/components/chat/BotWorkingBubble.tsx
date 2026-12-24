@@ -1,40 +1,12 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { ActivityKind } from "../../types/conversation";
-import type { StepIcon } from "./activity-step";
+import { ranCommand } from "../../../../../packages/shared/chat/activity-step";
+import { workingPhrase, type WorkingPhrase } from "../../../../../packages/shared/orchestrator/working-phrase";
+import type { ConversationActivity, ConversationItem } from "../../types/conversation";
 import { WorkingMascot } from "../bots/useMascotPose";
 import { WorkingSweep } from "./WorkingSweep";
 
-export type WorkingPhrase =
-	| "thinking" | "reading" | "searching" | "editing" | "checking" | "installing"
-	| "saving" | "openingPr" | "web" | "waiting" | "working"
-	/** The turn waits on the reader: a question or an approval. */
-	| "you";
-
-const BY_ICON: Partial<Record<StepIcon, WorkingPhrase>> = {
-	read: "reading", list: "reading",
-	search: "searching", find: "searching",
-	write: "editing", "file-new": "editing", "folder-new": "editing", move: "editing", copy: "editing", delete: "editing", format: "editing",
-	test: "checking", build: "checking", check: "checking",
-	install: "installing",
-	commit: "saving",
-	web: "web",
-	wait: "waiting",
-};
-
-/**
- * What a bot says it is doing, in place of the step itself: a few plain words
- * for the kind of work, never the command or the file. Nothing to say (the turn
- * has started, or the reply is being written) is undefined: the row shows only the face.
- */
-export function workingPhrase(step: { kind: ActivityKind; icon?: StepIcon; verb?: string } | undefined, task: string | undefined): WorkingPhrase | undefined {
-	if (!step) return task === undefined ? undefined : task === "Thinking" ? "thinking" : "working";
-	if (step.kind === "reasoning") return "thinking";
-	if (step.kind === "file_change") return "editing";
-	// The pull-request mark also covers reading and listing them.
-	if (step.icon === "pr") return step.verb?.startsWith("Opening") ? "openingPr" : "working";
-	return (step.icon && BY_ICON[step.icon]) ?? "working";
-}
+export { workingPhrase, type WorkingPhrase };
 
 /**
  * The live edge of a bot's turn in a bubbles chat: its face, moving while it
@@ -70,4 +42,51 @@ export function BotWorkingBubble({ face, phrase, label, resting }: {
 			</div>
 		</div>
 	);
+}
+
+/** How long a bot's row keeps following a tool call once it finished, unless a new call replaces it. */
+export const BOT_CALL_HOLD_MS = 5000;
+
+const CALL_KINDS = new Set(["command", "file_change", "mcp_tool"]);
+
+/** Claude Code first titles a shell call with the bare command; it counts once its command line arrives. */
+function namesCall(activity: ConversationActivity): boolean {
+	if (!CALL_KINDS.has(activity.activityKind)) return false;
+	if (activity.activityKind !== "command") return true;
+	const title = activity.summary.trim();
+	return Boolean(ranCommand(activity.detail)) || (title.length > 2 && title.startsWith("`") && title.endsWith("`"));
+}
+
+/**
+ * The tool call a bot's row follows: the one under way, and once it completes the
+ * same call for BOT_CALL_HOLD_MS, so the row does not drop back to "Thinking"
+ * between calls. A newer call replaces it at once; one that failed or was stopped
+ * is not held, and a shell call without its command line yet leaves the last one
+ * in place. `live` is what the live row names now.
+ */
+export function useBotCall(items: readonly ConversationItem[], live: ConversationActivity | undefined): ConversationActivity | undefined {
+	const [, setTick] = useState(0);
+	const memory = useRef<{ id: string; doneAt?: number } | undefined>(undefined);
+	if (live && live.id !== memory.current?.id && namesCall(live)) memory.current = { id: live.id };
+	const held = memory.current;
+	const call = !held
+		? undefined
+		: live?.id === held.id
+			? live
+			: items.find((item): item is ConversationActivity => item.kind === "activity" && item.id === held.id);
+	let doneAt: number | undefined;
+	if (held && call && call.status !== "running" && call.status !== "pending") {
+		held.doneAt ??= Date.now();
+		doneAt = held.doneAt;
+	} else if (held) {
+		held.doneAt = undefined;
+	}
+	const shown = call && (doneAt === undefined || (call.status === "completed" && Date.now() - doneAt < BOT_CALL_HOLD_MS)) ? call : undefined;
+	const expiresAt = shown && doneAt !== undefined ? doneAt + BOT_CALL_HOLD_MS : undefined;
+	useEffect(() => {
+		if (expiresAt === undefined) return;
+		const timer = window.setTimeout(() => setTick((tick) => tick + 1), Math.max(0, expiresAt - Date.now()) + 20);
+		return () => window.clearTimeout(timer);
+	}, [expiresAt]);
+	return shown;
 }

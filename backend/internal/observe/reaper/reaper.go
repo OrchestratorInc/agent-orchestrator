@@ -57,7 +57,7 @@ type Config struct {
 }
 
 type sessionSource interface {
-	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
+	ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error)
 }
 
 type runtimeObservationSink interface {
@@ -218,7 +218,7 @@ func (r *Reaper) observeSessions(ctx context.Context, now time.Time) (int, error
 	// Not cancellable: a cancellable context makes the SQLite driver and
 	// database/sql each start a watcher goroutine for every query, and this runs
 	// every tick. The loop still stops on ctx; one in-flight read simply finishes.
-	sessions, err := r.sessions.ListAllSessions(context.WithoutCancel(ctx))
+	sessions, err := r.sessions.ListLiveSessions(context.WithoutCancel(ctx))
 	if err != nil {
 		return 0, err
 	}

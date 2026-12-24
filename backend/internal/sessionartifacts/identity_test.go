@@ -359,6 +359,52 @@ func TestSwappedFilesKeepTheirIdentities(t *testing.T) {
 	}
 }
 
+func TestRenamedAndHardLinkedFileMovesOnce(t *testing.T) {
+	d := newIdentityDir(t)
+	d.write("draft.html", "x")
+	d.scan()
+	id := d.idAt("draft.html")
+	d.rename("draft.html", "report.html")
+	if err := os.Link(filepath.Join(d.dir, "report.html"), filepath.Join(d.dir, "alias.html")); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	d.write("other.html", "y")
+	changes, _ := d.scan()
+	if len(changes.Move) != 1 || len(changes.Insert) != 2 || len(d.rows) != 3 {
+		t.Fatalf("changes = %+v, want one move and two new files", changes)
+	}
+	if (d.idAt("report.html") == id) == (d.idAt("alias.html") == id) {
+		t.Fatalf("rows = %+v, want one name to keep %s", d.rows, id)
+	}
+	if again, _ := d.scan(); len(again.Move)+len(again.Insert)+len(again.Drop)+len(again.Forget) != 0 {
+		t.Fatalf("changes after another scan = %+v, want none", again)
+	}
+}
+
+func TestHardLinkedFilesKeepTheirOwnArtifactsWhenTheirFolderIsRenamed(t *testing.T) {
+	d := newIdentityDir(t)
+	d.write("out/a.html", "x")
+	if err := os.Link(filepath.Join(d.dir, "out", "a.html"), filepath.Join(d.dir, "out", "b.html")); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	d.scan()
+	d.register("out/a.html")
+	d.setHistory("out/a.html", true)
+	d.setHistory("out/b.html", true)
+	a, b := d.idAt("out/a.html"), d.idAt("out/b.html")
+	d.rename("out", "final")
+	changes, files := d.scan()
+	if len(d.rows) != 2 || d.idAt("final/a.html") != a || d.idAt("final/b.html") != b {
+		t.Fatalf("changes = %+v, want %s and %s moved to their own names", changes, a, b)
+	}
+	if file, ok := fileAt(files, "final/a.html"); !ok || !file.Registered {
+		t.Fatalf("final/a.html = %+v, want registered", file)
+	}
+	if again, _ := d.scan(); !again.Empty() {
+		t.Fatalf("changes after another scan = %+v, want none", again)
+	}
+}
+
 func TestRenamedDirectoryMovesEveryFile(t *testing.T) {
 	d := newIdentityDir(t)
 	d.write("brand.icon/icon.json", "{}")
