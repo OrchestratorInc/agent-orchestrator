@@ -183,13 +183,15 @@ func TestStopLetsARunningClaimFinish(t *testing.T) {
 	svc.ClaimCreatedPRs("mer-1", []string{"https://github.com/acme/repo/pull/7"})
 	<-scm.asked
 	stop()
-	limited, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	if err := svc.WaitCreatedPRClaims(limited); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("wait for a claim GitHub has not answered = %v, want the limit", err)
+	waited := make(chan error, 1)
+	go func() { waited <- svc.WaitCreatedPRClaims(context.Background()) }()
+	select {
+	case err := <-waited:
+		t.Fatalf("the stop did not wait for the running claim: %v", err)
+	case <-time.After(20 * time.Millisecond):
 	}
 	close(scm.answer)
-	if err := svc.WaitCreatedPRClaims(context.Background()); err != nil || claimer.gotPR.URL != "https://github.com/acme/repo/pull/7" {
+	if err := <-waited; err != nil || claimer.gotPR.URL != "https://github.com/acme/repo/pull/7" {
 		t.Fatalf("claimed %q, %v; want the pull request attached", claimer.gotPR.URL, err)
 	}
 }

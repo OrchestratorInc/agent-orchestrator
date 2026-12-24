@@ -272,7 +272,7 @@ type Service struct {
 	backgroundContext   context.Context
 	agentReadiness      ports.AgentReadinessProvider
 	runBackground       func(func())
-	createdPRClaimWork  sync.WaitGroup
+	createdPRClaimWork  sync.RWMutex
 	ownerLocks          sync.Map
 	orchestratorLocksMu sync.Mutex
 	orchestratorLocks   map[domain.ProjectID]*sync.Mutex

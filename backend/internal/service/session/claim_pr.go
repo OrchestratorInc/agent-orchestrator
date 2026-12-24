@@ -213,15 +213,24 @@ func (s *Service) ClaimCreatedPRs(id domain.SessionID, urls []string) {
 		s.runBackground(work)
 		return
 	}
-	s.createdPRClaimWork.Go(work)
+	if !s.createdPRClaimWork.TryRLock() {
+		if s.logger != nil {
+			s.logger.Warn("could not claim the pull requests the session created: the daemon is stopping", "session", id, "prs", urls)
+		}
+		return
+	}
+	go func() {
+		defer s.createdPRClaimWork.RUnlock()
+		work()
+	}()
 }
 
-// WaitCreatedPRClaims waits for the running claims: no later run tries them
-// again, so a stop does not cancel them. Call it once no new one can start.
+// WaitCreatedPRClaims waits for the running claims, since no later run tries
+// them again, and refuses new ones.
 func (s *Service) WaitCreatedPRClaims(ctx context.Context) error {
 	done := make(chan struct{})
 	go func() {
-		s.createdPRClaimWork.Wait()
+		s.createdPRClaimWork.Lock()
 		close(done)
 	}()
 	select {
