@@ -356,9 +356,14 @@ func TestPruneOldKeepsTheNewestCopies(t *testing.T) {
 
 // ---- GUI build ----
 
+var ciArgs []string
+
 func guiTools(nodeVersion string, packaged *bool) func(context.Context, Cmd) (string, error) {
 	return func(ctx context.Context, c Cmd) (string, error) {
-		switch strings.TrimSuffix(strings.TrimSuffix(c.Name, ".cmd"), ".exe") {
+		if len(c.Args) >= 1 && c.Args[0] == "ci" {
+			ciArgs = append(ciArgs, strings.Join(c.Args, " "))
+		}
+		switch strings.TrimSuffix(strings.TrimSuffix(filepath.Base(c.Name), ".cmd"), ".exe") {
 		case "node":
 			if nodeVersion == "" {
 				return "", errors.New("not found")
@@ -381,13 +386,13 @@ func guiTools(nodeVersion string, packaged *bool) func(context.Context, Cmd) (st
 
 func TestGUIToolchainStopsWithAClearMessage(t *testing.T) {
 	var packaged bool
-	for _, c := range []struct{ node, want string }{{"", "Node 22"}, {"v20.1.0", "node v20.1.0"}} {
-		err := CheckGUIToolchain(context.Background(), guiTools(c.node, &packaged))
+	for _, c := range []struct{ node, want string }{{"", "Node 22 to 24"}, {"v20.1.0", "node v20.1.0"}, {"v26.13.1", "node v26.13.1"}} {
+		err := CheckGUIToolchain(context.Background(), guiTools(c.node, &packaged), "")
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("node %q: err = %v, want text %q", c.node, err, c.want)
 		}
 	}
-	if err := CheckGUIToolchain(context.Background(), guiTools("v26.0.0", &packaged)); err != nil {
+	if err := CheckGUIToolchain(context.Background(), guiTools("v24.0.0", &packaged), ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -399,6 +404,8 @@ func TestBuildGUIPackagesAndMovesTheAppFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	o.Exec = guiTools("v24.1.0", &packaged)
+	o.NodeDir = filepath.Join(t.TempDir(), "node24")
+	ciArgs = nil
 	if err := os.MkdirAll(filepath.Join(o.srcDir(), "packages", "product-ui"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -411,6 +418,9 @@ func TestBuildGUIPackagesAndMovesTheAppFolder(t *testing.T) {
 	}
 	if !packaged || !dirExists(filepath.Join(dest, "resources", "daemon")) {
 		t.Fatalf("packaged = %v", packaged)
+	}
+	if len(ciArgs) != 2 || !strings.Contains(ciArgs[0], "--ignore-scripts") {
+		t.Fatalf("npm ci calls = %v, want two with --ignore-scripts", ciArgs)
 	}
 }
 

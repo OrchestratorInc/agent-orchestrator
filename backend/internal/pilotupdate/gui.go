@@ -8,50 +8,74 @@ import (
 	"regexp"
 	"runtime"
 	"strconv"
+	"strings"
 )
 
-// minNodeMajor is the oldest Node that the frontend build supports. CI builds
-// with 24 and 22. A newer Node is accepted.
-const minNodeMajor = 22
+// The frontend build supports Node 22 to 24. CI builds with 24 and 22. Node 26
+// fails: better-sqlite3 has no prebuilt file for it and the Electron packager
+// stops without an error after it extracts Electron. Use --node-dir to name a
+// folder with a supported Node when the machine has a newer one.
+const (
+	minNodeMajor = 22
+	maxNodeMajor = 24
+)
 
 var nodeOutput = regexp.MustCompile(`v(\d+)\.(\d+)\.(\d+)`)
 
 // CheckGUIToolchain checks node and npm for the app build. It stops with a
 // clear message when a tool is missing or too old.
-func CheckGUIToolchain(ctx context.Context, run Exec) error {
-	out, err := run(ctx, Cmd{Name: "node", Args: []string{"--version"}})
+func CheckGUIToolchain(ctx context.Context, run Exec, nodeDir string) error {
+	env := guiEnv(nodeDir)
+	out, err := run(ctx, Cmd{Name: nodeTool(nodeDir, "node"), Args: []string{"--version"}, Env: env})
 	if err != nil {
-		return errorf("Node %d or newer is required for the app build, but node does not run. Install Node from https://nodejs.org", minNodeMajor)
+		return errorf("Node %d to %d is required for the app build, but node does not run. Install it from https://nodejs.org or use --node-dir", minNodeMajor, maxNodeMajor)
 	}
 	m := nodeOutput.FindStringSubmatch(out)
 	if m == nil {
-		return errorf("Node %d or newer is required, but `node --version` printed %q", minNodeMajor, out)
+		return errorf("Node %d to %d is required, but `node --version` printed %q", minNodeMajor, maxNodeMajor, out)
 	}
-	if major, _ := strconv.Atoi(m[1]); major < minNodeMajor {
-		return errorf("Node %d or newer is required for the app build, but node %s is installed. Upgrade Node from https://nodejs.org", minNodeMajor, out)
+	if major, _ := strconv.Atoi(m[1]); major < minNodeMajor || major > maxNodeMajor {
+		return errorf("Node %d to %d is required for the app build, but node %s is installed. Use --node-dir with a folder that holds a supported Node", minNodeMajor, maxNodeMajor, strings.TrimSpace(out))
 	}
-	if _, err := run(ctx, Cmd{Name: npmName(), Args: []string{"--version"}}); err != nil {
+	if _, err := run(ctx, Cmd{Name: nodeTool(nodeDir, "npm"), Args: []string{"--version"}, Env: env}); err != nil {
 		return errorf("npm does not run. Install Node with npm from https://nodejs.org")
 	}
 	return nil
 }
 
-func npmName() string {
-	if runtime.GOOS == "windows" {
-		return "npm.cmd"
+// nodeTool names node or npm. With a node folder it uses the full path, because
+// the program lookup does not use the PATH of the child.
+func nodeTool(nodeDir, name string) string {
+	if runtime.GOOS == "windows" && name == "npm" {
+		name = "npm.cmd"
+	} else if runtime.GOOS == "windows" {
+		name += ".exe"
 	}
-	return "npm"
+	if nodeDir == "" {
+		return name
+	}
+	return filepath.Join(nodeDir, name)
+}
+
+// guiEnv puts the node folder first in PATH.
+func guiEnv(nodeDir string) []string {
+	if nodeDir == "" {
+		return cleanEnv()
+	}
+	return cleanEnv("PATH=" + nodeDir + string(os.PathListSeparator) + os.Getenv("PATH"))
 }
 
 // buildGUI builds the Electron app from the source clone and moves the packaged
 // folder to dest. It installs dependencies with npm ci, which uses the lock
 // files of the commit.
 func (o Options) buildGUI(ctx context.Context, log io.Writer, dest string) error {
-	if err := CheckGUIToolchain(ctx, o.Exec); err != nil {
+	if err := CheckGUIToolchain(ctx, o.Exec, o.NodeDir); err != nil {
 		return err
 	}
+	env := guiEnv(o.NodeDir)
+	npm := nodeTool(o.NodeDir, "npm")
 	for _, dir := range []string{filepath.Join(o.srcDir(), "packages", "product-ui"), filepath.Join(o.srcDir(), "frontend")} {
-		if _, err := o.Exec(ctx, Cmd{Dir: dir, Name: npmName(), Args: []string{"ci", "--no-audit", "--no-fund"}, Env: cleanEnv(), Log: log, LowPriority: true}); err != nil {
+		if _, err := o.Exec(ctx, Cmd{Dir: dir, Name: npm, Args: []string{"ci", "--ignore-scripts", "--no-audit", "--no-fund"}, Env: env, Log: log, LowPriority: true}); err != nil {
 			return errorf("npm ci in %s failed: %w", filepath.Base(dir), err)
 		}
 	}
@@ -60,7 +84,7 @@ func (o Options) buildGUI(ctx context.Context, log io.Writer, dest string) error
 	if err := os.RemoveAll(filepath.Join(frontend, "out")); err != nil {
 		return err
 	}
-	if _, err := o.Exec(ctx, Cmd{Dir: frontend, Name: npmName(), Args: []string{"run", "package"}, Env: cleanEnv(), Log: log, LowPriority: true}); err != nil {
+	if _, err := o.Exec(ctx, Cmd{Dir: frontend, Name: npm, Args: []string{"run", "package"}, Env: env, Log: log, LowPriority: true}); err != nil {
 		return errorf("npm run package failed: %w", err)
 	}
 	matches, _ := filepath.Glob(filepath.Join(frontend, "out", "*-"+runtime.GOOS+"-"+runtime.GOARCH))

@@ -23,6 +23,8 @@ type Options struct {
 	AllowNonDescendant bool
 	// GUI also builds the desktop app. It needs Node and takes much longer.
 	GUI bool
+	// NodeDir holds a supported Node (22 to 24) for the app build. Empty uses PATH.
+	NodeDir string
 	Exec               Exec
 	// Smoke starts the staged build and checks that it is healthy. nil uses the
 	// real check.

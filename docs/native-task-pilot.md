@@ -133,7 +133,10 @@ hide nonmatching cards and their arrows. Use **Task tree** to see groups.
 The pilot follows the `main` branch of `georgeyhere/agent-orchestrator`. The
 fork does not publish releases. Each machine builds the new version from source.
 The updater is `ao-pilot update`. It needs git and Go on the machine. The
-desktop app build also needs Node 22 or newer with npm.
+desktop app build also needs Node 22 to 24 with npm. Node 26 does not work
+(`better-sqlite3` has no prebuilt file and the Electron packager stops without
+an error). If the machine has a newer Node, give `--node-dir` a folder that holds
+Node 24.
 
 1. `ao-pilot update check` compares the installed commit with the branch. It
    downloads nothing.
