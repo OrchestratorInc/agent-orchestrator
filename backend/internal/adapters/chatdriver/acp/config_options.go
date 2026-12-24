@@ -158,7 +158,7 @@ func (c *conversation) SetConfigOption(
 	}
 	if id == "effort" || option.Category == "thought_level" {
 		c.mu.Lock()
-		c.rejectedEffort = ""
+		c.rejectedEffort, c.rejectedModel = "", ""
 		c.restoredEffort = ""
 		c.mu.Unlock()
 	}

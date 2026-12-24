@@ -2018,6 +2018,25 @@ func TestACPDriverResumesWithoutASavedEffortTheModelRejects(t *testing.T) {
 		}
 	}
 
+	otherModel := &fakeAgent{rejectOptionID: "effort"}
+	conv5, err := resume(otherModel)
+	if err != nil {
+		t.Fatalf("Resume with a rejected effort: %v", err)
+	}
+	defer conv5.Close()
+	otherModel.mu.Lock()
+	otherModel.rejectOptionID = ""
+	otherModel.mu.Unlock()
+	if err := conv5.(*conversation).applyTurnSettings(context.Background(), ports.ChatTurnSettings{Model: "bifrost/other", Effort: "medium"}); err != nil {
+		t.Fatalf("turn on another model: %v", err)
+	}
+	otherModel.mu.Lock()
+	effort = otherModel.options["effort"]
+	otherModel.mu.Unlock()
+	if effort != "medium" {
+		t.Fatalf("turn on another model set effort %q, want medium", effort)
+	}
+
 	reattached := &fakeAgent{}
 	conv3, err := resume(reattached)
 	if err != nil {

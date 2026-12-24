@@ -65,18 +65,18 @@ func skillSupport(ctx context.Context, agent ports.Agent, harness domain.AgentHa
 // for an adapter that adds one to the launch, and the index that the chat's
 // `/` menu and agents without a folder use. Skills are an extra: a failure is
 // logged and the session starts without them.
-func (m *Manager) syncSkills(ctx context.Context, agent ports.Agent, id domain.SessionID, launchPath string, env map[string]string) {
+func (m *Manager) syncSkills(ctx context.Context, agent ports.Agent, id domain.SessionID, launchPath string, env map[string]string) (changed bool) {
 	if !m.skillSharingEnabled(ctx) {
 		m.removeSkills(id)
-		return
+		return false
 	}
 	rec, found, err := m.store.GetSession(ctx, id)
 	if err != nil || !found {
-		return
+		return false
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return
+		return false
 	}
 	project, err := m.projectSkillRoots(ctx, rec, launchPath)
 	if err != nil {
@@ -84,7 +84,7 @@ func (m *Manager) syncSkills(ctx context.Context, agent ports.Agent, id domain.S
 		// same name must not replace one. What an earlier launch prepared had
 		// left them out.
 		m.logger.Warn("skills: list workspace repositories", "session", id, "err", err)
-		return
+		return false
 	}
 	syncCtx, cancel := context.WithTimeout(ctx, skillSyncTimeout)
 	defer cancel()
@@ -97,9 +97,10 @@ func (m *Manager) syncSkills(ctx context.Context, agent ports.Agent, id domain.S
 	// One listing serves the index and the copies.
 	catalog := skillbridge.Scan(syncCtx, sources, native)
 	m.writeSkillIndex(id, catalog)
-	if support.Layout != "" {
-		m.copySkills(syncCtx, rec, support.Layout, sources, native, catalog)
+	if support.Layout == "" {
+		return false
 	}
+	return m.copySkills(syncCtx, rec, support.Layout, sources, native, catalog)
 }
 
 func (m *Manager) writeSkillIndex(id domain.SessionID, catalog *skillbridge.Catalog) {
@@ -112,23 +113,35 @@ func (m *Manager) writeSkillIndex(id domain.SessionID, catalog *skillbridge.Cata
 	}
 }
 
-func (m *Manager) copySkills(ctx context.Context, rec domain.SessionRecord, layout string, sources, native []string, catalog *skillbridge.Catalog) {
+// copySkills reports whether the session's skill folder changed: a skill was
+// copied, added or removed.
+func (m *Manager) copySkills(ctx context.Context, rec domain.SessionRecord, layout string, sources, native []string, catalog *skillbridge.Catalog) bool {
 	dir := skillbridge.SessionDir(m.dataDir, string(rec.Harness), string(rec.ID))
 	if dir == "" {
-		return
+		return false
+	}
+	var before []string
+	if entries, err := os.ReadDir(dir); err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() {
+				before = append(before, entry.Name())
+			}
+		}
 	}
 	result, err := skillbridge.Sync(ctx, skillbridge.Config{
 		Dir: dir, Layout: layout, Sources: sources, Native: native, Catalog: catalog,
 	})
 	if err != nil {
 		m.logger.Warn("skills: some are missing", "session", rec.ID, "err", err)
-		return
+		return true
 	}
 	for _, skipped := range result.Skipped {
 		m.logger.Debug("skills: skipped", "session", rec.ID, "path", skipped.Path, "reason", skipped.Reason)
 	}
 	m.logger.Info("skills: ready", "session", rec.ID, "harness", rec.Harness,
 		"skills", len(result.Skills), "copied", result.Copied, "skipped", len(result.Skipped))
+	slices.Sort(before)
+	return result.Copied > 0 || !slices.Equal(before, slices.Sorted(slices.Values(result.Skills)))
 }
 
 // projectSkillRoots are the session's own repositories' skill folders. An
