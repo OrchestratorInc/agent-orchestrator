@@ -532,7 +532,7 @@ func TestPostHogSinkStampsAppVersionWhenSupplied(t *testing.T) {
 func TestReviewPayloadAllowlistCoversTheReviewFunnel(t *testing.T) {
 	want := map[string][]string{
 		"ao.reviews.triggered":      {"harness", "created_runs", "trigger", "rerun"},
-		"ao.reviews.trigger_failed": {"error_kind", "trigger"},
+		"ao.reviews.trigger_failed": {"error_kind", "error_type", "trigger"},
 		"ao.reviews.submitted":      {"harness", "verdict", "duration_ms", "posted_to_provider", "trigger", "body_bytes", "auto_inject"},
 		"ao.reviews.cancelled":      {"cancelled_runs"},
 	}
@@ -813,5 +813,55 @@ func TestAutomationCreationPayloadIsClosedVocabulary(t *testing.T) {
 	got = sanitizeRemotePayload("ao.automation.created", map[string]any{"template_id": "custom", "use_case": "unknown"})
 	if len(got) != 2 {
 		t.Fatalf("legacy defaults lost: %#v", got)
+	}
+}
+
+func TestOfficialBuildStampAndReleaseChannels(t *testing.T) {
+	for _, official := range []bool{false, true} {
+		for _, tc := range []struct{ version, channel string }{
+			{"1.2.3", "stable"}, {"1.2.3-rc.1", "rc"}, {"1.2.3-nightly.202612060000", "nightly"},
+		} {
+			sink := &PostHogSink{appVersion: tc.version, officialBuild: official}
+			props := sink.properties(ports.TelemetryEvent{})
+			if props["version_channel"] != tc.channel {
+				t.Fatalf("channel = %v for %s", props["version_channel"], tc.version)
+			}
+			if got, exists := props["official_build"]; exists != official || (exists && got != true) {
+				t.Fatalf("official stamp = %v, present = %v, want %v", got, exists, official)
+			}
+		}
+	}
+}
+
+func TestEmitAndCloseDoNotWaitOnABlockedLifetimeSessionsRead(t *testing.T) {
+	sink, err := NewPostHogSink(t.TempDir(), "phc_test", "https://us.i.posthog.com", "", "", roundTripClient(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody}, nil
+	}), nil)
+	if err != nil {
+		t.Fatalf("NewPostHogSink: %v", err)
+	}
+	reading := make(chan struct{})
+	sink.SetLifetimeSessions(func(ctx context.Context) (int64, error) {
+		close(reading)
+		<-ctx.Done()
+		return 0, ctx.Err()
+	})
+	emitted := make(chan struct{})
+	go func() {
+		defer close(emitted)
+		sink.Emit(context.Background(), ports.TelemetryEvent{Name: "ao.sessions.spawned", OccurredAt: time.Now().UTC(), Level: ports.TelemetryLevelInfo})
+	}()
+	<-reading
+	closeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	started := time.Now()
+	_ = sink.Close(closeCtx)
+	if took := time.Since(started); took > 1500*time.Millisecond {
+		t.Fatalf("Close took %v while a lifetime sessions read was blocked", took)
+	}
+	select {
+	case <-emitted:
+	case <-time.After(lifetimeSessionsReadTimeout + time.Second):
+		t.Fatal("Emit stayed blocked on the lifetime sessions read")
 	}
 }

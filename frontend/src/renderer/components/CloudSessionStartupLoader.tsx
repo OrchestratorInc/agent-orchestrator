@@ -1,12 +1,19 @@
-import { useId } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ScriptRun } from "../lib/cloud-script-runs";
 import { dragStyle } from "./PageTopbar";
 import { cn } from "../lib/utils";
 import { humanBubbleClass } from "./chat/ChatTimelineItems";
 import { CoderWorkspaceLinkButton } from "./CoderWorkspaceLinkButton";
+import { formatElapsed } from "./BackgroundTasks";
 import { ScriptRunPanel } from "./ScriptRunPanel";
+import { Button } from "./ui/button";
 import { MultiStepLoader } from "./ui/multi-step-loader";
+
+/** Shown once a start has run this long, as most finish well within it. */
+export const CLOUD_STARTUP_ELAPSED_AFTER_MS = 15_000;
+/** A start past this is slow enough to say so and offer a way out. */
+export const CLOUD_STARTUP_SLOW_MS = 5 * 60_000;
 
 export function CloudSessionStartupLoader({
 	activeIndex = 0,
@@ -15,7 +22,16 @@ export function CloudSessionStartupLoader({
 	coderWorkspaceUrl,
 	setupRun,
 	queuedMessage,
+	startedAt,
+	onArchive,
 }: {
+	/** When this start began (ms): the screen shows how long it has run. */
+	startedAt?: number;
+	/**
+	 * Stops a slow start for good. The control plane gives up on a start that
+	 * never finishes and offers Retry, but until then archiving is the way out.
+	 */
+	onArchive?: () => void;
 	activeIndex?: number;
 	completed?: boolean;
 	startupNote?: string;
@@ -31,6 +47,32 @@ export function CloudSessionStartupLoader({
 }) {
 	const { t } = useTranslation();
 	const queuedMessageLabel = useId();
+	// Ticks once a second while timing; each render reads the clock itself.
+	const [, setTick] = useState(0);
+	const timing = startedAt !== undefined && !completed;
+	useEffect(() => {
+		if (!timing) return;
+		const update = () => {
+			if (!document.hidden) setTick((tick) => tick + 1);
+		};
+		const timer = window.setInterval(update, 1_000);
+		document.addEventListener("visibilitychange", update);
+		return () => {
+			window.clearInterval(timer);
+			document.removeEventListener("visibilitychange", update);
+		};
+	}, [timing]);
+	const elapsedMs = timing ? Date.now() - startedAt : 0;
+	const slow = elapsedMs >= CLOUD_STARTUP_SLOW_MS;
+	const timeline = timing && elapsedMs >= CLOUD_STARTUP_ELAPSED_AFTER_MS ? (
+		<div className="flex flex-col items-start gap-2" data-testid="cloud-session-startup-elapsed">
+			<p className="text-xs tabular-nums text-muted-foreground" role="timer">{t("terminal.sessionLoader.elapsed", { time: formatElapsed(elapsedMs) })}</p>
+			{slow ? <>
+				<p className="text-xs leading-relaxed text-muted-foreground" role="status">{t("terminal.sessionLoader.slow")}</p>
+				{onArchive ? <Button type="button" size="sm" variant="secondary" onClick={onArchive}>{t("shell.archiveSession")}</Button> : null}
+			</> : null}
+		</div>
+	) : null;
 	const panel = setupRun && !completed ? <ScriptRunPanel className="w-full" run={setupRun} /> : null;
 	// Kept through the completion fade, so nothing jumps as the screen leaves.
 	const message = queuedMessage ? (
@@ -64,7 +106,7 @@ export function CloudSessionStartupLoader({
 		>
 			{/* The loader covers the session header; on macOS keep its edge draggable. */}
 			{dragStyle ? <div aria-hidden="true" className="absolute inset-x-0 top-0 h-toolbar" style={dragStyle} /> : null}
-			{startupNote || wide ? (
+			{startupNote || wide || timeline ? (
 				<div className={cn("flex max-w-[calc(100%-2rem)] flex-col gap-4", wide ? "w-[36rem] py-6" : "w-80")}>
 					{message}
 					{loader}
@@ -73,6 +115,7 @@ export function CloudSessionStartupLoader({
 							{startupNote} {t("cloud.startupError.stillRetrying")}
 						</p>
 					) : null}
+					{timeline}
 					{panel}
 				</div>
 			) : loader}

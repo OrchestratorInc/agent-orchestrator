@@ -2,12 +2,11 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -32,7 +31,7 @@ type ChatWakeWaiter interface {
 
 // versionMoveWakeTimeout bounds how long a move waits for its provider to
 // start: the wake's own limit plus delivering what queued meanwhile.
-const versionMoveWakeTimeout = 2 * time.Minute
+const versionMoveWakeTimeout = ports.ChatStartLimit + time.Minute
 
 // MarkHarnessUpdated records that an update to version replaced the release
 // every live launch of harness started from. The installer calls it while it
@@ -83,7 +82,7 @@ func (m *Manager) RefreshStaleChats(ctx context.Context, minIdle time.Duration) 
 	}
 	return m.forEachVersionMove(ctx, ids, func(ctx context.Context, id domain.SessionID) error {
 		if err := m.refreshStaleChat(ctx, refresher, id, minIdle); err != nil {
-			return fmt.Errorf("move chat %s to the installed release: %w", id, err)
+			return errors.Errorf("move chat %s to the installed release: %w", id, err)
 		}
 		return nil
 	})
@@ -104,7 +103,7 @@ func (m *Manager) refreshStaleChat(ctx context.Context, refresher ChatVersionRef
 	waitCtx, cancel := context.WithTimeout(ctx, versionMoveWakeTimeout)
 	defer cancel()
 	if err := waiter.WaitForWake(waitCtx, id); err != nil {
-		return fmt.Errorf("wait for the provider to start: %w", err)
+		return errors.Errorf("wait for the provider to start: %w", err)
 	}
 	if m.chat.HasLiveChatController(id) {
 		return m.completeVersionMove(ctx, id)
@@ -317,7 +316,7 @@ func (m *Manager) RetryVersionMoves(ctx context.Context) error {
 		}
 		if _, err := m.resumeAgentWithMode(ctx, id, true, releaseHarness, expected...); err != nil {
 			release()
-			errs = append(errs, fmt.Errorf("resume %s after a failed version move: %w", id, err))
+			errs = append(errs, errors.Errorf("resume %s after a failed version move: %w", id, err))
 			continue
 		}
 		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat && m.chat != nil {
@@ -327,20 +326,20 @@ func (m *Manager) RetryVersionMoves(ctx context.Context) error {
 				cancel()
 				if err != nil {
 					release()
-					errs = append(errs, fmt.Errorf("wait for retry %s: %w", id, err))
+					errs = append(errs, errors.Errorf("wait for retry %s: %w", id, err))
 					continue
 				}
 			}
 			// Messages sent while it was stopped stayed queued for this start.
 			if !m.chat.HasLiveChatController(id) {
 				release()
-				errs = append(errs, fmt.Errorf("retry %s has no published chat controller: %w", id, ports.ErrChatRecoveryInconclusive))
+				errs = append(errs, errors.Errorf("retry %s has no published chat controller: %w", id, ports.ErrChatRecoveryInconclusive))
 				continue
 			}
 			if err := m.chat.DrainChatQueue(ctx, id); err != nil {
 				m.logger.Warn("could not deliver messages queued while the session was stopped", "sessionID", id, "error", err)
 				release()
-				errs = append(errs, fmt.Errorf("deliver retry queue for %s: %w", id, err))
+				errs = append(errs, errors.Errorf("deliver retry queue for %s: %w", id, err))
 				continue
 			}
 		}

@@ -4,10 +4,11 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -37,6 +38,32 @@ type providerSwitchSource struct {
 	autoCompactWindow string
 	permissions       ports.PermissionMode
 	chatPermissions   ports.PermissionMode
+	planMode          bool
+	// recordMarker records a provider_switch timeline activity when the chat
+	// already had conversation to hand over. Switching on an untouched chat
+	// starts cleanly on the new agent without a "Switched" banner.
+	recordMarker bool
+}
+
+// hasPriorConversation reports whether a chat session has any prior turns,
+// messages, or inherited handoff context to carry across a provider switch.
+func (s *Service) hasPriorConversation(
+	ctx context.Context,
+	conversation domain.ConversationRecord,
+	activeBranch domain.ConversationBranch,
+	handoffTurns []domain.HandoffTurn,
+) (bool, error) {
+	if len(handoffTurns) > 0 || strings.TrimSpace(activeBranch.HandoffNote) != "" {
+		return true, nil
+	}
+	if s.reader == nil {
+		return conversation.LatestSequence > 0, nil
+	}
+	rows, err := s.reader.LoadConversationSnapshot(ctx, conversation.ID)
+	if err != nil {
+		return false, err
+	}
+	return len(rows.Turns) > 0 || len(rows.Messages) > 0, nil
 }
 
 // commitProviderSwitch is the target launch's ControllerReady: it moves the
@@ -70,9 +97,15 @@ func (s *Service) commitProviderSwitch(
 			SourceModel: source.model, TargetModel: request.Model, TargetEffort: request.Effort,
 			TargetAutoCompactWindow: source.autoCompactWindow,
 			PermissionMode:          source.permissions,
+			Silent:                  !source.recordMarker,
+			ResumeTurnID:            request.ResumeTurnID,
 		}
 		if source.chatPermissions != source.permissions {
 			marker.ChatPermissionMode = source.chatPermissions
+		}
+		if request.ResetContext {
+			marker.Event = "context_reset"
+			marker.Silent = false
 		}
 		detail, _ := json.Marshal(marker)
 		switchActivity := domain.ConversationActivity{
@@ -82,9 +115,15 @@ func (s *Service) commitProviderSwitch(
 			Detail:  detail, RequestID: strings.TrimSpace(request.IdempotencyKey),
 			ProviderItemID: started.ProviderBoundary.ID + ":provider-switch",
 		}
+		if request.ResetContext {
+			switchActivity.Summary = "New session"
+		}
 		// The target's settings are saved with the switch, so the source never
 		// resumes with them, whether the target fails or the daemon dies first.
-		if err := s.store.CommitProviderSwitch(ctx, targetRecord, *started.ProviderBoundary, started.ControllerGeneration, started.Conversation.Settings, switchActivity); err != nil {
+		if request.ResetContext {
+			started.Conversation.Settings.PlanMode = source.planMode
+		}
+		if err := s.store.CommitProviderSwitch(ctx, targetRecord, *started.ProviderBoundary, started.ControllerGeneration, started.Conversation.Settings, switchActivity, request); err != nil {
 			return ControllerCommit{}, err
 		}
 		committed := started.Conversation
@@ -118,7 +157,7 @@ func (s *Service) coldSwitchProvider(
 		return &domain.ProviderSwitchError{
 			Kind:   domain.ProviderSwitchRefusalRecoveryRequired,
 			Detail: fmt.Sprintf("the chat's agent has exited and could not be started (%v), and the switch could not start the new agent: %v", resumeErr, err),
-			Cause:  errors.Join(resumeErr, err),
+			Cause:  errors.Join(sourceRestoreError{resumeErr}, err),
 		}
 	}
 	err := s.coldSwitchLaunch(ctx, id, request.TargetHarness, func(ctx context.Context, base StartConfig) error {
@@ -139,12 +178,21 @@ func (s *Service) coldSwitchProvider(
 		if record.IsTerminated {
 			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "terminated sessions must be restored before switching"}
 		}
-		if record.Harness == request.TargetHarness {
+		if record.Harness == request.TargetHarness && !request.ResetContext {
 			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalAlreadyActive, Detail: "target provider is already active", Cause: domain.ErrProviderAlreadyActive}
 		}
 		conversation, err := s.store.ConversationForSession(ctx, id)
 		if err != nil {
 			return err
+		}
+		if conversation.ReplacedApprovalMode != nil {
+			held, err := s.heldByV2(ctx, record, record.Harness)
+			if err != nil {
+				return err
+			}
+			if !held {
+				restoreReplacedMode(&conversation)
+			}
 		}
 		pending, err := s.store.HasPendingConversationInteractions(ctx, conversation.ID)
 		if err != nil {
@@ -154,6 +202,9 @@ func (s *Service) coldSwitchProvider(
 		}
 		// base.Permissions is the mode the source chat launches with, as the live
 		// path reads its source's launched mode, never the target's defaults.
+		if request.ResetContext && record.Harness == request.TargetHarness {
+			preserveResetSettings(&request, conversation.Settings)
+		}
 		mode := ports.NormalizePermissionMode(cmp.Or(conversation.Settings.ApprovalMode, base.Permissions, ports.PermissionModeAuto))
 		permissions, chatPermissions := s.switchPermissionsFrom(ctx, conversation.ID, record.Harness, mode, request)
 		if err := s.PreflightChat(ctx, request.TargetHarness, permissions); err != nil {
@@ -172,11 +223,30 @@ func (s *Service) coldSwitchProvider(
 		operationCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
 		defer cancel()
 		started := time.Now()
-		noteInput, err := s.handoffNoteInput(operationCtx, record, request.TargetHarness, strings.TrimSpace(request.IdempotencyKey))
+		var noteInput domain.HandoffNoteInput
+		if !request.ResetContext {
+			noteInput, err = s.handoffNoteInput(operationCtx, record, request.TargetHarness, strings.TrimSpace(request.IdempotencyKey), time.Time{})
+			if err != nil {
+				return err
+			}
+		}
+		// A request that is no longer the chat's latest refuses the switch before the new agent starts.
+		if noteInput.UnfinishedRequest, err = s.unfinishedRequest(operationCtx, conversation.ID, request.ResumeTurnID); err != nil {
+			return err
+		}
+		hasPrior, err := s.hasPriorConversation(operationCtx, conversation, activeBranch, noteInput.Turns)
 		if err != nil {
 			return err
 		}
-		noteInput.ChangedFiles = handoffChangedFiles(operationCtx, record.Metadata.WorkspacePath, record.Metadata.DiffBaseSHA)
+		var handoffNote string
+		if hasPrior && !request.ResetContext {
+			noteInput.ChangedFiles = handoffChangedFiles(operationCtx, record.Metadata.WorkspacePath, record.Metadata.DiffBaseSHA)
+			handoffNote = domain.BuildHandoffNote(noteInput)
+		}
+		keepQueue, err := s.heldQueueMayStay(operationCtx, conversation.ID)
+		if err != nil {
+			return err
+		}
 
 		targetCfg := cloneStartConfig(base)
 		targetCfg.Harness = request.TargetHarness
@@ -184,7 +254,8 @@ func (s *Service) coldSwitchProvider(
 		targetCfg.ReconnectOnly = false
 		targetCfg.ProviderSwitch = &domain.ChatProviderSwitch{
 			ConversationID: conversation.ID, SourceBranchID: activeBranch.ID,
-			SourceSequence: conversation.LatestSequence, Bootstrap: domain.BuildHandoffNote(noteInput),
+			SourceSequence: conversation.LatestSequence, Bootstrap: handoffNote, ResetContext: request.ResetContext,
+			KeepQueue: keepQueue,
 		}
 		if request.TargetHarness == domain.HarnessClaudeCode || domain.CanTurnOffAutoCompact(request.TargetHarness) {
 			targetCfg.ProviderSwitch.AutoCompactWindow = request.AutoCompactWindow
@@ -195,12 +266,13 @@ func (s *Service) coldSwitchProvider(
 			harness: record.Harness, model: cmp.Or(conversation.Settings.Model, record.Metadata.Model),
 			autoCompactWindow: targetCfg.ProviderSwitch.AutoCompactWindow,
 			permissions:       permissions, chatPermissions: chatPermissions,
+			recordMarker: hasPrior,
 		})
 		// A wake that failed before resume cleared it leaves the sleep marker on
 		// the session; the target must not start behind it, or the next send
 		// would try to wake a chat that already has a live agent.
 		if err := s.clearHibernation(operationCtx, id); err != nil {
-			return fmt.Errorf("clear hibernation before provider switch: %w", err)
+			return errors.Errorf("clear hibernation before provider switch: %w", err)
 		}
 		// The context reading is the outgoing model's; the target reports its own.
 		if err := s.store.RecordUsage(operationCtx, conversation.ID, domain.ConversationUsage{}); err != nil {
@@ -208,7 +280,7 @@ func (s *Service) coldSwitchProvider(
 		}
 		target, err := s.startLocked(operationCtx, targetCfg)
 		if err != nil {
-			return fmt.Errorf("start target provider: %w", err)
+			return errors.Errorf("start target provider: %w", err)
 		}
 		result.FailedApprovals = request.Force && pending
 		s.log.Info("provider switch timing", "session", id, "mode", "chat-cold",
@@ -227,4 +299,34 @@ func (s *Service) coldSwitchProvider(
 		return refuse(err)
 	}
 	return nil
+}
+
+// heldQueueMayStay reports whether the chat's queued messages are waiting on a
+// failed turn's queue hold with nothing running, so a switch carries them to the
+// new agent. The switch of a live chat reads the same hold through its source
+// controller; here there is none. Without a hold, queued messages are work the
+// stopped controller left, and the start settles them as before.
+func (s *Service) heldQueueMayStay(ctx context.Context, conversationID string) (bool, error) {
+	holds, ok := s.store.(queueHoldStore)
+	if !ok {
+		return false, nil
+	}
+	running, err := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversationID)
+	if err != nil {
+		return false, errors.Errorf("read running chat turns before provider switch: %w", err)
+	}
+	if len(running) > 0 {
+		return false, nil
+	}
+	held, err := holds.ConversationQueueHeld(ctx, conversationID, s.now())
+	if err != nil {
+		return false, errors.Errorf("check queue hold before provider switch: %w", err)
+	}
+	if !held {
+		// A failed latest turn can explain a queue without a stored hold (#9794).
+		if held, err = queueHeldByFailedTurn(ctx, s.store, conversationID); err != nil {
+			return false, errors.Errorf("check failed turn before provider switch: %w", err)
+		}
+	}
+	return held, nil
 }

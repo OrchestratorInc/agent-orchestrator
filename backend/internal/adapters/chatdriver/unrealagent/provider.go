@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -39,6 +38,7 @@ import (
 	"github.com/unreallabsai/unreal-agent/harness/tool/viewimage"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -97,7 +97,7 @@ func runProvider(ctx context.Context, cfg providerConfig, input io.Reader, outpu
 	sessionDirectory := filepath.Join(cfg.DataDir, "agent-runtime", string(domain.HarnessUnreal), "sessions")
 	store, err := localfile.New(sessionDirectory)
 	if err != nil {
-		return fmt.Errorf("open Unreal Agent session store: %w", err)
+		return errors.Errorf("open Unreal Agent session store: %w", err)
 	}
 	journal, err := newEventJournal(providerStatePath(cfg, "journals"), output)
 	if err != nil {
@@ -142,12 +142,12 @@ func runProvider(ctx context.Context, cfg providerConfig, input io.Reader, outpu
 			active := runtime.activeTurnID()
 			_ = runtime.emit(wireEvent{Kind: ports.ChatEventError, ProviderTurnID: active, Error: err.Error()})
 			_ = runtime.completeTurn(active, domain.TurnStateFailed)
-			return fmt.Errorf("run Unreal Agent coordinator: %w", err)
+			return errors.Errorf("run Unreal Agent coordinator: %w", err)
 		case err := <-decodeErrors:
 			if errors.Is(err, io.EOF) {
 				return nil
 			}
-			return fmt.Errorf("decode Unreal Agent command: %w", err)
+			return errors.Errorf("decode Unreal Agent command: %w", err)
 		case cmd := <-commands:
 			err := runtime.handleCommand(cmd)
 			if writeErr := journal.writeControl(resultFrame(cmd.RequestID, err)); writeErr != nil {
@@ -191,7 +191,7 @@ func (runtime *providerRuntime) handleCommand(cmd command) error {
 	case "replay":
 		return runtime.journal.replay()
 	default:
-		return fmt.Errorf("unsupported Unreal Agent command %q", cmd.Type)
+		return errors.Errorf("unsupported Unreal Agent command %q", cmd.Type)
 	}
 }
 
@@ -227,18 +227,18 @@ func (runtime *providerRuntime) submitTurn(cmd command) error {
 			Parameters: inbox.Settings{ReasoningEffort: reasoningEffort(effort)},
 		})
 		if err != nil {
-			return errors.Join(fmt.Errorf("encode Unreal Agent settings: %w", err), runtime.clearActiveTurn())
+			return errors.Join(errors.Errorf("encode Unreal Agent settings: %w", err), runtime.clearActiveTurn())
 		}
 		if err := inputs.Submit(runtime.ctx, inbox.Input{ID: inbox.ID(uuid.NewString()), Kind: inbox.InputControl, Payload: jsontext.Value(payload)}); err != nil {
-			return errors.Join(fmt.Errorf("submit Unreal Agent settings: %w", err), runtime.clearActiveTurn())
+			return errors.Join(errors.Errorf("submit Unreal Agent settings: %w", err), runtime.clearActiveTurn())
 		}
 	}
 	payload, err := jsonv2.Marshal(cmd.Text)
 	if err != nil {
-		return errors.Join(fmt.Errorf("encode Unreal Agent message: %w", err), runtime.clearActiveTurn())
+		return errors.Join(errors.Errorf("encode Unreal Agent message: %w", err), runtime.clearActiveTurn())
 	}
 	if err := inputs.Submit(runtime.ctx, inbox.Input{ID: inbox.ID(messageID), Kind: inbox.InputExternal, Payload: jsontext.Value(payload)}); err != nil {
-		return errors.Join(fmt.Errorf("submit Unreal Agent message: %w", err), runtime.clearActiveTurn())
+		return errors.Join(errors.Errorf("submit Unreal Agent message: %w", err), runtime.clearActiveTurn())
 	}
 	runtime.mu.Lock()
 	runtime.seenInputs[messageID] = struct{}{}
@@ -255,7 +255,7 @@ func (runtime *providerRuntime) interrupt(requested string) error {
 		return nil
 	}
 	if requested = strings.TrimSpace(requested); requested != "" && requested != active {
-		return fmt.Errorf("unreal agent active turn is %q, not %q", active, requested)
+		return errors.Errorf("unreal agent active turn is %q, not %q", active, requested)
 	}
 	payload, err := jsonv2.Marshal(inbox.ControlMessage{Mode: inbox.StopHard, Reason: "Interrupted by user"})
 	if err != nil {
@@ -294,11 +294,11 @@ func (runtime *providerRuntime) startCoordinator() error {
 	if errors.Is(err, fs.ErrNotExist) {
 		snapshot, createErr := runtime.store.Create(runtime.ctx, session.ID(runtime.cfg.ProviderConversationID))
 		if createErr != nil {
-			return fmt.Errorf("create Unreal Agent session: %w", createErr)
+			return errors.Errorf("create Unreal Agent session: %w", createErr)
 		}
 		restored = sessionstore.ResumeState{Snapshot: snapshot}
 	} else if err != nil {
-		return fmt.Errorf("resume Unreal Agent session: %w", err)
+		return errors.Errorf("resume Unreal Agent session: %w", err)
 	}
 	seenInputs := make(map[string]struct{}, len(restored.ExternalInputIDs))
 	for _, id := range restored.ExternalInputIDs {
@@ -311,7 +311,7 @@ func (runtime *providerRuntime) startCoordinator() error {
 	runtime.mu.Unlock()
 	skills, skillErrors := tool.DiscoverSkills(filepath.Join(runtime.cfg.WorkspacePath, ".harness", "skills"))
 	if err := errors.Join(skillErrors...); err != nil {
-		return fmt.Errorf("discover Unreal Agent skills: %w", err)
+		return errors.Errorf("discover Unreal Agent skills: %w", err)
 	}
 	toolNames := []string{tool.BashName, tool.ViewImageName}
 	if len(skills) != 0 {
@@ -319,7 +319,7 @@ func (runtime *providerRuntime) startCoordinator() error {
 	}
 	operationDirectory := filepath.Join(runtime.cfg.DataDir, "agent-runtime", string(domain.HarnessUnreal), "operations", runtime.cfg.ProviderConversationID)
 	if err := os.MkdirAll(operationDirectory, 0o700); err != nil {
-		return fmt.Errorf("create Unreal Agent operation directory: %w", err)
+		return errors.Errorf("create Unreal Agent operation directory: %w", err)
 	}
 	registry := tool.NewRegistry(tool.StaticTranslators{
 		Bash: bash.New(bash.Config{
@@ -330,7 +330,7 @@ func (runtime *providerRuntime) startCoordinator() error {
 	}, toolNames...)
 	for _, skill := range skills {
 		if _, err := registry.RegisterSkill(skill); err != nil {
-			return fmt.Errorf("register Unreal Agent skill %q: %w", skill.Path, err)
+			return errors.Errorf("register Unreal Agent skill %q: %w", skill.Path, err)
 		}
 	}
 	builder := contextbuilder.NewBuilder(registry.Skills()...)
@@ -347,7 +347,7 @@ func (runtime *providerRuntime) startCoordinator() error {
 	inputs, err := inbox.New(runCtx, restored.ExternalInputIDs)
 	if err != nil {
 		cancel()
-		return fmt.Errorf("open Unreal Agent inbox: %w", err)
+		return errors.Errorf("open Unreal Agent inbox: %w", err)
 	}
 	operations := operation.NewLocalOperationManager(runCtx)
 	current := coordinator.New(coordinator.Dependencies{
@@ -454,7 +454,7 @@ func (runtime *providerRuntime) observeModelResponse(turnID string, stored sessi
 	}
 	usage, err := runtime.recordUsage(response.Usage)
 	if err != nil {
-		runtime.failTurn(turnID, fmt.Errorf("persist Unreal Agent usage: %w", err))
+		runtime.failTurn(turnID, errors.Errorf("persist Unreal Agent usage: %w", err))
 		return
 	}
 	_ = runtime.emit(wireEvent{Kind: ports.ChatEventUsage, ProviderTurnID: turnID, Usage: &usage})
@@ -555,11 +555,11 @@ func (runtime *providerRuntime) readActiveTurn() (activeTurnState, error) {
 		return activeTurnState{}, nil
 	}
 	if err != nil {
-		return activeTurnState{}, fmt.Errorf("read Unreal Agent active turn: %w", err)
+		return activeTurnState{}, errors.Errorf("read Unreal Agent active turn: %w", err)
 	}
 	var active activeTurnState
 	if err := json.Unmarshal(encoded, &active); err != nil {
-		return activeTurnState{}, fmt.Errorf("decode Unreal Agent active turn: %w", err)
+		return activeTurnState{}, errors.Errorf("decode Unreal Agent active turn: %w", err)
 	}
 	return active, nil
 }
@@ -577,7 +577,7 @@ func (runtime *providerRuntime) clearActiveTurn() error {
 	clear(runtime.pendingTools)
 	runtime.mu.Unlock()
 	if err := os.Remove(runtime.activeTurnPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("clear Unreal Agent active turn: %w", err)
+		return errors.Errorf("clear Unreal Agent active turn: %w", err)
 	}
 	return nil
 }
@@ -588,11 +588,11 @@ func (runtime *providerRuntime) readUsage() (ports.ChatUsage, error) {
 		return ports.ChatUsage{}, nil
 	}
 	if err != nil {
-		return ports.ChatUsage{}, fmt.Errorf("read Unreal Agent usage: %w", err)
+		return ports.ChatUsage{}, errors.Errorf("read Unreal Agent usage: %w", err)
 	}
 	var usage ports.ChatUsage
 	if err := json.Unmarshal(encoded, &usage); err != nil {
-		return ports.ChatUsage{}, fmt.Errorf("decode Unreal Agent usage: %w", err)
+		return ports.ChatUsage{}, errors.Errorf("decode Unreal Agent usage: %w", err)
 	}
 	return usage, nil
 }
@@ -703,10 +703,10 @@ func newProviderClient(requestedModel string, getenv func(string) string) (provi
 		config.BaseURL, config.MaxAttempts = baseURL, &maxAttempts
 		client, err = openaicodex.NewClient(config)
 	default:
-		return nil, "", fmt.Errorf("unsupported Unreal Agent provider %q", provider)
+		return nil, "", errors.Errorf("unsupported Unreal Agent provider %q", provider)
 	}
 	if err != nil {
-		return nil, "", fmt.Errorf("create Unreal Agent %s client: %w", provider, err)
+		return nil, "", errors.Errorf("create Unreal Agent %s client: %w", provider, err)
 	}
 	return client, model, nil
 }
@@ -723,10 +723,10 @@ func newEventJournal(path string, output io.Writer) (*eventJournal, error) {
 	encoded, err := os.ReadFile(path) //nolint:gosec // AO-owned journal path
 	if err == nil {
 		if err := json.Unmarshal(encoded, &journal.frames); err != nil {
-			return nil, fmt.Errorf("decode Unreal Agent event journal: %w", err)
+			return nil, errors.Errorf("decode Unreal Agent event journal: %w", err)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("read Unreal Agent event journal: %w", err)
+		return nil, errors.Errorf("read Unreal Agent event journal: %w", err)
 	}
 	return journal, nil
 }
@@ -799,7 +799,7 @@ func (journal *eventJournal) writeLocked(current frame) error {
 	}
 	encoded = append(encoded, '\n')
 	if _, err := journal.output.Write(encoded); err != nil {
-		return fmt.Errorf("write Unreal Agent frame: %w", err)
+		return errors.Errorf("write Unreal Agent frame: %w", err)
 	}
 	return nil
 }

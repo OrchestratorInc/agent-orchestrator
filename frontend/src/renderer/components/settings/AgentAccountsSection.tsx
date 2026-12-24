@@ -1,10 +1,11 @@
-import { Info, LoaderCircle, Plus, RefreshCw, RotateCcw, Trash2, TriangleAlert, X } from "@/components/app-icons";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Info, Plus, RefreshCw, RotateCcw, Trash2, TriangleAlert, X } from "@/components/app-icons";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../api/schema";
 import { getAgentUILogin, type AgentLoginSnapshot } from "../../hooks/useAgentAuth";
+import type { AgentAccountColor } from "../../hooks/useAgentAccounts";
 import { useRefreshAfterEndpointChange, type AgentEndpointStatus } from "../../hooks/useAgentEndpoint";
-import { agentAccountLabel, agentAccountPerToken as perToken, agentAccountProviderFor, agentAccountProviderNames, agentAccountUsable, describeAccountProblem, useAgentAccountActions, useAgentAccounts, useAgentAccountUsage, withoutSameLogins, type AgentAccount, type AgentAccountLimitWindow, type AgentAccountLogin, type AgentAccountLoginRequest, type AgentAccountProvider } from "../../hooks/useAgentAccounts";
+import { agentAccountLabel, agentAccountPerToken as perToken, agentAccountProviderFor, agentAccountProviderHarness as providerHarness, agentAccountProviderNames, agentAccountUsable, describeAccountProblem, useAgentAccountActions, useAgentAccounts, useAgentAccountUsage, withoutSameLogins, type AgentAccount, type AgentAccountLimitWindow, type AgentAccountLogin, type AgentAccountLoginRequest, type AgentAccountProvider } from "../../hooks/useAgentAccounts";
 import type { TerminalSessionState } from "../../hooks/useTerminalSession";
 import { apiErrorCode, apiErrorDetails } from "../../lib/api-client";
 import { baseUrlForHost } from "../../lib/host-clients";
@@ -17,21 +18,23 @@ import { createTerminalMux, muxUrlFromApiBase } from "../../lib/terminal-mux";
 import { useResolvedTheme, useUiStore } from "../../stores/ui-store";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { TerminalPane } from "../TerminalPane";
+import { AccountBadge } from "../AccountBadge";
 import { Badge } from "../ui/badge";
+import { AccountEditDialog } from "./AccountEditDialog";
+import { takenAccountColors } from "./AccountColorPicker";
+import { accountLetters } from "../../lib/account-identity";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { endpointHost, endpointSaved } from "./harness/CustomEndpointMethod";
 import { HarnessLoginPanel } from "./harness/HarnessLoginPanel";
 import { HarnessDetailGroup, HarnessDetailRow } from "./harness/harness-ui";
+import { Pressable } from "../ui/pressable";
 
 const providerNames = agentAccountProviderNames;
 
 type LoginMethod = components["schemas"]["AgentLoginMethod"];
 type AccountKind = AgentAccount["kind"];
-
-/** The harness whose CLI signs in an account of each provider. */
-const providerHarness: Record<AgentAccountProvider, "claude-code" | "codex"> = { claude: "claude-code", codex: "codex" };
 
 /** Claude Code's API key method, which AO saves as an account's own key. */
 const API_KEY_METHOD = "env_ANTHROPIC_API_KEY";
@@ -47,11 +50,16 @@ const accountMethods: Record<AgentAccountProvider, { add: string[] } & Partial<R
 		add: ["browser", "device_code", "api_key", "access_token"],
 		subscription: ["browser", "device_code", "access_token"], metered: ["api_key"],
 	},
+	// agy's own login menu, walked in the background like its computer login.
+	// Where agy offers only its native sign-in (Linux), accounts use a terminal.
+	agy: { add: ["browser", "cloud_project"], subscription: ["browser", "cloud_project"] },
 };
 
 // One sign-in per host and provider, kept outside the page so leaving Settings
 // does not lose a browser sign-in in progress.
-let pendingLogins: Partial<Record<string, AgentAccountLogin>> = {};
+// accountId is the saved account a terminal sign-in signs in again, shown under its row.
+type PendingLogin = AgentAccountLogin & { accountId?: string };
+let pendingLogins: Partial<Record<string, PendingLogin>> = {};
 
 /** The CLI's own login signs in and out through the harness's login terminal. */
 export type CliLoginControls = {
@@ -66,13 +74,18 @@ export type CliLoginControls = {
  * accounts added in AO, with their limits, default and sign-in. loginMethods
  * are the harness's own sign-in methods; adding an account or signing one in
  * again offers those that suit it in the same panel, instead of a terminal. */
-export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostId, loginMethods, customEndpoint }: {
+export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLoginPanel, hostId, loginMethods, customEndpoint, signInBlocked = false }: {
 	provider: AgentAccountProvider;
 	cliLogin?: CliLoginControls;
+	/** The harness's own sign-in for the CLI login, shown under its row. */
+	cliLoginPanel?: ReactNode;
 	hostId?: string;
 	loginMethods?: LoginMethod[];
 	/** The harness's custom base URL, offered as a sign-in option when it supports one. */
 	customEndpoint?: AgentEndpointStatus;
+	/** This harness's own login panel or terminal sign-in is open, so adding an
+	 * account or editing the base URL waits for it to close. */
+	signInBlocked?: boolean;
 }) {
 	const { t } = useTranslation();
 	const accounts = useAgentAccounts(true, hostId);
@@ -87,6 +100,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 	// is off; the alert says where to turn it on. Other link failures stay errors.
 	const [needsDeveloperMode, setNeedsDeveloperMode] = useState(false);
 	const [removing, setRemoving] = useState<AgentAccount | null>(null);
+	const [editing, setEditing] = useState<AgentAccount | null>(null);
 	// The in-app sign-in: adding an account, or signing one in again. The
 	// account's own sign-in it started is kept to save or cancel it.
 	// endpoint opens it on the custom base URL, as Edit on a saved one does.
@@ -101,9 +115,14 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 	// Moves on whenever the in-app sign-in opens or closes, so a start that
 	// resolves after the user moved on never writes the newer sign-in's refs.
 	const signInGeneration = useRef(0);
+	// The row the CLI's own sign-in opened under, once the list loaded; null for none.
+	const cliAnchor = useRef<string | null | undefined>(undefined);
 	const harness = providerHarness[provider];
 	const tokensByAccount = new Map((usage.data ?? []).map((row) => [row.accountId, row.inputTokens + row.outputTokens]));
 	const providerAccounts = (accounts.data ?? []).filter((account) => account.provider === provider);
+	// Letters and colors are unique across all the provider's accounts, hidden twins included.
+	const letters = accountLetters(providerAccounts);
+	const takenBy = (self?: AgentAccount) => takenAccountColors(providerAccounts, { id: self?.id, provider }, (account) => `${letters.get(account.id) ?? ""} · ${agentAccountLabel(account, providerAccounts, t)}`);
 	// Only subscriptions take part in moving at a usage limit.
 	const hasMultipleAccounts = withoutSameLogins(providerAccounts).filter((account) => !perToken(account) && (!account.device || account.signedIn)).length > 1;
 	// The harness's methods that suit adding an account, or account's kind.
@@ -139,7 +158,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 		}
 	}, [t]);
 
-	const setLogin = (next: AgentAccountLogin | undefined) => {
+	const setLogin = (next: PendingLogin | undefined) => {
 		pendingLogins = { ...pendingLogins, [loginKey]: next };
 		setLogins(pendingLogins);
 	};
@@ -148,7 +167,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 		if (login?.operationId) await actions.cancelLogin(login.operationId).catch(() => undefined);
 		setLogin(undefined);
 		setLoginNote("");
-		setLogin(await (accountId ? actions.signInAgain(accountId) : actions.startLogin(provider)));
+		setLogin(accountId ? { ...await actions.signInAgain(accountId), accountId } : await actions.startLogin(provider));
 	});
 	// One check at a time: the CLI exiting checks on its own, and a second check
 	// racing a click would find the sign-in already finished and report an error.
@@ -212,7 +231,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 	// daemon, a setup token saved at once; any other method signs the account's
 	// own folder in in the background, which the panel follows like the
 	// harness's own sign-in.
-	const startAccountSignIn = async (method: string, secret: string, name: string): Promise<AgentLoginSnapshot> => {
+	const startAccountSignIn = async (method: string, secret: string, name: string, color?: AgentAccountColor): Promise<AgentLoginSnapshot> => {
 		const target = signIn?.account;
 		// A start that resolves after the user opened or closed another sign-in
 		// belongs to a panel that is gone: it never writes the newer one's refs.
@@ -223,7 +242,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 		try {
 			if (method === API_KEY_METHOD) {
 				if (target) await actions.replaceApiKey(target.id, secret);
-				else if (provider === "claude") await actions.addApiKey(provider, name, secret);
+				else if (provider === "claude") await actions.addApiKey(provider, name, secret, color);
 				if (current()) finishedAccount.current = target?.id;
 				return finishedAtOnce(method);
 			}
@@ -317,18 +336,56 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 		else openSignIn(account);
 	}, [requestedLogin, accounts.data, cliLogin?.disabled, hostId, loginMethods]);
 	const signInTarget = signIn?.account;
+	/* The harness's own sign-in panel, for this account's folder. A new
+	   panel for each account, so a typed key never carries over. Keys and
+	   tokens are saved by AO itself, so they have no terminal sign-in. */
+	const signInPanel = signIn ? <HarnessLoginPanel
+		key={signInTarget?.id ?? "new"}
+		agentId={harness}
+		methods={methodsFor(signInTarget)}
+		hostId={hostId}
+		account={{ start: startAccountSignIn, named: !signInTarget, colorMethod: API_KEY_METHOD, takenColors: takenBy() }}
+		onVerify={verifyAccountSignIn}
+		onClose={closeSignIn}
+		onTerminal={panelOnly(signInTarget) ? undefined : async () => {
+			closeSignIn();
+			await startLogin(signInTarget?.id);
+		}}
+		endpoint={customEndpoint && !signInTarget ? {
+			status: customEndpoint,
+			initiallyOpen: signIn.endpoint,
+			onChanged: async () => {
+				closeSignIn();
+				await refreshEndpoint(harness);
+			},
+		} : undefined}
+	/> : null;
+	const loginTerminal = hasTerminal(login) ? <div className="px-3 py-2.5"><LoginTerminal login={login} hostId={hostId} note={loginNote} pending={busy === `verify:${provider}`} onCheck={checkLogin} onClose={closeLogin} /></div> : null;
+	// A sign-in again opens under the row it signs in, so it is plain which account it is for.
+	const onRow = (id?: string) => Boolean(id && rows.some((row) => row.id === id));
+	const cliRowId = (rows.find((row) => row.device) ?? rows.find((row) => cliTwinOf(row)?.device))?.id;
+	// Pinned and keyed among the rows, so a row changing mid sign-in moves the panel, never remounts it.
+	if (!cliLoginPanel) cliAnchor.current = undefined;
+	else if (cliAnchor.current === undefined && !accounts.isLoading) cliAnchor.current = cliRowId ?? null;
+	const pinned = cliAnchor.current;
+	const signIns = [
+		{ id: pinned === null ? undefined : pinned && onRow(pinned) ? pinned : cliRowId, node: cliLoginPanel ? <Fragment key="panel:cli-login">{cliLoginPanel}</Fragment> : null },
+		{ id: signInTarget?.id, node: signInTarget ? <Fragment key="panel:sign-in">{signInPanel}</Fragment> : null },
+		{ id: login?.accountId, node: hasTerminal(login) && login.accountId ? <Fragment key="panel:login-terminal">{loginTerminal}</Fragment> : null },
+	].filter((item) => item.node).map((item) => ({ ...item, id: onRow(item.id) ? item.id : undefined }));
+	const under = (id?: string) => signIns.filter((item) => item.id === id).map((item) => item.node);
 
 	return <>
 		<HarnessDetailGroup
 			title={t("settings.codexAccounts.title")}
 			action={<div className="flex items-center gap-1">
-				<Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="ghost" aria-label={t("settings.agentAccounts.refresh")} disabled={busy !== null} onClick={() => void run("refresh", actions.refresh)}>{busy === "refresh" ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}</Button></TooltipTrigger><TooltipContent>{t("settings.agentAccounts.refresh")}</TooltipContent></Tooltip>
-				<Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="secondary" aria-label={t("settings.codexAccounts.add")} aria-expanded={signIn !== null && !signInTarget} data-terminal-focus-handoff="true" disabled={busy !== null || signIn !== null} onClick={() => openSignIn()}><Plus aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.add")}</TooltipContent></Tooltip>
+				<Tooltip><TooltipTrigger asChild><Button loading={busy === "refresh"} type="button" size="icon-sm" variant="ghost" aria-label={t("settings.agentAccounts.refresh")} disabled={busy !== null} onClick={() => void run("refresh", actions.refresh)}><RefreshCw aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("settings.agentAccounts.refresh")}</TooltipContent></Tooltip>
+				<Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="secondary" aria-label={t("settings.codexAccounts.add")} aria-expanded={signIn !== null && !signInTarget} data-terminal-focus-handoff="true" disabled={busy !== null || signIn !== null || signInBlocked} onClick={() => openSignIn()}><Plus aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.add")}</TooltipContent></Tooltip>
 			</div>}
 		>
 			{/* A setting the user can change is a warning, like an account problem that needs them. */}
 			{error ? <p role="alert" className={cn("flex items-start gap-1.5 px-3 py-2.5 text-xs", needsDeveloperMode ? "text-warning" : "text-error")}>
-				{needsDeveloperMode ? <TriangleAlert aria-hidden="true" className="mt-px size-icon-sm shrink-0" /> : null}
+				{needsDeveloperMode ? <TriangleAlert aria-hidden="true" className="mt-[1.5px] size-icon-sm shrink-0" /> : null}
 				<span className="min-w-0">
 					{error}
 					{needsDeveloperMode ? <Tooltip>
@@ -341,31 +398,8 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 					</Tooltip> : null}
 				</span>
 			</p> : null}
-			{/* The harness's own sign-in panel, for this account's folder. A new
-			    panel for each account, so a typed key never carries over. Keys and
-			    tokens are saved by AO itself, so they have no terminal sign-in. */}
-			{signIn ? <HarnessLoginPanel
-				key={signInTarget?.id ?? "new"}
-				agentId={harness}
-				methods={methodsFor(signInTarget)}
-				hostId={hostId}
-				account={{ start: startAccountSignIn, named: !signInTarget }}
-				onVerify={verifyAccountSignIn}
-				onClose={closeSignIn}
-				onTerminal={panelOnly(signInTarget) ? undefined : async () => {
-					closeSignIn();
-					await startLogin(signInTarget?.id);
-				}}
-				endpoint={customEndpoint && !signInTarget ? {
-					status: customEndpoint,
-					initiallyOpen: signIn.endpoint,
-					onChanged: async () => {
-						closeSignIn();
-						await refreshEndpoint(harness);
-					},
-				} : undefined}
-			/> : null}
-			{hasTerminal(login) ? <div className="px-3 py-2.5"><LoginTerminal login={login} hostId={hostId} note={loginNote} pending={busy === `verify:${provider}`} onCheck={checkLogin} onClose={closeLogin} /></div> : null}
+			{signIn && !signInTarget ? signInPanel : null}
+			{hasTerminal(login) && !login.accountId ? loginTerminal : null}
 			{accounts.isError ? <p role="alert" className="px-3 py-2.5 text-xs text-error">{accounts.error.message}</p> : null}
 			{accounts.isLoading ? <p className="px-3 py-2.5 text-xs text-muted-foreground">{t("settings.agentAccounts.loading")}</p> : null}
 			{/* The CLI login does not wait on the list: a cold read can take a while, and a failed one has no row. */}
@@ -373,8 +407,8 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 				<p className="truncate text-sm font-medium text-foreground">{t("settings.agentAccounts.cliLoginOf", { provider: providerNames[provider] })}</p>
 				<Button type="button" size="sm" variant="ghost" data-terminal-focus-handoff="true" disabled={busy !== null || cliLogin.disabled} onClick={cliLogin.onSignIn}>{t("settings.harness.login")}</Button>
 			</div> : null}
-			{customEndpoint && endpointSaved(customEndpoint) ? <EndpointRow endpoint={customEndpoint} agent={harness} disabled={busy !== null || signIn !== null} onEdit={() => openSignIn(undefined, true)} /> : null}
-			{rows.map((account) => { const cliTwin = cliTwinOf(account); return <AccountRow
+			{customEndpoint && endpointSaved(customEndpoint) ? <EndpointRow endpoint={customEndpoint} agent={harness} disabled={busy !== null || signIn !== null || signInBlocked} onEdit={() => openSignIn(undefined, true)} /> : null}
+			{[...under(undefined), ...rows.flatMap((account) => { const cliTwin = cliTwinOf(account); return [<AccountRow
 				key={account.id}
 				account={account}
 				name={agentAccountLabel(account, rows, t)}
@@ -386,13 +420,24 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 				onSignInAgain={signInReady(account) ? () => openSignIn(account) : undefined}
 				onReplaceKey={signInReady(account) ? () => openSignIn(account) : undefined}
 				onRemove={() => { setError(""); setNeedsDeveloperMode(false); setRemoving(account); }}
-			/>; })}
+				onEdit={() => setEditing(account)}
+				badged={rows.length > 1}
+				letters={letters.get(account.id)}
+			/>, ...under(account.id)]; })]}
 			{!hostId && hasMultipleAccounts ? <AccountHandoffRow /> : null}
 		</HarnessDetailGroup>
+		{editing ? <AccountEditDialog
+			account={editing}
+			label={agentAccountLabel(editing, rows, t)}
+			takenColors={takenBy(editing)}
+			onSave={(change) => actions.update(editing.id, change)}
+			onClose={() => setEditing(null)}
+		/> : null}
 		{removing ? <ConfirmDialog open destructive
 			title={t("settings.agentAccounts.remove")}
 			description={t(removing.kind === "api_key" ? "settings.agentAccounts.removeApiKeyDescription" : "settings.agentAccounts.removeDescription", { email: agentAccountLabel(removing, rows, t) })}
-			confirmLabel={t(busy === `remove:${removing.id}` ? "settings.agentAccounts.removing" : "settings.agentAccounts.remove")}
+			busyLabel={t("settings.agentAccounts.removing")}
+			confirmLabel={t("settings.agentAccounts.remove")}
 			busy={busy === `remove:${removing.id}`}
 			error={error || undefined}
 			onConfirm={() => void run(`remove:${removing.id}`, async () => { await actions.remove(removing.id); setRemoving(null); })}
@@ -403,8 +448,10 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 
 /** The saved custom base URL. Every session of the harness sends its requests
  * there instead of an account's sign-in, so it leads the list; Edit reopens it
- * in the sign-in options, where it is also removed. */
-function EndpointRow({ endpoint, agent, disabled, onEdit }: { endpoint: AgentEndpointStatus; agent: string; disabled: boolean; onEdit: () => void }) {
+ * in the sign-in options, where it is also removed. summary replaces the line
+ * that says so where sessions do not use it (a Cloud organization without
+ * custom model sessions). */
+export function EndpointRow({ endpoint, agent, disabled, onEdit, summary }: { endpoint: AgentEndpointStatus; agent: string; disabled: boolean; onEdit: () => void; summary?: string }) {
 	const { t } = useTranslation();
 	const unusable = Boolean(endpoint.error);
 	return <div className="px-3 py-2.5" data-custom-endpoint-row="">
@@ -415,7 +462,7 @@ function EndpointRow({ endpoint, agent, disabled, onEdit }: { endpoint: AgentEnd
 					<Badge>{endpointHost(endpoint.baseUrl) || t("settings.harness.endpoint.badge")}</Badge>
 				</p>
 				<p className={cn("mt-0.5 truncate text-xs", unusable ? "text-error" : "text-muted-foreground")}>
-					{unusable ? t("settings.harness.endpoint.unusableSummary") : t("settings.harness.endpoint.inUse", { agent: agentLabel(agent as AgentId) })}
+					{unusable ? t("settings.harness.endpoint.unusableSummary") : summary ?? t("settings.harness.endpoint.inUse", { agent: agentLabel(agent as AgentId) })}
 				</p>
 			</div>
 			<Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={onEdit}>{t("settings.harness.endpoint.edit")}</Button>
@@ -423,7 +470,7 @@ function EndpointRow({ endpoint, agent, disabled, onEdit }: { endpoint: AgentEnd
 	</div>;
 }
 
-function AccountRow({ account, name, aoTokens, busy, cliLogin, onMakeDefault, onUseReset, onSignInAgain, onReplaceKey, onRemove }: {
+function AccountRow({ account, name, aoTokens, busy, cliLogin, onMakeDefault, onUseReset, onSignInAgain, onReplaceKey, onRemove, onEdit, badged, letters }: {
 	account: AgentAccount;
 	name: string;
 	aoTokens: number | undefined;
@@ -436,6 +483,11 @@ function AccountRow({ account, name, aoTokens, busy, cliLogin, onMakeDefault, on
 	onSignInAgain?: () => void;
 	onReplaceKey?: () => void;
 	onRemove: () => void;
+	onEdit?: () => void;
+	/** The provider has 2 or more accounts, so each shows its badge. */
+	badged?: boolean;
+	/** The badge's letters, unique among the provider's accounts. */
+	letters?: string;
 }) {
 	const { t, i18n } = useTranslation();
 	const kind = account.kind;
@@ -465,6 +517,7 @@ function AccountRow({ account, name, aoTokens, busy, cliLogin, onMakeDefault, on
 		<div className="flex items-start justify-between gap-3">
 			<div className="min-w-0">
 				<p className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
+					{badged ? <AccountBadge provider={providerHarness[account.provider]} accountProvider={account.provider} name={account.name} email={account.email} color={account.color} letters={letters} /> : null}
 					<span className="truncate">{name}</span>
 					{badge ? <Badge>{badge}</Badge> : null}
 				</p>
@@ -479,8 +532,9 @@ function AccountRow({ account, name, aoTokens, busy, cliLogin, onMakeDefault, on
 				{account.default
 					? <span className="text-xs text-muted-foreground">{t("settings.agentAccounts.default")}</span>
 					: agentAccountUsable(account) ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={onMakeDefault}>{t("settings.agentAccounts.makeDefault")}</Button> : null}
+				{onEdit ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={onEdit}>{t("settings.agentAccounts.edit")}</Button> : null}
 				{replaces ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null || !onReplaceKey} onClick={onReplaceKey}>{t(kind === "api_key" ? "settings.agentAccounts.replaceKey" : "settings.agentAccounts.replaceToken")}</Button> : null}
-				{resets > 0 ? <Tooltip><TooltipTrigger asChild><Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={onUseReset}>{busy === `reset:${account.id}` ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <RotateCcw aria-hidden="true" />}{t("settings.codexAccounts.useReset")}</Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.resetCount", { count: resets })}</TooltipContent></Tooltip> : null}
+				{resets > 0 ? <Tooltip><TooltipTrigger asChild><Button loading={busy === `reset:${account.id}`} loadingLabel={t("settings.harness.working")} type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={onUseReset}><RotateCcw aria-hidden="true" />{t("settings.codexAccounts.useReset")}</Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.resetCount", { count: resets })}</TooltipContent></Tooltip> : null}
 				{account.device
 					? cliLogin?.canLogout && account.loggedIn ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null || cliLogin.disabled} onClick={cliLogin.onLogout}>{t("settings.harness.logout")}</Button> : null
 					: <Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="destructive-ghost" aria-label={t("settings.agentAccounts.remove")} disabled={busy !== null} onClick={onRemove}><Trash2 aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("settings.agentAccounts.remove")}</TooltipContent></Tooltip>}
@@ -501,10 +555,10 @@ export function AccountProblemNote({ account }: { account: AgentAccount }) {
 	const fetchedAt = account.limits?.windows.length ? account.limits.fetchedAt : undefined;
 	const age = !problem.actionable && fetchedAt ? t("settings.agentAccounts.updatedAt", { value: formatRelativeTime(fetchedAt, new Date(), i18n.language) }) : null;
 	return <p className={cn("mt-2 flex items-start gap-1.5 text-xs", problem.actionable ? "text-warning" : "text-muted-foreground")} data-account-problem={account.problemKind ?? "unavailable"}>
-		{problem.actionable ? <TriangleAlert aria-hidden="true" className="mt-px size-icon-sm shrink-0" /> : null}
+		{problem.actionable ? <TriangleAlert aria-hidden="true" className="mt-[1.5px] size-icon-sm shrink-0" /> : null}
 		<span className="min-w-0">
 			{age ? `${age} · ${problem.text}` : problem.text}
-			{problem.detail ? <> <Tooltip><TooltipTrigger asChild><button type="button" className="text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:text-foreground">{t("settings.agentAccounts.problemDetails")}</button></TooltipTrigger><TooltipContent className="max-w-sm break-words font-mono">{problem.detail}</TooltipContent></Tooltip></> : null}
+			{problem.detail ? <> <Tooltip><TooltipTrigger asChild><Pressable type="button" className="text-center text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:text-foreground">{t("settings.agentAccounts.problemDetails")}</Pressable></TooltipTrigger><TooltipContent className="max-w-sm break-words font-mono">{problem.detail}</TooltipContent></Tooltip></> : null}
 		</span>
 	</p>;
 }
@@ -536,11 +590,16 @@ function AccountHandoffRow() {
 	</>;
 }
 
+type LimitWindow = Pick<AgentAccountLimitWindow, "id" | "label" | "usedPercent" | "resetsAt">;
+
 /** The account's limit meters, shared by the Harness Account tab and the session summary. */
 export function AccountLimits({ account }: { account: AgentAccount }) {
+	return <LimitMeters windows={account.limits?.windows ?? []} extra={account.limits?.extraUsage} />;
+}
+
+/** The limit meters, for a local account's limits or a Cloud account's reading. */
+export function LimitMeters({ windows, extra }: { windows: readonly LimitWindow[]; extra?: NonNullable<AgentAccount["limits"]>["extraUsage"] }) {
 	const { t, i18n } = useTranslation();
-	const windows = account.limits?.windows ?? [];
-	const extra = account.limits?.extraUsage;
 	if (windows.length === 0 && !extra?.enabled) return null;
 	// One grid for every row, so bars and figures line up. The label keeps its
 	// width; the reset time gives way first, and the bar stays short.
@@ -563,7 +622,7 @@ export function formatPlanName(plan: string | null | undefined): string | null {
 }
 
 function formatPercentage(value: number, locale?: string): string {
-	return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(value)}%`;
+	return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(Math.round(value))}%`;
 }
 
 function formatCompactNumber(value: number, locale: string): string {
@@ -593,10 +652,10 @@ function formatMoney(value: number, currency: string | undefined, locale: string
 	}
 }
 
-function LimitRow({ window, locale }: { window: AgentAccountLimitWindow; locale: string }) {
+function LimitRow({ window, locale }: { window: LimitWindow; locale: string }) {
 	const { t } = useTranslation();
 	// The provider reports consumed capacity; the meter fills as usage grows.
-	const used = Math.max(0, Math.min(100, window.usedPercent));
+	const used = Math.round(Math.max(0, Math.min(100, window.usedPercent)));
 	const value = formatPercentage(used, locale);
 	const reset = formatResetTime(window.resetsAt, locale);
 	const fill = used >= 100 ? "bg-error" : used >= 75 ? "bg-warning" : "bg-foreground/80";
@@ -609,9 +668,9 @@ function LimitRow({ window, locale }: { window: AgentAccountLimitWindow; locale:
 }
 
 /** A sign-in that runs in a terminal; a background one has none. */
-type TerminalLogin = AgentAccountLogin & { operationId: string; shellTerminal: NonNullable<AgentAccountLogin["shellTerminal"]> };
+type TerminalLogin = PendingLogin & { operationId: string; shellTerminal: NonNullable<AgentAccountLogin["shellTerminal"]> };
 
-function hasTerminal(login: AgentAccountLogin | undefined): login is TerminalLogin {
+function hasTerminal(login: PendingLogin | undefined): login is TerminalLogin {
 	return Boolean(login?.operationId && login.shellTerminal);
 }
 
@@ -647,7 +706,7 @@ function LoginTerminal({ login, hostId, note, pending, onCheck, onClose }: {
 		<div className="h-[300px] min-h-0"><TerminalPane key={login.operationId} createMux={hostId ? createMux : undefined} daemonReady={hostId || !shell ? true : shell.daemonStatus.state === "ready"} focusRequested={state === "attached"} fontSize={12} onTerminalStateChange={handleState} terminalTarget={{ kind: "shell", handleId: login.shellTerminal.handleId, generation: login.shellTerminal.createdAt, title: login.shellTerminal.title }} theme={theme} /></div>
 		<div className="flex items-center justify-between gap-3 border-t border-border px-3 py-2">
 			<p className="min-w-0 truncate text-xs text-muted-foreground" role="status" aria-live="polite">{note}</p>
-			<Button type="button" size="sm" variant="secondary" disabled={pending} onClick={() => onCheck(login)}>{pending ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}{t("settings.agentAccounts.checkSignIn")}</Button>
+			<Button type="button" size="sm" variant="secondary" loading={pending} loadingLabel={t("settings.harness.health.checking")} onClick={() => onCheck(login)}>{t("settings.agentAccounts.checkSignIn")}</Button>
 		</div>
 	</div>;
 }

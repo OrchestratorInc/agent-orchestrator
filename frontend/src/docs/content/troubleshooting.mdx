@@ -1,13 +1,15 @@
 ---
 title: Troubleshooting
-description: Diagnose desktop, daemon, agent, session, GitHub, preview, and mobile problems, including the app disappearing on Linux.
+description: Diagnose desktop, daemon, agent, session, GitHub, preview, and mobile problems.
 ---
 
 ## Start with the desktop app
 
-The desktop app owns the local daemon. First quit completely and reopen Orchestrator, then confirm the project and selected session still appear. On macOS, use the menu-bar tray's **Quit AO Completely** action for this restart. The app discovers or restarts its daemon and reconnects live event and terminal streams.
+The desktop app runs the local daemon. First quit completely and reopen Orchestrator, then confirm the project and selected session still appear. On macOS and Windows, use the tray's **Quit Orchestrator Completely** action for this restart. The app discovers or restarts its daemon and reconnects live event and terminal streams.
 
-On macOS, closing the window or using **Quit / Cmd+Q** destroys the desktop window but leaves Orchestrator in the Dock and menu-bar tray. Its daemon and enabled mobile/remote access keep running while the Mac stays awake and reachable. Click the Dock icon or **Show Orchestrator** in the tray to reopen the window. Existing unsaved-draft warnings still apply; desktop browser previews and browser automation stop until the window reopens. Windows and Linux quit behavior is unchanged.
+On macOS, closing the window leaves Orchestrator in the Dock and the menu-bar tray, and **Quit** (Cmd+Q) closes the window and removes it from the Dock but keeps it running in the menu-bar tray. Its daemon and enabled mobile/remote access keep running while the Mac stays awake and reachable. Click **Show Orchestrator** in the tray (or the Dock icon, while it is there) to reopen the window. Existing unsaved-draft warnings still apply; desktop browser previews and browser automation stop until the window reopens. On Windows, closing the window likewise leaves Orchestrator running in the system tray (notification area): click the tray icon or **Show Orchestrator** to reopen it, and use **Quit Orchestrator Completely** in the tray menu to exit fully. Linux has no tray: closing the window quits Orchestrator.
+
+Without the desktop app, the daemon comes from `ao serve` or `ao service`. Restart it with `ao stop`, then `ao serve`; under `ao service`, run `ao service install` again, which restarts the service.
 
 If you use the optional CLI, `ao status` and `ao doctor` provide additional local diagnostics:
 
@@ -17,89 +19,30 @@ ao doctor
 ao doctor --json
 ```
 
-`ao doctor` checks the config, the data directory and database, and the daemon; Git, tmux on macOS/Linux, and which `ao` is on your `PATH`; each installed agent harness; and your GitHub and GitLab tokens. It exits non-zero when a check fails. It is not required for a normal desktop-only install. The `ao` command ships inside the app; see [where the `ao` command is](/installation#where-ao-is).
+`ao doctor` checks the config, the data directory and database, and the daemon; Git, tmux on macOS/Linux, and which `ao` is on your `PATH`; each installed agent harness (`--verbose` lists the ones that are not installed too); and your GitHub and GitLab tokens. Fix `FAIL` lines; a `WARN` for an agent you don't use needs no action. It exits non-zero when a check fails. It is not required for a normal desktop-only install. The `ao` command ships inside the app; see [where the `ao` command is](/installation#where-ao-is).
 
 ## Desktop and daemon
 
 <Accordions>
 	<Accordion title="The app opens but no projects appear">
-		Confirm you opened the expected Orchestrator data home. All state defaults under `~/.ao`; an `AO_DATA_DIR` or `AO_RUN_FILE` override can point a development launch at a different daemon instance.
+		Confirm you opened the expected Orchestrator data home. All state defaults under `~/.ao`; an `AO_DATA_DIR` override points the app and daemon at a different, separate data directory, and `AO_RUN_FILE` at a different run file.
 	</Accordion>
 	<Accordion title="The CLI says the daemon is not running">
-		Open the desktop app first. Product CLI commands are thin clients and need the app-owned daemon. A stale `~/.ao/running.json` is not enough; Orchestrator also verifies the recorded process.
+		Open the desktop app, or run `ao serve` to start the daemon without it. Product CLI commands are thin clients and need a running daemon. A stale `~/.ao/running.json` is not enough; Orchestrator also verifies the recorded process. `ao status` shows whether the daemon is ready, stopped, or stale. If `ao serve` exits 1 because the run file names a daemon for a different data directory, set `AO_RUN_FILE` and `AO_PORT` along with `AO_DATA_DIR`.
 	</Accordion>
 	<Accordion title="The daemon port is occupied">
-		The primary daemon uses loopback port `3001` by default and fails fast if it cannot bind. Stop the conflicting local process or use a deliberate development `AO_PORT` override. Never change the bind host to expose the daemon.
+		The primary daemon uses loopback port `3001` by default and fails fast if it cannot bind. Stop the conflicting local process, or run the daemon on another loopback port: `ao serve --port 3002` (or `AO_PORT=3002`; with the service, `ao service install --port 3002`). Other `ao` commands find the port from `~/.ao/running.json`, so they need no extra setting. The desktop app uses `AO_PORT` when it is set in its environment. Never change the bind host to expose the daemon.
 	</Accordion>
 	<Accordion title="The UI looks stale after a daemon restart">
 		Leave the app open briefly so its SSE connection can reconnect and invalidate current queries. If it does not recover, restart the desktop app. The event stream supports replay, but a full app restart is the safest user-level recovery.
 	</Accordion>
 	<Accordion title="An automatic update check failed">
-		Orchestrator retries failed automatic checks with increasing delays, up to four hours. A manual check remains available from the update menu. A failed check does not turn off update checks.
+		Orchestrator retries failed automatic checks with increasing delays, up to four hours. **Check for updates** in **Settings → Updates** checks right away. A failed check does not turn off update checks.
+	</Accordion>
+	<Accordion title="The ao command runs an old version">
+		Another `ao` can come first on your `PATH`, such as the legacy npm package frozen at `0.10.3`. `ao doctor` reports which `ao` it found, and **Settings → General** says which version your terminal runs and offers **Use this app's ao**. For a CLI-only install, run `ao update`; a running daemon keeps its old version until you restart it, and the update prints how.
 	</Accordion>
 </Accordions>
-
-## Orchestrator disappears on Linux without an error
-
-If the Orchestrator window closes by itself, with no error dialog and nothing in the logs, and your agents stop shortly after, check the app's realtime CPU limit:
-
-```bash
-for p in $(pgrep -x agent-orchestra); do grep "realtime timeout" /proc/$p/limits; done | sort | uniq -c
-```
-
-If both values are `0` and the symptoms match, this is the likely cause. With a limit of 0, the Linux kernel kills a process as soon as one of its threads uses realtime scheduling or a CPU-time timer, and logs nothing unless fatal-signal logging is turned on. Orchestrator does not set this limit; it inherits it from the program that launched it, so other apps started the same way can disappear too.
-
-The usual source is a desktop without rtkit. The desktop portal then reports a realtime budget of 0, PipeWire applies that budget to your session's shell, and every app you launch inherits it. Omarchy 4.5.0 and earlier ship without rtkit on x86; Omarchy's own fix is [omacom/omarchy#16824](https://github.com/omacom/omarchy/pull/16824). To confirm on Arch-based systems, including Omarchy:
-
-```bash
-pacman -Q rtkit
-busctl --user get-property org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.Realtime RTTimeUSecMax
-```
-
-`package 'rtkit' was not found` and `x 0` confirm it.
-
-Fix it in this order. Installing rtkit before raising the limits makes the kills more frequent, because rtkit can then give realtime priority to processes that still hold a limit of 0. These steps repair only your own processes, so if other users are logged in to this machine, have them log out first.
-
-1. Raise the limit of every process of yours that holds a 0. This takes effect immediately, without restarting anything, but only lasts until you log out:
-
-   ```bash
-   u=$(id -u); for d in /proc/[0-9]*; do [ "$(awk '/^Uid:/{print $2}' $d/status 2>/dev/null)" = "$u" ] && [ "$(awk '/realtime timeout/{print $5}' $d/limits 2>/dev/null)" = 0 ] && sudo prlimit --pid ${d#/proc/} --rttime=200000:200000; done
-   ```
-
-2. Hold rtkit back so it cannot start halfway through the install, then install it. The install runs only if the hold succeeds:
-
-   ```bash
-   sudo systemctl mask --runtime rtkit-daemon.service && sudo pacman -S --needed rtkit
-   ```
-
-   If the install fails or you cancel it, run this step again. To stop the repair here instead, reboot rather than releasing rtkit by hand. Until step 3 or a reboot releases rtkit, it stays held back, which grants nothing and kills nothing.
-
-3. Run the command from step 1 again to raise processes that started during the install, then release rtkit:
-
-   ```bash
-   sudo systemctl unmask --runtime rtkit-daemon.service
-   ```
-
-4. Confirm rtkit answers with a budget above 0, such as `x 200000`. If it shows `x 0` or an error, fix the rtkit service and repeat this check before continuing:
-
-   ```bash
-   busctl get-property org.freedesktop.RealtimeKit1 /org/freedesktop/RealtimeKit1 org.freedesktop.RealtimeKit1 RTTimeUSecMax
-   ```
-
-   Only after that check passes, restart the desktop portal so it reads rtkit's budget, and confirm the portal reports the same value. If the restart fails, or the portal shows `x 0`, an error, or a different value, fix the portal service and repeat this step. Continue only once the portal matches rtkit:
-
-   ```bash
-   systemctl --user restart xdg-desktop-portal.service && busctl --user get-property org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.Realtime RTTimeUSecMax
-   ```
-
-5. Run the command from step 1 again to raise any process that started in the meantime.
-6. Optional: restart audio so PipeWire also runs with realtime priority. This briefly interrupts sound:
-
-   ```bash
-   systemctl --user restart pipewire pipewire-pulse wireplumber
-   ```
-
-To verify, relaunch Orchestrator from your usual launcher and run the first check again. It should print at least one row, and no row should show `0`. An empty result means no Orchestrator process was found, so it does not confirm the fix. New sessions start with the correct limit once rtkit is installed. On Omarchy, updating to a release that includes its fix does all of this for you.
 
 ## Agents and sessions
 
@@ -120,7 +63,7 @@ To verify, relaunch Orchestrator from your usual launcher and run the first chec
 		Status is derived from activity, termination, controller, and pull-request facts. A failed runtime probe is not treated as death. Reopen the session and inspect its Chat or terminal before killing it.
 	</Accordion>
 	<Accordion title="A session will not restore">
-		Use the desktop restore action or `ao session restore <session-id>`. Restore reuses the same session and worktree when the selected adapter supports recovery. Check that the harness remains installed and authenticated. For a stopped controller on a non-terminated session use `ao session resume-agent <id>` instead. A disabled interface switch can indicate unavailable native history, an unsupported direction, or pending recovery; inspect its reason before retrying.
+		Use the desktop restore action or `ao session restore <session-id>`. It restores a terminated session, resumes an exited agent, or retries a failed start, and reuses the same session and worktree when the selected adapter supports recovery. Add `--model` or `--effort` to restore a terminated session on another model, for example after a usage limit. For a session that is not terminated, including one whose agent exited, those flags are a usage error; run `ao session switch <session-id> --model <model>` instead. Check that the harness remains installed and authenticated. `ao session resume-agent <id>` resumes an exited agent in a session that was not terminated. A disabled interface switch can indicate unavailable native history, an unsupported direction, or pending recovery; inspect its reason before retrying.
 	</Accordion>
 	<Accordion title="A session says its workspace no longer exists">
 		The Files pane stops refreshing that session after the daemon confirms its project folder is missing. Restore the folder, then use Retry in Files. Other sessions and hosts continue refreshing normally.
@@ -129,7 +72,7 @@ To verify, relaunch Orchestrator from your usual launcher and run the first chec
 		Prompt suggestions wait until the Chat controller is ready and the previous turn is complete. A suggestion can disappear while the agent reconnects or resumes, then return when the conversation is ready again.
 	</Accordion>
 	<Accordion title="A new task cannot start">
-		Choose an installed, signed-in agent in Harness Settings. If a saved model or effort is no longer supported, review the selected agent default and press Start again. If a branch is checked out elsewhere, enter a new branch name and press Start to confirm it. If the base branch cannot be resolved, set it in Project Settings.
+		Choose an installed, signed-in agent in **Settings → Agents**. If a saved model or effort is no longer supported, review the selected agent default and press Start again. If a branch is checked out elsewhere, enter a new branch name and press Start to confirm it. If the base branch cannot be resolved, set it in Project Settings.
 	</Accordion>
 </Accordions>
 
@@ -170,10 +113,10 @@ A failed external link preview shows the plain link. Orchestrator waits briefly 
 
 <Accordions>
 	<Accordion title="The phone cannot connect">
-		Confirm Connect Mobile is enabled and the QR is ready, then use the latest offer/password. Direct LAN needs the same trusted network; remote access needs an advertised, ready secure endpoint. Inspect connector/Tailscale setup failures, and update both apps for identity/contract mismatches. Rotating the password invalidates old credentials.
+		Confirm Connect Mobile is enabled and the QR is ready, then scan a fresh QR or enter a fresh pairing code: each pairs one device and expires after 10 minutes. Direct LAN needs the same trusted network; remote access needs an advertised, ready secure endpoint. Inspect connector/Tailscale setup failures, and update both apps for identity/contract mismatches. A device removed under **Connected devices**, or every device after **Revoke all devices**, must pair again.
 	</Accordion>
 	<Accordion title="The QR code was shared">
-		The current QR carries the host identity, available endpoints, and connection password in a v2 pairing link. Treat it as a bearer credential: do not share the QR or screenshots of it. Rotate the connection password in desktop settings if it may have been exposed.
+		The QR carries the host identity, available endpoints, and a one-time pairing code. Treat it as a credential: do not share the QR or screenshots of it. An unused code expires after 10 minutes. If a device you don't recognize appears under **Connected devices**, remove it. If the connection password may have been exposed, choose **Revoke all devices** (or run `ao remote devices revoke --all`) and pair trusted devices again.
 	</Accordion>
 	<Accordion title="Can I use Connect Mobile on public Wi-Fi?">
 		Do not use a plaintext LAN endpoint on an untrusted network. Use an available secure endpoint from [Connect Mobile](/configuration/remote-access). Keep the primary daemon private. If mobile push is missing, check phone notification permission, that the phone is still listed under Connected devices, and daemon connectivity.
@@ -186,7 +129,6 @@ A failed external link preview shows the plain link. Orchestrator waits briefly 
 | --- | --- |
 | macOS Gatekeeper says the developer cannot be verified | Follow the Gatekeeper steps in [Common Installation Problems](/installation#common-installation-problems). |
 
-Open an issue in the [Orchestrator repository](https://github.com/Untrivial-ai/agent-orchestrator/issues). Include the desktop version, operating system, agent harness and interface mode, reproduction steps, and sanitized `ao doctor --json` output when the CLI is available. Never attach credentials, provider transcripts, or the entire `~/.ao` directory.
+**Settings → Help → Report a problem** starts an agent that gathers logs, asks what went wrong, and drafts an issue for your approval. If the daemon is down, the same action opens a terminal that runs `ao triage`. You can also run `ao triage` directly, even with the daemon down: it collects bounded, redacted diagnostics under `~/.ao/triage` and opens Claude Code or Codex (`--agent claude|codex`) to draft the report; `--no-launch` only prepares the files. Review the draft and answer the `[y/N]` prompt before anything is posted.
 
-Unreleased: **Settings → Report a problem** opens an agent to gather diagnostics and draft a report for your approval.
-If the daemon is down, the same action opens a terminal; you can also run `ao triage` directly.
+Or open an issue in the [Orchestrator repository](https://github.com/OrchestratorInc/agent-orchestrator/issues). Include the desktop or `ao version`, operating system, agent harness and interface mode, reproduction steps, and sanitized `ao doctor --json` output when the CLI is available. Never attach credentials, provider transcripts, or the entire `~/.ao` directory.

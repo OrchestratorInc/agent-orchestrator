@@ -3,23 +3,30 @@ import { useSegments } from "expo-router";
 import * as Updates from "expo-updates";
 import { useEffect, useRef } from "react";
 import { AppState, type AppStateStatus } from "react-native";
+import { onAccountEvent } from "./account";
 import { useCloud } from "./cloud/CloudProvider";
-import { captureMobileException, setMobileSentryContext } from "./sentry";
+import { activeExperiments, loadExperiments, subscribeExperiments } from "./experiments/store";
+import { markLaunchFrameShown } from "./launchFrame";
+import { captureMobileException, setMobileSentryContext, setMobileSentryExperiments } from "./sentry";
 import { useApp } from "./store";
 import { updateIdOf } from "./telemetry/context";
 import {
 	initMobileTelemetry,
 	loadMobileOptOut,
+	mobileErrorReportingEnabled,
 	markLaunchBackgrounded,
 	markLaunchUsable,
 	markLaunchVisible,
 	setLaunchHasMachine,
+	setTelemetryExperiments,
 	mobileTelemetry,
 	syncDesktopTelemetryIdentity,
 	telemetryActiveStorage,
+	trackAccountEvent,
 } from "./telemetry/runtime";
 import { surfaceForSegments } from "./telemetry/surfaces";
 import { createAppStateTelemetry } from "./telemetry/appStateTelemetry";
+import { observeLongTasks, type LongTaskObserverClass } from "./telemetry/longTasks";
 import { createStallProbe } from "./telemetry/stallProbe";
 import { uiUsage } from "./telemetry/uiUsageRegistry";
 
@@ -58,6 +65,19 @@ export function TelemetryManager() {
 	const connectedRef = useRef(connected);
 	connectedRef.current = connected;
 
+	// Sign-in outcomes and why the phone stopped being signed in.
+	useEffect(() => onAccountEvent(trackAccountEvent), []);
+
+	// Settings › Experimental's switches, read at launch so events and errors
+	// name the experiments running from the first one.
+	useEffect(() => {
+		setTelemetryExperiments(activeExperiments);
+		const tag = () => setMobileSentryExperiments(activeExperiments());
+		const unsubscribe = subscribeExperiments(tag);
+		void loadExperiments().then(tag);
+		return unsubscribe;
+	}, []);
+
 	useEffect(() => {
 		initMobileTelemetry();
 		const version = Constants.nativeAppVersion ?? Constants.expoConfig?.version ?? "unknown";
@@ -71,7 +91,7 @@ export function TelemetryManager() {
 		void loadMobileOptOut().then(() => mobileTelemetry()?.active(telemetryActiveStorage));
 		// The telemetry preference and authenticated desktop identity govern
 		// Sentry through the same runtime callbacks.
-		if (mobileTelemetry()) {
+		if (mobileErrorReportingEnabled()) {
 			// Forward uncaught JS errors, preserving RN's own handler.
 			const errorUtils = (globalThis as unknown as { ErrorUtils?: ErrorUtilsLike }).ErrorUtils;
 			const prev = errorUtils?.getGlobalHandler?.();
@@ -81,7 +101,7 @@ export function TelemetryManager() {
 			});
 		}
 
-		const frame = requestAnimationFrame(() => markLaunchVisible());
+		const frame = requestAnimationFrame(() => { markLaunchVisible(); markLaunchFrameShown(); });
 		// Only while in front: a suspended app's first timer back is not a stall.
 		const stalls = createStallProbe({
 			intervalMs: STALL_PROBE_MS,
@@ -90,6 +110,11 @@ export function TelemetryManager() {
 			clearTimer: (handle) => clearTimeout(handle),
 			onLate: (lateMs) => uiUsage()?.stalled(lateMs),
 		});
+		// The JS thread alone; the tracker counts it only while in front, as stalls.
+		const stopLongTasks = observeLongTasks(
+			(globalThis as { PerformanceObserver?: LongTaskObserverClass }).PerformanceObserver,
+			(durationMs) => uiUsage()?.longTask(durationMs),
+		);
 		const appState = createAppStateTelemetry({
 			initial: AppState.currentState,
 			tracker: uiUsage,
@@ -102,6 +127,7 @@ export function TelemetryManager() {
 		const sub = AppState.addEventListener("change", onChange);
 		return () => {
 			cancelAnimationFrame(frame);
+			stopLongTasks();
 			appState.dispose();
 			sub.remove();
 		};

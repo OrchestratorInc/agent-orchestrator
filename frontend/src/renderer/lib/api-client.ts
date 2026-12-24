@@ -6,7 +6,7 @@ import { freshMachineSimActive, simulateFreshMachine } from "./fresh-machine-sim
 import { IS_DEV } from "./is-dev";
 import { captureRendererEvent } from "./telemetry";
 import { captureApiErrorToSentry } from "./sentry";
-import { markApiError, withApiErrorOwnership } from "./reported-errors";
+import { isExpectedTimeout, markApiError, withApiErrorOwnership } from "./reported-errors";
 
 function devApiBaseUrl(): string {
 	return typeof window === "undefined" ? "http://127.0.0.1:3001" : window.location.origin;
@@ -37,18 +37,33 @@ export function getApiBaseUrl(): string {
 // the daemon reports that it serves [::1] at its port too (ipv6Loopback in its
 // status); otherwise streams stay on 127.0.0.1.
 const eventStreamHostname = "ao-events.localhost";
+// Chat photos and videos get a third host for the same reason. A <video> loads
+// at low priority, so while a turn streams the API's own requests take every
+// free connection first and a posted video waited, black, for its metadata; a
+// paused video that has not read its whole file also keeps its connection.
+const mediaHostname = "ao-media.localhost";
 let daemonServesIPv6Loopback = false;
 
-/** The base URL a daemon EventSource connects to; see eventStreamHostname. */
-export function eventStreamBaseUrl(baseUrl: string, ipv6Loopback = daemonServesIPv6Loopback): string {
+/** Moves the loopback daemon address to `hostname` on the same port while the daemon serves [::1]. */
+function loopbackAliasBaseUrl(baseUrl: string, hostname: string, ipv6Loopback: boolean): string {
 	try {
 		const url = new URL(baseUrl);
 		if (!ipv6Loopback || url.hostname !== "127.0.0.1") return baseUrl.replace(/\/+$/, "");
-		url.hostname = eventStreamHostname;
+		url.hostname = hostname;
 		return url.href.replace(/\/+$/, "");
 	} catch {
 		return baseUrl.replace(/\/+$/, "");
 	}
+}
+
+/** The base URL a daemon EventSource connects to; see eventStreamHostname. */
+export function eventStreamBaseUrl(baseUrl: string, ipv6Loopback = daemonServesIPv6Loopback): string {
+	return loopbackAliasBaseUrl(baseUrl, eventStreamHostname, ipv6Loopback);
+}
+
+/** The base URL chat photos and videos load from; see mediaHostname. */
+export function mediaBaseUrl(baseUrl: string, ipv6Loopback = daemonServesIPv6Loopback): string {
+	return loopbackAliasBaseUrl(baseUrl, mediaHostname, ipv6Loopback);
 }
 
 export function hasTrustedApiBaseUrl(): boolean {
@@ -74,6 +89,10 @@ export function setApiBaseUrl(nextBaseUrl: string | null): void {
 	baseUrlListeners.forEach((listener) => listener());
 }
 
+export function getApiDaemonStatus(): DaemonStatus {
+	return daemonStatus;
+}
+
 // The renderer records every supervisor status here so API requests made while
 // no daemon URL is trusted can return the actual startup failure, not a generic
 // availability message.
@@ -91,11 +110,7 @@ export function setApiDaemonStatus(nextStatus: DaemonStatus): void {
 // still normalizes IDs for every resource, including ones a segment heuristic
 // would miss (orchestrators/{id}). Keep in sync with schema.ts.
 const ROUTE_TEMPLATES = [
-    "/api/v1/awake/observations", "/api/v1/awake", "/api/v1/awake/sessions", "/api/v1/awake/settings",
-    "/api/v1/awake/rules", "/api/v1/awake/stop", "/api/v1/awake/resume",
-    "/api/v1/awake/recover", "/api/v1/awake/history", "/api/v1/awake/downloads",
-    "/api/v1/awake/low-power/authorize", "/api/v1/awake/low-power/revoke", "/api/v1/awake/sessions/{awakeId}/end",
-    "/api/v1/awake/sessions/{awakeId}/extend",
+    "/api/v1/awake", "/api/v1/awake/sessions", "/api/v1/awake/stop", "/api/v1/awake/resume",
     "/api/v1/session-import",
 	"/api/v1/agents",
 	"/api/v1/attachment-uploads",
@@ -112,6 +127,7 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/agents/{agent}/auth/operations/{operationId}/code",
 	"/api/v1/agents/{agent}/logout",
 	"/api/v1/settings/harness-defaults/{agent}",
+	"/api/v1/settings/cloud-skills/local", "/api/v1/settings/cloud-skills/local/{folder}/bundle",
 	"/api/v1/agents/{agent}/install",
 	"/api/v1/agents/codex/accounts",
 	"/api/v1/agents/codex/accounts/{accountId}",
@@ -140,16 +156,15 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/agents/{agent}/skills",
 	"/api/v1/agents/{agent}/verify",
 	"/api/v1/desktop/sessions/{sessionId}/workspace",
+	"/api/v1/desktop/cloud-suggestions/sessions/{sessionId}/advice",
+	"/api/v1/desktop/cloud-suggestions/sessions/{sessionId}/requests",
+	"/api/v1/desktop/cloud-suggestions/state",
+	"/api/v1/desktop/cloud-suggestions/requests",
+	"/api/v1/desktop/cloud-suggestions/requests/{requestId}/outcome",
 	"/api/v1/events",
 	"/api/v1/import",
 	"/api/v1/imports/prepare-git",
 	"/api/v1/imports/validate",
-	"/api/v1/approvals",
-	"/api/v1/approvals/stream",
-	"/api/v1/approvals/{id}/decision",
-	"/api/v1/approvals/audit",
-	"/api/v1/approvals/policy",
-	"/api/v1/approvals/sites",
 	"/api/v1/notifications",
 	"/api/v1/notifications/{id}",
 	"/api/v1/notifications/read-all",
@@ -170,6 +185,7 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/prs/{id}/state",
 	"/api/v1/prs/{id}/comments",
 	"/api/v1/prs/{id}/attachment-access",
+	"/api/v1/prs/{id}/merge-access",
 	"/api/v1/sessions",
 	"/api/v1/sessions/background-tasks",
 	"/api/v1/sessions/{sessionId}/background-tasks",
@@ -177,9 +193,20 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/sessions/{sessionId}/background-tasks/{taskId}/stop",
 	"/api/v1/sessions/{sessionId}",
 	"/api/v1/sessions/{sessionId}/activity",
+	"/api/v1/sessions/{sessionId}/canvas",
+	"/api/v1/sessions/{sessionId}/canvas/comments",
+	"/api/v1/sessions/{sessionId}/canvas/comments/resolve",
+	"/api/v1/sessions/{sessionId}/canvas/comments/sent",
+	"/api/v1/sessions/{sessionId}/canvas/events",
+	"/api/v1/sessions/{sessionId}/canvas/export",
+	"/api/v1/sessions/{sessionId}/canvas/frames",
+	"/api/v1/sessions/{sessionId}/canvas/frames/delete",
+	"/api/v1/sessions/{sessionId}/canvas/frames/{frameId}",
+	"/api/v1/sessions/{sessionId}/canvas/frames/{frameId}/source",
 	"/api/v1/sessions/{sessionId}/exit-agent",
 	"/api/v1/sessions/{sessionId}/interface-transition",
 	"/api/v1/sessions/{sessionId}/kill",
+	"/api/v1/sessions/{sessionId}/media/{mediaId}/artifact",
 	"/api/v1/sessions/{sessionId}/pr",
 	"/api/v1/sessions/{sessionId}/pr/claim",
 	"/api/v1/sessions/{sessionId}/preview",
@@ -212,6 +239,7 @@ const RESOURCE_SEGMENTS = new Set([
 	"notifications",
 	"workspaces",
 	"prs",
+	"media",
 	"orchestrators",
 ]);
 
@@ -282,6 +310,10 @@ const EXPECTED_API_ERROR_CODES = new Set([
 	"HOST_IDENTITY_UNVERIFIED",
 	"CODEX_ACCOUNT_MANAGEMENT_UNAVAILABLE",
 	"SHELL_TERMINAL_NOT_FOUND",
+	// A page or pull request its host would not return to a link hover. The
+	// daemon keeps these 502s out of its own Sentry too.
+	"LINK_PREVIEW_FETCH_FAILED",
+	"PR_PREVIEW_FETCH_FAILED",
 ]);
 
 // Conversation probes that 409 while the chat controller is not ready.
@@ -292,6 +324,7 @@ const EXPECTED_PROBE_CONFLICTS = new Set([
 	"GET /api/v1/sessions/:id/conversation/config-options",
 	"GET /api/v1/sessions/:id/conversation/models",
 	"GET /api/v1/sessions/:id/conversation/skills",
+	"GET /api/v1/sessions/:id/conversation/goal",
 	// A remote host older than the new chat page's skill scan answers 404; the
 	// page keeps the list a session last reported.
 	"GET /api/v1/agents/:id/skills",
@@ -447,8 +480,9 @@ async function runtimeFetch(input: Request): Promise<Response> {
 		response = await send();
 	} catch (error) {
 		markApiError(error);
-		// Caller-initiated aborts (unmounted components cancelling queries) are not failures.
-		if (!(error instanceof DOMException && error.name === "AbortError")) {
+		// Caller-initiated aborts (unmounted components cancelling queries) are not
+		// failures, nor is a deadline the caller set and shows (Try again).
+		if (!(error instanceof DOMException && error.name === "AbortError") && !isExpectedTimeout(error)) {
 			reportApiError(operation, "network_error");
 		}
 		throw error;

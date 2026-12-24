@@ -1,9 +1,10 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
+import { useMediaGalleryItem } from "../MediaViewer";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 import { Pressable } from "../ui/pressable";
@@ -179,6 +180,7 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 }) {
 	const src = useChatImageSrc(url);
 	const sentinel = useRef<HTMLSpanElement>(null);
+	const galleryId = useId();
 	const [near, setNear] = useState(false);
 	// The failed URL rather than a flag: a replacement source gets its own attempt.
 	const [failedSrc, setFailedSrc] = useState<string>();
@@ -228,6 +230,13 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 		if (src) fail(src);
 	};
 	const type = attachmentTypeLabel(name);
+	const openInGallery = useMediaGalleryItem(
+		galleryId,
+		kind === "video" && src && !failed
+			? { kind: "video", src, name, details: type, onError }
+			: null,
+		sentinel,
+	);
 	const preview = !near || failed || !src
 		? null
 		: kind === "video"
@@ -235,7 +244,7 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 			: kind === "pdf"
 				? <PdfPreview cover onError={onError} path={name} src={src} />
 				: text
-					? <pre className={cn("m-0 size-full overflow-hidden whitespace-pre-wrap break-words p-2 font-mono text-micro leading-tight text-foreground", ATTACHMENT_TILE_SOLID_FILL_CLASS)}>{text}</pre>
+					? <pre className={cn("m-0 size-full overflow-hidden whitespace-pre-wrap break-words p-2 font-mono text-caption leading-tight text-foreground", ATTACHMENT_TILE_SOLID_FILL_CLASS)}>{text}</pre>
 					: null;
 
 	return (
@@ -244,7 +253,10 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 			{src && (preview || kind === "text") ? (
 				<>
 					<Pressable
-						onClick={() => setOpen(true)}
+						onClick={() => {
+							if (kind === "video" && openInGallery) openInGallery();
+							else setOpen(true);
+						}}
 						aria-label={name}
 						className="absolute inset-0 cursor-zoom-in focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
 					>
@@ -257,7 +269,7 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 					{preview && type ? <span className={cn(ATTACHMENT_TILE_PILL_CLASS, ATTACHMENT_TILE_OVERLAY_PILL_CLASS)}>{type}</span> : null}
 				</>
 			) : null}
-			{open && src && kind === "video" ? (
+			{open && src && kind === "video" && !openInGallery ? (
 				<AttachmentLightbox open onOpenChange={setOpen} kind="video" src={src} name={name} details={type} onError={onError} />
 			) : open && src && kind === "text" ? (
 				<TextViewer src={src} name={name} start={text} onOpenChange={setOpen} />

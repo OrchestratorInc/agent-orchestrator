@@ -1,3 +1,4 @@
+import { formatTimeCompact, formatTimeTerse } from "../lib/format-time";
 import { uiUsage, useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { apiErrorException } from "../lib/api-error-exception";
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -6,14 +7,15 @@ import { ArrowLeft, Bell, Check, ChevronRight, CircleAlert, Coffee, Loader2, Sma
 import { effectiveShortcutBindings, shortcutBindingKeys, type AppShortcutId } from "../../shared/shortcuts";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type AnimationEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { useCommandPaletteEnabled } from "../hooks/useCommandPaletteEnabled";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { cloudSessionsQueryKey, useWorkspaceQuery, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
+import { isNewChatLocation, openNewTask } from "../lib/open-new-task";
 import { apiClient, apiErrorCode } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import { spawnCloudOrchestrator } from "../lib/cloud-orchestrator";
 import {
+	buildArtifactCommands,
 	buildChatSearchCommands,
 	buildCommands,
 	buildContentSearchCommands,
@@ -23,7 +25,6 @@ import {
 	buildSessionSearchCommands,
 	withoutChatHitsCoveredBySessionSearch,
 	buildWorkspaceFileCommands,
-	bestMatch,
 	goToCommands,
 	findSubmenuEntries,
 	menuEntryCommands,
@@ -48,13 +49,18 @@ import {
 	commandPaletteFileSearchQueryOptions,
 } from "../lib/command-palette-file-search";
 import { iconForCommand } from "../lib/command-palette-icons";
+import { pickerArtifacts, rankArtifacts, searchArtifacts, type PickerArtifact } from "../lib/artifact-picker";
+import { readOpenedArtifacts } from "../lib/opened-artifacts";
+import { useAllArtifacts } from "../hooks/useAllArtifacts";
+import { useArtifactsViewStore } from "../stores/artifacts-view-store";
+import { artifactFileIcon } from "./artifact-file-icon";
 import { startProblemReport } from "../lib/report-problem";
 import { buildChoiceCommands, buildSettingsCommands, buildShortcutCommands, choiceValue, type PalettePreferences } from "../lib/palette-registry";
 import { previewDocumentThemeStyle } from "../lib/theme";
 import { commitSessionRename } from "../lib/commit-session-rename";
 import { runAppMenuAction } from "../hooks/useAppMenuCommand";
 import { useTerminateSession } from "../hooks/useTerminateSession";
-import { useProjectAvatars } from "../hooks/useProjectAvatars";
+import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { ProjectIcon } from "./ProjectIcon";
 import { useStayAwake } from "../hooks/useStayAwake";
 import { useSessionSwitchStore } from "../stores/session-switch-store";
@@ -62,14 +68,16 @@ import { RoundedInterfaceIcon } from "./SessionInterfaceSwitch";
 import { useLocaleStore } from "../stores/locale-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSoundNotificationsStore } from "../stores/sound-notifications-store";
+import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog } from "./SessionArchiveDialog";
+import { WorkerLabelContext } from "./WorkerLabelContext";
 import { useCopyToClipboard, useSessionMenuEntries } from "./SessionContextMenuItems";
 import type { MenuEntry } from "./menu-model";
 import { useSplitPanesEnabled } from "../lib/split-panes";
 import { isDialogOrMenuOpen } from "../lib/dom-selectors";
 import { LOCAL_HOST } from "../lib/hosts";
-import { isMacPlatform } from "../lib/platform";
+import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { revealSessionSearchMatch } from "../lib/session-search-reveal";
 import { PALETTE_SESSION_SEARCH_LIMIT, usePaletteSessionSearch, useSessionSearchIndexStatus } from "../hooks/usePaletteSessionSearch";
 import { useConnectedHosts } from "../hooks/useHostConnection";
@@ -89,6 +97,8 @@ import {
 	CLOUD_PROJECT_KIND,
 	findProjectOrchestrator,
 	isOrchestratorSession,
+	isProjectBotWorkspace,
+	isWorkerTarget,
 	openPRs,
 	STANDALONE_WORKSPACE_ID,
 	workerSessions,
@@ -96,6 +106,7 @@ import {
 	type WorkspaceSummary,
 } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
+import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { runAppShortcut, useAppShortcut } from "../hooks/useAppShortcut";
 import { CreateProjectFlow } from "./CreateProjectFlow";
@@ -160,9 +171,98 @@ function isRowNavigationKey(event: { key: string; ctrlKey: boolean }): boolean {
 
 // Memoized: it takes no props, so the shell's re-renders (several per route
 // change) skip the closed palette.
+/**
+ * Thin shell kept mounted in the app root so ⌘K / ⌘P always work with zero
+ * idle subscriptions. The heavy palette (useShell, queries, command memos,
+ * Radix Dialog) only mounts while open or finishing its close transition.
+ */
 export const CommandPalette = memo(function CommandPalette() {
+	const isOpen = useUiStore((s) => s.isCommandPaletteOpen);
+	const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
+	const [mounted, setMounted] = useState(isOpen);
+	const [keepMounted, setKeepMounted] = useState(false);
+	const [quickOpenNonce, setQuickOpenNonce] = useState(0);
+	const pendingQuickOpenRef = useRef(false);
+	const keepMountedRef = useRef(false);
+	keepMountedRef.current = keepMounted;
+	const dismissRef = useRef<(() => void) | null>(null);
+	const returnFocusRef = useRef<Element | null>(null);
+
+	useEffect(() => {
+		if (isOpen) {
+			if (!mounted) returnFocusRef.current = document.activeElement;
+			setMounted(true);
+			return;
+		}
+		if (!mounted || keepMounted) return;
+		const timer = window.setTimeout(() => {
+			if (!useUiStore.getState().isCommandPaletteOpen && !keepMountedRef.current) {
+				setMounted(false);
+			}
+		}, 300);
+		return () => window.clearTimeout(timer);
+	}, [isOpen, keepMounted, mounted]);
+
+	useAppShortcut(
+		"command-palette",
+		() => {
+			if (isOpen) {
+				dismissRef.current?.();
+				return;
+			}
+			if (isDialogOrMenuOpen()) return;
+			uiUsage.noteIntent("shortcut");
+			pendingQuickOpenRef.current = false;
+			returnFocusRef.current = document.activeElement;
+			setMounted(true);
+			setOpen(true);
+		},
+	);
+
+	useAppShortcut(
+		"quick-open-file",
+		() => {
+			if (isOpen) {
+				dismissRef.current?.();
+				return;
+			}
+			if (isDialogOrMenuOpen()) return;
+			uiUsage.noteIntent("shortcut");
+			returnFocusRef.current = document.activeElement;
+			pendingQuickOpenRef.current = true;
+			setQuickOpenNonce((n) => n + 1);
+			setMounted(true);
+			setOpen(true);
+		},
+	);
+
+	if (!mounted) return null;
+	return (
+		<CommandPaletteBody
+			dismissRef={dismissRef}
+			onKeepMountedChange={setKeepMounted}
+			pendingQuickOpenRef={pendingQuickOpenRef}
+			quickOpenNonce={quickOpenNonce}
+			returnFocusRef={returnFocusRef}
+		/>
+	);
+});
+
+const CommandPaletteBody = memo(function CommandPaletteBody({
+	dismissRef,
+	onKeepMountedChange,
+	pendingQuickOpenRef,
+	quickOpenNonce,
+	returnFocusRef,
+}: {
+	dismissRef: { current: (() => void) | null };
+	onKeepMountedChange: (keep: boolean) => void;
+	pendingQuickOpenRef: { current: boolean };
+	quickOpenNonce: number;
+	returnFocusRef: { current: Element | null };
+}) {
 	const { i18n, t } = useTranslation();
-	const enabled = useCommandPaletteEnabled();
+	const orchestrators = useOrchestratorMode() === "v2";
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const cloud = useCloudCp();
@@ -177,6 +277,7 @@ export const CommandPalette = memo(function CommandPalette() {
 	const restartingProjectIds = useUiStore((s) => s.restartingProjectIds);
 	const developerMode = useUiStore((s) => s.developerMode);
 	const diagnostics = useUiStore((s) => s.developerMode && s.diagnostics);
+	const notificationsEnabled = useNotificationPreferencesStore((s) => s.enabled);
 	const splitPanes = useSplitPanesEnabled();
 	// The palette stays mounted to preserve its close animation and global
 	// shortcut. While closed, commands are invisible, so retain the cached
@@ -190,11 +291,12 @@ export const CommandPalette = memo(function CommandPalette() {
 	const [selectedValue, setSelectedValue] = useState("");
 	const [error, setError] = useState<string | null>(null);
 	const [pendingId, setPendingId] = useState<string | null>(null);
-	const [reviewStatesSnapshot, setReviewStatesSnapshot] = useState<Readonly<Record<string, PRReviewState[]>>>();
+	const [reviewStatesSnapshot, setReviewStatesSnapshot] = useState<Readonly<Record<string, PRReviewState[]>>>(EMPTY_REVIEW_STATES);
 	const [reviewActionsReady, setReviewActionsReady] = useState(false);
-	const [createProjectFlowMounted, setCreateProjectFlowMounted] = useState(false);
+	const [createProjectFlowStatus, setCreateProjectFlowStatus] = useState<"idle" | "opening" | "open">("idle");
 	const [createProjectFlowOpenSignal, setCreateProjectFlowOpenSignal] = useState(0);
 	const [createProjectFlowPendingOpen, setCreateProjectFlowPendingOpen] = useState(false);
+	const createProjectFlowMounted = createProjectFlowStatus !== "idle";
 	// The action that holds the palette, so a finished older one can't release a
 	// newer one that is still running.
 	const pendingRef = useRef<symbol | null>(null);
@@ -210,11 +312,9 @@ export const CommandPalette = memo(function CommandPalette() {
 	viewRef.current = view;
 	const closeResetTimerRef = useRef<number | null>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
-	// Where focus was when the palette opened, so closing hands it back.
-	const returnFocusRef = useRef<Element | null>(null);
 	useEffect(() => useUiStore.subscribe((state, previous) => {
 		if (state.isCommandPaletteOpen && !previous.isCommandPaletteOpen) returnFocusRef.current = document.activeElement;
-	}), []);
+	}), [returnFocusRef]);
 	// Every list view types into the search field: on open, after Back and
 	// after leaving New task. The dialog's focus trap would otherwise pick
 	// its first button.
@@ -243,8 +343,8 @@ export const CommandPalette = memo(function CommandPalette() {
 	const headingAvatars = useProjectAvatars(avatarProjects);
 	const actionsHeading = currentProject ? (
 		<span className="inline-flex min-w-0 items-center gap-2.5">
-			<span className="flex size-icon-base shrink-0 items-center justify-center" aria-hidden="true">
-				<ProjectIcon avatarUrl={headingAvatars.get(currentProject.id)} className="size-icon-sm" expanded={false} name={currentProject.name} seed={currentProject.path || currentProject.id} />
+			<span className="flex size-icon-md shrink-0 items-center justify-center" aria-hidden="true">
+				<ProjectIcon avatarUrl={headingAvatars.get(projectAvatarKey(currentProject))} className="size-icon-sm" expanded={false} name={currentProject.name} seed={currentProject.path || currentProject.id} />
 			</span>
 			<span className="truncate">{currentProject.name}</span>
 		</span>
@@ -252,7 +352,7 @@ export const CommandPalette = memo(function CommandPalette() {
 	// The session's own sidebar mark: spinner, alert, PR state or read dot.
 	const sessionHeading = currentSession ? (
 		<span className="inline-flex min-w-0 items-center gap-2.5">
-			<span className="flex size-icon-base shrink-0 items-center justify-center" aria-hidden="true">
+			<span className="flex size-icon-md shrink-0 items-center justify-center" aria-hidden="true">
 				<SessionStatusDot indicator={getSessionRowIndicator(currentSession)} session={currentSession} />
 			</span>
 			<span className="truncate">{currentSession.title}</span>
@@ -286,11 +386,8 @@ export const CommandPalette = memo(function CommandPalette() {
 		return () => window.clearTimeout(timer);
 	}, [isOpen, otherMachinesConnected, query, view.mode]);
 
-	const activeFileTarget = view.mode === "file-search"
-		? view.target
-		: view.mode === "root"
-			? currentFileTarget
-			: undefined;
+	// Workspace file search lives in Go to file (Cmd+P), not the root Cmd+K list.
+	const activeFileTarget = view.mode === "file-search" ? view.target : undefined;
 	const normalizedFileQuery = debouncedQuery.trim();
 	const normalizedSessionQuery = debouncedSessionQuery.trim();
 	const fileSearchEnabled = isOpen
@@ -413,7 +510,7 @@ export const CommandPalette = memo(function CommandPalette() {
 			const reviewStatesBySessionId: Record<string, PRReviewState[]> = {};
 			results.forEach((result, index) => {
 				const session = sessionsWithOpenPRs[index];
-				if (session && result.data && !result.isFetching && !result.isError) {
+				if (session && result.data && !result.isFetching && !result.isStale && !result.isError) {
 					reviewStatesBySessionId[session.id] = result.data.reviews ?? [];
 				}
 			});
@@ -451,10 +548,13 @@ export const CommandPalette = memo(function CommandPalette() {
 	const locale = useLocaleStore((s) => s.locale);
 	const terminalClickMode = useUiStore((s) => s.terminalClickMode);
 	const chatSendKeyMode = useUiStore((s) => s.chatSendKeyMode);
+	const chatFollowUpMode = useUiStore((s) => s.chatFollowUpMode);
 	const windowTranslucency = useUiStore((s) => s.windowTranslucency);
+	const pointerCursor = useUiStore((s) => s.pointerCursor);
 	const projectAvatars = useUiStore((s) => s.projectAvatars);
 	const renderMath = useUiStore((s) => s.renderMath);
 	const navigationGestures = useUiStore((s) => s.navigationGestures);
+	const openOrchestratorOnProjectClick = useUiStore((s) => s.openOrchestratorOnProjectClick);
 	const terminalCopyOnSelect = useUiStore((s) => s.terminalCopyOnSelect);
 	const soundNotifications = useSoundNotificationsStore((s) => s.enabled);
 	// Stay Awake, as the sidebar's switch: polled only while the palette is open.
@@ -471,7 +571,7 @@ export const CommandPalette = memo(function CommandPalette() {
 			id: "session-switch-interface",
 			group: "current",
 			title: menu.switchTarget === "chat" ? t("agentSwitch.switchToChat") : t("agentSwitch.switchToTerminal"),
-			icon: <RoundedInterfaceIcon className="size-icon-base" target={menu.switchTarget} />,
+			icon: <RoundedInterfaceIcon className="size-icon-md" target={menu.switchTarget} />,
 			keywords: ["tui", "terminal", "chat", "interface", "ui", "mode"],
 			disabled: action.disabled,
 			...(action.reason ? { disabledReason: action.reason } : {}),
@@ -485,17 +585,20 @@ export const CommandPalette = memo(function CommandPalette() {
 		locale,
 		terminalClickMode,
 		chatSendKeyMode,
+		chatFollowUpMode,
 		toggles: {
 			transparency: windowTranslucency,
+			"pointer-cursor": pointerCursor,
 			"project-avatars": projectAvatars,
 			"render-math": renderMath,
+			"open-orchestrator-on-project-click": openOrchestratorOnProjectClick,
 			"navigation-gestures": navigationGestures,
 			"copy-on-select": terminalCopyOnSelect,
 			sound: soundNotifications,
 			"developer-mode": developerMode,
 			"split-panes": splitPanes,
 		},
-	}), [themePreference, themeStyle, locale, terminalClickMode, chatSendKeyMode, windowTranslucency, projectAvatars, renderMath, navigationGestures, terminalCopyOnSelect, soundNotifications, developerMode, splitPanes]);
+	}), [themePreference, themeStyle, locale, terminalClickMode, chatSendKeyMode, chatFollowUpMode, windowTranslucency, pointerCursor, projectAvatars, renderMath, openOrchestratorOnProjectClick, navigationGestures, terminalCopyOnSelect, soundNotifications, developerMode, splitPanes]);
 
 	const rootItems = useMemo(
 		() => [
@@ -507,6 +610,7 @@ export const CommandPalette = memo(function CommandPalette() {
 				restartingProjectIds,
 				reviewStatesBySessionId: reviewStatesForCommands,
 				cloudReady,
+				orchestrators,
 			}, t),
 			...buildShortcutCommands(t, {
 				splitPanes,
@@ -516,7 +620,7 @@ export const CommandPalette = memo(function CommandPalette() {
 					? { session: currentSession && !currentSession.cloud && !currentSession.hostId && !params.hostId ? "local" as const : "elsewhere" as const }
 					: {}),
 			}),
-			...buildSettingsCommands(t, { developerMode, diagnostics, mac: isMac, prefs }),
+			...buildSettingsCommands(t, { developerMode, diagnostics, mac: isMac, windows: isWindowsPlatform(), notificationsEnabled, prefs }),
 			// The bell's panel and the footer's Connect mobile, which have no route.
 			{ id: "global-notifications", group: "global" as const, title: t("notify.title"), icon: <Bell aria-hidden="true" />, keywords: ["alerts", "inbox", "bell"], action: { kind: "run" as const, run: () => runAppMenuAction("toggle-notifications") } },
 			...(isMac && stayAwake.supported
@@ -524,7 +628,7 @@ export const CommandPalette = memo(function CommandPalette() {
 				: []),
 			{ id: "global-connect-mobile", group: "global" as const, title: t("settings.connectMobile"), icon: <Smartphone aria-hidden="true" />, keywords: ["phone", "pair", "ios", "android", "qr code"], searchOnly: true, action: { kind: "run" as const, run: () => useUiStore.getState().openGlobalSettings("mobile", { startPairing: true }) } },
 		],
-		[workspaces, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, cloudReady, developerMode, diagnostics, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
+		[workspaces, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, cloudReady, orchestrators, developerMode, diagnostics, notificationsEnabled, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
 	);
 	const scoped = useMemo(
 		() => (view.mode === "session-actions" ? findSession(workspaces, view.sessionId) : undefined),
@@ -539,15 +643,17 @@ export const CommandPalette = memo(function CommandPalette() {
 		: view.mode === "menu-submenu" || view.mode === "rename-session"
 			? findSession(workspaces, view.sessionId)?.session
 			: undefined;
-	const [archiveTarget, setArchiveTarget] = useState<WorkspaceSession | null>(null);
+	const [archiveTarget, setArchiveTarget] = useState<{ session: WorkspaceSession; worker: boolean } | null>(null);
 	const [removeTarget, setRemoveTarget] = useState<WorkspaceSummary | null>(null);
 	const { mutate: terminateSession } = useTerminateSession();
 	const copyToClipboard = useCopyToClipboard();
 	const pinnedProjectIds = useSidebarOrderStore((state) => state.pinnedProjectIds);
+	const worker = isWorkerTarget(menuSession, workspaces);
 	const sessionMenuEntries = useSessionMenuEntries(menuSession, {
+		workerLabels: worker,
 		// Archive asks first, as from the sidebar; the confirm outlives the palette.
 		onArchive: menuSession && !menuSession.cloud?.shared ? () => {
-			setArchiveTarget(menuSession);
+			setArchiveTarget({ session: menuSession, worker });
 			closePalette();
 		} : undefined,
 		onRename: menuSession && !isOrchestratorSession(menuSession) ? () => {
@@ -667,8 +773,10 @@ export const CommandPalette = memo(function CommandPalette() {
 			];
 			return buildChatSearchCommands(hits, t, (hit) => {
 				const workspace = findChatWorkspace(hit.sessionId);
+				const session = workspace?.sessions.find((session) => session.id === hit.sessionId);
 				return {
-					title: workspace?.sessions.find((session) => session.id === hit.sessionId)?.title,
+					title: session?.title,
+					session,
 					// The project is named only when it is not the one on screen.
 					place: workspace && workspace.id !== currentProjectId ? workspace.name : undefined,
 				};
@@ -683,11 +791,30 @@ export const CommandPalette = memo(function CommandPalette() {
 	// shown but disabled: they may not match what is typed now, so neither a
 	// click, the arrow keys nor Enter can pick one until this query's rows land.
 	const sessionRowsStale = !sessionSearchRows.current;
+	// Artifacts whose name (or project) matches, best first; none until something is
+	// typed. Read only while the palette is open on its root list; closed, the
+	// palette neither reads them nor re-renders on their updates.
+	const artifactsShown = isOpen && view.mode === "root";
+	const { groups: artifactGroups, hostLabels: artifactHostLabels, remote: remoteWorkspaceQuery } = useAllArtifacts({ enabled: artifactsShown });
+	// The opens are read again each time the palette opens.
+	const openedArtifacts = useMemo(() => (artifactsShown ? readOpenedArtifacts() : NO_OPENED_ARTIFACTS), [artifactsShown]);
+	const searchingArtifacts = artifactsShown && query.trim() !== "";
+	const rankedArtifacts = useMemo(
+		() => (searchingArtifacts ? rankArtifacts(pickerArtifacts(artifactGroups, openedArtifacts, { includeBundles: true })) : NO_ARTIFACTS),
+		[searchingArtifacts, artifactGroups, openedArtifacts],
+	);
+	const artifactItems = useMemo(() => {
+		if (!searchingArtifacts) return [];
+		return buildArtifactCommands(searchArtifacts(rankedArtifacts, query), artifactHostLabels).map((item) => {
+			const Icon = item.action?.kind === "open-artifact" ? artifactFileIcon(item.action.row) : undefined;
+			return Icon ? { ...item, icon: <Icon aria-hidden="true" /> } : item;
+		});
+	}, [searchingArtifacts, query, rankedArtifacts, artifactHostLabels]);
 	const sessionSearchItems = useMemo(() => {
 		if (!sessionSearchSettled) return [];
-		const items = buildSessionSearchCommands(sessionSearchHits, query.trim(), t);
+		const items = buildSessionSearchCommands(sessionSearchHits, query.trim(), t, [...workspaces, ...remoteWorkspaceQuery.data]);
 		return sessionRowsStale ? items.map((item) => ({ ...item, disabled: true })) : items;
-	}, [sessionSearchHits, query, sessionSearchSettled, sessionRowsStale, t]);
+	}, [sessionSearchHits, query, sessionSearchSettled, sessionRowsStale, t, workspaces, remoteWorkspaceQuery.data]);
 
 	const groups = useMemo(() => {
 		if (view.mode === "session-actions") {
@@ -709,7 +836,9 @@ export const CommandPalette = memo(function CommandPalette() {
 			: rootItems;
 		// A message the session-text group already lists is not repeated as a chat row.
 		const settledChatItems = withoutChatHitsCoveredBySessionSearch(chatItems, sessionSearchItems);
-		const commandGroups = displayGroups([...shownRootItems, ...rootContextItems, ...fileItems, ...settledChatItems], query, t);
+		const commandGroups = displayGroups([...shownRootItems, ...rootContextItems, ...artifactItems, ...settledChatItems], query, t)
+			// Orchestrator V2 shows projects as orchestrators.
+			.map((group) => (orchestrators && group.id === "projects" ? { ...group, label: t("shell.orchestrators") } : group));
 		// Recents are a jumping-off point, so they sit last, capped, and skip
 		// sessions Needs attention already lists. Once a query is typed, transcript
 		// matches follow the commands and sessions, ahead of files and chats.
@@ -730,7 +859,7 @@ export const CommandPalette = memo(function CommandPalette() {
 		if (recents) return [...commandGroups, searchGroup];
 		const at = commandGroups.findIndex((group) => isSearchGroup(group.id as CommandItemModel["group"]));
 		return at === -1 ? [...commandGroups, searchGroup] : [...commandGroups.slice(0, at), searchGroup, ...commandGroups.slice(at)];
-	}, [view.mode, rootItems, rootContextItems, currentSession, sessionActionItems, fileSessionItems, menuViewItems, fileItems, contentItems, chatItems, sessionSearchItems, normalizedSessionQuery, query, normalizedFileQuery, t, i18n.resolvedLanguage]);
+	}, [view.mode, rootItems, rootContextItems, artifactItems, currentSession, sessionActionItems, fileSessionItems, menuViewItems, fileItems, contentItems, chatItems, sessionSearchItems, normalizedSessionQuery, query, normalizedFileQuery, orchestrators, t, i18n.resolvedLanguage]);
 
 	const visibleItems = useMemo(() => groups.flatMap((group) => group.items), [groups]);
 	// Rows a search found for an earlier query stay visible while the next one
@@ -744,8 +873,7 @@ export const CommandPalette = memo(function CommandPalette() {
 	const value =
 		(visibleItems.some((item) => item.id === selectedValue && !item.disabled)
 			? selectedValue
-			: ((view.mode === "root" && query.trim() ? bestMatch(visibleItems.filter(autoSelectable), query) : undefined)
-				?? visibleItems.find(autoSelectable) ?? (searchStale ? undefined : visibleItems[0]))?.id) ?? "";
+			: (visibleItems.find(autoSelectable) ?? (searchStale ? undefined : visibleItems[0]))?.id) ?? "";
 
 	// Arrowing through Color theme previews each theme; leaving the list without
 	// picking one puts the saved theme back.
@@ -803,9 +931,20 @@ export const CommandPalette = memo(function CommandPalette() {
 	}, [createProjectFlowMounted, createProjectFlowPendingOpen]);
 	const openNewProject = useCallback(() => {
 		closePalette();
-		setCreateProjectFlowMounted(true);
+		// In V2 the sidebar's New orchestrator dialog answers the same request as ⌘N.
+		if (orchestrators) {
+			useUiStore.getState().requestCreateProject();
+			return;
+		}
+		setCreateProjectFlowStatus("opening");
 		setCreateProjectFlowPendingOpen(true);
-	}, [closePalette]);
+	}, [closePalette, orchestrators]);
+	const handleCreateProjectFlowActiveChange = useCallback((active: boolean) => {
+		setCreateProjectFlowStatus((current) => {
+			if (active) return "open";
+			return current === "open" ? "idle" : current;
+		});
+	}, []);
 	const openExistingProject = useCallback(
 		(path: string) => {
 			const workspace = workspaces.find((candidate) => candidate.path === path);
@@ -1044,6 +1183,11 @@ export const CommandPalette = memo(function CommandPalette() {
 						closePalette();
 						break;
 					}
+				case "open-artifact":
+					void navigate({ to: "/artifacts" });
+					useArtifactsViewStore.getState().requestOpenArtifact({ row: action.row, projectName: action.projectName });
+					closePalette();
+					break;
 				case "open-pr":
 					await aoBridge.app.openExternal(action.url);
 					if (!isCurrentRun()) break;
@@ -1160,7 +1304,13 @@ export const CommandPalette = memo(function CommandPalette() {
 						// New task opens the new chat page (a cloud project, the New task
 						// modal), like ⌘N, after the palette closes.
 						closePalette();
-						useUiStore.getState().requestNewTask(action.projectId, params.hostId);
+						openNewTask({
+							projectId: action.projectId,
+							hostId: params.hostId,
+							isNewChatRoute: isNewChatLocation(),
+							localWorkspaces: workspaces,
+							navigate,
+						});
 						break;
 					case "open-new-project":
 						openNewProject();
@@ -1210,43 +1360,25 @@ export const CommandPalette = memo(function CommandPalette() {
 		[markCommandPick, runAction],
 	);
 
-	// ⌘K / ⌘⇧P and ⌘P arrive from the main process (it also yields plain Ctrl+K and
-	// Ctrl+P to a focused terminal on Windows/Linux), so they work from xterm and
-	// the Browser view alike.
-	useAppShortcut(
-		"command-palette",
-		() => {
-			if (isOpen) {
-				requestDismiss("close");
-				return;
-			}
-			if (isDialogOrMenuOpen()) return;
-			uiUsage.noteIntent("shortcut");
-			setOpen(true);
-		},
-		enabled,
-	);
-	// Quick open: the palette's file search for the session on screen. Pressed
-	// again while it is showing, it closes, like ⌘K.
-	useAppShortcut(
-		"quick-open-file",
-		() => {
-			if (isOpen) {
-				requestDismiss("close");
-				return;
-			}
-			if (isDialogOrMenuOpen()) return;
-			resetTransient();
-			setView(currentFileTarget ? { mode: "file-search", target: currentFileTarget, parent: "root" } : { mode: "root" });
-			uiUsage.noteIntent("shortcut");
-			setOpen(true);
-		},
-		enabled,
-	);
+	const hasChildModalOpen = createProjectFlowStatus !== "idle" || archiveTarget !== null || removeTarget !== null;
+	useEffect(() => {
+		onKeepMountedChange(hasChildModalOpen);
+		return () => onKeepMountedChange(false);
+	}, [hasChildModalOpen, onKeepMountedChange]);
+
+	dismissRef.current = () => requestDismiss("close");
+	useEffect(() => () => { dismissRef.current = null; }, [dismissRef]);
+
+	useEffect(() => {
+		if (!pendingQuickOpenRef.current) return;
+		pendingQuickOpenRef.current = false;
+		resetTransient();
+		setView(currentFileTarget ? { mode: "file-search", target: currentFileTarget, parent: "root" } : { mode: "root" });
+	}, [quickOpenNonce, pendingQuickOpenRef, currentFileTarget, resetTransient]);
 
 	// Digits belong to the palette's own list while it is open.
 	useEffect(() => {
-		if (!enabled || !isOpen) return;
+		if (!isOpen) return;
 		const swallowIndexedChords = (event: KeyboardEvent) => {
 			if ((event.metaKey || event.ctrlKey) && /^[1-9]$/.test(event.key)) {
 				event.preventDefault();
@@ -1255,7 +1387,7 @@ export const CommandPalette = memo(function CommandPalette() {
 		};
 		window.addEventListener("keydown", swallowIndexedChords, true);
 		return () => window.removeEventListener("keydown", swallowIndexedChords, true);
-	}, [enabled, isOpen]);
+	}, [isOpen]);
 
 
 	const keybindingOverrides = useKeybindingsStore((store) => store.overrides);
@@ -1263,8 +1395,6 @@ export const CommandPalette = memo(function CommandPalette() {
 		const binding = effectiveShortcutBindings(id, isMac, keybindingOverrides)[0];
 		return binding ? shortcutBindingKeys(binding, isMac) : undefined;
 	}, [keybindingOverrides]);
-
-	if (!enabled) return null;
 
 	const fileSearchSession = view.mode === "file-search"
 		? workspaces
@@ -1285,8 +1415,7 @@ export const CommandPalette = memo(function CommandPalette() {
 						? (fileSearchSession?.title ?? t("command.sessionFallback"))
 						: "";
 	const typedQuery = query.trim();
-	const fileSearchActive = view.mode === "file-search"
-		|| (view.mode === "root" && Boolean(activeFileTarget) && typedQuery.length >= PALETTE_FILE_SEARCH_MIN_CHARS);
+	const fileSearchActive = view.mode === "file-search";
 	const searchCatchingUp = typedQuery.length >= PALETTE_FILE_SEARCH_MIN_CHARS
 		&& normalizedFileQuery !== typedQuery
 		&& (view.mode === "root" || view.mode === "file-search");
@@ -1312,12 +1441,12 @@ export const CommandPalette = memo(function CommandPalette() {
 	const selectedItem = visibleItems.find((item) => item.id === value);
 	const scopeSessionTitle = view.mode === "file-search"
 		? (fileSearchSession?.title ?? t("command.sessionFallback"))
-		: view.mode === "root" && activeFileTarget
-			? (currentSession?.title ?? t("command.sessionFallback"))
-			: undefined;
+		: undefined;
 	const scope = view.mode === "root"
-		? [scopeSessionTitle ? t("command.scopeFiles", { session: scopeSessionTitle }) : null, t("command.scopeChats")].filter(Boolean).join(" · ")
-		: "";
+		? t("command.scopeChats")
+		: scopeSessionTitle
+			? t("command.scopeFiles", { session: scopeSessionTitle })
+			: "";
 	// Nested views keep the bar as it is: Back takes the search glyph's place,
 	// so the field never moves.
 	const backButton = view.mode === "root" ? undefined : (
@@ -1329,7 +1458,7 @@ export const CommandPalette = memo(function CommandPalette() {
 			size="icon-xs"
 			variant="quiet"
 		>
-			<ArrowLeft className="size-icon-base" aria-hidden="true" />
+			<ArrowLeft className="size-icon-md" aria-hidden="true" />
 		</Button>
 	);
 
@@ -1388,7 +1517,7 @@ export const CommandPalette = memo(function CommandPalette() {
 							}}
 							leading={backButton}
 							trailing={searching
-								? <Loader2 className="size-icon-md shrink-0 animate-spin text-muted-foreground" role="status" aria-label={t("command.searching")} />
+								? <Loader2 className="size-icon-sm shrink-0 animate-spin text-muted-foreground" role="status" aria-label={t("command.searching")} />
 								: null}
 							placeholder={
 								view.mode === "session-actions" || view.mode === "project-actions" || view.mode === "menu-submenu" || view.mode === "choices" || view.mode === "go-to"
@@ -1447,9 +1576,9 @@ export const CommandPalette = memo(function CommandPalette() {
 						{notices.length > 0 && (
 							<div
 								role="alert"
-								className="mx-[var(--size-command-item-inset)] mt-2 flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-control wrap-break-word text-destructive"
+								className="mx-[var(--size-command-item-inset)] mt-2 flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-control leading-5 wrap-break-word text-destructive"
 							>
-								<CircleAlert className="mt-0.5 size-icon-md shrink-0" aria-hidden="true" />
+								<CircleAlert className="mt-0.75 size-icon-sm shrink-0" aria-hidden="true" />
 								<span className="min-w-0">{notices.join(" ")}</span>
 							</div>
 						)}
@@ -1466,7 +1595,7 @@ export const CommandPalette = memo(function CommandPalette() {
 										: view.mode === "root" ? (
 											<>
 												<span className="block text-foreground">{t("command.noResults")}</span>
-												<span className="mt-1 block text-caption">{t("command.noResultsHint")}</span>
+												<span className="mt-1 block text-caption">{orchestrators ? t("command.noResultsHintOrchestrators") : t("command.noResultsHint")}</span>
 											</>
 										) : t("command.noResults")}
 							</CommandEmpty>
@@ -1526,21 +1655,23 @@ export const CommandPalette = memo(function CommandPalette() {
 					</>
 			</CommandDialog>
 
-			<SessionArchiveDialog
-				open={archiveTarget !== null}
-				session={archiveTarget ?? undefined}
-				onOpenChange={(open) => { if (!open) setArchiveTarget(null); }}
-				onConfirm={({ deleteArtifacts }) => {
-					if (archiveTarget) terminateSession({ ...archiveTarget, deleteArtifacts });
-					setArchiveTarget(null);
-				}}
-			/>
+			<WorkerLabelContext.Provider value={archiveTarget?.worker ?? false}>
+				<SessionArchiveDialog
+					open={archiveTarget !== null}
+					session={archiveTarget?.session}
+					onOpenChange={(open) => { if (!open) setArchiveTarget(null); }}
+					onConfirm={({ deleteArtifacts }) => {
+						if (archiveTarget) terminateSession({ ...archiveTarget.session, deleteArtifacts });
+						setArchiveTarget(null);
+					}}
+				/>
+			</WorkerLabelContext.Provider>
 			<ConfirmDialog
 				open={removeTarget !== null}
 				title={removeTarget?.kind === CLOUD_PROJECT_KIND ? t("shell.deleteCloudProjectTitle") : t("shell.removeProjectTitle")}
 				description={removeTarget?.kind === CLOUD_PROJECT_KIND
 					? t("shell.deleteCloudProjectLead", { name: removeTarget.name })
-					: t("shell.removeProjectBody")}
+					: t(removeTarget && isProjectBotWorkspace(removeTarget) ? "shell.removeOrchestratorBody" : "shell.removeProjectBody")}
 				confirmLabel={removeTarget?.kind === CLOUD_PROJECT_KIND ? t("shell.deleteCloudProjectConfirm") : t("shell.remove")}
 				destructive
 				onOpenChange={(open) => { if (!open) setRemoveTarget(null); }}
@@ -1554,9 +1685,16 @@ export const CommandPalette = memo(function CommandPalette() {
 				<CreateProjectFlow
 					mode="choose"
 					openSignal={createProjectFlowOpenSignal}
+					onActiveChange={handleCreateProjectFlowActiveChange}
 					onCloneProject={cloneProject}
 					onCreateProject={createProject}
-					onCreateStandaloneAgent={() => useUiStore.getState().requestNewTask(STANDALONE_WORKSPACE_ID)}
+					onCreateStandaloneAgent={() =>
+						openNewTask({
+							projectId: STANDALONE_WORKSPACE_ID,
+							isNewChatRoute: isNewChatLocation(),
+							navigate,
+						})
+					}
 					onInitializeProject={initializeProjectRepository}
 					onOpenExistingProject={openExistingProject}
 					existingProjectPaths={workspaces.map((workspace) => workspace.path)}
@@ -1631,7 +1769,7 @@ function PaletteRow({
 			onSelect={onSelect}
 			className={item.snippet ? "items-start" : undefined}
 		>
-			<span className={cn("flex size-icon-base shrink-0 items-center justify-center", item.snippet && "mt-0.75")} aria-hidden="true">
+			<span className={cn("flex size-icon-md shrink-0 items-center justify-center", item.snippet && "mt-0.75")} aria-hidden="true">
 				{item.status ? (
 					<span className={cn("size-2 rounded-full", item.status.className, item.status.breathe && "animate-status-pulse")} />
 				) : item.icon ? (
@@ -1655,7 +1793,7 @@ function PaletteRow({
 					{/* The other machine's name, drawn as the sidebar draws it beside a
 					    remote project: it may shorten, but a long title never hides it. */}
 					{item.machine ? (
-						<Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink-0 justify-start self-center px-1.5 text-2xs" data-slot="command-item-machine">
+						<Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink-0 justify-start self-center px-1.5 text-caption" data-slot="command-item-machine">
 							<span className="truncate">{item.machine}</span>
 						</Badge>
 					) : null}
@@ -1663,20 +1801,32 @@ function PaletteRow({
 						pathSubtitle ? (
 							// Right-to-left layout puts the ellipsis at the start of a long
 							// path; <bdi> keeps the path itself reading left to right.
-							<span dir="rtl" className="min-w-0 truncate text-left text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75">
+							<span dir="rtl" className="min-w-0 truncate text-left text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground">
 								<bdi>{item.subtitle}</bdi>
 							</span>
 						) : (
-							<span className="min-w-0 truncate text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75">{item.subtitle}</span>
+							<span className="min-w-0 truncate text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground">{item.subtitle}</span>
 						)
 					) : null}
 				</span>
 				{item.snippet ? <HighlightedSnippet snippet={item.snippet} /> : null}
 			</span>
+			{item.lastInteractionAt ? (
+				<time
+					className="shrink-0 whitespace-nowrap text-caption tabular-nums text-passive"
+					dateTime={item.lastInteractionAt}
+					title={t(
+						item.lastInteractionSource === "updated" ? "shell.updatedAt" : "shell.lastMessageAt",
+						{ time: formatTimeCompact(item.lastInteractionAt) },
+					)}
+				>
+					{formatTimeTerse(item.lastInteractionAt)}
+				</time>
+			) : null}
 			{pending ? (
-				<Loader2 className="size-icon-md animate-spin" aria-hidden="true" />
+				<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
 			) : item.disabled && item.disabledReason ? (
-				<span className="max-w-[45%] shrink-0 truncate text-caption text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75">{item.disabledReason}</span>
+				<span className="max-w-[45%] shrink-0 truncate text-caption text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground">{item.disabledReason}</span>
 			) : item.toggled !== undefined ? (
 				// Shows the state only; the row itself is what flips it.
 				<span className="flex shrink-0 items-center">
@@ -1684,15 +1834,15 @@ function PaletteRow({
 					<Switch checked={item.toggled} tabIndex={-1} aria-hidden="true" className="pointer-events-none" />
 				</span>
 			) : item.checked ? (
-				<Check className="size-icon-md" aria-label={t("command.on")} />
+				<Check className="size-icon-sm" aria-label={t("command.on")} />
 			) : keys ? (
 				<CommandShortcut keys={keys} />
 			) : item.state && !opensPicker ? (
-				<span className="shrink-0 text-caption tabular-nums text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75">{item.state}</span>
+				<span className="shrink-0 text-caption tabular-nums text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground">{item.state}</span>
 			) : opensPicker ? (
-				<span className="flex shrink-0 items-center gap-1 text-caption text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75">
+				<span className="flex shrink-0 items-center gap-1 text-caption text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground">
 					{item.state}
-					<ChevronRight className="size-icon-md" aria-hidden="true" />
+					<ChevronRight className="size-icon-sm" aria-hidden="true" />
 				</span>
 			) : null}
 		</CommandItem>
@@ -1756,10 +1906,13 @@ function HighlightedSnippet({ snippet }: { snippet: NonNullable<CommandItemModel
 	}
 	if (cursor < snippet.text.length) parts.push({ text: snippet.text.slice(cursor), hit: false });
 	return (
-		<span className={cn("truncate text-caption leading-body text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75", snippet.code && "font-mono")}>
+		<span className={cn("truncate text-caption leading-body text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground", snippet.code && "font-mono")}>
 			{parts.map((part, index) => part.hit
 				? <span key={index} className="font-medium text-foreground">{part.text}</span>
 				: <span key={index}>{part.text}</span>)}
 		</span>
 	);
 }
+
+const NO_ARTIFACTS: readonly PickerArtifact[] = [];
+const NO_OPENED_ARTIFACTS: ReadonlyMap<string, number> = new Map();

@@ -59,12 +59,16 @@ describe("cloud funnel event allowlist", () => {
 		expect(offering).toEqual({ org_kind: "unknown", billing_mode: "unknown", default_provider: "freestyle", provider_count: 2 });
 		expect(await sanitizeRendererProperties("ao.renderer.cloud_checkout_started", { plan: "Pro Plan $$" })).toEqual({ plan: "other" });
 		expect(await sanitizeRendererProperties("ao.renderer.cloud_checkout_started", { plan: "starter", trial: true })).toEqual({ plan: "starter", trial: true });
+		expect(await sanitizeRendererProperties("ao.renderer.cloud_checkout_started", { plan: "pro", interval: "year", trial: false })).toEqual({ plan: "pro", interval: "year", trial: false });
+		expect(await sanitizeRendererProperties("ao.renderer.cloud_checkout_started", { plan: "pro", interval: "weekly" })).toEqual({ plan: "pro" });
 		expect(await sanitizeRendererProperties("ao.renderer.cloud_checkout_completed", { plan: "starter", trial: false, duration_ms: 5 })).toEqual({
 			plan: "starter",
 			trial: false,
 			duration_ms: 5,
 		});
 		expect(await sanitizeRendererProperties("ao.renderer.cloud_checkout_completed", { plan: "starter", trial: "7 days" })).toEqual({ plan: "starter" });
+		expect(await sanitizeRendererProperties("ao.renderer.cloud_checkout_completed", { plan: "pro", interval: "year", trial: false })).toEqual({ plan: "pro", interval: "year", trial: false });
+		expect(await sanitizeRendererProperties("ao.renderer.cloud_checkout_completed", { plan: "pro", interval: "YEAR" })).toEqual({ plan: "pro" });
 		expect(await sanitizeRendererProperties("ao.renderer.cloud_signed_in", { method: "workos", email: "a@b.c" })).toEqual({ method: "workos" });
 		expect(await sanitizeRendererProperties("ao.renderer.cloud_signed_in", { method: "workos", source: "artifact_publish" })).toEqual({ method: "workos", source: "artifact_publish" });
 		expect(await sanitizeRendererProperties("ao.renderer.cloud_signed_in", { method: "workos", source: "onboarding" })).toEqual({ method: "workos", source: "onboarding" });
@@ -74,6 +78,38 @@ describe("cloud funnel event allowlist", () => {
 		expect(await sanitizeRendererProperties("ao.renderer.cloud_limit_reached", { code: "WEEKLY_LIMIT_REACHED", shown: true })).toEqual({
 			code: "WEEKLY_LIMIT_REACHED",
 			shown: true,
+		});
+	});
+
+	it("records where Plans was opened from, from a fixed list", async () => {
+		const event = "ao.renderer.cloud_upgrade_viewed";
+		for (const source of ["settings", "plan_refusal", "limit_refusal", "limit_notice", "artifact_limit", "free_cloud_used", "checkout_return"]) {
+			expect(await sanitizeRendererProperties(event, { source })).toEqual({ source });
+		}
+		expect(await sanitizeRendererProperties(event, { source: "/Users/me/plan.md" })).toEqual({ source: "other" });
+		expect(await sanitizeRendererProperties("ao.renderer.cloud_checkout_started", { plan: "starter", source: "free_cloud_used" })).toEqual({ plan: "starter", source: "free_cloud_used" });
+		expect(await sanitizeRendererProperties("ao.renderer.cloud_checkout_completed", { plan: "starter", source: "an email" })).toEqual({ plan: "starter", source: "other" });
+	});
+
+	it("keeps the free hour's events to their fixed values", async () => {
+		expect(await sanitizeRendererProperties("ao.renderer.cloud_free_card_shown", { reason: "paused", manager: true, move_here: false, org: "Acme" })).toEqual({
+			reason: "paused", manager: true, move_here: false,
+		});
+		expect(await sanitizeRendererProperties("ao.renderer.cloud_free_card_shown", { reason: "because", manager: "yes" })).toEqual({ reason: "other" });
+		expect(await sanitizeRendererProperties("ao.renderer.cloud_trial_started_from_free", { plan: "starter", interval: "month", duration_ms: 42.4, email: "a@b.c" })).toEqual({
+			plan: "starter", interval: "month", duration_ms: 42,
+		});
+	});
+
+	it("keeps the placement step's variant, badge and choice", async () => {
+		const context = { variant: "benefit", badge: "free", signed_in: false };
+		expect(await sanitizeRendererProperties("ao.renderer.project_placement_shown", { ...context, path: "/Users/me/repo" })).toEqual(context);
+		expect(await sanitizeRendererProperties("ao.renderer.project_placement_chosen", { ...context, placement: "cloud" })).toEqual({ ...context, placement: "cloud" });
+		expect(await sanitizeRendererProperties("ao.renderer.project_placement_backed_out", { variant: "control", badge: "none", signed_in: true })).toEqual({
+			variant: "control", badge: "none", signed_in: true,
+		});
+		expect(await sanitizeRendererProperties("ao.renderer.project_placement_chosen", { variant: "x", badge: "pro", placement: "mars" })).toEqual({
+			variant: "other", badge: "other", placement: "other",
 		});
 	});
 

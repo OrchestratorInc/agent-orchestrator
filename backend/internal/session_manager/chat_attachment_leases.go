@@ -2,12 +2,11 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -81,7 +80,7 @@ func (m *Manager) StageDraftAttachments(
 // can only give up files it still owns.
 func (m *Manager) UpdateAttachmentLeases(ctx context.Context, id domain.SessionID, release, renew []string) ([]string, error) {
 	if _, ok, err := m.store.GetSession(ctx, id); err != nil {
-		return nil, fmt.Errorf("get %s: %w", id, err)
+		return nil, errors.Errorf("get %s: %w", id, err)
 	} else if !ok {
 		return nil, ports.ErrSessionNotFound
 	}
@@ -111,7 +110,7 @@ func (m *Manager) UpdateAttachmentLeases(ctx context.Context, id domain.SessionI
 		}
 		exists, err := m.attachments.Exists(ctx, id, name)
 		if err != nil {
-			return nil, fmt.Errorf("inspect attachment %s: %w", name, err)
+			return nil, errors.Errorf("inspect attachment %s: %w", name, err)
 		}
 		if !exists {
 			missing = append(missing, renewPaths[i])
@@ -150,7 +149,7 @@ func (m *Manager) reclaimChatAttachments(ctx context.Context, id domain.SessionI
 	for session, names := range released {
 		rec, found, err := m.store.GetSession(ctx, session)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("get %s: %w", session, err))
+			errs = append(errs, errors.Errorf("get %s: %w", session, err))
 			continue
 		}
 		workspacePath := ""
@@ -169,7 +168,7 @@ func (m *Manager) reclaimChatAttachments(ctx context.Context, id domain.SessionI
 				continue
 			}
 			if err := m.attachments.Remove(ctx, session, workspacePath, name); err != nil {
-				errs = append(errs, fmt.Errorf("remove %s/%s: %w", session, name, err))
+				errs = append(errs, errors.Errorf("remove %s/%s: %w", session, name, err))
 				continue
 			}
 			if err := leases.MarkChatAttachmentReclaimed(ctx, session, name, m.clock()); err != nil {

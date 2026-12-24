@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SessionPRSummary } from "../api";
 import type { CloudClient } from "./client";
 import { useCloud } from "./CloudProvider";
+import { useCloudSessionOrgs } from "./sessionOrg";
 import { cloudPRSummary } from "./pullRequests";
 import { forgetOnCloudAccountChange } from "./accountCaches";
 
@@ -53,6 +54,13 @@ export type CloudPRSummaryLookup = {
 export function useCloudPRSummaries(targetList: readonly CloudPRSummaryTarget[]): CloudPRSummaryLookup {
 	const { client, org, status } = useCloud();
 	const orgId = status === "ready" ? org?.id : undefined;
+	// Each session's own organization: one shared from another lives there.
+	const sessionIds = targetList.map((target) => typeof target === "string" ? target : target.sessionId);
+	const sessionOrgsKey = sessionIds.join("\n");
+	// eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the ids, not the list's identity
+	const sessionOrgs = useCloudSessionOrgs(useMemo(() => sessionIds, [sessionOrgsKey]));
+	const orgsKey = JSON.stringify([...sessionOrgs]);
+	const orgFor = useCallback((sessionId: string) => sessionOrgs.get(sessionId) ?? orgId, [orgId, sessionOrgs]);
 	const cache = useRef<Record<string, SessionPRSummary[]>>({});
 	const inFlight = useRef(new Set<string>());
 	const [, bump] = useState(0);
@@ -68,7 +76,7 @@ export function useCloudPRSummaries(targetList: readonly CloudPRSummaryTarget[])
 		const force = fetchedGeneration.current !== generation;
 		fetchedGeneration.current = generation;
 		const targets = (JSON.parse(ids) as [string, string][]).filter(([sessionId, stamp]) => {
-			const key = cacheKey(client, orgId, sessionId, stamp);
+			const key = cacheKey(client, orgFor(sessionId)!, sessionId, stamp);
 			if (!force && cache.current[key] === undefined) {
 				const kept = retainedSummaries(key);
 				if (kept) cache.current[key] = kept;
@@ -76,7 +84,7 @@ export function useCloudPRSummaries(targetList: readonly CloudPRSummaryTarget[])
 			return !inFlight.current.has(key) && (force || cache.current[key] === undefined);
 		});
 		if (targets.length === 0) return;
-		const keys = targets.map(([sessionId, stamp]) => cacheKey(client, orgId, sessionId, stamp));
+		const keys = targets.map(([sessionId, stamp]) => cacheKey(client, orgFor(sessionId)!, sessionId, stamp));
 		for (const key of keys) inFlight.current.add(key);
 		let cancelled = false;
 		void (async () => {
@@ -85,7 +93,7 @@ export function useCloudPRSummaries(targetList: readonly CloudPRSummaryTarget[])
 				const chunk = targets.slice(index, index + BATCH);
 				const results = await Promise.all(chunk.map(async ([sessionId]) => {
 					try {
-						const { pullRequests } = await client.listSessionPullRequests(orgId, sessionId);
+						const { pullRequests } = await client.listSessionPullRequests(orgFor(sessionId)!, sessionId);
 						return pullRequests.map(cloudPRSummary);
 					} catch {
 						return null;
@@ -108,13 +116,15 @@ export function useCloudPRSummaries(targetList: readonly CloudPRSummaryTarget[])
 			cancelled = true;
 			for (const key of keys) inFlight.current.delete(key);
 		};
-	}, [client, generation, ids, orgId]);
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- orgFor changes with orgsKey
+	}, [client, generation, ids, orgId, orgsKey]);
 
 	const reload = useCallback(() => setGeneration((count) => count + 1), []);
 	const summaryFor = useCallback((sessionId: string, number: number) => {
-		if (!orgId) return undefined;
-		const key = cacheKey(client, orgId, sessionId, stamps.current.get(sessionId));
+		const sessionOrg = orgId ? orgFor(sessionId) : undefined;
+		if (!sessionOrg) return undefined;
+		const key = cacheKey(client, sessionOrg, sessionId, stamps.current.get(sessionId));
 		return (cache.current[key] ?? retainedSummaries(key))?.find((pr) => pr.number === number);
-	}, [client, orgId]);
+	}, [client, orgFor, orgId]);
 	return { summaryFor, reload };
 }

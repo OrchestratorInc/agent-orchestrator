@@ -21,11 +21,13 @@ import {
 	recordResumeStale,
 	recordSessionOpen,
 	recordSessionOpenDropped,
+	recordLongTask,
 	recordStall,
 	restorePerf,
 	type PerfWindow,
 	type Transport,
 } from "./uiPerformance";
+import { createJourneys, type JourneyScreen } from "./journeys";
 
 export const SESSION_OPEN_SOURCES = [
 	"board",
@@ -42,6 +44,17 @@ export const SESSION_OPEN_SOURCES = [
 	"other",
 ] as const;
 export type SessionOpenSource = (typeof SESSION_OPEN_SOURCES)[number];
+
+/**
+ * Where a session of a known kind was opened from. As SESSION_OPEN_SOURCES, but
+ * with the Projects tab and a project's own page apart. An `orchestrator` from
+ * `board` came from the strip: the Workers page lists orchestrators nowhere else.
+ */
+export const SESSION_ENTRY_POINTS = ["board", "projects", ...SESSION_OPEN_SOURCES.filter((source) => source !== "board")] as const;
+export type SessionEntryPoint = (typeof SESSION_ENTRY_POINTS)[number];
+export const SESSION_KINDS = ["orchestrator", "worker"] as const;
+export type SessionKind = (typeof SESSION_KINDS)[number];
+
 export type OpenedBySource = "notification" | "deep_link" | "restore";
 /** The session a mark is for; `hostId` when the route names its machine. */
 export type SessionTarget = { sessionId: string; hostId?: string };
@@ -59,6 +72,8 @@ export const ERROR_KINDS = [
 	"phone_offline",
 	"cloud_unavailable",
 	"action_failed",
+	// A link to a route the app does not have (see NotFoundScreen).
+	"route_not_found",
 ] as const;
 export type ErrorKind = (typeof ERROR_KINDS)[number];
 
@@ -77,6 +92,7 @@ export const UI_EVENTS = {
 	summary: "mobile.ui.usage_summary",
 	errorShown: "mobile.ui.error_shown",
 	performance: PERF_EVENT,
+	journeyStep: "mobile.journeys.step_taken",
 } as const;
 type UiEvent = (typeof UI_EVENTS)[keyof typeof UI_EVENTS];
 
@@ -88,6 +104,7 @@ const SOURCE_BY_SURFACE: Partial<Record<Surface, SessionOpenSource>> = {
 	compose: "spawn",
 	spawn: "spawn",
 	cloud_new_project: "spawn",
+	new_orchestrator: "spawn",
 	notifications: "notifications_inbox",
 };
 
@@ -99,6 +116,8 @@ export type UsageWindow = {
 	foregrounds: number;
 	surfaces: Partial<Record<Surface, { ms: number; opens: number }>>;
 	sessionOpens: Partial<Record<SessionOpenSource, number>>;
+	/** The openings above whose session is known to be an orchestrator or a worker. */
+	sessionOpensByKind: Partial<Record<SessionKind, Partial<Record<SessionEntryPoint, number>>>>;
 	errors: number;
 	/** Responsiveness, sent as its own event at the same flush (uiPerformance.ts). */
 	perf: PerfWindow;
@@ -108,8 +127,11 @@ export type PersistedUiUsage = { window: UsageWindow; viewedDay: string; viewed:
 
 export type UiUsageDeps = {
 	now: () => number;
-	/** Returns false when the event was not sent (opted out, kill switch, rate cap). */
-	capture: (event: UiEvent, properties: Record<string, unknown>) => boolean;
+	/**
+	 * Returns false when the event was not sent (opted out, kill switch, rate cap).
+	 * `at` is when it happened, for one sent later than that.
+	 */
+	capture: (event: UiEvent, properties: Record<string, unknown>, at?: number) => boolean;
 	save: (state: PersistedUiUsage) => void;
 	clear: () => void;
 };
@@ -123,11 +145,14 @@ export type UiUsageTracker = {
 	/**
 	 * A session screen is showing `key` (its host and id, kept on the phone).
 	 * Counted once per session, so a remount or a mode switch is not a new
-	 * opening but going straight to another session is.
+	 * opening but going straight to another session is. `kind` is left out until
+	 * it is known.
 	 */
-	sessionOpened(key: string): void;
-	/** The session screen showing `key` is in front again; not a new opening. */
-	sessionReturned(key: string): void;
+	sessionOpened(key: string, kind?: SessionKind): void;
+	/** The session screen showing `key` is in front again, or its kind is now known; not a new opening. */
+	sessionReturned(key: string, kind?: SessionKind): void;
+	/** A session screen is in front for `key`, which has not loaded. Only a journey takes note. */
+	sessionLoading(key: string): void;
 	/**
 	 * The session screen in front shows its content: a chat's messages or a
 	 * terminal's first output. Ends the timing of the session's opening.
@@ -154,8 +179,10 @@ export type UiUsageTracker = {
 	current(): Surface | null;
 	/** A daemon request's time to an answer (`null`: none came), over the connection kind it used. */
 	requestTimed(ms: number | null, transport: Transport, ok: boolean): void;
-	/** The JS thread ran a timer `lateMs` late. */
+	/** The stall probe's timer ran `lateMs` late (on Android a long UI frame delays it too). */
 	stalled(lateMs: number): void;
+	/** The JS thread ran one task for `durationMs` (50 ms or more). */
+	longTask(durationMs: number): void;
 	/** Back in front with a machine paired: times how long until fresh data. */
 	resumed(): void;
 	/** A machine's data was refreshed at `syncAt` (epoch ms). */
@@ -167,7 +194,7 @@ function utcDay(ms: number): string {
 }
 
 function emptyWindow(now: number): UsageWindow {
-	return { startedAt: now, updatedAt: now, activeMs: 0, foregrounds: 0, surfaces: {}, sessionOpens: {}, errors: 0, perf: emptyPerf() };
+	return { startedAt: now, updatedAt: now, activeMs: 0, foregrounds: 0, surfaces: {}, sessionOpens: {}, sessionOpensByKind: {}, errors: 0, perf: emptyPerf() };
 }
 
 function hasActivity(window: UsageWindow): boolean {
@@ -207,6 +234,15 @@ export function summaryProperties(window: UsageWindow, endedAt: number, reason: 
 		opens += count;
 	}
 	if (opens > 0) props.session_open_count = opens;
+	for (const kind of SESSION_KINDS) {
+		let kindOpens = 0;
+		for (const entry of SESSION_ENTRY_POINTS) {
+			const count = window.sessionOpensByKind[kind]?.[entry] ?? 0;
+			if (count > 0) props[`${kind}_open_from_${entry}_count`] = count;
+			kindOpens += count;
+		}
+		if (kindOpens > 0) props[`${kind}_open_count`] = kindOpens;
+	}
 	for (const surface of SURFACES) {
 		const entry = window.surfaces[surface];
 		if (!entry) continue;
@@ -227,6 +263,14 @@ function mergeWindows(earlier: UsageWindow, later: UsageWindow): UsageWindow {
 	for (const [source, count] of Object.entries(later.sessionOpens) as Array<[SessionOpenSource, number]>) {
 		sessionOpens[source] = (sessionOpens[source] ?? 0) + count;
 	}
+	const sessionOpensByKind: UsageWindow["sessionOpensByKind"] = {};
+	for (const kind of SESSION_KINDS) {
+		const merged = { ...earlier.sessionOpensByKind[kind] };
+		for (const [entry, count] of Object.entries(later.sessionOpensByKind[kind] ?? {}) as Array<[SessionEntryPoint, number]>) {
+			merged[entry] = (merged[entry] ?? 0) + count;
+		}
+		if (Object.keys(merged).length > 0) sessionOpensByKind[kind] = merged;
+	}
 	return {
 		startedAt: earlier.startedAt,
 		updatedAt: later.updatedAt,
@@ -234,6 +278,7 @@ function mergeWindows(earlier: UsageWindow, later: UsageWindow): UsageWindow {
 		foregrounds: earlier.foregrounds + later.foregrounds,
 		surfaces,
 		sessionOpens,
+		sessionOpensByKind,
 		errors: earlier.errors + later.errors,
 		perf: mergePerf(earlier.perf, later.perf),
 	};
@@ -271,6 +316,21 @@ export function createUiUsageTracker(deps: UiUsageDeps): UiUsageTracker {
 	let lastOutsideSession: Surface | null = null;
 	// The session counted since the app last left the session screens.
 	let countedSession: string | null = null;
+	// This window's openings whose session's kind is not known yet.
+	let kindsPending: Array<{ key: string; entry: SessionEntryPoint }> = [];
+	const countKind = (key: string, kind: SessionKind | undefined) => {
+		if (!kind || !kindsPending.some((opening) => opening.key === key)) return;
+		const byEntry = window.sessionOpensByKind[kind] ??= {};
+		for (const opening of kindsPending) if (opening.key === key) byEntry[opening.entry] = (byEntry[opening.entry] ?? 0) + 1;
+		kindsPending = kindsPending.filter((opening) => opening.key !== key);
+	};
+	// Follows the screen in front while telemetry is off too; only the send is gated.
+	const journeys = createJourneys({
+		now: deps.now,
+		send: (properties, at) => {
+			if (enabled) deps.capture(UI_EVENTS.journeyStep, properties, at);
+		},
+	});
 	// `latched` once the session screen came up in time: the mark then waits for
 	// that session to load, however long it takes, until the app leaves it.
 	let pendingSource: { source: SessionOpenSource; at: number; target?: SessionTarget; latched?: boolean } | null = null;
@@ -358,6 +418,7 @@ export function createUiUsageTracker(deps: UiUsageDeps): UiUsageTracker {
 		}
 		const previous = shown;
 		shown = next;
+		if (next) journeys.show(isSessionSurface(next) ? "session" : next as JourneyScreen);
 		if (next && enabled) {
 			const entry = window.surfaces[next] ?? { ms: 0, opens: 0 };
 			entry.opens += 1;
@@ -392,6 +453,7 @@ export function createUiUsageTracker(deps: UiUsageDeps): UiUsageTracker {
 		if (now - window.startedAt < UI_WINDOW_MS) return;
 		for (const [event, properties] of windowEvents(window, now, reason)) deps.capture(event, properties);
 		window = emptyWindow(now);
+		kindsPending = [];
 		if (foreground) activeSince = now;
 		save(now);
 	};
@@ -411,6 +473,7 @@ export function createUiUsageTracker(deps: UiUsageDeps): UiUsageTracker {
 			const now = deps.now();
 			if (!active) {
 				account(now);
+				journeys.leave();
 				if (enabled && resumeAt !== null) recordResumeStale(window.perf);
 				resumeAt = null;
 				// Time away is not loading time: an opening in progress is dropped.
@@ -423,6 +486,7 @@ export function createUiUsageTracker(deps: UiUsageDeps): UiUsageTracker {
 				return;
 			}
 			foreground = true;
+			journeys.enter();
 			activeSince = now;
 			shownAt = now;
 			if (!enabled) return;
@@ -433,7 +497,8 @@ export function createUiUsageTracker(deps: UiUsageDeps): UiUsageTracker {
 				window.surfaces[shown] = entry;
 			}
 		},
-		sessionOpened(key) {
+		sessionOpened(key, kind) {
+			journeys.show(kind ?? "session", key);
 			if (!enabled || key === countedSession) return;
 			const fromSession = countedSession !== null;
 			countedSession = key;
@@ -448,6 +513,8 @@ export function createUiUsageTracker(deps: UiUsageDeps): UiUsageTracker {
 					: lastOutsideSession ? SOURCE_BY_SURFACE[lastOutsideSession] ?? "other" : "other";
 			if (marked) pendingSource = null;
 			window.sessionOpens[source] = (window.sessionOpens[source] ?? 0) + 1;
+			kindsPending.push({ key, entry: source === "project" && lastOutsideSession === "projects" ? "projects" : source });
+			countKind(key, kind);
 			// Only an opening from outside the session screens is timed, not a
 			// switch; switching away from one still loading drops it.
 			if (routeInterrupted && !fromSession) recordSessionOpenDropped(window.perf);
@@ -459,8 +526,13 @@ export function createUiUsageTracker(deps: UiUsageDeps): UiUsageTracker {
 				sessionRouteAt = null;
 			}
 		},
-		sessionReturned(key) {
+		sessionLoading(key) {
+			journeys.show("session", key);
+		},
+		sessionReturned(key, kind) {
+			journeys.show(kind ?? "session", key);
 			if (!enabled) return;
+			countKind(key, kind);
 			countedSession = key;
 			// A return is not an opening, so nothing after it is timed from that
 			// route. An opening still waiting (a chat/terminal switch mid-load) waits on.
@@ -492,7 +564,12 @@ export function createUiUsageTracker(deps: UiUsageDeps): UiUsageTracker {
 			if (!enabled || !saved || !isWindow(saved.window)) return;
 			const now = deps.now();
 			// A window saved before responsiveness was counted has no perf part.
-			const savedWindow: UsageWindow = { ...saved.window, perf: restorePerf((saved.window as Partial<UsageWindow>).perf) };
+			const savedWindow: UsageWindow = {
+				...saved.window,
+				// Nor does one saved before session kinds were counted have those.
+				sessionOpensByKind: (saved.window as Partial<UsageWindow>).sessionOpensByKind ?? {},
+				perf: restorePerf((saved.window as Partial<UsageWindow>).perf),
+			};
 			if (saved.viewedDay === viewedDay && Array.isArray(saved.viewed)) {
 				for (const surface of saved.viewed) if ((SURFACES as readonly string[]).includes(surface)) viewed.add(surface);
 			}
@@ -512,6 +589,8 @@ export function createUiUsageTracker(deps: UiUsageDeps): UiUsageTracker {
 			viewed.clear();
 			lastErrorAt.clear();
 			pendingSource = null;
+			kindsPending = [];
+			journeys.reset();
 			sessionRouteAt = null;
 			contentShownAt = null;
 			openWaiting = null;
@@ -535,6 +614,9 @@ export function createUiUsageTracker(deps: UiUsageDeps): UiUsageTracker {
 		},
 		stalled(lateMs) {
 			if (enabled && foreground) recordStall(window.perf, lateMs);
+		},
+		longTask(durationMs) {
+			if (enabled && foreground) recordLongTask(window.perf, durationMs);
 		},
 		resumed() {
 			if (!enabled) return;

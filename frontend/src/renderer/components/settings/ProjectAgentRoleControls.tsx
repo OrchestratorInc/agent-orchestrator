@@ -32,6 +32,7 @@ export function AgentModelField({
 	onModelChange,
 	onModeChange,
 	onEffortChange,
+	onEffortReset,
 	onValidityChange,
 	allowCustomFallback = false,
 	supportedEfforts,
@@ -42,8 +43,9 @@ export function AgentModelField({
 	warningClassName,
 	agentSwitch,
 	pinCatalogDefaults = false,
+	pinnedNote,
 }: {
-	role: "worker" | "orchestrator" | "reviewer";
+	role: "worker" | "orchestrator" | "reviewer" | "default";
 	variant?: "settings" | "task";
 	agentId: string;
 	projectId: string;
@@ -56,6 +58,8 @@ export function AgentModelField({
 	onModelChange: (value: string) => void;
 	onModeChange: (value: string) => void;
 	onEffortChange: (value: string) => void;
+	/** The task picker clearing an effort its model does not offer, apart from a person's pick. */
+	onEffortReset?: (value: string) => void;
 	onValidityChange: (valid: boolean) => void;
 	allowCustomFallback?: boolean;
 	/** Cloud accepts custom model IDs and validates effort at the harness boundary. */
@@ -80,6 +84,8 @@ export function AgentModelField({
 	 * as "follow the agent" (#8008), and offers "Use agent model" to undo it.
 	 */
 	pinCatalogDefaults?: boolean;
+	/** The note on a saved model the catalog does not list; defaults to the project wording. */
+	pinnedNote?: string;
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -137,7 +143,7 @@ export function AgentModelField({
 				catalog={catalog ? { ...catalog, models: offeredModels } : undefined}
 				value={model} mode={mode} effort={effort}
 				disabled={agentId === "" || (query.isFetching && !catalog)}
-				onModelChange={onModelChange} onModeChange={onModeChange} onEffortChange={onEffortChange}
+				onModelChange={onModelChange} onModeChange={onModeChange} onEffortChange={onEffortChange} onEffortReset={onEffortReset}
 				onValidityChange={onValidityChange}
 				agentSwitch={agentSwitch ?? { projectId, hostId, agents: [], onPendingChange: () => {} }}
 				warning={warning}
@@ -215,13 +221,15 @@ export function AgentModelField({
 		// its replacement is saved, so a failed save can still return to it.
 		for (const pin of [savedModel, model]) {
 			if (!isConcreteModelID(pin) || models.some((item) => item.id === pin)) continue;
-			const pinned = { id: pin, label: pin, note: t("settings.models.pinnedNotListed", { agent: agentLabel(agentId) }) };
+			const pinned = { id: pin, label: pin, note: pinnedNote ?? t("settings.models.pinnedNotListed", { agent: agentLabel(agentId) }) };
 			models.push(pinned);
 		}
 	}
 	// Cloud saves only explicit picks, but an unset model still names the one the
 	// agent uses by default rather than a generic placeholder.
-	const catalogDefault = followCatalogDefaults ? undefined : catalog?.models?.find((item) => item.isDefault && isConcreteModelID(item.id));
+	const cloudStart = role === "worker" || role === "orchestrator" ? cloudListed?.newSessionDefault : undefined;
+	const catalogDefault = followCatalogDefaults ? undefined
+		: catalog?.models?.find((item) => item.id === cloudStart?.model) ?? catalog?.models?.find((item) => item.isDefault && isConcreteModelID(item.id));
 	const unsetLabel = emptyLabel ?? (catalogDefault ? agentModelDisplayLabel(agentId, catalogDefault.label) : undefined);
 	const customModelEntry = catalog?.customModelEntry ?? (catalog?.allowCustom || allowCustomFallback ? "direct" : "none");
 	const refreshCatalog = async () => {
@@ -281,6 +289,7 @@ export function AgentModelField({
 				tuning={{
 					effort,
 					effortsWithoutModel: supportedEfforts,
+					defaultEffortWithoutModel: followCatalogDefaults ? undefined : cloudStart?.reasoningEffort,
 					onEffortChange,
 					onValidityChange,
 					roleLabel: t(`settings.models.${role}Role`),
@@ -299,6 +308,31 @@ export function ProjectAutoReviewToggle({ checked, onCheckedChange, description 
 export function ProjectWorkersRequestReviewToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
 	const { t } = useTranslation();
 	return <ProjectToggleRow id="project-workers-request-review" label={t("settings.project.workersRequestReviewToggle")} description={t("settings.project.workersRequestReviewDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
+}
+
+/** Orchestrator V2: whether what it handled without you waits in the chat under "While you were away". */
+export function OrchestratorSummaryToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+	const { t } = useTranslation();
+	return <ProjectToggleRow id="orchestrator-summary" label={t("settings.orchestrator.summary")} description={t("settings.orchestrator.summaryDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
+}
+
+/** Where this project's sessions start: the default browser profile or a temporary browser. */
+export function ProjectBrowserStartSelect({ temporary, onChange }: { temporary: boolean; onChange: (temporary: boolean) => void }) {
+	const { t } = useTranslation();
+	const label = t("settings.project.browserStartLabel");
+	return (
+		<SettingsRow label={label} description={t("settings.project.browserStartDescription")}>
+			<SettingsOptionMenu
+				aria-label={label}
+				value={temporary ? "temporary" : "default"}
+				options={[
+					{ value: "default", label: t("settings.project.browserStartDefault") },
+					{ value: "temporary", label: t("settings.project.browserStartTemporary") },
+				]}
+				onChange={(value) => onChange(value === "temporary")}
+			/>
+		</SettingsRow>
+	);
 }
 
 export function ProjectCoAuthorCommitsToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {

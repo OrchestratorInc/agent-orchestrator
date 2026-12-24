@@ -5,6 +5,7 @@
 export const DAEMON_EXIT_REASONS = [
 	"already_running",
 	"data_dir_locked",
+	"schema_newer",
 	"store_open_failed",
 	"run_file_unreadable",
 	"working_dir_failed",
@@ -20,6 +21,9 @@ export type DaemonExitReason = (typeof DAEMON_EXIT_REASONS)[number];
 
 // The daemon's exit code for "another AO process holds the data dir" (cli.exitDataDirLocked).
 const EXIT_DATA_DIR_LOCKED = 75;
+
+// The daemon's exit code for "a newer AO already migrated the database" (cli.exitSchemaNewer).
+const EXIT_SCHEMA_NEWER = 65;
 
 // Windows NTSTATUS codes for a process the OS ended on an unhandled native
 // exception. Node reports them as unsigned 32-bit exit codes (0xC0000005 is
@@ -49,6 +53,7 @@ const LAST_LINE_REASONS: readonly [RegExp, DaemonExitReason][] = [
 /** The reason a daemon exited, from its exit code and the output it left. */
 export function daemonExitReason(output: string | undefined, exitCode: number | null | undefined): DaemonExitReason {
 	if (exitCode === EXIT_DATA_DIR_LOCKED) return "data_dir_locked";
+	if (exitCode === EXIT_SCHEMA_NEWER) return "schema_newer";
 	const text = output ?? "";
 	if (/(?:^|\n)(?:panic: |fatal error: )/.test(text)) return "panic";
 	// A signed reading of the same code (-1073741819) maps to the same value.

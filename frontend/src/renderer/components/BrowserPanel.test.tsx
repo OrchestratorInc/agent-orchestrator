@@ -1,5 +1,6 @@
 import { act, fireEvent, render as rtlRender, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -25,7 +26,10 @@ import type { BrowserProfileSwitchFailure } from "../../shared/browser-profiles"
 import type { BrowserRuntimeState, BrowserTabState } from "../../main/browser-view-host";
 
 function render(ui: ReactElement) {
-	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
+	const queryClient = new QueryClient();
+	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>, {
+		wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+	});
 }
 
 const postMock = vi.hoisted(() => vi.fn());
@@ -239,21 +243,6 @@ function PersistentBrowserPanelView({
 	);
 }
 
-/** The panel without a session, as the Settings login browser uses it. */
-function SessionlessBrowserPanelView() {
-	const browserView = useBrowserView({ sessionId: "settings-login", active: true, poppedOut: false });
-	const annotationQueue = useBrowserAnnotationQueue({ sessionId: "settings-login", navUrl: browserView.navState.url });
-	return (
-		<BrowserPanelView
-			active
-			annotationQueue={annotationQueue}
-			browserView={browserView}
-			onTogglePopOut={() => undefined}
-			poppedOut={false}
-		/>
-	);
-}
-
 describe("BrowserPanel", () => {
 	const annotationSubmitListeners = new Set<(payload: BrowserAnnotationSubmitPayload) => void>();
 	const annotationCancelListeners = new Set<(payload: BrowserAnnotationCancelPayload) => void>();
@@ -370,6 +359,14 @@ describe("BrowserPanel", () => {
 			canGoForward: false,
 			isLoading: false,
 		};
+	});
+
+	it("offers Maximize only where the page has somewhere to put the browser", () => {
+		const view = render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
+		expect(screen.getByRole("button", { name: "Maximize" })).toBeInTheDocument();
+		view.rerender(<TooltipProvider><BrowserPanel active poppedOut={false} session={session} /></TooltipProvider>);
+		expect(screen.getByRole("textbox", { name: /browser url/i })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Maximize" })).not.toBeInTheDocument();
 	});
 
 	it("navigates to the entered URL on submit", async () => {
@@ -789,6 +786,32 @@ describe("BrowserPanel", () => {
 		writeText.mockRestore();
 	});
 
+	it("labels a remote session's tab that this Mac's browser serves", async () => {
+		const list = vi.spyOn(window.ao!.remotes, "list").mockResolvedValue([
+			{ hostId: "h_workbox", label: "Build VM", url: "https://vm.example", lend: { browser: true, state: "connected" } },
+		]);
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={{ ...session, hostId: "h_workbox" }} />);
+		expect(await screen.findByText("Runs on this Mac · used by Build VM")).toBeInTheDocument();
+		list.mockRestore();
+	});
+
+	it("keeps a remote session's localhost page in the Browser and copies its address as shown", async () => {
+		const url = "http://localhost:5173/app";
+		hookState.navState = { ...hookState.navState, url };
+		const openExternal = vi.spyOn(window.ao!.app, "openExternal").mockResolvedValue(undefined);
+		const writeText = vi.spyOn(window.ao!.clipboard, "writeText").mockResolvedValue(undefined);
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={{ ...session, hostId: "h_workbox" }} />);
+
+		const open = screen.getByRole("button", { name: /open in system browser/i });
+		expect(open).toHaveAttribute("aria-disabled", "true");
+		fireEvent.click(open);
+		await userEvent.click(screen.getByRole("button", { name: "Copy URL" }));
+		expect(writeText).toHaveBeenCalledExactlyOnceWith(url);
+		expect(openExternal).not.toHaveBeenCalled();
+		openExternal.mockRestore();
+		writeText.mockRestore();
+	});
+
 	it.each([
 		["a page on the host's own localhost", "http://localhost:3000/settings", "R1"],
 		["its viewer, before the first report", "https://ao-preview-0123456789abcdef0123456789abcdef.localhost:41000/v/cdp?embed=1", ""],
@@ -853,18 +876,6 @@ describe("BrowserPanel", () => {
 		await userEvent.click(screen.getByRole("menuitem", { name: "Device preset" }));
 		expect(screen.getByRole("menuitem", { name: /iPhone SE/ })).toBeInTheDocument();
 		expect(screen.getByRole("menuitem", { name: /iPhone SE/ }).parentElement).toHaveClass("board-scrollbar");
-	});
-
-	it("shows the approval mode for a session's browser and leaves it out without a session", async () => {
-		const { unmount } = render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
-		await openBrowserControls();
-		expect(screen.getByRole("menuitem", { name: /^Approvals/ })).toBeInTheDocument();
-		unmount();
-
-		render(<SessionlessBrowserPanelView />);
-		await openBrowserControls();
-		expect(screen.getByRole("menuitem", { name: "Device preset" })).toBeInTheDocument();
-		expect(screen.queryByRole("menuitem", { name: /^Approvals/ })).not.toBeInTheDocument();
 	});
 
 	it("captures the active page from the controls menu and confirms the clipboard copy", async () => {
@@ -1578,15 +1589,21 @@ describe("BrowserPanel", () => {
 		expect(screen.getByRole("menuitem", { name: "Open DevTools" })).not.toHaveAttribute("data-disabled");
 	});
 
-	it("marks blank native panels as opaque and loaded panels as live", () => {
+	it("marks blank or inactive native panels as opaque and active loaded panels as live", () => {
 		const { rerender } = render(
 			<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />,
 		);
 		expect(screen.getByTestId("browser-panel")).toHaveAttribute("data-browser-native-page", "empty");
+		expect(document.documentElement).not.toHaveAttribute("data-browser-native-live");
 
 		hookState.navState = { ...hookState.navState, url: "http://localhost:3000/" };
 		rerender(<TooltipProvider><BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} /></TooltipProvider>);
 		expect(screen.getByTestId("browser-panel")).toHaveAttribute("data-browser-native-page", "live");
+		expect(document.documentElement).toHaveAttribute("data-browser-native-live");
+
+		rerender(<TooltipProvider><BrowserPanel active={false} onTogglePopOut={() => undefined} poppedOut={false} session={session} /></TooltipProvider>);
+		expect(screen.getByTestId("browser-panel")).toHaveAttribute("data-browser-native-page", "empty");
+		expect(document.documentElement).not.toHaveAttribute("data-browser-native-live");
 	});
 
 	it("swallows a failed tab selection from the tab strip", async () => {
@@ -1649,28 +1666,43 @@ describe("BrowserPanel", () => {
 
 		expect(screen.getByText("Enter a URL or click one in the terminal.")).toBeInTheDocument();
 		expect(screen.getByText("Connection refused")).toBeInTheDocument();
+		// A failed load is not an empty state, so it gets no drawing.
+		expect(document.querySelector('[data-ruto-scene="browser"]')).toBeNull();
 	});
 
-	it("shows a session-ended state with disabled controls for terminated sessions", () => {
+	it("draws Ruto above the blank tab's line", () => {
+		hookState.navState = { ...hookState.navState, url: "", error: undefined };
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
+
+		expect(screen.getByText("Enter a URL or click one in the terminal.")).toBeInTheDocument();
+		expect(document.querySelector('[data-ruto-scene="browser"]')).not.toBeNull();
+	});
+
+	it("keeps manual browsing controls enabled for terminated sessions while disabling agent-only actions", async () => {
 		const terminated = { ...session, status: "terminated", isTerminated: true } as const;
+		hookState.navState = { ...hookState.navState, url: "", canGoBack: false, canGoForward: false };
 		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={terminated} />);
 
-		expect(screen.getByText("Session ended — browser preview unavailable.")).toBeInTheDocument();
-		expect(screen.queryByText("Enter a URL or click one in the terminal.")).not.toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
-		expect(screen.getByRole("button", { name: "Forward" })).toBeDisabled();
-		expect(screen.getByRole("button", { name: "Reload" })).toBeDisabled();
-		expect(screen.getByRole("textbox", { name: "Browser URL" })).toBeDisabled();
+		expect(screen.queryByText("Session ended — browser preview unavailable.")).not.toBeInTheDocument();
+		expect(screen.getByText("Enter a URL or click one in the terminal.")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Reload" })).toBeEnabled();
+		expect(screen.getByRole("textbox", { name: "Browser URL" })).toBeEnabled();
 		for (const button of screen.getAllByRole("button", { name: "Open new tab" })) {
-			expect(button).toBeDisabled();
+			expect(button).toBeEnabled();
 		}
+		expect(screen.getByRole("button", { name: "Annotate page" })).toBeDisabled();
+
+		await openBrowserControls();
+		expect(screen.queryByRole("menuitem", { name: /^Approvals/ })).not.toBeInTheDocument();
 	});
 
-	it.each(["terminated artifact", "exited agent"])("keeps a useful browser interactive for a %s", async (kind) => {
+	it.each(["terminated artifact", "exited agent", "terminated remote"])("keeps a useful browser interactive for a %s", async (kind) => {
 		const previewUrl = "http://ao-preview-artifact.abc.localhost:3001/report.html";
 		const owner = kind === "terminated artifact"
 			? { ...session, isTerminated: true, previewUrl }
-			: { ...session, isTerminated: false, activity: { state: "exited" as const, lastActivityAt: "2026-06-10T00:00:00Z" } };
+			: kind === "terminated remote"
+				? { ...session, isTerminated: true, hostId: "remote", previewUrl }
+				: { ...session, isTerminated: false, activity: { state: "exited" as const, lastActivityAt: "2026-06-10T00:00:00Z" } };
 		hookState.navState = { ...hookState.navState, url: previewUrl, canGoBack: true, canGoForward: true };
 		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={owner} />);
 		expect(screen.queryByText("Session ended — browser preview unavailable.")).not.toBeInTheDocument();
@@ -1679,14 +1711,11 @@ describe("BrowserPanel", () => {
 			expect(screen.getByRole("button", { name })).toBeEnabled();
 		}
 		for (const button of screen.getAllByRole("button", { name: "Open new tab" })) expect(button).toBeEnabled();
+		if (kind !== "exited agent") {
+			expect(screen.getByRole("button", { name: "Annotate page" })).toBeDisabled();
+		}
 		await userEvent.click(screen.getByRole("button", { name: "Reload" }));
 		expect(hookState.reload).toHaveBeenCalled();
-	});
-
-	it("does not keep a remote artifact alive after its session terminates", () => {
-		const owner = { ...session, isTerminated: true, hostId: "remote", previewUrl: "http://ao-preview-artifact.abc.localhost:3001/report.html" };
-		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={owner} />);
-		expect(screen.getByRole("button", { name: "Reload" })).toBeDisabled();
 	});
 
 	it("toggles pop-out mode", async () => {

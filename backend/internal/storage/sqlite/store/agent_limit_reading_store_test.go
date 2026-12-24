@@ -24,19 +24,32 @@ func TestAgentLimitReadingsRoundTripAndExpire(t *testing.T) {
 	mustNoError(t, s.RecordAgentLimitReadings(ctx, []domain.AgentLimitReading{{
 		AccountID: "device-codex", Provider: domain.AgentAccountProviderCodex, WindowID: "codex:Weekly", UsedPercent: 40, ReadAt: t0.Add(time.Minute),
 	}}))
+	mustNoError(t, s.RecordAgentLimitReadings(ctx, []domain.AgentLimitReading{{
+		AccountID: "device-agy", Provider: domain.AgentAccountProviderAgy, WindowID: "gemini-5h", Label: "Gemini · Session (5h)",
+		DurationMinutes: 300, UsedPercent: 15, ResetsAt: &resets, ReadAt: t0.Add(2 * time.Minute),
+	}}))
 
 	got, err := s.ListAgentLimitReadings(ctx, t0.Add(-time.Hour))
 	mustNoError(t, err)
-	if len(got) != 2 {
-		t.Fatalf("readings = %+v, want the Claude read once and the Codex read", got)
+	if len(got) != 3 {
+		t.Fatalf("readings = %+v, want the Claude, Codex, and Agy reads", got)
 	}
-	claude := got[0]
+	byAccount := make(map[string]domain.AgentLimitReading, len(got))
+	for _, r := range got {
+		byAccount[r.AccountID] = r
+	}
+	claude := byAccount["device-claude"]
 	if claude.Email != "a@example.com" || claude.OrgID != "org-a" || claude.Plan != "max" || claude.DurationMinutes != 300 || claude.UsedPercent != 12 || !claude.ReadAt.Equal(t0) ||
 		claude.ResetsAt == nil || !claude.ResetsAt.Equal(resets) {
 		t.Fatalf("claude reading = %+v", claude)
 	}
-	if got[1].ResetsAt != nil || got[1].OrgID != "" {
-		t.Fatalf("codex reading without a reset = %+v", got[1])
+	codex := byAccount["device-codex"]
+	if codex.Provider != domain.AgentAccountProviderCodex || codex.ResetsAt != nil || codex.OrgID != "" {
+		t.Fatalf("codex reading without a reset = %+v", codex)
+	}
+	agyReading := byAccount["device-agy"]
+	if agyReading.Provider != domain.AgentAccountProviderAgy || agyReading.WindowID != "gemini-5h" || agyReading.UsedPercent != 15 {
+		t.Fatalf("agy reading = %+v", agyReading)
 	}
 
 	mustNoError(t, s.RecordAgentLimitReadings(ctx, []domain.AgentLimitReading{reading(t0.Add(15*24*time.Hour), 30)}))

@@ -12,7 +12,17 @@ const HOLD_SHARE = 0.12;
 // the pass. The motion reads about 0.2s after it starts.
 const START_AFTER_S = 1.3;
 
-type Watched = { box: HTMLElement; text: HTMLElement; boxWidth: number; textWidth: number; distance: number };
+const MARQUEE_RESIZE_SETTLE_MS = 150;
+
+type Watched = {
+	box: HTMLElement;
+	text: HTMLElement;
+	boxWidth: number;
+	textWidth: number;
+	distance: number;
+	appliedDistance: number;
+	settleTimer?: ReturnType<typeof setTimeout>;
+};
 
 // One observer for every title in the sidebar. Widths come from the observer's
 // own entries, so measuring never forces a layout, and a row only writes when
@@ -25,6 +35,25 @@ let observer: ResizeObserver | null = null;
 function inlineSize(entry: ResizeObserverEntry, box: "border" | "content"): number {
 	const sizes = box === "border" ? entry.borderBoxSize : entry.contentBoxSize;
 	return sizes?.[0]?.inlineSize ?? (box === "border" ? (entry.target as HTMLElement).offsetWidth : entry.contentRect.width);
+}
+
+function applyDistance(record: Watched, distance: number) {
+	clearTimeout(record.settleTimer);
+	record.settleTimer = undefined;
+	record.appliedDistance = distance;
+	const { box } = record;
+	if (distance) {
+		box.dataset.overflow = "";
+		box.style.setProperty("--marquee-distance", `${distance}px`);
+		const duration = Math.max(MIN_PASS_S, distance / SPEED_PX_PER_S / TRAVEL_SHARE);
+		box.style.setProperty("--marquee-duration", `${duration.toFixed(2)}s`);
+		box.style.setProperty("--marquee-delay", `${(START_AFTER_S - duration * HOLD_SHARE).toFixed(2)}s`);
+	} else {
+		delete box.dataset.overflow;
+		box.style.removeProperty("--marquee-distance");
+		box.style.removeProperty("--marquee-duration");
+		box.style.removeProperty("--marquee-delay");
+	}
 }
 
 function onResize(entries: ResizeObserverEntry[]) {
@@ -41,25 +70,22 @@ function onResize(entries: ResizeObserverEntry[]) {
 		const distance = overflow > 1 ? overflow : 0;
 		if (distance === record.distance) continue;
 		record.distance = distance;
-		const { box } = record;
-		if (distance) {
-			box.dataset.overflow = "";
-			box.style.setProperty("--marquee-distance", `${distance}px`);
-			const duration = Math.max(MIN_PASS_S, distance / SPEED_PX_PER_S / TRAVEL_SHARE);
-			box.style.setProperty("--marquee-duration", `${duration.toFixed(2)}s`);
-			box.style.setProperty("--marquee-delay", `${(START_AFTER_S - duration * HOLD_SHARE).toFixed(2)}s`);
-		} else {
-			delete box.dataset.overflow;
-			box.style.removeProperty("--marquee-distance");
-			box.style.removeProperty("--marquee-duration");
-			box.style.removeProperty("--marquee-delay");
+		if (distance === 0 || record.appliedDistance === 0) {
+			applyDistance(record, distance);
+			continue;
 		}
+		clearTimeout(record.settleTimer);
+		if (distance === record.appliedDistance) {
+			record.settleTimer = undefined;
+			continue;
+		}
+		record.settleTimer = setTimeout(() => applyDistance(record, record.distance), MARQUEE_RESIZE_SETTLE_MS);
 	}
 }
 
 function watch(box: HTMLElement, text: HTMLElement): Watched {
 	observer ??= new ResizeObserver(onResize);
-	const record: Watched = { box, text, boxWidth: 0, textWidth: 0, distance: 0 };
+	const record: Watched = { box, text, boxWidth: 0, textWidth: 0, distance: 0, appliedDistance: 0 };
 	watched.set(box, record);
 	watched.set(text, record);
 	observer.observe(box);
@@ -67,11 +93,13 @@ function watch(box: HTMLElement, text: HTMLElement): Watched {
 	return record;
 }
 
-function unwatch({ box, text }: Watched) {
-	observer?.unobserve(box);
-	observer?.unobserve(text);
-	watched.delete(box);
-	watched.delete(text);
+function unwatch(record: Watched) {
+	clearTimeout(record.settleTimer);
+	record.settleTimer = undefined;
+	observer?.unobserve(record.box);
+	observer?.unobserve(record.text);
+	watched.delete(record.box);
+	watched.delete(record.text);
 }
 
 /**

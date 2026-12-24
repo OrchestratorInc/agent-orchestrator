@@ -8,13 +8,15 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -34,6 +36,15 @@ func (e *gitError) Unwrap() error { return e.err }
 // runGit runs git in dir with hooks, prompts and optional index writes turned
 // off, so a move never runs project code or rewrites the real index.
 func runGit(ctx context.Context, dir string, env []string, stdin io.Reader, args ...string) (string, error) {
+	return runGitCmd(ctx, dir, env, stdin, false, args...)
+}
+
+// runGitEndingTree is runGit whose cancellation also ends git's helpers (git-remote-http), which would hold its output open.
+func runGitEndingTree(ctx context.Context, dir string, args ...string) (string, error) {
+	return runGitCmd(ctx, dir, nil, nil, true, args...)
+}
+
+func runGitCmd(ctx context.Context, dir string, env []string, stdin io.Reader, endTree bool, args ...string) (string, error) {
 	full := append([]string{
 		"--no-pager", "--no-optional-locks",
 		"-c", "core.hooksPath=" + os.DevNull,
@@ -44,6 +55,10 @@ func runGit(ctx context.Context, dir string, env []string, stdin io.Reader, args
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never", "LC_ALL=C")
 	cmd.Env = append(cmd.Env, env...)
 	cmd.Stdin = stdin
+	if endTree {
+		aoprocess.ConfigureTreeCancellation(cmd)
+		cmd.WaitDelay = time.Second
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
@@ -125,7 +140,7 @@ func objectSizes(ctx context.Context, dir string, ids []string) ([]int64, error)
 	}
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	if len(lines) != len(ids) {
-		return nil, fmt.Errorf("cat-file returned %d lines for %d objects", len(lines), len(ids))
+		return nil, errors.Errorf("cat-file returned %d lines for %d objects", len(lines), len(ids))
 	}
 	sizes := make([]int64, len(ids))
 	for i, line := range lines {
@@ -135,7 +150,7 @@ func objectSizes(ctx context.Context, dir string, ids []string) ([]int64, error)
 			continue
 		}
 		if sizes[i], err = strconv.ParseInt(size, 10, 64); err != nil {
-			return nil, fmt.Errorf("cat-file size %q: %w", line, err)
+			return nil, errors.Errorf("cat-file size %q: %w", line, err)
 		}
 	}
 	return sizes, nil
@@ -155,7 +170,7 @@ func blobContents(ctx context.Context, dir string, ids []string) (map[string][]b
 	for range ids {
 		header, err := r.ReadString('\n')
 		if err != nil {
-			return nil, fmt.Errorf("cat-file header: %w", err)
+			return nil, errors.Errorf("cat-file header: %w", err)
 		}
 		fields := strings.Fields(header)
 		if len(fields) != 3 {
@@ -163,11 +178,11 @@ func blobContents(ctx context.Context, dir string, ids []string) (map[string][]b
 		}
 		size, err := strconv.Atoi(fields[2])
 		if err != nil {
-			return nil, fmt.Errorf("cat-file header %q: %w", header, err)
+			return nil, errors.Errorf("cat-file header %q: %w", header, err)
 		}
 		body := make([]byte, size+1) // content plus the trailing newline
 		if _, err := io.ReadFull(r, body); err != nil {
-			return nil, fmt.Errorf("cat-file body: %w", err)
+			return nil, errors.Errorf("cat-file body: %w", err)
 		}
 		contents[fields[0]] = body[:size]
 	}
@@ -201,18 +216,18 @@ func remoteError(err error, out string) error {
 	}
 	switch {
 	case has("[remote rejected]", "protected branch", "gh006", "pre-receive hook declined"):
-		return fmt.Errorf("%w: %w", ErrRemoteRejected, err)
+		return errors.Errorf("%w: %w", ErrRemoteRejected, err)
 	case has("[rejected]", "non-fast-forward", "fetch first"):
-		return fmt.Errorf("%w: %w", ErrRemoteAhead, err)
+		return errors.Errorf("%w: %w", ErrRemoteAhead, err)
 	case has("authentication failed", "could not read username", "could not read password",
 		"terminal prompts disabled", "permission denied", "permission to", "invalid username or password",
 		"repository not found", "the requested url returned error: 403", "the requested url returned error: 401",
 		"host key verification failed"):
-		return fmt.Errorf("%w: %w", ErrRemoteAuth, err)
+		return errors.Errorf("%w: %w", ErrRemoteAuth, err)
 	case has("could not resolve host", "could not resolve hostname", "connection timed out", "operation timed out",
 		"connection refused", "failed to connect", "network is unreachable", "connection reset", "early eof",
 		"unable to access", "could not read from remote repository", "the remote end hung up"):
-		return fmt.Errorf("%w: %w", ErrRemoteUnreachable, err)
+		return errors.Errorf("%w: %w", ErrRemoteUnreachable, err)
 	}
 	return err
 }

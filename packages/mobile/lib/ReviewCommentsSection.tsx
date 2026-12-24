@@ -43,6 +43,7 @@ import { symbols } from "./symbols";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { fontScaleCap, iconSize, radius, space, touchTarget, type } from "./tokens";
+import type { PRDetailsRead } from "./usePRDetails";
 import { Dot, ListSectionHeader } from "./ui";
 
 /** What the page's reply dock answers. */
@@ -61,9 +62,12 @@ export const ReviewCommentsSection = memo(function ReviewCommentsSection({
 	sessionId,
 	sentScope,
 	runs,
+	details,
+	onRetryDetails,
 	onChanged,
 	onReply,
 	onViewInFile,
+	readOnly = false,
 }: {
 	block: MobileReviewBlock;
 	/**
@@ -77,10 +81,15 @@ export const ReviewCommentsSection = memo(function ReviewCommentsSection({
 	sentScope: string;
 	/** The session's review runs, for Cloud's stored-review delivery. */
 	runs: readonly ReviewRun[];
+	/** The page's read of the PR's threads, when its summary came without them. */
+	details: PRDetailsRead;
+	onRetryDetails: () => void;
 	/** Reload the PR and its reviews after a change on the provider. */
 	onChanged: () => Promise<void>;
 	onReply?: (target: ReviewReplyTarget) => void;
 	onViewInFile?: (file: string, line?: number) => void;
+	/** A guest in a shared session reads everything and opens files, but changes nothing. */
+	readOnly?: boolean;
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
@@ -125,36 +134,6 @@ export const ReviewCommentsSection = memo(function ReviewCommentsSection({
 		return liveBackend.current;
 	};
 
-	// The SCM observer reads a PR's threads only for the open PRs it follows; ask once for the rest.
-	const [details, setDetails] = useState<"idle" | "loading" | "failed">("idle");
-	const [detailsAttempt, retryDetails] = useReducer((count: number) => count + 1, 0);
-	const askedDetails = useRef(new Set<string>());
-	const loadDetails = backend?.loadDetails;
-	// Keyed on the PR, not its summary object: every quiet reload (the page polls
-	// while a review runs) hands over a new object for the same PR, and a re-run
-	// for that must not throw away the read already out.
-	const detailsUrl = block.provider?.url;
-	const detailsNumber = block.provider?.number;
-	const detailsRead = Boolean(block.provider?.detailsObservedAt);
-	// The PR on screen, and whether the section still is: the only reasons to drop a read's answer.
-	const shownDetailsUrl = useRef(detailsUrl);
-	shownDetailsUrl.current = detailsUrl;
-	const mounted = useRef(true);
-	useEffect(() => {
-		mounted.current = true;
-		return () => { mounted.current = false; };
-	}, []);
-	useEffect(() => {
-		if (!detailsUrl || detailsNumber === undefined || detailsRead || !loadDetails || askedDetails.current.has(detailsUrl)) return;
-		askedDetails.current.add(detailsUrl);
-		const stillShown = () => mounted.current && shownDetailsUrl.current === detailsUrl;
-		setDetails("loading");
-		void loadDetails({ number: detailsNumber, url: detailsUrl }).then(
-			async () => { if (stillShown()) { setDetails("idle"); await onChanged(); } },
-			() => { if (stillShown()) setDetails("failed"); },
-		);
-	}, [detailsAttempt, detailsNumber, detailsRead, detailsUrl, loadDetails, onChanged]);
-
 	// Back on the machine: a "still reconnecting" note is no longer true. Other failures stay.
 	const connected = Boolean(backend);
 	useEffect(() => {
@@ -192,7 +171,7 @@ export const ReviewCommentsSection = memo(function ReviewCommentsSection({
 		const connection = live();
 		const run = connection.cloud && comment.source === "orchestrator" && comment.kind === "summary" ? runs.find((item) => item.id === comment.runId) : undefined;
 		if (run) await connection.sendRun(sessionId, run);
-		else await connection.sendToWorker(sessionId, reviewCommentWorkerMessage(comment, block));
+		else await connection.sendToWorker(sessionId, reviewCommentWorkerMessage(comment, block, connection.messageMaxBytes));
 	};
 	const sendOne = async (comment: ReviewComment) => {
 		if (sending.current.has(comment.sentKey) || commentIsSent(comment, sent)) return;
@@ -231,8 +210,10 @@ export const ReviewCommentsSection = memo(function ReviewCommentsSection({
 					markReviewCommentsSent(sentScope, [comment.sentKey]);
 				}
 			} else {
-				await connection.sendToWorker(sessionId, reviewCommentsWorkerMessage(block, batch));
-				markReviewCommentsSent(sentScope, keys);
+				// A batch too large for one message leaves its last comments out; they stay unsent.
+				const message = reviewCommentsWorkerMessage(block, batch, connection.messageMaxBytes);
+				await connection.sendToWorker(sessionId, message.text);
+				markReviewCommentsSent(sentScope, message.included.map((comment) => comment.sentKey));
 			}
 			haptics.success();
 		} catch (cause) {
@@ -285,7 +266,7 @@ export const ReviewCommentsSection = memo(function ReviewCommentsSection({
 	const detailsRow = details === "failed" ? (
 		<View accessibilityRole="alert" style={styles.inlineNote}>
 			<Text style={[styles.noteText, styles.flex]}>Could not load this pull request's threads.</Text>
-			<ReviewActionButton label="Retry" icon={symbols.refresh} tone="outlined" onPress={() => { askedDetails.current.clear(); setDetails("idle"); retryDetails(); }} />
+			<ReviewActionButton label="Retry" icon={symbols.refresh} tone="outlined" onPress={onRetryDetails} />
 		</View>
 	) : null;
 
@@ -304,7 +285,7 @@ export const ReviewCommentsSection = memo(function ReviewCommentsSection({
 				<>
 					<ReviewCommentFilter view={view} counts={{ open: openComments.length, resolved: resolvedComments.length }} onChange={(next) => { setView(next); setExpandedHere(new Map()); }} />
 					{detailsRow}
-					{view === "open" && unsent.length > 0 ? (
+					{view === "open" && unsent.length > 0 && !readOnly ? (
 						<View style={styles.sendAll}>
 							<ReviewActionButton label={unsent.length === 1 ? "Send 1 open to agent" : `Send ${unsent.length} open to agent`} accessibilityLabel="Send all open comments to the agent" icon={symbols.send} tone="filled" busy={sendingAll} disabled={sendingAll} onPress={() => void sendAll()} />
 						</View>
@@ -324,10 +305,10 @@ export const ReviewCommentsSection = memo(function ReviewCommentsSection({
 								sending={sending.current.has(comment.sentKey)}
 								resolving={resolving === comment.key}
 								error={errors.get(comment.key)}
-								onSend={commentCanSend(comment) ? () => void sendOne(comment) : undefined}
-								onResolve={can?.resolveComment && commentCanResolve(comment) ? () => resolve(comment) : undefined}
-								onReply={onReply && can?.reply && commentReplyOffered(comment, block) ? () => onReply({ comment, block }) : undefined}
-								onAskAgain={can?.rerequest && reviewerId && askable.has(rerequestKey(reviewerId)) && !asked.has(rerequestKey(reviewerId)) ? () => void askAgain(comment, reviewerId) : undefined}
+								onSend={!readOnly && commentCanSend(comment) ? () => void sendOne(comment) : undefined}
+								onResolve={!readOnly && can?.resolveComment && commentCanResolve(comment) ? () => resolve(comment) : undefined}
+								onReply={!readOnly && onReply && can?.reply && commentReplyOffered(comment, block) ? () => onReply({ comment, block }) : undefined}
+								onAskAgain={!readOnly && can?.rerequest && reviewerId && askable.has(rerequestKey(reviewerId)) && !asked.has(rerequestKey(reviewerId)) ? () => void askAgain(comment, reviewerId) : undefined}
 								onViewInFile={onViewInFile && comment.file ? () => onViewInFile(comment.file!, comment.line) : undefined}
 								t={t}
 							/>

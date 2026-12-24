@@ -4,6 +4,7 @@ import type { ServerConfig } from "./config";
 import type { SavedBoard } from "./boardSnapshot";
 import type { Host } from "./hosts";
 import { connectedSpawnHosts } from "./hostRoute";
+import { createConnectionWaiters } from "./machineConnection";
 import { emptyHostSnapshot, useOtherHosts, type HostSnapshot, type VerifiedHostSnapshot } from "./otherHosts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -41,8 +42,11 @@ const boards = {
 	save: vi.fn((board: Omit<SavedBoard, "v">) => { savedBoards.set(board.machine, { v: 1, ...board }); }),
 };
 
+// Actions waiting for a machine's route, shared with the selected machine's
+// store so a wait follows its machine across a change of owner.
+let sharedWaiters = createConnectionWaiters();
 function Harness(props: { selectedHostId: string; appActive: boolean; hosts?: Host[] }) {
-	current = useOtherHosts(props.hosts ?? hosts, props.selectedHostId, props.appActive, boards);
+	current = useOtherHosts(props.hosts ?? hosts, props.selectedHostId, props.appActive, boards, sharedWaiters);
 	return null;
 }
 
@@ -99,6 +103,26 @@ describe("other host ownership handoff", () => {
 			expect(callsFor(vi.mocked(connectToHost), "b")).toBe(2);
 			expect(callsFor(vi.mocked(connectToHost), "c")).toBe(1);
 		} finally { act(() => renderer.unmount()); }
+	});
+
+	// A route verified by the identity race is usable before the machine's first
+	// poll answers, as the selected machine's is: an action waits for no more.
+	it("hands a waiting action the verified route before the first poll answers", async () => {
+		const { getSessions } = await import("./api");
+		vi.mocked(getSessions).mockImplementation((config) => config.hostId === "b" ? new Promise(() => {}) : Promise.resolve({ projects: [], sessions: [], orchestrators: [], orchestratorId: null, stats: {} }));
+		const renderer = await renderHarness();
+		try {
+			expect(current.snapshots.b.config).toBe(configB);
+			expect(current.snapshots.b.connection).not.toBe("open");
+			let ready: ServerConfig | undefined;
+			await act(async () => {
+				void current.waitForConnection("b").then((config) => { ready = config; });
+				await Promise.resolve();
+			});
+			expect(ready).toBe(configB);
+		} finally {
+			act(() => renderer.unmount());
+		}
 	});
 
 	it("keeps verified runners when only a name, appearance, or recency changes", async () => {
@@ -204,8 +228,11 @@ describe("other host ownership handoff", () => {
 				renderer.update(<Harness selectedHostId="a" appActive={false} />);
 				await Promise.resolve();
 			});
-			expect(current.snapshots.b).toMatchObject({ config: null, connection: "closed", loading: false });
-			expect(current.snapshots.c).toMatchObject({ config: null, connection: "closed", loading: false });
+			// The credentials go; the machines stay connected (not loading, not
+			// offline) until the check on return says otherwise.
+			const suspended = { config: null, reach: { phase: "connected", attempting: false }, connection: "connecting", loading: false };
+			expect(current.snapshots.b).toMatchObject(suspended);
+			expect(current.snapshots.c).toMatchObject(suspended);
 
 			await act(async () => {
 				renderer.update(<Harness selectedHostId="a" appActive />);
@@ -427,3 +454,82 @@ describe("other machines' saved boards", () => {
 		} finally { act(() => renderer.unmount()); }
 	});
 });
+
+// A wait belongs to its machine, not to whichever part of the app polls it:
+// the selected machine's store and the other machines' runners share the
+// waits, so one survives the machine changing owner, and only a machine
+// that goes away (forgotten) fails it. Before, a wait stayed pending until
+// its 60 s cap when its runner was stopped or its machine was promoted.
+describe("a wait for a machine's route when the machine changes owner", () => {
+	beforeEach(async () => {
+		vi.clearAllMocks();
+		sharedWaiters = createConnectionWaiters();
+		const { getSessions, getNotifications } = await import("./api");
+		vi.mocked(getSessions).mockResolvedValue({ projects: [], sessions: [], orchestrators: [], orchestratorId: null, stats: {} });
+		vi.mocked(getNotifications).mockResolvedValue({ notifications: [], unreadCount: 0, nextCursor: undefined });
+	});
+	const settledState = (wait: Promise<unknown>) => {
+		const state = { settled: "pending" as "pending" | "resolved" | "rejected", value: undefined as unknown };
+		wait.then((value) => { state.settled = "resolved"; state.value = value; }, (error) => { state.settled = "rejected"; state.value = error; });
+		return state;
+	};
+
+	it("fails a wait at once when its machine is forgotten", async () => {
+		const { connectToHost } = await import("./connectRuntime");
+		vi.mocked(connectToHost).mockImplementation(() => new Promise(() => {}));
+		const renderer = await renderHarness();
+		try {
+			const wait = settledState(current.waitForConnection("b"));
+			await act(async () => {
+				renderer.update(<Harness selectedHostId="a" appActive hosts={[hostA, hostC]} />);
+				await Promise.resolve();
+			});
+			expect(wait.settled).toBe("rejected");
+		} finally { act(() => renderer.unmount()); }
+	});
+
+	it("keeps a wait when its machine becomes the selected one, for the selected machine's check to settle", async () => {
+		const { connectToHost } = await import("./connectRuntime");
+		vi.mocked(connectToHost).mockImplementation(() => new Promise(() => {}));
+		const renderer = await renderHarness();
+		try {
+			const wait = settledState(current.waitForConnection("b"));
+			await act(async () => {
+				renderer.update(<Harness selectedHostId="b" appActive />);
+				await Promise.resolve();
+			});
+			expect(wait.settled).toBe("pending");
+			// The selected machine's check verifies the route.
+			await act(async () => { sharedWaiters.resolve("b", configB); await Promise.resolve(); });
+			expect(wait).toMatchObject({ settled: "resolved", value: configB });
+		} finally { act(() => renderer.unmount()); }
+	});
+
+	it("lets the machine's own runner settle a wait made while it was the selected one", async () => {
+		const { connectToHost } = await import("./connectRuntime");
+		const connected = deferredConnect();
+		vi.mocked(connectToHost).mockImplementation((hostId) => hostId === "a" ? connected.promise : new Promise(() => {}));
+		const renderer = await renderHarness("a");
+		try {
+			// An action on A waits while A is the selected machine.
+			const wait = settledState(sharedWaiters.wait("a", () => new Error("timed out")));
+			// B is promoted; A gets a runner of its own.
+			await act(async () => {
+				renderer.update(<Harness selectedHostId="b" appActive />);
+				await Promise.resolve();
+			});
+			expect(wait.settled).toBe("pending");
+			await act(async () => {
+				connected.resolve({ ok: true, hostId: "a", endpoint: { kind: "lan", host: configA.host, port: 3011, secure: false }, config: configA });
+				for (let i = 0; i < 5; i++) await Promise.resolve();
+			});
+			expect(wait).toMatchObject({ settled: "resolved", value: configA });
+		} finally { act(() => renderer.unmount()); }
+	});
+});
+
+function deferredConnect() {
+	let resolve!: (value: never) => void;
+	const promise = new Promise<never>((done) => { resolve = done; });
+	return { promise, resolve: resolve as (value: unknown) => void };
+}

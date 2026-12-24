@@ -43,7 +43,7 @@ vi.mock("@expo/ui/jetpack-compose/modifiers", () => {
 	};
 });
 
-import { SettingsButtonRow, SettingsChoiceSection, SettingsLinkRow, SettingsPickerRow, SettingsSection, SettingsStatusRow, SettingsToggleRow, SettingsValueRow } from "./SettingsForm.android";
+import { SettingsAccountRow, SettingsButtonRow, SettingsChoiceSection, SettingsLinkRow, SettingsPickerRow, SettingsSection, SettingsStatusRow, SettingsToggleRow, SettingsValueRow } from "./SettingsForm.android";
 import { settingsIcons } from "./SettingsForm.types";
 import { materialDrawableNames } from "./toolbarIcon.types";
 
@@ -87,6 +87,28 @@ describe("the Android settings form", () => {
 		expect(onPress).toHaveBeenCalledOnce();
 		expect(text(slot(item, "HeadlineContent"))).toEqual(["Theme"]);
 		expect(text(slot(item, "SupportingContent"))).toEqual(["Nord"]);
+	});
+
+	// An expired session: the person's own row says so in place of the email
+	// and is the button, its action named at the end.
+	it("makes an account that needs attention the row's own button", () => {
+		const onPress = vi.fn();
+		const item = render(<SettingsAccountRow name="Prasad Ware" email="me@example.com" avatar={createElement("Avatar")} status={{ label: "Session expired", tone: "bad" }} action="Sign in" onPress={onPress} />).findByType("ListItem" as never);
+		(find(item, "clickable")!.args[0] as () => void)();
+		expect(onPress).toHaveBeenCalledOnce();
+		expect(text(slot(item, "SupportingContent"))).toEqual(["Session expired"]);
+		expect(slot(item, "SupportingContent").findByType("Text" as never).props.color).toBe("#red");
+		expect(text(slot(item, "TrailingContent"))).toEqual(["Sign in"]);
+		expect(slot(item, "TrailingContent").findByType("Text" as never).props.color).toBe("#accent");
+	});
+
+	it("keeps a signed-in account a plain row, and holds a working one", () => {
+		const plain = render(<SettingsAccountRow name="Prasad Ware" email="me@example.com" avatar={createElement("Avatar")} />).findByType("ListItem" as never);
+		expect(find(plain, "clickable")).toBeUndefined();
+		expect(text(slot(plain, "SupportingContent"))).toEqual(["me@example.com"]);
+		const working = render(<SettingsAccountRow name="Prasad Ware" avatar={createElement("Avatar")} action="Sign in" onPress={vi.fn()} loading />).findByType("ListItem" as never);
+		expect(find(working, "clickable")).toBeUndefined();
+		expect(slot(working, "TrailingContent").findAllByType("CircularProgressIndicator" as never)).toHaveLength(1);
 	});
 
 	it("leaves a value row untappable, its value in its tone", () => {
@@ -183,6 +205,14 @@ describe("the Android settings form", () => {
 		expect(slot(rows[0], "TrailingContent").findAllByType("Swatch" as never)).toHaveLength(1);
 		(find(rows[1], "selectable")!.args[1] as () => void)();
 		expect(onValueChange).toHaveBeenCalledWith("ayu");
+	});
+
+	it("heads a choice section with its title, above the radio rows", () => {
+		const root = render(
+			<SettingsChoiceSection label="Who can open it" title="Who can open it" options={[{ value: "a", label: "A" }]} selectedValue="a" onValueChange={vi.fn()} />,
+		);
+		const texts = root.findAllByType("Text" as never).map((node) => node.props.children);
+		expect(texts[0]).toBe("Who can open it");
 	});
 });
 
