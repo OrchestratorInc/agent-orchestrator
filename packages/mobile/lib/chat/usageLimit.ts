@@ -54,6 +54,16 @@ export function usageLimitNoticeView(limit: ConversationUsageLimit, now: number)
 	return { ready, scheduled, showResume, showAutoResume, status };
 }
 
+/** Why a new orchestrator's greeting waits at a usage limit, and until when, in plain words. */
+export function greetingLimitCopy(limit: ConversationUsageLimit, now: number): string {
+	const resetAt = usageLimitResetAt(limit);
+	const reached = "I can't start yet: this agent account has reached its usage limit.";
+	if (limit.autoResume) return resetAt !== undefined && now < resetAt ? `${reached} I'll start on my own ${resetTimeCopy(resetAt, now)}, so come back then.` : `${reached} I'll start on my own as soon as it resets.`;
+	if (resetAt === undefined) return `${reached} Come back later, once it resets.`;
+	if (now < resetAt) return `${reached} It resets ${resetTimeCopy(resetAt, now)}, so come back then.`;
+	return "This agent account reached its usage limit before I could start. It has reset now: send me a message to begin.";
+}
+
 /** "at 10:29 PM" today, "Tue at 10:29 PM" on another day. */
 export function resetTimeCopy(at: number, now: number): string {
 	const date = new Date(at);

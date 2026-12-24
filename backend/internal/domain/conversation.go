@@ -777,6 +777,7 @@ type RetryPrompt struct {
 	Origin              MessageOrigin
 	AuthoredByUser      bool
 	DeliveryContentJSON string
+	ClientMessageID     string
 	ActiveLineage       bool
 }
 

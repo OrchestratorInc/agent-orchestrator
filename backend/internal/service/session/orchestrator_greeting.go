@@ -16,7 +16,7 @@ import (
 // OrchestratorGreetingMessagePrefix starts the client message id of the note
 // that asks a new orchestrator for its first message. The chat hides the note,
 // so the orchestrator's own greeting is the first thing the user sees.
-const OrchestratorGreetingMessagePrefix = "orchestrator-greeting:"
+const OrchestratorGreetingMessagePrefix = orchestratorv2.GreetingMessagePrefix
 
 // orchestratorGreetingBudget bounds the background send of the greeting note:
 // it waits for the new session's agent to come up.

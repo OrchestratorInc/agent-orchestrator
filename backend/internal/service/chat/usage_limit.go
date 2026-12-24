@@ -13,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // ErrUsageLimitAutoResumeInvalid rejects a source that cannot safely resume.
@@ -338,14 +339,11 @@ func (s *Service) resolveTurnUsageLimitReset(ctx context.Context, source domain.
 	return nil
 }
 
-func (s *Service) backfillUsageLimitReset(ctx context.Context, conversationID, providerTurnID string) {
+// settleUsageLimitedTurn reads a reset the refusal did not give, then arms an
+// orchestrator's greeting to run once on its own at that reset, so its chat
+// still opens with its hello.
+func (s *Service) settleUsageLimitedTurn(ctx context.Context, conversationID, providerTurnID string) {
 	if providerTurnID == "" {
-		return
-	}
-	s.mu.RLock()
-	hasAccounts := s.usageLimitAccounts != nil
-	s.mu.RUnlock()
-	if !hasAccounts {
 		return
 	}
 	reader, ok := s.store.(interface {
@@ -355,10 +353,22 @@ func (s *Service) backfillUsageLimitReset(ctx context.Context, conversationID, p
 		return
 	}
 	turn, err := reader.TurnByProviderID(ctx, conversationID, providerTurnID)
-	if err != nil || turn.UsageLimit == nil || turn.UsageLimit.ResetsAt != nil {
+	if err != nil || turn.UsageLimit == nil {
 		return
 	}
-	_ = s.resolveTurnUsageLimitReset(ctx, turn)
+	s.mu.RLock()
+	hasAccounts := s.usageLimitAccounts != nil
+	s.mu.RUnlock()
+	if turn.UsageLimit.ResetsAt == nil && hasAccounts {
+		_ = s.resolveTurnUsageLimitReset(ctx, turn)
+	}
+	prompt, err := s.store.RetryPrompt(ctx, conversationID, turn.ID)
+	if err != nil || !strings.HasPrefix(prompt.ClientMessageID, orchestratorv2.GreetingMessagePrefix) {
+		return
+	}
+	if err := s.SetTurnAutoResume(ctx, turn.HandledBySessionID, turn.ID, true); err != nil && !errors.Is(err, ErrUsageLimitResetUnknown) {
+		s.log.Warn("chat: arm orchestrator greeting at usage limit reset", "turnID", turn.ID, "error", err)
+	}
 }
 
 func validateUsageLimitSource(ctx context.Context, turns Store, store usageLimitStore, source domain.ConversationTurn, sessionID domain.SessionID) error {

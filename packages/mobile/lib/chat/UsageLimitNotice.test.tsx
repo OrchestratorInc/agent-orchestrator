@@ -87,6 +87,16 @@ describe("UsageLimitNotice", () => {
 		expect(value.setAutoResume).toHaveBeenCalledWith("t1", true);
 	});
 
+	it("opens a new orchestrator's chat with its hello and when it starts, in plain words", () => {
+		const hello = "Hi, I'm QA Engineer. I will keep a watch on your PRs and let you know of any updates.";
+		const root = render(<UsageLimitNotice turn={turn({ autoResume: true, resetsAt: RESET })} greeting={{ hello }} />);
+		const shown = texts(root);
+		expect(shown[0]).toBe(hello);
+		expect(shown.some((text) => /^I can't start yet: this agent account has reached its usage limit\. I'll start on my own at .+, so come back then\.$/.test(text))).toBe(true);
+		expect(shown).not.toContain("You've hit your usage limit.");
+		expect(buttons(root)).toEqual(["Cancel auto-resume"]);
+	});
+
 	it("offers cancelling while armed", async () => {
 		const value = recovery();
 		const root = render(<UsageLimitNotice turn={turn({ autoResume: true, resetsAt: RESET })} />, value);

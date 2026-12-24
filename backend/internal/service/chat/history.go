@@ -457,7 +457,7 @@ func (s *Service) EditMessage(
 	replacement.workspaceDir = source.workspaceDir
 	replacement.turnsDispatched = source.turnsDispatched
 	replacement.telemetry = source.telemetry
-	replacement.onUsageLimitResetMissing = source.onUsageLimitResetMissing
+	replacement.onUsageLimited = source.onUsageLimited
 	replacement.onTurnFinished = source.onTurnFinished
 	replacement.onChatDelta = func(delta domain.ChatDeltaEvent) { s.notifyChatDelta(replacement, delta) }
 	replacement.onUrgentWrite = s.notifyUrgentWrite
@@ -991,7 +991,7 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 	replacement.workspaceDir = source.workspaceDir
 	replacement.turnsDispatched = source.turnsDispatched
 	replacement.telemetry = source.telemetry
-	replacement.onUsageLimitResetMissing = source.onUsageLimitResetMissing
+	replacement.onUsageLimited = source.onUsageLimited
 	replacement.onTurnFinished = source.onTurnFinished
 	replacement.onChatDelta = func(delta domain.ChatDeltaEvent) { s.notifyChatDelta(replacement, delta) }
 	replacement.onUrgentWrite = s.notifyUrgentWrite
@@ -1123,7 +1123,7 @@ func (s *Service) restoreClosedSourceController(
 	replacement.workspaceDir = source.workspaceDir
 	replacement.turnsDispatched = source.turnsDispatched
 	replacement.telemetry = source.telemetry
-	replacement.onUsageLimitResetMissing = source.onUsageLimitResetMissing
+	replacement.onUsageLimited = source.onUsageLimited
 	replacement.onTurnFinished = source.onTurnFinished
 	replacement.onChatDelta = func(delta domain.ChatDeltaEvent) { s.notifyChatDelta(replacement, delta) }
 	replacement.onUrgentWrite = s.notifyUrgentWrite

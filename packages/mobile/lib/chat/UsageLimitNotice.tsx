@@ -7,7 +7,7 @@ import { useTheme, useThemedStyles } from "../ThemeProvider";
 import type { Theme } from "../theme";
 import { Button } from "../ui";
 import type { ConversationTurn } from "./types";
-import { accountHandoffCopy, usageLimitNoticeView, usageLimitResetAt, type AccountHandoffNote } from "./usageLimit";
+import { accountHandoffCopy, greetingLimitCopy, usageLimitNoticeView, usageLimitResetAt, type AccountHandoffNote } from "./usageLimit";
 
 /** What the timeline needs from its screen to recover a usage-limited turn. */
 export type TurnRecovery = {
@@ -46,7 +46,11 @@ function useNowUntil(deadline: number | undefined): number {
  * auto-resume at the reset, which the daemon carries out whether or not the
  * phone is open, or Resume when the reset time is unknown.
  */
-export function UsageLimitNotice({ turn }: { turn: ConversationTurn & { usageLimit: NonNullable<ConversationTurn["usageLimit"]> } }) {
+export function UsageLimitNotice({ turn, greeting }: {
+	turn: ConversationTurn & { usageLimit: NonNullable<ConversationTurn["usageLimit"]> };
+	/** A new orchestrator's greeting that could not run: its hello, then why it waits, in place of the provider's words. */
+	greeting?: { hello?: string };
+}) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const recovery = useTurnRecovery();
@@ -66,13 +70,14 @@ export function UsageLimitNotice({ turn }: { turn: ConversationTurn & { usageLim
 			.finally(() => setPending(undefined));
 	};
 
-	return (
+	const notice = (
 		<View testID="usage-limit-notice" style={styles.notice}>
 			<Feather name="clock" size={iconSize.sm} color={t.amber} style={styles.icon} />
 			<View style={styles.body}>
 				<Text style={styles.title}>Usage limit reached</Text>
-				{turn.errorMessage ? <Text selectable style={styles.detail}>{turn.errorMessage}</Text> : null}
-				{actionable && view.status ? <Text accessibilityRole="text" style={styles.status}>{view.status}</Text> : null}
+				{greeting ? <Text selectable style={styles.detail}>{greetingLimitCopy(turn.usageLimit, now)}</Text>
+					: turn.errorMessage ? <Text selectable style={styles.detail}>{turn.errorMessage}</Text> : null}
+				{actionable && view.status && !greeting ? <Text accessibilityRole="text" style={styles.status}>{view.status}</Text> : null}
 				{actionable && recovery && (view.showResume || view.showAutoResume) ? (
 					<View style={styles.actions}>
 						{view.showResume ? (
@@ -98,6 +103,13 @@ export function UsageLimitNotice({ turn }: { turn: ConversationTurn & { usageLim
 				) : null}
 				{shownError ? <Text accessibilityRole="alert" style={styles.error}>{shownError}</Text> : null}
 			</View>
+		</View>
+	);
+	if (!greeting?.hello) return notice;
+	return (
+		<View testID="orchestrator-greeting-fallback">
+			<Text selectable style={styles.hello}>{greeting.hello}</Text>
+			{notice}
 		</View>
 	);
 }
@@ -126,6 +138,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	notice: { ...card, flexDirection: "row", alignItems: "flex-start", gap: space.sm, borderColor: t.borderDefault, backgroundColor: t.bgSurface, padding: space.md },
 	handoff: { ...card, marginVertical: space.xs, flexDirection: "row", alignItems: "flex-start", gap: space.sm, borderColor: t.borderDefault, backgroundColor: t.bgSurface, padding: space.sm },
 	icon: { marginTop: space.hair },
+	hello: { fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight, marginBottom: space.sm },
 	body: { flex: 1, minWidth: 0, gap: space.xxs },
 	title: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
 	detail: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },

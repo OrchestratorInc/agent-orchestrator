@@ -1262,3 +1262,70 @@ func TestUsageLimitContinueRestoresTheOverflowFileItQuotes(t *testing.T) {
 		t.Fatalf("continue = %q, want it to quote a pointer whose file holds the event", sent)
 	}
 }
+
+func TestUsageLimitLeavesAnotherEventForTheUserToArm(t *testing.T) {
+	h := newHarness(t)
+	event := failUsageLimitedNote(t, h, "CI is failing on PR 12", uuid.NewString())
+	waitForAutoResume(t, h, event.ID, false)
+}
+
+func TestUsageLimitResendsAnOrchestratorGreetingOnceAtTheReset(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	const note = "The user just made you in Orchestrator and opened your chat."
+	greeting := failUsageLimitedNote(t, h, note, "orchestrator-greeting:project-1")
+	waitForAutoResume(t, h, greeting.ID, true)
+	if err := h.svc.ResumeUsageLimitedTurns(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.conv.sentMessages()) != 1 {
+		t.Fatal("the greeting ran again before the reset")
+	}
+	h.advance(time.Minute)
+	for range 2 {
+		if err := h.svc.ResumeUsageLimitedTurns(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sent := h.conv.sentMessages()
+	if len(sent) != 2 {
+		t.Fatalf("provider received %d messages, want the greeting once more", len(sent))
+	}
+	if sent[1].Text != note || sent[1].Continuation || !strings.HasPrefix(sent[1].ClientMessageID, "orchestrator-greeting:project-1:") {
+		t.Fatalf("resent = %+v, want the hidden greeting note as it was", sent[1])
+	}
+}
+
+func failUsageLimitedNote(t *testing.T, h *harness, text, clientMessageID string) domain.ConversationTurn {
+	t.Helper()
+	turn, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{
+		Text: text, ClientMessageID: clientMessageID, Origin: domain.MessageOriginAutomation,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID,
+		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
+	failed, _ := turnByID(failedTurnSnapshot(t, h, turn.ID), turn.ID)
+	return failed
+}
+
+func waitForAutoResume(t *testing.T, h *harness, turnID string, armed bool) {
+	t.Helper()
+	settled := time.Now().Add(300 * time.Millisecond)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		turn, err := h.st.TurnByID(context.Background(), turnID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := turn.UsageLimit != nil && turn.UsageLimit.AutoResume
+		if armed && got || !armed && !got && time.Now().After(settled) {
+			return
+		}
+		if got != armed && (!armed || time.Now().After(deadline)) {
+			t.Fatalf("turn %s auto-resume = %v, want %v", turnID, got, armed)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

@@ -207,7 +207,7 @@ import {
 import { BotMessageAction, BotReactions, botReactionOf, botTranscript, reactionKey, readRemovedReactions, type BotReaction, REACTION_PREFIX, REPLY_PREFIX, type BotMessageTarget } from "./BotMessageActions";
 import { useFirstNewMessageId } from "./chatReadThrough";
 import { TimelineStartTime, timeStampedMessageIds } from "./chatTimeStamps";
-import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
+import { GreetingFallbackContext, isOrchestratorGreetingNote, orchestratorFallbackGreeting } from "./orchestratorGreeting";
 import { chatFailureReason } from "../../lib/chat-failure-reason";
 import {
 	type BackgroundTally,
@@ -284,7 +284,7 @@ import { ImportedAgentBlocked, McpServerBanner, ReauthBanner, ThreadStateBanner,
 import { HostAwayBanner } from "../HostOfflineStatus";
 import type { AgentBlock } from "../../lib/session-import";
 import type { OutgoingAttachment } from "../../lib/attachment-uploads";
-import { UsageLimitNotice } from "./UsageLimitNotice";
+import { OrchestratorGreetingFallback, UsageLimitNotice } from "./UsageLimitNotice";
 import { UsageLimitSwitchHint } from "./UsageLimitSwitchHint";
 import {
 	ArtifactNotesCards,
@@ -1266,7 +1266,10 @@ function ChatWorkspaceContent({
 	const latestSettledTurn = snapshot.turns.findLast((entry) =>
 		!entry.rolledBack && entry.state !== "queued" && entry.state !== "cancelled",
 	);
-	const retryableTurns = useMemo(() => retryableFailedTurns(snapshot, retrySourceTurnIds(snapshot)), [snapshot]);
+	const retrySources = useMemo(() => retrySourceTurnIds(snapshot), [snapshot]);
+	const retryableTurns = useMemo(() => retryableFailedTurns(snapshot, retrySources), [snapshot, retrySources]);
+	const canSwitchAgent = Boolean(agentSwitch && !agentSwitch.disabled);
+	const greetingFallback = useMemo(() => ({ resent: retrySources, canSwitchAgent }), [retrySources, canSwitchAgent]);
 	// Only the session's own chat takes notes: a reviewer's chat shares its session id.
 	const notesHere = primarySessionSurface;
 	const sessionNotes = useSessionArtifactNotes(snapshot.sessionId, activeRemoteHostId);
@@ -3197,6 +3200,7 @@ function ChatWorkspaceContent({
 
 								{conversationEmpty ? <ForkTextCopyNotice /> : null}
 								<BotQuestion.Provider value={botQuestion}>
+								<GreetingFallbackContext.Provider value={greetingFallback}>
 								<Timeline
 									shownAt={panelShownAt}
 									timelineStart={timelineStart}
@@ -3272,6 +3276,7 @@ function ChatWorkspaceContent({
 									pendingTurnLabel={session?.cloud ? t(session.runtimeConnected ? "chat.startup.settingUpProject" : "chat.startup.startingSession") : undefined}
 									arriving={arrivingInChat}
 								/>
+								</GreetingFallbackContext.Provider>
 								</BotQuestion.Provider>
 							</ChatReviewerProvider>
 							</ChatTokenSkills.Provider>
@@ -8211,6 +8216,13 @@ const TurnGroup = memo(function TurnGroup({
 		lastCompaction?.status === "cancelled" &&
 		group.items.every((item) => (item.kind === "activity" && isCompaction(item)) || (item.kind === "message" && item.role === "user"));
 	const compactionToldOutcome = compactionToldFailure || compactionToldStop;
+	// A new orchestrator's greeting that could not run still says hello, with why it waits;
+	// once it is sent again, its next attempt speaks for it.
+	const greetingFallback = useContext(GreetingFallbackContext);
+	const greetingNote = group.items[0]?.kind === "message" && isOrchestratorGreetingNote(group.items[0]) ? group.items[0] : undefined;
+	const unansweredGreeting = Boolean(greetingNote && !lastAssistantId && (group.outcome?.state === "failed" || group.outcome?.state === "not_run"));
+	const greetingResent = unansweredGreeting && Boolean(group.turnId && greetingFallback.resent.has(group.turnId));
+	const greetingWaits = unansweredGreeting && !greetingResent;
 	const endsWithOutcome = Boolean(group.outcome && group.outcome.state !== "completed" && !group.accountSwitched && !compactionToldOutcome);
 	// Only the failure is told once: the turn can still be retried.
 	const compactionRetry = compactionToldFailure ? retry : undefined;
@@ -8655,7 +8667,15 @@ const TurnGroup = memo(function TurnGroup({
 					rollbackDisabled={rollbackDisabled}
 				/>
 			) : null}
-			{group.outcome && group.outcome.state !== "completed" && !group.accountSwitched && !loginNoteMessageId && !compactionToldOutcome ? (
+			{greetingWaits && greetingNote?.kind === "message" ? (
+				<OrchestratorGreetingFallback
+					hello={orchestratorFallbackGreeting(greetingNote.text)}
+					usageLimit={group.outcome?.usageLimit}
+					canSwitchAgent={greetingFallback.canSwitchAgent}
+				/>
+			) : null}
+			{group.outcome && group.outcome.state !== "completed" && !group.accountSwitched && !loginNoteMessageId && !compactionToldOutcome &&
+				!greetingResent && !(greetingWaits && group.outcome.usageLimit) ? (
 				<TurnOutcome
 					state={group.outcome.state}
 					sessionEnded={group.outcome.sessionEnded}

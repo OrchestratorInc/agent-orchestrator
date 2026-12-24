@@ -5,6 +5,14 @@ import (
 	"strings"
 )
 
+// GreetingMessagePrefix starts the client message id of the hidden note that asks an orchestrator for its first message.
+// Every app hides the note by it.
+const GreetingMessagePrefix = "orchestrator-greeting:"
+
+// GreetingFallbackLead starts the note's last line; the rest of the line is the hello the app shows while the
+// orchestrator cannot reply, for example at its agent account's usage limit.
+const GreetingFallbackLead = "If you cannot reply yet, Orchestrator shows the user this hello for you: "
+
 // GreetingInput is what a new orchestrator knows about itself when it opens its chat.
 type GreetingInput struct {
 	Name      string
@@ -50,6 +58,7 @@ func Greeting(in GreetingInput) string {
 			"Start right away: do the check your rules describe for each morning, now, and follow them, including when they say to ask the user first. " +
 			"Tell the user only what you found and what you started, in plain words.\n\n")
 		b.WriteString("Keep it brief and friendly.")
+		writeFallback(&b, in, name, objective)
 		return b.String()
 	}
 	if objective != "" {
@@ -60,7 +69,24 @@ func Greeting(in GreetingInput) string {
 	b.WriteString("5. If you have no question tool, or it is unavailable or fails, end your message with the options as a short numbered list instead. " +
 		"Never ask the user to pick, or say you are waiting for their pick, unless the options are shown in your question or your list.\n\n")
 	b.WriteString("Keep it brief and friendly. Do not start any work, spawn workers or change files until the user answers.")
+	writeFallback(&b, in, name, objective)
 	return b.String()
+}
+
+// fallbackGreeting is the hello an orchestrator's chat shows, without a model, while its greeting turn cannot run.
+func fallbackGreeting(in GreetingInput, name, objective string) string {
+	text := fmt.Sprintf("Hi, I'm %s.", strings.Join(strings.Fields(name), " "))
+	if objective != "" {
+		text += " My objective: " + strings.TrimRight(strings.Join(strings.Fields(objective), " "), ".") + "."
+	}
+	if in.Ready && in.Watching && objective != "" {
+		text += " " + PRWatchGreeting
+	}
+	return text
+}
+
+func writeFallback(b *strings.Builder, in GreetingInput, name, objective string) {
+	b.WriteString("\n\n" + GreetingFallbackLead + fallbackGreeting(in, name, objective))
 }
 
 // StartupSummary has a returning orchestrator tell the user what they will get from it, after reading its schedule and
