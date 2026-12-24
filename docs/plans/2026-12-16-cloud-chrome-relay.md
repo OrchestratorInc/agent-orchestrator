@@ -32,13 +32,14 @@ cloud session: ao browser click @e3
   the commands of sessions owned by the accounts that list it.
 - Each cloud session runs as local browser session `cloud:<id>`: Chrome asks
   the user to allow it on its first command, it stays in its own tab group,
-  and site policy applies. Like local Chrome mode since #11025, actions are
-  not held for per-action approval; the consent prompt and the extension's
-  stop button are the user's controls.
+  and site policy applies. A user who already chose "allow every session" is
+  not asked again: that approval covers cloud sessions too. Like
+  local Chrome mode since #11025, actions are not held for per-action approval;
+  the consent prompt and the extension's stop button are the user's controls.
 - Refused through the relay: `target`, `profile`, `fill-secret`, `login`,
   `devtools-open`, `devtools-close`. Saved credentials never leave the machine.
-- One audit log line per relayed command, refused ones too, never its arguments. At most 16
-  commands run at once; more are refused, not queued.
+- One audit log line per relayed command, refused ones too, never its
+  arguments. At most 16 commands run at once; more are refused, not queued.
 - `end-session` is ordered against the session's own commands: from then on
   the session takes no new commands, its running ones are cancelled, and its
   tab group closes once each of them has settled (`Broker.ExecuteSettled`):
