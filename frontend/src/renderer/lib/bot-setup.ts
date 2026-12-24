@@ -19,6 +19,10 @@ export type BotSetupReposAnswer = BotSetupLater | { names: string[]; paths?: str
 export type BotSetupRecord = {
 	repos?: BotSetupReposAnswer;
 	done?: boolean;
+	/** Its repos were asked in the New orchestrator pop-up: the chat opens on a plain hello, with no record of the answer. */
+	page?: boolean;
+	/** Just made in that pop-up: a loader covers its chat until there is something to read. */
+	starting?: boolean;
 };
 
 export function isLater(answer: object | undefined): answer is BotSetupLater {

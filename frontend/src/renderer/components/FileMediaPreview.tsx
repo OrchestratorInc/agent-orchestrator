@@ -8,8 +8,10 @@ import { useArtifactZoomTarget } from "../lib/artifact-zoom";
 import { mediaCrossOrigin, type FileMediaKind } from "../lib/file-media";
 import { mediaPlaybackKey, rememberMediaSource } from "../lib/media-playback";
 import { cn } from "../lib/utils";
+import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { ArtifactVideoPlayer } from "./artifact-comments/ArtifactCommentsMedia";
 import { LocalArtifactMediaComments, LocalMediaCommentsContext } from "./artifact-comments/LocalArtifactMediaComments";
+import { MediaContextMenu } from "./MediaContextMenu";
 import { PdfPreview } from "./PdfPreview";
 import { VideoPlayer } from "./VideoPlayer";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
@@ -46,9 +48,14 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 	const crossOrigin = src === undefined || (source.kind === "artifact" && source.cloud) ? undefined : mediaCrossOrigin(src);
 	// An artifact's current image or video: its comment workspace shows this same file, where it was.
 	const positionKey = source.kind === "artifact" && source.savedVersion === undefined ? mediaPlaybackKey(sessionId, path, hostId) : undefined;
-	// The comment view's image stays fitted, so its pins line up; it is no zoom target.
-	const takesComments = Boolean(commentQueue && positionKey && (kind === "image" || kind === "video"));
-	// An image in the artifact viewer zooms; a PDF hooks the same zoom into its own scale.
+	const commentKey = commentQueue?.key;
+	const picking = useArtifactCommentsStore((state) => Boolean(commentKey && state.pickingFor === commentKey));
+	const hasMediaComments = Boolean(commentQueue?.comments.some((comment) => comment.place.kind === "media"));
+	const [draftOpen, setDraftOpen] = useState(false);
+	useEffect(() => {
+		setDraftOpen(false);
+	}, [src]);
+	const takesComments = Boolean(commentQueue && positionKey && (kind === "video" || (kind === "image" && (picking || hasMediaComments || draftOpen))));
 	const imageZoom = useArtifactZoomTarget(kind === "image" && !takesComments);
 	const usable = src !== undefined && failedSrc !== src;
 	useEffect(() => {
@@ -78,20 +85,26 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 		return (
 			// A video's player keeps its own inset, so the line above its controls runs edge to edge.
 			<div className={cn("grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden", kind !== "video" && "p-3")}>
-				<LocalArtifactMediaComments active={active} crossOrigin={crossOrigin} key={src} kind={kind} onError={onError} positionKey={positionKey} queue={commentQueue} src={src} title={path} />
+				<LocalArtifactMediaComments active={active} crossOrigin={crossOrigin} key={src} kind={kind} onDraftOpenChange={setDraftOpen} onError={onError} onStale={refreshLink} positionKey={positionKey} queue={commentQueue} src={src} title={path} />
 			</div>
 		);
 	}
 	return (
 		<div className={cn("grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] place-items-center overflow-hidden", !(kind === "video" && source.kind === "artifact") && "p-3")}>
 			{kind === "image" && imageZoom.controller ? (
-				<ZoomableImage controller={imageZoom.controller} crossOrigin={crossOrigin} alt={path} aria-label={path} key={src} onError={onError} src={src} />
+				<MediaContextMenu cors={crossOrigin !== undefined} kind="image" label={path} onStale={refreshLink} src={src}>
+					<div className="size-full min-h-0 min-w-0">
+						<ZoomableImage controller={imageZoom.controller} crossOrigin={crossOrigin} alt={path} aria-label={path} key={src} onError={onError} src={src} />
+					</div>
+				</MediaContextMenu>
 			) : kind === "image" ? (
-				<img crossOrigin={crossOrigin} alt={path} aria-label={path} className="size-full min-h-0 min-w-0 object-contain" key={src} onError={onError} src={src} />
+				<MediaContextMenu cors={crossOrigin !== undefined} kind="image" label={path} onStale={refreshLink} src={src}>
+					<img crossOrigin={crossOrigin} alt={path} aria-label={path} className="size-full min-h-0 min-w-0 object-contain" key={src} onError={onError} src={src} />
+				</MediaContextMenu>
 			) : kind === "video" && source.kind === "artifact" ? (
 				// The artifact viewer's player is the comment workspace's, so opening comments keeps it.
 				<div className="size-full min-h-0 min-w-0">
-					<ArtifactVideoPlayer active={active} crossOrigin={crossOrigin} key={src} onError={onError} positionKey={positionKey} src={src} title={path} />
+					<ArtifactVideoPlayer active={active} crossOrigin={crossOrigin} key={src} onError={onError} onStale={refreshLink} positionKey={positionKey} src={src} title={path} />
 				</div>
 			) : kind === "video" ? (
 				// A workspace or snapshot file comes from this machine or the daemon: load it whole, so it plays and seeks without waiting.

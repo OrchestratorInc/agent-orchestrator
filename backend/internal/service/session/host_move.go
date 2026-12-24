@@ -173,7 +173,7 @@ func (s *Service) CancelHostMove(ctx context.Context, id domain.SessionID) error
 	run.mu.Lock()
 	run.pendingHost = hostcall.Host{}
 	run.mu.Unlock()
-	if _, err := s.ResumeAgent(ctx, id); err != nil && apiCode(err) != "AGENT_NOT_EXITED" {
+	if _, err := s.ResumeAgentQuietly(ctx, id); err != nil && apiCode(err) != "AGENT_NOT_EXITED" {
 		return err
 	}
 	return nil
@@ -222,7 +222,7 @@ type moveSource interface {
 	PrepareTransfer(ctx context.Context, id domain.SessionID, transferID, sourceLabel string, dest domain.SessionTransferDestination, stopTurn bool) (domain.SessionTransfer, error)
 	TransferArchivePath(id domain.SessionID, transferID string) (string, error)
 	CancelTransfer(ctx context.Context, id domain.SessionID, transferID string) error
-	ResumeAgent(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, error)
+	ResumeAgentQuietly(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, error)
 	CommitTransfer(ctx context.Context, id domain.SessionID, transferID string, dest domain.SessionTransferDestination) (domain.SessionMovedTo, error)
 }
 
@@ -352,7 +352,7 @@ func (m *hostMover) cancelAndResume(ctx context.Context, transferID string, caus
 	if err := m.s.CancelTransfer(ctx, m.id, transferID); err != nil {
 		return apierr.Unavailable("RECEIVE_UNCONFIRMED", err.Error())
 	}
-	_, err := m.s.ResumeAgent(ctx, m.id)
+	_, err := m.s.ResumeAgentQuietly(ctx, m.id)
 	running := err == nil || apiCode(err) == "AGENT_NOT_EXITED"
 	m.run.set(func(st *HostMoveStatus) { st.SourceRunning = running })
 	return cause

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { noPRDetails } from "../lib/pr-display";
@@ -32,10 +33,10 @@ const session = (cloud: WorkspaceSession["cloud"]) => ({
 	status: "pr_open", updatedAt: "2026-12-01T00:00:00Z", prs: [{ url, number: 7, state: "open" }], cloud,
 }) as unknown as WorkspaceSession;
 
-function renderTab(cloud: WorkspaceSession["cloud"]) {
+function renderTab(cloud: WorkspaceSession["cloud"], onViewInDiff?: (target: { line?: number; path: string }) => void) {
 	render(
 		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-			<TooltipProvider><PRTabPane session={session(cloud)} url={url} /></TooltipProvider>
+			<TooltipProvider><PRTabPane onViewInDiff={onViewInDiff} session={session(cloud)} url={url} /></TooltipProvider>
 		</QueryClientProvider>,
 	);
 	return within(screen.getByTestId("pr-tab-pane"));
@@ -84,5 +85,24 @@ describe("PRTabPane for an AO Cloud PR", () => {
 		const pane = renderTab({ orgId: "org-1" } as WorkspaceSession["cloud"]);
 		await waitFor(() => expect(pane.queryByRole("button", { name: /Squash and merge/ })).not.toBeInTheDocument());
 		expect(pane.getByRole("link", { name: "Merge PR #7 on GitHub" })).toBeInTheDocument();
+	});
+
+	// A clean Cloud worktree has no diff of its own: a thread opens on the PR's.
+	it("opens a thread's file on the PR's diff", async () => {
+		cloudCp.getPullRequestDetails.mockResolvedValue({
+			description: "Clamps the menu.", descriptionTruncated: false, labels: [], requestedReviewers: [], commits: [], commitCount: 1, conversation: [], checks: [],
+			threads: [{ id: "t-1", path: "src/menu.tsx", line: 12, resolved: false, outdated: false, comments: [{ id: "c-1", author: "grace", body: "Clamp on resize?", createdAt: "2026-12-01T00:00:00Z", url: `${url}#discussion_r1` }] }],
+			detailsObservedAt: "2026-12-01T00:00:01Z",
+		});
+		const onViewInDiff = vi.fn();
+		const pane = renderTab({ orgId: "org-1" } as WorkspaceSession["cloud"], onViewInDiff);
+		await userEvent.click(pane.getByRole("tab", { name: /Comments/ }));
+		const thread = await pane.findByRole("article", { name: "src/menu.tsx:12" });
+		await userEvent.click(within(thread).getByRole("button", { name: "Actions for src/menu.tsx:12" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "View in diff" }));
+		expect(onViewInDiff).toHaveBeenCalledWith(expect.objectContaining({
+			path: "src/menu.tsx", line: 12,
+			source: expect.objectContaining({ kind: "snapshot", view: { prNumber: 7, sourceUrl: url, expectedTipSha: "abc" } }),
+		}));
 	});
 });

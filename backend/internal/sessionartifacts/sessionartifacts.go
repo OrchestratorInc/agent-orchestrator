@@ -7,6 +7,7 @@ package sessionartifacts
 import (
 	"context"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -51,7 +52,13 @@ const MaxVisited = 10000
 // ignored are skipped, as are unreadable entries rather than failing the walk.
 // A cancelled ctx stops the walk and returns its error.
 func List(ctx context.Context, dir string) ([]domain.SessionArtifactFile, error) {
-	return list(ctx, dir, nil, MaxFiles)
+	return list(ctx, dir, nil, MaxFiles, MaxVisited, false)
+}
+
+// ListAll is List without its limits, for a move, which must not leave a file
+// behind unsaid: an entry it cannot read is listed too, with its path alone.
+func ListAll(ctx context.Context, dir string) ([]domain.SessionArtifactFile, error) {
+	return list(ctx, dir, nil, math.MaxInt, math.MaxInt, true)
 }
 
 // errFound stops HasFiles' walk at the first file.
@@ -133,9 +140,10 @@ func HasFiles(ctx context.Context, dir string) (bool, error) {
 	}
 }
 
-// list is List, stopping after maxFiles files, that also records each file's
-// identity in quick, when quick is not nil.
-func list(ctx context.Context, dir string, quick map[string]domain.FileIdentity, maxFiles int) ([]domain.SessionArtifactFile, error) {
+// list is List, stopping after maxFiles files or maxVisited entries, that also
+// records each file's identity in quick, when quick is not nil. unreadable
+// lists an entry that cannot be read by its path instead of skipping it.
+func list(ctx context.Context, dir string, quick map[string]domain.FileIdentity, maxFiles, maxVisited int, unreadable bool) ([]domain.SessionArtifactFile, error) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		return nil, nil
@@ -146,6 +154,13 @@ func list(ctx context.Context, dir string, quick map[string]domain.FileIdentity,
 	}
 	files := make([]domain.SessionArtifactFile, 0)
 	visited := 0
+	// An entry that vanished during the walk is gone, not unreadable.
+	skipped := func(path string, err error) {
+		rel, relErr := filepath.Rel(root, path)
+		if unreadable && relErr == nil && !errors.Is(err, fs.ErrNotExist) {
+			files = append(files, domain.SessionArtifactFile{Path: filepath.ToSlash(rel)})
+		}
+	}
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -154,13 +169,14 @@ func list(ctx context.Context, dir string, quick map[string]domain.FileIdentity,
 			if path == root {
 				return walkErr
 			}
+			skipped(path, walkErr)
 			if d != nil && d.IsDir() {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		visited++
-		if len(files) >= maxFiles || visited > MaxVisited {
+		if len(files) >= maxFiles || visited > maxVisited {
 			return filepath.SkipAll
 		}
 		if d.Type()&os.ModeSymlink != 0 {
@@ -182,8 +198,12 @@ func list(ctx context.Context, dir string, quick map[string]domain.FileIdentity,
 			return nil
 		}
 		info, err := d.Info()
-		if err != nil || !info.Mode().IsRegular() {
+		if err != nil {
+			skipped(path, err)
 			return nil //nolint:nilerr // an entry that cannot be stat'd is skipped, not fatal
+		}
+		if !info.Mode().IsRegular() {
+			return nil
 		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
@@ -447,7 +467,7 @@ func ListRegistered(ctx context.Context, dir string, registered []string) ([]dom
 }
 
 func listRegistered(ctx context.Context, dir string, registered []string, quick map[string]domain.FileIdentity) ([]domain.SessionArtifactFile, error) {
-	files, err := list(ctx, dir, quick, MaxFiles)
+	files, err := list(ctx, dir, quick, MaxFiles, MaxVisited, false)
 	if err != nil || len(registered) == 0 {
 		return files, err
 	}
@@ -514,7 +534,7 @@ func missedFiles(ctx context.Context, dir, rel string, seen map[string]bool, qui
 	if quick != nil {
 		inner = make(map[string]domain.FileIdentity)
 	}
-	inside, err := list(ctx, full, inner, MaxFiles)
+	inside, err := list(ctx, full, inner, MaxFiles, MaxVisited, false)
 	if err != nil {
 		return nil, err
 	}

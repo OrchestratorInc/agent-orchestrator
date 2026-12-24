@@ -17,7 +17,7 @@ import { useCloudSession } from "../cloud-session";
 import { useCloudSuggestionsStore } from "../cloud-suggestions/store";
 import { nudgesConfig, type NudgesConfig } from "./config";
 import { mayShow, useNudgeLedger } from "./ledger";
-import { nearLimitNudge, paysSelfServe, reengageNudge, tryCloudNudge, upgradeNudge, type Nudge } from "./rules";
+import { nearLimitNudge, paysSelfServe, planPausedNudge, tryCloudNudge, upgradeNudge, type NearLimitNudge, type NearLimitScope, type Nudge } from "./rules";
 import { reportNudgeClicked, reportNudgeDismissed, reportNudgeShown, type NudgeAction, type NudgeSurface } from "./telemetry";
 
 /** An upgrade suggestion dismissed this many times stays quiet until the plan changes. */
@@ -126,6 +126,31 @@ export function useNearLimitNudge(
 	});
 }
 
+/**
+ * The limit-reached nudge for a Cloud session the control plane paused for
+ * its plan's usage window or week (pause, from lib/cloud-plan-pause). Unlike
+ * the near-limit warning it shows whether or not the offering has near-limit
+ * warnings on, since the session is paused either way, and it cannot be
+ * dismissed. offers says whether the plan's offers (Continue on credits,
+ * Upgrade plan) apply: the chat is of the selected org (the billing read here
+ * is that org's) and the org pays for its plan through the app. A guest in a
+ * shared session (the owner's plan) gets none.
+ */
+export function usePlanPausedNudge(
+	surface: NudgeSurface,
+	pause: { scope: NearLimitScope; resetsAt?: string } | undefined,
+	options: { shared?: boolean; orgId?: string } = {},
+): { shown: ShownNudge<NearLimitNudge>; offers: boolean } | null {
+	const { org } = useCloudOrg();
+	const billing = useCloudBilling();
+	if (!pause || options.shared) return null;
+	const sameOrg = options.orgId === undefined || options.orgId === org?.id;
+	const summary = sameOrg ? billing.data : undefined;
+	const nudge = planPausedNudge(pause, summary);
+	const id = `near_limit:${options.orgId ?? billing.orgId ?? ""}:${nudge.key}`;
+	return { shown: shownNudge(nudge, id, surface, undefined), offers: sameOrg && paysSelfServe(summary) };
+}
+
 /** The next plan for the signed-in person whose account keeps reaching its limits (Usage page, Settings > Plans). */
 export function useUpgradeNudge(surface: NudgeSurface): ShownNudge<NonNullable<ReturnType<typeof upgradeNudge>>> | null {
 	const { config, billing } = useNudgesConfig();
@@ -139,21 +164,6 @@ export function useUpgradeNudge(surface: NudgeSurface): ShownNudge<NonNullable<R
 		const never = (entry?.dismissals ?? 0) + 1 >= UPGRADE_NEVER_AFTER;
 		reportNudgeDismissed(shown, surface, never ? "never" : "snooze");
 		useNudgeLedger.getState().dismiss(id, { snoozeDays: config.upgradeSnoozeDays, neverAfter: UPGRADE_NEVER_AFTER });
-	});
-}
-
-/** The reminder on Home for a paying org whose cloud went quiet. */
-export function useReengageNudge(): ShownNudge<NonNullable<ReturnType<typeof reengageNudge>>> | null {
-	const { config, billing } = useNudgesConfig();
-	const tips = useNudgeLedger((state) => state.tipsEnabled);
-	const suggestionOnScreen = useSuggestionOnScreen();
-	const nudge = reengageNudge(billing.data, config);
-	const id = nudge ? `reengage:${billing.orgId}` : "";
-	const entry = useNudgeLedger((state) => (id ? state.entries[id] : undefined));
-	if (!nudge || !config || !tips || suggestionOnScreen || !mayShow(entry)) return null;
-	return shownNudge(nudge, id, "home", (shown) => {
-		reportNudgeDismissed(shown, "home", "snooze");
-		useNudgeLedger.getState().dismiss(id, { snoozeDays: config.reengageSnoozeDays });
 	});
 }
 

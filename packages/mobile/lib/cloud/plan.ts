@@ -1,4 +1,4 @@
-import type { CloudBillingSummary, CloudFreeHour, CloudOffering, CloudPlanLimits } from "./types";
+import type { CloudBillingSummary, CloudCredits, CloudFreeHour, CloudOffering, CloudPlanLimits } from "./types";
 
 // What the phone shows of the organization's AO Cloud plan: the same numbers
 // the desktop's Plans page shows (frontend BillingSection), in the app's own
@@ -31,6 +31,15 @@ export const FREE_HOUR_SHEET_BODY = "Your work is saved and picks up where it le
 export const FREE_HOUR_PAUSED_BODY = `Its work is saved and resumes once you're on a plan. ${PLAN_DESKTOP_NOTE}`;
 /** Settings' plan footer once the hour is used. */
 export const FREE_HOUR_USED_NOTE = `Your work is saved. ${PLAN_DESKTOP_NOTE}`;
+
+// Usage credits follow the same rule: the phone shows the balance and spends
+// it (running past the plan's limits on credits), and never sells credits.
+// Where they run out it says only where credits are managed, with no link.
+
+/** Where credits are bought, said where they run out. */
+export const CREDITS_DESKTOP_NOTE = "Credits are managed in Orchestrator on your desktop.";
+/** The refusal for a session the organization's credits can't pay for (402). */
+export const CREDITS_REQUIRED_CODE = "CREDITS_REQUIRED";
 
 /** How full a meter is: the desktop's thresholds, 80% and the limit. */
 export type PlanSeverity = "normal" | "warn" | "critical";
@@ -141,13 +150,23 @@ export function cloudSessionBilled(provider: string | undefined, offering: Pick<
 	return false;
 }
 
+export type CloudPlanBlock = {
+	reason: "plan" | "freeHourUsed" | "window" | "week";
+	message: string;
+	/** A spent window the organization's credits could run past, once running on credits is turned on. */
+	continueOnCredits?: true;
+};
+
 /**
  * Why a new cloud task can't start, known before it is sent: Free, or a
  * session-hour window spent. Full slots are left to the control plane, which
  * counts them at the moment of the request; a spent window whose reset time
  * has passed is let through, since the numbers it was read with are old.
+ * A spent window is no block while the organization runs on credits past
+ * its plan's limits: the session starts on credits, and the control plane
+ * still refuses one the balance can't pay for (CREDITS_REQUIRED).
  */
-export function cloudPlanBlock(summary: CloudBillingSummary | undefined, now = Date.now(), billed = true): { reason: "plan" | "freeHourUsed" | "window" | "week"; message: string } | undefined {
+export function cloudPlanBlock(summary: CloudBillingSummary | undefined, now = Date.now(), billed = true): CloudPlanBlock | undefined {
 	// A session the plan doesn't pay for (free Coder) isn't the plan's to stop.
 	if (!summary || !billed || !plansApply(summary)) return undefined;
 	if (!summary.entitled && !freeHourRunning(summary)) {
@@ -155,15 +174,109 @@ export function cloudPlanBlock(summary: CloudBillingSummary | undefined, now = D
 			? { reason: "freeHourUsed", message: FREE_HOUR_BLOCK_MESSAGE }
 			: { reason: "plan", message: `Your organization's Free plan doesn't include cloud agents. ${PLAN_DESKTOP_NOTE}` };
 	}
+	const limit = planLimitReached(summary, now);
+	if (!limit || runsOnCredits(summary)) return undefined;
+	const usage = summary.usage!;
+	const base = limit === "window"
+		? withReset(`You've used your plan's ${formatPlanHours(usage.windowLimitMinutes)} session hours for now.`, resetIn(usage.windowResetsAt, now))
+		: withReset(`You've used your plan's ${formatPlanHours(usage.weeklyLimitMinutes)} session hours this week.`, resetOn(usage.weeklyResetsAt, now));
+	if (canContinueOnCredits(summary)) return { reason: limit, message: base, continueOnCredits: true };
+	// Turned on with nothing left to run on: say why credits don't carry it.
+	const credits = cloudCredits(summary);
+	if (credits?.overflowEnabled && summary.entitled) return { reason: limit, message: `${base} Your usage credits are used up. ${CREDITS_DESKTOP_NOTE}` };
+	return { reason: limit, message: base };
+}
+
+/**
+ * Which of the plan's session-hour limits is spent, if any: the window first.
+ * Free has none of its own (its free hour runs on Starter's, and stops as the
+ * hour does), so only an entitled plan's usage counts here.
+ */
+export function planLimitReached(summary: CloudBillingSummary | undefined, now = Date.now()): "window" | "week" | undefined {
+	if (!summary || !plansApply(summary)) return undefined;
 	const usage = summary.usage;
 	if (!usage) return undefined;
-	if (spent(usage.windowUsedMinutes, usage.windowLimitMinutes, usage.windowResetsAt, now)) {
-		return { reason: "window", message: withReset(`You've used your plan's ${formatPlanHours(usage.windowLimitMinutes)} session hours for now.`, resetIn(usage.windowResetsAt, now)) };
-	}
-	if (spent(usage.weeklyUsedMinutes, usage.weeklyLimitMinutes, usage.weeklyResetsAt, now)) {
-		return { reason: "week", message: withReset(`You've used your plan's ${formatPlanHours(usage.weeklyLimitMinutes)} session hours this week.`, resetOn(usage.weeklyResetsAt, now)) };
-	}
+	if (spent(usage.windowUsedMinutes, usage.windowLimitMinutes, usage.windowResetsAt, now)) return "window";
+	if (spent(usage.weeklyUsedMinutes, usage.weeklyLimitMinutes, usage.weeklyResetsAt, now)) return "week";
 	return undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Usage credits
+// ---------------------------------------------------------------------------
+
+function finiteNumber(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * The summary's `credits`, checked field by field: undefined when the control
+ * plane has none, doesn't meter them for this organization, or sent a field of
+ * the wrong type, so a malformed answer never shows a wrong balance.
+ */
+export function cloudCredits(summary: Pick<CloudBillingSummary, "credits"> | undefined): CloudCredits | undefined {
+	const raw = summary?.credits as Record<string, unknown> | undefined;
+	if (!raw || typeof raw !== "object" || raw.enabled !== true) return undefined;
+	const balance = finiteNumber(raw.balance);
+	const balanceMinutes = finiteNumber(raw.balanceMinutes);
+	if (balance === undefined || balanceMinutes === undefined || typeof raw.overflowEnabled !== "boolean") return undefined;
+	const nextExpiryMinutes = finiteNumber(raw.nextExpiryMinutes);
+	return {
+		enabled: true,
+		balance,
+		balanceMinutes,
+		pendingMinutes: finiteNumber(raw.pendingMinutes) ?? 0,
+		overflowEnabled: raw.overflowEnabled,
+		low: raw.low === true,
+		...(typeof raw.nextExpiry === "string" ? { nextExpiry: raw.nextExpiry } : {}),
+		...(nextExpiryMinutes !== undefined ? { nextExpiryMinutes } : {}),
+	};
+}
+
+/** Running past the plan's limits on credits: turned on, with credits left to run on. */
+export function runsOnCredits(summary: CloudBillingSummary | undefined): boolean {
+	const credits = cloudCredits(summary);
+	return Boolean(credits?.overflowEnabled && credits.balanceMinutes > 0);
+}
+
+/**
+ * Whether turning running on credits on would carry the organization past
+ * its plan's limits: a plan to extend (Free pauses at its limit either way),
+ * not turned on yet, and credits to run on. The control plane still decides.
+ */
+export function canContinueOnCredits(summary: CloudBillingSummary | undefined): boolean {
+	if (!summary || !plansApply(summary) || !summary.entitled) return false;
+	const credits = cloudCredits(summary);
+	return Boolean(credits && !credits.overflowEnabled && credits.balanceMinutes > 0);
+}
+
+/**
+ * Whether the person may turn running on credits on or off: the control plane
+ * lets owners and admins. A role the phone doesn't know leaves it to the
+ * control plane, which answers 403 ORG_ADMIN_REQUIRED.
+ */
+export function canManageCredits(role: string | undefined): boolean {
+	const trimmed = role?.trim().toLowerCase();
+	return !trimmed || trimmed === "owner" || trimmed === "admin";
+}
+
+/** Credits with at most two decimals: 12.5 → "12.5 credits", 1 → "1 credit". */
+export function creditsLabel(credits: number): string {
+	const rounded = Math.round(credits * 100) / 100;
+	const text = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/0$/, "");
+	return `${text} ${rounded === 1 ? "credit" : "credits"}`;
+}
+
+/**
+ * What a CREDITS_REQUIRED refusal says on the phone, by what the credits were
+ * for (its details.usage): running past the plan's limit, or the
+ * organization's own compute. Cloud's own sentence asks to top up, which the
+ * phone doesn't say.
+ */
+export function creditsRequiredMessage(usage: unknown): string {
+	return usage === "overflow"
+		? `Your plan's usage limit is reached, and your usage credits don't cover running past it. ${CREDITS_DESKTOP_NOTE}`
+		: `Your usage credits don't cover this session. ${CREDITS_DESKTOP_NOTE}`;
 }
 
 /**
@@ -288,6 +401,7 @@ export function planRefusalTitle(code: string | undefined): string {
 		case "WORKER_SLOTS_FULL": return "All running sessions in use";
 		case "ORCHESTRATOR_SLOTS_FULL": return "Orchestrator already running";
 		case "SESSION_LIMIT_REACHED": return "Session limit reached";
+		case CREDITS_REQUIRED_CODE: return "Not enough usage credits";
 		default: return "Your plan";
 	}
 }

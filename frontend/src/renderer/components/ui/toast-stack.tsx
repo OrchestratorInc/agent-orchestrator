@@ -1,7 +1,7 @@
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useCenterPanelBox } from "../../hooks/useCenterPanelBox";
-import { useHarnessUpdateNoticeRect } from "../../hooks/useHarnessUpdateNoticeClearance";
+import { createPortal } from "react-dom";
+import { useSidebarToastTarget } from "../SidebarToastSlot";
 import { useSwipeToDismiss } from "../../hooks/useSwipeToDismiss";
 import { LoaderCircle } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
@@ -35,37 +35,29 @@ export type ToastItem = {
 	onDismiss: () => void;
 };
 
-// The deck: the newest card in front, two more peeking above it, a little
-// further while the pointer rests on it.
 const PEEK_PX = 7;
 const HOVER_PEEK_PX = 11;
 const PEEK_SCALE = 0.05;
 const MAX_PEEKING = 2;
 const GAP_PX = 6;
-// The deck's distance from the panel's bottom and right edges, and from what is above it.
-const INSET_PX = 12;
 
-/**
- * Every toast in one deck in the bottom-right corner of the center panel. At
- * rest only the newest card reads, with the next two as edges above it.
- * - Pointing at the deck lets those edges peek out a little further.
- * - Clicking it fans every card out upward, newest at the bottom; leaving it
- *   folds them back. A list taller than the panel (below the page's top bar
- *   and the agent update notice) scrolls, starting at the newest.
- * - Closed, the deck is one thing: a swipe to the right (two fingers or a
- *   drag) clears every card. Open, a swipe or × clears just that card.
- * Anything being read (pointed at or open) does not time out.
- */
-export function ToastStack({ items, label, expandLabel, onPausedChange, onDismissAll }: {
+type ToastStackProps = {
 	items: ToastItem[];
 	label: string;
 	/** The keyboard's way to fan the deck out, for a deck of more than one card. */
 	expandLabel: string;
 	onPausedChange?: (paused: boolean) => void;
 	onDismissAll: () => void;
-}) {
-	const panel = useCenterPanelBox();
-	const notice = useHarnessUpdateNoticeRect();
+};
+
+export function ToastStack(props: ToastStackProps) {
+	const target = useSidebarToastTarget();
+	const sidebar = target === "rail" ? null : target;
+	const stack = <ToastDeck {...props} sidebar={Boolean(sidebar)} rail={target === "rail"} />;
+	return sidebar ? createPortal(stack, sidebar) : stack;
+}
+
+function ToastDeck({ items, label, expandLabel, onPausedChange, onDismissAll, sidebar, rail }: ToastStackProps & { sidebar: boolean; rail: boolean }) {
 	const [hovered, setHovered] = useState(false);
 	// Keyboard focus inside the deck holds the timers as hover does, so a focused
 	// action never disappears while it is being read.
@@ -73,7 +65,6 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 	const [expanded, setExpanded] = useState(false);
 	const [heights, setHeights] = useState<Record<string, number>>({});
 	const deckRef = useRef<HTMLElement>(null);
-	const scrollRef = useRef<HTMLDivElement>(null);
 	const pressRef = useRef<{ x: number; y: number } | null>(null);
 	// Newest first.
 	const ordered = items.slice().reverse();
@@ -82,19 +73,9 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 	const onPausedChangeRef = useRef(onPausedChange);
 	onPausedChangeRef.current = onPausedChange;
 	useEffect(() => onPausedChangeRef.current?.(paused), [paused]);
-	// Closed, the deck swipes away as one; open, each card swipes on its own.
-	useSwipeToDismiss(deckRef, onDismissAll, !open && ordered.length > 1, { fade: false });
-
-	const area = panel ?? { left: 0, top: 0, right: document.documentElement.clientWidth, bottom: document.documentElement.clientHeight, radius: "0px", topInset: 0 };
-	// The deck grows up from the bottom corner, so the top bar, or the agent
-	// update notice when it shows, is where it has to stop.
-	const topClear = notice ? Math.round(notice.bottom - area.top) + 8 : area.topInset + INSET_PX;
-	const peek = hovered ? HOVER_PEEK_PX : PEEK_PX;
+	const peek = hovered && !sidebar ? HOVER_PEEK_PX : PEEK_PX;
 	const peeking = Math.min(ordered.length - 1, MAX_PEEKING);
 	const frontHeight = ordered.length ? (heights[ordered[0].id] ?? 48) : 0;
-	// Cards are placed from the deck's top: closed, the front card sits at the
-	// bottom with the edges above it; open, the newest is at the bottom and
-	// each older card stacks above.
 	let offset = 0;
 	const ends = ordered.map((item) => {
 		offset += (heights[item.id] ?? 48) + GAP_PX;
@@ -106,62 +87,54 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 		index,
 		y: open ? fullHeight - ends[index] : (peeking - Math.min(index, MAX_PEEKING)) * peek,
 	}));
-	const room = Math.max(frontHeight, area.bottom - area.top - INSET_PX - topClear);
-	const scrolls = open && fullHeight > room;
-	const deckHeight = scrolls ? room : fullHeight;
-	// An open list that scrolls starts at its newest card, at the bottom.
-	useLayoutEffect(() => {
-		const list = scrollRef.current;
-		if (scrolls && list) list.scrollTop = list.scrollHeight;
-	}, [scrolls]);
-
+	// Closed, the deck swipes away as one; open, each card swipes on its own.
+	useSwipeToDismiss(deckRef, onDismissAll, !open && ordered.length > 1, { fade: false, direction: "left" });
 	if (ordered.length === 0) return null;
 
 	return (
-		<div className="pointer-events-none fixed isolate z-[calc(var(--z-overlay)+1)] overflow-hidden"
-			style={{ left: area.left, top: area.top, width: area.right - area.left, height: area.bottom - area.top, borderRadius: area.radius }}>
-			<section ref={deckRef} role="region" aria-label={label} data-toast-stack="" data-global-toast="" data-expanded={open || undefined}
-				data-browser-native-overlay="true"
-				className="toast-stack pointer-events-auto absolute right-3 bottom-3 w-[min(360px,calc(100%-24px))] touch-pan-y select-none"
-				style={{ WebkitAppRegion: "no-drag", height: deckHeight } as CSSProperties}
-				onPointerEnter={() => setHovered(true)}
-				onPointerLeave={() => {
-					setHovered(false);
-					setExpanded(false);
-				}}
-				onFocus={() => setFocused(true)}
-				onBlur={(event) => {
-					if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-					setFocused(false);
-					setExpanded(false);
-				}}
-				// Closed, a click (or Enter on the front card) opens the deck instead
-				// of the card; × still clears the front card.
-				onPointerDownCapture={(event) => {
-					pressRef.current = { x: event.clientX, y: event.clientY };
-				}}
-				onClickCapture={(event) => {
-					if (open || ordered.length < 2) return;
-					// The click that ends a drag is a swipe, not a request to open.
-					const press = pressRef.current;
-					if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6) return;
-					if ((event.target as Element).closest("[data-toast-close], [data-toast-action], [data-toast-expand]")) return;
-					event.preventDefault();
-					event.stopPropagation();
-					setExpanded(true);
-				}}>
-				{ordered.length > 1 ? (
-					// Only the front card can be reached closed, so the keyboard fans the
-					// deck out here; it shows only while focused.
-					<button type="button" aria-expanded={open} data-toast-expand="" onClick={() => setExpanded((value) => !value)}
-						className="sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:bottom-full focus-visible:mb-1 focus-visible:right-0 focus-visible:z-50 focus-visible:rounded-(--radius-control) focus-visible:bg-popover focus-visible:px-2 focus-visible:py-1 focus-visible:text-label focus-visible:text-foreground focus-visible:shadow-(--shadow-popover)">
-						{expandLabel}
-					</button>
-				) : null}
-				{/* The cards scroll inside the deck, so the control above it is never clipped by the scroll. */}
-				<div ref={scrollRef} className={cn("absolute inset-0", scrolls && "overflow-y-auto overscroll-contain")}>
-					{/* Gives an open list that scrolls its full height at once, while the cards are still moving. */}
-					{scrolls ? <div aria-hidden="true" style={{ height: fullHeight }} /> : null}
+		<section ref={deckRef} role="region" aria-label={label} data-toast-stack="" data-sidebar-rail={rail || undefined} data-global-toast="" data-expanded={open || undefined}
+			data-browser-native-overlay={sidebar ? undefined : "true"}
+			className={cn("toast-stack touch-pan-y select-none", sidebar
+				? "relative w-full"
+				: "fixed bottom-3 left-3 z-[calc(var(--z-overlay)+1)] w-[min(360px,calc(100vw-24px))]")}
+			style={{ WebkitAppRegion: "no-drag", height: fullHeight, maxHeight: sidebar ? "35vh" : "calc(100vh - 24px)" } as CSSProperties}
+			onPointerEnter={() => setHovered(true)}
+			onPointerLeave={() => {
+				setHovered(false);
+				setExpanded(false);
+			}}
+			onFocus={() => setFocused(true)}
+			onBlur={(event) => {
+				if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+				setFocused(false);
+				setExpanded(false);
+			}}
+			// Closed, a click (or Enter on the front card) opens the deck instead
+			// of the card; × still clears the front card.
+			onPointerDownCapture={(event) => {
+				pressRef.current = { x: event.clientX, y: event.clientY };
+			}}
+			onClickCapture={(event) => {
+				if (open || ordered.length < 2) return;
+				// The click that ends a drag is a swipe, not a request to open.
+				const press = pressRef.current;
+				if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6) return;
+				if ((event.target as Element).closest("[data-toast-close], [data-toast-action], [data-toast-expand]")) return;
+				event.preventDefault();
+				event.stopPropagation();
+				setExpanded(true);
+			}}>
+			{ordered.length > 1 ? (
+				// Only the front card can be reached closed, so the keyboard fans the
+				// deck out here; it shows only while focused.
+				<button type="button" aria-expanded={open} data-toast-expand="" onClick={() => setExpanded((value) => !value)}
+					className={cn("sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:right-0 focus-visible:bottom-full focus-visible:mb-1",
+						"focus-visible:z-50 focus-visible:rounded-(--radius-control) focus-visible:bg-popover focus-visible:px-2 focus-visible:py-1 focus-visible:text-label focus-visible:text-foreground focus-visible:shadow-(--shadow-popover)")}>
+					{expandLabel}
+				</button>
+			) : null}
+			<div className={cn("absolute inset-0", open && "flex flex-col-reverse overflow-y-auto overscroll-contain")}>
+				<div className="relative w-full shrink-0" style={{ height: fullHeight }}>
 					{placed.map(({ item, index, y }) => {
 						const behind = !open && index > 0;
 						const hidden = !open && index > MAX_PEEKING;
@@ -175,8 +148,8 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 						);
 					})}
 				</div>
-			</section>
-		</div>
+			</div>
+		</section>
 	);
 }
 
@@ -220,12 +193,18 @@ function ToastSlot({ item, front, behind, hidden, height, swipe, style, onHeight
 	);
 }
 
-function ToastCard({ item, muted, front, height, swipe }: { item: ToastItem; muted: boolean; front: boolean; height: number | undefined; swipe: boolean }) {
+function ToastCard({ item, muted, front, height, swipe }: {
+	item: ToastItem;
+	muted: boolean;
+	front: boolean;
+	height: number | undefined;
+	swipe: boolean;
+}) {
 	const { t } = useTranslation();
 	const ref = useRef<HTMLElement>(null);
 	// Opaque all the way out, like the agent update notice: the card floats over
 	// the chat, and the frame's clip is what hides it.
-	const leave = useSwipeToDismiss(ref, item.onDismiss, swipe && !muted, { fade: false });
+	const leave = useSwipeToDismiss(ref, item.onDismiss, swipe && !muted, { fade: false, direction: "left" });
 	const error = item.tone === "error";
 	const action = item.action;
 	// Compact, the action is the × itself: pressing it acknowledges the notice.

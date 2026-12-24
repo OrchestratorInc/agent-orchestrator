@@ -123,7 +123,7 @@ func (s *Service) commitProviderSwitch(
 		if request.ResetContext {
 			started.Conversation.Settings.PlanMode = source.planMode
 		}
-		if err := s.store.CommitProviderSwitch(ctx, targetRecord, *started.ProviderBoundary, started.ControllerGeneration, started.Conversation.Settings, switchActivity); err != nil {
+		if err := s.store.CommitProviderSwitch(ctx, targetRecord, *started.ProviderBoundary, started.ControllerGeneration, started.Conversation.Settings, switchActivity, request); err != nil {
 			return ControllerCommit{}, err
 		}
 		committed := started.Conversation
@@ -157,7 +157,7 @@ func (s *Service) coldSwitchProvider(
 		return &domain.ProviderSwitchError{
 			Kind:   domain.ProviderSwitchRefusalRecoveryRequired,
 			Detail: fmt.Sprintf("the chat's agent has exited and could not be started (%v), and the switch could not start the new agent: %v", resumeErr, err),
-			Cause:  errors.Join(resumeErr, err),
+			Cause:  errors.Join(sourceRestoreError{resumeErr}, err),
 		}
 	}
 	err := s.coldSwitchLaunch(ctx, id, request.TargetHarness, func(ctx context.Context, base StartConfig) error {
@@ -184,6 +184,15 @@ func (s *Service) coldSwitchProvider(
 		conversation, err := s.store.ConversationForSession(ctx, id)
 		if err != nil {
 			return err
+		}
+		if conversation.ReplacedApprovalMode != nil {
+			held, err := s.heldByV2(ctx, record, record.Harness)
+			if err != nil {
+				return err
+			}
+			if !held {
+				restoreReplacedMode(&conversation)
+			}
 		}
 		pending, err := s.store.HasPendingConversationInteractions(ctx, conversation.ID)
 		if err != nil {
@@ -297,11 +306,6 @@ func (s *Service) coldSwitchProvider(
 // new agent. The switch of a live chat reads the same hold through its source
 // controller; here there is none. Without a hold, queued messages are work the
 // stopped controller left, and the start settles them as before.
-//
-// Queued messages are still there only when the daemon died with the chat
-// behind the hold. An agent that exited while the daemon ran had its queue
-// failed when its controller stopped (SettleStoppedControllerTurns), so there
-// is nothing left to keep.
 func (s *Service) heldQueueMayStay(ctx context.Context, conversationID string) (bool, error) {
 	holds, ok := s.store.(queueHoldStore)
 	if !ok {
@@ -319,8 +323,7 @@ func (s *Service) heldQueueMayStay(ctx context.Context, conversationID string) (
 		return false, errors.Errorf("check queue hold before provider switch: %w", err)
 	}
 	if !held {
-		// A failed latest turn holds the queue too, with no stored hold when an
-		// automation wrote its prompt (#9794).
+		// A failed latest turn can explain a queue without a stored hold (#9794).
 		if held, err = queueHeldByFailedTurn(ctx, s.store, conversationID); err != nil {
 			return false, errors.Errorf("check failed turn before provider switch: %w", err)
 		}

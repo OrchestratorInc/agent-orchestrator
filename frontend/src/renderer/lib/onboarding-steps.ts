@@ -18,8 +18,9 @@
  * - finish: the guided tour's closing note (not sent since the tour was removed)
  * - work_defaults: what new projects start with (not sent since the page was
  *   removed; the default agent is picked on tools)
- * - intro_chat: the chat-first onboarding test's chat, between the last page
- *   and the first project (docs/onboarding.md; appended, index 11)
+ * - intro_chat: the chat-first onboarding chat, between the last page and the
+ *   first project (not sent since the chat was removed; new installs land on
+ *   New session)
  */
 export const ONBOARDING_STEPS = [
 	"dependencies",

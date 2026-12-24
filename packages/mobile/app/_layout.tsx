@@ -58,6 +58,7 @@ import { WindowOverlayHost } from "../lib/WindowOverlay";
 const SHEET_ROUTES: readonly { name: string; detents: readonly number[] | "fitToContents"; androidDetents?: readonly [number] }[] = [
 	{ name: "sheets/conversation-usage", detents: "fitToContents" },
 	{ name: "sheets/cloud-plan", detents: "fitToContents" },
+	{ name: "sheets/orchestrator-intro", detents: "fitToContents" },
 	{ name: "sheets/artifact-history", detents: [0.6, 0.95] },
 	{ name: "sheets/review-actions", detents: [0.6, 0.95], androidDetents: [0.6] },
 	{ name: "files/[sessionId]/review", detents: [0.5, 1] },
@@ -328,6 +329,7 @@ function Shell() {
 				    takes this as its back button's name, which was the route's
 				    "onboarding" without one. */}
 				<Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false, title: "Welcome" }} />
+				<Stack.Screen name="allow-notifications" options={{ headerShown: false, gestureEnabled: false, title: "Notifications" }} />
 				{/* Pairing is two pages pushed over whatever opened it, each with the
 				    stack's back: the scanner, then the manual form over it. */}
 				<Stack.Screen name="pair" options={{ title: "Pair a machine" }} />

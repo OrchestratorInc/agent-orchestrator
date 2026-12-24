@@ -129,9 +129,9 @@ func TestRetentionBatchesResumesAndSkipsReferencedReports(t *testing.T) {
 
 func TestRetentionDeletesOldDeliveredDigestItems(t *testing.T) {
 	r := newOutcomeRig(t)
-	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeDigest, Reason: "x", Message: "old"})
+	r.queueDigest("old")
 	r.userWrites()
-	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeDigest, Reason: "x", Message: "still waiting"})
+	r.queueDigest("still waiting")
 	r.now = r.now.Add(61 * 24 * time.Hour)
 	if err := NewRetention(r.store, nil, nil, nil).Run(r.ctx, r.projects(), r.now); err != nil {
 		t.Fatal(err)
@@ -168,5 +168,21 @@ func TestRetentionKeepsTheLatestReportOfAnOpenSession(t *testing.T) {
 	}
 	if f.exists(older.ID) || f.exists(gone.ID) {
 		t.Fatalf("kept older=%v closed=%v, want both deleted", f.exists(older.ID), f.exists(gone.ID))
+	}
+}
+
+func TestRetentionRunsFromTheHealthLoopInV1(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	old := f.delivered(worker, "old")
+	f.delivered(worker, "latest")
+	f.now = f.now.Add(61 * 24 * time.Hour)
+	h := f.healthLoop(domain.OrchestratorModeV1)
+	h.AddAnyModeTickHook(NewRetention(f.store, f.coordinator.Exclusive, nil, nil))
+	if err := h.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.exists(old.ID) {
+		t.Fatal("a V1 health pass kept a delivered report older than 60 days")
 	}
 }

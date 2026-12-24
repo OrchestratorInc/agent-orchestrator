@@ -671,6 +671,24 @@ describe("createNotificationsTransport", () => {
 		await vi.waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(2));
 	});
 
+	it("tells the app when the daemon deletes a notification or clears them all, once per clear", async () => {
+		const qc = queryClient();
+		const onRemoved = vi.fn();
+		createNotificationsTransport(qc, undefined, undefined, undefined, onRemoved).connect();
+		const source = EventSourceStub.instances[0];
+		source.dispatch("notification_created", notification());
+
+		source.dispatch("notification_deleted", notification());
+		await vi.waitFor(() => expect(onRemoved).toHaveBeenCalledWith({ kind: "deleted", id: "ntf_1" }));
+
+		source.dispatch("notification_cleared", { clearId: "clear-1", clearEpoch: "epoch-1", clearSequence: 1 });
+		await vi.waitFor(() => expect(onRemoved).toHaveBeenCalledWith({ kind: "cleared" }));
+		// The same clear again (this window's own clear, echoed back) is not a second one.
+		source.dispatch("notification_cleared", { clearId: "clear-1", clearEpoch: "epoch-1", clearSequence: 1 });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(onRemoved).toHaveBeenCalledTimes(2);
+	});
+
 	it("removes a deleted notification from every live cache", async () => {
 		const qc = queryClient();
 		const cancelSpy = vi.spyOn(qc, "cancelQueries");
@@ -908,6 +926,15 @@ describe("createNotificationsTransport", () => {
 
 		expect(showNotificationMock).toHaveBeenCalledTimes(1);
 		expect(showNotificationMock).toHaveBeenCalledWith(expect.objectContaining({ watched: false }));
+	});
+
+	it.each(["turn_finished", "orchestrator_message"] as const)("marks %s watched when the person is already reading that chat", (type) => {
+		setWindowState({ focused: true, visible: true });
+		createNotificationsTransport(queryClient(), () => "mer-1").connect();
+
+		EventSourceStub.instances[0].dispatch("notification_created", notification({ type, title: "checkout-flow replied" }));
+
+		expect(showNotificationMock).toHaveBeenCalledWith(expect.objectContaining({ watched: true }));
 	});
 
 	it.each(["ready_to_merge", "pr_merged", "pr_closed_unmerged"] as const)(

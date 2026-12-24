@@ -829,8 +829,9 @@ func humanBytes(n int64) string {
 // assetName maps the current GOOS/GOARCH to the stable release asset name the
 // release pipeline publishes (spec §6.3, §8). The pipeline uses "x64" for amd64.
 //   - darwin: agent-orchestrator-darwin-{arm64,x64}.zip (signed bundle zip)
-//   - windows: agent-orchestrator-win32-x64.exe (NSIS installer, amd64 only)
-//   - linux: agent-orchestrator-linux-x64.AppImage (self-contained, amd64 only)
+//   - windows: agent-orchestrator-win32-{x64,arm64}.exe (NSIS installer)
+//   - linux: agent-orchestrator-linux-x64.AppImage (self-contained, amd64 only;
+//     arm64 Linux ships the headless host package instead)
 func assetName() (string, error) {
 	switch runtime.GOOS {
 	case "darwin":
@@ -840,10 +841,11 @@ func assetName() (string, error) {
 		}
 		return fmt.Sprintf("agent-orchestrator-darwin-%s.zip", arch), nil
 	case "windows":
-		if _, err := requireAMD64(); err != nil {
+		arch, err := assetArch(runtime.GOARCH)
+		if err != nil {
 			return "", err
 		}
-		return "agent-orchestrator-win32-x64.exe", nil
+		return fmt.Sprintf("agent-orchestrator-win32-%s.exe", arch), nil
 	case "linux":
 		if _, err := requireAMD64(); err != nil {
 			return "", err
@@ -854,9 +856,9 @@ func assetName() (string, error) {
 	}
 }
 
-// requireAMD64 enforces the amd64/x64-only support window for Windows and Linux.
-// arm64 Windows/Linux are not published yet; surface a clear unsupported error
-// mirroring assetArch rather than fetching a 404.
+// requireAMD64 enforces the amd64/x64-only support window for Linux, which has
+// no arm64 desktop app (arm64 Linux gets the headless host package). Windows
+// arm64 is supported through its own release asset.
 func requireAMD64() (string, error) {
 	if runtime.GOARCH != "amd64" {
 		return "", fmt.Errorf("ao start: unsupported architecture %q on %s (only amd64 is published)", runtime.GOARCH, runtime.GOOS)

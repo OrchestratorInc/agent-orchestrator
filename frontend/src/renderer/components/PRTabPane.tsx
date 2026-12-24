@@ -20,6 +20,7 @@ import { usePRViewEnabled } from "../lib/pr-view";
 import { cn } from "../lib/utils";
 import { sessionWorkspaceReady, type WorkspaceSession } from "../types/workspace";
 import { GitHubIcon } from "./GitHubIcon";
+import { ChangeCountDescription } from "./ChangedFilesList";
 import { blockReasonLabel, PRActionButton, PRMergeOutsideAO, PRStateMenu, stackBlockReasonLabel } from "./PRActions";
 import { AppLink } from "./AppLink";
 import { checkKeys, checkTone, listedChecks, PR_CHECKS_SHOWN, sortedChecks } from "./PRCardDetails";
@@ -27,6 +28,7 @@ import { Button } from "./ui/button";
 import { PRAvatar, PRComments, prCommentCount } from "./PRComments";
 import { PRDescriptionBody } from "./PRDescriptionBody";
 import { PRFiles } from "./PRFiles";
+import type { FilesSource } from "../hooks/useSessionWorkspaceFiles";
 import { prStateIcon } from "./PRPills";
 import { PRStackSection, usePRStackSection } from "./PRStack";
 import { ProductExternalLink } from "./ProductExternalLink";
@@ -350,6 +352,8 @@ function usePrefetchPRFiles({ enabled, hostId, pr, sessionId }: { enabled: boole
 	}, [enabled, errorMessage, headSha, hostId, ignoreWhitespace, number, queryClient, sessionId, sourceBranch, url]);
 }
 
+const numberFormat = new Intl.NumberFormat();
+
 const consumedFocusRequests = new WeakSet<{ section: PRTabSection; key: number }>();
 
 /**
@@ -367,7 +371,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	active?: boolean;
 	hostId?: string;
 	/** Opens a file's diff at a line, for a review thread's "View in diff". */
-	onViewInDiff?: (target: { line?: number; path: string; threadId?: string }) => void;
+	onViewInDiff?: (target: { line?: number; path: string; threadId?: string; source?: FilesSource }) => void;
 	/** The part the card asked to show; a new key asks again. */
 	request?: { section: PRTabSection; key: number };
 	session: WorkspaceSession;
@@ -501,6 +505,9 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 			</section>
 		);
 	}
+	// A Cloud thread opens on the PR's own diff, which a clean worktree would not show.
+	const prSource: FilesSource = { kind: "snapshot", view: { prNumber: pr.number, sourceUrl: pr.url, expectedTipSha: pr.headSha || undefined }, label: `PR #${pr.number}` };
+	const viewInDiff = session.cloud && onViewInDiff ? (target: { line?: number; path: string; threadId?: string }) => onViewInDiff({ ...target, source: prSource }) : onViewInDiff;
 	const comments = prCommentCount(pr);
 	// The PR's own commits as the provider counts them, once its details are read.
 	const commitCount = prCommitCount(pr);
@@ -542,6 +549,16 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 									<span className="tabular-nums">{`${commitCount} ${t(prNounKeys.commit, { count: commitCount })}`}</span>
 								</span>
 							) : null}
+							{pr.additions > 0 || pr.deletions > 0 ? (
+								<span className="inline-flex shrink-0 items-center gap-2" data-testid="pr-tab-diff-stats">
+									<span aria-hidden="true" className="text-passive">·</span>
+									<span className="inline-flex items-center gap-1 font-mono tabular-nums">
+										{pr.additions > 0 ? <span aria-hidden="true" className="text-success">+{numberFormat.format(pr.additions)}</span> : null}
+										{pr.deletions > 0 ? <span aria-hidden="true" className="text-error">−{numberFormat.format(pr.deletions)}</span> : null}
+										<ChangeCountDescription additions={pr.additions} deletions={pr.deletions} />
+									</span>
+								</span>
+							) : null}
 						</div>
 					</header>
 					{/* The files take the whole width, as a provider's Files tab does. */}
@@ -571,7 +588,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 							<PRDescriptionBody detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} pr={pr} />
 						</TabsContent>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="comments">
-							<PRComments detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} onViewInDiff={onViewInDiff} pr={pr} session={session} />
+							<PRComments detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} onViewInDiff={viewInDiff} pr={pr} session={session} />
 						</TabsContent>
 						{hasFiles ? (
 							<TabsContent className="flex h-(--pr-files-height) min-h-0 min-w-0 flex-col data-[state=inactive]:hidden" forceMount value="files">

@@ -76,33 +76,37 @@ func TestReviewCommandSignInProbe(t *testing.T) {
 }
 
 func TestReviewCommandSignInProbeReportsLocalCredentialOverride(t *testing.T) {
-	dataDir := t.TempDir()
-	configRoot := filepath.Join(dataDir, "reviewer-runtime", "review-worker-1", "config")
-	localToken := filepath.Join(configRoot, oauthTokenRelPath)
-	if err := os.MkdirAll(filepath.Dir(localToken), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(localToken, []byte("stale-local-token"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	for _, rel := range []string{oauthTokenRelPath, unifiedOAuthTokenRelPath, unifiedOAuthSessionRelPath} {
+		t.Run(filepath.Base(rel), func(t *testing.T) {
+			dataDir := t.TempDir()
+			configRoot := filepath.Join(dataDir, "reviewer-runtime", "review-worker-1", "config")
+			localToken := filepath.Join(configRoot, rel)
+			if err := os.MkdirAll(filepath.Dir(localToken), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(localToken, []byte("stale-local-token"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 
-	inv := ports.ReviewInvocation{
-		DataDir:        dataDir,
-		ReviewerID:     "review-worker-1",
-		TaskPromptRoot: "/ao/prompts",
-		WorkspacePath:  "/worker",
-		Prompt:         "p",
-	}
-	_, err := signInReviewer("Error: Please sign in to view available models.", nil).ReviewCommand(context.Background(), inv)
-	var authErr *ports.ReviewerAuthRequiredError
-	if !errors.As(err, &authErr) {
-		t.Fatalf("err = %#v, want ReviewerAuthRequiredError", err)
-	}
-	if !strings.Contains(authErr.Guidance, "rm "+shellQuote(localToken)) {
-		t.Fatalf("guidance = %q, want rm command naming %s", authErr.Guidance, localToken)
-	}
-	if !strings.Contains(authErr.Guidance, "HOME="+shellQuote(configRoot)+" XDG_CONFIG_HOME="+shellQuote(configRoot)+" '/opt/agy/bin/agy'") {
-		t.Fatalf("guidance = %q, want reviewer-home sign-in fallback", authErr.Guidance)
+			inv := ports.ReviewInvocation{
+				DataDir:        dataDir,
+				ReviewerID:     "review-worker-1",
+				TaskPromptRoot: "/ao/prompts",
+				WorkspacePath:  "/worker",
+				Prompt:         "p",
+			}
+			_, err := signInReviewer("Error: Please sign in to view available models.", nil).ReviewCommand(context.Background(), inv)
+			var authErr *ports.ReviewerAuthRequiredError
+			if !errors.As(err, &authErr) {
+				t.Fatalf("err = %#v, want ReviewerAuthRequiredError", err)
+			}
+			if !strings.Contains(authErr.Guidance, "rm "+shellQuote(localToken)) {
+				t.Fatalf("guidance = %q, want rm command naming %s", authErr.Guidance, localToken)
+			}
+			if !strings.Contains(authErr.Guidance, "HOME="+shellQuote(configRoot)+" XDG_CONFIG_HOME="+shellQuote(configRoot)+" '/opt/agy/bin/agy'") {
+				t.Fatalf("guidance = %q, want reviewer-home sign-in fallback", authErr.Guidance)
+			}
+		})
 	}
 }
 
@@ -204,6 +208,47 @@ func TestSeedHostAuthLinksOAuthTokenAndPreservesExisting(t *testing.T) {
 	seedHostAuthFrom(configRoot3, hostHome)
 	if target, err := os.Readlink(dst3); err != nil || target != src {
 		t.Fatalf("replaced symlink = %q (err=%v), want %q", target, err, src)
+	}
+
+	// Unified token files and unified-session marker are also linked when present.
+	unifiedSrc := filepath.Join(hostHome, unifiedOAuthTokenRelPath)
+	unifiedSessionSrc := filepath.Join(hostHome, unifiedOAuthSessionRelPath)
+	markerSrc := filepath.Join(hostHome, unifiedSessionMarkerPath)
+	for _, p := range []string{unifiedSrc, unifiedSessionSrc, markerSrc} {
+		if err := os.WriteFile(p, []byte("host"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configRoot4 := t.TempDir()
+	seedHostAuthFrom(configRoot4, hostHome)
+	for rel, want := range map[string]string{
+		unifiedOAuthTokenRelPath:   unifiedSrc,
+		unifiedOAuthSessionRelPath: unifiedSessionSrc,
+		unifiedSessionMarkerPath:   markerSrc,
+	} {
+		if target, err := os.Readlink(filepath.Join(configRoot4, rel)); err != nil || target != want {
+			t.Fatalf("%s symlink = %q (err=%v), want %q", rel, target, err, want)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(configRoot4, oauthTokenRelPath)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy token should not be linked alongside unified set, got err=%v", err)
+	}
+
+	// An existing reviewer-local legacy token is not mixed with host unified files.
+	seedHostAuthFrom(configRoot2, hostHome)
+	for _, rel := range []string{unifiedOAuthTokenRelPath, unifiedOAuthSessionRelPath, unifiedSessionMarkerPath} {
+		if _, err := os.Lstat(filepath.Join(configRoot2, rel)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s should not be linked beside reviewer-local token, got err=%v", rel, err)
+		}
+	}
+
+	// Restoring a home whose legacy symlink came from the host switches cleanly to unified.
+	seedHostAuthFrom(configRoot, hostHome)
+	if target, err := os.Readlink(filepath.Join(configRoot, unifiedOAuthTokenRelPath)); err != nil || target != unifiedSrc {
+		t.Fatalf("migrated unified token symlink = %q (err=%v), want %q", target, err, unifiedSrc)
+	}
+	if _, err := os.Lstat(filepath.Join(configRoot, oauthTokenRelPath)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale legacy symlink should be removed when host moves to unified, got err=%v", err)
 	}
 }
 

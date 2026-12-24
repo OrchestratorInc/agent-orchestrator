@@ -1577,6 +1577,8 @@ describe("prQuickStatus", () => {
 	it("keeps the plain wording when the checks are not listed", () => {
 		expect(prQuickStatus({ state: "open", ci: "pending" }).label).toBe("Checks running");
 		expect(prQuickStatus({ state: "open", ci: "failing" }, []).label).toBe("Checks failing");
+		expect(prQuickStatus({ state: "open", ci: "passing", mergeability: "blocked" }, []).label).toBe("Checks passing");
+		expect(prQuickStatus({ state: "open", ci: "unknown", review: "review_required" }, []).label).toBe("Review required");
 	});
 
 	it("says checks are starting on a PR whose checks are still to come", () => {

@@ -16,7 +16,7 @@ import (
 // native app-server; Unreal Agent is embedded behind the persistent host; every
 // harness with a first-party ACP server uses the reusable ACP transport; and the
 // headless one-shot CLIs (Aider, Amp, Crush, Continue, memcode, Codewhale,
-// Mastra Code, Tau) run behind AO's own ACP bridge. Autohand stays TUI-only
+// Mastra Code, Tau, Perplexity) run behind AO's own ACP bridge. Autohand stays TUI-only
 // until its sign-in check stops counting provider API keys its ACP adapter
 // refuses (see docs/harnesses/acp-bindings.md).
 func TestShippedChatDrivers(t *testing.T) {

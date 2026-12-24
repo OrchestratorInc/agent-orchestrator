@@ -175,3 +175,10 @@ SET dismissed_at = CURRENT_TIMESTAMP,
     status = 'read'
 WHERE id = ?
   AND dismissed_at IS NULL;
+
+-- name: DismissNotificationsByType :execrows
+UPDATE notifications
+SET dismissed_at = CURRENT_TIMESTAMP,
+    status = 'read'
+WHERE type = ?
+  AND dismissed_at IS NULL;

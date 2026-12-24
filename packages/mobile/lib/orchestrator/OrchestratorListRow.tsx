@@ -1,0 +1,89 @@
+import { useIsFocused } from "expo-router";
+import { memo } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { FreshnessDot } from "../FreshnessDot";
+import { freshnessAccessibilityLabel, freshnessTone, type MachineFreshness } from "../machineFreshness";
+import { relativeTime } from "../notificationView";
+import { spokenAge } from "../workerRowPullRequest";
+import { Spinner } from "../Spinner";
+import type { Theme } from "../theme";
+import { useTheme, useThemedStyles } from "../ThemeProvider";
+import { gutter, iconSize, space, type } from "../tokens";
+import { WorkingOrchestratorFace } from "./WorkingOrchestratorFace";
+import type { OrchestratorListRow as Entry } from "./orchestratorList";
+
+const FACE = 40;
+
+/**
+ * One orchestrator in the Projects tab, as a messaging app lists a contact:
+ * its face, its name, the last thing said, and when.
+ */
+export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, showMachine, busy = false, freshness, onOpen, onLongPress }: {
+	entry: Entry;
+	showMachine: boolean;
+	/** Its chat is being opened. */
+	busy?: boolean;
+	/** Its machine's freshness, for the dot beside the machine's name. */
+	freshness?: MachineFreshness;
+	onOpen(entry: Entry): void;
+	onLongPress?(entry: Entry): void;
+}) {
+	const t = useTheme();
+	const focused = useIsFocused();
+	const styles = useThemedStyles(makeStyles);
+	const time = entry.at ? relativeTime(entry.at) : "";
+	const dot = entry.state === "working" ? t.green : entry.state === "needs-you" ? t.amber : undefined;
+	const machine = showMachine ? entry.row.project.hostName : undefined;
+	const label = [entry.name, machine && `on ${machine}`, machine && freshnessAccessibilityLabel(freshness), entry.unread ? "Unread" : undefined, entry.preview.replace(/[.。]+$/, ""), time && `Updated ${spokenAge(time)}`].filter(Boolean).join(". ");
+	return (
+		<Pressable
+			testID={`orchestrator-row-${entry.row.project.id}`}
+			accessibilityRole="button"
+			accessibilityLabel={label}
+			accessibilityState={{ disabled: busy, busy }}
+			disabled={busy}
+			onPress={() => onOpen(entry)}
+			onLongPress={onLongPress ? () => onLongPress(entry) : undefined}
+			accessibilityActions={onLongPress ? [{ name: "details", label: "Details" }] : undefined}
+			onAccessibilityAction={onLongPress ? (event) => { if (event.nativeEvent.actionName === "details") onLongPress(entry); } : undefined}
+			style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+		>
+			<View style={[styles.face, entry.state === "off" && styles.faceOff]}>
+				<WorkingOrchestratorFace look={entry.look} character={entry.character} size={FACE} working={focused && entry.state === "working"} />
+				{dot ? <View testID="orchestrator-row-dot" style={[styles.dot, { backgroundColor: dot }]} /> : null}
+			</View>
+			<View style={styles.body}>
+				<View style={styles.line}>
+					<Text style={[styles.name, entry.unread && styles.strong]} numberOfLines={1}>{entry.name}</Text>
+					{machine ? <View style={styles.machineLine}><FreshnessDot tone={freshnessTone(freshness)} testID="orchestrator-row-freshness" /><Text style={styles.machine} numberOfLines={1}>{machine}</Text></View> : null}
+					<View style={styles.trailing}>
+						{entry.unread ? <View testID="orchestrator-row-unread" style={styles.unreadDot} /> : null}
+						{busy ? <Spinner size={iconSize.sm} testID="orchestrator-row-busy" /> : time ? <Text style={[styles.time, entry.unread && styles.timeUnread]}>{time}</Text> : null}
+					</View>
+				</View>
+				{entry.preview ? <Text style={[styles.preview, entry.unread && styles.previewUnread]} numberOfLines={1}>{entry.preview}</Text> : null}
+			</View>
+		</Pressable>
+	);
+});
+
+const makeStyles = (t: Theme) =>
+	StyleSheet.create({
+		row: { flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: gutter, paddingVertical: space.sm },
+		pressed: { backgroundColor: t.bgElevated },
+		face: { width: FACE, height: FACE },
+		faceOff: { opacity: 0.5 },
+		dot: { position: "absolute", right: -1, bottom: -1, width: 11, height: 11, borderRadius: 5.5, borderWidth: 2, borderColor: t.bgBase },
+		body: { flex: 1, minWidth: 0, gap: 2 },
+		line: { flexDirection: "row", alignItems: "baseline", gap: space.sm },
+		name: { fontFamily: "DMSans_500Medium", flexShrink: 1, color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15 },
+		strong: { fontFamily: "DMSans_600SemiBold", fontWeight: "600" },
+		machineLine: { flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 2, minWidth: 0 },
+		machine: { fontFamily: "DMSans_400Regular", flexShrink: 1, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		trailing: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0, marginLeft: "auto", alignSelf: "center" },
+		unreadDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: t.textPrimary },
+		time: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontVariant: ["tabular-nums"] },
+		timeUnread: { fontFamily: "DMSans_600SemiBold", fontWeight: "600", color: t.textPrimary },
+		preview: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
+		previewUnread: { color: t.textSecondary },
+	});

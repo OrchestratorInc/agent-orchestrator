@@ -1530,3 +1530,24 @@ it("keeps a delivery's canvas comment ids, so a recovered send still marks them 
 	const rejected = clearRejectedChatComposerDelivery(scope, "fresh-id", prepared.mutation!.revision, storage);
 	expect(rejected.draft.composer).toMatchObject({ resetContext: true, text: "fresh message" });
  });
+
+it("reads the active scope lease only once per composer text write", () => {
+	const backing = new MemoryStorage();
+	const scope = { sessionId: "single-lease-read", incarnation: "2026-09-07T10:00:00Z" };
+	expect(activateChatDraftScope(scope, backing).ok).toBe(true);
+	let activeReads = 0;
+	const countingStorage: DraftStorage = {
+		getItem(key) {
+			if (key.startsWith("ao.chat.draft.active:")) activeReads += 1;
+			return backing.getItem(key);
+		},
+		setItem(key, value) {
+			backing.setItem(key, value);
+		},
+		removeItem(key) {
+			backing.removeItem(key);
+		},
+	};
+	expect(writeChatComposerText(scope, "hello", countingStorage).ok).toBe(true);
+	expect(activeReads).toBe(1);
+});
