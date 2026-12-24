@@ -26,6 +26,7 @@ type frame struct {
 	RequestID string     `json:"requestId,omitempty"`
 	EventID   string     `json:"eventId,omitempty"`
 	Error     string     `json:"error,omitempty"`
+	Refused   bool       `json:"refused,omitempty"`
 	Event     *wireEvent `json:"event,omitempty"`
 }
 

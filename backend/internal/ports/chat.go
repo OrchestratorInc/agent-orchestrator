@@ -83,6 +83,9 @@ var (
 	// letting a protocol error escape: pressing stop a moment too late is an
 	// ordinary thing for a person to do, not an internal failure.
 	ErrChatNoActiveTurn = errors.New("no active turn to interrupt")
+	// ErrChatInterruptRefused means the provider certainly did not take an interrupt. Any other failure,
+	// such as a timeout, leaves open whether the turn will still stop.
+	ErrChatInterruptRefused = errors.New("the agent did not take the interrupt")
 	// ErrChatRequestNotPending means the request a decision names is not waiting
 	// for one: already answered, superseded, or from a controller that has been
 	// replaced. Two clients looking at the same approval is normal, so one of them

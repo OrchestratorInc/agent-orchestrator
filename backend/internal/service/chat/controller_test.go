@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -5114,6 +5115,62 @@ func TestInterruptCancelsWhatIsQueuedBehindTheTurn(t *testing.T) {
 	}
 }
 
+func TestInterruptPreservingQueue(t *testing.T) {
+	stop := func(h *harness) error { return h.svc.Interrupt(context.Background(), testSession) }
+	keep := func(h *harness) error { return h.svc.InterruptPreservingQueue(context.Background(), testSession) }
+	for name, tc := range map[string]struct {
+		interruptErr error
+		calls        []func(*harness) error
+		completes    bool
+		sendsQueue   bool
+	}{
+		"sends the queue":                        {calls: []func(*harness) error{keep}, completes: true, sendsQueue: true},
+		"user stops just before":                 {calls: []func(*harness) error{stop, keep}, completes: true},
+		"user stops just after":                  {calls: []func(*harness) error{keep, stop}, completes: true},
+		"provider had already ended the turn":    {interruptErr: ports.ErrChatNoActiveTurn, calls: []func(*harness) error{keep}, sendsQueue: true},
+		"interrupt fails and the turn completes": {interruptErr: errors.New("provider unreachable"), calls: []func(*harness) error{keep}, completes: true, sendsQueue: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			provider := &lateCompletionConversation{newFakeConversation(), tc.interruptErr}
+			h := newHarnessWithConversation(t, provider)
+			ctx := context.Background()
+			for _, text := range []string{"running", "first", "second"} {
+				if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: text}); err != nil {
+					t.Fatalf("send %s: %v", text, err)
+				}
+				if text == "running" {
+					provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+				}
+			}
+			for _, call := range tc.calls {
+				if err := call(h); tc.interruptErr == nil && err != nil {
+					t.Fatalf("interrupt: %v", err)
+				}
+			}
+			if tc.completes {
+				state := domain.TurnStateInterrupted
+				if tc.interruptErr != nil {
+					state = domain.TurnStateCompleted
+				}
+				provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: state})
+			}
+			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return !slices.ContainsFunc(s.Turns, func(turn domain.ConversationTurn) bool { return turn.State == domain.TurnStateQueued })
+			})
+			if !tc.sendsQueue {
+				if got := provider.sentTexts(); len(got) != 1 {
+					t.Fatalf("sent %q, want the queue cancelled", got)
+				}
+				return
+			}
+			got := awaitSentTexts(provider.fakeConversation, 2)
+			if len(got) != 2 || !regexp.MustCompile(`"first".*"second"`).MatchString(got[1]) || strings.Count(got[1], `"first"`)+strings.Count(got[1], `"second"`) != 2 {
+				t.Fatalf("sent %q, want each queued message once and in order", got)
+			}
+		})
+	}
+}
+
 func TestChatHandoffDrainFinishesAcceptedQueueAndClosesNewIntake(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -5283,6 +5340,250 @@ func TestChatHandoffInterruptAbortAfterPreflightFailureResumesFencedQueue(t *tes
 	})
 	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "queued work survives preflight" {
 		t.Fatalf("provider received %v after abort, want preserved queue to resume", got)
+	}
+}
+
+// failingClearStore fails the first writes that clear the mark of a turn AO stops.
+type failingClearStore struct {
+	*store.Store
+	failures atomic.Int32
+}
+
+func (s *failingClearStore) SetTurnStopKeepsQueue(ctx context.Context, conversationID, providerTurnID string, keeps bool) error {
+	if !keeps && s.failures.Add(-1) >= 0 {
+		return errors.New("database is locked")
+	}
+	return s.Store.SetTurnStopKeepsQueue(ctx, conversationID, providerTurnID, keeps)
+}
+
+func TestInterruptPreservingQueueDecidesTheQueueWhenTheTurnEnds(t *testing.T) {
+	ctx := context.Background()
+	stop := func(c *chatsvc.Controller) error { return c.Interrupt(ctx) }
+	keep := func(c *chatsvc.Controller) error { return c.InterruptPreservingQueue(ctx) }
+	refused := fmt.Errorf("%w: busy", ports.ErrChatInterruptRefused)
+	type call struct {
+		do  func(*chatsvc.Controller) error
+		err error
+	}
+	for name, tc := range map[string]struct {
+		calls      []call
+		sent, held bool
+		// A user's Stop that has not taken effect is forgotten by a restart, so the queue waits for the user.
+		heldAfterRestart bool
+		failedClears     int32
+	}{
+		"interrupted by AO":                      {calls: []call{{keep, nil}}, sent: true},
+		"AO's interrupt got no answer":           {calls: []call{{keep, context.DeadlineExceeded}}, sent: true},
+		"AO's interrupt was refused":             {calls: []call{{keep, refused}}, held: true},
+		"AO's second interrupt was refused":      {calls: []call{{keep, nil}, {keep, refused}}, sent: true},
+		"user stops after AO":                    {calls: []call{{keep, nil}, {stop, nil}}, heldAfterRestart: true},
+		"user stops after AO, database busy":     {calls: []call{{keep, nil}, {stop, nil}}, heldAfterRestart: true, failedClears: 1},
+		"user stops before AO":                   {calls: []call{{stop, nil}, {keep, nil}}, heldAfterRestart: true},
+		"user's Stop after AO was refused":       {calls: []call{{keep, nil}, {stop, refused}}, sent: true},
+		"nobody interrupted the turn through AO": {held: true},
+	} {
+		for _, restart := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, restart=%v", name, restart), func(t *testing.T) {
+				st := openStore(t)
+				saves := &failingClearStore{Store: st}
+				saves.failures.Store(tc.failedClears)
+				var ids atomic.Int32
+				start := func(conv ports.ChatConversation, thread string) *chatsvc.Controller {
+					svc := chatsvc.New(chatsvc.Options{
+						Store: saves, Reader: fullSnapshotReader(st), Sessions: st, Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
+						Log: slog.New(slog.DiscardHandler), NewID: func() string { return fmt.Sprintf("id-%d", ids.Add(1)) },
+					})
+					t.Cleanup(func() { svc.StopAll(ctx) })
+					ctrl, err := svc.Start(ctx, chatsvc.StartConfig{
+						SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(), ProviderConversationID: thread,
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					return ctrl
+				}
+				first := &lateCompletionConversation{newFakeConversation(), nil}
+				ctrl, provider := start(first, ""), first.fakeConversation
+				for _, text := range []string{"running", "typed"} {
+					if _, err := ctrl.Send(ctx, ports.ChatUserMessage{Text: text}); err != nil {
+						t.Fatal(err)
+					}
+					if text == "running" {
+						provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+					}
+				}
+				for _, call := range tc.calls {
+					first.interruptErr = call.err
+					if err := call.do(ctrl); !errors.Is(err, call.err) {
+						t.Fatalf("interrupt = %v, want %v", err, call.err)
+					}
+				}
+				if restart {
+					provider = newFakeConversation()
+					provider.turnSeq = 1
+					start(&liveReconnectedConversation{&nativeHistoryConversation{fakeConversation: provider}}, first.ProviderConversationID())
+				}
+				before := len(provider.sentTexts())
+				provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateInterrupted})
+				want := domain.TurnStateInterrupted
+				switch {
+				case tc.sent:
+					want = domain.TurnStateRunning
+				case tc.held || restart && tc.heldAfterRestart:
+					want = domain.TurnStateQueued
+				}
+				h := &harness{st: st, ctrl: ctrl}
+				h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+					return s.Turns[0].State == domain.TurnStateInterrupted && s.Turns[1].State == want
+				})
+				if tc.sent {
+					awaitSentTexts(provider, before+1)
+				}
+				time.Sleep(20 * time.Millisecond)
+				h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return s.Turns[1].State == want })
+				if got := provider.sentTexts(); tc.sent != (len(got) == before+1) {
+					t.Fatalf("sent %q, want the typed message sent: %v", got, tc.sent)
+				}
+			})
+		}
+	}
+}
+
+// overlappingInterruptConversation answers each interrupt only when the test does.
+type overlappingInterruptConversation struct {
+	*fakeConversation
+	asked chan chan error
+}
+
+func (c *overlappingInterruptConversation) Interrupt(context.Context, string) error {
+	answer := make(chan error)
+	c.asked <- answer
+	return <-answer
+}
+
+func TestOverlappingInterruptsByAODecideTheQueueTogether(t *testing.T) {
+	ctx := context.Background()
+	report := func(h *harness) error { return h.svc.InterruptPreservingQueue(ctx, testSession) }
+	handoff := func(h *harness) error {
+		return h.svc.PrepareChatHandoff(ctx, testSession, domain.SessionInterfaceTransitionInterrupt)
+	}
+	refused := fmt.Errorf("%w: busy", ports.ErrChatInterruptRefused)
+	for callers, first := range map[string]func(*harness) error{"two reports": report, "switch and report": handoff} {
+		for name, tc := range map[string]struct {
+			answers     [2]error
+			secondFirst bool
+			sent        bool
+		}{
+			"first refused after second accepted":  {answers: [2]error{refused, nil}, secondFirst: true, sent: true},
+			"first refused before second accepted": {answers: [2]error{refused, nil}, sent: true},
+			"second refused":                       {answers: [2]error{nil, refused}, secondFirst: true, sent: true},
+			"both refused, first one first":        {answers: [2]error{refused, refused}},
+			"both refused, second one first":       {answers: [2]error{refused, refused}, secondFirst: true},
+		} {
+			t.Run(callers+", "+name, func(t *testing.T) {
+				conv := &overlappingInterruptConversation{newFakeConversation(), make(chan chan error)}
+				h := newHarnessWithConversation(t, conv)
+				if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "running"}); err != nil {
+					t.Fatal(err)
+				}
+				conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+				var asked [2]chan error
+				var done [2]chan error
+				for i, interrupt := range []func(*harness) error{first, report} {
+					done[i] = make(chan error, 1)
+					go func() { done[i] <- interrupt(h) }()
+					asked[i] = <-conv.asked
+				}
+				order := []int{0, 1}
+				if tc.secondFirst {
+					order = []int{1, 0}
+				}
+				// An accepted switch waits for the turn to end, so its result is not awaited here.
+				for _, i := range order {
+					asked[i] <- tc.answers[i]
+					if tc.answers[i] != nil || i == 1 {
+						if err := <-done[i]; !errors.Is(err, tc.answers[i]) {
+							t.Fatalf("interrupt %d = %v, want %v", i, err, tc.answers[i])
+						}
+					}
+				}
+				if callers == "switch and report" && !tc.sent {
+					// Aborting the switch resumes the queue in the background, so only the marker shows the decision.
+					turns := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return s.Turns[0].State == domain.TurnStateRunning }).Turns
+					if turn, err := h.st.TurnByID(ctx, turns[0].ID); err != nil || turn.StopKeepsQueue {
+						t.Fatalf("turn = %+v, err = %v, want no stop of AO's left", turn, err)
+					}
+					return
+				}
+				h.svc.AbortChatHandoff(testSession)
+				if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "typed"}); err != nil {
+					t.Fatal(err)
+				}
+				conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateInterrupted})
+				want := domain.TurnStateQueued
+				if tc.sent {
+					want = domain.TurnStateRunning
+				}
+				settled := func(s store.ConversationSnapshot) bool {
+					return s.Turns[0].State == domain.TurnStateInterrupted && s.Turns[1].State == want
+				}
+				h.awaitSnapshot(t, settled)
+				time.Sleep(20 * time.Millisecond)
+				h.awaitSnapshot(t, settled)
+			})
+		}
+	}
+}
+
+func TestInterruptReachesTheProviderWhileTheDatabaseIsBusy(t *testing.T) {
+	conv := &overlappingInterruptConversation{newFakeConversation(), make(chan chan error)}
+	h := newHarnessWithConversation(t, conv)
+	ctx := context.Background()
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "running"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	done := make(chan error, 1)
+	go func() { done <- h.svc.InterruptPreservingQueue(ctx, testSession) }()
+	(<-conv.asked) <- nil
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := h.st.TurnByID(ctx, turn.ID); err != nil || !saved.StopKeepsQueue {
+		t.Fatalf("turn = %+v, %v, want AO's stop recorded", saved, err)
+	}
+
+	held, release, freed := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		_, err := h.st.ProjectProviderEvent(ctx, h.ctrl.ConversationID(), testSession, h.ctrl.Generation(), "writer-held", "test", "{}", time.Now(), func(context.Context) error {
+			close(held)
+			<-release
+			return nil
+		})
+		freed <- err
+	}()
+	<-held
+	go func() { done <- h.svc.Interrupt(ctx, testSession) }()
+	var asked chan error
+	select {
+	case asked = <-conv.asked:
+	case <-time.After(5 * time.Second):
+		t.Error("Stop waited for the database before it reached the provider")
+	}
+	close(release)
+	if err := <-freed; err != nil {
+		t.Fatal(err)
+	}
+	if asked == nil {
+		asked = <-conv.asked
+	}
+	asked <- nil
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := h.st.TurnByID(ctx, turn.ID); err != nil || saved.StopKeepsQueue {
+		t.Fatalf("turn = %+v, %v, want the user's Stop recorded once the database is free", saved, err)
 	}
 }
 
@@ -6756,6 +7057,22 @@ func TestInterruptReconcilesStaleRunningTurnOnDisk(t *testing.T) {
 	})
 	if !hasActivitySignal(h.activity.snapshot(), domain.ActivityIdle, "chat.interrupt.reconciled") {
 		t.Errorf("no idle signal after reconciliation; signals = %v", h.activity.snapshot())
+	}
+}
+
+func TestInterruptPreservingQueueReconcilesStaleRunningTurnOnDisk(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	relayParked(t, h, "waiting", "waiting")
+	if err := h.st.AdoptProviderTurn(ctx, h.ctrl.ConversationID(), testSession,
+		h.ctrl.Generation(), "stale-turn-id", "stale-running-turn", h.now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.InterruptPreservingQueue(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.conv.sentTexts(); len(got) != 1 || !strings.Contains(got[0], "waiting") {
+		t.Fatalf("sent %q, want the waiting message", got)
 	}
 }
 

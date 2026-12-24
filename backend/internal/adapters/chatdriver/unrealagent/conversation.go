@@ -120,6 +120,13 @@ func (c *conversation) waitReady(ctx context.Context) error {
 	}
 }
 
+// interruptRefusedError is the agent's answer that it refused an interrupt before stopping the turn.
+type interruptRefusedError string
+
+func (e interruptRefusedError) Error() string { return string(e) }
+
+func (interruptRefusedError) Unwrap() error { return ports.ErrChatInterruptRefused }
+
 func (c *conversation) request(ctx context.Context, cmd command) error {
 	cmd.Version = protocolVersion
 	cmd.RequestID = uuid.NewString()
@@ -186,6 +193,9 @@ func (c *conversation) pump() {
 					var resultErr error
 					if incoming.Error != "" {
 						resultErr = errors.New(incoming.Error)
+						if incoming.Refused {
+							resultErr = interruptRefusedError(incoming.Error)
+						}
 					}
 					c.finishRequest(incoming.RequestID, resultErr)
 				case "event":

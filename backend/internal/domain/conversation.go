@@ -629,6 +629,8 @@ type ConversationTurn struct {
 	// ProviderSwitchJSON is the switch a queued turn waits for: its message was
 	// sent to another agent. Empty once the switch has run.
 	ProviderSwitchJSON string `json:"-"`
+	// StopKeepsQueue is set while AO, and not the user, stops this running turn.
+	StopKeepsQueue bool `json:"-"`
 	// HasRetryAttempt is a snapshot-only fact derived from every durable retry
 	// relation, including attempts outside the active provider branch.
 	HasRetryAttempt bool `json:"hasRetryAttempt,omitempty"`
