@@ -1,4 +1,4 @@
-import { FieldGroup, Host, ListItem } from "@expo/ui";
+import { FieldGroup, ListItem } from "@expo/ui";
 import { ListItem as ComposeListItem, RadioButton, RNHostView, Surface, Text as ComposeText } from "@expo/ui/jetpack-compose";
 import { alpha, fillMaxWidth, selectable } from "@expo/ui/jetpack-compose/modifiers";
 import { Text as SwiftUIText } from "@expo/ui/swift-ui";
@@ -6,11 +6,13 @@ import { accessibilityAddTraits, disabled as disabledModifier, font, foregroundS
 import { type ReactElement, type ReactNode } from "react";
 import { FlatList, Platform, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { AppSymbol } from "./AppSymbol";
+import { keyboardClearance } from "./keyboardClearance";
 import { refreshControlColors } from "./refreshControlColors";
 import { secondaryForeground } from "./swiftUIStyles";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles, useThemeState } from "./ThemeProvider";
 import { iconSize, sheetInset, space, stateOpacity, type } from "./tokens";
+import { InlineHost, ScreenHost } from "./native-host";
 
 export type PickerOption = {
 	id: string;
@@ -23,7 +25,20 @@ export type PickerOption = {
 	disabled?: boolean;
 	/** A React Native mark beside the title, such as an agent's logo. */
 	mark?: ReactElement;
+	/** Titles the group this option starts or continues; consecutive options sharing it are one group. */
+	section?: string;
 };
+
+/** Consecutive options with the same `section`, in order. */
+export function pickerSections(options: readonly PickerOption[]): { title?: string; options: PickerOption[] }[] {
+	const sections: { title?: string; options: PickerOption[] }[] = [];
+	for (const option of options) {
+		const last = sections.at(-1);
+		if (last && last.title === option.section) last.options.push(option);
+		else sections.push({ title: option.section, options: [option] });
+	}
+	return sections;
+}
 
 /**
  * A single choice in a sheet, as each platform draws one: on iOS a Form whose
@@ -53,15 +68,20 @@ export function NativePickerList({ header, options, selected, onSelect, refreshi
 		return (
 			<View style={styles.screen}>
 				<View style={styles.header}>{header}</View>
-				<Host style={styles.form} colorScheme={scheme}>
-					<FieldGroup modifiers={[scrollContentBackground("hidden"), refreshable(onRefresh)]}>
-						<FieldGroup.Section>
-							{options.map((option) => <OptionRow key={option.id} option={option} selected={option.id === selected} onSelect={onSelect} />)}
-							{options.length === 0 && empty ? <SwiftUIText modifiers={[secondaryForeground]}>{empty}</SwiftUIText> : null}
-						</FieldGroup.Section>
+				<ScreenHost style={styles.form} colorScheme={scheme}>
+					<FieldGroup modifiers={[scrollContentBackground("hidden"), refreshable(onRefresh), keyboardClearance()]}>
+						{options.length === 0 ? (
+							<FieldGroup.Section>
+								{empty ? <SwiftUIText modifiers={[secondaryForeground]}>{empty}</SwiftUIText> : null}
+							</FieldGroup.Section>
+						) : pickerSections(options).map((section, index) => (
+							<FieldGroup.Section key={`${index}:${section.title ?? ""}`} title={section.title}>
+								{section.options.map((option) => <OptionRow key={option.id} option={option} selected={option.id === selected} onSelect={onSelect} />)}
+							</FieldGroup.Section>
+						))}
 						{footer}
 					</FieldGroup>
-				</Host>
+				</ScreenHost>
 			</View>
 		);
 	}
@@ -80,13 +100,23 @@ export function NativePickerList({ header, options, selected, onSelect, refreshi
 			contentContainerStyle={styles.content}
 			refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} {...refreshControlColors(t)} />}
 			ListHeaderComponent={<View style={styles.header}>{header}</View>}
-			ListEmptyComponent={empty ? <Text style={styles.empty}>{empty}</Text> : null}
-			ListFooterComponent={footer ? <View style={styles.footer}>{footer}</View> : null}
-			renderItem={({ item }) => (
-				<Host matchContents={{ vertical: true }} style={styles.row} colorScheme={scheme}>
-					<OptionRow option={item} selected={item.id === selected} onSelect={onSelect} />
-				</Host>
-			)}
+			ListEmptyComponent={empty ? <Text style={styles.empty}>{empty}</Text> : undefined}
+			ListFooterComponent={footer ? <View style={styles.footer}>{footer}</View> : undefined}
+			renderItem={({ item, index }) => {
+				const row = (
+					<InlineHost matchContents={{ vertical: true }} style={styles.row} colorScheme={scheme}>
+						<OptionRow option={item} selected={item.id === selected} onSelect={onSelect} />
+					</InlineHost>
+				);
+				// A group's title rides on its first row.
+				if (!item.section || options[index - 1]?.section === item.section) return row;
+				return (
+					<View>
+						<Text accessibilityRole="header" style={styles.section}>{item.section}</Text>
+						{row}
+					</View>
+				);
+			}}
 		/>
 	);
 }
@@ -94,9 +124,11 @@ export function NativePickerList({ header, options, selected, onSelect, refreshi
 function OptionRow({ option, selected, onSelect }: { option: PickerOption; selected: boolean; onSelect(id: string): void }) {
 	const t = useTheme();
 	if (Platform.OS === "ios") {
-		const detail = option.detail && option.warn
-			? <SwiftUIText modifiers={[font({ textStyle: "footnote" }), foregroundStyle(t.amber)]}>{option.detail}</SwiftUIText>
-			: option.detail;
+		// Every detail at one size: a bare string falls back to body size, and a
+		// sheet mixing it with an amber one (accounts with their usage) read uneven.
+		const detail = option.detail
+			? <SwiftUIText modifiers={[font({ textStyle: "footnote" }), foregroundStyle(option.warn ? t.amber : { type: "color", color: "secondaryLabel" })]}>{option.detail}</SwiftUIText>
+			: undefined;
 		return (
 			<ListItem
 				onPress={option.disabled ? undefined : () => onSelect(option.id)}
@@ -144,5 +176,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// cannot take as a layout value.
 	row: { alignSelf: "stretch" },
 	footer: { paddingHorizontal: sheetInset.horizontal, paddingTop: space.lg },
+	section: { fontFamily: type.footnote.fontFamily, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: sheetInset.horizontal, paddingTop: space.lg, paddingBottom: space.xs },
 	empty: { fontFamily: type.footnote.fontFamily, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: sheetInset.horizontal, paddingVertical: space.md },
 });

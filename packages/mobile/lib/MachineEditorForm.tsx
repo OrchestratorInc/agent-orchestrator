@@ -1,12 +1,12 @@
-import { Host } from "@expo/ui";
 import { Form, LabeledContent, Section, Text } from "@expo/ui/swift-ui";
 import { textSelection } from "@expo/ui/swift-ui/modifiers";
 import { ACCOUNT_MANAGED_NOTE, endpointDisplayAddress, environmentEndpointRows } from "./environmentView";
-import { FormFooter, formModifiers, FormPasswordField, FormSection, FormTextField, FormToggle, sectionModifiers } from "./formFields";
+import { FormFooter, formModifiers, FormPasswordField, FormSection, FormTextField, sectionModifiers } from "./formFields";
 import type { Host as PairedHost } from "./hosts";
 import { MachineSymbolMenu } from "./MachineSymbolMenu";
 import { useTheme, useThemeState } from "./ThemeProvider";
 import type { MachineEditor } from "./useMachineEditor";
+import { ScreenHost } from "./native-host";
 
 export type MachineEditorFormProps = { host: PairedHost; editor: MachineEditor };
 
@@ -21,7 +21,7 @@ export function MachineEditorForm({ host, editor }: MachineEditorFormProps) {
 	const connectionError = failure?.message ?? editor.portError;
 	const route = environmentEndpointRows(host)[draft.endpointIndex];
 	return (
-		<Host style={{ flex: 1 }} colorScheme={scheme}>
+		<ScreenHost style={{ flex: 1 }} colorScheme={scheme}>
 			<Form modifiers={formModifiers(t)}>
 				<FormSection error={editor.accountManaged ? failure?.message : undefined} modifiers={sectionModifiers(t)}>
 					<FormTextField
@@ -70,16 +70,9 @@ export function MachineEditorForm({ host, editor }: MachineEditorFormProps) {
 							editable={!saving}
 							testID={`environment-password-${host.id}`}
 						/>
-						<FormToggle
-							label="Use TLS"
-							value={Boolean(draft.config.secure)}
-							onValueChange={editor.setSecure}
-							disabled={saving}
-							testID={`environment-tls-${host.id}`}
-						/>
 					</FormSection>
 				)}
 			</Form>
-		</Host>
+		</ScreenHost>
 	);
 }

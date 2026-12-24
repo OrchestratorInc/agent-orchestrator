@@ -7,13 +7,14 @@ package agentaccount
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"syscall"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -27,14 +28,14 @@ import (
 func linkShared(home, shared, name string, file, replaceable bool) (err error) {
 	defer func() {
 		if err != nil {
-			err = fmt.Errorf("%w: %w", ports.ErrAgentAccountUnshared, err)
+			err = errors.Errorf("%w: %w", ports.ErrAgentAccountUnshared, err)
 		}
 	}()
 	target := filepath.Join(shared, name)
 	link := filepath.Join(home, name)
 	if _, err := os.Lstat(target); errors.Is(err, fs.ErrNotExist) {
 		if err := createShared(target, link, file); err != nil {
-			return fmt.Errorf("create shared %s: %w", name, err)
+			return errors.Errorf("create shared %s: %w", name, err)
 		}
 	} else if err != nil {
 		return err
@@ -48,15 +49,28 @@ func linkShared(home, shared, name string, file, replaceable bool) (err error) {
 		return nil
 	case info.IsDir() && emptyDir(link), replaceable:
 		if err := os.RemoveAll(link); err != nil {
-			return fmt.Errorf("replace %s: %w", name, err)
+			return errors.Errorf("replace %s: %w", name, err)
 		}
 	default:
 		return nil // the account's own copy; leave it rather than lose it
 	}
 	if err := os.Symlink(target, link); err != nil && !errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("link %s: %w", name, err)
+		if needsDeveloperMode(err) {
+			return errors.Errorf("link %s: %w: %w", name, ports.ErrAgentAccountNeedsDeveloperMode, err)
+		}
+		return errors.Errorf("link %s: %w", name, err)
 	}
 	return nil
+}
+
+// errPrivilegeNotHeld is Windows' ERROR_PRIVILEGE_NOT_HELD, which a symlink
+// gets outside Developer Mode (or an elevated process).
+const errPrivilegeNotHeld = syscall.Errno(1314)
+
+// needsDeveloperMode reports a link Windows refused only for want of
+// Developer Mode, so the user is told to turn it on and not for other failures.
+func needsDeveloperMode(err error) bool {
+	return runtime.GOOS == "windows" && errors.Is(err, errPrivilegeNotHeld)
 }
 
 // createShared makes the missing shared target. When only the account has the
@@ -270,7 +284,7 @@ func readObject(path string) (map[string]json.RawMessage, error) {
 	}
 	m := map[string]json.RawMessage{}
 	if err := json.Unmarshal(data, &m); err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+		return nil, errors.Errorf("read %s: %w", path, err)
 	}
 	if m == nil {
 		m = map[string]json.RawMessage{}

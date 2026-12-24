@@ -1,19 +1,11 @@
+import { CLOUD_AGENT_NAMES, CLOUD_AGENTS, isCloudAgent, type CloudAgent } from "../../../shared/cloud/agents";
 import type { CloudProviderConnection } from "./types";
 
-/** The coding agents Orchestrator Cloud runs, in the order the desktop lists them. */
-export const CLOUD_AGENTS = ["claude-code", "codex", "cursor", "opencode"] as const;
-export type CloudAgent = (typeof CLOUD_AGENTS)[number];
+// The agents Orchestrator Cloud runs are the desktop's list (packages/shared),
+// so an agent the desktop adds is listed here too.
+export { CLOUD_AGENTS, isCloudAgent, type CloudAgent };
 
-export function isCloudAgent(value: string): value is CloudAgent {
-	return (CLOUD_AGENTS as readonly string[]).includes(value);
-}
-
-export const CLOUD_AGENT_LABELS: Record<CloudAgent, string> = {
-	"claude-code": "Claude Code",
-	codex: "Codex",
-	cursor: "Cursor",
-	opencode: "OpenCode",
-};
+export const CLOUD_AGENT_LABELS: Readonly<Record<CloudAgent, string>> = CLOUD_AGENT_NAMES;
 
 export function cloudAgentLabel(agent: string): string {
 	return isCloudAgent(agent) ? CLOUD_AGENT_LABELS[agent] : agent;
@@ -39,7 +31,11 @@ export type CloudCredentialMethod = {
 	multiline?: boolean;
 };
 
-export const CLOUD_CREDENTIAL_METHODS: Record<CloudAgent, readonly CloudCredentialMethod[]> = {
+/**
+ * The ways the phone connects each agent. A credential saved from the desktop
+ * serves the phone too.
+ */
+export const CLOUD_CREDENTIAL_METHODS: Readonly<Partial<Record<CloudAgent, readonly CloudCredentialMethod[]>>> = {
 	"claude-code": [
 		{ id: "claude-login", credentialType: "oauth_token", kind: "login", title: "Sign in with Claude", description: "Use your Claude Pro or Max plan. Opens claude.com in the browser you're already signed in to; approve and you're back." },
 		{ id: "claude-setup-token", credentialType: "oauth_token", kind: "paste", title: "Paste a setup token", description: "Run `claude setup-token` on any computer and paste the token (sk-ant-oat01-…).", placeholder: "sk-ant-oat01-…" },
@@ -59,7 +55,18 @@ export const CLOUD_CREDENTIAL_METHODS: Record<CloudAgent, readonly CloudCredenti
 		{ id: "opencode-openai", credentialType: "openai_api_key", kind: "paste", title: "OpenAI API key", description: "OpenCode runs OpenAI models with this key.", placeholder: "sk-…" },
 		{ id: "opencode-openrouter", credentialType: "openrouter_api_key", kind: "paste", title: "OpenRouter API key", description: "OpenCode runs OpenRouter models with this key.", placeholder: "sk-or-…" },
 	],
+	agy: [
+		{ id: "agy-login", credentialType: "google_oauth", kind: "login", title: "Sign in with Google", description: "Use the Google account you use with Antigravity. Opens Google in the browser you're already signed in to; approve and you're back." },
+	],
 };
+
+/**
+ * The ways the phone connects an agent. agy's Google sign-in needs no secret
+ * in the build: the control plane finishes it (client.exchangeAgyGoogleSignIn).
+ */
+export function cloudCredentialMethods(agent: CloudAgent): readonly CloudCredentialMethod[] {
+	return CLOUD_CREDENTIAL_METHODS[agent] ?? [];
+}
 
 /** The connection Orchestrator Cloud uses for an agent: the personal "default" one. */
 export function agentConnection(connections: readonly CloudProviderConnection[], agent: string): CloudProviderConnection | undefined {
@@ -98,6 +105,7 @@ export function credentialTypeLabel(connection: CloudProviderConnection | undefi
 		case "anthropic_api_key": return "Anthropic key";
 		case "openai_api_key": return "OpenAI key";
 		case "openrouter_api_key": return "OpenRouter key";
+		case "google_oauth": return "Google sign-in";
 		default: return type;
 	}
 }
@@ -105,11 +113,12 @@ export function credentialTypeLabel(connection: CloudProviderConnection | undefi
 /**
  * The harness a new session should default to: the project's configured one if
  * it is connected, otherwise the first connected agent in the desktop's
- * orchestrator order (codex → claude-code → cursor → opencode).
+ * orchestrator order (codex → claude-code → cursor → opencode), then the rest.
  */
 export function defaultCloudAgent(connections: readonly CloudProviderConnection[], preferred?: string): CloudAgent | undefined {
 	if (preferred && isCloudAgent(preferred) && isAgentConnected(connections, preferred)) return preferred;
-	const order: CloudAgent[] = ["codex", "claude-code", "cursor", "opencode"];
+	const first: CloudAgent[] = ["codex", "claude-code", "cursor", "opencode"];
+	const order = [...first, ...CLOUD_AGENTS.filter((agent) => !first.includes(agent))];
 	return order.find((agent) => isAgentConnected(connections, agent));
 }
 

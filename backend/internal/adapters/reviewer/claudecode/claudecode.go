@@ -9,7 +9,6 @@ package claudecode
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -17,6 +16,7 @@ import (
 	workeragent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/agentrestore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -34,6 +34,10 @@ func New() *Reviewer {
 func (r *Reviewer) Harness() domain.ReviewerHarness {
 	return domain.ReviewerClaudeCode
 }
+
+// ReviewActivityHooks reports that the reviewer installs AO's Claude Code
+// hooks before every launch, so its active and idle signals are reliable.
+func (r *Reviewer) ReviewActivityHooks() bool { return true }
 
 // InvalidateBinaryResolution forgets the worker plugin's cached executable, so
 // the next review runs the release an install just switched to.
@@ -58,12 +62,15 @@ func (r *Reviewer) ReviewChatHarness() domain.AgentHarness { return domain.Harne
 // through an AO-owned prompt file so only the short task-file reference is
 // terminal-visible.
 func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation) (ports.ReviewCommandSpec, error) {
-	agentSessionID := workeragent.SessionUUID(inv.ReviewerID)
+	agentSessionID, err := r.freshSessionID(ctx, inv)
+	if err != nil {
+		return ports.ReviewCommandSpec{}, err
+	}
 	argv, err := r.agent.GetLaunchCommand(ctx, ports.LaunchConfig{
 		Config: inv.Config,
-		// Pin the same deterministic reviewer-native id we persist. Hooks can
-		// later replace it with Claude's reported id, but restore must never start
-		// from an id that the process was not launched with.
+		// Pin the same reviewer-native id we persist. Hooks can later replace
+		// it with Claude's reported id, but restore must never start from an id
+		// that the process was not launched with.
 		SessionID:        inv.ReviewerID,
 		NativeSessionID:  agentSessionID,
 		WorkspacePath:    inv.WorkspacePath,
@@ -102,7 +109,7 @@ func pinDefaultMode(argv []string) ([]string, error) {
 	if i := slices.Index(argv[:end], "--settings"); i >= 0 && i+1 < end {
 		settings := map[string]any{}
 		if err := json.Unmarshal([]byte(argv[i+1]), &settings); err != nil {
-			return nil, fmt.Errorf("claude-code reviewer: read launch settings: %w", err)
+			return nil, errors.Errorf("claude-code reviewer: read launch settings: %w", err)
 		}
 		permissions, _ := settings["permissions"].(map[string]any)
 		if permissions == nil {
@@ -112,13 +119,36 @@ func pinDefaultMode(argv []string) ([]string, error) {
 		settings["permissions"] = permissions
 		encoded, err := json.Marshal(settings)
 		if err != nil {
-			return nil, fmt.Errorf("claude-code reviewer: write launch settings: %w", err)
+			return nil, errors.Errorf("claude-code reviewer: write launch settings: %w", err)
 		}
 		argv[i+1] = string(encoded)
 	} else {
 		extra = append(extra, "--settings", `{"permissions":{"defaultMode":"default"}}`)
 	}
 	return slices.Insert(argv, end, extra...), nil
+}
+
+// freshSessionID is the id a new reviewer conversation launches with. The id
+// derived from the reviewer is the same on every fresh launch for a worker, and
+// Claude Code exits with "Session ID ... is already in use" when --session-id
+// names a conversation that exists, so a taken id is replaced with a new one.
+func (r *Reviewer) freshSessionID(ctx context.Context, inv ports.ReviewInvocation) (string, error) {
+	derived := workeragent.SessionUUID(inv.ReviewerID)
+	probe, canProbe := r.agent.(ports.AgentInterfaceHandoffHistoryProbe)
+	minter, canMint := r.agent.(ports.AgentFreshNativeSessionIDProvider)
+	// Preflight builds a command with no reviewer, so there is nothing to probe.
+	if !canProbe || !canMint || inv.ReviewerID == "" {
+		return derived, nil
+	}
+	session := ports.SessionRef{ID: inv.ReviewerID, WorkspacePath: inv.WorkspacePath}
+	taken, err := probe.NativeConversationExists(ctx, session, derived, nil)
+	if err != nil {
+		return "", err
+	}
+	if taken {
+		return minter.NewNativeSessionID(), nil
+	}
+	return derived, nil
 }
 
 // PreLaunch runs reviewer-specific preflight. For Claude Code this installs the

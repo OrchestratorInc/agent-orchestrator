@@ -1,5 +1,6 @@
 // AO session ↔ Chrome tab group ownership. Each AO session works only in its
-// own tab group ("AO · <session>") in its own Chrome window. Tabs get AO's
+// own tab group ("Orchestrator · <session>"), opened in the background of the
+// window the user last used, or in a window of its own when there is none. Tabs get AO's
 // logical ids (t1, t2, …). A tab the user drags out of the group is no longer
 // the agent's; a tab the user drags in becomes the agent's.
 
@@ -117,7 +118,7 @@ export class SessionTabRegistry {
 		return { logicalId, tabId, tab };
 	}
 
-	async createTab(session: SessionTabs, url: string | undefined): Promise<ActiveTab> {
+	async createTab(session: SessionTabs, url: string | undefined, active = false): Promise<ActiveTab> {
 		let windowId = session.windowId;
 		if (windowId !== undefined) {
 			const windows = await this.chrome.tabs.query({ windowId }).catch(() => []);
@@ -125,14 +126,18 @@ export class SessionTabRegistry {
 		}
 		let tab: (Tab & { id?: number }) | undefined;
 		if (windowId === undefined) {
-			// The session's own unfocused window: trusted input and screenshots
-			// need the agent's tab in front of its window, which must never be
-			// a window the user is working in.
+			// Beside the user's tabs, in the background: agents act on a tab that
+			// is not in front, so they never need a window of their own.
+			const user = await this.chrome.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => undefined);
+			if (user?.id !== undefined && !user.incognito) windowId = user.id;
+		}
+		if (windowId === undefined) {
+			// No window to join: open the session's own, unfocused.
 			const created = await this.chrome.windows.create({ type: "normal", focused: false, state: "normal", url: url ?? "about:blank" });
 			windowId = created.id;
 			tab = created.tabs?.[0];
 		}
-		tab ??= await this.chrome.tabs.create({ url: url ?? "about:blank", active: false, windowId });
+		tab ??= await this.chrome.tabs.create({ url: url ?? "about:blank", active, windowId });
 		if (tab.id === undefined) throw new BridgeError("BROWSER_TARGET_UNAVAILABLE", "Chrome did not create a tab");
 		this.creating.add(tab.id);
 		try {
@@ -167,8 +172,12 @@ export class SessionTabRegistry {
 		return { logicalId, tabId, tab };
 	}
 
-	async select(session: SessionTabs, logicalId: string): Promise<ActiveTab> {
+	async select(session: SessionTabs, logicalId: string, show = false, signal?: AbortSignal): Promise<ActiveTab> {
+		throwIfAborted(signal);
 		const active = await this.tab(session, logicalId);
+		throwIfAborted(signal);
+		if (show) await this.chrome.tabs.update(active.tabId, { active: true });
+		throwIfAborted(signal);
 		session.activeTabId = logicalId;
 		await this.save();
 		return active;
@@ -280,4 +289,8 @@ export class SessionTabRegistry {
 		}
 		await this.save();
 	}
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+	if (signal?.aborted) throw new BridgeError("BROWSER_COMMAND_CANCELED", "Browser command was canceled");
 }

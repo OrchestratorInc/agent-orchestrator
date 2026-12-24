@@ -202,10 +202,11 @@ func TestTerminateRenameRestoreAndClaim(t *testing.T) {
 		t.Fatalf("cancel activities = %+v", st.activities)
 	}
 
-	if err := svc.Rename(ctx, "mer-1", "Ship"); err != nil {
+	agentCtx := caller.With(ctx, "mer-1")
+	if err := svc.Rename(agentCtx, "mer-1", "Ship"); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Rename(ctx, "mer-1", "Ship"); err != nil {
+	if err := svc.Rename(agentCtx, "mer-1", "Ship"); err != nil {
 		t.Fatal(err)
 	}
 	renames := actionsNamed(st.activities, actionSessionRenamed)
@@ -213,7 +214,7 @@ func TestTerminateRenameRestoreAndClaim(t *testing.T) {
 		t.Fatalf("renames = %+v", renames)
 	}
 	renamed := decodeAction(t, renames[0])
-	if renamed.PreviousDisplayName != "Reviewer" || renamed.DisplayName != "Ship" {
+	if renamed.PreviousDisplayName != "Reviewer" || renamed.DisplayName != "Ship" || renamed.Href != "" {
 		t.Fatalf("rename detail = %+v", renamed)
 	}
 
@@ -298,7 +299,7 @@ func TestClaimAdmissionRejectionsWriteNoAction(t *testing.T) {
 
 func TestRenameCycleKeepsEachMutation(t *testing.T) {
 	svc, st, _ := actionFixture(t)
-	ctx := context.Background()
+	ctx := caller.With(context.Background(), "mer-1")
 	for _, name := range []string{"Ship", "Reviewer", "Ship"} {
 		if err := svc.Rename(ctx, "mer-1", name); err != nil {
 			t.Fatal(err)
@@ -317,6 +318,50 @@ func TestRenameCycleKeepsEachMutation(t *testing.T) {
 	}
 	if len(actionsNamed(st.activities, actionSessionRenamed)) != 3 {
 		t.Fatal("unchanged rename created another activity")
+	}
+}
+
+func TestHumanRenameWritesNoAction(t *testing.T) {
+	svc, st, _ := actionFixture(t)
+	ctx := context.WithValue(context.Background(), middleware.RequestIDKey, "req-human-rename")
+	if err := svc.Rename(ctx, "mer-1", "Rules implementation"); err != nil {
+		t.Fatal(err)
+	}
+	if got := actionsNamed(st.activities, actionSessionRenamed); len(got) != 0 {
+		t.Fatalf("human rename wrote activities: %+v", got)
+	}
+}
+
+func TestAgentRenameOfSpawnedChildRecordsOnParentWithLink(t *testing.T) {
+	svc, st, fc := actionFixture(t)
+	fc.spawnRecord = domain.SessionRecord{ID: "child", ProjectID: "mer", DisplayName: "Reviewer", Harness: "codex"}
+	cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "parent", ClientRequestID: "req-spawn"}
+	if _, _, _, err := svc.Spawn(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	st.sessions["child"] = domain.SessionRecord{ID: "child", ProjectID: "mer", DisplayName: "Reviewer"}
+
+	// An unrelated caller cannot inject a rename activity into another session.
+	if err := svc.Rename(caller.With(context.Background(), "mer-1"), "child", "Temp"); err != nil {
+		t.Fatal(err)
+	}
+	if got := actionsNamed(st.activities, actionSessionRenamed); len(got) != 0 {
+		t.Fatalf("unrelated caller wrote rename activities: %+v", got)
+	}
+
+	if err := svc.Rename(caller.With(context.Background(), "parent"), "child", "Rules implementation"); err != nil {
+		t.Fatal(err)
+	}
+	renames := actionsNamed(st.activities, actionSessionRenamed)
+	if len(renames) != 1 {
+		t.Fatalf("renames = %+v, want 1", renames)
+	}
+	if renames[0].ConversationID != "conv-parent" {
+		t.Fatalf("conversation = %s, want conv-parent", renames[0].ConversationID)
+	}
+	detail := decodeAction(t, renames[0])
+	if detail.SourceSessionID != "parent" || detail.TargetSessionID != "child" || detail.Href != "ao://sessions/mer/child" {
+		t.Fatalf("detail = %+v", detail)
 	}
 }
 
@@ -392,5 +437,26 @@ func TestActionJoinsTheCallersRunningTurn(t *testing.T) {
 	}
 	if got := spawn(t, caller.With(context.Background(), "parent"), nil).TurnID; got != "" {
 		t.Fatalf("idle: turn = %q", got)
+	}
+}
+
+// A routine's hidden worker is marked on its spawn, so the chat hides it by that flag, never by its name.
+func TestSpawnMarksARoutineWorker(t *testing.T) {
+	for _, tc := range []struct {
+		output domain.RequestedOutput
+		want   bool
+	}{{domain.RequestedOutputRoutine, true}, {"", false}} {
+		svc, st, fc := actionFixture(t)
+		fc.spawnRecord = domain.SessionRecord{ID: "child", ProjectID: "mer", DisplayName: "Routine: dependency bump", Harness: "codex"}
+		cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: "codex", ParentSessionID: "parent", ClientRequestID: "req", RequestedOutput: tc.output}
+		if _, _, _, err := svc.Spawn(context.Background(), cfg); err != nil {
+			t.Fatal(err)
+		}
+		if len(st.activities) != 1 {
+			t.Fatalf("output %q: activities = %d", tc.output, len(st.activities))
+		}
+		if got := decodeAction(t, st.activities[0]).Routine; got != tc.want {
+			t.Fatalf("output %q: routine = %v, want %v", tc.output, got, tc.want)
+		}
 	}
 }

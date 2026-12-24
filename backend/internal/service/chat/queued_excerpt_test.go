@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -41,7 +39,7 @@ func TestCapturedExcerptSurvivesQueueAndSourceDeletion(t *testing.T) {
 	}
 	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: active.ProviderTurnID, TurnState: domain.TurnStateCompleted})
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["explain"] == domain.TurnStateRunning
+		return turnStateByText(t, s)["explain"] == domain.TurnStateRunning && len(h.conv.sentMessages()) == 2
 	})
 	sent := h.conv.sentMessages()
 	if len(sent) != 2 || !strings.Contains(sent[1].Text, ref.Text) || !strings.Contains(sent[1].Text, ref.Snapshot.RawText) {
@@ -157,7 +155,7 @@ func TestQueuedExcerptValidationFailureContinuesDrain(t *testing.T) {
 				t.Fatalf("excerpt state = %s, want queued", stale.State)
 			}
 			send("next valid")
-			last := send("last valid")
+			send("last valid")
 			changed.changed.Store(true)
 			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
 				ProviderTurnID: active.ProviderTurnID, TurnState: domain.TurnStateCompleted})
@@ -165,16 +163,8 @@ func TestQueuedExcerptValidationFailureContinuesDrain(t *testing.T) {
 				states := turnStateByText(t, s)
 				return states["stale excerpt"] == domain.TurnStateFailed && states["next valid"] == domain.TurnStateRunning
 			})
-			// The joined message settles in its own write after the snapshot
-			// above; re-read it briefly instead of racing that write under load.
-			lastTurn, err := h.st.TurnByID(ctx, last.ID)
-			for deadline := time.Now().Add(5 * time.Second); (err != nil || lastTurn.State != domain.TurnStateCompleted) && time.Now().Before(deadline); {
-				time.Sleep(10 * time.Millisecond)
-				lastTurn, err = h.st.TurnByID(ctx, last.ID)
-			}
-			if err != nil || lastTurn.State != domain.TurnStateCompleted {
-				t.Fatalf("last queued message did not join the batch: turn=%+v err=%v", lastTurn, err)
-			}
+			// Typed messages waiting together go as one turn: the provider input
+			// checked below carries last valid with next valid.
 			for _, turn := range snapshot.Turns {
 				if turn.ID == stale.ID && !strings.Contains(turn.ErrorMessage, "chat excerpt") {
 					t.Fatalf("failure reason = %q", turn.ErrorMessage)
@@ -183,14 +173,19 @@ func TestQueuedExcerptValidationFailureContinuesDrain(t *testing.T) {
 			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
 				ProviderTurnID: "provider-turn-3", TurnState: domain.TurnStateCompleted})
 			snapshot = h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-				return turnStateByText(t, s)["next valid"] == domain.TurnStateCompleted
+				states := turnStateByText(t, s)
+				return states["next valid"] == domain.TurnStateCompleted && len(h.conv.sentTexts()) == 3
 			})
 			if turnStateByText(t, snapshot)["stale excerpt"] != domain.TurnStateFailed {
 				t.Fatal("later drains retried the stale turn")
 			}
-			if got := h.conv.sentTexts(); len(got) != 3 ||
-				!reflect.DeepEqual([]string{parseDeliveredBatch(t, got[2])[0].Text, parseDeliveredBatch(t, got[2])[1].Text}, []string{"next valid", "last valid"}) {
-				t.Fatalf("provider sends = %v", got)
+			got := h.conv.sentTexts()
+			if len(got) != 3 {
+				t.Fatalf("provider sends = %v, want next valid and last valid as one input", got)
+			}
+			items := parseDeliveredBatch(t, got[2])
+			if len(items) != 2 || items[0].Text != "next valid" || items[1].Text != "last valid" {
+				t.Fatalf("batched input = %+v", items)
 			}
 		})
 	}
@@ -199,9 +194,13 @@ func TestQueuedExcerptValidationFailureContinuesDrain(t *testing.T) {
 func TestQueuedProviderDispatchFailureFailsClaimedBatchOnce(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
-	for _, text := range []string{"active", "provider failure", "still queued"} {
+	for i, text := range []string{"active", "provider failure", "still queued"} {
+		origin := domain.MessageOriginAutomation
+		if i == 0 {
+			origin = domain.MessageOriginHuman
+		}
 		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
-			Text: text, ClientMessageID: text, Origin: domain.MessageOriginHuman,
+			Text: text, ClientMessageID: text, Origin: origin,
 		}); err != nil {
 			t.Fatal(err)
 		}

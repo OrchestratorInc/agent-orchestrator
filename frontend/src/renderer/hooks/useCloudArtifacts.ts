@@ -23,6 +23,10 @@ export const cloudArtifactFilesQueryKey = (baseUrl: string, orgId: string, sessi
 export const cloudArtifactSessionFilesQueryKey = (baseUrl: string, orgId: string, sessionId: string) =>
 	["cloud-artifact-files", baseUrl, orgId, sessionId] as const;
 
+/** Whether a query key is one of these cloud sessions' artifact lists, at any version and on any control plane. */
+export const isCloudArtifactFilesQueryKeyOf = (queryKey: readonly unknown[], sessionIds: ReadonlySet<string>) =>
+	queryKey[0] === "cloud-artifact-files" && typeof queryKey[3] === "string" && sessionIds.has(queryKey[3]);
+
 type CloudArtifactAccess = { root: string; expiresAt: number };
 
 /** Milliseconds until an access prefix should be replaced. */
@@ -38,7 +42,9 @@ function accessRefreshIn(access: CloudArtifactAccess | undefined): number {
  * before it expires, and on window focus once it is about to.
  */
 export function useCloudArtifactAccess(session: Pick<WorkspaceSession, "id" | "cloud">, enabled = true) {
-	const { client, ready, baseUrl } = useCloudCp();
+	// Every artifact card calls this, local ones included; a disabled card
+	// keeps no settings poll of its own.
+	const { client, ready, baseUrl } = useCloudCp(enabled);
 	const orgId = session.cloud?.orgId ?? "";
 	return useQuery<CloudArtifactAccess, Error, string, ReturnType<typeof cloudArtifactAccessQueryKey>>({
 		queryKey: cloudArtifactAccessQueryKey(baseUrl, orgId, session.id),

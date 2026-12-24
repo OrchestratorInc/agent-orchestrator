@@ -2,9 +2,10 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { CONTROLLED_TEXT_INSERTION_COMMAND, HISTORY_PUSH_TAG, type LexicalEditor, REDO_COMMAND, UNDO_COMMAND } from "lexical";
 import { describe, expect, it, vi } from "vitest";
-import { readChatSessionDraft, writeChatComposerText } from "../../lib/chat-drafts";
-import { placeLexicalCaret, typeInLexicalEditor } from "../../test/lexical";
+import { parkChatComposerDelivery, prepareChatComposerDelivery, readChatSessionDraft, writeChatComposerText } from "../../lib/chat-drafts";
+import { clearLexicalEditor, placeLexicalCaret, typeInLexicalEditor } from "../../test/lexical";
 import { TooltipProvider } from "../ui/tooltip";
+import type { CloudSteerOutcomes, PreparedSend } from "../../lib/cloud-sent-messages";
 import { ChatComposer } from "./ChatComposer";
 
 function pendingSend() {
@@ -40,6 +41,211 @@ async function startSend(onSend: ReturnType<typeof pendingSend>["onSend"], text:
 	return field;
 }
 
+describe("steers AO Cloud records", () => {
+	const setup = (sessionId: string) => {
+		const onSteer = vi.fn().mockResolvedValue({ status: "accepted", pending: true });
+		const ui = (outcomes: CloudSteerOutcomes, historyRead = false) => (
+			<TooltipProvider>
+				<ChatComposer draftSessionId={sessionId} onSend={vi.fn()} onSteer={onSteer} canSteer showSteerButton steerOutcomes={outcomes} steerHistoryRead={historyRead} />
+			</TooltipProvider>
+		);
+		const view = render(ui(new Map()));
+		const answer = (id: string, outcome: { state: "pending" | "steered" } | { state: "failed"; reason?: string }) => view.rerender(ui(new Map([[id, outcome]])));
+		const steer = async (text: string) => {
+			const field = screen.getByLabelText("Message the agent");
+			await typeInLexicalEditor(field, text);
+			fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+			await waitFor(() => expect(onSteer).toHaveBeenCalled());
+			return onSteer.mock.calls.at(-1)![2] as string;
+		};
+		const reopen = (historyRead: boolean) => view.rerender(ui(new Map(), historyRead));
+		return { answer, onSteer, reopen, steer, field: () => screen.getByLabelText("Message the agent") };
+	};
+
+	it("clears the box at once, takes the next steer, and keeps each until the agent answers it", async () => {
+		const chat = setup("cloud-steer-taken");
+		const first = await chat.steer("keep the names");
+		await waitFor(() => expect(chat.field().textContent).toBe(""));
+		await waitFor(() => expect(readChatSessionDraft("cloud-steer-taken").steering).toEqual([expect.objectContaining({ clientMessageId: first })]));
+		expect(chat.field()).toHaveAttribute("contenteditable", "true");
+		await chat.steer("and the tests");
+		await waitFor(() => expect(chat.onSteer).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(readChatSessionDraft("cloud-steer-taken").steering).toHaveLength(2));
+		chat.answer(first, { state: "steered" });
+		await waitFor(() => expect(readChatSessionDraft("cloud-steer-taken").steering).toHaveLength(1));
+		expect(chat.field().textContent).toBe("");
+	});
+
+	it("puts a steer the agent refused back in the box with the reason", async () => {
+		const chat = setup("cloud-steer-refused");
+		const id = await chat.steer("keep the names");
+		await waitFor(() => expect(readChatSessionDraft("cloud-steer-refused").steering).toHaveLength(1));
+		chat.answer(id, { state: "failed", reason: "The turn ended." });
+		await waitFor(() => expect(chat.field()).toHaveTextContent("keep the names"));
+		expect(await screen.findByText("The turn ended.")).toBeInTheDocument();
+		expect(readChatSessionDraft("cloud-steer-refused").composer.text).toBe("keep the names");
+		expect(readChatSessionDraft("cloud-steer-refused").steering).toBeUndefined();
+	});
+
+	it("keeps a refused steer beside newer text, to retry or discard", async () => {
+		const chat = setup("cloud-steer-refused-newer");
+		const id = await chat.steer("keep the names");
+		await waitFor(() => expect(readChatSessionDraft("cloud-steer-refused-newer").steering).toHaveLength(1));
+		await typeInLexicalEditor(chat.field(), "newer words");
+		await waitFor(() => expect(readChatSessionDraft("cloud-steer-refused-newer").composer.text).toBe("newer words"));
+		chat.answer(id, { state: "failed" });
+		expect(await screen.findByTestId("unsent-message-strip")).toHaveTextContent("keep the names");
+		expect(chat.field()).toHaveTextContent("newer words");
+	});
+
+	const fillUnsent = (sessionId: string) => {
+		const other = { kind: "send" as const, optimistic: true, composerText: "other", attachments: [], requestText: "other", clientMessageId: "other-unsent" };
+		expect(prepareChatComposerDelivery(sessionId, other).ok).toBe(true);
+		expect(parkChatComposerDelivery(sessionId, "other-unsent").ok).toBe(true);
+	};
+
+	it("returns a refused steer's file with its text, and sends it with the next message", async () => {
+		const sessionId = "cloud-steer-file";
+		const onSteer = vi.fn().mockResolvedValue({ status: "accepted", pending: true });
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		const stage = vi.fn().mockResolvedValue([".ao/attachments/notes.txt"]);
+		const ui = (outcomes: CloudSteerOutcomes) => <TooltipProvider><ChatComposer draftSessionId={sessionId} onSend={onSend} onSteer={onSteer} onStageAttachments={stage} canSteer showSteerButton steerOutcomes={outcomes} /></TooltipProvider>;
+		const view = render(ui(new Map()));
+		const field = screen.getByLabelText("Message the agent");
+		fireEvent.paste(field, { clipboardData: { files: [new File(["x"], "notes.txt", { type: "text/plain" })], items: [], getData: () => "", setData: () => undefined } });
+		await screen.findByLabelText("Remove notes.txt");
+		await typeInLexicalEditor(field, "look");
+		fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+		await waitFor(() => expect(readChatSessionDraft(sessionId).steering).toHaveLength(1));
+		expect(screen.queryByLabelText("Remove notes.txt")).not.toBeInTheDocument();
+		view.rerender(ui(new Map([[onSteer.mock.calls[0]![2] as string, { state: "failed", reason: "The turn ended." }]])));
+		expect(await screen.findByLabelText("Remove notes.txt")).toBeInTheDocument();
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+		expect(onSend.mock.calls[0]![0]).toContain(".ao/attachments/notes.txt");
+	});
+
+	it("returns a saved steer with no known outcome only once the history is read, without calling it refused", async () => {
+		const sessionId = "cloud-steer-unknown";
+		const chat = setup(sessionId);
+		await chat.steer("keep the names");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).steering).toHaveLength(1));
+		const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 120_000);
+		chat.reopen(false);
+		await act(async () => {});
+		expect(chat.field().textContent).toBe("");
+		chat.reopen(true);
+		await waitFor(() => expect(chat.field()).toHaveTextContent("keep the names"));
+		expect(await screen.findByText(/It may already have been delivered/)).toBeInTheDocument();
+		now.mockRestore();
+	});
+
+	it("returns a saved steer with no known outcome when its time is up, with nothing else changing", async () => {
+		const sessionId = "cloud-steer-unknown-timer";
+		const chat = setup(sessionId);
+		await chat.steer("keep the names");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).steering).toHaveLength(1));
+		vi.useFakeTimers();
+		try {
+			chat.reopen(true);
+			await act(async () => { await vi.advanceTimersByTimeAsync(80_000); });
+			expect(chat.field().textContent).toBe("");
+			await act(async () => { await vi.advanceTimersByTimeAsync(11_000); });
+			expect(chat.field()).toHaveTextContent("keep the names");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("says a refused steer is saved while both places are taken, then returns it", async () => {
+		const sessionId = "cloud-steer-no-place";
+		const chat = setup(sessionId);
+		const id = await chat.steer("keep the names");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).steering).toHaveLength(1));
+		fillUnsent(sessionId);
+		await typeInLexicalEditor(chat.field(), "newer words");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.text).toBe("newer words"));
+		chat.answer(id, { state: "failed", reason: "The turn ended." });
+		expect(await screen.findByText(/An earlier steer that wasn’t delivered is saved/)).toBeInTheDocument();
+		expect(readChatSessionDraft(sessionId)).toMatchObject({ composer: { text: "newer words" }, unsent: { clientMessageId: "other-unsent" }, steering: [{ clientMessageId: id, draft: { text: "keep the names" } }] });
+		act(() => clearLexicalEditor(chat.field()));
+		await waitFor(() => expect(chat.field()).toHaveTextContent("keep the names"));
+		expect(await screen.findByText("The turn ended.")).toBeInTheDocument();
+	});
+
+	it.each(["abandoned", "refused by its request"])("keeps a steer %s while both places are taken", async (how) => {
+		const sessionId = `cloud-steer-kept-${how}`;
+		const chat = setup(sessionId);
+		await chat.steer("first");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).steering).toHaveLength(1));
+		fillUnsent(sessionId);
+		let finish: () => void = () => {};
+		chat.onSteer.mockReset().mockImplementation(() => new Promise((resolve, reject) => {
+			finish = () => how === "abandoned" ? reject(new TypeError("fetch failed")) : resolve({ status: "not-accepted", reason: "No." });
+		}));
+		await chat.steer("keep the names");
+		await typeInLexicalEditor(chat.field(), "newer words");
+		await act(async () => finish());
+		const abandon = await screen.findByRole("button", { name: "Abandon recovery" });
+		await userEvent.click(abandon);
+		expect(await screen.findByText(/An earlier steer that wasn’t delivered is saved/)).toBeInTheDocument();
+		expect(readChatSessionDraft(sessionId).composer).toMatchObject({ text: "newer words", delivery: { draft: { text: "keep the names" } } });
+	});
+
+	it("keeps the steer in the composer when it cannot be saved for the agent's answer", async () => {
+		const sessionId = "cloud-steer-hold-fails";
+		const chat = setup(sessionId);
+		const write = localStorage.setItem.bind(localStorage);
+		const failing = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+			if (value.includes('"steering"')) throw new DOMException("full", "QuotaExceededError");
+			write(key, value);
+		});
+		await chat.steer("keep the names");
+		expect(await screen.findByText(/Draft couldn’t be saved/)).toBeInTheDocument();
+		expect(readChatSessionDraft(sessionId).composer.delivery).toMatchObject({ draft: { text: "keep the names" } });
+		failing.mockRestore();
+	});
+
+	it.each([[true, "taken"], [false, "failed"]])("shows a message at once while its file uploads (upload %s: %s)", async (uploads, name) => {
+		const sessionId = `cloud-prepared-${name}`;
+		let finish: () => void = () => {};
+		const stage = vi.fn(() => new Promise<string[]>((resolve, reject) => { finish = () => uploads ? resolve([".ao/attachments/shot.png"]) : reject(new Error("disk full")); }));
+		const [drop, onSend] = [vi.fn(), vi.fn().mockResolvedValue(undefined)];
+		const onPrepareSend = vi.fn((_id: string, _preview: PreparedSend) => drop);
+		render(<TooltipProvider><ChatComposer draftSessionId={sessionId} onSend={onSend} onStageAttachments={stage} onPrepareSend={onPrepareSend} steerOutcomes={new Map()} /></TooltipProvider>);
+		const field = screen.getByLabelText("Message the agent");
+		fireEvent.paste(field, { clipboardData: { files: [new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" })], items: [], getData: () => "", setData: () => undefined } });
+		await waitFor(() => expect(stage).toHaveBeenCalled());
+		await typeInLexicalEditor(field, "look at this");
+		fireEvent.keyDown(field, { key: "Enter" });
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(onPrepareSend).toHaveBeenCalledOnce());
+		expect(onPrepareSend.mock.calls[0]![1]).toMatchObject({ text: "look at this", files: [{ name: "shot.png" }], steer: false });
+		expect(onSend).not.toHaveBeenCalled();
+		await act(async () => finish());
+		if (uploads) {
+			await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+			expect(onSend.mock.calls[0]![2]).toBe(onPrepareSend.mock.calls[0]![0]);
+			expect(drop).not.toHaveBeenCalled();
+		} else {
+			await waitFor(() => expect(drop).toHaveBeenCalledOnce());
+			expect(onSend).not.toHaveBeenCalled();
+			expect(field).toHaveTextContent("look at this");
+		}
+	});
+
+	it("lets go of a steer whose answer was lost once the chat holds its record", async () => {
+		const chat = setup("cloud-steer-lost-answer");
+		chat.onSteer.mockReset().mockRejectedValue(new TypeError("fetch failed"));
+		const id = await chat.steer("keep the names");
+		await waitFor(() => expect(chat.field()).toHaveTextContent("keep the names"));
+		chat.answer(id, { state: "pending" });
+		await waitFor(() => expect(chat.field().textContent).toBe(""));
+		expect(readChatSessionDraft("cloud-steer-lost-answer").steering).toEqual([expect.objectContaining({ clientMessageId: id })]);
+		expect(chat.onSteer).toHaveBeenCalledOnce();
+	});
+});
+
 describe("optimistic message delivery", () => {
 	it("keeps an unsaved next draft and its warning when a remounted Chat accepts the original message", async () => {
 		const sessionId = "optimistic-remount-accepted-unsaved-next-draft";
@@ -61,7 +267,7 @@ describe("optimistic message delivery", () => {
 		});
 		try {
 			await typeInLexicalEditor(field, "unsaved next draft");
-			expect(screen.getByRole("alert")).toHaveTextContent("couldn’t be saved");
+			await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("couldn’t be saved"));
 
 			await act(async () => pending.resolve());
 
@@ -82,6 +288,215 @@ describe("optimistic message delivery", () => {
 		}
 	});
 
+	it("sends a message entered while the previous one is still being sent, right after it", async () => {
+		const sessionId = "optimistic-rapid-next-message";
+		const pending = pendingSend();
+		renderComposer(sessionId, pending.onSend);
+		const field = await startSend(pending.onSend, "first message");
+		await typeInLexicalEditor(field, "second message");
+		fireEvent.keyDown(field, { key: "Enter" });
+
+		expect(pending.onSend).toHaveBeenCalledOnce();
+		expect(field).toHaveTextContent("second message");
+
+		await act(async () => pending.resolve());
+
+		await waitFor(() => expect(pending.onSend).toHaveBeenCalledTimes(2));
+		expect(pending.onSend.mock.calls.map(([text]) => text)).toEqual(["first message", "second message"]);
+		expect(pending.onSend.mock.calls[1][2]).toEqual(expect.any(String));
+		expect(pending.onSend.mock.calls[1][2]).not.toBe(pending.onSend.mock.calls[0][2]);
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.delivery).toBeUndefined());
+		expect(field.textContent).toBe("");
+		expect(readChatSessionDraft(sessionId).composer.text).toBe("");
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	});
+
+	function pasteImages(field: HTMLElement, ...names: string[]) {
+		fireEvent.paste(field, {
+			clipboardData: {
+				files: names.map((name) => new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" })),
+				items: [],
+				getData: () => "",
+				setData: () => undefined,
+			},
+		});
+	}
+
+	it("puts a failed long paste back in the box when a same-named file beside it was cancelled during a restore", async () => {
+		const sessionId = "optimistic-restore-paste-same-name";
+		const pending = pendingSend();
+		const fail: ((error: Error) => void)[] = [];
+		const stage = vi.fn(() => new Promise<string[]>((_, reject) => { fail.push(reject); }));
+		render(
+			<TooltipProvider>
+				<ChatComposer draftSessionId={sessionId} onSend={pending.onSend} onStageAttachments={stage} restoring />
+			</TooltipProvider>,
+		);
+		const field = await startSend(pending.onSend, "first message");
+		const log = `notes\n${"line\n".repeat(1000)}`;
+		fireEvent.paste(field, { clipboardData: { files: [], items: [], getData: (type: string) => (type === "text/plain" ? log : ""), setData: () => undefined } });
+		await screen.findByLabelText("Attaching notes.txt");
+		fireEvent.paste(field, { clipboardData: { files: [new File(["x"], "notes.txt", { type: "text/plain" })], items: [], getData: () => "", setData: () => undefined } });
+		await waitFor(() => expect(screen.getAllByLabelText("Attaching notes.txt")).toHaveLength(2));
+
+		await userEvent.click(screen.getAllByRole("button", { name: "Cancel attaching notes.txt" })[1]!);
+		await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+		await act(async () => fail[0]!(new Error("disk full")));
+
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.text).toBe(log));
+	});
+
+	it("takes files for the next message during a restore and keeps them when the first message lands", async () => {
+		const sessionId = "optimistic-restore-next-files";
+		const pending = pendingSend();
+		const finish: ((paths: string[]) => void)[] = [];
+		const stage = vi.fn(() => new Promise<string[]>((resolve) => { finish.push(resolve); }));
+		render(
+			<TooltipProvider>
+				<ChatComposer draftSessionId={sessionId} onSend={pending.onSend} onStageAttachments={stage} restoring />
+			</TooltipProvider>,
+		);
+		const field = await startSend(pending.onSend, "first message");
+		expect(screen.getByRole("button", { name: "Attach a file" })).toBeEnabled();
+		pasteImages(field, "one.png");
+		await screen.findByLabelText("Attaching one.png");
+		pasteImages(field, "two.png");
+		await screen.findByLabelText("Attaching two.png");
+
+		await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+		await act(async () => finish[0]([".ao/attachments/one.png"]));
+		await screen.findByLabelText("Remove one.png");
+		await waitFor(() => expect(stage).toHaveBeenCalledTimes(2));
+		await act(async () => pending.resolve());
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.delivery).toBeUndefined());
+		await act(async () => finish[1]([".ao/attachments/two.png"]));
+		await screen.findByLabelText("Remove two.png");
+
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(pending.onSend).toHaveBeenCalledTimes(2));
+		expect(pending.onSend.mock.calls[0][0]).toBe("first message");
+		expect(pending.onSend.mock.calls[1][0]).toContain(".ao/attachments/one.png");
+		expect(pending.onSend.mock.calls[1][0]).toContain(".ao/attachments/two.png");
+	});
+
+	it.each([["still uploading", true], ["uploaded", false]])("sends a file entered on its own while %s right after the message being restored", async (state, uploading) => {
+		const sessionId = `optimistic-restore-file-only-${state}`;
+		const pending = pendingSend();
+		let finishStaging!: (paths: string[]) => void;
+		const stage = vi.fn(() => new Promise<string[]>((resolve) => { finishStaging = resolve; }));
+		const finish = () => act(async () => finishStaging([".ao/attachments/next.png"]));
+		render(
+			<TooltipProvider>
+				<ChatComposer draftSessionId={sessionId} onSend={pending.onSend} onStageAttachments={stage} restoring />
+			</TooltipProvider>,
+		);
+		const field = await startSend(pending.onSend, "first message");
+		pasteImages(field, "next.png");
+		await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+		if (!uploading) {
+			await finish();
+			await screen.findByLabelText("Remove next.png");
+		}
+		fireEvent.keyDown(field, { key: "Enter" });
+		expect(pending.onSend).toHaveBeenCalledOnce();
+		await act(async () => pending.resolve());
+		if (uploading) {
+			await waitFor(() => expect(readChatSessionDraft(sessionId).composer.delivery).toBeUndefined());
+			expect(pending.onSend).toHaveBeenCalledOnce();
+			await finish();
+		}
+
+		await waitFor(() => expect(pending.onSend).toHaveBeenCalledTimes(2));
+		expect(pending.onSend.mock.calls[1][0]).toContain(".ao/attachments/next.png");
+	});
+
+	it("says why a restore failed rather than that its file was not attached", async () => {
+		const pending = pendingSend();
+		const stage = vi.fn().mockRejectedValue(new Error("Its branch is gone"));
+		render(
+			<TooltipProvider>
+				<ChatComposer draftSessionId="optimistic-restore-failed" onSend={pending.onSend} onStageAttachments={stage} restoring />
+			</TooltipProvider>,
+		);
+		const field = await startSend(pending.onSend, "first message");
+		pasteImages(field, "next.png");
+		await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+
+		await act(async () => pending.reject({ code: "SESSION_RESTORE_FAILED", message: "Its branch is gone" }));
+
+		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Its branch is gone"));
+		expect(field).toHaveTextContent("first message");
+	});
+
+	it.each([
+		["a send that restores nothing", false, []],
+		["the restore of a message with files of its own", true, ["sent.png"]],
+	])("takes no file during %s", async (_case, restoring, sent) => {
+		const pending = pendingSend();
+		const stage = vi.fn(async (files: unknown[]) => files.map(() => ".ao/attachments/sent.png"));
+		render(
+			<TooltipProvider>
+				<ChatComposer draftSessionId={`optimistic-no-files-${restoring}`} onSend={pending.onSend} onStageAttachments={stage} restoring={restoring} />
+			</TooltipProvider>,
+		);
+		if (sent.length > 0) {
+			pasteImages(screen.getByLabelText("Message the agent"), ...sent);
+			await screen.findByLabelText("Remove sent.png");
+		}
+		const field = await startSend(pending.onSend, "first message");
+		expect(screen.getByRole("button", { name: "Attach a file" })).toBeDisabled();
+		expect(screen.queryByLabelText("Remove sent.png")).not.toBeInTheDocument();
+		pasteImages(field, "next.png");
+		await act(async () => pending.resolve());
+		expect(stage).toHaveBeenCalledTimes(sent.length);
+	});
+
+	it("keeps a held file out of the strip while its own message sends", async () => {
+		const pending = pendingSend();
+		render(
+			<TooltipProvider>
+				<ChatComposer draftSessionId="optimistic-held-file-strip" onSend={pending.onSend} holdAttachments />
+			</TooltipProvider>,
+		);
+		pasteImages(screen.getByLabelText("Message the agent"), "held.png");
+		await screen.findByLabelText("Remove held.png");
+		await startSend(pending.onSend, "brief");
+		expect(screen.queryByLabelText("Remove held.png")).not.toBeInTheDocument();
+		await act(async () => pending.resolve());
+	});
+
+	it("sends nothing extra when Enter is pressed again on the cleared box during a send", async () => {
+		const sessionId = "optimistic-repeat-enter";
+		const pending = pendingSend();
+		renderComposer(sessionId, pending.onSend);
+		const field = await startSend(pending.onSend, "only once");
+		fireEvent.keyDown(field, { key: "Enter" });
+		fireEvent.keyDown(field, { key: "Enter" });
+
+		await act(async () => pending.resolve());
+
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.delivery).toBeUndefined());
+		await act(async () => {});
+		expect(pending.onSend).toHaveBeenCalledOnce();
+		expect(field.textContent).toBe("");
+	});
+
+	it("keeps a message entered during a send that got no answer in the box instead of sending it first", async () => {
+		const sessionId = "optimistic-rapid-next-message-lost";
+		const pending = pendingSend();
+		renderComposer(sessionId, pending.onSend);
+		const field = await startSend(pending.onSend, "first message");
+		await typeInLexicalEditor(field, "second message");
+		fireEvent.keyDown(field, { key: "Enter" });
+
+		await act(async () => pending.reject(new Error("response lost")));
+
+		expect(await screen.findByTestId("unsent-message-strip")).toHaveTextContent("first message");
+		await act(async () => {});
+		expect(pending.onSend).toHaveBeenCalledOnce();
+		expect(field).toHaveTextContent("second message");
+	});
+
 	it("persists the next draft after storage reads recover before the original message is accepted", async () => {
 		const sessionId = "optimistic-accepted-next-draft-read-failure";
 		const pending = pendingSend();
@@ -92,7 +507,7 @@ describe("optimistic message delivery", () => {
 		});
 		try {
 			await typeInLexicalEditor(field, "next draft during read failure");
-			expect(screen.getByRole("alert")).toHaveTextContent("couldn’t be saved");
+			await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("couldn’t be saved"));
 		} finally {
 			getItem.mockRestore();
 		}
@@ -119,7 +534,7 @@ describe("optimistic message delivery", () => {
 		await waitFor(() => expect(field).toHaveAttribute("contenteditable", "true"));
 		await typeInLexicalEditor(field, "saved next draft");
 		expect(field).toHaveTextContent("saved next draft");
-		expect(readChatSessionDraft(sessionId).composer.text).toBe("saved next draft");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.text).toBe("saved next draft"));
 		const read = window.localStorage.getItem.bind(window.localStorage);
 		const getItem = vi.spyOn(window.localStorage, "getItem").mockImplementation((key) => {
 			if (key === draftKey) throw new DOMException("temporarily unreadable", "SecurityError");
@@ -155,9 +570,11 @@ describe("optimistic message delivery", () => {
 		);
 		const field = await startSend(pending.onSend, "original request");
 		await typeInLexicalEditor(field, "/");
+		// Into Skills first: a bare slash opens on the tree's top level.
+		if (menuState === "selected") fireEvent.keyDown(field, { key: "ArrowRight" });
 		fireEvent.keyDown(field, { key: menuState === "selected" ? "ArrowDown" : "Escape" });
 		if (menuState === "selected") {
-			expect(screen.getByRole("option", { name: /\/beta/ })).toHaveAttribute("aria-selected", "true");
+			expect(screen.getByRole("option", { name: /^Beta/ })).toHaveAttribute("aria-selected", "true");
 		} else {
 			expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
 		}
@@ -165,7 +582,7 @@ describe("optimistic message delivery", () => {
 		await act(async () => pending.resolve());
 
 		if (menuState === "selected") {
-			expect.soft(screen.getByRole("option", { name: /\/beta/ })).toHaveAttribute("aria-selected", "true");
+			expect.soft(screen.getByRole("option", { name: /^Beta/ })).toHaveAttribute("aria-selected", "true");
 			await userEvent.keyboard("{Enter}");
 			expect(field.querySelector('[data-composer-token="skill"]')).toHaveTextContent("/beta");
 			expect(pending.onSend).toHaveBeenCalledOnce();
@@ -215,7 +632,7 @@ describe("optimistic message delivery", () => {
 		await act(async () => { editor.dispatchCommand(REDO_COMMAND, undefined); });
 
 		expect(field).toHaveTextContent("draft B");
-		expect(readChatSessionDraft(sessionId).composer.text).toBe("draft B");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.text).toBe("draft B"));
 		expect(pending.onSend).toHaveBeenCalledOnce();
 	});
 

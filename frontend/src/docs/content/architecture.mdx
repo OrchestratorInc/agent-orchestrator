@@ -11,15 +11,23 @@ Orchestrator is a local, single-user system built around a long-running Go daemo
 
 ## System overview
 
-```text
-Electron + React desktop ─┐
-ao CLI ──────────────────┼─> Go daemon ─> services/managers ─> SQLite
-Expo mobile (opt-in)     ┘       │                 │
-                                │                 ├─> agent/runtime/workspace adapters
-                                ├─> SSE events    ├─> native Chat drivers
-                                ├─> terminal mux  └─> GitHub/GitLab SCM observer
-                                └─> browser bridge to Electron
-```
+<Diagram label="Clients talk to the Go daemon, which owns storage, agents and pull-request data" caption="Every client is an HTTP client of the daemon. Only the daemon opens SQLite or starts agents.">
+	<DiagramColumn title="Clients">
+		<DiagramNode icon="dashboard" title="Desktop app" detail="Electron and React" />
+		<DiagramNode icon="terminal" title="ao CLI" detail="Optional" />
+		<DiagramNode icon="smartphone" title="Mobile app" detail="Expo, opt-in" />
+	</DiagramColumn>
+	<DiagramColumn title="Local daemon">
+		<DiagramNode icon="server" title="Go daemon" detail="HTTP API" parts={["SSE events", "Terminal mux", "Browser bridge"]} primary />
+		<DiagramNode icon="layers" title="Services and managers" detail="Sessions, projects, reactions" />
+	</DiagramColumn>
+	<DiagramColumn title="Owned by the daemon">
+		<DiagramNode icon="archive" title="SQLite" detail="Under ~/.ao/data" />
+		<DiagramNode icon="plug" title="Adapters" detail="Agent, runtime, workspace" />
+		<DiagramNode icon="chat" title="Native Chat drivers" />
+		<DiagramNode icon="pull-request" title="SCM observer" detail="GitHub and GitLab" />
+	</DiagramColumn>
+</Diagram>
 
 The desktop app finds, starts, and supervises the daemon. Its renderer uses a generated typed client to call the API. The CLI is also an HTTP client; it does not open SQLite or launch agent adapters directly.
 
@@ -32,7 +40,7 @@ Workers in Git projects use isolated worktrees. A workspace can include its root
 
 Orchestrator saves Chat conversation history, including provider identity, messages, activities, approvals, structured input, usage, compaction, and rollback state.
 
-Compatible Claude Code and Codex sessions can move the same provider conversation between Terminal UI and Chat. Orchestrator finishes or interrupts the old controller before starting the replacement, so both controllers are never active at once. The session and worktree stay the same.
+Sessions of harnesses that support handoff, such as Claude Code and Codex, can move the same provider conversation between Terminal UI and Chat (see [Chat versus Terminal UI](/plugins/agents#chat-versus-terminal-ui)). Orchestrator finishes or interrupts the old controller before starting the replacement, so both controllers are never active at once. The session and worktree stay the same.
 
 ## Saved facts and derived status
 
@@ -56,15 +64,15 @@ Orchestrator stores local data in SQLite under `~/.ao/data` by default. Database
 
 The event stream supports replay with `Last-Event-ID`. Clients use it to invalidate targeted queries rather than transferring every full session or Chat payload on each update.
 
-All application state stays under `~/.ao`, including the run file, managed worktrees, Electron data, and mobile configuration. `AO_DATA_DIR` and `AO_RUN_FILE` override the daemon's data and discovery paths.
+All application state stays under `~/.ao`, including the run file, managed worktrees, Electron data, and mobile configuration. `AO_DATA_DIR` and `AO_RUN_FILE` override the daemon's data and discovery paths. A new `AO_DATA_DIR` starts a separate instance: it also holds the worktrees and the daemon's other state, while `~/.ao/electron` and `~/.ao/host` stay in place.
 
 ## Services and adapters
 
 HTTP controllers validate requests and call domain services. Services decide how data is read and changed. Session and lifecycle managers coordinate multi-step work. External systems connect through Go interfaces and adapters.
 
-Adapters currently support more than twenty agent harnesses, native PTY and ConPTY hosts, tmux for older sessions and fallback launches, Git worktrees, native Chat drivers, and GitHub/GitLab source-control observation. Orchestrator uses the provider binaries and sign-ins already installed on the machine.
+Adapters currently support 44 agent harnesses, native PTY and ConPTY hosts, tmux for older sessions and fallback launches, Git worktrees, native Chat drivers, and GitHub/GitLab source-control observation. Orchestrator uses the provider binaries and sign-ins already installed on the machine.
 
-Issue intake from GitHub or GitLab requires opt-in in both daemon and project settings. Orchestrator reads issues but does not change them. Recurring Automations run through a local scheduler. Project Cues save reusable prompts or commands. These features are separate from repository lifecycle reactions.
+Issue intake from GitHub or GitLab requires opt-in in both daemon and project settings. Orchestrator reads issues but does not change them. Recurring Automations run through a local scheduler. These features are separate from repository lifecycle reactions.
 
 ## Pull requests and lifecycle reactions
 
@@ -74,11 +82,11 @@ The daemon also exposes pull-request merge and comment-resolution actions plus r
 
 ## Network boundaries
 
-The primary daemon listener binds `127.0.0.1:3001` and is unauthenticated. It serves the desktop app and CLI and is never configurable to a public bind.
+The primary daemon listener binds `127.0.0.1` (port `3001` unless `AO_PORT` sets another) and is unauthenticated. It serves the desktop app and CLI and is never configurable to a public bind. A caller that presents an agent token (`AO_TOKEN`) is held to that token's grant; a caller without one is not limited.
 
-Connect Mobile starts a second listener only when you enable it. The listener is protected by a bearer password and serves the mobile app API and terminal connection. It does not serve shutdown, telemetry, mobile-control, or browser-control routes.
+Connect mobile starts a second listener only when you enable it. Every request needs a bearer credential: a paired device's own token, the linked account's token, or the connection password. The listener serves the mobile app API and terminal connection. It does not serve shutdown, telemetry, mobile-control, browser-control, or desktop computer-use routes.
 
-Direct connections use plain HTTP and are intended for trusted networks. A managed connector can provide an HTTPS endpoint to this authenticated listener for remote access. Current Tailscale pairing has additional limits described in the access guide. Only `GET /api/v1/identity` is public; the phone uses it to verify the computer and app version before sending the password. See [Connect Mobile](/configuration/remote-access).
+Direct connections use plain HTTP and are intended for trusted networks. A managed connector can provide an HTTPS endpoint to this authenticated listener for remote access. Current Tailscale pairing has additional limits described in the access guide. Only two routes skip the credential check: `GET /api/v1/identity`, which the phone uses to verify the computer and app version before sending a credential, and `POST /hooks/<key>`, which starts a **When called** automation and is checked by that automation's own key and optional signature. See [Connect mobile](/configuration/remote-access).
 
 ## Terminal and browser bridges
 
@@ -96,7 +104,7 @@ The architecture above describes local sessions. Cloud execution is a separate g
 2. Never treat failed probes as proof that a session died.
 3. Never force-delete dirty worktrees.
 4. Keep all app state under `~/.ao` unless an explicit supported override applies.
-5. Keep the primary listener on loopback; only Connect Mobile may create the authenticated opt-in LAN listener.
+5. Keep the primary listener on loopback; only Connect mobile may create the authenticated opt-in LAN listener.
 6. Keep the CLI and UI thin; domain logic belongs in the daemon.
 7. Emit change events through SQLite triggers and the background poller.
 8. Add new migrations; never modify an already-merged migration.

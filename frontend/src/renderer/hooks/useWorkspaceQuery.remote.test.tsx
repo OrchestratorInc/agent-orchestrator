@@ -3,9 +3,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
-const { localGet, remoteConnect, remotePreviewUrl } = vi.hoisted(() => ({ localGet: vi.fn(), remoteConnect: vi.fn(), remotePreviewUrl: vi.fn() }));
+const { localGet, remoteConnect, remotePreviewUrls } = vi.hoisted(() => ({ localGet: vi.fn(), remoteConnect: vi.fn(), remotePreviewUrls: vi.fn() }));
 vi.mock("../lib/api-client", () => ({ apiClient: { GET: localGet }, hasTrustedApiBaseUrl: () => true, reportingFetch: (input: Request) => fetch(input) }));
-vi.mock("../lib/bridge", () => ({ aoBridge: { remotes: { connect: remoteConnect, previewUrl: remotePreviewUrl, disconnect: vi.fn() } } }));
+vi.mock("../lib/bridge", () => ({ aoBridge: { remotes: { connect: remoteConnect, previewUrls: remotePreviewUrls, disconnect: vi.fn() } } }));
 vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
 vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ ready: false, baseUrl: "", client: {} }) }));
 vi.mock("./useCloudOrg", () => ({ useCloudOrg: () => ({ org: undefined, ready: false }) }));
@@ -16,6 +16,7 @@ import { appI18n } from "../i18n";
 import { sessionUiKey } from "../lib/hosts";
 import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
 import { clearOptimisticSessionKill, trackOptimisticSessionKill } from "./optimistic-session-kills";
+import { clearOptimisticProjectRemoval, trackOptimisticProjectRemoval } from "./optimistic-project-removals";
 import { remoteWorkspaceQueryKey, useRemoteWorkspaces, useWorkspaceQuery, useWorkspaceSession } from "./useWorkspaceQuery";
 
 function wrapper({ children }: { children: ReactNode }) {
@@ -55,6 +56,21 @@ it("lists remote projects separately so local actions cannot target a same-named
 	expect(result.current.remote.data?.[0].autoSpawnPauses?.[0]).toMatchObject({ model: "sonnet", effort: "high", kind: "worker" });
 });
 
+it("reads and polls no remote host while off, and says which hosts are still loading while on", async () => {
+	await prepareTwoHosts();
+	const fetch = vi.mocked(globalThis.fetch);
+	fetch.mockClear();
+	const off = renderHook(() => useRemoteWorkspaces({ enabled: false }), { wrapper });
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(fetch).not.toHaveBeenCalled();
+	expect(off.result.current.pendingHostIds).toEqual([]);
+	off.unmount();
+	const on = renderHook(() => useRemoteWorkspaces(), { wrapper });
+	expect(on.result.current.pendingHostIds).toEqual(["box-a"]);
+	await waitFor(() => expect(on.result.current.data).toHaveLength(1));
+	expect(on.result.current.pendingHostIds).toEqual([]);
+});
+
 it("reports a failed remote query instead of treating the host as empty and healthy", async () => {
 	remoteConnect.mockResolvedValue({ hostId: "box-a", label: "Box A", url: "http://box-a:3001", base: "http://127.0.0.1:4000" });
 	vi.stubGlobal("fetch", vi.fn(async () => new Response('{"error":"unavailable"}', {
@@ -72,6 +88,7 @@ it.each([
 	[401, true],
 	[426, true],
 	[502, true],
+	[504, true],
 	[530, true],
 	[500, false],
 ])("rechecks a connected host after a remote HTTP %i response only when connection health is in doubt", async (status, shouldRecheck) => {
@@ -82,7 +99,17 @@ it.each([
 	const dispatched = vi.spyOn(window, "dispatchEvent");
 	const { result } = renderHook(() => useWorkspaceSession("session-1", hostId), { wrapper });
 	await waitFor(() => expect(result.current.isError).toBe(true));
-	expect(dispatched.mock.calls.some(([event]) => event.type === "ao:remote-hosts-changed")).toBe(shouldRecheck);
+	expect(dispatched.mock.calls.some(([event]) => event.type === "ao:remote-host-check" && (event as CustomEvent<string>).detail === hostId)).toBe(shouldRecheck);
+});
+
+it("rechecks a connected host when a remote read gets no answer", async () => {
+	remoteConnect.mockResolvedValue({ hostId: "box-silent", label: "Box", url: "http://box:3001", base: "http://127.0.0.1:4000" });
+	vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("fetch failed"); }));
+	await connectHost("http://box:3001");
+	const dispatched = vi.spyOn(window, "dispatchEvent");
+	const { result } = renderHook(() => useRemoteWorkspaces(), { wrapper });
+	await waitFor(() => expect(result.current.failedHostIds).toEqual(["box-silent"]), { timeout: 3000 });
+	expect(dispatched.mock.calls.some(([event]) => event.type === "ao:remote-host-check" && (event as CustomEvent<string>).detail === "box-silent")).toBe(true);
 });
 
 it("coalesces simultaneous and repeated remote request failures into one host recheck", async () => {
@@ -93,13 +120,13 @@ it("coalesces simultaneous and repeated remote request failures into one host re
 	const dispatched = vi.spyOn(window, "dispatchEvent");
 	const { result } = renderHook(() => useRemoteWorkspaces(), { wrapper });
 	await waitFor(() => expect(result.current.failedHostIds).toEqual(["box-gate"]), { timeout: 3000 });
-	const refreshCount = () => dispatched.mock.calls.filter(([event]) => event.type === "ao:remote-hosts-changed").length;
-	expect(refreshCount()).toBe(1);
+	const checkCount = () => dispatched.mock.calls.filter(([event]) => event.type === "ao:remote-host-check").length;
+	expect(checkCount()).toBe(1);
 	await act(async () => { await result.current.refetch(); });
-	expect(refreshCount()).toBe(1);
-	now.mockReturnValue(1_015_000);
+	expect(checkCount()).toBe(1);
+	now.mockReturnValue(1_002_000);
 	await act(async () => { await result.current.refetch(); });
-	expect(refreshCount()).toBe(2);
+	expect(checkCount()).toBe(2);
 });
 
 it("keeps a host's registered projects visible when its sessions request fails", async () => {
@@ -140,9 +167,10 @@ it("keeps a host's registered projects visible when its sessions request fails",
 
 it("maps remote artifact raw reads through the host proxy", async () => {
 	await prepareTwoHosts();
+	remotePreviewUrls.mockReset();
 	const rawUrl = "http://ao-preview-artifact.onuxg43jn5xc2mi.localhost:3001/docs/report.md?raw=true";
 	const mapped = "http://ao-preview-token.localhost:4000/docs/report.md?raw=true";
-	remotePreviewUrl.mockResolvedValue(mapped);
+	remotePreviewUrls.mockResolvedValue([mapped]);
 	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
 		const url = input instanceof Request ? input.url : String(input);
 		return Response.json(url.endsWith("/projects")
@@ -151,12 +179,35 @@ it("maps remote artifact raw reads through the host proxy", async () => {
 	}));
 	const { result } = renderHook(() => useRemoteWorkspaces(), { wrapper });
 	await waitFor(() => expect(result.current.data[0]?.sessions[0]?.artifactFiles?.[0]?.rawUrl).toBe(mapped));
-	expect(remotePreviewUrl).toHaveBeenCalledWith("box-a", "session-1", rawUrl);
+	expect(remotePreviewUrls).toHaveBeenCalledTimes(1);
+	expect(remotePreviewUrls).toHaveBeenCalledWith("box-a", [{ sessionId: "session-1", sourceUrl: rawUrl }]);
+});
+
+it("maps every artifact of every remote session in one call, in list order", async () => {
+	await prepareTwoHosts();
+	remotePreviewUrls.mockReset();
+	const raw = (name: string) => `http://ao-preview-artifact.x.localhost:3001/${name}?raw=true`;
+	remotePreviewUrls.mockImplementation(async (_hostId: string, requests: Array<{ sessionId: string; sourceUrl: string }>) => requests.map(({ sessionId, sourceUrl }) => `proxied:${sessionId}:${sourceUrl}`));
+	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+		const url = input instanceof Request ? input.url : String(input);
+		return Response.json(url.endsWith("/projects")
+			? { projects: [{ id: "project-1", name: "Remote", path: "/remote" }] }
+			: { sessions: [
+				{ id: "session-1", projectId: "project-1", harness: "codex", status: "working", prs: [], artifactFiles: [{ path: "a.md", name: "a.md", kind: "markdown", size: 1, rawUrl: raw("a.md") }, { path: "b.md", name: "b.md", kind: "markdown", size: 1 }] },
+				{ id: "session-2", projectId: "project-1", harness: "codex", status: "working", prs: [], artifactFiles: [{ path: "c.md", name: "c.md", kind: "markdown", size: 1, rawUrl: raw("c.md") }] },
+			] });
+	}));
+	const { result } = renderHook(() => useRemoteWorkspaces(), { wrapper });
+	await waitFor(() => expect(result.current.data[0]?.sessions).toHaveLength(2));
+	const [first, second] = result.current.data[0]!.sessions;
+	expect(first.artifactFiles?.map((file) => file.rawUrl)).toEqual([`proxied:session-1:${raw("a.md")}`, undefined]);
+	expect(second.artifactFiles?.map((file) => file.rawUrl)).toEqual([`proxied:session-2:${raw("c.md")}`]);
+	expect(remotePreviewUrls).toHaveBeenCalledTimes(1);
 });
 
 it("never keeps a remote daemon's inline artifact origin, which here would name this computer", async () => {
 	await prepareTwoHosts();
-	remotePreviewUrl.mockResolvedValue("http://ao-preview-token.localhost:4000/q3/report.html?raw=true");
+	remotePreviewUrls.mockResolvedValue(["http://ao-preview-token.localhost:4000/q3/report.html?raw=true"]);
 	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
 		const url = input instanceof Request ? input.url : String(input);
 		return Response.json(url.endsWith("/projects")
@@ -210,7 +261,8 @@ it("keeps the same lists across re-renders until a host's data changes", async (
 	await waitFor(() => expect(result.current.data[0]?.name).toBe("Renamed"));
 });
 
-it("re-maps remote session titles when Developer Mode changes with unchanged host data", async () => {
+it("labels remote sessions with their program title without Developer Mode", async () => {
+	useUiStore.setState({ developerMode: false });
 	remoteConnect.mockResolvedValue({ hostId: "box-a", label: "Box A", url: "http://box-a:3001", base: "http://127.0.0.1:4000" });
 	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
 		const url = input instanceof Request ? input.url : String(input);
@@ -223,14 +275,7 @@ it("re-maps remote session titles when Developer Mode changes with unchanged hos
 	const { result } = renderHook(() => useRemoteWorkspaces(), {
 		wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
 	});
-	// Developer Mode is on (beforeEach): the terminal title shows.
 	await waitFor(() => expect(result.current.data[0]?.sessions[0]?.title).toBe("vim main.go"));
-	const sessionsData = client.getQueryData(["remote-workspaces", "box-a", "sessions"]);
-
-	act(() => useUiStore.setState({ developerMode: false }));
-
-	expect(client.getQueryData(["remote-workspaces", "box-a", "sessions"])).toBe(sessionsData);
-	expect(result.current.data[0]?.sessions[0]?.title).toBe("Fix login");
 });
 
 // A saved host whose lists are only in the cache: nothing below refetches, so
@@ -285,15 +330,52 @@ it("marks a remote session terminated while its kill is in flight, and rolls it 
 	expect(result.current.data[0]?.sessions[0]?.isTerminated).not.toBe(true);
 });
 
-it("renames a remote Scratchpad when the language changes", async () => {
+it("hides a remote project while its removal is in flight, even when a poll returns it", () => {
+	const live = { id: "session-1", projectId: "project-1", harness: "codex", status: "working", prs: [] };
+	const { client, result } = renderCachedHost([live]);
+	const projectsKey = ["remote-workspaces", "box-a", "projects"];
+	expect(result.current.data.map((project) => project.id)).toEqual(["project-1"]);
+	try {
+		act(() => trackOptimisticProjectRemoval("project-1", "box-a"));
+		expect(result.current.data).toEqual([]);
+
+		// The host still lists the project while it tears it down.
+		act(() => client.setQueryData(projectsKey, [{ id: "project-1", name: "Remote", path: "/remote" }]));
+		expect(result.current.data).toEqual([]);
+		// A local project with the same id is a different project.
+		act(() => trackOptimisticProjectRemoval("project-1"));
+		act(() => clearOptimisticProjectRemoval("project-1"));
+		expect(result.current.data).toEqual([]);
+	} finally {
+		act(() => clearOptimisticProjectRemoval("project-1", "box-a"));
+	}
+	// Rolled back: the host's list shows it again.
+	expect(result.current.data.map((project) => project.id)).toEqual(["project-1"]);
+});
+
+it("keeps a removed local project out of a list fetched while its removal is in flight", async () => {
+	localGet.mockImplementation(async (path: string) => path === "/api/v1/projects"
+		? { data: { projects: [{ id: "project-1", name: "Gone", path: "/gone" }, { id: "project-2", name: "Kept", path: "/kept" }] } }
+		: { data: { sessions: [{ id: "session-1", projectId: "project-1", harness: "codex", status: "working", prs: [] }] } });
+	trackOptimisticProjectRemoval("project-1");
+	try {
+		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper });
+		await waitFor(() => expect(result.current.data).toBeDefined());
+		expect(result.current.data?.map((project) => project.id)).toEqual(["project-2"]);
+	} finally {
+		clearOptimisticProjectRemoval("project-1");
+	}
+});
+
+it("renames a remote Sessions list when the language changes", async () => {
 	const { result } = renderCachedHost([{ id: "session-1", harness: "codex", status: "working", prs: [] }], []);
-	expect(result.current.data.map((project) => project.name)).toEqual(["Scratchpad"]);
+	expect(result.current.data.map((project) => project.name)).toEqual(["Sessions"]);
 	try {
 		await act(() => appI18n.changeLanguage("de"));
-		expect(result.current.data.map((project) => project.name)).toEqual(["Notizblock"]);
-		expect(result.current.data[0]?.sessions[0]?.workspaceName).toBe("Notizblock");
+		expect(result.current.data.map((project) => project.name)).toEqual(["Sitzungen"]);
+		expect(result.current.data[0]?.sessions[0]?.workspaceName).toBe("Sitzungen");
 	} finally {
 		await act(() => appI18n.changeLanguage("en"));
 	}
-	expect(result.current.data.map((project) => project.name)).toEqual(["Scratchpad"]);
+	expect(result.current.data.map((project) => project.name)).toEqual(["Sessions"]);
 });

@@ -1,14 +1,17 @@
 package controllers
 
 import (
+	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/autoreview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -33,6 +36,18 @@ type ListReviewsResponse struct {
 	// ActiveReviewers is every reviewer with a live pane or a running pass,
 	// selected reviewer first. Several reviewers can work on one worker at once.
 	ActiveReviewers []domain.ReviewerSurface `json:"activeReviewers"`
+	// AutoReviewDecision is the latest diagnostic decision from the
+	// daemon's auto-review coordinator for this session.
+	AutoReviewDecision *AutoReviewDecision `json:"autoReviewDecision,omitempty"`
+}
+
+// AutoReviewDecision describes the most recent per-session auto-review
+// coordinator evaluation for diagnostic display.
+type AutoReviewDecision struct {
+	Code        string `json:"code" description:"Machine-readable auto-review decision code."`
+	Reason      string `json:"reason" description:"Human-readable explanation of the latest auto-review decision."`
+	IsError     bool   `json:"isError" description:"True when the latest evaluation represents a policy evaluation, configuration, or trigger failure."`
+	EvaluatedAt string `json:"evaluatedAt" description:"RFC3339Nano timestamp of the latest auto-review decision."`
 }
 
 // ReviewRunResponse is the body of submit (200). It carries the run plus the
@@ -98,9 +113,15 @@ type SubmitReviewInput struct {
 	Reviews        []SubmitReviewItem `json:"reviews,omitempty" description:"Batched review results recorded by one reviewer CLI command."`
 }
 
+// AutoReviewInspector reads the latest diagnostic auto-review decision for a session.
+type AutoReviewInspector interface {
+	InspectSession(ctx context.Context, id domain.SessionID) (autoreview.Decision, bool, error)
+}
+
 // ReviewsController owns the session-scoped /reviews routes. A nil Svc returns 501.
 type ReviewsController struct {
-	Svc reviewsvc.Manager
+	Svc        reviewsvc.Manager
+	AutoReview AutoReviewInspector
 }
 
 // Register mounts the review routes on the supplied router.
@@ -169,7 +190,8 @@ func (c *ReviewsController) list(w http.ResponseWriter, r *http.Request) {
 		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/reviews")
 		return
 	}
-	res, err := c.Svc.List(r.Context(), sessionID(r))
+	id := sessionID(r)
+	res, err := c.Svc.List(r.Context(), id)
 	if err != nil {
 		writeReviewError(w, r, err)
 		return
@@ -182,7 +204,18 @@ func (c *ReviewsController) list(w http.ResponseWriter, r *http.Request) {
 	if runs == nil {
 		runs = []domain.ReviewRun{}
 	}
-	envelope.WriteJSON(w, http.StatusOK, reviewsResponse(res, reviews, runs))
+	resp := reviewsResponse(res, reviews, runs)
+	if c.AutoReview != nil {
+		if d, ok, err := c.AutoReview.InspectSession(r.Context(), id); err == nil && ok {
+			resp.AutoReviewDecision = &AutoReviewDecision{
+				Code:        d.Code,
+				Reason:      d.Reason,
+				IsError:     d.IsError,
+				EvaluatedAt: d.EvaluatedAt.UTC().Format(time.RFC3339Nano),
+			}
+		}
+	}
+	envelope.WriteJSON(w, http.StatusOK, resp)
 }
 
 func (c *ReviewsController) trigger(w http.ResponseWriter, r *http.Request) {
@@ -199,6 +232,7 @@ func (c *ReviewsController) trigger(w http.ResponseWriter, r *http.Request) {
 	res, err := c.Svc.TriggerRequested(r.Context(), sessionID(r), reviewsvc.TriggerRequest{
 		Harness:            in.Harness,
 		Config:             in.AgentConfig,
+		RequesterSessionID: in.RequesterSessionID,
 		Source:             domain.ReviewTriggerSource(strings.TrimSpace(in.Source)),
 		InterfaceMode:      in.InterfaceMode,
 		PRURL:              strings.TrimSpace(in.PRURL),
@@ -444,7 +478,14 @@ func writeReviewError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, reviewsvc.ErrAgentBinaryNotFound):
 		envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "unprocessable", "REVIEWER_BINARY_NOT_FOUND", err.Error(), nil)
 	case errors.Is(err, ports.ErrChatAuthRequired):
-		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "REVIEWER_AUTH_REQUIRED", "The reviewer agent is installed but not authenticated", nil)
+		// Only adapter-written sign-in guidance is shown; other auth errors may
+		// wrap provider internals and keep the fixed message.
+		message := "The reviewer agent is installed but not authenticated"
+		var authErr *ports.ReviewerAuthRequiredError
+		if errors.As(err, &authErr) && strings.TrimSpace(authErr.Guidance) != "" {
+			message = authErr.Guidance
+		}
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "REVIEWER_AUTH_REQUIRED", message, nil)
 	default:
 		envelope.CaptureError(r, err)
 		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "REVIEW_OPERATION_FAILED", "Review operation failed", nil)

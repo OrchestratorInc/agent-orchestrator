@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { createHash } from "node:crypto";
-import { promises as fs } from "node:fs";
+import { openSync, closeSync, writeSync, promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,20 +12,19 @@ vi.mock("./cloud-auth", () => ({ getCloudAccessToken: vi.fn(async () => token.va
 import { createCloudCpProxy } from "./cloud-cp-proxy";
 import {
 	CloudShareError,
-	MAX_SCANNED_BYTES,
 	resolveShareFile,
-	scanShareFile,
-	SecretScanner,
+	shareFileFingerprint,
 	snapshotShareFile,
+	statShareFile,
 	listShareLinks,
+	PAGE_FILE_UPLOADS,
+	PartBudget,
+	readCloudSessionArtifactText,
+	SHARE_TIMEOUTS,
+	shareLinksAvailable,
 	uploadShare,
 	type CloudShareApi,
 } from "./cloud-share";
-
-// Fake credentials are built at runtime so the repository's secret scanner
-// does not flag the fixtures.
-const PRIVATE_KEY_HEADER = ["-----BEGIN OPENSSH", "PRIVATE KEY-----"].join(" ");
-const GITHUB_TOKEN_PREFIX = ["gh", "p_"].join("");
 
 const sha = (value: Uint8Array | string) => createHash("sha256").update(value).digest("hex");
 
@@ -75,47 +74,33 @@ describe("resolveShareFile", () => {
 	});
 });
 
-describe("secret scanning", () => {
-	it("finds credentials, across chunk boundaries and in file names", () => {
-		const scanner = new SecretScanner("notes.txt");
-		scanner.push(Buffer.from("key = AKIAABCDEFGH"));
-		scanner.push(Buffer.from(`IJKLMNOP and ${PRIVATE_KEY_HEADER}`));
-		expect(scanner.list()).toEqual(["AWS access key", "private key"]);
-		expect(new SecretScanner(".env.production").list()).toEqual(["environment file"]);
-		expect(new SecretScanner("id_ed25519").list()).toEqual(["SSH key"]);
-		const clean = new SecretScanner("report.html");
-		clean.push(Buffer.from("<h1>A report about passwords in general</h1>"));
-		expect(clean.list()).toEqual([]);
-	});
-
-	it("stops after the start of a large file", () => {
-		const scanner = new SecretScanner("big.bin");
-		scanner.push(Buffer.alloc(MAX_SCANNED_BYTES));
-		scanner.push(Buffer.from(GITHUB_TOKEN_PREFIX + "a".repeat(40)));
-		expect(scanner.list()).toEqual([]);
-	});
-
-	it("scans a resolved file", async () => {
-		await fs.writeFile(path.join(artifacts, "config.yaml"), `token: "${GITHUB_TOKEN_PREFIX}${"x".repeat(36)}"\ndb_password: "hunter2hunter2"`);
+describe("share file fingerprint", () => {
+	it("names a file by its size and modification time, without reading it", async () => {
+		await fs.writeFile(path.join(artifacts, "config.yaml"), "token: one");
 		const file = await resolveShareFile(dataDir, "sess-1", "config.yaml");
-		const scan = await scanShareFile(file);
-		expect(scan.secretFindings).toEqual(["GitHub token", "password or secret"]);
-		// The fingerprint names what was scanned: the snapshot of the same
-		// file has it, a rewritten file does not.
+		const read = vi.spyOn(fs, "readFile");
+		const fingerprint = await statShareFile(file);
+		const stat = await fs.stat(file.realPath);
+		expect(fingerprint).toBe(shareFileFingerprint(stat));
+		expect(fingerprint).toBe(`${stat.size}:${Math.trunc(stat.mtimeMs)}`);
+		expect(read).not.toHaveBeenCalled();
+		read.mockRestore();
+		// The snapshot of the same file has it; a rewritten file does not.
 		const snapshot = await snapshotShareFile(file, path.join(dataDir, "snapshots"));
-		expect(snapshot.fingerprint).toBe(scan.fingerprint);
-		await fs.writeFile(path.join(artifacts, "config.yaml"), "token: none");
-		const rewritten = await scanShareFile(await resolveShareFile(dataDir, "sess-1", "config.yaml"));
-		expect(rewritten.fingerprint).not.toBe(scan.fingerprint);
+		expect(snapshot.fingerprint).toBe(fingerprint);
+		const later = new Date(Date.now() + 60_000);
+		await fs.writeFile(path.join(artifacts, "config.yaml"), "token: two, longer");
+		await fs.utimes(path.join(artifacts, "config.yaml"), later, later);
+		expect(await statShareFile(await resolveShareFile(dataDir, "sess-1", "config.yaml"))).not.toBe(fingerprint);
 	});
 });
 
 describe("snapshotShareFile", () => {
-	it("copies the file privately, hashing and scanning it", async () => {
+	it("copies the file privately, hashing it", async () => {
 		const file = await resolveShareFile(dataDir, "sess-1", "docs/report.html");
 		const snapshot = await snapshotShareFile(file, path.join(dataDir, "snapshots"));
 		expect(await fs.readFile(snapshot.path, "utf8")).toBe("<h1>report</h1>");
-		expect(snapshot).toMatchObject({ size: 15, sha256: sha("<h1>report</h1>"), secretFindings: [] });
+		expect(snapshot).toMatchObject({ size: 15, sha256: sha("<h1>report</h1>") });
 		expect((await fs.stat(snapshot.path)).mode & 0o777).toBe(0o600);
 	});
 
@@ -135,8 +120,36 @@ describe("snapshotShareFile", () => {
 		await fs.rename(path.join(artifacts, "docs"), path.join(artifacts, "docs-old"));
 		await fs.symlink(outside, path.join(artifacts, "docs"));
 		await expect(snapshotShareFile(file, path.join(dataDir, "snapshots"))).rejects.toThrow("changed");
-		await expect(scanShareFile(file)).rejects.toThrow("changed");
+		await expect(statShareFile(file)).rejects.toThrow("changed");
 		expect(await fs.readdir(path.join(dataDir, "snapshots")).catch(() => [])).toEqual([]);
+	});
+
+	it("refuses a file rewritten while it is copied, though its size stays the same", async () => {
+		// 2 MiB, last written long ago: a write during the copy moves its times.
+		const big = path.join(artifacts, "big.bin");
+		await fs.writeFile(big, Buffer.alloc(2 << 20, 1));
+		const past = new Date("2020-01-01T00:00:00Z");
+		await fs.utimes(big, past, past);
+		const file = await resolveShareFile(dataDir, "sess-1", "big.bin");
+		const inspected = await statShareFile(file);
+		let rewritten = false;
+		const snapshot = snapshotShareFile(file, path.join(dataDir, "snapshots"), {
+			// After the first MiB is copied, an agent rewrites the second one.
+			onProgress: () => {
+				if (rewritten) return;
+				rewritten = true;
+				const handle = openSync(big, "r+");
+				writeSync(handle, Buffer.alloc(1 << 20, 2), 0, 1 << 20, 1 << 20);
+				closeSync(handle);
+			},
+		});
+		await expect(snapshot).rejects.toMatchObject({ code: "source_changed" });
+		expect(rewritten).toBe(true);
+		expect(await fs.readdir(path.join(dataDir, "snapshots"))).toEqual([]);
+		// Left alone, the same file copies, and names its new version.
+		const again = await snapshotShareFile(await resolveShareFile(dataDir, "sess-1", "big.bin"), path.join(dataDir, "snapshots"));
+		expect(again.fingerprint).not.toBe(inspected);
+		expect(again.size).toBe(2 << 20);
 	});
 
 	it("reports progress and stops when cancelled", async () => {
@@ -163,9 +176,43 @@ interface Call {
 	body?: string | Uint8Array;
 }
 
-function fakeControlPlane(partSize: number, options: { failPart?: number; finalizeError?: { status: number; code: string } } = {}) {
+interface FakeOptions {
+	failPart?: number;
+	finalizeError?: { status: number; code: string };
+	files?: boolean;
+	failFile?: string;
+	refuseVideos?: boolean;
+	maxVideoBytes?: number;
+	/** The link already serves these files, by path: their SHA-256. Keep answers those that match. */
+	served?: Record<string, string>;
+	/** The first finalize that publishes staged files answers 409 artifact_share_upload_gone. */
+	goneOnce?: boolean;
+	/** Starting a file's upload answers 429 with this Retry-After. */
+	rateLimited?: string;
+	/** How long each file's part PUT waits, so uploads overlap. */
+	fileDelayMs?: number;
+	/** Every file's part PUT but failFile's waits until its request is aborted. */
+	holdFiles?: boolean;
+	/** Starting this file's upload answers 404, after the other starts have answered. */
+	missingFile?: string;
+}
+
+function fakeControlPlane(partSize: number, options: FakeOptions = {}) {
 	const calls: Call[] = [];
+	// Files being uploaded now, and the most at once.
+	const uploading = { now: 0, most: 0 };
+	// The file tokens attached, in order, and the paths kept.
+	const attached: string[] = [];
+	const kept: string[] = [];
+	let gone = options.goneOnce === true;
+	// The page uploads started, each with its own token, and those still valid: a 409 ends one.
+	let pageStarts = 0;
+	const live = new Set<string>();
+	// The page upload each attach was for.
+	const attachedTo: string[] = [];
 	const stored = new Map<number, Uint8Array>();
+	// An included file's bytes, by the path it is served at.
+	const files = new Map<string, string>();
 	const api: CloudShareApi = {
 		getToken: async () => token.value,
 		fetch: vi.fn(async (url: string, init: RequestInit) => {
@@ -176,11 +223,72 @@ function fakeControlPlane(partSize: number, options: { failPart?: number; finali
 			const { pathname } = new URL(url);
 			if (pathname.endsWith("/me/artifact-shares/uploads")) {
 				const { size } = JSON.parse(body as string) as { size: number };
-				return json({ uploadToken: "tok", partSize, partCount: Math.max(1, Math.ceil(size / partSize)) }, 201);
+				pageStarts += 1;
+				const uploadToken = pageStarts === 1 ? "tok" : `tok-${pageStarts}`;
+				live.add(uploadToken);
+				return json({ uploadToken, partSize, partCount: Math.max(1, Math.ceil(size / partSize)) }, 201);
+			}
+			// A control plane that predates included files has no such routes.
+			if (pathname.endsWith("/uploads/files/keep") && options.files) {
+				const request = JSON.parse(body as string) as { files: Array<{ path: string; sha256: string }> };
+				const paths = request.files.filter((file) => options.served?.[file.path] === file.sha256).map((file) => file.path);
+				kept.push(...paths);
+				return json({ kept: paths });
+			}
+			if (pathname.endsWith("/uploads/files/attach") && options.files) {
+				const request = JSON.parse(body as string) as { uploadToken: string; files: Array<{ fileToken: string }> };
+				if (!live.has(request.uploadToken)) return json({ code: "artifact_share_upload_invalid", message: "bad" }, 400);
+				attached.push(...request.files.map((file) => file.fileToken));
+				attachedTo.push(request.uploadToken);
+				return json({ attached: request.files.length });
+			}
+			if (pathname.endsWith("/uploads/files") && options.files) {
+				const request = JSON.parse(body as string) as { uploadToken: string; path: string; size: number };
+				if (options.rateLimited !== undefined && request.path !== "") {
+					return new Response(JSON.stringify({ code: "artifact_share_rate_limited", message: "Too many files shared in the last hour. Try again later." }), { status: 429, headers: { "Retry-After": options.rateLimited } });
+				}
+				if (!live.has(request.uploadToken)) return json({ code: "artifact_share_upload_invalid", message: "bad" }, 400);
+				if (request.path === "") return json({ code: "invalid_request", message: "path" }, 400);
+				if (request.path === options.missingFile) {
+					await new Promise((resolve) => setTimeout(resolve, 20));
+					return json({ code: "not_found", message: "gone" }, 404);
+				}
+				if (options.refuseVideos && request.path.endsWith(".mp4")) return json({ code: "artifact_share_type_unsupported", message: "Videos can't be included in a shared page yet." }, 415);
+				if (options.maxVideoBytes !== undefined && request.path.endsWith(".mp4") && request.size > options.maxVideoBytes) {
+					return json({ code: "artifact_share_video_too_large", message: "Videos over 1 GiB can't be shared." }, 413);
+				}
+				uploading.now += 1;
+				uploading.most = Math.max(uploading.most, uploading.now);
+				return json({ uploadToken: `file:${request.path}`, partSize, partCount: Math.max(1, Math.ceil(request.size / partSize)) }, 201);
+			}
+			if (pathname.endsWith("/uploads/files/complete") && options.files) {
+				const { uploadToken } = JSON.parse(body as string) as { uploadToken: string };
+				uploading.now -= 1;
+				return json({ fileToken: `ft:${uploadToken.slice("file:".length)}`, path: uploadToken.slice("file:".length), expiresAt: "2026-11-16T00:00:00Z" });
 			}
 			if (pathname.endsWith("/uploads/parts")) {
-				const { parts } = JSON.parse(body as string) as { parts: Array<{ partNumber: number }> };
-				return json({ parts: parts.map(({ partNumber }) => ({ partNumber, method: "PUT", url: `https://s3.test/part/${partNumber}`, headers: { "Content-Length": "4", Host: "s3.test", "X-Amz-Checksum-Sha256": "sig" }, size: 0 })) });
+				const { uploadToken, parts } = JSON.parse(body as string) as { uploadToken: string; parts: Array<{ partNumber: number }> };
+				const prefix = !uploadToken.startsWith("file:") ? "" : `/file/${encodeURIComponent(uploadToken.slice("file:".length))}`;
+				return json({ parts: parts.map(({ partNumber }) => ({ partNumber, method: "PUT", url: `https://s3.test${prefix}/part/${partNumber}`, headers: { "Content-Length": "4", Host: "s3.test", "X-Amz-Checksum-Sha256": "sig" }, size: 0 })) });
+			}
+			if (pathname.startsWith("/file/")) {
+				const filePath = decodeURIComponent(pathname.split("/")[2]);
+				// The failing file fails at once; the others take their time.
+				if (options.fileDelayMs && filePath !== options.failFile) await new Promise((resolve) => setTimeout(resolve, options.fileDelayMs));
+				// Held until the client gives up on it, as a slow upload is when another fails.
+				if (options.holdFiles && filePath !== options.failFile) {
+					await new Promise((_resolve, reject) => {
+						const stop = () => reject(new DOMException("The operation was aborted.", "AbortError"));
+						if (init.signal?.aborted) stop();
+						init.signal?.addEventListener("abort", stop, { once: true });
+					});
+				}
+				if (filePath === options.failFile) {
+					uploading.now -= 1;
+					return new Response("", { status: 400 });
+				}
+				files.set(filePath, (files.get(filePath) ?? "") + Buffer.from(body as Uint8Array).toString());
+				return new Response("", { headers: { etag: `"file-etag"` } });
 			}
 			if (pathname.startsWith("/part/")) {
 				const number = Number(pathname.split("/").pop());
@@ -190,6 +298,14 @@ function fakeControlPlane(partSize: number, options: { failPart?: number; finali
 			}
 			if (pathname.endsWith("/finalize")) {
 				if (options.finalizeError) return json({ code: options.finalizeError.code, message: "refused" }, options.finalizeError.status);
+				const request = JSON.parse(body as string) as { uploadToken: string; stagedFiles?: boolean };
+				if (!live.has(request.uploadToken)) return json({ code: "artifact_share_upload_invalid", message: "bad" }, 400);
+				if (gone && request.stagedFiles) {
+					gone = false;
+					// That upload is over: nothing more is attached to or finalized with it.
+					live.delete(request.uploadToken);
+					return json({ code: "artifact_share_upload_gone", message: "An included file's upload expired." }, 409);
+				}
 				return json({ share: { id: "s-1", slug: "abc" }, replaced: false }, 201);
 			}
 			if (pathname.endsWith("/uploads/abort")) return new Response(null, { status: 204 });
@@ -197,14 +313,111 @@ function fakeControlPlane(partSize: number, options: { failPart?: number; finali
 			return new Response("", { status: 404 });
 		}),
 	};
-	return { api, calls, stored };
+	return { api, calls, stored, files, uploading, attached, attachedTo, kept };
 }
 
-async function snapshotOf(content: string) {
-	await fs.writeFile(path.join(artifacts, "upload.txt"), content);
-	const file = await resolveShareFile(dataDir, "sess-1", "upload.txt");
+async function snapshotOf(content: string, name = "upload.txt") {
+	await fs.writeFile(path.join(artifacts, name), content);
+	const file = await resolveShareFile(dataDir, "sess-1", name);
 	return snapshotShareFile(file, path.join(dataDir, "snapshots"));
 }
+
+// A connection that dropped answers nothing: the request only ends when its
+// signal aborts.
+function silentControlPlane(): CloudShareApi {
+	return {
+		getToken: async () => "token-1",
+		fetch: vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+			const fail = () => reject(init.signal?.reason ?? new DOMException("Aborted", "AbortError"));
+			// Like fetch, a request cancelled before it starts fails at once.
+			if (init.signal?.aborted) return fail();
+			init.signal?.addEventListener("abort", fail, { once: true });
+		})),
+	};
+}
+
+describe("readCloudSessionArtifactText", () => {
+	const ORG = "11111111-1111-4111-8111-111111111111";
+	const SESSION = "22222222-2222-4222-8222-222222222222";
+	const ref = (body: string) => ({ orgId: ORG, sessionId: SESSION, path: "site/index.html", sha256: sha(body) });
+
+	// The page's bytes arrive in chunks, and cancelling the body is seen.
+	function session(chunks: string[]) {
+		const cancelled = { value: false };
+		let pulled = 0;
+		const api: CloudShareApi = {
+			getToken: async () => "token-1",
+			fetch: vi.fn(async (url: string) => {
+				if (url.endsWith("/artifacts/access")) return new Response(JSON.stringify({ filesPrefix: "/api/cloud/v1/artifact-files/acc-tok/" }));
+				return new Response(new ReadableStream<Uint8Array>({
+					pull(controller) {
+						const next = chunks[pulled++];
+						if (next === undefined) controller.close();
+						else controller.enqueue(new TextEncoder().encode(next));
+					},
+					cancel() { cancelled.value = true; },
+				}));
+			}),
+		};
+		return { api, cancelled, pulled: () => pulled };
+	}
+
+	it("reads a page within the limit that is still the committed version", async () => {
+		const { api } = session(["<img ", "src=a.png>"]);
+		await expect(readCloudSessionArtifactText(api, "https://cp.test", ref("<img src=a.png>"), 64)).resolves.toBe("<img src=a.png>");
+	});
+
+	it("stops a page that grew past the limit since it was listed, without reading the rest", async () => {
+		const chunks = ["0123456789", "0123456789", "0123456789", "never read"];
+		const { api, cancelled, pulled } = session(chunks);
+		await expect(readCloudSessionArtifactText(api, "https://cp.test", ref(chunks.join("")), 15)).resolves.toBeNull();
+		expect(cancelled.value).toBe(true);
+		expect(pulled()).toBeLessThan(chunks.length);
+	});
+});
+
+describe("share request time limits", () => {
+	const saved = { ...SHARE_TIMEOUTS };
+	beforeEach(() => Object.assign(SHARE_TIMEOUTS, { api: 30, probe: 30, transfer: 30, publish: 30 }));
+	afterEach(() => Object.assign(SHARE_TIMEOUTS, saved));
+
+	it("fails a request that never answers instead of waiting for good", async () => {
+		await expect(listShareLinks(silentControlPlane(), "https://cp.test")).rejects.toMatchObject({
+			code: "timeout",
+			message: "Orchestrator Cloud didn't answer in time. Check your connection and try again.",
+		});
+		await expect(shareLinksAvailable(silentControlPlane(), "https://cp.test")).resolves.toBeNull();
+	});
+
+	it("counts a token refresh that stalls against the request's limit", async () => {
+		const fetch = vi.fn();
+		const stalledToken: CloudShareApi = { getToken: () => new Promise<string | null>(() => undefined), fetch };
+		await expect(listShareLinks(stalledToken, "https://cp.test")).rejects.toMatchObject({ code: "timeout" });
+		await expect(shareLinksAvailable(stalledToken, "https://cp.test")).resolves.toBeNull();
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it("keeps a cancel a cancel, not a timeout", async () => {
+		const snapshot = await snapshotOf("0123456789");
+		Object.assign(SHARE_TIMEOUTS, { api: 60_000 });
+		const controller = new AbortController();
+		const upload = uploadShare(silentControlPlane(), { baseUrl: "https://cp.test", snapshot, name: "upload.txt", project: "p", feature: "sess-1" }, () => undefined, controller.signal);
+		controller.abort();
+		const error = await upload.catch((caught: unknown) => caught);
+		expect(error).not.toBeInstanceOf(CloudShareError);
+	});
+
+	it("times out an upload part that stops answering", async () => {
+		const snapshot = await snapshotOf("0123456789");
+		const { api } = fakeControlPlane(4);
+		const answer = api.fetch;
+		api.fetch = vi.fn((url: string, init: RequestInit) => new URL(url).pathname.startsWith("/part/")
+			? silentControlPlane().fetch(url, init)
+			: answer(url, init));
+		await expect(uploadShare(api, { baseUrl: "https://cp.test", snapshot, name: "upload.txt", project: "p", feature: "sess-1" }, () => undefined))
+			.rejects.toMatchObject({ code: "timeout" });
+	});
+});
 
 describe("uploadShare", () => {
 	it("uploads the snapshot in signed parts and finalizes it", async () => {
@@ -265,6 +478,118 @@ describe("uploadShare", () => {
 		expect(failing.calls.filter((call) => call.url.startsWith("https://s3.test/")).length).toBeLessThan(5);
 	});
 
+	it("uploads a page's files under its upload first and lists them when finalizing", async () => {
+		const page = await snapshotOf("<img src=a.png>", "page.html");
+		const files = [
+			{ path: "images/a.png", snapshot: await snapshotOf("aaaaaa", "a.png") },
+			{ path: "b.svg", snapshot: await snapshotOf("bb", "b.svg") },
+		];
+		const control = fakeControlPlane(4, { files: true });
+		const progress: number[] = [];
+		const result = await uploadShare(control.api, { baseUrl: "https://cp.test", snapshot: page, name: "page.html", project: "p", feature: "f", page: { files } }, (sent) => progress.push(sent));
+		expect(result.pageFiles).toEqual({ included: 2, unsupported: false, refusedVideos: [], tooLargeVideos: [] });
+		expect(Object.fromEntries(control.files)).toEqual({ "images/a.png": "aaaaaa", "b.svg": "bb" });
+		const starts = control.calls.filter((call) => call.url.endsWith("/uploads/files")).map((call) => JSON.parse(call.body as string));
+		expect(starts).toEqual([
+			{ uploadToken: "tok", path: "images/a.png", size: 6, sha256: sha("aaaaaa") },
+			{ uploadToken: "tok", path: "b.svg", size: 2, sha256: sha("bb") },
+		]);
+		const finalize = JSON.parse(control.calls.find((call) => call.url.endsWith("/finalize"))!.body as string);
+		expect(finalize.files).toEqual([{ fileToken: "ft:images/a.png" }, { fileToken: "ft:b.svg" }]);
+		// Progress counts the files and the page together.
+		expect(progress.at(-1)).toBe(6 + 2 + 15);
+	});
+
+	it("leaves out a video the control plane refuses and publishes the page with the rest", async () => {
+		const page = await snapshotOf("<img src=a.png><video src=clip.mp4>", "page.html");
+		const files = [
+			{ path: "clip.mp4", snapshot: await snapshotOf("vvvv", "clip.mp4") },
+			{ path: "a.png", snapshot: await snapshotOf("aa", "a.png") },
+		];
+		const control = fakeControlPlane(4, { files: true, refuseVideos: true });
+		const progress: number[] = [];
+		const result = await uploadShare(control.api, { baseUrl: "https://cp.test", snapshot: page, name: "page.html", project: "p", feature: "f", page: { files } }, (sent) => progress.push(sent));
+		expect(result.pageFiles).toEqual({ included: 1, unsupported: false, refusedVideos: ["clip.mp4"], tooLargeVideos: [] });
+		expect(Object.fromEntries(control.files)).toEqual({ "a.png": "aa" });
+		const finalize = JSON.parse(control.calls.find((call) => call.url.endsWith("/finalize"))!.body as string);
+		expect(finalize.files).toEqual([{ fileToken: "ft:a.png" }]);
+		// The refused video still counts toward progress, so it reaches the total.
+		expect(progress.at(-1)).toBe(page.size + 4 + 2);
+	});
+
+	it("leaves out a page's video over the control plane's size limit and publishes the rest", async () => {
+		const page = await snapshotOf("<img src=a.png><video src=clip.mp4>", "page.html");
+		const files = [
+			{ path: "clip.mp4", snapshot: await snapshotOf("vvvvvvvv", "clip.mp4") },
+			{ path: "a.png", snapshot: await snapshotOf("aa", "a.png") },
+		];
+		const control = fakeControlPlane(4, { files: true, maxVideoBytes: 4 });
+		const result = await uploadShare(control.api, { baseUrl: "https://cp.test", snapshot: page, name: "page.html", project: "p", feature: "f", page: { files } }, () => undefined);
+		expect(result.pageFiles).toEqual({ included: 1, unsupported: false, refusedVideos: [], tooLargeVideos: ["clip.mp4"] });
+		expect(Object.fromEntries(control.files)).toEqual({ "a.png": "aa" });
+	});
+
+	it("uploads a page's video when the control plane takes it", async () => {
+		const page = await snapshotOf("<video src=clip.mp4>", "page.html");
+		const files = [{ path: "clip.mp4", snapshot: await snapshotOf("vvvv", "clip.mp4") }];
+		const control = fakeControlPlane(4, { files: true });
+		const result = await uploadShare(control.api, { baseUrl: "https://cp.test", snapshot: page, name: "page.html", project: "p", feature: "f", page: { files } }, () => undefined);
+		expect(result.pageFiles).toEqual({ included: 1, unsupported: false, refusedVideos: [], tooLargeVideos: [] });
+		expect(Object.fromEntries(control.files)).toEqual({ "clip.mp4": "vvvv" });
+	});
+
+	it("clears a page's files with an empty list, once the control plane serves them", async () => {
+		const page = await snapshotOf("<p>no images</p>", "page.html");
+		const control = fakeControlPlane(4, { files: true });
+		const result = await uploadShare(control.api, { baseUrl: "https://cp.test", snapshot: page, name: "page.html", project: "p", feature: "f", page: { files: [] } }, () => undefined);
+		expect(result.pageFiles).toEqual({ included: 0, unsupported: false, refusedVideos: [], tooLargeVideos: [] });
+		const finalize = JSON.parse(control.calls.find((call) => call.url.endsWith("/finalize"))!.body as string);
+		expect(finalize.files).toEqual([]);
+	});
+
+	it("publishes a page alone, without a files list, to a control plane that predates them", async () => {
+		const page = await snapshotOf("<img src=a.png>", "page.html");
+		const a = { path: "a.png", snapshot: await snapshotOf("aaaa", "a.png") };
+		const b = { path: "b.png", snapshot: await snapshotOf("bb", "b.png") };
+		for (const files of [[], [a], [a, b]]) {
+			const control = fakeControlPlane(4);
+			const result = await uploadShare(control.api, { baseUrl: "https://cp.test", snapshot: page, name: "page.html", project: "p", feature: "f", page: { files } }, () => undefined);
+			expect(result.pageFiles).toEqual({ included: 0, unsupported: true, refusedVideos: [], tooLargeVideos: [] });
+			const finalize = JSON.parse(control.calls.find((call) => call.url.endsWith("/finalize"))!.body as string);
+			expect(finalize).not.toHaveProperty("files");
+		}
+	});
+
+	it("fails, rather than publishing the page alone, when a file's start is refused with 404 after another started", async () => {
+		const page = await snapshotOf("<img src=a.png><img src=b.png>", "page.html");
+		const files = [
+			{ path: "a.png", snapshot: await snapshotOf("aaaa", "a.png") },
+			{ path: "b.png", snapshot: await snapshotOf("bb", "b.png") },
+		];
+		const control = fakeControlPlane(4, { files: true, missingFile: "b.png" });
+		await expect(uploadShare(control.api, { baseUrl: "https://cp.test", snapshot: page, name: "page.html", project: "p", feature: "f", page: { files } }, () => undefined))
+			.rejects.toMatchObject({ status: 404 });
+		expect(control.calls.some((call) => call.url.endsWith("/finalize"))).toBe(false);
+	});
+
+	it("leaves the files out of a file that is not a page", async () => {
+		const snapshot = await snapshotOf("x");
+		const control = fakeControlPlane(4, { files: true });
+		const result = await uploadShare(control.api, { baseUrl: "https://cp.test", snapshot, name: "upload.txt", project: "p", feature: "f" }, () => undefined);
+		expect(result).not.toHaveProperty("pageFiles");
+		expect(control.calls.some((call) => call.url.includes("/uploads/files"))).toBe(false);
+	});
+
+	it("aborts a page's file upload and the page's when a file fails", async () => {
+		const page = await snapshotOf("<img src=a.png>", "page.html");
+		const files = [{ path: "a.png", snapshot: await snapshotOf("aaaa", "a.png") }];
+		const control = fakeControlPlane(4, { files: true, failFile: "a.png" });
+		await expect(uploadShare(control.api, { baseUrl: "https://cp.test", snapshot: page, name: "page.html", project: "p", feature: "f", page: { files } }, () => undefined)).rejects.toThrow("part 1");
+		const aborted = control.calls.filter((call) => call.url.endsWith("/uploads/abort")).map((call) => JSON.parse(call.body as string).uploadToken);
+		expect(aborted).toEqual(["file:a.png", "tok"]);
+		expect(control.calls.some((call) => call.url.endsWith("/finalize"))).toBe(false);
+	});
+
 	it("needs a signed-in user and a safe control plane URL", async () => {
 		const { api } = fakeControlPlane(4);
 		token.value = null;
@@ -272,6 +597,125 @@ describe("uploadShare", () => {
 		token.value = "token-1";
 		await expect(listShareLinks(api, "http://evil.test")).rejects.toThrow("https");
 		await expect(listShareLinks(api, "https://cp.test")).resolves.toMatchObject({ limit: 3, used: 1, unlimited: false });
+	});
+});
+
+describe("uploadShare in batches", () => {
+	const input = (page: Awaited<ReturnType<typeof snapshotOf>>, files: Array<{ path: string; snapshot: Awaited<ReturnType<typeof snapshotOf>> }>, shareId?: string) => ({
+		baseUrl: "https://cp.test", snapshot: page, name: "page.html", project: "p", feature: "f",
+		...(shareId ? { shareId } : {}), page: { files, batches: true },
+	});
+
+	it("uploads a page's files a few at a time, attaches them in order and finalizes with stagedFiles", async () => {
+		const page = await snapshotOf("<p>many</p>", "page.html");
+		const files = [];
+		for (let index = 0; index < 10; index++) files.push({ path: `img/${index}.png`, snapshot: await snapshotOf(`file-${index}`, `${index}.png`) });
+		const control = fakeControlPlane(64, { files: true, fileDelayMs: 5 });
+		const progress: number[] = [];
+		const result = await uploadShare(control.api, input(page, files), (sent) => progress.push(sent));
+		expect(result.pageFiles).toEqual({ included: 10, unsupported: false, refusedVideos: [], tooLargeVideos: [] });
+		expect(control.uploading.most).toBe(PAGE_FILE_UPLOADS);
+		expect(control.attached).toEqual(files.map((file) => `ft:${file.path}`));
+		const finalize = JSON.parse(control.calls.find((call) => call.url.endsWith("/finalize"))!.body as string);
+		expect(finalize.stagedFiles).toBe(true);
+		expect(finalize).not.toHaveProperty("files");
+		// A first publish keeps nothing: there is no link to keep from.
+		expect(control.calls.some((call) => call.url.endsWith("/files/keep"))).toBe(false);
+		// Progress never goes back, and ends at every byte.
+		expect(progress).toEqual([...progress].sort((a, b) => a - b));
+		expect(progress.at(-1)).toBe(page.size + files.reduce((sum, file) => sum + file.snapshot.size, 0));
+	});
+
+	it("keeps an update's unchanged files and uploads only the rest", async () => {
+		const page = await snapshotOf("<img src=a.png><img src=b.png>", "page.html");
+		const a = await snapshotOf("aaaa", "a.png");
+		const b = await snapshotOf("b, changed", "b.png");
+		const control = fakeControlPlane(64, { files: true, served: { "a.png": a.sha256, "b.png": sha("b") } });
+		const progress: number[] = [];
+		const result = await uploadShare(control.api, input(page, [{ path: "a.png", snapshot: a }, { path: "b.png", snapshot: b }], "share-9"), (sent) => progress.push(sent));
+		expect(result.pageFiles?.included).toBe(2);
+		expect(control.kept).toEqual(["a.png"]);
+		expect(Object.keys(Object.fromEntries(control.files))).toEqual(["b.png"]);
+		expect(control.attached).toEqual(["ft:b.png"]);
+		// A kept file counts as sent.
+		expect(progress.at(-1)).toBe(page.size + a.size + b.size);
+	});
+
+	it("publishes once more, uploading every file, when a kept file was replaced meanwhile", async () => {
+		const page = await snapshotOf("<img src=a.png>", "page.html");
+		const a = await snapshotOf("aaaa", "a.png");
+		const control = fakeControlPlane(64, { files: true, served: { "a.png": a.sha256 }, goneOnce: true });
+		const progress: number[] = [];
+		const result = await uploadShare(control.api, input(page, [{ path: "a.png", snapshot: a }], "share-9"), (sent) => progress.push(sent));
+		expect(result.share.id).toBe("s-1");
+		expect(control.calls.filter((call) => call.url.endsWith("/finalize"))).toHaveLength(2);
+		// Kept the first time, uploaded the second.
+		expect(control.calls.filter((call) => call.url.endsWith("/files/keep"))).toHaveLength(1);
+		expect(control.files.get("a.png")).toBe("aaaa");
+		// The second publish is a new upload: its file starts, is attached and is finalized under its own token.
+		const tokens = (ending: string) => control.calls.filter((call) => call.url.endsWith(ending)).map((call) => (JSON.parse(call.body as string) as { uploadToken: string }).uploadToken);
+		expect(tokens("/finalize")).toEqual(["tok", "tok-2"]);
+		expect(tokens("/uploads/files")).toEqual(["tok-2"]);
+		expect(control.attachedTo).toEqual(["tok-2"]);
+		expect(progress).toEqual([...progress].sort((a, b) => a - b));
+	});
+
+	it("stops every upload and finalizes nothing when one file fails", async () => {
+		const page = await snapshotOf("<p>many</p>", "page.html");
+		const files = [];
+		for (let index = 0; index < 20; index++) files.push({ path: `${index}.png`, snapshot: await snapshotOf(`file-${index}`, `${index}.png`) });
+		// The other files' uploads hang until they are stopped, so none finishes and starts another first.
+		const control = fakeControlPlane(64, { files: true, failFile: "1.png", holdFiles: true });
+		await expect(uploadShare(control.api, input(page, files), () => undefined)).rejects.toThrow("part 1");
+		const aborted = control.calls.filter((call) => call.url.endsWith("/uploads/abort")).map((call) => JSON.parse(call.body as string).uploadToken);
+		// No file is started once one failed: only those already under way were, and each of those is stopped and discarded.
+		const started = control.calls.filter((call) => call.url.endsWith("/uploads/files")).map((call) => `file:${(JSON.parse(call.body as string) as { path: string }).path}`);
+		expect(started).toHaveLength(PAGE_FILE_UPLOADS);
+		expect(aborted.sort()).toEqual([...started, "tok"].sort());
+		expect(control.calls.some((call) => call.url.endsWith("/files/complete") || call.url.endsWith("/finalize") || call.url.endsWith("/files/attach"))).toBe(false);
+	});
+
+	it("says when to try again over the hourly allowance of files", async () => {
+		const page = await snapshotOf("<img src=a.png>", "page.html");
+		const files = [{ path: "a.png", snapshot: await snapshotOf("aaaa", "a.png") }];
+		const control = fakeControlPlane(64, { files: true, rateLimited: "1500" });
+		await expect(uploadShare(control.api, input(page, files), () => undefined)).rejects.toMatchObject({
+			code: "artifact_share_rate_limited",
+			status: 429,
+			message: "Too many files shared in the last hour. Try again in 25 minutes.",
+		});
+		expect(control.calls.some((call) => call.url.endsWith("/finalize"))).toBe(false);
+	});
+});
+
+describe("PartBudget", () => {
+	it("holds no more than its limit at once, but lets one larger part go alone", async () => {
+		const budget = new PartBudget(10);
+		const first = await budget.take(6);
+		let second: (() => void) | undefined;
+		const waiting = budget.take(6).then((release) => { second = release; });
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		expect(second).toBeUndefined();
+		first();
+		await waiting;
+		expect(budget.peak).toBe(6);
+		second?.();
+		const large = await budget.take(50);
+		expect(budget.peak).toBe(50);
+		large();
+	});
+
+	it("stops waiting when the upload is stopped", async () => {
+		const budget = new PartBudget(10);
+		const held = await budget.take(10);
+		const controller = new AbortController();
+		const waiting = budget.take(5, controller.signal);
+		controller.abort(new Error("stopped"));
+		await expect(waiting).rejects.toThrow("stopped");
+		held();
+		// What it would have taken was never taken.
+		const next = await budget.take(10);
+		next();
 	});
 });
 
@@ -298,4 +742,13 @@ describe("cloud control-plane proxy", () => {
 		await expect(request("GET", "/api/cloud/v1/orgs/o/sessions/s/artifacts")).resolves.toMatchObject({ status: 200 });
 		expect(fetchImpl).toHaveBeenCalledTimes(2);
 	});
+});
+
+it("rethrows a Chromium network failure from the share request that made it", async () => {
+	const original = new Error("net::ERR_CONNECTION_CLOSED");
+	original.stack = "Error: net::ERR_CONNECTION_CLOSED\n    at node:electron/js2c/browser_init:2:113";
+	const api: CloudShareApi = { getToken: async () => "token-1", fetch: async () => { throw original; } };
+	const thrown = await listShareLinks(api, "https://cp.test").catch((error: unknown) => error);
+	expect(thrown).toMatchObject({ name: "Error", message: original.message, cause: original });
+	expect((thrown as Error).stack).toContain("cloud-share");
 });

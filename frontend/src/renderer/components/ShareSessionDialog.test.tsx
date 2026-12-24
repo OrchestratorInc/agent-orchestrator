@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
 		getShareAccess: vi.fn(async (): Promise<unknown> => ({ entries: [] })),
 		listTeams: vi.fn(async () => ({ teams: [] })),
 		listShareCandidates: vi.fn(async () => ({ candidates: [] })),
+		// Three people in the workspace.
+		listOrgMembers: vi.fn(async () => ({ members: [{ userId: "a" }, { userId: "b" }, { userId: "c" }] })),
 	},
 	org: { id: "3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b", displayName: "Northwind", offering: { kind: "b2b" } } as Record<string, unknown>,
 }));
@@ -90,19 +92,33 @@ describe("general access", () => {
 		forgetUrlsMadeHere();
 	});
 
-	it("names the session and its project, and starts at Only people with access with nothing to copy", async () => {
+	it("names the session and its project, and starts at Only people with access, copying the session's plain link", async () => {
+		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
 		renderDialog();
 		expect(await screen.findByRole("heading", { name: "Share “Fix flaky auth test”" })).toBeInTheDocument();
 		expect(screen.getByText("Session in acme/web")).toBeInTheDocument();
-		expect(await sentence()).toBe("Only people in Northwind and people added above can open this session.");
-		// Disabled for screen readers too, with the reason, but still focusable.
-		expect(copyButton()).toHaveAttribute("aria-disabled", "true");
-		expect(copyButton()).not.toBeDisabled();
-		expect(copyButton()).toHaveAccessibleDescription("Turn on link access to copy a link. People you add above find this session under Shared with you.");
+		expect(await sentence()).toBe("Only members of your workspace and people added above can open this session.");
+		await waitFor(() => expect(copyButton()).toHaveAttribute("data-share-copy-link", "off"));
+		expect(copyButton()).not.toHaveAttribute("aria-disabled");
+		expect(copyButton()).toHaveAccessibleDescription("Only people with access can open this link. People you add above find this session under Shared with you.");
 		expect(copyButton()).toHaveTextContent("Copy link");
 		fireEvent.click(copyButton());
+		// The session's own link, which grants nothing: no share link is made.
+		await waitFor(() => expect(writeText).toHaveBeenCalledWith(`https://orchestrator.inc/open/session/project/s1?host=cloud&org=${ORG}`));
 		expect(mocks.client.createShareLink).not.toHaveBeenCalled();
+		expect(await screen.findByRole("button", { name: "Link copied" })).toBeInTheDocument();
+		expect(document.querySelector("[data-share-announcement]")).toHaveTextContent("Link copied. Only members of your workspace and people added above can open this session.");
 		expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
+	});
+
+	it("copies the project's plain link, said as the project's, in the dialog's project mode", async () => {
+		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		renderDialog({ sessionId: undefined, people: false });
+		await waitFor(() => expect(copyButton()).toHaveAttribute("data-share-copy-link", "off"));
+		expect(copyButton()).toHaveAccessibleDescription("Only people with access can open this link to the project.");
+		fireEvent.click(copyButton());
+		await waitFor(() => expect(writeText).toHaveBeenCalledWith(`https://orchestrator.inc/open/project/project?host=cloud&org=${ORG}`));
+		expect(mocks.client.createShareLink).not.toHaveBeenCalled();
 	});
 
 	it.each([
@@ -125,18 +141,18 @@ describe("general access", () => {
 		expect(document.querySelector("[data-share-workspace-row]")).toBeNull();
 	});
 
-	it("names the workspace and its people when the control plane says it is a team's, whatever its name", async () => {
+	it("lists the workspace's people when the control plane says it is a team's, whatever its name", async () => {
 		mocks.org = { id: ORG, displayName: "Pritom's organization", kind: "team" };
 		renderDialog();
-		expect(await sentence()).toBe("Only people in Pritom's organization and people added above can open this session.");
-		expect(document.querySelector("[data-share-workspace-row]")).toHaveTextContent("People in Pritom's organization");
+		expect(await sentence()).toBe("Only members of your workspace and people added above can open this session.");
+		await waitFor(() => expect(document.querySelector("[data-share-workspace-row]")).toHaveTextContent("Everyone in your workspacePritom's organization · 3 members"));
 	});
 
-	it("names the workspace and its people against an older control plane, even with a name like someone's", async () => {
+	it("lists the workspace's people against an older control plane, even with a name like someone's", async () => {
 		mocks.org = { id: ORG, displayName: "Pritom's organization", offering: { kind: "b2c" } };
 		renderDialog();
-		expect(await sentence()).toBe("Only people in Pritom's organization and people added above can open this session.");
-		expect(document.querySelector("[data-share-workspace-row]")).toHaveTextContent("People in Pritom's organization");
+		expect(await sentence()).toBe("Only members of your workspace and people added above can open this session.");
+		await waitFor(() => expect(document.querySelector("[data-share-workspace-row]")).toHaveTextContent("Everyone in your workspacePritom's organization · 3 members"));
 	});
 
 	it.each([
@@ -286,6 +302,8 @@ describe("general access", () => {
 		renderDialog();
 		await userEvent.click(await screen.findByRole("button", { name: "Link settings" }));
 		expect(await screen.findByRole("heading", { name: "Link settings" })).toBeInTheDocument();
+		// Link settings saves as it changes: no Done, its back arrow returns.
+		expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
 		const rows = within(document.querySelector<HTMLElement>("[data-share-active-links]")!).getAllByRole("listitem");
 		expect(rows).toHaveLength(2);
 		expect(rows[1]).toHaveTextContent("Can write");
@@ -296,45 +314,55 @@ describe("general access", () => {
 		expect(await screen.findByRole("heading", { name: "Share “Fix flaky auth test”" })).toBeInTheDocument();
 	});
 
-	it("shares the whole project instead from the line under the title", async () => {
+	it("shares the whole project instead from the scope dropdown", async () => {
 		mocks.client.listShareLinks.mockResolvedValue({ links: [shareLink({ id: LINK_B, role: "editor", interaction: "interact", modeCap: "standard" })] });
 		renderDialog();
 		// The project's link opens this session too.
-		expect(await sentence()).toBe("Only people in Northwind and people added above can open this session. A link to the whole project opens it too.");
-		fireEvent.click(screen.getByRole("button", { name: "Share the whole project instead" }));
+		expect(await sentence()).toBe("Only members of your workspace and people added above can open this session. A link to the whole project opens it too.");
+		await userEvent.click(screen.getByRole("button", { name: "What to share" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Whole project" }));
 		expect(await screen.findByRole("heading", { name: "Share project “acme/web”" })).toBeInTheDocument();
-		await waitFor(async () => expect(await sentence()).toBe("Anyone signed in to Orchestrator.inc with the link can watch every session in this project and start their own, which run in your sandbox with your repository access and its secrets."));
+		await waitFor(async () => expect(await sentence()).toBe("Anyone signed in to Orchestrator.inc with the link can watch every worker in this project and start their own, which run in your sandbox with your repository access and its secrets."));
 		await waitFor(() => expect(mocks.client.getShareAccess).toHaveBeenCalledWith(ORG, "project", undefined));
 	});
 
-	it("shows Share the whole project instead as an action: a button with a dotted underline that the keyboard reaches", async () => {
+	it("switches between this session and the whole project from a Settings dropdown the keyboard reaches", async () => {
 		renderDialog();
-		const cta = await screen.findByRole("button", { name: "Share the whole project instead" });
-		expect(cta.tagName).toBe("BUTTON");
-		expect(cta).toHaveAttribute("type", "button");
-		// Underlined at rest, dotted, so it reads as something to press, not as plain text.
-		expect(cta.className).not.toContain("no-underline");
-		expect(cta.className).toMatch(/(^|\s)underline(\s|$)/);
-		expect(cta.className).toContain("decoration-dotted");
-		// Hover and keyboard focus brighten it (the app draws no focus rings).
-		expect(cta.className).toContain("hover:text-foreground");
-		expect(cta.className).toContain("focus-visible:text-foreground");
-		cta.focus();
-		expect(cta).toHaveFocus();
+		const trigger = await screen.findByRole("button", { name: "What to share" });
+		expect(trigger).toHaveTextContent("This session");
+		expect(trigger.className).toContain("settings-option-trigger");
+		trigger.focus();
+		expect(trigger).toHaveFocus();
 		await userEvent.keyboard("{Enter}");
+		expect(await screen.findByRole("menuitemradio", { name: "This session" })).toHaveAttribute("aria-checked", "true");
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "Whole project" }));
 		expect(await screen.findByRole("heading", { name: "Share project “acme/web”" })).toBeInTheDocument();
-		// The way back reads the same way.
-		expect((await screen.findByRole("button", { name: "Share only this session" })).className).toContain("decoration-dotted");
+		// The way back is the same dropdown.
+		const back = screen.getByRole("button", { name: "What to share" });
+		expect(back).toHaveTextContent("Whole project");
+		await userEvent.click(back);
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "This session" }));
+		expect(await screen.findByRole("heading", { name: "Share “Fix flaky auth test”" })).toBeInTheDocument();
+	});
+
+	it("shares a Cloud standalone agent on its own: no whole project to switch to, and only its owner and people added can open it", async () => {
+		renderDialog({ standaloneAgent: true, projectName: "Fix flaky auth test" });
+		expect(await screen.findByRole("heading", { name: "Share “Fix flaky auth test”" })).toBeInTheDocument();
+		expect(screen.getByText("Standalone agent")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "What to share" })).toBeNull();
+		// Nobody else in the workspace can open it until added.
+		expect(await sentence()).toBe("Only you and people added above can open this session.");
+		expect(document.querySelector("[data-share-workspace-row]")).toBeNull();
+		await waitFor(() => expect(mocks.client.getShareAccess).toHaveBeenCalledWith(ORG, "project", "s1"));
 	});
 
 	it("shares only the whole project when opened without a session, as Project settings does", async () => {
 		renderDialog({ sessionId: undefined, sessionName: undefined });
 		expect(await screen.findByRole("heading", { name: "Share project “acme/web”" })).toBeInTheDocument();
-		expect(screen.getByText("Includes every session, also ones started later.")).toBeInTheDocument();
+		expect(screen.getByText("Includes every current and future worker. On V2 projects, guests can also open the orchestrator.")).toBeInTheDocument();
 		// No session to go back to.
-		expect(screen.queryByRole("button", { name: "Share only this session" })).toBeNull();
-		expect(screen.queryByRole("button", { name: "Share the whole project instead" })).toBeNull();
-		expect(await sentence()).toBe("Only people in Northwind and people added above can open this project.");
+		expect(screen.queryByRole("button", { name: "What to share" })).toBeNull();
+		expect(await sentence()).toBe("Only members of your workspace and people added above can open this project.");
 		await waitFor(() => expect(mocks.client.getShareAccess).toHaveBeenCalledWith(ORG, "project", undefined));
 		expect(mocks.client.getShareAccess).not.toHaveBeenCalledWith(ORG, "project", expect.any(String));
 		// Turning link access on makes a link to the whole project, naming no session.
@@ -342,6 +370,26 @@ describe("general access", () => {
 		await chooseAudience("Anyone with the link");
 		await waitFor(() => expect(mocks.client.createShareLink).toHaveBeenCalledTimes(1));
 		expect(mocks.client.createShareLink.mock.calls[0]?.[2]).not.toHaveProperty("sessionId");
+	});
+
+	it("shares the whole project when the same dialog is next opened without a session, as from an orchestrator", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const dialog = (props: Partial<React.ComponentProps<typeof ShareSessionDialog>>) => (
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<ShareSessionDialog open onOpenChange={() => undefined} orgId={ORG} projectId="project" projectName="acme/web" {...props} />
+				</TooltipProvider>
+			</QueryClientProvider>
+		);
+		// Shared from a worker, then closed: the header keeps the dialog mounted as the session changes.
+		const view = render(dialog({ sessionId: "s1", sessionName: "Fix flaky auth test" }));
+		expect(await screen.findByRole("heading", { name: "Share “Fix flaky auth test”" })).toBeInTheDocument();
+		view.rerender(dialog({ open: false, sessionId: "s1", sessionName: "Fix flaky auth test" }));
+		view.rerender(dialog({ open: false }));
+		view.rerender(dialog({}));
+		expect(await screen.findByRole("heading", { name: "Share project “acme/web”" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "What to share" })).toBeNull();
+		expect(await sentence()).toBe("Only members of your workspace and people added above can open this project.");
 	});
 
 	it("is General access and Copy link only in a build without Teams", async () => {
