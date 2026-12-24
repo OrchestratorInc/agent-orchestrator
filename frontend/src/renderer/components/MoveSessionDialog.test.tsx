@@ -969,8 +969,29 @@ describe("moving a Cloud session to this computer", () => {
 		await user.click(screen.getByRole("button", { name: "Move to this computer" }));
 		expect(await screen.findByText("other/api could not be cloned.")).toBeTruthy();
 		expect(daemon.postCalls[0].body).toMatchObject({ remoteUrl: "https://github.com/acme/app", workspaceRemoteUrls: ["https://github.com/other/api"], name: "app" });
-		expect(cloud.previewSessionMove).toHaveBeenCalledWith("org-1", "cloud-1", { repositories: true });
+		expect(cloud.previewSessionMove).toHaveBeenCalledWith("org-1", "cloud-1", { looseFiles: true, repositories: true });
 		expect(cloud.exportSessionMove).not.toHaveBeenCalled();
+	});
+
+	it("names the files a move would delete, and shows them again when they change before it moves", async () => {
+		const preview = { branch: "feat/login", changes: [] };
+		cloud.previewSessionMove.mockResolvedValueOnce({ ...preview, looseFiles: { id: "set-1", total: 1, paths: ["PLAN.md"] } });
+		cloud.previewSessionMove.mockResolvedValue({ ...preview, looseFiles: { id: "set-2", total: 102, paths: ["PLAN.md", "notes/"] } });
+		cloud.exportSessionMove.mockRejectedValueOnce(new CloudCpError("refused (CP text)", { status: 409, code: "MOVE_LOOSE_FILES" }));
+		renderHere();
+		const user = userEvent.setup();
+		expect(await screen.findByText("1 file or folder is in no repository, so it doesn't move. It is deleted with the Cloud session.")).toBeTruthy();
+		expect(screen.getByText("PLAN.md")).toBeTruthy();
+		expect(cloud.previewSessionMove).toHaveBeenCalledWith("org-1", "cloud-1", { looseFiles: true });
+		await user.click(screen.getByRole("button", { name: "Move to this computer" }));
+		expect(await screen.findByText("The files that would be deleted with the Cloud session changed. Check the list, then try again.")).toBeTruthy();
+		expect(screen.getByText("notes/")).toBeTruthy();
+		expect(screen.getByText("and 100 more")).toBeTruthy();
+		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "set-1" });
+		expect(cloud.deleteSession).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("app", "local-9"));
+		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "set-2" });
 	});
 
 	it("moves into the cloned project on Try again after a later step fails", async () => {

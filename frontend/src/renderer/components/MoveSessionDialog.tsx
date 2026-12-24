@@ -17,7 +17,7 @@ import { MoveWarnings } from "./MoveWarnings";
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 import { CloudCpError } from "../lib/cloud-cp";
-import { CLOUD_BRANCH_FEATURE, CLOUD_REPOSITORIES_FEATURE, localHarness, MoveError, moveLeftSessionAsItWas, moveSessionHere, TRANSCRIPT_NOT_CAPTURED, type MoveArtifacts, type MoveHereResult, type MoveStep } from "../lib/move-session";
+import { CLOUD_BRANCH_FEATURE, CLOUD_REPOSITORIES_FEATURE, localHarness, MOVE_LOOSE_FILES, MoveError, moveLeftSessionAsItWas, moveSessionHere, TRANSCRIPT_NOT_CAPTURED, type MoveArtifacts, type MoveHereResult, type MoveStep } from "../lib/move-session";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { gitHubFullName, gitHubRepositoryNameFromFolder } from "../lib/cloud-project-repos";
 import { repoKey } from "../lib/repo-key";
@@ -345,7 +345,26 @@ function UncommittedList({ changes }: { changes: { path: string; status: keyof t
 		</>
 	);
 }
-
+/** The files a move to this computer leaves behind, to be deleted with the Cloud session. */
+function LooseFileList({ files }: { files?: { total: number; paths: string[] } }) {
+	const { t } = useTranslation();
+	if (!files) return null;
+	const more = files.total - files.paths.length;
+	return (
+		<>
+			<p className="text-sm text-warning">{t("moveHere.looseFiles", { count: files.total })}</p>
+			<ul
+				className="settings-thin-scrollbar flex max-h-40 flex-col gap-0.5 overflow-y-auto font-mono text-xs text-settings-muted"
+				aria-label={t("moveHere.looseFiles", { count: files.total })}
+			>
+				{files.paths.map((path) => (
+					<li key={path} className="break-all">{path}</li>
+				))}
+				{more > 0 ? <li>{t("bots.repoSetup.more", { count: more })}</li> : null}
+			</ul>
+		</>
+	);
+}
 
 /** The move's four steps; finished is set once the session runs at its destination. */
 function MoveStepList({ steps = STEPS, step, error, finished, lastFailed, label }: {
@@ -435,7 +454,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 	const carriesRepositories = offering.features.includes(CLOUD_REPOSITORIES_FEATURE);
 	const preview = useQuery({
 		queryKey: ["move-here-preview", orgId, session.id, carriesRepositories],
-		queryFn: () => cloudClient!.previewSessionMove(orgId, session.id, carriesRepositories ? { repositories: true } : undefined).catch((error: unknown) => {
+		queryFn: () => cloudClient!.previewSessionMove(orgId, session.id, { looseFiles: true, ...(carriesRepositories ? { repositories: true } : {}) }).catch((error: unknown) => {
 			throw withMoveStateText(error);
 		}),
 		enabled: Boolean(cloudClient),
@@ -497,6 +516,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 	// Try again moves into the project the first attempt chose or cloned, so it needs neither.
 	const ready = !loading && !unavailable && (step !== undefined || savedHere !== undefined || target !== undefined || cloneInto !== undefined);
 	const changes = (preview.data?.changes ?? []).map((change) => (change.repository ? { ...change, path: `${change.repository}/${change.path}` } : change));
+	const looseFiles = preview.data?.looseFiles;
 	const transcript = ["claude-code", "codex", "opencode", "cursor"].includes(session.provider) ? preview.data?.transcript : undefined;
 
 	const start = async () => {
@@ -522,6 +542,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 						...(several ? { workspace: { name: cloneName, remoteUrls: repositories.slice(1).map((candidate) => candidate.url) } } : {}),
 					} }),
 					...(several ? { repositories: true } : {}),
+					...(looseFiles ? { looseFilesId: looseFiles.id } : {}),
 					moveId,
 					expectTranscript: Boolean(preview.data?.transcript),
 					...(exportMove.current ? { exportMoveId: exportMove.current } : {}),
@@ -577,6 +598,10 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			const unsettled = failure instanceof MoveError && (failure.step === "import" || failure.step === "export") && failure.followUp !== undefined;
 			if (!unsettled) useUnsettledMoveHereStore.getState().set(hereKey, undefined);
 			setExportRunning(false);
+			if (failure instanceof MoveError && failure.code === MOVE_LOOSE_FILES) {
+				await preview.refetch();
+				setStep(undefined);
+			}
 			setError(failure instanceof Error ? failure : new AoError("SESSION_MOVE_FAILED", String(failure)));
 		} finally {
 			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(LOCAL_HOST) });
@@ -675,13 +700,17 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 								{unavailable ? (
 									<p className="text-sm text-settings-muted">{unavailable}</p>
 								) : savedHere ? (
-									<p className="text-sm text-settings-muted">{t("moveHere.finishEarlier")}</p>
+									<>
+										<p className="text-sm text-settings-muted">{t("moveHere.finishEarlier")}</p>
+										<LooseFileList files={looseFiles} />
+									</>
 								) : (
 									<>
 										<UncommittedList changes={changes} />
 										<p className="text-sm text-settings-muted">
 											{changes.length > 0 ? t(several ? "moveHere.consequenceSeveral" : "moveHere.consequence", { branch }) : t("moveHere.consequenceClean", { branch })}
 										</p>
+										<LooseFileList files={looseFiles} />
 									</>
 								)}
 							</>
