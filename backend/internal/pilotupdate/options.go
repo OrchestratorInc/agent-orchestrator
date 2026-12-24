@@ -21,6 +21,8 @@ type Options struct {
 	// AllowNonDescendant lets a build replace the running commit with a commit
 	// that does not contain it. The default refuses.
 	AllowNonDescendant bool
+	// GUI also builds the desktop app. It needs Node and takes much longer.
+	GUI bool
 	Exec               Exec
 	// Smoke starts the staged build and checks that it is healthy. nil uses the
 	// real check.
