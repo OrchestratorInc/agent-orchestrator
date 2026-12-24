@@ -6,6 +6,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/chromerelay"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 )
@@ -30,7 +31,11 @@ func startChromeRelay(ctx context.Context, cfg config.Config, chrome *chromeMode
 		Dial:   dialer.Dial,
 		Exec:   browser,
 		Chrome: chrome.broker.Status,
-		Log:    log.With("component", "chrome-relay"),
+		Link: func() (string, error) {
+			state, err := mobilebridge.Load(statePath)
+			return state.AccountTokenHash, err
+		},
+		Log: log.With("component", "chrome-relay"),
 	}
 	go func() {
 		defer sentryobs.RecoverBackground()

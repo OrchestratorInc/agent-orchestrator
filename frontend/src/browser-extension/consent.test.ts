@@ -128,6 +128,18 @@ describe("ConsentManager", () => {
 		await consent.revoke();
 		expect(consent.approvalFor(await consent.approvals(), "s2")).toBeUndefined();
 	});
+
+	it("keeps the kill switch's result when a session ends at the same moment", async () => {
+		const { chrome, created } = fakeChrome();
+		const consent = new ConsentManager(chrome);
+		consent.start();
+		const first = consent.ensure("s1");
+		await waitForPrompt(created, 1);
+		await consent.decide({ type: "ao-consent-decision", sessionId: "s1", allow: true, trusted: true, allSessions: true });
+		await first;
+		await Promise.all([consent.revoke("s1"), consent.revoke()]);
+		expect(await consent.approvals()).toEqual({});
+	});
 });
 
 async function waitForPrompt(created: string[], count: number): Promise<void> {

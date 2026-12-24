@@ -71,6 +71,8 @@ var ErrUnavailable = errors.New("browser runtime is unavailable")
 // unavailable classification while newer callers can offer a retry action.
 var ErrReconnecting = errors.New("browser runtime is reconnecting")
 
+var errFrameTooLarge = errors.New("browser command is too large")
+
 // ErrUnresponsive is the disconnect cause recorded when the runtime stops
 // answering liveness pings.
 var ErrUnresponsive = errors.New("browser runtime is unresponsive")
@@ -334,6 +336,10 @@ func (b *Broker) execute(ctx context.Context, settle time.Duration, sessionID do
 		b.removePending(requestID)
 		if ctx.Err() != nil {
 			return Result{}, ctx.Err()
+		}
+		if errors.Is(err, errFrameTooLarge) {
+			// Nothing was written: the connection still serves other commands.
+			return Result{}, CommandError{Code: "BROWSER_COMMAND_TOO_LARGE", Message: err.Error()}
 		}
 		b.disconnect(conn, errors.Errorf("write browser command: %w", err))
 		return Result{}, ErrUnavailable
@@ -694,7 +700,7 @@ func (b *Broker) write(ctx context.Context, conn net.Conn, msg wireMessage) erro
 	})
 	frame, err := json.Marshal(msg)
 	if err == nil && len(frame)+1 > maxRuntimeFrameBytes {
-		err = errors.Errorf("browser runtime frame exceeds %d bytes", maxRuntimeFrameBytes)
+		err = errors.Errorf("%w: over %d bytes", errFrameTooLarge, maxRuntimeFrameBytes)
 	}
 	if err == nil {
 		frame = append(frame, '\n')

@@ -77,6 +77,9 @@ type Client struct {
 	Exec   Executor
 	Chrome func() browserruntime.Status
 	Log    *slog.Logger
+	// Link names the account link connections run under, "" when unlinked. A
+	// connection ends once it changes: AO Cloud admitted it for the old one.
+	Link func() (string, error)
 
 	// Test seams.
 	sleep      func(ctx context.Context, d time.Duration) bool
@@ -164,6 +167,13 @@ func (c *Client) Serve(ctx context.Context, conn *websocket.Conn) error {
 	defer func() { _ = conn.CloseNow() }()
 
 	s := &session{client: c, conn: conn, inFlight: map[string]context.CancelFunc{}}
+	if c.Link != nil {
+		link, err := c.Link()
+		if err != nil {
+			return fmt.Errorf("read account link: %w", err)
+		}
+		s.link = link
+	}
 	defer s.cancelAll()
 
 	status := c.chromeStatus()
@@ -193,6 +203,7 @@ func (c *Client) Serve(ctx context.Context, conn *websocket.Conn) error {
 type session struct {
 	client *Client
 	conn   *websocket.Conn
+	link   string
 
 	mu       sync.Mutex
 	inFlight map[string]context.CancelFunc
@@ -319,6 +330,11 @@ func (s *session) watch(ctx context.Context, last browserruntime.Status) error {
 				return fmt.Errorf("keepalive: %w", err)
 			}
 		case <-poll.C:
+			if s.client.Link != nil {
+				if link, err := s.client.Link(); err == nil && (link == "" || link != s.link) {
+					return errors.New("the machine's account link changed")
+				}
+			}
 			now := s.client.chromeStatus()
 			if now.Connected == last.Connected && now.ClientVersion == last.ClientVersion {
 				continue

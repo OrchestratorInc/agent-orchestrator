@@ -255,6 +255,22 @@ func TestRelayReportsChromeConnecting(t *testing.T) {
 	}
 }
 
+func TestRelayEndsWhenTheAccountLinkChanges(t *testing.T) {
+	var link atomic.Value
+	link.Store("account-a")
+	c := startRelay(t, &Client{Exec: &fakeExec{}, statusPoll: 10 * time.Millisecond, Link: func() (string, error) { return link.Load().(string), nil }})
+	c.next()
+	link.Store("")
+	select {
+	case frame, open := <-c.frames:
+		if open {
+			t.Fatalf("frame after unlinking: %+v", frame)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("connection still open after unlinking")
+	}
+}
+
 func TestRunReconnectsAndWaitsLongWhenRefused(t *testing.T) {
 	var dials atomic.Int32
 	var mu sync.Mutex

@@ -205,6 +205,13 @@ func TestBrokerMapsRuntimeError(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for error")
 	}
+
+	// An oversized command fails alone: the runtime stays connected.
+	_, err = broker.Execute(context.Background(), "session-1", "fill", map[string]interface{}{"text": strings.Repeat("x", maxRuntimeFrameBytes)})
+	var tooLarge CommandError
+	if !errors.As(err, &tooLarge) || tooLarge.Code != "BROWSER_COMMAND_TOO_LARGE" || !broker.Status().Connected {
+		t.Fatalf("error = %v, connected = %v", err, broker.Status().Connected)
+	}
 }
 
 func TestBrokerUnavailableWithoutElectron(t *testing.T) {

@@ -46,6 +46,10 @@ cloud session: ao browser click @e3
   Chrome answered, or the settle wait (30 s) ran out. The wait is bounded, so
   a command the extension has not answered by then can still recreate the
   group after teardown; the user can close it, and the session stays ended.
+  Closing the group is best effort: if Chrome refuses it, the group stays and
+  the user closes or ungroups it by hand.
+- Unlinking the machine or linking another account ends the open connection
+  and its running commands within a few seconds.
 
 ## Latency
 

@@ -28,6 +28,7 @@ export class ConsentManager {
 	/** Counts revokes, so an ask that a revoke overtook opens no prompt. */
 	private revocations = 0;
 	private readonly sessionRevocations = new Map<string, number>();
+	private storing: Promise<unknown> = Promise.resolve();
 
 	constructor(
 		private readonly chrome: ChromeApi,
@@ -138,10 +139,12 @@ export class ConsentManager {
 		const pending = this.pending.get(decision.sessionId);
 		this.pending.delete(decision.sessionId);
 		if (decision.allow) {
-			const approvals = await this.approvals();
 			const approval = { approvedAt: this.now(), trusted: decision.trusted };
-			approvals[decision.allSessions === true ? ALL_SESSIONS : decision.sessionId] = approval;
-			await this.chrome.storage.local.set({ [APPROVALS_KEY]: approvals });
+			await this.serialized(async () => {
+				const approvals = await this.approvals();
+				approvals[decision.allSessions === true ? ALL_SESSIONS : decision.sessionId] = approval;
+				await this.chrome.storage.local.set({ [APPROVALS_KEY]: approvals });
+			});
 			const denials = await this.denials();
 			delete denials[decision.sessionId];
 			await this.chrome.storage.local.set({ [DENIALS_KEY]: denials });
@@ -168,16 +171,25 @@ export class ConsentManager {
 	async revoke(sessionId?: string, includeAllSessions = false): Promise<void> {
 		if (sessionId) this.sessionRevocations.set(sessionId, (this.sessionRevocations.get(sessionId) ?? 0) + 1);
 		else this.revocations += 1;
-		const approvals = sessionId ? await this.approvals() : {};
-		if (sessionId) delete approvals[sessionId];
-		if (includeAllSessions) delete approvals[ALL_SESSIONS];
-		await this.chrome.storage.local.set({ [APPROVALS_KEY]: approvals });
+		await this.serialized(async () => {
+			const approvals = sessionId ? await this.approvals() : {};
+			if (sessionId) delete approvals[sessionId];
+			if (includeAllSessions) delete approvals[ALL_SESSIONS];
+			await this.chrome.storage.local.set({ [APPROVALS_KEY]: approvals });
+		});
 		for (const [id, pending] of this.pending) {
 			if (sessionId && id !== sessionId) continue;
 			this.pending.delete(id);
 			pending.reject(stopped());
 			await this.closePrompt(pending);
 		}
+	}
+
+	/** Runs one read-and-write of the stored approvals at a time, so none restores what another removed. */
+	private serialized<T>(work: () => Promise<T>): Promise<T> {
+		const run = this.storing.then(work);
+		this.storing = run.catch(() => undefined);
+		return run;
 	}
 
 	private async closePrompt(pending: Pending): Promise<void> {
