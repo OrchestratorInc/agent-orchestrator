@@ -183,9 +183,9 @@ function ComposerImageChip({ path }: { path: string }) {
 			<span
 				data-composer-token="image-pending"
 				contentEditable={false}
-				className={cn(COMPOSER_CHIP_CLASS, "text-muted-foreground select-none")}
+				className={cn(COMPOSER_CHIP_CLASS, "rounded-sm border border-dashed border-border-strong bg-transparent leading-4.5 text-muted-foreground select-none")}
 			>
-				<ImageIcon aria-hidden="true" className="size-icon-sm shrink-0 self-center" />
+				<ImageIcon aria-hidden="true" className="size-icon-xs shrink-0 self-center" />
 				…
 			</span>
 		);
