@@ -414,6 +414,7 @@ async function submitBatch(): Promise<void> {
 	const run = remoteRun;
 	root.querySelectorAll<HTMLElement>(".chrome").forEach((item) => { item.hidden = true; });
 	await waitForPaint();
+	if (batch === discardedSession) return;
 	await ipcRenderer.invoke("browser:annotation:submit", { session: batch });
 	if (run === remoteRun) setEnabled(false, "disabled");
 }
@@ -448,6 +449,7 @@ function discardAll(): void {
 	}
 	if (selectedElement && session.draft) restoreAdjustments(selectedElement, session.draft.adjustments);
 	const discardedUrl = heldSession?.page.url ?? session.page.url;
+	discardedSession = session;
 	session = createBrowserAnnotationSession(pageUrl(), pageTitle());
 	heldSession = null;
 	if (remote) dropRemoteWork();
@@ -1992,7 +1994,9 @@ let remoteSeq = 0;
 let remoteRun = 0;
 /** The stored session after a viewer reload, until the viewer reports its page. */
 let heldSession: BrowserAnnotationSession | null = null;
-/** The page main took that session from. */
+/** The batch last discarded, so a send still waiting for paint drops it. */
+let discardedSession: BrowserAnnotationSession | null = null;
+/** The page main took the held session from. */
 let heldPageUrl: string | null = null;
 let standInRoot: HTMLDivElement | null = null;
 let hoverStandIn: HTMLElement | null = null;

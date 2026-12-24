@@ -3700,7 +3700,7 @@ export function createBrowserViewHost(
     entry.annotationSessions.delete(annotationPageKey(annotationPageUrl(entry)));
     entry.view.webContents.send("browser:annotation:setMode", {
       enabled: entry.annotationEnabled,
-      ...(entry.agentTab !== undefined ? { remote: true } : {}),
+      ...(entry.agentTab !== undefined ? { remote: true, pageUrl: entry.remote?.url } : {}),
       ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
       ...(entry.annotationDictation ? { dictation: true } : {}),
     });

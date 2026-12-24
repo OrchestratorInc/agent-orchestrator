@@ -6447,7 +6447,7 @@ describe("agent browser runtime", () => {
 			// Discarding the batch keeps the overlay on the agent's page.
 			agent.send.mockClear();
 			await invoke("browser:annotation:discard", { viewId });
-			expect(agent.send).toHaveBeenCalledWith("browser:annotation:setMode", expect.objectContaining({ enabled: true, remote: true }));
+			expect(agent.send).toHaveBeenCalledWith("browser:annotation:setMode", expect.objectContaining({ enabled: true, remote: true, pageUrl: "https://en.wikipedia.org/wiki/Starfish" }));
 			// Another page has its own batch, so the shell's count follows it.
 			sent.length = 0;
 			agent.emitConsoleMessage(0, report({ annotate: true, url: "https://other.example/" }));

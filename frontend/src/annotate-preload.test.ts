@@ -1185,6 +1185,21 @@ describe("annotation on an agent tab's viewer", () => {
 		expect(latestSession().annotations).toHaveLength(1);
 	});
 
+	it("does not send a batch discarded while its send waits for paint", async () => {
+		document.getElementById("c")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 130, clientY: 215 }));
+		await vi.waitFor(() => expect(overlayRoot().querySelector(".composer-note")).not.toBeNull());
+		const note = overlayRoot().querySelector<HTMLTextAreaElement>(".composer-note")!;
+		note.value = "Make this primary";
+		note.dispatchEvent(new Event("input"));
+		overlayRoot().querySelector<HTMLButtonElement>('[data-action="add"]')!.click();
+		electronMocks.invoke.mockClear();
+		const action = electronMocks.listeners.get("browser:annotation:action")!;
+		action({}, "submit");
+		action({}, "discard-all");
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(electronMocks.invoke).not.toHaveBeenCalledWith("browser:annotation:submit", expect.anything());
+	});
+
 	it("stops annotating a page main has yet to hear of, whose saved batch it could not hand over", () => {
 		const start = () => electronMocks.listeners.get("browser:annotation:setMode")!({}, { enabled: true, remote: true, pageUrl: "https://agent.example/left" });
 		const moved = ["browser:annotation:cancel", { reason: "navigation" }];
