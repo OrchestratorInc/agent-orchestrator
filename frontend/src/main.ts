@@ -127,6 +127,7 @@ import { createUserBrowser } from "./main/user-browser";
 import { openChromeExtensionsPage } from "./main/chrome-extensions-page";
 import { appShortcutDelivery, attachAppShortcuts, attachShellReloadGuard } from "./main/app-shortcuts";
 import { relayScrollPhases } from "./main/scroll-phase";
+import { showSpellingSuggestions } from "./main/spelling-menu";
 import {
 	KEYBOARD_SHORTCUTS_HELP_CHANNEL,
 	OPEN_SETTINGS_SHORTCUT_CHANNEL,
@@ -206,6 +207,7 @@ import {
 	completeCloudSignInFromPaste,
 	handleCloudDeepLink,
 	getCloudAccessToken,
+	getCloudCredential,
 	getCloudSession,
 	getCloudSessionCached,
 	installCloudIPC,
@@ -228,6 +230,7 @@ import {
 	registerSessionProtocol,
 } from "./main/session-deep-link";
 import { clearShareSnapshots } from "./main/cloud-share";
+import { registerCloudMoveArtifactsIpc } from "./main/cloud-move-artifacts";
 import { registerCloudShareIpc } from "./main/cloud-share-ipc";
 import { DaemonShareLinkRecords } from "./main/cloud-share-links";
 import { registerSessionShareUrlsIpc, SessionShareUrls } from "./main/session-share-urls";
@@ -1488,6 +1491,7 @@ async function createWindowInternal(): Promise<void> {
 		if (++shellDocuments > 1) shellLaunchStarts.delete(shellWebContents.id);
 	});
 	relayScrollPhases(shellWebContents);
+	showSpellingSuggestions(shellWebContents);
 	shellWebContents.once("destroyed", () => {
 		trustedShellWebContents.delete(shellWebContents.id);
 		shellLaunchStarts.delete(shellWebContents.id);
@@ -1753,6 +1757,7 @@ async function createWindowInternal(): Promise<void> {
 		openInUserBrowser: (url) => userBrowser.open(url),
 		describeUserBrowser: () => userBrowser.describe(),
 		openSessionLink: (url) => void handleCloudDeepLinkAndFocus(url),
+		artifactViewerOrigins: SHARED_ARTIFACT_VIEWER_ORIGINS,
 		prepareBrowserPartition: (partition) =>
 			applyBrowserIdentity(session.fromPartition(partition), {
 				chromeVersion: process.versions.chrome,
@@ -4957,6 +4962,9 @@ let firstRunLaunch = (() => {
 ipcMain.on("appState:firstRunLaunch", (event) => {
 	event.returnValue = firstRunLaunch;
 });
+ipcMain.on("appState:sideBySide", (event) => {
+	event.returnValue = !cliShadowEnabled(process.env, app.isPackaged);
+});
 ipcMain.handle("appState:getFirstRunProjectPrompt", async (): Promise<"pending" | "seen"> => {
 	const runFile = runFilePath();
 	return runFile ? readFirstRunProjectPrompt(path.dirname(runFile)) : "seen";
@@ -5446,6 +5454,17 @@ registerCloudSigninsIpc(ipcMain, {
 	},
 	controlPlaneUrl: cloudControlPlaneUrl,
 	getToken: () => getCloudAccessToken(cloudDataDir()),
+	trustedSender: (sender) => {
+		const contents = sender as WebContents;
+		return trustedShellWebContents.get(contents?.id) === contents;
+	},
+});
+// A moving session's artifact files are read and sent from here, so they are
+// streamed from disk and the token stays in main.
+registerCloudMoveArtifactsIpc(ipcMain, {
+	controlPlaneUrl: cloudControlPlaneUrl,
+	getCredential: () => getCloudCredential(cloudDataDir()),
+	dataDir: resolvedDaemonDataDir,
 	trustedSender: (sender) => {
 		const contents = sender as WebContents;
 		return trustedShellWebContents.get(contents?.id) === contents;

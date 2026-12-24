@@ -68,6 +68,8 @@ import {
   DEFAULT_AGENT_IDLE_RELEASE_MS,
   DEFAULT_AGENT_TAB_PRIME_MS,
   DEFAULT_ENTRY_READY_TIMEOUT_MS,
+  isLinkInput,
+  LINK_INPUT_WINDOW_MS,
   DEFAULT_NATIVE_DEVTOOLS_PLACEMENT,
   MAX_BROWSER_SIGNAL_BYTES,
   MAX_BROWSER_SIGNALS,
@@ -762,7 +764,17 @@ export function createBrowserViewHost(
       if (loadedByAgent && !(await view.webContents.executeJavaScript("navigator.userActivation.hasBeenActive").catch(() => false))) return;
       options.openSessionLink?.(url);
     };
+    let lastUserInputAt = -Infinity;
+    const openArtifactLink = (url: string): void => {
+      if (!session.visible || session.activeTabId !== entry.tabId || agentActiveHere()) return;
+      if (performance.now() - lastUserInputAt > LINK_INPUT_WINDOW_MS) return;
+      lastUserInputAt = -Infinity;
+      // The page offers a download unless it loses focus soon after the click.
+      shellWebContents.focus();
+      options.openSessionLink?.(url);
+    };
     view.webContents.on("did-navigate", () => {
+      lastUserInputAt = -Infinity;
       if (entry.agentTab !== undefined) return;
       const { inFlight } = navigationUsage;
       loadedByAgent = inFlight === "agent" || (inFlight === "none" && session.previewTabId === entry.tabId);
@@ -822,6 +834,7 @@ export function createBrowserViewHost(
       entry,
       () => isCurrentEntry() && !session.profileReplacing,
       (url) => void openSessionLink(url),
+      openArtifactLink,
       webPreferences,
       (windowOptions, details) => {
         const popupPendingUrl =
@@ -993,6 +1006,7 @@ export function createBrowserViewHost(
       (id) => shellWebContents.send(APP_SHORTCUT_PRESSED_CHANNEL, id),
     );
     view.webContents.on("input-event", (_event, input) => {
+      if (isLinkInput(input) && !agentActiveHere()) lastUserInputAt = performance.now();
       if (
         !isCurrentEntry() ||
         !session.agentPreserveShellFocus ||

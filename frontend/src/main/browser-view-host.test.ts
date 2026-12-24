@@ -5149,6 +5149,82 @@ describe("agent browser runtime", () => {
 		expect(openSessionLink).not.toHaveBeenCalled();
 	});
 
+	it("hands a shared artifact's link to the app only after a person's click in the tab on screen", async () => {
+		const openSessionLink = vi.fn();
+		const { emit, host, invoke, runtime, shellFocus, views } = setupTabHost(undefined, false, undefined, undefined, undefined, { openSessionLink });
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await invoke("browser:navigate", { viewId, url: "https://orchestrator.inc/artifact/abc123" });
+		const { listeners } = views.find((view) => view.listeners.has("will-navigate"))!;
+		const fire = (event: string, ...args: unknown[]) => (listeners.get(event) as unknown as (...args: unknown[]) => void)(...args);
+		const input = (type: string, key?: string) => fire("input-event", {}, { type, key });
+		const appLink = (page: string) => `ao-app://shared-artifact?${new URLSearchParams({ url: page })}`;
+		const artifact = appLink("https://orchestrator.inc/artifact/abc123");
+		const follow = (url: string, event = "will-navigate") => {
+			const preventDefault = vi.fn();
+			fire(event, { preventDefault }, url);
+			expect(preventDefault).toHaveBeenCalled();
+		};
+		const now = vi.spyOn(performance, "now").mockReturnValue(10_000);
+		try {
+			input("mouseUp");
+			follow(artifact);
+			expect(openSessionLink).not.toHaveBeenCalled();
+			emit("browser:setBounds", { viewId, revision: 1, rect: { x: 0, y: 0, width: 400, height: 300 }, visible: true });
+
+			now.mockReturnValue(20_000);
+			input("mouseMove");
+			follow(artifact);
+			expect(openSessionLink).not.toHaveBeenCalled();
+
+			input("mouseUp");
+			for (const refused of [
+				appLink("https://example.com/artifact/abc123"),
+				appLink("https://orchestrator.inc/download"),
+				`${artifact}&next=1`,
+				"ao-app://callback?code=1",
+			]) follow(refused);
+			expect(openSessionLink).not.toHaveBeenCalled();
+
+			shellFocus.mockClear();
+			follow(artifact);
+			expect(openSessionLink.mock.calls).toEqual([[artifact]]);
+			expect(shellFocus).toHaveBeenCalledOnce();
+			follow(artifact);
+			expect(openSessionLink).toHaveBeenCalledOnce();
+
+			input("mouseUp");
+			fire("did-navigate");
+			follow(artifact);
+			input("rawKeyDown", "a");
+			follow(artifact);
+			input("keyUp", "Enter");
+			follow(artifact);
+			expect(openSessionLink).toHaveBeenCalledOnce();
+
+			input("rawKeyDown", "Enter");
+			follow(artifact, "will-redirect");
+			expect(openSessionLink).toHaveBeenCalledOnce();
+			follow(artifact);
+			expect(openSessionLink).toHaveBeenCalledTimes(2);
+
+			now.mockReturnValue(30_000);
+			const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
+			const original = runAction.getMockImplementation()! as (...args: unknown[]) => Promise<unknown>;
+			runAction.mockImplementation(async (...call: unknown[]) => {
+				if (call[1] === "snapshot") {
+					input("mouseUp");
+					follow(artifact);
+				}
+				return original(...call);
+			});
+			await host.execute("sess-1", "snapshot");
+			follow(artifact);
+			expect(openSessionLink).toHaveBeenCalledTimes(2);
+		} finally {
+			now.mockRestore();
+		}
+	});
+
 	it("keeps the panel's address bar on the person's tab while the agent's new tab loads behind it", async () => {
 		const { host, sent } = setupTabHost();
 		await host.execute("sess-1", "open", { url: "http://localhost:3000" });

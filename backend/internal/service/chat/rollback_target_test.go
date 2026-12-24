@@ -834,6 +834,11 @@ func TestQueuedWorkWaitsForAnUnsettledRollback(t *testing.T) {
 		t.Fatalf("sent %q while the rollback was unsettled", got)
 	}
 
+	// Send now says why instead of leaving the message for a later drain.
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); !errors.Is(err, ports.ErrChatRollbackUnconfirmed) {
+		t.Fatalf("PromoteQueuedTurn err = %v, want the unsettled rollback", err)
+	}
+
 	recorder.block(nil)
 	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
 		Text: "later", Origin: domain.MessageOriginHuman, ClientMessageID: "client-later",
