@@ -218,6 +218,8 @@ func Scans(t *testing.T, open func(t *testing.T, baseURL string) orchestratorfin
 			App     string
 			Repos   []orchestratorfindings.Repo
 			Answers []answer
+			// Inbox is what happened in the project's inbox before the scan. With it, the scan is recorded there.
+			Inbox []step
 		}
 		decode(t, in, &c)
 		github := &recorded{t: t, answers: c.Answers}
@@ -235,6 +237,16 @@ func Scans(t *testing.T, open func(t *testing.T, baseURL string) orchestratorfin
 			return fmt.Sprintf("refused with %s: %s\n", refused.Code, refused.Message)
 		} else if err != nil {
 			t.Fatal(err)
+		}
+		if len(c.Inbox) > 0 {
+			ids := 0
+			inbox := &orchestratorfindings.Inbox{NewID: func() string { ids++; return fmt.Sprintf("fnd_%d", ids) }}
+			for _, s := range c.Inbox {
+				if err := s.run(inbox, s.At, io.Discard); err != nil {
+					t.Fatalf("%s: %v", s.name(), err)
+				}
+			}
+			report.SetRecorded(inbox.Record(c.Now, report.Look()))
 		}
 		var out bytes.Buffer
 		if err := report.WriteText(&out); err != nil {

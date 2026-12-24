@@ -117,7 +117,9 @@ func (r ScanReport) WriteText(w io.Writer) error {
 	}
 	entries := make([]entry, len(r.Findings))
 	for i, f := range r.Findings {
-		entries[i] = entry{Finding: Finding{ID: f.ID, Report: f.Report, Status: f.Status, HeldReason: f.HeldReason}, standing: f.Status != ""}
+		entries[i] = entry{standing: f.Status != "", Finding: Finding{
+			ID: f.ID, Report: f.Report, Status: f.Status, HeldReason: f.HeldReason, WorkerID: f.WorkerID, ClosedReason: f.ClosedReason,
+		}}
 	}
 	writeEntries(&b, entries)
 	if n := r.Recorded; n != nil {
@@ -154,7 +156,7 @@ func writeEntries(b *strings.Builder, entries []entry) {
 		if f.Action != "" {
 			b.WriteString("\n  Next: " + f.Action)
 		}
-		if !f.ClosedAt.IsZero() && f.Status != Dismissed && f.Status != Done {
+		if f.ClosedReason != "" && f.Status != Dismissed && f.Status != Done {
 			fmt.Fprintf(b, "\n  Back again. It was closed before: %s", f.ClosedReason)
 		}
 		b.WriteString("\n")

@@ -13128,6 +13128,8 @@ export interface components {
         ScanFinding: {
             /** @description What to do about it. */
             action?: string;
+            /** @description Why it was dismissed or done the last time, also after it came back. */
+            closedReason?: string;
             detail?: string;
             /** @description Names of the evidence. A dismissed finding comes back when a new one appears. */
             facts?: string[];
@@ -13143,6 +13145,8 @@ export interface components {
             title: string;
             /** @description Link to the evidence. */
             url?: string;
+            /** @description Session that works on it. */
+            workerId?: string;
         };
         ScanGap: {
             /** @description Start of the keys it covers. Empty for the whole scan. */

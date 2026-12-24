@@ -37427,6 +37427,10 @@ components:
         action:
           description: What to do about it.
           type: string
+        closedReason:
+          description: Why it was dismissed or done the last time, also after it came
+            back.
+          type: string
         detail:
           type: string
         facts:
@@ -37457,6 +37461,9 @@ components:
           type: string
         url:
           description: Link to the evidence.
+          type: string
+        workerId:
+          description: Session that works on it.
           type: string
       required:
       - key
