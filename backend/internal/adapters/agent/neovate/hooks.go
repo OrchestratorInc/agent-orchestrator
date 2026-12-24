@@ -7,13 +7,12 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -54,7 +53,7 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	}
 	body := strings.Replace(pluginSource, "__AO_CONFIG__", string(config), 1)
 	if existing, err := os.ReadFile(path); err == nil && !strings.HasPrefix(string(existing), "// "+hookSentinel) { //nolint:gosec // AO workspace path
-		return fmt.Errorf("neovate: refusing to overwrite non-AO plugin %s", path)
+		return errors.Errorf("neovate: refusing to overwrite non-AO plugin %s", path)
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -126,11 +125,11 @@ func validateRestore(workspace, session, nativeID string, mode ports.PermissionM
 	}
 	data, err := os.ReadFile(pluginPath(workspace, session) + ".session.json") //nolint:gosec // session-owned marker
 	if err != nil {
-		return fmt.Errorf("read native identity marker: %w", err)
+		return errors.Errorf("read native identity marker: %w", err)
 	}
 	var marker sessionMarker
 	if err := json.Unmarshal(data, &marker); err != nil {
-		return fmt.Errorf("invalid native identity marker: %w", err)
+		return errors.Errorf("invalid native identity marker: %w", err)
 	}
 	abs, err := filepath.Abs(workspace)
 	if err != nil {
@@ -145,7 +144,7 @@ func validateRestore(workspace, session, nativeID string, mode ports.PermissionM
 func validateTranscript(path, nativeID string, mode ports.PermissionMode) error {
 	f, err := os.Open(path) //nolint:gosec // captured native transcript path
 	if err != nil {
-		return fmt.Errorf("open native transcript: %w", err)
+		return errors.Errorf("open native transcript: %w", err)
 	}
 	defer func() { _ = f.Close() }()
 	scanner := bufio.NewScanner(f)
@@ -164,7 +163,7 @@ func validateTranscript(path, nativeID string, mode ports.PermissionMode) error 
 			Config    *nativePermissionPolicy `json:"config"`
 		}
 		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
-			return fmt.Errorf("corrupt native transcript: %w", err)
+			return errors.Errorf("corrupt native transcript: %w", err)
 		}
 		if entry.Type == "config" {
 			if entry.Config == nil {

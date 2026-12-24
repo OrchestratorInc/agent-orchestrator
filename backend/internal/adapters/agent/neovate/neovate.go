@@ -3,14 +3,13 @@ package neovate
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 )
@@ -68,7 +67,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	}
 	id := cfg.Session.Metadata[ports.MetadataKeyAgentSessionID]
 	if err := validateRestore(cfg.Session.WorkspacePath, cfg.Session.ID, id, cfg.Permissions); err != nil {
-		return nil, false, fmt.Errorf("neovate: cannot restore native session: %w", err)
+		return nil, false, errors.Errorf("neovate: cannot restore native session: %w", err)
 	}
 	cmd, err := p.command(ctx, cfg.Session.WorkspacePath, cfg.Session.ID, cfg.Permissions, id, cfg.Prompt)
 	return cmd, err == nil, err
@@ -96,7 +95,7 @@ func (p *Plugin) command(ctx context.Context, workspace, session string, mode po
 	case ports.PermissionModeBypassPermissions:
 		permission = "yolo"
 	default:
-		return nil, fmt.Errorf("neovate: unsupported permission mode %q", mode)
+		return nil, errors.Errorf("neovate: unsupported permission mode %q", mode)
 	}
 	// The model reaches Neovate through the AO plugin's config hook, not
 	// --model: an argv model disables native /model for the whole session.
@@ -167,7 +166,7 @@ func validateTask(prompt string) error {
 	}
 	switch prompt {
 	case "__test", "acp", "config", "commit", "mcp", "log", "run", "server", "skill", "update", "workspace":
-		return fmt.Errorf("neovate: task %q is a reserved native command; use a plain-language task", prompt)
+		return errors.Errorf("neovate: task %q is a reserved native command; use a plain-language task", prompt)
 	}
 	return nil
 }

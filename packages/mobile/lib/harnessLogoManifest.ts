@@ -39,6 +39,7 @@ export const HARNESS_LOGO_MANIFEST: Readonly<Record<string, { light: HarnessLogo
 	"mimo-code": { light: { asset: "mimo-code", source: "mimo-code.svg", hash: "d0a2bd0be510f741" } },
 	"minimax-code": { light: { asset: "minimax-code", source: "minimax-code.svg", hash: "ca1c6b1d3671723b" } },
 	muse: { light: { asset: "muse", source: "muse.svg", hash: "10a9f6c34ea33712" } },
+	neovate: { light: { asset: "neovate-light", source: "neovate-light.svg", hash: "9a9fe1975e847a38" }, dark: { asset: "neovate-dark", source: "neovate-dark.svg", hash: "3386f95cb45985ff" } },
 	omp: { light: { asset: "omp", source: "omp.svg", hash: "746757eba896f960" } },
 	"open-interpreter": { light: { asset: "open-interpreter", source: "open-interpreter.svg", hash: "5f56263893987bd5" }, dark: { asset: "open-interpreter-dark", source: "open-interpreter-dark.svg", hash: "6b6169b15a969636" } },
 	opencode: { light: { asset: "opencode-light", source: "opencode-light.svg", hash: "25a8644a03bb1880" }, dark: { asset: "opencode-dark", source: "opencode-dark.svg", hash: "d54872839b923a8c" } },
