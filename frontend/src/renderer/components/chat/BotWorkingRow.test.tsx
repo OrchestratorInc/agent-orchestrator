@@ -70,6 +70,7 @@ describe("a bot's working row", () => {
 	it("says the plan step it is on in place of its phrase, and still says when it waits on you", () => {
 		const view = render(live({ task: "Thinking", planStep: "Rebase the PR on main" }));
 		expect(row(view.container)).toHaveTextContent("Rebase the PR on main");
+		expect(view.container.querySelector("[title='Rebase the PR on main']")).not.toBeNull();
 		expect(face(view.container)).toBe("working");
 		view.rerender(live({ task: "Run tests", step: step("a"), planStep: "Run the test suite" }));
 		expect(row(view.container)).toHaveTextContent("Run the test suite");
