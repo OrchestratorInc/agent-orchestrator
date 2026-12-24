@@ -643,14 +643,14 @@ export function inspectStateRecord(record, ownerDir, inspect = readProcessInfo) 
 	const [executable = "", ...args] = info.argv;
 	const executableName = path.basename(executable);
 	const isNode = /^node(?:js)?(?:\.exe)?$/i.test(executableName) || executableName === path.basename(process.execPath);
-	const script = args.find((arg) => !arg.startsWith("-"));
 	const ownScript = path.join(owner, "scripts", "web-capture.mjs");
-	const resolvesToOwnScript = (base) => Boolean(script && base) && realpathOrSelf(path.resolve(base, script)) === ownScript;
 	const runsHere = Boolean(info.cwd) && realpathOrSelf(info.cwd) === owner;
-	const runsOwnScript =
-		resolvesToOwnScript(info.cwd) || (runsHere && typeof record.launchCwd === "string" && resolvesToOwnScript(record.launchCwd));
-	if (isNode && runsOwnScript) return "owned";
-	const parsedCleanly = info.exactArgv || (isNode && Boolean(script && info.cwd) && existsSync(path.resolve(info.cwd, script)));
+	const bases = [info.cwd, ...(runsHere && typeof record.launchCwd === "string" ? [record.launchCwd] : [])].filter(Boolean);
+	const isOwnScript = (arg) => bases.some((base) => realpathOrSelf(path.resolve(base, arg)) === ownScript);
+	if (isNode && args[0] && isOwnScript(args[0])) return "owned";
+	if (isNode && args.some(isOwnScript)) return "unverified";
+	const parsedCleanly =
+		info.exactArgv || (isNode && Boolean(args[0] && info.cwd) && existsSync(path.resolve(info.cwd, args[0])));
 	return !parsedCleanly && info.argv.join(" ").includes("web-capture.mjs") ? "unverified" : "stale";
 }
 

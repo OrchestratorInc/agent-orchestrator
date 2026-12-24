@@ -83,6 +83,23 @@ describe.skipIf(process.platform === "win32")("web preview ownership", () => {
 		expect(isAlive(bystander)).toBe(true);
 	});
 
+	it.each([
+		["a preview loaded after an --import hook", ["--import", "./hook.mjs", "./scripts/web-capture.mjs"]],
+		["eval code that imports the preview module", ["--import", "./scripts/web-capture.mjs", "-e", "setInterval(() => {}, 1000)"]],
+	])("keeps the record and never signals %s", async (_label, args) => {
+		mkdirSync(path.join(ownerDir, "scripts"), { recursive: true });
+		writeFileSync(path.join(ownerDir, "scripts", "web-capture.mjs"), "setInterval(() => {}, 1000);\n");
+		writeFileSync(path.join(ownerDir, "hook.mjs"), "");
+		const child = await startProcess(ownerDir, args);
+		writeRecord("server.json", { kind: "serve", pid: child.pid });
+
+		const result = await stopRecordedPreviews({ stateDir, ownerDir });
+
+		expect(result.unverified.map((entry) => entry.pid)).toEqual([child.pid]);
+		expect(isAlive(child)).toBe(true);
+		expect(existsSync(path.join(stateDir, "server.json"))).toBe(true);
+	});
+
 	it("stops a preview launched from the repo root after it moves into frontend/", async () => {
 		mkdirSync(path.join(ownerDir, "scripts"), { recursive: true });
 		writeFileSync(
