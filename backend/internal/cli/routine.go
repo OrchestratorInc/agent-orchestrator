@@ -43,7 +43,7 @@ func newRoutineCommandFor(ctx *commandContext, path, noun, short, long string) *
 	}
 
 	var addJSON, onlyIfChanged, deliversDigest bool
-	var name, schedule, runAs, catchUp string
+	var name, schedule, timezone, runAs, catchUp string
 	add := &cobra.Command{
 		Use:     "add <" + noun + "> <instruction>",
 		Short:   "Add a routine",
@@ -55,7 +55,7 @@ func newRoutineCommandFor(ctx *commandContext, path, noun, short, long string) *
 				return usageError{errors.New("usage: project id is required")}
 			}
 			r := routineConfig{
-				Name: strings.TrimSpace(name), Schedule: strings.TrimSpace(schedule),
+				Name: strings.TrimSpace(name), Schedule: strings.TrimSpace(schedule), Timezone: strings.TrimSpace(timezone),
 				Instruction: strings.TrimSpace(strings.Join(args[1:], " ")),
 				RunAs:       strings.TrimSpace(runAs), DeliversDigest: deliversDigest,
 			}
@@ -99,7 +99,8 @@ func newRoutineCommandFor(ctx *commandContext, path, noun, short, long string) *
 		},
 	}
 	add.Flags().StringVar(&name, "name", "", "Routine name, such as \"Morning brief\"")
-	add.Flags().StringVar(&schedule, "schedule", "", "5-field cron schedule in local time, such as \"0 9 * * *\"")
+	add.Flags().StringVar(&schedule, "schedule", "", "5-field cron schedule in --timezone, such as \"0 9 * * *\"")
+	add.Flags().StringVar(&timezone, "timezone", "", "IANA timezone the schedule is in, such as Asia/Kolkata (default: this machine's)")
 	add.Flags().StringVar(&runAs, "run-as", string(domain.RoutineRunAsWorker), "Who runs it: worker (a hidden worker in a fresh checkout reports the result) or orchestrator (the orchestrator does it in its own turn)")
 	// --catch-up is deprecated and ignored, but still accepted so older scripts and agents keep working.
 	add.Flags().StringVar(&catchUp, "catch-up", "", "Deprecated and ignored: a run missed while Orchestrator was off always runs once when it is back, marked late")
@@ -282,7 +283,11 @@ func writeRoutineTable(w io.Writer, noun string, entries []routineListEntry) err
 		if runAs == "" {
 			runAs = string(domain.RoutineRunAsWorker)
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%t\t%s\n", e.ID, e.ProjectID, e.Name, domain.DescribeCron(e.Schedule), runAs, onlyIfChanged, strings.ReplaceAll(e.Instruction, "\n", " "))
+		when := domain.DescribeCron(e.Schedule)
+		if e.Timezone != "" {
+			when += " (" + e.Timezone + ")"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%t\t%s\n", e.ID, e.ProjectID, e.Name, when, runAs, onlyIfChanged, strings.ReplaceAll(e.Instruction, "\n", " "))
 	}
 	return tw.Flush()
 }
