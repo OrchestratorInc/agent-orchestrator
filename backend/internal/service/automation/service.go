@@ -497,7 +497,7 @@ func (s *Service) checkEffortMode(ctx context.Context, definition domain.Automat
 	}
 	harness, _, err := s.runHarness(ctx, definition)
 	if err != nil {
-		return apierr.Internal("AUTOMATION_PROJECT_READ_FAILED", "Failed to read the automation's project")
+		return apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
 	}
 	if harness == domain.HarnessCopilot {
 		return refusedEffort("Copilot takes a reasoning effort only in Terminal mode, and orchestrator automations run in Chat")
