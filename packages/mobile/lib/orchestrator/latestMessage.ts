@@ -5,6 +5,7 @@ import { botReplyOf, replacedBotNotices } from "../chat/botMentions";
 import { stagedAttachmentParts } from "../chat/messageAttachments";
 import { cardQuestions } from "../chat/orchestratorQuestion";
 import { isUserWritten, orchestratorMessageOf, orchestratorV2Items } from "../chat/orchestratorChat";
+import { isAutomationSteer } from "../chat/timelineModel";
 import type { ConversationItem, ConversationSnapshot } from "../chat/types";
 
 type ShownMessage = { text: string; at: string; attachmentsOnly?: boolean; reply?: boolean };
@@ -26,14 +27,16 @@ function messageOf(item: ConversationItem, harness: string | undefined): ShownMe
 	if (bot) return bot.status === "answered" || bot.status === "needs_input" ? { text: bot.text, at, reply: true } : undefined;
 	const told = orchestratorMessageOf(item);
 	if (told) return { text: (told.kind === "digest" && told.items[0]) || told.text, at, reply: true };
-	if (item.kind !== "message") {
+	const steer = item.kind === "activity" && item.activityKind === "system" && item.detail?.event === "steer" ? item.detail : undefined;
+	if (item.kind !== "message" && !steer) {
 		if (item.activityKind !== "user_input" || item.status !== "pending") return undefined;
 		return { text: cardQuestions(item, harness, "show")?.[0]?.prompt || item.detail?.message?.trim() || item.summary, at };
 	}
-	if (item.role === "assistant") return item.text.trim() ? { text: item.text, at, reply: true } : undefined;
-	if (!isUserWritten(item)) return undefined;
-	const { body, attachments } = stagedAttachmentParts(sharedFrom(item)?.body ?? humanVisibleText(item.text));
-	const attached = Boolean(item.content?.length || item.files?.length || attachments.length);
+	if (item.kind === "message" && item.role === "assistant") return item.text.trim() ? { text: item.text, at, reply: true } : undefined;
+	const shared = sharedFrom(item);
+	if (item.kind === "message" ? !isUserWritten(item) : !shared && isAutomationSteer(steer)) return undefined;
+	const { body, attachments } = stagedAttachmentParts(shared?.body ?? humanVisibleText(item.kind === "message" ? item.text : steer?.text ?? item.summary));
+	const attached = Boolean(attachments.length || (item.kind === "message" ? item.content?.length || item.files?.length : steer?.attachedFiles?.length));
 	const text = attached && GENERATED_ATTACHMENT_TEXT.test(body.trim()) ? "" : body.trim();
 	if (text) return { text, at };
 	return attached ? { text: "", at, attachmentsOnly: true } : undefined;

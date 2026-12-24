@@ -928,8 +928,8 @@ export function useMobileConversation(
 				const message = isUnreachableError(cause) ? SEND_CONNECTION_LOST_COPY : conversationActionError(cause);
 				if (pending.kind === "steer" && pendingKeyRef.current === pendingKey) setActionCodes((old) => ({ ...old, steer: conversationErrorCode(cause) }));
 				// Refused before anything was accepted: the composer takes the message back.
-				if (via && pendingKey && mentionRefused(conversationErrorCode(cause))) {
-					await clearPendingSend(pendingKey, pending.id);
+				// A record that cannot be cleared keeps the banner instead: it would block the next send.
+				if (via && pendingKey && mentionRefused(conversationErrorCode(cause)) && await clearPendingSend(pendingKey, pending.id).then(() => true, () => false)) {
 					setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== pending.id));
 					throw new Error(message);
 				}
@@ -1000,7 +1000,7 @@ export function useMobileConversation(
 	// received or never arrived, it is cleared and the new send goes; only a
 	// machine that cannot say keeps the refusal. Returns the failed send's id
 	// when the machine has it and the new send is the same message.
-	const settleFailedSend = useCallback(async (route: ServerConfig, candidate: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "hasAttachments" | "attachmentsKey">): Promise<string | undefined> => {
+	const settleFailedSend = useCallback(async (route: ServerConfig, candidate: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "botMentions" | "hasAttachments" | "attachmentsKey">): Promise<string | undefined> => {
 		const failed = pendingSendsRef.current.find((item) => item.state === "failed");
 		if (!failed || !pendingKey || options?.reviewId) return undefined;
 		const conflict = pendingSendConflict(failed, candidate);
@@ -1032,6 +1032,7 @@ export function useMobileConversation(
 					kind: "send", draftText: excerptDraftText(text, excerpts), hasAttachments: Boolean(attachments?.length || resources?.length),
 					...(attachmentsKey ? { attachmentsKey } : {}),
 					...(providerSwitch ? { providerSwitch } : {}),
+					...(botMentions ? { botMentions } : {}),
 				});
 				if (delivered) {
 					restore();

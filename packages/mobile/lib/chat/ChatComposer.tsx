@@ -573,8 +573,10 @@ function Composer({
 				// The stored copy of a send still in flight is not a draft (see `sendsInFlight`).
 				const text = draft.text === sendsInFlight.get(draftKey) ? "" : draft.text;
 				// Text typed before the read finished wins, and so does its caret.
-				if (!latestText.current) setCursor(undefined);
-				pickedReferences.current = [...(draft.references ?? []), ...pickedReferences.current];
+				if (!latestText.current) {
+					setCursor(undefined);
+					pickedReferences.current = [...(draft.references ?? []), ...pickedReferences.current];
+				}
 				setText((current) => current || text);
 				setQuotes((current) => [...draft.quotes.filter((quote) => !current.some((item) => item.id === quote.id)), ...current]);
 			})

@@ -129,7 +129,7 @@ export function GitHubRepos({ source, cloud, open, picks, taken, busyKey, disabl
 	const connect = source.signedIn && !source.pending && !source.error && (cloud || !source.connected || source.awaiting.length > 0);
 	return (
 		<>
-			{open && (!cloud || repos.length > LONG_REPO_LIST) ? <RepoSearchField testID="github-repo-search" value={query} onChange={setQuery} placeholder={cloud ? "Search repos" : source.repos.length ? "Search or paste a link" : "Paste a link"} /> : null}
+			{open && (!cloud || repos.length > LONG_REPO_LIST || query) ? <RepoSearchField testID="github-repo-search" value={query} onChange={setQuery} placeholder={cloud ? "Search repos" : source.repos.length ? "Search or paste a link" : "Paste a link"} /> : null}
 			{open && source.loading ? <View style={styles.loading}><Spinner accessibilityLabel="Loading GitHub repos" /></View> : null}
 			{rows.map(row)}
 			{open && query.trim() && !rows.length && !source.pending ? <Text style={styles.note}>{`No repos match “${query.trim()}”`}</Text> : null}

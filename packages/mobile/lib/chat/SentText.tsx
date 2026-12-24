@@ -1,8 +1,8 @@
 import { Text, type StyleProp, type TextStyle } from "react-native";
-import { sessionLink } from "./automationMessages";
+import { SESSION_LINK, sessionLink } from "./automationMessages";
 import { useOpenChatLink } from "./ChatMarkdown";
 
-const LINK = /\[((?:\\.|[^\]\\\n])+)\]\((ao:\/\/sessions\/[^\s()]+)\)|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)(?![\w/#?-])/g;
+const LINK = new RegExp(`${SESSION_LINK.source}|${/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)(?![\w/#?-])/.source}`, "g");
 
 /** A message as the person sent it, with the sessions and pull requests it links to under their names. */
 export function SentText({ text, style, selectable }: { text: string; style: StyleProp<TextStyle>; selectable?: boolean }) {
@@ -12,7 +12,7 @@ export function SentText({ text, style, selectable }: { text: string; style: Sty
 	let from = 0;
 	for (const match of text.matchAll(LINK)) {
 		const [whole, title, session, pr] = match;
-		if (session && !sessionLink(session)) continue;
+		if (session ? !sessionLink(session) : !pr) continue;
 		const href = session ?? whole;
 		parts.push(text.slice(from, match.index), <Text key={match.index} accessibilityRole="link" onPress={() => open(href)} style={{ textDecorationLine: "underline" }}>{title?.replace(/\\(.)/g, "$1") ?? `#${pr}`}</Text>);
 		from = match.index + whole.length;

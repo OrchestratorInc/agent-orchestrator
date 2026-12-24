@@ -19,7 +19,7 @@ const TAIL = 6;
 /** How much further back a tail of only hidden wakes is read. */
 const LOOKBACK = 40;
 const CLOUD_TAIL_EVENTS = 100;
-const CLOUD_TAIL_TYPES = "chat.user_message,chat.assistant_delta,chat.activity,chat.turn_interrupted,chat.input_requested,chat.input_resolved";
+const CLOUD_TAIL_TYPES = "chat.user_message,chat.turn_steered,chat.assistant_delta,chat.activity,chat.turn_interrupted,chat.input_requested,chat.input_resolved";
 
 /** A chat's newest shown message, null when it shows none; undefined when that is not known. */
 export type LatestMessages = ReadonlyMap<string, LatestMessage | null>;

@@ -51,9 +51,11 @@ function isOpen(pr: DashboardPR): boolean {
 
 export function sessionReference(session: SessionCandidate, picked: readonly ComposerReference[]): ComposerReference {
 	const short = session.title.length > TOKEN_TITLE_LENGTH ? `${session.title.slice(0, TOKEN_TITLE_LENGTH).trimEnd()}…` : session.title;
-	const taken = picked.some((other) => other.href !== session.href && other.token.toLowerCase() === `@${short}`.toLowerCase());
+	const taken = new Set(picked.filter((other) => other.href !== session.href).map((other) => other.token.toLowerCase()));
 	const id = decodeURIComponent(session.href.slice(session.href.lastIndexOf("/") + 1));
-	return { kind: "session", token: taken ? `@${short} (${id})` : `@${short}`, title: session.title, href: session.href, harness: session.harness, look: session.look };
+	let token = `@${short}`;
+	while (taken.has(token.toLowerCase())) token += ` (${id})`;
+	return { kind: "session", token, title: session.title, href: session.href, harness: session.harness, look: session.look };
 }
 
 export function pullRequestReference(pr: PullRequestCandidate, picked: readonly ComposerReference[]): ComposerReference {

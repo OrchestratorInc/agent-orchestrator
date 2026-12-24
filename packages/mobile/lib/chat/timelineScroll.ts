@@ -243,7 +243,7 @@ export function awaitsTurn(snapshot: Pick<ConversationSnapshot, "turns" | "contr
 
 /** The queued turn of the message that woke its agent: it is taken after the agent's own greeting, and reads as sent until then. */
 export function wakingTurnId(snapshot: Pick<ConversationSnapshot, "items" | "turns" | "controller"> | null | undefined, clientMessageId: string | undefined): string | undefined {
-	if (!snapshot || !clientMessageId || snapshot.controller.state === "stopped") return undefined;
+	if (!snapshot || !clientMessageId || snapshot.controller.state === "stopped" || queueHeldByFailure(snapshot as ConversationSnapshot)) return undefined;
 	const turnId = snapshot.items.find((item) => item.kind === "message" && item.clientMessageId === clientMessageId)?.turnId;
 	return snapshot.turns.some((turn) => turn.id === turnId && turn.state === "queued") ? turnId : undefined;
 }

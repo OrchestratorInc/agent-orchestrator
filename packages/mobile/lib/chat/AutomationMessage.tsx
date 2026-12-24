@@ -24,6 +24,7 @@ import { AccountAvatar } from "../AccountAvatar";
 import { AgentLogo } from "../AgentLogo";
 import { AppSymbol } from "../AppSymbol";
 import type { DashboardSession } from "../api";
+import { CLOUD_HOST_ID } from "../cloud/mapping";
 import type { ServerConfig } from "../config";
 import { haptics } from "../haptics";
 import { sessionHostId } from "../hostedRows";
@@ -37,6 +38,7 @@ import { font, iconSize, prose, radius, space, type } from "../tokens";
 import { useFilesNavigation } from "../files/navigation";
 import { userMessageSurfaceStyle } from "./chatChrome";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { useCloudChat } from "./cloudRenderSource";
 import { githubSegments, type GitHubSegment } from "./githubHtml";
 import { formatReplyTime } from "./replyTime";
 import { readSession, sessionReadKey } from "./sessionLookup";
@@ -110,7 +112,7 @@ const STATES: Record<string, { label: string; attention?: boolean }> = {
 	done: { label: "done" },
 };
 
-type WorkerDirectory = { sessions: ReadonlyMap<string, DashboardSession>; config: ServerConfig | null };
+type WorkerDirectory = { sessions: ReadonlyMap<string, DashboardSession>; config: ServerConfig | null; hostId?: string };
 const WorkerSessions = createContext<WorkerDirectory | null>(null);
 
 // What a row reads from a session; a poll that changes nothing here changes no row.
@@ -125,11 +127,14 @@ const directoryEntry = (session: DashboardSession) =>
  */
 export function WorkerSessionsProvider({ children }: { children: ReactNode }) {
 	const sessions = useAppSelector((state) => state.sessions);
-	const config = useAppSelector((state) => state.config);
+	const machine = useAppSelector((state) => state.config);
+	const cloud = useCloudChat();
+	const config = cloud ? null : machine;
+	const hostId = cloud ? CLOUD_HOST_ID : machine?.hostId;
 	const signature = sessions.map(directoryEntry).join("\n");
 	// Keyed on the signature, not the array: a poll returns a new array with the same sessions.
 	const directory = useMemo(() => new Map(sessions.map((session) => [session.id, session])), [signature]);
-	const value = useMemo(() => ({ sessions: directory, config }), [directory, config]);
+	const value = useMemo(() => ({ sessions: directory, config, hostId }), [directory, config, hostId]);
 	return <WorkerSessions.Provider value={value}>{children}</WorkerSessions.Provider>;
 }
 
@@ -169,14 +174,14 @@ export function WorkerLogo({ session, harness }: { session: DashboardSession | u
 }
 
 export function useOpenSession(update: Pick<WorkerUpdate, "sessionId" | "projectId">) {
-	const { config } = useWorkerDirectory();
+	const { hostId } = useWorkerDirectory();
 	const session = useSession(update.sessionId);
 	const projectId = update.projectId ?? session?.projectId;
 	if (!update.sessionId || !projectId) return undefined;
 	const id = update.sessionId;
 	return () => {
 		haptics.tap();
-		router.push({ pathname: "/session/[id]", params: { id, projectId, hostId: (session && sessionHostId(session)) ?? config?.hostId } });
+		router.push({ pathname: "/session/[id]", params: { id, projectId, hostId: (session && sessionHostId(session)) ?? hostId } });
 	};
 }
 
@@ -185,7 +190,7 @@ export function useOpenSession(update: Pick<WorkerUpdate, "sessionId" | "project
  * session's chat for `ao://sessions/…`, the in-app browser for a forge page.
  */
 function useOpenSafeLink() {
-	const { config, sessions } = useWorkerDirectory();
+	const { hostId, sessions } = useWorkerDirectory();
 	return (href: string) => {
 		const target = safeLink(href);
 		if (!target) return;
@@ -195,7 +200,7 @@ function useOpenSafeLink() {
 			return;
 		}
 		const session = sessions.get(target.sessionId);
-		router.push({ pathname: "/session/[id]", params: { id: target.sessionId, projectId: target.projectId, hostId: (session && sessionHostId(session)) ?? config?.hostId } });
+		router.push({ pathname: "/session/[id]", params: { id: target.sessionId, projectId: target.projectId, hostId: (session && sessionHostId(session)) ?? hostId } });
 	};
 }
 
@@ -318,7 +323,7 @@ const WorkerUpdateRow = memo(function WorkerUpdateRow({ update }: { update: Work
 function ArtifactLine({ path, update, hostId }: { path: string; update: WorkerUpdate; hostId?: string }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const { config } = useWorkerDirectory();
+	const directory = useWorkerDirectory();
 	const entry = artifactEntry(path, update.sessionId);
 	const name = path.split("/").at(-1);
 	const content = (
@@ -333,7 +338,7 @@ function ArtifactLine({ path, update, hostId }: { path: string; update: WorkerUp
 		<Pressable
 			accessibilityRole="link"
 			accessibilityLabel={`Open ${name}`}
-			onPress={() => { haptics.tap(); router.push({ pathname: "/artifact/[sessionId]", params: { sessionId, path: entry, hostId: hostId ?? config?.hostId } }); }}
+			onPress={() => { haptics.tap(); router.push({ pathname: "/artifact/[sessionId]", params: { sessionId, path: entry, hostId: hostId ?? directory.hostId } }); }}
 			style={({ pressed }) => [styles.artifact, pressed && styles.pressed]}
 		>
 			{content}
@@ -343,9 +348,9 @@ function ArtifactLine({ path, update, hostId }: { path: string; update: WorkerUp
 
 /** The name and look of the V2 orchestrator that sent something, when the app shows it as one. */
 function useOrchestratorSender(session: DashboardSession | undefined, sessionId: string | undefined) {
-	const { config } = useWorkerDirectory();
+	const { hostId } = useWorkerDirectory();
 	const orchestratorOf = useOrchestratorSessions();
-	return orchestratorOf((session && sessionHostId(session)) ?? config?.hostId ?? "", sessionId);
+	return orchestratorOf((session && sessionHostId(session)) ?? hostId ?? "", sessionId);
 }
 
 /** The task an orchestrator opened this worker's chat with, as its message. `children`, the user's bubble, stays for any other sender. */

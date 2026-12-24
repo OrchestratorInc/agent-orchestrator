@@ -93,8 +93,8 @@ export function retriedDraft(record: Pick<PendingSendRecord, "draftText" | "type
  * when it is the same send and reuses the earlier one's id.
  */
 export function pendingSendConflict(
-	existing: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch">,
-	candidate: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "hasAttachments">,
+	existing: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "botMentions">,
+	candidate: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "botMentions" | "hasAttachments">,
 ): string | undefined {
 	if ((existing.kind ?? "send") !== (candidate.kind ?? "send") || existing.draftText !== candidate.draftText) {
 		return "Resolve the previous message before sending another one.";
@@ -109,6 +109,9 @@ export function pendingSendConflict(
 	// earlier Resume's record would hand the new agent the wrong request.
 	if (resumeTurn(existing.providerSwitch) !== resumeTurn(candidate.providerSwitch)) {
 		return "Resolve the previous message first. It was resuming a different request.";
+	}
+	if (mentioned(existing.botMentions) !== mentioned(candidate.botMentions)) {
+		return "Resolve the previous message first. It mentioned different orchestrators.";
 	}
 	if (candidate.hasAttachments) {
 		return "Resolve the previous message first. Retrying with new attachments could silently discard them.";
@@ -143,6 +146,10 @@ function resumeTurn(providerSwitch: ProviderSwitchInput | undefined): string {
 	return providerSwitch?.resumeTurnId ?? "";
 }
 
+function mentioned(botMentions: readonly BotMention[] | undefined): string {
+	return (botMentions ?? []).map((bot) => bot.projectId).sort().join("\u0000");
+}
+
 /**
  * Identifies a send's files, so a send with the same text but other files is
  * not taken for one the machine already has. A SHA-256 of every image's whole
@@ -162,17 +169,18 @@ export async function attachmentFingerprint(images?: readonly { mimeType: string
 
 /**
  * Whether a new send is the failed one the machine already received: same
- * kind and text, same agent or model, and the same files. Only then does the
+ * kind and text, same agent or model, same orchestrators mentioned, and the same files. Only then does the
  * new send stand for it instead of going out; a record from an older build
  * that had files has no fingerprint, so it never matches one with files.
  */
 export function receivedAsSameMessage(
-	failed: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "hasAttachments" | "attachmentsKey">,
-	candidate: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "hasAttachments" | "attachmentsKey">,
+	failed: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "botMentions" | "hasAttachments" | "attachmentsKey">,
+	candidate: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "botMentions" | "hasAttachments" | "attachmentsKey">,
 ): boolean {
 	if ((failed.kind ?? "send") !== (candidate.kind ?? "send") || failed.draftText !== candidate.draftText) return false;
 	if (switchTarget(failed.providerSwitch) !== switchTarget(candidate.providerSwitch)) return false;
 	if (resumeTurn(failed.providerSwitch) !== resumeTurn(candidate.providerSwitch)) return false;
+	if (mentioned(failed.botMentions) !== mentioned(candidate.botMentions)) return false;
 	if (!failed.hasAttachments && !candidate.hasAttachments) return true;
 	return Boolean(failed.attachmentsKey) && failed.attachmentsKey === candidate.attachmentsKey;
 }

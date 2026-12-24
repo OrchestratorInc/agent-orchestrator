@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isBareOrchestratorTurn, isDaemonLead, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat, startedWorkerOf } from "./orchestratorChat";
+import { isBareOrchestratorTurn, isDaemonLead, onlyGreetingNote, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat, startedWorkerOf } from "./orchestratorChat";
 import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationTurn } from "./types";
 
 let sequence = 0;
@@ -15,6 +15,14 @@ const tell = (turnId: string, text: string, more?: string) =>
 	activity("system", { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text, ...(more ? { detail: more } : {}) } }, turnId, text);
 const turn = (id: string, extra: Partial<ConversationTurn> = {}): ConversationTurn => ({ id, state: "completed", requestedAt: "", ...extra });
 const ids = (items: ConversationItem[]) => items.map((item) => item.id);
+
+describe("onlyGreetingNote", () => {
+	it("ends once the greeting turn asks something, which only the chat can answer", () => {
+		const step = activity("command", {}, "t");
+		expect(onlyGreetingNote([step])).toBe(true);
+		expect(onlyGreetingNote([step, { ...activity("user_input", { inputMode: "form" }, "t"), status: "pending" }])).toBe(false);
+	});
+});
 
 describe("orchestratorMessageOf", () => {
 	it("reads a tell with its detail", () => {

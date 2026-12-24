@@ -226,16 +226,23 @@ function authorOf(payload: Payload, viewerUserId: string | undefined): { authorN
 	return name ? { authorName: name } : {};
 }
 
-function orchestratorActivity(raw: unknown): { id: string; summary: string; detail: ActivityDetail } | undefined {
+function orchestratorActivity(raw: unknown): Pick<ConversationActivity, "id" | "activityKind" | "summary" | "detail"> | undefined {
 	const value = (raw && typeof raw === "object" ? raw : {}) as Payload;
 	const id = str(value.id);
 	const detail = (value.detail && typeof value.detail === "object" ? value.detail : {}) as Payload;
 	const summary = str(value.summary) ?? "";
+	if (id && value.kind === "ao_action" && detail.action === "session.spawned" && detail.subagent === true) return { id, activityKind: "ao_action", summary, detail: safeDetail(detail) };
 	if (!id || value.kind !== "system") return undefined;
-	if (detail.event === "orchestrator.v1" || detail.event === "orchestrator.v2") return { id, summary, detail: { event: detail.event } };
+	if (detail.event === "orchestrator.v1" || detail.event === "orchestrator.v2") return { id, activityKind: "system", summary, detail: { event: detail.event } };
 	if (detail.event !== ORCHESTRATOR_MESSAGE_EVENT || !detail.orchestratorMessage || typeof detail.orchestratorMessage !== "object") return undefined;
 	const told = detail.orchestratorMessage as Payload;
-	return { id, summary: str(told.text) ?? summary, detail: { event: ORCHESTRATOR_MESSAGE_EVENT, orchestratorMessage: told } };
+	return { id, activityKind: "system", summary: str(told.text) ?? summary, detail: { event: ORCHESTRATOR_MESSAGE_EVENT, orchestratorMessage: told } };
+}
+
+function isFormSchema(raw: unknown): raw is NonNullable<ActivityDetail["schema"]> {
+	if (!raw || typeof raw !== "object") return false;
+	const { properties } = raw as Payload;
+	return properties === undefined || (properties !== null && typeof properties === "object" && Object.values(properties).every((property) => property !== null && typeof property === "object"));
 }
 
 /** The name to show on a prompt in a shared session: another participant's, never the reader's own. */
@@ -431,7 +438,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		if (event.type === "chat.input_requested") {
 			const requestId = str(payload.requestId);
 			const inputMode = payload.mode === "form" || payload.mode === "url" ? payload.mode : undefined;
-			const schema = inputMode === "form" && payload.schema && typeof payload.schema === "object" ? payload.schema as ActivityDetail["schema"] : undefined;
+			const schema = inputMode === "form" && isFormSchema(payload.schema) ? payload.schema : undefined;
 			if (!requestId || !inputMode || requests.has(requestId) || (inputMode === "form" && !schema)) continue;
 			const message = str(payload.message);
 			// Codex can ask without waiting: its turn ends and the question stays open, so it belongs to no turn.
@@ -456,14 +463,14 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			continue;
 		}
 		if (event.type === "chat.activity") {
-			// What a V2 orchestrator told the user, and where the chat changed between V1 and V2: neither needs a turn.
+			// What a V2 orchestrator told the user, where the chat changed between V1 and V2, and a subagent's start: none needs a turn.
 			const shown = orchestratorActivity(payload.activity);
 			if (shown) {
 				const key = `${turnId ?? "session"}:${shown.id}`;
 				if (activities.has(key)) continue;
 				const activity: ConversationActivity = {
 					kind: "activity", id: `cloud-activity-${key}`, ...(turnId ? { turnId } : {}), sequence: event.sequence, revision: 1,
-					activityKind: "system", status: "completed", summary: shown.summary, detail: shown.detail, createdAt: event.createdAt,
+					activityKind: shown.activityKind, status: "completed", summary: shown.summary, detail: shown.detail, createdAt: event.createdAt,
 				};
 				activities.set(key, activity);
 				items.push(activity);

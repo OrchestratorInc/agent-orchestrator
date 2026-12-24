@@ -623,6 +623,9 @@ export function inlineRuns(text: string): InlineRun[] {
 	return runs;
 }
 
+/** A session linked under a title. An escaped bracket matches alone, so a title never starts at one and the search stays linear. */
+export const SESSION_LINK = /\\[[\]\\]|\[((?:\\.|[^[\]\\\n])+)\]\((ao:\/\/sessions\/[^\s()]+)\)/g;
+
 /** The project and session an `ao://sessions/<project>/<session>` link names. */
 export function sessionLink(href: string): { projectId: string; sessionId: string } | undefined {
 	const match = /^ao:\/\/sessions\/([^/?#\s]+)\/([^/?#\s]+)\/?$/.exec(href);

@@ -64,15 +64,18 @@ export function useGitHubRepoSource(enabled: boolean) {
 	const loaded = read && read.orgId === orgId ? read : undefined;
 	useEffect(() => { if (enabled) void load(); }, [enabled, load]);
 
+	const shownOrg = useRef(orgId);
+	useEffect(() => { shownOrg.current = orgId; }, [orgId]);
 	const connect = async () => {
 		if (!orgId || connecting) return;
+		const here = () => mounted.current && shownOrg.current === orgId;
 		setConnecting(true);
 		setError(undefined);
 		try {
-			await installGitHubApp(client, orgId, loaded?.installations ?? [], () => mounted.current);
-			if (mounted.current) await load();
+			await installGitHubApp(client, orgId, loaded?.installations ?? [], here);
+			if (here()) await load();
 		} catch (cause) {
-			if (mounted.current) setError(cloudErrorMessage(cause));
+			if (here()) setError(cloudErrorMessage(cause));
 		} finally {
 			if (mounted.current) setConnecting(false);
 		}

@@ -50,6 +50,13 @@ describe("each orchestrator's newest message", () => {
 		expect(texts()).toEqual(["Started the hunt."]);
 	});
 
+	it("is what the person steered in, not what another agent did", async () => {
+		const steer = (sequence: number, detail: Record<string, unknown>) => ({ kind: "activity", id: `s${sequence}`, sequence, revision: 1, turnId: "t", activityKind: "system", status: "completed", summary: "Steered", createdAt: `2026-12-23T10:00:0${sequence}Z`, detail: { event: "steer", ...detail } }) as unknown as ConversationItem;
+		tail.mockResolvedValueOnce(page([said(1, "assistant", "On it."), steer(2, { origin: "human", text: "Skip the docs" }), steer(3, { senderSessionId: "w1", text: "Tests pass" })]));
+		await show(row({ status: "working" }));
+		expect(texts()).toEqual(["Skip the docs"]);
+	});
+
 	it("looks further back past wakes its chat hides, and tries a failed read again", async () => {
 		tail.mockRejectedValueOnce(new Error("offline"));
 		await show(row({}));

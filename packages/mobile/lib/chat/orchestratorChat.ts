@@ -63,9 +63,9 @@ export function isGreetingNote(item: ConversationItem): boolean {
 	return item.kind === "message" && item.role === "user" && item.origin !== "human" && Boolean(item.clientMessageId?.startsWith("orchestrator-greeting:"));
 }
 
-/** Nothing has been said in the chat yet beyond the note that asks for its hello. */
+/** Nothing has been said or asked in the chat yet beyond the note that asks for its hello. */
 export function onlyGreetingNote(items: readonly ConversationItem[]): boolean {
-	return items.every((item) => item.kind !== "message" || isGreetingNote(item));
+	return items.every((item) => item.kind === "message" ? isGreetingNote(item) : item.activityKind !== "user_input" && item.activityKind !== "approval");
 }
 
 /** An empty chat whose orchestrator is still on its way: its agent is starting, or its hello is being written. */

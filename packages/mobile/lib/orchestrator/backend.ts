@@ -5,7 +5,7 @@ import * as Crypto from "expo-crypto";
 import { useMemo } from "react";
 import { addProjectRepo, ApiError, createOrchestratorProject, ensureOrchestratorChat, getProjects, listProjectRepos, listProjectRoutines, removeProjectRepo, setOrchestratorAgent, setOrchestratorIdentity, setRoutinePaused, type NewOrchestratorInput, type OrchestratorRoutine, type ProjectInfo } from "../api";
 import { defaultCloudAgent } from "../cloud/agents";
-import { useCloud } from "../cloud/CloudProvider";
+import { useCloud, type CloudScopedWrites } from "../cloud/CloudProvider";
 import { collectPages, type CloudClient } from "../cloud/client";
 import { CloudError } from "../cloud/errors";
 import { cloudProjectInfo, staysV1 } from "../cloud/mapping";
@@ -66,8 +66,8 @@ export type CloudOrchestratorDeps = {
 	connections: readonly CloudProviderConnection[];
 	connectionsLoaded?: boolean;
 	features: readonly string[];
-	/** Shows a project the moment it is made or changed, before the list is read again. */
-	onProject(project: CloudProject): void;
+	/** Shows a project the moment it is made or changed, unless the account or organization changed since this was called. */
+	scoped(): Pick<CloudScopedWrites, "upsertProject">;
 };
 
 /** A create whose answer was lost keeps its key, so asking again makes nothing twice. */
@@ -76,17 +76,19 @@ const createKeys = new Map<string, string>();
 /** Orchestrators being opened that are known to run V2, until their chat answers. */
 const openingInV2 = new Set<string>();
 
-export function cloudOrchestrators({ client, orgId, connections, connectionsLoaded = false, features, onProject }: CloudOrchestratorDeps): OrchestratorBackend {
+export function cloudOrchestrators({ client, orgId, connections, connectionsLoaded = false, features, scoped }: CloudOrchestratorDeps): OrchestratorBackend {
 	/** Cloud runs every project as V1 until its creator chooses V2, one made as an orchestrator too. */
 	const switchToV2 = async (projectId: string) => {
 		if (openingInV2.has(projectId)) return;
+		const { upsertProject } = scoped();
 		const { project } = await client.getProject(orgId, projectId);
-		if (staysV1(project)) onProject((await client.setOrchestratorMode(orgId, projectId, "v2")).project);
+		if (staysV1(project)) upsertProject((await client.setOrchestratorMode(orgId, projectId, "v2")).project);
 		openingInV2.add(projectId);
 	};
 	return {
 		cloud: true,
 		create: async ({ name, color, objective, objectiveTemplate }) => {
+			const { upsertProject } = scoped();
 			const goal = objective?.trim();
 			// An older control plane refuses a field it doesn't know.
 			const template = goal && objectiveTemplate && features.includes(CLOUD_OBJECTIVES_FEATURE) ? { objectiveTemplate } : {};
@@ -96,12 +98,15 @@ export function cloudOrchestrators({ client, orgId, connections, connectionsLoad
 			createKeys.set(request, key);
 			const { project } = await client.createOrchestrator(orgId, input, key);
 			createKeys.delete(request);
-			onProject(project);
+			upsertProject(project);
 			return project.id;
 		},
 		refused: (cause) => cause instanceof CloudError && wasRefused(cause.status),
 		listProjects: async () => (await collectPages((cursor) => client.listProjects(orgId, { cursor, standaloneAgents: "exclude" }))).map((project) => ({ ...cloudProjectInfo(project), ...(project.privateOrchestrator ? { rootManaged: true, identity: parseOrchestratorIdentity(project.identity) } : {}) })),
-		saveIdentity: async (projectId, body) => onProject((await client.setOrchestratorIdentity(orgId, projectId, body)).project),
+		saveIdentity: async (projectId, body) => {
+			const { upsertProject } = scoped();
+			upsertProject((await client.setOrchestratorIdentity(orgId, projectId, body)).project);
+		},
 		ensureChat: async (projectId) => {
 			// Only a fallback: the control plane starts the agent the project names when it names one.
 			const harness = defaultCloudAgent(connections);
@@ -139,12 +144,16 @@ export function cloudOrchestrators({ client, orgId, connections, connectionsLoad
 	};
 }
 
+const WEEK_MS = 7 * 24 * 60 * 60_000;
+
 /** The same clock all year, so the old and new names of one zone (Asia/Calcutta, Asia/Kolkata) match. */
 export function sameTimeZone(a: string, b: string): boolean {
 	if (a === b) return true;
-	const clock = (timeZone: string, at: number) => new Date(at).toLocaleString("en-US", { timeZone, hourCycle: "h23" });
+	const clock = (timeZone: string) => new Intl.DateTimeFormat("en-US", { timeZone, month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" });
 	try {
-		return [Date.UTC(2026, 0, 15), Date.UTC(2026, 6, 15)].every((at) => clock(a, at) === clock(b, at));
+		const [first, second, now] = [clock(a), clock(b), Date.now()];
+		// Every week, not two dates: Morocco leaves its usual offset for Ramadan alone.
+		return Array.from({ length: 53 }, (_, week) => now + week * WEEK_MS).every((at) => first.format(at) === second.format(at));
 	} catch {
 		return false;
 	}
@@ -152,12 +161,12 @@ export function sameTimeZone(a: string, b: string): boolean {
 
 /** Orchestrator Cloud's orchestrators, once signed in. */
 export function useCloudOrchestrators(): OrchestratorBackend | undefined {
-	const { client, org, connections, connectionsLoaded, status, upsertProject } = useCloud();
+	const { client, org, connections, connectionsLoaded, status, scoped } = useCloud();
 	const orgId = status === "ready" ? org?.id : undefined;
 	const features = org?.offering?.features;
 	return useMemo(
-		() => (orgId ? cloudOrchestrators({ client, orgId, connections, connectionsLoaded, features: features ?? [], onProject: upsertProject }) : undefined),
-		[client, connections, connectionsLoaded, features, orgId, upsertProject],
+		() => (orgId ? cloudOrchestrators({ client, orgId, connections, connectionsLoaded, features: features ?? [], scoped }) : undefined),
+		[client, connections, connectionsLoaded, features, orgId, scoped],
 	);
 }
 

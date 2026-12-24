@@ -21,8 +21,14 @@ describe("who a message mentions", () => {
 		expect(mentionedBots("@Bo", undefined)).toEqual([]);
 	});
 
+	it("takes no linked session's title for a mention", () => {
+		expect(named("see [@Bo](ao://sessions/p/w-1) and [fix \\[@QA\\]](ao://sessions/p/w-2)")).toEqual([]);
+		expect(named("see [@Bo](ao://sessions/p/w-1), @QA")).toEqual(["QA"]);
+		expect(named("[@Bo] please look")).toEqual(["Bo"]);
+	});
+
 	it("knows the machines that would silently ignore a mention", () => {
-		const old = ["0.16.2", "0.9.12", "0.16.3-nightly.202612230110"];
+		const old = ["0.16.2", "0.9.12", "0.16.3-nightly.202612230110", "0.16.3-nightly.202612230110+9f0c1ab"];
 		const able = ["0.16.3", "0.16.3-nightly.202612231938", "0.17.0-nightly.202701010000", "0.16.10", "1.0.0", "dev", undefined];
 		expect([...old, ...able].filter(tooOldToMention)).toEqual(old);
 	});

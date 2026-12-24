@@ -1,3 +1,4 @@
+import { SESSION_LINK } from "./automationMessages";
 import type { ConversationItem } from "./types";
 
 /** Another orchestrator on the same machine that a V2 orchestrator's chat can mention. */
@@ -14,7 +15,7 @@ const FIRST_WITH_MENTIONS = { version: [0, 16, 3], nightly: "202612231938" };
 
 /** Whether a machine's version cannot deliver a mention; one it did not report, or a development build, is taken at its word. */
 export function tooOldToMention(daemonVersion: string | undefined): boolean {
-	const parsed = /^(\d+)\.(\d+)\.(\d+)(?:-nightly\.(\d{12}))?$/.exec(daemonVersion ?? "");
+	const parsed = /^(\d+)\.(\d+)\.(\d+)(?:-nightly\.(\d{12}))?(?:\+[\w.-]+)?$/.exec(daemonVersion ?? "");
 	if (!parsed) return false;
 	for (const [index, first] of FIRST_WITH_MENTIONS.version.entries()) {
 		const part = Number(parsed[index + 1]);
@@ -30,10 +31,10 @@ export function mentionRefused(code: string | undefined): boolean {
 
 const joinsWord = (char: string | undefined) => char !== undefined && (/[\w-]/.test(char) || char.toLowerCase() !== char.toUpperCase());
 
-/** The orchestrators `text` names with `@`, in the order it names them. A machine never gives two the same name. */
+/** The orchestrators `text` names with `@` outside the titles of sessions it links, in the order it names them. A machine never gives two the same name. */
 export function mentionedBots(text: string, bots: readonly ComposerBot[] = []): BotMention[] {
 	if (!text.includes("@")) return [];
-	let rest = text.toLowerCase();
+	let rest = text.replace(SESSION_LINK, (link) => " ".repeat(link.length)).toLowerCase();
 	const found: { at: number; mention: BotMention }[] = [];
 	// The longest names first, so "@QA Two" is not also "@QA".
 	for (const bot of [...bots].sort((a, b) => b.name.length - a.name.length)) {

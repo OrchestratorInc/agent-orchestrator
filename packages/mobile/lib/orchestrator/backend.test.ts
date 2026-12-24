@@ -13,7 +13,7 @@ import { CLOUD_AGENT_NEEDED } from "./ensureChat";
 import { canManageCloudOrchestrator, cloudOrchestrators, sameTimeZone } from "./backend";
 
 const input = { name: "QA", color: "blue.drummer", objective: "Test it.", objectiveTemplate: "qa-engineer" };
-const backendWith = (client: object, features: string[] = []) => cloudOrchestrators({ client: client as never, orgId: "org", connections: [], features, onProject: vi.fn() });
+const backendWith = (client: object, features: string[] = []) => cloudOrchestrators({ client: client as never, orgId: "org", connections: [], features, scoped: () => ({ upsertProject: vi.fn() }) });
 
 describe("Cloud orchestrators", () => {
 	it("asks again under the same key after a lost answer, and a new one once it was made", async () => {
@@ -30,7 +30,7 @@ describe("Cloud orchestrators", () => {
 	it("says an agent is missing only when a refused start had none, and the list was read", async () => {
 		const getProject = async () => ({ project: { id: "p9", orchestratorMode: "v2" } });
 		const start = (connectionsLoaded: boolean, connections: object[], ensureChatOrchestrator: () => Promise<unknown>) =>
-			cloudOrchestrators({ client: { getProject, ensureChatOrchestrator } as never, orgId: "org", connections: connections as never, connectionsLoaded, features: [], onProject: vi.fn() }).ensureChat("p9");
+			cloudOrchestrators({ client: { getProject, ensureChatOrchestrator } as never, orgId: "org", connections: connections as never, connectionsLoaded, features: [], scoped: () => ({ upsertProject: vi.fn() }) }).ensureChat("p9");
 		const failed = async () => ({ state: "failed", reason: "Choose the agent this orchestrator runs on." });
 		const refused = async () => { throw new CloudError("Connect a credential.", { status: 409, code: "agent_provider_required" }); };
 		await expect(start(true, [], failed)).resolves.toMatchObject({ state: "failed", reasonCode: CLOUD_AGENT_NEEDED });
@@ -77,5 +77,6 @@ describe("Cloud orchestrators", () => {
 	it("knows one zone by its old and new names", () => {
 		expect(sameTimeZone("Asia/Calcutta", "Asia/Kolkata")).toBe(true);
 		expect(sameTimeZone("Asia/Calcutta", "Europe/Berlin")).toBe(false);
+		expect(sameTimeZone("Africa/Casablanca", "Africa/Lagos")).toBe(false);
 	});
 });

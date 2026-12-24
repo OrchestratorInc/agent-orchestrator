@@ -12,14 +12,16 @@ export function gitHubPick(repo: Pick<CloudGitHubRepository, "githubRepositoryId
 	return { key: repo.fullName.toLowerCase(), id: repo.githubRepositoryId, name: repo.name, detail: repo.fullName, cloneUrl: cloneUrlFor(repo) };
 }
 
+const ON_GITHUB = /^(?:[a-z+]+:\/\/)?(?:[^@/\s]*@)?(?:www\.)?github\.com(?::\d+\/|[/:])\/*([^/\s]+\/[^/\s]+?)(?:\.git)?\/*$/i;
+
 /** The repository a pasted link names; undefined for anything else. */
 export function linkPick(text: string): GitHubPick | undefined {
 	const url = text.trim();
 	if (!isValidRemoteUrl(url)) return undefined;
 	const name = repositoryNameFromUrl(url);
 	if (!name) return undefined;
-	const onGitHub = /github\.com[/:]([^/\s]+\/[^/\s]+?)(?:\.git)?\/*$/i.exec(url)?.[1];
-	return { key: (onGitHub ?? url).toLowerCase(), name, detail: onGitHub ?? url.replace(/^[a-z+]+:\/\/(?:[^@/]*@)?/i, ""), cloneUrl: url };
+	const onGitHub = ON_GITHUB.exec(url)?.[1];
+	return { key: onGitHub?.toLowerCase() ?? url, name, detail: onGitHub ?? url.replace(/^[a-z+]+:\/\/(?:[^@/]*@)?/i, ""), cloneUrl: url };
 }
 
 /** Why Cloud can't hold this repo beside the others: each is checked out in a folder of its name. */

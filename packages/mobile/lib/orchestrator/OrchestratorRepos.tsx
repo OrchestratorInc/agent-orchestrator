@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
 import type { ProjectInfo } from "../api";
 import type { ServerConfig } from "../config";
@@ -60,9 +60,14 @@ export function OrchestratorRepos({ backend, config, projectId, projects, readOn
 		{ text: "Cancel", style: "cancel" },
 		{ text: "Remove", style: "destructive", onPress: () => void change(repo.name, () => backend.removeRepo(projectId, repo.name)) },
 	]);
+	// A clone whose add then failed: trying again only adds it.
+	const cloned = useRef(new Map<string, string>());
 	const addFromGitHub = (pick: GitHubPick) => void change(pick.key, async () => {
-		const added = config ? await cloneOntoMachine(config, pick.cloneUrl) : pick.id;
-		if (added) await backend.addRepo(projectId, added);
+		const added = config ? cloned.current.get(pick.key) ?? await cloneOntoMachine(config, pick.cloneUrl) : pick.id;
+		if (!added) return;
+		if (config) cloned.current.set(pick.key, added);
+		await backend.addRepo(projectId, added);
+		cloned.current.delete(pick.key);
 	});
 	const taken = new Set((repos ?? []).map((repo) => folderKey(repo.source ?? "")));
 	const offered = folders.filter((folder) => !taken.has(folderKey(folder.path)));
@@ -92,7 +97,7 @@ export function OrchestratorRepos({ backend, config, projectId, projects, readOn
 				<View style={styles.adding}>
 					{backend.cloud ? null : <RepoAction testID="details-repo-github" icon="git-branch" label="Add from GitHub" expanded={fromGitHub} onPress={() => setFromGitHub((open) => !open)} />}
 					<GitHubRepos source={source} cloud={backend.cloud} open={gitHubOpen} taken={new Set(cloudRepos)} busyKey={saving} disabled={Boolean(saving)} onToggle={addFromGitHub} />
-					{offered.length > LONG_REPO_LIST ? <RepoSearchField testID="details-repo-search" value={query} onChange={setQuery} placeholder="Search this machine" /> : null}
+					{offered.length > LONG_REPO_LIST || query ? <RepoSearchField testID="details-repo-search" value={query} onChange={setQuery} placeholder="Search this machine" /> : null}
 					{shown.map((folder) => (
 						<RepoRow
 							key={folder.path}
