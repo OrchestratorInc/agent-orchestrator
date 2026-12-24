@@ -287,6 +287,7 @@ func TestAgyRepairUsesStoredEnumOnRetiredSource(t *testing.T) {
 	path, insert := agyFixtureDB(t)
 	insert(0, agyGeneration(1532, 100, 10, 20, 0, "new", "gemini-4-neon-high", agyUsage(1525, 100, 10, 20, 0, "retry")))
 	insert(1, agyGeneration(4242, 100, 10, 20, 0, "unknown", ""))
+	insert(2, agyGeneration(1556, 100, 10, 20, 0, "helium", ""))
 	dir := t.TempDir()
 	store, session, source := seedAgySource(t, dir, path, agyTestStepAt)
 	catalog, err := catalogsync.Catalog([]byte(`{
@@ -294,6 +295,7 @@ func TestAgyRepairUsesStoredEnumOnRetiredSource(t *testing.T) {
         "openai/b":{"litellm_provider":"openai","mode":"chat","input_cost_per_token":0,"output_cost_per_token":0},
         "zai/c":{"litellm_provider":"zai","mode":"chat","input_cost_per_token":0,"output_cost_per_token":0},
         "gemini/gemini-4-hydrogen":{"litellm_provider":"gemini","mode":"chat","input_cost_per_token":0.000001,"cache_read_input_token_cost":0.0000001,"output_cost_per_token":0.000002},
+        "gemini/gemini-helium":{"litellm_provider":"gemini","mode":"chat","input_cost_per_token":0.000003,"cache_read_input_token_cost":0.0000001,"output_cost_per_token":0.000002},
         "gemini/gemini-4-neon":{"litellm_provider":"gemini","mode":"chat","input_cost_per_token":0.000002,"cache_read_input_token_cost":0.0000001,"output_cost_per_token":0.000002}
     }`))
 	mustNoError(t, err)
@@ -303,12 +305,12 @@ func TestAgyRepairUsesStoredEnumOnRetiredSource(t *testing.T) {
 	raw := openUsageRawDB(t, dir)
 	var priced int
 	mustNoError(t, raw.QueryRow(`SELECT count(*) FROM model_usage_events WHERE billing_provider_id='gemini' AND estimated_cost_nanos IS NOT NULL`).Scan(&priced))
-	if priced != 2 {
-		t.Fatalf("priced %d calls, want 2", priced)
+	if priced != 3 {
+		t.Fatalf("priced %d calls, want 3", priced)
 	}
-	_, err = raw.Exec(`UPDATE model_usage_events SET model_id='agy-model-1525', provider_usage_json=json_set(provider_usage_json,'$.model',''),
+	_, err = raw.Exec(`UPDATE model_usage_events SET model_id='agy-model-' || json_extract(provider_usage_json,'$.modelEnum'), provider_usage_json=json_set(provider_usage_json,'$.model',''),
         billing_provider_id=NULL, billing_provider_source=NULL, estimated_cost_nanos=NULL, pricing_version=''
-        WHERE model_id='gemini-4-hydrogen'`)
+        WHERE model_id IN ('gemini-4-hydrogen','gemini-helium')`)
 	mustNoError(t, err)
 	_, err = store.MarkUsageSourceState(ctx, source.ID, domain.UsageSourceComplete, domain.UsageErrorArtifactReplaced, nil, agyTestStepAt)
 	mustNoError(t, err)
@@ -329,7 +331,7 @@ func TestAgyRepairUsesStoredEnumOnRetiredSource(t *testing.T) {
 	if len(candidates) != 1 || candidates[0].ModelID != "agy-model-4242" || candidates[0].BillingProviderID != "" {
 		t.Fatalf("unexpected remaining candidates: %+v", candidates)
 	}
-	want := map[string]int64{"gemini-4-neon": 222_000, "gemini-4-hydrogen": 122_000, "agy-model-4242": 0}
+	want := map[string]int64{"gemini-4-neon": 222_000, "gemini-4-hydrogen": 122_000, "gemini-helium": 322_000, "agy-model-4242": 0}
 	for _, row := range rows {
 		if row.Cost.EventCount != 1 || row.Cost.PricedTotalNanos != want[row.ModelID] || tokenValue(row.Tokens.InputTokens) != 120 {
 			t.Fatalf("unexpected repaired usage: %+v", row)
