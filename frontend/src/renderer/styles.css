@@ -2608,8 +2608,8 @@ textarea,
 }
 
 /* Sidebar session titles: one line with no ellipsis. A title that doesn't fit
-   (useTitleMarquee sets data-overflow) fades out at its right edge; one at
-   least 24px too long (data-marquee) also, while the row is hovered, after
+   (useTitleMarquee sets data-overflow) fades out at its right edge; one more
+   than 24px too long (data-marquee) also, while the row is hovered, after
    about 1.5s, slides to its end and back in a
    loop, fading the left edge once the start has moved out. Leaving the row
    drops the animation, so the title snaps straight back to its start. The

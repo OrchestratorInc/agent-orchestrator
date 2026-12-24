@@ -293,6 +293,7 @@ function keepStuckOrchestratorRowsClear(list: HTMLElement, scroller: HTMLElement
 	const root = document.documentElement;
 	const clipped = new Map<HTMLElement, number>();
 	let fadeOffset: number | null = null;
+	let scrollPadding = 0;
 	const setClip = (workers: HTMLElement, covered: number) => {
 		if ((clipped.get(workers) ?? 0) === covered) return;
 		if (covered > 0) {
@@ -308,24 +309,29 @@ function keepStuckOrchestratorRowsClear(list: HTMLElement, scroller: HTMLElement
 		for (const workers of clipped.keys()) if (!workers.isConnected || !translucent) setClip(workers, 0);
 		const scrollerTop = scroller.getBoundingClientRect().top;
 		let nextFadeOffset: number | null = null;
+		let rowHeight = 0;
 		for (const workers of list.querySelectorAll<HTMLElement>("[data-orchestrator-group] > [data-orchestrator-workers]")) {
 			const row = workers.parentElement?.querySelector<HTMLElement>(":scope > [data-orchestrator-row]");
 			if (!row) continue;
 			const rowRect = row.getBoundingClientRect();
+			rowHeight = Math.max(rowHeight, Math.round(rowRect.height));
 			const covered = Math.max(0, Math.round(rowRect.bottom - workers.getBoundingClientRect().top));
 			if (translucent) setClip(workers, covered);
 			if (covered > 0 && rowRect.top >= scrollerTop - 1) nextFadeOffset = Math.round(rowRect.bottom - scrollerTop);
+		}
+		if (rowHeight !== scrollPadding) {
+			scrollPadding = rowHeight;
+			if (rowHeight > 0) scroller.style.scrollPaddingTop = `${rowHeight}px`;
+			else scroller.style.removeProperty("scroll-padding-top");
 		}
 		if (nextFadeOffset === fadeOffset) return;
 		fadeOffset = nextFadeOffset;
 		if (nextFadeOffset === null) {
 			wrapper?.style.removeProperty("--edge-fade-start-offset");
 			scroller.removeAttribute("data-fade-start-offset");
-			scroller.style.removeProperty("scroll-padding-top");
 		} else {
 			wrapper?.style.setProperty("--edge-fade-start-offset", `${nextFadeOffset}px`);
 			scroller.setAttribute("data-fade-start-offset", "");
-			scroller.style.scrollPaddingTop = `${nextFadeOffset}px`;
 		}
 	};
 	update();
@@ -1614,12 +1620,13 @@ function OrchestratorsSection({
 		[],
 	);
 	const hasStickyRows = listedIds.some((key) => expandedBots.has(key) && Boolean(workersByProject.get(key)?.length));
+	// Off while dragging: dnd-kit's transforms would be measured as covered rows.
 	useLayoutEffect(() => {
 		const list = listRef.current;
 		const scroller = list?.closest<HTMLElement>("[data-sidebar-section-scroller]");
-		if (!hasStickyRows || !list || !scroller) return;
+		if (!hasStickyRows || listDragging || !list || !scroller) return;
 		return keepStuckOrchestratorRowsClear(list, scroller);
-	}, [hasStickyRows]);
+	}, [hasStickyRows, listDragging]);
 
 	const clearDropTransitionFrame = useCallback(() => {
 		if (dropTransitionFrameRef.current !== null) {
@@ -2024,7 +2031,8 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								"group/orch-row flex items-center gap-1 rounded-lg",
 								detailed ? cn("h-12 pr-10", DETAILED_ROW_REACH_CLASS) : "h-8 pr-16",
 								active || unreadCount > 0 ? "text-foreground" : "text-muted-foreground",
-								sticky && "sticky top-0 z-[2] rounded-none bg-sidebar",
+								// The highlight host clears its own fill on hover, so the backing is a pseudo-element.
+								sticky && "sticky top-0 z-[2] rounded-none before:absolute before:inset-0 before:bg-sidebar before:content-['']",
 								reorder?.isDragging && "z-chrome cursor-grabbing opacity-60",
 							)}
 							data-dragging={reorder?.isDragging ? "true" : undefined}
