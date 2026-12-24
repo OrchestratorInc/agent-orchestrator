@@ -125,10 +125,12 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 			});
 			setToken("");
 			// The connection now points at a (possibly new) Coder, so its template list
-			// may have changed — refresh both the config and the templates.
+			// may have changed: refresh the config, the templates and the org's
+			// offering, which lists Coder once a server is connected.
 			await Promise.all([
 				queryClient.invalidateQueries({ queryKey: orgCoderConfigQueryKey }),
 				queryClient.invalidateQueries({ queryKey: coderTemplatesQueryKey }),
+				queryClient.invalidateQueries({ queryKey: cloudMeQueryKey }),
 			]);
 		} catch (caught) {
 			setError(caught instanceof Error ? caught.message : t("settings.coder.errorSave"));

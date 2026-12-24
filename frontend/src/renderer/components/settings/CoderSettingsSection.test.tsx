@@ -333,6 +333,20 @@ describe("CoderSettingsSection dev environment", () => {
 		await waitFor(() => expect(mocks.putOrgCoderConfig).toHaveBeenCalledTimes(1));
 		expect(mocks.putOrgCoderConfig).toHaveBeenCalledWith("org-1", { baseUrl: "https://coder.test", token: "secret" });
 	});
+
+	it("refreshes the config, the templates and the offering after connecting, so Coder becomes a choice", async () => {
+		mocks.config.data = undefined;
+		const queryClient = new QueryClient();
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		const user = userEvent.setup();
+		renderSection(queryClient);
+		await user.type(screen.getByLabelText("Coder URL or IP *"), "https://coder.test");
+		await user.type(screen.getByLabelText("API token *"), "secret");
+		await user.click(screen.getByRole("button", { name: "Save and fetch templates" }));
+		await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(3));
+		const keys = invalidate.mock.calls.map(([filters]) => filters?.queryKey);
+		expect(keys).toEqual(expect.arrayContaining([["cloud-org-coder-config"], ["cloud-coder-templates"], ["cloud-me"]]));
+	});
 });
 
 describe("CoderSettingsSection removing the connection", () => {
@@ -352,7 +366,7 @@ describe("CoderSettingsSection removing the connection", () => {
 		renderSection(queryClient);
 		await user.click(screen.getByRole("button", { name: "Remove connection" }));
 		const dialog = await screen.findByRole("dialog");
-		expect(within(dialog).getByText(/New Coder sessions will run on Orchestrator's managed Coder/)).toBeInTheDocument();
+		expect(within(dialog).getByText(/Projects that run on Coder can't start new sessions until a Coder is connected again/)).toBeInTheDocument();
 		expect(mocks.deleteOrgCoderConfig).not.toHaveBeenCalled();
 		await user.click(within(dialog).getByRole("button", { name: "Remove" }));
 		await waitFor(() => expect(mocks.deleteOrgCoderConfig).toHaveBeenCalledWith("org-1"));
