@@ -232,12 +232,20 @@ export function matchesSend(item: ConversationItem, anchor: SendAnchor): boolean
 	return !anchor.clientMessageId || id === undefined || id === anchor.clientMessageId;
 }
 
-/** Whether the message just sent still waits for the turn that answers it to start. */
-export function awaitsTurn(snapshot: Pick<ConversationSnapshot, "turns" | "controller">, sent: ConversationItem | undefined): boolean {
-	if (sent?.kind !== "message" || snapshot.turns.some((turn) => turn.state === "running")) return false;
-	if (!sent.turnId) return sent.id.startsWith(OPTIMISTIC_ID);
+/** Whether the message just sent still waits for the turn that answers it to start; `nextTurnId` reads as sent whatever runs before it. */
+export function awaitsTurn(snapshot: Pick<ConversationSnapshot, "turns" | "controller">, sent: ConversationItem | undefined, nextTurnId?: string): boolean {
+	if (sent?.kind !== "message") return false;
+	if (sent.id.startsWith(OPTIMISTIC_ID)) return true;
+	if (!sent.turnId || (sent.turnId !== nextTurnId && snapshot.turns.some((turn) => turn.state === "running"))) return false;
 	if (snapshot.controller.state === "stopped" || queueHeldByFailure(snapshot as ConversationSnapshot)) return false;
 	return snapshot.turns.some((turn) => turn.id === sent.turnId && turn.state === "queued");
+}
+
+/** The queued turn of the message that woke its agent: it is taken after the agent's own greeting, and reads as sent until then. */
+export function wakingTurnId(snapshot: Pick<ConversationSnapshot, "items" | "turns" | "controller"> | null | undefined, clientMessageId: string | undefined): string | undefined {
+	if (!snapshot || !clientMessageId || snapshot.controller.state === "stopped") return undefined;
+	const turnId = snapshot.items.find((item) => item.kind === "message" && item.clientMessageId === clientMessageId)?.turnId;
+	return snapshot.turns.some((turn) => turn.id === turnId && turn.state === "queued") ? turnId : undefined;
 }
 
 const OPTIMISTIC_ID = "optimistic:";
@@ -255,5 +263,5 @@ export function optimisticSentItem(anchor: SendAnchor, newest: number): Conversa
 	if (anchor.kind === "steer") {
 		return { ...base, kind: "activity", turnId: anchor.turnId, activityKind: "system", status: "completed", summary: anchor.text, detail: { event: "steer", text: anchor.text, clientMessageId: anchor.clientMessageId } };
 	}
-	return { ...base, kind: "message", role: "user", origin: "human", text: anchor.text, streaming: false, clientMessageId: anchor.clientMessageId };
+	return { ...base, turnId: base.id, kind: "message", role: "user", origin: "human", text: anchor.text, streaming: false, clientMessageId: anchor.clientMessageId };
 }

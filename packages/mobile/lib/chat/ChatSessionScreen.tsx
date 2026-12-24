@@ -77,7 +77,7 @@ import { useComposerBots } from "./useComposerBots";
 import { useOrchestratorSetup } from "./useOrchestratorSetup";
 import { SessionStartupStatus } from "./SessionStartup";
 import type { TimelineStartup } from "./ChatTimeline";
-import { newestSequence, OPTIMISTIC_SETTLED_MS, type SendAnchor } from "./timelineScroll";
+import { newestSequence, OPTIMISTIC_SETTLED_MS, type SendAnchor, wakingTurnId } from "./timelineScroll";
 import { sessionStartupView, startupVisible } from "../session/sessionStartup";
 import { startSerialPoll } from "../session/serialPoll";
 import { STARTUP_POLL_MS } from "../session/startupPoll";
@@ -292,6 +292,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	const filePathsRequest = useRef<Promise<{ paths: string[]; truncated: boolean }> | null>(null);
 	const [openingShell, setOpeningShell] = useState(false);
 	const [resuming, setResuming] = useState(false);
+	// The message that wakes a stopped orchestrator, by its key.
+	const [wakingId, setWakingId] = useState<string | undefined>(undefined);
 	const [resumeError, setResumeError] = useState<string | undefined>();
 	// Banners closed this visit, by what they report. See conversationBanners.
 	const [dismissedBanners, setDismissedBanners] = useState<ReadonlySet<string>>(() => new Set());
@@ -470,6 +472,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 			if (wakes) {
 				setResuming(true);
 				setResumeError(undefined);
+				setWakingId(anchor?.clientMessageId);
 			}
 			try {
 				if (wakes) {
@@ -494,6 +497,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					...(mentions.length ? [mentions] : []),
 				);
 				settleAnchor(anchor, id);
+				if (wakes) setWakingId(id);
 				return id;
 			} catch (cause) {
 				dropAnchor(anchor);
@@ -898,7 +902,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	}), [orchestratorLink, orchestratorOn, orchestratorV2, faceName, faceLook, faceCharacter, scheme, settingUp, waitsOnAgents, bots]);
 	// The composer's view of the conversation: unchanged while a reply streams,
 	// so the composer does not re-render with every word (see composerSnapshot).
-	const composerSnapshot = useComposerSnapshot(conversation.snapshot, startupView?.openingTurnId);
+	const sentTurnId = startupView?.openingTurnId ?? wakingTurnId(conversation.snapshot, wakingId);
+	const composerSnapshot = useComposerSnapshot(conversation.snapshot, sentTurnId);
 	const composerChanges = useMemo(
 		() => changeSummary?.files ? { ...changeSummary, onOpen: filesNavigation.openChanges } : undefined,
 		[changeSummary, filesNavigation.openChanges],
@@ -1471,6 +1476,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					onJumpHandled={clearJumpToSequence}
 					answeredBelow={answeredBelow}
 					startup={timelineStartup}
+					nextTurnId={sentTurnId}
 					underHeader={headerOverlap}
 					topInset={bannersHeight}
 					bottomInset={composerHeight}
@@ -1601,7 +1607,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					fieldGrowth={composerFieldGrowth}
 					cardGlide={cardGlide}
 					dockRiseOverride={chatKeyboard.dockRiseOverride}
-					openingTurnId={startupView?.openingTurnId}
+					openingTurnId={sentTurnId}
 					startingAgentName={startupShown && !startupView?.failed ? startupView?.agentName : undefined}
 					idlePlaceholder={idlePlaceholder}
 					lockedPlaceholder={settingUp ? idlePlaceholder : undefined}

@@ -118,6 +118,9 @@ export function groupConversationByTurn(
 	const turns = new Map(snapshot.turns.map((turn) => [turn.id, turn]));
 	const byTurn = new Map<string, ConversationGroup>();
 	const groups: ConversationGroup[] = [];
+	// A turn keeps the place of its first item, one that is not drawn too (a wake's hidden prompt).
+	const firstSequence = new Map<string, number>();
+	for (const item of snapshot.items) if (item.turnId && !firstSequence.has(item.turnId)) firstSequence.set(item.turnId, item.sequence);
 	// A turn's rows above a seam, each with when the rows below it begin.
 	const cutAt = new Map<ConversationGroup, string>();
 	for (const item of items) {
@@ -135,7 +138,7 @@ export function groupConversationByTurn(
 			// durable turn identity cannot, so use it as the React/FlatList key and
 			// preserve expanded rows and scroll measurements across pagination.
 			const turn = turns.get(item.turnId);
-			const group = { key: `turn-${item.turnId}`, turnId: item.turnId, anchor: existing?.anchor ?? turn?.anchorSequence ?? item.sequence, items: [item], turn } satisfies ConversationGroup;
+			const group = { key: `turn-${item.turnId}`, turnId: item.turnId, anchor: existing?.anchor ?? turn?.anchorSequence ?? firstSequence.get(item.turnId) ?? item.sequence, items: [item], turn } satisfies ConversationGroup;
 			if (existing) cutAt.set(existing, item.createdAt);
 			byTurn.set(item.turnId, group);
 			groups.push(group);
@@ -204,9 +207,10 @@ function sameIds(left: ReadonlySet<string>, right: ReadonlySet<string> | undefin
  * behind the running turn ("after this turn"), and they sort after it; the
  * turn a send started is still the newest row the person is reading.
  */
-export function newestLiveGroupIndex(groups: ReadonlyArray<Pick<ConversationGroup, "turn">>): number {
+export function newestLiveGroupIndex(groups: ReadonlyArray<Pick<ConversationGroup, "turn">>, nextTurnId?: string): number {
 	for (let index = groups.length - 1; index >= 0; index--) {
-		if (groups[index]!.turn?.state !== "queued") return index;
+		const turn = groups[index]!.turn;
+		if (turn?.state !== "queued" || turn.id === nextTurnId) return index;
 	}
 	return groups.length - 1;
 }

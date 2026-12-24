@@ -290,7 +290,8 @@ function Timeline({
 	startup?: TimelineStartup;
 	/**
 	 * A queued message that reads as sent: the one the agent takes next, which no
-	 * one has taken yet (an AO Cloud worker's next message). It shows here, not
+	 * one has taken yet (an AO Cloud worker's next message, or the one that woke a
+	 * stopped orchestrator, which greets first). It shows here, not
 	 * in the queue beside the composer, and is not working until its turn starts.
 	 */
 	nextTurnId?: string;
@@ -682,7 +683,7 @@ function Timeline({
 		return fallback;
 	}, [anchor, groups]);
 	const anchorFound = sent ? anchor : undefined;
-	const awaitingKey = sent && awaitsTurn(snapshot, sent.item) ? groups[sent.index].key : undefined;
+	const awaitingKey = sent && awaitsTurn(snapshot, sent.item, nextTurnId) ? groups[sent.index].key : undefined;
 	// The keyboard the message is laid out above, taken once per send in an
 	// effect (a shared value is not read while rendering): none for a send that
 	// closes it (the send button) or while it is closing. Read from the keyboard
@@ -709,7 +710,7 @@ function Timeline({
 	// The message's row is measured from its first frame (so it is not redrawn
 	// once the room comes); the room follows once the keyboard is known.
 	// PR feedback queued behind the running turn draws below it, and below its room.
-	const roomKey = sent && sent.index === newestLiveGroupIndex(groups) ? groups[sent.index].key : undefined;
+	const roomKey = sent && sent.index === newestLiveGroupIndex(groups, nextTurnId) ? groups[sent.index].key : undefined;
 	const roomItem = roomKey ? sent?.item.id : undefined;
 	const room = roomKey && listHeight && roomKeyboard?.at === sentAt
 		? sentTurnRoom({ listHeight, keyboard: roomKeyboard?.keyboard ?? 0, topClear: underHeader + topInset + space.md, endPad, share: SENT_ROOM_SHARE })
@@ -1232,6 +1233,7 @@ function Timeline({
 								onToggleWorked={rowHandlers.toggleWorked}
 								bubbles={Boolean(beforeOrchestrator && !beforeOrchestrator.has(group.items[0]?.id ?? ""))}
 								awaitsTurn={group.key === awaitingKey}
+								answersNext={awaitingKey !== undefined && group.key !== awaitingKey && group.turn?.state === "running"}
 								waitsOnAgents={Boolean(orchestrator.waitsOnAgents) && group === groups[groups.length - 1]}
 								startup={placement === "turn" && group.turnId === openingTurnId && !group.continuesTurn ? startup : undefined}
 								room={group.key === roomKey ? room : undefined}
@@ -1267,7 +1269,7 @@ function Timeline({
  * useStableGroups) and its handlers stable, so a streamed word re-renders the
  * turn it lands in and leaves every other turn on screen alone.
  */
-const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessionId, conversationId, canRollBack, approvalPending, inputPending, onDecide, onResolveInput, onRollback, onFork, editableTurns, onEditMessage, editDraft, onCancelEdit, onSubmitEdit, onEditFocus, answeredBelow, workedOpen, onToggleWorked, bubbles, awaitsTurn: awaiting, waitsOnAgents, startup, room, roomItem, roomSend, onRoomPlaced, onRoomBlank }: {
+const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessionId, conversationId, canRollBack, approvalPending, inputPending, onDecide, onResolveInput, onRollback, onFork, editableTurns, onEditMessage, editDraft, onCancelEdit, onSubmitEdit, onEditFocus, answeredBelow, workedOpen, onToggleWorked, bubbles, awaitsTurn: awaiting, answersNext, waitsOnAgents, startup, room, roomItem, roomSend, onRoomPlaced, onRoomBlank }: {
 	group: ConversationGroup;
 	sessionId: string;
 	conversationId: string;
@@ -1292,6 +1294,8 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 	bubbles: boolean;
 	/** The message was just sent, and its turn has not started yet. */
 	awaitsTurn: boolean;
+	/** It runs while the message just sent waits below it, which shows the face instead. */
+	answersNext: boolean;
 	/** The chat ends here while agents the orchestrator started are at work. */
 	waitsOnAgents: boolean;
 	startup?: TimelineStartup;
@@ -1396,7 +1400,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 		const reply = [...said].reverse().find((item): item is ConversationMessage => item.kind === "message" && item.role === "assistant");
 		const tail = items[items.length - 1];
 		const roomStyle = roomStyleFor(drawsRoomItem([said]));
-		const working = liveTurn ? orchestratorWorkingWords(items, { step: live.step, blocked, writing: tail?.kind === "message" && tail.role === "assistant" }) : undefined;
+		const working = liveTurn && !answersNext ? orchestratorWorkingWords(items, { step: live.step, blocked, writing: tail?.kind === "message" && tail.role === "assistant" }) : undefined;
 		return <OrchestratorTurnContext.Provider value>
 			<View style={roomStyle}>
 				{renderRows(said)}
