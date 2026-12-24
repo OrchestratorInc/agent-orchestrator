@@ -565,6 +565,8 @@ export function useIndependentSideChats(
 	composerOptions: SideComposerOptions = NO_COMPOSER_OPTIONS,
 	/** What the main chat runs on now, a pick no turn has used included: a new side chat starts on it. */
 	mainSettings?: { model?: string; reasoningEffort?: string },
+	/** Whether the panel is on screen; the chat keeps it mounted behind a closed sidebar or another tab. */
+	panelShown = true,
 ) {
 	const { t } = useTranslation();
 	const translateDraft = useChatDraftTranslation();
@@ -583,6 +585,8 @@ export function useIndependentSideChats(
 	const [loadedFor, setLoadedFor] = useState<string>();
 	const [activeId, setActiveId] = useState<string>();
 	const [visible, setVisible] = useState(false);
+	const panelShownRef = useRef(panelShown);
+	panelShownRef.current = panelShown;
 	const [liveSnapshot, setSnapshot] = useState<Snapshot>();
 	const liveSnapshotRef = useRef(liveSnapshot);
 	liveSnapshotRef.current = liveSnapshot;
@@ -751,6 +755,8 @@ export function useIndependentSideChats(
 	const closePlaceholders = useRef(new Set<string>());
 	const queuedCloseSummary = useRef(new Map<string, SideCloseState>());
 	const inventoryKnown = useRef(false);
+	/** When the list last loaded; 0 when it has not, or its newest read failed. */
+	const listLoadedAt = useRef(0);
 	const closeWaiters = useRef(new Map<string, { sideId: string; expectedVersion: number; current: () => boolean; resolve: (state: SideCloseState) => void }>());
 	const loadingOlderRef = useRef(false);
 	const olderGeneration = useRef(0);
@@ -879,6 +885,7 @@ export function useIndependentSideChats(
 		projectClose(emptyCloseProjection(sessionId));
 		queuedCloseSummary.current.clear();
 		inventoryKnown.current = false;
+		listLoadedAt.current = 0;
 		retainedSnapshots.current.clear();
 		localCreates.current.clear();
 		closePlaceholders.current.clear();
@@ -986,9 +993,11 @@ export function useIndependentSideChats(
 			const { data, error: requestError } = await backend.list(sessionId);
 			if (!current()) return;
 			appliedListRequest.current = request;
+			listLoadedAt.current = 0;
 			if (requestError) { if (reportErrors) setListError(apiErrorMessage(requestError)); return; }
 			if (!Array.isArray(data?.sides)) { if (reportErrors) setListError("Could not load side chats."); return; }
 			inventoryKnown.current = true;
+			listLoadedAt.current = Date.now();
 			setListError(undefined);
 			const nextSides = data.sides.filter(side => !closedSidesRef.current.has(side.id)).map((side) => {
 				const label = renamedTitle(sideChatRenameKey(sessionId, side.id), readStartedAt);
@@ -1006,7 +1015,7 @@ export function useIndependentSideChats(
 			if (!sameSides(sidesRef.current, nextSides)) setSides(nextSides);
 			setLoadedFor(sessionId);
 		} catch (cause) {
-			if (current()) { appliedListRequest.current = request; if (reportErrors) setListError(apiErrorMessage(cause)); }
+			if (current()) { appliedListRequest.current = request; listLoadedAt.current = 0; if (reportErrors) setListError(apiErrorMessage(cause)); }
 		}
 	}, [sessionId, enabled, setSides, creationScope, backend]);
 
@@ -1044,6 +1053,8 @@ export function useIndependentSideChats(
 		const poll = () => {
 			if (typeof document !== "undefined" && document.hidden) return;
 			void refreshCloseState();
+			const quiet = !panelShownRef.current && !sidesRef.current.some((side) => side.hasWork);
+			if (quiet && Date.now() - listLoadedAt.current < (backend.quietListPollMs ?? 0)) return;
 			void refreshList();
 		};
 		const onVisibilityChange = () => {
