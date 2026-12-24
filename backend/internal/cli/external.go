@@ -46,7 +46,7 @@ func runExternalCommand(path string, args []string) error {
 		}
 		return nil
 	}
-	cmd := exec.Command(path, args...) // #nosec G702 -- runs the ao-<name> the caller typed, found on PATH only
+	cmd := exec.Command(path, args...) //nolint:forbidigo,gosec // runs the ao-<name> the caller typed, found on PATH only, on this console
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	signal.Ignore(os.Interrupt)
 	if err := cmd.Start(); err != nil {
