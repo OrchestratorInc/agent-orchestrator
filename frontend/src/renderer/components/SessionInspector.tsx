@@ -1199,7 +1199,7 @@ export const SessionInspector = memo(function SessionInspector({
 					) : undefined,
 	};
 	for (const docked of dockedViews) {
-		const dockedSession = sessionTabId(docked) !== undefined ? sessionTabFor(docked) : undefined;
+		const dockedSession = sessionTabId(docked) !== undefined ? sessionTabFor(docked as InspectorView) : undefined;
 		if (dockedSession) panelNodes[docked] = renderSessionTab(dockedSession);
 	}
 	// A docked panel in front with nothing to show (its chat closed, so no
