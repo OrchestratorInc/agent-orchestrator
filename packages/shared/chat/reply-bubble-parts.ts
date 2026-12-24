@@ -102,16 +102,22 @@ export function commandLines(block: string): string[] {
 
 /**
  * What running a shell block's body runs: the body as it was written, or, when
- * it is written with `$` prompts, its commands without them. Empty when a
- * prompted block also has lines that may be output, or that can't be told apart.
+ * it is written with `$` prompts, its commands without them. Empty when a block
+ * with a prompt also has lines without one, which may be output, or that can't be told apart.
  */
 export function commandToRun(body: string): string {
 	const lines = body.split("\n");
 	const aside = (line: string) => line.trim() === "" || line.trimStart().startsWith("#");
-	if (!PROMPT.test(lines.find((line) => !aside(line)) ?? "")) return body;
 	const commands: string[] = [];
 	const open: string[] = [];
 	let last: LineEnd = "done";
+	if (!PROMPT.test(lines.find((line) => !aside(line)) ?? "")) {
+		for (const line of lines) {
+			if (PROMPT.test(line) && (last === "unsure" || open.length === 0)) return "";
+			if (last !== "unsure") last = lineEnd(line, open);
+		}
+		return body;
+	}
 	for (const line of lines) {
 		const prompted = PROMPT.test(line);
 		if (last === "done" ? !prompted && !aside(line) : last === "unsure" ? !aside(line) : CONTINUATION_PROMPT.test(line) || (prompted && open.length === 0)) return "";

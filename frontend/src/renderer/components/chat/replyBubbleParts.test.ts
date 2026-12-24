@@ -107,6 +107,9 @@ describe("replyBubbleParts", () => {
 		["not at all when a comment after a substitution precedes output", "$ printf 'echo a' \"$(printf '\"')\" # \\\necho a", ""],
 		["not at all when a comment after an escaped dollar precedes output", "$ printf 'echo a' \\$'foo\\' # \\\necho a", ""],
 		["not at all when a terminal's continuation prompt would write a file", "$ echo a \\\n> b", ""],
+		["not at all when a prompt comes after a line without one", "cd app\n$ npm test", ""],
+		["not at all when output follows a prompt after a line without one", "cd app\n$ npm test\n> vitest", ""],
+		["not at all when a prompt comes after what can't be told apart", "echo `date`\n$ npm test", ""],
 	])("runs a shell block %s", (_name, body, command) => {
 		expect(commandToRun(body)).toBe(command);
 	});
