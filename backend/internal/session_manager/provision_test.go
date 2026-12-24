@@ -328,6 +328,7 @@ func TestEffectiveHarnessAndAgentConfig(t *testing.T) {
 	if got.Model != "worker" || got.Effort != "high" || got.Mode != "high" || got.Permissions != domain.PermissionModeAuto {
 		t.Fatalf("merged worker config = %#v, want model=worker mode=high permissions=auto", got)
 	}
+
 	// Orchestrator has no agent-config override, so the base config is used as-is.
 	if got := effectiveAgentConfig(domain.HarnessClaudeCode, domain.KindOrchestrator, cfg); got.Model != "base" {
 		t.Fatalf("orchestrator config = %#v, want base", got)
@@ -1036,6 +1037,117 @@ func TestResolveGrokEffortIsAvailableOnlyInChat(t *testing.T) {
 				t.Fatalf("Chat config = %#v, %v; want effort forwarded to ACP", resolved, err)
 			}
 		})
+	}
+}
+
+func TestResolveGrokTUIInheritedReviewerEffortClearsSilently(t *testing.T) {
+	m := &Manager{}
+	// With an explicit effort override, Grok TUI rejects the unsupported effort.
+	_, err := m.resolveAgentConfig(t.Context(), ports.SpawnConfig{
+		Harness: domain.HarnessGrok, Kind: domain.KindWorker, RequestedMode: domain.SessionModeTUI,
+		AgentConfig: ports.AgentConfig{Model: "grok-4.7", Effort: "high"}, EffortOverride: true,
+	}, domain.ProjectConfig{})
+	if !errors.Is(err, ports.ErrUnsupportedEffort) {
+		t.Fatalf("explicit Grok TUI effort err = %v, want ErrUnsupportedEffort", err)
+	}
+
+	// When reviewer effort is inherited, Grok TUI clears effort silently.
+	resolved, err := m.resolveAgentConfig(t.Context(), ports.SpawnConfig{
+		Harness: domain.HarnessGrok, Kind: domain.KindWorker, RequestedMode: domain.SessionModeTUI,
+		AgentConfig: ports.AgentConfig{Model: "grok-4.7", Effort: "high"}, EffortOverride: false, EffortInherited: true, Review: true,
+	}, domain.ProjectConfig{})
+	if err != nil {
+		t.Fatalf("inherited Grok TUI effort err = %v, want nil", err)
+	}
+	if resolved.Effort != "" {
+		t.Fatalf("inherited Grok TUI effort = %q, want empty", resolved.Effort)
+	}
+
+	// Grok Chat keeps inherited effort from a matching reviewer config.
+	resolved, err = m.resolveAgentConfig(t.Context(), ports.SpawnConfig{
+		Harness: domain.HarnessGrok, Kind: domain.KindWorker, RequestedMode: domain.SessionModeChat,
+		AgentConfig: ports.AgentConfig{Model: "grok-4.7", Effort: "high"}, EffortOverride: false, EffortInherited: true, Review: true,
+	}, domain.ProjectConfig{})
+	if err != nil {
+		t.Fatalf("inherited Grok Chat review effort err = %v, want nil", err)
+	}
+	if resolved.Effort != "high" {
+		t.Fatalf("inherited Grok Chat review effort = %q, want high", resolved.Effort)
+	}
+}
+
+func TestResolveReviewSpawnDefaultsAndInheritedEffort(t *testing.T) {
+	// DefaultModel clears project/worker model so a reviewer uses its own default.
+	project := domain.ProjectConfig{
+		AgentConfig: domain.AgentConfig{Model: "gpt-5.6-sol"},
+		Worker:      domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "gpt-5.6-sol"}},
+	}
+	m := &Manager{
+		logger:          slog.Default(),
+		kiroEffortProbe: func(context.Context) (bool, bool, string) { return false, true, "2.5.0" },
+		modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+			{ID: "claude-sonnet-4-6", IsDefault: true, Efforts: []string{"low", "medium", "high"}},
+		}}},
+	}
+	got, err := m.resolveAgentConfig(t.Context(), ports.SpawnConfig{
+		Harness: domain.HarnessClaudeCode, Kind: domain.KindWorker, Review: true,
+		AgentConfig: ports.AgentConfig{DefaultModel: true},
+	}, project)
+	if err != nil {
+		t.Fatalf("claude review defaultModel err = %v", err)
+	}
+	if got.Model != "" || !got.DefaultModel {
+		t.Fatalf("claude review config = %+v, want empty Model with DefaultModel=true", got)
+	}
+
+	// Kiro with inherited effort on an older CLI clears effort instead of failing.
+	got, err = m.resolveAgentConfig(t.Context(), ports.SpawnConfig{
+		Harness: domain.HarnessKiro, Kind: domain.KindWorker, Review: true,
+		AgentConfig: ports.AgentConfig{DefaultModel: true, Effort: "high"}, EffortInherited: true,
+	}, project)
+	if err != nil {
+		t.Fatalf("kiro inherited effort on old CLI err = %v, want nil", err)
+	}
+	if got.Effort != "" {
+		t.Fatalf("kiro inherited effort = %q, want empty", got.Effort)
+	}
+
+	// Catalog-validated harness clears unsupported inherited effort instead of failing.
+	got, err = m.resolveAgentConfig(t.Context(), ports.SpawnConfig{
+		Harness: domain.HarnessClaudeCode, Kind: domain.KindWorker, Review: true,
+		AgentConfig: ports.AgentConfig{Model: "claude-sonnet-4-6", Effort: "bogus"}, EffortInherited: true,
+	}, project)
+	if err != nil {
+		t.Fatalf("claude inherited unsupported effort err = %v, want nil", err)
+	}
+	if got.Effort != "" {
+		t.Fatalf("claude inherited unsupported effort = %q, want empty", got.Effort)
+	}
+
+	// Fixed daemon review permission modes are unattended-safe and never bypass.
+	for harness, want := range map[domain.AgentHarness]ports.PermissionMode{
+		domain.HarnessClaudeCode:            ports.PermissionModeAuto,
+		domain.HarnessCodex:                 ports.PermissionModeAuto,
+		domain.HarnessOpenCode:              ports.PermissionModeAuto,
+		domain.HarnessCursor:                ports.PermissionModeDefault,
+		domain.HarnessCopilot:               ports.PermissionModeDefault,
+		domain.HarnessKilocode:              ports.PermissionModeDefault,
+		domain.HarnessKiro:                  ports.PermissionModeDefault,
+		domain.HarnessAutohand:              ports.PermissionModeDefault,
+		domain.HarnessCline:                 ports.PermissionModeDefault,
+		domain.HarnessAider:                 ports.PermissionModeDefault,
+		domain.HarnessMastraCode:            ports.PermissionModeDefault,
+		domain.HarnessGoose:                 ports.PermissionModeDefault,
+		domain.HarnessContinue:              ports.PermissionModeDefault,
+		domain.HarnessVibe:                  ports.PermissionModeDefault,
+		domain.HarnessMiMoCode:              ports.PermissionModeDefault,
+		domain.HarnessStakpak:               ports.PermissionModeDefault,
+		domain.AgentHarness("future-agent"): ports.PermissionModeDefault,
+		domain.HarnessOpenCodeV2:            ports.PermissionModeAcceptEdits,
+	} {
+		if got := reviewPermissionMode(harness); got != want {
+			t.Errorf("reviewPermissionMode(%s) = %q, want %q", harness, got, want)
+		}
 	}
 }
 
