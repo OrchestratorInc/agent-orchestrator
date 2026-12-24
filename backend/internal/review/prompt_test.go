@@ -32,7 +32,7 @@ func TestReviewTextsIncludesMultiPRQueue(t *testing.T) {
 		"* 2. https://github.com/o/r/pull/2 (head commit sha2, run run-2)",
 		"For each PR, submit your review to Orchestrator with one command",
 		"skip it without retrying and continue with the next queued PR",
-		"ao review submit --session mer-1 --run <run-id> --verdict <approved|changes_requested> --body - --comment-path <file> --comment-line <n> --comment-body '<finding>' <<'AO_REVIEW_EOF'\n<your full review markdown>\nAO_REVIEW_EOF\n",
+		"ao review submit --session mer-1 --run <run-id> --verdict <approved|changes_requested> --body - --comment-path '<file>' --comment-line <n> --comment-body '<finding>' <<'AO_REVIEW_EOF'\n<your full review markdown>\nAO_REVIEW_EOF\n",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt missing %q:\n%s", want, prompt)
