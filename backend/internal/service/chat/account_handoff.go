@@ -475,7 +475,7 @@ func (c *Controller) retryAccountHandoffTurn(ctx context.Context, turnID string)
 	if err := actionableUsageLimitTurn(ctx, c.store, source); err != nil {
 		return domain.ConversationTurn{}, err
 	}
-	return c.retryTurnLocked(ctx, turnID, false)
+	return c.retryTurnLocked(ctx, turnID, false, LimitResolvedSwitchedLogin)
 }
 
 func (s *Service) stayOnAccount(ctx context.Context, h *accountHandoff, source domain.ConversationTurn, detail string) (bool, error) {
@@ -489,6 +489,11 @@ func (s *Service) stayOnAccount(ctx context.Context, h *accountHandoff, source d
 func (s *Service) armUsageLimitFallback(ctx context.Context, source domain.ConversationTurn) error {
 	if source.UsageLimit == nil || source.UsageLimit.AutoResume {
 		return nil
+	}
+	if source.UsageLimit.ResetsAt == nil {
+		if err := s.resolveTurnUsageLimitReset(ctx, source); err != nil && !permanentUsageLimitResumeError(err) {
+			return err
+		}
 	}
 	if err := s.SetTurnAutoResume(ctx, source.HandledBySessionID, source.ID, true); err != nil && !permanentUsageLimitResumeError(err) {
 		return err

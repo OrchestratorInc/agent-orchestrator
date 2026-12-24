@@ -1,4 +1,3 @@
-import { Host } from "@expo/ui";
 import { Button, HStack, Label, Menu, Picker, RNHostView, Section, Spacer, Text, Toggle } from "@expo/ui/swift-ui";
 import { accessibilityIdentifier, disabled as disabledModifier, pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
 import { useState } from "react";
@@ -15,6 +14,7 @@ import { useThemeState } from "../ThemeProvider";
 import { space, touchTarget } from "../tokens";
 import type { ChatTurnSettingsControlProps } from "./ChatTurnSettingsControl.types";
 import { splitModelChoices, turnSettingsParts, turnSettingsRows, turnSettingTopic, turnSettingWrite, type TurnSettingRow } from "./turnSettingsModel";
+import { InlineHost } from "../native-host";
 
 const topicSymbols: Partial<Record<NonNullable<ReturnType<typeof turnSettingTopic>>, IOSSymbol>> = {
 	fast: "bolt",
@@ -64,7 +64,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 		: <ModelCapsuleLabel mark={snapshot.harness ? <HarnessImage harness={snapshot.harness} /> : null} title={parts.model || "Model"} />;
 	const capsuleModifiers = useTriggerModifiers({ label: pending ? `Next message switches to ${otherAgents?.agents.find((agent) => agent.id === pending.harness)?.label ?? pending.harness}, ${pending.modelLabel}` : parts.model ? `Model, ${parts.model}` : "Model", id: "chat-model", disabled: off });
 	return (
-		<Host style={styles.host} ignoreSafeArea="all" colorScheme={scheme}>
+		<InlineHost style={styles.host} colorScheme={scheme}>
 			{/* Who runs the turn and its effort at the row's start beside attach,
 			    approvals at its end beside the round button; the space between
 			    them gives way first. */}
@@ -89,13 +89,13 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 						label={capsuleLabel}
 						modifiers={capsuleModifiers}
 					>
-						{modelChoices.latest.map((choice) => <Choice key={choice.value} label={choice.label} selected={!pending && choice.selected} onChoose={() => chooseCurrent(modelRow!, choice)} />)}
+						{modelChoices.latest.map((choice) => <Choice key={choice.value} label={choice.label} unavailableReason={choice.unavailableReason} selected={!pending && choice.selected} onChoose={() => chooseCurrent(modelRow!, choice)} />)}
 						{/* Older versions one level down, as on Android: the newest of
 						    each family is what most turns want. */}
 						{modelChoices.older.length ? (
 							<Section>
 								<Menu label="Older models" systemImage="clock.arrow.circlepath">
-									{modelChoices.older.map((choice) => <Choice key={choice.value} label={choice.label} selected={!pending && choice.selected} onChoose={() => chooseCurrent(modelRow!, choice)} />)}
+									{modelChoices.older.map((choice) => <Choice key={choice.value} label={choice.label} unavailableReason={choice.unavailableReason} selected={!pending && choice.selected} onChoose={() => chooseCurrent(modelRow!, choice)} />)}
 								</Menu>
 							</Section>
 						) : null}
@@ -105,10 +105,10 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 							<Section title="Other agents">
 								{otherAgents.agents.map((agent) => {
 									const list = otherAgents.models[agent.id];
-									const choice = (model: { id: string; label: string }) => (
+									const choice = (model: { id: string; label: string; unavailableReason?: string }) => (
 										<Choice
 											key={model.id}
-											label={model.label}
+											label={model.label} unavailableReason={model.unavailableReason}
 											selected={pending?.harness === agent.id && (pending.model ?? AUTOMATIC_MODEL) === model.id}
 											// Another model of the agent already picked keeps what was
 											// turned on for it (see repickedSwitch).
@@ -155,7 +155,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 					</RNHostView>
 				) : null}
 			</HStack>
-		</Host>
+		</InlineHost>
 	);
 }
 

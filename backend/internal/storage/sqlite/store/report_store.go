@@ -28,6 +28,7 @@ func (s *Store) CreateReport(ctx context.Context, rec domain.ReportRecord) (doma
 			SettlementDeadline: nullTime(rec.SettlementDeadline), RepeatCount: rec.RepeatCount,
 			TargetSessionID: string(rec.TargetSessionID),
 			DeliveryState:   string(rec.DeliveryState),
+			FollowUpID:      rec.FollowUpID,
 		})
 		if err != nil {
 			return err
@@ -396,7 +397,225 @@ func reportFromGen(r gen.Report) domain.ReportRecord {
 		AcknowledgedAt: timeFromNull(r.AcknowledgedAt), LastError: r.LastError,
 		DeliveryBatchID: r.DeliveryBatchID, TargetSessionID: domain.SessionID(r.TargetSessionID),
 		DeliveredTurnID: r.DeliveredTurnID,
+		FilterDecision:  domain.ReportFilterDecision(r.FilterDecision.String), FilterReason: r.FilterReason.String,
+		FollowUpID: r.FollowUpID, WakeKey: r.WakeKey.String,
 	}
+}
+
+// ListPendingReportsBySession returns a worker's undelivered reports in creation order.
+func (s *Store) ListPendingReportsBySession(ctx context.Context, id domain.SessionID) ([]domain.ReportRecord, error) {
+	rows, err := s.qr.ListPendingReportsBySession(ctx, string(id))
+	if err != nil {
+		return nil, errors.Errorf("list pending reports of %s: %w", id, err)
+	}
+	return s.reportsWithOutputs(ctx, rows)
+}
+
+// GetLatestReportBySession returns a worker's newest report.
+func (s *Store) GetLatestReportBySession(ctx context.Context, id domain.SessionID) (domain.ReportRecord, bool, error) {
+	row, err := s.qr.GetLatestReportBySession(ctx, string(id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ReportRecord{}, false, nil
+	}
+	if err != nil {
+		return domain.ReportRecord{}, false, errors.Errorf("latest report of %s: %w", id, err)
+	}
+	return reportFromGen(row), true, nil
+}
+
+// SetReportFilterDecision records the wake filter's decision on a pending report.
+func (s *Store) SetReportFilterDecision(ctx context.Context, id string, decision domain.ReportFilterDecision, reason string, availableAt time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.SetReportFilterDecision(ctx, gen.SetReportFilterDecisionParams{
+		FilterDecision: nullString(string(decision)), FilterReason: nullString(reason), AvailableAt: availableAt.UTC(), ID: id,
+	})
+	if err != nil {
+		return false, errors.Errorf("set filter decision of report %s: %w", id, err)
+	}
+	return n > 0, nil
+}
+
+// RetireFilteredReport marks a pending report handled without delivering it.
+func (s *Store) RetireFilteredReport(ctx context.Context, id string, decision domain.ReportFilterDecision, reason string, at time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.RetireFilteredReport(ctx, retireParams(id, decision, reason, at))
+	if err != nil {
+		return false, errors.Errorf("retire report %s: %w", id, err)
+	}
+	return n > 0, nil
+}
+
+// AbsorbRepeatReport counts repeat in kept's repeat_count and retires repeat; false when kept is no longer pending.
+func (s *Store) AbsorbRepeatReport(ctx context.Context, kept, repeat domain.ReportRecord, reason string, at time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	absorbed := false
+	err := s.inTx(ctx, "absorb repeat report", func(q *gen.Queries) error {
+		n, err := q.AddReportRepeats(ctx, gen.AddReportRepeatsParams{Repeats: repeat.RepeatCount, ID: kept.ID})
+		if err != nil || n == 0 {
+			return err
+		}
+		n, err = q.RetireFilteredReport(ctx, retireParams(repeat.ID, domain.ReportFilterHold, reason, at))
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return errRepeatNotPending
+		}
+		absorbed = true
+		return nil
+	})
+	if errors.Is(err, errRepeatNotPending) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Errorf("absorb report %s into %s: %w", repeat.ID, kept.ID, err)
+	}
+	return absorbed, nil
+}
+
+var errRepeatNotPending = errors.New("repeat report is no longer pending")
+
+// RecentDeliveredReport returns a worker's newest report in state delivered to the orchestrator at or after since.
+func (s *Store) RecentDeliveredReport(ctx context.Context, id domain.SessionID, state domain.ReportState, since time.Time) (domain.ReportRecord, bool, error) {
+	row, err := s.qr.GetRecentDeliveredReportBySessionState(ctx, gen.GetRecentDeliveredReportBySessionStateParams{
+		SessionID: string(id), State: string(state), Since: nullTime(since.UTC()),
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ReportRecord{}, false, nil
+	}
+	if err != nil {
+		return domain.ReportRecord{}, false, errors.Errorf("recent delivered %s report of %s: %w", state, id, err)
+	}
+	return reportFromGen(row), true, nil
+}
+
+// HoldRepeatReport makes report ride along with repeats more counted on it and retires the held repeats it replaces.
+func (s *Store) HoldRepeatReport(ctx context.Context, report domain.ReportRecord, repeats int64, replaced []string, reason string, availableAt, at time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	held := false
+	err := s.inTx(ctx, "hold repeat report", func(q *gen.Queries) error {
+		n, err := q.SetReportFilterDecision(ctx, gen.SetReportFilterDecisionParams{
+			FilterDecision: nullString(string(domain.ReportFilterRideAlong)), FilterReason: nullString(reason), AvailableAt: availableAt.UTC(), ID: report.ID,
+		})
+		if err != nil || n == 0 {
+			return err
+		}
+		if repeats > 0 {
+			if _, err := q.AddReportRepeats(ctx, gen.AddReportRepeatsParams{Repeats: repeats, ID: report.ID}); err != nil {
+				return err
+			}
+		}
+		for _, id := range replaced {
+			if _, err := q.RetireFilteredReport(ctx, retireParams(id, domain.ReportFilterHold, "superseded by "+report.ID, at)); err != nil {
+				return err
+			}
+		}
+		held = true
+		return nil
+	})
+	if err != nil {
+		return false, errors.Errorf("hold repeat report %s: %w", report.ID, err)
+	}
+	return held, nil
+}
+
+// FireReportWatches closes event watches for a report and wakes it now, together.
+func (s *Store) FireReportWatches(ctx context.Context, reportID string, followUpIDs []string, reason string, at time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	fired := false
+	err := s.inTx(ctx, "fire report watches", func(q *gen.Queries) error {
+		n, err := q.SetReportFilterDecision(ctx, gen.SetReportFilterDecisionParams{
+			FilterDecision: nullString(string(domain.ReportFilterWake)), FilterReason: nullString(reason), AvailableAt: at.UTC(), ID: reportID,
+		})
+		if err != nil || n == 0 {
+			return err
+		}
+		for _, id := range followUpIDs {
+			if _, err := q.CloseOrchestratorFollowUp(ctx, gen.CloseOrchestratorFollowUpParams{
+				Status: string(domain.FollowUpFired), ClosedAt: nullTime(at.UTC()), FiredReportID: reportID, ID: id,
+			}); err != nil {
+				return err
+			}
+		}
+		fired = true
+		return nil
+	})
+	if err != nil {
+		return false, errors.Errorf("fire watches for report %s: %w", reportID, err)
+	}
+	return fired, nil
+}
+
+// ListRideAlongReportsCreatedBefore returns pending ride-along reports created at or before cutoff that are not held for a pause, with only ID and ProjectID set.
+func (s *Store) ListRideAlongReportsCreatedBefore(ctx context.Context, cutoff time.Time) ([]domain.ReportRecord, error) {
+	rows, err := s.qr.ListRideAlongReportsCreatedBefore(ctx, gen.ListRideAlongReportsCreatedBeforeParams{
+		Cutoff: cutoff.UTC(), HeldReason: nullString(domain.ReportHeldPaused),
+	})
+	if err != nil {
+		return nil, errors.Errorf("list ride-along reports: %w", err)
+	}
+	out := make([]domain.ReportRecord, len(rows))
+	for i, row := range rows {
+		out[i] = domain.ReportRecord{ID: row.ID, ProjectID: domain.ProjectID(row.ProjectID)}
+	}
+	return out, nil
+}
+
+// HoldPendingProjectReports holds a project's pending orchestrator reports for a pause and puts them in one batch.
+func (s *Store) HoldPendingProjectReports(ctx context.Context, projectID domain.ProjectID) (int, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.HoldPendingProjectReports(ctx, gen.HoldPendingProjectReportsParams{
+		FilterReason: nullString(domain.ReportHeldPaused), CooldownPattern: nullString(domain.ReportStuckCooldownPrefix + "%"),
+		AvailableAt: domain.ReportHeldUntil, ProjectID: string(projectID),
+	})
+	if err != nil {
+		return 0, errors.Errorf("hold reports of project %s: %w", projectID, err)
+	}
+	return int(n), nil
+}
+
+// ListHeldReports returns pending reports held for a pause, by project.
+func (s *Store) ListHeldReports(ctx context.Context) ([]domain.ReportRecord, error) {
+	rows, err := s.qr.ListHeldReports(ctx, nullString(domain.ReportHeldPaused))
+	if err != nil {
+		return nil, errors.Errorf("list held reports: %w", err)
+	}
+	return s.reportsWithOutputs(ctx, rows)
+}
+
+// ListReportIDsByProjectSince returns the ids of a project's reports created after since.
+func (s *Store) ListReportIDsByProjectSince(ctx context.Context, projectID domain.ProjectID, since time.Time) ([]string, error) {
+	ids, err := s.qr.ListReportIDsByProjectSince(ctx, gen.ListReportIDsByProjectSinceParams{ProjectID: string(projectID), CreatedAt: since.UTC()})
+	if err != nil {
+		return nil, errors.Errorf("list reports of project %s: %w", projectID, err)
+	}
+	return ids, nil
+}
+
+// ListWaitingDoneReports returns pending done reports the wake filter set to ride along.
+func (s *Store) ListWaitingDoneReports(ctx context.Context) ([]domain.ReportRecord, error) {
+	rows, err := s.qr.ListWaitingDoneReports(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list waiting done reports: %w", err)
+	}
+	return s.reportsWithOutputs(ctx, rows)
+}
+
+func retireParams(id string, decision domain.ReportFilterDecision, reason string, at time.Time) gen.RetireFilteredReportParams {
+	return gen.RetireFilteredReportParams{
+		ClaimToken: "filter:" + id, RetiredAt: nullTime(at.UTC()),
+		FilterDecision: nullString(string(decision)), FilterReason: nullString(reason), ID: id,
+	}
+}
+
+func nullString(v string) sql.NullString {
+	return sql.NullString{String: v, Valid: v != ""}
 }
 
 // AbandonSubagentReports drops what subagents had for a session that was stopped or has ended.

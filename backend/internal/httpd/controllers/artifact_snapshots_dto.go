@@ -21,7 +21,7 @@ type ArtifactSnapshotFile struct {
 // ArtifactSnapshotSkip is a file the page uses that was left out.
 type ArtifactSnapshotSkip struct {
 	Reference string `json:"reference" description:"The reference as the page writes it."`
-	Reason    string `json:"reason" enum:"outside,unservable,missing,limit,svg_use,video" description:"Why it was left out."`
+	Reason    string `json:"reason" enum:"outside,unservable,missing,limit,svg_use,video,script_path" description:"Why it was left out."`
 }
 
 // ArtifactSnapshotPart is one part's upload state.

@@ -164,12 +164,9 @@ func TestAssetArchMapping(t *testing.T) {
 func TestAssetName_PerOS(t *testing.T) {
 	got, err := assetName()
 	if err != nil {
-		// On unsupported arch (e.g. arm64 win/linux) an error is expected; the
-		// per-OS expectation below only applies on amd64/arm64 darwin.
-		if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
-			if runtime.GOARCH != "amd64" {
-				return // unsupported-arch error is correct
-			}
+		// Linux publishes only an amd64 desktop app; other arches must error.
+		if runtime.GOOS == "linux" && runtime.GOARCH != "amd64" {
+			return
 		}
 		t.Fatalf("assetName() unexpected error: %v", err)
 	}
@@ -179,8 +176,12 @@ func TestAssetName_PerOS(t *testing.T) {
 			t.Fatalf("darwin assetName = %q", got)
 		}
 	case "windows":
-		if got != "agent-orchestrator-win32-x64.exe" {
-			t.Fatalf("windows assetName = %q, want agent-orchestrator-win32-x64.exe", got)
+		want := "agent-orchestrator-win32-x64.exe"
+		if runtime.GOARCH == "arm64" {
+			want = "agent-orchestrator-win32-arm64.exe"
+		}
+		if got != want {
+			t.Fatalf("windows assetName = %q, want %q", got, want)
 		}
 	case "linux":
 		if got != "agent-orchestrator-linux-x64.AppImage" {

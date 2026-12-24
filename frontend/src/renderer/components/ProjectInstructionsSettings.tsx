@@ -39,9 +39,11 @@ function draftsEqual(a: InstructionsDraft, b: InstructionsDraft): boolean {
  * A local project's standing instructions: text added to every worker's prompt
  * (agentRules) and to the orchestrator's prompt (orchestratorRules).
  */
-export function ProjectInstructionsSettings({ projectId, onSaveState }: {
+export function ProjectInstructionsSettings({ projectId, onSaveState, asOrchestrator = false }: {
 	projectId: string;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
+	/** Orchestrator V2: loading and errors name the orchestrator. */
+	asOrchestrator?: boolean;
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -50,19 +52,19 @@ export function ProjectInstructionsSettings({ projectId, onSaveState }: {
 		queryFn: async () => {
 			const { data, error } = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
 			if (error) throw apiErrorException(error);
-			if (data?.status !== "ok") throw new AoError("PROJECT_INSTRUCTIONS_UNAVAILABLE", t("settings.project.degraded"));
+			if (data?.status !== "ok") throw new AoError("PROJECT_INSTRUCTIONS_UNAVAILABLE", t(asOrchestrator ? "settings.orchestrator.degraded" : "settings.project.degraded"));
 			return data.project as Project;
 		},
 	});
-	if (query.isLoading && !query.data) return <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.project.loading")}</p>;
+	if (query.isLoading && !query.data) return <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t(asOrchestrator ? "settings.orchestrator.loading" : "settings.project.loading")}</p>;
 	if (!query.data) {
 		return <div className="flex flex-col items-start gap-3 px-(--settings-row-inset)">
-			<p role="alert" className="text-sm text-error">{query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")}</p>
+			<p role="alert" className="text-sm text-error">{query.error instanceof Error ? query.error.message : t(asOrchestrator ? "settings.orchestrator.loadFailed" : "settings.project.loadFailed")}</p>
 			<Button type="button" variant="quiet" size="sm" onClick={() => void query.refetch()}>{t("settings.project.retry")}</Button>
 		</div>;
 	}
 	const project = query.data;
-	const refreshError = query.isError ? (query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")) : undefined;
+	const refreshError = query.isError ? (query.error instanceof Error ? query.error.message : t(asOrchestrator ? "settings.orchestrator.loadFailed" : "settings.project.loadFailed")) : undefined;
 	const save = async (values: InstructionsDraft, baseline: InstructionsDraft) => {
 		const normalized = normalizeDraft(values);
 		const normalizedBaseline = normalizeDraft(baseline);
@@ -108,11 +110,13 @@ export function ProjectInstructionsSettings({ projectId, onSaveState }: {
 }
 
 function Field({ label, htmlFor, hint, children }: { label: string; htmlFor: string; hint?: ReactNode; children: ReactNode }) {
-	return <div className="space-y-2">
-		<label className="block text-sm font-medium text-settings-label" htmlFor={htmlFor}>{label}</label>
-		{children}
-		{hint ? <div className="text-pretty text-xs leading-4 text-settings-muted">{hint}</div> : null}
-	</div>;
+	return <section className="flex flex-col gap-(--size-settings-section-inner-gap)">
+		<div className="flex flex-col gap-1 px-(--settings-row-inset)">
+			<label className="text-sm font-medium leading-5 text-foreground" htmlFor={htmlFor}>{label}</label>
+			{hint ? <div className="text-pretty text-control leading-4 text-settings-muted">{hint}</div> : null}
+		</div>
+		<div className="settings-grouped-rows"><div className="settings-content-row">{children}</div></div>
+	</section>;
 }
 
 function InstructionsEditor({ initial, persist, refreshError, onRetryRefresh, onSaveState, onSaved }: {
@@ -176,7 +180,7 @@ function InstructionsEditor({ initial, persist, refreshError, onRetryRefresh, on
 		mutation.mutate({ values: draft, baseline: saved });
 	};
 
-	return <form id="project-settings-form" className="flex min-h-full shrink-0 flex-col gap-6" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+	return <form id="project-settings-form" className="flex min-h-full shrink-0 flex-col gap-(--size-settings-section-gap)" onSubmit={(event) => { event.preventDefault(); submit(); }}>
 		{refreshError ? (
 			<div className="flex items-center justify-between gap-3 rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-xs text-error" role="alert">
 				<span>{refreshError}</span>

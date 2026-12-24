@@ -291,16 +291,26 @@ function activity(kind: ConversationActivity["activityKind"], sequence: number, 
 }
 
 describe("activity run summary", () => {
-	it("labels consecutive AO actions as actions", () => {
-		const renamed = { ...activity("ao_action", 1), summary: "Renamed a session" };
-		const switched = { ...activity("ao_action", 2), summary: "Switched agent" };
-		expect(summarizeActivities([renamed, switched])).toBe("Performed 2 actions");
+	const command = (sequence: number, text: string): ConversationActivity => ({ ...activity("command", sequence), summary: text, detail: { command: text } });
+	const action = (sequence: number, name: string): ConversationActivity => ({ ...activity("ao_action", sequence), summary: name, detail: { action: name } });
+
+	it("names Orchestrator's own actions as the desktop does", () => {
+		expect(summarizeActivities([action(1, "session.renamed"), action(2, "session.agent_switched")])).toBe("Renamed a session · Switched the agent");
+		expect(summarizeActivities([action(1, "session.spawned"), action(2, "session.spawned")])).toBe("Spawned 2 agents");
+		expect(summarizeActivities([action(1, "future.thing"), action(2, "future.thing")])).toBe("Performed 2 actions");
 	});
 
-	it("counts AO actions separately from commands", () => {
-		const command = { ...activity("command", 1), summary: "npm test" };
-		const renamed = { ...activity("ao_action", 2), summary: "Renamed a session" };
-		expect(summarizeActivities([command, renamed])).toBe("Ran 1 command, 1 action");
+	it("counts tool calls apart from actions", () => {
+		expect(summarizeActivities([command(1, "npm test"), action(2, "session.renamed")])).toBe("Ran 1 tool call · Renamed a session");
+	});
+
+	it("says what a run that only looked around looked at", () => {
+		expect(summarizeActivities([command(1, "cat a.ts"), command(2, "rg useTheme lib"), command(3, "sed -n 1,20p b.ts")])).toBe("Read 2 files · Searched for 1 pattern");
+	});
+
+	it("counts the files a run changed", () => {
+		const edit: ConversationActivity = { ...activity("file_change", 2), summary: "Edited a.ts", detail: { files: [{ path: "a.ts", status: "modified", additions: 2, deletions: 1 }] } };
+		expect(summarizeActivities([command(1, "cat a.ts"), edit])).toBe("Ran 2 tool calls · 1 file changed");
 	});
 });
 

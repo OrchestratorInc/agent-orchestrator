@@ -1,4 +1,4 @@
-import { LoaderCircle, RefreshCw } from "@/components/app-icons";
+import { RefreshCw } from "@/components/app-icons";
 import { useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { CUSTOM_MODEL_SESSIONS_FEATURE, cleanCustomModelId, customConnectionModels, customModelSuggestions, useCloudHarnessEndpoint } from "../../../hooks/useCloudCustomModels";
@@ -150,9 +150,9 @@ function EndpointModels({ agentId, connection, custom }: {
 				<h3 className="text-xs font-medium leading-4 text-settings-muted">{t("settings.harness.endpoint.method")}</h3>
 				<p className="truncate text-xs leading-4 text-settings-muted">{t("settings.harness.endpoint.active", { host: endpointHost(connection.baseUrl) })}</p>
 			</div>
-			{blocked ? null : <Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="ghost" aria-label={t("settings.cloudCustomModels.refresh")} disabled={Boolean(pending)}
+			{blocked ? null : <Tooltip><TooltipTrigger asChild><Button loading={pending === "refresh"} type="button" size="icon-sm" variant="ghost" aria-label={t("settings.cloudCustomModels.refresh")} disabled={Boolean(pending)}
 				onClick={() => void run("refresh", () => custom.refresh(connection.id), t("settings.harness.models.saveModelsFailed"))}>
-				{pending === "refresh" ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}
+				<RefreshCw aria-hidden="true" />
 			</Button></TooltipTrigger><TooltipContent>{t("settings.cloudCustomModels.refresh")}</TooltipContent></Tooltip>}
 		</div>
 		{problem ? <p role={connection.listStatus === "pending" ? "status" : "alert"} className={cn("text-xs leading-4", connection.listStatus === "pending" ? "text-settings-muted" : "text-error")} data-list-status={connection.listStatus}>
@@ -173,16 +173,14 @@ function EndpointModels({ agentId, connection, custom }: {
 							{isDefault ? <span className="rounded-sm bg-(--color-bg-settings-input) px-1.5 py-0.5 text-caption text-settings-muted">{t("settings.harness.models.default")}</span> : null}
 						</span>
 					</span>
-					{isDefault ? null : <Button type="button" size="xs" variant="ghost" className="shrink-0"
+					{isDefault ? null : <Button loading={pending === model.id} loadingLabel={t("settings.agentAccounts.saving")} type="button" size="xs" variant="ghost" className="shrink-0"
 						aria-label={t("settings.harness.models.makeDefaultFor", { model: label })}
 						disabled={Boolean(pending)} onClick={() => void makeDefault(model.id)}>
-						{pending === model.id ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
 						{t("settings.harness.models.makeDefault")}
 					</Button>}
-					{isDefault ? null : <Button type="button" size="xs" variant="destructive-ghost" className="shrink-0"
+					{isDefault ? null : <Button loading={pending === `remove:${model.id}`} loadingLabel={t("settings.agentAccounts.removing")} type="button" size="xs" variant="destructive-ghost" className="shrink-0"
 						aria-label={t("settings.harness.models.removeModelFor", { model: label })}
 						disabled={Boolean(pending)} onClick={() => void removeModel(model.id)}>
-						{pending === `remove:${model.id}` ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
 						{t("settings.harness.models.removeModel")}
 					</Button>}
 				</li>;
@@ -195,8 +193,7 @@ function EndpointModels({ agentId, connection, custom }: {
 				<Input id={addModelFieldId} className={`${KEY_FIELD_CLASS} min-w-0 flex-1`} value={draft} disabled={Boolean(pending)}
 					autoComplete="off" spellCheck={false} maxLength={200}
 					onChange={(event) => setDraft(cleanCustomModelId(event.target.value))} />
-				<Button type="submit" variant="secondary" disabled={!canAdd}>
-					{pending?.startsWith("add:") ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
+				<Button loading={pending?.startsWith("add:")} loadingLabel={t("issueArtifact.adding")} type="submit" variant="secondary" disabled={!canAdd}>
 					{t("settings.harness.models.addModel")}
 				</Button>
 			</div>

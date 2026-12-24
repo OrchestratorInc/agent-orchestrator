@@ -208,15 +208,20 @@ func (m Manager) Install(ctx context.Context, workspacePath string) error {
 			return errors.Errorf("%s.GetAgentHooks: %w", m.Label, err)
 		}
 		groups = removeManagedPrefixes(groups, m.LegacyCommandPrefixes)
+		hasManagedCommand := false
 		for _, spec := range specs {
 			if spec.Command == "" {
 				continue
 			}
+			hasManagedCommand = true
 			entry := HookEntry{Type: "command", Command: spec.Command, Timeout: m.Timeout}
 			if m.Flat {
 				entry.Type = ""
 			}
 			groups = reconcileHook(groups, entry, spec.Matcher)
+		}
+		if !hasManagedCommand && m.CommandPrefix != "" {
+			groups = removeManaged(groups, m.CommandPrefix)
 		}
 		if err := m.marshalEvent(rawHooks, event, groups); err != nil {
 			return errors.Errorf("%s.GetAgentHooks: %w", m.Label, err)

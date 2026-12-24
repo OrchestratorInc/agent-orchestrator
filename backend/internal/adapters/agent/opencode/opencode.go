@@ -553,9 +553,15 @@ func acpAgentForPermissions(permissions ports.PermissionMode) string {
 // tiers into OpenCode's inline runtime overlay. The user's OPENCODE_CONFIG path
 // remains untouched, preserving its normal global, custom, project, provider,
 // and credential configuration.
+//
+// noFileEdits (a V2 orchestrator) puts edit and bash asks on every AO agent:
+// agent rules outrank every config layer, so every edit and command reaches AO,
+// which allows only edits of the session's artifacts folder and commands an
+// orchestrator may run.
 func PrepareACPConfigContent(
 	existing, systemPrompt string,
 	permissions ports.PermissionMode,
+	noFileEdits bool,
 ) (string, error) {
 	config := map[string]any{}
 	if strings.TrimSpace(existing) != "" {
@@ -582,6 +588,9 @@ func PrepareACPConfigContent(
 		// like OpenCode's --auto, so explicit provider denies stay denied.
 		if mode == ports.PermissionModeBypassPermissions {
 			agent.Permission = "allow"
+		}
+		if noFileEdits {
+			agent.Permission = map[string]string{"edit": "ask", "bash": "ask"}
 		}
 		agents[acpAgentForPermissions(mode)] = agent
 	}
@@ -634,6 +643,38 @@ func ResolveOpenCodeBinary(ctx context.Context) (string, error) {
 	return candidates[0], nil
 }
 
+var (
+	candidatesForTestMu sync.Mutex
+	candidatesForTest   *[]string
+)
+
+// SetBinaryCandidatesForTest makes BinaryCandidates return exactly paths until
+// the returned restore func runs. Tests in other packages use it so their fake
+// opencode is the only candidate: otherwise a real OpenCode on PATH or in a
+// well-known install location can satisfy the version probe, start a real
+// process, and outlive the test (#9601). Production code never calls it.
+func SetBinaryCandidatesForTest(paths ...string) (restore func()) {
+	pinned := append([]string(nil), paths...)
+	candidatesForTestMu.Lock()
+	previous := candidatesForTest
+	candidatesForTest = &pinned
+	candidatesForTestMu.Unlock()
+	return func() {
+		candidatesForTestMu.Lock()
+		candidatesForTest = previous
+		candidatesForTestMu.Unlock()
+	}
+}
+
+func binaryCandidatesOverride() ([]string, bool) {
+	candidatesForTestMu.Lock()
+	defer candidatesForTestMu.Unlock()
+	if candidatesForTest == nil {
+		return nil, false
+	}
+	return append([]string(nil), (*candidatesForTest)...), true
+}
+
 // BinaryCandidates returns every distinct opencode executable in
 // resolution order: the LookPath winner, other PATH entries, then well-known
 // install locations. OpenCode 1 and 2 share an executable name, so a machine can
@@ -641,6 +682,9 @@ func ResolveOpenCodeBinary(ctx context.Context) (string, error) {
 func BinaryCandidates(ctx context.Context) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if override, ok := binaryCandidatesOverride(); ok {
+		return override, nil
 	}
 	var found []string
 	seen := map[string]bool{}

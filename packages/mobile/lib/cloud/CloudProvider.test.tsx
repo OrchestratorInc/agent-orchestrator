@@ -14,6 +14,7 @@ const fixtures = vi.hoisted(() => ({
 	accountChanged: undefined as undefined | ((account: { id: string; email: string } | null, change?: { expired?: true }) => void),
 	accountState: { kind: "signed-in", account: { id: "u1", email: "u@example.com" } } as { kind: string; account?: { id: string; email: string } },
 	signOutOfAccount: undefined as unknown as Fn,
+	permissionGranted: undefined as (() => void) | undefined,
 	savedBoard: null as unknown,
 	saveBoard: undefined as unknown as Fn,
 }));
@@ -35,6 +36,7 @@ vi.mock("../account", () => ({
 }));
 vi.mock("../accountHosts", () => ({ clearAccountHosts: async () => {}, syncAccountHosts: async () => {} }));
 vi.mock("../appStatePoll", () => ({ shouldPoll: () => false }));
+vi.mock("../push", () => ({ onPushPermissionGranted: (listener: () => void) => { fixtures.permissionGranted = listener; return () => {}; } }));
 vi.mock("./drafts", () => ({ forgetCloudDrafts: (...args: unknown[]) => fixtures.forgetDrafts(...args) }));
 vi.mock("./cloudBoard", () => ({
 	loadCloudBoard: async () => fixtures.savedBoard,
@@ -363,6 +365,73 @@ describe("CloudProvider", () => {
 			await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
 			expect(order).toEqual(["registered", "removed"]);
 			expect(done).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	// A permission grant starts a second registration while the connect's is
+	// still on its way: sign-out waits for the one already sent, not only the
+	// newest.
+	it("waits for every registration already sent, not only the newest", async () => {
+		const order: string[] = [];
+		fixtures.register.mockImplementationOnce((_client: unknown, options: { sending?: () => void }) => new Promise((resolve) => {
+			options.sending?.();
+			setTimeout(() => { order.push("first registered"); resolve({ ok: true }); }, 8_000);
+		}));
+		fixtures.register.mockImplementationOnce(() => new Promise((resolve) => {
+			setTimeout(() => resolve({ ok: false }), 1_000);
+		}));
+		fixtures.unregister.mockImplementation(async () => { order.push("removed"); return true; });
+		vi.useFakeTimers();
+		try {
+			await mount();
+			await act(async () => { fixtures.permissionGranted?.(); });
+			expect(fixtures.register).toHaveBeenCalledTimes(2);
+			void latest!.signOut();
+			await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
+			expect(order).toEqual(["first registered", "removed"]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	// A sign-in landing while sign-out waits clears `signingOut`; a registration
+	// started before the sign-out must still see itself cancelled.
+	it("keeps a registration from before sign-out cancelled when a sign-in lands meanwhile", async () => {
+		let cancelled: (() => boolean) | undefined;
+		fixtures.register.mockImplementationOnce((_client: unknown, options: { cancelled: () => boolean }) => {
+			cancelled = options.cancelled;
+			return new Promise(() => {});
+		});
+		vi.useFakeTimers();
+		try {
+			await mount();
+			expect(cancelled?.()).toBe(false);
+			void latest!.signOut();
+			await act(async () => { fixtures.accountChanged?.({ id: "u2", email: "v@example.com" }); await vi.advanceTimersByTimeAsync(0); });
+			expect(cancelled?.()).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	// Removal failed and the account stays signed in: the registration this
+	// sign-out stopped is replaced, not lost until the next launch.
+	it("registers again when sign-out stopped a registration and then couldn't remove the phone", async () => {
+		fixtures.register.mockImplementationOnce((_client: unknown, options: { cancelled: () => boolean }) => new Promise((resolve) => {
+			const poll = setInterval(() => { if (options.cancelled()) { clearInterval(poll); resolve({ ok: false }); } }, 100);
+		}));
+		fixtures.unregister.mockImplementation(async () => false);
+		vi.useFakeTimers();
+		try {
+			await mount();
+			expect(fixtures.register).toHaveBeenCalledTimes(1);
+			let failed = false;
+			void latest!.signOut().catch(() => { failed = true; });
+			await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+			expect(failed).toBe(true);
+			expect(fixtures.register).toHaveBeenCalledTimes(2);
 		} finally {
 			vi.useRealTimers();
 		}

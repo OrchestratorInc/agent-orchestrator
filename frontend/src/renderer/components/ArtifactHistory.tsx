@@ -230,8 +230,7 @@ export function ArtifactVersionPreview({
 					{t("artifacts.history.backToCurrent")}
 				</Button>
 				{onRestore ? (
-					<Button disabled={!createdAt || restoring} onClick={onRestore} size="sm" type="button" variant="primary">
-						{restoring ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" /> : null}
+					<Button loading={restoring} disabled={!createdAt} onClick={onRestore} size="sm" type="button" variant="primary">
 						{t(restoring ? "artifacts.history.restoring" : "artifacts.history.restore")}
 					</Button>
 				) : null}

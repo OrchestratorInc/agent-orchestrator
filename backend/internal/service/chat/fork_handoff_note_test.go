@@ -214,3 +214,32 @@ func TestForkFirstStartKeepsTheSessionsSettings(t *testing.T) {
 		t.Fatalf("conversation settings = %+v, want the session's", got)
 	}
 }
+
+func TestTextForkIgnoresAResetAfterItsSelectedTurn(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	completeTurn(t, h, "selected value heron", "provider-turn-1")
+	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
+		return len(snapshot.Turns) == 1 && snapshot.Turns[0].State == domain.TurnStateCompleted
+	})
+	record, _, err := h.st.GetSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := h.svc.SessionForkSource(ctx, record, "")
+	if err != nil || source.Handoff == nil {
+		t.Fatalf("select fork: %+v, %v", source, err)
+	}
+	h.advance(time.Second)
+	if err := h.st.UpsertActivity(ctx, h.ctrl.ConversationID(), "", domain.ConversationActivity{ID: "later-reset", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Detail: []byte(`{"event":"context_reset"}`)}, h.now()); err != nil {
+		t.Fatal(err)
+	}
+	completeTurn(t, h, "later value ibis", "provider-turn-2")
+	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
+		return len(snapshot.Turns) == 2 && snapshot.Turns[1].State == domain.TurnStateCompleted
+	})
+	note, err := source.Handoff(ctx, ports.ForkTarget{SessionID: "selected-fork"})
+	if err != nil || !strings.Contains(note, "selected value heron") || strings.Contains(note, "later value ibis") {
+		t.Fatalf("fork after reset: %q, %v", note, err)
+	}
+}

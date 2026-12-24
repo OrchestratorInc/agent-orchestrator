@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ConversationItem } from "../../types/conversation";
 import { timeStampedMessageIds } from "./chatTimeStamps";
@@ -13,5 +14,11 @@ describe("timeStampedMessageIds", () => {
 
 	it("never stamps a reply", () => {
 		expect(timeStampedMessageIds([message("a", "assistant", 0)]).size).toBe(0);
+	});
+
+	it("counts a time already shown above the chat, such as an orchestrator's greeting", () => {
+		const greeted = new Date(Date.UTC(2026, 0, 1, 10, 0)).toISOString();
+		expect(timeStampedMessageIds([message("a", "user", 1)], greeted).size).toBe(0);
+		expect([...timeStampedMessageIds([message("a", "user", 20)], greeted)]).toEqual(["a"]);
 	});
 });
