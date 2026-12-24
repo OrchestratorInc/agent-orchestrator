@@ -3,7 +3,7 @@
 [Pax](https://pypi.org/project/pydantic-ai-pax/) (`pydantic-ai-pax`), the
 Pydantic AI terminal coding agent, is integrated into Agent Orchestrator as an
 interactive Terminal UI harness. AO launches the user's own Pax inside the
-session worktree. Source: `src/pydantic_ai_pax/` in
+session worktree. Source: the `pydantic_ai_pax` package in
 [pydantic/pydantic-ai](https://github.com/pydantic/pydantic-ai).
 
 ## Install
