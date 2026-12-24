@@ -1,3 +1,4 @@
+import { BotReplyRow } from "./BotReplyRow";
 import { uiUsage } from "../../lib/ui-usage-telemetry";
 import { AppLink } from "../AppLink";
 import { TurnForkButton } from "../SessionForkControls";
@@ -147,12 +148,12 @@ const activityIcon: Record<ActivityKind, typeof SquareTerminal> = {
 };
 import { cn } from "../../lib/utils";
 import { caretNotation, stripAnsi } from "../../lib/ansi";
-import { getApiBaseUrl } from "../../lib/api-client";
+import { apiErrorMessage, getApiBaseUrl } from "../../lib/api-client";
 import { readArtifactRef, readMediaRef, readRenderRef } from "../../lib/render-frame";
 import { aoToolView, formatMcpToolDisplay, mcpToolArguments, mcpToolName, type AOToolView, type McpIconKind } from "../../lib/mcp-tool";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { useComposerTokenRenderer } from "./sentComposerTokens";
-import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, ReplyArtifactCards, SessionLabelLink, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
+import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, ReplyArtifactCards, SessionLabelLink, TurnArtifactPaths, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
 import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { BotMessageAction, BotMessageActions, BotReactionMarker, BotReplyPreview, ChatBotIdentity, REPLY_PREFIX } from "./BotMessageActions";
@@ -1074,24 +1075,40 @@ export function TurnOutcome({
 	usageLimit?: ConversationUsageLimit;
 } & TurnActionsProps) {
 	const bubble = useContext(BubbleReplies);
+	const { t } = useTranslation();
 	// No Stop in a bot's chat: an interrupted turn shows only when something else says why.
 	if (bubble && state === "interrupted" && !sessionEnded && !stoppedBy && !error) return null;
 	// A usage limit has its own notice, whose resume action stands in for Retry. The
 	// turn still closes on the shared row, so copy and undo stay where they always are.
 	if (state === "failed" && usageLimit) {
+		const limitNotice = retry ? (
+			<UsageLimitNotice
+				usageLimit={usageLimit}
+				onResume={retry.onRetry}
+				pending={retry.pending}
+				disabled={retry.disabled}
+				error={retry.error}
+			/>
+		) : null;
+		if (bubble) {
+			return (
+				<div className="group/message flex min-w-0 items-start gap-2" data-turn-outcome={state} data-outcome-bubble="">
+					<div className="flex min-w-0 flex-1 flex-col gap-1.5">
+						<div data-testid="usage-limit-marker" className={cn(REPLY_BUBBLE_CLASS, "whitespace-pre-wrap wrap-anywhere")}>
+							{t("chat.usageLimit.botSaid")}
+							{error ? <div className="mt-1.5 text-xs text-muted-foreground">{linkifiedProviderErrorText(error)}</div> : null}
+						</div>
+						{limitNotice}
+						<TurnActions copyText={copyText} onRollback={onRollback} rollbackDisabled={rollbackDisabled} timestamp={timestamp} />
+					</div>
+				</div>
+			);
+		}
 		return (
 			<div className="group/message flex min-w-0 flex-col gap-2" data-turn-outcome={state}>
 				<UsageLimitMarker />
 				{error ? <div className="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed text-foreground">{linkifiedProviderErrorText(error)}</div> : null}
-				{retry ? (
-					<UsageLimitNotice
-						usageLimit={usageLimit}
-						onResume={retry.onRetry}
-						pending={retry.pending}
-						disabled={retry.disabled}
-						error={retry.error}
-					/>
-				) : null}
+				{limitNotice}
 				<TurnActions
 					copyText={copyText}
 					onRollback={onRollback}
@@ -1584,6 +1601,13 @@ export const TurnActionsCopyOnly = createContext(false);
  * in bubbles and a settled turn shows no "Worked for". Everything else is the same chat.
  */
 export const BubbleReplies = createContext(false);
+
+/** AO Cloud: how a queued message is deleted while it is being steered. */
+export const PendingSteerDelete = createContext<{
+	canDelete: (turnId: string) => boolean;
+	onDelete: (turnId: string) => Promise<unknown>;
+	deletingTurnId?: string;
+} | undefined>(undefined);
 
 /** On in a project orchestrator's bubbles chat: the subagents it starts show only in the Subagents panel. */
 export const HideSubagentLaunches = createContext(false);
@@ -2887,6 +2911,9 @@ export const ActivityRow = memo(function ActivityRow({
 	else if (activity.detail?.event === "workspace.setup") content = <ProjectSetupRow activity={activity} />;
 	else if (activity.detail?.event === "account.switched") content = <AccountSwitchedRow accountId={activity.detail.accountId} />;
 	else if (activity.detail?.event === "account.limit_handoff") content = <AccountHandoffRow accountId={activity.detail.accountId} retry={activity.detail.retry} />;
+	else if (activity.detail?.event === "bot_reply" && activity.detail.botReply) content = (
+		<BotReplyRow reply={activity.detail.botReply} createdAt={activity.createdAt} />
+	);
 	else if (activity.detail?.event === "orchestrator_message" && activity.detail.orchestratorMessage) content = <OrchestratorMessageRow activity={activity} message={activity.detail.orchestratorMessage} />;
 	else if (renderRef || mediaRef || artifactRef) content = (
 		<div className="min-w-0" data-chat-activity-id={activity.id}>
@@ -5165,6 +5192,12 @@ export function SteerMessage({
 	apiBaseUrl?: string | null;
 	onSelectAnnotation?: (annotation: { text: string; messageId?: string; revision?: number }) => void;
 }) {
+	const { t } = useTranslation();
+	const steerDelete = useContext(PendingSteerDelete);
+	const [deleteError, setDeleteError] = useState<string>();
+	const queuedTurnId = activity.detail?.pending ? activity.detail.queuedTurnId : undefined;
+	const deletableTurnId = queuedTurnId && steerDelete?.canDelete(queuedTurnId) ? queuedTurnId : undefined;
+	const deleting = Boolean(deletableTurnId && steerDelete?.deletingTurnId === deletableTurnId);
 	// A bubbles chat sends every message straight in, so "Steered" marks nothing there.
 	const bubbleChat = useContext(BubbleReplies);
 	const annotations = steerAnnotations(activity.detail?.content);
@@ -5300,14 +5333,35 @@ export function SteerMessage({
 					) : null}
 				</>
 			)}
-			{bubbleChat && !automationSteer && !activity.detail?.deliveredBeforeDelete ? null : (
+			{bubbleChat && !automationSteer && !activity.detail?.deliveredBeforeDelete ? (
+				activity.detail?.pending ? <span className="sr-only">{t("chat.steer.pending")}</span> : null
+			) : (
 			<span className="flex items-center gap-1 text-xs text-muted-foreground">
 				<CornerDownRight aria-hidden="true" className="size-icon-xs" />
 				{activity.detail?.deliveredBeforeDelete
 					? "Steered: the agent took it before your delete could stop it"
-					: "Steered"}
+					: activity.detail?.pending ? t(deleting ? "deleteSession.deleting" : "chat.steer.pending") : "Steered"}
+				{deletableTurnId ? (
+					<Button
+						type="button"
+						variant="destructive-ghost"
+						size="icon-xs"
+						// The row keeps its height when the agent takes the steer.
+						className="-my-1"
+						disabled={deleting}
+						onClick={() => {
+							setDeleteError(undefined);
+							steerDelete?.onDelete(deletableTurnId).catch((error: unknown) => setDeleteError(apiErrorMessage(error, t("chat.steer.deleteFailed"))));
+						}}
+						aria-label={t("chat.steer.delete")}
+						title={t("chat.steer.delete")}
+					>
+						<Trash2 aria-hidden="true" className="size-icon-xs" />
+					</Button>
+				) : null}
 			</span>
 			)}
+			{deletableTurnId && deleteError ? <p role="alert" className="text-xs text-destructive">{deleteError}</p> : null}
 		</div>
 	);
 }
@@ -5768,6 +5822,7 @@ function fileChangeIcon(status: DiffStatus): StepIcon {
  * appears in both.
  */
 export function TurnResults({
+	children,
 	diff,
 	reportedArtifacts,
 	items,
@@ -5775,6 +5830,7 @@ export function TurnResults({
 	onOpenFile,
 	onOpenArtifact,
 }: {
+	children?: ReactNode;
 	/** Absent for an agent that reports no diffs, or a turn that only wrote artifacts. */
 	diff?: TurnDiff;
 	/** The artifacts the daemon saw the turn create or edit. */
@@ -5787,14 +5843,18 @@ export function TurnResults({
 }) {
 	const source = useChatArtifactFiles();
 	const hideChanges = useContext(HideTurnChanges);
-	const pathHints = useMemo(() => turnPathHints(items), [items]);
-	const split = useMemo(
-		() => splitTurnArtifacts(diff, source?.sessionId, source?.artifacts, (path) => resolveTurnFilePath(path, pathHints), reportedArtifacts),
-		[diff, source?.sessionId, source?.artifacts, pathHints, reportedArtifacts],
-	);
+	const split = useMemo(() => {
+		if (!diff && !reportedArtifacts?.length) return { artifacts: [], files: [] };
+		const pathHints = turnPathHints(diff ? items : undefined);
+		return splitTurnArtifacts(diff, source?.sessionId, source?.artifacts, (path) => resolveTurnFilePath(path, pathHints), reportedArtifacts);
+	}, [diff, source?.sessionId, source?.artifacts, items, reportedArtifacts]);
 	const files = useMemo<TurnDiff | undefined>(() => (diff ? { ...diff, files: split.files } : undefined), [diff, split.files]);
+	const turnPaths = useMemo(() => source && split.artifacts.length
+		? { sessionId: source.sessionId, paths: new Set(split.artifacts.map(({ artifact }) => artifact.path)) }
+		: undefined, [source, split.artifacts]);
 	return (
 		<>
+			<TurnArtifactPaths.Provider value={turnPaths}>{children}</TurnArtifactPaths.Provider>
 			{split.artifacts.length > 0 && source ? (
 				<TurnArtifacts artifacts={split.artifacts} sessionId={source.sessionId} cloud={source.cloud} onOpenArtifact={onOpenArtifact} />
 			) : null}

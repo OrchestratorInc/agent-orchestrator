@@ -553,6 +553,10 @@ type ChatUserMessage struct {
 	// SpawnOpeningPrompt excludes the task brief delivered during session creation
 	// from direct Chat message usage, regardless of who requested the spawn.
 	SpawnOpeningPrompt bool
+	// AgentNote travels to the agent with the message, hidden from the chat.
+	AgentNote string
+	// MentionedProjectIDs is part of the request's identity, so a retry cannot change who it is shared with.
+	MentionedProjectIDs []domain.ProjectID
 	// SenderSessionID identifies the AO session that authored an automation steer.
 	// It is presentation metadata only and is never sent to the provider.
 	SenderSessionID string
@@ -1156,6 +1160,22 @@ type ChatInputResponder interface {
 	ResolveInput(ctx context.Context, requestID string, response ChatInputResponse) error
 }
 
+// ChatInputAnswerMessage is what ResolveInput returns for a question the agent
+// asked without waiting: its turn has ended, so the caller sends Text to the
+// agent as the next user message. The question settles once that turn starts.
+type ChatInputAnswerMessage struct {
+	Text string
+}
+
+func (m *ChatInputAnswerMessage) Error() string {
+	return "the answer goes to the agent as the next message"
+}
+
+// UserMessage is the answer as the user's next message, once per question.
+func (m *ChatInputAnswerMessage) UserMessage(requestID string) ChatUserMessage {
+	return ChatUserMessage{Text: m.Text, Origin: domain.MessageOriginHuman, ClientMessageID: "input-answer:" + requestID}
+}
+
 // ErrChatReplyUndelivered means the answer was committed locally but the
 // provider transport refused the write. The saved answer must still be kept in
 // history, and the caller is told the delivery failed.
@@ -1580,4 +1600,37 @@ type ChatDriverRegistry interface {
 	// SupportsChat reports whether a harness has a Chat driver registered at
 	// all, without probing the local install.
 	SupportsChat(harness domain.AgentHarness) bool
+}
+
+// ErrChatAgentUpdateRequired means the installed agent is older than the
+// first release AO's Chat supports. See ChatAgentVersionError.
+var ErrChatAgentUpdateRequired = errors.New("agent update required for chat")
+
+// ChatAgentVersionError reports an installed agent older than the first
+// release AO's Chat supports. It is also ErrChatDriverIncompatible, so callers
+// that only know that sentinel keep treating it as an incompatible driver.
+type ChatAgentVersionError struct {
+	Harness domain.AgentHarness
+	// Product names what must be updated, such as "GitHub Copilot CLI".
+	Product   string
+	Installed string
+	Minimum   string
+	// UpdateCommand is set when the agent's own update does not fix it, such
+	// as a separately installed ACP adapter.
+	UpdateCommand string
+}
+
+func (e *ChatAgentVersionError) Error() string {
+	message := fmt.Sprintf("%s %s is too old for Chat. Update %s to version %s or newer", e.Product, e.Installed, e.Product, e.Minimum)
+	if e.Installed == "" {
+		message = fmt.Sprintf("this %s is too old for Chat. Update %s to version %s or newer", e.Product, e.Product, e.Minimum)
+	}
+	if e.UpdateCommand != "" {
+		message += " with `" + e.UpdateCommand + "`"
+	}
+	return message
+}
+
+func (e *ChatAgentVersionError) Unwrap() []error {
+	return []error{ErrChatAgentUpdateRequired, ErrChatDriverIncompatible}
 }

@@ -1343,6 +1343,28 @@ func (s *Store) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, er
 	return mapListAllSessionsRows(rows), nil
 }
 
+// ListLiveSessions returns every session that is not terminated, in ListAllSessions order.
+func (s *Store) ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	rows, err := s.qr.ListLiveSessions(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list live sessions: %w", err)
+	}
+	out := make([]domain.SessionRecord, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, rowToRecord(gen.GetSessionRow(r)))
+	}
+	return out, nil
+}
+
+// ListRunningHarnesses returns the harnesses of live sessions whose agent has not exited.
+func (s *Store) ListRunningHarnesses(ctx context.Context) ([]domain.AgentHarness, error) {
+	harnesses, err := s.qr.ListRunningHarnesses(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list running harnesses: %w", err)
+	}
+	return harnesses, nil
+}
+
 // HasClaimingSession reports whether any non-preparation session claims the install's first-session slot.
 func (s *Store) HasClaimingSession(ctx context.Context) (bool, error) {
 	var exists int
