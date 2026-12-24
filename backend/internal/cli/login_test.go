@@ -711,6 +711,12 @@ func TestHostFlagSpawnsOnTheAccountsMachine(t *testing.T) {
 	if len(calls) != 0 {
 		t.Fatalf("a refused review spawn reached the machine: %+v", calls)
 	}
+	if _, err := f.exec(t, "spawn", "--name", "w", "--prompt", "fix it", "--host", "box", "--skip-agent-check"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "--host needs --project") {
+		t.Fatalf("no project: err = %v, want the usage error", err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("a spawn without a project reached the machine: %+v", calls)
+	}
 	out, err := f.exec(t, "spawn", "--name", "w", "--project", "remote-demo", "--prompt", "fix it", "--host", "box", "--skip-agent-check")
 	if err != nil || !strings.Contains(out, "spawned session rd-2") {
 		t.Fatalf("out = %q, err = %v", out, err)

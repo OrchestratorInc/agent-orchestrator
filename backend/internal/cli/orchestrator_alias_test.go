@@ -192,6 +192,11 @@ func TestOrchestratorRoutineEditsTheProjectConfig(t *testing.T) {
 	if !strings.Contains(out, "to orchestrator demo") {
 		t.Fatalf("output = %q, want orchestrator wording", out)
 	}
+	capture.requests = nil
+	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"routine", "add", "demo", "--name", "N", "--schedule", "0 9 * * *", "--timezone", "Local", "x"); ExitCode(err) != 2 || len(capture.requests) != 0 {
+		t.Fatalf("--timezone Local: err = %v, requests = %q; want a usage error and no request", err, capture.requests)
+	}
 
 	capture.putReply = `{"project":{"id":"demo","config":{"routines":[{"id":"7b4c1f0e-0000-4000-8000-000000000002","name":"Morning brief","schedule":"0 9 * * *","instruction":"Summarize"}]}}}`
 	out, errOut, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
