@@ -1,11 +1,14 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1218,6 +1221,8 @@ func doctorMissingAgentBinary(_ context.Context, name string) (string, error) {
 func doctorContext(t *testing.T, paths map[string]string, commandOutput func(context.Context, string, ...string) ([]byte, error)) *commandContext {
 	t.Helper()
 	t.Setenv("AO_TMUX_BINARY", "")
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("CODEX_SQLITE_HOME", "")
 	clearDoctorGitHubEnv(t)
 	clearDoctorGitLabEnv(t)
 	deps := Deps{
@@ -1518,5 +1523,322 @@ func TestDoctorCodexLaunchFlagsHandlesWindowsShims(t *testing.T) {
 				t.Fatalf("canary = %+v, want WARN codex-launch-flags in Agents with message %q", check, want)
 			}
 		})
+	}
+}
+
+func writeCodexSQLite(t *testing.T, path string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec("CREATE TABLE threads (id INTEGER PRIMARY KEY, title TEXT); INSERT INTO threads (title) VALUES ('one'), ('two'), ('three');"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeMalformedCodexSQLite(t *testing.T, path string) {
+	t.Helper()
+	writeCodexSQLite(t, path)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, info.Size()/2); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func codexSQLiteChecks(checks []doctorCheck) []doctorCheck {
+	var out []doctorCheck
+	for _, check := range checks {
+		if check.Name == "codex-sqlite" {
+			out = append(out, check)
+		}
+	}
+	return out
+}
+
+func TestDoctorCodexSQLiteHealthy(t *testing.T) {
+	dir := t.TempDir()
+	writeCodexSQLite(t, filepath.Join(dir, "state_5.sqlite"))
+
+	checks := codexSQLiteChecks(checkCodexSQLiteHome(context.Background(), dir, false, time.Now()))
+	if len(checks) != 1 || checks[0].Level != doctorPass || !strings.Contains(checks[0].Message, "healthy") {
+		t.Fatalf("checks = %+v, want one PASS healthy", checks)
+	}
+}
+
+func TestDoctorCodexSQLiteSkipsMissingHome(t *testing.T) {
+	if checks := checkCodexSQLiteHome(context.Background(), filepath.Join(t.TempDir(), "missing"), false, time.Now()); len(checks) != 0 {
+		t.Fatalf("checks = %+v, want none for a missing Codex home", checks)
+	}
+}
+
+func TestDoctorCodexSQLiteWarnsOnMalformed(t *testing.T) {
+	dir := t.TempDir()
+	writeMalformedCodexSQLite(t, filepath.Join(dir, "thread_history_1.sqlite"))
+
+	checks := codexSQLiteChecks(checkCodexSQLiteHome(context.Background(), dir, false, time.Now()))
+	if len(checks) != 1 || checks[0].Level != doctorWarn || !strings.Contains(checks[0].Message, "malformed") || !strings.Contains(checks[0].Message, "ao doctor --fix") {
+		t.Fatalf("checks = %+v, want one WARN malformed with the --fix hint", checks)
+	}
+}
+
+func TestDoctorCodexSQLiteFixQuarantinesMalformed(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "thread_history_1.sqlite")
+	writeMalformedCodexSQLite(t, path)
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+
+	checks := codexSQLiteChecks(checkCodexSQLiteHome(context.Background(), dir, true, now))
+	if len(checks) != 1 || checks[0].Level != doctorWarn || !strings.Contains(checks[0].Message, "quarantined") {
+		t.Fatalf("checks = %+v, want one WARN quarantined", checks)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("%s still exists after --fix", path)
+	}
+	if _, err := os.Stat(path + ".malformed-20261221"); err != nil {
+		t.Fatalf("quarantined file missing: %v", err)
+	}
+	if checks := codexSQLiteChecks(checkCodexSQLiteHome(context.Background(), dir, false, now)); len(checks) != 0 {
+		t.Fatalf("checks after --fix = %+v, want the quarantined database gone", checks)
+	}
+}
+
+func TestQuarantineCodexSQLiteMovesCompanions(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state_5.sqlite")
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		if err := os.WriteFile(path+suffix, []byte(suffix), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+
+	target, err := quarantineCodexSQLite(path, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := path + ".malformed-20261221"; target != want {
+		t.Fatalf("target = %q, want %q", target, want)
+	}
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		if _, err := os.Stat(path + suffix); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("%s still exists", path+suffix)
+		}
+		if _, err := os.Stat(target + suffix); err != nil {
+			t.Fatalf("companion %s missing: %v", suffix, err)
+		}
+	}
+}
+
+func TestDoctorCodexSQLiteFixKeepsHealthy(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state_5.sqlite")
+	writeCodexSQLite(t, path)
+
+	checks := codexSQLiteChecks(checkCodexSQLiteHome(context.Background(), dir, true, time.Now()))
+	if len(checks) != 1 || checks[0].Level != doctorPass {
+		t.Fatalf("checks = %+v, want one PASS", checks)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("healthy database was moved: %v", err)
+	}
+}
+
+func TestDoctorCodexSQLiteLeavesNonDatabase(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "notes.sqlite")
+	if err := os.WriteFile(path, []byte("not a database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	checks := codexSQLiteChecks(checkCodexSQLiteHome(context.Background(), dir, true, time.Now()))
+	if len(checks) != 1 || checks[0].Level != doctorWarn || !strings.Contains(checks[0].Message, "not a SQLite database") {
+		t.Fatalf("checks = %+v, want one WARN not-a-database", checks)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("non-database file was moved: %v", err)
+	}
+}
+
+func TestDoctorCodexSQLiteDirPrecedence(t *testing.T) {
+	prevSystem := codexSystemConfig
+	codexSystemConfig = filepath.Join(t.TempDir(), "config.toml")
+	t.Cleanup(func() { codexSystemConfig = prevSystem })
+	home := t.TempDir()
+	envDir := t.TempDir()
+	t.Setenv("CODEX_SQLITE_HOME", envDir)
+	if got := codexSQLiteDir(home); got != envDir {
+		t.Fatalf("codexSQLiteDir = %q, want CODEX_SQLITE_HOME %q", got, envDir)
+	}
+	configured := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(fmt.Sprintf("sqlite_home = %q\n", filepath.ToSlash(configured))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := codexSQLiteDir(home); got != filepath.Clean(configured) {
+		t.Fatalf("codexSQLiteDir = %q, want config sqlite_home %q", got, configured)
+	}
+	systemDir := t.TempDir()
+	if err := os.WriteFile(codexSystemConfig, []byte(fmt.Sprintf("sqlite_home = %q\n", filepath.ToSlash(systemDir))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := codexSQLiteDir(home); got != filepath.Clean(configured) {
+		t.Fatalf("codexSQLiteDir = %q, want the user config %q over the system one", got, configured)
+	}
+	if err := os.Remove(filepath.Join(home, "config.toml")); err != nil {
+		t.Fatal(err)
+	}
+	if got := codexSQLiteDir(home); got != systemDir {
+		t.Fatalf("codexSQLiteDir = %q, want the system config %q", got, systemDir)
+	}
+	if err := os.Remove(codexSystemConfig); err != nil {
+		t.Fatal(err)
+	}
+	if got := codexSQLiteDir(home); got != envDir {
+		t.Fatalf("codexSQLiteDir = %q, want CODEX_SQLITE_HOME %q", got, envDir)
+	}
+	t.Setenv("CODEX_SQLITE_HOME", "")
+	if got := codexSQLiteDir(home); got != home {
+		t.Fatalf("codexSQLiteDir = %q, want the Codex home %q", got, home)
+	}
+}
+
+func TestDoctorIncludesCodexSQLiteCheck(t *testing.T) {
+	setConfigEnv(t)
+	prevSystem := codexSystemConfig
+	codexSystemConfig = filepath.Join(t.TempDir(), "config.toml")
+	t.Cleanup(func() { codexSystemConfig = prevSystem })
+	c := doctorContext(t, map[string]string{"git": "/bin/git"}, func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("git version 2.43.0\n"), nil
+	})
+	writeCodexSQLite(t, filepath.Join(os.Getenv("CODEX_HOME"), "state_5.sqlite"))
+
+	check := findDoctorCheck(t, c.runDoctor(context.Background()), "codex-sqlite")
+	if check.Level != doctorPass || !strings.Contains(check.Message, "healthy") {
+		t.Fatalf("codex-sqlite check = %+v, want PASS healthy", check)
+	}
+}
+
+func TestCodexSQLiteURIEscapesPath(t *testing.T) {
+	uri := codexSQLiteURI(filepath.Join("tmp", "codex?backup", "state.sqlite"))
+	if strings.Contains(uri, "?backup") || !strings.Contains(uri, "%3F") {
+		t.Fatalf("URI = %q, want the ? escaped as part of the path", uri)
+	}
+	if !strings.HasPrefix(uri, "file:") || !strings.Contains(uri, "mode=ro") {
+		t.Fatalf("URI = %q, want a read-only file URI", uri)
+	}
+}
+
+func TestDoctorCodexSQLiteDoesNotWriteSource(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "src.sqlite")
+	db, err := sql.Open("sqlite", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("CREATE TABLE t (x); INSERT INTO t VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state_5.sqlite")
+	for _, suffix := range []string{"", "-wal"} {
+		data, err := os.ReadFile(src + suffix)
+		if err != nil {
+			t.Fatalf("read %s: %v", suffix, err)
+		}
+		if err := os.WriteFile(path+suffix, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before := map[string][]byte{}
+	for _, suffix := range []string{"", "-wal"} {
+		data, err := os.ReadFile(path + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[suffix] = data
+	}
+
+	state, detail := codexSQLiteState(context.Background(), path)
+	if state != codexSQLiteHealthy {
+		t.Fatalf("state = %v (%s), want healthy", state, detail)
+	}
+	// A read-only connection may create the transient -shm shared index, but
+	// the database and its WAL must stay byte-for-byte unchanged.
+	for _, suffix := range []string{"", "-wal"} {
+		after, err := os.ReadFile(path + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before[suffix], after) {
+			t.Fatalf("%s changed during the check", suffix)
+		}
+	}
+}
+
+func TestQuarantineCodexSQLiteAvoidsCompanionCollision(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state_5.sqlite")
+	for _, suffix := range []string{"", "-wal"} {
+		if err := os.WriteFile(path+suffix, []byte(suffix), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	earlier := path + ".malformed-20261221-wal"
+	if err := os.WriteFile(earlier, []byte("earlier"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	target, err := quarantineCodexSQLite(path, time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := path + ".malformed-20261221-2"; target != want {
+		t.Fatalf("target = %q, want %q", target, want)
+	}
+	if data, err := os.ReadFile(earlier); err != nil || string(data) != "earlier" {
+		t.Fatalf("the earlier companion was overwritten: %q %v", data, err)
+	}
+}
+
+func TestQuarantineCodexSQLiteSkipsReservedTarget(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state_5.sqlite")
+	if err := os.WriteFile(path, []byte("database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reserved := path + ".malformed-20261221"
+	if err := os.WriteFile(reserved, []byte("reserved"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	target, err := quarantineCodexSQLite(path, time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := path + ".malformed-20261221-2"; target != want {
+		t.Fatalf("target = %q, want %q", target, want)
+	}
+	if data, err := os.ReadFile(reserved); err != nil || string(data) != "reserved" {
+		t.Fatalf("the reserved target was overwritten: %q %v", data, err)
+	}
+}
+
+func TestDoctorCodexSQLiteRelativeHome(t *testing.T) {
+	dir := t.TempDir()
+	writeCodexSQLite(t, filepath.Join(dir, "state_5.sqlite"))
+	t.Chdir(dir)
+
+	checks := codexSQLiteChecks(checkCodexSQLiteHome(context.Background(), ".", false, time.Now()))
+	if len(checks) != 1 || checks[0].Level != doctorPass || !strings.Contains(checks[0].Message, "healthy") {
+		t.Fatalf("checks = %+v, want one PASS healthy for the relative home", checks)
 	}
 }
