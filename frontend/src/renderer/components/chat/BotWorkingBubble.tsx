@@ -11,17 +11,16 @@ export { workingPhrase, type WorkingPhrase };
 /**
  * The live edge of a bot's turn in a bubbles chat: its face, moving while it
  * works, and beside it, outside any bubble, what it is doing, with the light
- * sweep the live row has in every chat. No timer, raw command or output. The row is
+ * sweep the live row has in every chat. No timer, command or output. The row is
  * one line, as tall as a line of reply, for the whole turn, and always has words:
- * the tool call under way ("Reading a.ts"), or with nothing that specific to say a
- * phrase such as "Thinking" or "Working on it". New words replace the
+ * with nothing more specific to say it is "Working on it". New words replace the
  * old ones in place, at once, cut to the line, with no fade and nothing growing
  * or shrinking, so neither the face nor the chat around it moves.
  */
 export function BotWorkingBubble({ face, phrase, label, resting }: {
 	face: ReactNode;
 	phrase?: WorkingPhrase;
-	/** Said as given in place of the phrase: setup, a compaction, or the tool call under way. */
+	/** Said as given in place of the phrase: setup, or a compaction. */
 	label?: string;
 	/** The bot only waits (on something, or on the reader): the face rests. */
 	resting?: boolean;
@@ -45,12 +44,12 @@ export function BotWorkingBubble({ face, phrase, label, resting }: {
 	);
 }
 
-/** How long a bot's row keeps naming a tool call once it finished, unless a new call replaces it. */
+/** How long a bot's row keeps following a tool call once it finished, unless a new call replaces it. */
 export const BOT_CALL_HOLD_MS = 5000;
 
 const CALL_KINDS = new Set(["command", "file_change", "mcp_tool"]);
 
-/** Claude Code first titles a shell call with the bare command; it is named once its command line arrives. */
+/** Claude Code first titles a shell call with the bare command; it counts once its command line arrives. */
 function namesCall(activity: ConversationActivity): boolean {
 	if (!CALL_KINDS.has(activity.activityKind)) return false;
 	if (activity.activityKind !== "command") return true;
@@ -59,11 +58,11 @@ function namesCall(activity: ConversationActivity): boolean {
 }
 
 /**
- * The tool call a bot's row names: the one under way, and once it completes the
- * same call, in its own past tense ("Read a.ts"), for BOT_CALL_HOLD_MS, so the row
- * does not drop back to "Thinking" between calls. A newer call replaces it at once;
- * one that failed or was stopped is not held, and a shell call that is not named yet
- * leaves the last one in place. `live` is what the live row names now.
+ * The tool call a bot's row follows: the one under way, and once it completes the
+ * same call for BOT_CALL_HOLD_MS, so the row does not drop back to "Thinking"
+ * between calls. A newer call replaces it at once; one that failed or was stopped
+ * is not held, and a shell call without its command line yet leaves the last one
+ * in place. `live` is what the live row names now.
  */
 export function useBotCall(items: readonly ConversationItem[], live: ConversationActivity | undefined): ConversationActivity | undefined {
 	const [, setTick] = useState(0);

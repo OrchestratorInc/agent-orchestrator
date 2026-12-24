@@ -80,6 +80,8 @@ describe("a bot's working row", () => {
 
 const read = (id: string, file: string, status = "running") =>
 	({ ...step(id, `Read ${file}`, `cat ${file}`), status }) as ConversationActivity;
+const search = (id: string, status = "running") =>
+	({ ...step(id, "Search", "grep -rn workingPhrase src"), status }) as ConversationActivity;
 const thinking = { ...step("r", "Thinking"), activityKind: "reasoning" } as ConversationActivity;
 
 function Bot({ items, live: now, blocked }: { items: ConversationActivity[]; live?: ConversationActivity; blocked?: boolean }) {
@@ -93,23 +95,23 @@ function Bot({ items, live: now, blocked }: { items: ConversationActivity[]; liv
 	);
 }
 
-describe("a bot's working row naming its tool calls", () => {
+describe("a bot's working row following its tool calls", () => {
 	afterEach(() => {
 		vi.useRealTimers();
 	});
 
-	it("names the call under way, keeps it once done, and says Thinking after the hold", () => {
+	it("follows the call under way without its file name, keeps it once done, and says Thinking after the hold", () => {
 		vi.useFakeTimers();
 		const view = render(<Bot items={[read("a", "a.ts")]} live={read("a", "a.ts")} />);
 		const first = row(view.container);
-		expect(first).toHaveTextContent("Reading a.ts");
-		expect(first.querySelector(".font-mono, code")).toBeNull();
+		expect(first).toHaveTextContent("Reading the code");
+		expect(first).not.toHaveTextContent("a.ts");
 		const done = read("a", "a.ts", "completed");
 		view.rerender(<Bot items={[done]} />);
-		expect(first).toHaveTextContent("Read a.ts");
+		expect(first).toHaveTextContent("Reading the code");
 		view.rerender(<Bot items={[done, thinking]} live={thinking} />);
 		act(() => vi.advanceTimersByTime(BOT_CALL_HOLD_MS - 1));
-		expect(first).toHaveTextContent("Read a.ts");
+		expect(first).toHaveTextContent("Reading the code");
 		act(() => vi.advanceTimersByTime(1));
 		expect(first).toHaveTextContent("Thinking");
 		expect(row(view.container)).toBe(first);
@@ -121,27 +123,26 @@ describe("a bot's working row naming its tool calls", () => {
 		const view = render(<Bot items={[read("a", "a.ts")]} live={read("a", "a.ts")} />);
 		view.rerender(<Bot items={[a]} />);
 		act(() => vi.advanceTimersByTime(3000));
-		view.rerender(<Bot items={[a, read("b", "b.ts")]} live={read("b", "b.ts")} />);
-		expect(row(view.container)).toHaveTextContent("Reading b.ts");
-		const b = read("b", "b.ts", "completed");
+		view.rerender(<Bot items={[a, search("b")]} live={search("b")} />);
+		expect(row(view.container)).toHaveTextContent("Looking for it");
+		const b = search("b", "completed");
 		view.rerender(<Bot items={[a, b]} />);
 		act(() => vi.advanceTimersByTime(BOT_CALL_HOLD_MS - 1000));
-		expect(row(view.container)).toHaveTextContent("Read b.ts");
+		expect(row(view.container)).toHaveTextContent("Looking for it");
 		act(() => vi.advanceTimersByTime(1000));
 		expect(row(view.container)).toHaveTextContent("Thinking");
 	});
 
-	it("keeps the last call until a new shell call has its command line, never saying the bare command", () => {
+	it("keeps the last call until a new shell call has its command line", () => {
 		vi.useFakeTimers();
 		const a = read("a", "a.ts", "completed");
 		const view = render(<Bot items={[read("a", "a.ts")]} live={read("a", "a.ts")} />);
 		view.rerender(<Bot items={[a]} />);
-		const unnamed = step("c", "git log --oneline");
+		const unnamed = step("c", "grep -rn workingPhrase src");
 		view.rerender(<Bot items={[a, unnamed]} live={unnamed} />);
-		expect(row(view.container)).toHaveTextContent("Read a.ts");
-		expect(row(view.container)).not.toHaveTextContent("git log");
-		view.rerender(<Bot items={[a, read("c", "c.ts")]} live={read("c", "c.ts")} />);
-		expect(row(view.container)).toHaveTextContent("Reading c.ts");
+		expect(row(view.container)).toHaveTextContent("Reading the code");
+		view.rerender(<Bot items={[a, search("c")]} live={search("c")} />);
+		expect(row(view.container)).toHaveTextContent("Looking for it");
 	});
 
 	it("does not hold a call that failed", () => {
@@ -149,6 +150,17 @@ describe("a bot's working row naming its tool calls", () => {
 		const view = render(<Bot items={[read("a", "a.ts")]} live={read("a", "a.ts")} />);
 		view.rerender(<Bot items={[read("a", "a.ts", "failed")]} />);
 		expect(row(view.container)).toHaveTextContent("Thinking");
+	});
+
+	it("rests its face while a wait is under way, and does not hold a finished wait", () => {
+		vi.useFakeTimers();
+		const wait = (status: string) => ({ ...step("w", "Waiting 4s", "sleep 4"), status }) as ConversationActivity;
+		const view = render(<Bot items={[wait("running")]} live={wait("running")} />);
+		expect(row(view.container)).toHaveTextContent("Waiting for the worker");
+		expect(face(view.container)).toBe("paused");
+		view.rerender(<Bot items={[wait("completed")]} />);
+		expect(row(view.container)).toHaveTextContent("Thinking");
+		expect(face(view.container)).toBe("working");
 	});
 
 	it("says it is waiting on you over a held call, with the face resting", () => {
