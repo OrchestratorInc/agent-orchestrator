@@ -85,6 +85,9 @@ func (c *commandContext) printSessionHistory(ctx context.Context, cmd *cobra.Com
 		case turn.Unfinished:
 			header += "  (stopped before finishing)"
 		}
+		if turn.Failed && turn.ErrorMessage == "" {
+			turn.AgentResponse = strings.TrimSpace(turn.AgentResponse + "\n\n(the provider gave no reason)")
+		}
 		if strings.TrimSpace(turn.AgentResponse) == "" {
 			turn.AgentResponse = "(no final response recorded)"
 		}

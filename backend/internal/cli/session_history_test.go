@@ -33,7 +33,7 @@ func TestSessionHistory_PrintsTurnsForTheCurrentSession(t *testing.T) {
 	}
 	for _, want := range []string{
 		"## Turn 3 of 5", "codex", "second ask", "second answer",
-		"## Turn 2 of 5", "(failed)", "first ask", "(no final response recorded)",
+		"## Turn 2 of 5", "(failed)", "first ask", "(the provider gave no reason)",
 		"1 older turns remain. Run `ao session history demo-1 --offset 4 --limit 2`",
 	} {
 		if !strings.Contains(out, want) {
