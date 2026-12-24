@@ -24,9 +24,9 @@ const (
 	// catalogTTL is how long a read catalog serves searches. OpenAI's remote
 	// catalog alone lists tens of thousands of plugins, so it is read once and
 	// searched here rather than sent to the app.
-	catalogTTL = 10 * time.Minute
-	// readTimeout bounds a catalog read, remote catalog included.
-	readTimeout = 2 * time.Minute
+	catalogTTL     = 10 * time.Minute
+	detailTimeout  = 2 * time.Minute
+	catalogTimeout = 5 * time.Minute
 	// changeTimeout bounds an install or a marketplace change, which can clone
 	// a Git repository.
 	changeTimeout = 5 * time.Minute
@@ -34,7 +34,7 @@ const (
 	// uninstall reads the catalog to find the plugin, then makes its change.
 	// The HTTP layer gives the plugin routes this much instead of the ordinary
 	// REST deadline, which would cut a marketplace clone off halfway.
-	RequestBudget = readTimeout + changeTimeout + time.Minute
+	RequestBudget = catalogTimeout + changeTimeout + time.Minute
 	// DefaultSearchLimit is how many plugins a search returns when not told.
 	DefaultSearchLimit = 50
 	// MaxSearchLimit caps one page of search results.
@@ -173,7 +173,7 @@ func (s *Service) Detail(ctx context.Context, id string) (ports.CodexPluginDetai
 	if err != nil {
 		return ports.CodexPluginDetail{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	ctx, cancel := context.WithTimeout(ctx, detailTimeout)
 	defer cancel()
 	client, err := s.plugins.OpenPlugins(ctx)
 	if err != nil {
@@ -262,7 +262,7 @@ func (s *Service) read(ctx context.Context, refresh bool) (ports.CodexPluginCata
 	if cached != nil && !refresh && s.now().Sub(at) < catalogTTL {
 		return *cached, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	ctx, cancel := context.WithTimeout(ctx, catalogTimeout)
 	defer cancel()
 	client, err := s.plugins.OpenPlugins(ctx)
 	if err != nil {
