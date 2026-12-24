@@ -109,4 +109,37 @@ describe("sent attachment previews", () => {
 		expect(revoked).toEqual(["blob:test/1"]);
 		expect(tile.result.current.url).toBeUndefined();
 	});
+
+	describe("per session", () => {
+		const SPAWN = ".ao/attachments/attachment-1.png";
+
+		it("keeps one session's copy away from another's file of the same name", () => {
+			rememberSentAttachments([{ path: SPAWN, mimeType: "image/png", bytes: 3, file: new Blob(["a"]) }], "session-a");
+			expect(sentAttachmentPreview(SPAWN, "session-a")).toBe("blob:test/1");
+			expect(sentAttachmentPreview(SPAWN, "session-b")).toBeUndefined();
+			expect(sentAttachmentPreview(SPAWN)).toBeUndefined();
+		});
+
+		it("replaces an older copy under the same name with the newer file", () => {
+			rememberSentAttachments([{ path: SPAWN, mimeType: "image/png", bytes: 3, file: new Blob(["old"]) }], "new-chat");
+			rememberSentAttachments([{ path: SPAWN, mimeType: "image/png", bytes: 3, file: new Blob(["new"]) }], "new-chat");
+			expect(sentAttachmentPreview(SPAWN, "new-chat")).toBe("blob:test/2");
+			expect(revoked).toEqual(["blob:test/1"]);
+		});
+
+		it("shares one URL when the same file shows in a second place, and lets it go with both", () => {
+			const file = new Blob(["png"]);
+			rememberSentAttachments([{ path: SPAWN, mimeType: "image/png", bytes: 3, file }], "new-chat");
+			rememberSentAttachments([{ path: SPAWN, mimeType: "image/png", bytes: 3, file }], "session-a");
+			expect(created).toBe(1);
+			expect(sentAttachmentPreview(SPAWN, "session-a")).toBe("blob:test/1");
+			// The new chat page's next file under that name leaves the session's copy alone.
+			rememberSentAttachments([{ path: SPAWN, mimeType: "image/png", bytes: 3, file: new Blob(["next"]) }], "new-chat");
+			expect(sentAttachmentPreview(SPAWN, "session-a")).toBe("blob:test/1");
+			expect(revoked).toEqual([]);
+			vi.advanceTimersByTime(5 * 60_000);
+			expect(sentAttachmentPreview(SPAWN, "session-a")).toBeUndefined();
+			expect(revoked).toContain("blob:test/1");
+		});
+	});
 });

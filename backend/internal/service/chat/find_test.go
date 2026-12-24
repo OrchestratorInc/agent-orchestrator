@@ -94,7 +94,7 @@ func TestFindPagesAreCompleteAndRevisionBound(t *testing.T) {
 
 func TestFindExcludesHiddenMessageBodies(t *testing.T) {
 	messages := []domain.ConversationMessage{
-		{ID: "human", Role: domain.MessageRoleUser, Origin: domain.MessageOriginHuman, Text: "needle\n\n<ao-worker-reports>\nsecret\n</ao-worker-reports>"},
+		{ID: "human", Role: domain.MessageRoleUser, Origin: domain.MessageOriginHuman, Text: "needle\n\n<ao-worker-reports>\nsecret\n</ao-worker-reports>\n\n<ao-bot-context>\nsecret settings\n</ao-bot-context>"},
 		{ID: "automation", Role: domain.MessageRoleUser, Origin: domain.MessageOriginAutomation, Text: "needle secret"},
 		{ID: "daemon", Role: domain.MessageRoleAssistant, Origin: domain.MessageOriginDaemon, Text: "needle secret"},
 		{ID: "continue", Role: domain.MessageRoleUser, Continuation: true, Text: "needle secret"},
@@ -235,5 +235,25 @@ func TestFindLargeCountsStayPagedAndCacheMemoryBounded(t *testing.T) {
 	}
 	if bytes > maxFindCacheBytes {
 		t.Fatalf("cache exceeds byte budget: %d", bytes)
+	}
+}
+
+func TestFindSkipsRemoteControlNoticeOnlyReplies(t *testing.T) {
+	notice := "> **Remote Control connected:** Continue this session from claude.ai/code or the Claude mobile app: https://claude.ai/code/session_01\n> Run /remote-control off to disconnect."
+	hidden := domain.ConversationMessage{Role: domain.MessageRoleAssistant, Text: "\n\n" + notice + "\n\n" + notice + "\n\n"}
+	if blocks := findMessageBlocks(hidden); len(blocks) != 0 {
+		t.Fatalf("notice-only reply blocks = %q, want none", blocks)
+	}
+	for _, text := range []string{
+		"All done.\n\n" + notice,
+		"Example:\n\n```text\n> **Remote Control connected:** sample\n```",
+		"> **Note:** Remote Control connected",
+	} {
+		if remoteControlNoticeOnly(text) {
+			t.Fatalf("remoteControlNoticeOnly(%q) = true", text)
+		}
+	}
+	if blocks := findMessageBlocks(domain.ConversationMessage{Role: domain.MessageRoleUser, Text: notice}); len(blocks) == 0 {
+		t.Fatal("a person's message quoting the notice must stay searchable")
 	}
 }

@@ -3,9 +3,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true });
-const { paste } = vi.hoisted(() => ({ paste: { handler: null as null | ((assets: unknown[]) => void) } }));
+const { paste, platform } = vi.hoisted(() => ({ paste: { handler: null as null | ((assets: unknown[]) => void) }, platform: { OS: "android" } }));
 vi.mock("react-native", () => ({
-	Platform: { OS: "android" },
+	Platform: platform,
 	ActivityIndicator: "ActivityIndicator", Image: "Image", Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text", TextInput: "TextInput", View: "View",
 	StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} },
 }));
@@ -18,7 +18,7 @@ vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn() } }));
 vi.mock("../ThemeProvider", () => ({ useTheme: () => ({}), useThemedStyles: (factory: (theme: object) => unknown) => factory({}) }));
 vi.mock("../voice/MicKey", () => ({ MicKey: "MicKey" }));
 vi.mock("../voice/useVoiceInput", () => ({ useVoiceInput: () => ({}) }));
-vi.mock("./ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmentMenu" }));
+vi.mock("./ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmentMenu", ComposerMenuAnchor: ({ children }: { children?: unknown }) => children }));
 vi.mock("../ImageViewer", () => ({ ImageViewer: "ImageViewer" }));
 vi.mock("./useImagePaste", () => ({ useImagePaste: (handler: typeof paste.handler) => { paste.handler = handler; return () => {}; } }));
 vi.mock("./composer-glass", () => ({ ComposerGlass: "ComposerGlass", composerGlassSupported: false }));
@@ -98,6 +98,23 @@ it("sends on hardware Return and gives the field focus back once the send lands"
 	await act(async () => delivered("send-id"));
 	expect(focus).toHaveBeenCalledOnce();
 	expect(renderer.root.findByProps({ accessibilityLabel: "Reply to reviewer" }).props.value).toBe("");
+});
+
+it.each(["button", "keyboard"] as const)("sends what was typed, not the iOS inline prediction the field drops as it blurs (%s)", async (from) => {
+	platform.OS = "ios";
+	const p = { ...props(), attachmentKey: "reviewer.host.prediction" };
+	const field = () => renderer.root.findByProps({ accessibilityLabel: "Reply to reviewer" }).props;
+	const native = { focus: vi.fn(), isFocused: () => true, blur: () => setTimeout(() => act(() => { field().onChangeText("Is there a way for it "); field().onBlur(); }), 0) };
+	await act(async () => { renderer = create(<ReviewerComposer {...p} />, { createNodeMock: (element) => element.type === "TextInput" ? native : null }); });
+	act(() => field().onChangeText("Is there a way for it to"));
+	await act(async () => {
+		if (from === "button") renderer.root.findByProps({ accessibilityLabel: "Send reply" }).props.onPress();
+		else renderer.root.findByType(HardwareReturn).props.onReturn(noModifiers);
+	});
+	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+	platform.OS = "android";
+	expect(p.onSend).toHaveBeenCalledExactlyOnceWith("Is there a way for it", [], []);
+	expect(field().value).toBe("");
 });
 
 it("keeps hardware Return on while the reviewer works, and ignores it there", async () => {

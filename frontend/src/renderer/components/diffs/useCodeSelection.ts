@@ -200,6 +200,13 @@ export function codeSelectionRange(host: HTMLElement): Range | null {
 	return range && !range.collapsed && host.shadowRoot?.contains(range.startContainer) && host.shadowRoot.contains(range.endContainer) ? range : null;
 }
 
+/** The text a selection covers, part lines included, as the rows read it. */
+export function selectedCodeText({ snapshot: { anchor, focus, rows } }: Pick<CodeSelection, "snapshot">): string {
+	const [start, end] = anchor.rowIndex < focus.rowIndex || (anchor.rowIndex === focus.rowIndex && anchor.offset <= focus.offset) ? [anchor, focus] : [focus, anchor];
+	if (start.rowIndex === end.rowIndex) return start.text.slice(start.offset, end.offset);
+	return [start.text.slice(start.offset), ...rows.slice(1, -1).map((row) => row.text), end.text.slice(0, end.offset)].join("\n");
+}
+
 /** Reads the rows a selection covers inside one Pierre surface, or null. */
 export function readCodeSelection(host: HTMLElement, dragging = false): CodeSelection | null {
 	const root = host.shadowRoot as ShadowRootWithSelection | null;
@@ -375,6 +382,13 @@ export function useCodeSelection(containerRef: RefObject<HTMLElement | null>, on
 		const schedule = () => {
 			if (frame === null) frame = requestAnimationFrame(update);
 		};
+		const onSelectionChange = () => {
+			if (!selectionRef.current) {
+				const active = document.activeElement;
+				if (active instanceof Element && active.closest('[contenteditable="true"], input, textarea')) return;
+			}
+			schedule();
+		};
 		const onPointerDown = (event: PointerEvent) => {
 			if (event.button !== 0) return;
 			pressed = true;
@@ -388,13 +402,13 @@ export function useCodeSelection(containerRef: RefObject<HTMLElement | null>, on
 			pressed = false;
 			schedule();
 		};
-		document.addEventListener("selectionchange", schedule);
+		document.addEventListener("selectionchange", onSelectionChange);
 		document.addEventListener("pointerdown", onPointerDown, true);
 		document.addEventListener("pointerup", onPointerUp, true);
 		document.addEventListener("pointercancel", onPointerUp, true);
 		schedule();
 		return () => {
-			document.removeEventListener("selectionchange", schedule);
+			document.removeEventListener("selectionchange", onSelectionChange);
 			document.removeEventListener("pointerdown", onPointerDown, true);
 			document.removeEventListener("pointerup", onPointerUp, true);
 			document.removeEventListener("pointercancel", onPointerUp, true);

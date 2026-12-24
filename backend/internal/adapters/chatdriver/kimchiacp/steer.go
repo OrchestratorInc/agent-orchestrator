@@ -2,13 +2,12 @@ package kimchiacp
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Kimchi steers a running turn with its own vendor method rather than ACP's
@@ -89,7 +88,7 @@ func steeringOutcome(raw json.RawMessage) (acpdriver.SteerOutcome, error) {
 		Status string `json:"status"`
 	}
 	if err := json.Unmarshal(raw, &response); err != nil {
-		return 0, fmt.Errorf("decode kimchi steering response: %w", err)
+		return 0, errors.Errorf("decode kimchi steering response: %w", err)
 	}
 	switch response.Status {
 	case "injected":
@@ -97,6 +96,6 @@ func steeringOutcome(raw json.RawMessage) (acpdriver.SteerOutcome, error) {
 	case "promptRequired":
 		return acpdriver.SteerNoRunningTurn, nil
 	default:
-		return 0, fmt.Errorf("kimchi steering returned unknown status %q", response.Status)
+		return 0, errors.Errorf("kimchi steering returned unknown status %q", response.Status)
 	}
 }

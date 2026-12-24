@@ -19,6 +19,9 @@ function keepValue(rule: PropRule, value: unknown): { ok: boolean; value?: unkno
 	if ("flag" in rule) {
 		return typeof value === "boolean" ? { ok: true, value } : { ok: false };
 	}
+	if ("hash" in rule) {
+		return typeof value === "string" && /^[0-9a-f]{64}$/.test(value) ? { ok: true, value } : { ok: false };
+	}
 	// count: a finite, non-negative, safe integer. NaN/Infinity/floats/negatives
 	// are dropped rather than coerced.
 	if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= COUNT_MAX) {

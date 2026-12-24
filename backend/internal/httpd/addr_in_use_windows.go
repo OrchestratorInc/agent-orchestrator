@@ -3,9 +3,9 @@
 package httpd
 
 import (
-	"errors"
-
 	"golang.org/x/sys/windows"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 func isAddrInUse(err error) bool {

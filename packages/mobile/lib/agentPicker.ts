@@ -4,6 +4,7 @@
 //
 // Mirrors the desktop's frontend/src/renderer/lib/agent-select-options.ts, which
 // is the only place either app decides what "available" means.
+import { canStartSessions, SESSION_UNAVAILABLE_AGENTS } from "../../shared/session/session-unavailable-agents";
 import type { AgentCatalog, AgentInfo } from "./api";
 
 /** What the row says about an agent, and whether it can be chosen. */
@@ -21,7 +22,7 @@ export type RankedAgent = AgentInfo & {
 // falling back to the label — without it the authorized group is alphabetical
 // and Aider sorts above Claude Code.
 const PRIORITY = ["claude-code", "codex", "cursor", "opencode", "aider"];
-const priorityOf = (id: string) => {
+export const priorityOf = (id: string) => {
 	const i = PRIORITY.indexOf(id);
 	return i === -1 ? Number.MAX_SAFE_INTEGER : i;
 };
@@ -77,12 +78,13 @@ export function rankAgents(catalog: AgentCatalog | null | undefined): RankedAgen
 	return catalog.supported
 		.map((agent) => {
 			const availability = availabilityOf(agent, catalog);
+			const blocked = isSelectable(availability) && !canStartSessions(agent.id);
 			return {
 				...agent,
 				availability,
-				status: statusLabel(availability),
-				selectable: isSelectable(availability),
-				rank: RANK[availability],
+				status: blocked ? SESSION_UNAVAILABLE_AGENTS.get(agent.id) ?? "" : statusLabel(availability),
+				selectable: isSelectable(availability) && !blocked,
+				rank: blocked ? RANK["needs-install"] : RANK[availability],
 			};
 		})
 		.sort(
@@ -96,4 +98,33 @@ export function rankAgents(catalog: AgentCatalog | null | undefined): RankedAgen
 /** The agent to preselect: the best usable one, else nothing. */
 export function defaultAgent(ranked: RankedAgent[]): string | null {
 	return ranked.find((a) => a.selectable)?.id ?? null;
+}
+
+/** The agents that can run in Chat, where the machine names them. */
+export function chatAgents(ranked: RankedAgent[], chatHarnesses: readonly string[]): RankedAgent[] {
+	return chatHarnesses.length ? ranked.filter((agent) => chatHarnesses.includes(agent.id)) : ranked;
+}
+
+export type AgentDefault = { agent: string; model?: string; effort?: string };
+
+/** The machine's Settings default where it can be picked, else the best usable agent with no model or effort. */
+export function defaultAgentChoice(ranked: RankedAgent[], settingsDefault?: AgentDefault): AgentDefault | null {
+	if (settingsDefault && ranked.some((agent) => agent.id === settingsDefault.agent && agent.selectable)) return settingsDefault;
+	const agent = defaultAgent(ranked);
+	return agent ? { agent } : null;
+}
+
+/** Leaves out the agents whose Chat cannot start in their default permission mode (Auto unless Settings names one), as an orchestrator starts in it. */
+export function orchestratorAgents(ranked: RankedAgent[], modes: ReadonlyMap<string, readonly string[]>, defaults: Readonly<Record<string, string>> = {}): RankedAgent[] {
+	return ranked.filter((agent) => {
+		const runs = modes.get(agent.id);
+		return !runs || runs.includes(defaults[agent.id] || "auto");
+	});
+}
+
+/** Why no agent is offered to run an orchestrator; undefined when one is. */
+export function noOrchestratorAgentReason(chat: readonly RankedAgent[], offered: readonly RankedAgent[]): string | undefined {
+	if (offered.length) return undefined;
+	if (!chat.length) return "No agent on this machine can chat. Set one up in Settings, Agents.";
+	return "No agent here can run an orchestrator in its permission mode. Change it in Settings, Agents.";
 }

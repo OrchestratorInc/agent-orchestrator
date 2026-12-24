@@ -93,7 +93,8 @@ it("says Cleanup does not run for a project on a provider without it", async () 
 	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "createos" }) });
 	renderScripts();
 	await userEvent.click(await screen.findByRole("tab", { name: "Cleanup" }));
-	expect(screen.getByText(/Cleanup runs before Orchestrator deletes a Coder, Freestyle or Docker workspace/)).toBeInTheDocument();
+	// Freestyle is named the Orchestrator VM wherever a person reads it.
+	expect(screen.getByText(/Cleanup runs before Orchestrator deletes a Coder, Orchestrator VM or Docker workspace/)).toBeInTheDocument();
 });
 
 it("reports unsaved edits as dirty without the autosave Saving state, and lists the variables plainly", async () => {
@@ -105,7 +106,7 @@ it("reports unsaved edits as dirty without the autosave Saving state, and lists 
 	expect(screen.queryByText("Unsaved changes")).toBeNull();
 	await userEvent.click(screen.getByText("Variables you can use"));
 	expect(screen.getByText("$AO_SESSION_ID")).toBeInTheDocument();
-	expect(screen.getByText(/a unique ID for the session/)).toBeInTheDocument();
+	expect(screen.getByText(/a unique ID for the worker/)).toBeInTheDocument();
 	expect(screen.queryByText(/AO_SOURCE_TREE_PATH/)).toBeNull();
 	// The app is unselectable by default; the names are meant to be copied.
 	expect(screen.getByText("$AO_SESSION_ID").closest("dl")).toHaveClass("select-text");
