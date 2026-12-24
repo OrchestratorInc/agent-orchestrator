@@ -115,7 +115,7 @@ export function useNewOrchestratorAgent({ cloud, hostId, cloudOrgId, disabled }:
 					onModeChange={(mode) => update({ mode })}
 					onEffortChange={(effort) => update({ effort })}
 					onValidityChange={() => undefined}
-					agentSwitch={{ projectId: "", hostId: daemonHost, cloudOrgId: cloud ? cloudOrgId : undefined, harnessView: cloud ? "cloud" : "local", agents: choices, disabled, onPendingChange: switchAgent }}
+					agentSwitch={{ projectId: "", hostId: daemonHost, cloudOrgId: cloud ? cloudOrgId : undefined, harnessView: cloud ? "cloud" : "local", agents: choices, disabled, menuAlign: "end", onPendingChange: switchAgent }}
 				/>
 			</div>
 		);

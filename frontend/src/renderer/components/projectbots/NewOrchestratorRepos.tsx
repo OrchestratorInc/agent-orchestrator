@@ -708,7 +708,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				</div>
 			) : null}
 			{canMake && !toSetUp && agent ? (
-				<div className="mt-3 flex items-center gap-3" inert={busy} data-new-orchestrator-model-row="">
+				<div className="mt-3 flex items-center justify-between gap-3" inert={busy} data-new-orchestrator-model-row="">
 					<Label>{t("newTask.model")}</Label>
 					{agent}
 				</div>
