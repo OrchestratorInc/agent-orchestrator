@@ -1122,7 +1122,7 @@ export function SessionArtifactsView({
 											<Icon aria-hidden="true" className="size-icon-sm" />
 										</Button>
 									</TooltipTrigger>
-									<TooltipContent keys={[key]} side="bottom">{t(label)}</TooltipContent>
+									<TooltipContent side="bottom"><kbd className="font-sans">{key}</kbd></TooltipContent>
 								</Tooltip>
 							))}
 						</div>
