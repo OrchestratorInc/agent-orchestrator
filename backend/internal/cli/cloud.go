@@ -189,10 +189,14 @@ func (b cloudBillingWire) plansApply() bool {
 	return b.Enabled && !b.Exempt && (b.BillingMode == "" || b.BillingMode == "self_serve")
 }
 
-// countsWorkers reports whether the summary carries what an offload decision needs: every live
-// worker and, when plans apply, the plan's limits. An older control plane does not send them all.
-func (b cloudBillingWire) countsWorkers() bool {
-	return b.Usage != nil && b.Usage.AllActiveWorkers != nil && (b.Limits != nil || !b.plansApply())
+// decidesOffload reports whether the summary carries what an offload decision needs: the plan's
+// limits and counts when plans apply, and every live worker when the person set a limit of their
+// own. An older control plane does not send that last count.
+func (b cloudBillingWire) decidesOffload(ownLimit bool) bool {
+	if b.plansApply() && (b.Usage == nil || b.Limits == nil) {
+		return false
+	}
+	return !ownLimit || b.Usage != nil && b.Usage.AllActiveWorkers != nil
 }
 
 // workersLeft is how many more workers the plan lets the organization start now; false when it sets no limit.
@@ -548,9 +552,7 @@ func (c *commandContext) cloudOffloadRoom(ctx context.Context, out *cloudOffload
 	if !entitled {
 		return offloadNoPlan
 	}
-	// With no plan limits and no limit of the person's own there is nothing to count.
-	unlimited := !billing.plansApply() && out.MaxCloudWorkers == 0
-	if !unlimited && !billing.countsWorkers() {
+	if !billing.decidesOffload(out.MaxCloudWorkers > 0) {
 		return offloadCloudUnavailable
 	}
 	if billing.Usage != nil {
@@ -682,7 +684,11 @@ func writeCloudOffloadAdvice(offload *cloudOffloadDTO) string {
 	case offload.CanOffload && offload.WorkersLeft == nil:
 		return "Cloud offload: yes, with no limit on cloud workers"
 	case offload.CanOffload:
-		return fmt.Sprintf("Cloud offload: yes, up to %d more cloud workers now (%d running)", *offload.WorkersLeft, *offload.RunningCloudWorkers)
+		line := fmt.Sprintf("Cloud offload: yes, up to %d more cloud workers now", *offload.WorkersLeft)
+		if offload.RunningCloudWorkers != nil {
+			line += fmt.Sprintf(" (%d running)", *offload.RunningCloudWorkers)
+		}
+		return line
 	case offload.Reason == offloadNotEnabled:
 		return "Cloud offload: off (the user has not let orchestrators use Orchestrator Cloud)"
 	case offload.Reason == offloadPlanFull:

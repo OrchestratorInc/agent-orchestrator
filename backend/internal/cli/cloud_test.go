@@ -491,6 +491,7 @@ func TestCloudAdviseOffloadBlock(t *testing.T) {
 		{name: "signed out", settings: offloadSettings(true, true, 2), billing: entitledBilling, signedOut: true, wantReason: offloadSignedOut},
 		{name: "control plane fails", settings: offloadSettings(true, true, 2), wantReason: offloadCloudUnavailable, wantCloud: true},
 		{name: "no plan", settings: offloadSettings(true, true, 2), billing: `{"enabled":true,"billingMode":"self_serve","exempt":false,"plan":"free","entitled":false,"features":[],"plans":[]}`, wantReason: offloadNoPlan, wantCloud: true},
+		{name: "no usage counts of a plan", settings: offloadSettings(true, true, 0), billing: `{"enabled":true,"billingMode":"self_serve","exempt":false,"plan":"pro","entitled":true,"features":[],"plans":[]}`, wantReason: offloadCloudUnavailable, wantCloud: true},
 		{name: "no usage counts to hold the limit to", settings: offloadSettings(true, true, 2), billing: `{"enabled":true,"billingMode":"self_serve","exempt":false,"plan":"pro","entitled":true,"features":[],"plans":[]}`, wantReason: offloadCloudUnavailable, wantCloud: true},
 		{name: "the person's limit", settings: offloadSettings(true, true, 2), billing: withWorkers(2), wantReason: offloadUserLimit, wantCloud: true},
 		{
@@ -503,8 +504,12 @@ func TestCloudAdviseOffloadBlock(t *testing.T) {
 			billing: strings.Replace(entitledBilling, `,"allActiveWorkers":1`, "", 1),
 		},
 		{
-			name: "a control plane that counts only billed workers, with no limit of the person's own", settings: offloadSettings(true, true, 0), wantReason: offloadCloudUnavailable, wantCloud: true,
+			name: "a control plane that counts only billed workers, with no limit of the person's own", settings: offloadSettings(true, true, 0), wantLeft: 4, wantCloud: true,
 			billing: strings.Replace(entitledBilling, `,"allActiveWorkers":1`, "", 1),
+		},
+		{
+			name: "a full plan on a control plane that counts only billed workers", settings: offloadSettings(true, true, 0), wantReason: offloadPlanFull, wantCloud: true,
+			billing: strings.Replace(strings.Replace(entitledBilling, `,"allActiveWorkers":1`, "", 1), `"runningWorkers":1`, `"runningWorkers":5`, 1),
 		},
 		{
 			name: "a plan whose limits are missing", settings: offloadSettings(true, true, 0), wantReason: offloadCloudUnavailable, wantCloud: true,
@@ -557,6 +562,25 @@ func TestCloudAdviseOffloadBlock(t *testing.T) {
 			}
 			if !slices.Equal(d.reasons, wantReported) {
 				t.Fatalf("reported reasons = %v, want %v", d.reasons, wantReported)
+			}
+		})
+	}
+}
+
+func TestCloudAdviseOffloadText(t *testing.T) {
+	for _, tc := range []struct {
+		name, billing, want string
+		limit               int
+	}{
+		{"the plan's room", entitledBilling, "up to 4 more cloud workers now (1 running)", 0},
+		{"a control plane that counts only billed workers", strings.Replace(entitledBilling, `,"allActiveWorkers":1`, "", 1), "up to 4 more cloud workers now", 0},
+		{"no limit at all", noBilling, "yes, with no limit on cloud workers", 0},
+		{"the person's limit", entitledBilling, "no (user_limit, 1 cloud workers running and the user's own limit is 1)", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _ := adviseOffload(t, offloadCloud(t, tc.billing), offloadSettings(true, true, tc.limit))
+			if line := writeCloudOffloadAdvice(&got); !strings.HasSuffix(line, tc.want) {
+				t.Fatalf("line = %q, want it to end with %q", line, tc.want)
 			}
 		})
 	}
