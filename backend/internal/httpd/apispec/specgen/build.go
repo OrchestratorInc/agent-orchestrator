@@ -978,6 +978,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	// domain review entities
 	"DomainReviewRun":                  "ReviewRun",
 	"DomainUnsubmittedReviewMessage":   "UnsubmittedReviewMessage",
+	"DomainReviewFinding":              "ReviewFinding",
 	"ReviewPRReviewState":              "PRReviewState",
 	"SessionimportCandidate":           "SessionImportCandidate",
 	"SessionimportPreview":             "SessionImportPreview",

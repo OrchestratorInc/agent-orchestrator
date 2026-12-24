@@ -354,3 +354,46 @@ func TestReviewThreadSideIsKeptOnlyForTheOldFile(t *testing.T) {
 		t.Errorf("review threads query does not read diffSide:\n%s", query)
 	}
 }
+
+// AO posts a COMMENT review on the reviewed commit. A refusal and a lost answer
+// stay apart, so the caller can correct one and never reposts the other.
+func TestPublishReview_PostsCommentReviewAndClassifiesFailures(t *testing.T) {
+	request := ports.SCMReviewPostRequest{
+		PR: validMergeRequest().PR, CommitID: "sha1", Body: "Fix median.",
+		Findings: []domain.ReviewFinding{{Path: "calc.py", Line: 10, Body: "[P2] off by one"}},
+	}
+	f := newFakeGH(t)
+	f.on(http.MethodPost, "/repos/octocat/hello/pulls/42/reviews", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			CommitID string           `json:"commit_id"`
+			Body     string           `json:"body"`
+			Event    string           `json:"event"`
+			Comments []map[string]any `json:"comments"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Event != "COMMENT" || body.CommitID != "sha1" || body.Body != "Fix median." || len(body.Comments) != 1 {
+			t.Fatalf("review = %#v", body)
+		}
+		if c := body.Comments[0]; c["path"] != "calc.py" || c["line"] != float64(10) || c["side"] != "RIGHT" || c["body"] != "[P2] off by one" {
+			t.Fatalf("comment = %#v", c)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": 777, "html_url": "https://github.com/octocat/hello/pull/42#pullrequestreview-777"})
+	})
+	got, err := newProviderForTest(t, f).PublishReview(ctx(), request)
+	if err != nil || got.ID != "777" {
+		t.Fatalf("PublishReview = %#v, %v", got, err)
+	}
+
+	for status, want := range map[int]error{http.StatusForbidden: ports.ErrSCMForbidden, http.StatusUnprocessableEntity: ports.ErrSCMRejected, http.StatusBadGateway: ports.ErrSCMOutcomeUnknown} {
+		f := newFakeGH(t)
+		f.on(http.MethodPost, "/repos/octocat/hello/pulls/42/reviews", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"message":"no"}`))
+		})
+		if _, err := newProviderForTest(t, f).PublishReview(ctx(), request); !errors.Is(err, want) {
+			t.Fatalf("status %d: error = %v, want %v", status, err, want)
+		}
+	}
+}
