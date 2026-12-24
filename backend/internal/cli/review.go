@@ -450,7 +450,7 @@ func publishOutcome(recorded string, run reviewRun) (string, error) {
 	case "uncertain":
 		return recorded + "; the GitHub post may or may not have gone through, so do not submit again: " + run.PublishError, nil
 	case "failed":
-		return "", fmt.Errorf("%s, but GitHub refused the review: %s. Fix the inline comments (each line must be in the PR diff) and run the same command again", recorded, run.PublishError)
+		return "", fmt.Errorf("%s, but GitHub refused the review: %s. If it names an inline comment, fix that comment (its line must be in the PR diff) and run the same command again", recorded, run.PublishError)
 	}
 	return recorded, nil
 }

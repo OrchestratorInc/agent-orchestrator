@@ -1555,6 +1555,24 @@ func TestSubmitPublishesTheReviewItself(t *testing.T) {
 		}
 	})
 
+	t.Run("a provider without a review API keeps the verdict", func(t *testing.T) {
+		_, _, svc := setup(fmt.Errorf("%w: reviews for provider gitlab", ports.ErrSCMUnsupported))
+		if run := submit(t, svc, finding); run.Status != domain.ReviewRunCompleted || run.PublishState != domain.ReviewPublishNone || run.PublishError != "" {
+			t.Fatalf("run = %+v, want completed with no publication", run)
+		}
+	})
+
+	t.Run("a bad batch item does not hold back the one before it", func(t *testing.T) {
+		st, pub, svc := setup()
+		_, err := svc.SubmitMany(context.Background(), "mer-1", []SubmittedReview{
+			{RunID: "run-1", Verdict: domain.VerdictApproved, Body: "LGTM"},
+			{RunID: "run-1", Verdict: "bogus"},
+		})
+		if err == nil || len(pub.requests) != 1 || st.run.PublishState != domain.ReviewPublishPublished {
+			t.Fatalf("err %v, posts %d, run %+v, want the first review posted", err, len(pub.requests), st.run)
+		}
+	})
+
 	t.Run("a review the reviewer posted itself is not posted again", func(t *testing.T) {
 		_, pub, svc := setup()
 		run, err := svc.Submit(context.Background(), "mer-1", "run-1", domain.VerdictApproved, "LGTM", "987")
