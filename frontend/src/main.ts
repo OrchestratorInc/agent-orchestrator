@@ -35,6 +35,7 @@ import {
 	screen,
 	shell,
 	session,
+	utilityProcess,
 	systemPreferences,
 	WebContentsView,
 	webContents,
@@ -276,7 +277,7 @@ import { createLocalFileService, registerLocalFileProtocol } from "./main/local-
 import { LOCAL_FILE_SCHEME } from "./shared/local-file";
 import { createArtifactSnapshotRenderer } from "./main/artifact-snapshot-window";
 import { pruneCloudArtifactFolders, registerCloudArtifactIpc } from "./main/cloud-artifact-ipc";
-import { BrowserProfileImportService } from "./main/browser-profile-import";
+import { BrowserProfileImportService, processSourceReader } from "./main/browser-profile-import";
 import {
 	registerBrowserProfileIpc,
 	type BrowserProfileIpc,
@@ -1014,6 +1015,10 @@ function annotatePreloadPath(): string {
 	return path.join(__dirname, "annotate-preload.js");
 }
 
+function browserProfileImportWorkerPath(): string {
+	return path.join(__dirname, "browser-profile-import-worker.js");
+}
+
 function privacyGuidePreloadPath(): string {
 	return path.join(__dirname, "privacy-guide-preload.js");
 }
@@ -1404,6 +1409,10 @@ async function createWindowInternal(): Promise<void> {
 		profileStore: browserProfileStore,
 		historyStore: browserHistoryStore,
 		fromPartition: (partition) => session.fromPartition(partition),
+		// Browser databases can be hundreds of MB; read them in a utility process
+		// so the main process (and every window) stays responsive.
+		readSource: processSourceReader(() =>
+			utilityProcess.fork(browserProfileImportWorkerPath(), [], { serviceName: "AO browser import" })),
 	});
 	// Stale staging-dir cleanup runs in the background so it never delays window creation.
 	void profileImporter.initialize().catch((error: unknown) => {
