@@ -370,6 +370,8 @@ export function NotificationRuntime() {
 	// so Cloud rows reach the badge and the OS as local ones do.
 	const cloudAll = useCloudNotifications("all", { live: false });
 	const cloudItems = cloudAll.items ?? EMPTY_CLOUD_NOTIFICATIONS;
+	const cloudHasEarlier = cloudAll.hasEarlier;
+	const cloudLoaded = cloudAll.data?.items;
 	const cloudItemsRef = useRef(cloudItems);
 	cloudItemsRef.current = cloudItems;
 	const { userId: cloudUserId } = useCloudCp();
@@ -402,7 +404,7 @@ export function NotificationRuntime() {
 	const seenRemoteIds = useRef(new Map<HostId, Set<string>>());
 	const remoteUnreadPageBoundary = useRef(new Map<HostId, { createdAt: bigint; id: string }>());
 	const shownRemoteNotifications = useRef(new Map<string, NotificationDTO>());
-	const seenCloudIds = useRef<{ scope: string; ids: Set<string> } | undefined>(undefined);
+	const seenCloudIds = useRef<{ scope: string; ids: Set<string>; oldest?: number } | undefined>(undefined);
 	const shownCloudNotifications = useRef(new Map<string, CloudCpNotification>());
 
 	// Being on the session route is not the same as watching the agent: its pane
@@ -538,16 +540,20 @@ export function NotificationRuntime() {
 	// the account or organization changes it wholesale) is not replayed.
 	useEffect(() => {
 		if (cloudScope === undefined) return;
+		const oldest = cloudHasEarlier ? Math.min(...(cloudLoaded ?? cloudItems).map((item) => Date.parse(item.createdAt))) : undefined;
 		if (seenCloudIds.current?.scope !== cloudScope) {
-			seenCloudIds.current = { scope: cloudScope, ids: new Set(cloudItems.map((item) => item.id)) };
+			seenCloudIds.current = { scope: cloudScope, ids: new Set(cloudItems.map((item) => item.id)), oldest };
 			return;
 		}
-		const previous = seenCloudIds.current.ids;
+		const { ids: previous, oldest: previousOldest } = seenCloudIds.current;
+		seenCloudIds.current.oldest = oldest;
 		for (const notification of cloudItems) {
 			if (previous.has(notification.id)) continue;
 			previous.add(notification.id);
 			if (previous.size > 512) previous.delete(previous.values().next().value!);
 			if (notification.status !== "unread" || notification.resolvedAt) continue;
+			// A row past the end of the previous read is older history, not an arrival.
+			if (previousOldest !== undefined && Date.parse(notification.createdAt) <= previousOldest) continue;
 			// CloudMentionRuntime alerts mentions and aside replies, as the person's
 			// settings allow, and opens them at the message; one alert each.
 			if (notification.type === MENTIONED || notification.type === ASIDE_REPLY) continue;
@@ -576,7 +582,7 @@ export function NotificationRuntime() {
 				navigateToSessionRef.current(cloudProjectId, cloudSessionId);
 			} : undefined);
 		}
-	}, [cloudItems, cloudScope, shouldAlert]);
+	}, [cloudHasEarlier, cloudItems, cloudLoaded, cloudScope, shouldAlert]);
 
 	useEffect(() => {
 		return aoBridge.notifications.onClick((id) => {
@@ -862,7 +868,12 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 		});
 	}, [ackRetryNonce, cloudLoading, cloudUnreadKey, markCloudRead, open, t]);
 
-	const keepLatestCloud = cloudAll.keepLatest;
+	const keepLatestCloudRef = useRef(cloudAll.keepLatest);
+	keepLatestCloudRef.current = cloudAll.keepLatest;
+	useEffect(() => {
+		if (!open) return;
+		return () => void keepLatestCloudRef.current();
+	}, [open]);
 	const setPanelOpen = useCallback((nextOpen: boolean) => {
 		setOpen(nextOpen);
 		if (nextOpen && placement === "topbar") captureTopbarAction("notifications");
@@ -874,9 +885,8 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 			setRemoteEarlierError(null);
 			keepLatestNotificationsPage(queryClient, unreadNotificationsQueryKey);
 			keepLatestNotificationsPage(queryClient, recentNotificationsQueryKey);
-			void keepLatestCloud();
 		}
-	}, [keepLatestCloud, placement, queryClient]);
+	}, [placement, queryClient]);
 
 	// A fullscreen pane mounts its own bell and covers the panel's; only the bell
 	// the user can see answers the menu.
@@ -1044,14 +1054,16 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	const loadEarlierCloud = cloudAll.loadEarlier;
 	const loadingEarlier = allQuery.isFetchingNextPage || cloudAll.isLoadingEarlier;
 	const loadEarlierFailed = allQuery.isFetchNextPageError || cloudAll.isLoadEarlierError;
-	const loadEarlier = useCallback(() => {
-		if (localHasMore) void fetchNextLocalPage();
-		if (cloudDue) void loadEarlierCloud();
-	}, [cloudDue, fetchNextLocalPage, loadEarlierCloud, localHasMore]);
+	const localReady = localHasMore && !allQuery.isFetchingNextPage;
+	const cloudReady = cloudDue && !cloudAll.isLoadingEarlier;
+	const loadEarlier = () => {
+		if (localReady) void fetchNextLocalPage();
+		if (cloudReady) void loadEarlierCloud();
+	};
 	const loadEarlierOnScroll = (event: React.UIEvent<HTMLDivElement>) => {
 		const list = event.currentTarget;
 		const remaining = list.scrollHeight - list.scrollTop - list.clientHeight;
-		if (remaining > 80 || loadingEarlier) return;
+		if (remaining > 80) return;
 		loadEarlier();
 	};
 	const loadRemoteEarlier = async (hostId: string, cursor: string) => {
@@ -1133,11 +1145,15 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	const listShort = open && preferencesLoaded && preferences.enabled && (isEmpty || listUnfilled) && (localHasMore || cloudDue);
 	const seekEarlier = listShort && autoPages < AUTO_EARLIER_PAGES;
 	const offerEarlier = listShort && !seekEarlier;
+	// One source failing or still loading does not hold up the other.
+	const seekLocal = seekEarlier && localReady && !allQuery.isFetchNextPageError;
+	const seekCloud = seekEarlier && cloudReady && !cloudAll.isLoadEarlierError;
 	useEffect(() => {
-		if (!seekEarlier || loadingEarlier || loadEarlierFailed) return;
+		if (!seekLocal && !seekCloud) return;
 		setAutoPages((pages) => pages + 1);
-		loadEarlier();
-	}, [loadEarlier, loadEarlierFailed, loadingEarlier, seekEarlier]);
+		if (seekLocal) void fetchNextLocalPage();
+		if (seekCloud) void loadEarlierCloud();
+	}, [fetchNextLocalPage, loadEarlierCloud, seekCloud, seekLocal]);
 
 	const label = unreadCount > 0 ? t("notify.unreadCount", { count: unreadCount }) : t("notify.bell");
 	// The ring swings this span, which stays mounted when the icon swaps: the
