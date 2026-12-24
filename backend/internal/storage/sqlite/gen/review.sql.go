@@ -70,6 +70,18 @@ func (q *Queries) ClearReviewChatController(ctx context.Context, arg ClearReview
 	return result.RowsAffected()
 }
 
+const clearReviewRunNotice = `-- name: ClearReviewRunNotice :execrows
+UPDATE review_run SET worker_notice = '' WHERE id = ? AND worker_notice = 'pending'
+`
+
+func (q *Queries) ClearReviewRunNotice(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, clearReviewRunNotice, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const clearReviewerHandle = `-- name: ClearReviewerHandle :exec
 UPDATE review SET reviewer_handle_id = '', updated_at = CURRENT_TIMESTAMP WHERE session_id = ?
 `
@@ -94,13 +106,18 @@ func (q *Queries) ClearReviewerHandleByHarness(ctx context.Context, arg ClearRev
 }
 
 const failUnsubmittedReviewBatchForChatTurn = `-- name: FailUnsubmittedReviewBatchForChatTurn :exec
-UPDATE review_run SET status = 'failed', failure_reason = 'turn_ended_without_submit', ended_at = ?1
+UPDATE review_run SET status = 'failed', failure_reason = 'turn_ended_without_submit',
+  body = CASE
+    WHEN review_run.body != '' THEN review_run.body
+    ELSE ?1
+  END,
+  ended_at = ?2
 WHERE status IN ('launching', 'running') AND batch_id != ''
   AND EXISTS (
     SELECT 1 FROM conversation_turns AS turn
     JOIN conversation_messages AS message ON message.turn_id = turn.id AND message.conversation_id = turn.conversation_id
     JOIN review ON review.id = turn.handled_by_review_id
-    WHERE turn.id = ?2
+    WHERE turn.id = ?3
       AND turn.state IN ('completed', 'recovered', 'failed', 'interrupted', 'cancelled')
       AND turn.handled_by_review_id = review_run.review_id
       AND turn.controller_generation != '' AND turn.controller_generation = review.controller_generation
@@ -111,17 +128,18 @@ WHERE status IN ('launching', 'running') AND batch_id != ''
 `
 
 type FailUnsubmittedReviewBatchForChatTurnParams struct {
+	Detail  string
 	EndedAt sql.NullTime
 	TurnID  string
 }
 
 func (q *Queries) FailUnsubmittedReviewBatchForChatTurn(ctx context.Context, arg FailUnsubmittedReviewBatchForChatTurnParams) error {
-	_, err := q.db.ExecContext(ctx, failUnsubmittedReviewBatchForChatTurn, arg.EndedAt, arg.TurnID)
+	_, err := q.db.ExecContext(ctx, failUnsubmittedReviewBatchForChatTurn, arg.Detail, arg.EndedAt, arg.TurnID)
 	return err
 }
 
 const getReviewByID = `-- name: GetReviewByID :one
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id
 FROM review WHERE id = ?
 `
 
@@ -142,6 +160,7 @@ type GetReviewByIDRow struct {
 	IsArchived             bool
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
+	WorkspaceCheckoutRunID string
 }
 
 func (q *Queries) GetReviewByID(ctx context.Context, id string) (GetReviewByIDRow, error) {
@@ -164,12 +183,13 @@ func (q *Queries) GetReviewByID(ctx context.Context, id string) (GetReviewByIDRo
 		&i.IsArchived,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.WorkspaceCheckoutRunID,
 	)
 	return i, err
 }
 
 const getReviewBySession = `-- name: GetReviewBySession :one
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id
 FROM review WHERE session_id = ? ORDER BY updated_at DESC, created_at DESC, id DESC LIMIT 1
 `
 
@@ -190,6 +210,7 @@ type GetReviewBySessionRow struct {
 	IsArchived             bool
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
+	WorkspaceCheckoutRunID string
 }
 
 func (q *Queries) GetReviewBySession(ctx context.Context, sessionID domain.SessionID) (GetReviewBySessionRow, error) {
@@ -212,12 +233,13 @@ func (q *Queries) GetReviewBySession(ctx context.Context, sessionID domain.Sessi
 		&i.IsArchived,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.WorkspaceCheckoutRunID,
 	)
 	return i, err
 }
 
 const getReviewBySessionAndHarness = `-- name: GetReviewBySessionAndHarness :one
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id
 FROM review WHERE session_id = ? AND harness = ?
 `
 
@@ -243,6 +265,7 @@ type GetReviewBySessionAndHarnessRow struct {
 	IsArchived             bool
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
+	WorkspaceCheckoutRunID string
 }
 
 func (q *Queries) GetReviewBySessionAndHarness(ctx context.Context, arg GetReviewBySessionAndHarnessParams) (GetReviewBySessionAndHarnessRow, error) {
@@ -265,6 +288,7 @@ func (q *Queries) GetReviewBySessionAndHarness(ctx context.Context, arg GetRevie
 		&i.IsArchived,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.WorkspaceCheckoutRunID,
 	)
 	return i, err
 }
@@ -603,7 +627,7 @@ JOIN pr ON pr.url = review_run.pr_url
 WHERE review_run.session_id = ?
   AND pr.head_sha != ''
   AND review_run.target_sha = pr.head_sha
-  AND NOT EXISTS (
+  AND (NOT EXISTS (
       SELECT 1
       FROM review_run newer
       WHERE newer.session_id = review_run.session_id
@@ -614,7 +638,19 @@ WHERE review_run.session_id = ?
             newer.created_at > review_run.created_at
             OR (newer.created_at = review_run.created_at AND newer.id > review_run.id)
         )
-  )
+  ) OR (review_run.verdict IN ('approved', 'changes_requested') AND NOT EXISTS (
+      SELECT 1
+      FROM review_run newer
+      WHERE newer.session_id = review_run.session_id
+        AND newer.pr_url = review_run.pr_url
+        AND newer.target_sha = review_run.target_sha
+        AND newer.harness = review_run.harness
+        AND newer.verdict IN ('approved', 'changes_requested')
+        AND (
+            newer.created_at > review_run.created_at
+            OR (newer.created_at = review_run.created_at AND newer.id > review_run.id)
+        )
+  )))
 `
 
 type ListCurrentHeadReviewRunsBySessionRow struct {
@@ -630,8 +666,9 @@ type ListCurrentHeadReviewRunsBySessionRow struct {
 
 // AO review passes recorded against each PR's CURRENT head commit. Passes for
 // an earlier head are excluded here so a stale run can never decide the
-// session's Kanban column. The latest same-head pass per (pr, harness) wins,
-// so a superseded retry cannot outvote the rerun that replaced it.
+// session's Kanban column. Keep the latest pass and latest settled verdict per
+// (pr, harness), at most two rows. A verdict-free rerun must not hide a posted
+// request, and the service orders verdicts across PR aliases.
 // failed_auto_runs counts every failed auto pass on that head, the number auto
 // review compares against its retry limit. auto_retry_blocked mirrors the other
 // reasons auto review will not run this head again for this harness: any
@@ -700,7 +737,7 @@ JOIN pr ON pr.url = review_run.pr_url
 JOIN wanted_session ON wanted_session.session_id = review_run.session_id
 WHERE pr.head_sha != ''
   AND review_run.target_sha = pr.head_sha
-  AND NOT EXISTS (
+  AND (NOT EXISTS (
       SELECT 1
       FROM review_run newer
       WHERE newer.session_id = review_run.session_id
@@ -711,7 +748,19 @@ WHERE pr.head_sha != ''
             newer.created_at > review_run.created_at
             OR (newer.created_at = review_run.created_at AND newer.id > review_run.id)
         )
-  )
+  ) OR (review_run.verdict IN ('approved', 'changes_requested') AND NOT EXISTS (
+      SELECT 1
+      FROM review_run newer
+      WHERE newer.session_id = review_run.session_id
+        AND newer.pr_url = review_run.pr_url
+        AND newer.target_sha = review_run.target_sha
+        AND newer.harness = review_run.harness
+        AND newer.verdict IN ('approved', 'changes_requested')
+        AND (
+            newer.created_at > review_run.created_at
+            OR (newer.created_at = review_run.created_at AND newer.id > review_run.id)
+        )
+  )))
 `
 
 type ListCurrentHeadReviewRunsBySessionsRow struct {
@@ -727,8 +776,8 @@ type ListCurrentHeadReviewRunsBySessionsRow struct {
 }
 
 // Batch form of ListCurrentHeadReviewRunsBySession for session-list reads.
-// The latest same-head pass per (session, pr, harness) wins, so the board does
-// not read a superseded retry beside the run that replaced it.
+// The latest pass and latest settled verdict per (session, pr, harness) are
+// both returned so the service can preserve a verdict across a pending rerun.
 func (q *Queries) ListCurrentHeadReviewRunsBySessions(ctx context.Context, jsonEach interface{}) ([]ListCurrentHeadReviewRunsBySessionsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listCurrentHeadReviewRunsBySessions, jsonEach)
 	if err != nil {
@@ -876,7 +925,7 @@ func (q *Queries) ListPendingReviewRunNoticesBySession(ctx context.Context, arg 
 }
 
 const listRecoverableChatReviews = `-- name: ListRecoverableChatReviews :many
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id
 FROM review WHERE interface_mode = 'chat' AND is_archived = FALSE AND provider_conversation_id != '' ORDER BY updated_at, id
 `
 
@@ -897,6 +946,7 @@ type ListRecoverableChatReviewsRow struct {
 	IsArchived             bool
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
+	WorkspaceCheckoutRunID string
 }
 
 func (q *Queries) ListRecoverableChatReviews(ctx context.Context) ([]ListRecoverableChatReviewsRow, error) {
@@ -925,6 +975,7 @@ func (q *Queries) ListRecoverableChatReviews(ctx context.Context) ([]ListRecover
 			&i.IsArchived,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.WorkspaceCheckoutRunID,
 		); err != nil {
 			return nil, err
 		}
@@ -1061,7 +1112,7 @@ func (q *Queries) ListReviewRunsBySession(ctx context.Context, sessionID domain.
 }
 
 const listReviewsBySession = `-- name: ListReviewsBySession :many
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id
 FROM review WHERE session_id = ? ORDER BY updated_at DESC, created_at DESC, id DESC
 `
 
@@ -1082,6 +1133,7 @@ type ListReviewsBySessionRow struct {
 	IsArchived             bool
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
+	WorkspaceCheckoutRunID string
 }
 
 func (q *Queries) ListReviewsBySession(ctx context.Context, sessionID domain.SessionID) ([]ListReviewsBySessionRow, error) {
@@ -1110,6 +1162,7 @@ func (q *Queries) ListReviewsBySession(ctx context.Context, sessionID domain.Ses
 			&i.IsArchived,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.WorkspaceCheckoutRunID,
 		); err != nil {
 			return nil, err
 		}
@@ -1236,7 +1289,7 @@ func (q *Queries) RecordReviewRunNoticeFailure(ctx context.Context, arg RecordRe
 const restoreReviewLaunchState = `-- name: RestoreReviewLaunchState :execrows
 UPDATE review SET pr_url = ?, interface_mode = ?, reviewer_handle_id = ?, agent_session_id = ?,
     reviewer_activity_state = ?, reviewer_launch_id = ?, provider_conversation_id = ?,
-    controller_generation = ?, controller_error = ?, is_archived = ?, updated_at = ? WHERE id = ?
+    controller_generation = ?, controller_error = ?, is_archived = ?, workspace_checkout_run_id = ?, updated_at = ? WHERE id = ?
 `
 
 type RestoreReviewLaunchStateParams struct {
@@ -1250,6 +1303,7 @@ type RestoreReviewLaunchStateParams struct {
 	ControllerGeneration   string
 	ControllerError        string
 	IsArchived             bool
+	WorkspaceCheckoutRunID string
 	UpdatedAt              time.Time
 	ID                     string
 }
@@ -1266,6 +1320,7 @@ func (q *Queries) RestoreReviewLaunchState(ctx context.Context, arg RestoreRevie
 		arg.ControllerGeneration,
 		arg.ControllerError,
 		arg.IsArchived,
+		arg.WorkspaceCheckoutRunID,
 		arg.UpdatedAt,
 		arg.ID,
 	)
@@ -1634,8 +1689,8 @@ func (q *Queries) UpdateReviewAgentSessionID(ctx context.Context, arg UpdateRevi
 }
 
 const upsertReview = `-- name: UpsertReview :exec
-INSERT INTO review (id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO review (id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (session_id, harness) DO UPDATE SET
     project_id = excluded.project_id,
     pr_url = excluded.pr_url,
@@ -1648,6 +1703,7 @@ ON CONFLICT (session_id, harness) DO UPDATE SET
 	controller_generation = CASE WHEN excluded.controller_generation != '' THEN excluded.controller_generation ELSE review.controller_generation END,
 	controller_error = excluded.controller_error,
     is_archived = excluded.is_archived,
+    workspace_checkout_run_id = excluded.workspace_checkout_run_id,
     updated_at = excluded.updated_at
 `
 
@@ -1668,6 +1724,7 @@ type UpsertReviewParams struct {
 	IsArchived             bool
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
+	WorkspaceCheckoutRunID string
 }
 
 func (q *Queries) UpsertReview(ctx context.Context, arg UpsertReviewParams) error {
@@ -1688,6 +1745,7 @@ func (q *Queries) UpsertReview(ctx context.Context, arg UpsertReviewParams) erro
 		arg.IsArchived,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.WorkspaceCheckoutRunID,
 	)
 	return err
 }

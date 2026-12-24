@@ -5,7 +5,7 @@ INSERT INTO notifications (
 RETURNING *;
 
 -- name: GetNotificationBySourceKey :one
-SELECT * FROM notifications WHERE source_key = ? LIMIT 1;
+SELECT * FROM notifications WHERE source_key = ? AND source_key <> '' LIMIT 1;
 
 -- name: ListUnreadNotificationsPage :many
 SELECT *
@@ -21,7 +21,8 @@ ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_limit);
 
 -- Unresolved is the still-actionable set: the underlying issue has not gone
--- away yet. Terminal facts (pr_merged, pr_closed_unmerged) describe something
+-- away yet (an agent waiting on input, a PR waiting on a merge). Terminal facts
+-- (pr_merged, pr_closed_unmerged) describe something
 -- that already happened, so they are unseen-only and never listed here.
 -- name: ListUnresolvedNotificationsPage :many
 SELECT *
@@ -78,7 +79,8 @@ WHERE status = 'unread'
 
 -- name: ResolveSessionNotificationsByType :many
 UPDATE notifications
-SET resolved_at = sqlc.arg(resolved_at)
+SET resolved_at = sqlc.arg(resolved_at),
+    status = 'read'
 WHERE session_id = sqlc.arg(session_id)
   AND type = sqlc.arg(type)
   AND resolved_at IS NULL
@@ -96,7 +98,8 @@ WHERE session_id = sqlc.arg(session_id)
 
 -- name: ResolvePRNotificationsByType :many
 UPDATE notifications
-SET resolved_at = sqlc.arg(resolved_at)
+SET resolved_at = sqlc.arg(resolved_at),
+    status = 'read'
 WHERE pr_url = sqlc.arg(pr_url)
   AND type = sqlc.arg(type)
   AND resolved_at IS NULL
@@ -120,32 +123,20 @@ FROM notifications
 WHERE type = 'ready_to_merge'
   AND resolved_at IS NULL;
 
--- Restart reconciliation: a resolution transition observed while the daemon was
--- down never reaches lifecycle, so open rows are re-checked against the durable
--- session/PR facts on startup.
--- name: ResolveStaleNeedsInputNotifications :many
-UPDATE notifications
-SET resolved_at = sqlc.arg(resolved_at)
-WHERE type = 'needs_input'
-  AND resolved_at IS NULL
-  AND dismissed_at IS NULL
-  AND session_id IN (
+-- name: ListAnsweredNeedsInputSessions :many
+-- Sessions with an open needs-input notification that nothing waits on. A chat's
+-- notification also stands for its subagents.
+WITH RECURSIVE waiting(id) AS (
     SELECT id FROM sessions
-    WHERE is_terminated = TRUE
-       OR activity_state NOT IN ('waiting_input', 'blocked')
-  )
-RETURNING *;
-
--- name: DeleteStaleDismissedNeedsInputNotifications :execrows
-DELETE FROM notifications
-WHERE type = 'needs_input'
-  AND resolved_at IS NULL
-  AND dismissed_at IS NOT NULL
-  AND session_id IN (
-    SELECT id FROM sessions
-    WHERE is_terminated = TRUE
-       OR activity_state NOT IN ('waiting_input', 'blocked')
-  );
+    WHERE is_terminated = FALSE AND activity_state IN ('waiting_input', 'blocked')
+    UNION
+    SELECT child.parent_session_id FROM sessions child
+    JOIN waiting ON waiting.id = child.id
+    WHERE child.kind = 'subagent' AND child.parent_session_id IS NOT NULL
+)
+SELECT DISTINCT n.session_id FROM notifications n
+WHERE n.type = 'needs_input' AND n.resolved_at IS NULL
+  AND n.session_id NOT IN (SELECT id FROM waiting);
 
 -- name: GetOpenNotificationByDedupe :one
 SELECT *
@@ -183,4 +174,11 @@ UPDATE notifications
 SET dismissed_at = CURRENT_TIMESTAMP,
     status = 'read'
 WHERE id = ?
+  AND dismissed_at IS NULL;
+
+-- name: DismissNotificationsByType :execrows
+UPDATE notifications
+SET dismissed_at = CURRENT_TIMESTAMP,
+    status = 'read'
+WHERE type = ?
   AND dismissed_at IS NULL;

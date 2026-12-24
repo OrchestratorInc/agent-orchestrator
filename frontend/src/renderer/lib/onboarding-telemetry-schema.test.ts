@@ -37,6 +37,16 @@ describe("onboarding telemetry allowlist", () => {
 		}
 	});
 
+	it("keeps the work defaults page's choices as booleans only", () => {
+		expect(sanitizeOnboardingProperties("ao.onboarding.step_completed", { step: "work_defaults", archive_on_merge: true, auto_review: false, assigned_issues: "yes", fix_checks: true, fix_review_comments: 1 }))
+			.toEqual({ step: "work_defaults", step_index: 10, archive_on_merge: true, auto_review: false, fix_checks: true });
+	});
+
+	it("keeps the work defaults page's agent only as an agent id", () => {
+		expect(sanitizeOnboardingProperties("ao.onboarding.step_completed", { step: "work_defaults", orchestrator_agent: "claude-code", worker_agent: "/Users/me/bin/codex" }))
+			.toEqual({ step: "work_defaults", step_index: 10, orchestrator_agent: "claude-code" });
+	});
+
 	it("keeps only closed values on step events", () => {
 		expect(sanitizeOnboardingProperties("ao.onboarding.step_viewed", {
 			step: "tools",
@@ -118,6 +128,29 @@ describe("onboarding telemetry allowlist", () => {
 		})).toEqual({});
 	});
 
+	it("keeps a failure cause only from the closed list, and only for install_failed", () => {
+		const finished = { action: "agent_install", target: "codex", attempt: 1, outcome: "failed" };
+		expect(sanitizeOnboardingProperties("ao.onboarding.action_finished", { ...finished, reason: "install_failed", failure_cause: "npm_missing" }))
+			.toEqual({ ...finished, reason: "install_failed", failure_cause: "npm_missing" });
+		expect(sanitizeOnboardingProperties("ao.onboarding.action_finished", { ...finished, reason: "install_failed", failure_cause: "exec: \"npm\": executable file not found in $PATH" }))
+			.toEqual({ ...finished, reason: "install_failed" });
+		expect(sanitizeOnboardingProperties("ao.onboarding.action_finished", { ...finished, reason: "start_failed", failure_cause: "network" }))
+			.toEqual({ ...finished, reason: "start_failed" });
+	});
+
+	it("keeps an install method only from the closed list, and only for an install", () => {
+		const finished = { action: "agent_install", target: "codex", attempt: 1, outcome: "failed", reason: "install_failed" };
+		expect(sanitizeOnboardingProperties("ao.onboarding.action_finished", { ...finished, install_method: "official-installer" }))
+			.toEqual({ ...finished, install_method: "official-installer" });
+		// Successes carry it too, so each method's failure rate can be read.
+		expect(sanitizeOnboardingProperties("ao.onboarding.action_finished", { action: "gh_install", target: "gh", attempt: 1, outcome: "succeeded", install_method: "winget" }))
+			.toEqual({ action: "gh_install", target: "gh", attempt: 1, outcome: "succeeded", install_method: "winget" });
+		expect(sanitizeOnboardingProperties("ao.onboarding.action_finished", { ...finished, install_method: "npm install -g @openai/codex" }))
+			.toEqual(finished);
+		const signIn = { action: "agent_sign_in", target: "codex", attempt: 1, outcome: "failed", reason: "start_failed" };
+		expect(sanitizeOnboardingProperties("ao.onboarding.action_finished", { ...signIn, install_method: "npm" })).toEqual(signIn);
+	});
+
 	it("buckets activation time", () => {
 		expect(sanitizeOnboardingProperties("ao.onboarding.activated", { milestone: "first_message", time_since_completed_ms: 90_000, during_tour: true, run_kind: "first_run" }))
 			.toEqual({ milestone: "first_message", time_since_completed_ms: 90_000, time_bucket: "lt_5m", during_tour: true });
@@ -141,5 +174,12 @@ describe("onboarding telemetry allowlist", () => {
 		expect(onboardingRateLimitKey("ao.onboarding.action_started", { action: "agent_install", target: "codex", step: "tools" }))
 			.toBe("ao.onboarding.action_started:tools:agent_install:codex");
 		expect(onboardingRateLimitKey("ao.routes.viewed", { surface: "home" })).toBeUndefined();
+	});
+});
+
+describe("tour_project entry", () => {
+	it("keeps a known entry and drops anything else", () => {
+		expect(sanitizeOnboardingProperties("ao.onboarding.step_completed", { step: "tour_project", entry: "dialog" })).toMatchObject({ step: "tour_project", entry: "dialog" });
+		expect(sanitizeOnboardingProperties("ao.onboarding.step_completed", { step: "tour_project", entry: "chat_agent" })).not.toHaveProperty("entry");
 	});
 });

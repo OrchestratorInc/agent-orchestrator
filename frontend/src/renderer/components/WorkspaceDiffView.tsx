@@ -12,7 +12,7 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { Check, LoaderCircle, Plus, Send as SendIcon, type AppIcon } from "@/components/app-icons";
+import { Check, Plus, Send as SendIcon } from "@/components/app-icons";
 import type { FileAnnotationTarget } from "../../shared/file-annotations";
 import {
 	type WorkspaceCompareMode,
@@ -23,17 +23,21 @@ import { useParsedDiff } from "../hooks/useParsedDiff";
 import { useDiffHighlight } from "../hooks/useDiffHighlight";
 import { aoBridge } from "../lib/bridge";
 import { cn } from "../lib/utils";
-import { statusLabel, statusTone } from "../lib/workspace-file-status";
 import type { DiffRow, DiffRowKind } from "../lib/diff-parser";
 import type { DiffRun } from "../lib/diff-highlight";
 import { Button } from "./ui/button";
 import { ImageDiffView } from "./ImageDiffView";
+import { ArtifactNoteBox } from "./artifact-comments/ArtifactNoteBox";
 import "./chat/code-theme.css";
+import { EmptyState } from "./EmptyState";
+import type { RutoScene } from "./illustrations/ruto-scenes";
 
 type WorkspaceFileStatus = WorkspaceFileSummary["status"];
 
 export type ActiveFileAnnotationTarget = FileAnnotationTarget & {
 	rowIndex?: number;
+	/** What Cmd/Ctrl+C in the box copies for selected code: the selected part of its lines. */
+	copyText?: string;
 	/** Keeps one shared annotation model from rendering the composer in two panes. */
 	surface?: "focused" | "review";
 };
@@ -54,6 +58,14 @@ export type FileAnnotationModel = {
 	cancel: (target?: ActiveFileAnnotationTarget) => void;
 	/** Sends the comment on `target` (`text` is that box's local draft), or every written comment when no target is given. */
 	submit: (target?: ActiveFileAnnotationTarget, text?: string) => Promise<void>;
+	/** Leaves a thread on `target` and closes its box. Present only for an unpublished artifact. */
+	add?: (target: ActiveFileAnnotationTarget, text: string) => void;
+	/** As `add`, and puts the thread in the session's chat box too (the Add to chat shortcut). */
+	addToChat?: (target: ActiveFileAnnotationTarget, text: string) => void;
+	/** Adds the note and sends it to the agent now. */
+	sendInChat?: (target: ActiveFileAnnotationTarget, text: string) => void;
+	/** Send in chat shows but cannot be used: the session takes no messages. */
+	sendInChatDisabled?: boolean;
 };
 
 /** Closes every open box that `match` picks out, leaving comments elsewhere alone. */
@@ -62,7 +74,13 @@ export function cancelFileAnnotations(annotation: FileAnnotationModel, match: (t
 }
 
 export function fileAnnotationKey(target: ActiveFileAnnotationTarget): string {
-	return [target.surface ?? "", target.scope ?? "", target.side, target.line ?? "", target.path, target.quote ?? ""].join("\u0000");
+	// A range's last line only where there is one: other keys stay as they were saved.
+	return [target.surface ?? "", target.scope ?? "", target.side, target.line ?? "", target.path, target.quote ?? "", target.element ?? "", ...(target.endLine != null ? [target.endLine] : []), ...(target.elementPath ? [target.elementPath] : [])].join("\u0000");
+}
+
+/** A box on part of a rendered file: selected text, or a picked element with no text. */
+export function isPickedTarget(target: ActiveFileAnnotationTarget): boolean {
+	return target.quote != null || target.element != null;
 }
 
 // Split (old | new) view only means something when both sides have content to
@@ -259,6 +277,9 @@ function DiffView({
 	truncated?: boolean;
 	wrap: boolean;
 }) {
+	// @tanstack/react-virtual's useVirtualizer mutates its returned instance in place;
+	// React Compiler would otherwise memoize virtualizer.getVirtualItems() to an empty list.
+	"use no memo";
 	const { t } = useTranslation();
 	const containerRef = useRef<HTMLDivElement>(null);
 	const [hasSelection, setHasSelection] = useState(false);
@@ -363,8 +384,8 @@ function DiffView({
 const HunkBand = memo(function HunkBand({ row }: { row: DiffRow }) {
 	return (
 		<div className="flex select-none items-baseline gap-2 bg-surface-faint px-2.5 py-0.75 text-passive">
-			<span className="shrink-0 text-passive/70">{row.text}</span>
-			{row.section ? <span className="min-w-0 truncate text-passive/90">{row.section}</span> : null}
+			<span className="shrink-0 text-passive">{row.text}</span>
+			{row.section ? <span className="min-w-0 truncate text-passive">{row.section}</span> : null}
 		</div>
 	);
 });
@@ -400,7 +421,7 @@ function DiffRowContentInner({ annotation, index, path, previousPath, row, runs,
 					t={t}
 					target={lineAnnotationTarget(path, previousPath, row, index)}
 				/>
-				<span className="w-9 shrink-0 select-none border-r border-border/50 bg-terminal px-1.5 text-right text-passive/70 tabular-nums">
+				<span className="w-9 shrink-0 select-none border-r border-border/50 bg-terminal px-1.5 text-right text-passive tabular-nums">
 					{row.newNo ?? row.oldNo ?? ""}
 				</span>
 				<span
@@ -593,7 +614,7 @@ function SplitSide({
 					target={target}
 				/>
 			) : null}
-			<span className="w-9 shrink-0 select-none border-r border-border/50 bg-terminal px-1.5 text-right text-passive/70 tabular-nums">
+			<span className="w-9 shrink-0 select-none border-r border-border/50 bg-terminal px-1.5 text-right text-passive tabular-nums">
 				{lineNo ?? ""}
 			</span>
 			<span className="min-w-0 whitespace-pre-wrap break-all px-1.5">{renderDiffRuns(runs, row.kind === "add")}</span>
@@ -680,7 +701,7 @@ export function LineFeedbackButtonControl({
 			type="button"
 			variant="primary"
 		>
-			<Plus className="size-4" aria-hidden="true" />
+			<Plus className="size-icon-md" aria-hidden="true" />
 		</Button>
 	);
 }
@@ -691,7 +712,44 @@ export function LineFeedbackButtonControl({
 // adds a line, as the hint says), Esc cancels.
 const COMPOSER_MAX_HEIGHT_PX = 160;
 
-export function FileAnnotationComposer({ annotation, target }: { annotation: FileAnnotationModel; target: ActiveFileAnnotationTarget }) {
+export function FileAnnotationComposer({ annotation, autoFocus, target }: { annotation: FileAnnotationModel; autoFocus?: boolean; target: ActiveFileAnnotationTarget }) {
+	// An unpublished artifact's note goes to the chat box: chat's Add to chat box.
+	if (annotation.add) return <ArtifactNoteComposer add={annotation.add} annotation={annotation} target={target} />;
+	return <FileFeedbackComposer annotation={annotation} autoFocus={autoFocus} target={target} />;
+}
+
+/** Keeps its text as the box's draft if it goes away unadded: a virtualized row can unmount it. */
+function ArtifactNoteComposer({ add, annotation, target }: { add: NonNullable<FileAnnotationModel["add"]>; annotation: FileAnnotationModel; target: ActiveFileAnnotationTarget }) {
+	const { addToChat, sendInChat } = annotation;
+	const { t } = useTranslation();
+	const wholeFile = target.side === "file" && target.line == null && target.quote == null && target.element == null;
+	const label = isPickedTarget(target) || wholeFile
+		? t(wholeFile ? "files.fileFeedbackTarget" : "files.selectionFeedbackTarget", { file: target.path })
+		: target.endLine != null && target.line != null && target.endLine > target.line
+		? t("artifactComments.anchorLines", { start: target.line, end: target.endLine })
+		: t("artifactComments.local.line", { line: target.newLine ?? target.line });
+	return (
+		<div className="p-2 font-sans">
+			<ArtifactNoteBox
+				// A line's box sits in the code column, which a narrow panel makes narrower than chat's box.
+				className={isPickedTarget(target) ? "w-80 max-w-full" : "w-full max-w-80"}
+				initialText={annotation.draftFor(target)}
+				label={t("files.feedbackLabel", { target: label })}
+				onAdd={(text) => add(target, text)}
+				onAddToChat={addToChat ? (text) => addToChat(target, text) : undefined}
+				onSendInChat={sendInChat ? (text) => sendInChat(target, text) : undefined}
+				sendDisabled={annotation.sendInChatDisabled}
+				onClose={() => annotation.cancel(target)}
+				onDraft={(text) => annotation.setDraft(target, text)}
+				// What Cmd/Ctrl+C copies once the selection went: the selected text.
+				quote={target.quote ?? target.copyText ?? target.lineText ?? undefined}
+				requireText={wholeFile}
+			/>
+		</div>
+	);
+}
+
+function FileFeedbackComposer({ annotation, autoFocus, target }: { annotation: FileAnnotationModel; autoFocus?: boolean; target: ActiveFileAnnotationTarget }) {
 	const { t } = useTranslation();
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	// Typing stays local to the box, so the diffs that read the shared model
@@ -705,9 +763,9 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 	const saveDraftRef = useRef(() => annotation.setDraft(target, textRef.current));
 	saveDraftRef.current = () => annotation.setDraft(target, textRef.current);
 	useEffect(() => () => saveDraftRef.current(), []);
-	// Only the newest box takes focus, so an older one scrolling back into view
+	// Only the newest box takes focus (or one that asks to), so an older one scrolling back into view
 	// doesn't pull the caret away from the comment being written.
-	const newest = annotation.targets[annotation.targets.length - 1] === target;
+	const newest = autoFocus || annotation.targets[annotation.targets.length - 1] === target;
 	useEffect(() => {
 		if (!newest) return;
 		const frame = window.requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
@@ -738,7 +796,7 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 	}, [fitHeight, target]);
 	const side = target.side === "file" ? "" : t(target.side === "old" ? "files.oldSide" : "files.newSide");
 	const targetLabel =
-		target.quote != null
+		isPickedTarget(target)
 			? t("files.selectionFeedbackTarget", { file: target.path })
 			: target.side === "file"
 			? t("files.fileFeedbackTarget", { file: target.path })
@@ -773,7 +831,7 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 				<textarea
 					aria-label={t("files.feedbackLabel", { target: targetLabel })}
 					className={cn(
-						"board-scrollbar block min-h-7 w-full resize-none border-0 bg-transparent py-1 text-[13px] leading-5 text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-60",
+						"board-scrollbar block min-h-7 w-full resize-none border-0 bg-transparent py-1 text-control leading-5 text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-60",
 						// Empty, a placeholder that wraps in a narrow column is clipped rather
 						// than growing a scrollbar in a one-line box.
 						text ? "overflow-y-auto" : "overflow-hidden",
@@ -837,13 +895,14 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 					<Button
 						aria-label={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
 						className="disabled:opacity-100"
-						disabled={!text.trim() || sending || sent}
+						loading={sending}
+						disabled={!text.trim() || sent}
 						size="icon-sm"
 						title={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
 						type="submit"
 						variant="quiet"
 					>
-						{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : sent ? <Check aria-hidden="true" className="text-success" /> : <SendIcon aria-hidden="true" className={cn(!text.trim() && "opacity-50")} />}
+						{sent ? <Check aria-hidden="true" className="text-success" /> : <SendIcon aria-hidden="true" className={cn(!text.trim() && "opacity-50")} />}
 					</Button>
 				</div>
 			</form>
@@ -858,7 +917,8 @@ export function FileAnnotationSendBar({ annotation, className, surface }: { anno
 	const { t } = useTranslation();
 	const written = annotation.targets.filter((target) => annotation.draftFor(target).trim());
 	const here = written.some((target) => (surface === "review" ? target.surface !== "focused" : target.surface !== "review"));
-	if (!here || written.length < 2) return null;
+	// An unpublished artifact's notes go to the chat box one by one: there is nothing to send from here.
+	if (annotation.add || !here || written.length < 2) return null;
 	const sending = annotation.status === "sending";
 	const sent = annotation.status === "sent";
 	return (
@@ -869,8 +929,8 @@ export function FileAnnotationSendBar({ annotation, className, surface }: { anno
 			<Button className="px-2" disabled={sending || sent} onClick={() => annotation.cancel()} size="sm" type="button" variant="destructive-ghost">
 				{t("files.discardFeedback")}
 			</Button>
-			<Button className="px-2" disabled={sending || sent} onClick={() => void annotation.submit()} size="sm" type="button" variant="primary">
-				{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : sent ? <Check aria-hidden="true" /> : <SendIcon aria-hidden="true" />}
+			<Button className="px-2" loading={sending} loadingLabel={t("browser.sending")} disabled={sent} onClick={() => void annotation.submit()} size="sm" type="button" variant="primary">
+				{sent ? <Check aria-hidden="true" /> : <SendIcon aria-hidden="true" />}
 				{t("files.sendAllFeedback", { count: written.length })}
 			</Button>
 		</div>
@@ -893,15 +953,6 @@ function renderDiffRuns(runs: DiffRun[], add: boolean): ReactNode {
 	);
 }
 
-export function ChangeBadges({ additions, deletions }: { additions: number; deletions: number }) {
-	return (
-		<span className="flex shrink-0 items-center gap-1 font-mono text-caption font-medium">
-			{additions > 0 ? <span className="px-0.5 text-success">+{additions}</span> : null}
-			{deletions > 0 ? <span className="px-0.5 text-error">-{deletions}</span> : null}
-		</span>
-	);
-}
-
 export function PanelMessage({ action, children, compact = false }: { action?: ReactNode; children: ReactNode; compact?: boolean }) {
 	return (
 		<div
@@ -909,6 +960,8 @@ export function PanelMessage({ action, children, compact = false }: { action?: R
 				"grid place-items-center text-center text-xs text-muted-foreground",
 				compact ? "min-h-16 p-3" : "min-h-[180px] p-6",
 			)}
+			data-file-panel-message=""
+			data-telemetry-zone="files.message"
 		>
 			<div className="flex max-w-sm flex-col items-center gap-3">
 				<p>{children}</p>
@@ -923,39 +976,24 @@ export function PanelMessage({ action, children, compact = false }: { action?: R
  * way out, a little above the middle of the space it fills (where the eye
  * lands), so it reads as a state of the pane rather than a stray line at its top.
  */
-export function EmptyMessage({ icon: Icon, title, action }: { icon: AppIcon; title: ReactNode; action?: ReactNode }) {
+export function EmptyMessage({ title, action, scene, description }: { title: ReactNode; action?: ReactNode; scene?: RutoScene; description?: ReactNode }) {
 	return (
-		<div className="flex min-h-[180px] flex-1 flex-col items-center justify-center gap-3 p-6 pb-[15vh] text-center" data-testid="empty-message">
-			<span aria-hidden="true" className="flex size-10 items-center justify-center rounded-lg bg-interactive-hover text-muted-foreground">
-				<Icon className="size-5" />
-			</span>
-			<p className="max-w-xs text-heading-sm font-medium text-foreground">{title}</p>
-			{action ?? null}
+		<div className="flex min-h-[180px] flex-1 flex-col items-center justify-center gap-3 p-6 pb-empty-offset-y text-center" data-testid="empty-message">
+			{scene ? <EmptyState actions={action} description={description} scene={scene} size="panel" title={title} /> : (
+				<>
+					<p className="max-w-xs text-control text-muted-foreground">{title}</p>
+					{action ?? null}
+				</>
+			)}
 		</div>
 	);
 }
 
-export function RetryButton({ onClick }: { onClick: () => void }) {
+export function RetryButton({ onClick, disabled = false }: { onClick: () => void; disabled?: boolean }) {
 	const { t } = useTranslation();
 	return (
-		<Button onClick={onClick} size="sm" type="button" variant="secondary">
+		<Button disabled={disabled} onClick={onClick} size="sm" type="button" variant="secondary">
 			{t("files.retry")}
 		</Button>
-	);
-}
-
-export function StatusMark({ status }: { status: WorkspaceFileStatus }) {
-	const { t } = useTranslation();
-	const label = statusLabel[status];
-	return (
-		<span
-			className={cn(
-				"inline-flex w-5 shrink-0 items-center justify-center font-mono text-caption font-medium",
-				statusTone[status],
-			)}
-			title={t(`files.status.${status}`)}
-		>
-			{label}
-		</span>
 	);
 }

@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io"
 	"maps"
 	"net/url"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -28,6 +28,8 @@ const importStoreEnv = "DEVIN_SESSIONS_DIR"
 const importProofFile = ".ao-import.json"
 
 var _ ports.AgentImportedSessionPreparer = (*Plugin)(nil)
+var _ ports.AgentImportHistoryReader = (*Plugin)(nil)
+var _ ports.AgentImportVersionChecker = (*Plugin)(nil)
 var _ ports.AgentNativeSessionProber = (*Plugin)(nil)
 var _ ports.AgentTranscriptLocator = (*Plugin)(nil)
 var _ ports.AgentRuntimeLaunchEnv = (*Plugin)(nil)
@@ -131,6 +133,11 @@ func (b *importVersionBuffer) Write(p []byte) (int, error) {
 	return b.Buffer.Write(p)
 }
 
+// CheckImportVersion refuses new imports on an unverified Devin CLI version.
+func (p *Plugin) CheckImportVersion(ctx context.Context) error {
+	return p.checkImportVersion(ctx)
+}
+
 func (p *Plugin) checkImportVersion(ctx context.Context) error {
 	if p.importVersion != nil {
 		return p.importVersion(ctx)
@@ -151,7 +158,7 @@ func (p *Plugin) checkImportVersion(ctx context.Context) error {
 	}
 	fields := strings.Fields(b.String())
 	if len(fields) < 2 || fields[0] != "devin" || fields[1] != importCLIVersion {
-		return errors.New("devin: new import requires verified CLI 3000.11.205")
+		return &ports.ImportRefusedError{Message: "devin: session import supports only verified version " + importCLIVersion}
 	}
 	return nil
 }

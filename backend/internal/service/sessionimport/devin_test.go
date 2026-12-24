@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/devin"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -44,13 +45,14 @@ CREATE TABLE live_row_times(session_id TEXT);`); err != nil {
 	if _, err := db.Exec("INSERT INTO message_nodes VALUES('native-sage',0,NULL,?,?)", string(message), time.Now().Unix()); err != nil {
 		t.Fatal(err)
 	}
-	files, err := discoverDevin(context.Background(), root)
+	st := &importStore{projects: []domain.ProjectRecord{{ID: "repo", Path: cwd}}}
+	svc := New(st, t.TempDir(), chatSupported)
+	svc.SetAgents(importAgents{domain.HarnessDevin: devin.New()})
+	svc.roots = map[domain.AgentHarness]string{domain.HarnessDevin: root}
+	files, err := svc.discover(context.Background(), domain.HarnessDevin, root, nil)
 	if err != nil || len(files) != 1 || files[0].preview == nil || files[0].preview.count != 1 || len(files[0].preview.source.messages) != 0 {
 		t.Fatalf("preview did not reuse shared snapshot metadata: %#v,%v", files, err)
 	}
-	st := &importStore{projects: []domain.ProjectRecord{{ID: "repo", Path: cwd}}}
-	svc := New(st, t.TempDir(), chatSupported)
-	svc.roots = map[domain.AgentHarness]string{domain.HarnessDevin: root}
 	preview, err := svc.Scan(context.Background())
 	if err != nil || len(preview.Candidates) != 1 {
 		t.Fatalf("preview=%#v,%v", preview, err)

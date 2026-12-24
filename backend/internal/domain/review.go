@@ -1,8 +1,10 @@
 package domain
 
 import (
-	"errors"
+	"regexp"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 )
@@ -28,7 +30,8 @@ type Review struct {
 	AgentSessionID   string `json:"agentSessionId"`
 	// ReviewerLaunchID is the AO runtime generation that owns the live reviewer
 	// pane on this row. It fences delayed hooks from an older replaced reviewer.
-	ReviewerLaunchID string `json:"-"`
+	ReviewerLaunchID       string `json:"-"`
+	WorkspaceCheckoutRunID string `json:"-"`
 	// ReviewerActivityState is the latest activity hook reported by the review
 	// pane itself. It is separate from ReviewRun.Status so the UI can distinguish
 	// "review pass exists" from "reviewer is actively working right now".
@@ -322,8 +325,11 @@ type CurrentHeadReviewRun struct {
 	PRURL     string
 	Status    ReviewRunStatus
 	Verdict   ReviewVerdict
-	ID        string
-	CreatedAt time.Time
+	// LastVerdictChangesRequested keeps a posted changes request effective while
+	// a later pass on the same head has not returned a verdict yet.
+	LastVerdictChangesRequested bool
+	ID                          string
+	CreatedAt                   time.Time
 	// FailedAutoRuns counts every failed auto review pass on this PR head.
 	FailedAutoRuns int
 	// AutoRetryBlocked reports a cancelled pass or a verdict on this PR head for
@@ -345,4 +351,22 @@ type ReviewerHandle struct {
 	SessionID SessionID
 	Harness   ReviewerHarness
 	HandleID  string
+}
+
+// reviewRunMarkerPrefix starts the hidden marker AO's reviewer appends to the
+// GitHub review it posts; AO Cloud's reviewer uses the same prefix.
+const reviewRunMarkerPrefix = "<!-- ao-review-run:"
+
+// ReviewRunMarker is the hidden marker for a review posted by run runID.
+func ReviewRunMarker(runID string) string {
+	return reviewRunMarkerPrefix + runID + " -->"
+}
+
+// reviewRunMarkerPattern is a whole marker, so a person's review that quotes
+// only its prefix is not taken for AO's.
+var reviewRunMarkerPattern = regexp.MustCompile(`<!-- ao-review-run:[^\s>]* -->`)
+
+// HasReviewRunMarker reports whether a provider review body is AO's reviewer's.
+func HasReviewRunMarker(body string) bool {
+	return reviewRunMarkerPattern.MatchString(body)
 }

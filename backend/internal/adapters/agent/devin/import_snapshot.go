@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
-	"errors"
 	"hash"
 	"io"
 	"os"
@@ -15,6 +14,8 @@ import (
 	"syscall"
 
 	_ "modernc.org/sqlite" // Native store snapshots use the existing SQLite driver.
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const maxImportStoreBytes = 512 << 20
@@ -24,6 +25,7 @@ const maxImportStoreBytes = 512 << 20
 // original. SQLite sees a committed, in-memory snapshot instead.
 type importStore struct {
 	db          *sql.DB
+	root        string
 	fingerprint string
 }
 
@@ -180,7 +182,7 @@ func readSourceStore(ctx context.Context, root string) (*importStore, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return &importStore{db: db, fingerprint: hex.EncodeToString(fingerprint)}, nil
+	return &importStore{db: db, root: root, fingerprint: hex.EncodeToString(fingerprint)}, nil
 }
 
 // committedImportPages implements SQLite's documented WAL reader/checksums:

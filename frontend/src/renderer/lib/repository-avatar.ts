@@ -3,23 +3,27 @@
 // id-based avatar URL.
 export type CanonicalGitHubRepo = { repo?: string; ownerAvatarUrl?: string };
 
-export function repositoryOwnerAvatar(repo: string, canonical?: CanonicalGitHubRepo): { owner: string; url: string } | null {
+function parseRemote(repo: string): { host: string; pathname: string } | null {
 	const value = repo.trim();
 	const scp = value.match(/^[^/@:\s]+@([^/:\s]+):(.+)$/);
-	let host: string;
-	let pathname: string;
-	if (scp?.[1] && scp[2]) {
-		host = scp[1].toLowerCase();
-		pathname = scp[2];
-	} else {
-		try {
-			const parsed = new URL(value.includes("://") ? value : `https://${value}`);
-			host = parsed.hostname.toLowerCase();
-			pathname = parsed.pathname;
-		} catch {
-			return null;
-		}
+	if (scp?.[1] && scp[2]) return { host: scp[1].toLowerCase(), pathname: scp[2] };
+	try {
+		const parsed = new URL(value.includes("://") ? value : `https://${value}`);
+		return { host: parsed.hostname.toLowerCase(), pathname: parsed.pathname };
+	} catch {
+		return null;
 	}
+}
+
+/** Whether the remote is on github.com, the only host whose canonical owner the daemon looks up. */
+export function isGitHubRepository(repo: string): boolean {
+	return parseRemote(repo)?.host === "github.com";
+}
+
+export function repositoryOwnerAvatar(repo: string, canonical?: CanonicalGitHubRepo): { owner: string; url: string } | null {
+	const remote = parseRemote(repo);
+	if (!remote) return null;
+	const { host, pathname } = remote;
 	const canonicalOwner = host === "github.com" ? canonical?.repo?.match(/^([^/\s]+)\/[^/\s]+$/)?.[1] : undefined;
 	const owner = canonicalOwner ?? pathname.replace(/^\/+|\/+$/g, "").split("/")[0]?.replace(/\.git$/, "");
 	if (!owner) return null;

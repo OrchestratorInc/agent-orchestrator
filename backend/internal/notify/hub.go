@@ -12,18 +12,20 @@ const subscriberBuffer = 64
 type subscription struct {
 	projectID domain.ProjectID
 	ch        chan domain.NotificationEvent
+	sent      uint64
+	readHints []uint64
 }
 
 // Hub is an in-process publisher for notification SSE subscribers.
 type Hub struct {
 	mu     sync.RWMutex
 	nextID int
-	subs   map[int]subscription
+	subs   map[int]*subscription
 }
 
 // NewHub constructs an empty notification Hub.
 func NewHub() *Hub {
-	return &Hub{subs: map[int]subscription{}}
+	return &Hub{subs: map[int]*subscription{}}
 }
 
 // Subscribe registers a live notification subscriber. Empty projectID receives all projects.
@@ -33,11 +35,13 @@ func (h *Hub) Subscribe(projectID domain.ProjectID) (<-chan domain.NotificationE
 		close(ch)
 		return ch, func() {}
 	}
-	ch := make(chan domain.NotificationEvent, subscriberBuffer)
+	// Adjacent reads coalesce, but a read after a normal event must remain
+	// ordered behind it. 64 normal slots therefore need at most 65 read slots.
+	ch := make(chan domain.NotificationEvent, 2*subscriberBuffer+1)
 	h.mu.Lock()
 	id := h.nextID
 	h.nextID++
-	h.subs[id] = subscription{projectID: projectID, ch: ch}
+	h.subs[id] = &subscription{projectID: projectID, ch: ch}
 	h.mu.Unlock()
 	return ch, func() {
 		h.mu.Lock()
@@ -54,10 +58,10 @@ func (h *Hub) Publish(_ context.Context, event domain.NotificationEvent) error {
 	if h == nil {
 		return nil
 	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	for _, sub := range h.subs {
-		if event.Kind != domain.NotificationCleared && sub.projectID != "" && sub.projectID != event.Record.ProjectID {
+		if event.Kind != domain.NotificationCleared && event.Kind != domain.NotificationReadChanged && sub.projectID != "" && sub.projectID != event.Record.ProjectID {
 			continue
 		}
 		if event.Kind == domain.NotificationCleared {
@@ -65,8 +69,26 @@ func (h *Hub) Publish(_ context.Context, event domain.NotificationEvent) error {
 			// slow subscriber observes the reset before any later notification.
 			drainNotificationEvents(sub.ch)
 		}
+		queued := len(sub.ch)
+		// FIFO positions identify hints a receiver or clear has already drained.
+		received := sub.sent - uint64(queued)
+		firstPending := 0
+		for firstPending < len(sub.readHints) && sub.readHints[firstPending] <= received {
+			firstPending++
+		}
+		sub.readHints = sub.readHints[firstPending:]
+		if event.Kind == domain.NotificationReadChanged && len(sub.readHints) > 0 && sub.readHints[len(sub.readHints)-1] == sub.sent {
+			continue
+		}
+		if event.Kind != domain.NotificationReadChanged && queued-len(sub.readHints) >= subscriberBuffer {
+			continue
+		}
 		select {
 		case sub.ch <- event:
+			sub.sent++
+			if event.Kind == domain.NotificationReadChanged {
+				sub.readHints = append(sub.readHints, sub.sent)
+			}
 		default:
 		}
 	}

@@ -6,6 +6,8 @@ import (
 	"database/sql/driver"
 	"errors"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestImportPreviewsPropagatesCancellationDuringFinalArchive(t *testing.T) {
@@ -24,7 +26,7 @@ func TestImportPreviewsPropagatesCancellationDuringFinalArchive(t *testing.T) {
 			}}
 			db := sql.OpenDB(d)
 			defer func() { _ = db.Close() }()
-			previews, err := readImportPreviews(ctx, &importStore{db: db}, []ImportArchive{{ID: nativeImportTestID}})
+			previews, err := readImportPreviews(ctx, &importStore{db: db}, []ports.ImportedHistory{{NativeID: nativeImportTestID}})
 			if queries != 1 {
 				t.Fatalf("archive read did not execute: %d", queries)
 			}

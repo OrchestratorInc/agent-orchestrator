@@ -3,8 +3,23 @@
 // the workspaces query — they are not sessions, never appear on the board, and
 // must not invalidate session state when they come and go.
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { queueCloudShellInput } from "../lib/cloud-shell-input";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useMemo } from "react";
+import { appI18n } from "../i18n";
+import { registerCloudPane } from "../lib/cloud-pane";
+import { resumeCloudSession } from "../lib/cloud-lifecycle";
+import { withQueryFields } from "../lib/query-result";
+import { useUiStore } from "../stores/ui-store";
+import {
+	beginOptimisticRename,
+	hasOptimisticRenames,
+	hasLiveOptimisticRename,
+	queueRenameWrite,
+	renamedTitle,
+	renameReadStarted,
+	settleOptimisticRename,
+	useOptimisticRenamesVersion,
+} from "./optimistic-renames";
 import { markTerminalHandleFresh } from "../lib/fresh-terminal-handles";
 import { paneTerminalGridHint } from "../lib/terminal-grid-hint";
 import type { components } from "../../api/schema";
@@ -39,6 +54,12 @@ export type ShellTerminal = {
 	 * attach xterm to a handle that does not exist yet.
 	 */
 	optimistic?: true;
+	/**
+	 * Set on an optimistic tab whose create request failed (for a Cloud shell,
+	 * the session could not be woken): why no terminal opened. The tab stays so
+	 * its pane can say so and offer a retry, instead of vanishing.
+	 */
+	openError?: unknown;
 };
 
 export const shellTerminalsQueryKey = ["shell-terminals"] as const;
@@ -141,6 +162,16 @@ const cancelledPendingShells = new Set<string>();
 // Shells created for a cancelled tab, hidden from list refetches until the
 // daemon has destroyed them.
 const discardingShells = new Set<string>();
+// Tabs whose create request failed, with the request to send again on retry.
+// The tab stays with its error rather than disappearing a few seconds after
+// the click with nothing said; like a pending tab, a list refetch keeps it
+// until the person retries or closes it.
+const failedShells = new Map<string, { shell: ShellTerminal; input: OpenShellTerminalInput }>();
+
+/** Test-only: forget failed tabs, which outlive any one test's query client. */
+export function resetFailedShellTerminalsForTest() {
+	failedShells.clear();
+}
 
 // The shell each pending tab became, so UI that recorded a pending tab (its
 // selection, its place in a reordered strip) carries that over to the shell.
@@ -170,10 +201,33 @@ function settlePendingShell(handleId: string) {
 }
 
 async function fetchShellTerminals(hostId?: HostId): Promise<ShellTerminal[]> {
+	// A rename confirmed while this read is out shows over what it returns.
+	const readStartedAt = renameReadStarted();
 	let listed = await fetchListedShellTerminals(hostId);
 	if (discardingShells.size) listed = listed.filter((shell) => !discardingShells.has(shell.handleId));
-	const pending = [...pendingShells.values()].filter((shell) => hostKey(shell.hostId) === hostKey(hostId));
-	return pending.length ? [...listed, ...pending] : listed;
+	const pending = [...pendingShells.values(), ...[...failedShells.values()].map((entry) => entry.shell)]
+		.filter((shell) => hostKey(shell.hostId) === hostKey(hostId));
+	return applyOptimisticShellTitles(pending.length ? [...listed, ...pending] : listed, hostId, readStartedAt);
+}
+
+const shellRenameKey = (handleId: string, hostId?: HostId) => `shell:${reopenKey(handleId, hostId)}`;
+
+/** A shell's tab with the title the user gave it. A given name hides the program's title, on the daemon too. */
+function withShellTitle(shell: ShellTerminal, title: string): ShellTerminal {
+	return shell.title === title && shell.terminalTitle === undefined ? shell : { ...shell, title, terminalTitle: undefined };
+}
+
+/** The shells with their confirmed renames (see optimistic-renames); the same array when none applies. */
+function applyOptimisticShellTitles(shells: ShellTerminal[], hostId?: HostId, readStartedAt?: number): ShellTerminal[] {
+	if (!hasOptimisticRenames()) return shells;
+	let changed = false;
+	const next = shells.map((shell) => {
+		const title = renamedTitle(shellRenameKey(shell.handleId, hostId), readStartedAt);
+		const renamed = title === undefined ? shell : withShellTitle(shell, title);
+		if (renamed !== shell) changed = true;
+		return renamed;
+	});
+	return changed ? next : shells;
 }
 
 async function fetchListedShellTerminals(hostId?: HostId): Promise<ShellTerminal[]> {
@@ -205,24 +259,27 @@ export const shellTerminalsQueryOptions = {
 };
 
 export function useShellTerminals(hostId?: HostId) {
-	return useQuery(hostId && hostId !== LOCAL_HOST ? {
+	const query = useQuery(hostId && hostId !== LOCAL_HOST ? {
 		...shellTerminalsQueryOptions,
 		queryKey: shellTerminalsQueryKeyForHost(hostId),
 		queryFn: () => fetchShellTerminals(hostId),
 	} : shellTerminalsQueryOptions);
+	// A rename in flight redraws the tabs in the commit that closes the editor;
+	// the cached list catches up a tick later (TanStack notifies on a timeout).
+	const renameVersion = useOptimisticRenamesVersion();
+	const listed = query.data;
+	// renameVersion is read outside React by applyOptimisticShellTitles.
+	// eslint-disable-next-line react-hooks/exhaustive-deps
+	const data = useMemo(() => listed && applyOptimisticShellTitles(listed, hostId), [listed, hostId, renameVersion]);
+	return withQueryFields(query, { data });
 }
 
 export type OpenShellTerminalInput = {
+	paneRequestId?: string;
 	projectId?: string;
 	sessionId?: string;
 	shell?: string;
 	cloud?: { orgId: string };
-	/**
-	 * Typed into a Cloud shell once it is up (a command cue's command). It is
-	 * queued before the shell is listed, so the terminal that connects to it
-	 * always finds it.
-	 */
-	initialInput?: string;
 };
 
 function nextCloudShellTitle(terminals: ShellTerminal[], sessionId: string): string {
@@ -298,7 +355,7 @@ export function useOpenShellTerminal(hostId?: HostId) {
 		sessionId,
 		shell,
 		cloud,
-		initialInput,
+		paneRequestId,
 		optimisticShell,
 	}: OpenShellTerminalMutationInput): Promise<ShellTerminal> => {
 		if (usePreviewData && !remote) {
@@ -318,7 +375,8 @@ export function useOpenShellTerminal(hostId?: HostId) {
 			if (!sessionId) throw new Error("A cloud shell terminal must belong to a session");
 			// Explicitly resume the cloud session before opening its shell, so a
 			// paused sandbox is woken rather than the shell attaching to nothing.
-			await cloudCpClient.resumeSession(cloud.orgId, sessionId);
+			// Shared with any resume of the session already in flight.
+			await resumeCloudSession(cloudCpClient, cloud.orgId, sessionId);
 			const current = queryClient.getQueryData<ShellTerminal[]>(queryKey) ?? [];
 			const shell: ShellTerminal = {
 				handleId: `cloud-shell-${crypto.randomUUID()}`,
@@ -329,7 +387,7 @@ export function useOpenShellTerminal(hostId?: HostId) {
 				createdAt: new Date().toISOString(),
 				cloud,
 			};
-			if (initialInput) queueCloudShellInput(shell.handleId, initialInput);
+			if (paneRequestId) registerCloudPane(shell.handleId, paneRequestId);
 			setCloudShellTerminals([...cloudShellTerminals, shell]);
 			return shell;
 		}
@@ -409,11 +467,28 @@ export function useOpenShellTerminal(hostId?: HostId) {
 			// onSettled refetches the list; a second invalidation here only
 			// cancelled and restarted that same request.
 		},
-		onError: (error, _input, context) => {
-			if (context?.optimisticHandleId) settlePendingShell(context.optimisticHandleId);
-			queryClient.setQueryData<ShellTerminal[]>(queryKey, (current) =>
-				current?.filter((shell) => shell.handleId !== context?.optimisticHandleId),
-			);
+		onError: (error, input, context) => {
+			const handleId = context?.optimisticHandleId;
+			// A tab the person closed while it was being created is no longer
+			// pending (see useCloseShellTerminal); it stays closed.
+			const optimisticShell = handleId ? pendingShells.get(handleId) : undefined;
+			if (handleId) settlePendingShell(handleId);
+			if (handleId && optimisticShell) {
+				// Keep the tab, marked failed, so its pane says why no terminal
+				// opened and offers a retry. Removing it left the person with a tab
+				// that appeared, sat "connecting", and vanished without a reason.
+				const failed: ShellTerminal = { ...optimisticShell, openError: error ?? new Error("The terminal could not be opened.") };
+				failedShells.set(handleId, { shell: failed, input: retryableOpenInput(input) });
+				queryClient.setQueryData<ShellTerminal[]>(queryKey, (current) =>
+					current?.some((shell) => shell.handleId === handleId)
+						? current.map((shell) => (shell.handleId === handleId ? failed : shell))
+						: [...(current ?? []), failed],
+				);
+			} else {
+				queryClient.setQueryData<ShellTerminal[]>(queryKey, (current) =>
+					current?.filter((shell) => shell.handleId !== handleId),
+				);
+			}
 			console.error("Failed to open shell terminal:", error);
 			if (!remote && apiErrorCode(error) === "SHELL_TERMINAL_SHELL_UNAVAILABLE") {
 				void useTerminalShellStore.getState().setPreference({ kind: "auto" });
@@ -446,7 +521,33 @@ export function useOpenShellTerminal(hostId?: HostId) {
 		return optimisticShell;
 	};
 
-	return { ...mutation, open };
+	// Sends a failed tab's create request again. The tab keeps its handle, so
+	// its selection and place in the strip carry over to the shell it becomes.
+	const retry = (handleId: string) => {
+		const failed = failedShells.get(handleId);
+		if (!failed) return;
+		failedShells.delete(handleId);
+		const optimisticShell: ShellTerminal = { ...failed.shell };
+		delete optimisticShell.openError;
+		const request = createShell({ ...failed.input, optimisticShell });
+		request.catch(() => undefined);
+		trackPendingShell(optimisticShell);
+		queryClient.setQueryData<ShellTerminal[]>(queryKey, (current) =>
+			current?.some((shell) => shell.handleId === handleId)
+				? current.map((shell) => (shell.handleId === handleId ? optimisticShell : shell))
+				: [...(current ?? []), optimisticShell],
+		);
+		mutation.mutate({ ...failed.input, optimisticShell, request });
+	};
+
+	return { ...mutation, open, retry };
+}
+
+/** The part of an open request that is sent again on retry. */
+function retryableOpenInput(input: OpenShellTerminalMutationInput | undefined): OpenShellTerminalInput {
+	if (!input) return {};
+	const { projectId, sessionId, shell, cloud, paneRequestId } = input;
+	return { projectId, sessionId, shell, cloud, paneRequestId };
 }
 
 /** Closes a shell and destroys its PTY. */
@@ -479,6 +580,8 @@ export function useCloseShellTerminal(hostId?: HostId) {
 			await destroyShellTerminal(handleId, hostId);
 		},
 		onMutate: async (handleId) => {
+			// A failed tab has no shell behind it: closing it only forgets it.
+			failedShells.delete(handleId);
 			if (isPendingShellHandle(handleId) && pendingShells.delete(handleId)) {
 				cancelledPendingShells.add(handleId);
 			}
@@ -598,13 +701,28 @@ export function useReopenShellTerminal(hostId?: HostId) {
 
 export type RenameShellTerminalInput = { handleId: string; title: string };
 
-/** Renames a shell terminal's tab. The new title persists on the daemon. */
+/** Each shell's tab as it was when its first rename still in flight started, for an exact rollback. */
+const shellsBeforeRename = new Map<string, ShellTerminal>();
+
+function writeShell(queryClient: QueryClient, queryKey: ReturnType<typeof shellTerminalsQueryKeyForHost>, handleId: string, update: (shell: ShellTerminal) => ShellTerminal) {
+	queryClient.setQueryData<ShellTerminal[]>(queryKey, (current) =>
+		current?.map((shell) => (shell.handleId === handleId ? update(shell) : shell)),
+	);
+}
+
+type RenameShellTerminalRequest = RenameShellTerminalInput & { token: number };
+
+/**
+ * Renames a shell terminal's tab. The new title persists on the daemon and
+ * shows from the commit that calls `mutate`; a newer rename always wins over an
+ * older one's answer, and a failure rolls back only its own title and says so.
+ */
 export function useRenameShellTerminal(hostId?: HostId) {
 	const queryClient = useQueryClient();
 	const queryKey = shellTerminalsQueryKeyForHost(hostId);
 	const remote = Boolean(hostId && hostId !== LOCAL_HOST);
-	return useMutation({
-		mutationFn: async ({ handleId, title }: RenameShellTerminalInput): Promise<ShellTerminal> => {
+	const mutation = useMutation({
+		mutationFn: async ({ handleId, title }: RenameShellTerminalRequest): Promise<ShellTerminal> => {
 			if (usePreviewData && !remote) {
 				previewShellTerminals = previewShellTerminals.map((s) => (s.handleId === handleId ? { ...s, title } : s));
 				const shell = previewShellTerminals.find((s) => s.handleId === handleId);
@@ -619,30 +737,62 @@ export function useRenameShellTerminal(hostId?: HostId) {
 				));
 				return shell;
 			}
-			const { data, error } = await clientForSessionHost(hostId).PATCH("/api/v1/shell-terminals/{handleId}", {
-				params: { path: { handleId } },
-				body: { title },
-			});
+			// After any earlier rename of this tab, so the newest is the one stored.
+			const { data, error } = await queueRenameWrite(shellRenameKey(handleId, hostId), () =>
+				clientForSessionHost(hostId).PATCH("/api/v1/shell-terminals/{handleId}", {
+					params: { path: { handleId } },
+					body: { title },
+				}));
 			if (error) throw error;
 			if (!data) throw new Error("Daemon returned no shell terminal");
 			return toShellTerminal(data.shellTerminal, hostId);
 		},
-		onMutate: async ({ handleId, title }) => {
-			await queryClient.cancelQueries({ queryKey });
-			const previous = queryClient.getQueryData<ShellTerminal[]>(queryKey);
-			queryClient.setQueryData<ShellTerminal[]>(queryKey, (current) =>
-				current?.map((shell) => (shell.handleId === handleId ? { ...shell, title } : shell)),
-			);
-			return { previous };
-		},
-		onError: (_error, _input, context) => {
-			if (context?.previous) queryClient.setQueryData(queryKey, context.previous);
-		},
-		onSuccess: (shell) => {
-			queryClient.setQueryData<ShellTerminal[]>(queryKey, (current) =>
-				current?.map((candidate) => (candidate.handleId === shell.handleId ? shell : candidate)),
-			);
+		onSuccess: (shell, { handleId, token }) => {
+			const key = shellRenameKey(handleId, hostId);
+			const settled = settleOptimisticRename(key, token, true, shell.title);
+			// Stored: a later failure rolls back to this name, never to the snapshot.
+			if (settled) shellsBeforeRename.delete(key);
+			// An older rename's answer must not replace a newer title.
+			if (!settled?.latest) return;
+			writeShell(queryClient, queryKey, handleId, () => shell);
 			if (!shell.cloud) void queryClient.invalidateQueries({ queryKey });
 		},
+		onError: (error, { handleId, title, token }) => {
+			const key = shellRenameKey(handleId, hostId);
+			const settled = settleOptimisticRename(key, token, false);
+			if (!settled?.latest) return;
+			// Nothing else in flight: the tab goes back to exactly what it held before
+			// (a program's title stays a program's title), and the snapshot has served
+			// its purpose. Without a snapshot, the last stored name is a given name.
+			const live = hasLiveOptimisticRename(key);
+			const before = live ? undefined : shellsBeforeRename.get(key);
+			if (!live) shellsBeforeRename.delete(key);
+			if (before) writeShell(queryClient, queryKey, handleId, (shell) => ({ ...shell, title: before.title, terminalTitle: before.terminalTitle }));
+			else writeShell(queryClient, queryKey, handleId, (shell) => withShellTitle(shell, settled.title));
+			void queryClient.invalidateQueries({ queryKey });
+			useUiStore.getState().showGlobalToast(
+				appI18n.t("shell.renameFailed", { name: title }),
+				error instanceof Error ? error.message : undefined,
+				"error",
+			);
+		},
 	});
+	const { mutate: send, mutateAsync: sendAsync } = mutation;
+	// Synchronous up to the request, so the tab shows the new title in the same
+	// commit as its editor closing (useMutation's onMutate runs after an await).
+	const start = useCallback(({ handleId, title }: RenameShellTerminalInput): RenameShellTerminalRequest => {
+		const key = shellRenameKey(handleId, hostId);
+		const shell = queryClient.getQueryData<ShellTerminal[]>(queryKey)?.find((candidate) => candidate.handleId === handleId);
+		// The first rename in flight records the tab as it is, program title and all.
+		if (!hasLiveOptimisticRename(key)) {
+			if (shell) shellsBeforeRename.set(key, shell);
+			else shellsBeforeRename.delete(key);
+		}
+		const token = beginOptimisticRename(key, title, shell ? (shell.terminalTitle ?? shell.title) : title);
+		writeShell(queryClient, queryKey, handleId, (current) => withShellTitle(current, title));
+		return { handleId, title, token };
+	}, [hostId, queryClient, queryKey]);
+	const mutate = useCallback((input: RenameShellTerminalInput) => send(start(input)), [send, start]);
+	const mutateAsync = useCallback((input: RenameShellTerminalInput) => sendAsync(start(input)), [sendAsync, start]);
+	return { ...mutation, mutate, mutateAsync };
 }

@@ -8,12 +8,14 @@ import {
 	installJobsQueryKey,
 	installJobsQueryOptions,
 	isActiveInstallJob,
+	trackInstallRequest,
 	upsertInstallJob,
 } from "../../hooks/useHarnessUpdates";
 import { probeAgentAuth } from "../../hooks/useAgentAuth";
 import { invalidateAgentModelCatalogs } from "../../hooks/useAgentModelsQuery";
 import type { AgentReadinessSnapshot } from "../../hooks/useAgentReadinessQuery";
 import { apiClient, apiErrorMessage } from "../../lib/api-client";
+import { stripAnsi } from "../../lib/ansi";
 import { aoBridge } from "../../lib/bridge";
 import { apiErrorCode, finishOnboardingAction, installJobOutcome, onboardingActionWatched, startOnboardingAction } from "../../lib/onboarding-telemetry";
 import { ManualCommand } from "../InstallDependencyDialog";
@@ -97,10 +99,10 @@ export function useAgentInstalls(onInstalled: (agentId: string) => void) {
 	useEffect(() => {
 		for (const [agentId, startedAt] of startedAgentJobs) {
 			const job = jobs.data?.find((candidate) => candidate.target === agentId);
-			const end = job && (job.startedAt ?? "") === startedAt ? installJobOutcome(job.status) : null;
+			const end = job && (job.startedAt ?? "") === startedAt ? installJobOutcome(job.status, job.failureCause, job.method) : null;
 			if (!end) continue;
 			startedAgentJobs.delete(agentId);
-			finishOnboardingAction("agent_install", end.outcome, { target: agentId, reason: end.reason });
+			finishOnboardingAction("agent_install", end.outcome, { target: agentId, reason: end.reason, failureCause: end.failureCause, installMethod: end.installMethod });
 		}
 		for (const agentId of attempted) {
 			const job = jobs.data?.find((candidate) => candidate.target === agentId);
@@ -120,10 +122,10 @@ export function useAgentInstalls(onInstalled: (agentId: string) => void) {
 		startOnboardingAction("agent_install", { target: agentId, step: "tools" });
 		try {
 			// No method: the daemon takes the recommended one that works here.
-			const { data, error } = await apiClient.POST("/api/v1/agents/{agent}/install", {
+			const { data, error } = await trackInstallRequest(apiClient.POST("/api/v1/agents/{agent}/install", {
 				params: { path: { agent: agentId } },
 				body: { operation: "install" },
-			});
+			}));
 			if (error || !data) {
 				finishOnboardingAction("agent_install", "failed", { target: agentId, reason: "start_failed", errorCode: apiErrorCode(error) });
 				setErrors((current) => ({ ...current, [agentId]: apiErrorMessage(error, t("settings.harness.startFailed")) }));
@@ -326,8 +328,8 @@ export function useGhInstall(onInstalled: () => void) {
 		setJob(next);
 		if (isActiveInstallJob(next)) return false;
 		window.clearInterval(timer.current);
-		const end = installJobOutcome(next.status);
-		if (end) finishOnboardingAction("gh_install", end.outcome, { target: "gh", reason: end.reason });
+		const end = installJobOutcome(next.status, next.failureCause, next.method);
+		if (end) finishOnboardingAction("gh_install", end.outcome, { target: "gh", reason: end.reason, failureCause: end.failureCause, installMethod: end.installMethod });
 		if (next.status === "succeeded") onInstalledRef.current();
 		return true;
 	}, []);
@@ -478,7 +480,7 @@ export function InstallProblem({ view, docsUrl, docsLabel, otherWays }: {
 	const command = view.job?.status === "unsupported" || view.job?.status === "failed" ? view.job.command : undefined;
 	// The error alone can be just "exit status 1"; the installer's own output
 	// usually says why (and how to recover), so it can be opened here.
-	const output = view.job?.status === "failed" ? view.job.output?.trim() : undefined;
+	const output = view.job?.status === "failed" && view.job.output ? stripAnsi(view.job.output).trim() : undefined;
 	return (
 		<div className="flex flex-col gap-1.5">
 			{view.problem ? <p className="text-xs text-destructive" role="alert">{view.problem}</p> : null}

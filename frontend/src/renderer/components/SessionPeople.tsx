@@ -12,7 +12,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card";
 import { Pressable } from "./ui/pressable";
 
 const circleClassName =
-	"inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-micro font-semibold leading-none text-muted-foreground ring-2";
+	"inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-caption font-semibold leading-none text-muted-foreground ring-2";
 
 /**
  * The people in a shared session as overlapping circles, at most two then
@@ -116,7 +116,7 @@ function SessionPersonAvatar({ person }: { person: SessionPerson }) {
  * from the dialog or from Project settings. An orchestrator is never shared on
  * its own: its Share shares the whole project.
  */
-export function SessionPeopleControl({ orgId, projectId, sessionId, canShare, sessionName, projectName, standaloneAgent, shareProject = false }: {
+export function SessionPeopleControl({ orgId, projectId, sessionId, canShare, sessionName, projectName, standaloneAgent, shareProject = false, viewOnly }: {
 	orgId: string;
 	projectId: string;
 	sessionId: string;
@@ -127,6 +127,8 @@ export function SessionPeopleControl({ orgId, projectId, sessionId, canShare, se
 	standaloneAgent?: boolean;
 	/** The session is the project's orchestrator: Share opens the whole project, with no session to switch to. */
 	shareProject?: boolean;
+	/** An AO Cloud automation run's session: shared only to watch, with teams and by link. */
+	viewOnly?: boolean;
 }) {
 	const { t } = useTranslation();
 	const { userId } = useCloudCp();
@@ -145,7 +147,7 @@ export function SessionPeopleControl({ orgId, projectId, sessionId, canShare, se
 				</span>
 			) : (
 				<Button type="button" size="sm" variant="secondary" onClick={() => setOpen(true)} data-share-session-button>
-					<Share2 className="size-icon-md" aria-hidden="true" />
+					<Share2 className="size-icon-sm" aria-hidden="true" />
 					<span data-compact-label>{t("share.button")}</span>
 				</Button>
 			)}
@@ -160,6 +162,7 @@ export function SessionPeopleControl({ orgId, projectId, sessionId, canShare, se
 					projectName={projectName}
 					people={teams}
 					standaloneAgent={standaloneAgent}
+					viewOnly={viewOnly}
 				/>
 			) : null}
 		</>

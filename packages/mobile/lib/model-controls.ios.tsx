@@ -7,6 +7,7 @@ import {
 	clipShape,
 	contentShape,
 	disabled as disabledModifier,
+	dynamicTypeSize,
 	font,
 	frame,
 	lineLimit,
@@ -32,22 +33,37 @@ import { space, touchTarget } from "./tokens";
  */
 
 /**
+ * The controls row's own Dynamic Type ceiling, set on the row. The
+ * capsule keeps the composer's discs' height and the row its touch target's:
+ * past the first accessibility size the name grew taller than the capsule and
+ * was cut off, and the approval symbol than the row. Up to that size the row
+ * follows the user's setting; the field above it keeps the full one.
+ */
+export const controlsRowTypeSize = () => dynamicTypeSize({ max: "accessibility1" });
+
+/**
  * One option in a menu. A Toggle is the system's checkable menu item: it draws
  * the checkmark and VoiceOver's selected state from `selected` alone, and
  * turning the current choice off again changes nothing.
  */
-export function Choice({ label, systemImage, icon, selected, onChoose }: {
+export function Choice({ label, systemImage, icon, selected, onChoose, unavailableReason, detail }: {
 	label: string;
+	unavailableReason?: string;
+	/** A second line under the label, as the system menu draws a subtitle. */
+	detail?: string;
 	systemImage?: IOSSymbol;
 	icon?: ReactNode;
 	selected: boolean;
 	onChoose: () => void;
 }) {
 	const onIsOnChange = (on: boolean) => {
-		if (!on) return;
+		if (!on || unavailableReason) return;
 		haptics.select();
 		onChoose();
 	};
+	if (unavailableReason) return <Toggle isOn={false} onIsOnChange={onIsOnChange} modifiers={[disabledModifier(true)]}><Text>{label}</Text><Text>{unavailableReason}</Text></Toggle>;
+	// A menu item's second Text is its subtitle; the Label keeps the glyph.
+	if (detail) return <Toggle isOn={selected} onIsOnChange={onIsOnChange}><Label title={label} icon={icon} systemImage={icon ? undefined : systemImage} /><Text>{detail}</Text></Toggle>;
 	return icon
 		? <Toggle isOn={selected} onIsOnChange={onIsOnChange}><Label title={label} icon={icon} /></Toggle>
 		: <Toggle isOn={selected} onIsOnChange={onIsOnChange} label={label} systemImage={systemImage} />;

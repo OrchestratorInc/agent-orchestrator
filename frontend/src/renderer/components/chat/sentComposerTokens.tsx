@@ -1,5 +1,6 @@
 import { createContext, Fragment, useContext, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import type { ChatSkill } from "../../types/conversation";
+import { ComposerChip, ComposerChipPreview } from "./ComposerChip";
 
 /**
  * A skill or file chip the composer sent. The message itself carries only `wire`
@@ -131,11 +132,17 @@ function escapeRegExp(text: string): string {
 	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/** Closing punctuation that ends a sentence or clause in Latin text, typographic marks included. */
+const CLOSERS = ".,;:!?)\\]…’”";
+/** CJK full-width sentence and closing marks, which the next word follows with no space. */
+const CJK_CLOSERS = "。．，、！？：；）」』】〕〉》";
+
 /**
  * Builds a splitter for text at known chip wires, compiled once per token set. A
  * wire counts only as a whole word: at the start or after whitespace, and followed
- * by the end, whitespace, or closing punctuation. So `/reviewer`, `a/review`,
- * `@review` and `/Users/me` stay text.
+ * by the end, whitespace, or closing punctuation. Latin punctuation must itself end
+ * the word; a CJK mark may run straight into more text, just not into a path. So
+ * `/reviewer`, `a/review`, `@review`, `/Users/me`, `a.ts’s` and `a.ts。bak` stay text.
  */
 export function composerTokenSplitter(tokens: readonly ComposerSentToken[]): (text: string) => ComposerTokenSegment[] {
 	const byWire = new Map<string, ComposerSentToken>();
@@ -143,7 +150,11 @@ export function composerTokenSplitter(tokens: readonly ComposerSentToken[]): (te
 	if (byWire.size === 0) return (text) => [{ text }];
 	// Longest first, so a wire that extends another wins.
 	const alternatives = [...byWire.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp);
-	const pattern = new RegExp(`(?<=^|\\s)(?:${alternatives.join("|")})(?=$|\\s|[.,;:!?)\\]]+(?:$|\\s))`, "g");
+	// The path check follows the whole CJK run, so `a.ts。。bak` cannot backtrack into a match.
+	const pattern = new RegExp(
+		`(?<=^|\\s)(?:${alternatives.join("|")})(?=$|\\s|[${CLOSERS}]+(?:$|\\s)|[${CLOSERS}]*[${CJK_CLOSERS}]+(?![\\w./\\\\${CJK_CLOSERS}-]))`,
+		"g",
+	);
 	return (text) => (text ? splitAt(text, pattern, byWire) : [{ text }]);
 }
 
@@ -173,10 +184,12 @@ export const ChatTokenSkills = createContext<readonly ChatSkill[]>([]);
 export type ComposerTokenRenderer = (text: string, renderPlain?: (text: string) => ReactNode) => ReactNode;
 
 /**
- * A text renderer that colors a sent message's skills and files, or undefined when
- * the message can have none. Only exact wires count: a skill the session lists, or
- * a chip this app recorded when the message was sent. The text stays what was sent,
- * so selection, copy and find are unchanged. It handles one run of inline text, so
+ * A text renderer that draws a sent message's skills and files as the chips the
+ * composer showed, or undefined when the message can have none. Only exact wires
+ * count: a skill the session lists, or a chip this app recorded when the message
+ * was sent. A chip shows its label (`/review`, a file's name, a feature's name)
+ * and keeps the sent text in the page, so find, excerpts and copy read the
+ * message as it was sent. It handles one run of inline text, so
  * a Markdown renderer can call it per text node (list items and emphasis included)
  * and leave code elements alone. Stable while the known tokens are.
  */
@@ -192,10 +205,17 @@ export function useComposerTokenRenderer(sessionId: string, text: string): Compo
 			const segments = split(run);
 			if (segments.length === 1 && !segments[0]?.token) return renderPlain(run);
 			return segments.map((segment, index) =>
+				// A sent skill or file wears the chip it wore in the composer, hover card included.
 				segment.token ? (
-					<span key={index} data-message-token={segment.token.kind} className="text-logo-accent">
-						{segment.text}
-					</span>
+					<ComposerChipPreview key={index} kind={segment.token.kind} value={segment.token.value} label={segment.token.display}>
+						<ComposerChip
+							data-message-token={segment.token.kind}
+							kind={segment.token.kind}
+							value={segment.token.value}
+							label={segment.token.display}
+							text={segment.text}
+						/>
+					</ComposerChipPreview>
 				) : (
 					<Fragment key={index}>{renderPlain(segment.text)}</Fragment>
 				),

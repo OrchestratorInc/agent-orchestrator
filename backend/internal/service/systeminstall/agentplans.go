@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -58,6 +60,7 @@ var agentDocumentationURLs = map[Target]string{
 	TargetDockerAgent:     "https://docs.docker.com/ai/docker-agent/getting-started/installation/",
 	TargetHermes:          "https://github.com/NousResearch/hermes-agent",
 	TargetStakpak:         "https://github.com/stakpak/agent#installation",
+	TargetPerplexity:      "https://github.com/perplexityai/perplexity",
 	TargetOpenInterpreter: "https://www.openinterpreter.com/docs/terminal/install",
 	TargetTau:             "https://github.com/huggingface/tau",
 }
@@ -168,7 +171,11 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 			}
 			plans = []Plan{plan}
 		case "darwin", "linux":
-			plans = []Plan{s.planShellInstaller(target, "https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh", "bash")}
+			plan := s.planShellInstaller(target, "https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh", "bash")
+			if plan.Script != nil {
+				plan.Script.Env = []string{"CONFIGURE=false"}
+			}
+			plans = []Plan{plan}
 		default:
 			plans = []Plan{manualPlan(target, "Goose publishes this installer for macOS and Linux only.", agentDocumentationURLs[target])}
 		}
@@ -319,6 +326,8 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 		if s.goos == "darwin" || s.goos == "linux" {
 			plans = []Plan{s.planBrew(target, "hermes-agent"), plans[0]}
 		}
+	case TargetPerplexity:
+		plans = []Plan{s.officialByOS(target, "https://releases.perplexity.ai/install.sh", "sh", "https://releases.perplexity.ai/install.ps1", agentDocumentationURLs[target])}
 	case TargetCommandCode:
 		plans = []Plan{s.planNPM(target, "command-code")}
 	case TargetStakpak:
@@ -368,11 +377,11 @@ func (s requestPlanner) resolveAgentMethod(target Target, method string, operati
 			continue
 		}
 		if plan.Unsupported {
-			return Plan{}, fmt.Errorf("%w: install method %q is not available: %s", ErrInstallMethod, method, plan.Reason)
+			return Plan{}, errors.Errorf("%w: install method %q is not available: %s", ErrInstallMethod, method, plan.Reason)
 		}
 		return plan, nil
 	}
-	return Plan{}, fmt.Errorf("%w: unknown install method %q for %s", ErrInstallMethod, method, target)
+	return Plan{}, errors.Errorf("%w: unknown install method %q for %s", ErrInstallMethod, method, target)
 }
 
 func (s requestPlanner) planPiOfficialInstaller() Plan {
@@ -445,7 +454,7 @@ func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Pl
 				plan = managed
 				plan.managed = true
 				plan.managedPin = record.Version
-				argv, _ := managedInstallCommand(plan.Method, record.Package, record.Version, filepath.Join(s.managedTargetDir(plan.Target), "versions", "<next>"))
+				argv, _ := managedInstallCommand(plan.Target, plan.Method, record.Package, record.Version, filepath.Join(s.managedTargetDir(plan.Target), "versions", "<next>"))
 				plan.Command, plan.Prepare = argv, nil
 				return plan
 			}
@@ -457,7 +466,7 @@ func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Pl
 		case "winget":
 			plan.Command = append(plan.Command, "--force")
 		case "uv":
-			plan.Command = []string{"uv", "tool", "install", plan.Package, "--force", "--reinstall"}
+			plan.Command = append(plan.Command, "--force", "--reinstall")
 		case "pipx":
 			plan.Command = []string{"pipx", "install", "--force", plan.Package}
 		case "bun":
@@ -502,7 +511,10 @@ func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Pl
 			pkg := packageWithoutLatest(plan.Package)
 			plan.Command = []string{"npm", "install", "-g", "--prefix", plan.PackagePrefix, pkg + "@latest"}
 		case "winget":
-			plan.Command = []string{"winget", "upgrade", "-e", "--id", plan.Package, "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"}
+			// This method maintains community-source installs: planWinget installs
+			// there, and the ownership/version probes also select that source.
+			// Keep upgrades there to avoid msstore's first-run agreement prompt.
+			plan.Command = []string{"winget", "upgrade", "-e", "--id", plan.Package, "--source", "winget", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"}
 		case "uv":
 			plan.Command = []string{"uv", "tool", "upgrade", plan.Package}
 		case "pipx":
@@ -546,7 +558,7 @@ func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Pl
 			// platform: the update is safe while sessions run.
 			plan.managed = true
 			plan.UpdateWhileRunning = UpdateWhileRunningSafe
-			argv, _ := managedInstallCommand(plan.Method, packageWithoutLatest(plan.Package), "", filepath.Join(s.managedTargetDir(plan.Target), "versions", "<next>"))
+			argv, _ := managedInstallCommand(plan.Target, plan.Method, packageWithoutLatest(plan.Package), "", filepath.Join(s.managedTargetDir(plan.Target), "versions", "<next>"))
 			plan.Command, plan.Prepare = argv, nil
 		}
 		return plan
@@ -594,6 +606,7 @@ var vendorUpdateCommands = map[Target][]string{
 	TargetGoose:      {"goose", "update"},
 	TargetHermes:     {"hermes", "update", "--yes"},
 	TargetStakpak:    {"stakpak", "update"},
+	TargetPerplexity: {"perplexity", "update"},
 	TargetKimchi:     {"kimchi", "update", "self", "--force"},
 	TargetOMP:        {"omp", "update"},
 	TargetAutohand:   {"autohand", "update"},
@@ -702,11 +715,23 @@ func (s *Service) planPowerShellInstaller(target Target, url string) Plan {
 	return Plan{Target: target, Unsupported: true, Method: "official-installer", Reason: "PowerShell was not found on PATH."}
 }
 
+func uvPythonConstraint(target Target) string {
+	if target == TargetTau {
+		return ">=3.12"
+	}
+	return ""
+}
+
 func (s *Service) planUV(target Target, pkg string) Plan {
 	if _, err := s.executables.LookPath("uv"); err != nil {
 		return Plan{Target: target, Unsupported: true, Method: "uv", Reason: "uv was not found on PATH. Install uv, then retry."}
 	}
-	return Plan{Target: target, Method: "uv", Command: []string{"uv", "tool", "install", pkg}, Package: pkg}
+	command := []string{"uv", "tool", "install"}
+	if python := uvPythonConstraint(target); python != "" {
+		command = append(command, "--python", python)
+	}
+	command = append(command, pkg)
+	return Plan{Target: target, Method: "uv", Command: command, Package: pkg}
 }
 
 func (s *Service) planBun(target Target) Plan {

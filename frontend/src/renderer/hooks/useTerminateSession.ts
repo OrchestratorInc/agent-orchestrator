@@ -10,6 +10,7 @@ import {
 	trackOptimisticSessionKill,
 } from "./optimistic-session-kills";
 import { apiClient } from "../lib/api-client";
+import { evictArtifactFramesForSession } from "../lib/artifact-frame-cache";
 import { captureRendererEvent } from "../lib/telemetry";
 import { createRendererCloudCpClient } from "./useCloudCp";
 import { useTranslation } from "react-i18next";
@@ -19,6 +20,7 @@ import { clientForHost } from "../lib/host-clients";
 import { LOCAL_HOST, refKey, sessionUiKey } from "../lib/hosts";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
 import { prepareUnpublish, sessionDeleteTargets, warnLinksStillLive } from "../lib/unpublish-artifacts";
+import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { useUiStore } from "../stores/ui-store";
 
 type TerminateSessionOptions = {
@@ -55,6 +57,9 @@ async function terminateSession(queryClient: QueryClient, session: TerminateSess
 		? await prepareUnpublish(baseUrl, await sessionDeleteTargets(baseUrl, session), { deleting: [{ hostId: session.hostId, sessionId: session.id }] })
 		: undefined;
 	const artifactsDeleted = await archiveSession(queryClient, session);
+	evictArtifactFramesForSession(session.id, session.hostId);
+	// Deleted files take their comments along; a Cloud session's are kept without a host.
+	if (artifactsDeleted) useArtifactCommentsStore.getState().pruneSession(session.id, session.cloud ? undefined : session.hostId);
 	return { artifactsDeleted, linksLive: artifactsDeleted && links ? await links.unpublish() : 0 };
 }
 
@@ -296,7 +301,11 @@ function reportArchiveCleanup(queryClient: QueryClient, session: WorkspaceSessio
 		const cleanup = archiveCleanup(current);
 		if (cleanup === undefined || cleanup === "pending") return false;
 		const errorKey = workspaceCleanupErrorKey(current);
-		if (errorKey) showWorkspaceCleanupNotice(session, errorKey, t);
+		// A standalone agent's folder is its only copy of the work and is
+		// always kept while it has files, so keeping it is no news; only a
+		// failed teardown is reported.
+		const keptStandaloneFolder = errorKey === "shell.workspaceCleanupDirty" && session.workspaceId === STANDALONE_WORKSPACE_ID;
+		if (errorKey && !keptStandaloneFolder) showWorkspaceCleanupNotice(session, errorKey, t);
 		return true;
 	};
 	if (settled()) return;

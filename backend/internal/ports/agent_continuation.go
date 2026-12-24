@@ -1,6 +1,11 @@
 package ports
 
-import "context"
+import (
+	"context"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
 
 // FreshNativeSessionIDMode describes who chooses a new provider conversation's
 // native identity.
@@ -161,3 +166,48 @@ type AgentImportedSessionRelocator interface {
 type AgentImportedSessionPreparer interface {
 	PrepareImportedSession(context.Context, ImportedSessionRelocation) (NativeSessionRef, error)
 }
+
+// AgentImportVersionChecker is an OPTIONAL capability for preparers pinned to
+// verified native CLI versions (one version, or a checked range). Import calls
+// it before registering a conversation, so an unsupported installed version
+// fails on that row with a message naming what is supported instead of at
+// first open. Prepared
+// private copies remain reopenable after updates; this gates new imports only.
+type AgentImportVersionChecker interface {
+	CheckImportVersion(context.Context) error
+}
+
+// ImportedHistory is one local conversation an adapter read from its provider's
+// own store. A listing leaves Messages empty; one that already counted them sets
+// MessageCount and OpeningText, so the conversation is not read again to list it.
+type ImportedHistory struct {
+	NativeID    string
+	CWD         string
+	Title       string
+	Path        string
+	Fingerprint string
+	OpeningText string
+	Updated     time.Time
+	Size        int64
+	// MessageCount is set only by a listing that read the conversation.
+	MessageCount int
+	Messages     []domain.ImportedMessage
+	// Shortened reports text left out to stay within the adapter's limits.
+	Shortened bool
+}
+
+// AgentImportHistoryReader is an OPTIONAL capability for adapters that read
+// their provider's local conversations for session import. Both calls only read,
+// stay inside root, and leave out conversations the provider cannot resume here.
+type AgentImportHistoryReader interface {
+	ListImportHistory(ctx context.Context, root string) ([]ImportedHistory, error)
+	ReadImportHistory(ctx context.Context, root, nativeID string) (ImportedHistory, error)
+}
+
+// ImportRefusedError reports that an imported conversation cannot be prepared
+// for a reason the user can fix, such as an agent CLI version that changed
+// between import and first open. Message is fixed adapter text: never a path,
+// configured value or command output, so it may be shown to the user.
+type ImportRefusedError struct{ Message string }
+
+func (e *ImportRefusedError) Error() string { return e.Message }

@@ -31,10 +31,6 @@ export interface MacV2TrustedKey {
   validFrom: string;
   validUntil: string;
 }
-export interface MacV2Envelope {
-  payload: MacV2Payload;
-  signature: { keyId: string; value: string };
-}
 
 export function macV2Digest(bytes: Uint8Array): string {
   return createHash("sha512").update(bytes).digest("base64");

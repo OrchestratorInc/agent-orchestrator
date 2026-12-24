@@ -1,13 +1,19 @@
+// @vitest-environment node
+import type { ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+	AGY_OAUTH_CLIENT_ID,
+	buildAgyAuthorizeUrl,
 	buildClaudeAuthorizeUrl,
 	extractClaudeOAuthToken,
 	findCodexAuthFile,
 	firstExecutable,
 	readClaudeOAuthTokenFromDir,
+	resolveViaLoginShell,
 } from "./provider-auth-flow";
 
 // firstExecutable is the core of the GUI-launched-app PATH fix: it must locate an
@@ -92,6 +98,30 @@ describe("buildClaudeAuthorizeUrl", () => {
 	});
 });
 
+// agy's Google sign-in must ask for what agy itself asks for: Cloud Code
+// refuses a token without its scopes, and the control plane needs the refresh
+// token that only offline access with consent returns.
+describe("buildAgyAuthorizeUrl", () => {
+	it("emits the loopback PKCE authorize URL agy's Google client expects", () => {
+		const url = new URL(buildAgyAuthorizeUrl("http://127.0.0.1:54321/oauth-callback", "CHALLENGE_abc", "STATE_xyz"));
+		expect(url.origin + url.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+		expect(url.searchParams.get("client_id")).toBe(AGY_OAUTH_CLIENT_ID);
+		expect(url.searchParams.get("response_type")).toBe("code");
+		expect(url.searchParams.get("redirect_uri")).toBe("http://127.0.0.1:54321/oauth-callback");
+		expect(url.searchParams.get("scope")?.split(" ")).toEqual(expect.arrayContaining([
+			"https://www.googleapis.com/auth/cloud-platform",
+			"https://www.googleapis.com/auth/userinfo.email",
+			"https://www.googleapis.com/auth/aicode",
+			"openid",
+		]));
+		expect(url.searchParams.get("code_challenge")).toBe("CHALLENGE_abc");
+		expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+		expect(url.searchParams.get("access_type")).toBe("offline");
+		expect(url.searchParams.get("prompt")).toBe("consent");
+		expect(url.searchParams.get("state")).toBe("STATE_xyz");
+	});
+});
+
 describe("readClaudeOAuthTokenFromDir", () => {
 	const dirs: string[] = [];
 	afterEach(async () => {
@@ -147,5 +177,42 @@ describe("findCodexAuthFile", () => {
 	it("returns null when no auth.json exists", async () => {
 		const home = await tempDir();
 		expect(await findCodexAuthFile(home)).toBeNull();
+	});
+});
+
+describe.skipIf(process.platform === "win32")("resolveViaLoginShell", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	function shellDouble() {
+		const stdout = new EventEmitter();
+		const child = Object.assign(new EventEmitter(), { pid: 4242, stdout, kill: vi.fn() }) as unknown as ChildProcess;
+		return { child, stdout, spawnProcess: vi.fn(() => child), killProcess: vi.fn() };
+	}
+
+	it("runs the interactive shell detached and kills its process group on timeout", async () => {
+		vi.useFakeTimers();
+		const { stdout, spawnProcess, killProcess } = shellDouble();
+		const result = resolveViaLoginShell("codex", { spawnProcess, killProcess, platform: "linux" });
+		expect(spawnProcess).toHaveBeenCalledWith(
+			expect.any(String),
+			["-lic", "command -v codex 2>/dev/null"],
+			expect.objectContaining({ detached: true }),
+		);
+		stdout.emit("data", Buffer.from("/home/me/.nvm/bin/codex\n"));
+		vi.advanceTimersByTime(4000);
+
+		await expect(result).resolves.toBeNull();
+		expect(killProcess).toHaveBeenCalledWith(-4242, "SIGKILL");
+	});
+
+	it.each([0, 1])("returns the absolute path printed after profile output (exit %i)", async (exitCode) => {
+		const { child, stdout, spawnProcess } = shellDouble();
+		const result = resolveViaLoginShell("codex", { spawnProcess, platform: "linux" });
+		stdout.emit("data", Buffer.from("Welcome back\n/home/me/.nvm/bin/codex\n"));
+		child.emit("exit", exitCode, null);
+
+		await expect(result).resolves.toBe("/home/me/.nvm/bin/codex");
 	});
 });

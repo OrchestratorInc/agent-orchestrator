@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -13,32 +11,11 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 var importNativeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
-
-// ImportHome resolves only session storage, leaving the native credential home
-// unchanged. DEVIN_SESSIONS_DIR contains cli/sessions.db in this verified build.
-func ImportHome(home string) string {
-	if root := strings.TrimSpace(os.Getenv("DEVIN_SESSIONS_DIR")); root != "" {
-		return root
-	}
-	if root := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); root != "" {
-		return filepath.Join(root, "devin")
-	}
-	return filepath.Join(home, ".local", "share", "devin")
-}
-
-// ImportArchive is the readable projection of a validated native conversation.
-// Native preparation copies provider rows, never reconstructs context from text.
-type ImportArchive struct {
-	ID, CWD, Title, Fingerprint string
-	Updated                     time.Time
-	Messages                    []domain.ImportedMessage
-	Shortened                   bool
-	MessageCount                int
-	OpeningText                 string
-}
 
 type importSession struct {
 	id, cwd, backend, model string
@@ -154,8 +131,8 @@ func remapImportDirectories(raw sql.NullString, source, target string) (any, err
 	return string(b), err
 }
 
-// ListImportSessions computes preview counts from one immutable main+WAL snapshot.
-func ListImportSessions(ctx context.Context, root string) ([]ImportArchive, error) {
+// ListImportHistory computes preview counts from one immutable main+WAL snapshot.
+func (*Plugin) ListImportHistory(ctx context.Context, root string) ([]ports.ImportedHistory, error) {
 	s, err := readSourceStore(ctx, root)
 	if err != nil {
 		return nil, err
@@ -169,14 +146,14 @@ func ListImportSessions(ctx context.Context, root string) ([]ImportArchive, erro
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var out []ImportArchive
+	var out []ports.ImportedHistory
 	for rows.Next() {
-		var a ImportArchive
+		var a ports.ImportedHistory
 		var updated int64
-		if err := rows.Scan(&a.ID, &a.CWD, &a.Title, &updated); err != nil {
+		if err := rows.Scan(&a.NativeID, &a.CWD, &a.Title, &updated); err != nil {
 			return nil, err
 		}
-		if !importNativeID.MatchString(a.ID) || !filepath.IsAbs(a.CWD) || updated < 0 {
+		if !importNativeID.MatchString(a.NativeID) || !filepath.IsAbs(a.CWD) || updated < 0 {
 			continue
 		}
 		a.Updated = time.Unix(updated, 0).UTC()
@@ -192,13 +169,13 @@ func ListImportSessions(ctx context.Context, root string) ([]ImportArchive, erro
 	return readImportPreviews(ctx, s, out)
 }
 
-func readImportPreviews(ctx context.Context, s *importStore, items []ImportArchive) ([]ImportArchive, error) {
-	previews := make([]ImportArchive, 0, len(items))
+func readImportPreviews(ctx context.Context, s *importStore, items []ports.ImportedHistory) ([]ports.ImportedHistory, error) {
+	previews := make([]ports.ImportedHistory, 0, len(items))
 	for _, item := range items {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		a, err := readImportArchiveFromStore(ctx, s, item.ID)
+		a, err := readImportArchiveFromStore(ctx, s, item.NativeID)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
@@ -218,10 +195,10 @@ func readImportPreviews(ctx context.Context, s *importStore, items []ImportArchi
 	return previews, nil
 }
 
-// ReadImportArchive validates the complete active ancestry, including parents
+// ReadImportHistory validates the complete active ancestry, including parents
 // before the first user. It never accepts a corrupt tree after finding a user.
-func ReadImportArchive(ctx context.Context, root, id string) (ImportArchive, error) {
-	a := ImportArchive{}
+func (*Plugin) ReadImportHistory(ctx context.Context, root, id string) (ports.ImportedHistory, error) {
+	a := ports.ImportedHistory{}
 	s, err := readSourceStore(ctx, root)
 	if err != nil {
 		return a, err
@@ -233,13 +210,13 @@ func ReadImportArchive(ctx context.Context, root, id string) (ImportArchive, err
 	return readImportArchiveFromStore(ctx, s, id)
 }
 
-func readImportArchiveFromStore(ctx context.Context, s *importStore, id string) (ImportArchive, error) {
-	a := ImportArchive{}
+func readImportArchiveFromStore(ctx context.Context, s *importStore, id string) (ports.ImportedHistory, error) {
+	a := ports.ImportedHistory{}
 	native, err := loadImportSession(ctx, s.db, id)
 	if err != nil {
 		return a, err
 	}
-	a = ImportArchive{ID: id, CWD: native.cwd, Title: native.title.String, Fingerprint: s.fingerprint, Updated: time.Unix(native.updated, 0).UTC()}
+	a = ports.ImportedHistory{NativeID: id, Path: filepath.Join(s.root, "cli", "sessions.db"), CWD: native.cwd, Title: native.title.String, Fingerprint: s.fingerprint, Updated: time.Unix(native.updated, 0).UTC()}
 	messages, err := importActiveAncestry(ctx, s.db, native)
 	if err != nil {
 		return a, err

@@ -51,10 +51,10 @@ function displayStatus(step: ScriptRunStep, run: ScriptRun): ScriptRunStep["stat
 }
 
 function StepIcon({ status }: { status: ReturnType<typeof displayStatus> }) {
-	if (status === "running") return <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-status-working" />;
-	if (status === "succeeded") return <Check aria-hidden="true" className="size-3.5 shrink-0 text-success" />;
-	if (status === "failed" || status === "timed_out") return <X aria-hidden="true" className="size-3.5 shrink-0 text-error" />;
-	return <Circle aria-hidden="true" className="size-3 shrink-0 text-passive" />;
+	if (status === "running") return <Loader2 aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-status-working" />;
+	if (status === "succeeded") return <Check aria-hidden="true" className="size-icon-sm shrink-0 text-success" />;
+	if (status === "failed" || status === "timed_out") return <X aria-hidden="true" className="size-icon-sm shrink-0 text-error" />;
+	return <Circle aria-hidden="true" className="size-icon-xs shrink-0 text-passive" />;
 }
 
 /**
@@ -193,7 +193,7 @@ function QuietStepNote({ step, now }: { step: ScriptRunStep; now: number }) {
 	if (silentMs === undefined) return null;
 	return (
 		<p className="flex items-center gap-1.5 px-2.5 pb-1.5 text-caption leading-relaxed text-muted-foreground" data-testid="script-step-quiet">
-			<Clock aria-hidden="true" className="size-3 shrink-0 text-passive" />
+			<Clock aria-hidden="true" className="size-icon-xs shrink-0 text-passive" />
 			<span className="min-w-0">{quietStepText(step, silentMs, t)}</span>
 		</p>
 	);
@@ -323,7 +323,7 @@ function StepRow({
 				{content}
 				<ChevronRight
 					aria-hidden="true"
-					className={cn("size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover/script-step:text-muted-foreground", open && "rotate-90")}
+					className={cn("size-icon-xs shrink-0 text-passive transition-transform group-hover/script-step:text-muted-foreground", open && "rotate-90")}
 				/>
 			</Pressable>
 			{running ? <QuietStepNote now={now} step={step} /> : null}
@@ -432,7 +432,7 @@ export function ScriptRunPanel({
 					onClick={() => setListToggled(!listOpen)}
 				>
 					{header}
-					<ChevronRight aria-hidden="true" className={cn("size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover/script-run:text-muted-foreground", listOpen && "rotate-90")} />
+					<ChevronRight aria-hidden="true" className={cn("size-icon-xs shrink-0 text-passive transition-transform group-hover/script-run:text-muted-foreground", listOpen && "rotate-90")} />
 				</Pressable>
 			) : (
 				<div className={cn("flex min-h-8 items-center gap-2 px-2.5 py-1.5", ROW_PAD_RIGHT)}>{header}</div>

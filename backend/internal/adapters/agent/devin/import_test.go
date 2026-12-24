@@ -88,7 +88,7 @@ func nativeImportFixture(t *testing.T) (string, string, *sql.DB) {
 
 func TestImportArchiveReadsOnlyActiveHumanHistory(t *testing.T) {
 	root, cwd, _ := nativeImportFixture(t)
-	a, err := ReadImportArchive(context.Background(), root, nativeImportTestID)
+	a, err := New().ReadImportHistory(context.Background(), root, nativeImportTestID)
 	if err != nil || a.CWD != cwd || len(a.Messages) != 2 || a.Messages[0].Text != "remember PLUM" || a.Messages[1].Text != "PLUM remembered" || a.Fingerprint == "" {
 		t.Fatalf("native archive invalid: %#v, %v", a, err)
 	}
@@ -121,7 +121,7 @@ func TestImportArchiveRejectsCorruptAndUnsupportedState(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := ReadImportArchive(context.Background(), root, nativeImportTestID); err == nil {
+			if _, err := New().ReadImportHistory(context.Background(), root, nativeImportTestID); err == nil {
 				t.Fatalf("accepted %s", kind)
 			}
 		})
@@ -131,7 +131,7 @@ func TestImportArchiveRejectsCorruptAndUnsupportedState(t *testing.T) {
 func TestImportPreparationPreservesNativeStateRetriesAndUpgradeReopen(t *testing.T) {
 	ctx := context.Background()
 	root, cwd, source := nativeImportFixture(t)
-	a, err := ReadImportArchive(ctx, root, nativeImportTestID)
+	a, err := New().ReadImportHistory(ctx, root, nativeImportTestID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ func TestImportSchemaRejectsViewsGeneratedColumnsAndBrokenMigrationSequence(t *t
 			if _, err := db.Exec(mutation); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := ReadImportArchive(context.Background(), root, nativeImportTestID); err == nil {
+			if _, err := New().ReadImportHistory(context.Background(), root, nativeImportTestID); err == nil {
 				t.Fatal("accepted unsupported source objects or migrations")
 			}
 		})

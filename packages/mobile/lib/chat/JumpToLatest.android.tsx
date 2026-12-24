@@ -12,6 +12,9 @@ export type { JumpToLatestProps } from "./JumpToLatest.types";
 // Room inside the host for the FAB's elevation shadow, which a host sized to
 // the button alone would cut off at its edges.
 const SHADOW_ROOM = space.sm;
+// Compose pads the 40dp small FAB out to Material's 48dp touch target; the
+// gap above the composer is measured to the button as drawn, as on iOS.
+const TOUCH_PAD = (48 - 40) / 2;
 
 /**
  * The jump back to the newest message as Material 3's small floating action
@@ -37,5 +40,5 @@ export function JumpToLatest({ onPress }: JumpToLatestProps) {
 }
 
 const styles = StyleSheet.create({
-	anchor: { position: "absolute", left: 0, right: 0, bottom: space.sm - SHADOW_ROOM, alignItems: "center" },
+	anchor: { position: "absolute", left: 0, right: 0, bottom: space.sm - SHADOW_ROOM - TOUCH_PAD, alignItems: "center" },
 });

@@ -8,7 +8,7 @@ vi.mock("../lib/bridge", () => ({ aoBridge: { remotes } }));
 
 import { connectHost, connectedHosts, disconnectHost } from "../lib/host-clients";
 import { useUiStore } from "../stores/ui-store";
-import { remoteNotificationsQueryKey, useRemoteNotificationHosts } from "./useRemoteNotifications";
+import { connectRemoteNotificationStreams, remoteNotificationsQueryKey, useRemoteNotificationHosts } from "./useRemoteNotifications";
 
 function wrapper({ children }: { children: ReactNode }) {
 	return <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider>;
@@ -21,6 +21,37 @@ async function connect(hostId: string, port: number) {
 }
 
 beforeEach(() => useUiStore.setState({ developerMode: true, remoteHosts: true }));
+
+it("refreshes a streaming host after its notifications are marked read through the API", async () => {
+	const listeners = new Map<string, () => void>();
+	class EventSourceStub {
+		onopen: (() => void) | null = null;
+		onerror: (() => void) | null = null;
+		addEventListener(type: string, listener: () => void) { listeners.set(type, listener); }
+		close() {}
+	}
+	vi.stubGlobal("EventSource", EventSourceStub);
+	let unreadCount = 36;
+	vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+		notifications: [], unreadCount, unresolvedCount: 0,
+	}), { headers: { "content-type": "application/json" } })));
+	await connect("A", 4101);
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const provider = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+	const disconnect = connectRemoteNotificationStreams(queryClient);
+	const { result, unmount } = renderHook(() => useRemoteNotificationHosts("unread"), { wrapper: provider });
+	try {
+		act(() => { listeners.get("ready")?.(); });
+		await waitFor(() => expect(result.current.totalUnreadCount).toBe(36));
+		unreadCount = 4;
+		act(() => { listeners.get("notification_read_changed")?.(); });
+		await waitFor(() => expect(result.current.totalUnreadCount).toBe(4));
+	} finally {
+		unmount();
+		disconnect();
+		queryClient.clear();
+	}
+});
 
 afterEach(async () => {
 	useUiStore.setState({ developerMode: false, remoteHosts: false });
