@@ -69,7 +69,8 @@ import { useContinueHere } from "./cloud-suggestions/ContinueHereButton";
 import { useContinueInCloud } from "./cloud-suggestions/ContinueInCloudButton";
 import { useMovePlaces } from "../hooks/useMovePlaces";
 import { useProjectComputers } from "../hooks/useOrchestratorPlaces";
-import { PlaceMenuItems } from "./WorkerPlace";
+import { useSessionPlaceName } from "../hooks/useSessionPlaceName";
+import { PlaceBadge, PlaceMenuItems } from "./WorkerPlace";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { blockedSentence, prMergeMethod, usePRMerge, usePRMergeAccess, usePRStateChange } from "./PRActions";
 import { SubagentIcon } from "./icons";
@@ -242,6 +243,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 
 	const artifactsUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen));
 	const projectComputers = useProjectComputers();
+	const placeName = useSessionPlaceName();
 
 	// The design canvas lives on this computer's daemon, so only a local session has one.
 	const canvasAvailable = useCanvasEnabled(!hostId) && !session.cloud && !hostId;
@@ -614,17 +616,19 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							onClick={() => jumpTo("summary")}
 							testId="quick-details-link-sessions"
 						/>
-						{(sessionsExpanded ? botSessions : botSessions.slice(0, BOT_SESSION_LIMIT)).map((botSession) => (
-							<QuickRow
+						{(sessionsExpanded ? botSessions : botSessions.slice(0, BOT_SESSION_LIMIT)).map((botSession) => {
+							const place = placeName(botSession);
+							return <QuickRow
 								icon={botSession.provider
 									? <AgentAvatar className="size-icon-sm shrink-0" decorative provider={botSession.provider} />
 									: <span aria-hidden="true" className="size-icon-sm shrink-0" />}
 								key={botSession.id}
 								label={botSession.title || botSession.id}
+								meta={place ? <PlaceBadge name={place} /> : undefined}
 								onClick={() => onOpenSession?.(botSession.id)}
 								testId="quick-details-bot-session"
-							/>
-						))}
+							/>;
+						})}
 						{botSessions.length > BOT_SESSION_LIMIT ? (
 							// A row like the sessions above it: the chevron sits in their icon column.
 							<button

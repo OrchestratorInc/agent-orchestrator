@@ -8,7 +8,7 @@ import { CLOUD_PROJECT_KIND, isProjectBotWorkspace, type WorkspaceSummary } from
 import { useCloudBilling } from "./useCloudBilling";
 import { useCloudGate } from "./useCloudGate";
 import { useOrchestratorPlaces, useProjectComputers } from "./useOrchestratorPlaces";
-import { useRemoteHosts } from "./useRemoteHosts";
+import { useSavedRemoteHosts } from "./useSavedRemoteHosts";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "./useWorkspaceQuery";
 
 const NO_PROJECTS: readonly WorkspaceSummary[] = [];
@@ -46,7 +46,7 @@ export function useRunsOn(projectId: string, hostId?: string): RunsOnChoices | u
 	const local = useWorkspaceQuery({ enabled, subscribed: enabled }).data ?? NO_PROJECTS;
 	const remote = useRemoteWorkspaces({ enabled: false, subscribed: enabled }).data ?? NO_PROJECTS;
 	const places = useOrchestratorPlaces(local, remote);
-	const { hosts } = useRemoteHosts();
+	const hosts = useSavedRemoteHosts();
 	const { cloudEnabled } = useCloudGate(enabled);
 	const billing = useCloudBilling().data;
 	const signals = useCloudSuggestionsStore((state) => state.signals);

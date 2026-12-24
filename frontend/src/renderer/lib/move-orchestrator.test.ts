@@ -60,6 +60,20 @@ describe("moving an orchestrator to Cloud", () => {
 		expect(cp.putOrchestratorState).toHaveBeenCalledWith("org", "twin", { ...carried, adoptWorkers: ["cloud-w1"] });
 	});
 
+	it("arrives quietly with its conversation, and starts from the note only without one", async () => {
+		const transcript = "GET /api/v1/sessions/{sessionId}/move/transcript";
+		const start = async (reply: Reply) => {
+			const cp = cloud();
+			await moveSession(input, { source: daemon({ ...replies, [transcript]: reply }, []) as unknown as MoveDeps["source"], cloud: cp, wait, uploadTranscript: async () => undefined });
+			return cp.createSession.mock.calls[0][1];
+		};
+		const withIt = await start(ok({ agentSessionId: "aid-1", transcriptGzip: btoa("gz") }));
+		expect(withIt).toMatchObject({ transcriptImportId: "m-1" });
+		// Cloud would run it as something the person wrote.
+		expect(withIt).toMatchObject({ prompt: "" });
+		expect(await start(refuse("MOVE_NO_TRANSCRIPT", 404))).toMatchObject({ prompt: "note" });
+	});
+
 	it("waits for the Cloud orchestrator to count as running", async () => {
 		let tries = 0;
 		const cp = cloud(async () => {

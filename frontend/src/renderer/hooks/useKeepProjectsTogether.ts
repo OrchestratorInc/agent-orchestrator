@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
-import { ensureCloudTwin } from "../lib/cloud-twin";
+import { ensureCloudTwin, permanentIdentity } from "../lib/cloud-twin";
 import { type ProjectPlacesLink } from "../lib/orchestrator-places";
 import { linkProject, nudgeProjectSync, useWantedLinks, type WantedLink } from "../lib/project-links";
 import { CLOUD_PROJECT_KIND, isProjectBotWorkspace, type WorkspaceSummary } from "../types/workspace";
@@ -76,8 +76,9 @@ export function useKeepProjectsTogether(projects: readonly WorkspaceSummary[]): 
 			const project = latest.current.find((candidate) => candidate.id === link.projectId && candidate.kind !== CLOUD_PROJECT_KIND && !candidate.hostId);
 			const linkedTo = links.find((other) => other.projectId === link.projectId)?.cloudProjectId;
 			if (linkedTo) return linkedTo;
-			if (!project?.identity) throw new Error("The project is not listed yet");
-			return ensureCloudTwin(client, link.orgId, project.identity, []);
+			const identity = project && await permanentIdentity(project);
+			if (!identity) throw new Error("The project is not listed yet");
+			return ensureCloudTwin(client, link.orgId, identity, []);
 		};
 		const run = async () => {
 			let again = 0;

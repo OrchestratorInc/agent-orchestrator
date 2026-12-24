@@ -7,7 +7,7 @@ import { isOrchestratorSession, sessionIsActive, STANDALONE_WORKSPACE_ID, type W
 import { useCanMoveSessionHere } from "./useCanMoveSessionHere";
 import { useCloudGate } from "./useCloudGate";
 import { useMoveSession, useMoveTargets } from "./useMoveSession";
-import { useRemoteHosts } from "./useRemoteHosts";
+import { useSavedRemoteHosts } from "./useSavedRemoteHosts";
 
 /** A place a session can run. */
 export type MovePlace = {
@@ -46,7 +46,7 @@ export function useMovePlaces(session: WorkspaceSession): MovePlaces {
 	const { targets } = useMoveTargets(betweenComputers ? session : undefined, { cachedOnly: true });
 	const actions = useMoveSession(session);
 	const move = useMoveStore((state) => state.moves[moveKey(session.hostId, session.id)]);
-	const { hosts } = useRemoteHosts();
+	const hosts = useSavedRemoteHosts();
 	const current = session.cloud ? "cloud" : session.hostId ?? "local";
 	const targetOn = (hostId: string) => targets.find((target) => target.hostId === hostId);
 	const here = targetOn(LOCAL_HOST);

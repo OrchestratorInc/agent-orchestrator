@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudCpError } from "./cloud-cp";
-import { ensureCloudTwin } from "./cloud-twin";
+import { ensureCloudTwin, permanentIdentity } from "./cloud-twin";
+
+const patch = vi.hoisted(() => vi.fn());
+vi.mock("./host-clients", () => ({ clientForSessionHost: () => ({ PATCH: patch }) }));
 
 const identity = { orchestratorId: "orc_1", name: "Ops", color: "blue" };
 const page = (items: unknown[], nextCursor?: string) => ({ items, page: { hasMore: Boolean(nextCursor), nextCursor } });
@@ -10,8 +13,9 @@ const cloud = {
 	listProjects: vi.fn(),
 	listProjectRepositories: vi.fn(),
 	addProjectRepository: vi.fn(),
+	setOrchestratorMode: vi.fn(),
 };
-const ensure = (repos: string[] = [], known?: string) => ensureCloudTwin(cloud as unknown as Parameters<typeof ensureCloudTwin>[0], "org", identity, repos, known);
+const ensure = (repos: string[] = [], known?: Parameters<typeof ensureCloudTwin>[4]) => ensureCloudTwin(cloud as unknown as Parameters<typeof ensureCloudTwin>[0], "org", identity, repos, known);
 const refuse = (code: string) => new CloudCpError(code, { status: 409, code });
 
 beforeEach(() => {
@@ -36,8 +40,22 @@ describe("ensureCloudTwin", () => {
 		expect(cloud.addProjectRepository.mock.calls.map((call) => call[2])).toEqual(["2"]);
 	});
 
+	it("runs the same version there before anything starts: a new Cloud project begins on V1", async () => {
+		cloud.setOrchestratorMode.mockRejectedValueOnce(new CloudCpError("bad gateway", { status: 502 }));
+		await expect(ensure(["1"])).rejects.toMatchObject({ status: 502 });
+		expect(cloud.addProjectRepository).not.toHaveBeenCalled();
+		expect(await ensure(["1"])).toBe("new");
+		expect(cloud.setOrchestratorMode).toHaveBeenLastCalledWith("org", "new", "v2");
+		cloud.setOrchestratorMode.mockClear();
+		cloud.listProjects.mockResolvedValue(page([{ ...twin("mine"), orchestratorMode: "v2" }]));
+		await ensure();
+		expect(cloud.setOrchestratorMode).not.toHaveBeenCalled();
+		await ensure([], { id: "known", orchestratorMode: "v1" });
+		expect(cloud.setOrchestratorMode).toHaveBeenCalledWith("org", "known", "v2");
+	});
+
 	it("looks nothing up for a known one", async () => {
-		expect(await ensure([], "known")).toBe("known");
+		expect(await ensure([], { id: "known", orchestratorMode: "v2" })).toBe("known");
 		expect(cloud.listProjects).not.toHaveBeenCalled();
 	});
 
@@ -57,5 +75,23 @@ describe("ensureCloudTwin", () => {
 		cloud.createOrchestrator.mockReset().mockRejectedValue(refuse("orchestrator_name_taken"));
 		await expect(ensure()).rejects.toThrow("orchestrator_name_taken");
 		expect(cloud.createOrchestrator).toHaveBeenCalledTimes(5);
+	});
+});
+
+describe("permanentIdentity", () => {
+	beforeEach(() => patch.mockReset());
+
+	it("asks this computer for the id of an orchestrator that was never used, so a second try finds the first one's Cloud project", async () => {
+		patch.mockResolvedValue({ data: { project: { identity } } });
+		expect(await permanentIdentity({ id: "web", identity: { name: "Ops", color: "blue" } })).toEqual(identity);
+		expect(patch).toHaveBeenCalledWith("/api/v1/projects/{id}/identity", { params: { path: { id: "web" } }, body: {} });
+	});
+
+	it("leaves one that has its id alone, and passes a refusal on", async () => {
+		expect(await permanentIdentity({ id: "web", identity })).toBe(identity);
+		expect(await permanentIdentity({ id: "web" })).toBeUndefined();
+		expect(patch).not.toHaveBeenCalled();
+		patch.mockResolvedValue({ error: { code: "PROJECT_CONFIG_UNREADABLE" } });
+		await expect(permanentIdentity({ id: "web", identity: { name: "Ops", color: "blue" } })).rejects.toMatchObject({ code: "PROJECT_CONFIG_UNREADABLE" });
 	});
 });

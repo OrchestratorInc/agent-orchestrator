@@ -32,7 +32,7 @@ export function RunsOnSection({ runsOn }: { runsOn: RunsOnChoices }) {
 			<h3 className="flex min-h-7 items-center text-xs font-medium text-muted-foreground">{t("runsOn.title")}</h3>
 			<div className="overflow-hidden rounded-xl bg-card">
 				{orchestrator && movable ? (
-					<div className="flex min-h-10 items-center justify-between gap-3 border-border pr-1.5 pl-3 not-last:border-b">
+					<div className="flex min-h-10 items-center justify-between gap-3 border-border py-1.5 pr-1.5 pl-3 not-last:border-b">
 						<span className="min-w-0 text-sm text-foreground">{t("runsOn.orchestrator")}</span>
 						<SettingsOptionMenu
 							aria-label={t("runsOn.orchestrator")}
@@ -44,6 +44,7 @@ export function RunsOnSection({ runsOn }: { runsOn: RunsOnChoices }) {
 							}}
 							disabled={places.length < 2 || orchestrator.moveStarted !== undefined}
 							menuClassName="w-56"
+							triggerClassName="max-w-3/5 shrink-0"
 						/>
 					</div>
 				) : null}
@@ -54,7 +55,7 @@ export function RunsOnSection({ runsOn }: { runsOn: RunsOnChoices }) {
 					</div>
 				) : null}
 				{runsOn.options.length > 1 ? (
-					<div className="flex min-h-10 items-center justify-between gap-3 pr-1.5 pl-3">
+					<div className="flex min-h-10 items-center justify-between gap-3 py-1.5 pr-1.5 pl-3">
 						<span className="min-w-0 text-sm text-foreground">{t("runsOn.setting")}</span>
 						<WorkersRunOnMenu choices={runsOn} disabled={ops.updating} onChange={(workersRunOn) => ops.update({ workersRunOn })} />
 					</div>

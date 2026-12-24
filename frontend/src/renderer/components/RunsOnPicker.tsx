@@ -217,6 +217,7 @@ export function WorkersRunOnMenu({ choices, disabled, onChange }: { choices: Run
 			onChange={(value) => onChange(value === AUTO ? RUNS_ON_AUTO : value)}
 			disabled={disabled}
 			menuClassName="w-56 max-h-72"
+			triggerClassName="max-w-3/5 shrink-0"
 		/>
 	);
 }

@@ -614,6 +614,31 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(onOpenSession).toHaveBeenLastCalledWith("w2");
 	});
 
+	it("names the place of each worker that runs elsewhere, only when places are kept together", () => {
+		const workers = [
+			makeSession({ id: "w1", title: "Here" }),
+			makeSession({ id: "w2", title: "Away", cloud: { orgId: "org", projectId: "p" } as WorkspaceSession["cloud"] }),
+		];
+		const card = () => (
+			<SessionQuickDetailsPanel
+				botSessions={workers}
+				heading={{ icon: <span />, label: "Juno" }}
+				onOpenInspectorView={vi.fn()}
+				orchestrator
+				session={makeSession({ kind: "orchestrator", prs: [] })}
+				subagentsAvailable={false}
+			/>
+		);
+		const rows = () => screen.getAllByTestId("quick-details-bot-session").map((entry) => entry.textContent);
+		const { unmount } = renderWithProviders(card());
+		expect(rows()).toEqual(["Here", "Away"]);
+		unmount();
+		places.on = true;
+		renderWithProviders(card());
+		expect(rows()).toEqual(["Here", "AwayCloud"]);
+		places.on = false;
+	});
+
 	it("holds no room for a connectors row the chat has not filled on a bot's card", () => {
 		let slot: HTMLDivElement | null = null;
 		renderWithProviders(

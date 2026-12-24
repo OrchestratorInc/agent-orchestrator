@@ -54,6 +54,15 @@ export function WorkerPlaceLabel({ session, cloud, hostLabel }: { session: Works
 	);
 }
 
+/** The same name where a row only says it: the list's own row opens the worker. */
+export function PlaceBadge({ name }: { name: string }) {
+	return (
+		<Badge variant="outline" className="h-4 min-w-0 max-w-28 shrink justify-start px-1.5 text-caption" data-place-badge="">
+			<span className="truncate">{name}</span>
+		</Badge>
+	);
+}
+
 /** Mounted only while open, so its lookups run on demand. */
 function WorkerPlaceMenu({ session }: { session: WorkspaceSession }) {
 	return <PlaceMenuItems {...useMovePlaces(session)} />;

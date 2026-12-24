@@ -579,7 +579,8 @@ export async function moveSession(
 		kind: input.orchestrator ? "orchestrator" : "worker",
 		harness: target.harness,
 		displayName: clipCodeUnits(m.displayName || target.harness, 100),
-		prompt: exported.data.handoffNote,
+		// The note runs as a message of the person: an orchestrator that has its conversation needs none, and arrives quietly.
+		prompt: input.orchestrator && transcriptImportId ? "" : exported.data.handoffNote,
 		...(input.orchestrator ? {} : { branch: m.branch }),
 		interfaceMode: inChat && target.chat ? "chat" : "tui",
 		...(sameAgent && m.model ? { model: m.model } : {}),

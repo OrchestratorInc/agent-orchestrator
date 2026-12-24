@@ -17,6 +17,8 @@ vi.mock("../../hooks/useWorkerActions", () => ({
 	useWorkerActions: () => ({ sendMessage: { mutate: vi.fn(), isPending: false }, kill: { mutate: killWorker, isPending: false } }),
 }));
 const archiveSession = vi.hoisted(() => vi.fn());
+const together = vi.hoisted(() => ({ on: false }));
+vi.mock("../../hooks/useOrchestratorPlaces", () => ({ useProjectComputers: () => together.on }));
 vi.mock("../../hooks/useTerminateSession", () => ({ useTerminateSession: () => ({ mutate: archiveSession }) }));
 
 import { OpenSessionInPanel } from "../../lib/bot-navigation";
@@ -24,6 +26,7 @@ import { NO_WORKER_FILTERS, type WorkerFilters } from "../../lib/worker-groups";
 import { resetWorkerListOptionsForTests, setSessionListSort } from "../../lib/worker-list-options";
 import type { WorkspaceSession } from "../../types/workspace";
 import { TooltipProvider } from "../ui/tooltip";
+import { publishSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { BotSessionList } from "./BotSessionList";
 import { type BotOps, BotOpsProvider } from "./bot-ops";
 
@@ -66,6 +69,18 @@ describe("BotSessionList", () => {
 		expect(screen.getByText("Mergeable")).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: /^Bump deps/ }));
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "w2" } }));
+	});
+
+	it("names Cloud and a remote host by its own name, and says nothing for this computer", () => {
+		together.on = true;
+		publishSavedRemoteHosts([{ hostId: "h1", label: "Studio", status: "connected" }]);
+		try {
+			show([session({}), session({ id: "w2", title: "Bump deps", cloud: { orgId: "o", projectId: "p" } as WorkspaceSession["cloud"] }), session({ id: "w3", title: "Render", hostId: "h1" })]);
+			expect(screen.getAllByRole("listitem").map((row) => row.querySelector("[data-place-badge]")?.textContent)).toEqual([undefined, "Cloud", "Studio"]);
+		} finally {
+			together.on = false;
+			publishSavedRemoteHosts([]);
+		}
 	});
 
 	it("opens a session in the page's right sidebar when it can show there, and on its own page when it can't", async () => {

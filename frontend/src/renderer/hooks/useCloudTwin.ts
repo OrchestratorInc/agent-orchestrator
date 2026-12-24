@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { clientForSessionHost } from "../lib/host-clients";
-import { ensureCloudTwin } from "../lib/cloud-twin";
+import { ensureCloudTwin, permanentIdentity } from "../lib/cloud-twin";
 import type { OrchestratorPlaces } from "../lib/orchestrator-places";
 import { useWantedLinks } from "../lib/project-links";
 import { repoKey } from "../lib/repo-key";
@@ -32,8 +32,6 @@ export function useEnsureCloudTwin() {
 	const want = useWantedLinks((state) => state.want);
 	const ensure = async (project: WorkspaceSummary, known?: WorkspaceSummary): Promise<string> => {
 		if (!org || !userId) throw new AoError("CLOUD_SIGNED_OUT", "Sign in to Orchestrator Cloud first.");
-		const { identity } = project;
-		if (!identity) throw new AoError("CLOUD_PROJECT_UNSUPPORTED", "This project can't run in Cloud yet.");
 		const { data, error } = await clientForSessionHost(undefined).GET("/api/v1/projects/{id}/repos", { params: { path: { id: project.id } } });
 		if (error) throw error;
 		const keys = [...new Set((data.repos ?? []).map((repo) => repoKey(repo.repo ?? "")).filter(Boolean))];
@@ -49,7 +47,9 @@ export function useEnsureCloudTwin() {
 		if (missing.length) {
 			throw new AoError("CLOUD_REPO_NOT_GRANTED", `Give the Orchestrator GitHub App access to ${missing.join(", ")}, then try again.`);
 		}
-		const cloudProjectId = await ensureCloudTwin(client, org.id, identity, ids.filter((id): id is string => Boolean(id)), known?.id);
+		const identity = await permanentIdentity(project);
+		if (!identity) throw new AoError("CLOUD_PROJECT_UNSUPPORTED", "This project can't run in Cloud yet.");
+		const cloudProjectId = await ensureCloudTwin(client, org.id, identity, ids.filter((id): id is string => Boolean(id)), known && { id: known.id, orchestratorMode: known.cloudOrchestratorMode });
 		want({ projectId: project.id, cloudProjectId, orgId: org.id, accountId: userId });
 		await queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
 		return cloudProjectId;

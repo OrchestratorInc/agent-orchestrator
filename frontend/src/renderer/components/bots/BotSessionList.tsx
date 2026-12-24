@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { OpenSessionInPanel, readBotSessionAhead } from "../../lib/bot-navigation";
 import type { OrchestratorChildView } from "../../hooks/useOrchestratorChildren";
 import { useTerminateSession } from "../../hooks/useTerminateSession";
+import { useSessionPlaceName } from "../../hooks/useSessionPlaceName";
 import { useWorkerActions } from "../../hooks/useWorkerActions";
 import { cloudSessionsQueryKey } from "../../hooks/useWorkspaceQuery";
 import { apiErrorException } from "../../lib/api-error-exception";
@@ -25,6 +26,7 @@ import { SESSION_MARKER_ICONS, SessionActivityGlyph, SessionMarkerIcon } from ".
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
 import { WorkerMessageForm, WorkerRowActions } from "../WorkerListControls";
+import { PlaceBadge } from "../WorkerPlace";
 import { useBotOps } from "./bot-ops";
 import { BOT_PANEL_LIST_LIMIT, ShowMoreRow } from "./ShowMoreRow";
 
@@ -100,6 +102,7 @@ export function BotSessionList({ framed = true, filters = NO_WORKER_FILTERS, onF
 	};
 	const { data: sessions, isLoading, failed } = useBotOps().sessions;
 	const { sort } = useSessionListOptions();
+	const placeName = useSessionPlaceName();
 	const rows = useMemo(() => {
 		const byId = new Map((sessions ?? []).map((session) => [session.id, session]));
 		return sortWorkers(matchingBotSessions(sessions ?? [], filters), sort).flatMap((worker) => {
@@ -126,14 +129,14 @@ export function BotSessionList({ framed = true, filters = NO_WORKER_FILTERS, onF
 	return (
 		<ul className={framed ? "@container flex flex-col divide-y divide-border overflow-hidden rounded-xl bg-card" : "@container -mx-1.5 flex flex-col"} aria-label={t("bots.sessions.title")}>
 			{(expanded ? rows : rows.slice(0, BOT_PANEL_LIST_LIMIT)).map(({ session, child }) => (
-				<SessionRow child={child} framed={framed} key={session.id} onOpen={() => open(session)} session={session} />
+				<SessionRow child={child} framed={framed} key={session.id} onOpen={() => open(session)} place={placeName(session)} session={session} />
 			))}
 			{rows.length > BOT_PANEL_LIST_LIMIT ? <ShowMoreRow expanded={expanded} onToggle={() => setExpanded((open) => !open)} /> : null}
 		</ul>
 	);
 }
 
-function SessionRow({ session, child, framed, onOpen }: { session: WorkspaceSession; child: OrchestratorChildView; framed: boolean; onOpen: () => void }) {
+function SessionRow({ session, child, framed, place, onOpen }: { session: WorkspaceSession; child: OrchestratorChildView; framed: boolean; place?: string; onOpen: () => void }) {
 	const { t } = useTranslation();
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [composing, setComposing] = useState(false);
@@ -173,6 +176,7 @@ function SessionRow({ session, child, framed, onOpen }: { session: WorkspaceSess
 			>
 				<NavRowHighlight />
 				<span className="relative min-w-0 flex-1 truncate text-foreground">{session.title || session.id}</span>
+				{place ? <PlaceBadge name={place} /> : null}
 				<span className={cn("relative flex shrink-0 items-center gap-1.5 text-xs", tone)} title={status}>
 					{indicator === null ? null : isSessionRowWorkingIndicator(indicator) ? <SessionActivityGlyph state={indicator} /> : <SessionMarkerIcon marker={indicator} />}
 					<span className={indicator === null ? undefined : "sr-only @[22rem]:not-sr-only"}>{status}</span>
