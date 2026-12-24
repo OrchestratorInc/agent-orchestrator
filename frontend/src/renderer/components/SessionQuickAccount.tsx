@@ -59,13 +59,11 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 	const current = choice?.options.find((option) => option.id === choice.value);
 	if (!accountSwitch.shown || !choice || !current) return null;
 
-	const windowsFor = (accountId: string): LimitWindow[] => session.cloud
-		? (cloudLimits.data?.find((reading) => reading.accountId === accountId)?.windows ?? []).map((window) => ({
-			...window,
-			label: cloudWindowLabel(window, session.provider, t),
-			usedPercent: window.resetsAt && Date.parse(window.resetsAt) <= Date.now() ? 0 : window.usedPercent,
-		}))
-		: (localAccounts.data?.find((account) => account.id === accountId)?.limits?.windows ?? []);
+	const resetSince = (window: LimitWindow) => window.resetsAt && Date.parse(window.resetsAt) <= Date.now() ? { ...window, usedPercent: 0 } : window;
+	const windowsFor = (accountId: string): LimitWindow[] => (session.cloud
+		? (cloudLimits.data?.find((reading) => reading.accountId === accountId)?.windows ?? []).map((window) => ({ ...window, label: cloudWindowLabel(window, session.provider, t) }))
+		: (localAccounts.data?.find((account) => account.id === accountId)?.limits?.windows ?? [])).map(resetSince);
+	const remoteHost = Boolean(sessionHostId && sessionHostId !== LOCAL_HOST);
 	const usageTitle = (limits: readonly LimitWindow[]) => limits.map((window) => {
 		const reset = resetText(window.resetsAt, i18n.language);
 		const used = t("settings.codexAccounts.percentUsed", { value: `${Math.round(window.usedPercent)}%` });
@@ -126,13 +124,17 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 							);
 						})}
 					</DropdownMenuRadioGroup>
-					<DropdownMenuSeparator />
-					<DropdownMenuItem
-						data-testid="quick-details-view-usage"
-						onSelect={() => void navigate({ to: "/usage", search: { scope: session.cloud ? "cloud" : "local", view: "limits" } })}
-					>
-						{t("quickDetails.viewUsage")}
-					</DropdownMenuItem>
+					{remoteHost ? null : (
+						<>
+							<DropdownMenuSeparator />
+							<DropdownMenuItem
+								data-testid="quick-details-view-usage"
+								onSelect={() => void navigate({ to: "/usage", search: { scope: session.cloud ? "cloud" : "local", view: "limits" } })}
+							>
+								{t("quickDetails.viewUsage")}
+							</DropdownMenuItem>
+						</>
+					)}
 				</DropdownMenuContent>
 			</DropdownMenu>
 			{status ? <p className="px-2 pb-1 text-xs text-muted-foreground" role="status">{status}</p> : null}

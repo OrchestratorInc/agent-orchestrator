@@ -32,7 +32,7 @@ Select a session in the sidebar or on the board to open it. The center pane hold
 	<Mark x={90.9} y={7.6} title="Toggle the inspector">Cmd+Shift+B (Ctrl+Shift+B). With Developer mode on, local workers also get a **Device** tab for an iOS Simulator or Android Emulator.</Mark>
 </Annotated>
 
-In Orchestrator V2 the inspector has no **Summary** tab; the session details card (the sliders button in the session's top bar) holds it instead. The card's account row shows the agent's account and the usage limit closest to running out; hover it for every limit and when it resets, or open its menu to switch accounts or go to **Usage**. **Session controls**, closed at the bottom of the card, hold **Stop turn** and whether the agent fixes failing checks and review comments on its own. The card's **…** menu has the session's actions.
+In Orchestrator V2 the inspector has no **Summary** tab. The session details card (the sliders button in the session's top bar) holds its account, usage and session controls; workers, forks and Cloud setup logs are not shown there. The card's account row shows the agent's account and the usage limit closest to running out; hover it for every limit and when it resets, or open its menu to switch accounts or go to **Usage**. **Session controls**, closed at the bottom of the card, hold **Stop turn** and whether the agent fixes failing checks and review comments on its own. The card's **…** menu has the session's actions.
 
 Orchestrator remembers the session's committed interface mode. Opening a Chat session restores its paged conversation timeline; opening a TUI session reconnects to its terminal through the daemon mux.
 
