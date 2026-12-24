@@ -1,6 +1,7 @@
 package agyacp
 
 import (
+	"errors"
 	"io"
 	"os"
 	"regexp"
@@ -26,6 +27,21 @@ type promptErrorTracker struct {
 
 func newPromptErrorTracker(logPath string) acpdriver.PromptErrorTracker {
 	return &promptErrorTracker{logPath: logPath}
+}
+
+func resolveLaunchLogPath(launchLogs *sync.Map, cfg acpdriver.LaunchConfig) string {
+	if recorded, ok := launchLogs.Load(cfg.SessionID); ok {
+		path, _ := recorded.(string)
+		return path
+	}
+	path := rollbackLogPath(cfg)
+	if path == "" || rollbackLogStale(path) {
+		return ""
+	}
+	if _, err := os.Stat(path); err != nil {
+		return ""
+	}
+	return path
 }
 
 func (t *promptErrorTracker) PromptStarted() {
@@ -101,7 +117,7 @@ func readFreshLogTail(path string, offset, maxBytes int64) ([]byte, bool) {
 	}
 	buf := make([]byte, size-start)
 	n, err := io.ReadFull(file, buf)
-	if err != nil && err != io.ErrUnexpectedEOF {
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return nil, false
 	}
 	return buf[:n], n > 0
