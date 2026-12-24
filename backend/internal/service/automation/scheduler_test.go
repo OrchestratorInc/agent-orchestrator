@@ -852,6 +852,27 @@ func TestContinueSessionStartsNewSessionWhenPreviousCannotTakeIt(t *testing.T) {
 	}
 }
 
+func TestEffortSavedDuringARunKeepsItsChatSession(t *testing.T) {
+	now := time.Now().UTC()
+	session := domain.SessionRecord{ID: "s", Kind: domain.KindWorker, Harness: domain.HarnessCopilot, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}}
+	store := continuedRunStore(now, session)
+	store.ready = true
+	task := store.automations["automation-1"]
+	task.Harness, task.Effort = domain.HarnessCopilot, "high"
+	store.automations[task.ID] = task
+	run := store.runs["run-1"]
+	run.Status = domain.AutomationRunRunning
+	store.runs[run.ID] = run
+	spawner := &recordingSpawner{store: store}
+	svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})
+	if err := svc.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(spawner.kills) != 0 || store.runs[run.ID].Status != domain.AutomationRunCompleted {
+		t.Fatalf("kills=%v run=%+v, want the run completed and its session kept", spawner.kills, store.runs[run.ID])
+	}
+}
+
 func TestReconcileKeepsSessionClaimedByAnotherBot(t *testing.T) {
 	now := time.Now().UTC()
 	previous := domain.SessionRecord{ID: "s", Kind: domain.KindWorker, Mode: domain.SessionModeChat, OwnerID: "b", Activity: domain.Activity{State: domain.ActivityIdle}}

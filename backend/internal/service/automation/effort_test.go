@@ -181,7 +181,8 @@ func TestCopilotEffortIsRefusedForOrchestratorAutomations(t *testing.T) {
 }
 
 // A Copilot worker run with an effort requests Terminal, so the effort does
-// not depend on the daemon's default mode; other runs request no mode.
+// not depend on the daemon's default mode; other runs request no mode. A run
+// that names no agent leaves both to the spawn, which reads the project once.
 func TestAutomationRunRequestsTerminalForCopilotEffort(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
@@ -190,8 +191,7 @@ func TestAutomationRunRequestsTerminalForCopilotEffort(t *testing.T) {
 		effort         string
 		want           domain.SessionMode
 	}{
-		{name: "Copilot as the project default with effort", projectHarness: domain.HarnessCopilot, effort: "high", want: domain.SessionModeTUI},
-		{name: "Codex as the project default with effort", projectHarness: domain.HarnessCodex, effort: "high"},
+		{name: "Copilot as the project default with effort", projectHarness: domain.HarnessCopilot, effort: "high"},
 		{name: "Copilot with effort", harness: domain.HarnessCopilot, effort: "high", want: domain.SessionModeTUI},
 		{name: "Copilot without effort", harness: domain.HarnessCopilot},
 		{name: "Codex with effort", harness: domain.HarnessCodex, effort: "high"},
