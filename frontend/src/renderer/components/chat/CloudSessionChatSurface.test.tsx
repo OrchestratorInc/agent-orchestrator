@@ -335,7 +335,7 @@ describe("CloudSessionChatSurface", () => {
 			expect(request).not.toHaveProperty("reasoningEffort");
 		});
 
-		it("sends the new agent's pick once the session list shows it, though the switch is still finishing", async () => {
+		it("sends the new agent's pick once the session list shows it, while the switch finishes and after it, before the history does", async () => {
 			localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:claude-code`, JSON.stringify({ model: "my-gateway/custom-model" }));
 			cloudMocks.getInterfaceTransition.mockReset().mockResolvedValue({ supported: true, targetMode: "chat", transition: { ...transition, phase: "activating" } });
 			cloudMocks.listChatEvents.mockResolvedValue({ events: [
@@ -346,6 +346,12 @@ describe("CloudSessionChatSurface", () => {
 			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.items).toHaveLength(2));
 			await act(async () => { await cloudMocks.chatProps.mock.lastCall?.[0].onSend("for Claude", undefined, "finishing"); });
 			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ text: "for Claude", model: "my-gateway/custom-model" });
+			cloudMocks.getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "tui" });
+			await act(async () => { await queryClient.invalidateQueries({ queryKey: ["session-interface-transition"] }); });
+			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.items)
+				.not.toContainEqual(expect.objectContaining({ id: "cloud-agent-switching-transition-1" })));
+			await act(async () => { await cloudMocks.chatProps.mock.lastCall?.[0].onSend("still Claude", undefined, "finished"); });
+			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ text: "still Claude", model: "my-gateway/custom-model" });
 		});
 
 		it("stays in Plan while no model list has loaded to say the agent has none", async () => {

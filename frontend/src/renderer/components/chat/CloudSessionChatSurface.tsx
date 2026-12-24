@@ -2567,9 +2567,16 @@ export function CloudSessionChatSurface({
 	// A switch can be recorded before the session list shows the new agent: the
 	// settings here are still the old agent's, never the new one's.
 	const agentLeftRef = useRef(false);
+	// The settings key whose choice was not shared for that, until it turns out
+	// the agent was not left after all.
+	const heldShareRef = useRef("");
 	const shareSettings = useMutation({
 		mutationFn: async (next: CloudTurnSettings) => {
-			if (!cloud || agentLeftRef.current) return;
+			if (!cloud) return;
+			if (agentLeftRef.current) {
+				heldShareRef.current = settingsKey;
+				return;
+			}
 			const { models: listed, pendingModel: pending } = listedModelsRef.current;
 			const model = cloudCatalogModel(listed, next.model ?? pending) ?? listed.find((item) => item.default);
 			const leftOut = next.fastMode && !model?.supportsFast;
@@ -2699,19 +2706,39 @@ export function CloudSessionChatSurface({
 	// The session list and the history refresh apart, so either can be the one
 	// behind. The list is ahead when it moved on from the agent both last named
 	// and no newer switch was read, or when it names a running switch's target.
+	// Until one of those shows, a choice is neither sent nor shared: a turn
+	// without one runs on the session's own, and a held share goes once they agree.
 	const agentsDiffer = lastSwitch !== undefined && lastSwitch.agent !== session.provider;
 	const agreedRef = useRef<{ session: string; agent: string; sequence: number }>(undefined);
 	if (historyRead && !agentsDiffer) agreedRef.current = { session: session.id, agent: session.provider, sequence: lastSwitch?.sequence ?? 0 };
+	else if (agentsDiffer && cloudSwitch.running?.targetHarness === session.provider) agreedRef.current = { session: session.id, ...lastSwitch };
 	const agreed = agreedRef.current?.session === session.id ? agreedRef.current : undefined;
-	const listAhead = cloudSwitch.running?.targetHarness === session.provider ||
-		(agreed !== undefined && agreed.agent !== session.provider && agreed.sequence === lastSwitch?.sequence);
-	const agentLeft = historyRead && agentsDiffer && !listAhead;
+	const listAhead = agreed !== undefined && agreed.agent !== session.provider && agreed.sequence === lastSwitch?.sequence;
+	const agentLeft = agentsDiffer && !listAhead;
 	agentLeftRef.current = agentLeft;
 	useEffect(() => {
+		if (!liveCanConfigure || agentLeft || !heldShareRef.current) return;
+		const held = heldShareRef.current === settingsKey;
+		heldShareRef.current = "";
+		if (!held) return;
+		seededSettingsRef.current = settingsKey;
+		shareSettingsNow(settingsRef.current.settings);
+	}, [agentLeft, liveCanConfigure, settingsKey, shareSettingsNow]);
+	// The live state can still hold the old agent's settings after the list and
+	// the history name the new one: those are not a choice made for it.
+	const liveSettings = live ? JSON.stringify(live.chatSettings ?? {}) : undefined;
+	const lastLiveRef = useRef<{ session: string; key: string; settings?: string; before?: string }>(undefined);
+	useEffect(() => {
+		const last = lastLiveRef.current;
+		const before = last?.session !== session.id ? undefined : last.key === settingsKey ? last.before : last.settings;
+		lastLiveRef.current = { session: session.id, key: settingsKey, settings: liveSettings, before };
+	}, [liveSettings, session.id, settingsKey]);
+	useEffect(() => {
 		if (!liveCanConfigure || !historyRead || agentLeft || seededSettingsRef.current === settingsKey) return;
+		if (!liveSettingsEmpty && liveSettings === lastLiveRef.current?.before) return;
 		seededSettingsRef.current = settingsKey;
 		if (liveSettingsEmpty && Object.keys(toSessionChatSettings(settingsRef.current.settings)).length > 0) shareSettingsNow(settingsRef.current.settings);
-	}, [agentLeft, historyRead, liveCanConfigure, liveSettingsEmpty, settingsKey, shareSettingsNow]);
+	}, [agentLeft, historyRead, liveCanConfigure, liveSettings, liveSettingsEmpty, settingsKey, shareSettingsNow]);
 	// An orchestrator still starting in place for the first time (no worker has
 	// ever connected, so it is not waking) has no history: it starts with no
 	// message. Decided as the session opens, so a worker that connects before

@@ -843,6 +843,17 @@ describe("a shared session's owner-set settings", () => {
 		expect(client.setSessionChatSettings.mock.calls).toEqual([["org", "s1", { model: "zen" }]]);
 	});
 
+	it("shares no choice of an agent the history says was left, though the session still reads as it", async () => {
+		storage.getItem = async () => JSON.stringify({ model: "opus" });
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onEvents?.([{ sessionId: "s1", sequence: 451, type: "chat.agent_switched", payload: { sourceHarness: "cursor", targetHarness: "opencode" }, createdAt: "2026-11-09T12:00:00Z" }]));
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
+		await settle();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
 	it("shares a stored Fast mode only where the session's model lists it, and keeps the choice", async () => {
 		storage.getItem = async () => JSON.stringify({ model: "sonnet", fastMode: true });
 		const client = withSettings();

@@ -915,13 +915,18 @@ export function useCloudConversation(input: {
 	// phone has read the session and the choice it keeps for its agent, not
 	// before: the row it opened with can name an agent since left. Settings
 	// emptied later were cleared by an agent switch, and are not the old agent's to fill.
+	// A session read begun before a switch can answer after it, so the history's newest switch must agree.
+	const agentLeft = useMemo(() => {
+		const target = (events.findLast((event) => event.type === "chat.agent_switched")?.payload as { targetHarness?: unknown } | undefined)?.targetHarness;
+		return typeof target === "string" && target !== "" && target !== harnessNow;
+	}, [events, harnessNow]);
 	const seeded = useRef("");
 	const liveSettingsEmpty = live ? Object.keys(live.chatSettings ?? {}).length === 0 : false;
 	useEffect(() => {
-		if (!orgId || !canConfigure || rowRead !== sessionKey || settingsRead !== `${sessionKey}/${harnessNow}` || seeded.current === sessionKey) return;
+		if (!orgId || !canConfigure || agentLeft || rowRead !== sessionKey || settingsRead !== `${sessionKey}/${harnessNow}` || seeded.current === sessionKey) return;
 		seeded.current = sessionKey;
 		if (liveSettingsEmpty && Object.keys(shareable(ownSettings)).length) setUnshared((current) => (current?.key === sessionKey ? current : { key: sessionKey, settings: ownSettings }));
-	}, [canConfigure, harnessNow, liveSettingsEmpty, orgId, ownSettings, rowRead, sessionKey, settingsRead, shareable]);
+	}, [agentLeft, canConfigure, harnessNow, liveSettingsEmpty, orgId, ownSettings, rowRead, sessionKey, settingsRead, shareable]);
 
 	const fastModel = session && fastLeftOut === sessionKey && ownSettings.fastMode && canConfigure && live?.chatSettings?.fastMode !== true
 		? cloudTurnSettings(models, session, ownSettings) : undefined;
