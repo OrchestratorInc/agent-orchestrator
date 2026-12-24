@@ -332,6 +332,8 @@ type Controller struct {
 	sendingTurnID string
 	// A compact request can be accepted before its provider turn starts.
 	compactionPending bool
+	providerCycle     bool
+	askQuestions      map[string]*askQuestion
 	// Provider calls keep automatic hibernation out without blocking explicit Kill.
 	operations              int
 	opsIdle                 chan struct{}
@@ -2442,6 +2444,7 @@ func (c *Controller) dispatch(
 	// the user's behalf: a queued message draining, or a relay from `ao send`. A
 	// setting that only applied when the user pressed send would silently stop
 	// applying exactly when they were not watching.
+	c.closeAskQuestions(ctx, msg)
 	msg.Settings = c.turnSettings()
 	msg = excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, msg))
 	deferred, hasDeferredStart := c.conv.(ports.ChatDeferredTurnStarter)
@@ -3497,11 +3500,18 @@ func (c *Controller) ResolveInput(
 	requestID string,
 	response ports.ChatInputResponse,
 ) error {
+	if asked, err := c.resolveAskQuestion(ctx, requestID, response); asked {
+		return err
+	}
 	responder, ok := c.conv.(ports.ChatInputResponder)
 	if !ok {
 		return errors.Errorf("%w: structured input", ports.ErrChatUnsupported)
 	}
 	err := responder.ResolveInput(ctx, requestID, response)
+	var asMessage *ports.ChatInputAnswerMessage
+	if errors.As(err, &asMessage) {
+		return err
+	}
 	committed := errors.Is(err, ports.ErrChatReplyUndelivered) || errors.Is(err, ports.ErrChatReplyUnconfirmed)
 	if err != nil && !committed {
 		return errors.Errorf("resolve input %s: %w", requestID, err)
@@ -3731,11 +3741,6 @@ func (c *Controller) Interrupt(ctx context.Context) error {
 	return c.InterruptTurn(ctx, "")
 }
 
-// InterruptKeepingQueue stops the in-flight turn when the user did not press Stop: queued messages go next.
-func (c *Controller) InterruptKeepingQueue(ctx context.Context) error {
-	return c.interruptTurn(ctx, "", true)
-}
-
 // InterruptTurn stops the named turn and its queued work up to the next agent switch.
 //
 // A Stop is aimed at the turn the user saw running, but it can land after that
@@ -3749,7 +3754,12 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 	return c.interruptTurn(ctx, expectedTurnID, false)
 }
 
-func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, keepQueue bool) error {
+// InterruptPreservingQueue stops the turn in flight and lets its queued messages run next.
+func (c *Controller) InterruptPreservingQueue(ctx context.Context) error {
+	return c.interruptTurn(ctx, "", true)
+}
+
+func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, preserveQueue bool) error {
 	var aimed domain.ConversationTurn
 	stopWaiting := func() {}
 	if expectedTurnID != "" {
@@ -3816,7 +3826,7 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, k
 		}
 	}
 	var stop *queueStop
-	if !keepQueue {
+	if !preserveQueue {
 		stop = &queueStop{cutoff: c.now()}
 		if expectedTurnID != "" {
 			stop.harness = c.harness
@@ -3833,7 +3843,7 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, k
 		restoreSteering()
 		return ErrNoActiveTurn
 	}
-	if turn != "" && keepQueue {
+	if turn != "" && preserveQueue {
 		c.addStopKeepingQueueLocked(turn)
 	} else if turn != "" {
 		// Publish the queue cutoff before releasing sendMu. A completion can then
@@ -3929,7 +3939,7 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, k
 		}
 		// The interrupt did not happen, so the queue it was going to cancel is
 		// still the user's to send, and the turn can still be steered.
-		if keepQueue {
+		if preserveQueue {
 			c.forgetRefusedInterrupt(ctx, turn, err)
 		} else {
 			c.removeQueueStop(stop)
@@ -5210,6 +5220,9 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		if reauthRequired {
 			activityState = domain.ActivityWaitingInput
 			activityEvent = "chat.account.reauth"
+		} else if c.settleAskQuestionsAtTurnEnd() {
+			activityState = domain.ActivityWaitingInput
+			activityEvent = "chat.input.requested"
 		}
 		c.reportActivity(ctx, activityState, activityEvent, now)
 		// Only a completed turn releases queued work; a failed or recovered one holds
@@ -5325,6 +5338,7 @@ func (c *Controller) reportProviderState(ctx context.Context, state *ports.ChatT
 		return
 	}
 	c.mu.Lock()
+	c.providerCycle = state.Status == domain.ThreadStatusActive
 	turnInFlight := c.pendingTurnID != "" || c.dispatchingTurnID != "" || c.compactionPending
 	c.mu.Unlock()
 	if turnInFlight {
@@ -5348,6 +5362,8 @@ func (c *Controller) reportProviderState(ctx context.Context, state *ports.ChatT
 func (c *Controller) reportInteractionResolved(ctx context.Context, event string, now time.Time) {
 	c.mu.Lock()
 	stopped := c.state == ports.ChatControllerStopped
+	working := c.pendingTurnID != "" || c.dispatchingTurnID != "" || c.compactionPending || c.providerCycle ||
+		c.threadState.Status == domain.ThreadStatusActive
 	c.mu.Unlock()
 	if stopped {
 		return
@@ -5361,7 +5377,11 @@ func (c *Controller) reportInteractionResolved(ctx context.Context, event string
 	if pending {
 		return
 	}
-	c.reportActivity(ctx, domain.ActivityActive, event, now)
+	activity := domain.ActivityIdle
+	if working {
+		activity = domain.ActivityActive
+	}
+	c.reportActivity(ctx, activity, event, now)
 }
 
 // applyThreadTitle records a title the provider reports for the thread and, when

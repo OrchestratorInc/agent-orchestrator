@@ -15,7 +15,7 @@ import (
 // A steer on the turn AO stops is withdrawn like for the user's Stop: it holds the dispatch lock, and the turn ends.
 var interrupts = map[string]func(*chatsvc.Service, context.Context, domain.SessionID) error{
 	"user": (*chatsvc.Service).Interrupt,
-	"AO":   (*chatsvc.Service).InterruptKeepingQueue,
+	"AO":   (*chatsvc.Service).InterruptPreservingQueue,
 }
 
 // waitingSteerer is a provider whose Steer waits for the agent to collect the

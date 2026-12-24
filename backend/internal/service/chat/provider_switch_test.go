@@ -1671,7 +1671,7 @@ func TestInterruptReleasesQueuedAgentSwitch(t *testing.T) {
 			claude := driver.fresh
 			driver.mu.Unlock()
 			if stoppedByAO {
-				if err := h.svc.InterruptKeepingQueue(ctx, testSession); err != nil {
+				if err := h.svc.InterruptPreservingQueue(ctx, testSession); err != nil {
 					t.Fatal(err)
 				}
 			}

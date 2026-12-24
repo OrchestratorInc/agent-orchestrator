@@ -212,7 +212,7 @@ func list(ctx context.Context, dir string, quick map[string]domain.FileIdentity,
 		rel = filepath.ToSlash(rel)
 		files = append(files, artifactFile(rel, info))
 		if quick != nil {
-			quick[rel] = quickIdentity(info)
+			quick[rel] = quickIdentity(path, info)
 		}
 		return nil
 	})
@@ -526,7 +526,7 @@ func missedFiles(ctx context.Context, dir, rel string, seen map[string]bool, qui
 	}
 	if !info.IsDir() {
 		if quick != nil {
-			quick[path] = quickIdentity(info)
+			quick[path] = quickIdentity(full, info)
 		}
 		return []domain.SessionArtifactFile{artifactFile(path, info)}, nil
 	}

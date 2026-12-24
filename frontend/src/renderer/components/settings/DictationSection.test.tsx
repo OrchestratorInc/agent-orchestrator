@@ -178,3 +178,40 @@ it("tests the selected model directly, without reopening the first-use chooser",
 	expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 
+it("scopes language choices to the selected engine and saves through the daemon", async () => {
+	const whisper = {
+		...initial,
+		selected: "handy-computer/whisper-small-gguf",
+		language: "de",
+		models: [
+			{
+				id: "handy-computer/whisper-small-gguf",
+				name: "Whisper Small",
+				installed: true,
+				available: true,
+				downloadBytes: 269751136,
+				languageControl: true,
+				languages: ["fr", "en", "de"],
+			},
+			{
+				id: "handy-computer/parakeet-tdt-0.6b-v3-gguf",
+				name: "Parakeet v3",
+				installed: false,
+				available: true,
+				downloadBytes: 739508576,
+				languageControl: true,
+				languages: ["it"],
+			},
+		],
+	};
+	api.GET.mockResolvedValue({ data: whisper });
+	api.POST.mockResolvedValue({ data: { ...whisper, language: "fr" } });
+	await show();
+	await screen.findByText("Phone recognizer");
+	await userEvent.click(screen.getByRole("combobox", { name: "Language" }));
+	const options = await screen.findAllByRole("option");
+	expect(options.map((el) => el.textContent)).toEqual(["Same as the app", "English", "French", "German"]);
+	await userEvent.click(screen.getByRole("option", { name: "French" }));
+	expect(api.POST).toHaveBeenCalledWith("/api/v1/dictation", { body: { action: "language", language: "fr" } });
+});
+

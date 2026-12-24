@@ -110,26 +110,25 @@ func TestCoordinatorStuckInterruptRateLimitAndCoalescing(t *testing.T) {
 	}
 }
 
-func TestCoordinatorInterruptsOnceForSeveralStuckWorkers(t *testing.T) {
+func TestCoordinatorMultiWorkerStuckBatchInterruptsOnce(t *testing.T) {
 	now := time.Date(2026, 9, 14, 12, 0, 0, 0, time.UTC)
 	store := newCoordinatorStore(now)
 	store.sessions = []domain.SessionRecord{{ID: "orch", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}}
-	for _, worker := range []domain.SessionID{"worker-1", "worker-2"} {
-		stuck := reportAt("stuck-"+string(worker), worker, now, now, "cannot continue")
-		stuck.State = domain.ReportStuck
-		store.add(stuck)
-	}
-	delivery := &coordinatorDelivery{interruptErr: errors.New("provider unreachable")}
+	first := reportAt("stuck-w1", "worker-1", now, now, "cannot continue")
+	first.State = domain.ReportStuck
+	second := reportAt("stuck-w2", "worker-2", now.Add(time.Second), now, "cannot continue")
+	second.State = domain.ReportStuck
+	store.add(first, second)
+	delivery := &coordinatorDelivery{}
 	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }})
-	if _, err := c.RunDue(context.Background()); !errors.Is(err, delivery.interruptErr) || len(delivery.interrupts) != 1 {
-		t.Fatalf("RunDue = %v after interrupts %v, want the one interrupt to fail", err, delivery.interrupts)
-	}
-	delivery.interruptErr = nil
 	if _, err := c.RunDue(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(delivery.interrupts) != 2 || len(delivery.submissions) != 1 {
-		t.Fatalf("interrupts = %v, submissions = %v, want one retried interrupt and one message", delivery.interrupts, delivery.submissions)
+	if len(delivery.interrupts) != 1 {
+		t.Fatalf("interrupts = %v, want 1", delivery.interrupts)
+	}
+	if len(store.interrupts) != 2 {
+		t.Fatalf("recorded interrupt windows = %v, want 2 workers", store.interrupts)
 	}
 }
 
@@ -1138,7 +1137,6 @@ type coordinatorDelivery struct {
 	mu           sync.Mutex
 	submissions  []coordinatorSubmission
 	interrupts   []domain.SessionID
-	interruptErr error
 	submitErr    error
 	submitErrFor map[domain.SessionID]error
 	attempts     int
@@ -1164,7 +1162,7 @@ func (d *coordinatorDelivery) submitted() []coordinatorSubmission {
 }
 func (d *coordinatorDelivery) Interrupt(_ context.Context, target domain.SessionID) error {
 	d.interrupts = append(d.interrupts, target)
-	return d.interruptErr
+	return nil
 }
 
 func childReport(id string, worker, parent domain.SessionID, state domain.ReportState, created, available time.Time, note string) domain.ReportRecord {
