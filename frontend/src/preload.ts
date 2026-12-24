@@ -105,6 +105,7 @@ import type {
 } from "./main/cloud-cp-proxy";
 import type { UpdateOutcome } from "./shared/update-telemetry";
 import type { UiSettings } from "./main/ui-settings";
+import type { BrowserScriptsState } from "./shared/ui-locale";
 import type { UpdateCheckOptions } from "./main/auto-updater";
 import type { FeatureBuild } from "./main/feature-builds";
 import type {
@@ -1171,6 +1172,11 @@ const api = {
 	uiSettings: {
 		get: () => ipcRenderer.invoke("uiSettings:get") as Promise<UiSettings>,
 		set: (settings: Partial<UiSettings>) => ipcRenderer.invoke("uiSettings:set", settings) as Promise<UiSettings>,
+	},
+	browserScripts: {
+		get: () => ipcRenderer.invoke("browserScripts:get") as Promise<BrowserScriptsState>,
+		set: (settings: Partial<Pick<UiSettings, "browserScripts" | "browserCookieValues">>) =>
+			ipcRenderer.invoke("browserScripts:set", settings) as Promise<BrowserScriptsState>,
 	},
 	keybindings: {
 		get: () => ipcRenderer.invoke("keybindings:get") as Promise<KeybindingOverrides>,

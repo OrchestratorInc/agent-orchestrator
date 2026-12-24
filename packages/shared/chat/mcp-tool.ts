@@ -128,6 +128,7 @@ export function aoToolView(activity: StepActivity): AOToolView | undefined {
 	if (tool === "html_render") return pageShowView(state, texts, error);
 	if (tool === "media_post") return mediaPostView(state, texts, error);
 	if (tool.startsWith("canvas_")) return canvasView(tool, state, args, texts, error);
+	if (tool === "browser_run") return browserRunView(state, args, texts);
 
 	const copy = computerUseCopy(tool, args);
 	if (!copy) return undefined;
@@ -301,6 +302,18 @@ function mediaPostView(state: AOToolState, texts: string[], error: string | unde
 		state,
 		hidden: state === "completed",
 		error: state === "failed" ? error : undefined,
+	};
+}
+
+/** browser_run. The agent names its script for the user; the row opens onto the script. */
+function browserRunView(state: AOToolState, args: Record<string, unknown>, texts: string[]): AOToolView {
+	const copy = { running: "Using the browser", done: "Used the browser", failed: "Browser script failed" };
+	const failure = texts.join("\n").replace(/<<<(?:BEGIN|END) UNTRUSTED EXTERNAL CONTENT>>>\n?/g, "");
+	return {
+		label: text(args.title) || labelFor(copy, state),
+		state,
+		error: state === "failed" ? readableError(failure) : undefined,
+		text: text(args.code) || undefined,
 	};
 }
 

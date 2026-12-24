@@ -530,6 +530,10 @@ export const aoBridge: AoBridge =
 			get: async () => ({ ...DEFAULT_UI_SETTINGS }),
 			set: async (settings) => coerceUiSettings({ ...DEFAULT_UI_SETTINGS, ...settings }),
 		},
+		browserScripts: {
+			get: async () => ({ available: false, enabled: false, cookieValues: "ask" }),
+			set: async () => ({ available: false, enabled: false, cookieValues: "ask" }),
+		},
 		keybindings: {
 			get: async () => ({}),
 			set: async (overrides) => overrides,

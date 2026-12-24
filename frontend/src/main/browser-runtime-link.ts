@@ -56,6 +56,8 @@ export interface BrowserRuntimeLinkHandle {
 	/** Tears the link down without reporting a state; the caller publishes one. */
 	dispose(): void;
 	sendRows(rows: string[]): Promise<void>;
+	/** Tells the daemon whether agents can run scripts here: the guide they get, or "" for no. */
+	sendScriptGuide(guide: string): Promise<void>;
 }
 
 type BrowserRuntimeLinkOptions = {
@@ -72,6 +74,7 @@ type BrowserRuntimeLinkOptions = {
 	onHandshakeRejected?: (reason: string) => void;
 	dial?: () => Duplex;
 	rows?: () => string[];
+	scriptGuide?: () => string;
 };
 
 /**
@@ -367,7 +370,8 @@ export function connectBrowserRuntime(
 			}
 			opened = true;
 			const rows = options.rows?.();
-			void send({ type: "hello", version: PROTOCOL_VERSION, token: options.token, ...(rows ? { rows } : {}) }, next, epoch).catch((error) => {
+			const scriptGuide = options.scriptGuide?.();
+			void send({ type: "hello", version: PROTOCOL_VERSION, token: options.token, ...(rows ? { rows } : {}), ...(scriptGuide ? { scriptGuide } : {}) }, next, epoch).catch((error) => {
 				log(`browser-runtime-link: hello failed: ${String(error)}`);
 				next.destroy();
 			});
@@ -424,6 +428,10 @@ export function connectBrowserRuntime(
 		async sendRows(rows: string[]) {
 			if (!socket) return;
 			await send({ type: "rows", rows }, socket, connectionEpoch).catch(() => undefined);
+		},
+		async sendScriptGuide(scriptGuide: string) {
+			if (!socket) return;
+			await send({ type: "scripts", scriptGuide }, socket, connectionEpoch).catch(() => undefined);
 		},
 	};
 }

@@ -21,6 +21,7 @@ import type { KeybindingOverrides } from "../../shared/shortcuts";
 import type { RemoteTabReport } from "../../shared/remote-tab";
 import type { AgentBrowserRuntime } from "../agent-browser-runtime";
 import type { CredentialFiller } from "../browser-vault-fill";
+import type { BrowserScriptsHost } from "./script-sessions";
 import type { BrowserProfileStore } from "../browser-profile-store";
 import type { BrowserHistoryStore } from "../browser-history-store";
 import type { BrowserDownloadManager } from "../browser-download-manager";
@@ -358,6 +359,7 @@ export type BrowserViewHostOptions = {
   // Fills vault credentials at the edge and scrubs filled secrets from every
   // result returned to the agent.
   credentialFiller?: CredentialFiller;
+  browserScripts?: BrowserScriptsHost;
   isCloseShellTerminalShortcutEnabled?: () => boolean;
   browserProfileStore?: BrowserProfileStore;
   browserHistoryStore?: BrowserHistoryStore;
