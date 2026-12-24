@@ -175,6 +175,8 @@ func (s *Service) beginAgentSwitch(ctx context.Context, id domain.SessionID, rec
 		Mode: domain.NormalizeSessionMode(record.Mode), WithMessage: withMessage,
 	}}
 	switch {
+	case request.Automatic:
+		report.fact.InitiatedBy = "automatic"
 	case ctx.Value(queuedSwitchKey{}) != nil:
 		report.fact.InitiatedBy = "queued"
 	case caller.From(ctx) != "":

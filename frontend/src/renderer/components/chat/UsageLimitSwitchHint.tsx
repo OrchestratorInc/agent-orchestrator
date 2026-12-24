@@ -8,14 +8,8 @@ import { useUiStore } from "../../stores/ui-store";
 import { AgentAvatar } from "../AgentAvatar";
 import { Button } from "../ui/button";
 
-/** How many agents a hint offers to switch to in one click. The picker below has the rest. */
 const OFFERED_AGENTS = 2;
 
-/**
- * The agents a chat on currentHarness could move to on its host, in the
- * picker's order: installed, not signed out, and able to run in Chat. Empty
- * until the host's agents are known.
- */
 export function useSwitchableAgents(currentHarness: string, hostId?: string): string[] {
 	const readiness = useAgentReadinessQuery(true, hostId).data?.agents;
 	const { settings } = useSettings(hostId);
@@ -27,12 +21,6 @@ export function useSwitchableAgents(currentHarness: string, hostId?: string): st
 	return chatSwitchTargets(settings?.chatHarnesses).filter((id) => usable.has(id));
 }
 
-/**
- * One click to pick an agent for this chat, for the first agents that could
- * take it, and on this computer a way to set the fallback list so the next
- * limit switches by itself. Picking never switches on its own: the chat moves
- * when the user resumes or sends.
- */
 export function SwitchAgentOffer({ agents, hostId, onPick }: { agents: readonly string[]; hostId?: string; onPick: (harness: string) => void }) {
 	const { t } = useTranslation();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
@@ -44,7 +32,6 @@ export function SwitchAgentOffer({ agents, hostId, onPick }: { agents: readonly 
 					{t("chat.usageLimit.switchTo", { agent: agentLabel(id) })}
 				</Button>
 			))}
-			{/* The setting lives on this computer's daemon; a remote host's has its own. */}
 			{hostId ? null : (
 				<Button type="button" size="xs" variant="link" onClick={() => openGlobalSettings("general", { focusSetting: t("settings.limitAgentFallback.label") })}>
 					{t("chat.usageLimit.setUpFallback")}
@@ -59,21 +46,17 @@ export function SwitchAgentOffer({ agents, hostId, onPick }: { agents: readonly 
  * both go to the agent picked there, but nothing else on screen says so. Shown
  * only while this host has another agent the chat could move to: installed,
  * and not signed out.
- *
- * With no fallback agents set, the daemon cannot switch the chat on its own,
- * so the hint asks instead: see SwitchAgentOffer.
  */
 export function UsageLimitSwitchHint({ currentHarness, hostId, onPick }: {
 	currentHarness: string;
 	hostId?: string;
-	/** Picks the agent this chat resumes on, as the picker below does. */
 	onPick?: (harness: string) => void;
 }) {
 	const { t } = useTranslation();
 	const { settings } = useSettings(hostId);
 	const others = useSwitchableAgents(currentHarness, hostId);
 	if (others.length === 0) return null;
-	// An empty list, not an absent one: a daemon that predates the setting has nothing to set up.
+	// Absent, not empty, on a daemon that predates the setting.
 	if (settings?.limitAgentFallbacks?.length !== 0 || !onPick) {
 		return (
 			<span data-testid="usage-limit-switch-hint" className="text-pretty text-xs text-muted-foreground">

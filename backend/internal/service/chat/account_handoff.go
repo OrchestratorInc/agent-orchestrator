@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,7 +49,7 @@ type AccountHandoffMover interface {
 
 type accountHandoffDeps struct {
 	enabled        func(context.Context) bool
-	fallbackAgents func(context.Context) []domain.AgentHarness
+	fallbackAgents func(context.Context) ([]domain.AgentHarness, time.Time)
 	accounts       AccountHandoffAccounts
 	mover          AccountHandoffMover
 }
@@ -59,6 +60,7 @@ type accountHandoff struct {
 	sessionID      domain.SessionID
 	agentOnly      bool
 	accountPath    bool
+	fallbackPasses int
 
 	busy      bool
 	done      bool
@@ -80,31 +82,26 @@ func (s *Service) SetAccountHandoff(enabled func(context.Context) bool, accounts
 	s.handoffSince = s.now()
 }
 
-// SetLimitAgentFallbacks wires the agents a usage-limited Chat session
-// switches to, in the order to try them, when no account of its own agent has
-// room.
-func (s *Service) SetLimitAgentFallbacks(agents func(context.Context) []domain.AgentHarness) {
+// SetLimitAgentFallbacks wires the ordered fallback agents and when the user last changed them.
+func (s *Service) SetLimitAgentFallbacks(agents func(context.Context) ([]domain.AgentHarness, time.Time)) {
 	s.handoffMu.Lock()
 	defer s.handoffMu.Unlock()
 	s.handoff.fallbackAgents = agents
 }
 
-func (d accountHandoffDeps) fallbacks(ctx context.Context) []domain.AgentHarness {
+func (d accountHandoffDeps) fallbacks(ctx context.Context) ([]domain.AgentHarness, time.Time) {
 	if d.fallbackAgents == nil {
-		return nil
+		return nil, time.Time{}
 	}
 	return d.fallbackAgents(ctx)
 }
 
-// fallbackBeyond reports whether the fallback list names an agent other than
-// current, the one a session could switch to.
 func fallbackBeyond(agents []domain.AgentHarness, current domain.AgentHarness) bool {
-	for _, agent := range agents {
-		if agent != current {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(agents, func(agent domain.AgentHarness) bool { return agent != current })
+}
+
+func refusedBefore(turn domain.ConversationTurn, since time.Time) bool {
+	return turn.CompletedAt != nil && turn.CompletedAt.Before(since)
 }
 
 // AccountHandoffIdle reports whether no account handoff is being claimed, is
@@ -139,7 +136,7 @@ func (s *Service) HandoffUsageLimitedTurns(ctx context.Context) error {
 
 	var claimed []*accountHandoff
 	var err error
-	if deps.enabled(ctx) || len(deps.fallbacks(ctx)) > 0 {
+	if fallbacks, _ := deps.fallbacks(ctx); deps.enabled(ctx) || len(fallbacks) > 0 {
 		claimed, err = s.claimAccountHandoffs(ctx, store, deps)
 	}
 	s.handoffMu.Lock()
@@ -251,7 +248,7 @@ func (s *Service) claimAccountHandoffs(ctx context.Context, store accountHandoff
 		return nil, err
 	}
 	accountsOn := deps.enabled(ctx)
-	fallbacks := deps.fallbacks(ctx)
+	fallbacks, fallbacksSince := deps.fallbacks(ctx)
 	var claimed []*accountHandoff
 	for _, turn := range turns {
 		if turn.UsageLimit == nil {
@@ -277,7 +274,7 @@ func (s *Service) claimAccountHandoffs(ctx context.Context, store accountHandoff
 			s.log.Debug("account handoff: session account unavailable", "session", record.ID, "error", err)
 			agentOnly = true
 		}
-		if agentOnly && !fallbackBeyond(fallbacks, record.Harness) {
+		if agentOnly && (!fallbackBeyond(fallbacks, record.Harness) || refusedBefore(turn, fallbacksSince)) {
 			continue
 		}
 		claimed = append(claimed, &accountHandoff{turnID: turn.ID, conversationID: turn.ConversationID, sessionID: record.ID, agentOnly: agentOnly, stepAt: s.now()})
@@ -319,22 +316,7 @@ func (s *Service) selectAccountHandoff(ctx context.Context, store accountHandoff
 		return s.giveUpAfter(h, err)
 	}
 	if h.agentOnly || !deps.enabled(ctx) {
-		switched, err := s.switchToFallbackAgent(ctx, deps, h, source)
-		if switched {
-			return true, nil
-		}
-		if err != nil && s.retryAgentFallback(h, err) {
-			return false, err
-		}
-		if err != nil {
-			s.log.Info("agent fallback: usage-limited session stays on its agent", "session", h.sessionID, "turn", h.turnID, "error", err)
-		}
-		if h.accountPath && deps.enabled(ctx) {
-			if err := s.armUsageLimitFallback(ctx, source); err != nil {
-				return s.giveUpAfter(h, err)
-			}
-		}
-		return true, nil
+		return s.fallBackOrStay(ctx, deps, h, source)
 	}
 	if source.RetryOfTurnID != "" && s.accountHandoffRetried(source.RetryOfTurnID) {
 		return s.stayOnAccount(ctx, deps, h, source, "The retry on the new account was refused for a usage limit too.")
@@ -383,16 +365,12 @@ func (s *Service) settleAccountHandoffMove(ctx context.Context, store accountHan
 		return false, nil
 	}
 	if transition.Phase != domain.SessionInterfaceTransitionCompleted {
-		if transition.Phase == domain.SessionInterfaceTransitionFailed {
-			source, err := s.store.TurnByID(ctx, h.turnID)
-			if err == nil {
-				err = s.armUsageLimitFallback(ctx, source)
-			}
-			if err != nil && !permanentUsageLimitResumeError(err) {
-				return s.giveUpAfter(h, err)
-			}
-		}
 		s.log.Info("account handoff: move did not commit", "session", h.sessionID, "turn", h.turnID, "phase", transition.Phase)
+		if transition.Phase == domain.SessionInterfaceTransitionFailed {
+			h.transitionID, h.stepAt = "", s.now()
+			h.agentOnly, h.accountPath = true, true
+			return s.selectAccountHandoff(ctx, store, deps, h)
+		}
 		return true, nil
 	}
 	if on, err := s.onHandoffTarget(ctx, deps, h); err != nil || !on {
@@ -539,153 +517,151 @@ func (c *Controller) retryAccountHandoffTurn(ctx context.Context, turnID string)
 }
 
 func (s *Service) stayOnAccount(ctx context.Context, deps accountHandoffDeps, h *accountHandoff, source domain.ConversationTurn, detail string) (bool, error) {
-	switched, err := s.switchToFallbackAgent(ctx, deps, h, source)
+	s.log.Info("account handoff: session stays on its account", "session", source.HandledBySessionID, "turn", source.ID, "detail", detail)
+	h.agentOnly, h.accountPath = true, true
+	return s.fallBackOrStay(ctx, deps, h, source)
+}
+
+func (s *Service) fallBackOrStay(ctx context.Context, deps accountHandoffDeps, h *accountHandoff, source domain.ConversationTurn) (bool, error) {
+	switched, retry, err := s.switchToFallbackAgent(ctx, deps, h, source)
 	if switched {
 		return true, nil
 	}
-	if err != nil && s.retryAgentFallback(h, err) {
-		h.agentOnly, h.accountPath = true, true
+	if retry {
 		return false, err
 	}
 	if err != nil {
 		s.log.Info("agent fallback: usage-limited session stays on its agent", "session", h.sessionID, "turn", h.turnID, "error", err)
 	}
-	if err := s.armUsageLimitFallback(ctx, source); err != nil {
-		return s.giveUpAfter(h, err)
+	if h.accountPath && deps.enabled(ctx) {
+		if err := s.armUsageLimitFallback(ctx, source); err != nil {
+			return s.giveUpAfter(h, err)
+		}
 	}
-	s.log.Info("account handoff: session stays", "session", source.HandledBySessionID, "turn", source.ID, "detail", detail)
 	return true, nil
 }
 
-// fallbackChainWindow bounds how far back a chain of fallback switches counts:
-// an agent left for its usage limit longer ago than this may have room again.
-const fallbackChainWindow = 12 * time.Hour
+const (
+	fallbackChainWindow         = 12 * time.Hour
+	fallbackMaxPasses           = 3
+	limitAgentFallbackKeyPrefix = "limit-agent-fallback:"
+)
 
-const limitAgentFallbackKeyPrefix = "limit-agent-fallback:"
-
-// switchToFallbackAgent moves a usage-limited Chat session to the first agent
-// on the user's fallback list that it is not on and has not just left for its
-// usage limit, and resumes the refused request there, as the Resume on
-// another agent action does. An agent that is not installed, not signed in or
-// cannot take the request is passed over for the next. It reports whether a
-// switch ran.
-func (s *Service) switchToFallbackAgent(ctx context.Context, deps accountHandoffDeps, h *accountHandoff, source domain.ConversationTurn) (bool, error) {
-	agents := deps.fallbacks(ctx)
+// switchToFallbackAgent hands the refused request to the first fallback agent that takes it, trying the whole list in one pass.
+func (s *Service) switchToFallbackAgent(ctx context.Context, deps accountHandoffDeps, h *accountHandoff, source domain.ConversationTurn) (switched, retry bool, err error) {
+	agents, since := deps.fallbacks(ctx)
 	if len(agents) == 0 {
-		return false, nil
+		return false, false, nil
 	}
 	record, err := s.requireChatSession(ctx, source.HandledBySessionID)
 	if err != nil {
-		return false, err
+		return false, s.retryAgentFallback(h, err), err
 	}
-	handoff, err := s.resumeHandoff(ctx, record.ID, source.ID)
+	history, err := s.loadSwitchHistory(ctx, record.ID)
 	if err != nil {
-		return false, err
+		return false, s.retryAgentFallback(h, err), err
+	}
+	handoff, err := s.resumeHandoff(ctx, history, source.ID)
+	if err != nil {
+		return false, s.retryAgentFallback(h, err), err
 	}
 	if handoff.sent {
-		return true, nil
+		return true, false, nil
 	}
-	chain, err := s.fallbackChain(ctx, record.ID, source.ID)
+	chain, err := s.fallbackChain(ctx, history, source.ID)
 	if err != nil {
-		return false, err
+		return false, s.retryAgentFallback(h, err), err
 	}
 	if chain.pending {
-		// The switch for this refusal went through and only its request is
-		// still to send, on the agent the chat is on now.
-		return s.switchToAgent(ctx, record, source, record.Harness)
+		switched, err = s.switchToAgent(ctx, record, source, record.Harness)
+		return switched, err != nil && s.retryAgentFallback(h, err), err
+	}
+	if refusedBefore(source, since) {
+		return false, false, nil
 	}
 	var lastErr error
+	again := false
 	for _, target := range agents {
 		if target == record.Harness || chain.limited[target] {
 			continue
 		}
 		switched, err := s.switchToAgent(ctx, record, source, target)
 		if switched {
-			return true, nil
+			return true, false, nil
 		}
 		if err == nil {
 			continue
 		}
 		lastErr = err
-		if fallbackTargetUnavailable(err) {
-			s.log.Info("agent fallback: passing over an agent that cannot take the chat", "session", record.ID, "turn", source.ID, "agent", target, "error", err)
-			continue
+		if ctx.Err() != nil || chatCannotSwitchNow(err) {
+			return false, s.retryAgentFallback(h, err), err
 		}
-		if s.retryAgentFallback(h, err) {
-			return false, err
-		}
+		again = s.retryAgentFallback(h, err) || again
+		s.log.Info("agent fallback: passing over an agent that did not take the chat", "session", record.ID, "turn", source.ID, "agent", target, "error", err)
 	}
-	return false, lastErr
+	if lastErr != nil {
+		h.fallbackPasses++
+	}
+	return false, again && h.fallbackPasses < fallbackMaxPasses, lastErr
 }
 
-// switchToAgent switches the chat to target and sends the refused request
-// there. It reports whether the switch ran.
 func (s *Service) switchToAgent(ctx context.Context, record domain.SessionRecord, source domain.ConversationTurn, target domain.AgentHarness) (bool, error) {
 	key := limitAgentFallbackKeyPrefix + source.ID
-	request := domain.ProviderSwitchRequest{TargetHarness: target, IdempotencyKey: key, ResumeTurnID: source.ID}
+	request := domain.ProviderSwitchRequest{TargetHarness: target, IdempotencyKey: key, ResumeTurnID: source.ID, Automatic: true}
 	msg := ports.ChatUserMessage{Text: limitAgentFallbackPrompt, ClientMessageID: key}
-	if result, err := s.SwitchProviderAndSend(ctx, record.ID, request, msg); err != nil {
-		// A send that failed after the switch stays on the new agent's timeline as
-		// a failed message. It is not sent again, by AO or by Retry: the agent may
-		// have received it. Any next message carries on, as the agent has the
-		// request in its handoff note.
-		if handoff, readErr := s.resumeHandoff(ctx, record.ID, source.ID); !result.Switched || readErr != nil || !handoff.sent {
-			return false, err
-		}
-		s.log.Warn("agent fallback: switched agent but the request failed to send", "session", record.ID, "turn", source.ID, "to", target, "error", err)
+	result, err := s.SwitchProviderAndSend(ctx, record.ID, request, msg)
+	if err == nil {
+		s.log.Info("agent fallback: usage-limited session switched agent", "session", record.ID, "turn", source.ID, "from", record.Harness, "to", target)
 		return true, nil
 	}
-	s.log.Info("agent fallback: usage-limited session switched agent", "session", record.ID, "turn", source.ID, "from", record.Harness, "to", target)
+	if !result.Switched {
+		return false, err
+	}
+	history, readErr := s.loadSwitchHistory(ctx, record.ID)
+	if readErr != nil {
+		return false, err
+	}
+	// Never sent again: the new agent may already have received it.
+	if handoff, readErr := s.resumeHandoff(ctx, history, source.ID); readErr != nil || !handoff.sent {
+		return false, err
+	}
+	s.log.Warn("agent fallback: switched agent but the request failed to send", "session", record.ID, "turn", source.ID, "to", target, "error", err)
 	return true, nil
 }
 
-// fallbackTargetUnavailable reports whether a switch failed because of the
-// target agent itself, not installed, signed out or unable to take the
-// request, so the next agent on the list is worth trying at once.
-func fallbackTargetUnavailable(err error) bool {
-	if errors.Is(err, ports.ErrChatAuthRequired) {
+// chatCannotSwitchNow separates a problem with the chat itself from one with the agent it was offered to.
+func chatCannotSwitchNow(err error) bool {
+	if permanentUsageLimitResumeError(err) {
 		return true
 	}
 	var refusal *domain.ProviderSwitchError
-	if errors.As(err, &refusal) {
-		return refusal.Kind == domain.ProviderSwitchRefusalUnavailable || refusal.Kind == domain.ProviderSwitchRefusalUnsupported
+	if !errors.As(err, &refusal) {
+		return false
+	}
+	switch refusal.Kind {
+	case domain.ProviderSwitchRefusalBusy, domain.ProviderSwitchRefusalPendingInteraction, domain.ProviderSwitchRefusalRecoveryRequired:
+		return true
 	}
 	return false
 }
 
 type agentFallbackChain struct {
-	// pending is set when the fallback already switched the chat for this
-	// refusal but its request was not sent yet, so sending it again is due.
 	pending bool
-	// limited are the agents the chat just left for usage limits that have not
-	// reset: the sources of the unbroken run of fallback switches that brought
-	// in its current agent. A switch the user made ends the run.
 	limited map[domain.AgentHarness]bool
 }
 
-func (s *Service) fallbackChain(ctx context.Context, id domain.SessionID, turnID string) (agentFallbackChain, error) {
+// fallbackChain finds a switch for turnID still owed its message, and the agents this run of fallbacks left at a limit.
+func (s *Service) fallbackChain(ctx context.Context, history switchHistory, turnID string) (agentFallbackChain, error) {
 	chain := agentFallbackChain{limited: map[domain.AgentHarness]bool{}}
-	if s.reader == nil {
-		return chain, nil
-	}
-	conversation, err := s.store.ConversationForSession(ctx, id)
-	if err != nil {
-		return chain, err
-	}
-	rows, err := s.reader.LoadConversationSnapshot(ctx, conversation.ID)
-	if err != nil {
-		return chain, err
-	}
 	newest := true
-	for index := len(rows.Activities) - 1; index >= 0; index-- {
-		activity := rows.Activities[index]
+	for _, activity := range slices.Backward(history.activities) {
 		var marker providerSwitchActivityDetail
 		if json.Unmarshal(activity.Detail, &marker) != nil || (marker.Event != "provider_switch" && marker.Event != "context_reset") {
 			continue
 		}
 		if newest {
 			newest = false
-			if marker.BranchID == conversation.ActiveBranchID && marker.ResumeTurnID == turnID {
+			if marker.BranchID == history.conversation.ActiveBranchID && marker.ResumeTurnID == turnID {
 				chain.pending = true
 				return chain, nil
 			}
@@ -704,15 +680,11 @@ func (s *Service) fallbackChain(ctx context.Context, id domain.SessionID, turnID
 	return chain, nil
 }
 
-// limitResetSince reports whether a limit the chat left at left has reset by
-// now. A reset already past when the chat left says nothing about the limit,
-// and trusting it would let two limited agents hand a request back and forth.
+// limitResetSince ignores a reset already past at left, or two limited agents could pass a request back and forth.
 func limitResetSince(limit *domain.ConversationUsageLimit, left, now time.Time) bool {
 	return limit != nil && limit.ResetsAt != nil && limit.ResetsAt.After(left) && !limit.ResetsAt.After(now)
 }
 
-// retryAgentFallback reports whether a failed agent fallback should be tried
-// again: the cause may pass and the handoff has not run out of time.
 func (s *Service) retryAgentFallback(h *accountHandoff, err error) bool {
 	if s.now().Sub(h.stepAt) >= accountHandoffGiveUp {
 		return false
