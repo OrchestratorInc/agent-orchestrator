@@ -568,8 +568,6 @@ func TestResolveAgentConfigRejectsModelNeedingNewerClaudeCode(t *testing.T) {
 		t.Fatalf("error = %v, want ErrUnsupportedModel", err)
 	}
 
-	// The same model saved in the project or role settings starts on the
-	// agent's default model and level instead of failing every launch.
 	m.modelCatalog = tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
 		{ID: "claude-fable-5-1", RequiresVersion: "3.0.0", UnavailableReason: "Requires Claude Code 3.0.0 or newer"},
 		{ID: "claude-opus-5", IsDefault: true, Efforts: []string{"low", "medium", "high"}},

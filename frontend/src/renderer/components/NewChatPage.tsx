@@ -498,11 +498,14 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 				uncertainRetry: live.retry || undefined,
 				droppedPicks: saved?.dropped,
 				onFallback: (fallback) => {
-					if (live.detached) return;
+					const shown = withoutDroppedPicks(settings, fallback.dropped, launch.chatModels);
+					if (live.detached) {
+						settings = shown;
+						return;
+					}
 					const unsaved = () => Object.assign(new Error(t("newTask.unableToStart")), { name: "TaskCreateError", code: "PENDING_LAUNCH_UNSAVED" });
 					// Unsaved, a lost answer would retry the refused request instead of this one.
 					if (readPendingLaunches()[hostKey]?.clientMessageId !== clientMessageId) throw unsaved();
-					const shown = withoutDroppedPicks(settings, fallback.dropped, launch.chatModels);
 					if (!writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, ...fallback, settings: shown })) throw unsaved();
 					settings = shown;
 					setLaunched(shown);
