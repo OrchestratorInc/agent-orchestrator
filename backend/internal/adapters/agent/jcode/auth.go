@@ -166,13 +166,13 @@ func (p *Plugin) activeUsageProvider(ctx context.Context, binary string) (provid
 	return provider, model, prefix, nil
 }
 
-// usageVerifies reports whether the active provider's usage report came back
-// without an error, which needs the provider to accept the credential.
+// usageVerifies requires an error-free report; API-key reports put a rejected key in "Key status" instead.
 func usageVerifies(out []byte, prefix string) bool {
 	var usage struct {
 		Providers []struct {
-			Name  string  `json:"provider_name"`
-			Error *string `json:"error"`
+			Name  string     `json:"provider_name"`
+			Error *string    `json:"error"`
+			Extra [][]string `json:"extra_info"`
 		} `json:"providers"`
 	}
 	if json.Unmarshal(out, &usage) != nil {
@@ -182,7 +182,16 @@ func usageVerifies(out []byte, prefix string) bool {
 		if provider.Name != prefix && !strings.HasPrefix(provider.Name, prefix+" ") {
 			continue
 		}
-		if provider.Error == nil || strings.TrimSpace(*provider.Error) == "" {
+		if (provider.Error == nil || strings.TrimSpace(*provider.Error) == "") && !keyRejected(provider.Extra) {
+			return true
+		}
+	}
+	return false
+}
+
+func keyRejected(extra [][]string) bool {
+	for _, pair := range extra {
+		if len(pair) == 2 && pair[0] == "Key status" && !strings.HasPrefix(pair[1], "valid") {
 			return true
 		}
 	}

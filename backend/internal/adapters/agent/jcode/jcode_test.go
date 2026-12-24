@@ -373,6 +373,9 @@ func TestRuntimeDirFallsBackWhenTheDataDirIsTooLongForASocket(t *testing.T) {
 	if len(filepath.Join(dir, longestSocket)) > maxSocketPath || strings.HasPrefix(dir, long) {
 		t.Fatalf("runtime dir = %q", dir)
 	}
+	if dir == runtimeDir(long+"-other", "proj-1") {
+		t.Fatal("two AO data dirs share one jcode daemon directory")
+	}
 	if err := testPlugin(t).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: t.TempDir(), DataDir: long, SessionID: "proj-1"}); err != nil {
 		t.Fatal(err)
 	}

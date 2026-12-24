@@ -72,6 +72,7 @@ func TestAuthStatusNeverAuthorizesFromPresenceOrStoredValidation(t *testing.T) {
 		"no usage endpoint": `{"providers":[]}`,
 		"quota":             `{"providers":[{"provider_name":"Anthropic (Claude)","limits":[],"error":"Usage API error (429 Too Many Requests)"}]}`,
 		"rejected":          `{"providers":[{"provider_name":"Anthropic (Claude)","limits":[],"error":"Usage API error (401 Unauthorized)"}]}`,
+		"rejected API key":  `{"providers":[{"provider_name":"Anthropic API key","limits":[],"extra_info":[["Key status","invalid or unauthorized (401)"]],"error":null}]}`,
 		"garbage":           `not json`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -135,6 +136,7 @@ func TestTerminateNativeSessionStopsOnlyThisSessionsDaemon(t *testing.T) {
 		t.Fatalf("stopped a daemon that was never started: %s", data)
 	}
 	dir := runtimeDir(dataDir, "proj-7")
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

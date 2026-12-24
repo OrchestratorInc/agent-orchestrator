@@ -4,7 +4,7 @@
 harness. AO launches `jcode` (the copy AO installed, else yours) in the session worktree. AO
 does not register jcode for Chat or code review yet (see Limits).
 
-The behaviour below was verified against jcode v0.99.1.
+The behaviour below was verified against jcode v0.99.1. The first-run page, empty composer, lifecycle hooks, saved session layout and `--resume` were also checked on v1.11.7.
 
 ## Install and sign in
 
@@ -43,9 +43,13 @@ model tokens:
 | Result | Harness page |
 | --- | --- |
 | No provider configured | Not signed in |
-| Configured, and the active provider's usage report has no error | Connected |
+| Configured, the active provider's usage report has no error and any `Key status` it carries is `valid` | Connected |
 | The active provider is jcode's keyless local Ollama mode (`jcode login ollama`, no key stored) and the loopback Ollama server jcode reports lists jcode's selected model as installed (`GET /api/tags`) | Connected; the diagnostic says the local provider is available and that no credential was involved |
-| Configured, but the usage check failed (quota, rejected, timeout) or the active provider has no usage API (most API-key providers) | Credentials configured, not verified |
+| Configured, but the usage check failed (quota, rejected key or login, timeout) or the active provider has no usage API (most third-party API-key providers) | Credentials configured, not verified |
+
+For Anthropic and OpenAI API keys the report has no error even when the key is
+rejected; jcode puts the result of its free model-list request in `Key status`,
+so AO requires `valid` there.
 
 For keyless Ollama AO reads the endpoint `jcode auth status` reports, only
 when it is `localhost`, `127.0.0.1` or `::1` at Ollama's `/v1` path, and asks
