@@ -501,6 +501,8 @@ type ConversationTurn struct {
 	ReleasedAfterSequence sql.NullInt64
 	ReleasedRank          sql.NullInt64
 	ProviderSwitchJson    string
+	Model                 string
+	ReasoningEffort       string
 }
 
 type DeletedSessionAccountUsage struct {
@@ -1168,6 +1170,12 @@ type ShellTerminal struct {
 	EndedAt                   sql.NullTime
 	LastAgentHarness          string
 	AgentConversationID       string
+}
+
+type SwitchContinueOutcome struct {
+	ConversationID string
+	IdempotencyKey string
+	ResultJson     string
 }
 
 type TelemetryEvent struct {

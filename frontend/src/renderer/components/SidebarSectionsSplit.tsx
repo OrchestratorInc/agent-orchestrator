@@ -67,7 +67,8 @@ function clampHeight(height: number, max: number) {
 
 export function SidebarSectionsSplit({ orchestrators, children }: { orchestrators: ReactNode; children: ReactNode }) {
 	const splitRef = useRef<HTMLDivElement>(null);
-	const enabled = orchestrators != null;
+	const sessionsOpen = useSidebarViewStore((state) => state.sessionsOpen);
+	const enabled = orchestrators != null && sessionsOpen;
 	const height = useSidebarViewStore((state) => state.orchestratorsHeight);
 	useLayoutEffect(() => {
 		const split = splitRef.current;

@@ -74,6 +74,7 @@ export default function NewOrchestratorScreen() {
 				<NewOrchestratorFlow
 					key={hostId}
 					config={config}
+					hostId={hostId}
 					connected={v2.some((item) => item.id === hostId)}
 					machineName={live.name}
 					places={places.length > 1 ? <PlaceChoice places={places} selected={hostId} onSelect={choosePlace} /> : undefined}

@@ -4,7 +4,7 @@ package orchestratorv2
 const DigestMarker = "[digest]"
 
 // WakeEnding closes a wake: what the orchestrator writes after its last command, and when it notifies the user.
-const WakeEnding = "What you write after your last command reaches the user in your chat. Lead with what is ready or what you need, with a link, then add what they should know before acting on it, such as a reviewer's comment or a risk. Leave routine detail behind the link. If work is stuck until they answer, ask with your ask-the-user question tool (for example AskUserQuestion), which notifies them. End with any other question in plain text; it only shows in the chat. Start it with " + DigestMarker + " to put it in their digest instead. If nothing here needs them, reply with only " + DigestMarker + ": they never see it."
+const WakeEnding = "What you write after your last command reaches the user in your chat. Lead with what is ready or what you need, with a link, then add what they should know before acting on it, such as a reviewer's comment or a risk. Leave routine detail behind the link. If work is stuck until they answer, ask with your ask-the-user question tool (the ao tool server's ask_user, or your own, such as AskUserQuestion, if you do not have it), which notifies them. End with any other question in plain text; it only shows in the chat. Start it with " + DigestMarker + " to put it in their digest instead. If nothing here needs them, reply with only " + DigestMarker + ": they never see it."
 
 // PRWatchNote follows a fired PR watch in a wake: whether the user hears about it.
 const PRWatchNote = "The user does not see this. Tell them only if what they should do next has changed since your last message about this PR; otherwise reply with only " + DigestMarker + "."
