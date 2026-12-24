@@ -4103,6 +4103,7 @@
 	"files.imageAlt": "Версия {{side}} файла {{file}}",
 	"files.diffTruncated": "Предпросмотр diff обрезан.",
 	"files.contentTruncated": "Отрисованный предпросмотр обрезан.",
+	"files.showingFirstPart": "Показаны первые {{shown}} из {{size}}.",
 	"files.copyCode": "Копировать код",
 	"files.retry": "Повторить",
 	"files.reviewPollingStopped": "Автоматическая проверка остановлена после повторных сбоев.",

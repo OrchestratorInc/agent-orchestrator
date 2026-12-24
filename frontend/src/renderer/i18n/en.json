@@ -4113,6 +4113,7 @@
 	"files.imageAlt": "{{side}} version of {{file}}",
 	"files.diffTruncated": "Diff preview truncated.",
 	"files.contentTruncated": "Rendered preview truncated.",
+	"files.showingFirstPart": "Showing the first {{shown}} of {{size}}.",
 	"files.copyCode": "Copy code",
 	"files.retry": "Retry",
 	"files.reviewPollingStopped": "Stopped checking after repeated failures.",

@@ -315,6 +315,8 @@ if (typeof window !== "undefined") {
 			onMaximized: () => () => undefined,
 			isFullScreen: async () => false,
 			onFullScreen: () => () => undefined,
+			isScreenReaderOn: async () => false,
+			onScreenReader: () => () => undefined,
 			isFocused: async () => true,
 			onFocused: () => () => undefined,
 			dragStart: () => undefined,

@@ -3434,6 +3434,7 @@
 	"files.imageAlt": "{{file}}의 {{side}} 버전",
 	"files.diffTruncated": "diff 미리보기가 잘렸습니다.",
 	"files.contentTruncated": "렌더링된 미리보기가 잘렸습니다.",
+	"files.showingFirstPart": "{{size}} 중 처음 {{shown}}를 표시합니다.",
 	"files.copyCode": "코드 복사",
 	"files.retry": "다시 시도",
 	"files.reviewPollingStopped": "실패가 반복되어 자동 확인을 중지했습니다.",

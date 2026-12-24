@@ -1,7 +1,8 @@
-import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp } from "@/components/app-icons";
 import { delimitedTable, nextTableSort, sortTableRows, type TableSort } from "../../../../packages/shared/files/file-formats";
+import { aoBridge } from "../lib/bridge";
 import { isMacPlatform } from "../lib/platform";
 import { cn } from "../lib/utils";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
@@ -9,6 +10,94 @@ import { Pressable } from "./ui/pressable";
 import { PanelMessage } from "./WorkspaceDiffView";
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const BLOCK_ROWS = 20;
+const LINE_PX = 16;
+const ROW_CHROME_PX = 17;
+const USUAL_PANE_EM = 90;
+const CHAR_EM = 0.52;
+const CELL_PADDING_EM = 1.35;
+const SORT_ICON_EM = 1.8;
+const MAX_COLUMN_EM = 42;
+const WORD = /[^\s\u2e80-\uffff]+/g;
+/** Each row lays out as its own table: real cells keep the tabs between them in copied text. */
+const ROW_LAYOUT = "table w-full table-fixed border-separate border-spacing-0";
+
+type ColumnWidths = { table: CSSProperties; cells: CSSProperties[]; lineChars: number[] };
+
+function textEm(text: string): number {
+	const wide = text.match(/[\u2e80-\uffff]/g)?.length ?? 0;
+	const medium = text.match(/[0-9A-Zmw]/g)?.length ?? 0;
+	return text.length * CHAR_EM + medium * 0.12 + wide * 0.48;
+}
+
+/** The browser's own column rule, worked out from the text: rows off screen are not laid out, so they cannot size a column. */
+function columnWidths(header: readonly string[], rows: readonly string[][]): ColumnWidths {
+	const columns = header.map((label, column) => {
+		let word = "";
+		let text = "";
+		for (const row of rows) {
+			const cell = row[column]!;
+			if (cell.length > text.length) text = cell;
+			if (cell.length > word.length) for (const part of cell.match(WORD) ?? []) if (part.length > word.length) word = part;
+		}
+		const size = (cell: string) => Math.min(MAX_COLUMN_EM, Math.max(textEm(label) + SORT_ICON_EM, textEm(cell)) + CELL_PADDING_EM);
+		return { min: size(word), max: size(text) };
+	});
+	const min = columns.reduce((sum, column) => sum + column.min, 0);
+	const max = columns.reduce((sum, column) => sum + column.max, 0);
+	const shares = columns.map((column) => ({ ...column, grow: (column.max - column.min) / (max - min || 1), spare: column.max / max }));
+	const room = Math.min(Math.max(0, USUAL_PANE_EM - min), max - min);
+	return {
+		table: { minWidth: `${min}em` },
+		cells: shares.map((column) => ({ width: `calc(${column.min}em + clamp(0em, 100cqw - ${min}em, ${max - min}em) * ${column.grow} + max(0em, 100cqw - ${max}em) * ${column.spare})` })),
+		lineChars: shares.map((column) => (column.min + room * column.grow - CELL_PADDING_EM) / CHAR_EM),
+	};
+}
+
+/** Stands in for a block's height until it is drawn, so the scrollbar and the End key start out close. */
+function estimatedHeight(rows: readonly string[][], lineChars: readonly number[]): number {
+	return rows.reduce((total, row) => {
+		const lines = row.reduce((most, cell, column) => Math.max(most, Math.ceil(cell.length / lineChars[column]!)), 1);
+		return total + ROW_CHROME_PX + lines * LINE_PX;
+	}, 0);
+}
+
+function rowBlocks(rows: string[][]): string[][][] {
+	return Array.from({ length: Math.ceil(rows.length / BLOCK_ROWS) }, (_, block) => rows.slice(block * BLOCK_ROWS, (block + 1) * BLOCK_ROWS));
+}
+
+/** Chromium leaves rows it has not drawn yet out of what a screen reader can reach, so then the table is a plain one. */
+function useScreenReader(): boolean {
+	const [on, setOn] = useState(false);
+	useEffect(() => {
+		let changed = false;
+		const stop = aoBridge.window.onScreenReader((next) => { changed = true; setOn(next); });
+		void aoBridge.window.isScreenReaderOn().then((now) => { if (!changed) setOn(now); });
+		return () => { changed = true; stop(); };
+	}, []);
+	return on;
+}
+
+/** Rows the browser lays out only near the screen, or all of them without `widths`; their text stays in the page for Find, selection and comments. */
+const TableBlock = memo(function TableBlock({ firstRow, numeric, rows, widths }: { firstRow: number; numeric: readonly boolean[]; rows: string[][]; widths: ColumnWidths | null }) {
+	return (
+		<TableBody
+			className={cn("[&_tr:last-child]:border-b last:[&_tr:last-child]:border-0", widths && "block [content-visibility:auto]")}
+			role="rowgroup"
+			style={widths ? { containIntrinsicBlockSize: `auto ${estimatedHeight(rows, widths.lineChars)}px` } : undefined}
+		>
+			{rows.map((row, index) => (
+				<TableRow aria-rowindex={firstRow + index} className={widths ? ROW_LAYOUT : undefined} key={index} role="row">
+					{row.map((cell, column) => (
+						<TableCell className={cn("align-top whitespace-pre-wrap break-words", !widths && "max-w-[32rem]", numeric[column] && "text-right tabular-nums")} key={column} role="cell" style={widths?.cells[column]}>
+							{cell}
+						</TableCell>
+					))}
+				</TableRow>
+			))}
+		</TableBody>
+	);
+});
 
 /**
  * A CSV or TSV file's rendered view: the first row is the header, and clicking
@@ -19,9 +108,13 @@ export function TableFileView({ content, path }: { content: string; path: string
 	const [sort, setSort] = useState<TableSort | null>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const tableRef = useRef<HTMLTableElement>(null);
+	const screenReader = useScreenReader();
 	// Numeric columns right-align so their digits line up.
 	const { header, rows, numeric } = useMemo(() => delimitedTable(content, path), [content, path]);
-	const sortedRows = useMemo(() => sortTableRows(rows, numeric, sort, collator.compare), [numeric, rows, sort]);
+	const widths = useMemo(() => screenReader ? null : columnWidths(header, rows), [header, rows, screenReader]);
+	const blocks = useMemo(() => rowBlocks(sortTableRows(rows, numeric, sort, collator.compare)), [numeric, rows, sort]);
+	// The first block paints at once; the rest render in steps that leave the window responsive.
+	const drawn = useDeferredValue(blocks, blocks.slice(0, 1));
 
 	if (header.length === 0) return <PanelMessage>{t("files.emptyTable")}</PanelMessage>;
 	const toggleSort = (column: number) => setSort((current) => nextTableSort(current, column));
@@ -47,7 +140,8 @@ export function TableFileView({ content, path }: { content: string; path: string
 	};
 	return (
 		<div
-			className="p-3"
+			className={cn("p-3", widths && "@container")}
+			data-file-drawing={drawn === blocks ? undefined : ""}
 			data-selection-feedback=""
 			data-table-sorted={sort ? "" : undefined}
 			onKeyDown={onKeyDown}
@@ -55,14 +149,14 @@ export function TableFileView({ content, path }: { content: string; path: string
 			ref={containerRef}
 			tabIndex={-1}
 		>
-			<Table className="text-xs" ref={tableRef}>
-				<TableHeader>
-					<TableRow className="hover:bg-transparent">
+			<Table aria-rowcount={rows.length + 1} className={cn("text-xs", widths && "block")} ref={tableRef} role="table" style={widths?.table}>
+				<TableHeader className={widths ? "block" : undefined} role="rowgroup">
+					<TableRow aria-rowindex={1} className={cn(widths && ROW_LAYOUT, "hover:bg-transparent")} role="row">
 						{header.map((label, column) => {
 							const sorted = sort?.column === column ? sort.direction : undefined;
 							const SortIcon = sorted === "descending" ? ArrowDown : ArrowUp;
 							return (
-								<TableHead aria-sort={sorted ?? "none"} className={cn("px-0", numeric[column] && "text-right")} key={column}>
+								<TableHead aria-sort={sorted ?? "none"} className={cn("px-0", numeric[column] && "text-right")} key={column} role="columnheader" style={widths?.cells[column]}>
 									<Pressable
 										className={cn("inline-flex h-full w-full items-center gap-1 rounded-xs px-2 hover:text-foreground", numeric[column] && "flex-row-reverse text-right", !sorted && "text-muted-foreground")}
 										onClick={() => toggleSort(column)}
@@ -75,17 +169,7 @@ export function TableFileView({ content, path }: { content: string; path: string
 						})}
 					</TableRow>
 				</TableHeader>
-				<TableBody>
-					{sortedRows.map((row, index) => (
-						<TableRow key={index}>
-							{row.map((cell, column) => (
-								<TableCell className={cn("max-w-[32rem] align-top whitespace-pre-wrap break-words", numeric[column] && "text-right tabular-nums")} key={column}>
-									{cell}
-								</TableCell>
-							))}
-						</TableRow>
-					))}
-				</TableBody>
+				{drawn.map((block, index) => <TableBlock firstRow={index * BLOCK_ROWS + 2} key={index} numeric={numeric} rows={block} widths={widths} />)}
 			</Table>
 		</div>
 	);

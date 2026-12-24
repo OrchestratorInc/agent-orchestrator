@@ -308,6 +308,7 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 		};
 		const { Highlight, registry } = highlights();
 		let frame = 0;
+		let measuring = 0;
 		let settle = 0;
 		// A PDF's whole text without whitespace, once read.
 		let pdfText: string | undefined;
@@ -320,6 +321,17 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 			watchedRows = rows;
 			rowMutations?.observe(rows, { childList: true, subtree: true });
 			for (const child of rows.children) resize?.observe(child);
+		};
+		let found: { id: string; number: number; range: Range }[] = [];
+		let changed: string[] | null = null;
+		const measure = () => {
+			const box = container.getBoundingClientRect();
+			const lines = lined.flatMap(({ comment, number }) => {
+				const row = comment.place.kind === "line" && !changed?.includes(comment.id) ? codeLineRow(container, comment.place.line) : null;
+				return row ? [{ id: comment.id, number, top: row.getBoundingClientRect().top - box.top + container.scrollTop }] : [];
+			});
+			const quotes = found.filter(({ range }) => !scrolledAway(container, range));
+			setPins(stackPins([...quotes.map(({ id, number, range }) => ({ id, number, top: range.getBoundingClientRect().top - box.top + container.scrollTop })), ...lines]));
 		};
 		const place = () => {
 			watchRows();
@@ -338,12 +350,12 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 			}) : null;
 			// The page's text is read once for every comment.
 			const index = quoted.length > 0 ? quoteIndex(container) : undefined;
-			const found = quoted.flatMap(({ comment, number }) => {
+			found = quoted.flatMap(({ comment, number }) => {
 				const range = comment.place.kind === "selection" ? findQuoteRange(container, comment.place.quote, index) : null;
 				return range ? [{ id: comment.id, number, range }] : [];
 			});
-			// Code view (a shadow tree this search does not read) and a sorted table (rows out of order) decide nothing.
-			if (container.querySelector("diffs-container, [data-table-sorted]")) {
+			// Code view (a shadow tree this search does not read), a sorted table (rows out of order) and a file still drawing or cut short decide nothing.
+			if (container.querySelector("diffs-container, [data-table-sorted], [data-file-drawing], [data-artifact-find-unavailable=partial]")) {
 				window.clearTimeout(settle);
 				if (changedLines) setOutdated(queueKey, withLines(useArtifactCommentsStore.getState().outdated[queueKey] ?? [], changedLines));
 			}
@@ -382,13 +394,8 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 				if (found.length > 0) registry.set(HIGHLIGHT_NAME, new Highlight(...found.map(({ range }) => range)));
 				else registry.delete(HIGHLIGHT_NAME);
 			}
-			const box = container.getBoundingClientRect();
-			const lines = lined.flatMap(({ comment, number }) => {
-				const row = comment.place.kind === "line" && !changedLines?.includes(comment.id) ? codeLineRow(container, comment.place.line) : null;
-				return row ? [{ id: comment.id, number, top: row.getBoundingClientRect().top - box.top + container.scrollTop }] : [];
-			});
-			const quotes = found.filter(({ range }) => !scrolledAway(container, range));
-			setPins(stackPins([...quotes.map(({ id, number, range }) => ({ id, number, top: range.getBoundingClientRect().top - box.top + container.scrollTop })), ...lines]));
+			changed = changedLines;
+			measure();
 			setFound(new Map(found.map(({ id, range }) => [id, range])));
 		};
 		const later = () => {
@@ -403,6 +410,12 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 		mutations?.observe(container, { attributeFilter: ["data-file-line-count"], childList: true, subtree: true, characterData: true });
 		const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(later);
 		resize?.observe(container);
+		// A table's rows get their real height when they are first drawn, which moves the rows below.
+		const grown = typeof ResizeObserver === "undefined" || quoted.length === 0 ? null : new ResizeObserver(() => {
+			window.cancelAnimationFrame(measuring);
+			measuring = window.requestAnimationFrame(measure);
+		});
+		if (container.firstElementChild) grown?.observe(container.firstElementChild);
 		const rowMutations = typeof MutationObserver === "undefined" || lined.length === 0 ? null : new MutationObserver(later);
 		place();
 		// Code draws its lines in its own shadow tree, which grows the content as they arrive.
@@ -421,6 +434,8 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 			mutations?.disconnect();
 			rowMutations?.disconnect();
 			resize?.disconnect();
+			grown?.disconnect();
+			window.cancelAnimationFrame(measuring);
 			highlights().registry?.delete(HIGHLIGHT_NAME);
 		};
 	}, [checkedLines, comments, containerRef, queueKey, setOutdated]);

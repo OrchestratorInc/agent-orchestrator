@@ -14,6 +14,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { sessionUiKey } from "../lib/hosts";
 import { fileMediaKind } from "../lib/file-media";
 import { artifactContentUrl } from "../lib/artifact-content-url";
+import { isDelimitedTextPath } from "../lib/delimited-text";
 import { officeKind } from "../lib/office-files";
 import { WORKSPACE_REVIEW_BATCH_SIZE, WORKSPACE_REVIEW_PAGE_SIZE } from "../lib/workspace-review";
 import { useUiStore } from "../stores/ui-store";
@@ -251,6 +252,7 @@ export const sessionWorkspaceFilesQueryKey = (sessionId: string, hostId?: string
 	hostId ? ["session-workspace-files", hostId, sessionId] as const : ["session-workspace-files", sessionId] as const;
 const WORKSPACE_FILES_DEGRADED_REFETCH_MS = 30_000;
 const MAX_ARTIFACT_TEXT_BYTES = 256 * 1024;
+const MAX_ARTIFACT_TABLE_BYTES = 1024 * 1024;
 
 async function fetchSessionWorkspaceFiles(sessionId: string, errorMessage: string, hostId?: string, signal?: AbortSignal): Promise<WorkspaceFilesResponse> {
 	const missing = knownMissingWorkspace(sessionId, hostId);
@@ -416,9 +418,9 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 	const { binary, bytes, content, size, truncated } = sniffed
 		?? (media || headOnly
 			? { binary: true, bytes: new Uint8Array(), content: "", size: headSize, truncated: false }
-			: await readArtifactTextResponse(response));
+			: await readArtifactTextResponse(response, isDelimitedTextPath(path) ? MAX_ARTIFACT_TABLE_BYTES : MAX_ARTIFACT_TEXT_BYTES));
 	// Only a complete text file can be edited: the save sends it back whole.
-	const editable = !binary && !truncated;
+	const editable = !binary && !truncated && size <= MAX_ARTIFACT_TEXT_BYTES;
 	return {
 		additions: 0,
 		binary,
@@ -465,14 +467,15 @@ async function cloudArtifactText(url: string, size: number): Promise<{ binary: b
 	return decoded.binary ? undefined : { ...decoded, bytes, size: bytes.byteLength, truncated: false };
 }
 
-async function readArtifactTextResponse(response: Response): Promise<{ binary: boolean; bytes: Uint8Array; content: string; size: number; truncated: boolean }> {
+async function readArtifactTextResponse(response: Response, limit: number): Promise<{ binary: boolean; bytes: Uint8Array; content: string; size: number; truncated: boolean }> {
 	const headerSize = Number.parseInt(response.headers.get("content-length") ?? "", 10);
-	if (!response.body && Number.isFinite(headerSize) && headerSize > MAX_ARTIFACT_TEXT_BYTES) {
+	if (!response.body && Number.isFinite(headerSize) && headerSize > limit) {
 		return { binary: false, bytes: new Uint8Array(), content: "", size: headerSize, truncated: true };
 	}
-	const { bytes, size, truncated } = await readBoundedResponseBytes(response, MAX_ARTIFACT_TEXT_BYTES);
-	const decoded = decodeArtifactText(bytes, truncated);
-	return { ...decoded, bytes, size, truncated };
+	const { bytes, size, truncated } = await readBoundedResponseBytes(response, limit);
+	const { binary, content } = decodeArtifactText(bytes, truncated);
+	if (!truncated) return { binary, bytes, content, size, truncated };
+	return { binary, bytes, content: content.slice(0, content.lastIndexOf("\n") + 1) || content, size: Math.max(size, headerSize || 0), truncated };
 }
 
 /** The hex SHA-256 of an artifact's bytes, the fingerprint its write endpoint checks. */

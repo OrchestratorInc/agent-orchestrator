@@ -3981,6 +3981,8 @@ ipcMain.handle("window:getZoomFactor", () => {
 ipcMain.handle("window:isFullScreen", () => mainWindow?.isFullScreen() ?? false);
 ipcMain.handle("window:isMaximized", () => mainWindow?.isMaximized() ?? false);
 ipcMain.handle("window:isFocused", () => mainWindow?.isFocused() ?? true);
+ipcMain.handle("window:isScreenReaderOn", () => app.isAccessibilitySupportEnabled());
+app.on("accessibility-support-changed", (_event, on) => getShellWebContents()?.send("window:screenReader", on));
 
 const windowDragOffsets = new Map<number, { dx: number; dy: number }>();
 const resolveDragWindow = (sender: WebContents): BaseWindow | null => BrowserWindow.fromWebContents(sender) ?? mainWindow;
