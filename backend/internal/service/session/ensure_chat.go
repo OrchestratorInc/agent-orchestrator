@@ -317,13 +317,7 @@ func (s *Service) restoreEndedOrchestrator(ctx context.Context, project domain.P
 		return domain.Session{}, false
 	}
 	last := newestSession(sessions)
-	saved := project.Config.Orchestrator.Harness
-	if s.agentReadiness != nil && last.Harness != saved && domain.SameAgent(last.Harness, saved) {
-		if readiness, err := s.agentReadiness.EnsureAgentReadiness(ctx, string(saved), domain.AgentReadinessPurposeLaunch); err == nil {
-			saved = domain.AgentHarness(readiness.ID)
-		}
-	}
-	if saved != "" && last.Harness != saved {
+	if saved := project.Config.Orchestrator.Harness; saved != "" && last.Harness != saved && !s.standsInFor(ctx, last.Harness, saved) {
 		return domain.Session{}, false
 	}
 	if mode != "" && domain.NormalizeSessionMode(last.Mode) != domain.NormalizeSessionMode(mode) {

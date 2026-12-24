@@ -169,7 +169,7 @@ export function ReviewerSelect({
 					hostId={hostId}
 					harnessOnly={harnessOnly}
 					resolvedHarness={defaultHarness}
-					persistHarness=""
+					persistHarness={savedValue !== savedDefaultHarness && value === defaultHarness ? value : ""}
 					closeMenu={() => setMenuOpen(false)}
 				/>
 				{selectableOptions.map((agent) => (

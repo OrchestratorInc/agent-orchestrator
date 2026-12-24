@@ -509,6 +509,14 @@ func refuseUnsupportedStartSettings(cfg ports.SpawnConfig, project domain.Projec
 	return nil
 }
 
+func (s *Service) standsInFor(ctx context.Context, harness, saved domain.AgentHarness) bool {
+	if s.agentReadiness == nil || harness == saved || !domain.SameAgent(harness, saved) {
+		return false
+	}
+	readiness, err := s.agentReadiness.EnsureAgentReadiness(ctx, string(saved), domain.AgentReadinessPurposeLaunch)
+	return err == nil && readiness.ID == string(harness)
+}
+
 // roleHarness is the agent the project names for sessions of kind.
 func roleHarness(project domain.ProjectRecord, kind domain.SessionKind) domain.AgentHarness {
 	if kind == domain.KindOrchestrator {
@@ -727,11 +735,10 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		if readiness.Installation.State == domain.AgentInstallationNotInstalled {
 			return domain.Session{}, 0, 0, apierr.Invalid("AGENT_BINARY_NOT_FOUND", "The selected agent harness is not installed", map[string]any{"agentId": cfg.Harness})
 		}
-		if installed := domain.AgentHarness(readiness.ID); installed != cfg.Harness && domain.SameAgent(cfg.Harness, installed) {
-			saved := sessionmanager.EffectiveSpawnAgentConfig(cfg, project.Config)
-			cfg.AgentConfig.Model, cfg.AgentConfig.Mode, cfg.AgentConfig.Effort = saved.Model, saved.Mode, saved.Effort
+		if installed := domain.AgentHarness(readiness.ID); domain.SameAgent(cfg.Harness, installed) {
 			cfg.Harness = installed
 		}
+		cfg.StandsInForRole = s.standsInFor(ctx, cfg.Harness, roleHarness(project, cfg.Kind))
 		if cfg.Harness == domain.HarnessCodex &&
 			readiness.Authentication.State == domain.AgentAuthenticationUnauthorized &&
 			readiness.Authentication.Freshness == domain.AgentReadinessFresh &&

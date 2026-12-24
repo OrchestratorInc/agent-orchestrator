@@ -1517,6 +1517,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 	}
+	if cfg.StandsInForRole {
+		if cfg.Kind == domain.KindOrchestrator {
+			project.Config.Orchestrator.Harness = cfg.Harness
+		} else {
+			project.Config.Worker.Harness = cfg.Harness
+		}
+	}
 	cfg = m.withSavedModelDefault(ctx, cfg, project.Config)
 	if err := m.repairOwnedRoot(ctx, project); err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: recreate project root: %w", err)
