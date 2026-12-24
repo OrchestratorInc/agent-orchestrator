@@ -80,11 +80,11 @@ function splitFillArg(raw) {
 	let quote = null;
 	for (let i = 0; i < raw.length; i += 1) {
 		const ch = raw[i];
+		if (ch === "\\" && i + 1 < raw.length) {
+			i += 1;
+			continue;
+		}
 		if (quote) {
-			if (ch === "\\" && i + 1 < raw.length) {
-				i += 1;
-				continue;
-			}
 			if (ch === quote) quote = null;
 			continue;
 		}
@@ -511,7 +511,12 @@ async function startVitePreviewServer(options) {
 		},
 		plugins: [previewPlugin],
 	});
-	await server.listen();
+	try {
+		await server.listen();
+	} catch (error) {
+		await server.close().catch(() => undefined);
+		throw error;
+	}
 	return { server, url: `http://127.0.0.1:${port}`, port, mode };
 }
 
@@ -600,6 +605,27 @@ async function main() {
 
 		const targetUrl = `${startedServer.url}/#${options.route}`;
 
+		const openContext = async () => {
+			const ctx = await browser.newContext({
+				viewport: options.viewport,
+				deviceScaleFactor: options.dpr,
+				colorScheme: options.theme,
+			});
+			if (options.url) {
+				await ctx.addInitScript(
+					({ theme, style }) => {
+						try {
+							localStorage.setItem("ao.theme", theme);
+							localStorage.setItem("ao.theme-style", style);
+							localStorage.setItem("ao.windowTranslucency", "false");
+						} catch {}
+					},
+					{ theme: options.theme, style: options.style },
+				);
+			}
+			return ctx;
+		};
+
 		if (options.serve) {
 			console.log(
 				JSON.stringify({
@@ -612,11 +638,7 @@ async function main() {
 				}),
 			);
 			if (browser) {
-				const context = await browser.newContext({
-					viewport: options.viewport,
-					deviceScaleFactor: options.dpr,
-					colorScheme: options.theme,
-				});
+				const context = await openContext();
 				const page = await context.newPage();
 				await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 45_000 });
 				await new Promise((resolve) => browser.once("disconnected", resolve));
@@ -627,23 +649,7 @@ async function main() {
 			return;
 		}
 
-		const context = await browser.newContext({
-			viewport: options.viewport,
-			deviceScaleFactor: options.dpr,
-			colorScheme: options.theme,
-		});
-		if (options.url) {
-			await context.addInitScript(
-				({ theme, style }) => {
-					try {
-						localStorage.setItem("ao.theme", theme);
-						localStorage.setItem("ao.theme-style", style);
-						localStorage.setItem("ao.windowTranslucency", "false");
-					} catch {}
-				},
-				{ theme: options.theme, style: options.style },
-			);
-		}
+		const context = await openContext();
 		const page = await context.newPage();
 		const pageErrors = [];
 		page.on("pageerror", (error) => {
