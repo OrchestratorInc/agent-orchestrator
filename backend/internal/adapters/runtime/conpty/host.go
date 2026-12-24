@@ -151,11 +151,11 @@ type host struct {
 	// attaching after they scrolled out of the ring still receives them (see
 	// modeTracker). record updates it together with the ring under mu, so when
 	// handleConn snapshots the ring, the tracker is up to the same chunk.
-	modes      *modeTracker
-	queries    modeTracker
-	fg         *foregroundTracker // nil where the PTY cannot name its foreground
-	fgOnce     sync.Once
-	fgWatchers atomic.Int32
+	modes        *modeTracker
+	deviceReplyC chan []byte
+	fg           *foregroundTracker // nil where the PTY cannot name its foreground
+	fgOnce       sync.Once
+	fgWatchers   atomic.Int32
 	// title is the normalized title the program last set. It is kept with no
 	// client attached, so a watcher that connects later still learns it.
 	// Guarded by mu.
@@ -216,7 +216,7 @@ func (h *host) applyLargestLocked() {
 func (h *host) run(ctx context.Context) error {
 	// Pump PTY output to ring + broadcast.
 	if answersDeviceAttributes {
-		h.queries.replies = make(chan []byte, 2*deviceReplyReserve)
+		h.deviceReplyC = make(chan []byte, 4)
 		go h.writeDeviceReplies()
 	}
 	go h.pumpPTY()
@@ -283,12 +283,21 @@ func (h *host) shutdown() {
 // update but does NOT close the listener (keep-alive).
 func (h *host) pumpPTY() {
 	buf := make([]byte, 32*1024)
+	queries := &modeTracker{replies: []byte{}}
 	var titles oscTitleScanner
 	for {
 		n, err := h.cfg.PTY.Read(buf)
 		if n > 0 {
 			if answersDeviceAttributes {
-				_, _ = h.queries.Write(buf[:n])
+				_, _ = queries.Write(buf[:n])
+				if len(queries.replies) > 0 {
+					select {
+					case h.deviceReplyC <- queries.replies:
+						queries.replies = []byte{}
+					default:
+						queries.replies = queries.replies[:0]
+					}
+				}
 			}
 			if raw, ok := titles.scan(buf[:n]); ok {
 				h.setTitle(domain.NormalizeTerminalTitle(raw))

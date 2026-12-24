@@ -63,7 +63,7 @@ type modeTracker struct {
 	belEnds bool
 
 	st         modeState
-	replies    chan []byte
+	replies    []byte
 	syncOutput bool
 }
 
@@ -216,20 +216,22 @@ func (m *modeTracker) dispatch(final byte) {
 		}
 	case 'c':
 		if m.replies != nil && len(bytes.TrimLeft(m.params, "0")) == 0 {
-			m.queueReply(da1Reply)
+			m.replies = append(m.replies, da1Reply...)
 		}
 	case 'p':
 		switch {
 		case string(m.params) == "!":
 			m.st.softReset()
-		case m.replies != nil && len(m.params) > 0 && m.params[0] == '?' && string(bytes.TrimLeft(m.params[1:], "0")) == "2026$":
-			if len(m.replies) >= cap(m.replies)-deviceReplyReserve {
+			m.syncOutput = false
+		case m.replies != nil && len(m.params) >= 2 && m.params[0] == '?' && m.params[len(m.params)-1] == '$':
+			first, _, _ := bytes.Cut(m.params[1:len(m.params)-1], []byte(";"))
+			if string(bytes.TrimLeft(first, "0")) != "2026" {
 				return
 			}
 			if m.syncOutput {
-				m.queueReply([]byte("\x1b[?2026;1$y"))
+				m.replies = append(m.replies, "\x1b[?2026;1$y"...)
 			} else {
-				m.queueReply([]byte("\x1b[?2026;2$y"))
+				m.replies = append(m.replies, "\x1b[?2026;2$y"...)
 			}
 		}
 	}

@@ -1,6 +1,8 @@
 package conpty
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 	"time"
 )
@@ -24,9 +26,9 @@ func TestDA1ScannerFindsQueries(t *testing.T) {
 		{"\x1b\x1b[c", 1},
 		{"\x1b[?u\x1b[c", 1}, // fish: kitty keyboard query, then DA1
 	} {
-		s := &modeTracker{replies: make(chan []byte, 4)}
+		s := &modeTracker{replies: []byte{}}
 		_, _ = s.Write([]byte(tc.in))
-		if got := len(s.replies); got != tc.want {
+		if got := bytes.Count(s.replies, da1Reply); got != tc.want {
 			t.Errorf("scan(%q) = %d, want %d", tc.in, got, tc.want)
 		}
 	}
@@ -40,20 +42,20 @@ func TestDA1ScannerJoinsSplitReads(t *testing.T) {
 		{"\x1b", "[", "0", "c"},
 		{"text\x1b", "[", "c more"},
 	} {
-		s := &modeTracker{replies: make(chan []byte, 4)}
+		s := &modeTracker{replies: []byte{}}
 		for _, p := range parts {
 			_, _ = s.Write([]byte(p))
 		}
-		if got := len(s.replies); got != 1 {
+		if got := bytes.Count(s.replies, da1Reply); got != 1 {
 			t.Errorf("scan(%q) = %d, want 1", parts, got)
 		}
 	}
 
 	// A split that turns into something else must not match.
-	s := &modeTracker{replies: make(chan []byte, 4)}
+	s := &modeTracker{replies: []byte{}}
 	_, _ = s.Write([]byte("\x1b["))
 	_, _ = s.Write([]byte(">c"))
-	if got := len(s.replies); got != 0 {
+	if got := bytes.Count(s.replies, da1Reply); got != 0 {
 		t.Errorf("split DA2 matched %d times", got)
 	}
 }
@@ -143,25 +145,21 @@ func TestHostAnswersSyncModeBeforeDA1(t *testing.T) {
 		_, _ = f.pty.WriteOutput([]byte("\x1b[?0202"))
 		_, _ = f.pty.WriteOutput([]byte("6$p\x1b[?1007$p\x1b[c\x1b[?2026h\x1b[?2026$p"))
 	}()
-	for _, want := range []string{"\x1b[?2026;2$y", string(da1Reply), "\x1b[?2026;1$y"} {
-		if got := readPTYInput(t, f); got != want {
-			t.Fatalf("PTY input = %q, want %q", got, want)
-		}
+	want := "\x1b[?2026;2$y" + string(da1Reply) + "\x1b[?2026;1$y"
+	got := readPTYInput(t, f)
+	for len(got) < len(want) {
+		got += readPTYInput(t, f)
+	}
+	if got != want {
+		t.Fatalf("PTY input = %q, want %q", got, want)
 	}
 }
 
-func TestModeQueriesLeaveRoomForDA1(t *testing.T) {
-	m := &modeTracker{replies: make(chan []byte, 2*deviceReplyReserve)}
-	for range cap(m.replies) {
-		_, _ = m.Write([]byte("\x1b[?2026$p"))
-	}
-	_, _ = m.Write([]byte("\x1b[c"))
-	close(m.replies)
-	var last string
-	for reply := range m.replies {
-		last = string(reply)
-	}
-	if last != string(da1Reply) {
-		t.Fatalf("last reply = %q, want DA1", last)
+func TestModeQueryBurstBeforeDA1(t *testing.T) {
+	m := &modeTracker{replies: []byte{}}
+	_, _ = m.Write([]byte("\x1b[?2026h\x1b[!p" + strings.Repeat("\x1b[?2026;1007$p", 8) + "\x1b[c"))
+	want := strings.Repeat("\x1b[?2026;2$y", 8) + string(da1Reply)
+	if string(m.replies) != want {
+		t.Fatalf("replies = %q, want %q", m.replies, want)
 	}
 }
