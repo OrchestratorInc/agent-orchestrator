@@ -19,7 +19,7 @@ type CommandRunControls = {
 	userId?: string;
 	start: (input: CloudCpRunCommandRequest) => Promise<void>;
 	stop: (runId: string) => Promise<void>;
-	sendToAgent?: (text: string) => Promise<unknown>;
+	sendToAgent?: (text: string, clientMessageId: string) => Promise<unknown>;
 };
 
 export const CommandRunsContext = createContext<CommandRunControls | undefined>(undefined);
@@ -29,6 +29,7 @@ const SHELL_LANGUAGES = new Set(["bash", "sh", "shell", "zsh"]);
 const RUN_POLL_MS = 1_500;
 const RUNS_REFRESH_MS = 60_000;
 const SENT_OUTPUT_CHARS = 16_000;
+const PREVIEW_COLUMNS = 50;
 const DANGERS = ["delete", "force_push", "deploy", "root", "download_and_run", "hidden"] as const;
 
 const isActive = (run: CloudCpCommandRun) => run.state === "running" || run.state === "stopping";
@@ -37,7 +38,7 @@ export function useCommandRuns({ orgId, sessionId, enabled, sendToAgent }: {
 	orgId?: string;
 	sessionId: string;
 	enabled: boolean;
-	sendToAgent?: (text: string) => Promise<unknown>;
+	sendToAgent?: (text: string, clientMessageId: string) => Promise<unknown>;
 }): CommandRunControls | undefined {
 	const { client, ready, baseUrl, userId } = useCloudCp();
 	const meUserId = useCloudMeUserId(enabled);
@@ -59,9 +60,9 @@ export function useCommandRuns({ orgId, sessionId, enabled, sendToAgent }: {
 		retry: false,
 		refetchInterval: RUN_POLL_MS,
 		queryFn: async ({ signal }) => {
-			const runs = await Promise.all(active.map((runId) => client.getCommandRun(orgId!, sessionId, runId, { signal })));
+			const runs = await Promise.allSettled(active.map((runId) => client.getCommandRun(orgId!, sessionId, runId, { signal })));
 			signal.throwIfAborted();
-			runs.forEach(put);
+			for (const run of runs) if (run.status === "fulfilled") put(run.value);
 			return active.length;
 		},
 	});
@@ -80,7 +81,7 @@ export function useCommandRuns({ orgId, sessionId, enabled, sendToAgent }: {
 			userId: meUserId,
 			start: async (input) => { await keep(await client.runCommand(orgId, sessionId, input)); },
 			stop: async (runId) => { await keep(await client.stopCommandRun(orgId, sessionId, runId)); },
-			sendToAgent: canSend ? async (text) => send.current?.(text) : undefined,
+			sendToAgent: canSend ? async (text, clientMessageId) => send.current?.(text, clientMessageId) : undefined,
 		};
 	}, [canSend, client, data, enabled, meUserId, orgId, put, queryClient, queryKey, sessionId]);
 }
@@ -120,7 +121,7 @@ function RunCommandDialog({ command, sourceId, start, onClose }: {
 	const [wake, setWake] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
-	const lines = command.split("\n").length;
+	const rows = command.split("\n").reduce((total, line) => total + Math.max(1, Math.ceil(line.length / PREVIEW_COLUMNS)), 0);
 
 	const confirm = async () => {
 		setBusy(true);
@@ -155,13 +156,12 @@ function RunCommandDialog({ command, sourceId, start, onClose }: {
 			onConfirm={() => void confirm()}
 		>
 			<div className="grid gap-2">
-				<pre className="m-0 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2 font-mono text-xs leading-normal text-foreground" data-testid="command-to-run">{command}</pre>
-				{lines > 12 ? <p className="text-xs text-muted-foreground">{t("chat.commandRun.readAll", { lines })}</p> : null}
+				<pre className="m-0 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-panel border border-border bg-background px-3 py-2 font-mono text-xs leading-normal text-foreground" data-testid="command-to-run">{command}</pre>
+				{rows > 12 ? <p className="text-xs text-muted-foreground">{t("chat.commandRun.readAll")}</p> : null}
 				{dangers ? (
 					<ul className="grid gap-1 text-xs text-warning" role="alert">
-						{known.length > 0
-							? known.map((danger) => <li key={danger}>{t(`chat.commandRun.dangers.${danger}`)}</li>)
-							: <li>{t("chat.commandRun.dangers.other")}</li>}
+						{known.map((danger) => <li key={danger}>{t(`chat.commandRun.dangers.${danger}`)}</li>)}
+						{known.length === 0 || known.length < new Set(dangers).size ? <li>{t("chat.commandRun.dangers.other")}</li> : null}
 					</ul>
 				) : null}
 				{wake ? <p className="text-xs text-muted-foreground" role="status">{t("chat.commandRun.paused")}</p> : null}
@@ -171,8 +171,9 @@ function RunCommandDialog({ command, sourceId, start, onClose }: {
 }
 
 function latestRun(controls: CommandRunControls | undefined, sourceId: string, command: string) {
-	return controls?.runs.reduce<CloudCpCommandRun | undefined>((latest, run) =>
-		run.sourceId === sourceId && run.command === command && (!latest || run.createdAt > latest.createdAt) ? run : latest, undefined);
+	const own = controls?.runs.filter((run) => run.sourceId === sourceId && run.command === command) ?? [];
+	const active = own.filter(isActive);
+	return (active.length > 0 ? active : own).reduce<CloudCpCommandRun | undefined>((latest, run) => !latest || run.createdAt > latest.createdAt ? run : latest, undefined);
 }
 
 export function commandOutputMessage(run: CloudCpCommandRun, intro: string, cut: string): string {
@@ -198,6 +199,7 @@ export function CommandRunOutput({ command, sourceId }: { command: string; sourc
 	const [sending, setSending] = useState(false);
 	const [sentRun, setSentRun] = useState<string>();
 	const [error, setError] = useState("");
+	const sendIds = useRef(new Map<string, string>());
 	const output = run?.output ?? "";
 	const runId = run?.id;
 	useEffect(() => { atEnd.current = true; }, [runId]);
@@ -244,7 +246,9 @@ export function CommandRunOutput({ command, sourceId }: { command: string; sourc
 					) : null
 				) : send ? (
 					<Button type="button" variant="quiet" size="xs" disabled={sending || sentRun === run.id} onClick={() => void attempt(async () => {
-						await send(commandOutputMessage(run, t("chat.commandRun.sentIntro", { state }), t("chat.commandRun.sentCut")));
+						const sendId = sendIds.current.get(run.id) ?? crypto.randomUUID();
+						sendIds.current.set(run.id, sendId);
+						await send(commandOutputMessage(run, t("chat.commandRun.sentIntro", { state }), t("chat.commandRun.sentCut")), sendId);
 						setSentRun(run.id);
 					}, setSending)}>
 						{t(sentRun === run.id ? "chat.commandRun.sent" : "chat.commandRun.sendOutput")}

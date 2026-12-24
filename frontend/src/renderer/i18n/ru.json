@@ -6660,7 +6660,7 @@
 	"chat.commandRun.title": "Выполнить эту команду?",
 	"chat.commandRun.dangerTitle": "Сначала проверьте эту команду",
 	"chat.commandRun.description": "Её написал агент. Она выполнится в папке этой сессии на её компьютере со всеми правами терминала.",
-	"chat.commandRun.readAll": "Строк: {{lines}}. Прокрутите, чтобы прочитать все.",
+	"chat.commandRun.readAll": "Прокрутите, чтобы прочитать команду целиком.",
 	"chat.commandRun.runAnyway": "Всё равно выполнить",
 	"chat.commandRun.wakeAndRun": "Разбудить и выполнить",
 	"chat.commandRun.paused": "Компьютер этой сессии приостановлен. Выполнение команды разбудит его.",

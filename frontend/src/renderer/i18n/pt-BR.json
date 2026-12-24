@@ -6542,7 +6542,7 @@
 	"chat.commandRun.title": "Executar este comando?",
 	"chat.commandRun.dangerTitle": "Verifique este comando primeiro",
 	"chat.commandRun.description": "O agente escreveu este comando. Ele é executado na pasta desta sessão, no computador dela, com tudo o que o terminal de lá alcança.",
-	"chat.commandRun.readAll": "{{lines}} linhas. Role para ler todas.",
+	"chat.commandRun.readAll": "Role para ler o comando inteiro.",
 	"chat.commandRun.runAnyway": "Executar mesmo assim",
 	"chat.commandRun.wakeAndRun": "Ativar e executar",
 	"chat.commandRun.paused": "O computador desta sessão está pausado. Executar o comando o ativa.",

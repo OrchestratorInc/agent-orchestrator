@@ -6333,7 +6333,7 @@
 	"chat.commandRun.title": "Diesen Befehl ausführen?",
 	"chat.commandRun.dangerTitle": "Diesen Befehl zuerst prüfen",
 	"chat.commandRun.description": "Der Agent hat ihn geschrieben. Er läuft im Ordner dieser Sitzung auf ihrem Computer, mit allem, worauf das Terminal dort zugreifen kann.",
-	"chat.commandRun.readAll": "{{lines}} Zeilen. Scrollen Sie, um alle zu lesen.",
+	"chat.commandRun.readAll": "Scrollen Sie, um den ganzen Befehl zu lesen.",
 	"chat.commandRun.runAnyway": "Trotzdem ausführen",
 	"chat.commandRun.wakeAndRun": "Aufwecken und ausführen",
 	"chat.commandRun.paused": "Der Computer dieser Sitzung ist pausiert. Der Befehl weckt ihn auf.",

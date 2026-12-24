@@ -6315,7 +6315,7 @@
 	"chat.commandRun.title": "运行此命令？",
 	"chat.commandRun.dangerTitle": "请先检查此命令",
 	"chat.commandRun.description": "此命令由智能体编写。它会在此会话计算机上的会话文件夹中运行，权限与那里的终端相同。",
-	"chat.commandRun.readAll": "共 {{lines}} 行。请滚动阅读全部内容。",
+	"chat.commandRun.readAll": "请滚动阅读完整命令。",
 	"chat.commandRun.runAnyway": "仍然运行",
 	"chat.commandRun.wakeAndRun": "唤醒并运行",
 	"chat.commandRun.paused": "此会话的计算机已暂停。运行命令会将其唤醒。",

@@ -6333,7 +6333,7 @@
 	"chat.commandRun.title": "このコマンドを実行しますか？",
 	"chat.commandRun.dangerTitle": "先にこのコマンドを確認してください",
 	"chat.commandRun.description": "エージェントが書いたコマンドです。このセッションのコンピューターのフォルダーで、ターミナルと同じ権限で実行されます。",
-	"chat.commandRun.readAll": "{{lines}} 行あります。スクロールしてすべて確認してください。",
+	"chat.commandRun.readAll": "スクロールしてコマンド全体を確認してください。",
 	"chat.commandRun.runAnyway": "それでも実行",
 	"chat.commandRun.wakeAndRun": "再開して実行",
 	"chat.commandRun.paused": "このセッションのコンピューターは一時停止中です。コマンドを実行すると再開します。",

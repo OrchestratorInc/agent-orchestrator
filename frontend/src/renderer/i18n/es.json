@@ -6542,7 +6542,7 @@
 	"chat.commandRun.title": "¿Ejecutar este comando?",
 	"chat.commandRun.dangerTitle": "Revisa primero este comando",
 	"chat.commandRun.description": "Lo escribió el agente. Se ejecuta en la carpeta de esta sesión, en su ordenador, con acceso a todo lo que alcanza su terminal.",
-	"chat.commandRun.readAll": "{{lines}} líneas. Desplázate para leerlas todas.",
+	"chat.commandRun.readAll": "Desplázate para leer el comando completo.",
 	"chat.commandRun.runAnyway": "Ejecutar de todos modos",
 	"chat.commandRun.wakeAndRun": "Activar y ejecutar",
 	"chat.commandRun.paused": "El ordenador de esta sesión está en pausa. Ejecutar el comando lo activa.",

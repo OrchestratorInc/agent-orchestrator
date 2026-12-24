@@ -6333,7 +6333,7 @@
 	"chat.commandRun.title": "이 명령을 실행할까요?",
 	"chat.commandRun.dangerTitle": "먼저 이 명령을 확인하세요",
 	"chat.commandRun.description": "에이전트가 작성한 명령입니다. 이 세션의 컴퓨터에 있는 폴더에서 터미널과 같은 권한으로 실행됩니다.",
-	"chat.commandRun.readAll": "{{lines}}줄입니다. 스크롤하여 모두 읽으세요.",
+	"chat.commandRun.readAll": "스크롤하여 명령 전체를 읽으세요.",
 	"chat.commandRun.runAnyway": "그래도 실행",
 	"chat.commandRun.wakeAndRun": "깨우고 실행",
 	"chat.commandRun.paused": "이 세션의 컴퓨터가 일시 중지되었습니다. 명령을 실행하면 깨어납니다.",

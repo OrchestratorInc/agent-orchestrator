@@ -7062,7 +7062,7 @@
 	"chat.commandRun.title": "Bu komut çalıştırılsın mı?",
 	"chat.commandRun.dangerTitle": "Önce bu komutu kontrol edin",
 	"chat.commandRun.description": "Bunu aracı yazdı. Bu oturumun bilgisayarındaki klasöründe, oradaki terminalin erişebildiği her şeyle çalışır.",
-	"chat.commandRun.readAll": "{{lines}} satır. Tümünü okumak için kaydırın.",
+	"chat.commandRun.readAll": "Komutun tamamını okumak için kaydırın.",
 	"chat.commandRun.runAnyway": "Yine de çalıştır",
 	"chat.commandRun.wakeAndRun": "Uyandır ve çalıştır",
 	"chat.commandRun.paused": "Bu oturumun bilgisayarı duraklatıldı. Komutu çalıştırmak onu uyandırır.",

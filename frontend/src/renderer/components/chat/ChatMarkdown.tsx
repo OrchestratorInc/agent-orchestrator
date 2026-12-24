@@ -495,7 +495,7 @@ function CodeBlock({ code, language, sourceNode }: { code: string; language?: st
 	const positions = excerptElementProps(sourceNode);
 	const grammar = canonicalLanguage(language);
 	const [wrap, setWrap] = useState(preferredWrap);
-	const runSourceId = useCommandSourceId(positions["data-excerpt-start"], language);
+	const runSourceId = useCommandSourceId(sourceNode?.properties["data-fence-open"] ? undefined : positions["data-excerpt-start"], language);
 	const command = runSourceId ? commandToRun(code) : "";
 
 	return (

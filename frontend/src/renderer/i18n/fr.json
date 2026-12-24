@@ -6542,7 +6542,7 @@
 	"chat.commandRun.title": "Exécuter cette commande ?",
 	"chat.commandRun.dangerTitle": "Vérifiez d’abord cette commande",
 	"chat.commandRun.description": "L’agent l’a écrite. Elle s’exécute dans le dossier de cette session, sur son ordinateur, avec tout ce que son terminal peut atteindre.",
-	"chat.commandRun.readAll": "{{lines}} lignes. Faites défiler pour tout lire.",
+	"chat.commandRun.readAll": "Faites défiler pour lire la commande en entier.",
 	"chat.commandRun.runAnyway": "Exécuter quand même",
 	"chat.commandRun.wakeAndRun": "Réveiller et exécuter",
 	"chat.commandRun.paused": "L’ordinateur de cette session est en pause. Exécuter la commande le réveille.",

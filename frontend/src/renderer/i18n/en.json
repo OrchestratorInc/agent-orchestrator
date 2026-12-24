@@ -6409,7 +6409,7 @@
 	"chat.commandRun.title": "Run this command?",
 	"chat.commandRun.dangerTitle": "Check this command first",
 	"chat.commandRun.description": "The agent wrote it. It runs in this session’s folder, on its computer, with everything the terminal there can reach.",
-	"chat.commandRun.readAll": "{{lines}} lines. Scroll to read them all.",
+	"chat.commandRun.readAll": "Scroll to read the whole command.",
 	"chat.commandRun.runAnyway": "Run anyway",
 	"chat.commandRun.wakeAndRun": "Wake and run",
 	"chat.commandRun.paused": "This session’s computer is paused. Running the command wakes it.",

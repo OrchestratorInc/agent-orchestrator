@@ -4075,10 +4075,9 @@ export function CloudSessionChatSurface({
 		orgId: cloud?.orgId,
 		sessionId: session.id,
 		enabled: offering.features.includes(COMMAND_RUNS_FEATURE),
-		sendToAgent: readOnly || session.isTerminated === true || lease.locked || newWorkDisabled || controllerTransitioning
+		sendToAgent: readOnly || session.isTerminated === true || lease.locked || newWorkDisabled || controllerTransitioning || pendingSwitch
 			? undefined
-			: (text) => {
-				const clientMessageId = crypto.randomUUID();
+			: (text, clientMessageId) => {
 				showSend({ clientMessageId, kind: "message", payload: { text } });
 				return send.mutateAsync({ sessionId: session.id, orgId: cloud?.orgId, text, clientMessageId });
 			},
