@@ -8719,6 +8719,11 @@ export interface components {
             })[];
             /** @description People and teams the message notifies. Each must be someone who can open the session, or a team, and a guest may name only people in the session; anything else is refused with 422. Recorded, with their names, on the chat.user_message event; the agent receives `text` only, where the composer writes each one as @Name. A message with mentions starts an aside (asideId on its event). */
             mentions?: components["schemas"]["MentionToken"][];
+            /**
+             * Format: uuid
+             * @description The command run of this session (listSessionCommandRuns) whose output `text` quotes. A program wrote that output, so the control plane does not take the message as only the sender's own words. Send it only when offering.features lists session.commandRuns.
+             */
+            quotedCommandRunId?: string;
             /** @description Continue the session's latest turn after a person's Stop, as a new turn in the same conversation, not an exact execution checkpoint. `text` is the prompt the transcript shows ("Continue from where you stopped."). The control plane adds, for the agent only, the interrupted task's original request and the tail of the agent's partial reply, and records the message with continuation true. Refused with 409 CONTINUATION_UNAVAILABLE, appending nothing, unless the session is in Chat and its latest turn that ran was interrupted and nothing came after it. Messages deleted from the queue or steered into another turn, and messages a Stop or a switch ended before any worker took them, do not count; a queued or running message does, so it blocks a Continue. A retry with the same Idempotency-Key returns the message. It carries no attachments or mentions. Send it only when offering.features lists turn-continue. */
             continuation?: boolean;
         };

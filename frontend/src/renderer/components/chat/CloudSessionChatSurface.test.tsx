@@ -23,6 +23,7 @@ import { orchestratorTellText } from "../../types/conversation";
 import { orchestratorModeMarker } from "../../types/conversation";
 import type { ChatConfigOption, ChatModel, ConversationActivity, ConversationItem, ConversationMessage, TurnSettings } from "../../types/conversation";
 import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
+import type { useCommandRuns } from "./CommandRuns";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { workerUpdatesOf } from "./WorkerUpdates";
 import { recordCloudTerminalSelection, cloudSteerOutcomes, QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal, withEndedTurns, retireEndedTurns, activeEndedTurns, markEndedTurn } from "./CloudSessionChatSurface";
@@ -69,6 +70,7 @@ const cloudMocks = vi.hoisted(() => ({
 	listAgentAccounts: vi.fn(),
 	getSessionAgentAccount: vi.fn(),
 	switchSessionAgentAccount: vi.fn(),
+	listCommandRuns: vi.fn(),
 }));
 const billing = vi.hoisted(() => ({ offering: { selfServeBilling: true, canManageBilling: true }, plan: "starter", limit: 15 as number | undefined }));
 vi.mock("../../lib/cloud-telemetry", async (original) => ({
@@ -96,14 +98,17 @@ vi.mock("../../hooks/useCloudOffering", () => ({
 		chatHarnesses: cloudSetup.chatHarnesses,
 	}),
 }));
+const commandRuns = vi.hoisted(() => ({ current: undefined as ReturnType<typeof useCommandRuns> }));
 vi.mock("./ChatWorkspace", async () => {
-	const { useEffect, useRef } = await import("react");
+	const { useContext, useEffect, useRef } = await import("react");
+	const { CommandRunsContext } = await import("./CommandRuns");
 	return {
 		SENT_OUTSIDE_TRANSCRIPT: Symbol.for("test.sentOutsideTranscript"),
 		Timeline: ({ snapshot }: { snapshot?: { items: { id: string; text?: string }[] } }) => <>{snapshot?.items.map((item) => <p key={item.id}>{item.text}</p>)}</>,
 		localEchoContent: () => undefined,
 		ChatWorkspace: (props: unknown) => {
 			cloudMocks.chatProps(props);
+			commandRuns.current = useContext(CommandRunsContext);
 			const chat = props as { hasOlder?: boolean; loadingOlder?: boolean; onLoadOlder?: () => void; snapshot: { items: { id: string }[] } };
 			// With fillTimeline, the timeline's fill (Timeline's loadOlderToFill): a
 			// list no row fills yet reads an older page itself, once per oldest row,
@@ -1398,6 +1403,18 @@ describe("CloudSessionChatSurface", () => {
 			at(7, "chat.turn_completed", { turnId: "turn-next", attempt: 1 }),
 			at(8, "chat.turn_steer_failed", { turnId: "turn-run", clientMessageId: "steer-1", code: "TURN_ENDED" }),
 		]).continueTurnId).toBe("");
+	});
+
+	it("marks a message that quotes a command's output, so the control plane can tell it from the person's own words", async () => {
+		cloudSetup.features = ["session.commandRuns"];
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0, hasOlder: false, nextBefore: 0 });
+		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
+		cloudMocks.listCommandRuns.mockResolvedValue({ runs: [], canRun: true });
+		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: {} });
+		render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1", createdByUserId: "user-1" } }} /></QueryClientProvider>);
+		await waitFor(() => expect(commandRuns.current?.sendToAgent).toBeDefined());
+		await act(async () => { await commandRuns.current!.sendToAgent!("output", "send-1", "run-1"); });
+		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledWith("org-1", session.id, expect.objectContaining({ text: "output", quotedCommandRunId: "run-1" }), { idempotencyKey: "send-1" });
 	});
 
 	it("continues a stopped turn through the control plane only when it offers turn-continue", async () => {

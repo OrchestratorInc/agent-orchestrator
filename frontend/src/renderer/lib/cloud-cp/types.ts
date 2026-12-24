@@ -2476,6 +2476,8 @@ export interface CloudCpSendMessageRequest {
 	mentions?: CloudCpMentionToken[];
 	/** Continues the turn a Stop interrupted (offering turn-continue); else 409 CONTINUATION_UNAVAILABLE. */
 	continuation?: boolean;
+	/** The command run whose output `text` quotes (offering session.commandRuns). */
+	quotedCommandRunId?: string;
 }
 
 /** POST /orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/steer. */

@@ -2980,7 +2980,7 @@ export function CloudSessionChatSurface({
 		// `sessionId` and `orgId` name the session the send went to: this surface
 		// outlives it, and a send that first restored an archived session can run
 		// after another session was opened here.
-		mutationFn: async ({ text, attachmentIds, clientMessageId, display, mentions, afterSwitch, continuation, sessionId, orgId }: { text: string; attachmentIds?: string[]; clientMessageId?: string; display?: { text: string; content: ConversationContentSummary[] }; mentions?: ComposerMention[]; afterSwitch?: boolean; continuation?: boolean; sessionId: string; orgId?: string }) => {
+		mutationFn: async ({ text, attachmentIds, clientMessageId, display, mentions, afterSwitch, continuation, quotedCommandRunId, sessionId, orgId }: { text: string; attachmentIds?: string[]; clientMessageId?: string; display?: { text: string; content: ConversationContentSummary[] }; mentions?: ComposerMention[]; afterSwitch?: boolean; continuation?: boolean; quotedCommandRunId?: string; sessionId: string; orgId?: string }) => {
 			if (!cloud || !orgId) throw new Error("Cloud session context is unavailable.");
 			// The picks, mode and composer lease below are the shown session's. A
 			// message to a session no longer shown goes without them, and its worker
@@ -3013,6 +3013,7 @@ export function CloudSessionChatSurface({
 				// people and teams it names travel beside it.
 				...(mentions?.length ? { mentions: mentions.map(mentionToken) } : {}),
 				...(continuation ? { continuation } : {}),
+				...(quotedCommandRunId ? { quotedCommandRunId } : {}),
 			};
 			const message = cloudMessageBody(text, display);
 			// A session whose work is moving takes no messages; the user is told
@@ -4077,9 +4078,9 @@ export function CloudSessionChatSurface({
 		enabled: offering.features.includes(COMMAND_RUNS_FEATURE),
 		sendToAgent: readOnly || session.isTerminated === true || lease.locked || newWorkDisabled || controllerTransitioning || pendingSwitch
 			? undefined
-			: (text, clientMessageId) => {
+			: (text, clientMessageId, quotedCommandRunId) => {
 				showSend({ clientMessageId, kind: "message", payload: { text } });
-				return send.mutateAsync({ sessionId: session.id, orgId: cloud?.orgId, text, clientMessageId });
+				return send.mutateAsync({ sessionId: session.id, orgId: cloud?.orgId, text, clientMessageId, quotedCommandRunId });
 			},
 	});
 	const failedCommand =

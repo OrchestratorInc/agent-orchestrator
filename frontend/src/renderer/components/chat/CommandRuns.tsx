@@ -19,7 +19,7 @@ type CommandRunControls = {
 	userId?: string;
 	start: (input: CloudCpRunCommandRequest, idempotencyKey: string) => Promise<void>;
 	stop: (runId: string) => Promise<void>;
-	sendToAgent?: (text: string, clientMessageId: string) => Promise<unknown>;
+	sendToAgent?: (text: string, clientMessageId: string, runId: string) => Promise<unknown>;
 };
 
 export const CommandRunsContext = createContext<CommandRunControls | undefined>(undefined);
@@ -27,6 +27,8 @@ export const CommandSourceContext = createContext<string | undefined>(undefined)
 
 const SHELL_LANGUAGES = new Set(["bash", "sh", "shell", "zsh"]);
 const RUN_POLL_MS = 1_500;
+const QUICK_RUN_POLLS = 10;
+const LONG_RUN_POLL_MS = 5_000;
 const RUNS_REFRESH_MS = 60_000;
 const SENT_OUTPUT_CHARS = 16_000;
 const PREVIEW_COLUMNS = 50;
@@ -38,7 +40,7 @@ export function useCommandRuns({ orgId, sessionId, enabled, sendToAgent }: {
 	orgId?: string;
 	sessionId: string;
 	enabled: boolean;
-	sendToAgent?: (text: string, clientMessageId: string) => Promise<unknown>;
+	sendToAgent?: (text: string, clientMessageId: string, runId: string) => Promise<unknown>;
 }): CommandRunControls | undefined {
 	const { client, ready, baseUrl, userId } = useCloudCp();
 	const meUserId = useCloudMeUserId(enabled);
@@ -55,10 +57,10 @@ export function useCommandRuns({ orgId, sessionId, enabled, sendToAgent }: {
 		current && { ...current, runs: [run, ...current.runs.filter((other) => other.id !== run.id)] }), [queryClient, queryKey]);
 	const active = data?.runs.filter(isActive).map((run) => run.id) ?? [];
 	useQuery({
-		queryKey: [...queryKey, "active"],
+		queryKey: [...queryKey, "active", ...[...active].sort()],
 		enabled: enabled && ready && active.length > 0,
 		retry: false,
-		refetchInterval: RUN_POLL_MS,
+		refetchInterval: ({ state }) => state.dataUpdateCount < QUICK_RUN_POLLS ? RUN_POLL_MS : LONG_RUN_POLL_MS,
 		queryFn: async ({ signal }) => {
 			const runs = await Promise.allSettled(active.map((runId) => client.getCommandRun(orgId!, sessionId, runId, { signal })));
 			signal.throwIfAborted();
@@ -88,7 +90,7 @@ export function useCommandRuns({ orgId, sessionId, enabled, sendToAgent }: {
 				}
 			},
 			stop: async (runId) => { await keep(await client.stopCommandRun(orgId, sessionId, runId)); },
-			sendToAgent: canSend ? async (text, clientMessageId) => send.current?.(text, clientMessageId) : undefined,
+			sendToAgent: canSend ? async (text, clientMessageId, runId) => send.current?.(text, clientMessageId, runId) : undefined,
 		};
 	}, [canSend, client, data, enabled, meUserId, orgId, put, queryClient, queryKey, sessionId]);
 }
@@ -256,7 +258,7 @@ export function CommandRunOutput({ command, sourceId }: { command: string; sourc
 					<Button type="button" variant="quiet" size="xs" disabled={sending || sentRun === run.id} onClick={() => void attempt(async () => {
 						const sendId = sendIds.current.get(run.id) ?? crypto.randomUUID();
 						sendIds.current.set(run.id, sendId);
-						await send(commandOutputMessage(run, t("chat.commandRun.sentIntro", { state }), t("chat.commandRun.sentCut")), sendId);
+						await send(commandOutputMessage(run, t("chat.commandRun.sentIntro", { state }), t("chat.commandRun.sentCut")), sendId, run.id);
 						setSentRun(run.id);
 					}, setSending)}>
 						{t(sentRun === run.id ? "chat.commandRun.sent" : "chat.commandRun.sendOutput")}

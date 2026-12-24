@@ -18288,6 +18288,14 @@ components:
             message with mentions starts an aside (asideId on its event).
           items:
             $ref: "#/components/schemas/MentionToken"
+        quotedCommandRunId:
+          type: string
+          format: uuid
+          description: >-
+            The command run of this session (listSessionCommandRuns) whose
+            output `text` quotes. A program wrote that output, so the control
+            plane does not take the message as only the sender's own words.
+            Send it only when offering.features lists session.commandRuns.
         continuation:
           type: boolean
           description: >-
