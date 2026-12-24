@@ -63,6 +63,10 @@ func (s *Service) ReconcileBranchStates(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
+	// Serialized from the record read on, so a pass can never compare with, or
+	// persist over, what an overlapping pass on the same session just wrote.
+	s.branchStateMu.Lock()
+	defer s.branchStateMu.Unlock()
 	recs, err := s.store.ListLiveSessions(ctx)
 	if err != nil {
 		return err
@@ -77,6 +81,8 @@ func (s *Service) ReconcileSessionBranchState(ctx context.Context, id domain.Ses
 	if !ok {
 		return nil
 	}
+	s.branchStateMu.Lock()
+	defer s.branchStateMu.Unlock()
 	rec, found, err := s.store.GetSession(ctx, id)
 	if err != nil || !found {
 		return err
@@ -84,11 +90,8 @@ func (s *Service) ReconcileSessionBranchState(ctx context.Context, id domain.Ses
 	return s.reconcileBranchStates(ctx, writer, []domain.SessionRecord{rec}, false)
 }
 
+// reconcileBranchStates runs with branchStateMu held.
 func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateWriter, recs []domain.SessionRecord, full bool) error {
-	// Serialized so an older read can never persist over a newer one when the
-	// tick and a workspace change reconcile the same session at once.
-	s.branchStateMu.Lock()
-	defer s.branchStateMu.Unlock()
 	if s.branchTips == nil {
 		s.branchTips = map[domain.SessionID]string{}
 	}
@@ -150,6 +153,10 @@ func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateW
 			if !live[id] {
 				delete(s.branchTips, id)
 				delete(s.branchMissingBases, id)
+			}
+		}
+		for id := range s.branchUnknownMerges {
+			if !live[id] {
 				delete(s.branchUnknownMerges, id)
 			}
 		}
