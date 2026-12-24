@@ -351,6 +351,9 @@ func (s *Service) moveSource(ctx context.Context, id domain.SessionID, stopped b
 		return rec, project, "", err
 	}
 	if found && project.Kind.WithDefault() == domain.ProjectKindWorkspace {
+		if rec.WorkspaceLayout == domain.SessionWorkspaceLayoutSingle {
+			return rec, project, "", apierr.Conflict("MOVE_UNSUPPORTED_PROJECT", "This session started when its project had one repository, and the project has several now, so it cannot move.", nil)
+		}
 		return rec, project, "", nil
 	}
 	if !found || project.Kind.WithDefault() != domain.ProjectKindSingleRepo {

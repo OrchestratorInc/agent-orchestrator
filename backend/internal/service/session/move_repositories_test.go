@@ -195,6 +195,13 @@ func commitMoved(c *computer, repo string) {
 	moveGit(c.t, c.dir(repo), "commit", "-q", "-m", "not pushed")
 }
 
+func (c *computer) pushTopic(repo, branch string) {
+	c.t.Helper()
+	moveGit(c.t, c.dir(repo), "switch", "-q", "-c", branch)
+	commitMoved(c, repo)
+	moveGit(c.t, c.dir(repo), "push", "-q", "origin", branch)
+}
+
 func (c *computer) dropRepo(name string) {
 	c.repos = slices.DeleteFunc(slices.Clone(c.repos), func(repo domain.WorkspaceRepoRecord) bool { return repo.Name == name })
 	c.svc = NewWithDeps(Deps{Manager: c.fc, Store: workspaceStore{moveStore{fakeStore: c.st}, c.repos}})
@@ -321,6 +328,19 @@ func TestMoveOfSeveralRepositoriesIsAllOrNothing(t *testing.T) {
 			commitMoved(c, "")
 			moveGit(c.t, c.dir(""), "switch", "-q", "--detach", base)
 		}, "MOVE_WORKSPACE_ROOT_CHANGES", "committed files"},
+		"pushed on two pull request branches": {func(c *computer, _ string) {
+			c.pushTopic("api", "fix/api")
+			moveGit(c.t, c.dir("web"), "stash", "-q", "-u")
+			c.pushTopic("web", "fix/web")
+		}, "MOVE_BRANCHES_DIFFER", "acme/api is on fix/api and other/web is on fix/web"},
+		"pushed on a pull request branch, work elsewhere": {func(c *computer, _ string) {
+			c.pushTopic("api", "fix/api")
+		}, "MOVE_BRANCHES_DIFFER", "acme/api is on fix/api and other/web is on ao/work"},
+		"origin's branch is not in an unchanged repository's checkout": {func(c *computer, _ string) {
+			commitMoved(c, "docs")
+			moveGit(c.t, c.dir("docs"), "push", "-q", "origin", movedBranch)
+			moveGit(c.t, c.dir("docs"), "switch", "-q", "--detach", "origin/main")
+		}, "MOVE_REMOTE_AHEAD", "acme/docs"},
 		"origin has other commits": {func(c *computer, origins string) {
 			web := filepath.Join(origins, "web.git")
 			other := moveGit(c.t, web, "commit-tree", "-m", "theirs", "main^{tree}")
@@ -476,6 +496,60 @@ func TestImportMoveOfSeveralRepositoriesIsAllOrNothing(t *testing.T) {
 	}
 }
 
+func TestMoveContinuesOnThePushedBranch(t *testing.T) {
+	const topic = "fix/login"
+	for name, prepare := range map[string]func(c *computer){
+		"one repository on it": func(c *computer) {
+			c.pushTopic("api", topic)
+			moveGit(t, c.dir("docs"), "switch", "-q", "-c", "unused")
+		},
+		"two repositories on it": func(c *computer) {
+			c.pushTopic("api", topic)
+			c.pushTopic("web", topic)
+		},
+		"the session's branch pushed before": func(c *computer) {
+			commitMoved(c, "api")
+			moveGit(t, c.dir("api"), "push", "-q", "origin", movedBranch)
+			moveGit(t, c.dir("api"), "switch", "-q", "--detach", "origin/main")
+			c.pushTopic("api", topic)
+		},
+		"uncommitted work on it": func(c *computer) {
+			moveGit(t, c.dir("api"), "switch", "-q", "-c", topic)
+			moveWrite(t, filepath.Join(c.dir("api"), "new.txt"), "uncommitted\n")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			origins := newOrigins(t)
+			from, to := newComputer(t, origins), newComputer(t, origins)
+			from.start("ws-1", movedBranch, false)
+			prepare(from)
+			var out MoveExport
+			for range 2 {
+				var err error
+				if out, err = from.export(); err != nil {
+					t.Fatal(err)
+				}
+				if tip := originBranch(t, origins, "api", topic); out.Manifest.Branch != topic || out.Manifest.Repositories[0].Tip != tip {
+					t.Fatalf("branch %q, api at %s; want %s at %s", out.Manifest.Branch, out.Manifest.Repositories[0].Tip, topic, tip)
+				}
+			}
+			if _, err := to.svc.ImportMove(context.Background(), MoveImportInput{ProjectID: "ws", MoveID: "m-2", Manifest: out.Manifest}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestMoveRefusesASessionOlderThanItsWorkspace(t *testing.T) {
+	c := newComputer(t, newOrigins(t))
+	rec := c.start("ws-1", movedBranch, false)
+	rec.WorkspaceLayout = domain.SessionWorkspaceLayoutSingle
+	c.st.sessions["ws-1"], c.st.worktrees["ws-1"] = rec, nil
+	if _, err := c.export(); moveRefusal(t, err).Code != "MOVE_UNSUPPORTED_PROJECT" {
+		t.Fatalf("refusal %v", err)
+	}
+}
+
 func TestMoveOfOneRepositoryLeavesNoCommitsOnTheSessionBranch(t *testing.T) {
 	for name, tc := range map[string]struct {
 		leave   func(wt, origin string)
@@ -488,13 +562,24 @@ func TestMoveOfOneRepositoryLeavesNoCommitsOnTheSessionBranch(t *testing.T) {
 			moveGit(t, origin, "branch", "-q", "-D", movedBranch)
 			moveGit(t, wt, "switch", "-q", "-c", "elsewhere", "origin/main")
 		}, false},
+		"squash-merged, deleted on origin and pruned": {func(wt, origin string) {
+			moveGit(t, wt, "push", "-q", "origin", movedBranch)
+			squashed := moveGit(t, wt, "commit-tree", "-p", "origin/main", "-m", "squashed", movedBranch+"^{tree}")
+			moveGit(t, wt, "push", "-q", "origin", squashed+":refs/heads/main")
+			moveGit(t, origin, "branch", "-q", "-D", movedBranch)
+			moveGit(t, wt, "config", "fetch.prune", "true")
+			moveGit(t, wt, "fetch", "-q", "origin")
+			moveGit(t, wt, "switch", "-q", "-c", "elsewhere", "origin/main")
+		}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			origin := filepath.Join(newOrigins(t), "api.git")
 			wt := filepath.Join(t.TempDir(), "wt")
 			moveGit(t, filepath.Dir(wt), "clone", "-q", origin, wt)
 			moveGit(t, wt, "switch", "-q", "-c", movedBranch)
-			moveGit(t, wt, "commit", "-q", "--allow-empty", "-m", "work")
+			moveWrite(t, filepath.Join(wt, "work.txt"), "work\n")
+			moveGit(t, wt, "add", "-A")
+			moveGit(t, wt, "commit", "-q", "-m", "work")
 			tc.leave(wt, origin)
 			st := newFakeStore()
 			st.projects["one"] = domain.ProjectRecord{ID: "one", RepoOriginURL: movedRepos["api"]}

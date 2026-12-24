@@ -104,6 +104,15 @@ type plannedRepo struct {
 
 func (r plannedRepo) changed() bool { return r.worktree != "" && !r.state.Published }
 
+// branch is the branch the move must continue on for this repository, "" when any will do.
+func (r plannedRepo) branch() string {
+	branch := r.state.Capture.Branch
+	if r.changed() || (r.state.BranchPublished && branch != r.state.DefaultBranch) {
+		return branch
+	}
+	return ""
+}
+
 func (s *Service) planWorkspaceMove(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) ([]plannedRepo, string, error) {
 	repos, err := s.workspaceRepos(ctx, project)
 	if err != nil {
@@ -156,13 +165,13 @@ func (s *Service) planWorkspaceMove(ctx context.Context, rec domain.SessionRecor
 
 	branch, holder := "", workspaceRepo{}
 	for _, repo := range planned {
-		switch {
-		case !repo.changed():
+		switch own := repo.branch(); {
+		case own == "":
 		case branch == "":
-			branch, holder = repo.state.Capture.Branch, repo.workspaceRepo
-		case repo.state.Capture.Branch != branch:
-			return nil, "", apierr.Conflict("MOVE_BRANCHES_DIFFER", fmt.Sprintf("%s is on %s and %s is on %s. A move puts every repository on one branch, so switch them to the same one first.",
-				holder.label(), branch, repo.label(), repo.state.Capture.Branch), nil)
+			branch, holder = own, repo.workspaceRepo
+		case own != branch:
+			return nil, "", apierr.Conflict("MOVE_BRANCHES_DIFFER", fmt.Sprintf("%s is on %s and %s is on %s. A move continues every repository on one branch. Switch them to the same one, or detach one whose branch is finished and pushed (git switch --detach), then try again.",
+				holder.label(), branch, repo.label(), own), nil)
 		}
 	}
 	if branch == "" {
@@ -170,6 +179,19 @@ func (s *Service) planWorkspaceMove(ctx context.Context, rec domain.SessionRecor
 	}
 	if branch == "" {
 		return nil, "", s.moveAPIError(ctx, sessionmove.ErrDetachedHead)
+	}
+	inEachRepository(len(planned), func(i int) {
+		if repo := planned[i]; repo.worktree != "" && !repo.changed() {
+			failures[i] = sessionmove.RefuseOriginAhead(ctx, repo.worktree, branch, repo.tip)
+		}
+	})
+	for i, err := range failures {
+		if errors.Is(err, sessionmove.ErrRemoteAhead) {
+			err = apierr.Conflict("MOVE_REMOTE_AHEAD", fmt.Sprintf("Origin's branch %s has commits that are not in this session's checkout, and the move would continue on that branch without them. Switch to it and pull first.", branch), nil)
+		}
+		if err != nil {
+			return nil, "", s.moveRepositoryError(ctx, repos[i], err)
+		}
 	}
 	return planned, branch, nil
 }

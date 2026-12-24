@@ -1,6 +1,7 @@
 package sessionmove
 
 import (
+	"cmp"
 	"context"
 	"path"
 	"strings"
@@ -21,7 +22,7 @@ func (e *UnpushedBranchError) Error() string {
 	return e.Branch + " has commits origin does not, and is not checked out"
 }
 
-// RefuseUnpushedBranch refuses a checkout off branch while branch holds commits neither the checkout nor origin ever had.
+// RefuseUnpushedBranch refuses a checkout off branch while branch holds work neither the checkout nor origin ever had.
 func RefuseUnpushedBranch(ctx context.Context, worktree, branch string) error {
 	tip, ok := resolveRef(ctx, worktree, "refs/heads/"+branch)
 	if branch == "" || !ok {
@@ -40,15 +41,52 @@ func RefuseUnpushedBranch(ctx context.Context, worktree, branch string) error {
 	if done, err := carried(); err != nil || done {
 		return err
 	}
+	if merged, err := inDefaultBranch(ctx, worktree, tip); err != nil || merged {
+		return err
+	}
 	return &UnpushedBranchError{Branch: branch}
+}
+
+// inDefaultBranch finds a squash-merged branch, whose own commits origin no longer shows, by merging it changing nothing.
+func inDefaultBranch(ctx context.Context, worktree, commit string) (bool, error) {
+	branch, err := advertisedDefaultBranch(ctx, worktree)
+	if err != nil || branch == "" {
+		return false, err
+	}
+	base := "refs/remotes/origin/" + branch
+	tree, err := gitLine(ctx, worktree, "rev-parse", "-q", "--verify", base+"^{tree}")
+	if err != nil {
+		return false, ctx.Err()
+	}
+	// A conflict, or a git older than 2.38, fails here and counts as not merged.
+	merged, err := gitLine(ctx, worktree, "merge-tree", "--write-tree", base, commit)
+	return err == nil && merged == tree, ctx.Err()
+}
+
+// RefuseOriginAhead refuses to move a checkout at tip on branch when origin's branch has commits tip lacks; the checkout must be fetched.
+func RefuseOriginAhead(ctx context.Context, worktree, branch, tip string) error {
+	line, err := gitLine(ctx, worktree, "ls-remote", "origin", "refs/heads/"+branch)
+	if err != nil {
+		return remoteError(err, "")
+	}
+	remote, _, _ := strings.Cut(line, "\t")
+	if remote == "" || remote == tip {
+		return nil
+	}
+	if _, err := runGit(ctx, worktree, nil, nil, "merge-base", "--is-ancestor", remote, tip); err != nil {
+		return cmp.Or(ctx.Err(), ErrRemoteAhead)
+	}
+	return nil
 }
 
 // RepositoryState is one checked repository of a session of several.
 type RepositoryState struct {
-	Capture       Capture
-	Published     bool
-	WIP           bool
-	DefaultBranch string
+	Capture   Capture
+	Published bool
+	// BranchPublished says origin has the branch of a Published checkout.
+	BranchPublished bool
+	WIP             bool
+	DefaultBranch   string
 }
 
 // InspectRepository checks that a move can carry a checkout, writing nothing to it or to origin.
@@ -66,9 +104,14 @@ func InspectRepository(ctx context.Context, worktree string, exclude []string) (
 		return RepositoryState{}, err
 	}
 	if c.Commit == "" {
-		if st.Published, err = onOriginBranch(ctx, worktree, c.Base); err != nil {
+		branches, err := originBranches(ctx, worktree)
+		if err != nil {
 			return RepositoryState{}, err
 		}
+		if st.Published, err = onOriginBranch(ctx, worktree, c.Base, branches); err != nil {
+			return RepositoryState{}, err
+		}
+		st.BranchPublished = branches[c.Branch] != ""
 	}
 	if st.Published {
 		subject, err := gitLine(ctx, worktree, "show", "-s", "--format=%s", c.Base)
@@ -93,11 +136,11 @@ func InspectRepository(ctx context.Context, worktree string, exclude []string) (
 	return st, CheckPushAccess(ctx, worktree, c)
 }
 
-// onOriginBranch asks origin, as a tracking ref outlives a branch origin deleted.
-func onOriginBranch(ctx context.Context, worktree, commit string) (bool, error) {
+// originBranches asks origin, as a tracking ref outlives a branch origin deleted.
+func originBranches(ctx context.Context, worktree string) (map[string]string, error) {
 	out, err := runGit(ctx, worktree, nil, nil, "ls-remote", "--heads", "origin")
 	if err != nil {
-		return false, remoteError(err, out)
+		return nil, remoteError(err, out)
 	}
 	advertised := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
@@ -105,7 +148,11 @@ func onOriginBranch(ctx context.Context, worktree, commit string) (bool, error) 
 			advertised[strings.TrimPrefix(ref, "refs/heads/")] = id
 		}
 	}
-	out, err = runGit(ctx, worktree, nil, nil, "for-each-ref", "--contains", commit, "--format=%(objectname) %(refname)", "refs/remotes/origin/")
+	return advertised, nil
+}
+
+func onOriginBranch(ctx context.Context, worktree, commit string, advertised map[string]string) (bool, error) {
+	out, err := runGit(ctx, worktree, nil, nil, "for-each-ref", "--contains", commit, "--format=%(objectname) %(refname)", "refs/remotes/origin/")
 	if err != nil {
 		return false, err
 	}
