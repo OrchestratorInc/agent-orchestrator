@@ -279,6 +279,7 @@ import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
 import { ElicitationDock, ElicitationHistory } from "./ElicitationDock";
 import { BotQuestion, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
+import { useBotCall } from "./BotWorkingBubble";
 import { ChatLoginBand, type ChatLoginBandProps } from "./ChatLoginBand";
 import { ImportedAgentBlocked, McpServerBanner, ReauthBanner, ThreadStateBanner, VersionSwitchChip } from "./ChatStatusBanners";
 import { HostAwayBanner } from "../HostOfflineStatus";
@@ -8306,6 +8307,7 @@ const TurnGroup = memo(function TurnGroup({
 		: undefined;
 	// The live row names a visible step while it runs; between steps it says Thinking.
 	const liveTask = liveStep ?? currentTask;
+	const botCall = useBotCall(group.items, bubbleReplies ? liveTask : undefined);
 	const renderRun = (run: TimelineRun) => {
 		if (run.kind === "subagents") {
 			if (hideSubagents) return null;
@@ -8491,6 +8493,7 @@ const TurnGroup = memo(function TurnGroup({
 				// writing, so both keep the timer alone.
 				task={liveTask ? liveTaskLabel(liveTask) : group.live && !group.blocked && !tailIsReply ? "Thinking" : undefined}
 				step={liveStep}
+				call={botCall}
 				stepStartedAt={stepStartedAt}
 				blocked={group.live && group.blocked}
 				compaction={liveCompaction}
