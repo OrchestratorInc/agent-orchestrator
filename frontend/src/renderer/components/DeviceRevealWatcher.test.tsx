@@ -39,15 +39,27 @@ function renderWatcher(onReveal: () => void, { terminated = false } = {}) {
 
 const leaseCalls = () => getMock.mock.calls.filter(([path]) => path === "/api/v1/sessions/{sessionId}/device").length;
 
-describe("DeviceRevealWatcher", () => {
-	afterEach(() => getMock.mockReset());
+// Frozen, the clock puts every read and session switch in the same millisecond.
+const clocks = [
+	{ clock: "running", freeze: false },
+	{ clock: "frozen", freeze: true },
+];
+const freezeClock = () => vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
 
-	it("reveals a device an agent opens while the session is on screen", async () => {
+describe("DeviceRevealWatcher", () => {
+	afterEach(() => {
+		getMock.mockReset();
+		vi.restoreAllMocks();
+	});
+
+	it.each(clocks)("reveals a device an agent opens while the session is on screen ($clock clock)", async ({ freeze }) => {
+		if (freeze) freezeClock();
 		const state = { supportOn: true, lease: null as unknown };
 		mockApi(state);
 		const onReveal = vi.fn();
 		const client = renderWatcher(onReveal);
-		await waitFor(() => expect(leaseCalls()).toBe(1));
+		// The first answer, not just the request: it is the baseline.
+		await waitFor(() => expect(client.getQueryState(["session-device", "ao-1"])?.dataUpdatedAt).toBeGreaterThan(0));
 
 		state.lease = lease;
 		await act(() => client.invalidateQueries({ queryKey: ["session-device", "ao-1"] }));
@@ -64,12 +76,23 @@ describe("DeviceRevealWatcher", () => {
 		expect(onReveal).not.toHaveBeenCalled();
 	});
 
-	it("asks for no lease while device support is off", async () => {
-		mockApi({ supportOn: false, lease });
+	it("asks whether device support is on without the device list, alongside the lease", async () => {
+		mockApi({ supportOn: true, lease: null });
 		renderWatcher(vi.fn());
-		await waitFor(() => expect(getMock).toHaveBeenCalledWith("/api/v1/devices"));
+		await waitFor(() => expect(leaseCalls()).toBe(1));
+		expect(getMock).toHaveBeenCalledWith("/api/v1/devices", { params: { query: { summary: true } } });
+	});
+
+	it("stops asking for the lease, and ignores it, while device support is off", async () => {
+		mockApi({ supportOn: false, lease });
+		const onReveal = vi.fn();
+		const client = renderWatcher(onReveal);
+		await waitFor(() => expect(client.getQueryState(["devices", "support"])?.status).toBe("success"));
 		await act(async () => {});
-		expect(leaseCalls()).toBe(0);
+		expect(leaseCalls()).toBeLessThanOrEqual(1);
+		await act(() => client.refetchQueries({ queryKey: ["session-device", "ao-1"] }));
+		expect(leaseCalls()).toBeLessThanOrEqual(1);
+		expect(onReveal).not.toHaveBeenCalled();
 	});
 
 	it("does not watch a terminated session", async () => {
@@ -79,7 +102,8 @@ describe("DeviceRevealWatcher", () => {
 		expect(getMock).not.toHaveBeenCalled();
 	});
 
-	it("does not reveal, on returning to a session, a device it acquired while away", async () => {
+	it.each(clocks)("does not reveal, on returning to a session, a device it acquired while away ($clock clock)", async ({ freeze }) => {
+		if (freeze) freezeClock();
 		const leases: Record<string, unknown> = { "ao-a": null, "ao-b": null };
 		getMock.mockImplementation(async (path: string, init?: { params?: { path?: { sessionId?: string } } }) =>
 			path === "/api/v1/devices"
@@ -109,5 +133,54 @@ describe("DeviceRevealWatcher", () => {
 		await waitFor(() => expect(leaseReads("ao-a")).toBe(2));
 		await act(async () => {});
 		expect(onReveal).not.toHaveBeenCalled();
+	});
+
+	it("reveals a device opened after returning to a session whose fresh answer ties the cached one", async () => {
+		freezeClock();
+		const leases: Record<string, unknown> = { "ao-a": null, "ao-b": null };
+		getMock.mockImplementation(async (path: string, init?: { params?: { path?: { sessionId?: string } } }) =>
+			path === "/api/v1/devices"
+				? { data: { enabled: true, state: "ready", platforms: [], devices: [], leases: [] } }
+				: { data: { lease: leases[init?.params?.path?.sessionId ?? ""] ?? null } },
+		);
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const onReveal = vi.fn();
+		const watcher = (sessionId: string) => (
+			<QueryClientProvider client={client}>
+				<DeviceRevealWatcher enabled onReveal={onReveal} sessionId={sessionId} terminated={false} uiSessionId={sessionId} />
+			</QueryClientProvider>
+		);
+		const answers = (sessionId: string) => client.getQueryState(["session-device", sessionId])?.dataUpdateCount ?? 0;
+		const view = render(watcher("ao-a"));
+		await waitFor(() => expect(answers("ao-a")).toBe(1));
+		view.rerender(watcher("ao-b"));
+		await waitFor(() => expect(answers("ao-b")).toBe(1));
+
+		// Back on A: its fresh "no device" answer lands in the cached one's millisecond.
+		view.rerender(watcher("ao-a"));
+		await waitFor(() => expect(answers("ao-a")).toBe(2));
+		await act(async () => {});
+		leases["ao-a"] = lease;
+		await act(() => client.invalidateQueries({ queryKey: ["session-device", "ao-a"] }));
+
+		await waitFor(() => expect(onReveal).toHaveBeenCalledTimes(1));
+	});
+
+	it("reveals a lease opened here at once, while a poll is still on its way", async () => {
+		mockApi({ supportOn: true, lease: null });
+		const onReveal = vi.fn();
+		const client = renderWatcher(onReveal);
+		await waitFor(() => expect(client.getQueryState(["session-device", "ao-1"])?.dataUpdateCount).toBe(1));
+		await act(async () => {});
+
+		getMock.mockImplementation((path: string) =>
+			path === "/api/v1/devices" ? Promise.resolve({ data: { enabled: true, state: "ready", platforms: [], devices: [], leases: [] } }) : new Promise(() => {}),
+		);
+		act(() => void client.refetchQueries({ queryKey: ["session-device", "ao-1"] }));
+		await waitFor(() => expect(client.getQueryState(["session-device", "ao-1"])?.fetchStatus).toBe("fetching"));
+		act(() => client.setQueryData(["session-device", "ao-1"], { lease, leases: [lease] }));
+
+		await waitFor(() => expect(onReveal).toHaveBeenCalledTimes(1));
+		expect(client.getQueryState(["session-device", "ao-1"])?.fetchStatus).toBe("fetching");
 	});
 });

@@ -1,5 +1,5 @@
 import { render, renderHook, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
@@ -24,6 +24,8 @@ import {
 	conversationConfigOptionsQueryKey,
 	conversationQueryKey,
 	conversationSkillsQueryKey,
+	isLocalConversationRefreshing,
+	refreshLocalConversationOnce,
 	refreshLocalConversationTail,
 	useConversation,
 	ProviderSwitchFailed,
@@ -218,6 +220,37 @@ describe("accepted conversation sends", () => {
 
 		act(() => result.current.acknowledgeLocalEcho("turn-local-echo"));
 		await waitFor(() => expect(result.current.localEchos).toEqual([]));
+	});
+
+	it("settles an accepted send when its conversation cache is dropped, keeping unaccepted ones", async () => {
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		});
+		const HookWrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+		);
+		const { result } = renderHook(() => useConversationCommands("ao-dropped"), { wrapper: HookWrapper });
+		const dropHistory = () => {
+			queryClient.setQueryData(conversationQueryKey("ao-dropped"), { pages: [toSnapshot({ ...WIRE, sessionId: "ao-dropped" } as never)], pageParams: [undefined] });
+			act(() => queryClient.removeQueries({ queryKey: conversationQueryKey("ao-dropped"), exact: true }));
+		};
+
+		postMock.mockResolvedValueOnce({ data: { turnId: "turn-dropped" }, error: undefined });
+		await act(async () => {
+			await result.current.send("sent before switching away");
+		});
+		await waitFor(() => expect(result.current.pendingAcceptedTurnId).toBe("turn-dropped"));
+		dropHistory();
+		await waitFor(() => expect(result.current.localEchos).toEqual([]));
+		expect(result.current.pendingAcceptedTurnId).toBeUndefined();
+
+		postMock.mockReturnValueOnce(new Promise(() => {}));
+		act(() => {
+			void result.current.send("still on the way");
+		});
+		await waitFor(() => expect(result.current.localEchos).toHaveLength(1));
+		dropHistory();
+		expect(result.current.localEchos).toMatchObject([{ text: "still on the way" }]);
 	});
 
 	it("does not queue a send to an idle agent because an older page saw its turn running", async () => {
@@ -1118,6 +1151,21 @@ describe("useConversation snapshot mapping", () => {
 		expect(snapshot.turns[0]?.usageLimit).toEqual(usageLimit);
 	});
 
+	// A message a provider switch released from a held queue sorts below its "Switched" row.
+	it("keeps the daemon's anchor for a turn a provider switch released", () => {
+		const snapshot = toSnapshot({
+			conversationId: "conv-1", sessionId: "ao-1", mode: "chat", controller: "ready", latestSequence: 7,
+			continueTurnId: "",
+			branchedFromEarlierMessage: false, hasMoreBefore: false, nativeForkAvailableAfterSequence: 0,
+			settings: {}, messages: [], activities: [],
+			turns: [
+				{ id: "held", requestedAt: "2026-10-14T16:00:00Z", state: "completed", anchorSequence: 6.5 },
+				{ id: "sent", requestedAt: "2026-10-14T16:01:00Z", state: "completed", anchorSequence: null },
+			],
+		});
+		expect(snapshot.turns.map((turn) => turn.anchorSequence)).toEqual([6.5, undefined]);
+	});
+
 	// Absent must stay absent: a client has to tell "the provider said nothing" from
 	// "the provider said everything is fine".
 	it("leaves the new fields undefined when the daemon omits them", async () => {
@@ -1474,6 +1522,103 @@ describe("conversation branching commands", () => {
 	});
 });
 
+describe("answering a request", () => {
+	const REQUEST = {
+		id: "request-1", turnId: "turn-1", sequence: 4, revision: 1, status: "pending", requestId: "acp:1",
+		summary: "rm -rf build", createdAt: "2026-08-03T00:00:00Z",
+	};
+
+	function renderPending(activityKind: "approval" | "user_input", older: object[] = []) {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const key = conversationQueryKey("ao-1");
+		const page = toSnapshot({ ...WIRE, latestSequence: 4, activities: [...older, { ...REQUEST, activityKind }] } as unknown as Parameters<typeof toSnapshot>[0]);
+		queryClient.setQueryData(key, { pages: [page], pageParams: [undefined] });
+		const reload = vi.spyOn(queryClient, "invalidateQueries").mockImplementation(() => new Promise<void>(() => {}));
+		const { result } = renderHook(() => useConversationCommands("ao-1"), {
+			wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+		const request = (id = "request-1") => queryClient.getQueryData<{ pages: ReturnType<typeof toSnapshot>[] }>(key)?.pages[0].items.find((item) => item.id === id);
+		return { result, reload, request, queryClient, key };
+	}
+
+	it("settles an accepted approval before the chat reloads", async () => {
+		postMock.mockResolvedValue({ error: undefined });
+		const { result, reload, request } = renderPending("approval");
+		expect(request()).toMatchObject({ status: "pending" });
+
+		act(() => result.current.resolve("acp:1", "allow-once"));
+
+		await waitFor(() => expect(request()).toMatchObject({ status: "resolved", detail: { decision: "allow-once" } }));
+		expect(reload).toHaveBeenCalled();
+	});
+
+	it("settles only the card that was answered when its request id repeats", async () => {
+		const answer = deferred<{ error: undefined }>();
+		postMock.mockReturnValue(answer.promise);
+		const { result, request, queryClient, key } = renderPending("approval", [{ ...REQUEST, id: "stale", sequence: 2, activityKind: "approval" }]);
+
+		act(() => result.current.resolve("acp:1", "allow-once"));
+		await waitFor(() => expect(postMock).toHaveBeenCalled());
+		const successor = { ...request()!, id: "successor", sequence: 6 };
+		queryClient.setQueryData<{ pages: ReturnType<typeof toSnapshot>[] }>(key, (current) => current && {
+			...current, pages: [{ ...current.pages[0], items: [...current.pages[0].items, successor] }],
+		});
+		await act(async () => answer.resolve({ error: undefined }));
+
+		await waitFor(() => expect(request()).toMatchObject({ status: "resolved" }));
+		expect(request("stale")).toMatchObject({ status: "pending" });
+		expect(request("successor")).toMatchObject({ status: "pending" });
+	});
+
+	it("drops the read of a reopened chat that started before the answer was accepted", async () => {
+		postMock.mockResolvedValue({ error: undefined });
+		const { result, request, queryClient } = renderPending("approval");
+		const read = deferred<{ data: unknown; error: undefined }>();
+		getMock.mockReturnValueOnce(read.promise);
+		refreshLocalConversationOnce(queryClient, "ao-1");
+
+		act(() => result.current.resolve("acp:1", "allow-once"));
+		await waitFor(() => expect(request()).toMatchObject({ status: "resolved" }));
+		await act(async () => read.resolve({ data: { ...WIRE, latestSequence: 4, activities: [{ ...REQUEST, activityKind: "approval" }] }, error: undefined }));
+
+		await waitFor(() => expect(isLocalConversationRefreshing(queryClient, "ao-1")).toBe(false));
+		expect(request()).toMatchObject({ status: "resolved" });
+	});
+
+	it("settles an accepted question before the chat reloads", async () => {
+		postMock.mockResolvedValue({ error: undefined });
+		const { result, request } = renderPending("user_input");
+
+		await act(() => result.current.resolveInput("acp:1", "accept", { choice: "A" }));
+
+		expect(request()).toMatchObject({ status: "resolved", inputResponse: { action: "accept", content: { choice: "A" } } });
+	});
+
+	it("reloads without an error when the request was already answered", async () => {
+		apiErrorCodeMock.mockReturnValue("CHAT_REQUEST_NOT_PENDING");
+		apiErrorMessageMock.mockReturnValue("this request has already been answered or is no longer waiting");
+		postMock.mockResolvedValue({ error: { code: "CHAT_REQUEST_NOT_PENDING" } });
+		const { result, reload } = renderPending("approval");
+
+		act(() => result.current.resolve("acp:1", "allow-once"));
+
+		await waitFor(() => expect(reload).toHaveBeenCalled());
+		expect(result.current.error).toBeUndefined();
+	});
+
+	it("keeps the request answerable and the chat loaded when the answer fails", async () => {
+		apiErrorMessageMock.mockReturnValue("the agent is not reachable");
+		postMock.mockResolvedValue({ error: { code: "INTERNAL" } });
+		const { result, reload, request } = renderPending("approval");
+
+		act(() => result.current.resolve("acp:1", "allow-once"));
+
+		await waitFor(() => expect(result.current.error).toBe("the agent is not reachable"));
+		expect(request()).toMatchObject({ status: "pending" });
+		expect(reload).not.toHaveBeenCalled();
+	});
+});
+
 describe("steering refusals", () => {
 	it("posts native image attachments with steer guidance", async () => {
 		postMock.mockResolvedValue({
@@ -1587,6 +1732,7 @@ describe("steering refusals", () => {
 		expect(outcome).toEqual({
 			status: "not-accepted",
 			reason: "The turn finished before this landed. Send it as a message instead.",
+			code: "CHAT_NO_ACTIVE_TURN",
 		});
 	});
 
@@ -1600,6 +1746,7 @@ describe("steering refusals", () => {
 		await expect(result.current.steer("wait for the switch", undefined, "transition-steer-1")).resolves.toEqual({
 			status: "not-accepted",
 			reason: "The session is switching interfaces. This guidance was not delivered; send it after the switch finishes.",
+			code: "CHAT_INTERFACE_TRANSITION",
 		});
 	});
 
@@ -1611,6 +1758,7 @@ describe("steering refusals", () => {
 		await expect(result.current.steer("narrow the search", undefined, "elsewhere-steer-1")).resolves.toEqual({
 			status: "not-accepted",
 			reason: "chat.draft.openElsewhere",
+			code: "CHAT_OPEN_ELSEWHERE",
 		});
 	});
 
@@ -1733,6 +1881,32 @@ describe("controller recovery", () => {
 		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/resume-agent", {
 			params: { path: { sessionId: "ao-1" } },
 		});
+	});
+
+	it("switches stale merged chat records to archived when resume reports termination", async () => {
+		const client = new QueryClient();
+		apiErrorCodeMock.mockImplementation((error: { code?: string } | undefined) => error?.code);
+		const session = { id: "ao-1", status: "merged", isTerminated: false };
+		const stale = [{ sessions: [session] }];
+		client.setQueryData(workspaceQueryKey, stale);
+		client.setQueryData(["session", session.id], session);
+		const pending = deferred<typeof session>();
+		const read = client.fetchQuery({ queryKey: ["session", session.id], queryFn: () => pending.promise, staleTime: 0 }).catch(() => undefined);
+		postMock.mockResolvedValueOnce({ error: { code: "SESSION_TERMINATED", message: "Session is terminated" }, response: { status: 409 } });
+		const { result } = renderHook(() => {
+			useQuery({ queryKey: workspaceQueryKey, queryFn: async () => stale, staleTime: Infinity });
+			return useConversationCommands(session.id);
+		}, {
+			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+		await act(async () => {
+			await expect(result.current.resumeAgent()).rejects.toMatchObject({ code: "SESSION_TERMINATED" });
+		});
+		pending.resolve(session);
+		await read;
+		const archived = { ...session, isTerminated: true };
+		expect(client.getQueryData(workspaceQueryKey)).toEqual([{ sessions: [archived] }]);
+		expect(client.getQueryData(["session", session.id])).toEqual(archived);
 	});
 
 	it("restores a terminated session, which the daemon refuses to resume", async () => {
@@ -2246,7 +2420,7 @@ describe("toSnapshot", () => {
 		if (expectedAction) expect(item.inputResponse?.content).toEqual(content);
 	});
 
-	it("keeps the sender's clientMessageId on a user message so its echo can be matched", () => {
+	it("keeps the client ID and routing when a queued message replaces its echo", () => {
 		const snapshot = toSnapshot({
 			conversationId: "c1",
 			sessionId: "s1",
@@ -2254,7 +2428,7 @@ describe("toSnapshot", () => {
 			mode: "chat",
 			controller: "ready",
 			latestSequence: 1,
-			turns: [],
+			turns: [{ id: "t1", state: "queued", requestedAt: "2026-10-08T00:00:00Z", switchTo: "codex", resetContext: true }],
 			messages: [
 				{
 					kind: "message",
@@ -2276,6 +2450,7 @@ describe("toSnapshot", () => {
 
 		const message = snapshot.items.find((item) => item.kind === "message");
 		expect(message).toMatchObject({ id: "m1", clientMessageId: "client-1" });
+		expect(snapshot.turns[0]).toMatchObject({ id: "t1", switchTo: "codex", resetContext: true });
 	});
 });
 
@@ -2297,12 +2472,12 @@ it("loads a small initial page and keeps older history through refreshes and rev
 	});
 	const first = renderHook(() => useConversation("ao-1"), { wrapper: local });
 	await waitFor(() => expect(first.result.current.snapshot?.items).toHaveLength(2));
-	expect(getMock.mock.calls[0][1].params.query).toEqual({ limit: 30, beforeSequence: undefined });
+	expect(getMock.mock.calls[0][1].params.query).toEqual({ limit: 30, beforeSequence: undefined, outputLimit: 512 });
 	expect(first.result.current.hasOlder).toBe(true);
 
 	act(() => first.result.current.loadOlder());
 	await waitFor(() => expect(first.result.current.snapshot?.items.map((item) => item.id)).toEqual(["m1", "m2", "m31", "m32"]));
-	expect(getMock.mock.calls[1][1].params.query).toEqual({ limit: 200, beforeSequence: 31 });
+	expect(getMock.mock.calls[1][1].params.query).toEqual({ limit: 200, beforeSequence: 31, outputLimit: 512 });
 	expect(first.result.current.hasOlder).toBe(false);
 
 	latest = [message(31), message(32, "Updated answer", 2)];
@@ -3070,5 +3245,29 @@ describe("kept-alive chat mutations across Activity hide/show", () => {
 			expect(latest.commands?.sendPending).toBe(false);
 			expect(latest.commands?.busy).toBe(false);
 		});
+	});
+
+	it("preserves command callback and retryControl identities across streaming rerenders", () => {
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		});
+		const wrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+		);
+		const { result, rerender } = renderHook(
+			({ activeTurnId }) => useConversationCommands("ao-stable", undefined, false, true, activeTurnId),
+			{ initialProps: { activeTurnId: "turn-1" }, wrapper },
+		);
+		const first = result.current;
+		rerender({ activeTurnId: "turn-1" });
+		const second = result.current;
+
+		expect(second.compact).toBe(first.compact);
+		expect(second.chooseSettings).toBe(first.chooseSettings);
+		expect(second.interrupt).toBe(first.interrupt);
+		expect(second.resumeAgent).toBe(first.resumeAgent);
+		expect(second.rollback).toBe(first.rollback);
+		expect(second.retryControl).toBe(first.retryControl);
+		expect(second.localEchos).toBe(first.localEchos);
 	});
 });

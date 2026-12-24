@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // searchConversationMessagesSQL orders finished chat messages matching ?1
@@ -120,18 +121,20 @@ func ftsWords(text string) []string {
 	return strings.FieldsFunc(text, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
 }
 
+// searchConversationMessages uses the search pool, so slow searches cannot hold
+// every app reader.
 func (s *Store) searchConversationMessages(ctx context.Context, match, phrase string) ([]domain.ChatSearchHit, error) {
 	var matches int
-	if err := s.readDB.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM conversation_messages_fts WHERE conversation_messages_fts MATCH ? LIMIT ?)`, match, chatSearchRankLimit).Scan(&matches); err != nil {
-		return nil, fmt.Errorf("count conversation message matches: %w", err)
+	if err := s.searchReader().QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM conversation_messages_fts WHERE conversation_messages_fts MATCH ? LIMIT ?)`, match, chatSearchRankLimit).Scan(&matches); err != nil {
+		return nil, errors.Errorf("count conversation message matches: %w", err)
 	}
 	query, args := searchMessagesByRelevanceSQL, []any{match, chatSearchCandidates, phrase}
 	if matches == chatSearchRankLimit {
 		query, args = searchMessagesByRecencySQL, args[:2]
 	}
-	rows, err := s.readDB.QueryContext(ctx, query, args...)
+	rows, err := s.searchReader().QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("search conversation messages: %w", err)
+		return nil, errors.Errorf("search conversation messages: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var hits []domain.ChatSearchHit
@@ -140,7 +143,7 @@ func (s *Store) searchConversationMessages(ctx context.Context, match, phrase st
 	for rows.Next() && len(hits) < chatSearchResults {
 		var hit domain.ChatSearchHit
 		if err := rows.Scan(&hit.MessageID, &hit.Snippet, &hit.SessionID, &hit.ProjectID, &hit.ReviewID, &hit.Title); err != nil {
-			return nil, fmt.Errorf("scan conversation message hit: %w", err)
+			return nil, errors.Errorf("scan conversation message hit: %w", err)
 		}
 		key := [3]string{hit.SessionID, hit.ReviewID, hit.Snippet}
 		if !seen[key] {
@@ -149,7 +152,7 @@ func (s *Store) searchConversationMessages(ctx context.Context, match, phrase st
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("search conversation messages: %w", err)
+		return nil, errors.Errorf("search conversation messages: %w", err)
 	}
 	return hits, nil
 }

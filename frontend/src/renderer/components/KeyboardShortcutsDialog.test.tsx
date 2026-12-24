@@ -7,16 +7,11 @@ import { enMessages } from "../i18n/messages";
 import type { ReactNode } from "react";
 import { TooltipProvider } from "./ui/tooltip";
 import { useKeybindingsStore } from "../stores/keybindings-store";
+import { useUiStore } from "../stores/ui-store";
 
 function render(ui: ReactNode) {
 	return renderUi(<TooltipProvider>{ui}</TooltipProvider>);
 }
-
-const ctx = vi.hoisted(() => ({ commandPaletteEnabled: true }));
-
-vi.mock("../hooks/useCommandPaletteEnabled", () => ({
-	useCommandPaletteEnabled: () => ctx.commandPaletteEnabled,
-}));
 
 function row(label: string): HTMLElement {
 	return screen.getByText(label).closest("[cmdk-item]") as HTMLElement;
@@ -28,8 +23,8 @@ function search(value: string) {
 
 describe("KeyboardShortcutsDialog", () => {
 	beforeEach(() => {
-		ctx.commandPaletteEnabled = true;
 		useKeybindingsStore.setState({ overrides: {}, loaded: true });
+		useUiStore.setState({ chatSendKeyMode: "enter", chatFollowUpMode: "queue", dictation: true });
 	});
 
 	it("shows every shortcut grouped by purpose, with Windows/Linux keys", () => {
@@ -49,13 +44,20 @@ describe("KeyboardShortcutsDialog", () => {
 		render(<KeyboardShortcutsDialog open onOpenChange={vi.fn()} isMac />);
 
 		for (const { id } of APP_SHORTCUTS) {
-			// Dictation and split panes are listed only in Developer mode, which is off here.
-			if (id === "keyboard-shortcuts" || id === "dictate" || isSplitPaneShortcut(id)) continue;
+			// Split panes are listed only when they are enabled.
+			if (id === "keyboard-shortcuts" || isSplitPaneShortcut(id)) continue;
 			const label = enMessages[shortcutLabelKeys[id] as keyof typeof enMessages] as string;
 			expect(screen.getAllByText(label), `${id} (${label})`).toHaveLength(1);
 		}
 		expect(screen.getByText("Jump to session 1–9")).toBeInTheDocument();
-		expect(screen.queryByText("Dictate")).toBeNull();
+		expect(screen.getByText("Dictate")).toBeInTheDocument();
+	});
+
+	it("finds the numbered orchestrator shortcut in V2", () => {
+		render(<KeyboardShortcutsDialog open orchestratorV2 onOpenChange={vi.fn()} isMac />);
+		expect(screen.queryByText("Jump to session 1–9")).toBeNull();
+		search("orchestrator");
+		expect(within(row("Jump to orchestrator 1–9")).getByText("⌘1–9")).toBeInTheDocument();
 	});
 
 	it("draws keys as Cmd+K does, lists alternatives inline, and spells them out for screen readers", () => {
@@ -79,6 +81,13 @@ describe("KeyboardShortcutsDialog", () => {
 
 		render(<KeyboardShortcutsDialog open onOpenChange={vi.fn()} isMac={false} />);
 		expect(within(row("Steer running agent")).getByText("Ctrl+Enter")).toBeInTheDocument();
+	});
+
+	it("reflects steer-by-default shortcuts when chatFollowUpMode is steer", () => {
+		useUiStore.setState({ chatFollowUpMode: "steer" });
+		render(<KeyboardShortcutsDialog open onOpenChange={vi.fn()} isMac />);
+		expect(within(row("Steer running agent")).getByText("Enter", { selector: '[data-slot="command-shortcut"]' })).toBeInTheDocument();
+		expect(within(row("Queue message while running")).getByText("⌘Enter")).toBeInTheDocument();
 	});
 
 	it("searches by name, group and keys", () => {
@@ -115,15 +124,6 @@ describe("KeyboardShortcutsDialog", () => {
 
 		search("nothing matches this");
 		expect(screen.getByText("No matching commands.")).toBeInTheDocument();
-	});
-
-	it("hides the palette shortcuts when the feature is disabled", () => {
-		ctx.commandPaletteEnabled = false;
-		render(<KeyboardShortcutsDialog open onOpenChange={vi.fn()} isMac={false} />);
-
-		expect(screen.queryByText("Open command palette")).not.toBeInTheDocument();
-		expect(screen.queryByText("Quick open file")).not.toBeInTheDocument();
-		expect(screen.getByText("Go back")).toBeInTheDocument();
 	});
 
 	it("offers a direct path to customize shortcuts", () => {

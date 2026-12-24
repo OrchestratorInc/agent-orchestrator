@@ -2,10 +2,11 @@ package agentauth
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -128,6 +129,15 @@ func (s *Service) completeEndpointInput(ctx context.Context, agentID string, in 
 	}
 	if needModel && len(models) > 0 {
 		in.Model = models[0]
+	} else if needModel {
+		// An endpoint that lists nothing defaults to the first model the user
+		// added for it, skipping blanks as the saved list does.
+		for _, id := range in.Models {
+			if id = strings.TrimSpace(id); id != "" {
+				in.Model = id
+				break
+			}
+		}
 	}
 	return nil
 }
@@ -152,9 +162,22 @@ func (s *Service) requireEndpointTarget(agentID string) error {
 	return nil
 }
 
+// SetEndpointChanged registers a callback invoked after saving or clearing a custom endpoint.
+func (s *Service) SetEndpointChanged(changed func(agentID string)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onEndpointChanged = changed
+}
+
 func (s *Service) invalidateEndpointAuthentication(agentID string) {
 	if invalidator, ok := s.agents.(authenticationInvalidator); ok {
 		invalidator.InvalidateAgentAuthentication(agentID)
+	}
+	s.mu.Lock()
+	changed := s.onEndpointChanged
+	s.mu.Unlock()
+	if changed != nil {
+		changed(agentID)
 	}
 }
 

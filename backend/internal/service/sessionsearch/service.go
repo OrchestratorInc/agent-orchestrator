@@ -15,7 +15,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -24,6 +23,8 @@ import (
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -225,7 +226,7 @@ func (s *Service) Reindex(ctx context.Context) (int, error) {
 		s.mu.Unlock()
 	}()
 	if err := s.store.ResetSessionSearchIndex(ctx); err != nil {
-		return 0, fmt.Errorf("reset session search index: %w", err)
+		return 0, errors.Errorf("reset session search index: %w", err)
 	}
 	s.mu.Lock()
 	s.backfilledAt = time.Time{}
@@ -664,15 +665,15 @@ func (s *Service) indexChatWithStamp(ctx context.Context, conversation domain.Se
 	}
 	messages, err := s.store.SessionSearchVisibleMessages(ctx, conversation.ID)
 	if err != nil {
-		return 0, fmt.Errorf("read conversation messages: %w", err)
+		return 0, errors.Errorf("read conversation messages: %w", err)
 	}
 	activities, err := s.store.SessionSearchActivities(ctx, conversation.ID)
 	if err != nil {
-		return 0, fmt.Errorf("read conversation activities: %w", err)
+		return 0, errors.Errorf("read conversation activities: %w", err)
 	}
 	paths, err := s.store.SessionSearchTouchedPaths(ctx, conversation.ID)
 	if err != nil {
-		return 0, fmt.Errorf("read conversation paths: %w", err)
+		return 0, errors.Errorf("read conversation paths: %w", err)
 	}
 	fingerprint := chatFingerprint(conversation, messages, activities, paths)
 	if hadPrevious && previous.State == domain.SessionSearchSourceActive && previous.Fingerprint == fingerprint {

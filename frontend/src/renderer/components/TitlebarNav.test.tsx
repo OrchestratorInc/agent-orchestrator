@@ -1,4 +1,4 @@
-import { fireEvent, render as rtlRender, screen } from "@testing-library/react";
+import { fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
@@ -37,10 +37,12 @@ describe("TitlebarNav", () => {
 	it.each([false, true])("keeps the same header row with sidebar open=%s", (open) => {
 		useUiStore.setState({ isSidebarOpen: open });
 		const { container, rerender } = render(<TitlebarNav />);
-		const nav = container.querySelector('[data-slot="titlebar-nav"]');
+		const nav = screen.getByRole("navigation", { name: "Window navigation" });
+		expect(nav).toHaveAttribute("data-slot", "titlebar-nav");
+		if (open) expect(nav).toContainElement(container.querySelector("[data-brand-label]"));
 		expect(nav).toHaveClass("top-0", "h-traffic-light-clearance", "left-titlebar-cluster-left");
 		rerender(<TooltipProvider><TitlebarNav isFullScreen /></TooltipProvider>);
-		expect(nav).toHaveClass("top-0", "h-toolbar", "left-titlebar-cluster-left-fullscreen");
+		expect(nav).toHaveClass("top-0", "h-traffic-light-clearance", "left-titlebar-cluster-left-fullscreen");
 		// The brand and the history arrows trade places; the hidden one is inert and
 		// aria-hidden (it collapses to width 0 rather than unmounting).
 		const brand = container.querySelector('[data-slot="titlebar-brand"]');
@@ -48,6 +50,18 @@ describe("TitlebarNav", () => {
 		expect(brand?.hasAttribute("aria-hidden")).toBe(!open);
 		expect(history?.hasAttribute("aria-hidden")).toBe(open);
 		if (!open) expect(screen.getByRole("button", { name: "Go back" })).toBeDisabled();
+	});
+
+	it("keeps only the V2 toggle in the traffic-light row and restores history when collapsed", () => {
+		const { container } = render(<TitlebarNav sidebarV2 />);
+		const nav = screen.getByRole("navigation", { name: "Window navigation" });
+		expect(nav).toHaveClass("left-titlebar-cluster-left", "h-traffic-light-clearance");
+		expect(within(nav).getAllByRole("button")).toEqual([screen.getByRole("button", { name: "Collapse sidebar" })]);
+		expect(nav).not.toHaveTextContent("Orchestrator");
+
+		fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+		expect(container.querySelector('[data-slot="titlebar-brand"]')).toHaveAttribute("inert");
+		expect(screen.getByRole("button", { name: "Go back" })).toBeInTheDocument();
 	});
 
 	it("nudges the sidebar re-clamp when fullscreen or zoom moves the brand", () => {
@@ -63,6 +77,16 @@ describe("TitlebarNav", () => {
 		useUiStore.setState({ isSidebarOpen: false });
 		rerender(<TooltipProvider><TitlebarNav isFullScreen zoomFactor={1.25} /></TooltipProvider>);
 		expect(onResize).toHaveBeenCalledTimes(3);
+		// The change while closed is fitted once the sidebar opens again.
+		useUiStore.setState({ isSidebarOpen: true });
+		rerender(<TooltipProvider><TitlebarNav isFullScreen zoomFactor={1.25} /></TooltipProvider>);
+		expect(onResize).toHaveBeenCalledTimes(4);
+		// A plain toggle with nothing moved does not nudge.
+		useUiStore.setState({ isSidebarOpen: false });
+		rerender(<TooltipProvider><TitlebarNav isFullScreen zoomFactor={1.25} /></TooltipProvider>);
+		useUiStore.setState({ isSidebarOpen: true });
+		rerender(<TooltipProvider><TitlebarNav isFullScreen zoomFactor={1.25} /></TooltipProvider>);
+		expect(onResize).toHaveBeenCalledTimes(4);
 		window.removeEventListener("resize", onResize);
 	});
 

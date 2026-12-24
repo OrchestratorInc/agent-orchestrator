@@ -16,7 +16,7 @@ func TestPaidPlanSendsOutsideTheSampleAndTagsEveryEvent(t *testing.T) {
 	if InstallInErrorSample("ins_unsampled_0") {
 		t.Fatal("fixture install must be outside the sample")
 	}
-	if err := Init(Config{DSN: "https://public@example.com/1", InstallID: "ins_unsampled_0", Release: "2.0.0", Environment: "stable", Transport: transport}); err != nil {
+	if err := Init(Config{DSN: "https://public@example.com/1", InstallID: "ins_unsampled_0", Release: "2.0.0-edge.1", Environment: "development", Transport: transport}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -50,7 +50,7 @@ func TestPaidPlanSendsOutsideTheSampleAndTagsEveryEvent(t *testing.T) {
 	if !send {
 		t.Fatal("pro event was not admitted")
 	}
-	capture(sentry.LevelError, admitted, "", telemetrymeta.SafeRoute{}, telemetrymeta.FailureSite{}, false)
+	capture(sentry.LevelError, nil, admitted, "", telemetrymeta.SafeRoute{}, telemetrymeta.FailureSite{}, false)
 	event = <-transport.events
 	if event.Tags["plan"] != "pro" || event.Tags["sample_rate"] != fatalErrorRate {
 		t.Fatalf("snapshot tags = %+v", event.Tags)
@@ -62,7 +62,7 @@ func TestPaidPlanSendsOutsideTheSampleAndTagsEveryEvent(t *testing.T) {
 	}
 }
 
-func TestNightlySendsOutsideTheSampleAtFullRate(t *testing.T) {
+func TestNightlyAndStableSendOutsideTheSampleAtFullRate(t *testing.T) {
 	transport := &recordingTransport{events: make(chan *sentry.Event, 4)}
 	if InstallInErrorSample("ins_unsampled_0") {
 		t.Fatal("fixture install must be outside the sample")
@@ -87,16 +87,33 @@ func TestNightlySendsOutsideTheSampleAtFullRate(t *testing.T) {
 		t.Fatal("an unsampled nightly install sent nothing")
 	}
 
-	// Stable keeps the per-install sample.
+	// Stable and release candidates send every install too.
 	finishBackgroundCaptureTest(t)
 	if err := Init(Config{DSN: "https://public@example.com/1", InstallID: "ins_unsampled_0", Release: "0.15.9", Environment: "stable", Transport: transport}); err != nil {
+		t.Fatal(err)
+	}
+	SetPolicyCheck(func(context.Context) bool { return true })
+	SetPlan("free")
+	CaptureBackground(context.Background(), errors.New("boom"), "reaper", "reaper_tick", nil)
+	select {
+	case event := <-transport.events:
+		if event.Tags["sample_rate"] != fatalErrorRate || event.Tags["plan"] != "free" {
+			t.Fatalf("stable capture tags = %+v", event.Tags)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("an unsampled stable install sent nothing")
+	}
+
+	// Other builds keep the per-install sample.
+	finishBackgroundCaptureTest(t)
+	if err := Init(Config{DSN: "https://public@example.com/1", InstallID: "ins_unsampled_0", Release: "0.15.9-edge.1", Environment: "development", Transport: transport}); err != nil {
 		t.Fatal(err)
 	}
 	SetPolicyCheck(func(context.Context) bool { return true })
 	CaptureBackground(context.Background(), errors.New("boom"), "reaper", "reaper_tick", nil)
 	select {
 	case event := <-transport.events:
-		t.Fatalf("an unsampled stable install sent %+v", event.Tags)
+		t.Fatalf("an unsampled development install sent %+v", event.Tags)
 	case <-time.After(50 * time.Millisecond):
 	}
 }

@@ -3,8 +3,6 @@ package codewhale
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -16,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/providerenv"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -105,7 +104,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		return nil, false, nil
 	}
 	if !nativeSessionIDPattern.MatchString(nativeID) {
-		return nil, false, fmt.Errorf("codewhale: invalid native session id %q", nativeID)
+		return nil, false, errors.Errorf("codewhale: invalid native session id %q", nativeID)
 	}
 	cmd, err := p.baseCommand(ctx, cfg.Session.WorkspacePath, cfg.Config, cfg.Permissions)
 	if err != nil {
@@ -215,7 +214,7 @@ func (p *Plugin) codewhaleBinary(ctx context.Context) (string, error) {
 	if runtime.GOOS != "windows" {
 		binary, err = filepath.Abs(binary)
 		if err != nil {
-			return "", fmt.Errorf("codewhale: resolve binary path: %w", err)
+			return "", errors.Errorf("codewhale: resolve binary path: %w", err)
 		}
 	}
 	p.resolvedBinary = binary

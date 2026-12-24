@@ -2,8 +2,6 @@ package agentlaunch
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +10,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 const aoBinaryName = "ao"
@@ -65,17 +66,55 @@ func RedactError(err error, configured map[string]string) error {
 	if message == err.Error() {
 		return err
 	}
-	return redactedError{message: message, cause: err}
+	redacted := redactedError{message: message, cause: err}
+	var tooOld *ports.ChatAgentVersionError
+	if errors.As(err, &tooOld) {
+		redacted.agentVersion = &ports.ChatAgentVersionError{
+			Harness:       tooOld.Harness,
+			Product:       tooOld.Product,
+			Installed:     RedactValues(tooOld.Installed, configured),
+			Minimum:       tooOld.Minimum,
+			UpdateCommand: tooOld.UpdateCommand,
+		}
+	}
+	// A failure cause is a fixed name chosen by AO, never user text, so it is
+	// copied across for spawn telemetry. Only an error that had one gets the
+	// method: callers treat any FailureCause they find as real.
+	var adapter interface{ FailureCause() string }
+	if errors.As(err, &adapter) {
+		return redactedCausedError{redactedError: redacted, failureCause: adapter.FailureCause()}
+	}
+	return redacted
 }
 
+// redactedError deliberately has no Unwrap so the original cannot be reached.
+// agentVersion is a redacted copy, so an agent too old for Chat still maps to
+// its update-required response.
 type redactedError struct {
-	message string
-	cause   error
+	message      string
+	cause        error
+	agentVersion *ports.ChatAgentVersionError
 }
 
 func (e redactedError) Error() string { return e.message }
 
 func (e redactedError) Is(target error) bool { return errors.Is(e.cause, target) }
+
+func (e redactedError) As(target any) bool {
+	tooOld, ok := target.(**ports.ChatAgentVersionError)
+	if !ok || e.agentVersion == nil {
+		return false
+	}
+	*tooOld = e.agentVersion
+	return true
+}
+
+type redactedCausedError struct {
+	redactedError
+	failureCause string
+}
+
+func (e redactedCausedError) FailureCause() string { return e.failureCause }
 
 // PinnedPATH prepends an AO-only directory to the supplied
 // PATH. It rejects executables not named ao because their directory cannot
@@ -83,14 +122,14 @@ func (e redactedError) Is(target error) bool { return errors.Is(e.cause, target)
 func PinnedPATH(executable func() (string, error), getenv func(string) string, configured map[string]string, dataDir string) (string, error) {
 	exe, err := executable()
 	if err != nil {
-		return "", fmt.Errorf("resolve daemon executable: %w", err)
+		return "", errors.Errorf("resolve daemon executable: %w", err)
 	}
 	dir, err := pinDirectory(exe, dataDir)
 	if err != nil {
 		return "", err
 	}
 	if dir == "" {
-		return "", fmt.Errorf("daemon executable %s is not named %q", exe, aoBinaryName)
+		return "", errors.Errorf("daemon executable %s is not named %q", exe, aoBinaryName)
 	}
 	base := configuredPATH(configured, runtime.GOOS == "windows")
 	if base == "" {

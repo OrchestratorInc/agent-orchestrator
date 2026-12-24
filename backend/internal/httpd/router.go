@@ -5,7 +5,6 @@ package httpd
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -20,10 +19,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemonmeta"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/mcpserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
 )
@@ -66,7 +69,23 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	r.Use(caller.Middleware)
 	r.Use(requestLogger(log, deps.Telemetry))
 	r.Use(recoverTelemetry(log, deps.Telemetry))
-	r.Use(newAccessGate(deps.Access, r, deps.Sessions).middleware)
+	gate := newAccessGate(deps.Access, r, deps.Sessions)
+	api.access.Check = gate.check
+	api.conversations.Root = r
+	r.Use(gate.middleware)
+	guard := &workerGuard{routes: r, mode: deps.OrchestratorMode, loadMode: deps.LoadOrchestratorMode}
+	if deps.Sessions != nil {
+		guard.orchestratedWorker = orchestratedWorkerCheck(deps.Sessions)
+	}
+	r.Use(guard.middleware)
+	v2Guard := &v2OrchestratorGuard{routes: r, mode: deps.LoadOrchestratorMode}
+	if v2Guard.mode == nil && deps.OrchestratorMode != nil {
+		v2Guard.mode = func(ctx context.Context) (domain.OrchestratorMode, error) { return deps.OrchestratorMode(ctx), nil }
+	}
+	if deps.Sessions != nil {
+		v2Guard.orchestrator = orchestratorSessionCheck(deps.Sessions)
+	}
+	r.Use(v2Guard.middleware)
 	// Account-management and computer-use routes retain their exact
 	// renderer-only boundary, even for authenticated LAN callers, and so do
 	// mobile controls. Check before CORS can answer a preflight.
@@ -85,7 +104,8 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	mountHealth(r, cfg, control.IPv6Loopback)
 	mountTerminalMux(r, termMgr, log, cfg.AllowedOrigins)
 	mountControl(r, control)
-	mountTelemetry(r, cfg, deps.Telemetry)
+	mountTelemetry(r, cfg, deps.Telemetry, deps.SessionStateCounts)
+	mountSessionStates(r, deps.SessionStateCounts, deps.SessionStatesQuit, deps.LoadOrchestratorMode)
 	mountUsageFlush(r, deps.UsageFlush)
 	mountTelemetryIdentity(r, deps.TelemetryIdentity)
 	mountMobile(r, deps.Mobile)
@@ -109,6 +129,54 @@ func mountUsageFlush(r chi.Router, flush func(context.Context)) {
 			return
 		}
 		flush(req.Context())
+		w.WriteHeader(http.StatusNoContent)
+	})
+}
+
+// mountSessionStates serves the desktop main process (loopback, no Origin):
+// the live-session status counts for the ao.app.active heartbeat, and the
+// quit call that sends ao.sessions.state_snapshot and the open
+// ao.sessions.state_rollup. Counts and mode only: no session IDs or names.
+func mountSessionStates(r chi.Router, counts func(context.Context) map[string]any, quit func(context.Context, string, bool), loadMode func(context.Context) (domain.OrchestratorMode, error)) {
+	forbidden := func(w http.ResponseWriter) {
+		envelope.WriteJSON(w, http.StatusForbidden, map[string]any{"status": "forbidden", "service": daemonmeta.ServiceName})
+	}
+	r.Get("/internal/telemetry/session-states", func(w http.ResponseWriter, req *http.Request) {
+		if !localControlRequest(req) {
+			forbidden(w)
+			return
+		}
+		out := map[string]any{}
+		if counts != nil {
+			if c := counts(req.Context()); c != nil {
+				out = c
+			}
+		}
+		if loadMode != nil {
+			if mode, err := loadMode(req.Context()); err == nil {
+				out["orchestrator_mode"] = mode
+			}
+		}
+		envelope.WriteJSON(w, http.StatusOK, out)
+	})
+	r.Post("/internal/telemetry/session-states/quit", func(w http.ResponseWriter, req *http.Request) {
+		if !localControlRequest(req) {
+			forbidden(w)
+			return
+		}
+		var in struct {
+			Method string `json:"method"`
+			// Result is the desktop's quit result: "hidden_to_tray" is a close
+			// to the menu bar; anything else (or none) is a quit.
+			Result string `json:"result"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1024)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid quit telemetry request", nil)
+			return
+		}
+		if quit != nil {
+			quit(req.Context(), in.Method, in.Result == "hidden_to_tray")
+		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 }
@@ -215,6 +283,7 @@ func mountMobile(r chi.Router, c *controllers.MobileController) {
 	r.Post("/api/v1/mobile/pairing-code", c.NewPairingCode)
 	r.Post("/api/v1/mobile/require-device-credentials", c.RequireDeviceCredentials)
 	r.Post("/api/v1/mobile/browser-control", c.BrowserRemoteAccess)
+	r.Post("/api/v1/mobile/tailscale", c.Tailscale)
 }
 
 // mountMobileDevices registers the desktop-only mobile device roster. These sit
@@ -249,7 +318,12 @@ type cliUsageErrorRequest struct {
 	Error       string `json:"error"`
 }
 
-func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink) {
+type mcpToolCalledRequest struct {
+	Tool    string `json:"tool"`
+	Outcome string `json:"outcome"`
+}
+
+func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink, sessionCounts func(context.Context) map[string]any) {
 	if sink == nil {
 		return
 	}
@@ -282,8 +356,13 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink) {
 			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "COMMAND_PATH_REQUIRED", "commandPath is required", nil)
 			return
 		}
+		if !cfg.Telemetry.Events {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
 		commandPath := telemetrymeta.NormalizeCommandPath(body.CommandPath)
-		actorType := telemetrymeta.CLIActorType(body.ActorType, commandPath)
+		callerKind, actorType := telemetryCaller(req.Context(), body.ActorType)
+		actorType = telemetrymeta.CLIActorType(actorType, commandPath)
 		if actorType == "system" {
 			w.WriteHeader(http.StatusAccepted)
 			return
@@ -293,7 +372,7 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink) {
 			return
 		}
 
-		if now := time.Now(); cliTelemetry.reserveInvoked(now, actorType, commandPath) {
+		if now := time.Now(); cliTelemetry.reserveInvoked(now, actorType+"/"+callerKind, commandPath) {
 			sink.Emit(req.Context(), ports.TelemetryEvent{
 				Name:       "ao.cli.invoked",
 				Source:     "cli",
@@ -304,23 +383,30 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink) {
 					"command":      body.Command,
 					"command_path": commandPath,
 					"actor_type":   actorType,
+					"caller":       callerKind,
 				},
 			})
 		}
 		if actorType == "user" {
 			if now := time.Now(); cliTelemetry.reserveActive(now) {
+				payload := map[string]any{
+					"channel":      "cli",
+					"command":      body.Command,
+					"command_path": commandPath,
+					"actor_type":   actorType,
+				}
+				if sessionCounts != nil {
+					for k, v := range sessionCounts(req.Context()) {
+						payload[k] = v
+					}
+				}
 				sink.Emit(req.Context(), ports.TelemetryEvent{
 					Name:       "ao.cli.active",
 					Source:     "cli",
 					OccurredAt: now.UTC(),
 					Level:      ports.TelemetryLevelInfo,
 					RequestID:  middleware.GetReqID(req.Context()),
-					Payload: map[string]any{
-						"channel":      "cli",
-						"command":      body.Command,
-						"command_path": commandPath,
-						"actor_type":   actorType,
-					},
+					Payload:    payload,
 				})
 			}
 		}
@@ -362,6 +448,52 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink) {
 				"fingerprint":  telemetrymeta.Fingerprint("cli", "command_parse", body.CommandPath, "usage"),
 			},
 		})
+		w.WriteHeader(http.StatusAccepted)
+	})
+	r.Post("/internal/telemetry/mcp-tool-called", func(w http.ResponseWriter, req *http.Request) {
+		if !localControlRequest(req) {
+			envelope.WriteJSON(w, http.StatusForbidden, map[string]any{
+				"status":  "forbidden",
+				"service": daemonmeta.ServiceName,
+			})
+			return
+		}
+
+		var body mcpToolCalledRequest
+		dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1024))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&body); err != nil {
+			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_JSON", "request body must be valid JSON", nil)
+			return
+		}
+		if body.Outcome != "ok" && body.Outcome != "error" {
+			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "OUTCOME_INVALID", "outcome must be ok or error", nil)
+			return
+		}
+		if !cfg.Telemetry.Events {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		tool := body.Tool
+		if !mcpserver.IsFixedTool(tool) && !computeruse.OfferedTool(tool) {
+			tool = "other"
+		}
+		callerKind, actorType := telemetryCaller(req.Context(), "user")
+		if now := time.Now(); cliTelemetry.reserveInvoked(now, actorType+"/"+callerKind, "mcp "+tool+" "+body.Outcome) {
+			sink.Emit(req.Context(), ports.TelemetryEvent{
+				Name:       "ao.mcp_tools.called",
+				Source:     "mcp",
+				OccurredAt: now.UTC(),
+				Level:      ports.TelemetryLevelInfo,
+				RequestID:  middleware.GetReqID(req.Context()),
+				Payload: map[string]any{
+					"tool":       tool,
+					"outcome":    body.Outcome,
+					"actor_type": actorType,
+					"caller":     callerKind,
+				},
+			})
+		}
 		w.WriteHeader(http.StatusAccepted)
 	})
 }
@@ -511,17 +643,7 @@ func daemonProbePayload(status string, cfg config.Config, ipv6Loopback bool) map
 // Wake policy can alter host power and remains desktop/loopback-only.
 func mountAwake(r chi.Router, c *controllers.AwakeController) {
 	r.Get("/api/v1/awake", c.Status)
-	r.Get("/api/v1/awake/observations", c.Observe)
 	r.Post("/api/v1/awake/sessions", c.Start)
-	r.Post("/api/v1/awake/sessions/{awakeId}/end", c.End)
-	r.Post("/api/v1/awake/sessions/{awakeId}/extend", c.Extend)
-	r.Put("/api/v1/awake/settings", c.Settings)
-	r.Put("/api/v1/awake/rules", c.Rules)
-	r.Post("/api/v1/awake/low-power/authorize", c.AuthorizeLowPower)
-	r.Post("/api/v1/awake/low-power/revoke", c.RevokeLowPower)
 	r.Post("/api/v1/awake/stop", c.Stop)
 	r.Post("/api/v1/awake/resume", c.Resume)
-	r.Post("/api/v1/awake/recover", c.Recover)
-	r.Delete("/api/v1/awake/history", c.ClearHistory)
-	r.Post("/api/v1/awake/downloads", c.Downloads)
 }

@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestProjectEnvMergeAndRedaction(t *testing.T) {
@@ -35,6 +37,33 @@ func TestProjectEnvMergeAndRedaction(t *testing.T) {
 	}
 	if !errors.Is(redacted, sentinel) {
 		t.Fatalf("redacted error = %v lost its sentinel", redacted)
+	}
+}
+
+func TestRedactErrorKeepsAgentUpdateDetails(t *testing.T) {
+	configured := map[string]string{"DEBUG": "1"}
+	tooOld := &ports.ChatAgentVersionError{Harness: "copilot", Product: "GitHub Copilot CLI", Installed: "1.0.80", Minimum: "1.0.93"}
+	redacted := RedactError(fmt.Errorf("spawn: %w: %w", ports.ErrChatDriverIncompatible, tooOld), configured)
+	var got *ports.ChatAgentVersionError
+	if !errors.As(redacted, &got) || got == tooOld || got.Harness != "copilot" {
+		t.Fatalf("redacted error %v = %+v, want a separate copy of the update details", redacted, got)
+	}
+	if got.Minimum != "1.0.93" || strings.Contains(got.Installed, "1") {
+		t.Fatalf("update details %+v, want the minimum kept and the installed version redacted", got)
+	}
+	var reached interface{ Unwrap() []error }
+	if errors.As(redacted, &reached) {
+		t.Fatal("redacted error exposes its original cause")
+	}
+}
+
+// Spawn telemetry treats any FailureCause it finds as real, so a redacted
+// error must not grow the method when the original never had one.
+func TestRedactErrorAddsNoFailureCauseWhenOriginalHadNone(t *testing.T) {
+	redacted := RedactError(errors.New("failed with long-secret"), map[string]string{"TOKEN": "long-secret"})
+	var adapter interface{ FailureCause() string }
+	if errors.As(redacted, &adapter) {
+		t.Fatalf("redacted error %v has FailureCause %q, want none", redacted, adapter.FailureCause())
 	}
 }
 

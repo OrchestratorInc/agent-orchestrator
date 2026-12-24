@@ -18,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/hostcall"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
@@ -52,6 +53,8 @@ type apiResponseError struct {
 
 var errDaemonUnavailable = errors.New("the Orchestrator daemon is unavailable")
 
+const startDaemonHint = "start it with `ao start`"
+
 // errDaemonNotRunning distinguishes a missing/stale run file from transport
 // failures so hooks can keep expected restart noise out of the agent's stderr.
 var errDaemonNotRunning = errors.New("the Orchestrator daemon is not running")
@@ -62,9 +65,11 @@ var errDaemonNotRunning = errors.New("the Orchestrator daemon is not running")
 type daemonUnavailableError struct {
 	message string
 	cause   error
+	hint    string
 }
 
-func (e daemonUnavailableError) Error() string { return e.message }
+func (e daemonUnavailableError) Error() string     { return e.message }
+func (e daemonUnavailableError) errorHint() string { return e.hint }
 
 func (e daemonUnavailableError) Unwrap() error { return e.cause }
 
@@ -83,6 +88,17 @@ func (b daemonResponseBody) Read(p []byte) (int, error) {
 	}
 	return n, err
 }
+
+var apiErrorHints = map[string]string{ // #nosec G101 -- daemon error codes, not credentials
+	"SESSION_NOT_FOUND":     "list session ids with `ao session ls`",
+	"PROJECT_NOT_FOUND":     "list project ids with `ao project ls`",
+	"AUTOMATION_NOT_FOUND":  "list automation ids with `ao automation ls`",
+	"GRANT_REFUSED":         "see what this caller may run with `ao whoami`",
+	"SERVICE_KEY_FORBIDDEN": "see what this caller may run with `ao whoami`",
+	"AGENT_TOKEN_INVALID":   "ask for a new AO_TOKEN, or unset it to act as yourself",
+}
+
+func (e apiResponseError) errorHint() string { return apiErrorHints[e.ErrorBody.Code] }
 
 func (e apiResponseError) Error() string {
 	if e.ErrorBody.Message == "" {
@@ -118,6 +134,71 @@ func (c *commandContext) getJSON(ctx context.Context, path string, out any) erro
 // connection-refused dump.
 func (c *commandContext) postJSON(ctx context.Context, path string, body, out any) error {
 	return c.doJSON(ctx, http.MethodPost, path, body, out)
+}
+
+// postStream streams body to POST /api/v1/<path> on the running daemon without
+// buffering it in memory and decodes a 2xx JSON response into out.
+func (c *commandContext) postStream(ctx context.Context, path string, body io.Reader, contentType string, out any) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	info, err := runfile.Read(cfg.RunFilePath)
+	if err != nil {
+		return err
+	}
+	if info == nil {
+		return daemonUnavailableError{message: "Orchestrator daemon is not running", cause: errDaemonNotRunning, hint: startDaemonHint}
+	}
+	if !c.daemonAlive(ctx, info) {
+		return daemonUnavailableError{message: fmt.Sprintf("Orchestrator daemon is not running (stale run-file at %s)", cfg.RunFilePath), cause: errDaemonNotRunning, hint: startDaemonHint}
+	}
+	fullPath := "/api/v1/" + strings.TrimPrefix(path, "/")
+	url := fmt.Sprintf("http://%s:%d%s", config.LoopbackHost, info.Port, fullPath)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body) // #nosec G704 -- daemon host is fixed loopback; path is an internal API route.
+	if err != nil {
+		return err
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	if err := identifyCaller(req); err != nil {
+		return err
+	}
+	if sideID := os.Getenv("AO_SIDE_CONVERSATION_ID"); sideID != "" {
+		req.Header.Set("X-AO-Side-Conversation", sideID)
+	}
+	client := *c.deps.HTTPClient
+	client.Timeout = 0
+	if base, ok := client.Transport.(*http.Transport); ok && base != nil {
+		tr := base.Clone()
+		tr.ResponseHeaderTimeout = 2 * time.Minute
+		client.Transport = tr
+	} else if client.Transport == nil {
+		if def, ok := http.DefaultTransport.(*http.Transport); ok && def != nil {
+			tr := def.Clone()
+			tr.ResponseHeaderTimeout = 2 * time.Minute
+			client.Transport = tr
+		}
+	}
+	resp, err := client.Do(req) // #nosec G704 -- request target is the fixed loopback daemon URL above.
+	if err != nil {
+		return daemonUnavailableError{message: fmt.Sprintf("call daemon: %v", err), cause: err}
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var e apiError
+		_ = json.NewDecoder(resp.Body).Decode(&e)
+		return apiResponseError{StatusCode: resp.StatusCode, ErrorBody: e}
+	}
+	if out == nil || resp.StatusCode == http.StatusNoContent {
+		_, _ = io.CopyN(io.Discard, resp.Body, maxDrainedBodyBytes)
+		return nil
+	}
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return fmt.Errorf("decode response: %w", err)
+	}
+	return nil
 }
 
 // postSetupJSON is postJSON for a call that runs the project's Setup (a spawn,
@@ -159,6 +240,89 @@ func (c *commandContext) doJSONPath(ctx context.Context, method, path string, bo
 	return c.doJSONPathWithHeaders(ctx, method, path, body, out, nil)
 }
 
+const accessCheckPath = "/api/v1/access/check"
+
+// accessCheckRequest and accessCheckResponse mirror the daemon's access check
+// DTOs. The CLI keeps its own copy so it need not import httpd.
+type accessCheckRequest struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
+	Body   any    `json:"body,omitempty"`
+}
+
+type accessCheckResponse struct {
+	Action string `json:"action"`
+	Level  string `json:"level"`
+	Grant  string `json:"grant"`
+	Target struct {
+		Session string `json:"session"`
+		Project string `json:"project"`
+	} `json:"target"`
+	Allowed bool   `json:"allowed"`
+	Message string `json:"message"`
+}
+
+// dryRunResult ends a --dry-run command at its first changing call.
+type dryRunResult struct {
+	allowed bool
+	message string
+}
+
+func (d dryRunResult) Error() string { return cmp.Or(d.message, "dry run") }
+
+func (c *commandContext) checkAccess(ctx context.Context, method, path string, body any, headers map[string]string) error {
+	if c.dry != nil {
+		return *c.dry
+	}
+	verdict, err := c.accessVerdict(ctx, method, path, body, headers)
+	if err != nil {
+		return err
+	}
+	return c.reportVerdict(method, path, verdict)
+}
+
+func (c *commandContext) accessVerdict(ctx context.Context, method, path string, body any, headers map[string]string) (accessCheckResponse, error) {
+	var verdict accessCheckResponse
+	err := c.doJSONPathWithHeaders(ctx, http.MethodPost, accessCheckPath, accessCheckRequest{Method: method, Path: path, Body: body}, &verdict, headers)
+	var responseErr apiResponseError
+	if errors.As(err, &responseErr) && responseErr.StatusCode == http.StatusNotFound && responseErr.ErrorBody.Code != "CHECK_ROUTE_NOT_FOUND" {
+		responseErr.ErrorBody.Message = "--dry-run needs a newer Orchestrator on the machine it checks; update it and run this again. Nothing was changed"
+		err = responseErr
+	}
+	return verdict, err
+}
+
+func (c *commandContext) reportVerdict(method, path string, verdict accessCheckResponse) error {
+	c.dry = &dryRunResult{allowed: verdict.Allowed, message: verdict.Message}
+	if c.json {
+		if err := writeJSON(c.deps.Out, verdict); err != nil {
+			return err
+		}
+		return *c.dry
+	}
+	what := cmp.Or(verdict.Action, method+" "+path)
+	if verdict.Target.Session != "" {
+		what += " on " + verdict.Target.Session
+	}
+	_, _ = fmt.Fprintf(c.deps.Out, "Would run %s\n", what)
+	if verdict.Target.Project != "" {
+		_, _ = fmt.Fprintf(c.deps.Out, "  project  %s\n", verdict.Target.Project)
+	}
+	if verdict.Level != "" {
+		_, _ = fmt.Fprintf(c.deps.Out, "  needs    %s\n", verdict.Level)
+	}
+	_, _ = fmt.Fprintf(c.deps.Out, "  you have %s\n", cmp.Or(verdict.Grant, "no limit"))
+	outcome, nothing := "Refused.", "Nothing was changed."
+	if verdict.Allowed {
+		outcome = "Allowed."
+	}
+	if verdict.Action == "session.send" || verdict.Action == "session.steer" {
+		nothing = "Nothing was sent."
+	}
+	_, _ = fmt.Fprintln(c.deps.Out, outcome, nothing)
+	return *c.dry
+}
+
 func (c *commandContext) doJSONPathWithHeaders(
 	ctx context.Context,
 	method, path string,
@@ -175,6 +339,9 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 	headers map[string]string,
 	timeout time.Duration,
 ) error {
+	if c.dryRun && method != http.MethodGet && path != accessCheckPath {
+		return c.checkAccess(ctx, method, path, body, headers)
+	}
 	var payload []byte
 	if body != nil {
 		var err error
@@ -183,7 +350,11 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 		}
 	}
 	send := c.sendToDaemon
-	if c.host != "" {
+	if c.local != nil {
+		send = c.local.send
+	} else if c.onCloud() {
+		send = c.sendToCloud
+	} else if c.host != "" {
 		send = c.sendToHost
 	}
 	resp, err := send(ctx, method, path, payload, headers, timeout)
@@ -264,10 +435,10 @@ func (c *commandContext) sendToDaemon(ctx context.Context, method, path string, 
 		return nil, err
 	}
 	if info == nil {
-		return nil, daemonUnavailableError{message: "Orchestrator daemon is not running — start it with `ao start`", cause: errDaemonNotRunning}
+		return nil, daemonUnavailableError{message: "Orchestrator daemon is not running", cause: errDaemonNotRunning, hint: startDaemonHint}
 	}
 	if !c.daemonAlive(ctx, info) {
-		return nil, daemonUnavailableError{message: fmt.Sprintf("Orchestrator daemon is not running (stale run-file at %s) — start it with `ao start`", cfg.RunFilePath), cause: errDaemonNotRunning}
+		return nil, daemonUnavailableError{message: fmt.Sprintf("Orchestrator daemon is not running (stale run-file at %s)", cfg.RunFilePath), cause: errDaemonNotRunning, hint: startDaemonHint}
 	}
 	url := fmt.Sprintf("http://%s:%d%s", config.LoopbackHost, info.Port, path)
 	req, err := newJSONRequest(ctx, method, url, payload, headers) // #nosec G704 -- daemon host is fixed loopback; path is an internal API route.
@@ -344,30 +515,20 @@ func (c *commandContext) callHost(ctx context.Context, host accountHost, method,
 	return resp, nil
 }
 
-func (c *commandContext) checkHostIdentity(ctx context.Context, client *http.Client, host accountHost, base string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/identity", http.NoBody)
-	if err != nil {
-		return err
-	}
-	resp, err := client.Do(req) // #nosec G704 -- the address is one the signed-in account lists for this machine.
-	if err != nil {
-		return daemonUnavailableError{message: fmt.Sprintf("reach %s: %v", host.Label, err), cause: errors.Join(errNotDelivered, err)}
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == 530 {
+func (c *commandContext) checkHostIdentity(ctx context.Context, client *http.Client, host accountHost, _ string) error {
+	err := hostcall.CheckIdentity(ctx, client, hostcall.Host(host))
+	var unreachable *hostcall.UnreachableError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &unreachable) && unreachable.Offline:
 		return daemonUnavailableError{message: host.Label + " is offline", cause: errNotDelivered}
-	}
-	var identity struct {
-		HostID     string `json:"hostId"`
-		APIVersion int    `json:"apiVersion"`
-	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, maxDrainedBodyBytes)).Decode(&identity) != nil || identity.HostID != host.HostID {
-		return fmt.Errorf("%s's address now reaches another machine; %w", host.Label, errNotDelivered)
-	}
-	if identity.APIVersion != 1 {
+	case unreachable != nil:
+		return daemonUnavailableError{message: fmt.Sprintf("reach %s: %v", host.Label, unreachable.Err), cause: errors.Join(errNotDelivered, unreachable.Err)}
+	case errors.Is(err, hostcall.ErrIncompatible):
 		return fmt.Errorf("%s runs an Orchestrator version this ao cannot talk to; update both to the same release", host.Label)
 	}
-	return nil
+	return fmt.Errorf("%s's address now reaches another machine; %w", host.Label, errNotDelivered)
 }
 
 var aoCommandHint = regexp.MustCompile("`ao [^`]+`")
@@ -375,6 +536,10 @@ var aoCommandHint = regexp.MustCompile("`ao [^`]+`")
 func (c *commandContext) onHost(hint string) string {
 	c.hostMu.Lock()
 	id := cmp.Or(c.hostID, c.host)
+	flags := " --host " + id
+	if c.onCloud() {
+		flags = c.hostFlags()
+	}
 	c.hostMu.Unlock()
 	if id == "" {
 		return hint
@@ -384,7 +549,7 @@ func (c *commandContext) onHost(hint string) string {
 		if name, _, _ := strings.Cut(strings.TrimPrefix(cmd, "`ao "), " "); !hostCommands[name] {
 			return cmd + "` on that machine"
 		}
-		return cmd + " --host " + id + "`"
+		return cmd + flags + "`"
 	})
 }
 
@@ -431,7 +596,7 @@ func (c *commandContext) resolveHost(ctx context.Context, refresh bool) (account
 	case len(named) == 1:
 		return accountHost{}, fmt.Errorf("%s has no address yet; run `ao remote` on it", named[0].Label)
 	}
-	return accountHost{}, fmt.Errorf("no machine named %q on your account; run `ao hosts`", c.host)
+	return accountHost{}, hintedError{fmt.Errorf("no machine named %q on your account", c.host), "list your machines with `ao hosts`"}
 }
 
 func newJSONRequest(ctx context.Context, method, target string, payload []byte, headers map[string]string) (*http.Request, error) {

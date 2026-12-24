@@ -137,6 +137,7 @@ La compatibilidad como worker, en Chat y como revisor varía según el agente; l
   <tr valign="middle">
     <td valign="middle" nowrap><picture><source media="(prefers-color-scheme: dark)" srcset="../frontend/src/renderer/assets/agents/docker-agent-dark.svg" /><img src="../frontend/src/renderer/assets/agents/docker-agent-light.svg" alt="Docker Agent" width="24" height="24" align="middle" /></picture> &nbsp; <b>Docker Agent</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
+    <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
   </tr>
 </table>
 
@@ -155,7 +156,7 @@ Controla desde el teléfono los agentes que se ejecutan en tu escritorio. Instal
 
 ### Cloud Agents
 
-Ejecuta workers en espacios de trabajo alojados en lugar de en tu máquina. Elige **Clone to the cloud** y un repositorio de GitHub para empezar.
+Ejecuta workers en espacios de trabajo alojados en lugar de en tu máquina. Elige **New cloud project** y un repositorio de GitHub para empezar.
 
 - **Sigue funcionando.** Las tareas continúan con el portátil cerrado.
 - **Síguelo de cerca.** Abre el chat, los archivos y la terminal desde la aplicación de escritorio.

@@ -23,7 +23,15 @@
 // Replacing the dance with an EAS file environment variable removes the need for
 // this entry; until then, leave it out.
 //
-// The rule behind all four: never let a fingerprint input differ between machines
+// app.config.js loads the telemetry check only on production EAS builds, and SDK 58
+// hashes every file the config loads, so EAS and the publishing machine disagreed.
+//
+// The react-native-worklets patch changes only JS, so builds with and without it can
+// share a runtime. It is left out only while that holds: a patch that touches native
+// code is hashed again and moves the runtime. Never throw here: Expo swallows a config
+// error and drops every rule in this file.
+//
+// The rule behind all of these: never let a fingerprint input differ between machines
 // or between the build state and the publish state.
 //
 // package.json `scripts` are a fingerprint input too (packageJson:scripts), so a
@@ -33,6 +41,21 @@
 // (the `patches` source), and native dependencies are hashed through their
 // autolinked module directories. So skip the whole section. Setting sourceSkips replaces the
 // default (PackageJsonAndroidAndIosScriptsIfNotContainRun), which this covers.
+const fs = require("fs");
+const path = require("path");
+
+const jsOnlyPatch = "patches/react-native-worklets+0.13.0.patch";
+
+function changesOnlyJs(file) {
+	try {
+		const headers = fs.readFileSync(path.join(__dirname, file), "utf8").split("\n").filter((line) => line.startsWith("diff --git "));
+		const jsOnly = /^diff --git a\/\S+\.(ts|tsx|js) b\/\S+\.(ts|tsx|js)$/;
+		return headers.length > 0 && headers.every((line) => jsOnly.test(line));
+	} catch {
+		return false;
+	}
+}
+
 /** @type {import('@expo/fingerprint').Config} */
 module.exports = {
 	ignorePaths: [
@@ -40,6 +63,8 @@ module.exports = {
 		"node_modules/@react-native-masked-view/masked-view/android/src/main/AndroidManifest.xml",
 		"eas.json",
 		".gitignore",
+		"scripts/check-production-telemetry.cjs",
+		...(changesOnlyJs(jsOnlyPatch) ? [jsOnlyPatch] : []),
 	],
 	sourceSkips: ["PackageJsonScriptsAll"],
 };

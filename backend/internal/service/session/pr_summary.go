@@ -2,12 +2,12 @@ package session
 
 import (
 	"context"
-	"fmt"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 )
@@ -37,15 +37,12 @@ type PRReviewCommentLink = contract.PullRequestReviewCommentLink
 // PRMergeabilitySummary describes whether a PR can be merged and why.
 type PRMergeabilitySummary = contract.PullRequestMergeabilitySummary
 
-// PRConflictFile is one file involved in a PR merge conflict.
-type PRConflictFile = contract.PullRequestConflictFile
-
 // ListPRSummaries returns all PRs owned by a session with concise SCM details
 // assembled from persisted PR/check/review facts.
 func (s *Service) ListPRSummaries(ctx context.Context, id domain.SessionID) ([]PRSummary, error) {
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("get %s: %w", id, err)
+		return nil, errors.Errorf("get %s: %w", id, err)
 	}
 	if !ok {
 		return nil, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")

@@ -159,3 +159,15 @@ func TestScrubEventNamesServerFaultCodes(t *testing.T) {
 		t.Error("an unregistered code must not survive as a tag")
 	}
 }
+
+func TestScrubEventKeepsOnlyDaemonRequestIDTags(t *testing.T) {
+	keep := scrubEvent(&sentry.Event{Tags: map[string]string{"request_id": "AbCdEf1234-000042"}})
+	if keep.Tags["request_id"] != "AbCdEf1234-000042" {
+		t.Fatalf("request_id dropped: %v", keep.Tags)
+	}
+	for _, bad := range []string{"my-laptop/AbCdEf1234-000042", "short-1", "AbCdEf1234-000042?x"} {
+		if got := scrubEvent(&sentry.Event{Tags: map[string]string{"request_id": bad}}); got.Tags["request_id"] != "" {
+			t.Fatalf("request_id %q survived scrubbing", bad)
+		}
+	}
+}

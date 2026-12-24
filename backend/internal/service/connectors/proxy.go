@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -21,6 +20,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/oauth2"
 
@@ -58,21 +59,17 @@ type SessionConnector struct {
 	Enabled   bool
 	Calls     int
 	LastTool  string
+	// Origin is the scheme and host of a server URL connector.
+	Origin string
 }
 
 type sessionUse struct {
-	keys   []string
-	calls  map[string]int
-	last   map[string]string
-	issued time.Time
+	projectID string
+	keys      []string
+	calls     map[string]int
+	last      map[string]string
+	issued    time.Time
 }
-
-// SetAvailable turns connectors on or off. The desktop app sends its Developer mode here; the value is
-// kept in memory, so connectors are off after every daemon start until the desktop connects again.
-func (s *Service) SetAvailable(on bool) { s.available.Store(on) }
-
-// Available reports whether connectors are on (Developer mode).
-func (s *Service) Available() bool { return s.available.Load() }
 
 // SetSessionLookup sets how the proxy learns the project of a session and whether the session is open.
 func (s *Service) SetSessionLookup(lookup func(ctx context.Context, sessionID string) (projectID string, open bool)) {
@@ -83,9 +80,6 @@ func (s *Service) SetSessionLookup(lookup func(ctx context.Context, sessionID st
 
 // ForSession returns the tool servers a new or restored session gets, and records them for the session.
 func (s *Service) ForSession(ctx context.Context, in SessionInput) []ports.ChatMCPServerConfig {
-	if !s.Available() {
-		return nil
-	}
 	s.forgetClosed(ctx)
 	var native map[string]bool
 	if in.Native != nil && s.offers(in.ProjectID) {
@@ -111,10 +105,10 @@ func (s *Service) ForSession(ctx context.Context, in SessionInput) []ports.ChatM
 		use = &sessionUse{calls: map[string]int{}, last: map[string]string{}}
 		s.sessions[in.SessionID] = use
 	}
-	use.keys, use.issued = use.keys[:0], s.now()
+	use.keys, use.issued, use.projectID = use.keys[:0], s.now(), in.ProjectID
 	for i := range s.records {
 		rec := &s.records[i]
-		if !rec.Enabled || (rec.ProjectID != "" && rec.ProjectID != in.ProjectID) {
+		if !rec.Enabled || !rec.appliesTo(in.ProjectID) {
 			continue
 		}
 		if native[rec.Key] {
@@ -170,10 +164,19 @@ func (s *Service) SessionConnectors(_ context.Context, sessionID string) ([]Sess
 		rec := s.records[i]
 		out = append(out, SessionConnector{
 			Key: key, Name: rec.Name, Transport: rec.Transport, Auth: rec.Auth, Status: rec.Status, Enabled: rec.Enabled,
-			Calls: use.calls[key], LastTool: use.last[key],
+			Calls: use.calls[key], LastTool: use.last[key], Origin: urlOrigin(rec.URL),
 		})
 	}
 	return out, nil
+}
+
+// urlOrigin leaves out a URL's path and query, which can hold keys.
+func urlOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 // ServeProxy passes one request of a session to a connector's server and adds the connector's sign-in.
@@ -308,9 +311,17 @@ func (s *Service) admit(r *http.Request, sessionID, key string, transport Transp
 			return nil, "unknown session"
 		}
 	}
-	reachable := rec != nil && (lookup == nil || rec.ProjectID == "" || rec.ProjectID == projectID || (projectID == AnyProject && s.gave(sessionID, key)))
+	if lookup == nil || projectID == AnyProject || projectID == "" && s.starting(sessionID) {
+		s.mu.Lock()
+		if use := s.sessions[sessionID]; use != nil && !use.issued.IsZero() && slices.Contains(use.keys, key) {
+			projectID = use.projectID
+		} else {
+			projectID = AnyProject
+		}
+		s.mu.Unlock()
+	}
 	switch {
-	case rec == nil || rec.Transport != transport || !reachable:
+	case rec == nil || rec.Transport != transport || !rec.appliesTo(projectID):
 		return &record{}, "This session has no connector named " + key + "."
 	case !rec.Enabled:
 		return rec, rec.Name + " is turned off. Ask the user to open Settings, Connectors, and turn it on."
@@ -322,15 +333,21 @@ func (s *Service) offers(projectID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.load() == nil && slices.ContainsFunc(s.records, func(rec record) bool {
-		return rec.Enabled && (rec.ProjectID == "" || rec.ProjectID == projectID)
+		return rec.Enabled && rec.appliesTo(projectID)
 	})
 }
 
-func (s *Service) gave(sessionID, key string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	use := s.sessions[sessionID]
-	return use != nil && slices.Contains(use.keys, key)
+func (r *record) appliesTo(projectID string) bool {
+	switch {
+	case r.ProjectID != "":
+		return projectID == r.ProjectID
+	case len(r.ProjectIDs) > 0:
+		return slices.Contains(r.ProjectIDs, projectID)
+	case len(r.ExcludedProjectIDs) > 0:
+		return projectID != AnyProject && !slices.Contains(r.ExcludedProjectIDs, projectID)
+	default:
+		return true
+	}
 }
 
 func (s *Service) starting(sessionID string) bool {

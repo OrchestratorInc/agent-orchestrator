@@ -10,13 +10,15 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -40,6 +42,7 @@ const (
 	// CodeTurnHasRepository: a plain folder's older turn whose files include a
 	// git repository, which its snapshot never recorded.
 	CodeTurnHasRepository = "FORK_TURN_HAS_REPOSITORY"
+	CodeWalled            = "FORK_WALLED"
 )
 
 var refusalMessages = map[string]string{
@@ -56,6 +59,7 @@ var refusalMessages = map[string]string{
 	CodeOlderTurn:          "This agent can fork only from its latest turn.",
 	CodeWorkspaceUnmanaged: "This session's folder can't be copied.",
 	CodeTurnHasRepository:  "This turn's files include a git repository, so it can be forked only from its latest turn.",
+	CodeWalled:             "A session a Cloud agent started walled off can't be forked.",
 }
 
 // ErrDisabled means session forks are turned off for this service.
@@ -396,7 +400,7 @@ func (s *Service) ForkTurn(ctx context.Context, sourceID domain.SessionID, clien
 		account, err := s.deps.Accounts.SessionAccountID(ctx, plan.source.ID, plan.source.Harness)
 		if err != nil {
 			s.dropSeed(ctx, plan)
-			return domain.SessionRecord{}, fmt.Errorf("read source account: %w", err)
+			return domain.SessionRecord{}, errors.Errorf("read source account: %w", err)
 		}
 		cfg.AgentAccountID = account
 	}
@@ -453,7 +457,7 @@ func (s *Service) RetrySpawnFork(ctx context.Context, fork domain.SessionRecord)
 		return nil, err
 	}
 	if !found {
-		return nil, fmt.Errorf("session %s is not a fork", fork.ID)
+		return nil, errors.Errorf("session %s is not a fork", fork.ID)
 	}
 	plan, err := s.plan(ctx, lineage.SourceSessionID, lineage.SourceTurnID, true)
 	if errors.Is(err, ErrSessionNotFound) {
@@ -528,6 +532,9 @@ func (s *Service) plan(ctx context.Context, sourceID domain.SessionID, turnID st
 	if rec.IsTerminated {
 		return forkPlan{}, refuse(CodeSourceTerminated)
 	}
+	if box.Root(rec.Metadata.WorkspacePath) != "" {
+		return forkPlan{}, refuse(CodeWalled)
+	}
 	// A standalone agent, or a legacy Scratch project's session, works in a
 	// plain folder with no git repository.
 	plainFolder := rec.IsStandalone()
@@ -601,7 +608,7 @@ func (s *Service) plan(ctx context.Context, sourceID domain.SessionID, turnID st
 			return forkPlan{}, refuse(CodeTurnFilesMissing)
 		}
 		if err != nil {
-			return forkPlan{}, fmt.Errorf("read turn files: %w", err)
+			return forkPlan{}, errors.Errorf("read turn files: %w", err)
 		}
 		plan.seedRef, plan.keepSeed = agent.FilesSnapshotRef, true
 		return plan, nil
@@ -612,7 +619,7 @@ func (s *Service) plan(ctx context.Context, sourceID domain.SessionID, turnID st
 		return forkPlan{}, refuse(CodeNotGit)
 	}
 	if err != nil {
-		return forkPlan{}, fmt.Errorf("capture source files: %w", err)
+		return forkPlan{}, errors.Errorf("capture source files: %w", err)
 	}
 	if agent.Freeze != nil {
 		// What Freeze kept must match the files: a source that acted since
@@ -650,7 +657,7 @@ func (s *Service) captureFolder(ctx context.Context, plan forkPlan) (forkPlan, e
 			return forkPlan{}, refuse(CodeTurnHasRepository)
 		}
 		if err != nil {
-			return forkPlan{}, fmt.Errorf("read turn files: %w", err)
+			return forkPlan{}, errors.Errorf("read turn files: %w", err)
 		}
 		plan.seedDir = seed
 		return plan, nil
@@ -660,7 +667,7 @@ func (s *Service) captureFolder(ctx context.Context, plan forkPlan) (forkPlan, e
 	}
 	seed, err := s.deps.DirSeeds.Capture(ctx, plan.source.Metadata.WorkspacePath)
 	if err != nil {
-		return forkPlan{}, fmt.Errorf("capture source files: %w", err)
+		return forkPlan{}, errors.Errorf("capture source files: %w", err)
 	}
 	plan.seedDir = seed
 	if plan.agent.Freeze != nil {

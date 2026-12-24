@@ -8,29 +8,28 @@ const { request, storage, paste, frames } = vi.hoisted(() => ({
 	request: vi.fn(),
 	storage: { getItem: vi.fn(async (_key: string) => null as string | null), setItem: vi.fn(async (_key: string, _value: string) => {}), removeItem: vi.fn(async (_key: string) => {}) },
 	// The field row's mounted view, as the animated ref reports it on the UI thread.
-	frames: { node: null as unknown, measured: 0 },
+	frames: { node: null as unknown, measured: 0, unrendered: 0 },
 }));
+vi.mock("../experiments/store", () => ({ useExperiment: () => false }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
 vi.mock("react-native", () => ({
 	Platform: { OS: "ios" },
-	ActivityIndicator: "ActivityIndicator", Image: "Image", Keyboard: { dismiss: vi.fn() },
+	ActivityIndicator: "ActivityIndicator", Image: "Image", Keyboard: { dismiss: vi.fn(), addListener: () => ({ remove: () => {} }) },
 	PanResponder: { create: () => ({ panHandlers: {} }) }, Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text", TextInput: "TextInput", View: "View",
 	StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} },
 	useWindowDimensions: () => ({ fontScale: 1 }),
 }));
 vi.mock("react-native-reanimated", () => {
 	const spring = (): object => new Proxy({}, { get: () => () => spring() });
-	// An animated ref is a callback ref on the JS side and a getter on the UI thread.
+	// On the UI thread an animated ref holds the view in `.value`; calling it throws.
 	const fieldRow = Object.assign((...args: unknown[]) => {
 		if (args.length > 0) { frames.node = args[0] ?? null; return undefined; }
-		return frames.node;
+		throw new TypeError("fieldRow is not a function (it is undefined)");
 	}, { current: null });
-	// Reanimated 4.5.1's native measure(): only a -1 tag counts as "not rendered".
-	// On Fabric an unmounted ref reads null, which goes straight to _measure and throws.
-	const measure = (ref: () => unknown) => {
-		const node = ref();
-		if (node === -1) return null;
-		if (node === null || node === undefined) throw new Error("Value is null, expected an Object");
+	Object.defineProperty(fieldRow, "value", { get: () => frames.node });
+	// Native measure() warns and gives null for a view that isn't rendered.
+	const measure = (ref: { value: unknown }) => {
+		if (!ref.value) { frames.unrendered += 1; return null; }
 		frames.measured += 1;
 		return { x: 0, y: 12, width: 320, height: 44, pageX: 0, pageY: 0 };
 	};
@@ -44,7 +43,9 @@ vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Defs: "Defs", LinearGradient: "LinearGradient", Rect: "Rect", Stop: "Stop" }));
 vi.mock("../ui", () => ({ Button: "Button" }));
 vi.mock("react-native-keyboard-controller", () => ({ useReanimatedKeyboardAnimation: () => ({ progress: { value: 0 } }), useReanimatedFocusedInput: () => ({ input: { value: null } }), useKeyboardHandler: () => {} }));
-vi.mock("expo-router", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("expo-router", () => ({ useIsFocused: () => true }));
+// The full-screen editor opens over the window, outside what these tests draw.
+vi.mock("./ComposerEditor", () => ({ ComposerEditorHost: () => null }));
 vi.mock("expo-secure-store", () => ({}));
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: vi.fn() }));
@@ -58,13 +59,16 @@ vi.mock("../ThemeProvider", () => ({ useTheme: () => ({}), useThemedStyles: (fac
 vi.mock("../voice/MicKey", () => ({ MicKey: "MicKey" }));
 vi.mock("../voice/useVoiceInput", () => ({ useVoiceInput: () => ({}) }));
 vi.mock("./chatSheetRegistry", () => ({ chatSheetRoute: vi.fn() }));
-vi.mock("./ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmentMenu" }));
+vi.mock("./ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmentMenu", ComposerMenuAnchor: ({ children }: { children?: unknown }) => children }));
 vi.mock("../ImageViewer", () => ({ ImageViewer: "ImageViewer" }));
 vi.mock("./useImagePaste", () => ({ useImagePaste: (handler: typeof paste.handler) => { paste.handler = handler; return () => {}; } }));
 vi.mock("./composer-glass", () => ({ ComposerGlass: "ComposerGlass", composerGlassSupported: false }));
 vi.mock("./ChatTurnSettingsControl", () => ({ ChatTurnSettingsControl: "ChatTurnSettingsControl" }));
 vi.mock("./RequestCard", () => ({ RequestCard: "RequestCard" }));
+vi.mock("./ConnectorRequestCard", () => ({ ConnectorRequestCard: "ConnectorRequestCard" }));
 vi.mock("../effort-slider", () => ({ EffortSliderOverlay: "EffortSliderOverlay" }));
+vi.mock("../permission-picker", () => ({ PermissionPickerHost: "PermissionPickerHost", PermissionPickerButton: "PermissionPickerButton" }));
+vi.mock("../model-wheel", () => ({ ModelWheelHost: "ModelWheelHost" }));
 vi.mock("../pull-request-picker", () => ({ PullRequestPickerOverlay: "PullRequestPickerOverlay" }));
 vi.mock("./PRChip", () => ({ PRChipContent: "PRChipContent", prChipAccessibilityLabel: () => "Pull request" }));
 import { ChatComposer } from "./ChatComposer";
@@ -86,7 +90,7 @@ const props = () => ({
 // Host views get a stand-in instance, so a mounted field row reads as a node.
 const nodeMock = () => ({});
 let renderer: ReactTestRenderer | undefined;
-beforeEach(() => { frames.node = null; frames.measured = 0; });
+beforeEach(() => { frames.node = null; frames.measured = 0; frames.unrendered = 0; });
 afterEach(() => { if (renderer) act(() => renderer?.unmount()); renderer = undefined; vi.clearAllMocks(); });
 
 // Opening a chat that is waiting on an approval or a question put the card in the
@@ -96,6 +100,7 @@ it("opens with a pending request without measuring the field row it replaces", a
 	await act(async () => { renderer = create(<ChatComposer {...props()} request={approval} />, { createNodeMock: nodeMock }); });
 	expect(renderer?.root.findAllByType("RequestCard" as never)).toHaveLength(1);
 	expect(frames.measured).toBe(0);
+	expect(frames.unrendered).toBe(0);
 });
 
 it("still follows the field row while it is on screen", async () => {

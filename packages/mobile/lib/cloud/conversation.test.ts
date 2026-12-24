@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { requestDockModel } from "../chat/requestDockModel";
-import { groupConversationByTurn } from "../chat/timelineModel";
-import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, cloudTurnDiff, runningCloudTurnId } from "./conversation";
+import { turnSettingsRows, turnSettingTopic } from "../chat/turnSettingsModel";
+import { groupConversationByTurn, queuedConversationMessages } from "../chat/timelineModel";
+import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, cloudTurnDiff, promptAuthorName, runningCloudTurnId } from "./conversation";
+import { queuedMessageActions } from "./queuedMessages";
 import type { CloudClientEvent, CloudSession } from "./types";
 
 const session = (overrides: Partial<CloudSession> = {}): CloudSession => ({
@@ -51,6 +53,48 @@ describe("cloud conversation projection", () => {
 		const other = cloudConversationSnapshot(session(), [...started, event("chat.turn_aborted", { turnId: "t1", error: "The worker exited" })]);
 		expect(other.turns[0]).toMatchObject({ state: "failed", errorMessage: "The worker exited" });
 		expect(other.turns[0].usageLimit).toBeUndefined();
+	});
+
+	// A turn the control plane holds at its agent's usage limit offers Resume
+	// and auto-resume at the reset; after an account move, Resume only.
+	it("offers a turn held at its agent's usage limit, with the queue behind it waiting", () => {
+		sequence = 0;
+		const events = [
+			event("chat.user_message", { turnId: "t1", text: "Review it" }),
+			event("chat.turn_started", { turnId: "t1" }),
+			event("chat.turn_aborted", { turnId: "t1", error: "Usage limit exceeded", reason: "usage_limit", resetsAt: "2026-11-27T11:00:00Z" }),
+			event("chat.user_message", { turnId: "t2", text: "Then this" }),
+		];
+		const hold = { turnId: "t1", heldAt: "2026-11-27T07:00:05Z", resetsAt: "2026-11-27T11:00:00Z", autoResume: true };
+		const held = cloudConversationSnapshot(session({ agentUsageLimit: hold }), events);
+		expect(held.turns[0]).toMatchObject({ state: "failed", providerTurnId: "t1", usageLimit: { autoResume: true, resetsAt: "2026-11-27T11:00:00Z" } });
+		expect(held.turns[1].state).toBe("queued");
+		expect(held.controller.state).not.toBe("busy");
+		const moved = cloudConversationSnapshot(session({ agentUsageLimit: { ...hold, resetsAt: undefined, accountChanged: true } }), events);
+		expect(moved.turns[0].usageLimit).toEqual({ autoResume: false });
+	});
+
+	it("shows a page the control plane recorded only when it names a render of this session", () => {
+		sequence = 0;
+		const path = (org: string, id: string, render: string) => `/api/cloud/v1/orgs/${org}/sessions/${id}/renders/${render}`;
+		const row = (renderPath: string, renderId = "r1") => event("chat.activity", { turnId: "t1", activity: {
+			id: `render:${renderId}-${sequence + 1}`, kind: "system", status: "completed", summary: "Chart",
+			detail: { event: "render", render: { id: renderId, title: "Chart", height: 420, path: renderPath } },
+		} });
+		const snapshot = cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "t1", text: "Chart it" }),
+			event("chat.turn_started", { turnId: "t1" }),
+			row(path("o", "s1", "r1")),
+			// The sandbox writes its own rows: none naming another page is loaded.
+			row(path("o", "s2", "r1")),
+			row(path("o2", "s1", "r1")),
+			row(path("o", "s1", "r2")),
+			row("/api/v1/sessions/s1/renders/r1"),
+		]);
+		expect(snapshot.items.filter((item) => item.kind === "activity")).toEqual([expect.objectContaining({
+			activityKind: "system", status: "completed", summary: "Chart", turnId: "t1",
+			detail: { event: "render", render: { id: "r1", title: "Chart", height: 420, path: path("o", "s1", "r1") } },
+		})]);
 	});
 
 	it("keeps a message queued until a worker takes it, as the control plane records", () => {
@@ -177,12 +221,14 @@ describe("cloud conversation projection", () => {
 			event("chat.turn_steered", { turnId: "t1", text: "Use the staging DB", clientMessageId: "c1" }),
 			event("chat.turn_steered", { turnId: "t1", text: "Never mind", deleteRequested: true }),
 			event("chat.turn_steered", { turnId: "t1", text: "CI is red", origin: "automation", senderLabel: "Orchestrator" }),
+			event("chat.turn_steered", { turnId: "t1", text: "shot.png", displayText: "", attachments: [{ id: "f1", fileName: "shot.png", contentType: "image/png", size: 3 }] }),
 		]);
 		const steers = snapshot.items.flatMap((item) => item.kind === "activity" && item.detail?.event === "steer" ? [item.detail] : []);
 		expect(steers).toEqual([
 			{ event: "steer", text: "Use the staging DB", clientMessageId: "c1", origin: "human" },
 			{ event: "steer", text: "Never mind", clientMessageId: undefined, origin: "human", deliveredBeforeDelete: true },
 			{ event: "steer", text: "CI is red", clientMessageId: undefined, origin: "automation", senderDisplayName: "Orchestrator" },
+			{ event: "steer", text: "", attachedFiles: [{ id: "f1", name: "shot.png", mimeType: "image/png", size: 3 }], clientMessageId: undefined, origin: "human" },
 		]);
 	});
 
@@ -352,4 +398,97 @@ describe("the model a cloud session runs", () => {
 		expect(cloudSessionModel({ ...base, model: " " })).toBeUndefined();
 		expect(cloudSessionModel(base)).toBeUndefined();
 	});
+});
+
+describe("prompt authors in a shared session", () => {
+	it("names a prompt someone else sent, never the reader's own", () => {
+		expect(promptAuthorName({ authorUserId: "ann", authorName: " Ann " }, "me")).toBe("Ann");
+		expect(promptAuthorName({ authorUserId: "me", authorName: "Me" }, "me")).toBeUndefined();
+		expect(promptAuthorName({ authorUserId: "ann", authorName: "Ann" }, undefined)).toBeUndefined();
+		expect(promptAuthorName({ authorUserId: "ann", authorName: "" }, "me")).toBeUndefined();
+		expect(promptAuthorName({ text: "hi" }, "me")).toBeUndefined();
+	});
+
+	it("puts the name on the prompt's message", () => {
+		sequence = 0;
+		const events = [
+			event("chat.user_message", { turnId: "t1", text: "Theirs", authorUserId: "ann", authorName: "Ann" }),
+			event("chat.turn_completed", { turnId: "t1" }),
+			event("chat.user_message", { turnId: "t2", text: "Mine", authorUserId: "me", authorName: "Me" }),
+		];
+		const snapshot = cloudConversationSnapshot(session(), events, { viewerUserId: "me" });
+		const prompts = snapshot.items.flatMap((item) => item.kind === "message" && item.role === "user" ? [[item.text, item.authorName]] : []);
+		expect(prompts).toEqual([["Theirs", "Ann"], ["Mine", undefined]]);
+	});
+});
+
+describe("a cloud chat's Fast mode row", () => {
+	const models = [
+		{ id: "opus", displayName: "Opus", default: true, supportsFast: true },
+		{ id: "haiku", displayName: "Haiku", default: false },
+	];
+	const fastRows = (settings: { model?: string; fastMode?: boolean }) =>
+		turnSettingsRows(cloudConversationSnapshot(session(), [], { settings }), models, []).filter((row) => turnSettingTopic(row) === "fast");
+
+	it("shows one switch with the saved choice", () => {
+		expect(fastRows({ model: "opus", fastMode: true })).toEqual([expect.objectContaining({ kind: "boolean", enabled: true })]);
+		expect(fastRows({ model: "opus" })).toEqual([expect.objectContaining({ kind: "boolean", enabled: false })]);
+		expect(fastRows({ model: "haiku" })).toEqual([]);
+	});
+});
+
+describe("queued messages", () => {
+	const queued = () => {
+		sequence = 0;
+		return [
+			event("chat.user_message", { turnId: "run", text: "Long job" }),
+			event("chat.turn_started", { turnId: "run" }),
+			event("chat.user_message", { turnId: "later", text: "Use staging" }),
+		];
+	};
+	const steerRequest = { turnId: "run", queuedTurnId: "later", text: "Use staging" };
+
+	it("takes a message being steered out of the queue dock until the agent answers, and only so long", () => {
+		const base = queued();
+		const requested = event("chat.turn_steer_requested", steerRequest);
+		const asked = Date.parse(requested.createdAt);
+		const steering = cloudConversationSnapshot(session(), [...base, requested], { now: asked + 1_000 });
+		expect(steering.turns.find((turn) => turn.id === "later")).toMatchObject({ state: "queued", steering: true });
+		expect(queuedConversationMessages(steering)).toEqual([]);
+		expect(cloudConversationSnapshot(session(), [...base, requested], { now: asked + 90_000 }).turns.find((turn) => turn.id === "later")?.steering).toBeUndefined();
+		const failed = cloudConversationSnapshot(session(), [...base, requested, event("chat.turn_steer_failed", { ...steerRequest, error: "No" })], { now: asked + 1_000 });
+		expect(queuedConversationMessages(failed).map((entry) => entry.turnId)).toEqual(["later"]);
+	});
+
+	it("drops a message deleted or steered from the queue, keeping one stopped otherwise", () => {
+		for (const reason of ["deleted", "steered"]) {
+			const snapshot = cloudConversationSnapshot(session(), [...queued(), event("chat.turn_interrupted", { turnId: "later", reason })]);
+			expect(snapshot.turns.map((turn) => turn.id)).toEqual(["run"]);
+			expect(snapshot.items.some((item) => item.turnId === "later")).toBe(false);
+		}
+		const stopped = cloudConversationSnapshot(session(), [...queued(), event("chat.turn_interrupted", { turnId: "later" })]);
+		expect(stopped.turns.find((turn) => turn.id === "later")?.state).toBe("interrupted");
+	});
+
+	it("offers Steer and Delete where the session's organization lists them, to people who can write", () => {
+		const org = { id: "o", offering: { features: ["queued-steer", "queued-delete"] } } as Parameters<typeof queuedMessageActions>[0]["activeOrg"];
+		const input = { shared: false, orgId: "o", activeOrg: org, organizations: [], canWrite: true };
+		expect(queuedMessageActions(input)).toEqual({ steer: true, delete: true });
+		expect(queuedMessageActions({ ...input, activeOrg: { id: "o", offering: { features: ["queued-delete"] } } as typeof org })).toEqual({ steer: false, delete: true });
+		expect(queuedMessageActions({ ...input, activeOrg: { id: "other" } as typeof org, organizations: [org!] })).toEqual({ steer: true, delete: true });
+		expect(queuedMessageActions({ ...input, canWrite: false })).toEqual({ steer: false, delete: false });
+		expect(queuedMessageActions({ ...input, shared: true })).toEqual({ steer: false, delete: false });
+	});
+});
+
+it("shows the Cloud model fallback as a system notice, with plan and general wording", () => {
+	const notice = (payload: Record<string, unknown>) => cloudConversationSnapshot(session({ harness: "agy" }), [event("session.model_unavailable", payload)]);
+	const plan = notice({ model: "Gemini 4 Neon", usedModel: "Gemini 4 Hydrogen", harness: "agy", reason: "plan" });
+	expect(plan.items).toEqual([expect.objectContaining({ kind: "activity", activityKind: "system", status: "completed",
+		summary: "Gemini 4 Neon isn't on your Google plan. Running Gemini 4 Hydrogen instead.", detail: { event: "session.model_unavailable" } })]);
+	for (const payload of [{ model: "Gemini 4 Neon", reason: "plan" }, { model: "Gemini 4 Neon", usedModel: "Gemini 4 Hydrogen" }]) {
+		expect(notice(payload).items[0]).toMatchObject({ summary: "Gemini 4 Neon isn't available to your AGY account in the cloud, so this session uses the default model." });
+	}
+	expect(notice({ model: " ", usedModel: "Gemini 4 Hydrogen", reason: "plan" }).items).toEqual([]);
+	expect(cloudConversationSnapshot(session(), []).items).toEqual([]);
 });

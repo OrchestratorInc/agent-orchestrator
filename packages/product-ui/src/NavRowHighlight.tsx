@@ -17,7 +17,7 @@ export const NAV_ROW_HIGHLIGHT_HOST_CLASS =
  * - Always the host's full size. Hover/focus shows it at once: no grow, no
  *   fade, no transition, so the row answers the pointer instantly.
  * - Fine-pointer hover is gated in `styles.css` (`[data-nav-row-highlight-idle]`).
- *   Keyboard uses `:focus-visible` / `:has(:focus-visible)` there — NOT
+ *   Keyboard uses `:focus-visible` / `[data-focus-visible-within]` there — NOT
  *   `:focus-within` (mouse click focus would stick the pill on after toggle).
  * - Shared by Sidebar and HomePage recent rows; keep one implementation.
  *   `className` may only swap the fill (home uses the action-card surface).

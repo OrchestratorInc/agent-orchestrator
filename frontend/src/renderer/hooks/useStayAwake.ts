@@ -3,13 +3,14 @@ import { useIsMutating, useMutation, useMutationState, useQuery, useQueryClient 
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 import { mobileStatusQueryKey } from "../lib/mobile-status-key";
-import { awakeCapability, awakeQueryKey, type AwakeState, useAwake } from "./useAwake";
+import { awakeCapability, awakeQueryKey, type AwakeState, fetchAwakeState, useAwake } from "./useAwake";
 
 type MobileStatus = components["schemas"]["MobileStatusResponse"];
 // idleFallback: the sidebar asked for wake, not specifically closed-lid wake,
 // so a lid setup failure must still leave idle wake on.
 type Change = { on: boolean; lidClosed?: boolean; rememberMobile?: boolean; idleFallback?: boolean };
 const mutationKey = ["stay-awake-toggle"] as const;
+const outcomeKey = ["stay-awake-toggle", "outcome"] as const;
 
 /** The desktop and mobile controls share intent, pending state, and ownership. */
 export function useStayAwake(enabled = true) {
@@ -32,17 +33,29 @@ export function useStayAwake(enabled = true) {
 		retry: false,
 	});
 	const sessions = awake.state?.sessions?.filter((s) => !s.endedAt) ?? [];
-	const rules = awake.state?.paused ? [] : awake.state?.rules?.filter((r) => r.enabled && !r.suppressed) ?? [];
-	const desktopOn = sessions.length > 0 || rules.length > 0 || !!awake.state?.active;
-	const desktopLid = sessions.some((s) => s.lidClosed) || rules.some((r) => r.lidClosed) || !!awake.state?.lidActive;
+	const desktopOn = sessions.length > 0 || !!awake.state?.active;
+	const desktopLid = sessions.some((s) => s.lidClosed) || !!awake.state?.lidActive;
 	const pending = useMutationState<Change>({
 		filters: { mutationKey, status: "pending" },
 		select: (m) => m.state.variables as Change,
 	});
 	const intent = pending.at(-1);
+	// One outcome for every control: the newest settled toggle's failure shows in
+	// each Stay Awake switch (the footer menu, the rail's, Settings), not only in
+	// the one that was clicked. It is kept in its own cache entry, which every
+	// toggle overwrites as it settles, so a success clears it even after that
+	// mutation is gone from the mutation cache. A newer toggle in flight hides it.
+	const { data: lastError = null } = useQuery<string | null>({
+		queryKey: outcomeKey,
+		queryFn: () => null,
+		enabled: false,
+		initialData: null,
+		staleTime: Number.POSITIVE_INFINITY,
+		gcTime: Number.POSITIVE_INFINITY,
+	});
 	const busy = useIsMutating({ mutationKey }) > 0 || awake.busy;
-	// Requested ownership must stay clearable even when a rule is waiting or a
-	// safety stop has released the host assertion. Actual wake is separate.
+	// Requested ownership must stay clearable even when a safety stop has
+	// released the host assertion. Actual wake is separate.
 	const active = !!awake.state?.active || !!mobile.data?.keepAwake?.active;
 	const on = intent?.on ?? (desktopOn || !!mobile.data?.keepAwake?.enabled || active);
 	// Status also includes recovery/lid errors unrelated to an inactive request.
@@ -54,6 +67,9 @@ export function useStayAwake(enabled = true) {
 	const mutation = useMutation({
 		mutationKey,
 		scope: { id: "stay-awake-toggle" },
+		onSettled: (_data, error) => {
+			cache.setQueryData<string | null>(outcomeKey, error instanceof Error ? error.message : null);
+		},
 		mutationFn: async (change: Change) => {
 			// Serialize writes across controls and coalesce clicks made while a request
 			// is in flight. The newest pending intent is what the user sees.
@@ -62,8 +78,7 @@ export function useStayAwake(enabled = true) {
 			await cache.cancelQueries({ queryKey: mobileStatusQueryKey });
 			if (!isLatest()) return;
 			const current = currentState();
-			const currentLid = current?.sessions?.some((s) => !s.endedAt && s.lidClosed)
-				|| (!current?.paused && current?.rules?.some((r) => r.enabled && !r.suppressed && r.lidClosed)) || current?.lidActive;
+			const currentLid = current?.sessions?.some((s) => !s.endedAt && s.lidClosed) || current?.lidActive;
 			const updateMobile = async (on: boolean, lidClosed: boolean) => {
 				const { data, error } = await apiClient.POST("/api/v1/mobile/keep-awake", { body: { enabled: on, lidClosed } });
 				if (error) throw apiErrorException(error);
@@ -87,7 +102,7 @@ export function useStayAwake(enabled = true) {
 				}
 			};
 			const start = async () => {
-				let latest = await awake.actAsync({ kind: "start", request: { scope: "ao", sessionId: "", mode: "indefinite", lidClosed: false } });
+				let latest = await awake.actAsync({ kind: "start", request: { scope: "ao", mode: "indefinite", lidClosed: false } });
 				// A successful POST writes a lease; the native helper acknowledges it
 				// on its next two-second scan. Keep the shared intent pending until
 				// that acknowledgement instead of flashing an inactive warning.
@@ -97,7 +112,7 @@ export function useStayAwake(enabled = true) {
 					let timeout: number | undefined;
 					try {
 						const confirmed = await Promise.race([
-							cache.fetchQuery<AwakeState>({ queryKey: awakeQueryKey, staleTime: 0 }),
+							cache.fetchQuery<AwakeState>({ queryKey: awakeQueryKey, queryFn: fetchAwakeState, staleTime: 0 }),
 							new Promise<undefined>((resolve) => { timeout = window.setTimeout(resolve, Math.max(0, deadline - Date.now())); }),
 						]);
 						if (!confirmed) break;
@@ -119,14 +134,14 @@ export function useStayAwake(enabled = true) {
 					// A safety stop can happen after the last poll. Re-read the daemon's
 					// structured pause state rather than interpreting its error wording.
 					await cache.cancelQueries({ queryKey: awakeQueryKey });
-					const latest = await cache.fetchQuery<AwakeState>({ queryKey: awakeQueryKey, staleTime: 0 }).catch(() => undefined);
+					const latest = await cache.fetchQuery<AwakeState>({ queryKey: awakeQueryKey, queryFn: fetchAwakeState, staleTime: 0 }).catch(() => undefined);
 					if (!latest?.paused) throw e;
 					await awake.actAsync({ kind: "resume" });
 					await start();
 				}
 			};
 			if (!change.on) {
-				// Stop all scopes and pause automatic rules, including pre-upgrade owners.
+				// Stop all scopes, including pre-upgrade owners.
 				// Attempt both releases even if one backend fails.
 				const results = await Promise.allSettled([awake.actAsync({ kind: "stop" }), updateMobile(false, false)]);
 				for (const result of results) if (result.status === "rejected") throw result.reason;
@@ -170,7 +185,6 @@ export function useStayAwake(enabled = true) {
 			const current = currentState();
 			const mobileState = cache.getQueryData<MobileStatus>(mobileStatusQueryKey);
 			const requested = current?.sessions?.some((s) => !s.endedAt)
-				|| (!current?.paused && current?.rules?.some((r) => r.enabled && !r.suppressed))
 				|| current?.active || mobileState?.keepAwake?.enabled || mobileState?.keepAwake?.active;
 			const on = !(latestChange()?.on ?? requested);
 			// Sidebar and Settings are one switch: where closed-lid wake is
@@ -180,7 +194,7 @@ export function useStayAwake(enabled = true) {
 		set: (on: boolean, rememberMobile = false) => change({ on, rememberMobile }),
 		setLid: (lidClosed: boolean) => change({ on: true, lidClosed }),
 		busy,
-		error: mutation.error instanceof Error ? mutation.error.message : null,
+		error: intent ? null : lastError,
 		supported: awakeCapability(awake.state, "idle")?.available ?? false,
 		starting: intent?.on === true,
 		stopping: intent?.on === false,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity } from "../../types/conversation";
-import { actionDetailLines, describeConversationActivity, isFailedSpawn, isOrdinaryActivity, isSpawnFailure, mergeFailedSpawns, summarizeAOActions } from "./activity-action";
+import { actionDetailLines, describeConversationActivity, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isSpawnFailure, isStandaloneSessionRename, mergeFailedSpawns, summarizeAOActions } from "./activity-action";
+import { activityCommandStep } from "./activity-step";
 
 function activity(overrides: Partial<ConversationActivity>): ConversationActivity {
 	return {
@@ -113,6 +114,81 @@ describe("describeConversationActivity", () => {
 		expect(summary).toBe("Spawned 2 agents · Switched the agent");
 	});
 
+	it("omits Open session when an action targets the same session it was recorded on", () => {
+		const selfRename = describeConversationActivity(activity({
+			detail: {
+				action: "session.renamed",
+				sourceSessionId: "mer-1",
+				targetSessionId: "mer-1",
+				href: "ao://sessions/mer/mer-1",
+			},
+		}));
+		expect(selfRename?.href).toBeUndefined();
+		expect(selfRename?.linkLabelKey).toBeUndefined();
+
+		const otherRename = describeConversationActivity(activity({
+			detail: {
+				action: "session.renamed",
+				sourceSessionId: "parent",
+				targetSessionId: "mer-1",
+				href: "ao://sessions/mer/mer-1",
+			},
+		}));
+		expect(otherRename?.href).toBe("ao://sessions/mer/mer-1");
+		expect(otherRename?.linkLabelKey).toBe("chat.action.openSession");
+
+		// PR links on the same session stay intact.
+		const selfClaim = describeConversationActivity(activity({
+			detail: {
+				action: "pull_request.claimed",
+				sourceSessionId: "mer-1",
+				targetSessionId: "mer-1",
+				href: "https://github.com/acme/repo/pull/7",
+			},
+		}));
+		expect(selfClaim?.href).toBe("https://github.com/acme/repo/pull/7");
+		expect(selfClaim?.linkLabelKey).toBe("chat.action.openPullRequest");
+	});
+
+	it("identifies only legacy self-linked turn-less session.renamed actions as standalone human renames", () => {
+		expect(isStandaloneSessionRename(activity({
+			detail: {
+				action: "session.renamed",
+				sourceSessionId: "mer-1",
+				targetSessionId: "mer-1",
+				href: "ao://sessions/mer/mer-1",
+			},
+		}))).toBe(true);
+		// Turn-scoped renames stay visible.
+		expect(isStandaloneSessionRename(activity({
+			turnId: "turn-1",
+			detail: {
+				action: "session.renamed",
+				sourceSessionId: "mer-1",
+				targetSessionId: "mer-1",
+				href: "ao://sessions/mer/mer-1",
+			},
+		}))).toBe(false);
+		// New turn-less agent self-renames omit href and stay visible.
+		expect(isStandaloneSessionRename(activity({
+			detail: {
+				action: "session.renamed",
+				sourceSessionId: "mer-1",
+				targetSessionId: "mer-1",
+			},
+		}))).toBe(false);
+		// New turn-less parent renames target a different session and stay visible.
+		expect(isStandaloneSessionRename(activity({
+			detail: {
+				action: "session.renamed",
+				sourceSessionId: "parent",
+				targetSessionId: "mer-1",
+				href: "ao://sessions/mer/mer-1",
+			},
+		}))).toBe(false);
+		expect(isStandaloneSessionRename(activity({ detail: { action: "session.agent_switched" } }))).toBe(false);
+	});
+
 	it("batches AO actions with ordinary tool calls and keeps boundaries", () => {
 		expect(isOrdinaryActivity(activity({ detail: { action: "session.renamed" } }))).toBe(true);
 		expect(isOrdinaryActivity(activity({ activityKind: "command", detail: { command: "rg foo" } }))).toBe(true);
@@ -175,5 +251,70 @@ describe("mergeFailedSpawns", () => {
 		const succeeded = [spawnCall("c1", 1, "completed"), record("r1", 2, "completed")];
 		expect(mergeFailedSpawns(succeeded)).toBe(succeeded);
 		expect(mergeFailedSpawns([spawnCall("c1", 1, "completed"), record("r1", 2)]).map((each) => each.id)).toEqual(["c1", "r1"]);
+	});
+});
+
+describe("dropRepeatedTerminations", () => {
+	const kill = (command: string): ConversationActivity => activity({ id: "c1", activityKind: "command", summary: command, detail: { command, exitCode: 0 } });
+	const record = (target: string, status: ConversationActivity["status"] = "completed"): ConversationActivity => activity({
+		id: `r-${target}`, sequence: 2, status, summary: "Terminated an agent",
+		detail: { action: "session.terminated", operationId: `${target}:generation:0`, targetSessionId: target },
+	});
+
+	it("drops the record of a kill the turn's own call made", () => {
+		const items = [kill("ao session kill market-place-7 2>&1 | tail -2; sleep 5; ao session get standalone-2"), record("market-place-7")];
+		expect(dropRepeatedTerminations(items).map((each) => each.id)).toEqual(["c1"]);
+		expect(dropRepeatedTerminations([kill("bash -lc 'ao session kill s-1'"), record("s-1")]).map((each) => each.id)).toEqual(["c1"]);
+	});
+
+	it("keeps a failed record, one for another session, and one beside a mere mention", () => {
+		const failed = [kill("ao session kill s-1"), record("s-1", "failed")];
+		expect(dropRepeatedTerminations(failed)).toBe(failed);
+		const other = [kill("ao session kill s-1"), record("s-2")];
+		expect(dropRepeatedTerminations(other)).toBe(other);
+		const mention = [kill("grep -rn 'ao session kill s-1' docs/"), record("s-1")];
+		expect(dropRepeatedTerminations(mention)).toBe(mention);
+	});
+
+	it("keeps the record beside a kill call that failed, was cancelled or was recovered", () => {
+		for (const status of ["failed", "cancelled", "recovered"] as const) {
+			const items = [{ ...kill("ao session kill s-1 | grep never-matches"), status }, record("s-1")];
+			expect(dropRepeatedTerminations(items)).toBe(items);
+		}
+	});
+
+	it("keeps the record beside a help request or a function that never runs", () => {
+		const help = [kill("ao session kill s-1 --help"), record("s-1")];
+		expect(dropRepeatedTerminations(help)).toBe(help);
+		const unused = [kill("function cleanup() { ao session kill s-1; }; printf ready"), record("s-1")];
+		expect(dropRepeatedTerminations(unused)).toBe(unused);
+		// `/bin/echo` runs the program, not the `echo` function that kills.
+		const program = [kill("echo() { ao session kill s-1; }; /bin/echo ready"), record("s-1")];
+		expect(dropRepeatedTerminations(program)).toBe(program);
+		const called = [kill("cleanup() { echo bye; }; cleanup; ao session kill s-1"), record("s-1")];
+		expect(dropRepeatedTerminations(called).map((each) => each.id)).toEqual(["c1"]);
+	});
+
+	it("keeps the record when the call's row names another program, not the kill", () => {
+		for (const [command, label] of [
+			["cleanup() { ao session kill s-1; }; cleanup", "Ran cleanup"],
+			["function stop {\n  ao session kill s-1\n}\nstop", "Ran stop"],
+			["printf '' | ao session kill s-1", "Ran printf"],
+		] as const) {
+			const items = [kill(command), record("s-1")];
+			expect(dropRepeatedTerminations(items)).toBe(items);
+			const step = activityCommandStep(items[0]!);
+			expect(`${step.done} ${step.target}`).toBe(label);
+		}
+	});
+
+	it("reads the command as its row does, from the wrapped original", () => {
+		const wrapped = activity({ id: "c1", activityKind: "command", summary: "Stop the audit", detail: { rawCommand: "/bin/zsh -lc 'ao session kill s-1'", exitCode: 0 } });
+		expect(dropRepeatedTerminations([wrapped, record("s-1")]).map((each) => each.id)).toEqual(["c1"]);
+	});
+
+	it("matches a record against the call in another part of the same turn", () => {
+		const record1 = record("s-1");
+		expect(dropRepeatedTerminations([record1], [kill("ao session kill s-1"), record1])).toEqual([]);
 	});
 });

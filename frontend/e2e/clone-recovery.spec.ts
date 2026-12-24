@@ -13,7 +13,7 @@ const validation = {
 async function openClone(page: Page) {
 	await page.goto("/#/");
 	await page.getByRole("button", { name: "New project", exact: true }).first().click();
-	await page.getByRole("button", { name: "Clone a repo", exact: true }).click();
+	await page.getByRole("button", { name: "Import a repo", exact: true }).click();
 	await page.getByRole("textbox", { name: "Repository URL" }).fill("https://github.com/acme/example");
 	await page.getByRole("textbox", { name: "Clone into", exact: true }).fill("/clones");
 }
