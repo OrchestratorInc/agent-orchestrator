@@ -73,7 +73,8 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 	// Coder settings belong only to a project that runs on Coder: the provider
 	// stored on the project, else the org's default, and only while the org's
 	// offering includes coder. Any other project (and every B2C org) sees none.
-	const offering = useCloudOffering();
+	// The project's organization, which settings can open without it being the active one.
+	const offering = useCloudOffering(true, project.orgId);
 	const usesCoder = offering.hasCoder && projectSandboxProvider(project.config, offering) === CODER_PROVIDER;
 	const standalone = isStandaloneCloudProject(project);
 	const additionalRepos = projectAdditionalRepos(project.config);
