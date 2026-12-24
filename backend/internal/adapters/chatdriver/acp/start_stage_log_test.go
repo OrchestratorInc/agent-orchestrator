@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -234,4 +237,43 @@ func TestStartFailureRedactsPreparedCredentials(t *testing.T) {
 			}
 		})
 	}
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestForkResumeFailureRedactsPreparedCredentials(t *testing.T) {
+	const preparedKey = "fresh-key-123"
+	var logs lockedBuffer
+	agent := &fakeAgent{
+		forkID: "child", failLoadFrom: 1, failLoadErr: errors.New("provider rejected " + preparedKey + " with HTTP 401"),
+		capabilities: &acpsdk.AgentCapabilities{LoadSession: true, SessionCapabilities: acpsdk.SessionCapabilities{Fork: &acpsdk.SessionForkCapabilities{}}},
+	}
+	driver := forkTestDriver(agent)
+	driver.log = slog.New(slog.NewTextHandler(&logs, nil))
+	open := driver.openProcess
+	driver.openProcess = func(ctx context.Context, cfg LaunchConfig, prepare func(context.Context) (map[string]string, error)) (*process, error) {
+		cfg.secrets.add(map[string]string{"OPENAI_API_KEY": preparedKey})
+		return open(ctx, cfg, prepare)
+	}
+	if _, err := driver.ForkIntoHost(t.Context(), "owned:parent", "", ports.ChatStartConfig{WorkspacePath: t.TempDir()}); err == nil {
+		t.Fatal("fork succeeded")
+	}
+	line := startStageLine(t, logs.String(), "session_load")
+	assertLineHas(t, line, "level=WARN", "[REDACTED]", "HTTP 401")
+	assertLineLacks(t, line, preparedKey)
 }
