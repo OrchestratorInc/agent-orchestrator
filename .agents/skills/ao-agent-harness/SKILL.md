@@ -80,8 +80,9 @@ They make real provider calls and run the agent **without approval prompts or
 its sandbox**; the scratch project does not confine it. Ask the user before you
 add it. Without it the live checks are SKIP.
 
-Exit codes: `0` every check passed, `1` something failed, `3` nothing failed but
-some checks are BLOCKED or SKIP, so the integration is not proven yet.
+Exit codes: `0` every check passed, `1` something failed (a check, or cleaning
+up after the run), `3` nothing failed but some checks are BLOCKED or SKIP, so the
+integration is not proven yet.
 
 `scripts/audit.mjs` builds AO from the checkout and starts it on an isolated
 daemon, in a temporary folder that it deletes afterwards. Then it checks:
@@ -142,7 +143,8 @@ at each step, pass or fail:
 
 The screenshots and `ui-report.md` go in the run folder. At the end, and on
 Ctrl-C, it sets the default session interface back and ends the sessions it
-started. The report lists them, and anything it could not undo.
+started. The report is written either way. It lists those sessions and anything
+the audit could not undo, which also makes the exit code `1`.
 
 ## 6. Fix, then hand off
 

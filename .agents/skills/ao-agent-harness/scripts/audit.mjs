@@ -138,7 +138,7 @@ async function samePath(a, b) {
 
 // ------------------------------------------------------------------ AO API
 
-function api(baseURL, { cleanup = false } = {}) {
+function api({ baseURL, exited }, { cleanup = false } = {}) {
   const call = (method, path, body, timeoutMs) => {
     if (stopping && !cleanup) return never();
     const request = send(method, path, body, timeoutMs);
@@ -151,6 +151,8 @@ function api(baseURL, { cleanup = false } = {}) {
   const send = async (method, path, body, timeoutMs = 60_000) => {
     const started = Date.now();
     try {
+      // Once this daemon is gone, another one can be listening on its port.
+      if (exited()) throw new Error("the audit's daemon has exited");
       const response = await fetch(`${baseURL}/api/v1/${path}`, {
         method,
         headers: body === undefined ? undefined : { "content-type": "application/json" },
@@ -305,6 +307,7 @@ async function startDaemon({ repo, root, aoBinary, timeoutMs }) {
   child.stderr.on("data", keep);
   let exited = false;
   child.on("close", () => { exited = true; children.delete(child); });
+  child.on("error", (error) => { keep(error.message); exited = true; children.delete(child); });
   // Another daemon can take the port first, and this one then picks its own.
   // Only the run file this process wrote says where it listens.
   const ready = await waitUntil(async () => {
@@ -322,6 +325,7 @@ async function startDaemon({ repo, root, aoBinary, timeoutMs }) {
   }
   return {
     baseURL,
+    exited: () => exited,
     dataDir: env.AO_DATA_DIR,
     acpRuntime: env.AO_ACP_RUNTIME_DIR ?? null,
     logs: () => logs,
@@ -815,9 +819,9 @@ async function main() {
     if (daemon) {
       await Promise.race([Promise.allSettled([...pendingPosts]), sleep(20_000)]);
       await step("could not end every session", async () => {
-        const ao = api(daemon.baseURL, { cleanup: true });
+        const ao = api(daemon, { cleanup: true });
         const listed = await ao.get("sessions", 15_000);
-        if (!listed.ok) throw new Error(`the daemon did not list them (HTTP ${listed.status})`);
+        if (!listed.ok) throw new Error(`the daemon did not list them (${listed.error ?? `HTTP ${listed.status}`})`);
         const live = (listed.data?.sessions ?? []).filter((session) => !session.isTerminated);
         const ended = await Promise.all(live.map((session) => ao.post(`sessions/${encodeURIComponent(session.id)}/kill`, {}, 15_000)));
         const left = live.filter((_, index) => !ended[index].ok).map((session) => session.id);
@@ -840,7 +844,7 @@ async function main() {
   try {
     daemon = await startDaemon({ repo, root, aoBinary: options.ao, timeoutMs: 120_000 });
     report.acpRuntime = daemon.acpRuntime;
-    const ao = api(daemon.baseURL);
+    const ao = api(daemon);
     for (const agent of agents) {
       const contract = contracts[agent];
       const evidenceDir = join(out, "evidence", agent);
@@ -858,7 +862,7 @@ async function main() {
         const readiness = await ao.post("agents/readiness/ensure", { agentIds: [agent], purpose: "launch" });
         const snapshot = readiness.data?.agents?.find((item) => item?.id === agent);
         const registered = probe.ok && probe.data?.supported === true;
-        await run_.add("ao_registered", registered ? "PASS" : "FAIL", registered ? "AO knows this harness" : "this AO build does not know the harness: it is not registered", probe);
+        await run_.add("ao_registered", registered ? "PASS" : "FAIL", registered ? "AO knows this harness" : probe.error ? `AO did not answer: ${probe.error}` : "this AO build does not know the harness: it is not registered", probe);
         if (!registered) continue;
         const installed = snapshot?.installation?.state === "installed";
         await run_.add("ao_installed", installed ? "PASS" : "BLOCKED", installed ? "AO found the installed CLI" : snapshot?.installation?.reason || "AO did not find the CLI", readiness);
@@ -913,7 +917,7 @@ async function main() {
   const has = (...statuses) => serializable.agents.some((result) => result.checks.some((item) => statuses.includes(item.status)));
   const incomplete = has("BLOCKED", "SKIP");
   if (incomplete) log("Incomplete: some checks are BLOCKED or SKIP, so this run does not prove the integration");
-  process.exitCode = report.error || has("FAIL") ? 1 : incomplete ? 3 : 0;
+  process.exitCode = report.error || report.cleanup || has("FAIL") ? 1 : incomplete ? 3 : 0;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

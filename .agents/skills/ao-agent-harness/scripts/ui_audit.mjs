@@ -118,13 +118,49 @@ async function resetToHome(page, context) {
 async function daemonApi(page) {
   const port = await page.evaluate(async () => (await window.ao?.daemon?.getStatus?.())?.port);
   if (!port) throw new Error("the app did not report its daemon's port, so the audit could not undo its changes; nothing was changed");
-  return async (method, path, body) => {
+  const call = async (method, path, body) => {
     const response = await fetch(`http://127.0.0.1:${port}/api/v1/${path}`, {
       method, headers: body && { "content-type": "application/json" }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) throw new Error(`${method} ${path}: HTTP ${response.status}`);
     return response.json().catch(() => null);
   };
+  return { port: String(port), call };
+}
+
+// A change in the app that the audit must undo. Undo waits for it to finish,
+// and none starts once the run is stopping.
+async function change(context, action) {
+  if (context.stopping) await new Promise(() => {});
+  context.pending = action();
+  return context.pending;
+}
+
+// Submits the task and returns the ID of the session the app's daemon created
+// for it, "" when it confirmed none. The page can show another session if the
+// user opens one meanwhile, so its URL does not say which session is ours.
+async function submitTask(page, context, port, prompt) {
+  const created = page.waitForResponse((response) => {
+    const request = response.request();
+    const url = new URL(request.url());
+    if (request.method() !== "POST" || url.port !== port || !/^\/api\/v1\/(sessions|orchestrators\/delegate)$/.test(url.pathname)) return false;
+    try {
+      const body = request.postDataJSON();
+      return (body.brief ?? body.prompt)?.trim() === prompt.trim();
+    } catch { return false; }
+  }, { timeout: 60_000 }).catch(() => null);
+  context.submitted += 1;
+  await locate(page, SELECTORS.submit).first().click();
+  const response = await created;
+  if (!response) return "";
+  const data = await response.json().catch(() => null);
+  if (!response.ok()) {
+    context.submitted -= 1;
+    throw new Error(`AO did not start the task: ${data?.message ?? `HTTP ${response.status()}`}`);
+  }
+  const id = data?.workerId ?? data?.session?.id ?? "";
+  if (id) context.started.push(id);
+  return id;
 }
 
 // The local session the page shows, "" for none or one on another host.
@@ -207,7 +243,8 @@ async function openTab(detail, name) {
   await detail.page().waitForTimeout(500);
 }
 
-async function setInterface(page, label) {
+async function setInterface(page, daemon, mode) {
+  const label = mode === "chat" ? "Chat" : "Terminal";
   await locate(page, SELECTORS.settingsButton).first().click();
   await page.locator(SELECTORS.settingsDialog).waitFor({ timeout: 10_000 });
   await locate(page, SELECTORS.navSection("General")).first().click();
@@ -215,6 +252,11 @@ async function setInterface(page, label) {
   await control.click();
   const option = page.getByRole("menuitem", { name: label }).or(page.getByRole("option", { name: label })).or(page.getByRole("radio", { name: label }));
   await option.first().click();
+  const deadline = Date.now() + 10_000;
+  while ((await daemon.call("GET", "settings")).defaultSessionMode !== mode) {
+    if (Date.now() > deadline) throw new Error("AO did not save it within 10 s");
+    await page.waitForTimeout(200);
+  }
   await closeSettings(page);
 }
 
@@ -228,22 +270,31 @@ async function runAudit({ cdp, repo, harness, label = "", model = "", out, inter
   const page = browser.contexts().flatMap((context) => context.pages()).find((candidate) => !candidate.url().startsWith("devtools://"));
   if (!page) throw new Error("connected, but the AO window has no page");
   await page.setViewportSize?.({ width: 1440, height: 900 }).catch(() => {});
-  Object.assign(context, { page, out, results: [], dismissed: [], started: [], undone: [], submitted: 0 });
+  Object.assign(context, { page, out, results: [], dismissed: [], started: [], undone: [], undoFailed: false, submitted: 0 });
   const daemon = await daemonApi(page);
-  const previousMode = (await daemon("GET", "settings")).defaultSessionMode;
+  const previousMode = (await daemon.call("GET", "settings")).defaultSessionMode;
   let undoing;
   context.undo = () => (undoing ??= (async () => {
     const attempt = async (what, action) => {
-      try { await action(); context.undone.push(`${what}: done`); } catch (error) { context.undone.push(`${what}: FAILED (${error.message}); do it in the app`); }
+      try { context.undone.push(`${what}: ${(await action()) ?? "done"}`); } catch (error) {
+        context.undoFailed = true;
+        context.undone.push(`${what}: FAILED (${error.message}); do it in the app`);
+      }
       console.error(context.undone.at(-1));
     };
-    if (context.modeChanged) await attempt(`set the default session interface back to ${previousMode}`, () => daemon("PATCH", "settings/session-interface", { defaultSessionMode: previousMode }));
-    if (context.submitted > context.started.length) context.undone.push("a task was submitted but its session was not seen on this computer: check the app for one");
-    for (const id of context.started) await attempt(`end audit session ${id}`, () => daemon("POST", `sessions/${encodeURIComponent(id)}/kill`));
+    await Promise.resolve(context.pending).catch(() => {});
+    if (context.modeChanged) await attempt(`set the default session interface back to ${previousMode}`, async () => { await daemon.call("PATCH", "settings/session-interface", { defaultSessionMode: previousMode }); });
+    if (context.submitted > context.started.length) {
+      context.undoFailed = true;
+      context.undone.push("a task was submitted but AO did not confirm its session on this computer: check the app for one");
+    }
+    for (const id of context.started) await attempt(`end audit session ${id}`, async () => (await daemon.call("POST", `sessions/${encodeURIComponent(id)}/kill`))?.cleanupPending ? "ended, but AO is still cleaning up its files" : "done");
   })());
-  await resetToHome(page, context);
   let detail;
   let displayName = label;
+  let finishing;
+  context.finish = () => (finishing ??= finish(browser, context, { harness, displayName }));
+  await resetToHome(page, context);
 
   await checkpoint(context, "harness-listed", "Agents settings page lists the harness", async () => {
     const section = await openHarnessSettings(page, harness, label);
@@ -256,7 +307,7 @@ async function runAudit({ cdp, repo, harness, label = "", model = "", out, inter
     displayName ||= (await textOf(page.locator(SELECTORS.harnessName(harness)))) || harness;
     return { status: "PASS", reason: `listed as "${displayName}"; detail view opened` };
   });
-  if (!detail || !(await visible(detail, 500))) return finish(browser, context, { harness, displayName });
+  if (!detail || !(await visible(detail, 500))) return context.finish();
 
   await checkpoint(context, "install", "Install from the Account tab", async () => {
     await openTab(detail, "Account");
@@ -333,10 +384,8 @@ async function runAudit({ cdp, repo, harness, label = "", model = "", out, inter
 
   for (const mode of interfaces) {
     // Always set it: the default interface persists between runs.
-    if (context.stopping) await new Promise(() => {});
-    context.modeChanged = true;
     {
-      await setInterface(page, mode === "chat" ? "Chat" : "Terminal").catch((error) => console.error(`could not set the default interface to ${mode}: ${error.message.split("\n")[0]}`));
+      await change(context, () => { context.modeChanged = true; return setInterface(page, daemon, mode); }).catch((error) => console.error(`could not set the default interface to ${mode}: ${error.message.split("\n")[0]}`));
     }
     let picked = false;
     await checkpoint(context, `new-task-agent-${mode}`, `New Task lists the agent (${mode})`, async () => {
@@ -367,11 +416,11 @@ async function runAudit({ cdp, repo, harness, label = "", model = "", out, inter
       if (!picked) return { status: "NOT_RUN", reason: "the agent could not be picked in New Task" };
       await page.keyboard.press("Escape");
       await locate(page, SELECTORS.taskField).first().fill(prompt);
-      context.submitted += 1;
-      await locate(page, SELECTORS.submit).first().click();
+      const sessionId = await change(context, () => submitTask(page, context, daemon.port, prompt));
+      if (!sessionId) return { status: "BLOCKED", reason: "AO did not confirm a new session on this computer within 60 s, so nothing was checked" };
+      const opened = await page.waitForURL((url) => sessionInUrl(url.href) === sessionId, { timeout: 60_000 }).then(() => true, () => false);
+      if (!opened) return { status: "FAIL", reason: `the app did not open the new session ${sessionId} within 60 s` };
       await page.locator(SELECTORS.sessionDetail).first().waitFor({ timeout: 60_000 });
-      const sessionId = sessionInUrl(page.url());
-      if (sessionId) context.started.push(sessionId);
       // Some CLIs (Claude Code) take well over 30 s to paint their first frame.
       // AO keeps earlier sessions' terminals mounted but hidden; only a visible
       // surface belongs to the session that just opened.
@@ -388,13 +437,14 @@ async function runAudit({ cdp, repo, harness, label = "", model = "", out, inter
         : { status: "FAIL", reason: "terminal session opened but the agent did not answer within 90 s" };
     });
   }
-  return finish(browser, context, { harness, displayName });
+  context.completed = true;
+  return context.finish();
 }
 
 async function finish(browser, context, meta) {
   await context.undo();
-  const report = { schemaVersion: 1, ...meta, sessions: context.started, undone: context.undone, finishedAt: new Date().toISOString(), dismissedDialogs: context.dismissed, checkpoints: context.results };
-  const lines = [`# AO UI audit: ${meta.displayName || meta.harness}`, "", "| # | Checkpoint | Result | Reason | Screenshot |", "|---|---|---|---|---|"];
+  const report = { schemaVersion: 1, ...meta, completed: context.completed === true, undoFailed: context.undoFailed, sessions: context.started, undone: context.undone, finishedAt: new Date().toISOString(), dismissedDialogs: context.dismissed, checkpoints: context.results };
+  const lines = [`# AO UI audit: ${meta.displayName || meta.harness}`, "", ...(context.completed ? [] : ["The run stopped before its last checkpoint.", ""]), "| # | Checkpoint | Result | Reason | Screenshot |", "|---|---|---|---|---|"];
   context.results.forEach((item, index) => lines.push(`| ${index + 1} | ${item.title} | ${item.status} | ${String(item.reason).replaceAll("|", "\\|")} | ${item.screenshot ? `![](${item.screenshot.split("/").pop()})` : "none"} |`));
   await writeFile(join(context.out, "ui-report.json"), `${JSON.stringify(report, null, 2)}\n`);
   if (context.dismissed.length) lines.push("", `Dismissed first-run dialogs (deferred, nothing chosen): ${context.dismissed.join("; ")}`);
@@ -410,13 +460,14 @@ export async function uiAudit(options) {
   const onSignal = (signal) => {
     if (context.stopping) return;
     context.stopping = true;
-    Promise.resolve(context.undo?.()).finally(() => process.exit(signal === "SIGINT" ? 130 : 143));
+    console.error(`stopped by ${signal}; undoing the audit's changes`);
+    Promise.resolve(context.finish?.()).catch((error) => console.error(`error: ${error.message}`)).finally(() => process.exit(signal === "SIGINT" ? 130 : 143));
   };
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
   try { return await runAudit(options, context); } finally {
     if (context.stopping) await new Promise(() => {});
-    await context.undo?.();
+    await context.finish?.();
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
   }
@@ -443,7 +494,7 @@ async function main(argv = process.argv.slice(2)) {
   options.out = resolve(options.out || join(homedir(), "Desktop", "agents", "ao-audit-reports", `${new Date().toISOString().replace(/[:.]/g, "-")}-ui-${options.harness}`));
   const report = await uiAudit(options);
   console.log(`UI report: ${join(options.out, "ui-report.md")}`);
-  return report.checkpoints.every((item) => ["PASS", "NOT_RUN"].includes(item.status)) ? 0 : 1;
+  return !report.undoFailed && report.checkpoints.every((item) => ["PASS", "NOT_RUN"].includes(item.status)) ? 0 : 1;
 }
 
 const invokedAsScript = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
