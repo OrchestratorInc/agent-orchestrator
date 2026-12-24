@@ -155,7 +155,6 @@ describe("offeredAgentId", () => {
 		const v2 = agent("opencode-v2");
 		const only2 = rankAgents(catalog({ supported: [v2], installed: [v2] }));
 		expect(offeredAgentId("opencode", only2)).toBe("opencode-v2");
-		expect(defaultAgentChoice(only2, { agent: "opencode", model: "a/b" })).toEqual({ agent: "opencode-v2" });
 	});
 });
 
@@ -171,13 +170,7 @@ describe("defaultAgentChoice", () => {
 		expect(chat.map((item) => item.id)).toEqual(["codex", "claude-code"]);
 	});
 
-	it("starts from the machine's Settings default, with its model and effort, when it is ready", () => {
-		expect(defaultAgentChoice(chat, { agent: "codex", model: "gpt-5.5", effort: "high" })).toEqual({ agent: "codex", model: "gpt-5.5", effort: "high" });
-	});
-
-	it("falls back to the best ready agent when the default needs sign-in or has no Chat", () => {
-		expect(defaultAgentChoice(chat, { agent: "claude-code", model: "opus" })).toEqual({ agent: "codex" });
-		expect(defaultAgentChoice(chat, { agent: "aider" })).toEqual({ agent: "codex" });
+	it("starts from the best ready agent", () => {
 		expect(defaultAgentChoice(chat)).toEqual({ agent: "codex" });
 	});
 

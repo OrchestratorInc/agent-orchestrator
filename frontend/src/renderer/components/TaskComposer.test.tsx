@@ -5247,25 +5247,40 @@ describe("useTaskLaunch on the new chat page", () => {
 		return ref;
 	}
 
-	it("starts a task without a project on the Settings default agent and model before the last pick", async () => {
+	it("starts a task without a project on the last agent used and its default model, ignoring a standalone default an older host still sends", async () => {
 		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
-			__standalone__: { lastAgent: "claude-code", agents: {} },
+			__standalone__: { lastAgent: "codex", agents: {} },
 		}));
-		mockSettingsDefaults({ standaloneDefault: { agent: "codex", model: "gpt-b", effort: "high" } });
+		mockSettingsDefaults({
+			standaloneDefault: { agent: "claude-code", model: "gpt-c", effort: "low" },
+			harnessDefaults: { codex: { defaultModel: "gpt-b", defaultEffort: "high" } },
+		});
 		const ref = launcher("__standalone__");
-		await waitFor(() => expect(ref.task?.agent.value).toBe("codex"));
 		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-b"));
 		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
+		expect(ref.task?.agent.value).toBe("codex");
 	});
 
-	it("starts a chat without a project on the saved OpenCode 2 default with no provider connections", async () => {
+	it("starts a task without a project on the ranked fallback when the last agent used is not ready", async () => {
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
+			__standalone__: { lastAgent: "gemini", agents: {} },
+		}));
+		mockSettingsDefaults({ standaloneDefault: { agent: "codex", model: "gpt-b" } });
+		const ref = launcher("__standalone__");
+		await waitFor(() => expect(ref.task?.agent.value).toBe("claude-code"));
+	});
+
+	it("starts a chat without a project on OpenCode 2 when it was used last, with no provider connections", async () => {
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
+			__standalone__: { lastAgent: "opencode-v2", agents: {} },
+		}));
 		const agent = agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unknown" });
 		agent.authentication.reasonCode = "auth_no_connections";
 		h.agentCatalog = { agents: [agent] };
 		h.get.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/settings") {
 				return { data: { defaultSessionMode: "chat", chatHarnesses: [agent.id],
-					standaloneDefault: { agent: agent.id, model: "opencode/big-pickle" } } };
+					harnessDefaults: { [agent.id]: { defaultModel: "opencode/big-pickle" } } } };
 			}
 			if (path.includes("/models")) {
 				return { data: { agent: agent.id, selectionMode: "catalog", allowCustom: true, refreshRecommended: false,
@@ -5291,9 +5306,8 @@ describe("useTaskLaunch on the new chat page", () => {
 	});
 
 	it("falls back to the agent's own default when the Settings default model is not listed", async () => {
-		mockSettingsDefaults({ standaloneDefault: { agent: "codex", model: "gpt-gone" } });
-		const ref = launcher("__standalone__");
-		await waitFor(() => expect(ref.task?.agent.value).toBe("codex"));
+		mockSettingsDefaults({ harnessDefaults: { codex: { defaultModel: "gpt-gone" } } }, { worker: { agent: "codex" } });
+		const ref = launcher("proj-1");
 		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-a"));
 	});
 
@@ -5304,7 +5318,10 @@ describe("useTaskLaunch on the new chat page", () => {
 	});
 
 	it("leaves an untouched Settings default for the daemon, so a refused one falls back, but sends a pick", async () => {
-		mockSettingsDefaults({ standaloneDefault: { agent: "codex", model: "gpt-b", effort: "high" } });
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
+			__standalone__: { lastAgent: "codex", agents: {} },
+		}));
+		mockSettingsDefaults({ harnessDefaults: { codex: { defaultModel: "gpt-b", defaultEffort: "high" } } });
 		const ref = launcher("__standalone__");
 		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-b"));
 		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
@@ -5406,7 +5423,7 @@ describe("useTaskLaunch on the new chat page", () => {
 	it("starts a mode-list agent on its Settings default mode", async () => {
 		h.agentCatalog = { agents: [agentReadiness("amp", "Amp")] };
 		h.get.mockImplementation(async (path: string) => {
-			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "tui", chatHarnesses: [], standaloneDefault: { agent: "amp", model: "low" } } };
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "tui", chatHarnesses: [], harnessDefaults: { amp: { defaultModel: "low" } } } };
 			if (path.includes("/models")) {
 				return { data: { agent: "amp", selectionMode: "mode", allowCustom: false, refreshRecommended: false,
 					models: [{ id: "high", label: "High", isDefault: true }, { id: "low", label: "Low" }] } };

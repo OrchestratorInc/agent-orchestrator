@@ -278,20 +278,6 @@ func (q *Queries) SetSkillSharing(ctx context.Context, arg SetSkillSharingParams
 	return err
 }
 
-const setStandaloneDefault = `-- name: SetStandaloneDefault :exec
-UPDATE app_settings SET standalone_default = ?, updated_at = ? WHERE id = 1
-`
-
-type SetStandaloneDefaultParams struct {
-	StandaloneDefault string
-	UpdatedAt         time.Time
-}
-
-func (q *Queries) SetStandaloneDefault(ctx context.Context, arg SetStandaloneDefaultParams) error {
-	_, err := q.db.ExecContext(ctx, setStandaloneDefault, arg.StandaloneDefault, arg.UpdatedAt)
-	return err
-}
-
 const setVersionRefresh = `-- name: SetVersionRefresh :exec
 UPDATE app_settings SET version_refresh = ?, updated_at = ? WHERE id = 1
 `

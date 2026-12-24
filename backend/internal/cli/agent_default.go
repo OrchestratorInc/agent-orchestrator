@@ -16,29 +16,20 @@ type harnessDefaultDTO struct {
 	DefaultEffort  string   `json:"defaultEffort,omitempty"`
 }
 
-// standaloneDefaultDTO mirrors domain.StandaloneDefault.
-type standaloneDefaultDTO struct {
-	Agent  string `json:"agent"`
-	Model  string `json:"model,omitempty"`
-	Effort string `json:"effort,omitempty"`
-}
-
 // agentDefaultsDTO is the part of GET /api/v1/settings these commands show.
 type agentDefaultsDTO struct {
-	HarnessDefaults   map[string]harnessDefaultDTO `json:"harnessDefaults,omitempty"`
-	StandaloneDefault standaloneDefaultDTO         `json:"standaloneDefault"`
+	HarnessDefaults map[string]harnessDefaultDTO `json:"harnessDefaults,omitempty"`
 }
 
 func newAgentDefaultCommand(ctx *commandContext) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "default",
-		Short: "Show the default model per agent and the default for sessions without a project",
+		Short: "Show the default model per agent",
 		Long: `Show the defaults new sessions start with when they name no model.
 
 A session's model comes from, highest first: the model it is started with, its
-project role's model, the standalone default (sessions without a project, on that
-agent), then the agent's default model.`,
+project role's model, then the agent's default model.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var settings agentDefaultsDTO
@@ -49,7 +40,7 @@ agent), then the agent's default model.`,
 		},
 	}
 	ctx.bindJSON(cmd, &asJSON)
-	cmd.AddCommand(newAgentDefaultSetCommand(ctx), newAgentDefaultClearCommand(ctx), newAgentDefaultStandaloneCommand(ctx))
+	cmd.AddCommand(newAgentDefaultSetCommand(ctx), newAgentDefaultClearCommand(ctx))
 	return cmd
 }
 
@@ -102,37 +93,6 @@ func patchAgentDefault(cmd *cobra.Command, ctx *commandContext, agent string, bo
 	return writeAgentDefaults(cmd, settings, asJSON)
 }
 
-func newAgentDefaultStandaloneCommand(ctx *commandContext) *cobra.Command {
-	var value standaloneDefaultDTO
-	var clearDefault, asJSON bool
-	cmd := &cobra.Command{
-		Use:   "standalone",
-		Short: "Set the agent and model sessions without a project start with",
-		Long: `Set the agent, model, and effort a session without a project starts with
-when it names none. Without a standalone agent, the app keeps the last agent used.`,
-		Args: noArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if clearDefault {
-				value = standaloneDefaultDTO{}
-			} else if value.Agent == "" {
-				return usageError{fmt.Errorf("pass --agent, or --clear to remove the standalone default")}
-			}
-			var settings agentDefaultsDTO
-			if err := ctx.putJSON(cmd.Context(), "settings/standalone-default", value, &settings); err != nil {
-				return err
-			}
-			return writeAgentDefaults(cmd, settings, asJSON)
-		},
-	}
-	cmd.Flags().StringVar(&value.Agent, "agent", "", "Agent id")
-	cmd.Flags().StringVar(&value.Model, "model", "", "Model id; empty uses the agent's default model")
-	cmd.Flags().StringVar(&value.Effort, "effort", "", "Effort where the agent takes one")
-	cmd.Flags().BoolVar(&clearDefault, "clear", false, "Remove the standalone default")
-	cmd.MarkFlagsMutuallyExclusive("clear", "agent")
-	ctx.bindJSON(cmd, &asJSON)
-	return cmd
-}
-
 func writeAgentDefaults(cmd *cobra.Command, settings agentDefaultsDTO, asJSON bool) error {
 	if asJSON {
 		return writeJSON(cmd.OutOrStdout(), settings)
@@ -143,10 +103,6 @@ func writeAgentDefaults(cmd *cobra.Command, settings agentDefaultsDTO, asJSON bo
 			return "-"
 		}
 		return value
-	}
-	standalone := settings.StandaloneDefault
-	if _, err := fmt.Fprintf(tw, "STANDALONE\t%s\t%s\t%s\n\n", orNone(standalone.Agent), orNone(standalone.Model), orNone(standalone.Effort)); err != nil {
-		return err
 	}
 	if _, err := fmt.Fprintln(tw, "AGENT\tMODEL\tEFFORT"); err != nil {
 		return err

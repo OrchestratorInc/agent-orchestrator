@@ -18,7 +18,6 @@ type SettingsService interface {
 	Get(ctx context.Context) (settingssvc.Snapshot, error)
 	SetDefaultSessionMode(ctx context.Context, mode domain.SessionMode) (settingssvc.Snapshot, error)
 	SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, patch settingssvc.HarnessDefaultPatch) (settingssvc.Snapshot, error)
-	SetStandaloneDefault(ctx context.Context, value domain.StandaloneDefault) (settingssvc.Snapshot, error)
 	SetChatHibernationEnabled(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetSkillSharing(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetCanvas(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
@@ -74,7 +73,6 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Patch("/settings/account-handoff", c.setAccountHandoff)
 	r.Patch("/settings/archive-on-merge", c.setArchiveOnMerge)
 	r.Patch("/settings/harness-defaults/{agent}", c.setHarnessDefault)
-	r.Put("/settings/standalone-default", c.setStandaloneDefault)
 }
 
 func (c *SettingsController) get(w http.ResponseWriter, r *http.Request) {
@@ -513,7 +511,6 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 	return SettingsResponse{
 		DefaultSessionMode:     string(snapshot.DefaultSessionMode),
 		HarnessDefaults:        snapshot.HarnessDefaults,
-		StandaloneDefault:      snapshot.StandaloneDefault,
 		ChatHarnesses:          names,
 		Client:                 offering.Client,
 		LocalEnabled:           offering.LocalEnabled,
@@ -562,29 +559,6 @@ func (c *SettingsController) setHarnessDefault(w http.ResponseWriter, r *http.Re
 	}
 	if errors.Is(err, settingssvc.ErrInvalidHarnessDefault) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "HARNESS_DEFAULT_INVALID", err.Error(), nil)
-		return
-	}
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return
-	}
-	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
-}
-
-func (c *SettingsController) setStandaloneDefault(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "PUT", "/api/v1/settings/standalone-default")
-		return
-	}
-	var req UpdateStandaloneDefaultRequest
-	if !decodeConversationBody(w, r, &req) {
-		return
-	}
-	snapshot, err := c.Svc.SetStandaloneDefault(r.Context(), domain.StandaloneDefault{
-		Agent: domain.AgentHarness(req.Agent), Model: req.Model, Effort: req.Effort,
-	})
-	if errors.Is(err, settingssvc.ErrUnknownHarness) || errors.Is(err, settingssvc.ErrInvalidStandaloneDefault) {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "STANDALONE_DEFAULT_INVALID", err.Error(), nil)
 		return
 	}
 	if err != nil {

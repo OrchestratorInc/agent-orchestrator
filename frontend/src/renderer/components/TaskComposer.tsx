@@ -89,7 +89,7 @@ import { FREE_CLOUD_USED_CODE, freeCloudTrialOffer } from "../lib/cloud-free";
 import { reportFreeCloudCardShown } from "../lib/cloud-telemetry";
 import { openCloudUpgrade } from "../lib/cloud-upgrade";
 import type { CloudCpBillingSummary } from "../lib/cloud-cp/types";
-import { pickStandaloneAgent, settingsDefaultModel } from "../lib/settings-defaults";
+import { settingsDefaultModel } from "../lib/settings-defaults";
 import { startFreeCloudTrialCheckout } from "./FreeCloud";
 import { type EffortAvailability } from "./settings/EffortPicker";
 import { COMPOSER_MENU_WIDTH, TaskEffortPicker, TaskModelPicker } from "./TaskModelControls";
@@ -834,19 +834,18 @@ export function useTaskLaunch({ projectId, hostId }: {
 		: configuredProjectAgent || (isCloudProject ? readyCloudAgent : readyFallbackAgent);
 	const rememberedAgent = listedAgent(persistedPreferences?.lastAgent);
 	const availableAgents = isCloudProject ? cloudAgents : agentCatalog?.agents;
-	// A task without a project starts on the Settings default agent when it can
-	// run, else the last agent picked here; a project's own agent is unaffected.
-	const settingsAgent = isStandalone && !isCloudProject ? listedAgent(settings?.standaloneDefault?.agent) : "";
-	const launchableLocalDefault = !hostId ? availableAgents?.find((candidate) =>
-		candidate.id === settingsAgent && candidate.installation.state === "installed" && isLaunchableAgent(candidate),
+	// OpenCode 2's free models never report a confirmed sign-in, so the last agent
+	// used for a session without a project only has to be installed and launchable.
+	const launchableLastAgent = isStandalone && !hostId ? availableAgents?.find((candidate) =>
+		candidate.id === rememberedAgent && candidate.installation.state === "installed" && isLaunchableAgent(candidate),
 	)?.id : undefined;
-	const agentCanRun = (id: string) => id === launchableLocalDefault || Boolean(
-		availableAgents?.some((candidate) => candidate.id === id && (hostId ? isLaunchableAgent(candidate) : isReadyAgent(candidate))),
+	const rememberedAgentIsAvailable = Boolean(launchableLastAgent) || Boolean(
+		availableAgents?.some((candidate) => candidate.id === rememberedAgent && (hostId ? isLaunchableAgent(candidate) : isReadyAgent(candidate))),
 	);
-	const defaultWorkerAgent = pickStandaloneAgent({ settingsAgent, lastAgent: rememberedAgent, available: agentCanRun, fallback: configuredDefaultAgent });
+	const defaultWorkerAgent = rememberedAgentIsAvailable ? rememberedAgent : configuredDefaultAgent;
 	// Checks that finish once a brief is typed or a model or effort is picked must not move
 	// the task to another agent. Another project or a changed default is the user's own choice, so it still applies.
-	const agentHoldScope = [projectId, settings?.standaloneDefault?.agent, projectConfig?.worker?.agent, projectQuery.data?.agent].join("\n");
+	const agentHoldScope = [projectId, projectConfig?.worker?.agent, projectQuery.data?.agent].join("\n");
 	const holdsAgent = !isCloudProject && heldAgent.agent !== "" && heldAgent.scope === agentHoldScope &&
 		!agentCatalog?.agents.some((candidate) => candidate.id === heldAgent.agent && !isLaunchableAgent(candidate));
 	const selectedAgent = agentTouched ? agent : holdsAgent ? heldAgent.agent : defaultWorkerAgent;
@@ -1181,11 +1180,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 				(modelCatalog.allowCustom || catalogModels.some((item) => item.id === rememberedModel)),
 		);
 	const projectModelIsValid = isConcreteModelID(projectModelForSelectedAgent) && !cloudModelUnavailable(projectModelForSelectedAgent);
-	// Settings → Agents: the standalone default or the agent's default model. It
+	// Settings → Agents → an agent → Models: the agent's default model. It
 	// applies only where the project names no model for this agent, and comes
 	// before the last pick. One the picker lists as unavailable, or does not list
 	// at all, falls through to the last pick and the agent's own default.
-	const settingsDefault = isCloudProject ? { model: "", effort: "" } : settingsDefaultModel(settings, selectedAgent, isStandalone);
+	const settingsDefault = isCloudProject ? { model: "", effort: "" } : settingsDefaultModel(settings, selectedAgent);
 	const projectNamesModel = projectModelIsValid || (isConcreteModelID(projectModeForSelectedAgent) && !isCloudProject);
 	// Judged on the agent's own catalog before picker filtering: the catalog must
 	// list it, selectable and still offered (not switched off). Custom entry is a
@@ -1898,11 +1897,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 		agents: isCloudProject ? cloudAgents : agentCatalog?.agents,
 		cloud: isCloudProject,
 		hostId,
-		launchableLocalDefault,
+		launchableLastAgent,
 		chatAgents: chatSwitchTargets(settings?.chatHarnesses),
 		fallbackAgents: AGENT_OPTIONS.map((agent) => unknownAgentReadiness(agent, agentLabel(agent))),
 		reasons: { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup") },
-	}), [agentCatalog?.agents, cloudAgents, hostId, isCloudProject, launchableLocalDefault, settings?.chatHarnesses, t]);
+	}), [agentCatalog?.agents, cloudAgents, hostId, isCloudProject, launchableLastAgent, settings?.chatHarnesses, t]);
 	const catalogProjectId = isCloudProject || isStandalone ? "" : projectId ?? "";
 	// A pick from the picker's other agents: that agent, with the model and effort chosen
 	// alongside it, if any. Its catalog is cached, since the picker lists its models.
