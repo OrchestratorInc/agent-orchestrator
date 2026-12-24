@@ -25,6 +25,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/botmention"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	subagentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/subagent"
 )
 
@@ -175,6 +176,10 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/conversation/config-options", c.configOptions)
 	r.Patch("/sessions/{sessionId}/conversation/config-options/{configId}", c.setConfigOption)
 	r.Get("/sessions/{sessionId}/conversation/skills", c.skills)
+	r.Get("/sessions/{sessionId}/conversation/goal", c.goal)
+	r.Post("/sessions/{sessionId}/conversation/goal", c.startGoal)
+	r.Patch("/sessions/{sessionId}/conversation/goal", c.setGoalStatus)
+	r.Delete("/sessions/{sessionId}/conversation/goal", c.clearGoal)
 	r.Patch("/sessions/{sessionId}/conversation/settings", c.setSettings)
 	r.Get("/sessions/{sessionId}/conversation/turns/{turnId}/rollback", c.rollbackPreview)
 	r.Post("/sessions/{sessionId}/conversation/turns/{turnId}/rollback", c.rollback)
@@ -1481,6 +1486,7 @@ func writeConversationError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err error, fallbackCode, fallbackMessage string) {
+	var tooOldErr *ports.ChatAgentVersionError
 	switch {
 	case errors.Is(err, chatsvc.ErrFileReferenceInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_FILE_REFERENCE_INVALID", err.Error(), nil)
@@ -1699,6 +1705,10 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, ports.ErrChatUnsupported):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"SESSION_MODE_UNSUPPORTED", err.Error(), nil)
+
+	case errors.As(err, &tooOldErr):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			sessionsvc.ChatAgentUpdateRequiredCode, tooOldErr.Error(), sessionsvc.ChatAgentUpdateRequiredDetails(tooOldErr))
 
 	case errors.Is(err, ports.ErrChatDriverUnavailable):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",

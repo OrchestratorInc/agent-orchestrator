@@ -881,14 +881,16 @@ type fakeAgent struct {
 	onCancel            func()
 	customPrompt        func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error)
 	// agentInfo, when set, is reported as the handshake's agentInfo.
-	agentInfo           *acpsdk.Implementation
-	mode                string
-	modeNotFound        bool // SetSessionMode returns -32601
-	autoRefusal         string
-	modeRequiresOption  SessionOption
-	configNotFound      bool // SetSessionConfigOption returns -32601
-	configErr           error
-	newSessionUpdates   []acpsdk.SessionUpdate
+	agentInfo          *acpsdk.Implementation
+	mode               string
+	modeNotFound       bool // SetSessionMode returns -32601
+	autoRefusal        string
+	modeRequiresOption SessionOption
+	configNotFound     bool // SetSessionConfigOption returns -32601
+	configErr          error
+	newSessionUpdates  []acpsdk.SessionUpdate
+	// afterNewSession sends notifications concurrently with the session/new response.
+	afterNewSession     func(conn *acpsdk.AgentSideConnection)
 	options             map[string]string
 	newConfig           []acpsdk.SessionConfigOption
 	newModes            *acpsdk.SessionModeState
@@ -1176,6 +1178,9 @@ func (a *fakeAgent) NewSession(ctx context.Context, params acpsdk.NewSessionRequ
 		if err := a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: "claude-session-1", Update: update}); err != nil {
 			return acpsdk.NewSessionResponse{}, err
 		}
+	}
+	if a.afterNewSession != nil {
+		go a.afterNewSession(a.conn)
 	}
 	return acpsdk.NewSessionResponse{SessionId: "claude-session-1", ConfigOptions: a.newConfig, Modes: a.newModes}, nil
 }
@@ -6175,7 +6180,7 @@ func TestDiscoverConfigOptionsReadsSessionCatalogWithoutPrompt(t *testing.T) {
 	}, slog.New(slog.DiscardHandler))
 	driver.useTestProcess(fakeSpawn(agent))
 
-	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
+	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil, ProbeSettle{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6209,7 +6214,7 @@ func TestProbeModelConfigOptionsSelectsTheRequestedModel(t *testing.T) {
 			fallback = append(fallback, sessionID)
 			return nil
 		},
-	})
+	}, ProbeSettle{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6261,7 +6266,7 @@ func TestProbeModelConfigOptionsDeletesProbeSessionOverACP(t *testing.T) {
 			fallback = append(fallback, sessionID)
 			return nil
 		},
-	})
+	}, ProbeSettle{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6296,7 +6301,7 @@ func TestProbeModelConfigOptionsRejectsUnadvertisedModel(t *testing.T) {
 			fallback = append(fallback, sessionID)
 			return nil
 		},
-	})
+	}, ProbeSettle{})
 	if err == nil || !strings.Contains(err.Error(), "does not offer model") {
 		t.Fatalf("probe error = %v, want an unadvertised model refusal", err)
 	}
@@ -6333,7 +6338,7 @@ func TestDiscoverConfigOptionsDeletesProbeSessionOverACP(t *testing.T) {
 			fallback = append(fallback, sessionID)
 			return nil
 		},
-	})
+	}, ProbeSettle{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6366,7 +6371,7 @@ func TestDiscoverConfigOptionsFallsBackWithoutACPDelete(t *testing.T) {
 			fallback = append(fallback, sessionID)
 			return errors.New("cleanup failed")
 		},
-	})
+	}, ProbeSettle{})
 	if err != nil {
 		t.Fatalf("a failed cleanup must not fail discovery: %v", err)
 	}
@@ -6404,7 +6409,7 @@ func TestDiscoverConfigOptionsReadsLegacyModels(t *testing.T) {
 	}, slog.New(slog.DiscardHandler))
 	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
 
-	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
+	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil, ProbeSettle{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -8955,7 +8960,7 @@ func TestLegacyModelDiscoveryStaysHermesOnly(t *testing.T) {
 				},
 			}, slog.New(slog.DiscardHandler))
 			driver.useTestProcess(fakeLegacyKimiSpawn(agent))
-			options, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
+			options, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil, ProbeSettle{})
 			if err != nil {
 				t.Fatal(err)
 			}

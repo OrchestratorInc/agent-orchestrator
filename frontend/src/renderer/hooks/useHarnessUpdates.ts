@@ -218,12 +218,36 @@ export function useStartHarnessUpdate(hostId?: string) {
 			const inUse = harnessInUseFromError(error);
 			if (inUse) return { inUse, advisory: fresh, sent };
 			if (error || !data) return { error: apiErrorMessage(error, t("settings.harness.updateFailed")), advisory: fresh, sent };
+			// A jobs list fetched before this start must not land over it.
+			await queryClient.cancelQueries({ queryKey: installJobsQueryKeyForHost(hostId), exact: true });
 			queryClient.setQueryData<InstallJob[]>(installJobsQueryKeyForHost(hostId), (current) => upsertInstallJob(current, data));
 			return { job: data, advisory: fresh, sent };
 		} catch (error) {
 			return { error: error instanceof Error ? error.message : t("settings.harness.updateFailed"), sent };
 		}
 	}, [hostId, queryClient, t]);
+}
+
+/**
+ * Starts the update an agent needs before Chat can run, through the same
+ * flow as the notice. noUpdate: this computer cannot update it here (no newer
+ * release seen, or no method Orchestrator maintains), so the Agents page should explain.
+ */
+export function useUpdateAgentForChat(hostId?: string) {
+	const queryClient = useQueryClient();
+	const startHarnessUpdate = useStartHarnessUpdate(hostId);
+	return useCallback(async (agentId: AgentId): Promise<HarnessUpdateStart & { noUpdate?: boolean }> => {
+		let advisory = queryClient.getQueryData<AgentUpdateAdvisory>(updateAdvisoryQueryKey(agentId, hostId));
+		try {
+			if (!hasConfirmedHarnessUpdate(advisory)) advisory = await fetchUpdateAdvisory(agentId, hostId, true);
+		} catch {
+			return { noUpdate: true };
+		}
+		const methodId = maintenanceMethodId(advisory);
+		if (!methodId || !hasConfirmedHarnessUpdate(advisory)) return { noUpdate: true };
+		const result = await startHarnessUpdate({ agentId, methodId });
+		return !result.job && !result.error && !result.inUse ? { ...result, noUpdate: true } : result;
+	}, [hostId, queryClient, startHarnessUpdate]);
 }
 
 const pendingInstallRequests = new Set<symbol>();

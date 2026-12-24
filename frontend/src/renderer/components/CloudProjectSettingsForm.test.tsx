@@ -446,6 +446,15 @@ describe("Cloud project settings", () => {
 		expect(mocks.localGet).not.toHaveBeenCalled();
 	});
 
+	it("offers a retry in place of an orchestrator's repositories when the project list lacks it", async () => {
+		project.identity = { name: "Nova", color: "blue", objective: "" } as CloudCpProject["identity"];
+		mocks.workspaces = [];
+		mount("general", vi.fn(), true);
+		expect(await screen.findByText("Couldn't load this orchestrator's repositories.")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+		expect(screen.queryByTestId("repositories")).not.toBeInTheDocument();
+	});
+
 	it("shows a V2 project as its orchestrator, renamed without renaming the project", async () => {
 		project.identity = { name: "Nova", color: "blue", objective: "" } as CloudCpProject["identity"];
 		mocks.workspaces = [{ id: "project", cloudOrgId: "org" }];
