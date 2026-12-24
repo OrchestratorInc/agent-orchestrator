@@ -76,7 +76,7 @@
 		"app-builder-lib": "^26.15.3",
 		"babel-plugin-react-compiler": "^1.0.0",
 		"cross-zip": "^4.0.1",
-		"electron": "^44.7.0",
+		"electron": "^44.13.3",
 		"jsdom": "^29.1.1",
 		"openapi-typescript": "^7.13.0",
 		"oxlint": "^1.97.0",
