@@ -83,8 +83,8 @@ func literalTextSpans(page string) []textSpan {
 	tokens := nethtml.NewTokenizer(strings.NewReader(page))
 	at := 0
 	literal, code := false, false
-	// One entry per open svg or foreignObject; HTML rules return inside foreignObject.
-	var svgScopes []bool
+	// The open svg and foreignObject tags; HTML rules return inside foreignObject.
+	var scopes []string
 	for {
 		kind := tokens.Next()
 		if kind == nethtml.ErrorToken {
@@ -99,14 +99,18 @@ func literalTextSpans(page string) []textSpan {
 			continue
 		}
 		name, _ := tokens.TagName()
-		inSVG := len(svgScopes) > 0 && svgScopes[len(svgScopes)-1]
+		inSVG := len(scopes) > 0 && scopes[len(scopes)-1] == "svg"
 		switch tag := string(name); tag {
 		case "svg", "foreignobject":
 			literal = false
 			if kind == nethtml.StartTagToken {
-				svgScopes = append(svgScopes, tag == "svg")
-			} else if kind == nethtml.EndTagToken && len(svgScopes) > 0 {
-				svgScopes = svgScopes[:len(svgScopes)-1]
+				scopes = append(scopes, tag)
+			}
+			for i := len(scopes) - 1; i >= 0 && kind == nethtml.EndTagToken; i-- {
+				if scopes[i] == tag {
+					scopes = scopes[:i]
+					break
+				}
 			}
 		case "script", "style":
 			code = kind != nethtml.EndTagToken
