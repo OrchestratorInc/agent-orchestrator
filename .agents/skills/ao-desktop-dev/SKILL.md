@@ -9,7 +9,7 @@ Run the Electron application from the current checkout and verify it in the nati
 
 ## Use the web path first unless Electron is required
 
-For routine frontend screenshots, GIFs, and renderer visual verification, **do not launch Electron** — use `npm run web:capture` or `npm run web:preview` in `frontend/` instead. It starts Vite + headless Chromium on an auto-picked free port with the Rosé Pine dark theme, fixed viewports, sample workspaces (or `--daemon http://127.0.0.1:<isolated-port>` for a read-only snapshot of an isolated daemon, refusing `3001`), zero `AO_*` env leakage, and no writes to `~/.ao`. `web:preview` reuses this worktree's running server; stop it only with `npm run web:preview -- --stop`, never with `pkill` or `kill` by name, which also kills other worktrees' previews.
+For routine frontend screenshots, GIFs, and renderer visual verification, **do not launch Electron** — use `npm run web:capture` or `npm run web:preview` in `frontend/` instead. It starts Vite + headless Chromium on an auto-picked free port with the Rosé Pine dark theme, fixed viewports, sample workspaces (or `--daemon http://127.0.0.1:<isolated-port>` for a read-only snapshot of an isolated daemon, refusing `3001`), zero `AO_*` env leakage, and no writes to `~/.ao`. `web:preview` reuses this worktree's running server; stop it only with `npm run web:preview -- --stop`, never with `pkill` or `kill` by name, which also kills other worktrees' previews. On Windows, stop it with Ctrl+C in its terminal.
 
 Fall back to this skill (the full Electron app) **only** when the change needs:
 
@@ -150,7 +150,7 @@ Once one PR merges, prefer rebasing the remaining PR onto current `main`; the no
 2. Re-run the checkout-scoped process query. If the exact process group remains, identify the group created by this launch before sending `TERM` to that group.
 3. On Windows, terminate the verified parent tree only. Never use a broad Electron, Node, Go, or port-based kill.
 4. Confirm the captured Electron PID and dev daemon listener are gone. Leave installed AO and other worktrees untouched.
-5. Stop a web preview or capture with `npm run web:preview -- --stop` in `frontend/`. Never `pkill` or `kill` it by script name or port.
+5. Stop a web preview or capture with `npm run web:preview -- --stop` in `frontend/`. Never `pkill` or `kill` it by script name or port. On Windows, use Ctrl+C in its terminal.
 
 ## Common mistakes
 

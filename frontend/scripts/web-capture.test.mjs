@@ -12,14 +12,17 @@ let ownerDir;
 let otherDir;
 let stateDir;
 
-async function startFakePreview(cwd) {
-	const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "web-capture.mjs"], {
-		cwd,
-		stdio: "ignore",
-	});
+async function startProcess(cwd, args) {
+	const child = spawn(process.execPath, args, { cwd, stdio: "ignore" });
 	children.push(child);
 	await once(child, "spawn");
 	return child;
+}
+
+function startFakePreview(cwd) {
+	mkdirSync(path.join(cwd, "scripts"), { recursive: true });
+	writeFileSync(path.join(cwd, "scripts", "web-capture.mjs"), "setInterval(() => {}, 1000);\n");
+	return startProcess(cwd, ["./scripts/web-capture.mjs", "--serve"]);
 }
 
 function isAlive(child) {
@@ -68,6 +71,16 @@ describe.skipIf(process.platform === "win32")("web preview ownership", () => {
 		expect(result.stopped).toEqual([]);
 		expect(isAlive(foreign)).toBe(true);
 		expect(existsSync(path.join(stateDir, "capture-1.json"))).toBe(false);
+	});
+
+	it("never signals a process here that only mentions the script name", async () => {
+		const bystander = await startProcess(ownerDir, ["-e", "setInterval(() => {}, 1000)", "scripts/web-capture.mjs"]);
+		writeRecord("server.json", { kind: "serve", pid: bystander.pid });
+
+		const result = await stopRecordedPreviews({ stateDir, ownerDir });
+
+		expect(result.stale.map((entry) => entry.pid)).toEqual([bystander.pid]);
+		expect(isAlive(bystander)).toBe(true);
 	});
 
 	it("drops records whose process has exited, and garbage records", async () => {

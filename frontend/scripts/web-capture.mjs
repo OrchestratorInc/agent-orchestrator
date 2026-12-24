@@ -617,7 +617,7 @@ export function readProcessInfo(pid) {
 	try {
 		if (process.platform === "linux") {
 			return {
-				command: readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").join(" ").trim(),
+				argv: readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean),
 				cwd: readlinkSync(`/proc/${pid}/cwd`),
 			};
 		}
@@ -626,7 +626,7 @@ export function readProcessInfo(pid) {
 			const cwdLine = execFileSync("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], { encoding: "utf8" })
 				.split("\n")
 				.find((line) => line.startsWith("n"));
-			return { command, cwd: cwdLine ? cwdLine.slice(1) : "" };
+			return { argv: command.split(/\s+/), cwd: cwdLine ? cwdLine.slice(1) : "" };
 		}
 		return null;
 	} catch {
@@ -639,9 +639,14 @@ export function inspectStateRecord(record, ownerDir, inspect = readProcessInfo) 
 	if (!record || realpathOrSelf(String(record.frontendDir)) !== owner || !processExists(record.pid)) return "stale";
 	const info = inspect(record.pid);
 	if (!info) return processExists(record.pid) ? "unverified" : "stale";
-	const ownsCwd = Boolean(info.cwd) && realpathOrSelf(info.cwd) === owner;
-	const ownsCommand = info.command.includes(path.join(owner, "scripts", "web-capture.mjs"));
-	return info.command.includes("web-capture.mjs") && (ownsCwd || ownsCommand) ? "owned" : "stale";
+	const [executable = "", ...args] = info.argv;
+	const executableName = path.basename(executable);
+	const isNode = /^node(?:js)?(?:\.exe)?$/i.test(executableName) || executableName === path.basename(process.execPath);
+	const script = args.find((arg) => !arg.startsWith("-"));
+	const runsOwnScript =
+		Boolean(script && info.cwd) &&
+		realpathOrSelf(path.resolve(info.cwd, script)) === path.join(owner, "scripts", "web-capture.mjs");
+	return isNode && runsOwnScript ? "owned" : "stale";
 }
 
 async function waitForProcessExit(pid, timeoutMs) {
@@ -673,8 +678,9 @@ export async function stopRecordedPreviews({
 	let names = [];
 	try {
 		names = readdirSync(stateDir).filter((name) => name.endsWith(".json"));
-	} catch {
-		return result;
+	} catch (error) {
+		if (error?.code === "ENOENT") return result;
+		throw new Error(`Could not read ${stateDir}: ${error instanceof Error ? error.message : String(error)}`);
 	}
 	for (const name of names) {
 		const file = path.join(stateDir, name);
