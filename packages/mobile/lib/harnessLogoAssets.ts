@@ -52,6 +52,7 @@ const LOGOS: Record<string, { light: number; dark?: number }> = {
 	"prime-agent": { light: require("../assets/agents/prime-agent-light.png"), dark: require("../assets/agents/prime-agent-dark.png") },
 	qwen: { light: require("../assets/agents/qwen-light.png"), dark: require("../assets/agents/qwen-dark.png") },
 	stakpak: { light: require("../assets/agents/stakpak.png") },
+	strands: { light: require("../assets/agents/strands-light.png"), dark: require("../assets/agents/strands-dark.png") },
 	tau: { light: require("../assets/agents/tau.png") },
 	"unreal-agent": { light: require("../assets/agents/unreal-agent-light.png"), dark: require("../assets/agents/unreal-agent-dark.png") },
 	vibe: { light: require("../assets/agents/vibe.png") },
