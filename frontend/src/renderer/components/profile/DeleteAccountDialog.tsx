@@ -78,6 +78,7 @@ function DeletionSummary({ preview }: { preview: CloudCpAccountDeletionPreview }
 			<p>{t("profile.delete.stays")}</p>
 			<ul className="flex list-disc flex-col gap-1 ps-5" data-testid="account-deletion-stays">
 				<li>{t("profile.delete.staysMessages")}</li>
+				<li>{t("profile.delete.staysProjects")}</li>
 				<li>{t("profile.delete.staysPrompts")}</li>
 				<li>{t("profile.delete.staysPullRequests")}</li>
 				<li>{t("profile.delete.staysGitHub")}</li>
@@ -89,6 +90,7 @@ function DeletionSummary({ preview }: { preview: CloudCpAccountDeletionPreview }
 				<li>{t("profile.delete.keptRecord")}</li>
 				<li>{t("profile.delete.keptFingerprints")}</li>
 				<li>{t("profile.delete.keptGitHubId")}</li>
+				<li>{t("profile.delete.keptGitHubEvents")}</li>
 				<li>{t("profile.delete.keptPayments")}</li>
 				<li>{t("profile.delete.keptEmails")}</li>
 				<li>{t("profile.delete.keptLogs")}</li>

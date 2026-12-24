@@ -171,7 +171,8 @@ describe("ProfilePage", () => {
 		expect(summary).toHaveTextContent("Deleted user");
 		const stays = within(within(dialog).getByTestId("account-deletion-stays")).getAllByRole("listitem");
 		expect(stays.map((item) => item.textContent)).toEqual([
-			"Messages you sent in teammates' sessions, by “Deleted user”",
+			"Messages you sent in teammates' sessions, by “Deleted user”, with the files you attached",
+			"Your private projects that a teammate uses or has access to",
 			"Prompts you saved in a shared project, without your name",
 			"Pull requests from your sessions that a teammate took over, without your name",
 			"Your GitHub username on a GitHub connection or repository address an organization shares",
@@ -184,6 +185,7 @@ describe("ProfilePage", () => {
 			"An anonymous record of the deletion, and of what the account did and used",
 			"Fingerprints of your email, sign-in, and GitHub account, so a free trial is once per person and the deleted account stays deleted",
 			"Your GitHub account's ID number on records of past access",
+			"What GitHub sent us about your activity there, for up to 8 days",
 			"The payment records our payment provider must keep for tax law",
 			"Our email provider's log of the emails we sent you, until it expires",
 			"Backups and logs, which expire within 90 days",
