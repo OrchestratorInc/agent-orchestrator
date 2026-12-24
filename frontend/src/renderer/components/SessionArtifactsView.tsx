@@ -914,11 +914,16 @@ export function SessionArtifactsView({
 		if (target?.isContentEditable) return;
 		const owner = target?.closest(ARROW_KEY_OWNERS);
 		if (owner && owner !== event.currentTarget) return;
+		const forward = event.key === "ArrowRight";
+		for (let element = target; element && element !== event.currentTarget; element = element.parentElement) {
+			const room = forward ? element.scrollLeft + element.clientWidth < element.scrollWidth : element.scrollLeft > 0;
+			if (room && /auto|scroll/.test(getComputedStyle(element).overflowX)) return;
+		}
 		const count = listedArtifacts.length;
 		const index = listedArtifacts.findIndex((artifact) => artifact.path === selectedPath);
 		if (index < 0 || count < 2) return;
 		event.preventDefault();
-		const next = listedArtifacts[(index + (event.key === "ArrowRight" ? 1 : -1) + count) % count];
+		const next = listedArtifacts[(index + (forward ? 1 : -1) + count) % count];
 		setEditingPath(null);
 		setHtmlSourcePath(null);
 		setSelectedPath(next.path);

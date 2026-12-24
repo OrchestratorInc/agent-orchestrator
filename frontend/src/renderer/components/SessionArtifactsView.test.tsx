@@ -1166,6 +1166,16 @@ describe("SessionArtifactsView", () => {
 		await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}{Alt>}{ArrowRight}{/Alt}");
 		expect(screen.getByRole("dialog", { name: "plan.md" })).toBeInTheDocument();
 
+		const scroller = document.createElement("div");
+		scroller.tabIndex = 0;
+		scroller.style.overflowX = "auto";
+		Object.defineProperties(scroller, { clientWidth: { value: 100 }, scrollWidth: { value: 300 } });
+		screen.getByTestId("artifact-view").append(scroller);
+		scroller.focus();
+		await userEvent.keyboard("{ArrowRight}");
+		expect(screen.getByRole("dialog", { name: "plan.md" })).toBeInTheDocument();
+		scroller.remove();
+
 		const message = within(screen.getByTestId("artifact-chat-dock")).getByRole("textbox", { name: "Message the agent…" });
 		await userEvent.type(message, "ab{ArrowLeft}");
 		expect(screen.getByRole("dialog", { name: "plan.md" })).toBeInTheDocument();
