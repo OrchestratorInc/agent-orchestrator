@@ -716,6 +716,16 @@ const (
 	AfterStartSubmitUnknown AfterStartSubmitState = "unknown"
 )
 
+// TerminalMessagePreparer reshapes a message for a composer that cannot take it as written.
+type TerminalMessagePreparer interface {
+	PrepareTerminalMessage(ctx context.Context, dataDir, sessionID, message string) (string, error)
+}
+
+// UnreportedTurnStarts marks a harness with no prompt-submit hook, so AO records the turn it typed itself.
+type UnreportedTurnStarts interface {
+	MarksSubmittedTurnActive() bool
+}
+
 // AgentAfterStartSubmitConfirmer confirms native acceptance of an after-start turn.
 type AgentAfterStartSubmitConfirmer interface {
 	PrimesAfterStartSubmit() bool

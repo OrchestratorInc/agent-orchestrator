@@ -54,6 +54,28 @@ func TestInputFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+func TestSendsDropTheDeliveryEnvelopeAndFileMultilineText(t *testing.T) {
+	p, dir := New(), t.TempDir()
+	line, err := p.PrepareTerminalMessage(context.Background(), dir, "ao-1", domain.WrapSessionDelivery("session-send:1", "Run the tests"))
+	if err != nil || line != "Run the tests" {
+		t.Fatalf("single line = %q, %v", line, err)
+	}
+	line, err = p.PrepareTerminalMessage(context.Background(), dir, "ao-1", domain.WrapSessionDelivery("session-send:2", "First\nSecond"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.ValidateTerminalMessage("You> ", line); err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "agents", "openjarvis", "ao-1", "message-*.md"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("message files = %v, %v", files, err)
+	}
+	if b, err := os.ReadFile(files[0]); err != nil || string(b) != "First\nSecond" {
+		t.Fatalf("filed message = %q, %v", b, err)
+	}
+}
+
 func TestProjectInstructionsStayInsideWorkspace(t *testing.T) {
 	workspace := t.TempDir()
 	if err := os.WriteFile(filepath.Join(workspace, "AGENTS.md"), []byte("Project convention"), 0o600); err != nil {

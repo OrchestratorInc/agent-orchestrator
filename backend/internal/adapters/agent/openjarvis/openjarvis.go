@@ -6,6 +6,7 @@ package openjarvis
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
@@ -176,22 +177,44 @@ func (*Plugin) BuildAfterStartPrompt(ctx context.Context, cfg ports.LaunchConfig
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	line := cfg.Prompt
-	if strings.ContainsAny(line, "\r\n") || len(line) > maxLineBytes {
-		dir := sessionDir(cfg.DataDir, cfg.SessionID)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return "", err
-		}
-		path := filepath.Join(dir, "task.md")
-		if err := os.WriteFile(path, []byte(line), 0o600); err != nil {
-			return "", err
-		}
-		line = fmt.Sprintf("Your task is in the file %q. Read it with file_read, then carry out every instruction in it.", path)
-	}
-	if line == "" {
-		return "", nil
+	line, err := composerLine(cfg.DataDir, cfg.SessionID, "task.md", cfg.Prompt)
+	if err != nil || line == "" {
+		return "", err
 	}
 	return line, validateLine(line)
+}
+
+// PrepareTerminalMessage drops AO's delivery envelope, which only hook receipts read, and files what cannot be typed.
+func (*Plugin) PrepareTerminalMessage(ctx context.Context, dataDir, sessionID, message string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if _, ok := domain.ReportDeliveryID(message); !ok {
+		if _, wrapped := domain.CoordinationDeliveryID(message); wrapped {
+			if _, body, found := strings.Cut(message, "\n"); found {
+				message = strings.TrimSuffix(body, "\n</ao-session-delivery>")
+			}
+		}
+	}
+	return composerLine(dataDir, sessionID, fmt.Sprintf("message-%x.md", sha256.Sum256([]byte(message))), message)
+}
+
+// MarksSubmittedTurnActive covers turns shorter than the terminal observer's interval.
+func (*Plugin) MarksSubmittedTurnActive() bool { return true }
+
+func composerLine(dataDir, sessionID, name, text string) (string, error) {
+	if !strings.ContainsAny(text, "\r\n") && len(text) <= maxLineBytes {
+		return text, nil
+	}
+	dir := sessionDir(dataDir, sessionID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Your task is in the file %q. Read it with file_read, then carry out every instruction in it.", path), nil
 }
 
 // PromptReadinessHints waits for the native composer. Its "You> " row is
