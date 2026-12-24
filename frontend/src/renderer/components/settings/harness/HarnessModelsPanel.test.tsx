@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
 		allowCustom?: boolean;
 		customModelEntry?: "direct" | "configured" | "none";
 		source?: string;
+		refreshState?: "idle" | "queued" | "refreshing" | "error";
 	} | undefined,
 	fail: undefined as string | undefined,
 }));
