@@ -1,9 +1,9 @@
 ---
 title: Platforms
-description: Install and use AO on macOS, Windows, Linux, and mobile.
+description: Install and use Orchestrator on macOS, Windows, Linux, and mobile.
 ---
 
-Orchestrator has a desktop app for macOS, Windows, and Linux. The basic workflow is the same on each platform: add a repository, start an isolated worker, and follow its pull request in Chat or Terminal UI.
+Orchestrator has a desktop app for macOS, Windows, and Linux, and a CLI-only install for macOS and Linux. The basic workflow is the same on each platform: add a repository, start an isolated worker, and follow its pull request in Chat or Terminal UI.
 
 <PlatformSupport
 	macos="full"
@@ -21,7 +21,19 @@ Orchestrator has a desktop app for macOS, Windows, and Linux. The basic workflow
 | Windows x64 | Desktop installer |
 | Linux x64 | AppImage, Debian/Ubuntu package, and Fedora/RHEL package |
 
-Use the download selector on [Installation](/installation) for the current release. Installed builds check for updates on launch and periodically while running.
+Use the download selector on [Installation](/installation) for the current release. Installed builds check for updates on launch and periodically while running; **Settings → Updates** controls automatic updates and the update channel.
+
+## CLI only
+
+The [CLI installer](/installation#install-the-cli-only) installs `ao` and its daemon without the desktop app:
+
+| Platform | CLI installer | `ao service` |
+| --- | --- | --- |
+| macOS Apple silicon and Intel | Yes | launchd user agent |
+| Linux x64 and arm64 (glibc) | Yes | systemd user unit |
+| Windows | No; use the desktop app's bundled `ao.exe` | Not supported yet |
+
+Linux arm64 has only the CLI install; there is no desktop app for it.
 
 ## macOS
 
@@ -39,24 +51,27 @@ If macOS says the developer cannot be verified, follow [Common Installation Prob
 
 Linux supports the desktop app, Chat, Orchestrator's native terminal host, and the browser inspector. Older sessions and fallback launches still use tmux; desktop packages include it. Source builds can install tmux with the distribution package manager, for example `sudo apt install tmux`.
 
-Choose the AppImage for a portable launch, or the `.deb`/`.rpm` package that matches your distribution. `ao doctor` still probes tmux even though new Linux sessions normally use the native host.
+Choose the AppImage for a portable launch, or the `.deb`/`.rpm` package that matches your distribution. Only the `.deb` and `.rpm` packages can put `ao` on your `PATH` from **Settings → General**; with the AppImage, run the bundled `ao` by its path or use the CLI installer. The AppImage registers itself as the handler for `ao-app://` and `ao://` links with a desktop entry in `~/.local/share/applications`. `ao doctor` still probes tmux even though new Linux sessions normally use the native host.
+
+Linux has no tray icon: closing the window quits Orchestrator. A daemon the app started stops with it; one started by `ao serve` or `ao service` keeps running.
 
 ## Windows
 
-Windows supports the desktop workflow, structured Chat, and native Terminal UI through Orchestrator's conpty host. It does not require tmux, and iTerm2-specific helpers do not apply.
+Windows supports the desktop workflow, structured Chat, and native Terminal UI through Orchestrator's ConPTY host. It does not require tmux, and iTerm2-specific helpers do not apply. Closing the window leaves Orchestrator running in the notification-area tray; use **Quit Orchestrator Completely** in the tray menu to exit.
 
-Use PowerShell, Command Prompt, or Git Bash for optional CLI commands. Orchestrator suppresses transient console windows for tools launched by the desktop daemon.
+Use PowerShell, Command Prompt, or Git Bash for optional CLI commands. The app does not add `ao` to your `PATH` on Windows, so run `resources\daemon\ao.exe` from the app's install folder by its full path. The installer installs per user by default, in a folder under `%LOCALAPPDATA%\Programs`; it also lets you choose an all-users install in Program Files, or another folder. The CLI installer and `ao service` are not available on Windows. Orchestrator suppresses transient console windows for tools launched by the desktop daemon.
 
 ## Mobile companion
 
-Orchestrator's Expo mobile app is a second interface to the desktop daemon. In desktop settings, choose **Connect Mobile** to enable a separate LAN listener and pair the phone.
+Orchestrator Mobile for iPhone, iPad, and Android is a second interface to the desktop daemon. In the desktop app, open **Settings → Mobile** (Connect Mobile) to enable a separate listener and pair the phone.
 
 Security properties:
 
-- The LAN listener is off by default and exists only while Connect Mobile is enabled.
-- It is protected by a rotating connection password.
-- Scanning the pairing QR fills the advertised host, port, connection password, and any secure transport mode automatically. Treat the QR as a bearer credential: do not share it or screenshots of it, and rotate the connection password if it is exposed.
-- Direct LAN traffic is plaintext and belongs on a trusted network. Managed HTTPS access and current Tailscale pairing limits are described in [Connect Mobile](/configuration/remote-access).
+- The mobile listener is off by default and exists only while Connect Mobile is enabled.
+- Each phone pairs with a one-time pairing code, shown as a QR and as text. A code pairs one device and expires after 10 minutes. The phone then gets its own token, which you can remove under **Connected devices** without affecting other devices.
+- A connection password remains for phone apps from before pairing codes. It does not expire; **Revoke all devices** rotates it and signs out every paired device.
+- Treat the QR as a credential: do not share it or screenshots of it.
+- Direct LAN traffic is plaintext and belongs on a trusted network. Away from home the phone connects through a managed HTTPS endpoint; see [Connect Mobile](/configuration/remote-access), including the Tailscale option.
 - Daemon control, telemetry, and browser-control routes remain loopback-only.
 
 Mobile defaults new workers and orchestrators to Chat when the selected harness supports it. Terminal UI remains available as a compatibility choice.
@@ -65,9 +80,9 @@ Mobile defaults new workers and orchestrators to Chat when the selected harness 
 
 The primary desktop listener is fixed to `127.0.0.1` and has no authentication. Do not expose it with a public bind or reverse proxy. Connect Mobile provides a separate authenticated listener for local or secure remote connections. Never publish the primary listener.
 
-For unattended work, keep the desktop host awake and reachable on its local network. Orchestrator does not turn the local desktop product into a hosted multi-user service.
+For unattended work, keep the desktop host awake and reachable on its local network. On a server or VM without the desktop app, install the CLI, run `ao serve` (or `ao service install` to keep it running; on Linux, also `loginctl enable-linger $USER`), and link the machine to your account so your desktops and phones can use it; see [Connect a VM or other headless machine](/configuration/remote-access#connect-a-vm-or-other-headless-machine). Orchestrator does not turn the local desktop product into a hosted multi-user service.
 
-When Cloud is enabled for your build and account, its remote sessions use a separate control plane. Availability and provider choices are gated; local desktop installation alone does not grant Cloud access.
+When Orchestrator Cloud is enabled for your build and account, its remote sessions run in hosted sandboxes through a separate control plane. Availability and provider choices are gated; local desktop installation alone does not grant Cloud access. See [Cloud sessions](/guides/cloud).
 
 <span id="next" />
 

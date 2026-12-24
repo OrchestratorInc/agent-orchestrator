@@ -6,11 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 )
 
 func TestLaunchPreservesTaskAndSeparatesInstructions(t *testing.T) {
@@ -160,6 +162,54 @@ func TestProviderEnvironmentKeysReportConfigured(t *testing.T) {
 			t.Setenv(name, "test-key")
 			if got, err := New().AuthStatus(context.Background()); err != nil || got != ports.AgentAuthStatusConfigured {
 				t.Fatalf("%s auth = %q, %v", name, got, err)
+			}
+		})
+	}
+}
+
+func TestAuthStatusVerifiesKeysWithTheirProvider(t *testing.T) {
+	for name, tc := range map[string]struct {
+		env    map[string]string
+		config string
+		result string
+		want   ports.AgentAuthStatus
+		sent   []string
+	}{
+		"accepted":              {env: map[string]string{"OPENAI_API_KEY": "k"}, result: providerkeys.CheckValid, want: ports.AgentAuthStatusAuthorized, sent: []string{"OPENAI_API_KEY=k"}},
+		"rejected":              {env: map[string]string{"OPENAI_API_KEY": "k"}, result: providerkeys.CheckInvalid, want: ports.AgentAuthStatusUnauthorized, sent: []string{"OPENAI_API_KEY=k"}},
+		"rejected beside other": {env: map[string]string{"OPENAI_API_KEY": "k", "MINIMAX_API_KEY": "m"}, result: providerkeys.CheckInvalid, want: ports.AgentAuthStatusConfigured, sent: []string{"OPENAI_API_KEY=k"}},
+		"unreachable":           {env: map[string]string{"OPENAI_API_KEY": "k"}, result: providerkeys.CheckUnreachable, want: ports.AgentAuthStatusConfigured, sent: []string{"OPENAI_API_KEY=k"}},
+		"selected provider":     {env: map[string]string{"OPENAI_API_KEY": "k"}, config: `{"model":"anthropic/claude","provider":{"anthropic":{"options":{"apiKey":"a"}}}}`, result: providerkeys.CheckValid, want: ports.AgentAuthStatusAuthorized, sent: []string{"ANTHROPIC_API_KEY=a"}},
+		"env proxy":             {env: map[string]string{"OPENAI_API_KEY": "k", "OPENAI_API_BASE": "https://proxy.example"}, result: providerkeys.CheckValid, want: ports.AgentAuthStatusConfigured},
+		"config proxy":          {config: `{"provider":{"openai":{"options":{"apiKey":"k","baseURL":"https://proxy.example"}}}}`, result: providerkeys.CheckValid, want: ports.AgentAuthStatusConfigured},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, provider := range verifiableProviders {
+				for _, key := range provider.baseEnv {
+					t.Setenv(key, "")
+				}
+			}
+			for _, key := range credentialEnv {
+				t.Setenv(key, "")
+			}
+			for key, value := range tc.env {
+				t.Setenv(key, value)
+			}
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			if tc.config != "" {
+				writeTestFile(t, filepath.Join(home, ".neovate", "config.json"), tc.config)
+			}
+			p := New()
+			var sent []string
+			p.checkKey = func(_ context.Context, name, value string) (providerkeys.CheckResult, error) {
+				sent = append(sent, name+"="+value)
+				return providerkeys.CheckResult{Status: tc.result}, nil
+			}
+			got, err := p.AuthStatus(context.Background())
+			if err != nil || got != tc.want || !slices.Equal(sent, tc.sent) {
+				t.Fatalf("auth = %q, %v, sent %v; want %q, sent %v", got, err, sent, tc.want, tc.sent)
 			}
 		})
 	}

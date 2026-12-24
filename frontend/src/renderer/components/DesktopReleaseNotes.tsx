@@ -1,6 +1,8 @@
 import { useMemo } from "react";
 import Markdown, { type Components } from "react-markdown";
+import { useEdgeFadeRef } from "../hooks/useEdgeFade";
 import { prepareDesktopReleaseNotes } from "../lib/desktop-release-notes";
+import { cn } from "../lib/utils";
 import { AppLink } from "./AppLink";
 
 // Published release bodies retain the old owner after a repository rename.
@@ -47,11 +49,12 @@ export function DesktopReleaseNotes({ notes, textClassName }: {
 	textClassName: string;
 }) {
 	const prepared = useMemo(() => prepareDesktopReleaseNotes(notes), [notes]);
+	const fadeRef = useEdgeFadeRef<HTMLDivElement>();
 
 	if (!prepared) return null;
 
 	return (
-		<div className={textClassName}>
+		<div ref={fadeRef} className={cn("edge-fade", textClassName)}>
 			<Markdown components={releaseNoteComponents} urlTransform={releaseNoteUrl}>
 				{prepared}
 			</Markdown>

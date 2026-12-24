@@ -1,0 +1,188 @@
+---
+title: Use Orchestrator from your coding agent
+description: The exact commands a coding agent runs to install Orchestrator, set up a repository with ao setup, hand it a task with ao task, and read results, with JSON fields and exit codes.
+---
+
+This page is for a coding agent asked to "set up Orchestrator", "install orchestrator.inc" or "send this task to Orchestrator", and for the person working with it. Follow the four commands under [Start here](#start-here). Stop at a step only a human can do and tell the person what to run.
+
+<Callout title="For agents">
+Read this page as Markdown at [/agent-setup.md](/agent-setup.md). The complete guide to every `ao` command, written for agents and kept in step with the CLI, is at [/skills/using-ao/SKILL.md](/skills/using-ao/SKILL.md); `ao skills install` puts the same guide in your skills folder. Every command and flag is in the [command reference](/cli/commands). `ao <command> --help` on the machine is the final word.
+</Callout>
+
+## Start here
+
+1. **Install `ao`.** On macOS or Linux, the one-line installer puts the CLI and its daemon under `~/.ao/host` and writes `~/.local/bin/ao`. It needs no `sudo` and installs no desktop app:
+
+   ```bash
+   curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+   export PATH="$HOME/.local/bin:$PATH"
+   ```
+
+   The installer only prints how to add `~/.local/bin` (or `$AO_INSTALL_BIN_DIR`) to `PATH`, so the `export` line makes `ao` callable in this shell; it is harmless when the folder is already there. On Windows, or when the person wants the desktop app, install the app instead; it bundles `ao`. See [Find `ao`](#find-ao).
+
+2. **Set up the repository.** `ao setup` starts or reuses the daemon, picks a ready coding agent (the one you are running in, when it can tell), checks GitHub access, and registers the repository:
+
+   ```bash
+   ao setup --path /absolute/path/to/repo --json
+   ```
+
+   Without `--path` it uses the Git repository around the current directory. Keep `project.id` from the JSON for step 3. Read the exit code:
+
+   | Exit | Meaning | Do |
+   | --- | --- | --- |
+   | `0` | Ready. | Go to step 3. |
+   | `10` | A person must act first. | Show the person each command in `next_actions` (such as `gh auth login` or the agent's login command), wait until they are done, then run the same `ao setup` command again. |
+   | `1` | A step failed. | Each entry in `steps` is `{step, status, detail, fix}`; act on the `fix` of the failed step. |
+   | `2` | Usage error. | Fix the command. |
+
+   `ao setup --check --json` reports what is set up without changing anything.
+
+3. **Hand over the work and confirm it started.** The project's orchestrator receives the brief, plans it, and starts workers. Add `--worker` to give it to a single worker instead:
+
+   ```bash
+   ao task start "Add tests for ops.py and open a pull request" --project <project-id> --wait --json
+   ```
+
+   Use the `project.id` that `ao setup` printed. Without `--project`, `ao task start` uses `AO_PROJECT_ID` or the registered project that contains the current directory, and exits `2` when there is none. The JSON has `status`, `taskId`, `sessionIds`, `url` (opens the session in the app), `reason` and `fix`. Keep the `taskId`.
+
+4. **Wait for the result.**
+
+   ```bash
+   ao task wait <task-id> --until done --json
+   ```
+
+   It returns when the task and the workers it started have finished, and prints the orchestrator's final reply as `reply`. It waits up to 30 minutes by default; set `--timeout` for longer work. `--until done` needs a Chat orchestrator: for a task sent to a Terminal UI orchestrator it exits `2`, so poll `ao task status <task-id> --json` instead and check the session in `sessionIds` with `ao session get <session-id>`. `ao task status <task-id> --json` reads the state once: `starting`, `queued`, `running`, `done`, `failed` or `needs_input`.
+
+   To find the pull request, run `ao session get <id> --json` for each id in `sessionIds`: `session.prs[]` has each PR's `url`, `state`, `ci` and `review`. `ao session ls --json` lists workers with their `prs[]` (`number`, `ci`, `review`, `threads`) but no URL. It hides terminated sessions, and a task's workers may have ended by then; add `--include-terminated` to list them (`meta.hint` says how many were hidden).
+
+`ao setup --start "<brief>" --json` does steps 2 and 3 in one call.
+
+## Exit codes and errors
+
+`ao` commands share these exit codes, so check them before reading output:
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | Done. For a one-shot status read, also while a task is still `starting` or `queued`: read `status`. |
+| `1` | Failed. A failed status read doesn't prove the task failed: check `ao task status` before submitting again. |
+| `2` | Wrong usage or an unknown action. Fix the command; nothing ran. |
+| `3` | A person must act, for example approve something in a session. Don't start the task again. |
+| `4` | Submitted, but the wait ended before it was confirmed. **Don't start it again**; follow it with `ao task wait <task-id>`. |
+| `5` | Refused by the caller's token limit or an invalid token (`GRANT_REFUSED`, `AGENT_TOKEN_INVALID`, `SERVICE_KEY_FORBIDDEN`). Don't retry or look for another route; tell the person. `ao whoami` shows the limit. |
+| `10` | `ao setup` only: a person must act first. Read `next_actions` and show the person each command. |
+| `65` | A newer Orchestrator already migrated the database (from the daemon or `ao import`). Update `ao`; retrying cannot succeed. |
+| `75` | Another Orchestrator process holds the data directory lock (from the daemon). Retry once that process exits. |
+
+With `--json`, a command prints one JSON value on stdout. `ao mcp`, `ao update`, `ao triage`, `ao completion` and `ao help` refuse `--json` with exit `2`, as do `ao task`, `ao service` and `ao artifact` without a subcommand. A failure prints one line on stderr: `{"error": {"message", "code", "requestId", "exitCode", "hint", "suggestions"}}`. When a failure includes a `hint:` (for example `ao session ls` after an unknown session id), run it before retrying. A mistyped command or flag prints `Did you mean this?` with the closest names.
+
+## Give your agent Orchestrator's tools
+
+- **The skill.** `ao skills install` writes the `using-ao` guide to `~/.agents/skills/using-ao` (read by Codex and other agents) and to `~/.claude/skills/using-ao` when `~/.claude` exists. Run it again after an update. Sessions that Orchestrator starts already have it.
+- **MCP.** `ao mcp` serves Orchestrator's tools over stdio. Add it with the agent's own command:
+
+  ```bash
+  claude mcp add orchestrator -- ao mcp
+  codex mcp add orchestrator -- ao mcp
+  ```
+
+  Without a token the agent can look but not start or change sessions. For more, the person creates a token with `ao token create <name> --level operate` and passes it as `AO_TOKEN`, for example `claude mcp add orchestrator -e AO_TOKEN=aoa_... -- ao mcp`. See [agent tokens and limits](/cli#agent-tokens-and-limits).
+
+## Common tasks
+
+| To | Run |
+| --- | --- |
+| Check the daemon | `ao status --json` (`state` is `ready` when it can take work; otherwise `stopped`, `stale`, `unhealthy` or `not_ready`. It exits 0 in every state, so read `state`) |
+| Diagnose the machine | `ao doctor --json` |
+| List agents and their sign-in state | `ao agent ls --refresh --json` |
+| List projects | `ao project ls --json` |
+| List sessions | `ao session ls --json` (add `--all` for orchestrators, `--include-terminated` for history) |
+| Read what a session did | `ao session history <session-id>` |
+| List workers and their PRs | `ao session ls --json` (`data[].prs[]`); `ao session get <id> --json` for PR URLs (`session.prs[].url`) |
+| Message a session and wait for its reply | `ao send --session <id> --message "..." --wait --json` (on an idle session; add `--steer` to redirect a working one); the reply is `reply` in the JSON |
+| Wait for a session | `ao session wait <session-id>` once, not a loop of `ao session get` |
+| Answer a session's question or approval | `ao session answer <session-id>` |
+| Search past sessions | `ao search "flaky login test" --json` |
+| Run on another of the person's machines | add `--host <name>` (from `ao hosts`) to `task`, `session`, `send`, `project` and other host commands |
+
+Inside a session Orchestrator started (`AO_SESSION_ID` is set), workers also use `ao report` to tell their orchestrator they are done or blocked, `ao subagent start` for helpers, `ao preview` and `ao browser` to show and test a web app, and `ao artifact add` for deliverables. The [skill](/skills/using-ao/SKILL.md) covers each.
+
+## Step by step
+
+Use these when `ao setup` is not in your `ao` yet, or you need to do one part by hand.
+
+### Find `ao`
+
+| Install | `ao` |
+| --- | --- |
+| One-line installer | `~/.local/bin/ao` (or `$AO_INSTALL_BIN_DIR/ao`) |
+| macOS app | `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao` (or under `~/Applications` for a per-user install) |
+| Windows app | `resources\daemon\ao.exe` inside the app's install folder |
+| Linux `.deb` / `.rpm` | `resources/daemon/ao` inside the app's install folder |
+
+The macOS app also installs with `brew install --cask agent-orchestrator`, and the Windows app with `winget install --id OrchestratorInc.AgentOrchestrator -e`; see [Installation](/installation). To link the app's `ao` onto `PATH` on macOS, or on Linux with a `.deb` or `.rpm` install, a person opens **Settings → General** and chooses **Install** beside **ao command**. Windows and AppImage installs do not show this row; call `ao` by its path there. Don't use the legacy npm package `@aoagents/ao`, which is frozen at `0.10.3`.
+
+### Start the daemon
+
+`ao serve` starts the daemon in the background and returns once it is ready, or reuses the one already running. With the desktop app, opening the app starts it instead (`ao start` opens the app). Then check it:
+
+```bash
+ao serve --json
+ao status --json
+```
+
+Continue when `state` is `ready`. `ao service install` keeps `ao serve` running across reboots.
+
+### Pick a coding agent
+
+```bash
+ao agent ls --refresh --json
+```
+
+Pick an agent that is installed with an `authStatus` of `authorized` or `configured` (a credential exists but hasn't been checked; it usually works). The agent you are running in is a good choice if it is listed. If none is ready, see [steps only a human can do](#steps-only-a-human-can-do).
+
+### Add the repository
+
+```bash
+ao project add --path /absolute/path/to/repo --worker-agent <agent-id> --orchestrator-agent <agent-id>
+```
+
+The command prints the project ID. A path that is already registered fails with `PATH_ALREADY_REGISTERED`: use the existing project from `ao project ls`. A repository with no `origin` remote has no default branch Orchestrator can find, so pass `--default-branch <branch>` to `ao project add`, or set it afterwards, or sessions can't start:
+
+```bash
+ao project set-config <project-id> --default-branch main
+```
+
+### Start the orchestrator or a worker
+
+`ao project add` doesn't start the project's orchestrator (the app does when a person adds a project there). `ao orchestrator ls` shows it. Start one when there is none:
+
+```bash
+ao spawn --project <project-id> --kind orchestrator --name "Orchestrator"
+```
+
+Or start a single worker with a task. `--name` is required and is what the sidebar shows; each worker gets its own worktree and branch:
+
+```bash
+ao spawn --project <project-id> --name "Fix flaky login test" --agent <agent-id> --prompt "Fix the flaky login test and open a pull request."
+```
+
+Then run `ao session wait <session-id>` once.
+
+## Steps only a human can do
+
+Some steps need a browser or a person's account. Ask the person to do them, then run the check again.
+
+| Step | Ask the person to | Check with |
+| --- | --- | --- |
+| Sign in to a coding agent | Open **Settings → Agents** in the app, select the agent, and choose **Login** (or **Install** first). Or run the agent's own login command, for example `codex login`, or `claude` and then `/login`. | `ao agent ls --refresh` |
+| Sign in to GitHub | Run `gh auth login` and finish the browser sign-in. | `gh auth status` |
+| Sign in to an Orchestrator account, only for `--host` or Orchestrator Cloud | Run `ao login` (or let the agent run it), open the link it prints, and sign in within 5 minutes. | `ao hosts` |
+| Approve the macOS first launch | If macOS blocks the app, right-click it in Finder, choose **Open**, and confirm. | `ao status --json` |
+
+## Next
+
+<Cards>
+	<Card title="Command reference" description="Every ao command and flag, generated from the CLI." href="/cli/commands" />
+	<Card title="CLI guide" description="JSON output, task states and exit codes in depth." href="/cli" />
+	<Card title="Troubleshooting" description="Diagnose daemon, agent, and session problems." href="/troubleshooting" />
+</Cards>

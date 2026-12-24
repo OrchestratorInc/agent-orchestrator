@@ -3,17 +3,20 @@ package claudecode
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -638,6 +641,120 @@ func TestUninstallHooksRemovesClaudeHooks(t *testing.T) {
 	if err := p.UninstallHooks(ctx, workspace); err != nil {
 		t.Fatalf("second uninstall: %v", err)
 	}
+}
+
+func TestGetAgentHooksChatModeOmitsTUIHooksAndReconcilesModeSwitches(t *testing.T) {
+	p := &Plugin{resolvedBinary: "claude"}
+	workspace := t.TempDir()
+	settingsDir := filepath.Join(workspace, ".claude")
+	if err := os.MkdirAll(settingsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settingsPath := filepath.Join(settingsDir, "settings.local.json")
+	existing := `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"my own prompt hook","timeout":5}]}]},"permissions":{"defaultMode":"plan"}}`
+	if err := os.WriteFile(settingsPath, []byte(existing), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	readHooks := func() map[string][]hooksjson.MatcherGroup {
+		t.Helper()
+		data, err := os.ReadFile(settingsPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var config struct {
+			Hooks       map[string][]hooksjson.MatcherGroup `json:"hooks"`
+			Permissions json.RawMessage                     `json:"permissions"`
+		}
+		if err := json.Unmarshal(data, &config); err != nil {
+			t.Fatal(err)
+		}
+		if len(config.Permissions) == 0 {
+			t.Fatalf("unrelated settings clobbered: %s", data)
+		}
+		return config.Hooks
+	}
+
+	ctx := context.Background()
+	chatCfg := ports.WorkspaceHookConfig{DataDir: t.TempDir(), SessionID: "sess-1", WorkspacePath: workspace, ChatMode: true}
+	tuiCfg := ports.WorkspaceHookConfig{DataDir: t.TempDir(), SessionID: "sess-1", WorkspacePath: workspace, ChatMode: false}
+
+	omittedInChat := []string{
+		"SessionStart",
+		"UserPromptSubmit",
+		"PermissionRequest",
+		"Stop",
+		"StopFailure",
+		"Notification",
+		"SubagentStart",
+		"SessionEnd",
+	}
+	keptInChat := []struct {
+		event   string
+		command string
+		matcher *string
+	}{
+		{event: "PreToolUse", command: claudeHookCommandPrefix + "pre-tool-use", matcher: &claudeArtifactToolMatcher},
+		{event: "PostToolUse", command: claudeHookCommandPrefix + "post-tool-use"},
+		{event: "PostToolUseFailure", command: claudeHookCommandPrefix + "post-tool-use-failure"},
+		{event: "SubagentStop", command: claudeHookCommandPrefix + "subagent-stop"},
+	}
+
+	assertChatHooks := func(stage string) {
+		t.Helper()
+		hooks := readHooks()
+		for _, event := range omittedInChat {
+			for _, group := range hooks[event] {
+				for _, entry := range group.Hooks {
+					if strings.HasPrefix(entry.Command, claudeHookCommandPrefix) {
+						t.Fatalf("%s: unexpected AO hook under %s: %#v", stage, event, entry)
+					}
+				}
+			}
+		}
+		for _, want := range keptInChat {
+			if got := countClaudeHookCommand(hooks[want.event], want.command); got != 1 {
+				t.Fatalf("%s: %s command %q count = %d, want 1", stage, want.event, want.command, got)
+			}
+			gotMatcher := matcherForCommand(hooks[want.event], want.command)
+			if want.matcher == nil {
+				if gotMatcher != nil {
+					t.Fatalf("%s: %s matcher = %q, want none", stage, want.event, *gotMatcher)
+				}
+			} else if gotMatcher == nil || *gotMatcher != *want.matcher {
+				t.Fatalf("%s: %s matcher = %v, want %q", stage, want.event, gotMatcher, *want.matcher)
+			}
+		}
+		if countClaudeHookCommand(hooks["UserPromptSubmit"], "my own prompt hook") != 1 {
+			t.Fatalf("%s: user UserPromptSubmit hook not preserved: %#v", stage, hooks["UserPromptSubmit"])
+		}
+	}
+
+	if err := p.GetAgentHooks(ctx, chatCfg); err != nil {
+		t.Fatal(err)
+	}
+	assertChatHooks("chat")
+	if installed, err := p.AreHooksInstalled(ctx, workspace); err != nil || !installed {
+		t.Fatalf("AreHooksInstalled in chat mode = (%v, %v), want (true, nil)", installed, err)
+	}
+
+	if err := p.GetAgentHooks(ctx, tuiCfg); err != nil {
+		t.Fatal(err)
+	}
+	hooks := readHooks()
+	for _, spec := range claudeManagedHooks {
+		if got := countClaudeHookCommand(hooks[spec.Event], spec.Command); got != 1 {
+			t.Fatalf("chat->tui: %s command %q count = %d, want 1", spec.Event, spec.Command, got)
+		}
+	}
+	if m := matcherForCommand(hooks["PreToolUse"], claudeHookCommandPrefix+"pre-tool-use"); m != nil {
+		t.Fatalf("chat->tui: PreToolUse matcher = %q, want none", *m)
+	}
+
+	if err := p.GetAgentHooks(ctx, chatCfg); err != nil {
+		t.Fatal(err)
+	}
+	assertChatHooks("tui->chat")
 }
 
 func TestUninstallHooksNoSettingsFile(t *testing.T) {
@@ -1361,9 +1478,10 @@ func containsSubsequence(values, needle []string) bool {
 	return false
 }
 
-// bypassNudgeGuard is the per-session flag-settings defaultMode that keeps
-// Claude's auto-mode default dialog out of a bypassPermissions launch.
-const bypassNudgeGuard = `{"permissions":{"defaultMode":"bypassPermissions"}}`
+// bypassNudgeGuard is the per-session flag settings of a bypassPermissions
+// launch: the defaultMode that keeps Claude's auto-mode default dialog out, and
+// the accepted bypass-permissions confirmation no one answers in AO (#6484).
+const bypassNudgeGuard = `{"permissions":{"defaultMode":"bypassPermissions"},"skipDangerousModePermissionPrompt":true}`
 
 // An explicit AO permission mode also rides as the flag-settings defaultMode,
 // which suppresses Claude's "Make auto mode your default permission mode?"
@@ -1404,6 +1522,11 @@ func TestLaunchAndRestoreGuardAutoDefaultNudgePerSession(t *testing.T) {
 					continue
 				}
 				guard := `{"permissions":{"defaultMode":"` + tt.mode + `"}}`
+				if tt.mode == "bypassPermissions" {
+					// Bypass also skips Claude's one-time confirmation, which no one
+					// answers in an AO terminal (#6484); no other mode sets it.
+					guard = bypassNudgeGuard
+				}
 				if !containsSubsequence(cmd, []string{"--permission-mode", tt.mode, "--settings", guard}) {
 					t.Fatalf("%s %#v: missing --permission-mode %s with --settings %s", name, cmd, tt.mode, guard)
 				}
@@ -1429,9 +1552,25 @@ func TestLaunchSettingsShareOneSettingsFlagWithTheNudgeGuard(t *testing.T) {
 			flags++
 		}
 	}
-	want := `{"autoCompactEnabled":true,"autoCompactWindow":1000000,"permissions":{"defaultMode":"bypassPermissions"},"ultracode":true}`
+	want := `{"autoCompactEnabled":true,"autoCompactWindow":1000000,"permissions":{"defaultMode":"bypassPermissions"},"skipDangerousModePermissionPrompt":true,"ultracode":true}`
 	if flags != 1 || !containsSubsequence(cmd, []string{"--settings", want}) {
 		t.Fatalf("launch %#v: want one --settings %s", cmd, want)
+	}
+}
+
+// Each compaction window choice reaches Claude Code as its token count.
+func TestLaunchSettingsCarryEachAutoCompactWindow(t *testing.T) {
+	p := &Plugin{resolvedBinary: "claude"}
+	for window, tokens := range map[string]string{"200k": "200000", "500k": "500000", "1m": "1000000"} {
+		cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{
+			Config: ports.AgentConfig{Launch: domain.AgentLaunchOptions{AutoCompactWindow: window}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(strings.Join(cmd, " "), `"autoCompactWindow":`+tokens) {
+			t.Fatalf("%s: launch %#v, want autoCompactWindow %s", window, cmd, tokens)
+		}
 	}
 }
 
@@ -1591,7 +1730,7 @@ func TestClaudeLaunchConfigPathsFollowTheLaunchConfigDir(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("HOME", home)
 			t.Setenv("CLAUDE_CONFIG_DIR", tt.daemon)
-			settings, global, err := claudeLaunchConfigPaths(tt.env)
+			settings, global, err := claudeLaunchConfigPaths(tt.env, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1600,6 +1739,18 @@ func TestClaudeLaunchConfigPathsFollowTheLaunchConfigDir(t *testing.T) {
 			}
 		})
 	}
+	t.Run("relative config dir resolves where Claude runs", func(t *testing.T) {
+		t.Setenv("CLAUDE_CONFIG_DIR", "")
+		workDir := t.TempDir()
+		settings, global, err := claudeLaunchConfigPaths(map[string]string{"CLAUDE_CONFIG_DIR": "claude-cfg"}, workDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(workDir, "claude-cfg")
+		if settings != filepath.Join(dir, "settings.json") || global != filepath.Join(dir, ".claude.json") {
+			t.Fatalf("paths = %q, %q; want them under %q", settings, global, dir)
+		}
+	})
 }
 
 // With a project CLAUDE_CONFIG_DIR, PreLaunch reads that directory's settings
@@ -1696,5 +1847,159 @@ func TestPreLaunchUsesTheLaunchClaudeConfigDir(t *testing.T) {
 	}
 	if entry, _ := root["projects"].(map[string]any)[workspace].(map[string]any); entry["hasTrustDialogAccepted"] != true {
 		t.Fatalf("workspace not trusted in the daemon config: %v", root)
+	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "blocked")
+	if err := os.WriteFile(path, []byte("blocked"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := SaveLocalOAuthToken(path, []byte("token"))
+	var pathErr *os.PathError
+	if !errors.As(err, &pathErr) {
+		t.Fatalf("path error lost: %v", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/agent/claudecode")
+}
+
+func TestClaudeInChromeArgsFollowsEnabledByDefault(t *testing.T) {
+	chrome := map[string]any{"chrome": nil}
+	tests := []struct {
+		name, config, sessionCFC, daemonCFC string
+		blankSession                        bool
+		want                                map[string]any
+	}{
+		{name: "enabled", config: `{"claudeInChromeDefaultEnabled":true}`, want: chrome},
+		{name: "disabled", config: `{"claudeInChromeDefaultEnabled":false}`},
+		{name: "missing config"},
+		{name: "session env chooses", config: `{"claudeInChromeDefaultEnabled":true}`, sessionCFC: "0"},
+		{name: "daemon env chooses", config: `{"claudeInChromeDefaultEnabled":true}`, daemonCFC: "0"},
+		// A blank project value replaces the daemon's in the launched process.
+		{name: "blank session value is no choice", config: `{"claudeInChromeDefaultEnabled":true}`, daemonCFC: "0", blankSession: true, want: chrome},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(claudeInChromeEnv, tt.daemonCFC)
+			dir := t.TempDir()
+			if tt.config != "" {
+				if err := os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(tt.config), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			env := map[string]string{claudeConfigDirEnv: dir}
+			if tt.sessionCFC != "" || tt.blankSession {
+				env[claudeInChromeEnv] = tt.sessionCFC
+			}
+			if got := ClaudeInChromeArgs(env, ""); !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("ClaudeInChromeArgs = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+	t.Run("relative config dir is read in the workspace", func(t *testing.T) {
+		t.Setenv(claudeInChromeEnv, "")
+		workDir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(workDir, "claude-cfg"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(workDir, "claude-cfg", ".claude.json"), []byte(`{"claudeInChromeDefaultEnabled":true}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := ClaudeInChromeArgs(map[string]string{claudeConfigDirEnv: "claude-cfg"}, workDir); !reflect.DeepEqual(got, chrome) {
+			t.Fatalf("ClaudeInChromeArgs = %#v, want %#v", got, chrome)
+		}
+	})
+}
+
+func TestApplyClaudeInChromeOverridesClaudeUnlessTheProjectChose(t *testing.T) {
+	t.Setenv(claudeInChromeEnv, "")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(`{"claudeInChromeDefaultEnabled":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, project string
+		mode          domain.ClaudeInChromeMode
+		want          bool
+	}{
+		{name: "follow", mode: domain.ClaudeInChromeFollow, want: true},
+		{name: "off", mode: domain.ClaudeInChromeOff},
+		{name: "on", mode: domain.ClaudeInChromeOn, want: true},
+		{name: "project choice wins", mode: domain.ClaudeInChromeOff, project: "1", want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := map[string]string{claudeConfigDirEnv: dir}
+			if tt.project != "" {
+				env[claudeInChromeEnv] = tt.project
+			}
+			New().ApplyClaudeInChrome(env, tt.mode)
+			if got := ClaudeInChromeEnabled(env, ""); got != tt.want {
+				t.Fatalf("enabled = %v, want %v (env %v)", got, tt.want, env)
+			}
+		})
+	}
+	t.Run("windows names match in any case", func(t *testing.T) {
+		env := map[string]string{"claude_code_enable_cfc": ""}
+		applyClaudeInChrome(env, domain.ClaudeInChromeOn, "windows")
+		if !reflect.DeepEqual(env, map[string]string{claudeInChromeEnv: "1"}) {
+			t.Fatalf("blank lowercase entry: env = %v, want only %s=1", env, claudeInChromeEnv)
+		}
+		env = map[string]string{"claude_code_enable_cfc": "1"}
+		applyClaudeInChrome(env, domain.ClaudeInChromeOff, "windows")
+		if got, _ := claudeInChromeEnvValue(env, "windows"); got != "1" || len(env) != 1 {
+			t.Fatalf("project choice in lowercase: env = %v, effective %q, want it kept", env, got)
+		}
+		env = map[string]string{"CLAUDE_CODE_ENABLE_CFC": "0", "claude_code_enable_cfc": "1"}
+		if got, _ := ClaudeInChromeEnvValue(env, "windows"); got != "1" {
+			t.Fatalf("two spellings on windows: effective %q, want the last-sorting name's 1", got)
+		}
+		if got, set := ClaudeInChromeEnvValue(map[string]string{"claude_code_enable_cfc": "0"}, "linux"); set || got != "" {
+			t.Fatalf("lowercase name on linux: effective %q set %v, want unset", got, set)
+		}
+	})
+}
+
+func TestClaudeInChromeArgsCacheInvalidatesOnFileEdit(t *testing.T) {
+	t.Setenv(claudeInChromeEnv, "")
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".claude.json")
+	env := map[string]string{claudeConfigDirEnv: dir}
+	chrome := map[string]any{"chrome": nil}
+
+	if got := ClaudeInChromeArgs(env, ""); got != nil {
+		t.Fatalf("missing file: got %#v, want nil", got)
+	}
+	if err := os.WriteFile(path, []byte(`{"claudeInChromeDefaultEnabled":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ClaudeInChromeArgs(env, ""); !reflect.DeepEqual(got, chrome) {
+		t.Fatalf("after create enabled: got %#v, want %#v", got, chrome)
+	}
+	if err := os.WriteFile(path, []byte(`{"claudeInChromeDefaultEnabled":false}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ClaudeInChromeArgs(env, ""); got != nil {
+		t.Fatalf("after edit disabled: got %#v, want nil", got)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"claudeInChromeDefaultEnabled":true }`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	nextMod := info.ModTime().Add(2 * time.Second)
+	if err := os.Chtimes(path, nextMod, nextMod); err != nil {
+		t.Fatal(err)
+	}
+	if got := ClaudeInChromeArgs(env, ""); !reflect.DeepEqual(got, chrome) {
+		t.Fatalf("after same-size mtime edit enabled: got %#v, want %#v", got, chrome)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := ClaudeInChromeArgs(env, ""); got != nil {
+		t.Fatalf("after remove: got %#v, want nil", got)
 	}
 }

@@ -49,13 +49,18 @@ var executableHarness = map[string]domain.AgentHarness{
 	"codewhale":    domain.HarnessCodewhale,
 	"codew":        domain.HarnessCodewhale,
 	"mimo":         domain.HarnessMiMoCode,
+	"mcode":        domain.HarnessMiniMaxCode,
 	"memcode":      domain.HarnessMemcode,
+	"mastracode":   domain.HarnessMastraCode,
 	"dsh":          domain.HarnessDeepSeek,
 	"openhands":    domain.HarnessOpenHands,
 	"command-code": domain.HarnessCommandCode,
 	"cmdc":         domain.HarnessCommandCode,
 	"neovate":      domain.HarnessNeovate,
 	"hermes":       domain.HarnessHermes,
+	"stakpak":      domain.HarnessStakpak,
+	"tau":          domain.HarnessTau,
+	"perplexity":   domain.HarnessPerplexity,
 }
 
 // packageDirHarness names harnesses whose launcher runs a generic script from

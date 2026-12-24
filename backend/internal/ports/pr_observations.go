@@ -1,7 +1,7 @@
 package ports
 
 import (
-	"context"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -10,11 +10,6 @@ import (
 // the provider-neutral SCM sentinel so old PRObservation callers and new SCM
 // callers compose under errors.Is.
 var ErrSCMPRNotFound = ErrSCMNotFound
-
-// PRObserver fetches one legacy PR observation by canonical PR URL.
-type PRObserver interface {
-	Observe(ctx context.Context, prURL string) (PRObservation, error)
-}
 
 // PRObservation is what the SCM poller reports for one PR. Fetched is the
 // failed-fetch guard: when false the rest is meaningless and lifecycle must not
@@ -44,6 +39,9 @@ type PRCheckObservation struct {
 	Status     domain.PRCheckStatus
 	URL        string
 	LogTail    string
+	// CompletedAt is the provider's finish time, for latency telemetry only;
+	// it is not part of the nudge signature.
+	CompletedAt time.Time
 }
 
 // PRCommentObservation is one review comment observed on the PR.
@@ -58,4 +56,7 @@ type PRCommentObservation struct {
 	URL              string
 	Resolved         bool
 	AutoInjectReview bool
+	// CreatedAt is when the provider says the comment was written. Zero when
+	// the provider did not report it.
+	CreatedAt time.Time
 }

@@ -27,33 +27,40 @@ function repeatsPageTitle(title: string, pageTitle: string | null) {
  * ghost button or a muted figure, never a second heading.
  * `titleAction` sits right after the heading text on the same line: a small
  * icon button that acts on the whole section, named by its tooltip.
+ * `description` is one muted line under the heading saying what the section
+ * is for; it shows only with the heading.
  * `testId` replaces the section's data-testid for suites that are not the
  * settings smoke suite.
+ * `groupClassName` adds classes to the grouped card, e.g. `settings-even-rows`.
  */
 export function SettingsSection({
 	title,
 	sectionId,
 	titleHidden,
+	description,
 	grouped,
 	toolbar,
 	action,
 	titleAction,
 	testId,
+	groupClassName,
 	children,
 }: {
 	title: string;
 	sectionId?: string;
 	titleHidden?: boolean;
+	description?: ReactNode;
 	grouped?: boolean;
 	toolbar?: ReactNode;
 	action?: ReactNode;
 	titleAction?: ReactNode;
 	testId?: string;
+	groupClassName?: string;
 	children: ReactNode;
 }) {
 	const pageTitle = useContext(SettingsPageTitleContext);
 	const showTitle = !titleHidden && !repeatsPageTitle(title, pageTitle);
-	const heading = <h2 className="min-w-0 text-sm font-medium leading-5 text-foreground">{title}</h2>;
+	const heading = <h2 className="min-w-0 text-sm font-medium leading-5 text-foreground" data-telemetry-zone="settings.section_heading">{title}</h2>;
 	const body = (
 		<div
 			className={cn(
@@ -61,6 +68,7 @@ export function SettingsSection({
 				grouped
 					? "settings-grouped-rows flex w-full flex-col"
 					: "flex w-full flex-col gap-1.5",
+				grouped && groupClassName,
 			)}
 		>
 			{children}
@@ -85,7 +93,10 @@ export function SettingsSection({
 					{action ? <div className="flex shrink-0 items-center">{action}</div> : null}
 				</div>
 			) : showTitle ? (
-				<h2 className="px-(--settings-row-inset) text-sm font-medium leading-5 text-foreground">{title}</h2>
+				<h2 className="px-(--settings-row-inset) text-sm font-medium leading-5 text-foreground" data-telemetry-zone="settings.section_heading">{title}</h2>
+			) : null}
+			{showTitle && description ? (
+				<p className="-mt-2 px-(--settings-row-inset) text-pretty text-control leading-4 text-settings-muted">{description}</p>
 			) : null}
 			{toolbar !== undefined ? (
 				// The wrapper stays whenever the prop is passed, even as null, so a toolbar

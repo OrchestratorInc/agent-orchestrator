@@ -8,15 +8,15 @@ import (
 )
 
 const (
-	neovateMigration       = 20261114173957269
+	neovateMigration       = 20261224133000000
 	beforeNeovateMigration = 20261114072016988
 )
 
-// TestMigration20261114173957269AllowsNeovateAndReversesBothHistoricalSchemas
+// TestMigration20261224133000000AllowsNeovateAndReversesBothHistoricalSchemas
 // mirrors the Hermes coverage: the new harness must be insertable on a current
 // and a legacy-qm schema, an unknown harness must still be rejected, and the
 // down migration must restore the exact prior constraint.
-func TestMigration20261114173957269AllowsNeovateAndReversesBothHistoricalSchemas(t *testing.T) {
+func TestMigration20261224133000000AllowsNeovateAndReversesBothHistoricalSchemas(t *testing.T) {
 	for _, legacyQM := range []bool{false, true} {
 		name := "current"
 		if legacyQM {
@@ -77,7 +77,7 @@ func TestMigration20261114173957269AllowsNeovateAndReversesBothHistoricalSchemas
 	}
 }
 
-func TestMigration20261114173957269RejectsUnrecognizedConstraint(t *testing.T) {
+func TestMigration20261224133000000RejectsUnrecognizedConstraint(t *testing.T) {
 	db := openMigratedDatabaseCopy(t, beforeNeovateMigration)
 	mustExec(t, db, `PRAGMA writable_schema = ON`)
 	mustExec(t, db, `UPDATE sqlite_master SET sql = replace(sql, '''fake''))', '''fake'', ''other''))') WHERE type = 'table' AND name = 'sessions'`)
@@ -103,7 +103,7 @@ func TestMigration20261114173957269RejectsUnrecognizedConstraint(t *testing.T) {
 // Pre-merge Neovate builds applied a retired 0209 migration, so their sessions
 // constraint already allows Neovate. The timestamped migration must run over
 // that schema, after every later main migration, without adding a duplicate.
-func TestMigration20261114173957269SkipsPreMergeNeovateSchema(t *testing.T) {
+func TestMigration20261224133000000SkipsPreMergeNeovateSchema(t *testing.T) {
 	db := openMigratedDatabaseCopy(t, beforeNeovateMigration)
 	mustExec(t, db, `PRAGMA writable_schema = ON`)
 	mustExec(t, db, `UPDATE sqlite_master SET sql = replace(sql, '''fake''))', '''neovate'', ''fake''))') WHERE type = 'table' AND name = 'sessions'`)

@@ -9,7 +9,6 @@ package cursor
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +20,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/termtheme"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentruntime"
@@ -95,7 +95,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 //
 // Cursor has no inline/file system-prompt flag: it reads workspace rule files
 // (AGENTS.md, .cursor/rules, CLAUDE.md). SystemPrompt/SystemPromptFile are
-// therefore not injected via a launch flag here.
+// therefore not injected via a launch flag here; GetAgentHooks installs them as
+// an always-applied .cursor/rules entry instead, which is the channel Cursor
+// actually reads on both a fresh launch and a resume of the same worktree.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
 	binary, err := p.cursorBinary(ctx)
 	if err != nil {
@@ -182,7 +184,7 @@ func ResolveCursorBinary(ctx context.Context) (string, error) {
 				return "", err
 			}
 		}
-		return "", fmt.Errorf("cursor: %w", ports.ErrAgentBinaryNotFound)
+		return "", errors.Errorf("cursor: %w", ports.ErrAgentBinaryNotFound)
 	}
 
 	if path, err := exec.LookPath("cursor-agent"); err == nil && path != "" {
@@ -208,7 +210,7 @@ func ResolveCursorBinary(ctx context.Context) (string, error) {
 		}
 	}
 
-	return "", fmt.Errorf("cursor: %w", ports.ErrAgentBinaryNotFound)
+	return "", errors.Errorf("cursor: %w", ports.ErrAgentBinaryNotFound)
 }
 
 func (p *Plugin) cursorBinary(ctx context.Context) (string, error) {

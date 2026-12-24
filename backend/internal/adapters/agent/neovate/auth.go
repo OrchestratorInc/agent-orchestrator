@@ -6,9 +6,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 )
 
 // credentialEnv lists every provider key variable read by the built-in provider
@@ -23,41 +25,130 @@ var credentialEnv = []string{
 	"KILO_API_KEY", "BAILIAN_CODING_API_KEY", "KIMI_CODING_API_KEY",
 }
 
-// AuthStatus reports local configuration, never proof of provider authorization.
+// verifiableProvider is a built-in provider whose key AO can check for free at its official endpoint.
+type verifiableProvider struct {
+	id        string
+	checkName string
+	keyEnv    []string
+	baseEnv   []string
+}
+
+var verifiableProviders = []verifiableProvider{
+	{"openai", "OPENAI_API_KEY", []string{"OPENAI_API_KEY"}, []string{"OPENAI_API_BASE", "OPENAI_BASE_URL"}},
+	{"anthropic", "ANTHROPIC_API_KEY", []string{"ANTHROPIC_API_KEY"}, []string{"ANTHROPIC_API_BASE", "ANTHROPIC_BASE_URL"}},
+	{"google", "GEMINI_API_KEY", []string{"GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"}, []string{"GOOGLE_GENERATIVE_AI_API_BASE"}},
+	{"openrouter", "OPENROUTER_API_KEY", []string{"OPENROUTER_API_KEY", "OPEN_ROUTER_API_KEY"}, nil},
+	{"deepseek", "DEEPSEEK_API_KEY", []string{"DEEPSEEK_API_KEY"}, []string{"DEEPSEEK_API_BASE"}},
+	{"groq", "GROQ_API_KEY", []string{"GROQ_API_KEY"}, nil},
+	{"xai", "XAI_API_KEY", []string{"XAI_API_KEY"}, []string{"XAI_BASE_URL"}},
+	{"moonshotai", "MOONSHOT_API_KEY", []string{"MOONSHOT_API_KEY"}, nil},
+}
+
+type nativeProviderConfig struct {
+	Options struct {
+		APIKey  string `json:"apiKey"`
+		BaseURL string `json:"baseURL"`
+	} `json:"options"`
+}
+
+type nativeConfig struct {
+	Model    string                          `json:"model"`
+	Provider map[string]nativeProviderConfig `json:"provider"`
+}
+
+// AuthStatus reports a key its provider accepted as authorized, and any other local credential as configured.
 func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.AgentAuthStatusUnknown, err
 	}
-	for _, name := range credentialEnv {
-		if strings.TrimSpace(os.Getenv(name)) != "" {
-			return ports.AgentAuthStatusConfigured, nil
-		}
-	}
-	home, err := os.UserHomeDir()
+	config, err := readNativeConfig()
 	if err != nil {
 		return ports.AgentAuthStatusUnknown, err
+	}
+	env := func(name string) string {
+		if value, ok := ports.AuthEnvironmentOverride(ctx, name); ok {
+			return strings.TrimSpace(value)
+		}
+		return strings.TrimSpace(os.Getenv(name))
+	}
+	configured := map[string]bool{}
+	for _, name := range credentialEnv {
+		if env(name) != "" {
+			configured[providerOfKeyEnv(name)] = true
+		}
+	}
+	for id, provider := range config.Provider {
+		if strings.TrimSpace(provider.Options.APIKey) != "" {
+			configured[id] = true
+		}
+	}
+	if len(configured) == 0 {
+		return ports.AgentAuthStatusUnknown, nil
+	}
+	if selected, _, ok := strings.Cut(config.Model, "/"); ok && configured[selected] {
+		configured = map[string]bool{selected: true}
+	}
+	rejected := 0
+	for _, provider := range verifiableProviders {
+		if !configured[provider.id] {
+			continue
+		}
+		options := config.Provider[provider.id].Options
+		if options.BaseURL != "" || slices.ContainsFunc(provider.baseEnv, func(name string) bool { return env(name) != "" }) {
+			continue
+		}
+		key := strings.TrimSpace(options.APIKey)
+		for _, name := range provider.keyEnv {
+			if key == "" {
+				key = env(name)
+			}
+		}
+		check := p.checkKey
+		if check == nil {
+			check = providerkeys.Check
+		}
+		result, err := check(ctx, provider.checkName, key)
+		if ctx.Err() != nil {
+			return ports.AgentAuthStatusUnknown, ctx.Err()
+		}
+		switch {
+		case err != nil:
+		case result.Status == providerkeys.CheckValid:
+			return ports.AgentAuthStatusAuthorized, nil
+		case result.Status == providerkeys.CheckInvalid:
+			rejected++
+		}
+	}
+	if rejected == len(configured) {
+		return ports.AgentAuthStatusUnauthorized, nil
+	}
+	return ports.AgentAuthStatusConfigured, nil
+}
+
+func providerOfKeyEnv(name string) string {
+	for _, provider := range verifiableProviders {
+		if slices.Contains(provider.keyEnv, name) {
+			return provider.id
+		}
+	}
+	return name
+}
+
+func readNativeConfig() (nativeConfig, error) {
+	var config nativeConfig
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return config, err
 	}
 	data, err := os.ReadFile(filepath.Join(home, ".neovate", "config.json")) //nolint:gosec // official local provider config
 	if errors.Is(err, os.ErrNotExist) {
-		return ports.AgentAuthStatusUnknown, nil
+		return config, nil
 	}
 	if err != nil {
-		return ports.AgentAuthStatusUnknown, err
-	}
-	var config struct {
-		Provider map[string]struct {
-			Options struct {
-				APIKey string `json:"apiKey"`
-			} `json:"options"`
-		} `json:"provider"`
+		return config, err
 	}
 	if json.Unmarshal(data, &config) != nil {
-		return ports.AgentAuthStatusUnknown, nil //nolint:nilerr // malformed local config does not establish provider authorization
+		return nativeConfig{}, nil //nolint:nilerr // malformed local config does not establish provider authorization
 	}
-	for _, provider := range config.Provider {
-		if strings.TrimSpace(provider.Options.APIKey) != "" {
-			return ports.AgentAuthStatusConfigured, nil
-		}
-	}
-	return ports.AgentAuthStatusUnknown, nil
+	return config, nil
 }

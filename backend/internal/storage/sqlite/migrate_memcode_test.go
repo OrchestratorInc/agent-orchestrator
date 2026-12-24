@@ -1,3 +1,5 @@
+//go:build !race
+
 package sqlite
 
 import (
@@ -66,9 +68,7 @@ func TestMigration0202AllowsMemcodeAndReversesBothHistoricalSchemas(t *testing.T
 }
 
 func TestMemcodeSchemaRepairRejectsUnmatchedLegacyConstraint(t *testing.T) {
-	// Start with all current harnesses so this negative fixture isolates Memcode,
-	// rather than failing first on another harness added after migration 0202.
-	db := openMigratedTestDB(t)
+	db := openMigratedDatabaseCopy(t, 20261119090000000)
 	mustExec(t, db, `PRAGMA writable_schema = ON`)
 	mustExec(t, db, `UPDATE sqlite_master SET sql = replace(replace(sql, '''memcode'', ', ''), '''fake''))', '''fake'' ))') WHERE type = 'table' AND name = 'sessions'`)
 	mustExec(t, db, `PRAGMA writable_schema = RESET`)

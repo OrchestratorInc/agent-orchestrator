@@ -3,13 +3,12 @@ package autohand
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -135,7 +134,7 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	configPath := autohandConfigPath()
 	topLevel, hooksSection, entries, err := readAutohandHooks(configPath)
 	if err != nil {
-		return fmt.Errorf("autohand.GetAgentHooks: %w", err)
+		return errors.Errorf("autohand.GetAgentHooks: %w", err)
 	}
 
 	for _, spec := range autohandManagedHooks {
@@ -156,7 +155,7 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	hooksSection["enabled"] = json.RawMessage(`true`)
 
 	if err := writeAutohandHooks(configPath, topLevel, hooksSection, entries); err != nil {
-		return fmt.Errorf("autohand.GetAgentHooks: %w", err)
+		return errors.Errorf("autohand.GetAgentHooks: %w", err)
 	}
 	return nil
 }
@@ -176,7 +175,7 @@ func (p *Plugin) UninstallHooks(ctx context.Context, _ string) error {
 	}
 	topLevel, hooksSection, entries, err := readAutohandHooks(configPath)
 	if err != nil {
-		return fmt.Errorf("autohand.UninstallHooks: %w", err)
+		return errors.Errorf("autohand.UninstallHooks: %w", err)
 	}
 
 	kept := make([]autohandHookEntry, 0, len(entries))
@@ -187,7 +186,7 @@ func (p *Plugin) UninstallHooks(ctx context.Context, _ string) error {
 	}
 
 	if err := writeAutohandHooks(configPath, topLevel, hooksSection, kept); err != nil {
-		return fmt.Errorf("autohand.UninstallHooks: %w", err)
+		return errors.Errorf("autohand.UninstallHooks: %w", err)
 	}
 	return nil
 }
@@ -205,7 +204,7 @@ func (p *Plugin) AreHooksInstalled(ctx context.Context, _ string) (bool, error) 
 	}
 	_, _, entries, err := readAutohandHooks(configPath)
 	if err != nil {
-		return false, fmt.Errorf("autohand.AreHooksInstalled: %w", err)
+		return false, errors.Errorf("autohand.AreHooksInstalled: %w", err)
 	}
 	for _, entry := range entries {
 		if isAutohandManagedHook(entry.Command) {
@@ -242,22 +241,22 @@ func readAutohandHooks(configPath string) (topLevel, hooksSection map[string]jso
 		return topLevel, hooksSection, nil, nil
 	}
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("read %s: %w", configPath, err)
+		return nil, nil, nil, errors.Errorf("read %s: %w", configPath, err)
 	}
 	if strings.TrimSpace(string(data)) == "" {
 		return topLevel, hooksSection, nil, nil
 	}
 	if err := json.Unmarshal(data, &topLevel); err != nil {
-		return nil, nil, nil, fmt.Errorf("parse %s: %w", configPath, err)
+		return nil, nil, nil, errors.Errorf("parse %s: %w", configPath, err)
 	}
 	if hooksRaw, ok := topLevel["hooks"]; ok {
 		if err := json.Unmarshal(hooksRaw, &hooksSection); err != nil {
-			return nil, nil, nil, fmt.Errorf("parse hooks in %s: %w", configPath, err)
+			return nil, nil, nil, errors.Errorf("parse hooks in %s: %w", configPath, err)
 		}
 	}
 	if arrRaw, ok := hooksSection["hooks"]; ok {
 		if err := json.Unmarshal(arrRaw, &entries); err != nil {
-			return nil, nil, nil, fmt.Errorf("parse hooks array in %s: %w", configPath, err)
+			return nil, nil, nil, errors.Errorf("parse hooks array in %s: %w", configPath, err)
 		}
 	}
 	return topLevel, hooksSection, entries, nil
@@ -272,7 +271,7 @@ func writeAutohandHooks(configPath string, topLevel, hooksSection map[string]jso
 	} else {
 		arrJSON, err := json.Marshal(entries)
 		if err != nil {
-			return fmt.Errorf("encode hooks array: %w", err)
+			return errors.Errorf("encode hooks array: %w", err)
 		}
 		hooksSection["hooks"] = arrJSON
 	}
@@ -282,21 +281,21 @@ func writeAutohandHooks(configPath string, topLevel, hooksSection map[string]jso
 	} else {
 		hooksJSON, err := json.Marshal(hooksSection)
 		if err != nil {
-			return fmt.Errorf("encode hooks section: %w", err)
+			return errors.Errorf("encode hooks section: %w", err)
 		}
 		topLevel["hooks"] = hooksJSON
 	}
 
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o750); err != nil {
-		return fmt.Errorf("create config dir: %w", err)
+		return errors.Errorf("create config dir: %w", err)
 	}
 	data, err := json.MarshalIndent(topLevel, "", "  ")
 	if err != nil {
-		return fmt.Errorf("encode %s: %w", configPath, err)
+		return errors.Errorf("encode %s: %w", configPath, err)
 	}
 	data = append(data, '\n')
 	if err := hookutil.AtomicWriteFile(configPath, data, 0o600); err != nil {
-		return fmt.Errorf("write %s: %w", configPath, err)
+		return errors.Errorf("write %s: %w", configPath, err)
 	}
 	return nil
 }

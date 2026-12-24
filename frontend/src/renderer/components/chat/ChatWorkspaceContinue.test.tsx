@@ -60,11 +60,20 @@ describe("ChatWorkspace continue", () => {
 		expect(within(answer).queryByRole("button")).toBeNull();
 	});
 
-	it("uses daemon eligibility instead of a swept queued turn", () => {
+	it("shows one stop for a turn and its swept automation queue and respects Continue eligibility", () => {
 		const snapshot = stoppedSnapshot();
 		snapshot.continueTurnId = "";
-		snapshot.turns.push({ id: "swept", state: "interrupted", requestedAt: snapshot.turns[0]!.requestedAt });
+		const requestedAt = snapshot.turns[0]!.requestedAt;
+		for (const id of ["update-1", "update-2"]) {
+			snapshot.turns.push({ id, state: "interrupted", requestedAt });
+			snapshot.items.push({
+				kind: "message", id, turnId: id, sequence: ++snapshot.latestSequence, revision: 0,
+				role: "user", origin: "automation", text: id, streaming: false, createdAt: requestedAt,
+			});
+		}
 		render(<ChatWorkspace snapshot={snapshot} onContinueTurn={vi.fn()} />);
+		expect(screen.getAllByText("Automation update")).toHaveLength(2);
+		expect(screen.getByText("The agent was interrupted by you")).toBeInTheDocument();
 		expect(continueButton()).toBeNull();
 	});
 
@@ -76,7 +85,7 @@ describe("ChatWorkspace continue", () => {
 		expect(continueButton()).toBeInTheDocument();
 	});
 
-	it("shows a continue as a Continued marker, not as a message the user wrote", () => {
+	it.each(["human", "automation"] as const)("shows a %s continue as a Continued marker, not as a message the user wrote", (origin) => {
 		const snapshot = stoppedSnapshot();
 		const stopped = snapshot.turns.find((turn) => turn.id === "turn-2")!;
 		snapshot.turns = [...snapshot.turns, { id: "turn-continue", state: "completed", requestedAt: stopped.requestedAt, completedAt: stopped.requestedAt }];
@@ -89,7 +98,7 @@ describe("ChatWorkspace continue", () => {
 				sequence: snapshot.latestSequence + 1,
 				revision: 0,
 				role: "user",
-				origin: "human",
+				origin,
 				text: CONTINUE_STOPPED_TURN_PROMPT,
 				continuation: true,
 				streaming: false,
