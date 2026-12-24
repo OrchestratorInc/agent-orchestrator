@@ -148,9 +148,11 @@ describe("orchestrator worker updates", () => {
 		expect(screen.getByTestId("spawned-agent")).toHaveTextContent("Audit usage");
 	});
 
-	it("shows no state on a bot chat's worker card, only its name", () => {
+	it("marks a bot chat's worker card with the worker's state beside its name", () => {
 		renderOrchestrator([automation("t1", 1, "Check current usage."), spawnRecord(), startedReply], vi.fn(), worker({ status: "working" }), "worker", "completed", undefined, undefined, true);
-		expect(screen.getByTestId("spawned-agent")).toHaveTextContent(/^Audit usage$/);
+		const card = screen.getByTestId("spawned-agent");
+		expect(card).toHaveTextContent(/^Audit usage, Working$/);
+		expect(card.querySelector('[data-worker-state="working"]')).not.toBeNull();
 	});
 
 	it("draws a mentioned bot's later answer below the reply the turn already gave", () => {

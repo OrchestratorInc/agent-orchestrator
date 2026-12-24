@@ -184,7 +184,16 @@ export function adoptedShellHandle(handleId: string): string | undefined {
 	return adoptedShellHandles.get(handleId);
 }
 
-const isPendingShellHandle = (handleId: string) => handleId.startsWith(PENDING_SHELL_PREFIX);
+export const isPendingShellHandle = (handleId: string) => handleId.startsWith(PENDING_SHELL_PREFIX);
+
+/** The tab a shell belongs to: the pending tab it was opened from, or its own handle. */
+export function shellTabIdentity(handleId: string): string {
+	for (const [pending, adopted] of adoptedShellHandles) {
+		if (adopted === handleId && isPendingShellHandle(pending)) return pending;
+	}
+	return handleId;
+}
+
 const hostKey = (hostId?: HostId) => (hostId && hostId !== LOCAL_HOST ? hostId : LOCAL_HOST);
 
 const reopeningShells = new Set<string>();

@@ -88,7 +88,7 @@ func TestRestoreAllLeavesAMovingSessionStopped(t *testing.T) {
 // reads the session at the resume and refuses, leaving the move in place for
 // the app to finish or a person to roll back. A person's resume ends it.
 func TestResumeAgentAutomaticallyLeavesAPendingMove(t *testing.T) {
-	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	m, st, _ := newExitedResumeManager(t, runtime, agent)
 	rec := st.sessions["mer-1"]
@@ -188,7 +188,7 @@ func TestResumeAgentAutomaticallyTellsAFailedConversationCheckFromALostConversat
 // A start that failed is a person's to retry: the retry may begin the task
 // over from its opening brief, so an automatic resume refuses it.
 func TestResumeAgentAutomaticallyLeavesAFailedStart(t *testing.T) {
-	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	m, st, _ := newExitedResumeManager(t, runtime, agent)
 	rec := st.sessions["mer-1"]
@@ -207,7 +207,7 @@ func TestResumeAgentAutomaticallyLeavesAFailedStart(t *testing.T) {
 // an automatic resume meanwhile starts nothing, and once the export is done
 // the next one sees the move.
 func TestMoveExportHoldsOffAnAutomaticResume(t *testing.T) {
-	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	m, st, _ := newExitedResumeManager(t, runtime, agent)
 	release, err := m.BeginMoveExport(ctx, "mer-1")
