@@ -105,7 +105,11 @@ func Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		result = r
 		if err == nil && !asJSON {
-			_, _ = fmt.Fprintf(stdout, "installed: %s\nversions: %s\n", short(r.SHA), strings.Join(r.Versions, ", "))
+			if sub == "rollback" {
+				_, _ = fmt.Fprintf(stdout, "rolled back %s. The installed build is %s again.\n", short(r.SHA), orUnknown(short(r.Previous)))
+			} else {
+				_, _ = fmt.Fprintf(stdout, "installed: %s\nversions: %s\n", short(r.SHA), strings.Join(r.Versions, ", "))
+			}
 			if len(r.ChatsLost) > 0 {
 				_, _ = fmt.Fprintf(stdout, "chat hosts that need resume: %s\n", chatList(r.ChatsLost))
 			}
@@ -228,6 +232,11 @@ func detachApply(o Options, x applyFlags, args []string) error {
 	helperDir := filepath.Join(o.Root, "helper")
 	if err := os.MkdirAll(helperDir, 0o700); err != nil {
 		return err
+	}
+	// Remove the scripts of earlier scheduled-task starts.
+	old, _ := filepath.Glob(filepath.Join(helperDir, "ao-pilot-update-*.cmd"))
+	for _, f := range old {
+		_ = os.Remove(f)
 	}
 	dst := filepath.Join(helperDir, "run-"+short(st.Staged)+"-"+name)
 	if err := copyFile(src, dst, 0o755); err != nil {

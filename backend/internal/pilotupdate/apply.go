@@ -87,7 +87,7 @@ func (a *ApplyOptions) defaults(o Options) {
 			if r.Exe == "" {
 				return 0, errorf("relaunch.json has no exe. The desktop app writes it before an update")
 			}
-			return startDetached(r.Exe, r.Args, r.Dir, append(cleanEnv(), r.envList()...))
+			return startApp(r.Exe, r.Args, r.Dir, r.Env, append(cleanEnv(), r.envList()...))
 		}
 	}
 	if s.Close == nil {

@@ -27,6 +27,11 @@ func startDetached(exe string, args []string, dir string, env []string) (int, er
 	return pid, cmd.Process.Release()
 }
 
+// startApp starts the desktop app. Only Windows needs a fallback.
+func startApp(exe string, args []string, dir string, _ map[string]string, env []string) (int, error) {
+	return startDetached(exe, args, dir, env)
+}
+
 // closeProgram asks a program to end with SIGTERM. It does not force it.
 func closeProgram(_ context.Context, pid int) error {
 	p, err := os.FindProcess(pid)
