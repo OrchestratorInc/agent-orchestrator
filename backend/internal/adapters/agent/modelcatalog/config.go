@@ -19,6 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hermes"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openinterpreter"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -378,6 +379,42 @@ func readModelConfig(path string) ([]byte, error) {
 		return nil, errors.Errorf("configuration exceeds %d bytes", modelConfigReadLimit)
 	}
 	return raw, nil
+}
+
+func codexCatalogFingerprint(workingDir string, env map[string]string) string {
+	home, err := nativeconfig.Resolve(env, "CODEX_HOME", ".codex")
+	if err != nil {
+		return ""
+	}
+	if !filepath.IsAbs(home) {
+		home = filepath.Join(workingDir, home)
+	}
+	configPath := filepath.Join(home, "config.toml")
+	if info, err := os.Stat(configPath); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	raw, err := readModelConfig(configPath)
+	if err != nil {
+		return ""
+	}
+	var config struct {
+		ModelCatalogJSON string `toml:"model_catalog_json"`
+	}
+	if toml.Unmarshal(raw, &config) != nil || config.ModelCatalogJSON == "" {
+		return ""
+	}
+	path := config.ModelCatalogJSON
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(home, path)
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	if info.Size() > modelConfigReadLimit {
+		return fmt.Sprintf("catalog-stat=%s:%d-%d", path, info.Size(), info.ModTime().UnixNano())
+	}
+	return "catalog=" + fingerprintConfigPaths([]string{path})
 }
 
 // openInterpreterModelCatalogFiles returns the model_catalog_json files named by

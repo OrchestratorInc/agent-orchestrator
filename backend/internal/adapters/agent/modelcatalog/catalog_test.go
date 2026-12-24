@@ -1881,12 +1881,43 @@ func TestClaudeCatalogFingerprintUsesOnlyResolvedSettings(t *testing.T) {
 
 func TestCatalogFingerprintKeepsTheExecutableOnlyValueForConfiglessAgents(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("CODEX_HOME", dir)
 	writeClaudeSettings(t, dir, "opus")
-	// codex reads no configuration, so its fingerprint must stay byte-identical
-	// to the executable fingerprint earlier daemons cached under.
 	got := CatalogFingerprint(context.Background(), "codex", "codex", dir, nil)
 	if want := BinaryVersion(context.Background(), "codex"); got != want {
 		t.Fatalf("fingerprint = %q, want the executable fingerprint %q", got, want)
+	}
+}
+
+func TestCodexCatalogFingerprintTracksConfiguredFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(`model_catalog_json = "models.json"`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	catalogPath := filepath.Join(home, "models.json")
+	mtime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	writeCatalog := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(catalogPath, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(catalogPath, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+	workingDir := t.TempDir()
+	endpoint := codexEndpointRequest("https://gateway.example.com/v1", "sk-test", "custom").Env
+	writeCatalog(`{"models":[{"slug":"one"}]}`)
+	before := CatalogFingerprint(ctx, "codex", "codex", workingDir, nil)
+	endpointBefore := CatalogFingerprint(ctx, "codex", "codex", workingDir, endpoint)
+	writeCatalog(`{"models":[{"slug":"two"}]}`)
+	if CatalogFingerprint(ctx, "codex", "codex", workingDir, nil) == before {
+		t.Error("editing the configured model catalog did not change the native fingerprint")
+	}
+	if CatalogFingerprint(ctx, "codex", "codex", workingDir, endpoint) != endpointBefore {
+		t.Error("editing the native model catalog changed the custom endpoint fingerprint")
 	}
 }
 
