@@ -6397,7 +6397,9 @@ func (q *Queries) SettleConversationMessage(ctx context.Context, arg SettleConve
 
 const settleConversationTurn = `-- name: SettleConversationTurn :exec
 UPDATE conversation_turns
-SET state = ?1, error_message = ?2, failure_code = ?3,
+SET state = ?1, error_message = ?2,
+    failure_code = CASE WHEN failure_code = 'start_unconfirmed' AND CAST(?3 AS TEXT) = ''
+        AND CAST(?1 AS TEXT) <> 'completed' THEN failure_code ELSE CAST(?3 AS TEXT) END,
     started_at = COALESCE(started_at, ?4),
     completed_at = COALESCE(completed_at, ?5),
     usage_limit_resets_at = COALESCE(?6, usage_limit_resets_at)
@@ -6414,6 +6416,7 @@ type SettleConversationTurnParams struct {
 	ID                 string
 }
 
+// A turn that ends without a cause of its own does not prove that its prompt went out.
 func (q *Queries) SettleConversationTurn(ctx context.Context, arg SettleConversationTurnParams) error {
 	_, err := q.db.ExecContext(ctx, settleConversationTurn,
 		arg.State,

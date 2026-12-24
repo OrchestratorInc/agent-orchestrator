@@ -5588,6 +5588,8 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 		FailureCode:        domain.ConversationFailureCode(row.FailureCode),
 		RequestedAt:        row.RequestedAt,
 		ProviderSwitchJSON: row.ProviderSwitchJson,
+
+		DeliveredWithTurnID: row.PromotedToTurnID.String,
 	}
 	if row.RetryOfTurnID.Valid {
 		turn.RetryOfTurnID = row.RetryOfTurnID.String

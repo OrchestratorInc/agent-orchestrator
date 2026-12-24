@@ -626,6 +626,46 @@ func TestReportDeliveryChecksTheTurnOfARepeatedSendThatNamesNone(t *testing.T) {
 	}
 }
 
+func TestReportDeliveryWaitsForAPromptThatIsBeingWritten(t *testing.T) {
+	for _, written := range []bool{true, false} {
+		t.Run(fmt.Sprintf("written %v", written), func(t *testing.T) {
+			d := newRewordedDelivery(t)
+			key := "report-batch:R1"
+			if _, err := d.chat.Send(d.ctx, d.recipient, ports.ChatUserMessage{Text: "R1", ClientMessageID: key, Origin: domain.MessageOriginAutomation}); err != nil {
+				t.Fatal(err)
+			}
+			batch, err := d.st.ClaimQueuedBatch(d.ctx, "conversation", true, 0, d.now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(d.st.SetTurnStartUnconfirmed(d.ctx, batch[0].TurnID), d.st.BindTurnToProvider(d.ctx, batch[0].TurnID, "p", d.now)); err != nil {
+				t.Fatal(err)
+			}
+			ended := make(chan error, 1)
+			go func() {
+				time.Sleep(100 * time.Millisecond)
+				if written {
+					ended <- d.st.ConfirmTurnStart(d.ctx, "conversation", "p")
+				} else {
+					ended <- d.st.SettleTurn(d.ctx, "conversation", "p", domain.TurnStateFailed, "broken pipe", d.now)
+				}
+			}()
+			turnID, err := reportSemanticDelivery{chat: d.chat, sessions: &reportDeliverySession{}, store: d.st}.Submit(d.ctx, d.recipient, "R1", key)
+			select {
+			case endErr := <-ended:
+				if endErr != nil {
+					t.Fatal(endErr)
+				}
+			default:
+				t.Fatalf("Submit = %q, %v before the prompt's fate was known", turnID, err)
+			}
+			if written && (err != nil || turnID != batch[0].TurnID) || !written && !errors.Is(err, reportsvc.ErrDeliveryUnclear) {
+				t.Fatalf("Submit = %q, %v", turnID, err)
+			}
+		})
+	}
+}
+
 func TestReportDeliveryACancelledUnpauseWakeKeepsItsWatchInstruction(t *testing.T) {
 	d := newRewordedDelivery(t)
 	tick := func() error { return d.health.Tick(d.ctx) }

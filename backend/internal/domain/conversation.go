@@ -636,6 +636,8 @@ type ConversationTurn struct {
 	HasHumanPrompt bool      `json:"hasHumanPrompt,omitempty"`
 	HasEventPrompt bool      `json:"hasEventPrompt,omitempty"`
 	State          TurnState `json:"state"`
+	// DeliveredWithTurnID is the turn whose input carried this one's message, if another did.
+	DeliveredWithTurnID string `json:"-"`
 	// QueueEnd says why a turn ended when it certainly never reached the provider.
 	QueueEnd ConversationQueueEnd `json:"-"`
 	// ErrorMessage is set for failed turns. Interrupted turns are not errors.

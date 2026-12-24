@@ -101,6 +101,10 @@ func TestBatchFollowerRetainsProviderAcceptance(t *testing.T) {
 			if err != nil || !found || state != domain.TurnStateFailed || started != want {
 				t.Fatalf("follower: state=%s started=%v, want failed started=%v; found=%v err=%v", state, started, want, found, err)
 			}
+			turn, _, err := h.svc.TurnByClientMessageID(ctx, testSession, "review-done:run-1:0")
+			if err != nil || (turn.QueueEnd == domain.ConversationQueueEndNeverSent) != (mode == "deferred_never_sent") {
+				t.Fatalf("follower = %+v, err = %v", turn, err)
+			}
 		})
 	}
 }

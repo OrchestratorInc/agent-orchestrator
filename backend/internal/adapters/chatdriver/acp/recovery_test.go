@@ -157,6 +157,36 @@ func TestACPPromptIsSubmittedOnlyOnceItWasWritten(t *testing.T) {
 	}
 }
 
+type brokenStdin struct{ io.WriteCloser }
+
+func (brokenStdin) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestACPPromptThatCouldNotBeWrittenIsNeverSubmitted(t *testing.T) {
+	daemon, host := net.Pipe()
+	defer host.Close()
+	conv := newConversation(&process{stdin: brokenStdin{daemon}, stdout: daemon, stop: daemon.Close}, slog.New(slog.DiscardHandler), "", nil, nil)
+	conv.sessionID = "session"
+	ref, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "report"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conv.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		event := nextEvent(t, conv.Events())
+		if event.Kind == ports.ChatEventPromptSubmitted {
+			t.Fatal("a prompt the agent never got counted as submitted")
+		}
+		if event.Kind == ports.ChatEventTurnCompleted {
+			if event.TurnState != domain.TurnStateFailed || event.FailureCode != "" {
+				t.Fatalf("event = %+v, want a failure without a code", event)
+			}
+			return
+		}
+	}
+}
+
 func TestPersistentACPPromptDisconnectPreservesTurn(t *testing.T) {
 	daemon, host := net.Pipe()
 	defer host.Close()

@@ -2459,6 +2459,13 @@ func (c *Controller) dispatch(
 			c.log.Error("failed to settle queued batch", "error", err)
 		}
 	}
+	recordNeverSent := func(turnIDs ...string) {
+		for _, id := range turnIDs {
+			if err := c.store.MarkFailedTurnNeverSent(context.WithoutCancel(ctx), id); err != nil {
+				c.log.Error("failed to record an unsent turn", "error", err)
+			}
+		}
+	}
 	// A provider can accept this turn and then lose its SQLite binding to ENOSPC.
 	// Move it out of the durable queue before crossing that boundary, or a live
 	// reconnect can drain the same prompt after the provider completes it. ACP's
@@ -2541,11 +2548,7 @@ func (c *Controller) dispatch(
 		}
 		if hasDeferredStart {
 			// Such a send only prepares the turn; the prompt had not gone out yet.
-			for _, id := range append([]string{turnID}, followers...) {
-				if err := c.store.MarkFailedTurnNeverSent(context.WithoutCancel(ctx), id); err != nil {
-					c.log.Error("failed to record an unsent turn", "error", err)
-				}
-			}
+			recordNeverSent(append([]string{turnID}, followers...)...)
 		}
 		return domain.ConversationTurn{
 			ID:                 turnID,
@@ -2609,6 +2612,7 @@ func (c *Controller) dispatch(
 		if err := deferred.StartDeferredTurn(ref.ProviderTurnID); err != nil {
 			c.cancelSnapshot()
 			failFollowers("batch provider start is uncertain: " + err.Error())
+			recordNeverSent(followers...)
 			c.mu.Lock()
 			c.pendingTurnID = ""
 			c.artifactBaseline = nil

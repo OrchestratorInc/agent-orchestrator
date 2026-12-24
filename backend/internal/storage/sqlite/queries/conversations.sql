@@ -812,9 +812,12 @@ UPDATE conversation_turns
 SET state = 'running', started_at = COALESCE(started_at, ?)
 WHERE id = ? AND state IN ('queued', 'running');
 
+-- A turn that ends without a cause of its own does not prove that its prompt went out.
 -- name: SettleConversationTurn :exec
 UPDATE conversation_turns
-SET state = sqlc.arg(state), error_message = sqlc.arg(error_message), failure_code = sqlc.arg(failure_code),
+SET state = sqlc.arg(state), error_message = sqlc.arg(error_message),
+    failure_code = CASE WHEN failure_code = 'start_unconfirmed' AND CAST(sqlc.arg(failure_code) AS TEXT) = ''
+        AND CAST(sqlc.arg(state) AS TEXT) <> 'completed' THEN failure_code ELSE CAST(sqlc.arg(failure_code) AS TEXT) END,
     started_at = COALESCE(started_at, sqlc.narg(started_at)),
     completed_at = COALESCE(completed_at, sqlc.narg(completed_at)),
     usage_limit_resets_at = COALESCE(sqlc.narg(usage_limit_resets_at), usage_limit_resets_at)

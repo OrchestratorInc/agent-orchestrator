@@ -2360,6 +2360,28 @@ var errWakeNeverSent = errors.New("the wake ended before it was sent")
 // maxUnsentWakes bounds how many turns one wake may use up, so an agent that never takes it cannot keep AO sending.
 const maxUnsentWakes = 5
 
+// A prompt normally goes out within milliseconds of its turn's start.
+const (
+	promptWriteWait = 2 * time.Second
+	promptWritePoll = 25 * time.Millisecond
+)
+
+// recordedTurn finds the turn a wake is in. It gives a prompt that is just being written time to go out or fail.
+func (d reportSemanticDelivery) recordedTurn(ctx context.Context, id domain.SessionID, key string) (domain.ConversationTurn, bool, error) {
+	for deadline := time.Now().Add(promptWriteWait); ; {
+		turn, found, err := d.chat.TurnByClientMessageID(ctx, id, key)
+		if err != nil || !found || turn.State != domain.TurnStateRunning ||
+			turn.QueueEnd != domain.ConversationQueueEndUnconfirmed || time.Now().After(deadline) {
+			return turn, found, err
+		}
+		select {
+		case <-ctx.Done():
+			return domain.ConversationTurn{}, false, ctx.Err()
+		case <-time.After(promptWritePoll):
+		}
+	}
+}
+
 // wakeOutcome says why a recorded wake did not reach the agent; nil means it did or will.
 func wakeOutcome(turn domain.ConversationTurn) error {
 	switch {
@@ -2394,7 +2416,7 @@ func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID,
 	turnID, err := d.sessions.SendSemantic(ctx, id, message, idempotencyKey)
 	// The chat answers a retried wake with its first turn, or refuses its new text, whatever became of that turn.
 	for unsent := 1; d.chat != nil && d.wentToChat(ctx, id, turnID, err); unsent++ {
-		turn, found, lookupErr := d.chat.TurnByClientMessageID(ctx, id, idempotencyKey)
+		turn, found, lookupErr := d.recordedTurn(ctx, id, idempotencyKey)
 		if lookupErr != nil {
 			err = errors.Join(err, lookupErr)
 		}

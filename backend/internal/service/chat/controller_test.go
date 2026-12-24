@@ -3982,6 +3982,38 @@ func TestDeferredTurnIsUnconfirmedUntilItsPromptWentOut(t *testing.T) {
 	}
 }
 
+func TestAFailedTurnStaysUnconfirmedForItsWholeBatchUnlessItsPromptWentOut(t *testing.T) {
+	for _, submitted := range []bool{true, false} {
+		for _, state := range []domain.TurnState{domain.TurnStateFailed, domain.TurnStateInterrupted, domain.TurnStateCompleted} {
+			t.Run(fmt.Sprintf("submitted %v, %s", submitted, state), func(t *testing.T) {
+				ctx := context.Background()
+				conv := newFakeConversation()
+				h := newHarnessWithConversation(t, &deferredConversation{fakeConversation: conv, start: func(string) error { return nil }})
+				for _, text := range []string{"active", "lead", "wake"} {
+					if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: text, ClientMessageID: text, Origin: domain.MessageOriginAutomation}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+				h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.BatchedDeliveries) == 1 })
+				if submitted {
+					conv.emit(ports.ChatEvent{Kind: ports.ChatEventPromptSubmitted, ProviderTurnID: "provider-turn-2"})
+				}
+				conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2", TurnState: state})
+				h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return turnStateByText(t, s)["lead"] == state })
+				unconfirmed := !submitted && state != domain.TurnStateCompleted
+				for _, id := range []string{"lead", "wake"} {
+					turn, _, err := h.svc.TurnByClientMessageID(ctx, testSession, id)
+					if err != nil || turn.State != state || turn.ProviderTurnID != "provider-turn-2" ||
+						(turn.QueueEnd == domain.ConversationQueueEndUnconfirmed) != unconfirmed {
+						t.Errorf("%s = %+v, err = %v, want unconfirmed %v", id, turn, err, unconfirmed)
+					}
+				}
+			})
+		}
+	}
+}
+
 type unmarkedStartStore struct{ chatsvc.Store }
 
 func (unmarkedStartStore) SetTurnStartUnconfirmed(context.Context, string) error {
