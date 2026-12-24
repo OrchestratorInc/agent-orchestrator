@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudCpError } from "../../lib/cloud-cp";
 import type { CloudCpCommandRun } from "../../lib/cloud-cp/types";
@@ -27,11 +27,14 @@ const run = (over: Partial<CloudCpCommandRun> = {}): CloudCpCommandRun => ({
 	outputTruncated: false, startedBy: { userId: "user-1", name: "Me" }, createdAt: "2026-12-23T10:00:00Z", ...over,
 });
 
-function Chat({ source = "m1", enabled = true, bubbles = false, text = REPLY, sendToAgent }: { source?: string; enabled?: boolean; bubbles?: boolean; text?: string; sendToAgent?: (text: string) => Promise<unknown> }) {
+const idle = { canRun: true, stop: vi.fn(), ask: vi.fn(), dialog: null, sentRuns: new Set<string>() };
+
+function Chat({ source = "m1", enabled = true, bubbles = false, text = REPLY, scrolledAway = false, sendToAgent }: { scrolledAway?: boolean; source?: string; enabled?: boolean; bubbles?: boolean; text?: string; sendToAgent?: (text: string, clientMessageId: string) => Promise<unknown> }) {
 	const runs = useCommandRuns({ orgId: "org", sessionId: "s", enabled, sendToAgent });
 	return (
 		<CommandRunsContext.Provider value={runs}>
-			{bubbles ? (
+			{runs?.dialog}
+			{scrolledAway ? null : bubbles ? (
 				<BubbleReplies.Provider value>
 					<AssistantMessage message={{ ...BUBBLE, text }} />
 				</BubbleReplies.Provider>
@@ -113,7 +116,7 @@ describe("running a command from chat", () => {
 
 	it("shows the end of a new run after the reader scrolled up in the last one", () => {
 		const show = (current: CloudCpCommandRun) => (
-			<TooltipProvider><CommandRunsContext.Provider value={{ runs: [current], canRun: true, start: vi.fn(), stop: vi.fn() }}><CommandRunOutput command={COMMAND} sourceId="m1:11" /></CommandRunsContext.Provider></TooltipProvider>
+			<TooltipProvider><CommandRunsContext.Provider value={{ ...idle, runs: [current] }}><CommandRunOutput command={COMMAND} sourceId="m1:11" /></CommandRunsContext.Provider></TooltipProvider>
 		);
 		const view = render(show(run({ output: "first" })));
 		const box = screen.getByText("first");
@@ -214,9 +217,8 @@ describe("running a command from chat", () => {
 		expect(within(await screen.findByRole("alert")).getAllByRole("listitem")).toHaveLength(2);
 	});
 
-	it("keeps Stop on a run still going after a newer one of the same block ended, and sends one message however often it is retried", async () => {
-		const sendToAgent = vi.fn(async (_text: string, _clientMessageId: string) => { throw new Error("no answer"); });
-		const controls = { canRun: true, start: vi.fn(), stop: vi.fn(async () => undefined), sendToAgent };
+	it("keeps Stop on a run still going after a newer one of the same block ended", async () => {
+		const controls = { ...idle, stop: vi.fn(async () => undefined) };
 		const older = run({ id: "older", output: "older" });
 		const newer = run({ id: "newer", output: "newer", state: "exited", exitCode: 0, createdAt: "2026-12-23T11:00:00Z" });
 		const show = (runs: CloudCpCommandRun[]) => (
@@ -227,12 +229,26 @@ describe("running a command from chat", () => {
 		await waitFor(() => expect(controls.stop).toHaveBeenCalledWith("older"));
 		view.rerender(show([newer, { ...older, state: "stopped" }]));
 		expect(screen.getByText("newer")).toBeInTheDocument();
+	});
+
+	it("keeps an open question, and sends output once, when its message scrolls out of view", async () => {
+		const sendToAgent = vi.fn<(text: string, clientMessageId: string) => Promise<unknown>>().mockRejectedValueOnce(new Error("no answer")).mockResolvedValue(undefined);
+		cloud.runCommand.mockImplementation(async (_org, _session, body) => run({ sourceId: body.sourceId, state: "exited", exitCode: 0, output: "built" }));
+		const client = new QueryClient();
+		const show = (scrolledAway: boolean) => <QueryClientProvider client={client}><TooltipProvider><Chat scrolledAway={scrolledAway} sendToAgent={sendToAgent} /></TooltipProvider></QueryClientProvider>;
+		const view = render(show(false));
+		const scrollAwayAndBack = () => { view.rerender(show(true)); view.rerender(show(false)); };
+		fireEvent.click(await runButton());
+		scrollAwayAndBack();
+		fireEvent.click(screen.getByRole("button", { name: "Run" }));
 		for (const times of [1, 2]) {
-			await waitFor(() => expect(screen.getByRole("button", { name: "Send output to the agent" })).toBeEnabled());
-			fireEvent.click(screen.getByRole("button", { name: "Send output to the agent" }));
+			fireEvent.click(await screen.findByRole("button", { name: "Send output to the agent" }));
 			await waitFor(() => expect(sendToAgent).toHaveBeenCalledTimes(times));
+			await act(async () => undefined);
+			scrollAwayAndBack();
 		}
 		expect(sendToAgent.mock.calls[0]![1]).toBe(sendToAgent.mock.calls[1]![1]);
+		expect(screen.getByRole("button", { name: "Sent" })).toBeDisabled();
 	});
 
 	it("keeps a long output within one message", () => {

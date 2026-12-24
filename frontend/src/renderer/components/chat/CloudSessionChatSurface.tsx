@@ -4569,6 +4569,7 @@ export function CloudSessionChatSurface({
 			workspaceActiveTabKey={workspaceActiveTabKey}
 		/>
 		</HiddenWorkerReportsContext.Provider>
+		{commandRuns?.dialog}
 		</CommandRunsContext.Provider>
 		</SubagentSourceContext.Provider>
 		</ForkSessionContext.Provider>

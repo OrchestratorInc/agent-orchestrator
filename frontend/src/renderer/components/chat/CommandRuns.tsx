@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, LoaderCircle, Play, SquareTerminal, X } from "@/components/app-icons";
 import { useCloudCp } from "../../hooks/useCloudCp";
@@ -12,13 +12,17 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 
+type RunCommand = (input: CloudCpRunCommandRequest, idempotencyKey: string) => Promise<void>;
+
 type CommandRunControls = {
 	runs: readonly CloudCpCommandRun[];
 	canRun: boolean;
 	userId?: string;
-	start: (input: CloudCpRunCommandRequest, idempotencyKey: string) => Promise<void>;
 	stop: (runId: string) => Promise<void>;
-	sendToAgent?: (text: string, clientMessageId: string, runId: string) => Promise<unknown>;
+	ask: (command: string, sourceId: string) => void;
+	dialog: ReactNode;
+	sentRuns: ReadonlySet<string>;
+	sendToAgent?: (text: string, runId: string) => Promise<void>;
 };
 
 export const CommandRunsContext = createContext<CommandRunControls | undefined>(undefined);
@@ -70,28 +74,40 @@ export function useCommandRuns({ orgId, sessionId, enabled, sendToAgent }: {
 	const send = useRef(sendToAgent);
 	useEffect(() => { send.current = sendToAgent; });
 	const canSend = sendToAgent !== undefined;
+	const [asked, setAsked] = useState<{ command: string; sourceId: string; sessionId: string }>();
+	const [sentRuns, setSentRuns] = useState<ReadonlySet<string>>(new Set());
+	const sendIds = useRef(new Map<string, string>());
 	return useMemo(() => {
 		if (!enabled || !orgId || !data) return undefined;
 		const keep = async (run: CloudCpCommandRun) => {
 			await queryClient.cancelQueries({ queryKey });
 			put(run);
 		};
+		const start: RunCommand = async (input, idempotencyKey) => {
+			try {
+				await keep(await client.runCommand(orgId, sessionId, input, { idempotencyKey }));
+			} catch (error) {
+				void queryClient.invalidateQueries({ queryKey, exact: true });
+				throw error;
+			}
+		};
 		return {
 			runs: data.runs,
 			canRun: data.canRun,
 			userId: meUserId,
-			start: async (input, idempotencyKey) => {
-				try {
-					await keep(await client.runCommand(orgId, sessionId, input, { idempotencyKey }));
-				} catch (error) {
-					void queryClient.invalidateQueries({ queryKey, exact: true });
-					throw error;
-				}
-			},
+			ask: (command, sourceId) => setAsked({ command, sourceId, sessionId }),
+			dialog: data.canRun && asked?.sessionId === sessionId
+				? <RunCommandDialog command={asked.command} sourceId={asked.sourceId} start={start} onClose={() => setAsked(undefined)} /> : null,
+			sentRuns,
 			stop: async (runId) => { await keep(await client.stopCommandRun(orgId, sessionId, runId)); },
-			sendToAgent: canSend ? async (text, clientMessageId, runId) => send.current?.(text, clientMessageId, runId) : undefined,
+			sendToAgent: canSend ? async (text, runId) => {
+				const sendId = sendIds.current.get(runId) ?? crypto.randomUUID();
+				sendIds.current.set(runId, sendId);
+				await send.current?.(text, sendId, runId);
+				setSentRuns((current) => new Set(current).add(runId));
+			} : undefined,
 		};
-	}, [canSend, client, data, enabled, meUserId, orgId, put, queryClient, queryKey, sessionId]);
+	}, [asked, canSend, client, data, enabled, meUserId, orgId, put, queryClient, queryKey, sentRuns, sessionId]);
 }
 
 export function useCommandSourceId(start: number | undefined, language: string | undefined): string | undefined {
@@ -104,24 +120,20 @@ export function useCommandSourceId(start: number | undefined, language: string |
 export function RunCommandButton({ command, sourceId }: { command: string; sourceId: string }) {
 	const { t } = useTranslation();
 	const controls = useContext(CommandRunsContext);
-	const [open, setOpen] = useState(false);
 	const run = latestRun(controls, sourceId, command);
 	if (!controls?.canRun || command.trim() === "") return null;
 	return (
-		<>
-			<Button type="button" variant="quiet" size="xs" disabled={run !== undefined && isActive(run)} onClick={() => setOpen(true)} aria-label={t("chat.commandRun.runLabel")}>
-				<Play aria-hidden="true" className="size-icon-sm" />
-				{t("chat.commandRun.run")}
-			</Button>
-			{open ? <RunCommandDialog command={command} sourceId={sourceId} start={controls.start} onClose={() => setOpen(false)} /> : null}
-		</>
+		<Button type="button" variant="quiet" size="xs" disabled={run !== undefined && isActive(run)} onClick={() => controls.ask(command, sourceId)} aria-label={t("chat.commandRun.runLabel")}>
+			<Play aria-hidden="true" className="size-icon-sm" />
+			{t("chat.commandRun.run")}
+		</Button>
 	);
 }
 
 function RunCommandDialog({ command, sourceId, start, onClose }: {
 	command: string;
 	sourceId: string;
-	start: CommandRunControls["start"];
+	start: RunCommand;
 	onClose: () => void;
 }) {
 	const { t } = useTranslation();
@@ -206,9 +218,7 @@ export function CommandRunOutput({ command, sourceId }: { command: string; sourc
 	const atEnd = useRef(true);
 	const [stopping, setStopping] = useState(false);
 	const [sending, setSending] = useState(false);
-	const [sentRun, setSentRun] = useState<string>();
 	const [error, setError] = useState<{ about: string; text: string }>();
-	const sendIds = useRef(new Map<string, string>());
 	const output = run?.output ?? "";
 	const runId = run?.id;
 	useEffect(() => { atEnd.current = true; }, [runId]);
@@ -236,6 +246,7 @@ export function CommandRunOutput({ command, sourceId }: { command: string; sourc
 		}
 	};
 	const send = controls.sendToAgent;
+	const sent = controls.sentRuns.has(run.id);
 
 	return (
 		<div className={cn(CHAT_BOX_CLASS, "mt-0 mb-2.5")} data-testid="command-run" data-excerpt-exclude="" data-chat-find-exclude="">
@@ -255,13 +266,8 @@ export function CommandRunOutput({ command, sourceId }: { command: string; sourc
 						</Button>
 					) : null
 				) : send ? (
-					<Button type="button" variant="quiet" size="xs" disabled={sending || sentRun === run.id} onClick={() => void attempt(async () => {
-						const sendId = sendIds.current.get(run.id) ?? crypto.randomUUID();
-						sendIds.current.set(run.id, sendId);
-						await send(commandOutputMessage(run, t("chat.commandRun.sentIntro", { state }), t("chat.commandRun.sentCut")), sendId, run.id);
-						setSentRun(run.id);
-					}, setSending)}>
-						{t(sentRun === run.id ? "chat.commandRun.sent" : "chat.commandRun.sendOutput")}
+					<Button type="button" variant="quiet" size="xs" disabled={sending || sent} onClick={() => void attempt(() => send(commandOutputMessage(run, t("chat.commandRun.sentIntro", { state }), t("chat.commandRun.sentCut")), run.id), setSending)}>
+						{t(sent ? "chat.commandRun.sent" : "chat.commandRun.sendOutput")}
 					</Button>
 				) : null}
 				copyText={output ? output : undefined}

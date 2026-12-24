@@ -1415,8 +1415,8 @@ describe("CloudSessionChatSurface", () => {
 		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: {} });
 		render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1", createdByUserId: "user-1" } }} /></QueryClientProvider>);
 		await waitFor(() => expect(commandRuns.current?.sendToAgent).toBeDefined());
-		await act(async () => { await commandRuns.current!.sendToAgent!("output", "send-1", "run-1"); });
-		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledWith("org-1", session.id, expect.objectContaining({ text: "output", quotedCommandRunId: "run-1" }), { idempotencyKey: "send-1" });
+		await act(async () => { await commandRuns.current!.sendToAgent!("output", "run-1"); });
+		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledWith("org-1", session.id, expect.objectContaining({ text: "output", quotedCommandRunId: "run-1" }), { idempotencyKey: expect.any(String) });
 	});
 
 	it("continues a stopped turn through the control plane only when it offers turn-continue", async () => {
