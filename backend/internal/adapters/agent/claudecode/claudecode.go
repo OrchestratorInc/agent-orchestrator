@@ -335,6 +335,65 @@ func claudeLaunchConfigPaths(env map[string]string, workDir string) (settingsPat
 
 const claudeInChromeEnv = "CLAUDE_CODE_ENABLE_CFC"
 
+type claudeInChromeFileCacheEntry struct {
+	exists  bool
+	modTime int64
+	size    int64
+	enabled bool
+}
+
+var (
+	claudeInChromeCacheMu sync.Mutex
+	claudeInChromeCache   = map[string]claudeInChromeFileCacheEntry{}
+)
+
+func readClaudeInChromeDefaultEnabled(path string) bool {
+	info, err := os.Stat(path)
+	var cur claudeInChromeFileCacheEntry
+	if err == nil {
+		cur = claudeInChromeFileCacheEntry{
+			exists:  true,
+			modTime: info.ModTime().UnixNano(),
+			size:    info.Size(),
+		}
+	} else if !os.IsNotExist(err) {
+		return false
+	}
+	claudeInChromeCacheMu.Lock()
+	if cached, ok := claudeInChromeCache[path]; ok &&
+		cached.exists == cur.exists &&
+		cached.modTime == cur.modTime &&
+		cached.size == cur.size {
+		claudeInChromeCacheMu.Unlock()
+		return cached.enabled
+	}
+	claudeInChromeCacheMu.Unlock()
+	if !cur.exists {
+		claudeInChromeCacheMu.Lock()
+		if len(claudeInChromeCache) >= 64 {
+			clear(claudeInChromeCache)
+		}
+		claudeInChromeCache[path] = cur
+		claudeInChromeCacheMu.Unlock()
+		return false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var config struct {
+		ClaudeInChromeDefaultEnabled bool `json:"claudeInChromeDefaultEnabled"`
+	}
+	cur.enabled = json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &config) == nil && config.ClaudeInChromeDefaultEnabled
+	claudeInChromeCacheMu.Lock()
+	if len(claudeInChromeCache) >= 64 {
+		clear(claudeInChromeCache)
+	}
+	claudeInChromeCache[path] = cur
+	claudeInChromeCacheMu.Unlock()
+	return cur.enabled
+}
+
 // ClaudeInChromeArgs returns the extra CLI args that apply Claude in Chrome's
 // "Enabled by default" setting, which SDK sessions ignore, for a Claude
 // launched with env in workDir. A non-blank CLAUDE_CODE_ENABLE_CFC is the
@@ -347,14 +406,7 @@ func ClaudeInChromeArgs(env map[string]string, workDir string) map[string]any {
 	if err != nil {
 		return nil
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	var config struct {
-		ClaudeInChromeDefaultEnabled bool `json:"claudeInChromeDefaultEnabled"`
-	}
-	if json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &config) != nil || !config.ClaudeInChromeDefaultEnabled {
+	if !readClaudeInChromeDefaultEnabled(path) {
 		return nil
 	}
 	return map[string]any{"chrome": nil}
@@ -406,6 +458,11 @@ func claudeInChromeSwitch(env map[string]string) string {
 		return value
 	}
 	return os.Getenv(claudeInChromeEnv)
+}
+
+// ClaudeInChromeEnvValue reads CLAUDE_CODE_ENABLE_CFC from env as a launch on goos does.
+func ClaudeInChromeEnvValue(env map[string]string, goos string) (string, bool) {
+	return claudeInChromeEnvValue(env, goos)
 }
 
 // claudeInChromeEnvValue is the CLAUDE_CODE_ENABLE_CFC value env sets and

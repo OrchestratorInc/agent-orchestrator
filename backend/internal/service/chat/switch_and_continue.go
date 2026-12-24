@@ -3,10 +3,10 @@ package chat
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -19,6 +19,8 @@ const switchContinueClientPrefix = "switch-continue:"
 // SwitchAndContinueRequest specifies the target model/settings (and optional
 // target harness) for an explicit mid-turn switch-and-continue operation.
 type SwitchAndContinueRequest struct {
+	SenderSessionID   string
+	ExpectedTurnID    string
 	IdempotencyKey    string
 	TargetHarness     domain.AgentHarness
 	Model             string
@@ -78,13 +80,20 @@ func (s *Service) SwitchAndContinue(
 		return SwitchAndContinueResult{}, err
 	}
 
-	outcomeKey := string(id) + "\x00" + key
-	if cached, ok := s.switchContinueOutcomes.Load(outcomeKey); ok {
-		if cachedRes, valid := cached.(SwitchAndContinueResult); valid {
-			res := cloneSwitchContinueResult(cachedRes)
-			res.AlreadyApplied = true
-			return res, nil
+	if req.ExpectedTurnID == "" {
+		return SwitchAndContinueResult{}, apierr.Invalid("INVALID_EXPECTED_TURN", "expectedTurnId is required", nil)
+	}
+	saved, err := s.store.GetSwitchContinueOutcome(ctx, conversation.ID, key)
+	if err != nil {
+		return SwitchAndContinueResult{}, err
+	}
+	if saved != "" {
+		var result SwitchAndContinueResult
+		if err := json.Unmarshal([]byte(saved), &result); err != nil {
+			return SwitchAndContinueResult{}, err
 		}
+		result.AlreadyApplied = true
+		return result, nil
 	}
 
 	clientMessageID := switchContinueClientPrefix + key
@@ -117,7 +126,7 @@ func (s *Service) SwitchAndContinue(
 		} else {
 			res.Settings = conversation.Settings
 		}
-		s.switchContinueOutcomes.Store(outcomeKey, cloneSwitchContinueResult(res))
+
 		return res, nil
 	}
 
@@ -133,19 +142,95 @@ func (s *Service) SwitchAndContinue(
 	}
 
 	targetHarness := cmp.Or(req.TargetHarness, record.Harness)
+	var res SwitchAndContinueResult
 	if targetHarness != record.Harness {
-		res, switchErr := s.switchAgentAndContinue(ctx, id, conversation, req, targetHarness, clientMessageID)
-		if switchErr == nil {
-			s.switchContinueOutcomes.Store(outcomeKey, cloneSwitchContinueResult(res))
-		}
-		return res, switchErr
+		res, err = s.switchAgentAndContinue(ctx, id, conversation, req, targetHarness, clientMessageID)
+	} else {
+		res, err = s.switchModelAndContinueSameAgent(ctx, id, record, conversation, req, clientMessageID)
 	}
+	if err != nil || res.Continued {
+		return res, err
+	}
+	data, err := json.Marshal(res)
+	if err != nil {
+		return SwitchAndContinueResult{}, err
+	}
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
+	defer cancel()
+	if err := s.store.SaveSwitchContinueOutcome(saveCtx, conversation.ID, key, string(data)); err != nil {
+		return SwitchAndContinueResult{}, err
+	}
+	return res, nil
+}
 
-	res, sameErr := s.switchModelAndContinueSameAgent(ctx, id, record, conversation, req, clientMessageID)
-	if sameErr == nil {
-		s.switchContinueOutcomes.Store(outcomeKey, cloneSwitchContinueResult(res))
+func (c *Controller) expectedSwitchTurn(ctx context.Context, expected string) (string, error) {
+	c.mu.Lock()
+	pending := c.pendingTurnID
+	c.mu.Unlock()
+	if pending != "" {
+		turn, err := c.store.TurnByProviderID(ctx, c.conversation.ID, pending)
+		if err != nil {
+			return "", err
+		}
+		if turn.ID == expected && turn.State == domain.TurnStateRunning {
+			return pending, nil
+		}
 	}
-	return res, sameErr
+	return "", &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalBusy, Detail: "the selected turn is no longer running"}
+}
+
+func (c *Controller) interruptSwitchTurn(ctx context.Context, expected, providerID string, done <-chan struct{}) (domain.ConversationTurn, error) {
+	waitCtx, cancel := context.WithTimeout(ctx, nativeEditHandoffLimit)
+	defer cancel()
+	if c.awaitTurnAcknowledged(waitCtx, providerID) {
+		c.sendMu.Lock()
+		c.mu.Lock()
+		pending := c.pendingTurnID
+		c.mu.Unlock()
+		var err error
+		if pending != "" {
+			var current string
+			current, err = c.expectedSwitchTurn(waitCtx, expected)
+			if err == nil && current != providerID {
+				err = ErrTurnRunning
+			}
+			if err == nil {
+				var blocked bool
+				blocked, err = c.store.HasPendingConversationInteractions(waitCtx, c.conversation.ID)
+				if blocked {
+					err = &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalPendingInteraction, Detail: "answer the pending approval or question before switching models"}
+				}
+			}
+			if err == nil {
+				err = c.conv.Interrupt(waitCtx, providerID)
+				if errors.Is(err, ports.ErrChatNoActiveTurn) {
+					err = nil
+				}
+			}
+		}
+		c.sendMu.Unlock()
+		if err != nil {
+			return domain.ConversationTurn{}, err
+		}
+	}
+	select {
+	case <-done:
+	case <-waitCtx.Done():
+		return domain.ConversationTurn{}, waitCtx.Err()
+	}
+	if waiter, ok := c.conv.(ports.ChatTurnIdleWaiter); ok {
+		if err := waiter.WaitTurnIdle(waitCtx); err != nil {
+			return domain.ConversationTurn{}, err
+		}
+	}
+	turn, err := c.store.TurnByID(waitCtx, expected)
+	if err != nil {
+		return domain.ConversationTurn{}, err
+	}
+	if turn.State == domain.TurnStateRunning || turn.State == domain.TurnStateQueued {
+		return domain.ConversationTurn{}, ErrTurnRunning
+	}
+	return turn, nil
 }
 
 func (s *Service) switchAgentAndContinue(
@@ -183,6 +268,7 @@ func (s *Service) switchAgentAndContinue(
 	var switchResult domain.ProviderSwitchResult
 	var target *Controller
 	if err := s.switchProviderAgentWithOptions(ctx, id, switchReq, &switchResult, switchAgentOptions{
+		expectedTurnID:           req.ExpectedTurnID,
 		refusePendingInteraction: true,
 		pauseTargetDrain:         true,
 		target:                   &target,
@@ -220,7 +306,14 @@ func (s *Service) switchAgentAndContinue(
 		}, nil
 	}
 
-	stoppedTurnID := s.findLatestInterruptedTurnID(ctx, conversation.ID, "")
+	stoppedTurnID := req.ExpectedTurnID
+	stopped, err := s.store.TurnByID(ctx, stoppedTurnID)
+	if err != nil {
+		return SwitchAndContinueResult{}, err
+	}
+	if stopped.State != domain.TurnStateInterrupted || !continuationRelevantTurn(stopped) {
+		stoppedTurnID = ""
+	}
 	if stoppedTurnID == "" {
 		target.endSwitchContinuePause()
 		_ = target.drain(ctx)
@@ -239,7 +332,8 @@ func (s *Service) switchAgentAndContinue(
 		Continuation:    true,
 		ContinueTurnID:  stoppedTurnID,
 		ClientMessageID: clientMessageID,
-		AuthoredByUser:  true,
+		AuthoredByUser:  req.SenderSessionID == "",
+		SenderSessionID: req.SenderSessionID,
 	}, false, nil, nil, nil)
 	target.endSwitchContinuePause()
 	target.sendMu.Unlock()
@@ -293,181 +387,54 @@ func (s *Service) switchModelAndContinueSameAgent(
 		return SwitchAndContinueResult{}, err
 	}
 
-	// Capture currently running turn before interrupting so we can tell whether
-	// it completed on its own before the interrupt landed.
 	controller.sendMu.Lock()
-	pendingProviderTurnID := controller.pendingTurnID
-	visibleRunning, err := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversation.ID)
-	if err != nil {
+	providerID, checkErr := controller.expectedSwitchTurn(ctx, req.ExpectedTurnID)
+	if checkErr != nil {
+		if !controller.busy() {
+			turn, err := s.store.TurnByID(ctx, req.ExpectedTurnID)
+			if err == nil && turn.ConversationID == conversation.ID && turn.State == domain.TurnStateCompleted {
+				controller.sendMu.Unlock()
+				return SwitchAndContinueResult{Harness: record.Harness, Settings: controller.Settings(), Outcome: "already_completed", PreservedQueuedCount: s.countQueuedTurns(ctx, conversation.ID)}, nil
+			}
+		}
 		controller.sendMu.Unlock()
-		return SwitchAndContinueResult{}, err
+		return SwitchAndContinueResult{}, checkErr
 	}
-	trackedTurnID := s.findTurnIDByProviderID(ctx, conversation.ID, pendingProviderTurnID)
-	if trackedTurnID == "" && len(visibleRunning) > 0 {
-		trackedTurnID = s.findTurnIDByProviderID(ctx, conversation.ID, visibleRunning[0])
-	}
-
-	wasRunning := pendingProviderTurnID != "" || len(visibleRunning) > 0
-	var doneCh chan struct{}
-	lockedEndPause := false
-	if wasRunning {
-		doneCh = controller.beginSwitchContinuePause()
-		defer func() {
-			if lockedEndPause {
-				return
-			}
-			controller.sendMu.Lock()
-			if controller.endSwitchContinuePause() {
-				replayCtx, cancelReplay := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
-				drainErr := controller.drainLocked(replayCtx, true)
-				cancelReplay()
-				if drainErr != nil {
-					controller.log.Warn("failed to replay deferred drain after switch-and-continue", "session", id, "error", drainErr)
-				}
-			}
-			controller.sendMu.Unlock()
-		}()
-	}
+	done := controller.beginSwitchContinuePause()
 	controller.sendMu.Unlock()
-
-	if pendingProviderTurnID != "" {
-		if controller.awaitTurnAcknowledged(ctx, pendingProviderTurnID) {
-			controller.sendMu.Lock()
-			stillPendingBeforeInterrupt := controller.pendingTurnID == pendingProviderTurnID
-			pendingInteraction, pendingErr := s.store.HasPendingConversationInteractions(ctx, conversation.ID)
-			if pendingErr != nil {
-				controller.sendMu.Unlock()
-				return SwitchAndContinueResult{}, pendingErr
-			}
-			if pendingInteraction {
-				controller.sendMu.Unlock()
-				return SwitchAndContinueResult{}, &domain.ProviderSwitchError{
-					Kind:   domain.ProviderSwitchRefusalPendingInteraction,
-					Detail: "answer the pending approval or question before switching models",
-				}
-			}
-			waitForTurnDone := false
-			waitForDriverIdle := false
-			reconcileAfterIdle := false
-			if stillPendingBeforeInterrupt {
-				if interruptErr := controller.conv.Interrupt(ctx, pendingProviderTurnID); interruptErr != nil {
-					if errors.Is(interruptErr, ports.ErrChatNoActiveTurn) {
-						if _, hasWaiter := controller.conv.(ports.ChatTurnIdleWaiter); hasWaiter {
-							waitForDriverIdle = true
-							reconcileAfterIdle = true
-						} else {
-							latestVisible, listErr := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversation.ID)
-							if listErr != nil {
-								controller.sendMu.Unlock()
-								return SwitchAndContinueResult{}, listErr
-							}
-							if recErr := controller.reconcileInterruptedTurnsPreservingQueueLocked(ctx, pendingProviderTurnID, latestVisible); recErr != nil {
-								controller.sendMu.Unlock()
-								return SwitchAndContinueResult{}, recErr
-							}
-						}
-					} else {
-						controller.sendMu.Unlock()
-						return SwitchAndContinueResult{}, errors.Errorf("interrupt running turn before model switch: %w", interruptErr)
-					}
-				} else if doneCh != nil {
-					waitForTurnDone = true
-					waitForDriverIdle = true
-				}
-			}
-			controller.sendMu.Unlock()
-			if waitForTurnDone {
-				select {
-				case <-doneCh:
-				case <-ctx.Done():
-					return SwitchAndContinueResult{}, ctx.Err()
-				}
-			}
-			if waitForDriverIdle {
-				if waiter, ok := controller.conv.(ports.ChatTurnIdleWaiter); ok {
-					if err := waiter.WaitTurnIdle(ctx); err != nil {
-						return SwitchAndContinueResult{}, err
-					}
-				}
-			}
-			if reconcileAfterIdle {
-				if doneCh != nil {
-					select {
-					case <-doneCh:
-					case <-ctx.Done():
-						return SwitchAndContinueResult{}, ctx.Err()
-					case <-time.After(100 * time.Millisecond):
-					}
-				}
-				controller.sendMu.Lock()
-				if controller.pendingTurnID == pendingProviderTurnID {
-					latestVisible, listErr := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversation.ID)
-					if listErr != nil {
-						controller.sendMu.Unlock()
-						return SwitchAndContinueResult{}, listErr
-					}
-					if recErr := controller.reconcileInterruptedTurnsPreservingQueueLocked(ctx, pendingProviderTurnID, latestVisible); recErr != nil {
-						controller.sendMu.Unlock()
-						return SwitchAndContinueResult{}, recErr
-					}
-				}
-				controller.sendMu.Unlock()
-			}
-		}
-	} else if len(visibleRunning) > 0 {
-		return SwitchAndContinueResult{}, &domain.ProviderSwitchError{
-			Kind:   domain.ProviderSwitchRefusalBusy,
-			Detail: "a background child turn is still running; wait for it to finish before switching models",
-		}
-	}
-
-	// Re-acquire sendMu while pauseDrainForSwitch holds off any background drain
-	// so new settings take effect cleanly before either continuation or queued turns run.
-	controller.sendMu.Lock()
 	defer func() {
-		if !lockedEndPause {
-			if controller.endSwitchContinuePause() {
-				replayCtx, cancelReplay := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
-				drainErr := controller.drainLocked(replayCtx, true)
-				cancelReplay()
-				if drainErr != nil {
-					controller.log.Warn("failed to replay deferred drain after switch-and-continue", "session", id, "error", drainErr)
-				}
+		controller.sendMu.Lock()
+		defer controller.sendMu.Unlock()
+		if controller.endSwitchContinuePause() {
+			replayCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
+			defer cancel()
+			if err := controller.drainLocked(replayCtx, true); err != nil {
+				controller.log.Warn("failed to replay deferred drain after switch-and-continue", "session", id, "error", err)
 			}
-			lockedEndPause = true
 		}
-		controller.sendMu.Unlock()
 	}()
 
+	tracked, err := controller.interruptSwitchTurn(ctx, req.ExpectedTurnID, providerID, done)
+	if err != nil {
+		return SwitchAndContinueResult{}, err
+	}
+	controller.sendMu.Lock()
+	defer controller.sendMu.Unlock()
+	if controller.busy() {
+		return SwitchAndContinueResult{}, ErrTurnRunning
+	}
 	updatedSettings, updatedOpts, err := s.applySameAgentSwitchSettings(ctx, record, controller, req, nextSettings)
 	if err != nil {
 		return SwitchAndContinueResult{}, err
 	}
 
 	queuedCount := s.countQueuedTurns(ctx, conversation.ID)
-	trackedCompleted := false
-	if trackedTurnID != "" {
-		if turn, turnErr := s.store.TurnByID(ctx, trackedTurnID); turnErr == nil && turn.State == domain.TurnStateCompleted {
-			trackedCompleted = true
-		}
-	}
-
-	stoppedTurnID := ""
-	if !trackedCompleted {
-		stoppedTurnID = s.findLatestInterruptedTurnID(ctx, conversation.ID, trackedTurnID)
-	}
-
-	if !wasRunning && stoppedTurnID == "" {
-		trackedCompleted = s.latestRelevantTurnCompleted(ctx, conversation.ID)
-	}
-
-	if trackedCompleted || stoppedTurnID == "" {
-		controller.endSwitchContinuePause()
-		lockedEndPause = true
+	if tracked.State != domain.TurnStateInterrupted || !continuationRelevantTurn(tracked) {
 		outcome := "switched_without_continuation"
-		if trackedCompleted {
+		if tracked.State == domain.TurnStateCompleted {
 			outcome = "already_completed"
 		}
+		controller.endSwitchContinuePause()
 		_ = controller.drainLocked(ctx, true)
 		return SwitchAndContinueResult{
 			Harness:              record.Harness,
@@ -481,12 +448,12 @@ func (s *Service) switchModelAndContinueSameAgent(
 
 	contTurn, sendErr := controller.sendLocked(ctx, ports.ChatUserMessage{
 		Continuation:    true,
-		ContinueTurnID:  stoppedTurnID,
+		ContinueTurnID:  tracked.ID,
 		ClientMessageID: clientMessageID,
-		AuthoredByUser:  true,
+		AuthoredByUser:  req.SenderSessionID == "",
+		SenderSessionID: req.SenderSessionID,
 	}, false, nil, nil, nil)
-	controller.endSwitchContinuePause()
-	lockedEndPause = true
+
 	if sendErr != nil {
 		return SwitchAndContinueResult{}, sendErr
 	}
@@ -797,72 +764,4 @@ func (s *Service) countQueuedTurns(ctx context.Context, conversationID string) i
 		return 0
 	}
 	return len(queued)
-}
-
-func (s *Service) findTurnIDByProviderID(ctx context.Context, conversationID, providerTurnID string) string {
-	if providerTurnID == "" {
-		return ""
-	}
-	turn, err := s.store.TurnByProviderID(ctx, conversationID, providerTurnID)
-	if err != nil {
-		return ""
-	}
-	return turn.ID
-}
-
-func (s *Service) findLatestInterruptedTurnID(ctx context.Context, conversationID, preferredTurnID string) string {
-	if s.reader == nil {
-		return ""
-	}
-	rows, err := s.reader.LoadConversationSnapshot(ctx, conversationID)
-	if err != nil {
-		return ""
-	}
-	if preferredTurnID != "" {
-		for _, turn := range rows.Turns {
-			if turn.ID == preferredTurnID && turn.State == domain.TurnStateInterrupted && continuationRelevantTurn(turn) {
-				return turn.ID
-			}
-		}
-	}
-	for i := len(rows.Turns) - 1; i >= 0; i-- {
-		turn := rows.Turns[i]
-		if !continuationRelevantTurn(turn) || turn.State == domain.TurnStateQueued {
-			continue
-		}
-		if turn.State == domain.TurnStateInterrupted {
-			return turn.ID
-		}
-		return ""
-	}
-	return ""
-}
-
-func (s *Service) latestRelevantTurnCompleted(ctx context.Context, conversationID string) bool {
-	if s.reader == nil {
-		return false
-	}
-	rows, err := s.reader.LoadConversationSnapshot(ctx, conversationID)
-	if err != nil {
-		return false
-	}
-	for i := len(rows.Turns) - 1; i >= 0; i-- {
-		turn := rows.Turns[i]
-		if !continuationRelevantTurn(turn) || turn.State == domain.TurnStateQueued {
-			continue
-		}
-		return turn.State == domain.TurnStateCompleted
-	}
-	return false
-}
-
-func cloneSwitchContinueResult(res SwitchAndContinueResult) SwitchAndContinueResult {
-	if res.Turn != nil {
-		copyTurn := *res.Turn
-		res.Turn = &copyTurn
-	}
-	if len(res.ConfigOptions) > 0 {
-		res.ConfigOptions = slices.Clone(res.ConfigOptions)
-	}
-	return res
 }

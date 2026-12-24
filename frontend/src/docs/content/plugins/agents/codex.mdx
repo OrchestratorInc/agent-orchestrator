@@ -26,3 +26,5 @@ Open **Settings → Agents → Codex → Account** to see Codex's own login and 
 If your email belongs to more than one ChatGPT workspace, add one account per workspace and choose the workspace during ChatGPT's sign-in. Accounts that share an email show the workspace name, or the start of its ID when Codex reports no name.
 
 New tasks start on the account marked **Default for new tasks**; **Make default** changes it. Sessions on different accounts run side by side. A session's Summary shows its account: choosing another restarts the agent on that account in the same conversation, and Orchestrator asks before it stops a turn that is still running. Adding, removing, or choosing a default account in Orchestrator never changes the login Codex uses outside Orchestrator.
+
+From the CLI, `ao account ls` lists accounts, `ao account default` sets the default for new sessions, `ao account switch` moves a session to another account, and `ao spawn --account <id>` starts a session on one.

@@ -13,12 +13,14 @@ export interface UseCloudSessionResult {
   status: CloudSessionStatus;
   signIn: (returnTo?: string) => void;
   signOut: () => Promise<void>;
+  /** Signs out only `account`; false when another account is signed in instead. */
+  signOutAccount: (account: string) => Promise<boolean>;
 }
 
 // The WorkOS AuthKit client id is public configuration (it appears in every
 // sign-in URL), so a baked default keeps sign-in working without build-time
 // setup; VITE_WORKOS_CLIENT_ID overrides it per build when needed.
-const DEFAULT_WORKOS_CLIENT_ID = "client_01KZ3VRKC374HS91XGRDPT3671";
+const DEFAULT_WORKOS_CLIENT_ID = "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X";
 
 export function isCloudSignInConfigured(
   clientId = import.meta.env.VITE_WORKOS_CLIENT_ID ?? DEFAULT_WORKOS_CLIENT_ID,
@@ -163,9 +165,15 @@ export function useCloudSession(): UseCloudSessionResult {
   };
 
   const signOut = async () => {
-    await aoBridge.cloud.signOut();
+    if ((await aoBridge.cloud.signOut()) === false) return;
     publishChange(null);
   };
 
-  return { configured, session, status, signIn, signOut };
+  const signOutAccount = async (account: string) => {
+    if ((await aoBridge.cloud.signOut(account)) === false) return false;
+    publishChange(null);
+    return true;
+  };
+
+  return { configured, session, status, signIn, signOut, signOutAccount };
 }

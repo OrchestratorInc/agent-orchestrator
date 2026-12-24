@@ -18,12 +18,15 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/botmention"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	subagentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/subagent"
 )
 
@@ -102,6 +105,8 @@ type switchAndContinueService interface {
 // ConversationsController owns the Chat routes and the explicit Stop turn route.
 type ConversationsController struct {
 	Svc ConversationService
+	// BotMentions shares a message with the orchestrators it mentions. Nil refuses mentions.
+	BotMentions BotMentioner
 	// UserMessages counts accepted human steers for product telemetry. Nil
 	// counts nothing.
 	UserMessages UserMessageRecorder
@@ -176,6 +181,10 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/conversation/config-options", c.configOptions)
 	r.Patch("/sessions/{sessionId}/conversation/config-options/{configId}", c.setConfigOption)
 	r.Get("/sessions/{sessionId}/conversation/skills", c.skills)
+	r.Get("/sessions/{sessionId}/conversation/goal", c.goal)
+	r.Post("/sessions/{sessionId}/conversation/goal", c.startGoal)
+	r.Patch("/sessions/{sessionId}/conversation/goal", c.setGoalStatus)
+	r.Delete("/sessions/{sessionId}/conversation/goal", c.clearGoal)
 	r.Patch("/sessions/{sessionId}/conversation/settings", c.setSettings)
 	r.Post("/sessions/{sessionId}/conversation/switch-and-continue", c.switchAndContinue)
 	r.Get("/sessions/{sessionId}/conversation/turns/{turnId}/rollback", c.rollbackPreview)
@@ -1047,6 +1056,10 @@ func (c *ConversationsController) switchAndContinue(w http.ResponseWriter, r *ht
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_APPROVAL_MODE_INVALID", fmt.Sprintf("unknown approval mode %q", req.PermissionMode), nil)
 		return
 	}
+	if strings.TrimSpace(req.ExpectedTurnID) == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_EXPECTED_TURN", "expectedTurnId is required", nil)
+		return
+	}
 	configOpts := make(map[string]ports.ChatConfigOptionValue, len(req.ConfigOptions))
 	for configID, opt := range req.ConfigOptions {
 		if (opt.Value == "") == (opt.Enabled == nil) {
@@ -1060,6 +1073,8 @@ func (c *ConversationsController) switchAndContinue(w http.ResponseWriter, r *ht
 	defer cancel()
 
 	serviceReq := chatsvc.SwitchAndContinueRequest{
+		SenderSessionID:   caller.From(r.Context()),
+		ExpectedTurnID:    strings.TrimSpace(req.ExpectedTurnID),
 		IdempotencyKey:    strings.TrimSpace(req.IdempotencyKey),
 		TargetHarness:     domain.AgentHarness(strings.TrimSpace(req.TargetHarness)),
 		Model:             capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.Model))),
@@ -1280,10 +1295,23 @@ func (c *ConversationsController) send(w http.ResponseWriter, r *http.Request) {
 		message.Text, _ = relayed(r, message.Text)
 		message.Origin = domain.MessageOriginAutomation
 	}
+	var shared botmention.Plan
+	if len(req.BotMentions) > 0 {
+		var err error
+		if shared, err = c.prepareBotMentions(r, req); err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+		message.AgentNote = shared.OriginNote
+		message.MentionedProjectIDs = mentionedProjects(req.BotMentions)
+	}
 	turn, err := c.Svc.Send(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), message)
 	if err != nil {
 		writeConversationErrorWithCode(w, r, err, "CHAT_DELIVERY_FAILED", "Chat delivery failed")
 		return
+	}
+	if len(req.BotMentions) > 0 {
+		c.BotMentions.Deliver(context.WithoutCancel(r.Context()), shared, req.Text)
 	}
 	envelope.WriteJSON(w, http.StatusAccepted, sendConversationMessageResponse(turn))
 }
@@ -1565,6 +1593,7 @@ func writeConversationError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err error, fallbackCode, fallbackMessage string) {
+	var tooOldErr *ports.ChatAgentVersionError
 	switch {
 	case errors.Is(err, chatsvc.ErrFileReferenceInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_FILE_REFERENCE_INVALID", err.Error(), nil)
@@ -1739,6 +1768,21 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_PROVIDER_REFUSED", err.Error(), nil)
 
+	case errors.Is(err, ports.ErrChatReplyUndelivered):
+		// The answer was committed locally; only its delivery to the agent's
+		// process failed, so a retry is not possible. Do not claim it was saved:
+		// the row may already have been failed by a stopped-controller cleanup.
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_REPLY_UNDELIVERED",
+			"the agent's process did not receive the answer", nil)
+
+	case errors.Is(err, ports.ErrChatReplyUnconfirmed):
+		// The caller stopped waiting before the write outcome was known; the
+		// answer may still arrive, so say only that delivery is unconfirmed.
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_REPLY_UNCONFIRMED",
+			"the answer was submitted, but its delivery could not be confirmed", nil)
+
 	case errors.Is(err, ports.ErrChatRequestNotPending):
 		// Two clients can watch the same approval, so arriving second is ordinary.
 		// The card is stale; the client should refresh rather than retry.
@@ -1757,6 +1801,10 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			"CHAT_PERMISSION_MODE_UNSUPPORTED", err.Error(), nil)
 
+	case errors.Is(err, ports.ErrChatRuntimeSettingUnsupported):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_RUNTIME_SETTING_UNSUPPORTED", err.Error(), nil)
+
 	case errors.Is(err, ports.ErrChatConfigOptionInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			"CHAT_CONFIG_OPTION_INVALID", err.Error(), nil)
@@ -1764,6 +1812,10 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, ports.ErrChatUnsupported):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"SESSION_MODE_UNSUPPORTED", err.Error(), nil)
+
+	case errors.As(err, &tooOldErr):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			sessionsvc.ChatAgentUpdateRequiredCode, tooOldErr.Error(), sessionsvc.ChatAgentUpdateRequiredDetails(tooOldErr))
 
 	case errors.Is(err, ports.ErrChatDriverUnavailable):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",

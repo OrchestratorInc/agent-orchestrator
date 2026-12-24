@@ -110,6 +110,8 @@ func (c *switchContinueFakeConversation) Interrupt(_ context.Context, providerTu
 	}
 }
 
+func (c *switchContinueFakeConversation) WaitTurnIdle(context.Context) error { return nil }
+
 func TestSwitchAndContinueSameAgentPreservesQueueApprovalsAndRecordsModels(t *testing.T) {
 	conv := newSwitchContinueFakeConversation()
 	h := newHarnessWithConversation(t, conv)
@@ -141,6 +143,7 @@ func TestSwitchAndContinueSameAgentPreservesQueueApprovalsAndRecordsModels(t *te
 	})
 
 	result, err := h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+		ExpectedTurnID: firstTurn.ID,
 		IdempotencyKey: "switch-same-1",
 		Model:          "opus",
 		ConfigOptions: map[string]ports.ChatConfigOptionValue{
@@ -185,6 +188,7 @@ func TestSwitchAndContinueSameAgentPreservesQueueApprovalsAndRecordsModels(t *te
 
 	// Duplicate retry with the same idempotencyKey must not re-interrupt or duplicate work.
 	retryRes, err := h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+		ExpectedTurnID: firstTurn.ID,
 		IdempotencyKey: "switch-same-1",
 		Model:          "opus",
 	})
@@ -261,6 +265,7 @@ func TestSwitchAndContinueRefusesPendingApprovalPreservingState(t *testing.T) {
 	})
 
 	_, err = h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+		ExpectedTurnID: turn.ID,
 		IdempotencyKey: "blocked-by-approval",
 		Model:          "opus",
 	})
@@ -281,7 +286,12 @@ func TestSwitchAndContinueRefusesPendingApprovalPreservingState(t *testing.T) {
 
 func TestSwitchAndContinueAvoidsDuplicateWhenTurnCompletesDuringSwitchRace(t *testing.T) {
 	conv := newSwitchContinueFakeConversation()
-	conv.interruptMode = "already_completed"
+	conv.interruptMode = "no_active_turn"
+	conv.onInterruptHook = func(id string) {
+		time.AfterFunc(200*time.Millisecond, func() {
+			conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: id, TurnState: domain.TurnStateCompleted})
+		})
+	}
 	h := newHarnessWithConversation(t, conv)
 	ctx := context.Background()
 
@@ -302,6 +312,7 @@ func TestSwitchAndContinueAvoidsDuplicateWhenTurnCompletesDuringSwitchRace(t *te
 	})
 
 	result, err := h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+		ExpectedTurnID: turn.ID,
 		IdempotencyKey: "race-key",
 		Model:          "opus",
 		ConfigOptions: map[string]ports.ChatConfigOptionValue{
@@ -326,18 +337,61 @@ func TestSwitchAndContinueAvoidsDuplicateWhenTurnCompletesDuringSwitchRace(t *te
 		t.Fatalf("sent = %v, want only original + queued turn (no duplicate continuation)", got)
 	}
 
-	// Retrying the same key keeps AlreadyApplied and executes nothing else.
-	retry, err := h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+	_, err = h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{ExpectedTurnID: turn.ID, IdempotencyKey: "late", Model: "sonnet"})
+	var refusal *domain.ProviderSwitchError
+	if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalBusy {
+		t.Fatalf("stale switch: %v", err)
+	}
+	conv.cfgMu.Lock()
+	calls := conv.interruptCalls
+	conv.cfgMu.Unlock()
+	if calls != 1 {
+		t.Fatalf("stale request interrupted queued turn: %d calls", calls)
+	}
+
+	restarted := chatsvc.New(chatsvc.Options{Store: h.st, Sessions: h.st})
+	retry, err := restarted.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+		ExpectedTurnID: turn.ID,
 		IdempotencyKey: "race-key",
 		Model:          "opus",
 	})
-	if err != nil || !retry.AlreadyApplied || retry.Continued {
+	if err != nil || !retry.AlreadyApplied || retry.Continued || retry.Outcome != "already_completed" {
 		t.Fatalf("retry = %+v, %v; want AlreadyApplied=true Continued=false", retry, err)
+	}
+}
+
+func TestSwitchAndContinueCrossAgentRejectsStaleTurn(t *testing.T) {
+	h, _, _ := newEditHarness(t, false)
+	h.conv.onInterrupt = func(id string) { t.Errorf("interrupted %s", id) }
+	ctx := context.Background()
+	a, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "first", ClientMessageID: "a", Origin: domain.MessageOriginHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: a.ProviderTurnID})
+	if _, err = h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "second", ClientMessageID: "b", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: a.ProviderTurnID, TurnState: domain.TurnStateCompleted})
+	snap := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 2 && s.Turns[1].State == domain.TurnStateRunning
+	})
+	_, err = h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{ExpectedTurnID: a.ID, IdempotencyKey: "late-cross", TargetHarness: domain.HarnessClaudeCode, Model: "claude-opus"})
+	var refusal *domain.ProviderSwitchError
+	if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalBusy {
+		t.Fatalf("stale switch: %v", err)
+	}
+	second, err := h.st.TurnByID(ctx, snap.Turns[1].ID)
+	if err != nil || second.State != domain.TurnStateRunning {
+		t.Fatalf("second turn = %+v, err=%v", second, err)
 	}
 }
 
 func TestSwitchAndContinueCrossAgentPreservesQueueAndContinues(t *testing.T) {
 	h, _, driver := newEditHarness(t, false)
+	h.conv.onInterrupt = func(id string) {
+		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: id, TurnState: domain.TurnStateInterrupted})
+	}
 	ctx := context.Background()
 
 	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
@@ -351,7 +405,7 @@ func TestSwitchAndContinueCrossAgentPreservesQueueAndContinues(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Send queued: %v", err)
 	}
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+	running := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 		return len(s.Turns) == 2 && s.Turns[0].State == domain.TurnStateRunning && s.Turns[1].State == domain.TurnStateQueued
 	})
 
@@ -360,6 +414,7 @@ func TestSwitchAndContinueCrossAgentPreservesQueueAndContinues(t *testing.T) {
 	driver.mu.Unlock()
 
 	result, err := h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+		ExpectedTurnID: running.Turns[0].ID,
 		IdempotencyKey: "cross-agent-1",
 		TargetHarness:  domain.HarnessClaudeCode,
 		Model:          "claude-opus",
@@ -440,6 +495,7 @@ func TestSwitchAndContinueValidationAndMixedSettings(t *testing.T) {
 
 	enabled := true
 	_, err = h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+		ExpectedTurnID: turn.ID,
 		IdempotencyKey: "bad-type",
 		ConfigOptions:  map[string]ports.ChatConfigOptionValue{"model": {Boolean: &enabled}},
 	})
@@ -455,6 +511,7 @@ func TestSwitchAndContinueValidationAndMixedSettings(t *testing.T) {
 
 	// Native model + configOption effort + stricter permission mode must all apply together.
 	res, err := h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+		ExpectedTurnID: turn.ID,
 		IdempotencyKey: "mixed-ok",
 		Model:          "opus",
 		PermissionMode: domain.PermissionModeAuto,
@@ -481,6 +538,7 @@ func TestSwitchAndContinueValidationAndMixedSettings(t *testing.T) {
 		return len(s.Turns) == 2 && s.Turns[1].State == domain.TurnStateCompleted
 	})
 	afterCompleted, err := h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+		ExpectedTurnID: res.Turn.ID,
 		IdempotencyKey: "after-completed",
 		Model:          "sonnet",
 	})
@@ -529,6 +587,7 @@ func TestSwitchAndContinuePreservesExplicitPermissionOverStaleModeCatalog(t *tes
 	})
 
 	res, err := h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+		ExpectedTurnID: turn.ID,
 		IdempotencyKey: "perm-auto",
 		Model:          "opus",
 		PermissionMode: domain.PermissionModeAuto,

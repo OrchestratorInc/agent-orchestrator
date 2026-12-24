@@ -44,10 +44,8 @@ const ReviewBodyDetailLimit = 200
 // draining, not a failure.
 var ErrNoQueuedTurn = domain.ErrNoQueuedTurn
 
-// ErrQueuedTurnNotAvailable means the selected turn cannot be reserved: it is
-// absent from this conversation, no longer queued, or another promotion already
-// owns it. The caller must not contact the provider after this outcome.
-var ErrQueuedTurnNotAvailable = errors.New("queued turn is not available for promotion")
+// ErrQueuedTurnNotAvailable is domain.ErrQueuedTurnNotAvailable.
+var ErrQueuedTurnNotAvailable = domain.ErrQueuedTurnNotAvailable
 
 type conversationCreateOptions struct {
 	id            string
@@ -3086,16 +3084,22 @@ func (s *Store) NextQueuedTurn(ctx context.Context, conversationID string) (doma
 	}, nil
 }
 
-// ClearQueuedTurnProviderSwitch drops the switch a queued message waited for, once it has run.
-func (s *Store) ClearQueuedTurnProviderSwitch(ctx context.Context, conversationID, turnID string) error {
+// SetQueuedComposerSwitch updates waiting human messages without changing explicit context resets.
+func (s *Store) SetQueuedComposerSwitch(ctx context.Context, conversationID, pick string) (int64, error) {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
-	if err := q.SetQueuedConversationTurnProviderSwitch(ctx, gen.SetQueuedConversationTurnProviderSwitchParams{
-		ID: turnID, ConversationID: conversationID,
-	}); err != nil {
-		return errors.Errorf("clear provider switch of queued turn %s: %w", turnID, err)
-	}
-	return nil
+	return q.SetQueuedComposerSwitch(ctx, gen.SetQueuedComposerSwitchParams{
+		ConversationID: conversationID, ProviderSwitchJson: pick,
+	})
+}
+
+// ReleaseQueuedComposerSwitch releases messages sharing the completed switch.
+func (s *Store) ReleaseQueuedComposerSwitch(ctx context.Context, conversationID, pick string) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	return q.ReleaseQueuedComposerSwitch(ctx, gen.ReleaseQueuedComposerSwitchParams{
+		ConversationID: conversationID, ProviderSwitchJson: pick,
+	})
 }
 
 // ConversationQueueHeld reports whether a usage limit that has not reset holds the conversation's queue.
@@ -3428,7 +3432,7 @@ func (s *Store) CompleteQueuedTurnPromotion(
 	})
 }
 
-// CancelQueuedTurns closes out everything queued at or before cutoff.
+// CancelQueuedTurns stops work through the cutoff, preserving a switch away from a named harness.
 //
 // They settle as interrupted rather than failed: nothing went wrong, the user
 // stopped the agent, and a message that was never dispatched did not fail. The
@@ -3437,6 +3441,7 @@ func (s *Store) CancelQueuedTurns(
 	ctx context.Context,
 	conversationID string,
 	cutoff, now time.Time,
+	harness domain.AgentHarness,
 ) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -3444,6 +3449,7 @@ func (s *Store) CancelQueuedTurns(
 		CompletedAt:    sql.NullTime{Time: now, Valid: true},
 		ConversationID: conversationID,
 		RequestedAt:    cutoff,
+		CurrentHarness: string(harness),
 	}); err != nil {
 		return errors.Errorf("cancel queued turns for %s: %w", conversationID, err)
 	}
@@ -3509,9 +3515,8 @@ func (s *Store) CancelQueuedTurnByID(
 	return nil
 }
 
-// ErrInvalidQueuedTurnOrder means the requested queue order does not match the
-// current undispatched queue exactly.
-var ErrInvalidQueuedTurnOrder = errors.New("invalid queued turn order")
+// ErrInvalidQueuedTurnOrder is domain.ErrInvalidQueuedTurnOrder.
+var ErrInvalidQueuedTurnOrder = domain.ErrInvalidQueuedTurnOrder
 
 // ReorderQueuedTurns permutes the durable queue order by reassigning existing
 // requested_at values. The caller must pass every currently queued turn id in
@@ -3719,6 +3724,16 @@ func (s *Store) AppendAssistantDelta(
 	conversationID, providerItemID, providerTurnID, delta, messageID string,
 	now time.Time,
 ) error {
+	_, err := s.AppendAssistantDeltaResult(ctx, conversationID, providerItemID, providerTurnID, delta, messageID, now)
+	return err
+}
+
+// AppendAssistantDeltaResult folds a streaming delta into its message and returns the committed row metadata.
+func (s *Store) AppendAssistantDeltaResult(
+	ctx context.Context,
+	conversationID, providerItemID, providerTurnID, delta, messageID string,
+	now time.Time,
+) (domain.AssistantDeltaResult, error) {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
 
@@ -3736,9 +3751,24 @@ func (s *Store) AppendAssistantDelta(
 				ConversationID: conversationID,
 				ProviderItemID: providerItemID,
 			}); appendErr != nil {
-			return errors.Errorf("append delta to %s: %w", providerItemID, appendErr)
+			return domain.AssistantDeltaResult{}, errors.Errorf("append delta to %s: %w", providerItemID, appendErr)
 		}
-		return nil
+		updated, readErr := q.SelectConversationMessageByProviderItem(ctx,
+			gen.SelectConversationMessageByProviderItemParams{
+				ConversationID: conversationID,
+				ProviderItemID: providerItemID,
+			})
+		if readErr != nil {
+			return domain.AssistantDeltaResult{}, errors.Errorf("read updated delta %s: %w", providerItemID, readErr)
+		}
+		return domain.AssistantDeltaResult{
+			MessageID: updated.ID,
+			TurnID:    updated.TurnID.String,
+			Sequence:  updated.Sequence,
+			Revision:  updated.Revision,
+			Streaming: updated.Streaming != 0,
+			CreatedAt: updated.CreatedAt,
+		}, nil
 
 	case errors.Is(err, sql.ErrNoRows):
 		var turnID sql.NullString
@@ -3754,11 +3784,13 @@ func (s *Store) AppendAssistantDelta(
 					streaming = 0
 				}
 			} else if !errors.Is(turnErr, sql.ErrNoRows) {
-				return errors.Errorf("lookup turn %s for assistant delta: %w", providerTurnID, turnErr)
+				return domain.AssistantDeltaResult{}, errors.Errorf("lookup turn %s for assistant delta: %w", providerTurnID, turnErr)
 			}
 		}
-		return s.inTx(ctx, "insert assistant message", func(q *gen.Queries) error {
-			sequence, seqErr := q.NextConversationSequence(ctx, gen.NextConversationSequenceParams{
+		var sequence int64
+		if txErr := s.inTx(ctx, "insert assistant message", func(q *gen.Queries) error {
+			var seqErr error
+			sequence, seqErr = q.NextConversationSequence(ctx, gen.NextConversationSequenceParams{
 				UpdatedAt: now,
 				ID:        conversationID,
 			})
@@ -3778,10 +3810,20 @@ func (s *Store) AppendAssistantDelta(
 				CreatedAt:      now,
 				UpdatedAt:      now,
 			})
-		})
+		}); txErr != nil {
+			return domain.AssistantDeltaResult{}, txErr
+		}
+		return domain.AssistantDeltaResult{
+			MessageID: messageID,
+			TurnID:    turnID.String,
+			Sequence:  sequence,
+			Revision:  0,
+			Streaming: streaming != 0,
+			CreatedAt: now,
+		}, nil
 
 	default:
-		return errors.Errorf("lookup message %s: %w", providerItemID, err)
+		return domain.AssistantDeltaResult{}, errors.Errorf("lookup message %s: %w", providerItemID, err)
 	}
 }
 
@@ -3957,6 +3999,9 @@ func (s *Store) UpsertActivity(
 	}
 
 	turnID := s.turnIDFor(ctx, conversationID, providerTurnID)
+	if !turnID.Valid && activity.TurnID != "" {
+		turnID = sql.NullString{String: activity.TurnID, Valid: true}
+	}
 	return s.inTxDB(ctx, "insert activity", func(q *gen.Queries, db gen.DBTX) error {
 		sequence, seqErr := q.NextConversationSequence(ctx, gen.NextConversationSequenceParams{
 			UpdatedAt: now,
@@ -5809,8 +5854,8 @@ func (s *Store) RetryTurnIDForSource(ctx context.Context, conversationID, source
 	return row, true, nil
 }
 
-// ErrQueuedEditDeliveryConflict refuses reuse of a key for a different mutation.
-var ErrQueuedEditDeliveryConflict = errors.New("queued edit delivery key reused")
+// ErrQueuedEditDeliveryConflict is domain.ErrQueuedEditDeliveryConflict.
+var ErrQueuedEditDeliveryConflict = domain.ErrQueuedEditDeliveryConflict
 
 // QueuedEditDelivery finds the fingerprint of an atomically accepted queue edit.
 func (s *Store) QueuedEditDelivery(ctx context.Context, conversationID, clientMessageID string) (string, bool, error) {
@@ -6263,4 +6308,16 @@ func batchedDelivery(row gen.ListConversationBatchedTurnsInRangeRow) domain.Conv
 		DeliveredWithTurnID: row.PromotedToTurnID.String,
 		SteerActivityID:     row.BatchDeliverySteerID,
 	}
+}
+
+func (s *Store) GetSwitchContinueOutcome(ctx context.Context, conversationID, key string) (string, error) {
+	result, err := s.qr.GetSwitchContinueOutcome(ctx, gen.GetSwitchContinueOutcomeParams{ConversationID: conversationID, IdempotencyKey: key})
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return result, err
+}
+
+func (s *Store) SaveSwitchContinueOutcome(ctx context.Context, conversationID, key, result string) error {
+	return s.qw.SaveSwitchContinueOutcome(ctx, gen.SaveSwitchContinueOutcomeParams{ConversationID: conversationID, IdempotencyKey: key, ResultJson: result})
 }

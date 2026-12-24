@@ -1,5 +1,5 @@
 import { LoaderCircle } from "@/components/app-icons";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AccountBadge } from "./AccountBadge";
 import { accountLetters } from "../lib/account-identity";
@@ -120,7 +120,8 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 		onOpenChange={(open) => { if (!open) setConfirming(null); }}
 	/> : null;
 
-	return { shown, choice, account, moving, status, dialog, error: message, clearError: () => setMessage("") };
+	const clearError = useCallback(() => setMessage(""), []);
+	return { shown, choice, account, moving, status, dialog, error: message, clearError };
 }
 
 /** The account the session's agent runs under, its limits, and the move to
@@ -290,7 +291,11 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession) {
 		onOpenChange={(open) => { if (!open) setConfirmation(undefined); }}
 	/> : null;
 
-	return { shown, choice, label, moving, status, dialog, error: message, clearError: () => setFailure((current) => current?.owner === owner ? undefined : current) };
+	const clearError = useCallback(
+		() => setFailure((current) => current?.owner === owner ? undefined : current),
+		[owner],
+	);
+	return { shown, choice, label, moving, status, dialog, error: message, clearError };
 }
 
 function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) {

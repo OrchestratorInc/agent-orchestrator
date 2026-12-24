@@ -2534,3 +2534,78 @@ func TestCollectorUnlimitedPassIncludesEarlierBinding(t *testing.T) {
 		t.Fatalf("unlimited pass skipped the earlier binding: sources=%d want=1", len(sources))
 	}
 }
+
+func TestCollectorRecordChatRoutePersistsProviderHintWithoutHooks(t *testing.T) {
+	ctx := context.Background()
+	store := collectorTestStore(t)
+	workspace := t.TempDir()
+	const nativeID = "claude-chat-no-hooks"
+	session, err := store.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: "usage-test",
+		Kind:      domain.KindWorker,
+		Harness:   domain.HarnessClaudeCode,
+		Mode:      domain.SessionModeChat,
+		Activity:  domain.Activity{State: domain.ActivityActive, LastActivityAt: time.Now().UTC()},
+		Metadata: domain.SessionMetadata{
+			WorkspacePath:          workspace,
+			ProviderConversationID: nativeID,
+			ControllerGeneration:   "gen-1",
+		},
+		CreatedAt: time.Now().UTC(),
+		UpdatedAt: time.Now().UTC(),
+	})
+	mustNoError(t, err)
+
+	claudeProjects := filepath.Join(t.TempDir(), "projects")
+	var inventoryNotifications []bool
+	collector := NewCollector(store, SourceRoots{ClaudeProjects: claudeProjects}, func(reconcile bool) {
+		inventoryNotifications = append(inventoryNotifications, reconcile)
+	})
+	mustNoError(t, collector.RecordChatRoute(ctx, session.ID, domain.HarnessClaudeCode, nativeID, "gen-1", "bedrock"))
+
+	if len(inventoryNotifications) != 1 || !inventoryNotifications[0] {
+		t.Fatalf("inventory notifications = %v, want [true] so existing transcripts are discovered immediately", inventoryNotifications)
+	}
+
+	binding, found, err := store.GetUsageBinding(ctx, session.ID, domain.HarnessClaudeCode, nativeID)
+	mustNoError(t, err)
+	if !found || binding.ProviderHint != "bedrock" || binding.State != domain.UsageBindingDiscovering {
+		t.Fatalf("binding after RecordChatRoute = %+v (found=%v), want discovering with ProviderHint=bedrock", binding, found)
+	}
+
+	mustNoError(t, collector.RecordChatRoute(ctx, session.ID, domain.HarnessClaudeCode, nativeID, "gen-stale", "anthropic"))
+	binding, found, err = store.GetUsageBinding(ctx, session.ID, domain.HarnessClaudeCode, nativeID)
+	mustNoError(t, err)
+	if !found || binding.ProviderHint != "bedrock" {
+		t.Fatalf("stale generation overwrote binding: %+v", binding)
+	}
+
+	mustNoError(t, store.ClaimLiveChatControllerGeneration(ctx, session.ID, "gen-2"))
+	mustNoError(t, collector.RecordChatRoute(ctx, session.ID, domain.HarnessClaudeCode, nativeID, "gen-2", "zai"))
+	mustNoError(t, collector.RecordChatRoute(ctx, session.ID, domain.HarnessClaudeCode, nativeID, "gen-1", "anthropic"))
+	binding, found, err = store.GetUsageBinding(ctx, session.ID, domain.HarnessClaudeCode, nativeID)
+	mustNoError(t, err)
+	if !found || binding.ProviderHint != "zai" {
+		t.Fatalf("binding after generation advance = %+v, want zai preserved over stale gen-1 write", binding)
+	}
+	if len(inventoryNotifications) != 1 {
+		t.Fatalf("inventory notifications after existing binding updates = %v, want single initial notification", inventoryNotifications)
+	}
+
+	resolvedWorkspace := canonicalUsagePath(t, workspace)
+	transcriptPath := filepath.Join(claudeProjects, claudeProjectDirName(resolvedWorkspace), nativeID+".jsonl")
+	writeUsageFixture(t, transcriptPath,
+		`{"type":"assistant","timestamp":"2026-12-18T12:00:00Z","uuid":"u1","requestId":"req-1","message":{"id":"msg-1","model":"claude-sonnet-4-5","usage":{"input_tokens":10,"output_tokens":5}}}`+"\n")
+	mustNoError(t, collector.ReconcileSources(ctx, -1))
+
+	binding, found, err = store.GetUsageBinding(ctx, session.ID, domain.HarnessClaudeCode, nativeID)
+	mustNoError(t, err)
+	if !found || binding.ProviderHint != "zai" || binding.State != domain.UsageBindingActive {
+		t.Fatalf("binding after reconcile = %+v (found=%v), want active with ProviderHint=zai", binding, found)
+	}
+	sources, err := store.ListUsageSourcesForBinding(ctx, binding.ID)
+	mustNoError(t, err)
+	if len(sources) != 1 {
+		t.Fatalf("sources = %d, want 1 discovered transcript without hooks", len(sources))
+	}
+}

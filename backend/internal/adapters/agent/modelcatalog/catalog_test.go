@@ -913,6 +913,32 @@ func TestMemcodeReturnsNativePickerLabelsWithoutStartingAgent(t *testing.T) {
 	}
 }
 
+func TestFreebuffReturnsPickerModelsWithEffortLaddersWithoutStartingAgent(t *testing.T) {
+	got, err := (Discoverer{}).Discover(context.Background(), ports.AgentModelDiscoveryRequest{
+		AgentID: "freebuff",
+		Binary:  "/missing/freebuff",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Source != "official-catalog" || got.AllowCustom || len(got.Models) != 12 {
+		t.Fatalf("freebuff catalog = %#v", got)
+	}
+	if got.Models[0].ID != "mimo/mimo-v2.5" || !got.Models[0].IsDefault || len(got.Models[0].Efforts) != 0 {
+		t.Fatalf("freebuff default model = %#v", got.Models[0])
+	}
+	for _, model := range got.Models {
+		if model.ID != "deepseek/deepseek-v4-flash" {
+			continue
+		}
+		if !reflect.DeepEqual(model.Efforts, []string{"low", "high", "max"}) || model.DefaultEffort != "high" {
+			t.Fatalf("deepseek efforts = %#v", model)
+		}
+		return
+	}
+	t.Fatal("freebuff catalog lacks DeepSeek V4.1 Flash")
+}
+
 func TestUnrealCatalogShowsEffectiveModelAndAllowsOverride(t *testing.T) {
 	t.Setenv("UNREAL_HARNESS_LLM_PROVIDER", "openai-codex")
 	t.Setenv("UNREAL_HARNESS_LLM_MODEL", "gpt-6-sol")
@@ -1199,6 +1225,60 @@ func TestACPOptionCatalogKeepsTheSelectedModelsEfforts(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.Models, want) {
 		t.Fatalf("models = %#v, want %#v", got.Models, want)
+	}
+}
+
+func TestProbeModelEffortsReadsTheSelectedNonDefaultModelsLevels(t *testing.T) {
+	var probed string
+	discoverer := Discoverer{ACPModelEffortProbes: map[string]ACPModelEffortProbeFunc{
+		"opencode-v2": func(_ context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+			probed = request.Model
+			return []ports.ChatConfigOption{
+				{
+					ID: "model", Name: "Model", Category: "model", Type: ports.ChatConfigOptionSelect,
+					Current: ports.ChatConfigOptionValue{Select: "opencode-go/deepseek-v4.1-flash"},
+					Choices: []ports.ChatConfigOptionChoice{
+						{Value: "opencode-go/muse-ember-1.1", Name: "Muse Ember 1.1"},
+						{Value: "opencode-go/deepseek-v4.1-flash", Name: "DeepSeek V4.1 Flash"},
+					},
+				},
+				{
+					ID: "effort", Name: "Effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+					Current: ports.ChatConfigOptionValue{Select: "high"},
+					Choices: []ports.ChatConfigOptionChoice{
+						{Value: "default", Name: "Default"},
+						{Value: "low", Name: "Low"},
+						{Value: "high", Name: "High"},
+						{Value: "max", Name: "Max"},
+					},
+				},
+			}, nil
+		},
+	}}
+	got, err := discoverer.ProbeModelEfforts(context.Background(), ports.AgentModelDiscoveryRequest{
+		AgentID: "opencode-v2", Model: "opencode-go/deepseek-v4.1-flash",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probed != "opencode-go/deepseek-v4.1-flash" {
+		t.Fatalf("probed model = %q, want the selected non-default model", probed)
+	}
+	if !reflect.DeepEqual(got.Efforts, []string{"low", "high", "max"}) || got.DefaultEffort != "high" {
+		t.Fatalf("efforts = %v, default = %q; want [low high max] and high", got.Efforts, got.DefaultEffort)
+	}
+}
+
+func TestProbeModelEffortsUnavailableForUnsupportedHarness(t *testing.T) {
+	discoverer := Discoverer{}
+	for _, request := range []ports.AgentModelDiscoveryRequest{
+		{AgentID: "codex", Model: "gpt-5"},
+		{AgentID: "opencode-v2", Model: "opencode-go/deepseek-v4.1-flash", CredentialType: "anthropic_api_key"},
+	} {
+		_, err := discoverer.ProbeModelEfforts(context.Background(), request)
+		if !errors.Is(err, ports.ErrModelEffortProbeUnavailable) {
+			t.Fatalf("%s effort probe error = %v, want ErrModelEffortProbeUnavailable", request.AgentID, err)
+		}
 	}
 }
 

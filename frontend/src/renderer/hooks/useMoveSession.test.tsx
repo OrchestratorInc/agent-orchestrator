@@ -48,6 +48,21 @@ it("says an offline destination is not reachable and leaves an unfinished move a
 	expect(useMoveStore.getState().moves["local:web-3"]).toEqual(failed);
 });
 
+it("still says what stayed behind once a failed last step is retried", async () => {
+	clients.local = { POST: vi.fn(async () => ({ data: {} })) };
+	const showGlobalToast = vi.fn();
+	useUiStore.setState({ showGlobalToast });
+	const stayed = "Its artifact files (3) stayed on MacBook A. Open them there from the archived session.";
+	const done = { sessionId: "web-9", transferId: "tr1", resumed: true, committed: false, commitError: "no answer", warnings: [stayed], destination: {} } as unknown as MoveResult;
+	useMoveStore.setState({ moves: { "local:web-3": { phase: "done", targetHostId: "host-b", targetProjectId: "web", targetLabel: "MacBook B", result: done } as never }, shown: {} });
+	const { result } = renderHook(() => useMoveSession({ id: "web-3", title: "Osprey notes", workspaceId: "web" } as WorkspaceSession), { wrapper });
+
+	await result.current?.retryCommit();
+
+	expect(showGlobalToast).toHaveBeenCalledWith("Moved to MacBook B", stayed, expect.objectContaining({ tone: "success", durationMs: 0 }));
+	expect(useMoveStore.getState().moves["local:web-3"]).toBeUndefined();
+});
+
 type Live = { id: string; displayName: string; kind?: string };
 
 /**

@@ -1,6 +1,7 @@
 # ao follow-up
 
-Have Orchestrator wake you later, or the moment a worker reports. Only an
+Have Orchestrator wake you later, the moment a worker reports, or when a pull
+request changes. Only an
 Orchestrator V2 orchestrator can set follow-ups, from its own session.
 
 ## Syntax
@@ -10,6 +11,7 @@ ao follow-up in <duration> [--worker <session-id> [--state <state>]] <instructio
 ao follow-up in <duration> --user [--unless <event> [--max-attempts <n>]] [--about <ref>] <instruction>
 ao follow-up watch <worker-session-id> --state <state> [--timeout <duration>] <instruction or condition>
 ao follow-up watch --user --state <event> [--about <ref>] <instruction>
+ao follow-up watch --pr <owner/repo#N or link> --state <pr-event> <instruction>
 ao follow-up list [--all]
 ao follow-up cancel <id>
 ```
@@ -64,6 +66,46 @@ characters.
   the green theme preview?": if they never answer, it goes to their digest as
   "Still waiting on you: <text>".
 
+## Watching a pull request
+
+You have this only when your objective needs it. If the command says you don't
+have PR watch, attach it with `ao orchestrator set-objective-rules <id>
+--pr-watch on`, and only when your objective has you come back to the same PRs
+or the user asked you to watch one.
+
+`watch --pr` wakes you when something happens on any GitHub pull request the
+user's GitHub account can see. `<pr-event>` is:
+
+- `addressed`: every review comment the user started is replied to, resolved or
+  outdated, or their review is requested again. Set it after a review was
+  posted. Only comments still open when you set it, or opened later, count:
+  for a review without line comments only the new request counts, so use
+  `new_commits` there if you want to look at the next push.
+- `review_requested`: the user's own review is requested (not a team's) after
+  you set the watch. A request already open then does not count; check for one
+  yourself first.
+- `new_commits`: commits were pushed after you set the watch.
+- `ci_finished`: the checks of the latest commit finished, with the result.
+  Fires at once if they already have, unless your last `ci_finished` watch on
+  this PR already reported that result for that commit. A rerun that fails again
+  counts as new. On a commit with no checks at all it fires once none has
+  started for about 10 minutes.
+- `closed`: it was merged or closed.
+
+Orchestrator looks about every 5 minutes, or 15 and more when GitHub's hourly
+allowance runs low, because workers' PRs come first. The wake says what happened
+and carries your instruction. A watch fires once: set it again to keep
+watching. When the PR is merged or closed, every watch on it other than
+`closed` ends as `satisfied` without waking you. If GitHub does not show the PR
+to the user's account, the watch fires and says so. Each orchestrator watches
+at most 5 different PRs at once unless the user asks for more (see
+`--pr-watch-limit` in commands/orchestrator.md), and at most 50 PRs can be
+watched at once on one computer. There is no `--timeout`; add a timer if you
+also want to look at a set time.
+
+Rely on worker reports for their PRs unless the objective calls for a watch,
+such as testing every new commit on the user's open PRs.
+
 A wake from a follow-up with the user ends like any other: what you write after
 your last command reaches the user, and it still passes the quiet window and
 pause rules.
@@ -79,6 +121,7 @@ Cancel one you no longer need.
 - You want to hear if one particular worker goes quiet, even though silent workers don't wake you by default: `watch <worker> --state silent`.
 - You need to look again after some time, with nothing to watch for: `in <duration>`.
 - You expect a worker to finish by a time and want to look then either way: `in <duration> --worker <id>`; its done wakes you early.
+- A PR you don't have a worker on must be looked at again once its author acts: `watch --pr <owner/repo#N> --state addressed|new_commits|ci_finished|closed`. Use this instead of a timer or routine that checks one PR.
 - You asked the user something that blocks work: `in <duration> --user --unless question_answered --about <ref>`, one nudge.
 - The user said they will do something later: `in <duration> --user --unless user_replied "<what they said>"`.
 - Don't set a follow-up for something that already wakes you, like needs_input or stuck.
@@ -91,6 +134,7 @@ ao follow-up watch ao-12 --state done "Review the PR and merge if green"
 ao follow-up watch ao-12 --state checkpoint --timeout 3h "CI passes on your PR"
 ao follow-up in 2h --user --unless question_answered --about ntf_8c2 "Nudge about B's schema question"
 ao follow-up watch --user --state user_returned "Give the user the release summary"
+ao follow-up watch --pr acme/web#42 --state addressed "Review it again: check that each comment was fixed"
 ao follow-up list
 ao follow-up cancel fu_3f9a2c1d7e4b
 ```

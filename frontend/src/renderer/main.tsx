@@ -22,6 +22,7 @@ import { applyAnalyticsOptOut, applyRendererTelemetryPolicy, bindRendererErrorHa
 import { aoBridge } from "./lib/bridge";
 import { startDaemonFailureTelemetry } from "./lib/daemon-telemetry";
 import { startUpdateTelemetry } from "./lib/update-telemetry";
+import { startActiveTimeTracker } from "./lib/agent-switch-coachmark";
 import { startSessionManagementTelemetry } from "./lib/session-management-telemetry";
 import { applyPerformanceOptOut, startPerformanceTelemetry } from "./lib/performance-telemetry";
 import { discardUiUsage, startUiUsageTelemetry } from "./lib/ui-usage-telemetry";
@@ -126,6 +127,8 @@ const bootstrapSessionManagementTelemetry = () => {
 bootstrapSessionManagementTelemetry();
 startDaemonFailureTelemetry();
 startUpdateTelemetry();
+// Active use, summed across launches: the agent switch coachmark waits for 30 minutes of it.
+startActiveTimeTracker();
 
 declare module "@tanstack/react-router" {
 	interface Register {

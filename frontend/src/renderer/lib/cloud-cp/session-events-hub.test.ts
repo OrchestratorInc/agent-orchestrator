@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CloudCpStreamEvent } from "../../../main/cloud-cp-proxy";
 import type { CloudCpStreamBridge } from "./stream-bridge";
-import { cloudSessionEventsState, subscribeCloudSessionEvents, type CloudSessionEventsSubscriber } from "./session-events-hub";
+import { cloudSessionEventsState, STREAM_STALL_MS, subscribeCloudSessionEvents, type CloudSessionEventsSubscriber } from "./session-events-hub";
 import type { CloudCpClientEvent, CloudCpSessionLive } from "./types";
 
 const TARGET = { baseUrl: "https://cp.test/", orgId: "org-1", sessionId: "session-1" };
@@ -98,6 +98,39 @@ describe("subscribeCloudSessionEvents", () => {
 		expect(states.at(-1)).toBe(true);
 	});
 
+	it("reconnects a stream that went silent, keepalives included, from the last event it delivered", async () => {
+		vi.useFakeTimers();
+		const bridge = fakeBridge();
+		const states: boolean[] = [];
+		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => 7, onStateChange: (state) => states.push(state.open) });
+		await vi.advanceTimersByTimeAsync(0);
+		bridge.emit("stream-1", eventFrame(8));
+		for (let elapsed = 0; elapsed < STREAM_STALL_MS * 2; elapsed += 15_000) {
+			bridge.emit("stream-1", { type: "chunk", data: ": keepalive\n\n" });
+			await vi.advanceTimersByTimeAsync(15_000);
+		}
+		expect(bridge.openStream).toHaveBeenCalledTimes(1);
+
+		await vi.advanceTimersByTimeAsync(STREAM_STALL_MS + 5_000);
+		expect(bridge.closeStream).toHaveBeenCalledWith("stream-1");
+		expect(states).toContain(false);
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=8`);
+		expect(states.at(-1)).toBe(true);
+	});
+
+	it("connects again when a connect hangs before the control plane answers", async () => {
+		vi.useFakeTimers();
+		const bridge = fakeBridge();
+		bridge.openStream.mockImplementationOnce(() => new Promise(() => {}));
+		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => 7 });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(bridge.openStream).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(STREAM_STALL_MS + 10_000);
+		expect(bridge.openStream).toHaveBeenCalledTimes(2);
+		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=7`);
+	});
+
 	it("carries live state on the same stream", async () => {
 		const bridge = fakeBridge();
 		const onStateChange = vi.fn();
@@ -182,6 +215,80 @@ describe("subscribeCloudSessionEvents", () => {
 		expect(cloudSessionEventsState(TARGET)).toEqual({ open: false, live: undefined });
 		expect(reader).toHaveBeenLastCalledWith({ open: false, live: undefined });
 		expect(bridge.openStream).toHaveBeenCalledTimes(1);
+	});
+
+	it("asks for only the event types its listeners need, and loses nothing when a chat joins", async () => {
+		vi.useFakeTimers();
+		const bridge = fakeBridge();
+		subscribe(bridge, { onEvent: vi.fn(), types: ["scm.updated", "pull_request.created"] });
+		subscribe(bridge, { onEvent: vi.fn(), types: ["scm.updated", "artifact.changed"] });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(bridge.paths()).toEqual([`${EVENTS_PATH}?types=artifact.changed,pull_request.created,scm.updated`]);
+
+		bridge.emit("stream-1", eventFrame(50, "scm.updated"));
+		bridge.emit("stream-1", { type: "end" });
+		await vi.advanceTimersByTimeAsync(15_000);
+		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=50&types=artifact.changed,pull_request.created,scm.updated`);
+
+		const leaveChat = subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => 10 });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=10`);
+		bridge.emit("stream-3", { type: "end" });
+		await vi.advanceTimersByTimeAsync(15_000);
+		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=10`);
+
+		const opened = bridge.paths().length;
+		leaveChat();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(bridge.paths()).toHaveLength(opened);
+	});
+
+	it("has a listener read again when a chat that holds more joins its stream, closed while the chat loads", async () => {
+		vi.useFakeTimers();
+		const bridge = fakeBridge();
+		const onSkip = vi.fn();
+		subscribe(bridge, { onEvent: vi.fn(), types: ["scm.updated"], onSkip });
+		await vi.advanceTimersByTimeAsync(0);
+		bridge.emit("stream-1", eventFrame(50, "scm.updated"));
+		expect(cloudSessionEventsState(TARGET).open).toBe(true);
+
+		let holds: number | "loading" = "loading";
+		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => holds });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(cloudSessionEventsState(TARGET).open).toBe(false);
+		expect(onSkip).not.toHaveBeenCalled();
+		holds = 100;
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=100`);
+		expect(onSkip).toHaveBeenCalledTimes(1);
+	});
+
+	it("reads from the start for a chat that never says what it holds, not from what a narrower stream delivered", async () => {
+		vi.useFakeTimers();
+		const bridge = fakeBridge();
+		subscribe(bridge, { onEvent: vi.fn(), types: ["scm.updated"] });
+		await vi.advanceTimersByTimeAsync(0);
+		bridge.emit("stream-1", eventFrame(50, "scm.updated"));
+		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => "loading" });
+		// Another one's position says nothing about the chat's.
+		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => 100 });
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(bridge.paths().at(-1)).toBe(EVENTS_PATH);
+	});
+
+	it("resumes a replay that dropped from where it got to", async () => {
+		vi.useFakeTimers();
+		const bridge = fakeBridge();
+		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => 30 });
+		await vi.advanceTimersByTimeAsync(0);
+		bridge.emit("stream-1", eventFrame(50));
+		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => 10 });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=10`);
+		bridge.emit("stream-2", eventFrame(20));
+		bridge.emit("stream-2", { type: "end" });
+		await vi.advanceTimersByTimeAsync(15_000);
+		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=20`);
 	});
 
 	it("keeps sessions apart", async () => {

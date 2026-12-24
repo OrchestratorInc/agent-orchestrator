@@ -41,17 +41,10 @@ function connectionLine(env: BugReportEnvironment): string {
 	return "Daemon: paired, not reachable";
 }
 
-/**
- * What goes in the form's "What went wrong?" field: room to type, then the
- * environment the reporter would otherwise be asked for.
- */
-export function bugReportSummary(env: BugReportEnvironment): string {
+export function bugReportEnvironment(env: BugReportEnvironment): string {
 	const update = formatUpdate(env.build);
 	const runtime = env.build.runtimeVersion ? ` (runtime ${env.build.runtimeVersion.slice(0, 8)})` : "";
 	return [
-		"",
-		"",
-		"---",
 		`Orchestrator mobile: ${formatVersion(env.build)}`,
 		...(update ? [`Update: ${update}${runtime}`] : []),
 		`Platform: ${env.platform} ${env.osVersion}`,
@@ -59,6 +52,10 @@ export function bugReportSummary(env: BugReportEnvironment): string {
 		connectionLine(env),
 		`<!-- ${BUG_REPORT_MARKER} -->`,
 	].join("\n");
+}
+
+export function bugReportSummary(env: BugReportEnvironment): string {
+	return `\n\n---\n${bugReportEnvironment(env)}`;
 }
 
 /** "[Bug]: mobile — " so the title carries the platform before anyone opens it. */
@@ -71,7 +68,7 @@ export function bugReportUrl(env: BugReportEnvironment): string {
 		template: BUG_REPORT_TEMPLATE,
 		labels: BUG_REPORT_LABELS.join(","),
 		title: bugReportTitle(env.platform),
-		summary: bugReportSummary(env),
+		environment: bugReportEnvironment(env),
 	});
 	return `https://github.com/${BUG_REPORT_REPO}/issues/new?${params.toString()}`;
 }

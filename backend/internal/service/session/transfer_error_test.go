@@ -33,7 +33,7 @@ func TestTransferErrorNamesWhatBlocksTheMove(t *testing.T) {
 		{fmt.Errorf("transfer s1: bundle: %w", ports.ErrTransferLFS), "TRANSFER_LFS", "Git LFS"},
 		{fmt.Errorf("transfer s1: %w: 120 MB", sessionmanager.ErrTransferTooLarge), "TRANSFER_TOO_LARGE", "is 120 MB, over the 90 MB"},
 		{fmt.Errorf("receive: %w: Permission denied (publickey)", ports.ErrTransferFetch), "TRANSFER_FETCH_FAILED", "Permission denied"},
-		{fmt.Errorf("transfer s1: bundle: %w: feat/x", ports.ErrDetachedHead), "TRANSFER_DETACHED_HEAD", "feat/x"},
+		{fmt.Errorf("transfer s1: %w", ports.ErrDetachedHead), "TRANSFER_DETACHED_HEAD", "no branch checked out"},
 		{fmt.Errorf("%w: feat/x", ports.ErrTransferBranchDiverged), "TRANSFER_BRANCH_DIVERGED", "feat/x on that computer"},
 		{fmt.Errorf("spawn s1: %w: \"feat/x\" is checked out at \"/tmp/w\"", ports.ErrWorkspaceBranchCheckedOutElsewhere), "TRANSFER_BRANCH_IN_USE", "/tmp/w"},
 		{fmt.Errorf("%w: %w: kill failed", sessionmanager.ErrTransferUnconfirmed, ports.ErrRuntimePrerequisite), "TRANSFER_UNCONFIRMED", "may have started"},

@@ -409,11 +409,16 @@ func TestSwitchAndContinueRouteValidationAndResponse(t *testing.T) {
 		t.Fatalf("missing idempotencyKey = %d %s", status, body)
 	}
 
-	status, body = providerSwitchRouteRequest(t, svc, http.MethodPost, "/sessions/p1-1/conversation/switch-and-continue", `{"idempotencyKey":"k1","targetHarness":"claude-code","model":"claude-opus-4-6","configOptions":{"model":{"value":"claude-opus-4-6"}}}`)
+	status, body = providerSwitchRouteRequest(t, svc, http.MethodPost, "/sessions/p1-1/conversation/switch-and-continue", `{"idempotencyKey":"k1"}`)
+	if status != http.StatusBadRequest || !bytes.Contains(body, []byte("INVALID_EXPECTED_TURN")) {
+		t.Fatalf("missing expectedTurnId = %d %s", status, body)
+	}
+
+	status, body = providerSwitchRouteRequest(t, svc, http.MethodPost, "/sessions/p1-1/conversation/switch-and-continue", `{"expectedTurnId":"turn-a","idempotencyKey":"k1","targetHarness":"claude-code","model":"claude-opus-4-6","configOptions":{"model":{"value":"claude-opus-4-6"}}}`)
 	if status != http.StatusOK {
 		t.Fatalf("switch-and-continue = %d %s", status, body)
 	}
-	if svc.req.IdempotencyKey != "k1" || svc.req.ConfigOptions["model"].Select != "claude-opus-4-6" {
+	if svc.req.ExpectedTurnID != "turn-a" || svc.req.IdempotencyKey != "k1" || svc.req.ConfigOptions["model"].Select != "claude-opus-4-6" {
 		t.Fatalf("service request = %+v", svc.req)
 	}
 	if !bytes.Contains(body, []byte(`"outcome":"switched_and_continued"`)) || !bytes.Contains(body, []byte(`"preservedQueuedCount":2`)) || !bytes.Contains(body, []byte(`"turnId":"turn-cont"`)) {
@@ -421,7 +426,7 @@ func TestSwitchAndContinueRouteValidationAndResponse(t *testing.T) {
 	}
 
 	svc.err = &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalPendingInteraction, Detail: "answer approval first"}
-	status, body = providerSwitchRouteRequest(t, svc, http.MethodPost, "/sessions/p1-1/conversation/switch-and-continue", `{"idempotencyKey":"k2","model":"claude-opus-4-6"}`)
+	status, body = providerSwitchRouteRequest(t, svc, http.MethodPost, "/sessions/p1-1/conversation/switch-and-continue", `{"expectedTurnId":"turn-a","idempotencyKey":"k2","model":"claude-opus-4-6"}`)
 	if status != http.StatusConflict || !bytes.Contains(body, []byte("PROVIDER_SWITCH_pending_interaction")) {
 		t.Fatalf("pending interaction = %d %s", status, body)
 	}

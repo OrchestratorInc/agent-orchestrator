@@ -9,6 +9,7 @@ import { useCloudOffering } from "./useCloudOffering";
 import { useCloudOrg } from "./useCloudOrg";
 import { useProviderConnections } from "./useProviderConnections";
 import { cloudProjectsQueryKey, cloudSessionsQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { apiErrorCode } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { uploadCloudTranscript, uploadCloudTranscriptSidecar } from "../lib/cloud-attachments";
 import { unsettledMoveKey, useUnfinishedMoveStore, useUnsettledMoveStore } from "../lib/move-finish";
@@ -26,6 +27,9 @@ import type { WorkspaceSession } from "../types/workspace";
 export const CLOUD_TRANSCRIPT_FEATURE = "session.transcriptImport";
 
 export const MOVE_STEPS: MoveStep[] = ["stop", "export", "import", "complete"];
+
+/** The daemon's refusal when origin turns down the Git credentials of the machine it runs on. */
+const MOVE_ORIGIN_AUTH = "MOVE_ORIGIN_AUTH";
 
 // Stand-ins until the move is seeded (useSessionMove): no move runs then.
 const NO_CLOUD_REQUEST: NonNullable<MoveDeps["cloudRequest"]> = Object.freeze({});
@@ -71,6 +75,10 @@ export function useSessionMove(session: WorkspaceSession) {
 	const cloudProjects = useCloudProjectsQuery();
 	const cloudSessions = useCloudSessionsQuery();
 	const sourceHost: HostId = session.hostId ?? LOCAL_HOST;
+	// A remote host's refusals and silence name the host, not "this computer".
+	const hostLabel = sourceHost === LOCAL_HOST ? undefined : labelForHost(sourceHost) ?? sourceHost;
+	const sourceErrorText = (code: string | undefined, message: string): string =>
+		code === MOVE_ORIGIN_AUTH && hostLabel ? t("move.originAuthOnHost", { host: hostLabel }) : message;
 	const [step, setStep] = useState<MoveStep>();
 	const [result, setResult] = useState<MoveResult>();
 	const [error, setError] = useState<MoveError | Error>();
@@ -110,7 +118,7 @@ export function useSessionMove(session: WorkspaceSession) {
 			// is sent). Its Cloud request gets a fresh key, as a refused create's
 			// retry does, since reusing that key with a new body is refused.
 			cloudRequest: saved
-				? { current: saved.request, key: saved.key, pushed: saved.pushed, createUnsettled: true }
+				? { current: saved.request, key: saved.key, pushed: saved.pushed, artifacts: saved.artifacts, createUnsettled: true }
 				: session.moveStarted
 					? { key: crypto.randomUUID() }
 					: {},
@@ -234,7 +242,7 @@ export function useSessionMove(session: WorkspaceSession) {
 							: !isCloudHarnessConnected(connections.data, harness)
 								? t("move.cloudAgentNotConnected", { agent: agentLabel(harness) })
 								: preview.error
-									? preview.error.message
+									? sourceErrorText(apiErrorCode(preview.error.cause), preview.error.message)
 									: onCloudDefault
 										? t("move.onDefaultBranch", { branch })
 										: newProject?.kind === "token" && !defaultBranch
@@ -251,6 +259,8 @@ export function useSessionMove(session: WorkspaceSession) {
 	// Secret environment files the move leaves on this computer.
 	const withheld = preview.data?.withheld ?? [];
 	const transcript = preview.data?.transcript;
+	// Artifact files live outside the worktree, so they stay behind too.
+	const artifacts = preview.data?.artifacts;
 	// Cloud resumes the agent's conversation; without it the session starts from the handoff note.
 	const carriesTranscript =
 		offering.features.includes(CLOUD_TRANSCRIPT_FEATURE) && Boolean(transcript && !transcript.unavailable && transcript.bytes > 0);
@@ -273,8 +283,9 @@ export function useSessionMove(session: WorkspaceSession) {
 					sessionId: session.id,
 					moveId,
 					target: { ...target, projectId },
+					...(artifacts ? { artifacts } : {}),
 					...(projectId || !newProject ? {} : { createProject: newProject }),
-					...(sourceHost !== LOCAL_HOST ? { sourceLabel: labelForHost(sourceHost) } : {}),
+					...(hostLabel ? { sourceLabel: hostLabel } : {}),
 				},
 				{
 					source: clientForSessionHost(sourceHost),
@@ -284,9 +295,11 @@ export function useSessionMove(session: WorkspaceSession) {
 						createdProject.current = id;
 					},
 					cloudRequest,
-					onCreate: ({ request, key, pushed }) => {
+					sourceErrorText,
+					...(hostLabel ? { noAnswerText: t("move.hostNoAnswer", { host: hostLabel }) } : {}),
+					onCreate: ({ request, key, pushed, artifacts }) => {
 						useUnsettledMoveStore.getState().set(attemptKey, {
-							moveId, orgId: target.orgId, request, key, pushed, projectId: createdProject.current, accountId: userId,
+							moveId, orgId: target.orgId, request, key, pushed, artifacts, projectId: createdProject.current, accountId: userId,
 						});
 					},
 					...(carriesTranscript
@@ -312,7 +325,7 @@ export function useSessionMove(session: WorkspaceSession) {
 			useUnsettledMoveStore.getState().set(
 				attemptKey,
 				cloudRequest.createUnsettled && cloudRequest.current
-					? { moveId, orgId: target.orgId, request: cloudRequest.current, key: cloudRequest.key, pushed: cloudRequest.pushed, projectId: createdProject.current, accountId: userId }
+					? { moveId, orgId: target.orgId, request: cloudRequest.current, key: cloudRequest.key, pushed: cloudRequest.pushed, artifacts: cloudRequest.artifacts, projectId: createdProject.current, accountId: userId }
 					: undefined,
 			);
 			setError(failure instanceof Error ? failure : new AoError("SESSION_MOVE_FAILED", String(failure)));
@@ -326,8 +339,8 @@ export function useSessionMove(session: WorkspaceSession) {
 
 
 	return {
-		sourceHost, step, steps, result, error, moving, saved, loading: loading || githubPending || orgPending, unavailable, access, needsPlan, repo, repoName, project, newProject, branch,
-		target, changes, withheld, transcript, carriesTranscript, start,
+		sourceHost, hostLabel, step, steps, result, error, moving, saved, loading: loading || githubPending || orgPending, unavailable, access, needsPlan, repo, repoName, project, newProject, branch,
+		target, changes, withheld, transcript, artifacts, carriesTranscript, start,
 		/** The Cloud project this move created, once it has. */
 		createdProjectId: () => createdProject.current,
 	};
