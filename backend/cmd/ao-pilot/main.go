@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/pilotupdate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/team"
 	"github.com/aoagents/agent-orchestrator/backend/internal/teamcredential"
@@ -39,6 +40,13 @@ type config struct {
 }
 
 func main() {
+	if len(os.Args) >= 2 && os.Args[1] == "version" {
+		fmt.Println(pilotupdate.VersionString())
+		return
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "update" {
+		os.Exit(pilotupdate.Main(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) < 3 {
 		log.Fatal("expected home CONFIG or run CONFIG PROGRAM [args]")
 	}
