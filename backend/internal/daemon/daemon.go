@@ -475,7 +475,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// attach Stream and liveness; the CDC broadcaster feeds the session-state channel. The manager
 	// is handed to httpd, which mounts it at /mux. Raw PTY bytes never flow
 	// through the CDC change_log -- only session-state events do.
-	runtimeAdapter := runtimeselect.New(log, cfg.RunFilePath)
+	runtimeAdapter := runtimeselect.New(cfg.RunFilePath)
+	runtimeselect.StopTmuxPanes(ctx, cfg.DataDir, log)
 	managedPreview := previewserver.New(log, cfg.DataDir)
 	termMgr := terminal.NewManager(runtimeAdapter, cdcPipe.Broadcaster, log)
 	// Agents split the desktop window's panes through this relay; the window
@@ -908,7 +909,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	sessionSvc.SetChatProviderPreserver(chatSvc.PreservesProviderOnRestart)
 	sessionSvc.SetFollowUpPlanner(lcStack.LCM)
 	sessionSvc.SetRemoteHandoffNote(func(ctx context.Context, rec domain.SessionRecord, source string) (string, error) {
-		return chatSvc.MoveNote(ctx, rec, source, "", 0)
+		return chatSvc.MoveNote(ctx, rec, source, "", false, 0)
 	})
 	// Deferred after the sink's Close was registered, so the shutdown rollup is
 	// queued before the exporter drains.
@@ -927,11 +928,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			roots := []int{os.Getpid()}
 			if p := os.Getppid(); p > 1 && os.Getenv("AO_OWNER") == "app" {
 				roots = append(roots, p)
-			}
-			// The tmux server behind AO's sessions detaches and reparents to
-			// init, so it is a descendant of neither of the above.
-			if pid, ok := runtimeAdapter.ServerPID(context.Background()); ok {
-				roots = append(roots, pid)
 			}
 			return roots
 		},
@@ -1223,6 +1219,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	reportCoordinator.SetWakeComposer(wakeOutcomes)
 	botMentions := botmention.New(botmention.Deps{Store: store, Chat: chatSvc, Mode: settingsSvc.OrchestratorMode, Logger: log})
 	chatSvc.SetOrchestratorUserMessage(joinUserMessageNotes(wakeOutcomes.UserMessage, botMentions.UserMessage))
+	chatSvc.SetOrchestratorReply(wakeOutcomes.TurnReplied)
 	botMentionsDone := botMentions.Start(ctx)
 	healthLoop.SetDigestDelivery(wakeOutcomes.DeliverDigest)
 	healthLoop.AddTickHook(wakeOutcomes)

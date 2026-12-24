@@ -544,7 +544,7 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 }
 
 // runtimeMessageSender is the narrow part of the concrete runtime needed by
-// ao send. Both tmux.Runtime and conpty.Runtime implement this via SendMessage.
+// ao send. conpty.Runtime implements this via SendMessage.
 type runtimeMessageSender interface {
 	SendMessage(ctx context.Context, handle ports.RuntimeHandle, message string) error
 }
@@ -952,8 +952,8 @@ func (c chatLauncher) RunBackgroundTask(ctx context.Context, harness domain.Agen
 	return c.svc.RunBackgroundTask(ctx, harness, cfg, prompt, content...)
 }
 
-func (c chatLauncher) StartChatTurn(ctx context.Context, id domain.SessionID, text string) (string, error) {
-	return c.svc.StartChatTurn(ctx, id, text)
+func (c chatLauncher) StartChatTurn(ctx context.Context, id domain.SessionID, text string, sender domain.SessionID) (string, error) {
+	return c.svc.StartChatTurn(ctx, id, text, sender)
 }
 
 func (c chatLauncher) RelaySessionChatTurn(ctx context.Context, id domain.SessionID, text, clientMessageID string, options ports.MessageDeliveryOptions) (string, error) {

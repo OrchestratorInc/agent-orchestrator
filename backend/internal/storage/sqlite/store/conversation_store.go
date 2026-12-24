@@ -1349,7 +1349,7 @@ const maxRetryLineageHops = 32
 
 // TurnStart is who started the turn the provider knows as providerTurnID and the
 // last thing the agent said in it. ok is false for a turn no user message led,
-// such as one the provider started itself.
+// such as one the provider started itself; its TurnID and Reply are still set.
 func (s *Store) TurnStart(ctx context.Context, conversationID, providerTurnID string) (domain.TurnStart, bool, error) {
 	turn, err := s.TurnByProviderID(ctx, conversationID, providerTurnID)
 	if errors.Is(err, domain.ErrNoConversationTurn) {
@@ -1358,6 +1358,11 @@ func (s *Store) TurnStart(ctx context.Context, conversationID, providerTurnID st
 	if err != nil {
 		return domain.TurnStart{}, false, errors.Errorf("turn start %s: %w", providerTurnID, err)
 	}
+	reply, err := s.qr.SelectTurnLastAssistantText(ctx, gen.SelectTurnLastAssistantTextParams{ConversationID: conversationID, TurnID: nullableString(turn.ID)})
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return domain.TurnStart{}, false, errors.Errorf("select turn reply %s: %w", turn.ID, err)
+	}
+	unled := domain.TurnStart{TurnID: turn.ID, Reply: reply}
 	// A retry (the user's, or an automatic resume after a usage limit) resends
 	// the prompt without its sender, so who sent it, and whether it was the
 	// session's opening task, come from the turn the retries began with.
@@ -1365,7 +1370,7 @@ func (s *Store) TurnStart(ctx context.Context, conversationID, providerTurnID st
 	for hops := 0; origin.RetryOfTurnID != "" && hops < maxRetryLineageHops; hops++ {
 		origin, err = s.TurnByID(ctx, origin.RetryOfTurnID)
 		if errors.Is(err, domain.ErrNoConversationTurn) {
-			return domain.TurnStart{}, false, nil
+			return unled, false, nil
 		}
 		if err != nil {
 			return domain.TurnStart{}, false, errors.Errorf("turn start %s: read retried turn: %w", providerTurnID, err)
@@ -1373,18 +1378,14 @@ func (s *Store) TurnStart(ctx context.Context, conversationID, providerTurnID st
 	}
 	if origin.RetryOfTurnID != "" {
 		// Retried past the bound: who sent the prompt is unknown, so it is not the user's.
-		return domain.TurnStart{}, false, nil
+		return unled, false, nil
 	}
 	lead, err := s.qr.SelectTurnLeadUserMessage(ctx, gen.SelectTurnLeadUserMessageParams{ConversationID: conversationID, TurnID: nullableString(origin.ID)})
 	if errors.Is(err, sql.ErrNoRows) {
-		return domain.TurnStart{}, false, nil
+		return unled, false, nil
 	}
 	if err != nil {
 		return domain.TurnStart{}, false, errors.Errorf("select turn lead message %s: %w", origin.ID, err)
-	}
-	reply, err := s.qr.SelectTurnLastAssistantText(ctx, gen.SelectTurnLastAssistantTextParams{ConversationID: conversationID, TurnID: nullableString(turn.ID)})
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return domain.TurnStart{}, false, errors.Errorf("select turn reply %s: %w", turn.ID, err)
 	}
 	return domain.TurnStart{
 		TurnID:           turn.ID,
@@ -1854,6 +1855,21 @@ func (s *Store) MarkTurnDispatching(ctx context.Context, turnID string) error {
 	}
 	if rows == 0 {
 		return errors.Errorf("mark turn %s dispatching: %w", turnID, ErrTurnSettled)
+	}
+	return nil
+}
+
+// SetTurnDispatchedSettings records the model and effort a turn was dispatched with.
+func (s *Store) SetTurnDispatchedSettings(ctx context.Context, conversationID, turnID, model, reasoningEffort string) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	if err := q.SetConversationTurnDispatchedSettings(ctx, gen.SetConversationTurnDispatchedSettingsParams{
+		Model:           model,
+		ReasoningEffort: reasoningEffort,
+		ID:              turnID,
+		ConversationID:  conversationID,
+	}); err != nil {
+		return errors.Errorf("record turn %s dispatched settings: %w", turnID, err)
 	}
 	return nil
 }
@@ -3086,6 +3102,7 @@ func (s *Store) NextQueuedTurn(ctx context.Context, conversationID string) (doma
 		SenderSessionID:     row.SenderSessionID,
 		SenderProjectID:     row.SenderProjectID,
 		SenderDisplayName:   row.SenderDisplayName,
+		AuthoredByUser:      row.AuthoredByUser != 0,
 		ProviderSwitchJSON:  row.ProviderSwitchJson,
 	}, nil
 }
@@ -5611,6 +5628,8 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 		BranchID:           row.BranchID,
 		HandledBySessionID: row.HandledBySessionID,
 		ProviderTurnID:     row.ProviderTurnID,
+		Model:              row.Model,
+		ReasoningEffort:    row.ReasoningEffort,
 		ProviderInputText:  row.ProviderInputText,
 		State:              row.State,
 		ErrorMessage:       row.ErrorMessage,
@@ -6350,4 +6369,18 @@ func batchedDelivery(row gen.ListConversationBatchedTurnsInRangeRow) domain.Conv
 		DeliveredWithTurnID: row.PromotedToTurnID.String,
 		SteerActivityID:     row.BatchDeliverySteerID,
 	}
+}
+
+// GetSwitchContinueOutcome returns an empty string for an unseen switch key.
+func (s *Store) GetSwitchContinueOutcome(ctx context.Context, conversationID, key string) (string, error) {
+	result, err := s.qr.GetSwitchContinueOutcome(ctx, gen.GetSwitchContinueOutcomeParams{ConversationID: conversationID, IdempotencyKey: key})
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return result, err
+}
+
+// SaveSwitchContinueOutcome records a switch that produced no continuation message.
+func (s *Store) SaveSwitchContinueOutcome(ctx context.Context, conversationID, key, result string) error {
+	return s.qw.SaveSwitchContinueOutcome(ctx, gen.SaveSwitchContinueOutcomeParams{ConversationID: conversationID, IdempotencyKey: key, ResultJson: result})
 }

@@ -407,7 +407,10 @@ func TestUsageLimitResumeWaitsForASwitchInProgress(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	failUsageLimitedTurn(t, h, timedUsageLimit)
-	release := h.svc.HoldProviderSwitch(testSession)
+	release, err := h.svc.HoldProviderSwitch(testSession)
+	if err != nil {
+		t.Fatalf("hold the provider switch: %v", err)
+	}
 	h.advance(time.Minute)
 	_ = h.svc.ResumeUsageLimitedTurns(ctx)
 	if got := len(h.conv.sentMessages()); got != 1 {

@@ -592,6 +592,9 @@ type ChatUserMessage struct {
 	// Continuation marks the user's one-click "continue" after stopping a turn,
 	// so the timeline can show a marker instead of a message bubble.
 	Continuation bool
+	// ContinueTurnID optionally targets an explicit interrupted turn to continue
+	// ahead of any preserved queued messages during switch-and-continue.
+	ContinueTurnID string `json:"-"`
 	// QueuedProviderSwitch is the switch this message waits for in the queue: it
 	// was sent to another agent while the current one was working. It is internal,
 	// never supplied by a client.
@@ -705,6 +708,19 @@ type ChatModelLister interface {
 // as. Optional: without it, a model id runs only as itself.
 type ChatModelVariantResolver interface {
 	ModelVariantBase(model string) (base string, ok bool)
+}
+
+// ChatModelSwitchValidator is implemented by drivers that check whether the
+// current conversation can safely switch to a target model before stopping
+// active work.
+type ChatModelSwitchValidator interface {
+	ValidateModelSwitch(ctx context.Context, model string) error
+}
+
+// ChatTurnIdleWaiter is implemented by drivers whose active turn may still be
+// unwinding briefly after Interrupt returns ErrChatNoActiveTurn.
+type ChatTurnIdleWaiter interface {
+	WaitTurnIdle(ctx context.Context) error
 }
 
 // ChatConfigOptionType is the interaction an advertised provider setting needs.
