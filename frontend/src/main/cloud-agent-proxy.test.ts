@@ -187,7 +187,7 @@ describe("cloud agent proxy", () => {
 		cp?.removeAllListeners("request");
 		cp?.on("request", (_req, res) => {
 			if (++requests === 1) {
-				res.writeHead(409, { "retry-after": "1" });
+				res.writeHead(409, { "retry-after": "60" });
 				res.write("{");
 				finishReconnecting = () => res.end(`"details":{"reason":"worker_reconnecting"}}`);
 			} else {
@@ -196,6 +196,7 @@ describe("cloud agent proxy", () => {
 			}
 		});
 		proxy = createCloudAgentProxy(() => dataDir);
+		vi.spyOn(Date, "now").mockReturnValue(1_000_000);
 		const reconnecting = proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1");
 		await vi.waitFor(() => expect(requests).toBe(1));
 		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1", true)).toBe("");

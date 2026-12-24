@@ -101,7 +101,7 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 	let live: Running | undefined;
 	// Sessions whose agent browser the CP said is not connected, until when
 	// not to ask it again (its Retry-After).
-	const notConnectedUntil = new Map<string, number>();
+	const notConnectedUntil = new Map<string, { until: number }>();
 
 	const start = async (key: Buffer): Promise<Running> => {
 		const hosts = new Map<string, Target>();
@@ -271,17 +271,17 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 			const sessionKey = `${base.href}\n${orgId}\n${sessionId}`;
 			const now = Date.now();
 			// Forget sessions whose wait is over, so closed ones do not pile up.
-			for (const [key, until] of notConnectedUntil) if (until <= now) notConnectedUntil.delete(key);
+			for (const [key, { until }] of notConnectedUntil) if (until <= now) notConnectedUntil.delete(key);
 			if (startBrowser !== true && notConnectedUntil.has(sessionKey)) return "";
 			const token = await bearer();
 			if (!token) return "";
 			const probe = await fetch(cpUrl(target, "stats"), { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8_000) })
 				.catch(() => null);
 			if (probe?.status === 409) {
-				const until = Date.now() + retryAfterMs(probe.headers.get("retry-after"));
-				notConnectedUntil.set(sessionKey, until);
+				const wait = { until: Date.now() + retryAfterMs(probe.headers.get("retry-after")) };
+				notConnectedUntil.set(sessionKey, wait);
 				if (await workerReconnecting(probe)) {
-					if (notConnectedUntil.get(sessionKey) === until) notConnectedUntil.delete(sessionKey);
+					if (notConnectedUntil.get(sessionKey) === wait) notConnectedUntil.delete(sessionKey);
 					return startBrowser === true ? "" : "reconnecting";
 				}
 			} else {
