@@ -46,6 +46,7 @@ func TestTaskAgentCommands(t *testing.T) {
 		{"edit T-1 --rev 1 --definition {\"type\":\"discovery\"} --ste-reviewed", `{"action":"edit","task":"T-1","revision":1,"definition":{"type":"discovery"},"ste_reviewed":true}`},
 		{"create plan --summary", `{"action":"create","title":"plan","summary":true}`},
 		{"batch [{\"key\":\"a\",\"title\":\"plan\"}]", `{"action":"batch","tasks":[{"key":"a","title":"plan"}]}`},
+		{"split T-7 [{\"key\":\"a\",\"title\":\"part\"}] --rev 2 --request-id split-1", `{"action":"split","task":"T-7","revision":2,"tasks":[{"key":"a","title":"part"}],"request_id":"split-1"}`},
 		{"tree T-1 --limit 10 --depth 2 --offset 1", `{"action":"tree","task":"T-1","limit":10,"depth":2,"offset":1}`},
 		{"edit T-2 --rev 3 --brief build --acceptance green --source chat/1", `{"action":"edit","task":"T-2","revision":3,"brief":"build","acceptance":"green","source":"chat/1"}`},
 		{"edit T-1 --rev 4 --priority P1", `{"action":"edit","task":"T-1","revision":4,"priority":"P1"}`},
