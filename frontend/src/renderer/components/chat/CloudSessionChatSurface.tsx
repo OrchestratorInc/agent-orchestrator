@@ -1274,6 +1274,12 @@ function mentionRefusedError(error: unknown, withMentions: boolean): unknown {
 	return Object.assign(new AoError("validation_error", appI18n.t(mentionRefusalKey(reason)), { cause: error }), { status: 422 });
 }
 
+/** Why a send or steer (its error from mentionRefusedError) sent nothing; undefined when it may have. */
+function refusedSendReason(error: unknown): string | undefined {
+	if (error instanceof AoError && error.code === "validation_error") return error.message;
+	return error instanceof CloudCpError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429 ? error.message : undefined;
+}
+
 function promptAuthorName(payload: EventPayload, viewerUserId: string | undefined): string | undefined {
 	if (!viewerUserId || typeof payload.authorUserId !== "string" || payload.authorUserId === viewerUserId) return undefined;
 	return typeof payload.authorName === "string" && payload.authorName.trim() !== "" ? payload.authorName.trim() : undefined;
@@ -3519,13 +3525,8 @@ export function CloudSessionChatSurface({
 					markTurnEnded(session.id, workerTurn.id, held);
 					return { status: "not-accepted" as const, reason: "chat.draft.steerTurnEnded", code: "TURN_FINISHED" };
 				}
-				// A refused mention sent nothing: the steer goes back to the draft.
-				const refused = mentionRefusedError(error, Boolean(mentions?.length));
-				if (refused !== error) return { status: "not-accepted" as const, reason: (refused as Error).message };
-				// A 4xx sent nothing; no answer, a server error or a rate limit may have.
-				if (error instanceof CloudCpError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) {
-					return { status: "not-accepted" as const, reason: error.message };
-				}
+				const reason = refusedSendReason(mentionRefusedError(error, Boolean(mentions?.length)));
+				if (reason !== undefined) return { status: "not-accepted" as const, reason };
 				throw error;
 			}
 			leaseRef.current.sent();
@@ -4371,6 +4372,12 @@ export function CloudSessionChatSurface({
 						const queuedTurnId = eventTurnID(sent.event);
 						if (queuedTurnId && composerEpoch !== undefined) steerSendEpochs.current.set(queuedTurnId, composerEpoch);
 						return { status: "accepted" as const, queuedTurnId };
+					}, (error: unknown) => {
+						const reason = refusedSendReason(error);
+						if (reason === undefined) throw error;
+						// The composer says why, so the chat does not say it too.
+						send.reset();
+						return { status: "not-accepted" as const, reason };
 					});
 				}
 				if (attachments?.length || files.attachmentIds.length) return Promise.resolve({ status: "not-accepted" as const, reason: "Cloud steering currently accepts text only." });

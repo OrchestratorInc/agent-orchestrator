@@ -1832,6 +1832,11 @@ describe("CloudSessionChatSurface", () => {
 		expect(cloudMocks.steerTurn).not.toHaveBeenCalled();
 		await sendWith(["queued-steer"], "onSteer", "Keep going");
 		expect(cloudMocks.steerTurn).toHaveBeenCalledOnce();
+		cloudMocks.sendSessionMessage.mockRejectedValueOnce(new CloudCpError("This session is moving.", { status: 409, code: "refused" }));
+		expect(await sendWith(["queued-steer"], "onSteer", text)).toEqual({ status: "not-accepted", reason: "This session is moving." });
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].commandError).toBeUndefined();
+		cloudMocks.sendSessionMessage.mockRejectedValueOnce(new CloudCpError("No answer", { status: 503 }));
+		await expect(sendWith(["queued-steer"], "onSteer", text)).rejects.toThrow("No answer");
 	});
 
 	it("shows the files a steer brought, and none of the text that names files sent alone", () => {
