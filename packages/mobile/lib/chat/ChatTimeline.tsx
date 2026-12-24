@@ -1840,6 +1840,9 @@ function ActivityRow({ activity, repeats }: { activity: ConversationActivity; re
 	return <GenericActivityRow activity={activity} repeats={repeats} />;
 }
 
+/** Notices shown whole, however long: nothing else in the chat says what they do. */
+const WHOLE_NOTICES = new Set(["session.model_unavailable", "conversation.recovered"]);
+
 /**
  * A step's line: its mark, what it did, and what it did it to. "Read
  * ChatTimeline.tsx", "Searched for `useTheme`", "Checked CI": the verb and target
@@ -1854,7 +1857,7 @@ function StepLine({ activity, step, failed, fallback }: { activity: Conversation
 		<Feather name={glyph} size={STEP_ICON} color={failed ? t.red : t.textFaint} />
 		{/* A step's verb holds its width and its target gives way; a row with no step
 		    keeps its whole summary, which can be a sentence. */}
-		<Text numberOfLines={step ? 1 : activity.detail?.event === "session.model_unavailable" ? undefined : 2} style={[styles.stepVerb, step?.target ? styles.stepVerbFixed : null, failed && { color: t.red }]}>{verb}</Text>
+		<Text numberOfLines={step ? 1 : WHOLE_NOTICES.has(String(activity.detail?.event)) ? undefined : 2} style={[styles.stepVerb, step?.target ? styles.stepVerbFixed : null, failed && { color: t.red }]}>{verb}</Text>
 		<StepTargetChips step={step} />
 		{step?.server ? <Text numberOfLines={1} style={styles.stepServer}>{step.server}</Text> : null}
 	</View>;
