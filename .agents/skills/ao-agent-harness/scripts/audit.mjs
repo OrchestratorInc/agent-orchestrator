@@ -72,7 +72,19 @@ async function waitUntil(check, timeoutMs, intervalMs = 1_000) {
   return { ...last, done: false, timedOut: true };
 }
 
+// Set by Ctrl-C or SIGTERM. The audit then stops where it is (its next command
+// or API call never returns) while cleanup stops what it started.
+let stopping = false;
+const never = () => new Promise(() => {});
+const children = new Set();
+const pendingPosts = new Set();
+
+function killGroup(child) {
+  try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
+}
+
 function run(command, args, { cwd, env, timeoutMs = 60_000, outputLimit = 1 << 20 } = {}) {
+  if (stopping) return never();
   return new Promise((done) => {
     let stdout = "";
     let stderr = "";
@@ -81,17 +93,18 @@ function run(command, args, { cwd, env, timeoutMs = 60_000, outputLimit = 1 << 2
     try {
       child = spawn(command, args, { cwd, env: env ?? process.env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
     } catch (error) {
-      done({ ok: false, code: null, stdout: "", stderr: error.message });
+      done({ ok: false, code: null, missing: error.code === "ENOENT", stdout: "", stderr: error.message });
       return;
     }
+    children.add(child);
     const timer = setTimeout(() => {
       timedOut = true;
-      try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
+      killGroup(child);
     }, timeoutMs);
     child.stdout.on("data", (chunk) => { stdout = `${stdout}${chunk}`.slice(-outputLimit); });
     child.stderr.on("data", (chunk) => { stderr = `${stderr}${chunk}`.slice(-outputLimit); });
-    child.on("error", (error) => { clearTimeout(timer); done({ ok: false, code: null, stdout, stderr: `${stderr}${error.message}` }); });
-    child.on("close", (code) => { clearTimeout(timer); done({ ok: code === 0 && !timedOut, code, timedOut, stdout: stdout.trim(), stderr: stderr.trim() }); });
+    child.on("error", (error) => { clearTimeout(timer); children.delete(child); done({ ok: false, code: null, missing: error.code === "ENOENT", stdout, stderr: `${stderr}${error.message}` }); });
+    child.on("close", (code) => { clearTimeout(timer); children.delete(child); done({ ok: code === 0 && !timedOut, code, timedOut, stdout: stdout.trim(), stderr: stderr.trim() }); });
   });
 }
 
@@ -125,8 +138,17 @@ async function samePath(a, b) {
 
 // ------------------------------------------------------------------ AO API
 
-function api(baseURL) {
-  const call = async (method, path, body, timeoutMs = 60_000) => {
+function api(baseURL, { cleanup = false } = {}) {
+  const call = (method, path, body, timeoutMs) => {
+    if (stopping && !cleanup) return never();
+    const request = send(method, path, body, timeoutMs);
+    if (method === "POST") {
+      pendingPosts.add(request);
+      request.finally(() => pendingPosts.delete(request));
+    }
+    return request;
+  };
+  const send = async (method, path, body, timeoutMs = 60_000) => {
     const started = Date.now();
     try {
       const response = await fetch(`${baseURL}/api/v1/${path}`, {
@@ -172,6 +194,7 @@ class AgentRun {
   }
 
   async add(id, status, reason, evidence) {
+    if (stopping) await never();
     const item = { id, status, reason };
     if (evidence !== undefined) {
       item.evidence = join(this.evidenceDir, `${String(this.checks.length + 1).padStart(2, "0")}-${id}.json`);
@@ -274,12 +297,13 @@ async function startDaemon({ repo, root, aoBinary, timeoutMs }) {
   if (!env.AO_ACP_RUNTIME_DIR && await access(join(acpRuntime, "package.json")).then(() => true, () => false)) env.AO_ACP_RUNTIME_DIR = acpRuntime;
   await mkdir(env.AO_DATA_DIR, { recursive: true });
   const child = spawn(binary, ["daemon"], { cwd: repo, env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
+  children.add(child);
   let logs = "";
   const keep = (chunk) => { logs = `${logs}${chunk}`.slice(-1 << 20); };
   child.stdout.on("data", keep);
   child.stderr.on("data", keep);
   let exited = false;
-  child.on("close", () => { exited = true; });
+  child.on("close", () => { exited = true; children.delete(child); });
   const ready = await waitUntil(async () => {
     if (exited) return { done: true };
     try { return { done: (await fetch(`${baseURL}/readyz`, { signal: AbortSignal.timeout(2_000) })).ok }; } catch { return { done: false }; }
@@ -301,9 +325,12 @@ async function startDaemon({ repo, root, aoBinary, timeoutMs }) {
   };
 }
 
-async function sqlite(dataDir, sql) {
-  const out = await run("sqlite3", ["-readonly", join(dataDir, "ao.db"), sql], { timeoutMs: 10_000 });
-  return out.ok ? out.stdout.trim() : "";
+// Reads one ID column of a session. `error` means the read itself failed, which
+// says nothing about whether AO stored an ID.
+async function storedId(dataDir, column, sessionId) {
+  const out = await run("sqlite3", ["-readonly", join(dataDir, "ao.db"), `SELECT ${column} FROM sessions WHERE id='${sessionId.replaceAll("'", "''")}';`], { timeoutMs: 10_000 });
+  if (out.ok) return { value: out.stdout.trim(), error: "" };
+  return { value: "", error: out.missing ? "sqlite3 is not installed, so AO's stored session ID could not be read" : `sqlite3 could not read AO's database: ${out.stderr || (out.timedOut ? "timed out" : `exit ${out.code}`)}` };
 }
 
 // ------------------------------------------------------------------ project
@@ -431,8 +458,8 @@ async function auditTui(run_, { ao, baseURL, dataDir, projectId, tokens, timeout
   const activity = first.state?.data?.session?.activity?.state;
   await run_.add("tui_activity", sawActive && SETTLED.has(activity) ? "PASS" : "FAIL",
     sawActive && SETTLED.has(activity) ? `session status is tracked: AO showed the turn working, then ${activity}` : `session status is not tracked: AO never showed the turn as working, so the CLI's hooks did not report to \`ao hooks ${run_.agent}\` (last state ${activity})`, first.state);
-  const nativeId = await sqlite(dataDir, `SELECT agent_session_id FROM sessions WHERE id='${sessionId.replaceAll("'", "''")}';`);
-  await run_.add("tui_native_id", nativeId ? "PASS" : "FAIL", nativeId ? "AO stored the CLI's own session ID (needed for restore)" : "AO did not store the CLI's session ID: its SessionStart hook or ID capture did not run");
+  const nativeId = await storedId(dataDir, "agent_session_id", sessionId);
+  await run_.add("tui_native_id", nativeId.error ? "BLOCKED" : nativeId.value ? "PASS" : "FAIL", nativeId.error ? nativeId.error : nativeId.value ? "AO stored the CLI's own session ID (needed for restore)" : "AO did not store the CLI's session ID: its SessionStart hook or ID capture did not run");
 
   const second = token("AO_SECOND");
   const sent = await ao.post(`sessions/${encodeURIComponent(sessionId)}/send`, { message: `Update ${PROOF}: add the field secondMessageToken with the value ${second}. Keep every other field, then stop and wait.` });
@@ -473,15 +500,19 @@ async function auditTui(run_, { ao, baseURL, dataDir, projectId, tokens, timeout
     const state = await ao.session(sessionId);
     return { done: state.data?.session?.isTerminated === false && state.data?.session?.statusReadiness === "ready", state };
   }, timeoutMs, 2_000);
-  const nativeAfter = await sqlite(dataDir, `SELECT agent_session_id FROM sessions WHERE id='${sessionId.replaceAll("'", "''")}';`);
-  const exact = restore.ok && restored.done && restore.data?.restoreMode === "native" && nativeAfter === nativeId;
-  await run_.add("tui_restore", exact ? "PASS" : "FAIL",
+  const nativeAfter = await storedId(dataDir, "agent_session_id", sessionId);
+  const native = restore.ok && restored.done && restore.data?.restoreMode === "native";
+  const unread = nativeId.error || nativeAfter.error;
+  const exact = native && !unread && nativeId.value !== "" && nativeAfter.value === nativeId.value;
+  await run_.add("tui_restore", exact ? "PASS" : native && unread ? "BLOCKED" : "FAIL",
     exact ? "AO restored the same CLI conversation (native restore)"
       : !restore.ok ? `AO refused the restore: HTTP ${restore.status}`
       : !restored.done ? "the restored session never became ready"
       : restore.data?.restoreMode !== "native" ? `AO restored in ${restore.data?.restoreMode} mode, not native: the conversation history is lost`
+      : unread ? unread
+      : !nativeId.value ? "AO had no CLI session ID before the restore, so the conversation cannot be matched"
       : "the restored session has a different CLI session ID", { restore, state: restored.state?.data?.session });
-  if (!exact) return run_.skip(["tui_restore_history"], "no native restore");
+  if (!exact && !(native && unread)) return run_.skip(["tui_restore_history"], "no native restore");
 
   const patterns = run_.contract.restoredReady?.patterns;
   if (Array.isArray(patterns) && patterns.length) {
@@ -584,7 +615,7 @@ async function auditChat(run_, { ao, dataDir, projectId, tokens, timeoutMs }) {
     await run_.add("chat_models", "FAIL", "Chat offers no models (neither a model list nor a model option)", { listed, options });
   }
 
-  const providerId = async () => sqlite(dataDir, `SELECT provider_conversation_id FROM sessions WHERE id='${sessionId.replaceAll("'", "''")}';`);
+  const providerId = () => storedId(dataDir, "provider_conversation_id", sessionId);
   const before = await providerId();
   const kill = await ao.post(`sessions/${encodeURIComponent(sessionId)}/kill`);
   const killed = await waitUntil(async () => ({ done: (await ao.session(sessionId)).data?.session?.isTerminated === true }), 60_000, 1_000);
@@ -599,10 +630,12 @@ async function auditChat(run_, { ao, dataDir, projectId, tokens, timeoutMs }) {
     return { done: state.data?.session?.isTerminated === false && chatIdle(conversation.data?.conversation ?? conversation.data) };
   }, timeoutMs, 2_000);
   const after = await providerId();
-  const same = restore.ok && ready.done && before && before === after;
-  await run_.add("chat_restore", same ? "PASS" : "FAIL",
-    same ? "AO restored the same Chat conversation" : !restore.ok ? `AO refused the restore: HTTP ${restore.status}` : !ready.done ? "the restored Chat never became ready" : "the restored Chat is a different conversation: history is lost", { restore });
-  if (!same) return run_.skip(["chat_restore_history"], "no restore");
+  const running = restore.ok && ready.done;
+  const unread = before.error || after.error;
+  const same = running && !unread && before.value !== "" && before.value === after.value;
+  await run_.add("chat_restore", same ? "PASS" : running && unread ? "BLOCKED" : "FAIL",
+    same ? "AO restored the same Chat conversation" : !restore.ok ? `AO refused the restore: HTTP ${restore.status}` : !ready.done ? "the restored Chat never became ready" : unread ? unread : !before.value ? "AO had no provider conversation ID before the restore, so the conversation cannot be matched" : "the restored Chat is a different conversation: history is lost", { restore });
+  if (!same && !(running && unread)) return run_.skip(["chat_restore_history"], "no restore");
   const beforeRecall = await turnCount(ao, sessionId);
   const recall = await sendChat(ao, sessionId, `Update ${CHAT_PROOF}: add the field historyToken with the history-only token from my first message (from memory, not from a file). Keep every other field, then stop.`);
   const recalled = recall.ok ? await waitChat(ao, sessionId, (proof) => proof?.historyToken === tokens.history, timeoutMs, beforeRecall) : { done: false };
@@ -673,6 +706,7 @@ const USER_TEXT = /authentication failed|not logged in|log ?in|unauthori[sz]ed|a
 
 export function triage(agent, contract, check) {
   if (/CHAT_DRIVER_UNAVAILABLE/.test(check.reason)) return { owner: "setup", action: "The machine is missing AO's Chat bridge: run `npm ci && npm run build:acp-runtime` in frontend/ (or set AO_ACP_RUNTIME_DIR), then rerun." };
+  if (/^sqlite3 /.test(check.reason)) return { owner: "setup", action: "The audit could not read AO's database: install `sqlite3` (or fix the error above), then rerun." };
   if (check.status === "BLOCKED" || USER_TEXT.test(check.reason)) return { owner: "user", action: "Only the user can do this (login, API key, quota or install). Ask them, then rerun." };
   if (check.id.startsWith("cli_")) return { owner: "contract", action: "The CLI itself fails outside AO: fix the contract's command, or this is an upstream CLI problem." };
   if (/restoredReady|ready pattern/.test(check.reason)) return { owner: "contract", action: "Compare the screen in the evidence file with the contract's restoredReady pattern and fix the pattern." };
@@ -759,6 +793,27 @@ async function main() {
   log(`Report: ${join(out, "report.md")}`);
 
   let daemon = null;
+  let cleaning;
+  const cleanup = () => (cleaning ??= (async () => {
+    if (daemon) {
+      await Promise.race([Promise.allSettled([...pendingPosts]), sleep(20_000)]);
+      const ao = api(daemon.baseURL, { cleanup: true });
+      const live = ((await ao.get("sessions", 15_000)).data?.sessions ?? []).filter((session) => !session.isTerminated);
+      await Promise.all(live.map((session) => ao.post(`sessions/${encodeURIComponent(session.id)}/kill`, {}, 15_000)));
+      await writeFile(join(out, "daemon.log"), redact(daemon.logs()));
+      await daemon.stop();
+    }
+    for (const child of children) killGroup(child);
+    if (!options.keep) await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+  })());
+  const onSignal = (signal) => {
+    if (stopping) return;
+    stopping = true;
+    log(`\nStopped by ${signal}; ending the audit's sessions and daemon`);
+    cleanup().catch((error) => log(`cleanup failed: ${error.message}`)).finally(() => process.exit(signal === "SIGINT" ? 130 : 143));
+  };
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
   try {
     daemon = await startDaemon({ repo, root, aoBinary: options.ao, timeoutMs: 120_000 });
     report.acpRuntime = daemon.acpRuntime;
@@ -817,11 +872,9 @@ async function main() {
     report.error = error.message;
     log(`error: ${error.message}`);
   } finally {
-    if (daemon) {
-      await writeFile(join(out, "daemon.log"), redact(daemon.logs()));
-      await daemon.stop();
-    }
-    if (!options.keep) await rm(root, { recursive: true, force: true }).catch(() => {});
+    await cleanup();
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
   }
   for (const result of report.agents) {
     for (const item of result.checks) if (item.status === "FAIL" || item.status === "BLOCKED") item.triage = triage(result.agent, result.contract, item);

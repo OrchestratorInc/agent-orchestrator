@@ -42,7 +42,7 @@ export const SELECTORS = Object.freeze({
   checkAgain: { role: "button", name: "Check again" },
   agentModelPicker: { role: "button", name: /^Agent, model and reasoning effort/ },
   pickerAgent: (id) => `[role="menu"] button[role="radio"][data-agent="${id}"]`,
-  menuItem: '[role="menu"] [role="menuitem"]:not([aria-disabled="true"])',
+  pickerModel: '[role="menu"] [role="menuitemradio"]:not([aria-disabled="true"])',
   taskField: '[contenteditable="true"][aria-label="Message the agent"]',
   submit: { role: "button", name: "Send message" },
   sessionDetail: '[data-testid="session-detail"]',
@@ -58,6 +58,8 @@ const STATUS_TEXT = {
   unverified: /Credentials not verified|\bConfigured\b/,
   signedOut: /Signed out|Not set up|Login required|Not connected/,
   notInstalled: /Not installed|Installation status unknown/,
+  installed: /Installed version|Last observed version/,
+  installFailed: /Installation failed|Retry install/,
 };
 
 function loadPlaywright(repo) {
@@ -127,17 +129,30 @@ async function checkpoint(context, id, title, run) {
 
 // The search box filters by display name ("Claude Code"), not by harness ID
 // ("claude-code"), so the row is found by its data-agent ID with an empty search.
-// true once the terminal shows `pattern`, false on timeout, null when the
-// terminal text is not in the DOM at all.
+// The visible terminal's text: from xterm's buffer (a development-build hook),
+// else from the DOM renderer's rows. null when neither can be read.
+async function terminalText(page) {
+  const host = page.locator('[aria-label="Session terminal"]:visible').last();
+  const text = await host.evaluate((element) => {
+    const buffer = element.__aoXtermForTest?.buffer.active;
+    if (buffer) return Array.from({ length: buffer.length }, (_, row) => buffer.getLine(row)?.translateToString(true) ?? "").join("\n");
+    return element.querySelector(".xterm-rows")?.innerText ?? null;
+  }, undefined, { timeout: 5_000 }).catch(() => null);
+  return text;
+}
+
+// true once the terminal shows `pattern`, false on timeout, null when its text
+// could never be read.
 async function waitForTerminalText(page, pattern, timeoutMs) {
-  const rows = page.locator(".xterm-rows:visible");
-  if (!(await visible(rows, 5_000))) return null;
   const deadline = Date.now() + timeoutMs;
+  let readable = false;
   while (Date.now() < deadline) {
-    if (pattern.test((await rows.last().innerText().catch(() => "")) ?? "")) return true;
+    const text = await terminalText(page);
+    readable ||= text !== null;
+    if (text !== null && pattern.test(text)) return true;
     await page.waitForTimeout(2_000);
   }
-  return false;
+  return readable ? false : null;
 }
 
 async function openHarnessSettings(page, harness, label = "") {
@@ -218,9 +233,18 @@ export async function uiAudit({ cdp, repo, harness, label = "", model = "", out,
     }
     if (!install) return { status: "NOT_RUN", reason: "Install is offered; pass --install to click it (installs the CLI on this machine)" };
     await installButton.first().click();
-    await detail.locator(SELECTORS.progress).first().waitFor({ state: "detached", timeout: 600_000 }).catch(() => {});
-    const after = await textOf(detail);
-    return /Installation failed|Retry install/.test(after) ? { status: "FAIL", reason: "install failed (see diagnostics in the screenshot)" } : { status: "PASS", reason: "installed from the Account tab" };
+    const progress = detail.locator(SELECTORS.progress);
+    await visible(progress, 10_000);
+    const deadline = Date.now() + 600_000;
+    while (Date.now() < deadline) {
+      if (!(await progress.first().isVisible())) {
+        const after = await textOf(detail);
+        if (STATUS_TEXT.installFailed.test(after)) return { status: "FAIL", reason: "install failed (see diagnostics in the screenshot)" };
+        if (STATUS_TEXT.installed.test(after)) return { status: "PASS", reason: "installed from the Account tab" };
+      }
+      await page.waitForTimeout(2_000);
+    }
+    return { status: "BLOCKED", reason: "the app did not confirm the install within 10 minutes; check it in the app, then rerun" };
   });
 
   await checkpoint(context, "health", "Health tab shows status, authentication and executable", async () => {
@@ -292,7 +316,7 @@ export async function uiAudit({ cdp, repo, harness, label = "", model = "", out,
     });
     await checkpoint(context, `new-task-models-${mode}`, `New Task lists the harness models (${mode})`, async () => {
       if (!picked) return { status: "NOT_RUN", reason: "the agent could not be picked in New Task" };
-      const items = page.locator(SELECTORS.menuItem);
+      const items = page.locator(SELECTORS.pickerModel);
       await visible(items, 15_000);
       const names = (await items.allTextContents()).map((item) => item.trim()).filter(Boolean);
       if (!names.length) return { status: "FAIL", reason: "the agent and model menu lists no models" };
@@ -316,11 +340,10 @@ export async function uiAudit({ cdp, repo, harness, label = "", model = "", out,
         const answered = await visible(page.locator(`${SELECTORS.chat}:visible ${SELECTORS.chatMessages}`), 120_000);
         return answered ? { status: "PASS", reason: "Chat session answered" } : { status: "FAIL", reason: "Chat session opened but no assistant reply within 2 minutes" };
       }
-      // The DOM renderer exposes the screen text; the WebGL renderer does not,
-      // so a missing reply there leaves the screenshot as the evidence.
-      const replied = await waitForTerminalText(page, /\bREADY\b/, 90_000);
+      // READY alone on a line: the prompt itself also contains the word.
+      const replied = await waitForTerminalText(page, /^[^\p{L}\p{N}\n]*READY[^\p{L}\p{N}\n]*$/mu, 90_000);
       return replied === true ? { status: "PASS", reason: "terminal session answered READY" }
-        : replied === null ? { status: "PASS", reason: "terminal session is running; its text is not readable from the page (WebGL renderer), see the screenshot" }
+        : replied === null ? { status: "BLOCKED", reason: "terminal session is running, but its text cannot be read, so the reply was not checked; see the screenshot" }
         : { status: "FAIL", reason: "terminal session opened but the agent did not answer within 90 s" };
     });
   }

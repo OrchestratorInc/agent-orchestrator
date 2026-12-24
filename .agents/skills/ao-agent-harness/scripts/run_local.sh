@@ -26,7 +26,8 @@ pick_node() {
 }
 
 find_repo() {
-  local dir="${AO_REPO:-$SKILL_DIR}"
+  local dir
+  dir="$(cd "${AO_REPO:-$SKILL_DIR}" 2>/dev/null && pwd)" || die "AO_REPO is not a folder: $AO_REPO"
   while [[ "$dir" != "/" ]]; do
     [[ -d "$dir/backend/cmd/ao" ]] && { echo "$dir"; return; }
     dir="$(dirname "$dir")"

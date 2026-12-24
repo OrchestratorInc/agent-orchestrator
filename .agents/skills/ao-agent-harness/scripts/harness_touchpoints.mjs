@@ -192,9 +192,9 @@ export const TOUCHPOINTS = Object.freeze([
   { id: "docs-agents-index", surface: "docs", required: false, file: "frontend/src/docs/content/plugins/agents/index.mdx",
     check: (ctx, text) => ({ ok: text.toLowerCase().includes(ctx.id) }),
     like: ref => new RegExp(escapeRe(ref.id), "i") },
-  // The Chat UI's "switch agent" picker only offers harnesses listed here.
-  { id: "chat-switch-target", surface: "chat", required: true, file: "frontend/src/renderer/lib/agent-switch-targets.ts",
-    check: (ctx, text) => ({ ok: new RegExp(`CHAT_SWITCH_TARGETS\\s*=\\s*\\[[^\\]]*"${escapeRe(ctx.id)}"`).test(text), detail: "add the ID to CHAT_SWITCH_TARGETS" }),
+  // The picker appends every harness the daemon reports a Chat driver for; this list only sets the order.
+  { id: "chat-switch-target", surface: "chat", required: false, file: "frontend/src/renderer/lib/agent-switch-targets.ts",
+    check: (ctx, text) => ({ ok: new RegExp(`CHAT_SWITCH_TARGETS\\s*=\\s*\\[[^\\]]*"${escapeRe(ctx.id)}"`).test(text), detail: "add the ID to CHAT_SWITCH_TARGETS to set its place in the switch list" }),
     like: ref => new RegExp(`"${escapeRe(ref.id)}"`) },
   // Multi-provider CLIs list models per provider before login.
   { id: "multi-provider-models", surface: "chat", required: false, file: "frontend/src/renderer/components/settings/harness/HarnessModelsPanel.tsx",

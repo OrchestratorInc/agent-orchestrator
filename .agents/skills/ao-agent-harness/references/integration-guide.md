@@ -27,8 +27,9 @@ supported" state in AO, not a gap.
 
 ## 2. Build
 
-Copy the closest existing harness. `harness_touchpoints.mjs --like <id>` prints
-where that harness is wired in every file. Rerun it after each merge from main.
+Copy the closest existing harness. From the skill folder, `node
+scripts/harness_touchpoints.mjs --harness ID --like CLOSEST --repo /path/to/ao`
+prints where that harness is wired in every file. Rerun it after each merge from main.
 
 1. **TUI adapter** (`backend/internal/adapters/agent/<id>/`): launch command,
    first-prompt delivery, session-ID capture, resume by ID, system-prompt

@@ -124,6 +124,7 @@ export function decide({ scan, prs }) {
   }
   const stale = merged.length ? ` Note: ${refs(merged)} merged, but this checkout has none of it: update the checkout to current main first.` : "";
   if (open.length) return { action: "continue_existing_pr", detail: `Open PR ${refs(open)} already integrates this harness: review and continue it instead of starting a duplicate.${stale}` };
+  if (!Array.isArray(prs)) return { action: "retry_pr_search", detail: `Not integrated in this checkout, but the PR search failed (${prs?.error || "unknown error"}), so an integration PR may already exist. Fix the search and rerun before starting one.` };
   if (stale) return { action: "update_checkout", detail: stale.trim() };
   return { action: "new_integration", detail: `Not integrated${partial.length ? ` (partial wiring: ${partial.join(", ")})` : ""} and no integration PR found. Start at step 1 (compatibility).` };
 }
