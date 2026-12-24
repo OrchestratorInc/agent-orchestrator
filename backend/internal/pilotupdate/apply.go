@@ -452,8 +452,11 @@ func findBundledDaemon(appDir string) string {
 // holds the files. The updater asks it to close and does not force it.
 func (o Options) rollbackJournal(ctx context.Context, a ApplyOptions, r Relaunch, j Journal, startedPID int) error {
 	if startedPID > 0 && a.Sys.GOOS == "windows" {
-		if err := a.Sys.Close(ctx, startedPID); err != nil {
-			return errorf("cannot ask the new app (pid %d) to close: %w", startedPID, err)
+		// An app that already exited needs no close request.
+		if a.Sys.Alive(startedPID) {
+			if err := a.Sys.Close(ctx, startedPID); err != nil {
+				return errorf("cannot ask the new app (pid %d) to close: %w", startedPID, err)
+			}
 		}
 		r.AppPID = startedPID
 	}

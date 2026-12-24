@@ -425,3 +425,20 @@ func TestVerifyAppRefusesAnAppWithAnOldDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestApplyOnWindowsRollsBackWhenTheNewAppAlreadyExited(t *testing.T) {
+	e := newApplyEnv(t, true, oldSHA[:12])
+	e.a.Sys.GOOS = "windows"
+	if err := WriteRelaunch(e.o.Root, Relaunch{Exe: "app.exe"}); err != nil {
+		t.Fatal(err)
+	}
+	launches := 0
+	e.a.Sys.Launch = func(context.Context, Relaunch) (int, error) { launches++; return 9100 + launches, nil }
+	e.a.Sys.Close = func(context.Context, int) error { t.Error("a dead app must not get a close request"); return nil }
+	if _, err := Apply(context.Background(), e.o, e.a); err == nil {
+		t.Fatal("want an error from the version check")
+	}
+	if got := e.read(e.bin("ao")); got != oldSHA[:12] || launches != 2 {
+		t.Fatalf("ao names %s, launches %d", got, launches)
+	}
+}
