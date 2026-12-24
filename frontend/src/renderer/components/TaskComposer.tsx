@@ -1304,6 +1304,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const effortOptions = isCloudProject && !selectedModelOrMode
 		? []
 		: effortModel?.efforts?.filter((option) => option && option.toLowerCase() !== "default") ?? [];
+	// Freebuff's native catalog enumerates each model's entire effort ladder; once it loads, an omitted ladder means the model has no effort setting.
+	const freebuffEffortsKnown = selectedAgent === "freebuff" && !isCloudProject && localCatalog !== undefined;
 	const cloudStartEffort = cloudStartShown || ((modelTouched || rememberedModelIsValid) && cloudStartOption !== "" && selectedModel === cloudStartOption)
 		? cloudNewSessionDefault?.reasoningEffort ?? "" : "";
 	const cloudDefaultEffort = !isCloudProject ? "" : effortOptions.includes(cloudStartEffort) ? cloudStartEffort : effortOptions.includes("medium") ? "medium" : "";
@@ -1314,7 +1316,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const resolvedEffort = effort !== undefined
 		? effort
 		: ((defaultEffortSupported ? defaultEffortForSelectedAgent : "") || cloudDefaultEffort);
-	const inheritedEffort = selectedAgent === configuredProjectAgent ? defaultWorkerEffort : "";
+	// A refreshed Freebuff catalog can remove a rung without changing the selected model.
+	const selectedEffort = resolvedEffort && resolvedEffort !== "default" && (!freebuffEffortsKnown || effortOptions.includes(resolvedEffort)) ? resolvedEffort : "";
+	const inheritedEffortForAgent = selectedAgent === configuredProjectAgent ? defaultWorkerEffort : "";
+	const incompatibleInheritedEffort = Boolean(inheritedEffortForAgent && freebuffEffortsKnown && !effortOptions.includes(inheritedEffortForAgent));
+	const inheritedEffort = incompatibleInheritedEffort ? "" : inheritedEffortForAgent;
 	const implicitEffort = inheritedEffort || effortModel?.defaultEffort || "";
 	const selectedAgentLabel = availableAgents?.find((item) => item.id === selectedAgent)?.label || selectedAgent;
 	useResetStaleProjectTuning({
@@ -1340,11 +1346,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const launchApproval = usesNativePermissions ? "default" : approvalMode;
 	// With no provider default for the reported levels AO picks one, shows it as
 	// selected, and sends it, so the picker matches what the task runs with.
-	const aoDefaultEffort = requiresTuiFallback ? undefined : fallbackEffort(effortOptions, implicitEffort);
+	// Freebuff has no Chat mode, and its Terminal UI takes effort, so its Chat-to-TUI fallback keeps the picker.
+	const hidesFallbackEffort = requiresTuiFallback && selectedAgent !== "freebuff";
+	const aoDefaultEffort = hidesFallbackEffort ? undefined : fallbackEffort(effortOptions, implicitEffort);
 	const effectiveEffort = isCloudProject
 		? resolvedEffort && resolvedEffort !== "default" && (cloudEffortsUnknown || effortOptions.includes(resolvedEffort)) ? resolvedEffort : cloudDefaultEffort
-		: resolvedEffort && resolvedEffort !== "default"
-		? resolvedEffort
+		: selectedEffort
+		? selectedEffort
 		: aoDefaultEffort ?? (isStandalone && effortOptions.includes(implicitEffort) ? implicitEffort : "");
 	// Cursor's effort and thinking are part of its model id; its effort button swaps the id.
 	const cursorFamilies = listsModelVariants(selectedAgent)
@@ -1372,13 +1380,16 @@ export function useTaskLaunch({ projectId, hostId }: {
 		// concrete effort shown by the picker even when the UI is retrying in TUI
 		// mode, otherwise the native harness may use a different default.
 		? (effectiveEffort || undefined)
+		// An empty explicit override clears an incompatible project/role value.
+		: incompatibleInheritedEffort
+			? effectiveEffort
 		: effortTouched || effortFromPreference
 			// With the model left to the daemon, a picked effort is sent even at the
 			// catalog default, or the daemon would put the Settings effort in its place.
 			? !effectiveEffort || (effectiveEffort === implicitEffort && !(effortTouched && modelFromSettings) && !(settingsEffortApplies && daemonSeesProjectEffort)) ? undefined : effectiveEffort
 			: aoDefaultEffort;
-	const effortCatalogUnavailable = !effortModel || effortModel.efforts === undefined;
-	const effortAvailability: EffortAvailability = requiresTuiFallback || effortBlockedForLaunch
+	const effortCatalogUnavailable = !freebuffEffortsKnown && (!effortModel || effortModel.efforts === undefined);
+	const effortAvailability: EffortAvailability = hidesFallbackEffort || effortBlockedForLaunch
 		? "launch-unavailable"
 		: effortCatalogUnavailable
 			? "unknown"
@@ -1874,8 +1885,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 	};
 
 	// A cloud task shows the effort it sends.
-	const shownEffort = isCloudProject ? effectiveEffort : resolvedEffort;
-	const showEffort = cursorChoice ? cursorChoice.family.efforts.length > 1 : !requiresTuiFallback && !effortBlockedForLaunch && (effortOptions.length > 0 || Boolean(shownEffort && shownEffort !== "default"));
+	const shownEffort = isCloudProject ? effectiveEffort : selectedEffort;
+	const showEffort = cursorChoice ? cursorChoice.family.efforts.length > 1 : !hidesFallbackEffort && !effortBlockedForLaunch && (effortOptions.length > 0 || Boolean(shownEffort && shownEffort !== "default"));
 	// The same choices in the chat composer's shape, so the new chat page can use its settings bar.
 	// The orchestrator's model says so in the model menus.
 	const orchestratorModelHint = orchestratorModelIsValid
@@ -2177,8 +2188,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 			showFollowAgentAction={Boolean(catalogDefaultOption || !isConcreteModelID(projectModelOrMode))} />,
 	};
 }
-
-export type TaskLaunch = ReturnType<typeof useTaskLaunch>;
 
 /** Installed, with a sign-in that works, is not needed, or has credentials not yet verified. */
 function startsLocally(agent: AgentInfo): boolean {

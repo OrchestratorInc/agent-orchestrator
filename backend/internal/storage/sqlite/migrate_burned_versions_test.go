@@ -377,6 +377,7 @@ var shippedMigrations = map[int64]string{
 	20261223095155257: "20261223095155257_allow_perplexity_harness.sql",
 	20261223150657288: "20261223150657288_session_search_stamp_indexes.sql",
 	20261223200912406: "20261223200912406_linked_projects.sql",
+	20261224060000000: "20261224060000000_allow_freebuff_harness.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
@@ -430,7 +431,10 @@ func burnedVersion(v int64) bool {
 		v == 20261211201920090 ||
 		// 20261217180000000 and 20261218054600000 were drop_bots' draft numbers
 		// before main's migrations through 20261219190000000 landed above them.
-		v == 20261217180000000 || v == 20261218054600000
+		v == 20261217180000000 || v == 20261218054600000 ||
+		// Draft numbers of the Freebuff harness migration.
+		v == 20261216120000000 || v == 20261217225826186 || v == 20261219171000000 ||
+		v == 20261219191000000 || v == 20261219201000000
 }
 
 // TestMigrationVersionLedger enforces the append-only migration ledger: every
