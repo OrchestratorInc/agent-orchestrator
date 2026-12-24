@@ -270,6 +270,9 @@ jobs:
       - name: Test native Goose identity
         run: go test -race -count=1 -timeout=10m ./internal/adapters/agent/binaryutil ./internal/adapters/agent/goose
 
+      - name: Test Agy native Windows install discovery
+        run: go test -race -count=1 -run '^TestResolveAgyBinaryFindsNativeWindowsInstall$' ./internal/adapters/agent/agy
+
       - name: Test OpenCode Windows npm shim version probe
         run: go test -race -count=1 -run '^TestResolveBinaryForMajorAcceptsSlowShim$' ./internal/adapters/agent/opencode
 

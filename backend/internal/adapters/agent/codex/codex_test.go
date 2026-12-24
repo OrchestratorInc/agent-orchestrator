@@ -1307,7 +1307,6 @@ func TestNativeConversationExistsSkipsUnreadableSiblingFolder(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(denied, 0o755) })
 
-	// Incomplete scan with no match is inconclusive, not "absent".
 	exists, err := p.NativeConversationExists(context.Background(), ports.SessionRef{}, id, env)
 	if err == nil || exists {
 		t.Fatalf("inconclusive scan: exists=%v err=%v", exists, err)
@@ -1327,9 +1326,6 @@ func TestNativeConversationExistsSkipsUnreadableSiblingFolder(t *testing.T) {
 	}
 }
 
-// Account switching probes through the account home's linked sessions folder.
-// An unreadable subfolder of the shared history must not hide a readable
-// rollout, and with no match the scan stays inconclusive rather than "absent".
 func TestNativeConversationExistsLinkedSessionsWithUnreadableSubfolder(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("requires POSIX permissions and a non-root user")

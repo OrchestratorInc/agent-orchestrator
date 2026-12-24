@@ -8,12 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
 	_ "modernc.org/sqlite"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -608,12 +608,27 @@ func TestErrorOriginStack(t *testing.T) {
 	errorstest.RequireOriginStack(t, err, "adapters/agent/agy")
 }
 
-func TestWindowsFallbackIncludesNativeInstallerPath(t *testing.T) {
-	want := filepath.Join("agy", "bin", "agy.exe")
-	for _, candidate := range agyBinarySpec.WinPaths {
-		if candidate.Base == binaryutil.WinLocalAppData && filepath.Join(candidate.Parts...) == want {
-			return
+func TestResolveAgyBinaryFindsNativeWindowsInstall(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the native installer path is Windows-specific")
+	}
+	localAppData, pathDir := t.TempDir(), t.TempDir()
+	t.Setenv("LOCALAPPDATA", localAppData)
+	t.Setenv("APPDATA", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("PATH", pathDir)
+	native := filepath.Join(localAppData, "agy", "bin", "agy.exe")
+	onPath := filepath.Join(pathDir, "agy.exe")
+	for _, want := range []string{native, onPath} {
+		if err := os.MkdirAll(filepath.Dir(want), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(want, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		got, err := ResolveAgyBinary(context.Background())
+		if err != nil || !strings.EqualFold(got, want) {
+			t.Fatalf("ResolveAgyBinary = %q, %v; want %q", got, err, want)
 		}
 	}
-	t.Fatalf("WinPaths missing %%LOCALAPPDATA%%\\%s", want)
 }
