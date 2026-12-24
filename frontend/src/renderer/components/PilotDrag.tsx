@@ -2,7 +2,7 @@ import {
 	DndContext, DragOverlay, PointerSensor, pointerWithin, useDndContext, useDraggable, useDroppable, useSensor, useSensors,
 	type CollisionDetection, type DragEndEvent, type DragStartEvent,
 } from "@dnd-kit/core";
-import { useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useState, type ButtonHTMLAttributes, type ReactNode, type Ref } from "react";
 import { tabKey, type DropZone, type PilotTab } from "../lib/pilot-layout";
 import { usePilotLayoutStore } from "../stores/pilot-layout-store";
 
@@ -45,10 +45,24 @@ export function PilotDragProvider({ children }: { children: ReactNode }) {
 	</DndContext>;
 }
 
-/** A button that the user can press and drag to a pane. A press without a move is a click. */
-export function DragButton({ tab, label, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { tab: PilotTab; label: string }) {
+/**
+ * A button that the user can press and drag to a pane. A press without a move is a click.
+ * A wrapper such as `TooltipTrigger asChild` gives this button a ref and handlers.
+ * Both stay: the ref goes to the wrapper and to the drag, and a wrapper handler
+ * runs before the drag handler of the same event.
+ */
+export function DragButton({ tab, label, ref, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { tab: PilotTab; label: string; ref?: Ref<HTMLButtonElement> }) {
 	const { setNodeRef, listeners, isDragging } = useDraggable({ id: "drag:" + tabKey(tab), data: { tab, label } satisfies Payload });
-	return <button type="button" {...props} ref={setNodeRef} {...listeners} data-dragging={isDragging || undefined} />;
+	const handlers: Record<string, (event: unknown) => void> = { ...(props as Record<string, (event: unknown) => void>) };
+	for (const [name, own] of Object.entries(listeners ?? {}) as [string, (event: unknown) => void][]) {
+		const outer = handlers[name];
+		handlers[name] = event => { outer?.(event); own(event); };
+	}
+	return <button type="button" {...handlers} ref={node => {
+		setNodeRef(node);
+		if (typeof ref === "function") ref(node);
+		else if (ref) ref.current = node;
+	}} data-dragging={isDragging || undefined} />;
 }
 
 /** The wrapper of one tab. It can be dragged, and it takes a drop before or after itself. */
