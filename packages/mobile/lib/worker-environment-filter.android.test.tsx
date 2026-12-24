@@ -33,6 +33,7 @@ vi.mock("@expo/ui/jetpack-compose/modifiers", () => ({
 	padding: (...sides: number[]) => ({ padding: sides }),
 	height: (value: number) => ({ height: value }),
 	combinedClickable: (handlers: object) => ({ press: handlers }),
+	selectable: (selected: boolean) => ({ selected }),
 }));
 
 import { WorkerEnvironmentFilter } from "./worker-environment-filter.android";
@@ -71,13 +72,13 @@ type Press = { onClick: () => void; onLongClick: () => void };
 function press(chip: ReactTestInstance): Press {
 	return chip.props.modifiers.find((modifier: { press?: Press }) => modifier.press).press;
 }
-function spoken(chip: ReactTestInstance): string {
-	return chip.props.modifiers.find((modifier: { semantics?: object }) => modifier.semantics).semantics.contentDescription;
+function spoken(chip: ReactTestInstance): string | undefined {
+	return chip.props.modifiers.find((modifier: { semantics?: object }) => modifier.semantics)?.semantics.contentDescription;
 }
 function checks(chip: ReactTestInstance) {
 	return chip.findAllByType("Icon" as never);
 }
-const chosen = () => chips().map((chip) => checks(chip).length === 1);
+const chosen = () => chips().map((chip) => chip.props.modifiers.find((modifier: { selected?: boolean }) => "selected" in modifier).selected);
 function label(chip: ReactTestInstance): string {
 	return chip.findByType("ComposeText" as never).props.children;
 }
@@ -151,7 +152,7 @@ it("puts a red or amber dot after the name of a machine that may not be current"
 	expect(dot(2)).toContainEqual({ background: "#amber" });
 	expect(chips()[3].findAllByType("ComposeBox" as never)).toHaveLength(0);
 	// TalkBack hears the state with the name; a live chip keeps its label alone.
-	expect(chips().map(spoken)).toEqual(["All machines", "Mac, selected, can't reach", "PC, updates delayed", "VM"]);
+	expect(chips().map(spoken)).toEqual([undefined, "Mac, can't reach", "PC, updates delayed", undefined]);
 	// The chosen chip keeps its check alongside the dot.
 	expect(checks(chips()[1])).toHaveLength(1);
 });

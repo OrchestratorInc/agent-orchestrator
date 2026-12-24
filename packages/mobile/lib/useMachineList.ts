@@ -4,7 +4,7 @@ import { forgetEmulatedMachine, isEmulatedHost } from "./emulatedMachines";
 import { forgetEnvironmentMachine } from "./environmentActions";
 import { environmentStatus, FORGET_MACHINE_MESSAGE } from "./environmentView";
 import { haptics } from "./haptics";
-import { activeHost, loadHosts } from "./hosts";
+import { activeHost, loadHosts, type Host } from "./hosts";
 import { machineSymbolNames } from "./machineAppearance";
 import { saveMachineOrder, useMachineOrder } from "./machineOrder";
 import type { AppSymbolName } from "./symbols";
@@ -54,14 +54,13 @@ export function useMachineList(notify: (text: string) => void): MachineListProps
 	const sorted = useMemo(() => sortWorkerEnvironments(JSON.parse(key) as ListedMachine[]), [key]);
 	const machines = useMachineOrder(sorted);
 
-	const forget = useCallback(async (machine: ListedMachine): Promise<boolean> => {
+	const forget = useCallback(async (machine: ListedMachine, host: Host | undefined): Promise<boolean> => {
 		if (isEmulatedHost(machine.id)) {
 			forgetEmulatedMachine(machine.id);
 			return true;
 		}
+		if (!host) return false;
 		try {
-			const host = (await loadHosts()).find((candidate) => candidate.id === machine.id);
-			if (!host) return false;
 			const result = await forgetEnvironmentMachine(host, defaultId);
 			haptics.success();
 			notify(result.notice);
@@ -75,13 +74,15 @@ export function useMachineList(notify: (text: string) => void): MachineListProps
 		}
 	}, [defaultId, notify, reloadConfig, reloadHostMetadata]);
 
-	const onForget = useCallback((machine: ListedMachine) => new Promise<boolean>((resolve) => {
+	const onForget = useCallback(async (machine: ListedMachine) => {
 		haptics.warning();
-		Alert.alert(`Forget ${machine.name}?`, FORGET_MACHINE_MESSAGE, [
+		// Read before asking: a machine saved without an id can adopt one while the question is up.
+		const host = (await loadHosts().catch(() => [])).find((candidate) => candidate.id === machine.id);
+		return new Promise<boolean>((resolve) => Alert.alert(`Forget ${machine.name}?`, FORGET_MACHINE_MESSAGE, [
 			{ text: "Cancel", style: "cancel", onPress: () => resolve(false) },
-			{ text: "Forget", style: "destructive", onPress: () => void forget(machine).then(resolve) },
-		], { cancelable: true, onDismiss: () => resolve(false) });
-	}), [forget]);
+			{ text: "Forget", style: "destructive", onPress: () => void forget(machine, host).then(resolve) },
+		], { cancelable: true, onDismiss: () => resolve(false) }));
+	}, [forget]);
 
 	return { machines, onReorder: saveMachineOrder, onForget };
 }

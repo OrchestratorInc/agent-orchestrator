@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { mergeStripOrder } from "./stripOrder";
+import { mergeStripOrder, observeStripKeys } from "./stripOrder";
 
 const ORDER_KEY = "ao.machineOrder";
 
@@ -30,12 +30,20 @@ function publish(next: string[] | null) {
 	for (const listener of listeners) listener();
 }
 
+function store(next: string[]) {
+	publish(next);
+	void AsyncStorage.setItem(ORDER_KEY, JSON.stringify(next)).catch(() => {});
+}
+
 export function preloadMachineOrder(): Promise<void> {
 	load ??= AsyncStorage.getItem(ORDER_KEY)
 		.then((raw) => {
 			const parsed: unknown = raw ? JSON.parse(raw) : null;
+			if (!Array.isArray(parsed)) return;
+			const stored = parsed.filter((id): id is string => typeof id === "string");
 			// A move made before the read landed is the newer order.
-			if (saved === null && Array.isArray(parsed)) publish(parsed.filter((id): id is string => typeof id === "string"));
+			if (saved === null) publish(stored);
+			else store(mergeStripOrder(saved, stored));
 		})
 		.catch(() => {});
 	return load;
@@ -45,8 +53,7 @@ void preloadMachineOrder();
 
 /** Saves the machines' new order; ones not shown now (signed out of Cloud) keep their slots. */
 export function saveMachineOrder(ids: readonly string[]): void {
-	publish(mergeStripOrder(ids, saved));
-	void AsyncStorage.setItem(ORDER_KEY, JSON.stringify(saved)).catch(() => {});
+	store(mergeStripOrder(ids, saved));
 }
 
 function subscribe(listener: () => void) {
@@ -57,5 +64,10 @@ function subscribe(listener: () => void) {
 export function useMachineOrder<T extends { id: string }>(machines: readonly T[]): T[] {
 	const order = useSyncExternalStore(subscribe, () => saved, () => null);
 	useEffect(() => { void preloadMachineOrder(); }, []);
+	// Once the user has an order, a machine paired later joins its end.
+	useEffect(() => {
+		const next = saved && observeStripKeys(saved, machines.map((machine) => machine.id));
+		if (next) store(next);
+	}, [machines, order]);
 	return useMemo(() => orderMachines(machines, order), [machines, order]);
 }

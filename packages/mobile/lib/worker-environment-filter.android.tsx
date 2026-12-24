@@ -1,6 +1,6 @@
 import { Box, Host, Icon, LazyRow, Row, Shape, Surface, Text } from "@expo/ui/jetpack-compose";
 import { startTransition, useState } from "react";
-import { background, clip, combinedClickable, height, padding, semantics, Shapes, size, testID } from "@expo/ui/jetpack-compose/modifiers";
+import { background, clip, combinedClickable, height, padding, selectable, semantics, Shapes, size, testID } from "@expo/ui/jetpack-compose/modifiers";
 import { freshnessAccessibilityLabel, freshnessColor, freshnessTone } from "./machineFreshness";
 import { haptics } from "./haptics";
 import { useTheme, useThemeState } from "./ThemeProvider";
@@ -64,8 +64,8 @@ export function WorkerEnvironmentFilter({ environments, selectedEnvironmentId, o
 					const selected = environment.id === chosenId;
 					const tone = freshnessTone(environment.freshness);
 					const ink = selected ? t.accent : t.textSecondary;
-					// The dot is a picture and the check a glyph; TalkBack hears both as words.
-					const spoken = [environment.label, selected ? "selected" : null, tone ? freshnessAccessibilityLabel(environment.freshness) : null].filter(Boolean).join(", ");
+					// Choosing the chosen machine again goes back to every environment.
+					const choose = () => select(selected && !all ? ALL_WORKER_ENVIRONMENTS : environment.id);
 					return (
 						<Surface
 							key={environment.id}
@@ -78,9 +78,11 @@ export function WorkerEnvironmentFilter({ environments, selectedEnvironmentId, o
 								padding(0, CHIP_TARGET_PAD, 0, CHIP_TARGET_PAD),
 								height(CHIP_HEIGHT),
 								clip(Shapes.RoundedCorner(CHIP_CORNER)),
-								// Choosing the chosen machine again goes back to every environment.
-								combinedClickable({ onClick: () => select(selected && !all ? ALL_WORKER_ENVIRONMENTS : environment.id), onLongClick: edit }),
-								semantics({ contentDescription: spoken }),
+								// For TalkBack's selected state; combinedClickable, inside it, takes the touches.
+								selectable(selected, choose, "checkbox"),
+								combinedClickable({ onClick: choose, onLongClick: edit }),
+								// The dot is a picture; TalkBack hears its state with the name.
+								...(tone ? [semantics({ contentDescription: `${environment.label}, ${freshnessAccessibilityLabel(environment.freshness)}` })] : []),
 								testID(`worker-environment-chip-${environment.id}`),
 							]}
 						>

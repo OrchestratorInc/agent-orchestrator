@@ -52,7 +52,7 @@ export function MachineList({ machines, onReorder, onForget, header }: MachineLi
 	const latest = useRef({ order, onReorder });
 	useLayoutEffect(() => { latest.current = { order, onReorder }; }, [order, onReorder]);
 	useLayoutEffect(() => {
-		if (key.value) return;
+		if (key.value !== null) return;
 		positions.value = Object.fromEntries(order.split("\n").map((id, index) => [id, index]));
 	}, [key, order, positions]);
 
@@ -60,7 +60,7 @@ export function MachineList({ machines, onReorder, onForget, header }: MachineLi
 	const follow = useCallback(() => {
 		"worklet";
 		const id = key.value;
-		if (!id) return;
+		if (id === null) return;
 		const lastSlot = Object.keys(positions.value).length - 1;
 		y.value = Math.min(lastSlot * MACHINE_ROW_HEIGHT, Math.max(0, startY.value + translation.value + scroll.value - startScroll.value));
 		const to = Math.round(y.value / MACHINE_ROW_HEIGHT);
@@ -70,7 +70,7 @@ export function MachineList({ machines, onReorder, onForget, header }: MachineLi
 	}, [key, positions, scroll, startScroll, startY, step, translation, y]);
 	const edgeScroll = useFrameCallback(() => {
 		"worklet";
-		if (!key.value) return;
+		if (key.value === null) return;
 		const box = measure(scrollRef);
 		if (!box) return;
 		const bottom = Math.min(box.pageY + box.height, windowHeight);
@@ -81,7 +81,7 @@ export function MachineList({ machines, onReorder, onForget, header }: MachineLi
 		scroll.value = next;
 		follow();
 	}, false);
-	const onScroll = useAnimatedScrollHandler((event) => { if (!key.value) scroll.value = event.contentOffset.y; });
+	const onScroll = useAnimatedScrollHandler((event) => { if (key.value === null) scroll.value = event.contentOffset.y; });
 	const lift = useCallback(() => {
 		haptics.press();
 		edgeScroll.setActive(true);
