@@ -7,13 +7,13 @@ high  dependency.high
   acme/web: acme/parser has a known vulnerability, high
   In composer.lock. Used at run time. GHSA-mmmm-0000-0001 high "acme/parser problem".
   https://github.com/advisories/GHSA-mmmm-0000-0001
-  Next: Have a worker update acme/parser 1.1.0 to 1.2.0.
+  Next: Have a worker update acme/parser 1.1.0 to 1.2.0 or later.
 
 high  dependency.high
   acme/web: acme/linter has a known vulnerability, high
   In composer.lock. Used for development only. GHSA-mmmm-0000-0002 high "acme/linter problem".
   https://github.com/advisories/GHSA-mmmm-0000-0002
-  Next: Have a worker update acme/linter 3.0.0 to 3.1.0.
+  Next: Have a worker update acme/linter 3.0.0 to 3.1.0 or later.
 
 == json
 {
@@ -33,7 +33,7 @@ high  dependency.high
       "detail": "In composer.lock. Used at run time. GHSA-mmmm-0000-0001 high \"acme/parser problem\".",
       "severity": "high",
       "url": "https://github.com/advisories/GHSA-mmmm-0000-0001",
-      "action": "Have a worker update acme/parser 1.1.0 to 1.2.0.",
+      "action": "Have a worker update acme/parser 1.1.0 to 1.2.0 or later.",
       "facts": [
         "GHSA-mmmm-0000-0001"
       ]
@@ -47,7 +47,7 @@ high  dependency.high
       "detail": "In composer.lock. Used for development only. GHSA-mmmm-0000-0002 high \"acme/linter problem\".",
       "severity": "high",
       "url": "https://github.com/advisories/GHSA-mmmm-0000-0002",
-      "action": "Have a worker update acme/linter 3.0.0 to 3.1.0.",
+      "action": "Have a worker update acme/linter 3.0.0 to 3.1.0 or later.",
       "facts": [
         "GHSA-mmmm-0000-0002"
       ]

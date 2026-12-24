@@ -14,13 +14,13 @@ high  dependency.high
   acme/half: brace has a known vulnerability, high
   In package-lock.json. Used at run time. A direct dependency. GHSA-ffff-0000-0002 high "brace problem".
   https://github.com/acme/half/security/dependabot?q=is%3Aopen+package%3Abrace
-  Next: Have a worker update brace 1.0.0 to 1.2.0.
+  Next: Have a worker update brace 1.0.0 to 1.2.0 or later.
 
 high  dependency.high
   acme/web: matcher has a known vulnerability, high
   In package-lock.json. Used at run time. A direct dependency. GHSA-ffff-0000-0001 high "matcher problem".
   https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Amatcher
-  Next: Have a worker update matcher 1.0.0 to 1.2.0.
+  Next: Have a worker update matcher 1.0.0 to 1.2.0 or later.
 
 == json
 {
@@ -50,7 +50,7 @@ high  dependency.high
       "detail": "In package-lock.json. Used at run time. A direct dependency. GHSA-ffff-0000-0002 high \"brace problem\".",
       "severity": "high",
       "url": "https://github.com/acme/half/security/dependabot?q=is%3Aopen+package%3Abrace",
-      "action": "Have a worker update brace 1.0.0 to 1.2.0.",
+      "action": "Have a worker update brace 1.0.0 to 1.2.0 or later.",
       "facts": [
         "GHSA-ffff-0000-0002"
       ]
@@ -64,7 +64,7 @@ high  dependency.high
       "detail": "In package-lock.json. Used at run time. A direct dependency. GHSA-ffff-0000-0001 high \"matcher problem\".",
       "severity": "high",
       "url": "https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Amatcher",
-      "action": "Have a worker update matcher 1.0.0 to 1.2.0.",
+      "action": "Have a worker update matcher 1.0.0 to 1.2.0 or later.",
       "facts": [
         "GHSA-ffff-0000-0001"
       ]

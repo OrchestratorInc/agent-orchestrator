@@ -5,17 +5,17 @@ high  dependency.high
   acme/web: shared has a known vulnerability, high
   From GitHub's list of packages: not known in which file, or whether for development only. GHSA-iiii-0000-0001 high "shared problem".
   https://github.com/advisories/GHSA-iiii-0000-0001
-  Next: Have a worker update shared 1.0.0 to 1.2.1.
+  Next: Have a worker update shared 1.0.0 to 1.2.1 or later.
 
 high  dependency.high
   acme/api: shared has a known vulnerability, high
   From GitHub's list of packages: not known in which file, or whether for development only. GHSA-iiii-0000-0001 high "shared problem".
   https://github.com/advisories/GHSA-iiii-0000-0001
-  Next: Have a worker update shared 1.2.0 to 1.2.1.
+  Next: Have a worker update shared 1.2.0 to 1.2.1 or later.
 
 medium  dependency.less_urgent
   acme/web: 1 package has only medium or low known vulnerabilities
-  To update: busy 1.0.0 to 1.3.0.
+  To update: busy 1.0.0 to 1.3.0 or later.
   https://github.com/acme/web/network/dependencies
   Next: Have one worker update them together.
 
@@ -38,7 +38,7 @@ medium  dependency.less_urgent
       "detail": "From GitHub's list of packages: not known in which file, or whether for development only. GHSA-iiii-0000-0001 high \"shared problem\".",
       "severity": "high",
       "url": "https://github.com/advisories/GHSA-iiii-0000-0001",
-      "action": "Have a worker update shared 1.0.0 to 1.2.1.",
+      "action": "Have a worker update shared 1.0.0 to 1.2.1 or later.",
       "facts": [
         "GHSA-iiii-0000-0001"
       ]
@@ -52,7 +52,7 @@ medium  dependency.less_urgent
       "detail": "From GitHub's list of packages: not known in which file, or whether for development only. GHSA-iiii-0000-0001 high \"shared problem\".",
       "severity": "high",
       "url": "https://github.com/advisories/GHSA-iiii-0000-0001",
-      "action": "Have a worker update shared 1.2.0 to 1.2.1.",
+      "action": "Have a worker update shared 1.2.0 to 1.2.1 or later.",
       "facts": [
         "GHSA-iiii-0000-0001"
       ]
@@ -63,7 +63,7 @@ medium  dependency.less_urgent
         "dependency.less_urgent"
       ],
       "title": "acme/web: 1 package has only medium or low known vulnerabilities",
-      "detail": "To update: busy 1.0.0 to 1.3.0.",
+      "detail": "To update: busy 1.0.0 to 1.3.0 or later.",
       "severity": "medium",
       "url": "https://github.com/acme/web/network/dependencies",
       "action": "Have one worker update them together."

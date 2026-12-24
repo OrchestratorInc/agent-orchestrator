@@ -8,13 +8,13 @@ high  dependency.high
   acme/web: github.com/acme/router has a known vulnerability, high
   In api/go.mod. Not known whether for development only. GHSA-mmmm-0000-0002 high "github.com/acme/router problem".
   https://github.com/advisories/GHSA-mmmm-0000-0002
-  Next: Have a worker update github.com/acme/router 1.4.0 to 1.4.1.
+  Next: Have a worker update github.com/acme/router 1.4.0 to 1.4.1 or later.
 
 high  dependency.high
   acme/web: parser has a known vulnerability, high
   In package-lock.json, packages/deep/app/yarn.lock, docs/package-lock.json. Used at run time and for development. GHSA-mmmm-0000-0001 high "parser problem".
   https://github.com/advisories/GHSA-mmmm-0000-0001
-  Next: Have a worker update parser 1.0.0, 1.1.0 to 1.2.0.
+  Next: Have a worker update parser 1.0.0, 1.1.0 to 1.2.0 or later.
 
 == json
 {
@@ -36,7 +36,7 @@ high  dependency.high
       "detail": "In api/go.mod. Not known whether for development only. GHSA-mmmm-0000-0002 high \"github.com/acme/router problem\".",
       "severity": "high",
       "url": "https://github.com/advisories/GHSA-mmmm-0000-0002",
-      "action": "Have a worker update github.com/acme/router 1.4.0 to 1.4.1.",
+      "action": "Have a worker update github.com/acme/router 1.4.0 to 1.4.1 or later.",
       "facts": [
         "GHSA-mmmm-0000-0002"
       ]
@@ -50,7 +50,7 @@ high  dependency.high
       "detail": "In package-lock.json, packages/deep/app/yarn.lock, docs/package-lock.json. Used at run time and for development. GHSA-mmmm-0000-0001 high \"parser problem\".",
       "severity": "high",
       "url": "https://github.com/advisories/GHSA-mmmm-0000-0001",
-      "action": "Have a worker update parser 1.0.0, 1.1.0 to 1.2.0.",
+      "action": "Have a worker update parser 1.0.0, 1.1.0 to 1.2.0 or later.",
       "facts": [
         "GHSA-mmmm-0000-0001"
       ]

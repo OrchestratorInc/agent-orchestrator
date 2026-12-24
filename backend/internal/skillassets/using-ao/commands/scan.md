@@ -149,5 +149,7 @@ free, under Advanced Security in the repository's settings.
 ### Fixing
 
 Propose one worker for one finding, or one for all the less urgent ones. Have it run
-the tests, since a new major version can break things. When Dependabot has already
-opened a pull request, start from that. Tell the user about malware at once.
+the tests, since a new major version can break things. Have it check that the registry
+does not mark the new version as withdrawn or deprecated, and take the next one up if
+it does: the advisories do not say so. When Dependabot has already opened a pull
+request, start from that. Tell the user about malware at once.

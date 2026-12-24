@@ -5,7 +5,7 @@ high  dependency.high
   acme/web: tensors has 2 known vulnerabilities, the worst high
   In requirements.txt. Used at run time. A direct dependency. GHSA-dddd-0000-0002 high "tensors problem"; GHSA-dddd-0000-0003 high "tensors problem".
   https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Atensors
-  Next: Have a worker update tensors 2.2.2 to 2.6.0. No fix yet for 1 of its vulnerabilities.
+  Next: Have a worker update tensors 2.2.2 to 2.6.0 or later. No fix yet for 1 of its vulnerabilities.
 
 high  dependency.high
   acme/web: unzip has a known vulnerability, high
@@ -37,7 +37,7 @@ low  dependency.less_urgent
       "detail": "In requirements.txt. Used at run time. A direct dependency. GHSA-dddd-0000-0002 high \"tensors problem\"; GHSA-dddd-0000-0003 high \"tensors problem\".",
       "severity": "high",
       "url": "https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Atensors",
-      "action": "Have a worker update tensors 2.2.2 to 2.6.0. No fix yet for 1 of its vulnerabilities.",
+      "action": "Have a worker update tensors 2.2.2 to 2.6.0 or later. No fix yet for 1 of its vulnerabilities.",
       "facts": [
         "GHSA-dddd-0000-0002",
         "GHSA-dddd-0000-0003"

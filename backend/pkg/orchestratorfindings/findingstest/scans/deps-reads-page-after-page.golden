@@ -5,7 +5,7 @@ critical  dependency.critical, dependency.high
   acme/web: matcher has 2 known vulnerabilities, the worst critical
   In b/package-lock.json, a/package-lock.json. Used at run time. A direct dependency. GHSA-eeee-1111-0002 critical "matcher problem"; GHSA-eeee-1111-0001 high "matcher problem".
   https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Amatcher
-  Next: Have a worker update matcher 1.0.0 to 1.4.0.
+  Next: Have a worker update matcher 1.0.0 to 1.4.0 or later.
 
 == json
 {
@@ -26,7 +26,7 @@ critical  dependency.critical, dependency.high
       "detail": "In b/package-lock.json, a/package-lock.json. Used at run time. A direct dependency. GHSA-eeee-1111-0002 critical \"matcher problem\"; GHSA-eeee-1111-0001 high \"matcher problem\".",
       "severity": "critical",
       "url": "https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Amatcher",
-      "action": "Have a worker update matcher 1.0.0 to 1.4.0.",
+      "action": "Have a worker update matcher 1.0.0 to 1.4.0 or later.",
       "facts": [
         "GHSA-eeee-1111-0001",
         "GHSA-eeee-1111-0002"

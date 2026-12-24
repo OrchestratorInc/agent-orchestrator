@@ -579,7 +579,8 @@ func (p vulnerablePackage) action() string {
 	return out
 }
 
-// updateText is such as "undici 6.27.0 to 6.29.1, 7.25.0 and 7.27.2 to 7.29.0".
+// updateText is such as "undici 6.27.0 to 6.29.1 or later, 7.25.0, 7.27.2 to 7.29.0 or later". Advisories do not say which
+// releases their authors withdrew.
 func (p vulnerablePackage) updateText() string {
 	name := p.shortName()
 	if !p.fixable() {
@@ -587,7 +588,7 @@ func (p vulnerablePackage) updateText() string {
 	}
 	var steps []string
 	for _, u := range p.updates {
-		step := "to " + CleanText(u.to, 40)
+		step := "to " + CleanText(u.to, 40) + " or later"
 		if from := strings.TrimSpace(listed(u.from, 3)); from != "" {
 			step = from + " " + step
 		}

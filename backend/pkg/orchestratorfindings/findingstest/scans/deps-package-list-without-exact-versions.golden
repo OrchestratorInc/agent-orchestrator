@@ -11,7 +11,7 @@ high  dependency.high
   acme/web: odd has a known vulnerability, high
   From GitHub's list of packages: not known in which file, or whether for development only. GHSA-jjjj-0000-0006 high "odd problem".
   https://github.com/advisories/GHSA-jjjj-0000-0006
-  Next: Have a worker update odd 1.0.0 to 1.1.0.
+  Next: Have a worker update odd 1.0.0 to 1.1.0 or later.
 
 == json
 {
@@ -31,7 +31,7 @@ high  dependency.high
       "detail": "From GitHub's list of packages: not known in which file, or whether for development only. GHSA-jjjj-0000-0006 high \"odd problem\".",
       "severity": "high",
       "url": "https://github.com/advisories/GHSA-jjjj-0000-0006",
-      "action": "Have a worker update odd 1.0.0 to 1.1.0.",
+      "action": "Have a worker update odd 1.0.0 to 1.1.0 or later.",
       "facts": [
         "GHSA-jjjj-0000-0006"
       ]

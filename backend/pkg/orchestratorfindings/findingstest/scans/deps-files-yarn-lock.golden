@@ -5,13 +5,13 @@ high  dependency.high
   acme/web: @acme/parser has a known vulnerability, high
   In yarn.lock. Not known whether for development only. GHSA-mmmm-0000-0001 high "@acme/parser problem".
   https://github.com/advisories/GHSA-mmmm-0000-0001
-  Next: Have a worker update @acme/parser 1.1.0 to 1.2.0.
+  Next: Have a worker update @acme/parser 1.1.0 to 1.2.0 or later.
 
 high  dependency.high
   acme/web: long-name has a known vulnerability, high
   In yarn.lock. Not known whether for development only. GHSA-mmmm-0000-0003 high "long-name problem".
   https://github.com/advisories/GHSA-mmmm-0000-0003
-  Next: Have a worker update long-name 2.0.1 to 2.0.2.
+  Next: Have a worker update long-name 2.0.1 to 2.0.2 or later.
 
 == json
 {
@@ -31,7 +31,7 @@ high  dependency.high
       "detail": "In yarn.lock. Not known whether for development only. GHSA-mmmm-0000-0001 high \"@acme/parser problem\".",
       "severity": "high",
       "url": "https://github.com/advisories/GHSA-mmmm-0000-0001",
-      "action": "Have a worker update @acme/parser 1.1.0 to 1.2.0.",
+      "action": "Have a worker update @acme/parser 1.1.0 to 1.2.0 or later.",
       "facts": [
         "GHSA-mmmm-0000-0001"
       ]
@@ -45,7 +45,7 @@ high  dependency.high
       "detail": "In yarn.lock. Not known whether for development only. GHSA-mmmm-0000-0003 high \"long-name problem\".",
       "severity": "high",
       "url": "https://github.com/advisories/GHSA-mmmm-0000-0003",
-      "action": "Have a worker update long-name 2.0.1 to 2.0.2.",
+      "action": "Have a worker update long-name 2.0.1 to 2.0.2 or later.",
       "facts": [
         "GHSA-mmmm-0000-0003"
       ]

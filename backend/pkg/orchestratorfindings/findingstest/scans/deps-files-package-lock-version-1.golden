@@ -7,7 +7,7 @@ high  dependency.high
   acme/web: parser has a known vulnerability, high
   In npm-shrinkwrap.json. Used for development only. GHSA-mmmm-0000-0001 high "parser problem".
   https://github.com/advisories/GHSA-mmmm-0000-0001
-  Next: Have a worker update parser 0.9.0 to 1.2.0.
+  Next: Have a worker update parser 0.9.0 to 1.2.0 or later.
 
 == json
 {
@@ -27,7 +27,7 @@ high  dependency.high
       "detail": "In npm-shrinkwrap.json. Used for development only. GHSA-mmmm-0000-0001 high \"parser problem\".",
       "severity": "high",
       "url": "https://github.com/advisories/GHSA-mmmm-0000-0001",
-      "action": "Have a worker update parser 0.9.0 to 1.2.0.",
+      "action": "Have a worker update parser 0.9.0 to 1.2.0 or later.",
       "facts": [
         "GHSA-mmmm-0000-0001"
       ]

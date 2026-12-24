@@ -11,31 +11,31 @@ critical  dependency.critical, dependency.high
   acme/web: under-attack has a known vulnerability, medium, likely to be exploited
   In package-lock.json. Used for development only. A direct dependency. GHSA-aaaa-0000-0010 medium, 94% likely to be exploited within 30 days "under-attack problem".
   https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Aunder-attack
-  Next: Have a worker update under-attack 9.0.0 to 9.0.1.
+  Next: Have a worker update under-attack 9.0.0 to 9.0.1 or later.
 
 critical  dependency.critical, dependency.high
   acme/web: critical-everywhere has 2 known vulnerabilities, the worst critical
   In api/package-lock.json, docs/package-lock.json, mail/package-lock.json and 1 more. Used at run time and for development. A direct dependency. GHSA-aaaa-0000-0008 critical "critical-everywhere problem"; GHSA-aaaa-0000-0009 high "critical-everywhere problem".
   https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Acritical-everywhere
-  Next: Have a worker update critical-everywhere 8.0.0 to 8.0.3.
+  Next: Have a worker update critical-everywhere 8.0.0 to 8.0.3 or later.
 
 critical  dependency.critical, dependency.high
   acme/web: dev-critical has a known vulnerability, critical
   In package-lock.json. Used for development only. Brought in by other packages. GHSA-aaaa-0000-0007 critical "dev-critical problem".
   https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Adev-critical
-  Next: Have a worker update dev-critical 7.0.0 to 7.0.1. It comes with other packages, so update those or the lock file.
+  Next: Have a worker update dev-critical 7.0.0 to 7.0.1 or later. It comes with other packages, so update those or the lock file.
 
 high  dependency.high
   acme/web: high-direct has a known vulnerability, high
   In package-lock.json. Used at run time. A direct dependency. GHSA-aaaa-0000-0005 high "high-direct problem".
   https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Ahigh-direct
-  Next: Have a worker update high-direct 5.0.0 to 5.0.1. Dependabot has already opened #41.
+  Next: Have a worker update high-direct 5.0.0 to 5.0.1 or later. Dependabot has already opened #41.
 
 high  dependency.high
   acme/web: high-transitive has a known vulnerability, high
   In package-lock.json. Used at run time. Brought in by other packages. GHSA-aaaa-0000-0004 high "high-transitive problem".
   https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Ahigh-transitive
-  Next: Have a worker update high-transitive 4.0.0 to 4.0.1. It comes with other packages, so update those or the lock file.
+  Next: Have a worker update high-transitive 4.0.0 to 4.0.1 or later. It comes with other packages, so update those or the lock file.
 
 high  dependency.high
   acme/web: a-high-without-fix has a known vulnerability, high
@@ -47,11 +47,11 @@ high  dependency.high
   acme/web: dev-high has a known vulnerability, high
   In package-lock.json. Used for development only. A direct dependency. GHSA-aaaa-0000-0003 high "dev-high problem".
   https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Adev-high
-  Next: Have a worker update dev-high 3.0.0 to 3.1.0.
+  Next: Have a worker update dev-high 3.0.0 to 3.1.0 or later.
 
 medium  dependency.less_urgent
   acme/web: 2 packages have only medium or low known vulnerabilities
-  To update: mid-direct 2.0.0 to 2.0.5, small-one 1.0.0 to 1.0.1.
+  To update: mid-direct 2.0.0 to 2.0.5 or later, small-one 1.0.0 to 1.0.1 or later.
   https://github.com/acme/web/security/dependabot
   Next: Have one worker update them together.
 
@@ -88,7 +88,7 @@ medium  dependency.less_urgent
       "detail": "In package-lock.json. Used for development only. A direct dependency. GHSA-aaaa-0000-0010 medium, 94% likely to be exploited within 30 days \"under-attack problem\".",
       "severity": "critical",
       "url": "https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Aunder-attack",
-      "action": "Have a worker update under-attack 9.0.0 to 9.0.1.",
+      "action": "Have a worker update under-attack 9.0.0 to 9.0.1 or later.",
       "facts": [
         "GHSA-aaaa-0000-0010"
       ]
@@ -103,7 +103,7 @@ medium  dependency.less_urgent
       "detail": "In api/package-lock.json, docs/package-lock.json, mail/package-lock.json and 1 more. Used at run time and for development. A direct dependency. GHSA-aaaa-0000-0008 critical \"critical-everywhere problem\"; GHSA-aaaa-0000-0009 high \"critical-everywhere problem\".",
       "severity": "critical",
       "url": "https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Acritical-everywhere",
-      "action": "Have a worker update critical-everywhere 8.0.0 to 8.0.3.",
+      "action": "Have a worker update critical-everywhere 8.0.0 to 8.0.3 or later.",
       "facts": [
         "GHSA-aaaa-0000-0008",
         "GHSA-aaaa-0000-0009"
@@ -119,7 +119,7 @@ medium  dependency.less_urgent
       "detail": "In package-lock.json. Used for development only. Brought in by other packages. GHSA-aaaa-0000-0007 critical \"dev-critical problem\".",
       "severity": "critical",
       "url": "https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Adev-critical",
-      "action": "Have a worker update dev-critical 7.0.0 to 7.0.1. It comes with other packages, so update those or the lock file.",
+      "action": "Have a worker update dev-critical 7.0.0 to 7.0.1 or later. It comes with other packages, so update those or the lock file.",
       "facts": [
         "GHSA-aaaa-0000-0007"
       ]
@@ -133,7 +133,7 @@ medium  dependency.less_urgent
       "detail": "In package-lock.json. Used at run time. A direct dependency. GHSA-aaaa-0000-0005 high \"high-direct problem\".",
       "severity": "high",
       "url": "https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Ahigh-direct",
-      "action": "Have a worker update high-direct 5.0.0 to 5.0.1. Dependabot has already opened #41.",
+      "action": "Have a worker update high-direct 5.0.0 to 5.0.1 or later. Dependabot has already opened #41.",
       "facts": [
         "GHSA-aaaa-0000-0005"
       ]
@@ -147,7 +147,7 @@ medium  dependency.less_urgent
       "detail": "In package-lock.json. Used at run time. Brought in by other packages. GHSA-aaaa-0000-0004 high \"high-transitive problem\".",
       "severity": "high",
       "url": "https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Ahigh-transitive",
-      "action": "Have a worker update high-transitive 4.0.0 to 4.0.1. It comes with other packages, so update those or the lock file.",
+      "action": "Have a worker update high-transitive 4.0.0 to 4.0.1 or later. It comes with other packages, so update those or the lock file.",
       "facts": [
         "GHSA-aaaa-0000-0004"
       ]
@@ -175,7 +175,7 @@ medium  dependency.less_urgent
       "detail": "In package-lock.json. Used for development only. A direct dependency. GHSA-aaaa-0000-0003 high \"dev-high problem\".",
       "severity": "high",
       "url": "https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Adev-high",
-      "action": "Have a worker update dev-high 3.0.0 to 3.1.0.",
+      "action": "Have a worker update dev-high 3.0.0 to 3.1.0 or later.",
       "facts": [
         "GHSA-aaaa-0000-0003"
       ]
@@ -186,7 +186,7 @@ medium  dependency.less_urgent
         "dependency.less_urgent"
       ],
       "title": "acme/web: 2 packages have only medium or low known vulnerabilities",
-      "detail": "To update: mid-direct 2.0.0 to 2.0.5, small-one 1.0.0 to 1.0.1.",
+      "detail": "To update: mid-direct 2.0.0 to 2.0.5 or later, small-one 1.0.0 to 1.0.1 or later.",
       "severity": "medium",
       "url": "https://github.com/acme/web/security/dependabot",
       "action": "Have one worker update them together."

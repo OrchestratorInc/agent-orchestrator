@@ -7,61 +7,61 @@ high  dependency.high
   acme/web: package-0 has a known vulnerability, high
   In package-lock.json. Used at run time. A direct dependency. GHSA-eeee-0000-0000 high "package-0 problem".
   https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Apackage-0
-  Next: Have a worker update package-0 1.0.0 to 2.0.0.
+  Next: Have a worker update package-0 1.0.0 to 2.0.0 or later.
 
 high  dependency.high
   acme/web: package-1 has a known vulnerability, high
   In package-lock.json. Used at run time. A direct dependency. GHSA-eeee-0000-0001 high "package-1 problem".
   https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Apackage-1
-  Next: Have a worker update package-1 1.0.0 to 2.0.0.
+  Next: Have a worker update package-1 1.0.0 to 2.0.0 or later.
 
 high  dependency.high
   acme/web: package-2 has a known vulnerability, high
   In package-lock.json. Used at run time. A direct dependency. GHSA-eeee-0000-0002 high "package-2 problem".
   https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Apackage-2
-  Next: Have a worker update package-2 1.0.0 to 2.0.0.
+  Next: Have a worker update package-2 1.0.0 to 2.0.0 or later.
 
 high  dependency.high
   acme/web: package-3 has a known vulnerability, high
   In package-lock.json. Used at run time. A direct dependency. GHSA-eeee-0000-0003 high "package-3 problem".
   https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Apackage-3
-  Next: Have a worker update package-3 1.0.0 to 2.0.0.
+  Next: Have a worker update package-3 1.0.0 to 2.0.0 or later.
 
 high  dependency.high
   acme/web: package-4 has a known vulnerability, high
   In package-lock.json. Used at run time. A direct dependency. GHSA-eeee-0000-0004 high "package-4 problem".
   https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Apackage-4
-  Next: Have a worker update package-4 1.0.0 to 2.0.0.
+  Next: Have a worker update package-4 1.0.0 to 2.0.0 or later.
 
 high  dependency.high
   acme/web: package-5 has a known vulnerability, high
   In package-lock.json. Used at run time. A direct dependency. GHSA-eeee-0000-0005 high "package-5 problem".
   https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Apackage-5
-  Next: Have a worker update package-5 1.0.0 to 2.0.0.
+  Next: Have a worker update package-5 1.0.0 to 2.0.0 or later.
 
 high  dependency.high
   acme/web: package-6 has a known vulnerability, high
   In package-lock.json. Used at run time. A direct dependency. GHSA-eeee-0000-0006 high "package-6 problem".
   https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Apackage-6
-  Next: Have a worker update package-6 1.0.0 to 2.0.0.
+  Next: Have a worker update package-6 1.0.0 to 2.0.0 or later.
 
 high  dependency.high
   acme/web: package-7 has a known vulnerability, high
   In package-lock.json. Used at run time. A direct dependency. GHSA-eeee-0000-0007 high "package-7 problem".
   https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Apackage-7
-  Next: Have a worker update package-7 1.0.0 to 2.0.0.
+  Next: Have a worker update package-7 1.0.0 to 2.0.0 or later.
 
 high  dependency.high
   acme/web: package-8 has a known vulnerability, high
   In package-lock.json. Used at run time. A direct dependency. GHSA-eeee-0000-0008 high "package-8 problem".
   https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Apackage-8
-  Next: Have a worker update package-8 1.0.0 to 2.0.0.
+  Next: Have a worker update package-8 1.0.0 to 2.0.0 or later.
 
 high  dependency.high
   acme/web: package-9 has a known vulnerability, high
   In package-lock.json. Used at run time. A direct dependency. GHSA-eeee-0000-0009 high "package-9 problem".
   https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Apackage-9
-  Next: Have a worker update package-9 1.0.0 to 2.0.0.
+  Next: Have a worker update package-9 1.0.0 to 2.0.0 or later.
 
 == json
 {
@@ -81,7 +81,7 @@ high  dependency.high
       "detail": "In package-lock.json. Used at run time. A direct dependency. GHSA-eeee-0000-0000 high \"package-0 problem\".",
       "severity": "high",
       "url": "https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Apackage-0",
-      "action": "Have a worker update package-0 1.0.0 to 2.0.0.",
+      "action": "Have a worker update package-0 1.0.0 to 2.0.0 or later.",
       "facts": [
         "GHSA-eeee-0000-0000"
       ]
@@ -95,7 +95,7 @@ high  dependency.high
       "detail": "In package-lock.json. Used at run time. A direct dependency. GHSA-eeee-0000-0001 high \"package-1 problem\".",
       "severity": "high",
       "url": "https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Apackage-1",
-      "action": "Have a worker update package-1 1.0.0 to 2.0.0.",
+      "action": "Have a worker update package-1 1.0.0 to 2.0.0 or later.",
       "facts": [
         "GHSA-eeee-0000-0001"
       ]
@@ -109,7 +109,7 @@ high  dependency.high
       "detail": "In package-lock.json. Used at run time. A direct dependency. GHSA-eeee-0000-0002 high \"package-2 problem\".",
       "severity": "high",
       "url": "https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Apackage-2",
-      "action": "Have a worker update package-2 1.0.0 to 2.0.0.",
+      "action": "Have a worker update package-2 1.0.0 to 2.0.0 or later.",
       "facts": [
         "GHSA-eeee-0000-0002"
       ]
@@ -123,7 +123,7 @@ high  dependency.high
       "detail": "In package-lock.json. Used at run time. A direct dependency. GHSA-eeee-0000-0003 high \"package-3 problem\".",
       "severity": "high",
       "url": "https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Apackage-3",
-      "action": "Have a worker update package-3 1.0.0 to 2.0.0.",
+      "action": "Have a worker update package-3 1.0.0 to 2.0.0 or later.",
       "facts": [
         "GHSA-eeee-0000-0003"
       ]
@@ -137,7 +137,7 @@ high  dependency.high
       "detail": "In package-lock.json. Used at run time. A direct dependency. GHSA-eeee-0000-0004 high \"package-4 problem\".",
       "severity": "high",
       "url": "https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Apackage-4",
-      "action": "Have a worker update package-4 1.0.0 to 2.0.0.",
+      "action": "Have a worker update package-4 1.0.0 to 2.0.0 or later.",
       "facts": [
         "GHSA-eeee-0000-0004"
       ]
@@ -151,7 +151,7 @@ high  dependency.high
       "detail": "In package-lock.json. Used at run time. A direct dependency. GHSA-eeee-0000-0005 high \"package-5 problem\".",
       "severity": "high",
       "url": "https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Apackage-5",
-      "action": "Have a worker update package-5 1.0.0 to 2.0.0.",
+      "action": "Have a worker update package-5 1.0.0 to 2.0.0 or later.",
       "facts": [
         "GHSA-eeee-0000-0005"
       ]
@@ -165,7 +165,7 @@ high  dependency.high
       "detail": "In package-lock.json. Used at run time. A direct dependency. GHSA-eeee-0000-0006 high \"package-6 problem\".",
       "severity": "high",
       "url": "https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Apackage-6",
-      "action": "Have a worker update package-6 1.0.0 to 2.0.0.",
+      "action": "Have a worker update package-6 1.0.0 to 2.0.0 or later.",
       "facts": [
         "GHSA-eeee-0000-0006"
       ]
@@ -179,7 +179,7 @@ high  dependency.high
       "detail": "In package-lock.json. Used at run time. A direct dependency. GHSA-eeee-0000-0007 high \"package-7 problem\".",
       "severity": "high",
       "url": "https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Apackage-7",
-      "action": "Have a worker update package-7 1.0.0 to 2.0.0.",
+      "action": "Have a worker update package-7 1.0.0 to 2.0.0 or later.",
       "facts": [
         "GHSA-eeee-0000-0007"
       ]
@@ -193,7 +193,7 @@ high  dependency.high
       "detail": "In package-lock.json. Used at run time. A direct dependency. GHSA-eeee-0000-0008 high \"package-8 problem\".",
       "severity": "high",
       "url": "https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Apackage-8",
-      "action": "Have a worker update package-8 1.0.0 to 2.0.0.",
+      "action": "Have a worker update package-8 1.0.0 to 2.0.0 or later.",
       "facts": [
         "GHSA-eeee-0000-0008"
       ]
@@ -207,7 +207,7 @@ high  dependency.high
       "detail": "In package-lock.json. Used at run time. A direct dependency. GHSA-eeee-0000-0009 high \"package-9 problem\".",
       "severity": "high",
       "url": "https://github.com/acme/web/security/dependabot?q=is%3Aopen+package%3Apackage-9",
-      "action": "Have a worker update package-9 1.0.0 to 2.0.0.",
+      "action": "Have a worker update package-9 1.0.0 to 2.0.0 or later.",
       "facts": [
         "GHSA-eeee-0000-0009"
       ]
