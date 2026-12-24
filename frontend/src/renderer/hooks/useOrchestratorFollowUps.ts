@@ -86,6 +86,7 @@ export type OrchestratorFollowUps = {
 	/** The ones whose removal is being saved. */
 	canceling: readonly string[];
 	cancelError: unknown;
+	cancelFailedId?: string;
 };
 
 /**
@@ -133,14 +134,15 @@ export function useOrchestratorFollowUps(projectId: string, target: Orchestrator
 		},
 	});
 	const { data, isError, refetch } = query;
-	const { mutate, error: cancelError } = cancel;
+	const { mutate, error: cancelError, variables: canceledId } = cancel;
 	return useMemo(() => ({
-		data,
+		data: active ? data : undefined,
 		available: offered,
 		failed: isError,
 		refetch: active ? refetch : noRefetch,
-		...(readOnly ? {} : { cancel: (id: string) => mutate(id) }),
+		...(active ? { cancel: (id: string) => mutate(id) } : {}),
 		canceling,
 		cancelError,
-	}), [active, cancelError, canceling, data, isError, mutate, offered, readOnly, refetch]);
+		cancelFailedId: cancelError ? canceledId : undefined,
+	}), [active, canceledId, cancelError, canceling, data, isError, mutate, offered, refetch]);
 }

@@ -5,6 +5,7 @@ import { Clock, Eye } from "@/components/app-icons";
 import type { OrchestratorFollowUp, OrchestratorFollowUps } from "../../hooks/useOrchestratorFollowUps";
 import type { MessageKey } from "../../i18n";
 import { useUiStore } from "../../stores/ui-store";
+import { apiErrorMessage } from "../../lib/api-client";
 import { Button } from "../ui/button";
 import { Popover, PopoverAnchor, PopoverArrow, PopoverContent } from "../ui/popover";
 
@@ -140,6 +141,7 @@ function FollowUpQuietLine({ followUp, value, hinted }: { followUp: Orchestrator
 				<>
 					<span aria-hidden="true">·</span>
 					<Button type="button" variant="link" className="shrink-0" disabled={removing} onClick={() => value.ops.cancel?.(followUp.id)}>{t("followUps.undo")}</Button>
+					{value.ops.cancelFailedId === followUp.id ? <span role="alert" className="shrink-0 text-error">{apiErrorMessage(value.ops.cancelError, t("followUps.settings.removeFailed"))}</span> : null}
 				</>
 			) : !reminder && value.onManage ? (
 				<>

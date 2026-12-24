@@ -183,10 +183,11 @@ func (f *Filter) DueEvents(ctx context.Context, projectID domain.ProjectID, at t
 		}
 		id := fu.ID
 		out = append(out, reportsvc.DueEvent{Key: "follow_up:" + id, Text: text, Why: why, Commit: func(ctx context.Context, turnID string) error {
+			firedErr := f.store.SetOrchestratorFollowUpFiredTurn(ctx, id, turnID)
 			if _, err := f.store.CloseOrchestratorFollowUp(ctx, id, status, f.now().UTC()); err != nil {
 				return err
 			}
-			return f.store.SetOrchestratorFollowUpFiredTurn(ctx, id, turnID)
+			return firedErr
 		}})
 	}
 	return out, nil
@@ -224,6 +225,7 @@ func (f *Filter) userDueEvent(fu domain.OrchestratorFollowUp, at time.Time) repo
 	interval := UserFollowUpInterval(fu)
 	return reportsvc.DueEvent{Key: "follow_up:" + id + fmt.Sprintf(":%d", fu.Attempts), Text: text, Why: why, Commit: func(ctx context.Context, turnID string) error {
 		now := f.now().UTC()
+		firedErr := f.store.SetOrchestratorFollowUpFiredTurn(ctx, id, turnID)
 		var err error
 		if rearm {
 			_, err = f.store.RearmOrchestratorFollowUp(ctx, id, now.Add(interval))
@@ -233,7 +235,7 @@ func (f *Filter) userDueEvent(fu domain.OrchestratorFollowUp, at time.Time) repo
 		if err != nil {
 			return err
 		}
-		return f.store.SetOrchestratorFollowUpFiredTurn(ctx, id, turnID)
+		return firedErr
 	}}
 }
 
