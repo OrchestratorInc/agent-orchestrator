@@ -74,7 +74,7 @@ ao task deps remove T-3 T-4 --rev 3 --json
 ```
 
 Only summaries can have children. Moving a task never changes its prerequisites.
-Use existing executable IDs for dependencies. A cancelled prerequisite keeps its
+Use executable task IDs or split parent IDs for dependencies. A cancelled prerequisite keeps its
 dependents blocked until the creator, a planner or the Principal changes the edge. Only open
 work can be replanned. An agent with the planner role can edit, move and change
 the dependencies of every open task. Other agents can change only open tasks
@@ -113,6 +113,19 @@ The batch result maps keys to project task IDs under `ids`. For a summary's
 next page, pass its ID and returned `next_offset` to `tree` using `--offset`.
 Expansion stops at 500 descendants per response. Progress counts all executable
 descendants, including those outside the current page.
+
+### Split an open task
+
+Use `ao task split TASK JSON --rev N --request-id KEY`. Supply a JSON list in batch
+format. Use `-` in place of `JSON` to supply the list on standard input.
+Each item is an executable task. Omit `parent`. The split sets it for all items.
+Use `after` with task IDs or `@key` references. Use `stacked_on` with an earlier
+item's `@key` to add a prerequisite and set the pull request base.
+The result returns the original task and a map of subtask keys to IDs.
+
+Use `show` on the parent to read its specification. Use `why` to see unfinished
+subtasks or blocked prerequisites. The parent completes after every subtask is done.
+Its dependents keep the same prerequisite ID. The subtasks inherit the parent prerequisites.
 
 ## Complete, release or review
 
