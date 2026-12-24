@@ -1700,7 +1700,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 				sessionId = await createChecked({ ...createRequest, ...drops, clientRequestId: fallbackRequestId });
 			}
 			if (droppedModel !== undefined || droppedEffort !== undefined) {
-				const agent = selectedAgentLabel || selectedAgent || "";
+				const ranAgent = replay?.agent ?? selectedAgent;
+				const agent = availableAgents?.find((item) => item.id === ranAgent)?.label || ranAgent || "";
 				useUiStore.getState().showGlobalToast(
 					droppedModel !== undefined
 						? t("newTask.savedModelFellBack.title", { defaultValue: "Started on the default model" })
