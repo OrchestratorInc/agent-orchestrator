@@ -82,34 +82,37 @@ func literalTextSpans(page string) []textSpan {
 	var spans []textSpan
 	tokens := nethtml.NewTokenizer(strings.NewReader(page))
 	at, svgDepth := 0, 0
-	literal := false
+	literal, code := false, false
 	for {
 		kind := tokens.Next()
 		if kind == nethtml.ErrorToken {
 			return spans
 		}
 		end := at + len(tokens.Raw())
-		if literal && kind == nethtml.TextToken {
+		if kind == nethtml.TextToken && literal && !code {
 			spans = append(spans, textSpan{start: at, end: end})
 		}
 		at = end
-		literal = false
 		if kind != nethtml.StartTagToken && kind != nethtml.SelfClosingTagToken && kind != nethtml.EndTagToken {
 			continue
 		}
 		name, _ := tokens.TagName()
-		switch tag := string(name); {
-		case tag == "svg" && kind == nethtml.StartTagToken:
-			svgDepth++
-		case tag == "svg" && kind == nethtml.EndTagToken:
-			svgDepth = max(0, svgDepth-1)
-		case kind == nethtml.EndTagToken:
-		case tag == "title" && svgDepth > 0:
-			// An SVG title can be self-closing or hold elements that load images.
-			tokens.NextIsNotRawText()
-			literal = kind == nethtml.StartTagToken
-		case tag == "title" || tag == "textarea":
-			literal = true
+		switch string(name) {
+		case "svg":
+			literal = false
+			if kind == nethtml.StartTagToken {
+				svgDepth++
+			} else if kind == nethtml.EndTagToken {
+				svgDepth = max(0, svgDepth-1)
+			}
+		case "script", "style":
+			code = kind != nethtml.EndTagToken
+		case "title", "textarea":
+			literal = kind == nethtml.StartTagToken || kind == nethtml.SelfClosingTagToken && svgDepth == 0
+			// In SVG these can be self-closing or hold elements that load images.
+			if svgDepth > 0 {
+				tokens.NextIsNotRawText()
+			}
 		}
 	}
 }
