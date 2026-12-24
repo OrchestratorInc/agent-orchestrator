@@ -8359,7 +8359,11 @@ paths:
         confirmDangerous, or the answer is 422 COMMAND_NEEDS_CONFIRMATION with
         details.reasons. A paused computer wakes only with wake: true,
         otherwise the answer is 409 SESSION_PAUSED. At most 4 commands run in
-        a session at once.
+        a session at once. A repeat with the same Idempotency-Key answers the
+        run it started and starts no second one. A refused request starts
+        nothing, so its key may be sent again with confirmDangerous or wake.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:

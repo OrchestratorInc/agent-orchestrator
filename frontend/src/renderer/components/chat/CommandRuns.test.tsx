@@ -64,7 +64,7 @@ describe("running a command from chat", () => {
 		expect(within(dialog).getByTestId("command-to-run").textContent).toBe(COMMAND);
 		expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
 		fireEvent.click(within(dialog).getByRole("button", { name: "Run" }));
-		await waitFor(() => expect(cloud.runCommand).toHaveBeenCalledWith("org", "s", { command: COMMAND, sourceId: expect.stringMatching(/^m1:\d+$/) }));
+		await waitFor(() => expect(cloud.runCommand).toHaveBeenCalledWith("org", "s", { command: COMMAND, sourceId: expect.stringMatching(/^m1:\d+$/) }, { idempotencyKey: expect.any(String) }));
 		expect(await screen.findByText("built")).toBeInTheDocument();
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 	});
@@ -138,10 +138,10 @@ describe("running a command from chat", () => {
 		await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
 		fireEvent.click(screen.getByRole("button", { name: "Run anyway" }));
 		expect(await screen.findByText(/Running the command wakes it/)).toBeInTheDocument();
-		expect(cloud.runCommand).toHaveBeenLastCalledWith("org", "s", expect.objectContaining({ confirmDangerous: true }));
+		expect(cloud.runCommand).toHaveBeenLastCalledWith("org", "s", expect.objectContaining({ confirmDangerous: true }), expect.anything());
 		expect(cloud.runCommand.mock.calls[0]![2]).not.toHaveProperty("confirmDangerous");
 		fireEvent.click(screen.getByRole("button", { name: "Run anyway" }));
-		await waitFor(() => expect(cloud.runCommand).toHaveBeenLastCalledWith("org", "s", expect.objectContaining({ confirmDangerous: true, wake: true })));
+		await waitFor(() => expect(cloud.runCommand).toHaveBeenLastCalledWith("org", "s", expect.objectContaining({ confirmDangerous: true, wake: true }), expect.anything()));
 	});
 
 	it.each([
@@ -183,6 +183,21 @@ describe("running a command from chat", () => {
 		expect(sent).toMatch(/^The result of this command: Failed\./);
 		expect(sent).toContain(`\`\`\`\n${message}\n\`\`\``);
 		expect(sent).toContain("deleted 3 files");
+	});
+
+	it("starts a command once however often a start whose answer was lost is pressed again, and shows it when it did start", async () => {
+		cloud.runCommand.mockRejectedValue(new TypeError("network"));
+		mount();
+		fireEvent.click(await runButton());
+		cloud.listCommandRuns.mockImplementation(async () => ({ runs: [run({ sourceId: cloud.runCommand.mock.calls[0]![2].sourceId, output: "publishing" })], canRun: true }));
+		fireEvent.click(await screen.findByRole("button", { name: "Run" }));
+		expect(await screen.findByText("publishing")).toBeInTheDocument();
+		await waitFor(() => expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Run" })).toBeEnabled());
+		fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Run" }));
+		await waitFor(() => expect(cloud.runCommand).toHaveBeenCalledTimes(2));
+		const [first, second] = cloud.runCommand.mock.calls.map((call) => call[3].idempotencyKey);
+		expect(first).toEqual(expect.any(String));
+		expect(second).toBe(first);
 	});
 
 	it("offers no Run on a shell block whose reply was cut off inside it", async () => {

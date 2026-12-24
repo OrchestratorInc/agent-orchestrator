@@ -17,7 +17,7 @@ type CommandRunControls = {
 	runs: readonly CloudCpCommandRun[];
 	canRun: boolean;
 	userId?: string;
-	start: (input: CloudCpRunCommandRequest) => Promise<void>;
+	start: (input: CloudCpRunCommandRequest, idempotencyKey: string) => Promise<void>;
 	stop: (runId: string) => Promise<void>;
 	sendToAgent?: (text: string, clientMessageId: string) => Promise<unknown>;
 };
@@ -79,7 +79,14 @@ export function useCommandRuns({ orgId, sessionId, enabled, sendToAgent }: {
 			runs: data.runs,
 			canRun: data.canRun,
 			userId: meUserId,
-			start: async (input) => { await keep(await client.runCommand(orgId, sessionId, input)); },
+			start: async (input, idempotencyKey) => {
+				try {
+					await keep(await client.runCommand(orgId, sessionId, input, { idempotencyKey }));
+				} catch (error) {
+					void queryClient.invalidateQueries({ queryKey, exact: true });
+					throw error;
+				}
+			},
 			stop: async (runId) => { await keep(await client.stopCommandRun(orgId, sessionId, runId)); },
 			sendToAgent: canSend ? async (text, clientMessageId) => send.current?.(text, clientMessageId) : undefined,
 		};
@@ -119,6 +126,7 @@ function RunCommandDialog({ command, sourceId, start, onClose }: {
 	const { t } = useTranslation();
 	const [dangers, setDangers] = useState<string[]>();
 	const [wake, setWake] = useState(false);
+	const [idempotencyKey] = useState(() => crypto.randomUUID());
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
 	const rows = command.split("\n").reduce((total, line) => total + Math.max(1, Math.ceil(line.length / PREVIEW_COLUMNS)), 0);
@@ -127,7 +135,7 @@ function RunCommandDialog({ command, sourceId, start, onClose }: {
 		setBusy(true);
 		setError("");
 		try {
-			await start({ command, sourceId, ...(dangers ? { confirmDangerous: true } : {}), ...(wake ? { wake: true } : {}) });
+			await start({ command, sourceId, ...(dangers ? { confirmDangerous: true } : {}), ...(wake ? { wake: true } : {}) }, idempotencyKey);
 			onClose();
 		} catch (caught) {
 			if (caught instanceof CloudCpError && caught.code === "COMMAND_NEEDS_CONFIRMATION" && !dangers) {

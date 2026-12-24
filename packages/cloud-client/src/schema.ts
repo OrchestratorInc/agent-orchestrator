@@ -4073,7 +4073,7 @@ export interface paths {
         /** @description The commands people ran from the session's chat, newest first (at most 50). Everyone who can open the session sees them. Answers 404 not_found unless offering.features lists session.commandRuns. */
         get: operations["listSessionCommandRuns"];
         put?: never;
-        /** @description Run one command on the session's computer, as the user the coding agent runs as, recorded as the caller's. It is allowed where the caller may type in the session's workspace terminal: not for a viewer, in a read-only session, or where commands are denied. A command that holds a hidden, direction-changing or control character is refused with 422 COMMAND_NOT_READABLE. One that deletes, force-pushes, deploys, publishes, uses sudo, or downloads and runs code needs confirmDangerous, or the answer is 422 COMMAND_NEEDS_CONFIRMATION with details.reasons. A paused computer wakes only with wake: true, otherwise the answer is 409 SESSION_PAUSED. At most 4 commands run in a session at once. */
+        /** @description Run one command on the session's computer, as the user the coding agent runs as, recorded as the caller's. It is allowed where the caller may type in the session's workspace terminal: not for a viewer, in a read-only session, or where commands are denied. A command that holds a hidden, direction-changing or control character is refused with 422 COMMAND_NOT_READABLE. One that deletes, force-pushes, deploys, publishes, uses sudo, or downloads and runs code needs confirmDangerous, or the answer is 422 COMMAND_NEEDS_CONFIRMATION with details.reasons. A paused computer wakes only with wake: true, otherwise the answer is 409 SESSION_PAUSED. At most 4 commands run in a session at once. A repeat with the same Idempotency-Key answers the run it started and starts no second one. A refused request starts nothing, so its key may be sent again with confirmDangerous or wake. */
         post: operations["runSessionCommand"];
         delete?: never;
         options?: never;
@@ -20629,7 +20629,12 @@ export interface operations {
     runSessionCommand: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description Reusing a key with the same command returns the original result.
+                 *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
+                 *      */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
             path: {
                 orgId: components["parameters"]["OrgId"];
                 sessionId: components["parameters"]["SessionId"];

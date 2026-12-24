@@ -452,8 +452,10 @@ export class CloudClient {
     return this.request(this.orgPath(orgId, commandRunsPath(sessionId)), options);
   }
 
-  runCommand(orgId: string, sessionId: string, input: RunSessionCommandInput, options: RequestOptions = {}): Promise<SessionCommandRun> {
-    return this.request(this.orgPath(orgId, commandRunsPath(sessionId)), { method: "POST", body: input, signal: options.signal });
+  runCommand(orgId: string, sessionId: string, input: RunSessionCommandInput, options: IdempotentRequestOptions): Promise<SessionCommandRun> {
+    return this.request(this.orgPath(orgId, commandRunsPath(sessionId)), {
+      method: "POST", body: input, idempotencyKey: options.idempotencyKey, signal: options.signal,
+    });
   }
 
   getCommandRun(orgId: string, sessionId: string, runId: string, options: RequestOptions = {}): Promise<SessionCommandRun> {
