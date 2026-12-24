@@ -1228,3 +1228,57 @@ func TestReviewNoticeChatDeliveryReadsABatchedTurn(t *testing.T) {
 		t.Fatalf("batched notice: state=%q failure=%q found=%v err=%v", state, failure, found, err)
 	}
 }
+
+// Only one caller can claim a run's publication, so two submits of the same
+// result cannot both post a review; only a refused post becomes postable again.
+func TestReviewRunPublicationIsClaimedOnce(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	rec, err := s.CreateSession(ctx, sampleRecord("mer"))
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := s.UpsertReview(ctx, domain.Review{ID: "rev-1", SessionID: rec.ID, ProjectID: rec.ProjectID, Harness: domain.ReviewerClaudeCode, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatalf("upsert review: %v", err)
+	}
+	if err := s.InsertReviewRun(ctx, domain.ReviewRun{ID: "run-1", ReviewID: "rev-1", SessionID: rec.ID, Harness: domain.ReviewerClaudeCode, PRURL: "https://example/pr/1", TargetSHA: "sha1", Status: domain.ReviewRunRunning, CreatedAt: now}); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	finding := domain.ReviewFinding{Path: "calc.py", Line: 10, Side: "RIGHT", Body: "[P2] off by one"}
+	body := "Fix median."
+	if ok, err := s.TransitionReviewRun(ctx, "run-1", []domain.ReviewRunStatus{domain.ReviewRunRunning}, domain.ReviewRunCompleted, domain.ReviewRunPatch{
+		Verdict: domain.VerdictChangesRequested, Body: &body, Findings: []domain.ReviewFinding{finding}, PublishState: domain.ReviewPublishPending, EndedAt: &now,
+	}); err != nil || !ok {
+		t.Fatalf("complete: ok=%v err=%v", ok, err)
+	}
+	if ok, err := s.ResubmitReviewRunAfterFailedPublish(ctx, "run-1", "other", nil); err != nil || ok {
+		t.Fatalf("resubmit of a pending publication: ok=%v err=%v", ok, err)
+	}
+	if ok, err := s.ClaimReviewRunPublication(ctx, "run-1"); err != nil || !ok {
+		t.Fatalf("first claim: ok=%v err=%v", ok, err)
+	}
+	if ok, err := s.ClaimReviewRunPublication(ctx, "run-1"); err != nil || ok {
+		t.Fatalf("second claim: ok=%v err=%v", ok, err)
+	}
+	if err := s.FinishReviewRunPublication(ctx, "run-1", domain.ReviewPublishFailed, "line 10 is not in the diff", ""); err != nil {
+		t.Fatalf("finish: %v", err)
+	}
+	if ok, err := s.ResubmitReviewRunAfterFailedPublish(ctx, "run-1", body, nil); err != nil || !ok {
+		t.Fatalf("resubmit after failure: ok=%v err=%v", ok, err)
+	}
+	if ok, err := s.ClaimReviewRunPublication(ctx, "run-1"); err != nil || !ok {
+		t.Fatalf("claim after resubmit: ok=%v err=%v", ok, err)
+	}
+	if err := s.FinishReviewRunPublication(ctx, "run-1", domain.ReviewPublishPublished, "", "555"); err != nil {
+		t.Fatalf("finish: %v", err)
+	}
+	run, ok, err := s.GetReviewRun(ctx, "run-1")
+	if err != nil || !ok {
+		t.Fatalf("get: ok=%v err=%v", ok, err)
+	}
+	if run.PublishState != domain.ReviewPublishPublished || run.GithubReviewID != "555" || run.PublishError != "" || run.Findings != nil {
+		t.Fatalf("run = %+v, want published 555 with the resubmitted (empty) findings", run)
+	}
+}

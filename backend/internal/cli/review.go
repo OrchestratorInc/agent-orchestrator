@@ -29,19 +29,22 @@ const (
 
 // reviewRun mirrors the daemon's domain.ReviewRun for the CLI client.
 type reviewRun struct {
-	ID             string     `json:"id"`
-	ReviewID       string     `json:"reviewId"`
-	SessionID      string     `json:"sessionId"`
-	BatchID        string     `json:"batchId"`
-	Harness        string     `json:"harness"`
-	PRURL          string     `json:"prUrl"`
-	TargetSHA      string     `json:"targetSha"`
-	Status         string     `json:"status"`
-	Verdict        string     `json:"verdict"`
-	Body           string     `json:"body"`
-	GithubReviewID string     `json:"githubReviewId"`
-	CreatedAt      time.Time  `json:"createdAt"`
-	DeliveredAt    *time.Time `json:"deliveredAt,omitempty"`
+	ID             string          `json:"id"`
+	ReviewID       string          `json:"reviewId"`
+	SessionID      string          `json:"sessionId"`
+	BatchID        string          `json:"batchId"`
+	Harness        string          `json:"harness"`
+	PRURL          string          `json:"prUrl"`
+	TargetSHA      string          `json:"targetSha"`
+	Status         string          `json:"status"`
+	Verdict        string          `json:"verdict"`
+	Body           string          `json:"body"`
+	GithubReviewID string          `json:"githubReviewId"`
+	Findings       []reviewComment `json:"findings,omitempty"`
+	PublishState   string          `json:"publishState,omitempty"`
+	PublishError   string          `json:"publishError,omitempty"`
+	CreatedAt      time.Time       `json:"createdAt"`
+	DeliveredAt    *time.Time      `json:"deliveredAt,omitempty"`
 	// Worker notice fields mirror domain.ReviewRun: the "review done" message
 	// state and its last failed delivery.
 	WorkerNotice            string     `json:"workerNotice,omitempty"`
@@ -103,12 +106,21 @@ type reviewRunResponse struct {
 	ReviewerHandleID string      `json:"reviewerHandleId"`
 }
 
+// reviewComment mirrors domain.ReviewFinding.
+type reviewComment struct {
+	Path string `json:"path"`
+	Line int    `json:"line"`
+	Side string `json:"side,omitempty"`
+	Body string `json:"body"`
+}
+
 // submitReviewItem mirrors controllers.SubmitReviewItem.
 type submitReviewItem struct {
-	RunID          string `json:"runId"`
-	Verdict        string `json:"verdict"`
-	Body           string `json:"body,omitempty"`
-	GithubReviewID string `json:"githubReviewId,omitempty"`
+	RunID          string          `json:"runId"`
+	Verdict        string          `json:"verdict"`
+	Body           string          `json:"body,omitempty"`
+	Comments       []reviewComment `json:"comments,omitempty"`
+	GithubReviewID string          `json:"githubReviewId,omitempty"`
 }
 
 // submitReviewRequest mirrors controllers.SubmitReviewInput.
@@ -116,18 +128,22 @@ type submitReviewRequest struct {
 	RunID          string             `json:"runId,omitempty"`
 	Verdict        string             `json:"verdict,omitempty"`
 	Body           string             `json:"body,omitempty"`
+	Comments       []reviewComment    `json:"comments,omitempty"`
 	GithubReviewID string             `json:"githubReviewId,omitempty"`
 	Reviews        []submitReviewItem `json:"reviews,omitempty"`
 }
 
 type reviewSubmitOptions struct {
-	session  string
-	runID    string
-	verdict  string
-	body     string
-	bodyJSON string
-	reviewID string
-	reviews  string
+	session       string
+	runID         string
+	verdict       string
+	body          string
+	bodyJSON      string
+	reviewID      string
+	reviews       string
+	commentPaths  []string
+	commentLines  []int
+	commentBodies []string
 }
 
 type reviewSessionOptions struct {
@@ -343,6 +359,9 @@ func newReviewSubmitCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&opts.bodyJSON, "body-json", "", "Review body as one JSON string (a path, or - to read from stdin), so a shell-restricted reviewer can escape any character")
 	cmd.Flags().StringVar(&opts.reviewID, "review-id", "", "Id of the GitHub PR review just posted (the .id from the gh api POST that created the review)")
 	cmd.Flags().StringVar(&opts.reviews, "reviews", "", "JSON review results array or object: a path, or - to read from stdin")
+	cmd.Flags().StringArrayVar(&opts.commentPaths, "comment-path", nil, "File of one inline comment; repeat with --comment-line and --comment-body for each comment")
+	cmd.Flags().IntSliceVar(&opts.commentLines, "comment-line", nil, "Line in the PR's version of the file for the matching --comment-path")
+	cmd.Flags().StringArrayVar(&opts.commentBodies, "comment-body", nil, "Text of the matching inline comment")
 	return markJSON(cmd)
 }
 
@@ -399,10 +418,14 @@ func (c *commandContext) submitReview(cmd *cobra.Command, args []string, opts re
 			body = *decoded
 		}
 	}
+	comments, err := reviewComments(opts)
+	if err != nil {
+		return err
+	}
 	reviewID := strings.TrimSpace(opts.reviewID)
 	path := "sessions/" + url.PathEscape(session) + "/reviews/submit"
 	var res reviewRunResponse
-	if err := c.postReviewJSON(cmd.Context(), path, submitReviewRequest{RunID: runID, Verdict: verdict, Body: body, GithubReviewID: reviewID}, &res); err != nil {
+	if err := c.postReviewJSON(cmd.Context(), path, submitReviewRequest{RunID: runID, Verdict: verdict, Body: body, Comments: comments, GithubReviewID: reviewID}, &res); err != nil {
 		return err
 	}
 	// A submit response always carries the recorded run's ID and verdict; a
@@ -411,12 +434,38 @@ func (c *commandContext) submitReview(cmd *cobra.Command, args []string, opts re
 	if strings.TrimSpace(res.Review.ID) == "" || strings.TrimSpace(res.Review.Verdict) == "" {
 		return fmt.Errorf("daemon returned empty review result for %s", session)
 	}
-	return c.printResult(cmd.OutOrStdout(), res, fmt.Sprintf("recorded %s review for %s", res.Review.Verdict, session))
+	recorded := fmt.Sprintf("recorded %s review for %s", res.Review.Verdict, session)
+	switch res.Review.PublishState {
+	case "published":
+		recorded += "; posted GitHub review " + res.Review.GithubReviewID
+	case "uncertain":
+		recorded += "; the GitHub post may or may not have gone through, so do not submit again: " + res.Review.PublishError
+	case "failed":
+		return fmt.Errorf("%s, but GitHub refused the review: %s. Fix the inline comments (each line must be in the PR diff) and run the same command again", recorded, res.Review.PublishError)
+	}
+	return c.printResult(cmd.OutOrStdout(), res, recorded)
+}
+
+// reviewComments pairs the repeated --comment-* flags into inline comments.
+func reviewComments(opts reviewSubmitOptions) ([]reviewComment, error) {
+	n := len(opts.commentPaths)
+	if len(opts.commentLines) != n || len(opts.commentBodies) != n {
+		return nil, usageError{errors.New("usage: give --comment-path, --comment-line and --comment-body once for each inline comment")}
+	}
+	comments := make([]reviewComment, 0, n)
+	for i := range n {
+		comment := reviewComment{Path: strings.TrimSpace(opts.commentPaths[i]), Line: opts.commentLines[i], Body: strings.TrimSpace(opts.commentBodies[i])}
+		if comment.Path == "" || comment.Line <= 0 || comment.Body == "" {
+			return nil, usageError{fmt.Errorf("usage: inline comment %d needs a file, a line above 0 and a body", i+1)}
+		}
+		comments = append(comments, comment)
+	}
+	return comments, nil
 }
 
 func (c *commandContext) submitReviewBatch(cmd *cobra.Command, session string, opts reviewSubmitOptions) error {
-	if strings.TrimSpace(opts.runID) != "" || strings.TrimSpace(opts.verdict) != "" || strings.TrimSpace(opts.body) != "" || strings.TrimSpace(opts.bodyJSON) != "" || strings.TrimSpace(opts.reviewID) != "" {
-		return usageError{errors.New("usage: --reviews cannot be combined with --run, --verdict, --body, --body-json, or --review-id")}
+	if strings.TrimSpace(opts.runID) != "" || strings.TrimSpace(opts.verdict) != "" || strings.TrimSpace(opts.body) != "" || strings.TrimSpace(opts.bodyJSON) != "" || strings.TrimSpace(opts.reviewID) != "" || len(opts.commentPaths)+len(opts.commentLines)+len(opts.commentBodies) > 0 {
+		return usageError{errors.New("usage: --reviews cannot be combined with --run, --verdict, --body, --body-json, --review-id, or --comment-*; put comments in each review's \"comments\"")}
 	}
 	reviews, err := readReviewItems(cmd, strings.TrimSpace(opts.reviews))
 	if err != nil {

@@ -30,14 +30,16 @@ func TestReviewTextsIncludesMultiPRQueue(t *testing.T) {
 		"Do not ask the user whether to continue to the next PR",
 		"* 1. https://github.com/o/r/pull/1 (head commit sha1, run run-1)",
 		"* 2. https://github.com/o/r/pull/2 (head commit sha2, run run-2)",
-		"Do these steps in order for each PR",
+		"For each PR, submit your review to Orchestrator with one command",
 		"skip it without retrying and continue with the next queued PR",
-		"gh api --method POST repos/{owner}/{repo}/pulls/{number}/reviews --input - --jq '.id' <<'AO_REVIEW_EOF'\n{",
-		"ao review submit --session mer-1 --run <run-id> --verdict <approved|changes_requested> --review-id <id-from-step-1> --body - <<'AO_REVIEW_EOF'\n<your full review markdown>\nAO_REVIEW_EOF\n",
+		"ao review submit --session mer-1 --run <run-id> --verdict <approved|changes_requested> --body - --comment-path <file> --comment-line <n> --comment-body '<finding>' <<'AO_REVIEW_EOF'\n<your full review markdown>\nAO_REVIEW_EOF\n",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt missing %q:\n%s", want, prompt)
 		}
+	}
+	if strings.Contains(prompt, "gh api --method POST") {
+		t.Fatalf("prompt still has the reviewer post to GitHub:\n%s", prompt)
 	}
 }
 
@@ -81,9 +83,11 @@ func TestReviewPromptSubmitsThroughHeredocWithBoundedFallback(t *testing.T) {
 		"cannot create a temp file for the here document",
 		"`printf '%s' '<the same text>' | <the same command without the heredoc>`",
 		"replace every single quote in the text with '\\''",
-		"If step 1 produced no review id, leave out `--review-id <id-from-step-1>` entirely",
+		"Do not post to GitHub yourself",
+		"replace every single quote inside it with '\\''",
+		"If the command says GitHub refused the review, fix the inline comments it names and run the same command again",
 		"Do not retry a failing submit command more than twice",
-		"If step 2 still fails, stop and report the command's error output",
+		"If it still fails, stop and report the command's error output",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("review prompt missing %q:\n%s", want, prompt)
@@ -123,7 +127,7 @@ func TestOpenCodeV2PromptListsPermittedShellCommands(t *testing.T) {
 
 	spec.Harness = domain.ReviewerClaudeCode
 	prompt, _ = reviewTexts(spec)
-	if strings.Contains(prompt, "Your shell runs only") || !strings.Contains(prompt, "conclusions.\n\nDo these steps") {
+	if strings.Contains(prompt, "Your shell runs only") || !strings.Contains(prompt, "conclusions.\n\nFor each PR, submit") {
 		t.Fatalf("shell rules leaked into another harness's prompt:\n%s", prompt)
 	}
 }
@@ -220,13 +224,13 @@ func TestCodexReviewChecksRunBeforePosting(t *testing.T) {
 // Every posting path, including direct gh api ones, carries the run marker,
 // so the lifecycle never relays AO's own review summary as human feedback.
 func TestEverySubmitExampleMarksTheReview(t *testing.T) {
-	for _, harness := range []domain.ReviewerHarness{domain.ReviewerClaudeCode, domain.ReviewerCodex, domain.ReviewerKiro, domain.ReviewerOpenCodeV2, domain.ReviewerCursor} {
+	for _, harness := range []domain.ReviewerHarness{domain.ReviewerCodex, domain.ReviewerKiro, domain.ReviewerOpenCodeV2, domain.ReviewerCursor} {
 		post, _, rules := reviewSubmitExamples(LaunchSpec{Harness: harness, WorkerID: "worker-1"})
 		if !strings.Contains(post+rules, reviewMarkerTemplate) {
 			t.Errorf("%s: post example has no review marker:\n%s\n%s", harness, post, rules)
 		}
 	}
-	prompt, _ := reviewTexts(LaunchSpec{Harness: domain.ReviewerClaudeCode, WorkerID: "worker-1"})
+	prompt, _ := reviewTexts(LaunchSpec{Harness: domain.ReviewerCursor, WorkerID: "worker-1"})
 	if !strings.Contains(prompt, "Keep the hidden `<!-- ao-review-run:<run-id> -->` line") {
 		t.Fatal("prompt does not tell the reviewer to keep the marker")
 	}

@@ -36744,6 +36744,25 @@ components:
         turnId:
           type: string
       type: object
+    ReviewFinding:
+      properties:
+        body:
+          type: string
+        line:
+          type: integer
+        path:
+          type: string
+        side:
+          enum:
+          - ""
+          - LEFT
+          - RIGHT
+          type: string
+      required:
+      - path
+      - line
+      - body
+      type: object
     ReviewRun:
       properties:
         autoInjectReview:
@@ -36787,6 +36806,10 @@ components:
           - daemon_restarted
           - cancel_unconfirmed
           type: string
+        findings:
+          items:
+            $ref: '#/components/schemas/ReviewFinding'
+          type: array
         firstActivityAt:
           format: date-time
           type:
@@ -36804,6 +36827,17 @@ components:
           - "null"
           - string
         prUrl:
+          type: string
+        publishError:
+          type: string
+        publishState:
+          enum:
+          - ""
+          - pending
+          - publishing
+          - published
+          - failed
+          - uncertain
           type: string
         reviewId:
           type: string
@@ -40461,10 +40495,16 @@ components:
     SubmitReviewInput:
       properties:
         body:
-          description: Review body recorded by AO. Required for changes_requested.
+          description: Review body AO records and posts to the PR. Required for changes_requested.
           type: string
+        comments:
+          description: Inline comments AO posts with the review.
+          items:
+            $ref: '#/components/schemas/ReviewFinding'
+          type: array
         githubReviewId:
-          description: Id of the GitHub PR review the reviewer posted, if any.
+          description: Id of the GitHub PR review the reviewer posted itself, if any.
+            AO posts the review when it is absent.
           type: string
         reviews:
           description: Batched review results recorded by one reviewer CLI command.
@@ -40481,10 +40521,16 @@ components:
     SubmitReviewItem:
       properties:
         body:
-          description: Review body recorded by AO. Required for changes_requested.
+          description: Review body AO records and posts to the PR. Required for changes_requested.
           type: string
+        comments:
+          description: Inline comments AO posts with the review.
+          items:
+            $ref: '#/components/schemas/ReviewFinding'
+          type: array
         githubReviewId:
-          description: Id of the GitHub PR review the reviewer posted, if any.
+          description: Id of the GitHub PR review the reviewer posted itself, if any.
+            AO posts the review when it is absent.
           type: string
         runId:
           description: Review run id being completed.

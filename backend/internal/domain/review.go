@@ -88,17 +88,21 @@ type ReviewRun struct {
 	TargetSHA string          `json:"targetSha"`
 	Status    ReviewRunStatus `json:"status" enum:"queued,launching,running,cancelling,completed,failed,cancelled,superseded"`
 	Verdict   ReviewVerdict   `json:"verdict"`
-	// Body is the review text the reviewer submitted. It is recorded for AO's
-	// own tracking; the reviewer also posts the review to the PR itself.
+	// Body is the review text the reviewer submitted.
 	Body string `json:"body"`
-	// GithubReviewID is the id of the GitHub PR review the reviewer posted for
-	// this pass (the `gh api .../pulls/{n}/reviews` object id), recorded at
-	// submit time. It is empty when the reviewer could not post to the provider.
-	// When the pass requests changes, AO includes it in the message to the
-	// worker so the worker knows exactly which review to address and reply to.
-	GithubReviewID string     `json:"githubReviewId"`
-	CreatedAt      time.Time  `json:"createdAt"`
-	DeliveredAt    *time.Time `json:"deliveredAt,omitempty"`
+	// Findings are the inline comments the reviewer submitted with Body.
+	Findings []ReviewFinding `json:"findings,omitempty"`
+	// GithubReviewID is the id of this pass's GitHub PR review, posted by AO or,
+	// for older reviewer tasks, by the reviewer itself. It is empty until the
+	// review is published. When the pass requests changes, AO includes it in
+	// the message to the worker so the worker knows which review to address.
+	GithubReviewID string `json:"githubReviewId"`
+	// PublishState is how AO's post of this pass's review to the PR went;
+	// PublishError is the provider's refusal when it failed.
+	PublishState ReviewPublishState `json:"publishState,omitempty" enum:",pending,publishing,published,failed,uncertain"`
+	PublishError string             `json:"publishError,omitempty"`
+	CreatedAt    time.Time          `json:"createdAt"`
+	DeliveredAt  *time.Time         `json:"deliveredAt,omitempty"`
 	// AutoInjectReview snapshots the session policy when this result is first
 	// recorded. Later toggle changes must not rewrite or deliver this run.
 	AutoInjectReview bool `json:"autoInjectReview"`
@@ -128,6 +132,29 @@ type ReviewRun struct {
 	CancelRequestedAt *time.Time `json:"cancelRequestedAt,omitempty"`
 	EndedAt           *time.Time `json:"endedAt,omitempty"`
 }
+
+// ReviewFinding is one inline review comment on a line of the PR diff.
+type ReviewFinding struct {
+	Path string `json:"path"`
+	Line int    `json:"line"`
+	// Side is RIGHT for the PR's version of the line, LEFT for the base's.
+	Side string `json:"side,omitempty" enum:",LEFT,RIGHT"`
+	Body string `json:"body"`
+}
+
+// ReviewPublishState is the state of AO's post of a submitted review.
+type ReviewPublishState string
+
+// Review publish states. Uncertain means the provider call ended without a
+// clear answer, so AO does not post again.
+const (
+	ReviewPublishNone       ReviewPublishState = ""
+	ReviewPublishPending    ReviewPublishState = "pending"
+	ReviewPublishPublishing ReviewPublishState = "publishing"
+	ReviewPublishPublished  ReviewPublishState = "published"
+	ReviewPublishFailed     ReviewPublishState = "failed"
+	ReviewPublishUncertain  ReviewPublishState = "uncertain"
+)
 
 // ReviewWorkerNotice is the delivery state of a pass's "review done" message.
 type ReviewWorkerNotice string
@@ -291,6 +318,8 @@ type ReviewRunPatch struct {
 	Verdict          ReviewVerdict
 	Body             *string
 	GithubReviewID   *string
+	Findings         []ReviewFinding
+	PublishState     ReviewPublishState
 	AutoInjectReview *bool
 	ReviewerModel    *string
 	FailureReason    ReviewFailureReason
