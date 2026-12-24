@@ -134,6 +134,8 @@ export interface AgentSwitchProps {
 	onPendingChange: (next: PendingAgentSwitch | undefined) => void;
 	/** Switching is refused while the agent is working. */
 	disabled?: boolean;
+	/** Which edge of the trigger the menu lines up with; the trigger's left edge unless it sits at the right of its row. */
+	menuAlign?: "start" | "end";
 	/** Claude Code's Ultracode: its own workflows at any effort level, asked for by a keyword in each message. */
 	ultracode?: { on: boolean; onChange: (on: boolean) => void };
 	/** When the running agent compacts on its own. Applies the next time it starts. */
@@ -817,7 +819,7 @@ export function AgentModelPicker({
 			    the settings under the list outgrow the shared select-menu cap, which squeezed the
 			    list to two rows, so the menu is capped by the room beside the trigger instead. A
 			    window too short for it still shrinks the list, which then scrolls. */}
-			<OptionMenuContent align="start" side={terminal ? "right" : "top"} steady
+			<OptionMenuContent align={agentSwitch.menuAlign ?? "start"} side={terminal ? "right" : "top"} steady
 				className="w-64 max-h-(--radix-dropdown-menu-content-available-height)! text-label!"
 				onKeyDown={(event) => {
 					if (

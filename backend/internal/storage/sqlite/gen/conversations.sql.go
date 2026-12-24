@@ -5436,6 +5436,7 @@ SELECT conversation_turns.id,
        conversation_messages.sender_session_id,
        conversation_messages.sender_project_id,
        conversation_messages.sender_display_name,
+       conversation_messages.authored_by_user,
        conversation_turns.provider_switch_json
 FROM conversation_turns
 JOIN conversation_messages
@@ -5457,6 +5458,7 @@ type SelectNextQueuedConversationTurnRow struct {
 	SenderSessionID     string
 	SenderProjectID     string
 	SenderDisplayName   string
+	AuthoredByUser      int64
 	ProviderSwitchJson  string
 }
 
@@ -5478,6 +5480,7 @@ func (q *Queries) SelectNextQueuedConversationTurn(ctx context.Context, conversa
 		&i.SenderSessionID,
 		&i.SenderProjectID,
 		&i.SenderDisplayName,
+		&i.AuthoredByUser,
 		&i.ProviderSwitchJson,
 	)
 	return i, err

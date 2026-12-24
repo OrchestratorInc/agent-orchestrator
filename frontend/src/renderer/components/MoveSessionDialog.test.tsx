@@ -28,7 +28,7 @@ const { daemon, navigate, cloud, uploadCloudTranscript } = vi.hoisted(() => ({
 		features: [] as string[], projects: [] as unknown[], sessions: [] as unknown[], createSession: vi.fn(), signedIn: true, connections: [] as unknown[],
 		// The signed-in organization (null while it loads) and account.
 		orgId: "org-1" as string | null, userId: "user-1",
-		previewSessionMove: vi.fn(), exportSessionMove: vi.fn(), getSessionMoveExport: vi.fn(), restartSessionAgent: vi.fn(), deleteSession: vi.fn(), createProject: vi.fn(),
+		getSessionStart: vi.fn(), previewSessionMove: vi.fn(), exportSessionMove: vi.fn(), getSessionMoveExport: vi.fn(), restartSessionAgent: vi.fn(), deleteSession: vi.fn(), createProject: vi.fn(),
 		// The organization's GitHub App: its installations and the repositories they grant.
 		installations: [] as unknown[], appRepos: [] as unknown[],
 		listGitHubInstallations: vi.fn(), listGitHubRepositories: vi.fn(), createGitHubProject: vi.fn(), listProjects: vi.fn(),
@@ -116,7 +116,7 @@ beforeEach(() => {
 	cloud.listGitHubInstallations.mockImplementation(async () => ({ installations: cloud.installations }));
 	cloud.listGitHubRepositories.mockImplementation(async () => ({ items: cloud.appRepos, page: { hasMore: false } }));
 	cloud.listProjects.mockImplementation(async () => ({ items: [], page: { hasMore: false } }));
-	for (const fn of [cloud.previewSessionMove, cloud.exportSessionMove, cloud.getSessionMoveExport, cloud.restartSessionAgent, cloud.deleteSession]) fn.mockReset();
+	for (const fn of [cloud.getSessionStart, cloud.previewSessionMove, cloud.exportSessionMove, cloud.getSessionMoveExport, cloud.restartSessionAgent, cloud.deleteSession]) fn.mockReset();
 	daemon.agents = [];
 	daemon.localProjects = [];
 	daemon.postCalls = [];
@@ -332,6 +332,7 @@ it("keeps the agent here stopped while Cloud does not answer, and Try again fini
 });
 
 it.each([
+	["a repository's work is on a branch that is not checked out", () => { daemon.preview = { error: { code: "MOVE_WRONG_BRANCH", message: "acme/docs: raw", details: { branch: "ao/work", repository: "github.com/acme/docs" } } }; }, "acme/docs: The branch ao/work has commits that aren't on GitHub, and it isn't checked out, so the move would leave them behind. Switch to it or push it, then try again."],
 	["the worktree cannot move", () => { daemon.preview = { error: { code: "MOVE_LFS", message: "The move includes Git LFS files, which cannot move yet." } }; }, "The move includes Git LFS files, which cannot move yet."],
 	["AO Cloud cannot start a session on a branch", () => { cloud.features = []; }, "Needs a newer Orchestrator Cloud."],
 	["no Cloud project has the repository and it is not on GitHub", () => { daemon.repo = "https://gitlab.com/acme/app"; }, "Orchestrator Cloud has no project for this repository."],
@@ -398,6 +399,7 @@ it("finishes a move whose Cloud create went unanswered after the dialog was clos
 	const user = userEvent.setup();
 	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
 	expect(await screen.findByText(/Orchestrator Cloud did not answer/)).toBeTruthy();
+	expect(useUnsettledMoveStore.getState().moves[":app-1"]?.agentWasRunning).toBe(true);
 	await user.click(screen.getByRole("button", { name: "Cancel" }));
 	first.unmount();
 	daemon.postCalls = [];
@@ -569,6 +571,58 @@ it("asks to install the GitHub App on a repository it does not reach, and moves 
 	expect(cloud.createProject).not.toHaveBeenCalled();
 	expect(cloud.createGitHubProject).not.toHaveBeenCalled();
 	expect(daemon.postCalls).toEqual([]);
+});
+
+describe("a session of several repositories", () => {
+	const preview = {
+		branch: "feat/x", changes: [{ path: "README.md", status: "modified", repository: "backend" }],
+		repositories: [
+			{ repoKey: "github.com/acme/web", url: "https://github.com/acme/web", directory: "web", main: true },
+			{ repoKey: "github.com/other/api", url: "https://github.com/other/api", directory: "backend", changed: true },
+		],
+	};
+	const web = { githubRepositoryId: "1", fullName: "acme/web", htmlUrl: "https://github.com/acme/web", private: true, defaultBranch: "main" };
+	const api = { githubRepositoryId: "2", fullName: "other/api", htmlUrl: "https://github.com/other/api", private: true, defaultBranch: "main" };
+
+	beforeEach(() => {
+		cloud.features = ["session.branch", "session.repositories"];
+		cloud.installations = [appInstallation];
+		cloud.appRepos = [web, api];
+		daemon.preview = { data: preview };
+		cloud.projects = [{ id: "web-only", displayName: "web", repositoryUrl: "https://github.com/acme/web", config: {} }];
+		cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
+		cloud.getSessionStart.mockResolvedValue({ state: "placed" });
+		cloud.createGitHubProject.mockResolvedValue({ project: { id: "cloud-both" } });
+		const exported = moveReplies["/api/v1/sessions/{sessionId}/move/export"].data;
+		daemon.posts = {
+			...moveReplies,
+			"/api/v1/sessions/{sessionId}/move/export": { data: { ...exported, manifest: { ...exported.manifest, repositories: preview.repositories.map((repo) => ({ ...repo, tip: "a".repeat(40) })) } } },
+		};
+	});
+
+	it("says they move together and into a new Cloud project with all of them, never one that has only some", async () => {
+		renderDialog();
+		const user = userEvent.setup();
+		expect(await screen.findByText("Its repositories move together: acme/web and other/api.")).toBeTruthy();
+		expect(screen.getByText("The folder backend is named api in the cloud, after its repository.")).toBeTruthy();
+		await user.click(screen.getByRole("button", { name: "Move to cloud" }));
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-both", "cloud-9"));
+		expect(cloud.createGitHubProject.mock.calls[0][1]).toMatchObject({
+			githubRepositoryId: "2", config: { layout: "workspace", repos: [{ url: "https://github.com/acme/web" }] },
+		});
+		expect(cloud.createSession.mock.calls[0][1].repositories).toHaveLength(2);
+	});
+
+	it.each([
+		["the GitHub App cannot reach one of them", () => { cloud.appRepos = [web]; }, /can't reach other\/api yet/],
+		["Orchestrator Cloud predates them", () => { cloud.features = ["session.branch"]; }, "This session has several repositories. Moving it needs a newer Orchestrator Cloud."],
+	])("moves nothing and says why when %s", async (_, setup, message) => {
+		setup();
+		renderDialog();
+		expect(await screen.findByText(message)).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Move to cloud" })?.hasAttribute("disabled") ?? true).toBe(true);
+		expect(daemon.postCalls).toEqual([]);
+	});
 });
 
 it("asks to connect GitHub when the organization has not connected it", async () => {
@@ -894,6 +948,29 @@ describe("moving a Cloud session to this computer", () => {
 		await user.click(screen.getByRole("button", { name: "Move to this computer" }));
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith("app-new", "local-9"));
 		expect(cloud.exportSessionMove).toHaveBeenCalled();
+	});
+
+	it("clones every repository of a session of several into one workspace, and refuses an older daemon", async () => {
+		cloud.features = ["session.branch", "session.repositories"];
+		const repositories = [
+			{ repoKey: "github.com/acme/app", url: "https://github.com/acme/app", directory: "app", main: true },
+			{ repoKey: "github.com/other/api", url: "https://github.com/other/api", directory: "api" },
+		];
+		cloud.previewSessionMove.mockResolvedValue({ branch: "feat/login", changes: [], repositories });
+		daemon.targets = { data: { targets: [] } };
+		const { unmount } = renderHere();
+		expect(await screen.findByText("This session has several repositories. Restart Orchestrator to finish its update, then move the session.")).toBeTruthy();
+		unmount();
+		daemon.targets = { data: { targets: [], repositories: true } };
+		daemon.posts = { "/api/v1/projects/clone": { error: { code: "CLONE_FAILED", message: "other/api could not be cloned." } } };
+		renderHere();
+		const user = userEvent.setup();
+		expect(await screen.findByText("acme/app and other/api")).toBeTruthy();
+		await user.click(screen.getByRole("button", { name: "Move to this computer" }));
+		expect(await screen.findByText("other/api could not be cloned.")).toBeTruthy();
+		expect(daemon.postCalls[0].body).toMatchObject({ remoteUrl: "https://github.com/acme/app", workspaceRemoteUrls: ["https://github.com/other/api"], name: "app" });
+		expect(cloud.previewSessionMove).toHaveBeenCalledWith("org-1", "cloud-1", { repositories: true });
+		expect(cloud.exportSessionMove).not.toHaveBeenCalled();
 	});
 
 	it("moves into the cloned project on Try again after a later step fails", async () => {

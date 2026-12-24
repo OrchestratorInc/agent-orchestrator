@@ -28,6 +28,7 @@ import (
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	subagentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/subagent"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
 )
 
 // Native chat images are sent to the provider and retained in conversation
@@ -164,6 +165,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/conversation/prompt-suggestion", c.promptSuggestion)
 	r.Post("/sessions/{sessionId}/conversation/approvals/{requestId}/resolve", c.resolve)
 	r.Post("/sessions/{sessionId}/conversation/inputs/{requestId}/resolve", c.resolveInput)
+	r.Post("/sessions/{sessionId}/conversation/questions", c.askQuestions)
 	r.Post("/sessions/{sessionId}/conversation/interrupt", c.interrupt)
 	r.Post("/sessions/{sessionId}/stop-turn", c.stopTurn)
 	r.Get("/sessions/{sessionId}/subagent-result", c.subagentResult)
@@ -1488,6 +1490,46 @@ func (c *ConversationsController) resolveInput(w http.ResponseWriter, r *http.Re
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *ConversationsController) askQuestions(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(interface {
+		AskQuestions(context.Context, domain.SessionID, []askuser.Question) (askuser.Response, error)
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/questions")
+		return
+	}
+	var req AskConversationQuestionsRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	questions := make([]askuser.Question, 0, len(req.Questions))
+	for _, question := range req.Questions {
+		options := make([]askuser.Option, 0, len(question.Options))
+		for _, option := range question.Options {
+			options = append(options, askuser.Option{Label: option.Label, Description: option.Description})
+		}
+		questions = append(questions, askuser.Question{
+			Question: question.Question, Header: question.Header, Options: options, MultiSelect: question.MultiSelect,
+		})
+	}
+	if _, err := askuser.Validate(questions); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_QUESTIONS_INVALID", err.Error(), nil)
+		return
+	}
+	answer, err := svc.AskQuestions(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), questions)
+	if err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	answers := make([]AskConversationQuestionAnswer, 0, len(answer.Answers))
+	for _, given := range answer.Answers {
+		answers = append(answers, AskConversationQuestionAnswer{Question: given.Question, Answers: given.Answers})
+	}
+	envelope.WriteJSON(w, http.StatusOK, AskConversationQuestionsResponse{
+		Status: answer.Status, RequestID: answer.RequestID, Answers: answers,
+	})
 }
 
 func (c *ConversationsController) stopTurn(w http.ResponseWriter, r *http.Request) {

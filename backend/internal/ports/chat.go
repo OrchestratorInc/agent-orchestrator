@@ -612,6 +612,32 @@ type MessageDeliveryOptions struct {
 	AuthoredByUser  bool
 }
 
+// MessageDeliveryState is what AO knows about a message it accepted for a
+// session, at the moment the send returns. Each value names the fact AO holds;
+// none of them means the agent acted on the message.
+type MessageDeliveryState string
+
+const (
+	// MessageDeliverySeenActive means a terminal agent was seen taking up this
+	// message: confirmation ran and the agent's prompt-submit hook recorded
+	// the coordination checkpoint naming this delivery's id. Session activity
+	// and the shared latest-prompt time never reach it, since another send can
+	// explain both, so a user-authored send reports at most accepted. Only
+	// harnesses that report both prompt-submit and blocked signals run
+	// confirmation.
+	MessageDeliverySeenActive MessageDeliveryState = "seen_active"
+	// MessageDeliveryDispatched means a Chat session started a new turn with the
+	// message. Some providers take the turn asynchronously and can still refuse
+	// it, so this does not say the provider has it.
+	MessageDeliveryDispatched MessageDeliveryState = "dispatched"
+	// MessageDeliveryQueued means AO holds the message durably behind a running
+	// turn, a sleeping session, or an interface handoff. Delivery is not confirmed.
+	MessageDeliveryQueued MessageDeliveryState = "queued"
+	// MessageDeliveryAccepted means AO wrote or recorded the message but has no
+	// signal that the agent took it up.
+	MessageDeliveryAccepted MessageDeliveryState = "accepted"
+)
+
 // ChatTurnSettings are the per-turn choices a provider accepts alongside the
 // message text.
 //
@@ -1187,9 +1213,13 @@ func (m *ChatInputAnswerMessage) Error() string {
 	return "the answer goes to the agent as the next message"
 }
 
+// ChatInputAnswerPrefix starts the client message ID of an answer sent as the
+// user's next message.
+const ChatInputAnswerPrefix = "input-answer:"
+
 // UserMessage is the answer as the user's next message, once per question.
 func (m *ChatInputAnswerMessage) UserMessage(requestID string) ChatUserMessage {
-	return ChatUserMessage{Text: m.Text, Origin: domain.MessageOriginHuman, ClientMessageID: "input-answer:" + requestID}
+	return ChatUserMessage{Text: m.Text, Origin: domain.MessageOriginHuman, ClientMessageID: ChatInputAnswerPrefix + requestID}
 }
 
 // ErrChatReplyUndelivered means the answer was committed locally but the

@@ -73,6 +73,7 @@ const {
 		switchAndContinuePending: false,
 		switchAndContinueError: undefined as string | undefined,
 		resetSwitchAndContinueError: vi.fn(),
+		promoteQueuedTurn: vi.fn(),
 	},
 	conversationState: {
 		models: [] as ChatModel[],
@@ -117,6 +118,7 @@ const sideMocks = vi.hoisted(() => ({
 	connectorRestart: undefined as ConnectorRestart | undefined,
 	connectorsMenu: undefined as ((fullscreenSurface: HTMLElement | null) => ReactNode) | undefined,
 	rollback: undefined as unknown,
+	promoteQueuedTurn: undefined as unknown,
 	workspaceSend: undefined as
 		| undefined
 		| ((text: string, attachments: undefined, clientMessageId: string) => Promise<unknown>),
@@ -238,11 +240,13 @@ vi.mock("./ChatWorkspace", async () => {
 			onFindRequestHandled,
 			welcomeHeading,
 			onRollback,
+			onPromoteQueuedTurn,
 		}: {
 			connectorsMenu?: (fullscreenSurface: HTMLElement | null) => ReactNode;
 			connectorDock?: ReactElement<{ restart?: ConnectorRestart }>;
 			welcomeHeading?: string;
 			onRollback?: unknown;
+			onPromoteQueuedTurn?: unknown;
 			importBlock?: string;
 			onSend: typeof sideMocks.workspaceSend;
 			onStageAttachments?: unknown;
@@ -279,6 +283,7 @@ vi.mock("./ChatWorkspace", async () => {
 			sideMocks.agentSwitch = agentSwitch;
 			sideMocks.retryControl = retryControl;
 			sideMocks.rollback = onRollback;
+			sideMocks.promoteQueuedTurn = onPromoteQueuedTurn;
 			const [mountedSessionId] = useState(snapshot.sessionId);
 			return (
 				<div>
@@ -477,6 +482,15 @@ describe("SessionChatSurface rollback", () => {
 		conversationState.snapshot = { ...snapshotFor(session.id), capabilities: ["rollback"] };
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
 		expect(sideMocks.rollback).toBe(conversationCommandState.rollback);
+	});
+});
+
+describe("SessionChatSurface queued messages", () => {
+	// Sending an idle queue is an ordinary send, so it does not wait on steering.
+	it("lets a queue be started for an agent that cannot steer", () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), capabilities: ["streaming"] };
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.promoteQueuedTurn).toBe(conversationCommandState.promoteQueuedTurn);
 	});
 });
 
