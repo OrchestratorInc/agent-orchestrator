@@ -1161,6 +1161,7 @@ describe("SessionArtifactsView", () => {
 		expect(screen.getByRole("dialog", { name: "report.html" })).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Next artifact" }));
 		expect(screen.getByRole("dialog", { name: "notes.md" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Next artifact" })).toHaveFocus();
 
 		await userEvent.keyboard("{ArrowRight}");
 		expect(screen.getByRole("dialog", { name: "plan.md" })).toBeInTheDocument();

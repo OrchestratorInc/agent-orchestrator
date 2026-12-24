@@ -394,6 +394,7 @@ function ArtifactViewerFrame({
 	});
 	const slotRef = useRef<HTMLDivElement>(null);
 	const switchedRef = useRef(false);
+	const shownFullscreen = useRef(fullscreen);
 	// Boxes go inside full screen, so they show over it and move with it.
 	const overlay = useMemo(() => (fullscreen ? overlayInside(frame, frame) : null), [frame, fullscreen]);
 	useLayoutEffect(() => () => {
@@ -452,7 +453,10 @@ function ArtifactViewerFrame({
 			if (slotRef.current) moveElement(slotRef.current, frame);
 		}
 		commitArtifactFramesInside(frame);
-		if (switchedRef.current || fullscreen) frame.focus({ preventScroll: true });
+		const toggled = shownFullscreen.current !== fullscreen;
+		shownFullscreen.current = fullscreen;
+		const keepsFocus = !toggled && frame.contains(document.activeElement) && document.activeElement !== frame;
+		if ((switchedRef.current || fullscreen) && !keepsFocus) frame.focus({ preventScroll: true });
 		switchedRef.current = true;
 	}, [frame, fullscreen, label]);
 	useEffect(() => {
