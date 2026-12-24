@@ -107,10 +107,14 @@ describe("ChatWorkspace refused login", () => {
 		expect(document.querySelector("[data-turn-worked]")).toBeNull();
 	});
 
-	it.each([["human", "Queued"], ["automation", "Stopped"]] as const)("keeps the login line under an automation run's prompt stored as %s", (origin, status) => {
+	it.each([
+		["human", "Queued", "Triage the flakes."],
+		["automation", "Stopped", "Triage the flakes."],
+		["automation", "Stopped", "Reports since your previous turn:\n\n[done] [task](ao://sessions/p/s): Triage the flakes."],
+	] as const)("keeps the login line under an automation run's prompt stored as %s (%s, %s)", (origin, status, text) => {
 		const snapshot = signedOutSnapshot({ didWork: false });
 		snapshot.items = snapshot.items.map((item) => item.kind === "message"
-			? { ...item, origin, clientMessageId: "automation-run-1", senderDisplayName: "Nightly triage" }
+			? { ...item, origin, text, clientMessageId: "automation-run-1", senderDisplayName: "Nightly triage" }
 			: item);
 		render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn() }} />);
 
