@@ -14,7 +14,7 @@ import { Button } from "./ui/button";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import type { ApprovalMode, ChatModel, TurnSettings } from "../types/conversation";
 import { AGENT_OPTIONS, agentLabel, type AgentId } from "../lib/agent-options";
-import { installJobsQueryOptions, isActiveInstallJob, isFailedInstallJob, useUpdateAgentForChat, versionLabel, type InstallJob } from "../hooks/useHarnessUpdates";
+import { fetchInstallJobs, installJobsQueryKeyForHost, installJobsQueryOptions, isActiveInstallJob, isFailedInstallJob, useUpdateAgentForChat, versionLabel, type InstallJob } from "../hooks/useHarnessUpdates";
 import { chatSwitchTargets } from "../lib/agent-switch-targets";
 import { clipCodeUnits } from "../lib/clip-code-units";
 import type { components } from "../../api/schema";
@@ -27,7 +27,7 @@ import { captureRendererEvent } from "../lib/telemetry";
 import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
 import { seedCloudOpening } from "../lib/cloud-opening";
 import { publishCreatedSession } from "../lib/created-session";
-import { refreshLocalConversationOnce, seedDelegatedConversation } from "../hooks/useConversation";
+import { fetchWorkspaceFilePaths, refreshLocalConversationOnce, seedDelegatedConversation } from "../hooks/useConversation";
 import { spawnAttachmentPaths, withSpawnAttachmentReferences } from "./chat/messageAttachments";
 import {
 	type AgentReadiness,
@@ -36,6 +36,7 @@ import {
 	ensureAgentReadiness,
 	useAgentReadinessQuery,
 } from "../hooks/useAgentReadinessQuery";
+import { showsInstallProgress } from "./settings/harness/describe-harness";
 import { type FileAttachmentPayload, useFileAttachments } from "../hooks/useFileAttachments";
 import { useChatPermissionModesQuery } from "../hooks/useChatPermissionModes";
 import { useSettings } from "../hooks/useSettings";
@@ -144,6 +145,26 @@ function isChatOnlyAgent(agent: string | null | undefined): boolean {
 }
 
 const READINESS_RECONCILE_CODES = new Set(["AGENT_BINARY_NOT_FOUND", "AGENT_AUTH_REQUIRED", "CHAT_AUTH_REQUIRED"]);
+const SIGN_IN_AGAIN_CODES = new Set(["AGENT_ACCOUNT_DEFAULT_UNUSABLE", "AGENT_ACCOUNT_SIGNED_OUT"]);
+const INSTALL_POLL_MS = 1_000;
+const INSTALL_WAIT_MS = 15 * 60_000;
+const PREPARATION_RENEW_MS = 60_000;
+const INSTALL_READINESS_CHECK_MS = 30_000;
+const INSTALL_DISCOVERY_MS = 10_000;
+// The legacy system install names Claude Code's install job "claude".
+const INSTALL_TARGET_ALIASES: Record<string, string> = { "claude-code": "claude" };
+
+function agentInstalling(jobs: readonly InstallJob[] | undefined, id: string): boolean {
+	return Boolean(jobs?.some((job) => (job.target === id || job.target === INSTALL_TARGET_ALIASES[id]) && showsInstallProgress(job)));
+}
+
+function beforeDeadline<T>(work: Promise<T>, deadline: number): Promise<T | undefined> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const expired = new Promise<undefined>((resolve) => {
+		timer = setTimeout(() => resolve(undefined), Math.max(0, deadline - Date.now()));
+	});
+	return Promise.race([work, expired]).finally(() => clearTimeout(timer));
+}
 
 function cancelTaskPreparation(token: string, hostId?: string): void {
 	if (!token) return;
@@ -345,7 +366,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [error, setError] = useState<string | undefined>();
 	const [status, setStatus] = useState<string | undefined>();
-	const [errorAction, setErrorAction] = useState<"install-agent" | "update-agent" | "choose-branch" | "free-cloud-used" | "open-compute" | "top-up" | undefined>();
+	const [errorAction, setErrorAction] = useState<"install-agent" | "update-agent" | "sign-in-again" | "choose-branch" | "free-cloud-used" | "open-compute" | "top-up" | undefined>();
+	const [signInTarget, setSignInTarget] = useState<{ agent: string; accountId?: string }>();
+	const [installingAgent, setInstallingAgent] = useState<string>();
 	const [agentUpdate, setAgentUpdate] = useState<{ agent: AgentId; starting: boolean }>();
 	// A late update result must not overwrite a newer launch, agent or project.
 	const composerGeneration = useRef(0);
@@ -1446,6 +1469,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 		(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(selectedAgent) && !selectedCloudConnection && !endpointConnection;
 	// An omitted agent or failed permission probe must still reach daemon admission
 	// and its default-Chat-to-TUI fallback once initial discovery settles.
+	const installJobs = useQuery({ ...installJobsQueryOptions(hostId), enabled: !isCloudProject && !isStandalone });
+	const remoteAgentInstalling = Boolean(hostId) && agentInstalling(installJobs.data, selectedAgent);
 	const canSubmit =
 		hostConnected &&
 		Boolean(projectId) &&
@@ -1454,7 +1479,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		(!usesChatPermissions || !permissionDiscovery.isPending) &&
 		(!isStandalone || selectedAgent !== "") &&
 		selectedAgent !== "" &&
-		(!hostId || Boolean(agentCatalog?.agents.some((candidate) => candidate.id === selectedAgent && isLaunchableAgent(candidate)))) &&
+		(!hostId || remoteAgentInstalling || Boolean(agentCatalog?.agents.some((candidate) => candidate.id === selectedAgent && isLaunchableAgent(candidate)))) &&
 		(isCloudProject || isStandalone || projectQuery.data !== undefined) &&
 		settings !== undefined &&
 		(!hostId || agentsQuery.isSuccess) &&
@@ -1475,7 +1500,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const projectError = isCloudProject || isStandalone ? undefined : projectQuery.error;
 	const remoteLoadError = !hostId ? (projectError instanceof Error ? projectError.message : (settings === undefined ? settingsError : undefined) ?? standaloneAgentError) : !hostConnected ? t("remote.hostOffline") :
 		[projectError, agentsQuery.error].find((cause): cause is Error => cause instanceof Error)?.message ?? settingsError ??
-			(agentsQuery.isSuccess && !agentCatalog?.agents.some(isLaunchableAgent) ? t("remote.noReadyAgent") : standaloneAgentError);
+			(agentsQuery.isSuccess && !remoteAgentInstalling && !agentCatalog?.agents.some(isLaunchableAgent) ? t("remote.noReadyAgent") : standaloneAgentError);
 	const refreshSelectedModels = useCallback(async () => {
 		if (isCloudProject && endpointId) {
 			// The endpoint's models: the control plane asks the endpoint again.
@@ -1580,6 +1605,62 @@ export function useTaskLaunch({ projectId, hostId }: {
 		};
 	};
 
+	const waitForAgentInstall = async (agentId: string, preparation?: string) => {
+		if (agentCatalog?.agents.find((item) => item.id === agentId)?.installation.state === "installed") return;
+		const deadline = Date.now() + INSTALL_WAIT_MS;
+		const installJob = async (until = deadline): Promise<InstallJob | undefined> => {
+			try {
+				const jobs = await beforeDeadline(fetchInstallJobs(hostId), until);
+				if (!jobs) return undefined;
+				queryClient.setQueryData(installJobsQueryKeyForHost(hostId), jobs);
+				const agentJobs = jobs.filter((job) => job.target === agentId || job.target === INSTALL_TARGET_ALIASES[agentId]);
+				return agentJobs.find(showsInstallProgress) ?? agentJobs.find((job) => job.target === agentId) ?? agentJobs[0];
+			} catch {
+				return undefined;
+			}
+		};
+		// Reading a held preparation's files restarts its expiry, so its staged files outlast the wait.
+		const renewPreparation = () => {
+			if (preparation) void fetchWorkspaceFilePaths(preparation, hostId).catch(() => undefined);
+		};
+		renewPreparation();
+		const renewal = setInterval(renewPreparation, PREPARATION_RENEW_MS);
+		try {
+			let job = await installJob(Math.min(deadline, Date.now() + INSTALL_DISCOVERY_MS));
+			if (!showsInstallProgress(job)) return;
+			const label = availableAgents?.find((item) => item.id === agentId)?.label || agentLabel(agentId);
+			setInstallingAgent(label);
+			setStatus(t("newTask.agentInstalling", { agent: label, defaultValue: "Installing {{agent}}… Your task starts when it finishes." }));
+			try {
+				while (showsInstallProgress(job) && Date.now() < deadline) {
+					await new Promise((resolve) => setTimeout(resolve, INSTALL_POLL_MS));
+					job = (await installJob()) ?? job;
+				}
+			} finally {
+				setInstallingAgent(undefined);
+				setStatus(undefined);
+			}
+			let installed = job?.status === "succeeded";
+			try {
+				const readiness = await beforeDeadline(ensureAgentReadiness([agentId], "launch", hostId), Math.max(deadline, Date.now() + INSTALL_READINESS_CHECK_MS));
+				if (readiness) {
+					cacheAgentReadiness(queryClient, readiness, hostId);
+					installed ||= readiness.agents.some((item) => item.id === agentId && item.installation.state === "installed");
+				}
+			} catch {
+				// A finished install still starts the task; the launch reports anything missing.
+			}
+			if (!installed && isFailedInstallJob(job)) {
+				throw new TaskCreateError(t("newTask.agentInstallFailed", { agent: label, defaultValue: "{{agent}} could not be installed. Open Agents settings to try again." }), "AGENT_INSTALL_FAILED");
+			}
+			if (!installed) {
+				throw new TaskCreateError(t("newTask.agentInstallWaitFailed", { agent: label, defaultValue: "{{agent}} hasn't finished installing, so the task didn't start. Start it again once the install finishes." }), "AGENT_INSTALL_WAIT_FAILED");
+			}
+		} finally {
+			clearInterval(renewal);
+		}
+	};
+
 	// The effort a launch sends. An explicit TUI launch cannot send effort to an
 	// agent that needs a Chat launch for it, so the early agent selection and the
 	// delegate payload follow the same rule.
@@ -1597,6 +1678,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setError(undefined);
 		setStatus(undefined);
 		setErrorAction(undefined);
+		setSignInTarget(undefined);
 		setFallbackAction(undefined);
 		const heldPreparation = taskPreparationRef.current;
 		launchingPreparationRef.current = heldPreparation;
@@ -1661,6 +1743,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				requestRef.current = { payload, id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}` };
 			}
 			const createRequest = { ...request, clientRequestId: clientRequestId ?? requestRef.current.id };
+			if (!isCloudProject && !isStandalone && request.agent) await waitForAgentInstall(request.agent, request.taskPreparation);
 			let sessionId: string;
 			try {
 				sessionId = await createTask(createRequest);
@@ -1752,6 +1835,17 @@ export function useTaskLaunch({ projectId, hostId }: {
 				} else if (err.code === "AGENT_BINARY_NOT_FOUND") {
 					setErrorAction("install-agent");
 					message = t("newTask.agentNotInstalled", { defaultValue: "This agent is not installed. Open Agents settings to install it, then try again." });
+				} else if (err.code === "AGENT_INSTALL_FAILED" || err.code === "AGENT_INSTALL_WAIT_FAILED") {
+					setErrorAction("install-agent");
+				} else if (err.code && SIGN_IN_AGAIN_CODES.has(err.code) && !isCloudProject) {
+					const agent = replay?.agent ?? selectedAgent;
+					const failedAccountId = typeof err.details?.accountId === "string" ? err.details.accountId : replay ? replay.accountId : accountId;
+					setSignInTarget({ agent, ...(failedAccountId ? { accountId: failedAccountId } : {}) });
+					setErrorAction("sign-in-again");
+					message = t("newTask.accountSignedOut", {
+						agent: availableAgents?.find((item) => item.id === agent)?.label || agentLabel(agent),
+						defaultValue: "Your {{agent}} account is signed out or now holds another login. Sign in again to start this task.",
+					});
 				} else if (err.code === "DEFAULT_BRANCH_UNRESOLVED") {
 					message = t("newTask.branchUnresolved", { defaultValue: "Choose a base branch in project settings, then start again." });
 				} else if (err.code === "BRANCH_ALREADY_EXISTS") {
@@ -1849,7 +1943,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 		chatAgents: chatSwitchTargets(settings?.chatHarnesses),
 		fallbackAgents: AGENT_OPTIONS.map((agent) => unknownAgentReadiness(agent, agentLabel(agent))),
 		reasons: { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup") },
-	}), [agentCatalog?.agents, cloudAgents, hostId, isCloudProject, launchableLocalDefault, settings?.chatHarnesses, t]);
+		installing: (id) => agentInstalling(installJobs.data, id),
+	}), [agentCatalog?.agents, cloudAgents, hostId, installJobs.data, isCloudProject, launchableLocalDefault, settings?.chatHarnesses, t]);
 	const catalogProjectId = isCloudProject || isStandalone ? "" : projectId ?? "";
 	// A pick from the picker's other agents: that agent, with the model and effort chosen
 	// alongside it, if any. Its catalog is cached, since the picker lists its models.
@@ -2035,9 +2130,20 @@ export function useTaskLaunch({ projectId, hostId }: {
 		isDirty: modelTouched || effortTouched || attachments.length > 0,
 		error,
 		status,
+		installingAgent,
 		errorAction: errorAction === "update-agent" && agentUpdate ? {
 			label: agentUpdate.starting ? t("newTask.updatingAgent") : t("newTask.updateAgent"),
 			onClick: () => void startAgentUpdate(agentUpdate.agent),
+		} : errorAction === "sign-in-again" && signInTarget ? {
+			label: t("newTask.signInAgain", { defaultValue: "Sign in again" }),
+			onClick: () => openGlobalSettings("harness", {
+				focusAgentId: signInTarget.agent,
+				...(hostId ? { hostId } : {}),
+				harnessView: "local",
+				...(signInTarget.accountId && !hostId ? { loginAccountId: signInTarget.accountId }
+					: signInTarget.accountId && !signInTarget.accountId.startsWith("device-") ? {} : { startLogin: true }),
+				preserveProject: true,
+			}),
 		} : errorAction === "install-agent" ? {
 			label: t("newTask.openHarnessSettings", { defaultValue: "Open Agents settings" }),
 			onClick: () => openGlobalSettings("harness", { focusAgentId: selectedAgent, ...(hostId ? { hostId } : {}), harnessView: "local", preserveProject: true }),

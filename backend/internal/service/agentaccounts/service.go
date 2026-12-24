@@ -1192,7 +1192,7 @@ func (s *Service) newSessionAccountChecked(ctx context.Context, p domain.AgentAc
 			return other, unusable, nil
 		}
 	}
-	return domain.AgentAccount{}, unusable, ports.ErrAgentAccountDefaultUnusable
+	return domain.AgentAccount{}, unusable, &ports.AgentAccountDefaultUnusableError{Provider: p, AccountID: account.ID, OtherLogin: unusable.mismatch}
 }
 
 // reportDefaultUnusable counts a default account a session start could not use,

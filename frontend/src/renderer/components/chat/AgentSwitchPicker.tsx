@@ -143,8 +143,8 @@ export interface AgentSwitchProps {
 	autoCompact?: AutoCompactControl;
 	/**
 	 * The agents to offer in place of the chat switch targets, for choosing one before a session exists.
-	 * One with `unavailable` (why: not installed, not signed in) is left off the rail, unless it is the
-	 * running or pending agent; then it shows dimmed with that reason and opens its setup.
+	 * One with `unavailable` (why: not installed, not signed in) shows dimmed with that reason and opens
+	 * its setup when it is not installed, or is the running or pending agent; otherwise it is left off the rail.
 	 */
 	agents?: Array<{ id: string; label: string; unavailable?: string }>;
 	/** A side chat's picks are its own: they are not remembered for later agent switches. */
@@ -373,13 +373,15 @@ export function AgentModelPicker({
 			? ordered
 			: [{ id: currentHarness, label: agentLabel(currentHarness) }, ...ordered];
 	}, [chatTargets, chatUnavailable, choices, currentHarness, pending?.harness, readiness, t, terminal]);
-	// Only agents that can be used are on the rail: one that is not installed, not signed in or has
-	// no chat here is left out rather than dimmed. The running agent and a pending one stay, so the
-	// rail never loses its selection: a pending agent that stops being usable (its readiness arrives
-	// after the pick) shows dimmed with the reason, opens its setup, and offers no model to pick.
+	// Agents that can be used are on the rail, and agents not installed show dimmed after them and
+	// open their install. One not signed in or with no chat here is left out rather than dimmed. The
+	// running agent and a pending one stay, so the rail never loses its selection: a pending agent
+	// that stops being usable (its readiness arrives after the pick) shows dimmed with the reason,
+	// opens its setup, and offers no model to pick.
+	const notInstalled = t("agentSwitch.notInstalled");
 	const agents = useMemo(
-		() => railAgents.filter((agent) => !agent.unavailable || agent.id === currentHarness || agent.id === pending?.harness),
-		[railAgents, currentHarness, pending?.harness],
+		() => railAgents.filter((agent) => !agent.unavailable || agent.unavailable === notInstalled || agent.id === currentHarness || agent.id === pending?.harness),
+		[railAgents, currentHarness, notInstalled, pending?.harness],
 	);
 	// A Cloud picker (its models are the Cloud org's) manages the Cloud agents, even
 	// where the caller, like a new chat in a Cloud project, names no view.
@@ -552,7 +554,7 @@ export function AgentModelPicker({
 	});
 	// An agent left off the rail is still found by name, after the models, and leads to its setup.
 	const setupRows: PickerRow[] = open
-		? railAgents.flatMap((agent) => (agent.unavailable && !agents.includes(agent)
+		? railAgents.flatMap((agent) => (agent.unavailable && (agent.unavailable === notInstalled || !agents.includes(agent))
 			? [{ id: `setup ${agent.id}`, label: agent.label, harness: agent.id, setup: agent.unavailable }]
 			: []))
 		: [];

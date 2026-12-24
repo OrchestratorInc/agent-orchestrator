@@ -618,7 +618,9 @@ func TestNewTaskOnAKnownBadDefaultStartsOnAnotherAccount(t *testing.T) {
 	if _, err := svc.List(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.BindSession(ctx, "none", domain.HarnessClaudeCode, ""); !errors.Is(err, ports.ErrAgentAccountDefaultUnusable) {
+	err := svc.BindSession(ctx, "none", domain.HarnessClaudeCode, "")
+	var unusable *ports.AgentAccountDefaultUnusableError
+	if !errors.Is(err, ports.ErrAgentAccountDefaultUnusable) || !errors.As(err, &unusable) || unusable.AccountID != "device-claude" || unusable.OtherLogin {
 		t.Fatalf("bind with every account signed out: %v", err)
 	}
 	// A custom endpoint sends its own key, not an account's sign-in, so the

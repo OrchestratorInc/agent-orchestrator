@@ -272,10 +272,11 @@ export function startsLocally(agent: AgentInfo): boolean {
 export type ComposerAgentChoice = { id: string; label: string; unavailable?: string };
 
 /**
- * The agents the composer's picker offers, ranked as in New Task. Chat agents and installed agents
- * that are signed out are still offered dimmed with the reason, so the picker opens their setup.
+ * The agents the composer's picker offers, ranked as in New Task. An agent still installing is offered,
+ * since a task waits for its install. Chat agents, agents not installed, and installed agents that are
+ * signed out are still offered dimmed with the reason, so the picker opens their setup.
  */
-export function composerAgentChoices({ agents, cloud, hostId, launchableLocalDefault, chatAgents, fallbackAgents, reasons }: {
+export function composerAgentChoices({ agents, cloud, hostId, launchableLocalDefault, chatAgents, fallbackAgents, reasons, installing }: {
 	agents: readonly AgentInfo[] | undefined;
 	cloud: boolean;
 	hostId?: string;
@@ -283,13 +284,15 @@ export function composerAgentChoices({ agents, cloud, hostId, launchableLocalDef
 	chatAgents: readonly string[];
 	fallbackAgents: readonly AgentInfo[];
 	reasons: { notInstalled: string; notSignedIn: string; needsSetup: string };
+	installing?: (id: string) => boolean;
 }): ComposerAgentChoice[] {
 	const ranked = buildRankedAgentOptions({ agents: agents ? [...agents] : undefined, priorityRank: DEFAULT_AGENT_PRIORITY_RANK, fallbackAgents: [...fallbackAgents] });
 	if (!agents) return ranked.map(({ id, label }) => ({ id, label }));
 	const runs = hostId ? isLaunchableAgent : startsLocally;
-	const offeredForSetup = (agent: AgentInfo) => !cloud && (chatAgents.includes(agent.id) || agent.authentication.state === "unauthorized");
+	const offeredForSetup = (agent: AgentInfo) => !cloud
+		&& (chatAgents.includes(agent.id) || agent.installation.state === "not_installed" || agent.authentication.state === "unauthorized");
 	return ranked.flatMap((agent) => {
-		if (agent.id === launchableLocalDefault || runs(agent)) return [{ id: agent.id, label: agent.label }];
+		if (agent.id === launchableLocalDefault || runs(agent) || installing?.(agent.id)) return [{ id: agent.id, label: agent.label }];
 		if (!offeredForSetup(agent)) return [];
 		const unavailable = agent.installation.state === "not_installed" ? reasons.notInstalled
 			: agent.authentication.state === "unauthorized" ? reasons.notSignedIn

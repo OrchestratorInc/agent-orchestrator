@@ -883,7 +883,7 @@ describe("AgentModelPicker", () => {
 		expect(ensureReadiness).toHaveBeenLastCalledWith(expect.objectContaining({ agentIds: ["kimi"], enabled: true }));
 	});
 
-	it("hides agents that are not installed or signed in", async () => {
+	it("dims agents that are not installed and hides ones not signed in", async () => {
 		readiness.agents = [
 			agentReadiness("codex", "Codex", { authentication: "unauthorized" }),
 			agentReadiness("cursor", "Cursor", { installation: "not_installed" }),
@@ -893,10 +893,12 @@ describe("AgentModelPicker", () => {
 		open();
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		const rail = within(screen.getByRole("radiogroup", { name: "Agents" }));
-		// Not there at all, under any name, rather than there without a reason.
+		// Not signed in: not there at all, under any name, rather than there without a reason.
 		expect(rail.queryByRole("radio", { name: /^Codex/ })).not.toBeInTheDocument();
-		expect(rail.queryByRole("radio", { name: /^Cursor/ })).not.toBeInTheDocument();
+		// Not installed: there, dimmed with the reason, after the usable agents.
+		expect(rail.getByRole("radio", { name: "Cursor · Not installed" })).toHaveAttribute("aria-disabled", "true");
 		expect(rail.getAllByRole("radio")[0]).toHaveAccessibleName("Claude Code");
+		expect(rail.getAllByRole("radio").at(-1)).toHaveAccessibleName(/Not installed$/);
 		// Usable agents stay: only the unusable ones are left out.
 		expect(rail.getByRole("radio", { name: "OpenCode" })).not.toHaveAttribute("aria-disabled");
 		// Search still finds them by name, each with the step it is missing, and opens its setup.

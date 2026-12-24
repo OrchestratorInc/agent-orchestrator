@@ -704,6 +704,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 				welcomeHeading={report ? t("report.heading") : undefined}
 				localEchos={echo ? [echo] : undefined}
 				openingStartedAt={echo?.createdAt}
+				openingStartupLabel={task.installingAgent ? t("newTask.agentInstallingShort", { agent: task.installingAgent, defaultValue: "Installing {{agent}}…" }) : undefined}
 				// A local chat's session composer takes over what is typed while it starts.
 				followUpWhileOpening={!task.isCloudProject && task.effectiveInterface === "chat" && !fallbackStarting}
 				composerRef={composerRef}
