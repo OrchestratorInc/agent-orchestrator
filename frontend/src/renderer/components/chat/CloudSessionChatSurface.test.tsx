@@ -100,7 +100,7 @@ vi.mock("../../hooks/useCloudOffering", () => ({
 		chatHarnesses: cloudSetup.chatHarnesses,
 	}),
 }));
-const commandRuns = vi.hoisted(() => ({ current: undefined as ReturnType<typeof useCommandRuns> }));
+const commandRuns = vi.hoisted(() => ({ current: undefined as ReturnType<typeof useCommandRuns>["controls"] }));
 vi.mock("./ChatWorkspace", async () => {
 	const { useContext, useEffect, useRef } = await import("react");
 	const { CommandRunsContext } = await import("./CommandRuns");

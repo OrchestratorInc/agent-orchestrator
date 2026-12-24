@@ -27,13 +27,13 @@ const run = (over: Partial<CloudCpCommandRun> = {}): CloudCpCommandRun => ({
 	outputTruncated: false, startedBy: { userId: "user-1", name: "Me" }, createdAt: "2026-12-23T10:00:00Z", ...over,
 });
 
-const idle = { canRun: true, stop: vi.fn(), ask: vi.fn(), dialog: null, sentRuns: new Set<string>() };
+const idle = { canRun: true, stop: vi.fn(), ask: vi.fn(), sentRuns: new Set<string>() };
 
-function Chat({ source = "m1", enabled = true, bubbles = false, text = REPLY, scrolledAway = false, sendToAgent }: { scrolledAway?: boolean; source?: string; enabled?: boolean; bubbles?: boolean; text?: string; sendToAgent?: (text: string, clientMessageId: string) => Promise<unknown> }) {
-	const runs = useCommandRuns({ orgId: "org", sessionId: "s", enabled, sendToAgent });
+function Chat({ source = "m1", enabled = true, bubbles = false, text = REPLY, sessionId = "s", scrolledAway = false, sendToAgent }: { sessionId?: string; scrolledAway?: boolean; source?: string; enabled?: boolean; bubbles?: boolean; text?: string; sendToAgent?: (text: string, clientMessageId: string) => Promise<unknown> }) {
+	const { controls, dialogs } = useCommandRuns({ orgId: "org", sessionId, enabled, sendToAgent });
 	return (
-		<CommandRunsContext.Provider value={runs}>
-			{runs?.dialog}
+		<CommandRunsContext.Provider value={controls}>
+			{dialogs}
 			{scrolledAway ? null : bubbles ? (
 				<BubbleReplies.Provider value>
 					<AssistantMessage message={{ ...BUBBLE, text }} />
@@ -249,6 +249,32 @@ describe("running a command from chat", () => {
 		}
 		expect(sendToAgent.mock.calls[0]![1]).toBe(sendToAgent.mock.calls[1]![1]);
 		expect(screen.getByRole("button", { name: "Sent" })).toBeDisabled();
+	});
+
+	it("keeps a session's own request while another session is shown, and closes only its own dialog", async () => {
+		const starts: { resolve: (run: CloudCpCommandRun) => void; reject: (error: Error) => void }[] = [];
+		cloud.runCommand.mockImplementation(() => new Promise((resolve, reject) => { starts.push({ resolve, reject }); }));
+		const client = new QueryClient();
+		const show = (sessionId: string) => <QueryClientProvider client={client}><TooltipProvider><Chat sessionId={sessionId} /></TooltipProvider></QueryClientProvider>;
+		const view = render(show("a"));
+		fireEvent.click(await runButton());
+		fireEvent.click(await screen.findByRole("button", { name: "Run" }));
+		view.rerender(show("b"));
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		fireEvent.click(await runButton());
+		view.rerender(show("a"));
+		expect(within(await screen.findByRole("dialog")).getByRole("button", { name: "Run" })).toBeDisabled();
+		await act(async () => starts[0]!.reject(new TypeError("network")));
+		fireEvent.click(await screen.findByRole("button", { name: "Run" }));
+		expect(cloud.runCommand).toHaveBeenCalledTimes(2);
+		const [first, second] = cloud.runCommand.mock.calls;
+		expect(second).toEqual(first);
+		view.rerender(show("b"));
+		expect(await screen.findByRole("dialog")).toBeInTheDocument();
+		await act(async () => starts[1]!.resolve(run({ sessionId: "a" })));
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+		view.rerender(show("a"));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 	});
 
 	it("keeps a long output within one message", () => {

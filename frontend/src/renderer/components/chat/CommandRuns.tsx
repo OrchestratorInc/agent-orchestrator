@@ -20,10 +20,11 @@ type CommandRunControls = {
 	userId?: string;
 	stop: (runId: string) => Promise<void>;
 	ask: (command: string, sourceId: string) => void;
-	dialog: ReactNode;
 	sentRuns: ReadonlySet<string>;
 	sendToAgent?: (text: string, runId: string) => Promise<void>;
 };
+
+type AskedRun = { id: string; scope: string; command: string; sourceId: string; start: RunCommand };
 
 export const CommandRunsContext = createContext<CommandRunControls | undefined>(undefined);
 export const CommandSourceContext = createContext<string | undefined>(undefined);
@@ -44,7 +45,7 @@ export function useCommandRuns({ orgId, sessionId, enabled, sendToAgent }: {
 	sessionId: string;
 	enabled: boolean;
 	sendToAgent?: (text: string, clientMessageId: string, runId: string) => Promise<unknown>;
-}): CommandRunControls | undefined {
+}): { controls?: CommandRunControls; dialogs: ReactNode } {
 	const { client, ready, baseUrl, userId } = useCloudCp();
 	const meUserId = useCloudMeUserId(enabled);
 	const queryClient = useQueryClient();
@@ -74,10 +75,11 @@ export function useCommandRuns({ orgId, sessionId, enabled, sendToAgent }: {
 	const send = useRef(sendToAgent);
 	useEffect(() => { send.current = sendToAgent; });
 	const canSend = sendToAgent !== undefined;
-	const [asked, setAsked] = useState<{ command: string; sourceId: string; sessionId: string }>();
+	const scope = queryKey.join("\n");
+	const [asked, setAsked] = useState<readonly AskedRun[]>([]);
 	const [sentRuns, setSentRuns] = useState<ReadonlySet<string>>(new Set());
 	const sendIds = useRef(new Map<string, string>());
-	return useMemo(() => {
+	const controls = useMemo((): CommandRunControls | undefined => {
 		if (!enabled || !orgId || !data) return undefined;
 		const keep = async (run: CloudCpCommandRun) => {
 			await queryClient.cancelQueries({ queryKey });
@@ -95,9 +97,7 @@ export function useCommandRuns({ orgId, sessionId, enabled, sendToAgent }: {
 			runs: data.runs,
 			canRun: data.canRun,
 			userId: meUserId,
-			ask: (command, sourceId) => setAsked({ command, sourceId, sessionId }),
-			dialog: data.canRun && asked?.sessionId === sessionId
-				? <RunCommandDialog command={asked.command} sourceId={asked.sourceId} start={start} onClose={() => setAsked(undefined)} /> : null,
+			ask: (command, sourceId) => setAsked((current) => [...current.filter((run) => run.scope !== scope), { id: crypto.randomUUID(), scope, command, sourceId, start }]),
 			sentRuns,
 			stop: async (runId) => { await keep(await client.stopCommandRun(orgId, sessionId, runId)); },
 			sendToAgent: canSend ? async (text, runId) => {
@@ -107,7 +107,12 @@ export function useCommandRuns({ orgId, sessionId, enabled, sendToAgent }: {
 				setSentRuns((current) => new Set(current).add(runId));
 			} : undefined,
 		};
-	}, [asked, canSend, client, data, enabled, meUserId, orgId, put, queryClient, queryKey, sentRuns, sessionId]);
+	}, [canSend, client, data, enabled, meUserId, orgId, put, queryClient, queryKey, scope, sentRuns, sessionId]);
+	// Another session's dialog stays mounted, closed: its request may still be on its way.
+	const dialogs = asked.map((run) => (
+		<RunCommandDialog key={run.id} run={run} open={run.scope === scope && controls?.canRun === true} onClose={() => setAsked((current) => current.filter((other) => other !== run))} />
+	));
+	return { controls, dialogs };
 }
 
 export function useCommandSourceId(start: number | undefined, language: string | undefined): string | undefined {
@@ -130,16 +135,10 @@ export function RunCommandButton({ command, sourceId }: { command: string; sourc
 	);
 }
 
-function RunCommandDialog({ command, sourceId, start, onClose }: {
-	command: string;
-	sourceId: string;
-	start: RunCommand;
-	onClose: () => void;
-}) {
+function RunCommandDialog({ run: { id, command, sourceId, start }, open, onClose }: { run: AskedRun; open: boolean; onClose: () => void }) {
 	const { t } = useTranslation();
 	const [dangers, setDangers] = useState<string[]>();
 	const [wake, setWake] = useState(false);
-	const [idempotencyKey] = useState(() => crypto.randomUUID());
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
 	const rows = command.split("\n").reduce((total, line) => total + Math.max(1, Math.ceil(line.length / PREVIEW_COLUMNS)), 0);
@@ -148,7 +147,7 @@ function RunCommandDialog({ command, sourceId, start, onClose }: {
 		setBusy(true);
 		setError("");
 		try {
-			await start({ command, sourceId, ...(dangers ? { confirmDangerous: true } : {}), ...(wake ? { wake: true } : {}) }, idempotencyKey);
+			await start({ command, sourceId, ...(dangers ? { confirmDangerous: true } : {}), ...(wake ? { wake: true } : {}) }, id);
 			onClose();
 		} catch (caught) {
 			if (caught instanceof CloudCpError && caught.code === "COMMAND_NEEDS_CONFIRMATION" && !dangers) {
@@ -165,7 +164,7 @@ function RunCommandDialog({ command, sourceId, start, onClose }: {
 	return (
 		<ConfirmDialog
 			key={`${dangers ? "danger" : "first"}:${wake}`}
-			open
+			open={open}
 			onOpenChange={(open) => { if (!open) onClose(); }}
 			title={t(dangers ? "chat.commandRun.dangerTitle" : "chat.commandRun.title")}
 			description={t("chat.commandRun.description")}

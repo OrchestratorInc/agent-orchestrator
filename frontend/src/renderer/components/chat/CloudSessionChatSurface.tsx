@@ -4106,7 +4106,7 @@ export function CloudSessionChatSurface({
 			}))}
 		/>
 	) : undefined;
-	const commandRuns = useCommandRuns({
+	const { controls: commandRuns, dialogs: commandRunDialogs } = useCommandRuns({
 		orgId: cloud?.orgId,
 		sessionId: session.id,
 		enabled: offering.features.includes(COMMAND_RUNS_FEATURE),
@@ -4569,7 +4569,7 @@ export function CloudSessionChatSurface({
 			workspaceActiveTabKey={workspaceActiveTabKey}
 		/>
 		</HiddenWorkerReportsContext.Provider>
-		{commandRuns?.dialog}
+		{commandRunDialogs}
 		</CommandRunsContext.Provider>
 		</SubagentSourceContext.Provider>
 		</ForkSessionContext.Provider>
