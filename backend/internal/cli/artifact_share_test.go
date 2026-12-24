@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
@@ -26,6 +27,9 @@ type shareDaemonFake struct {
 	records  map[string]json.RawMessage
 	requests []cloudFakeRequest
 	uploaded map[string]bool
+
+	sessionGone    bool
+	forgetFailures int
 }
 
 func newShareDaemon(t *testing.T) *shareDaemonFake {
@@ -56,10 +60,33 @@ func (d *shareDaemonFake) serve(w http.ResponseWriter, r *http.Request) {
 			"uploads": uploads,
 		}}
 	}
+	if r.Header.Get("Authorization") != "" && strings.Contains(req.path, "share-links") {
+		pattern := "/api/v1/" + req.path
+		if strings.HasPrefix(req.path, "sessions/") {
+			pattern = "/api/v1/sessions/{sessionId}/share-links"
+		} else if r.Method == http.MethodDelete {
+			pattern = "/api/v1/share-links/{shareId}"
+		}
+		if _, ok := access.ActionForRoute(r.Method, pattern); !ok {
+			w.WriteHeader(http.StatusForbidden)
+			write(map[string]any{"code": "GRANT_REFUSED", "message": "the action catalog has no entry for " + pattern})
+			return
+		}
+	}
 	switch {
+	case r.Method == http.MethodGet && req.path == "sessions/w1/share-links":
+		records := map[string]json.RawMessage{}
+		for key, record := range d.records {
+			if strings.Contains(key, `"w1"`) {
+				records[key] = record
+			}
+		}
+		write(map[string]any{"records": records, "generation": 1})
 	case req.path == "access/check":
 		write(map[string]any{"action": "session.get", "level": "read", "allowed": true})
-	case r.Method == http.MethodGet && req.path == "sessions/w1":
+	case r.Method == http.MethodDelete && req.path == "sessions/w1":
+		write(map[string]any{"ok": true, "sessionId": "w1"})
+	case r.Method == http.MethodGet && req.path == "sessions/w1" && !d.sessionGone:
 		write(map[string]any{"session": map[string]any{"id": "w1", "projectId": "p1", "artifactFiles": []map[string]any{
 			{"id": "a1", "path": "proof/index.html", "name": "index.html", "kind": "html"},
 			{"id": "a2", "path": "proof/shot.png", "name": "shot.png", "kind": "file"},
@@ -74,6 +101,11 @@ func (d *shareDaemonFake) serve(w http.ResponseWriter, r *http.Request) {
 		d.records[req.body["key"].(string)] = record
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodDelete && strings.HasPrefix(req.path, "share-links/"):
+		if d.forgetFailures > 0 {
+			d.forgetFailures--
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		id := strings.TrimPrefix(req.path, "share-links/")
 		for key, raw := range d.records {
 			var record map[string]any
@@ -328,6 +360,20 @@ func TestArtifactShareStaysInItsOwnSession(t *testing.T) {
 	}
 	if _, _, err := executeCLI(t, (&fakeClock{}).deps(), "artifact", "unshare", "proof/index.html", "--dry-run"); !errors.As(err, &refused) {
 		t.Fatalf("a dry run allowed unsharing another account's link: %v", err)
+	}
+}
+
+func TestArtifactShareIgnoresALinkIDThatMatchesThePath(t *testing.T) {
+	f := newCloudFake(t)
+	cloud := serveShares(f)
+	daemon := newShareDaemon(t)
+	t.Setenv("AO_SESSION_ID", "w1")
+	const id = "proof/shot.png"
+	cloud.shares[id] = map[string]any{"id": id, "viewerUrl": "https://share.example/v/page", "access": "restricted"}
+	daemon.records[sessionartifacts.ArtifactRecordKey(f.url, "w1", "a1")] = json.RawMessage(`{"shareId":"` + id + `"}`)
+	_, _ = runShare(t, "artifact", "share", "proof/shot.png")
+	if cloud.start == nil || cloud.start["shareId"] != nil {
+		t.Fatalf("upload = %v, want a new link, not the page's", cloud.start)
 	}
 }
 
