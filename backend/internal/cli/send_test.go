@@ -679,7 +679,7 @@ func TestSendLeavesAnOutsideSlashCommandBare(t *testing.T) {
 	}
 }
 
-func TestHostFlagGoesToADaemonThatResolvesHosts(t *testing.T) {
+func TestHostFlagGoesToAHostedDaemon(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "")
 	clearCallerEnv(t)
 	cfg := setConfigEnv(t)
@@ -693,20 +693,20 @@ func TestHostFlagGoesToADaemonThatResolvesHosts(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	deps := Deps{ProcessAlive: func(int) bool { return true }}
-	for _, resolves := range []bool{true, false} {
+	for _, hosted := range []bool{true, false} {
 		hosts = nil
-		if err := runfile.Write(cfg.runFile, runfile.Info{PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), ResolvesHosts: resolves}); err != nil {
+		if err := runfile.Write(cfg.runFile, runfile.Info{PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), Hosted: hosted}); err != nil {
 			t.Fatal(err)
 		}
 		_, _, err := executeCLI(t, deps, "send", "--session", "demo-1", "--message", "hi", "--host", "build")
-		if resolves && (err != nil || len(hosts) != 1 || hosts[0] != "build") {
-			t.Fatalf("resolving daemon: err = %v, host headers = %q; want one send carrying build", err, hosts)
+		if hosted && (err != nil || len(hosts) != 1 || hosts[0] != "build") {
+			t.Fatalf("hosted daemon: err = %v, host headers = %q; want one send carrying build", err, hosts)
 		}
-		if !resolves && (err == nil || len(hosts) != 0) {
+		if !hosted && (err == nil || len(hosts) != 0) {
 			t.Fatalf("plain daemon: err = %v, host headers = %q; want the sign-in error and nothing sent to this daemon", err, hosts)
 		}
 	}
-	if err := runfile.Write(cfg.runFile, runfile.Info{PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), ResolvesHosts: true}); err != nil {
+	if err := runfile.Write(cfg.runFile, runfile.Info{PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), Hosted: true}); err != nil {
 		t.Fatal(err)
 	}
 	hosts = nil

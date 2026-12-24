@@ -15,7 +15,7 @@ import (
 // Header names the calling AO session on a CLI request to the daemon.
 const Header = "X-AO-Caller-Session"
 
-// HostHeader carries --host to a daemon whose run-file says it resolves hosts.
+// HostHeader carries --host to a daemon whose run-file says it is hosted.
 const HostHeader = "X-AO-Host"
 
 // ShellTerminalEnv marks a shell the user opened in a session's terminal tab.
