@@ -371,7 +371,7 @@ func (m *hostMover) heldByEarlierAttempt(ctx context.Context, cause error) error
 	if !found || !moved.Pending() || moved.TransferID != m.in.TransferID {
 		return nil
 	}
-	if moved.HostID != m.in.Destination.HostID {
+	if moved.HostID != m.in.Destination.HostID || moved.ProjectID != m.in.ProjectID {
 		return cause
 	}
 	return m.blockReceive(ctx, moved.TransferID)
