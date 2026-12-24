@@ -3780,20 +3780,18 @@ type TimelineRun =
  * and a failed turn's provider failure shows once, as its outcome.
  */
 function turnFlowItems(group: TimelineGroup): ConversationItem[] {
-	return group.items.filter((item) => inTurnFlow(group, item));
-}
-
-function inTurnFlow(group: TimelineGroup, item: ConversationItem): boolean {
 	const hasTerminalFailure = group.outcome?.state === "failed" && Boolean(group.outcome.error);
-	if (group.subagents?.stepIds.has(item.id)) return false;
-	if (item.id === group.liveProviderFailure?.id) return false;
-	if (hasTerminalFailure && item.kind === "activity" && item.activityKind === "error" && item.summary === group.outcome?.error) return false;
-	return !(
-		hasTerminalFailure &&
-		item.kind === "activity" &&
-		item.detail?.event === "provider.failure" &&
-		item.status === "failed"
-	);
+	return group.items.filter((item) => {
+		if (group.subagents?.stepIds.has(item.id)) return false;
+		if (item.id === group.liveProviderFailure?.id) return false;
+		if (hasTerminalFailure && item.kind === "activity" && item.activityKind === "error" && item.summary === group.outcome?.error) return false;
+		return !(
+			hasTerminalFailure &&
+			item.kind === "activity" &&
+			item.detail?.event === "provider.failure" &&
+			item.status === "failed"
+		);
+	});
 }
 
 /**
@@ -6279,7 +6277,6 @@ export function Timeline({
 		[minimapEnabled, scrollMarkers, currentMarker, hoveredMarker],
 	);
 	const firstNewMessageId = useFirstNewMessageId(bubbleReplies, snapshot.sessionId, snapshot.latestSequence, timelineItems);
-	const hideSubagentLaunches = useContext(HideSubagentLaunches);
 	const timelineStartTime = useContext(TimelineStartTime);
 	// The time over timelineStart counts only while timelineStart shows (showTimelineStart, below).
 	const stampedSince = timelineStart && (!hasOlder || timelineStartWithOlder) ? timelineStartTime : undefined;
@@ -6294,8 +6291,8 @@ export function Timeline({
 		[groups, botEraLook, tailBot],
 	);
 	const rowGapsAbove = useMemo(
-		() => (paddedRows ? groups.map((group, index) => bubbleRowGapAbove(groups[index - 1], group, Boolean(botEraGroups[index - 1]), Boolean(botEraGroups[index]), timeStamped, firstNewMessageId, hideSubagentLaunches)) : undefined),
-		[paddedRows, groups, botEraGroups, timeStamped, firstNewMessageId, hideSubagentLaunches],
+		() => (paddedRows ? groups.map((group, index) => bubbleRowGapAbove(groups[index - 1], group, Boolean(botEraGroups[index - 1]), Boolean(botEraGroups[index]), timeStamped, firstNewMessageId)) : undefined),
+		[paddedRows, groups, botEraGroups, timeStamped, firstNewMessageId],
 	);
 	const renderedGroups = virtualized
 		? virtualRows.map((row) => ({ group: groups[row.index]!, row, index: row.index }))
@@ -7775,6 +7772,7 @@ export function Timeline({
 										transform: `translateY(${row.start - virtualScrollMargin}px)`,
 									} as const : !group.live ? { contain: "layout style" } as const : undefined),
 									paddingTop: rowGapsAbove?.[index].gap,
+									...(rowGapsAbove && index > 0 ? { "--bubble-row-gap": `${rowGapsAbove[index].gap}px` } as CSSProperties : undefined),
 								}}
 								// A message straight under one from the same side: the corners where they meet tighten (styles.css).
 								data-bubble-joined={rowGapsAbove?.[index].joined === "user" ? "" : undefined}
@@ -9619,25 +9617,19 @@ function stampable(item: ConversationItem): boolean {
 
 /**
  * The space above a turn in a bubbles chat, and which side's bubbles join the turn above:
- * one side's run reads as one group, unless a time stamp (a quiet spell, a new day) opens the turn.
- * A turn that opens on the "New messages" line sits 12px under the one above, the line's own gap below it.
+ * one side's run reads as one group, unless a time stamp (a quiet spell, a new day) or the
+ * "New messages" line opens the turn.
  */
-function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGroup, aboveBubbles: boolean, bubbles: boolean, timeStamped: ReadonlySet<string>, firstNewMessageId: string | undefined, hideSubagents: boolean): { gap: number; joined?: "user" | "bot" } {
+function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGroup, aboveBubbles: boolean, bubbles: boolean, timeStamped: ReadonlySet<string>, firstNewMessageId: string | undefined): { gap: number; joined?: "user" | "bot" } {
 	if (!above) return { gap: 0 };
-	const firstMessage = group.items.find(stampable);
-	const opensOnFirstNew = bubbles && firstNewMessageId !== undefined && group.items.find((item) => {
-		if (!inTurnFlow(group, item)) return false;
-		if (item.kind === "message") return drawnAsMessage(item);
-		return Boolean(bubbleSide(item)) || drawnAsMessage(item) || isNoticeItem(item, true) || (!hideSubagents && isSubagentLaunch(item));
-	})?.id === firstNewMessageId;
-	if (opensOnFirstNew) return { gap: 12 };
 	if (!aboveBubbles || !bubbles) return { gap: CHAT_TURN_GAP };
 	const last = endsOnOutcome(above) ? "bot" : above.items.map(bubbleSide).findLast(Boolean);
 	const first = group.items.map(bubbleSide).find(Boolean) ?? (group.live ? "bot" : undefined);
+	const firstMessage = group.items.find(stampable);
 	if (!last || !first || (firstMessage && timeStamped.has(firstMessage.id))) return { gap: CHAT_TURN_GAP };
 	if (first === "user" && last === "user") return { gap: 4, joined: "user" };
 	if (groupHasHumanPrompt(group)) return { gap: CHAT_TURN_GAP };
-	if (first === last) return { gap: 4, joined: "bot" };
+	if (first === last) return firstMessage && firstMessage.id === firstNewMessageId ? { gap: 4 } : { gap: 4, joined: "bot" };
 	return { gap: 12 };
 }
 
