@@ -121,6 +121,11 @@ var reviewerRTKReadCommand = regexp.MustCompile(`^rtk (?:` +
 // These write a file, run a helper, read outside the checkout, or never return.
 var reviewerReadBannedFlags = []string{"--output", "--ext-diff", "--textconv", "--no-index", "--watch", "--web"}
 
+// gh runs --jq with the process environment, so env and $ENV print its secrets.
+var reviewerJQEnvironment = regexp.MustCompile(`(?i)(?:\b|-[a-z]*q)env\b`)
+
+var reviewerPathOutside = regexp.MustCompile(`^(?:/|~|[A-Za-z]:)`)
+
 // ReviewerReadCommandAllowed reports whether command is an RTK-rewritten read-only git or gh command.
 func ReviewerReadCommandAllowed(command string) bool {
 	command = strings.TrimSpace(command)
@@ -129,18 +134,23 @@ func ReviewerReadCommandAllowed(command string) bool {
 	}
 	words := strings.Fields(command)
 	if words[1] == "gh" && words[2] == "api" {
-		return !escapesDirectory(words[3]) && !strings.Contains(strings.ToLower(words[3]), "%2e")
+		return !escapesDirectory(words[3]) && !strings.Contains(strings.ToLower(words[3]), "%2e") &&
+			!reviewerJQEnvironment.MatchString(strings.Join(words[4:], " "))
+	}
+	if words[1] == "gh" && reviewerJQEnvironment.MatchString(strings.Join(words[3:], " ")) {
+		return false
 	}
 	for _, word := range words[3:] {
 		if !strings.HasPrefix(word, "-") {
 			// git diff compares files outside the checkout even without --no-index.
-			if words[1] == "git" && (strings.HasPrefix(word, "/") || strings.HasPrefix(word, "~") || escapesDirectory(word)) {
+			if words[1] == "git" && (reviewerPathOutside.MatchString(word) || escapesDirectory(word)) {
 				return false
 			}
 			continue
 		}
 		if !strings.HasPrefix(word, "--") {
-			if strings.HasPrefix(word, "-o") || words[1] == "gh" && strings.Contains(word, "w") {
+			// git -O reads an order file from any path.
+			if strings.HasPrefix(word, "-o") || words[1] == "git" && strings.Contains(word, "O") || words[1] == "gh" && strings.Contains(word, "w") {
 				return false
 			}
 			continue
