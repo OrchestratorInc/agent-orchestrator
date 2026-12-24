@@ -1192,6 +1192,8 @@ const EditorBridge = forwardRef<
 	const [editor] = useLexicalComposerContext();
 	const imagesRemovedRef = useRef(onImagesRemoved);
 	imagesRemovedRef.current = onImagesRemoved;
+	/** The dictated letters, after an empty anchor node. */
+	const dictation = useRef<{ anchor: NodeKey; keys: NodeKey[]; text: string; lost?: boolean; removedImages?: string[]; original: ReturnType<typeof editor.getEditorState> } | null>(null);
 	useEffect(() => editor.registerMutationListener(ComposerTokenNode, (mutations, { updateTags, prevEditorState }) => {
 		if (!imagesRemovedRef.current || updateTags.has(PROGRAMMATIC_TEXT_UPDATE_TAG) || updateTags.has(KEEP_ATTACHMENTS_TAG)) return;
 		const destroyed = prevEditorState.read(() => [...mutations].flatMap(([key, mutation]) => {
@@ -1201,10 +1203,11 @@ const EditorBridge = forwardRef<
 		if (destroyed.length === 0) return;
 		const kept = editor.getEditorState().read($imageChipPaths);
 		const removed = destroyed.filter((path) => !kept.has(path));
-		if (removed.length > 0) imagesRemovedRef.current(removed);
+		if (removed.length === 0) return;
+		const run = dictation.current;
+		if (run) run.removedImages = [...(run.removedImages ?? []), ...removed];
+		else imagesRemovedRef.current(removed);
 	}, { skipInitialization: true }), [editor]);
-	/** The dictated letters, after an empty anchor node. */
-	const dictation = useRef<{ anchor: NodeKey; keys: NodeKey[]; text: string; lost?: boolean; original: ReturnType<typeof editor.getEditorState> } | null>(null);
 	/** TextNodes holding a web URL that stayed plain text only because the caret was inside it. */
 	const pendingLinkNodes = useRef(new Set<NodeKey>());
 	const trackCaretRef = useRef(Boolean(trackCaret));
@@ -1652,6 +1655,11 @@ const EditorBridge = forwardRef<
 					}
 					for (const node of [anchor, ...letters]) if (node?.isAttached()) node.remove();
 				}, { discrete: true, tag: HISTORY_MERGE_TAG });
+				if (run.removedImages) {
+					const kept = editor.getEditorState().read($imageChipPaths);
+					const gone = run.removedImages.filter((path) => !kept.has(path));
+					if (gone.length > 0) imagesRemovedRef.current?.(gone);
+				}
 				editor.setEditable(editable);
 				flushPendingRef.current();
 			},

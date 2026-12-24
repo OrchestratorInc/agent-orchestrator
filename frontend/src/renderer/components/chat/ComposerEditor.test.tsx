@@ -246,6 +246,31 @@ describe("image chip removal", () => {
 		expect(onImagesRemoved).toHaveBeenCalledExactlyOnceWith([path]);
 	});
 
+	it("holds a chip that dictation replaced until the transcript is kept", () => {
+		for (const keep of [false, true]) {
+			const onImagesRemoved = vi.fn();
+			const { ref, field, view } = renderEditor([{ path, name: "shot.png" }], onImagesRemoved);
+			act(() => ref.current?.setText(`see ${path} here`));
+			const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor;
+			act(() => {
+				editor?.update(() => {
+					const paragraph = $getRoot().getFirstChild();
+					if (!$isElementNode(paragraph)) throw new Error("Expected a paragraph");
+					paragraph.select(0, paragraph.getChildrenSize());
+				}, { discrete: true });
+			});
+			act(() => ref.current?.dictate("spoken"));
+			expect(onImagesRemoved).not.toHaveBeenCalled();
+			act(() => ref.current?.endDictation(keep));
+			if (keep) expect(onImagesRemoved).toHaveBeenCalledExactlyOnceWith([path]);
+			else {
+				expect(onImagesRemoved).not.toHaveBeenCalled();
+				expect(field.querySelector('[data-composer-token="image"]')).not.toBeNull();
+			}
+			view.unmount();
+		}
+	});
+
 	it("leaves the attachment alone when the composer itself replaces, clears or prunes the text", () => {
 		const onImagesRemoved = vi.fn();
 		const { ref } = renderEditor([{ path, name: "shot.png" }], onImagesRemoved);
