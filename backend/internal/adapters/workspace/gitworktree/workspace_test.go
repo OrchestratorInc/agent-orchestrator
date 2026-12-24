@@ -999,7 +999,7 @@ func TestStashUncommittedClassifiesNotGitRepositoryAsStale(t *testing.T) {
 		switch {
 		case strings.Contains(joined, "worktree list --porcelain"):
 			return []byte("worktree " + path + "\nbranch refs/heads/feature/one\n"), nil
-		case strings.Contains(joined, "status --porcelain"):
+		case strings.Contains(joined, "rev-parse --absolute-git-dir"):
 			return nil, commandError{args: append([]string{binary}, args...), output: "fatal: not a git repository", err: errors.New("exit status 128")}
 		default:
 			return nil, nil

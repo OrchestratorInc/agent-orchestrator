@@ -2764,6 +2764,14 @@ textarea,
 	border-bottom-left-radius: var(--tree-elbow);
 }
 
+/* Left sidebar v2: an orchestrator's workers hang off the same rail, its spine
+   under the 32px mascot (10px inset plus half) and its last worker's centre
+   18px above the list's bottom (2px padding plus half the 32px row). */
+.sidebar-tree[data-orchestrator-workers] {
+	--tree-x: calc(var(--spacing) * 6.5);
+	--tree-tail: calc(var(--spacing) * 4.5);
+}
+
 /* The same tree rail for nested lists in the chat (Interface v2): the calls in
    an open tool-call group, related-call subgroups, a subagent's steps and the
    background updates list. Rows there open in place, so the rail cannot be
@@ -3755,6 +3763,18 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	[data-slot="sidebar"] .sidebar-tree:not([data-tree-more]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child [data-session-open]::after,
 	[data-slot="sidebar"] .sidebar-tree-item[data-tree-more] button.group\/nav-row::after {
 		bottom: -4px;
+	}
+
+	/* Workers sit 2px apart with 2px around their list, so they keep the flat
+	   list's 1px reach instead of the project tree's. */
+	[data-slot="sidebar"] .sidebar-tree[data-orchestrator-workers] .sidebar-tree-item {
+		--nav-row-reach: 1px;
+	}
+
+	[data-slot="sidebar"] .sidebar-tree[data-orchestrator-workers] [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:is(:first-child, :last-child) [data-session-row]::before,
+	[data-slot="sidebar"] .sidebar-tree[data-orchestrator-workers] [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:is(:first-child, :last-child) [data-session-open]::after {
+		top: calc(-1 * var(--nav-row-reach));
+		bottom: calc(-1 * var(--nav-row-reach));
 	}
 
 	[data-slot="sidebar"] li.group\/menu-item:hover > button.group\/nav-row > [data-nav-row-highlight-idle] {
@@ -5197,9 +5217,8 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 /* A bubble arriving in a bubbles chat fades in and scales from 0.96 where it
    will sit, from the corner nearest its sender: the bot's top left, the
-   user's top right. It does not rise: the view's own glide to the end (shared
-   with every chat) brings it into sight, and a rise on top of that read as two
-   motions at once. */
+   user's top right. It does not rise: the view jumps to the end as it lands,
+   so the scale alone says it arrived. */
 @keyframes chat-bubble-in {
 	from {
 		opacity: 0;
@@ -9202,7 +9221,7 @@ html[data-new-desktop-ui] .sidebar-rail-clip :is([data-sidebar-topnav], [data-si
 /* The first nav row (Search) starts on the centre panel's top line: the
  * sidebar starts just under the 50px band, whose last pixel is the panel's
  * top edge, so the header drops its padding and rises that 1px. */
-html[data-new-desktop-ui][data-ao-platform="darwin"] .app-shell-root [data-slot="sidebar"] [data-slot="sidebar-header"] {
+html[data-new-desktop-ui][data-ao-platform="darwin"] .app-shell-root [data-slot="sidebar"] [data-topbar-offset] [data-slot="sidebar-header"] {
 	margin-top: -1px;
 	padding-top: 0;
 }
