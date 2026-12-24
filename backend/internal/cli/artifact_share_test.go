@@ -9,11 +9,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
@@ -476,5 +479,52 @@ func TestArtifactShareOnCloud(t *testing.T) {
 	var refusal exitError
 	if !errors.As(err, &refusal) || refusal.code != exitRefused || !strings.Contains(err.Error(), "artifact_share_user_shared") {
 		t.Fatalf("share of a public Cloud link this machine has no record of: %v", err)
+	}
+}
+
+func TestArtifactShareOnAHostedDaemonNeedsNoLogin(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "w1")
+	var mu sync.Mutex
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls = append(calls, r.Method+" "+r.URL.RequestURI())
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method + " " + r.URL.Path {
+		case "POST /api/v1/sessions/w1/artifact-shares":
+			_, _ = w.Write([]byte(`{"session":"w1","path":"proof/index.html","url":"https://share.example/v/abc","shareId":"s1","access":"restricted"}`))
+		case "GET /api/v1/sessions/w1/artifact-shares":
+			_, _ = w.Write([]byte(`{"shares":[{"path":"proof/index.html","url":"https://share.example/v/abc","shareId":"s1","access":"restricted","invited":[]}]}`))
+		case "DELETE /api/v1/sessions/w1/artifact-shares":
+			_, _ = w.Write([]byte(`{"path":"proof/index.html","shareId":"s1","url":"https://share.example/v/abc"}`))
+		default:
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	if err := runfile.Write(cfg.runFile, runfile.Info{PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), Hosted: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"artifact", "share", "proof/index.html"}, "Published proof/index.html: https://share.example/v/abc"},
+		{[]string{"artifact", "shares"}, "proof/index.html  https://share.example/v/abc  restricted"},
+		{[]string{"artifact", "unshare", "proof/index.html"}, "Unpublished proof/index.html; https://share.example/v/abc no longer opens."},
+	} {
+		if out, err := runShare(t, tc.args...); err != nil || !strings.Contains(out, tc.want) {
+			t.Fatalf("%v: %q (%v), want %q", tc.args, out, err, tc.want)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, want := range []string{"POST /api/v1/sessions/w1/artifact-shares", "GET /api/v1/sessions/w1/artifact-shares", "DELETE /api/v1/sessions/w1/artifact-shares?path=proof%2Findex.html"} {
+		if !slices.Contains(calls, want) {
+			t.Fatalf("calls = %q, want %s", calls, want)
+		}
 	}
 }
