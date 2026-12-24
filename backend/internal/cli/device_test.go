@@ -558,6 +558,15 @@ func TestDeviceInstall_WithoutAPathNeedsAnExpoApp(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "app's folder") || strings.Contains(capture.path, "install") {
 		t.Fatalf("err = %v after %s", err, capture.path)
 	}
+	fresh := t.TempDir()
+	if err := os.WriteFile(filepath.Join(fresh, "package.json"), []byte(`{"dependencies":{"expo":"58"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(fresh)
+	_, _, err = executeCLI(t, fingerprintDeps(&ran, nil), "device", "install")
+	if err == nil || !strings.Contains(err.Error(), "Install the project's dependencies") || strings.Contains(capture.path, "install") {
+		t.Fatalf("before the dependencies are installed: err = %v after %s", err, capture.path)
+	}
 	t.Chdir(expoApp(t))
 	_, _, err = executeCLI(t, fingerprintDeps(&ran, errors.New("exit status 1")), "device", "install")
 	if err == nil || strings.Contains(capture.path, "install") {

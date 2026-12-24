@@ -18,6 +18,8 @@ const fingerprintTimeout = time.Minute
 
 var errNoExpoApp = errors.New("there is no Expo app here. Run this in the app's folder, or name the build: ao device install <path>")
 
+var errNoFingerprintTool = errors.New("the project's @expo/fingerprint is missing. Install the project's dependencies, then run this again")
+
 type deviceBuildDTO struct {
 	Reused    bool       `json:"reused"`
 	SavedAt   *time.Time `json:"savedAt,omitempty"`
@@ -43,6 +45,9 @@ func (c *commandContext) nativeCode(ctx context.Context, platform string, dirs .
 	}
 	if app == "" {
 		return "", "", errNoExpoApp
+	}
+	if tool == "" {
+		return "", "", errNoFingerprintTool
 	}
 	ctx, cancel := context.WithTimeout(ctx, fingerprintTimeout)
 	defer cancel()
@@ -88,7 +93,8 @@ func readFingerprint(out string) string {
 var xcodeBuildPattern = regexp.MustCompile(`Build version ([0-9A-Za-z.]+)`)
 
 // findExpoApp returns the nearest folder at or above dir that is an Expo app,
-// and its fingerprint tool, which a monorepo keeps further up.
+// and its fingerprint tool, which a monorepo keeps further up. The tool is
+// empty until the project's dependencies are installed.
 func findExpoApp(dir string) (app, tool string) {
 	for ; ; dir = filepath.Dir(dir) {
 		var pkg struct {
@@ -116,7 +122,7 @@ func findExpoApp(dir string) (app, tool string) {
 			}
 		}
 		if filepath.Dir(at) == at {
-			return "", ""
+			return dir, ""
 		}
 	}
 }

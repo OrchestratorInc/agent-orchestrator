@@ -285,6 +285,24 @@ func TestABuildThatIsNotSafeToShareStillInstalls(t *testing.T) {
 	}
 }
 
+func TestARefusedBuildIsNotSavedLater(t *testing.T) {
+	for name, refused := range map[string]InstallRequest{
+		"native code changed": {Fingerprint: printB, Toolchain: "27C47"},
+		"private":             {Private: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			lab := newBuildLab(t, ports.DevicePlatformIOS)
+			lab.session("s-1", "app", ports.DevicePlatformIOS)
+			lab.wantNone("s-1", printA)
+			lab.now = lab.now.Add(time.Minute)
+			refused.Path = lab.app("s-1", "App.app", "one")
+			lab.wantInstalledOnly(refused)
+			lab.wantInstalledOnly(InstallRequest{Path: refused.Path, Fingerprint: printA, Toolchain: "27C47"})
+			lab.share("s-1", printA, "two")
+		})
+	}
+}
+
 func (lab *buildLab) wantInstalledOnly(req InstallRequest) {
 	lab.t.Helper()
 	out, err := lab.svc.Install(context.Background(), "s-1", "", req)
