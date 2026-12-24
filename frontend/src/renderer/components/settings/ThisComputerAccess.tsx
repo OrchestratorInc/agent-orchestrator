@@ -35,7 +35,12 @@ async function disableRemoteAccess() {
 
 /** Puts remote access back the way it was before a turn-on that did not link this computer. */
 async function restoreRemoteAccess(before: MobileStatus) {
-	if (before.viewOnly) await setViewOnly(true);
+	if (before.viewOnly) {
+		await setViewOnly(true).catch(async (cause: unknown) => {
+			await disableRemoteAccess();
+			throw cause;
+		});
+	}
 	if (!before.enabled) await disableRemoteAccess();
 	// Remote access that was already on stays on. A LAN-only bridge loses the
 	// tunnel again but keeps its password, so a paired phone stays paired.
