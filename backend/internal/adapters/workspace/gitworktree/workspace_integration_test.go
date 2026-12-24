@@ -799,16 +799,16 @@ func TestWorkspaceIntegrationWorktreeDirtyDetectsNestedWriteAfterRename(t *testi
 	if len(submodules) != 2 {
 		t.Fatalf("discovered %d submodules, want 2 (sm and sm/nested)", len(submodules))
 	}
-	if dirty, conclusive := ws.worktreeDirty(ctx, discarded, submodules); dirty || !conclusive {
-		t.Fatalf("clean moved worktree = dirty %v, conclusive %v; want clean, conclusive", dirty, conclusive)
+	if reason, dirty, conclusive := ws.worktreeDirty(ctx, discarded, submodules); reason != "" || dirty || !conclusive {
+		t.Fatalf("clean moved worktree = reason %q, dirty %v, conclusive %v; want clean, conclusive", reason, dirty, conclusive)
 	}
 
 	wip := filepath.Join(discarded, "sm", "nested", "WIP.txt")
 	if err := os.WriteFile(wip, []byte("late write\n"), 0o600); err != nil {
 		t.Fatalf("write nested wip: %v", err)
 	}
-	if dirty, conclusive := ws.worktreeDirty(ctx, discarded, submodules); !dirty || !conclusive {
-		t.Fatalf("nested write = dirty %v, conclusive %v; want dirty, conclusive", dirty, conclusive)
+	if reason, dirty, conclusive := ws.worktreeDirty(ctx, discarded, submodules); !dirty || !conclusive || !strings.Contains(reason, `submodule "sm/nested"`) {
+		t.Fatalf("nested write = reason %q, dirty %v, conclusive %v; want dirty nested submodule, conclusive", reason, dirty, conclusive)
 	}
 	if err := os.Remove(wip); err != nil {
 		t.Fatalf("remove nested wip: %v", err)
@@ -904,6 +904,9 @@ func TestWorkspaceIntegrationDestroyRefusesUnpushedSubmoduleCommitAndStash(t *te
 	if !errors.Is(err, ports.ErrWorkspaceDirty) {
 		t.Fatalf("destroy unpushed submodule commit = %v, want ports.ErrWorkspaceDirty", err)
 	}
+	if !strings.Contains(err.Error(), `submodule "sm" has unpushed commits`) {
+		t.Fatalf("destroy unpushed submodule error = %q, want submodule name and unpushed commits reason", err.Error())
+	}
 	if _, statErr := os.Stat(unpushedFile); statErr != nil {
 		t.Fatalf("unpushed submodule commit work was lost: %v", statErr)
 	}
@@ -917,8 +920,13 @@ func TestWorkspaceIntegrationDestroyRefusesUnpushedSubmoduleCommitAndStash(t *te
 	if !errors.Is(err, ports.ErrWorkspaceDirty) {
 		t.Fatalf("destroy reflog-only submodule commit = %v, want ports.ErrWorkspaceDirty", err)
 	}
+	if !strings.Contains(err.Error(), `submodule "sm" has unpushed commits`) {
+		t.Fatalf("destroy reflog-only submodule error = %q, want submodule name and unpushed commits reason", err.Error())
+	}
 
-	// 3. Leave a stash inside the submodule.
+	// 3. Leave a stash inside the submodule (after expiring reflogs so the
+	// stash check itself triggers the refusal).
+	runGit(t, git, smDir, "reflog", "expire", "--expire=now", "--all")
 	if err := os.WriteFile(filepath.Join(smDir, "stashed.txt"), []byte("stash me\n"), 0o600); err != nil {
 		t.Fatalf("write stashed file: %v", err)
 	}
@@ -928,12 +936,55 @@ func TestWorkspaceIntegrationDestroyRefusesUnpushedSubmoduleCommitAndStash(t *te
 	if !errors.Is(err, ports.ErrWorkspaceDirty) {
 		t.Fatalf("destroy submodule with stash = %v, want ports.ErrWorkspaceDirty", err)
 	}
+	if !strings.Contains(err.Error(), `submodule "sm" has stashed changes`) {
+		t.Fatalf("destroy submodule stash error = %q, want submodule name and stashed changes reason", err.Error())
+	}
 	stashOut, stashErr := exec.Command(git, "-C", smDir, "stash", "list").Output()
 	if stashErr != nil {
 		t.Fatalf("stash list: %v", stashErr)
 	}
 	if !strings.Contains(string(stashOut), "submodule wip") {
 		t.Fatalf("submodule stash was lost: %q", string(stashOut))
+	}
+}
+
+func TestWorkspaceIntegrationDestroySubmoduleWithOffBranchUpstreamTag(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo, _, _ := setupOriginCloneWithSubmodule(t, git, tmp)
+
+	// Tag a commit on a side branch in the submodule upstream, then delete the
+	// branch so the fetched tag is not reachable from any remote-tracking branch.
+	sub := filepath.Join(tmp, "sub")
+	runGit(t, git, sub, "checkout", "-b", "release-side")
+	if err := os.WriteFile(filepath.Join(sub, "RELEASE.md"), []byte("release\n"), 0o600); err != nil {
+		t.Fatalf("write release file: %v", err)
+	}
+	runGit(t, git, sub, "add", "RELEASE.md")
+	runGit(t, git, sub, "commit", "-m", "off-branch release commit")
+	runGit(t, git, sub, "tag", "v1.0.0-off-branch")
+	runGit(t, git, sub, "checkout", "-")
+	runGit(t, git, sub, "branch", "-D", "release-side")
+
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	ctx := context.Background()
+	info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess-off-branch-tag", Branch: "feature/off-branch-tag"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	runGit(t, git, info.Path, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+
+	if err := ws.Destroy(ctx, info); err != nil {
+		t.Fatalf("destroy clean worktree with off-branch upstream submodule tag = %v, want nil", err)
+	}
+	if _, err := os.Stat(info.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("worktree still exists after destroy: %v", err)
+	}
+	if list := gitOutput(t, git, repo, "worktree", "list", "--porcelain"); strings.Contains(list, info.Path) {
+		t.Fatalf("worktree still registered after destroy:\n%s", list)
 	}
 }
 

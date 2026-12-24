@@ -1322,15 +1322,16 @@ func TestSubmodulesDirtyDetectsContentAndCommitChanges(t *testing.T) {
 		head           string
 		indexed        string
 		headErr        bool
+		wantReason     string
 		wantDirty      bool
 		wantConclusive bool
 	}{
 		{name: "clean", head: "abc", indexed: "160000 abc 0\tsm\n", wantConclusive: true},
-		{name: "content", status: " M f\n", head: "abc", indexed: "160000 abc 0\tsm\n", wantDirty: true, wantConclusive: true},
-		{name: "unpushed", unpushed: "deadbeef\n", head: "abc", indexed: "160000 abc 0\tsm\n", wantDirty: true, wantConclusive: true},
-		{name: "stash", stash: "deadbeef commit\trefs/stash\n", head: "abc", indexed: "160000 abc 0\tsm\n", wantDirty: true, wantConclusive: true},
-		{name: "commit", head: "def", indexed: "160000 abc 0\tsm\n", wantDirty: true, wantConclusive: true},
-		{name: "unmerged", head: "abc", indexed: "160000 abc 1\tsm\n160000 def 2\tsm\n", wantDirty: true, wantConclusive: true},
+		{name: "content", status: " M f\n", head: "abc", indexed: "160000 abc 0\tsm\n", wantReason: `submodule "sm" has uncommitted changes`, wantDirty: true, wantConclusive: true},
+		{name: "unpushed", unpushed: "deadbeef\n", head: "abc", indexed: "160000 abc 0\tsm\n", wantReason: `submodule "sm" has unpushed commits`, wantDirty: true, wantConclusive: true},
+		{name: "stash", stash: "deadbeef commit\trefs/stash\n", head: "abc", indexed: "160000 abc 0\tsm\n", wantReason: `submodule "sm" has stashed changes`, wantDirty: true, wantConclusive: true},
+		{name: "commit", head: "def", indexed: "160000 abc 0\tsm\n", wantReason: `submodule "sm" HEAD differs from superproject index`, wantDirty: true, wantConclusive: true},
+		{name: "unmerged", head: "abc", indexed: "160000 abc 1\tsm\n160000 def 2\tsm\n", wantReason: `submodule "sm" has unmerged changes`, wantDirty: true, wantConclusive: true},
 		{name: "probe error", head: "abc", indexed: "160000 abc 0\tsm\n", headErr: true},
 	}
 	for _, tt := range tests {
@@ -1343,7 +1344,7 @@ func TestSubmodulesDirtyDetectsContentAndCommitChanges(t *testing.T) {
 					switch {
 					case strings.Contains(joined, "status --porcelain"):
 						return []byte(tt.status), nil
-					case strings.Contains(joined, "rev-list --all --reflog --not --remotes"):
+					case strings.Contains(joined, "rev-list --branches HEAD --reflog --not --remotes"):
 						return []byte(tt.unpushed), nil
 					case strings.Contains(joined, "for-each-ref refs/stash"):
 						return []byte(tt.stash), nil
@@ -1360,9 +1361,9 @@ func TestSubmodulesDirtyDetectsContentAndCommitChanges(t *testing.T) {
 					}
 				},
 			}
-			dirty, conclusive := ws.submodulesDirty(context.Background(), "/moved", []submoduleCheckout{{displayPath: "sm", path: "sm", gitdir: gitdir}})
-			if dirty != tt.wantDirty || conclusive != tt.wantConclusive {
-				t.Fatalf("submodulesDirty = dirty %v, conclusive %v; want %v, %v", dirty, conclusive, tt.wantDirty, tt.wantConclusive)
+			reason, dirty, conclusive := ws.submodulesDirty(context.Background(), "/moved", []submoduleCheckout{{displayPath: "sm", path: "sm", gitdir: gitdir}})
+			if reason != tt.wantReason || dirty != tt.wantDirty || conclusive != tt.wantConclusive {
+				t.Fatalf("submodulesDirty = reason %q, dirty %v, conclusive %v; want %q, %v, %v", reason, dirty, conclusive, tt.wantReason, tt.wantDirty, tt.wantConclusive)
 			}
 			if len(lsArgs) > 0 {
 				if got := lsArgs[len(lsArgs)-1]; got != ":(literal)sm" {
@@ -1394,12 +1395,12 @@ func TestSubmodulesDirtyUsesNestedParentIndex(t *testing.T) {
 			}
 		},
 	}
-	dirty, conclusive := ws.submodulesDirty(context.Background(), "/moved", []submoduleCheckout{
+	reason, dirty, conclusive := ws.submodulesDirty(context.Background(), "/moved", []submoduleCheckout{
 		{displayPath: "sm", path: "sm", gitdir: parentGitdir},
 		{displayPath: "sm/nested", parent: "sm", path: "nested", gitdir: nestedGitdir},
 	})
-	if dirty || !conclusive {
-		t.Fatalf("submodulesDirty = dirty %v, conclusive %v; want clean, conclusive", dirty, conclusive)
+	if reason != "" || dirty || !conclusive {
+		t.Fatalf("submodulesDirty = reason %q, dirty %v, conclusive %v; want clean, conclusive", reason, dirty, conclusive)
 	}
 	if !strings.Contains(strings.Join(lsArgs, " "), "--git-dir "+parentGitdir) {
 		t.Fatalf("ls-files args = %#v, want parent gitdir %s", lsArgs, parentGitdir)
