@@ -40,6 +40,37 @@ describe("an agent's request to sign in to a tool", () => {
 		await waitFor(() => expect(screen.queryByTestId("tool-sign-in-request")).not.toBeInTheDocument());
 	});
 
+	it("never saves a personal token for the project when the person's own stops applying", async () => {
+		const client = new QueryClient();
+		const at = (version: string) => <QueryClientProvider client={client}><ToolSignInRequests orgId="org" projectId="project" sessionId="s" version={version} /></QueryClientProvider>;
+		asks(request({ canShareWithProject: true }));
+		cloud.createToolConnection.mockResolvedValue({});
+		const view = render(at("1"));
+		fireEvent.click(await screen.findByRole("button", { name: "Sign in" }));
+		const token = await screen.findByLabelText("Token");
+		fireEvent.change(token, { target: { value: "vcp_mine" } });
+		asks(request({ canSignIn: false, canShareWithProject: true }));
+		view.rerender(at("2"));
+		expect(await screen.findByText(/“Only sessions I start” is no longer available here/)).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Sign in" })).toBeDisabled();
+		fireEvent.submit(token.closest("form")!);
+		expect(cloud.createToolConnection).not.toHaveBeenCalled();
+
+		asks(request({ canSignIn: false }));
+		view.rerender(at("3"));
+		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Your own sign-in is not used in this session."));
+		fireEvent.submit(token.closest("form")!);
+		expect(cloud.createToolConnection).not.toHaveBeenCalled();
+
+		asks(request({ canSignIn: false, canShareWithProject: true }));
+		view.rerender(at("4"));
+		await screen.findByText(/no longer available here/);
+		fireEvent.keyDown(screen.getByRole("button", { name: /Who uses it/ }), { key: "Enter" });
+		fireEvent.click(await screen.findByRole("menuitem", { name: "Every session in this project" }));
+		fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+		await waitFor(() => expect(cloud.createToolConnection).toHaveBeenCalledWith("org", { projectId: "project" }, { tool: "vercel", token: "vcp_mine" }));
+	});
+
 	it("shows AWS's code from the control plane and waits there until it is connected", async () => {
 		asks(request({ tool: "aws" }));
 		const pending = {

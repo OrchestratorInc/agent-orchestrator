@@ -6678,6 +6678,7 @@
 	"toolSignIn.audience": "Кто использует",
 	"toolSignIn.audiences.personal": "Только сессии, которые запускаю я",
 	"toolSignIn.audiences.project": "Все сессии этого проекта",
+	"toolSignIn.audienceGone": "Вариант «{{audience}}» здесь больше недоступен, поэтому ничего не сохранено. Выберите другой вариант выше или отмените вход.",
 	"toolSignIn.token": "Токен",
 	"toolSignIn.stripeHint": "Только ключи тестового режима.",
 	"toolSignIn.openTokens": "Создать токен в {{tool}}",

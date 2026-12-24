@@ -6351,6 +6351,7 @@
 	"toolSignIn.audience": "使用する人",
 	"toolSignIn.audiences.personal": "自分が開始したセッションのみ",
 	"toolSignIn.audiences.project": "このプロジェクトのすべてのセッション",
+	"toolSignIn.audienceGone": "「{{audience}}」はここでは使用できなくなったため、何も保存されていません。上で別のオプションを選ぶか、キャンセルしてください。",
 	"toolSignIn.token": "トークン",
 	"toolSignIn.stripeHint": "テストモードのキーのみ使用できます。",
 	"toolSignIn.openTokens": "{{tool}} でトークンを作成",

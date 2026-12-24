@@ -6333,6 +6333,7 @@
 	"toolSignIn.audience": "使用者",
 	"toolSignIn.audiences.personal": "仅我启动的会话",
 	"toolSignIn.audiences.project": "此项目中的所有会话",
+	"toolSignIn.audienceGone": "“{{audience}}”在此处已不可用，因此未保存任何内容。请在上方选择其他选项，或取消。",
 	"toolSignIn.token": "令牌",
 	"toolSignIn.stripeHint": "仅限测试模式密钥。",
 	"toolSignIn.openTokens": "在 {{tool}} 创建令牌",

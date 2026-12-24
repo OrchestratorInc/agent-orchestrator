@@ -6351,6 +6351,7 @@
 	"toolSignIn.audience": "사용 대상",
 	"toolSignIn.audiences.personal": "내가 시작한 세션만",
 	"toolSignIn.audiences.project": "이 프로젝트의 모든 세션",
+	"toolSignIn.audienceGone": "여기에서는 \"{{audience}}\" 옵션을 더 이상 사용할 수 없어 아무것도 저장되지 않았습니다. 위에서 다른 옵션을 선택하거나 취소하세요.",
 	"toolSignIn.token": "토큰",
 	"toolSignIn.stripeHint": "테스트 모드 키만 사용할 수 있습니다.",
 	"toolSignIn.openTokens": "{{tool}}에서 토큰 만들기",

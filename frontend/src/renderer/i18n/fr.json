@@ -6560,6 +6560,7 @@
 	"toolSignIn.audience": "Qui l’utilise",
 	"toolSignIn.audiences.personal": "Seulement les sessions que je démarre",
 	"toolSignIn.audiences.project": "Toutes les sessions de ce projet",
+	"toolSignIn.audienceGone": "« {{audience}} » n’est plus disponible ici, donc rien n’a été enregistré. Choisissez une autre option ci-dessus ou annulez.",
 	"toolSignIn.token": "Jeton",
 	"toolSignIn.stripeHint": "Clés du mode test uniquement.",
 	"toolSignIn.openTokens": "Créer un jeton sur {{tool}}",

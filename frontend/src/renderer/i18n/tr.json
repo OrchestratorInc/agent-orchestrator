@@ -7091,6 +7091,7 @@
 	"toolSignIn.audience": "Kimler kullanır",
 	"toolSignIn.audiences.personal": "Yalnızca benim başlattığım oturumlar",
 	"toolSignIn.audiences.project": "Bu projedeki tüm oturumlar",
+	"toolSignIn.audienceGone": "“{{audience}}” artık burada kullanılamıyor, bu yüzden hiçbir şey kaydedilmedi. Yukarıdan başka bir seçenek belirleyin veya iptal edin.",
 	"toolSignIn.token": "Belirteç",
 	"toolSignIn.stripeHint": "Yalnızca test modu anahtarları.",
 	"toolSignIn.openTokens": "{{tool}} üzerinde belirteç oluştur",

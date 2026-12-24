@@ -6427,6 +6427,7 @@
 	"toolSignIn.audience": "Who uses it",
 	"toolSignIn.audiences.personal": "Only sessions I start",
 	"toolSignIn.audiences.project": "Every session in this project",
+	"toolSignIn.audienceGone": "“{{audience}}” is no longer available here, so nothing was saved. Choose another option above, or cancel.",
 	"toolSignIn.token": "Token",
 	"toolSignIn.stripeHint": "Test-mode keys only.",
 	"toolSignIn.openTokens": "Make a token at {{tool}}",

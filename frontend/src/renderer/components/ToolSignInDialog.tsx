@@ -52,8 +52,9 @@ export function ToolSignInDialog({ orgId, tool: fixedTool, projectId, audiences,
 	const formId = useId();
 	const tools = (Object.keys(TOOLS) as Tool[]).filter((tool) => tool !== "aws" || audiences.includes("personal"));
 	const [tool, setTool] = useState<Tool>(() => (fixedTool && isTool(fixedTool) ? fixedTool : tools.includes("vercel") ? "vercel" : tools[0]!));
-	const [chosenAudience, setAudience] = useState<Audience>();
-	const audience = chosenAudience && audiences.includes(chosenAudience) ? chosenAudience : audiences[0] ?? "personal";
+	const [audience, setAudience] = useState<Audience>(audiences[0] ?? "personal");
+	const audienceGone = !audiences.includes(audience);
+	const shownAudiences: readonly Audience[] = audienceGone ? [audience, ...audiences] : audiences;
 	const [token, setToken] = useState("");
 	const [expires, setExpires] = useState("");
 	const [aws, setAws] = useState({ startUrl: "", region: "", accountId: "", roleName: "" });
@@ -64,6 +65,7 @@ export function ToolSignInDialog({ orgId, tool: fixedTool, projectId, audiences,
 	const page = TOOLS[tool].page;
 
 	const submit = async () => {
+		if (audienceGone) return;
 		if (tool === "aws" ? Object.values(aws).some((value) => value.trim() === "") : token.trim() === "") {
 			setError(t(tool === "aws" ? "toolSignIn.awsRequired" : "toolSignIn.tokenRequired"));
 			return;
@@ -134,15 +136,15 @@ export function ToolSignInDialog({ orgId, tool: fixedTool, projectId, audiences,
 							</>
 						) : (
 							<>
-								{audiences.length > 1 ? (
+								{shownAudiences.length > 1 ? (
 									<Field label={t("toolSignIn.audience")}>
 										{() => (
 											<SettingsOptionMenu
 												aria-label={t("toolSignIn.audience")}
 												menuAlign="start"
 												value={audience}
-												onChange={setAudience}
-												options={audiences.map((value) => ({ value, label: t(`toolSignIn.audiences.${value}`) }))}
+												onChange={(next) => { setError(""); setAudience(next); }}
+												options={shownAudiences.map((value) => ({ value, label: t(`toolSignIn.audiences.${value}`), disabled: !audiences.includes(value) }))}
 											/>
 										)}
 									</Field>
@@ -164,14 +166,20 @@ export function ToolSignInDialog({ orgId, tool: fixedTool, projectId, audiences,
 							</>
 						)}
 						<p className="text-xs text-warning" role="note">{t(tool === "aws" ? "toolSignIn.awsWarning" : audience === "project" ? "toolSignIn.projectWarning" : "toolSignIn.tokenWarning")}</p>
-						{error ? <p className="text-xs text-destructive" role="alert">{error}</p> : null}
+						{audienceGone ? (
+							<p className="text-xs text-destructive" role="alert">
+								{audiences.length > 0
+									? t("toolSignIn.audienceGone", { audience: t(`toolSignIn.audiences.${audience}`) })
+									: t(tool === "aws" ? "toolSignIn.cannotAnswerPersonal" : "toolSignIn.cannotAnswer")}
+							</p>
+						) : error ? <p className="text-xs text-destructive" role="alert">{error}</p> : null}
 					</form>
 				)}
 				<div className={settingsDialogFooterClass}>
 					<DialogClose asChild>
 						<Button disabled={busy} type="button" variant="secondary">{t("confirm.cancel")}</Button>
 					</DialogClose>
-					{signIn ? null : <Button disabled={busy} form={formId} type="submit" variant="primary">{t(tool === "aws" ? "toolSignIn.continue" : "toolSignIn.signIn")}</Button>}
+					{signIn ? null : <Button disabled={busy || audienceGone} form={formId} type="submit" variant="primary">{t(tool === "aws" ? "toolSignIn.continue" : "toolSignIn.signIn")}</Button>}
 				</div>
 			</DialogContent>
 		</Dialog>

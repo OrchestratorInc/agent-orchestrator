@@ -6351,6 +6351,7 @@
 	"toolSignIn.audience": "Wer es verwendet",
 	"toolSignIn.audiences.personal": "Nur Sitzungen, die ich starte",
 	"toolSignIn.audiences.project": "Alle Sitzungen in diesem Projekt",
+	"toolSignIn.audienceGone": "„{{audience}}“ ist hier nicht mehr verfügbar, daher wurde nichts gespeichert. Wählen Sie oben eine andere Option oder brechen Sie ab.",
 	"toolSignIn.token": "Token",
 	"toolSignIn.stripeHint": "Nur Schlüssel im Testmodus.",
 	"toolSignIn.openTokens": "Token bei {{tool}} erstellen",

@@ -6560,6 +6560,7 @@
 	"toolSignIn.audience": "Quién lo usa",
 	"toolSignIn.audiences.personal": "Solo las sesiones que inicio",
 	"toolSignIn.audiences.project": "Todas las sesiones de este proyecto",
+	"toolSignIn.audienceGone": "«{{audience}}» ya no está disponible aquí, así que no se guardó nada. Elige otra opción arriba o cancela.",
 	"toolSignIn.token": "Token",
 	"toolSignIn.stripeHint": "Solo claves del modo de prueba.",
 	"toolSignIn.openTokens": "Crear un token en {{tool}}",
