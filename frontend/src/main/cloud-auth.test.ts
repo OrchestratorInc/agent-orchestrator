@@ -18,6 +18,9 @@ const mocks = vi.hoisted(() => ({
   decryptString: vi.fn((value: Buffer) => value.toString("utf8")),
   encryptString: vi.fn((value: string) => Buffer.from(value, "utf8")),
   encryptionAvailable: true,
+  hasSwitch: vi.fn((_name: string) => false),
+  appendSwitch: vi.fn(),
+  execFileSync: vi.fn(),
   selectedStorageBackend: "gnome_libsecret",
   getAuthorizationUrlWithPKCE: vi.fn(),
   ipcHandle: vi.fn(),
@@ -29,6 +32,12 @@ const mocks = vi.hoisted(() => ({
   storeReadFailures: [] as string[],
   storeReads: 0,
 }));
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  const mocked = { ...actual, execFileSync: mocks.execFileSync };
+  return { ...mocked, default: mocked };
+});
 
 // Reads of the login file can be made to fail with a chosen code; every other
 // file operation is the real one.
@@ -64,6 +73,7 @@ vi.mock("@workos-inc/node", () => ({
 
 vi.mock("electron", () => ({
   app: {
+    commandLine: { hasSwitch: mocks.hasSwitch, appendSwitch: mocks.appendSwitch },
     isDefaultProtocolClient: vi.fn(() => false),
     once: vi.fn(),
     removeAsDefaultProtocolClient: vi.fn(),
@@ -100,6 +110,7 @@ import {
   showCloudSignInFailure,
   signOutCloud,
   signOutDeletedCloudAccount,
+  selectLinuxKeyring,
   writeAuthStore,
   type StoredSession,
 } from "./cloud-auth";
@@ -1553,6 +1564,40 @@ describe("registerCloudProtocol", () => {
     registerCloudProtocol();
     expect(app.setAsDefaultProtocolClient).toHaveBeenCalledWith("ao-app", process.execPath, [devScript]);
     expect(app.once).not.toHaveBeenCalled();
+  });
+});
+
+describe("selectLinuxKeyring", () => {
+  const OPEN = "([objectpath '/org/freedesktop/secrets/aliases/default'], objectpath '/')\n";
+  const NEEDS_PASSWORD = "(@ao [], objectpath '/org/freedesktop/secrets/prompt/u1')\n";
+  const NEVER_SET_UP = "(@ao [], objectpath '/')\n";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["an open keyring on Hyprland", { XDG_CURRENT_DESKTOP: "Hyprland" }, OPEN, true],
+    ["a keyring that would ask for its password", { XDG_CURRENT_DESKTOP: "Hyprland" }, NEEDS_PASSWORD, false],
+    ["a keyring that was never set up", { XDG_CURRENT_DESKTOP: "Hyprland" }, NEVER_SET_UP, false],
+    ["KDE, which has KWallet", { XDG_CURRENT_DESKTOP: "KDE" }, OPEN, false],
+  ])("%s", (_name, env, reply, used) => {
+    mocks.execFileSync.mockReturnValue(reply);
+    selectLinuxKeyring(env);
+    expect(mocks.appendSwitch.mock.calls).toEqual(used ? [["password-store", "gnome-libsecret"]] : []);
+  });
+
+  it("starts without a keyring service", () => {
+    mocks.execFileSync.mockImplementation(() => {
+      throw new Error("ServiceUnknown");
+    });
+    selectLinuxKeyring({ XDG_CURRENT_DESKTOP: "Hyprland" });
+    expect(mocks.appendSwitch).not.toHaveBeenCalled();
   });
 });
 
