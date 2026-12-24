@@ -124,6 +124,10 @@ export function TurnFollowUpLines({ followUps, hinted }: { followUps: Orchestrat
 	);
 }
 
+function CancelFailed({ message }: { message: string }) {
+	return <span role="alert" className="min-w-0 truncate text-error" title={message}>{message}</span>;
+}
+
 function FollowUpQuietLine({ followUp, value, hinted }: { followUp: OrchestratorFollowUp; value: TurnFollowUpsValue; hinted: boolean }) {
 	const { t, i18n } = useTranslation();
 	const seen = useUiStore((state) => state.followUpLineHintSeen);
@@ -141,7 +145,7 @@ function FollowUpQuietLine({ followUp, value, hinted }: { followUp: Orchestrator
 				<>
 					<span aria-hidden="true">·</span>
 					<Button type="button" variant="link" className="shrink-0" disabled={removing} onClick={() => value.ops.cancel?.(followUp.id)}>{t("followUps.undo")}</Button>
-					{value.ops.cancelFailedId === followUp.id ? <span role="alert" className="shrink-0 text-error">{apiErrorMessage(value.ops.cancelError, t("followUps.settings.removeFailed"))}</span> : null}
+					{value.ops.cancelFailedId === followUp.id ? <CancelFailed message={apiErrorMessage(value.ops.cancelError, t("followUps.settings.removeFailed"))} /> : null}
 				</>
 			) : !reminder && value.onManage ? (
 				<>
