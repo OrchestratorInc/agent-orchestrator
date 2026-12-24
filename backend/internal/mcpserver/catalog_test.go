@@ -1116,6 +1116,23 @@ func TestATurnThatGrowsWhenEncodedStillFitsAsValidJSON(t *testing.T) {
 	}
 }
 
+func TestALongErrorDoesNotCutASingleAnswerThatFits(t *testing.T) {
+	for _, size := range []int{30_000, 47_000} {
+		answer := strings.Repeat("a", size)
+		startFakeDaemon(t, map[string]func() (int, string){
+			"GET /api/v1/sessions/ao-2/history": fixed(200, `{"total":1,"turns":[{"agentResponse":"`+answer+`","errorMessage":"`+strings.Repeat("e", 20_000)+`"}]}`),
+		})
+		text, isError := callTool(t, "session_read", map[string]any{"sessionId": "ao-2", "limit": 1})
+		var history struct{ Turns []map[string]string }
+		if err := json.Unmarshal([]byte(text), &history); isError || err != nil || len(history.Turns) != 1 {
+			t.Fatalf("isError = %v, err = %v, text = %.200s", isError, err, text)
+		}
+		if turn := history.Turns[0]; turn["agentResponse"] != answer || !strings.HasPrefix(turn["errorMessage"], "eee") || len(turn["errorMessage"]) >= 20_000 {
+			t.Fatalf("answer = %d of %d bytes, error = %d bytes", len(turn["agentResponse"]), size, len(turn["errorMessage"]))
+		}
+	}
+}
+
 func TestSessionWaitWakesOnASessionChangeBeforeTheFallback(t *testing.T) {
 	fastWait(t, time.Hour)
 	quietAfterWork = time.Millisecond
