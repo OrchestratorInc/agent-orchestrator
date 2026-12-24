@@ -127,6 +127,10 @@ cd /path/to/ao/frontend
 env -u AO_DATA_DIR -u AO_RUN_FILE -u AO_PORT npm run dev -- -- --remote-debugging-port=9222
 ```
 
+Do not use this app for other work during the audit, and do not sign it in to
+AO Cloud: the audit changes its default session interface, which a signed-in app
+copies to the cloud account.
+
 On a fresh profile, finish the first-run setup in the app; it covers the page.
 Then run `scripts/run_local.sh ui ID`. Add `--install` or `--login` to click
 those buttons too. It takes the same path a user does, and saves a screenshot

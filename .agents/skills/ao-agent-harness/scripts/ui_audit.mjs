@@ -289,7 +289,12 @@ async function runAudit({ cdp, repo, harness, label = "", model = "", out, inter
       console.error(context.undone.at(-1));
     };
     await Promise.resolve(context.pending).catch(() => {});
-    if (context.modeChanged) await attempt(`set the default session interface back to ${previousMode}`, async () => { await daemon.call("PATCH", "settings/session-interface", { defaultSessionMode: previousMode }); });
+    if (context.modeSet) await attempt(`set the default session interface back to ${previousMode}`, async () => {
+      const current = (await daemon.call("GET", "settings")).defaultSessionMode;
+      if (current === previousMode) return "done";
+      if (current !== context.modeSet) return `left at ${current}, which was chosen during the run`;
+      await daemon.call("PATCH", "settings/session-interface", { defaultSessionMode: previousMode });
+    });
     if (context.submitted > context.started.length) {
       context.undoFailed = true;
       context.undone.push("a task was submitted but AO did not confirm its session on this computer: check the app for one");
@@ -396,7 +401,7 @@ async function runAudit({ cdp, repo, harness, label = "", model = "", out, inter
   for (const mode of interfaces) {
     // Always set it: the default interface persists between runs.
     {
-      await change(context, () => { context.modeChanged = true; return setInterface(page, daemon, mode); }).catch((error) => console.error(`could not set the default interface to ${mode}: ${error.message.split("\n")[0]}`));
+      await change(context, () => { context.modeSet = mode; return setInterface(page, daemon, mode); }).catch((error) => console.error(`could not set the default interface to ${mode}: ${error.message.split("\n")[0]}`));
     }
     let picked = false;
     await checkpoint(context, `new-task-agent-${mode}`, `New Task lists the agent (${mode})`, async () => {
