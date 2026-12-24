@@ -2956,7 +2956,6 @@
 	"settings.orchestrator.chat": "Chat",
 	"settings.orchestrator.summary": "Show background updates",
 	"settings.orchestrator.summaryDescription": "Updates it handled without you, such as workers finishing, show in the chat. Questions and results you asked for always show.",
-	"settings.orchestrator.look": "Look",
 	"settings.orchestrator.objective": "Objective",
 	"settings.orchestrator.objectiveHint": "What this orchestrator works toward. It's part of its prompt.",
 	"settings.orchestrator.objectiveNone": "No objective yet. Without one, it works only on what you ask.",

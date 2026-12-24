@@ -2374,7 +2374,6 @@
 	"settings.orchestrator.chat": "채팅",
 	"settings.orchestrator.summary": "백그라운드 업데이트 보기",
 	"settings.orchestrator.summaryDescription": "워커 완료처럼 나 없이 처리한 일이 채팅에 표시됩니다. 질문과 요청한 결과는 항상 표시됩니다.",
-	"settings.orchestrator.look": "모습",
 	"settings.orchestrator.objective": "목표",
 	"settings.orchestrator.objectiveHint": "이 오케스트레이터가 추구하는 것입니다. 프롬프트의 일부가 됩니다.",
 	"settings.orchestrator.objectiveNone": "아직 목표가 없습니다. 목표가 없으면 요청한 일만 합니다.",

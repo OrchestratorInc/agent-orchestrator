@@ -3,6 +3,7 @@ import { MAX_PROJECT_DISPLAY_NAME_LEN, ProjectSettingsFormView, ProjectSettingsI
 import { Pencil } from "@/components/app-icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { OrchestratorNameField } from "./projectbots/OrchestratorLookSettings";
 import type { ProjectSettingsSaveState, ProjectSettingsSection as SettingsSection } from "./ProjectSettingsForm";
 import { deriveRepoHost, deriveRepoPath, IntakeFields, intakeNeedsRule } from "./IntakeFields";
 import { ProductExternalLink } from "./ProductExternalLink";
@@ -138,8 +139,8 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	repositories?: ReactNode;
 	/** Orchestrator V2: its objective and how it works toward it, shown on General under its name. */
 	objective?: ReactNode;
-	/** Orchestrator V2: its colour and character, under its name. */
-	look?: ReactNode;
+	/** Orchestrator V2: the bot at the top of General, given its name field. */
+	look?: (nameField: ReactNode) => ReactNode;
 	/** Pauses autosave and submit, e.g. while the owning host is offline. */
 	disabled?: boolean;
 }) {
@@ -284,10 +285,13 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	return <ProjectSettingsFormView id="project-settings-form" className={`project-settings-form${capabilities.runtimeDefaults ? " cloud-project-settings-form" : ""}`} onSubmit={submit}>
 		<fieldset disabled={disabled || mutation.isPending} className="flex min-w-0 flex-col gap-(--size-settings-section-gap)">
 			{section === "general" && capabilities.orchestrator ? <>
-				<ProjectSettingsSection title={t("settings.orchestrator.details")} titleHidden grouped>
-					{nameRow}
-					{look}
-				</ProjectSettingsSection>
+				{look
+					? <ProjectSettingsSection title={t("settings.orchestrator.details")} titleHidden>
+						{look(settingRow("displayName", ["displayName"], <OrchestratorNameField id="projectName" label={nameLabel} value={draft.displayName} describedBy={inlineError && draft.displayName !== savedValues.displayName ? "setting-displayName-feedback" : undefined} invalid={nameInvalid} onChange={(displayName) => patch({ displayName })} />))}
+					</ProjectSettingsSection>
+					: <ProjectSettingsSection title={t("settings.orchestrator.details")} titleHidden grouped>
+						{nameRow}
+					</ProjectSettingsSection>}
 				{objective}
 				{repositories}
 				{intakeSection}

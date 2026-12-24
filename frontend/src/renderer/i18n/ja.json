@@ -2374,7 +2374,6 @@
 	"settings.orchestrator.chat": "チャット",
 	"settings.orchestrator.summary": "バックグラウンドの更新を表示",
 	"settings.orchestrator.summaryDescription": "ワーカーの完了など、あなたなしで処理したことがチャットに表示されます。質問と依頼した結果は常に表示されます。",
-	"settings.orchestrator.look": "見た目",
 	"settings.orchestrator.objective": "目標",
 	"settings.orchestrator.objectiveHint": "このオーケストレーターが目指すこと。プロンプトの一部になります。",
 	"settings.orchestrator.objectiveNone": "目標はまだありません。目標がない場合は、依頼されたことだけに取り組みます。",

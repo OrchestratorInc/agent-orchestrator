@@ -2909,7 +2909,6 @@
 	"settings.orchestrator.chat": "Чат",
 	"settings.orchestrator.summary": "Показывать фоновые обновления",
 	"settings.orchestrator.summaryDescription": "То, что он сделал без вас, например завершение работы исполнителей, появляется в чате. Вопросы и запрошенные результаты показываются всегда.",
-	"settings.orchestrator.look": "Внешний вид",
 	"settings.orchestrator.objective": "Цель",
 	"settings.orchestrator.objectiveHint": "К чему стремится этот оркестратор. Она входит в его промпт.",
 	"settings.orchestrator.objectiveNone": "Цели пока нет. Без неё он работает только над тем, что вы просите.",

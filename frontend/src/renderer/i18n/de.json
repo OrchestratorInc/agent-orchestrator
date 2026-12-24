@@ -2374,7 +2374,6 @@
 	"settings.orchestrator.chat": "Chat",
 	"settings.orchestrator.summary": "Hintergrund-Updates zeigen",
 	"settings.orchestrator.summaryDescription": "Was er ohne dich erledigt hat, etwa fertige Worker, erscheint im Chat. Fragen und Ergebnisse, um die du gebeten hast, erscheinen immer.",
-	"settings.orchestrator.look": "Aussehen",
 	"settings.orchestrator.objective": "Ziel",
 	"settings.orchestrator.objectiveHint": "Worauf dieser Orchestrator hinarbeitet. Es ist Teil seines Prompts.",
 	"settings.orchestrator.objectiveNone": "Noch kein Ziel. Ohne Ziel arbeitet er nur an dem, worum du ihn bittest.",

@@ -2430,7 +2430,6 @@
 	"settings.orchestrator.chat": "Chat",
 	"settings.orchestrator.summary": "Mostrar actualizaciones en segundo plano",
 	"settings.orchestrator.summaryDescription": "Lo que resolvió sin ti, como trabajadores que terminan, aparece en el chat. Las preguntas y los resultados que pediste siempre aparecen.",
-	"settings.orchestrator.look": "Aspecto",
 	"settings.orchestrator.objective": "Objetivo",
 	"settings.orchestrator.objectiveHint": "Hacia lo que trabaja este orquestador. Forma parte de su prompt.",
 	"settings.orchestrator.objectiveNone": "Aún no hay objetivo. Sin uno, solo trabaja en lo que le pidas.",

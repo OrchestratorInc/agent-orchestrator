@@ -2870,7 +2870,6 @@
 	"settings.orchestrator.chat": "Sohbet",
 	"settings.orchestrator.summary": "Arka plan güncellemelerini göster",
 	"settings.orchestrator.summaryDescription": "Sizsiz hallettikleri, örneğin biten çalışanlar, sohbette görünür. Sorular ve istediğiniz sonuçlar her zaman görünür.",
-	"settings.orchestrator.look": "Görünüm",
 	"settings.orchestrator.objective": "Hedef",
 	"settings.orchestrator.objectiveHint": "Bu orkestratörün üzerinde çalıştığı şey. İstemine eklenir.",
 	"settings.orchestrator.objectiveNone": "Henüz hedef yok. Hedef olmadan yalnızca istediklerin üzerinde çalışır.",

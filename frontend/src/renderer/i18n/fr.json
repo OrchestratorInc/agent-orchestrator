@@ -2430,7 +2430,6 @@
 	"settings.orchestrator.chat": "Chat",
 	"settings.orchestrator.summary": "Afficher les mises à jour en arrière-plan",
 	"settings.orchestrator.summaryDescription": "Ce qu’il a géré sans vous, comme des workers qui terminent, s’affiche dans le chat. Les questions et les résultats demandés s’affichent toujours.",
-	"settings.orchestrator.look": "Apparence",
 	"settings.orchestrator.objective": "Objectif",
 	"settings.orchestrator.objectiveHint": "Ce vers quoi travaille cet orchestrateur. Il fait partie de son prompt.",
 	"settings.orchestrator.objectiveNone": "Pas encore d’objectif. Sans objectif, il ne travaille que sur ce que vous demandez.",
