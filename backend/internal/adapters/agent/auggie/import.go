@@ -79,6 +79,9 @@ func readNativeImportSession(ctx context.Context, root, id string) (nativeImport
 		return session, err
 	}
 	defer func() { _ = f.Close() }()
+	if opened, err := f.Stat(); err != nil || !os.SameFile(info, opened) {
+		return session, errors.New("auggie session changed while opening")
+	}
 	if err := json.NewDecoder(io.LimitReader(f, info.Size())).Decode(&session); err != nil {
 		return session, err
 	}
