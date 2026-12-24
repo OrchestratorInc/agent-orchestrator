@@ -151,6 +151,19 @@ func TestCopilotEffortIsRefusedForOrchestratorAutomations(t *testing.T) {
 	_, err := svc.Create(ctx, orchestrator)
 	requireUnsupportedEffort(t, err)
 
+	byDefault := scheduledInput("", "high")
+	byDefault.Kind = domain.KindOrchestrator
+	project := store.projects[string(byDefault.ProjectID)]
+	project.Config.Worker.Harness, project.Config.Orchestrator.Harness = domain.HarnessCopilot, domain.HarnessCodex
+	store.projects[string(byDefault.ProjectID)] = project
+	if _, err := svc.Create(ctx, byDefault); err != nil {
+		t.Fatalf("orchestrator effort with a Codex default: %v", err)
+	}
+	project.Config.Orchestrator.Harness = domain.HarnessCopilot
+	store.projects[string(byDefault.ProjectID)] = project
+	_, err = svc.Create(ctx, byDefault)
+	requireUnsupportedEffort(t, err)
+
 	created, err := svc.Create(ctx, scheduledInput(domain.HarnessCopilot, "high"))
 	if err != nil {
 		t.Fatalf("worker Copilot effort: %v", err)

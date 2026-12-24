@@ -168,7 +168,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 	if input.Harness != "" && !input.Harness.IsKnown() {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HARNESS", "Unknown automation harness", nil)
 	}
-	if err := checkEffort(input.Kind, input.Harness, input.Effort); err != nil {
+	if err := s.checkEffort(ctx, domain.Automation{ProjectID: input.ProjectID, Kind: input.Kind, Harness: input.Harness, Effort: input.Effort}); err != nil {
 		return domain.Automation{}, err
 	}
 	now := s.clock().UTC()
@@ -386,13 +386,13 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		// Check against the harness the update leaves. A harness change without
 		// an effort clears it above, and an update that leaves effort alone
 		// keeps a stored value as it is, so renaming never starts failing.
-		if err := checkEffort(rec.Kind, rec.Harness, rec.Effort); err != nil {
+		if err := s.checkEffort(ctx, rec); err != nil {
 			return domain.Automation{}, err
 		}
 	} else if kindChanged {
 		// A kept effort that the new kind's runs would always refuse fails
 		// the update rather than every later run.
-		if err := checkEffortMode(rec.Kind, rec.Harness, rec.Effort); err != nil {
+		if err := s.checkEffortMode(ctx, rec); err != nil {
 			return domain.Automation{}, err
 		}
 	}
@@ -476,21 +476,30 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 // checkEffort refuses, before it is saved, an effort that every run would fail
 // to launch with, using the spawn's own offline checks and error code. Levels
 // only the model catalog or the agent's CLI can judge, an effort with no
-// harness set (the project default decides at run time), and the model id are
+// harness set (the project default decides at run time, except for
+// checkEffortMode), and the model id are
 // left for the run to check.
-func checkEffort(kind domain.SessionKind, harness domain.AgentHarness, effort string) error {
-	if err := sessionmanager.CheckEffortOffline(harness, effort); err != nil {
+func (s *Service) checkEffort(ctx context.Context, definition domain.Automation) error {
+	if err := sessionmanager.CheckEffortOffline(definition.Harness, definition.Effort); err != nil {
 		return refusedEffort(err.Error())
 	}
-	return checkEffortMode(kind, harness, effort)
+	return s.checkEffortMode(ctx, definition)
 }
 
-// checkEffortMode refuses a Copilot effort on an orchestrator automation.
+// checkEffortMode refuses a Copilot effort on an orchestrator automation,
+// including one that names no agent while its project's default is Copilot.
 // Copilot takes effort only in its Terminal, and an orchestrator run always
 // starts in Chat. A worker run is started in Terminal instead (see
 // automationSessionMode).
-func checkEffortMode(kind domain.SessionKind, harness domain.AgentHarness, effort string) error {
-	if harness == domain.HarnessCopilot && kind == domain.KindOrchestrator && strings.TrimSpace(effort) != "" {
+func (s *Service) checkEffortMode(ctx context.Context, definition domain.Automation) error {
+	if definition.Kind != domain.KindOrchestrator || strings.TrimSpace(definition.Effort) == "" {
+		return nil
+	}
+	harness, _, err := s.runHarness(ctx, definition)
+	if err != nil {
+		return apierr.Internal("AUTOMATION_PROJECT_READ_FAILED", "Failed to read the automation's project")
+	}
+	if harness == domain.HarnessCopilot {
 		return refusedEffort("Copilot takes a reasoning effort only in Terminal mode, and orchestrator automations run in Chat")
 	}
 	return nil
