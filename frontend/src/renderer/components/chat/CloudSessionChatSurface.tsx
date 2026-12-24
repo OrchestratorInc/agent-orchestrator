@@ -606,10 +606,10 @@ export function lastChosenChatSettings(events: readonly CloudCpClientEvent[] | u
 }
 
 /** The agent the session's newest recorded switch (or a failed one's move back) left it on; undefined when it never switched. */
-function lastSwitchedAgent(events: readonly CloudCpClientEvent[] | undefined): string | undefined {
+function lastAgentSwitch(events: readonly CloudCpClientEvent[] | undefined): { agent: string; sequence: number } | undefined {
 	const switched = events?.findLast((event) => event.type === "chat.agent_switched");
 	const target = switched && eventPayload(switched).targetHarness;
-	return typeof target === "string" && target !== "" ? target : undefined;
+	return switched && typeof target === "string" && target !== "" ? { agent: target, sequence: switched.sequence } : undefined;
 }
 
 function eventTurnID(event: CloudCpClientEvent): string | undefined {
@@ -2693,14 +2693,25 @@ export function CloudSessionChatSurface({
 		// The newest page first, then only what came after the newest event held.
 		queryFn: async () => cloud ? loadCloudChatHistory(queryClient, client, cloud.orgId, session.id) : [] as CloudCpClientEvent[],
 	});
-	const switchedAgent = useMemo(() => lastSwitchedAgent(eventsQuery.data), [eventsQuery.data]);
-	const agentLeft = switchedAgent !== undefined && switchedAgent !== session.provider;
+	const cloudSwitch = useCloudAgentSwitch(session);
+	const lastSwitch = useMemo(() => lastAgentSwitch(eventsQuery.data), [eventsQuery.data]);
+	const historyRead = eventsQuery.isFetchedAfterMount;
+	// The session list and the history refresh apart, so either can be the one
+	// behind. The list is ahead when it moved on from the agent both last named
+	// and no newer switch was read, or when it names a running switch's target.
+	const agentsDiffer = lastSwitch !== undefined && lastSwitch.agent !== session.provider;
+	const agreedRef = useRef<{ session: string; agent: string; sequence: number }>(undefined);
+	if (historyRead && !agentsDiffer) agreedRef.current = { session: session.id, agent: session.provider, sequence: lastSwitch?.sequence ?? 0 };
+	const agreed = agreedRef.current?.session === session.id ? agreedRef.current : undefined;
+	const listAhead = cloudSwitch.running?.targetHarness === session.provider ||
+		(agreed !== undefined && agreed.agent !== session.provider && agreed.sequence === lastSwitch?.sequence);
+	const agentLeft = historyRead && agentsDiffer && !listAhead;
 	agentLeftRef.current = agentLeft;
 	useEffect(() => {
-		if (!liveCanConfigure || agentLeft || seededSettingsRef.current === settingsKey) return;
+		if (!liveCanConfigure || !historyRead || agentLeft || seededSettingsRef.current === settingsKey) return;
 		seededSettingsRef.current = settingsKey;
 		if (liveSettingsEmpty && Object.keys(toSessionChatSettings(settingsRef.current.settings)).length > 0) shareSettingsNow(settingsRef.current.settings);
-	}, [agentLeft, liveCanConfigure, liveSettingsEmpty, settingsKey, shareSettingsNow]);
+	}, [agentLeft, historyRead, liveCanConfigure, liveSettingsEmpty, settingsKey, shareSettingsNow]);
 	// An orchestrator still starting in place for the first time (no worker has
 	// ever connected, so it is not waking) has no history: it starts with no
 	// message. Decided as the session opens, so a worker that connects before
@@ -3026,7 +3037,7 @@ export function CloudSessionChatSurface({
 	// it. Only a catalog that says the agent has no Plan drops it, and not around
 	// a switch, when that catalog can already be the other agent's.
 	const planPicked = () => settingsRef.current.settings.executionMode === "plan" &&
-		(Boolean(pendingSwitch) || Boolean(cloudSwitch.running) || agentLeft || !modelsQuery.data || modelsQuery.data.modes?.includes("plan") === true);
+		(Boolean(pendingSwitch) || Boolean(cloudSwitch.running) || agentsDiffer || !modelsQuery.data || modelsQuery.data.modes?.includes("plan") === true);
 	const send = useMutation({
 		// `sessionId` and `orgId` name the session the send went to: this surface
 		// outlives it, and a send that first restored an archived session can run
@@ -3282,7 +3293,6 @@ export function CloudSessionChatSurface({
 		return () => window.clearTimeout(timer);
 	}, [steerClock, steerDeadline]);
 	// Choosing another agent only records the choice; the switch runs with the next message.
-	const cloudSwitch = useCloudAgentSwitch(session);
 	const [chosenSwitch, setChosenSwitch] = useState<PendingAgentSwitch>();
 	const pendingSwitch = chosenSwitch?.harness !== session.provider ? chosenSwitch : undefined;
 	// A pick whose agent the session now runs is done; one is dropped when another tab

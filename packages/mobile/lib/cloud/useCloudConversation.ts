@@ -280,8 +280,10 @@ export function useCloudConversation(input: {
 	const modes: string[] = (worker ?? agent)?.modes ?? [];
 	const [modelsLoading, setModelsLoading] = useState(false);
 	const [ownSettings, setSettings] = useState<CloudTurnSettings>({});
-	// The session (`org/session`) whose stored choice `ownSettings` holds, once read.
+	// The session and agent (`org/session/agent`) whose stored choice `ownSettings` holds, once read.
 	const [settingsRead, setSettingsRead] = useState<string>();
+	// The session (`org/session`) last read from the server, rather than from the row this opened with.
+	const [rowRead, setRowRead] = useState<string>();
 	// The owner's choice the session should hold, until the server takes it.
 	const [unshared, setUnshared] = useState<{ key: string; settings: CloudTurnSettings }>();
 	const [settingsShareError, setSettingsShareError] = useState<string>();
@@ -378,7 +380,7 @@ export function useCloudConversation(input: {
 		void readSettings(orgId, sessionId, harnessNow).then((value) => {
 			if (cancelled) return;
 			if (choices.current === choicesAtRead) setSettings(value);
-			setSettingsRead(`${orgId}/${sessionId}`);
+			setSettingsRead(`${orgId}/${sessionId}/${harnessNow}`);
 		});
 		return () => { cancelled = true; };
 	}, [harnessNow, orgId, sessionId]);
@@ -401,6 +403,7 @@ export function useCloudConversation(input: {
 			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
 			sessionApplied.current = ticket;
 			setSession(next);
+			setRowRead(requested);
 			setError(null);
 		} catch (cause) {
 			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
@@ -909,15 +912,16 @@ export function useCloudConversation(input: {
 
 	// The owner opening a shared session whose settings were never set makes
 	// their current choice the session's, once, as the desktop does: once the
-	// phone has read the choice it keeps for this session, not before. Settings
+	// phone has read the session and the choice it keeps for its agent, not
+	// before: the row it opened with can name an agent since left. Settings
 	// emptied later were cleared by an agent switch, and are not the old agent's to fill.
 	const seeded = useRef("");
 	const liveSettingsEmpty = live ? Object.keys(live.chatSettings ?? {}).length === 0 : false;
 	useEffect(() => {
-		if (!orgId || !canConfigure || settingsRead !== sessionKey || seeded.current === sessionKey) return;
+		if (!orgId || !canConfigure || rowRead !== sessionKey || settingsRead !== `${sessionKey}/${harnessNow}` || seeded.current === sessionKey) return;
 		seeded.current = sessionKey;
 		if (liveSettingsEmpty && Object.keys(shareable(ownSettings)).length) setUnshared((current) => (current?.key === sessionKey ? current : { key: sessionKey, settings: ownSettings }));
-	}, [canConfigure, liveSettingsEmpty, orgId, ownSettings, sessionKey, settingsRead, shareable]);
+	}, [canConfigure, harnessNow, liveSettingsEmpty, orgId, ownSettings, rowRead, sessionKey, settingsRead, shareable]);
 
 	const fastModel = session && fastLeftOut === sessionKey && ownSettings.fastMode && canConfigure && live?.chatSettings?.fastMode !== true
 		? cloudTurnSettings(models, session, ownSettings) : undefined;

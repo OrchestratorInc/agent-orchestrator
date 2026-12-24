@@ -828,6 +828,21 @@ describe("a shared session's owner-set settings", () => {
 		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
 	});
 
+	it("shares no choice of the agent its row still named when the session has already moved to another", async () => {
+		storage.getItem = async (key) => key.endsWith(".opencode") ? JSON.stringify({ model: "zen" }) : JSON.stringify({ model: "opus" });
+		let answer!: () => void;
+		const answered = new Promise<void>((resolve) => { answer = resolve; });
+		const client = Object.assign(withSettings(), { getSession: vi.fn(async () => { await answered; return { session: { ...SESSION, harness: "opencode" } }; }) });
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
+		await settle();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+		await act(async () => { answer(); });
+		await settle();
+		expect(client.setSessionChatSettings.mock.calls).toEqual([["org", "s1", { model: "zen" }]]);
+	});
+
 	it("shares a stored Fast mode only where the session's model lists it, and keeps the choice", async () => {
 		storage.getItem = async () => JSON.stringify({ model: "sonnet", fastMode: true });
 		const client = withSettings();

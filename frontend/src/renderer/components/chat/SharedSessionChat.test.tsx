@@ -245,6 +245,37 @@ describe("shared session chat", () => {
 		expect(mocks.setSessionChatSettings).not.toHaveBeenCalled();
 	});
 
+	it("waits for the history before sharing a choice the agent may have left behind", async () => {
+		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:agy`, JSON.stringify({ model: "gemini-4-neon-high" }));
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		let answer: (value: unknown) => void = () => {};
+		mocks.listChatEvents.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+		mocks.live = liveState({}, [me], true, "user-me", {}, true);
+		renderSurface({ ...session, provider: "agy" });
+		await waitFor(() => expect(mocks.listChatEvents).toHaveBeenCalled());
+		await act(async () => answer({ events: [
+			{ sessionId: session.id, sequence: 1, type: "chat.agent_switched", payload: { sourceHarness: "agy", targetHarness: "claude-code" }, createdAt: "2026-12-24T00:00:00Z" },
+		], hasMore: false, nextAfter: 1 }));
+		await waitFor(() => expect((mocks.chatProps.mock.lastCall?.[0] as { snapshot: { items: unknown[] } }).snapshot.items).toHaveLength(1));
+		expect(mocks.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
+	it("shares and sends the new agent's picks when the session list shows it before the history does", async () => {
+		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:claude-code`, JSON.stringify({ model: "my-gateway/custom-model" }));
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		mocks.listChatEvents.mockResolvedValue({ events: [
+			{ sessionId: session.id, sequence: 1, type: "chat.agent_switched", payload: { sourceHarness: "claude-code", targetHarness: "agy" }, createdAt: "2026-12-24T00:00:00Z" },
+		], hasMore: false, nextAfter: 1 });
+		mocks.live = liveState({}, [me], true, "user-me", { model: "claude-opus-5-6" }, true);
+		const { queryClient, rerender } = renderSurface({ ...session, provider: "agy" });
+		await waitFor(() => expect((mocks.chatProps.mock.lastCall?.[0] as { snapshot: { items: unknown[] } }).snapshot.items).toHaveLength(1));
+		rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, provider: "claude-code" }} /></QueryClientProvider>);
+		await act(async () => { await lastProps().onSend("go", [], "m-ahead"); });
+		expect(mocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ text: "go", model: "my-gateway/custom-model" });
+		act(() => (mocks.chatProps.mock.lastCall?.[0] as { onChooseSettings: (next: object, picked?: string) => void }).onChooseSettings({ model: "sonnet" }, "model"));
+		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenCalledWith("org-1", session.id, { model: "sonnet" }));
+	});
+
 	it("shares the saved choice once history catches up with the agent the session list shows", async () => {
 		const switched = (sequence: number, sourceHarness: string, targetHarness: string): CloudCpClientEvent => (
 			{ sessionId: session.id, sequence, type: "chat.agent_switched", payload: { sourceHarness, targetHarness }, createdAt: "2026-12-24T00:00:00Z" });
