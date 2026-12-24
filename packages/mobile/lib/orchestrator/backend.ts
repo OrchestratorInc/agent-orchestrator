@@ -3,7 +3,7 @@
 // screens, and only this file knows the difference.
 import * as Crypto from "expo-crypto";
 import { useMemo } from "react";
-import { addProjectRepo, ApiError, createOrchestratorProject, ensureOrchestratorChat, getProjects, listProjectRepos, listProjectRoutines, removeProjectRepo, setOrchestratorIdentity, setRoutinePaused, type NewOrchestratorInput, type OrchestratorRoutine, type ProjectInfo } from "../api";
+import { addProjectRepo, ApiError, createOrchestratorProject, ensureOrchestratorChat, getProjects, listProjectRepos, listProjectRoutines, removeProjectRepo, setOrchestratorAgent, setOrchestratorIdentity, setRoutinePaused, type NewOrchestratorInput, type OrchestratorRoutine, type ProjectInfo } from "../api";
 import { defaultCloudAgent } from "../cloud/agents";
 import { useCloud } from "../cloud/CloudProvider";
 import { collectPages, type CloudClient } from "../cloud/client";
@@ -29,6 +29,8 @@ export type OrchestratorBackend = {
 	refused(cause: unknown): boolean;
 	listProjects(): Promise<ProjectInfo[]>;
 	saveIdentity(projectId: string, body: { name?: string; color?: string; objective?: string }): Promise<void>;
+	/** Sets the agent it runs, or its machine's default when none; not offered for Cloud. */
+	setAgent?(projectId: string, agent: NewOrchestratorInput["agent"]): Promise<void>;
 	ensureChat(projectId: string): Promise<EnsureChatAnswer>;
 	listRepos(projectId: string): Promise<OrchestratorRepo[]>;
 	/** One already in the project is not an error. */
@@ -48,6 +50,7 @@ export function machineOrchestrators(config: ServerConfig): OrchestratorBackend 
 		refused: (cause) => cause instanceof ApiError && cause.status !== undefined && wasRefused(cause.status),
 		listProjects: () => getProjects(config),
 		saveIdentity: (projectId, body) => setOrchestratorIdentity(config, projectId, body),
+		setAgent: (projectId, agent) => setOrchestratorAgent(config, projectId, agent),
 		ensureChat: (projectId) => ensureOrchestratorChat(config, projectId),
 		listRepos: async (projectId) => (await listProjectRepos(config, projectId)).map(({ name, path, fixed }) => ({ name, fixed, ...(path ? { source: path } : {}) })),
 		addRepo: (projectId, path) => addProjectRepo(config, projectId, path),

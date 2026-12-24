@@ -25,6 +25,7 @@ import { CloudGate, type CloudReadiness } from "./CloudGate";
 import { waitForOrchestratorChat } from "./ensureChat";
 import { LiveOrchestratorFace } from "./LiveOrchestratorFace";
 import { LookPicker } from "./LookPicker";
+import { recoverLostCreate, type LostCreate } from "./lostCreate";
 import { ORCHESTRATOR_OBJECTIVES, objectiveTooLong, startingIdentity, type OrchestratorObjective } from "./objectives";
 import { OrchestratorFace } from "./OrchestratorFace";
 import { PlaceChoice } from "./PlaceChoice";
@@ -32,6 +33,7 @@ import { folderHints, type GitHubPick } from "./repoChoices";
 import { GitHubRepos, LONG_REPO_LIST, RepoAction, RepoRow, RepoSearchField } from "./RepoPicker";
 import { SettingUpPage } from "./SettingUpPage";
 import { useGitHubRepoSource } from "./useGitHubRepoSource";
+import { useOrchestratorAgent } from "./useOrchestratorAgent";
 import { useRepoFolders } from "./useRepoFolders";
 
 /** Somewhere an orchestrator can live: a machine, with its folders, or Orchestrator Cloud. */
@@ -48,17 +50,8 @@ export type OrchestratorPlace = {
 };
 
 type Step = "objective" | "meet" | "repos" | "creating";
-type Made = { name: string; look: string; objective: string };
-/** A Create whose answer never came: its place may have made it all the same. */
-type LostCreate = Made & { placeId: string; known: ReadonlySet<string>; projectId?: string };
 type Picks = { folders: ReadonlySet<string>; gitHub: readonly GitHubPick[] };
 type JoiningRepo = { name: string; source: string };
-
-/** The orchestrator a lost Create made; undefined when it made none. */
-async function findCreated(backend: OrchestratorBackend, lost: LostCreate): Promise<string | undefined> {
-	return (await backend.listProjects()).find((project) => project.rootManaged && !lost.known.has(project.id) &&
-		(project.identity?.name || project.name) === lost.name && project.identity?.color === lost.look && (project.identity?.objective ?? "") === lost.objective)?.id;
-}
 
 const NO_PICKS: Picks = { folders: new Set(), gitHub: [] };
 const NO_PROJECTS: readonly ProjectInfo[] = [];
@@ -89,7 +82,7 @@ export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, init
 	const place = places.find((item) => item.id === placeId) ?? places.find((item) => item.backend.cloud === cloud);
 	const machines = [...places.filter((item) => !item.backend.cloud), ...offline.map((item) => ({ ...item, connected: false }))];
 	const placeProjects = place?.projects ?? NO_PROJECTS;
-	const [lost, setLost] = useState<LostCreate>();
+	const [lost, setLost] = useState<LostCreate & { placeId: string }>();
 	const lostHere = lost && lost.placeId === place?.id ? lost : undefined;
 	const usedLooks = useMemo(() => places.flatMap(({ projects }) => projects.flatMap((project) => (project.identity?.color ? [project.identity.color] : []))), [places]);
 	const [step, setStep] = useState<Step>("objective");
@@ -108,6 +101,8 @@ export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, init
 	const [madeId, setMadeId] = useState<string>();
 	const nameTaken = !madeId && trimmedName !== lostHere?.name && placeProjects.some((project) => project.id !== lostHere?.projectId &&
 		[project.name, project.identity?.name].some((item) => item?.trim().toLowerCase() === trimmedName.toLowerCase()));
+
+	const { agent, rows: agentRows, slider: effortSlider } = useOrchestratorAgent(place, Boolean(madeId));
 
 	const pickObjective = (picked: OrchestratorObjective | undefined) => {
 		const taken = places.flatMap(({ projects }) => projects.flatMap((project) => [project.name, project.identity?.name ?? ""])).filter(Boolean);
@@ -171,20 +166,13 @@ export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, init
 		const { backend } = place;
 		const wanted = { name: trimmedName, look, objective: objectiveText.trim() };
 		if (lostHere) {
-			const found = lostHere.projectId ?? await findCreated(backend, lostHere);
-			if (found) {
-				if (lostHere.projectId || wanted.name !== lostHere.name || wanted.look !== lostHere.look || wanted.objective !== lostHere.objective) {
-					// Kept first: this answer can be lost too, and then its old look no longer finds it.
-					setLost({ ...lostHere, projectId: found });
-					await backend.saveIdentity(found, { name: wanted.name, color: wanted.look, objective: wanted.objective });
-				}
-				return found;
-			}
+			const found = await recoverLostCreate(backend, lostHere, wanted, agent, (next) => setLost({ ...next, placeId: place.id }));
+			if (found) return found;
 		}
 		try {
-			return await backend.create({ name: trimmedName, color: look, objective: objectiveText, ...(objective ? { objectiveTemplate: objective.id } : {}) });
+			return await backend.create({ name: trimmedName, color: look, objective: objectiveText, ...(objective ? { objectiveTemplate: objective.id } : {}), ...(agent ? { agent } : {}) });
 		} catch (cause) {
-			setLost(backend.refused(cause) ? undefined : { ...wanted, placeId: place.id, known: new Set(place.projects.map((project) => project.id)) });
+			setLost(backend.refused(cause) ? undefined : { ...wanted, placeId: place.id, known: new Set(place.projects.map((project) => project.id)), agent });
 			throw cause;
 		}
 	};
@@ -329,6 +317,7 @@ export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, init
 					? <PlaceChoice cloud={cloud} machines={machines} machineId={place?.id ?? machines[0].id} disabled={Boolean(madeId)} onCloud={(on) => choosePlace(on ? CLOUD_HOST_ID : lastMachine.current ?? machines[0].id)} onMachine={choosePlace} />
 					: <Text style={styles.machine}>In Cloud</Text>}
 				{nameTakenError}
+				{agentRows}
 				{cloudGate ? <CloudGate readiness={cloudGate} /> : place ? (
 					<View style={styles.list}>
 						{cloud ? null : <RepoAction testID="repo-from-github" icon="git-branch" label="Add from GitHub" expanded={fromGitHub} onPress={() => setFromGitHub((open) => !open)} />}
@@ -353,6 +342,7 @@ export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, init
 				<Button title="Back" variant="secondary" onPress={() => setStep("meet")} disabled={Boolean(madeId)} style={styles.action} />
 				<Button title={createLabel} onPress={() => void create()} disabled={!place?.connected || Boolean(cloudGate) || nameTaken} style={styles.action} />
 			</View>
+			{effortSlider}
 		</View>
 	);
 }

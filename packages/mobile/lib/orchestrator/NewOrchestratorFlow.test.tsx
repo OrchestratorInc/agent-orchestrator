@@ -6,7 +6,19 @@ const gitHub = vi.hoisted(() => ({
 	signedIn: true, loading: false, pending: false, connected: true, awaiting: [], connecting: false, retry: vi.fn(), connect: vi.fn(), error: undefined,
 	repos: ["acme/api", "acme/web", "globex/api", "globex/docs"].map((fullName) => ({ githubRepositoryId: `gh_${fullName}`, fullName, name: fullName.split("/")[1], htmlUrl: `https://github.com/${fullName}` })),
 }));
-vi.mock("../api", () => ({ ApiError: class ApiError extends Error {} }));
+const machineAgents = vi.hoisted(() => ({
+	getAgents: vi.fn(async () => {
+		const agents = [{ id: "claude-code", label: "Claude Code" }, { id: "codex", label: "Codex" }];
+		return { supported: agents, installed: agents, authorized: agents };
+	}),
+	getSettings: vi.fn(async () => ({ chatHarnesses: ["claude-code", "codex"], standaloneDefault: { agent: "claude-code", model: "opus" } })),
+	getChatPermissionModes: vi.fn(async () => new Map()), getAgentModels: vi.fn(async () => ({ models: [] })),
+}));
+vi.mock("../api", () => ({ ApiError: class ApiError extends Error {}, ...machineAgents }));
+vi.mock("../agentError", () => ({ agentErrorCopy: () => "failed" }));
+vi.mock("../AgentLogo", () => ({ AgentLogo: "AgentLogo" }));
+vi.mock("../effort-slider-host", () => ({ EffortSliderGauge: "EffortSliderGauge", EffortSliderHost: "EffortSliderHost" }));
+vi.mock("../sheetResult", () => ({ agentSheetRoute: (opts: object) => opts, modelSheetRoute: (opts: object) => opts }));
 vi.mock("./cloneRepo", () => ({ cloneOntoMachine }));
 vi.mock("./useGitHubRepoSource", () => ({ useGitHubRepoSource: () => gitHub }));
 vi.mock("../cloud/newProject", () => ({}));
@@ -90,6 +102,31 @@ describe("NewOrchestratorFlow", () => {
 		expect(mac.create).toHaveBeenCalledWith(expect.objectContaining({ name: "QA Engineer", objectiveTemplate: "qa-engineer" }));
 		expect(mac.addRepo.mock.calls).toEqual([["p1", "/home/docs"], ["p1", "/ao/api"]]);
 		expect(onCreated).toHaveBeenCalledWith("mac", "p1", "s1");
+	});
+
+	it("makes it on the agent picked, each machine keeping its own and Cloud none", async () => {
+		const mini = fakeBackend(false);
+		await toRepos([places[0], { ...places[0], id: "mini", label: "Mini", backend: mini }, places[1]]);
+		await press("orchestrator-agent");
+		await act(async () => { push.mock.lastCall![0].onSelect("codex"); });
+		const menu = () => tree.root.find((node) => (node.type as unknown) === "MenuView").props;
+		await act(async () => { menu().onPressAction({ nativeEvent: { event: "mini" } }); });
+		await tap(/^Add repos later/);
+		expect(mini.create).toHaveBeenCalledWith(expect.objectContaining({ agent: { id: "claude-code", model: "opus" } }));
+
+		await toRepos();
+		await press("orchestrator-agent");
+		await act(async () => { push.mock.lastCall![0].onSelect("codex"); });
+		await pickPlace("cloud");
+		expect(tree.root.findAll((node) => node.props.testID === "orchestrator-agent")).toEqual([]);
+		await tap(/^Add repos later/);
+		expect(cloud.create).toHaveBeenCalledWith(expect.not.objectContaining({ agent: expect.anything() }));
+
+		await toRepos();
+		await press("orchestrator-agent");
+		await act(async () => { push.mock.lastCall![0].onSelect("codex"); });
+		await tap(/^Add repos later/);
+		expect(mac.create).toHaveBeenCalledWith(expect.objectContaining({ agent: { id: "codex" } }));
 	});
 
 	it("makes nothing when a clone fails", async () => {
