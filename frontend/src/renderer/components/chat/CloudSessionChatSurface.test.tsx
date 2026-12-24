@@ -2901,7 +2901,7 @@ describe("CloudSessionChatSurface", () => {
 
 	it("shows that a turn replaced its agent's damaged conversation", () => {
 		const turnId = "11111111-1111-4111-8111-111111111111";
-		const summary = "Antigravity's saved conversation was damaged and could not be opened.";
+		const summary = "Antigravity's conversation was damaged. A new one continues from this chat's history.";
 		const items = toSnapshot({ ...session, provider: "agy" }, [
 			{ sessionId: session.id, sequence: 1, type: "chat.turn_started", payload: { turnId, attempt: 1 }, createdAt: "2026-10-01T00:00:00Z" },
 			{ sessionId: session.id, sequence: 2, type: "chat.activity", createdAt: "2026-10-01T00:00:00Z", payload: { turnId, attempt: 1, activity: {
