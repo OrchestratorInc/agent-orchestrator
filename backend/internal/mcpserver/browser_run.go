@@ -18,8 +18,10 @@ const (
 	defaultScriptTimeoutMS = 60_000
 	// browserRunCallTimeout outlasts the daemon's 3-minute browser command budget.
 	browserRunCallTimeout = 3*time.Minute + 10*time.Second
+)
 
-	// UntrustedBegin and UntrustedEnd fence text a web page controls.
+// The markers that fence text a web page controls.
+const (
 	UntrustedBegin = "<<<BEGIN UNTRUSTED EXTERNAL CONTENT>>>"
 	UntrustedEnd   = "<<<END UNTRUSTED EXTERNAL CONTENT>>>"
 )
