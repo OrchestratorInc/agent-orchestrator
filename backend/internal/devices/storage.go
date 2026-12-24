@@ -2,7 +2,6 @@ package devices
 
 import (
 	"context"
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -10,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -89,7 +90,7 @@ type StorageSweep struct {
 	Removed []string
 }
 
-// sweepStorageLoop runs the sweep once after sweepDelay and then every
+// sweepStorageLoop runs the sweep, and the one of made devices (made.go), once after sweepDelay and then every
 // sweepEvery until ctx ends.
 func (s *Service) sweepStorageLoop(ctx context.Context) {
 	defer s.background.Done()
@@ -102,6 +103,7 @@ func (s *Service) sweepStorageLoop(ctx context.Context) {
 		case <-timer.C:
 		}
 		s.sweepStorage(ctx)
+		s.sweepMade(ctx)
 		timer.Reset(sweepEvery)
 	}
 }

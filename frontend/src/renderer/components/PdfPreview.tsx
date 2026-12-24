@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask, TextLayer } from "pdfjs-dist";
 import { useArtifactZoomTarget } from "../lib/artifact-zoom";
 import { aoBridge } from "../lib/bridge";
+import { registerPdfDocumentText } from "../lib/pdf-document-text";
 import { formatBytes } from "./ReadOnlyFileView";
 import { PanelMessage } from "./WorkspaceDiffView";
 import { usePdfArtifactFind } from "../hooks/usePdfArtifactFind";
@@ -154,6 +155,12 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 
 	useEffect(() => {
 		const element = scrollRef.current;
+		if (!loaded || !element || cover || firstPageOnly) return;
+		return registerPdfDocumentText(element, () => readPdfText(loaded.pdf));
+	}, [cover, firstPageOnly, loaded]);
+
+	useEffect(() => {
+		const element = scrollRef.current;
 		if (!element || typeof ResizeObserver === "undefined") return;
 		let timer: number | null = null;
 		let measured = false;
@@ -187,7 +194,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 	}
 	if (tooLarge !== null) return <PanelMessage>{t("files.explorer.tooLarge", { size: formatBytes(tooLarge) })}</PanelMessage>;
 	return (
-		<div aria-label={path} className="board-scrollbar min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-surface p-3" data-artifact-scroll="" ref={scrollRef} role="document">
+		<div aria-label={path} className="board-scrollbar min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-surface p-3" data-artifact-scroll="" data-pdf-document="" ref={scrollRef} role="document">
 			{!loaded ? (
 				<PanelMessage>{t("files.loading")}</PanelMessage>
 			) : width > 0 ? (
@@ -200,6 +207,15 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 			) : null}
 		</div>
 	);
+}
+
+async function readPdfText(pdf: PDFDocumentProxy): Promise<string> {
+	const pages: string[] = [];
+	for (let page = 1; page <= pdf.numPages; page++) {
+		const content = await (await pdf.getPage(page)).getTextContent();
+		pages.push(content.items.map((item) => ("str" in item ? item.str : "")).join(""));
+	}
+	return pages.join("\n");
 }
 
 async function readPdf(src: string): Promise<Uint8Array> {

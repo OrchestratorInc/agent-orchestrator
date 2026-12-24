@@ -9,7 +9,7 @@ import { compareVersions, hostUpdateAction, hostUpdateError, startHostUpdate, us
 import { useCloudLocalAuth } from "../../hooks/useCloudLocalAuth";
 import { useUpdateStatus } from "../../hooks/useUpdateStatus";
 import { useCloudSession } from "../../lib/cloud-session";
-import { deleteAccountRemoteHost } from "../../lib/account-remote-hosts";
+import { removeRemoteHost } from "../../lib/remote-host-removal";
 import { useSettings } from "../../hooks/useSettings";
 import { useLocalSignInDialogStore } from "../../stores/local-signin-dialog-store";
 import { useUiStore } from "../../stores/ui-store";
@@ -29,6 +29,8 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	const setEnabled = useUiStore((state) => state.setRemoteHosts);
 	const autoUpdate = useUiStore((state) => state.autoUpdateRemoteHosts);
 	const setAutoUpdate = useUiStore((state) => state.setAutoUpdateRemoteHosts);
+	const syncHarnessUpdates = useUiStore((state) => state.syncHarnessUpdates);
+	const setSyncHarnessUpdates = useUiStore((state) => state.setSyncHarnessUpdates);
 	const { status, signIn } = useCloudSession();
 	const { settings } = useSettings();
 	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
@@ -135,12 +137,9 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		setRemoveBusy(true);
 		setRemoveError("");
 		try {
-			if (confirmingRemoval.hostId && cloudBaseUrl) await deleteAccountRemoteHost(cloudBaseUrl, confirmingRemoval.hostId);
-			await aoBridge.remotes.remove(confirmingRemoval.url);
-			if (confirmingRemoval.hostId) await disconnectHost(confirmingRemoval.hostId);
+			await removeRemoteHost(confirmingRemoval, cloudBaseUrl);
 			await load();
 			setConfirmingRemoval(null);
-			requestRemoteHostsRefresh();
 		} catch (cause) {
 			setRemoveError(cause instanceof Error ? cause.message : t("remote.removeHostFailed"));
 		} finally {
@@ -173,6 +172,11 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 			{saved.length > 0 ? (
 				<SettingsRow label={t("remote.autoUpdateHosts")} description={t("remote.autoUpdateHostsDescription")}>
 					<Switch aria-label={t("remote.autoUpdateHosts")} checked={autoUpdate} onCheckedChange={setAutoUpdate} />
+				</SettingsRow>
+			) : null}
+			{saved.length > 0 ? (
+				<SettingsRow label={t("remote.syncHarnessUpdates")} description={t("remote.syncHarnessUpdatesDescription")}>
+					<Switch aria-label={t("remote.syncHarnessUpdates")} checked={syncHarnessUpdates} onCheckedChange={setSyncHarnessUpdates} />
 				</SettingsRow>
 			) : null}
 			{saved.map((host) => {
@@ -241,7 +245,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 				<div className="settings-content-row flex items-center justify-end gap-2">
 					{formError ? <p className="mr-auto min-w-0 text-xs text-error" role="alert">{formError}</p> : null}
 					{editing ? <Button disabled={busy} onClick={resetForm} size="sm" type="button" variant="quiet">{t("confirm.cancel")}</Button> : null}
-					<Button disabled={busy || !label.trim() || !url.trim() || (!editing?.hostId && !password)} size="sm" type="submit" variant="quiet">{busy ? t("remote.saving") : editing ? t("remote.saveHost") : t("remote.addHost")}</Button>
+					<Button loading={busy} loadingLabel={t("remote.saving")} disabled={!label.trim() || !url.trim() || (!editing?.hostId && !password)} size="sm" type="submit" variant="quiet">{editing ? t("remote.saveHost") : t("remote.addHost")}</Button>
 				</div>
 			</SettingsSection>
 		</form>
@@ -260,7 +264,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		<ConfirmDialog
 			busy={removeBusy}
 			confirmLabel={t("shell.remove")}
-			description={t("remote.removeDescription")}
+			description={confirmingRemoval?.hostId && cloudBaseUrl ? t("remote.removeAccountDescription", { label: confirmingRemoval.label }) : t("remote.removeDescription")}
 			destructive
 			error={removeError || null}
 			onConfirm={() => void remove()}

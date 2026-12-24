@@ -15,3 +15,6 @@ export const CLOUD_CP_BINARY_TOO_LARGE = "attachment_too_large";
 
 /** The error code main answers with when a request outlives its time. */
 export const CLOUD_CP_BINARY_TIMEOUT = "request_timeout";
+
+/** The error code main answers with when a request names an account that is no longer the signed-in one. */
+export const CLOUD_CP_BINARY_ACCOUNT_CHANGED = "account_changed";

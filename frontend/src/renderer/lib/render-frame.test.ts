@@ -3,10 +3,12 @@ import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	clampRenderHeight,
+	cloudRenderTarget,
 	measuredRenderHeight,
 	mediaFileName,
 	readArtifactRef,
 	readMediaRef,
+	readRenderClipboardWriteRequest,
 	readRenderContentHeight,
 	readRenderImageRequest,
 	readRenderLinkRequest,
@@ -50,8 +52,33 @@ describe("render-frame helpers", () => {
 		expect(readMediaRef({ event: "media" as const, media: { ...ok.media, path: "https://evil.example/x.mp4" } })).toBeUndefined();
 		expect(readMediaRef({ event: "media" as const, media: { ...ok.media, kind: "audio" as never } })).toBeUndefined();
 		expect(readMediaRef({ event: "render" as const })).toBeUndefined();
+		// A photo's pixel size is kept only as a pair of positive whole numbers.
+		expect(readMediaRef({ event: "media" as const, media: { ...ok.media, width: 600, height: 640 } })).toMatchObject({ width: 600, height: 640 });
+		for (const size of [{ width: 600 }, { width: 0, height: 640 }, { width: 600, height: -1 }, { width: 1.5, height: 2 }, { width: "600", height: 640 }]) {
+			const ref = readMediaRef({ event: "media" as const, media: { ...ok.media, ...size } as never });
+			expect(ref).toBeDefined();
+			expect(ref).not.toHaveProperty("width");
+			expect(ref).not.toHaveProperty("height");
+		}
 		expect(mediaFileName({ id: "m1.mp4", title: "Login demo.mp4", filename: "demo.mp4" })).toBe("Login demo.mp4");
 		expect(mediaFileName({ id: "m2.png", title: "Before / After", filename: "shot.png" })).toBe("Before After.png");
+	});
+
+	it("reads a cloud session's render route, only for a cloud chat, and nothing that only resembles it", () => {
+		const path = "/api/cloud/v1/orgs/org-1/sessions/s-1/renders/r1";
+		expect(readRenderRef({ event: "render" as const, render: { id: "r1", title: "Chart", height: 400, path } }, "cloud")).toMatchObject({ path });
+		// A daemon or remote host's chat never frames a cloud page, nor a cloud chat a daemon one.
+		expect(readRenderRef({ event: "render" as const, render: { id: "r1", title: "Chart", height: 400, path } })).toBeUndefined();
+		expect(readRenderRef({ event: "render" as const, render: { id: "r1", title: "Chart", height: 400, path: "/api/v1/sessions/s-1/renders/r1" } }, "cloud")).toBeUndefined();
+		expect(cloudRenderTarget(path)).toEqual({ orgId: "org-1", sessionId: "s-1", renderId: "r1" });
+		expect(cloudRenderTarget("/api/v1/sessions/s-1/renders/r1")).toBeUndefined();
+		for (const bad of [
+			"/api/cloud/v1/orgs/org-1/sessions/s-1/renders/r1/access",
+			"/api/cloud/v1/render-pages/token",
+			"https://evil.example/api/cloud/v1/orgs/o/sessions/s/renders/r",
+		]) {
+			expect(readRenderRef({ event: "render" as const, render: { id: "r1", title: "Chart", height: 400, path: bad } }, "cloud"), bad).toBeUndefined();
+		}
 	});
 
 	it("accepts only a relative artifact path and a name, and keeps only those", () => {
@@ -217,7 +244,7 @@ describe("render-frame helpers", () => {
 // The bootstrap runs after comment mode (pagecomments.Core), as renderpage embeds them.
 const bootstrapSource = `${readFileSync("../backend/pkg/pagecomments/comment_mode.js", "utf8")}\n${readFileSync("../backend/internal/renderpage/render_bootstrap.js", "utf8")}`;
 
-function bootPage(fragment = "") {
+function bootPage(fragment = "", globals: object = {}) {
 	const location = new URL(`https://reports.example/review.html?view=chart${fragment}`);
 	const frame = document.createElement("iframe");
 	document.body.append(frame);
@@ -247,6 +274,7 @@ function bootPage(fragment = "") {
 			constructor(callback: () => void) { onResize = callback; }
 			observe(element: Element) { observed.push(element); }
 		},
+		...globals,
 	};
 	const history = { state: { retained: true }, replaceState: vi.fn() };
 	runInNewContext(bootstrapSource, { window: view, document: page, location, history, URL, URLSearchParams });
@@ -316,18 +344,215 @@ describe("render page bootstrap", () => {
 		const page = bootPage();
 		page.context({ comments: { on: true, picking: true, marks: [] } });
 		const event = () => ({ isTrusted: true, target: page.page.body, composedPath: () => [page.page.body, page.page], preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
-		for (const type of ["pointerdown", "mousedown", "submit", "click"]) {
+		for (const type of ["pointerdown", "mousedown", "submit", "click", "dragstart"]) {
 			const pressed = event();
 			page.emitDocument(type, pressed);
 			expect(pressed.stopImmediatePropagation, type).toHaveBeenCalled();
-			expect(pressed.preventDefault, type).toHaveBeenCalled();
+			// A press on text keeps its default, so a drag can select.
+			if (type === "pointerdown" || type === "mousedown") expect(pressed.preventDefault, type).not.toHaveBeenCalled();
+			else expect(pressed.preventDefault, type).toHaveBeenCalled();
 		}
+		// A drag on text passes under the pins until it ends, a touch scroll's cancel included.
+		const pins = page.page.querySelector("[data-ao-comment-ui]") as HTMLElement;
+		page.emitDocument("pointerdown", event());
+		expect(pins.style.pointerEvents).toBe("none");
+		page.emitDocument("pointercancel", event());
+		expect(pins.style.pointerEvents).toBe("");
+		// A press on a control neither focuses nor opens it.
+		const select = page.page.createElement("select");
+		page.page.body.append(select);
+		const onControl = { ...event(), target: select };
+		page.emitDocument("mousedown", onControl);
+		expect(onControl.preventDefault).toHaveBeenCalled();
 		expect(page.postMessage.mock.calls.map(([message]) => (message as { method: string }).method)).not.toContain("ao/commentPick");
 		// Out of comment mode the page has its presses.
 		page.context({ comments: { on: true, picking: false, marks: [] } });
 		const press = event();
 		page.emitDocument("mousedown", press);
 		expect(press.preventDefault).not.toHaveBeenCalled();
+	});
+
+	it("in comment mode, a released selection opens a comment on its text, not on the element", () => {
+		const page = bootPage();
+		const paragraph = page.page.createElement("p");
+		paragraph.innerHTML = "Revenue grew <span hidden>quietly</span> by 12% <b>this</b> quarter";
+		page.page.body.append(paragraph);
+		const view = page.page.defaultView as unknown as { Range: typeof Range };
+		view.Range.prototype.getBoundingClientRect = () => new DOMRect(30, 40, 120, 18);
+		page.context({ comments: { on: true, picking: true, pending: null, marks: [] } });
+		const range = page.page.createRange();
+		range.setStart(paragraph.firstChild!, 8);
+		range.setEnd(paragraph.querySelector("b")!.firstChild!, 4);
+		page.page.getSelection()!.removeAllRanges();
+		page.page.getSelection()!.addRange(range);
+		const release = () => ({ isTrusted: true, target: paragraph, composedPath: () => [paragraph, page.page], preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+		page.emitDocument("mouseup", release());
+		// The click that ends the drag picks nothing.
+		page.emitDocument("click", release());
+		page.frames.splice(0).forEach((frame) => frame());
+		const picks = page.postMessage.mock.calls.map(([message]) => message as { method: string; params: object }).filter((message) => message.method === "ao/commentPick");
+		// The hidden text counts, as it does when an element is picked, so the pin finds it again.
+		expect(picks.map((pick) => pick.params)).toEqual([{ text: "grew quietly by 12% this", name: "", tag: "p", rect: { x: 30, y: 40, w: 120, h: 18 } }]);
+		expect(page.page.getSelection()!.isCollapsed).toBe(true);
+
+		// A whitespace-only selection opens nothing; out of comment mode a selection opens nothing either.
+		const blank = page.page.createElement("p");
+		blank.textContent = "   ";
+		page.page.body.append(blank);
+		page.page.getSelection()!.selectAllChildren(blank);
+		page.emitDocument("mouseup", release());
+		page.frames.splice(0).forEach((frame) => frame());
+		page.context({ comments: { on: true, picking: false, marks: [] } });
+		page.page.getSelection()!.selectAllChildren(paragraph);
+		page.emitDocument("mouseup", release());
+		page.frames.splice(0).forEach((frame) => frame());
+		expect(page.postMessage.mock.calls.filter(([message]) => (message as { method: string }).method === "ao/commentPick")).toHaveLength(1);
+		delete (view.Range.prototype as Partial<Range>).getBoundingClientRect;
+	});
+
+	it("in comment mode, cuts a long selection's quote and tint at the 1200 characters a comment sends", () => {
+		const cutOf = (text: string, between = "") => {
+			const page = bootPage();
+			const first = page.page.createElement("p");
+			first.textContent = text;
+			const second = page.page.createElement("p");
+			second.textContent = "after the cut";
+			page.page.body.append(first, second);
+			first.insertAdjacentHTML("afterend", between);
+			const view = page.page.defaultView as unknown as { Range: typeof Range };
+			const measured: string[] = [];
+			let endsIn: Node | null = null;
+			view.Range.prototype.getBoundingClientRect = function (this: Range) {
+				measured.push(this.toString());
+				endsIn = this.endContainer;
+				return new DOMRect(0, 0, 10, 10);
+			};
+			page.context({ comments: { on: true, picking: true, marks: [] } });
+			page.page.getSelection()!.selectAllChildren(page.page.body);
+			page.emitDocument("mouseup", { isTrusted: true, button: 0, target: first, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+			page.frames.splice(0).forEach((frame) => frame());
+			const pick = page.postMessage.mock.calls.map(([message]) => message as { method: string; params: { text: string } }).find((message) => message.method === "ao/commentPick");
+			delete (view.Range.prototype as Partial<Range>).getBoundingClientRect;
+			return { quote: pick?.params.text, tinted: measured.at(-1), endsInFirst: endsIn === first.firstChild };
+		};
+		// A node ending right at the cap: neither the quote nor the box it reports reach the next one.
+		expect(cutOf("x".repeat(1200))).toEqual({ quote: "x".repeat(1200), tinted: "x".repeat(1200), endsInFirst: true });
+		// The next word not fitting: the tint ends at the last character kept, not past an image after it.
+		expect(cutOf("x".repeat(1199), "<img alt=\"\"><p>Beyond</p>")).toEqual({ quote: "x".repeat(1199), tinted: "x".repeat(1199), endsInFirst: true });
+		// An emoji at the cap is kept or cut whole.
+		expect(cutOf(`${"x".repeat(1199)}\u{1F600}`).quote).toBe("x".repeat(1199));
+		expect(cutOf(`${"x".repeat(1198)}\u{1F600}`).quote).toBe(`${"x".repeat(1198)}\u{1F600}`);
+		// Spaces count once each, as the quote is sent; the tint ends where the quote does.
+		const { quote, tinted } = cutOf("a ".repeat(700));
+		expect(quote).toBe("a ".repeat(600).trim());
+		expect(tinted?.trim()).toBe(quote);
+	});
+
+	it("in comment mode, a click that slips a few pixels, or selects only space, picks its element", () => {
+		const page = bootPage();
+		const paragraph = page.page.createElement("p");
+		paragraph.textContent = "Quarterly revenue grew";
+		page.page.body.append(paragraph);
+		const view = page.page.defaultView as unknown as { Range: typeof Range; HTMLElement: typeof HTMLElement };
+		view.Range.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 10, 10);
+		view.Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+		view.HTMLElement.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 100, 20);
+		page.context({ comments: { on: true, picking: true, marks: [] } });
+		const press = (type: string, x: number, extra: object = {}) => page.emitDocument(type, { isTrusted: true, button: 0, detail: 1, clientX: x, clientY: 10, target: paragraph, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn(), ...extra });
+		const picks = () => page.postMessage.mock.calls.map(([message]) => message as { method: string; params: { text: string } }).filter((message) => message.method === "ao/commentPick").map((message) => message.params.text);
+		const clickOn = (target: Element) => page.emitDocument("click", { isTrusted: true, target, composedPath: () => [target, page.page], preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+		const selectLetters = () => page.page.getSelection()!.setBaseAndExtent(paragraph.firstChild!, 0, paragraph.firstChild!, 2);
+		const clickAfter = (moved: number, extra: object = {}) => {
+			press("mousedown", 10);
+			selectLetters();
+			press("mouseup", 10 + moved, extra);
+			clickOn(paragraph);
+			page.frames.splice(0).forEach((frame) => frame());
+		};
+		clickAfter(2);
+		expect(picks()).toEqual(["Quarterly revenue grew"]);
+		// A real drag, a double-click and a Shift+click keep their selection.
+		clickAfter(30);
+		clickAfter(1, { detail: 2 });
+		clickAfter(1, { shiftKey: true });
+		expect(picks()).toEqual(["Quarterly revenue grew", "Qu", "Qu", "Qu"]);
+		// Shift let go mid-drag waits for the release, which picks once.
+		press("mousedown", 10);
+		selectLetters();
+		page.emitDocument("keyup", { isTrusted: true, key: "Shift" });
+		page.frames.splice(0).forEach((frame) => frame());
+		expect(picks()).toHaveLength(4);
+		press("mouseup", 60);
+		page.frames.splice(0).forEach((frame) => frame());
+		expect(picks()).toHaveLength(5);
+		// Comment mode turned off mid-press and back on: Shift picks again.
+		press("mousedown", 10);
+		page.context({ comments: { on: true, picking: false, marks: [] } });
+		page.context({ comments: { on: true, picking: true, marks: [] } });
+		selectLetters();
+		page.emitDocument("keyup", { isTrusted: true, key: "Shift" });
+		page.frames.splice(0).forEach((frame) => frame());
+		expect(picks()).toHaveLength(6);
+		// A selection that starts with an emoji is text: its click picks no element.
+		const emoji = page.page.createElement("p");
+		emoji.textContent = "\u{1F600} up";
+		page.page.body.append(emoji);
+		page.page.getSelection()!.selectAllChildren(emoji);
+		clickOn(emoji);
+		expect(picks()).toHaveLength(6);
+		// A drag that selects nothing (one image to another) ends in a click on their container: it picks nothing.
+		page.page.getSelection()!.removeAllRanges();
+		press("mousedown", 10);
+		press("mouseup", 60);
+		clickOn(paragraph);
+		page.frames.splice(0).forEach((frame) => frame());
+		expect(picks()).toHaveLength(6);
+		// Only space selected: the click still picks its element.
+		const spaced = page.page.createElement("p");
+		spaced.innerHTML = "Costs <b> </b>fell";
+		page.page.body.append(spaced);
+		page.page.getSelection()!.selectAllChildren(spaced.querySelector("b")!);
+		clickOn(spaced);
+		expect(picks().at(-1)).toBe("Costs fell");
+		delete (view.Range.prototype as Partial<Range>).getBoundingClientRect;
+		delete (view.Range.prototype as Partial<Range>).getClientRects;
+		delete (view.HTMLElement.prototype as Partial<HTMLElement>).getBoundingClientRect;
+	});
+
+	it("in comment mode, comments on no selection made before it, and keeps focus moves from the page", () => {
+		const page = bootPage();
+		const paragraph = page.page.createElement("p");
+		paragraph.textContent = "Old selection";
+		const button = page.page.createElement("button");
+		button.textContent = "Save";
+		const link = page.page.createElement("a");
+		link.href = "#top";
+		link.textContent = "Top";
+		page.page.body.append(paragraph, button, link);
+		button.getBoundingClientRect = () => new DOMRect(0, 0, 40, 20);
+		page.page.getSelection()!.selectAllChildren(paragraph);
+		page.context({ comments: { on: true, picking: true, marks: [] } });
+		expect(page.page.getSelection()!.isCollapsed).toBe(true);
+		const press = (target: Element) => ({ isTrusted: true, button: 0, target, composedPath: () => [target, page.page], preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+		page.emitDocument("mouseup", press(button));
+		page.emitDocument("click", press(button));
+		page.frames.splice(0).forEach((frame) => frame());
+		const picks = page.postMessage.mock.calls.map(([message]) => message as { method: string; params: { tag: string } }).filter((message) => message.method === "ao/commentPick");
+		expect(picks.map((pick) => pick.params.tag)).toEqual(["button"]);
+		// A secondary press keeps no default, so it selects nothing.
+		const secondary = { ...press(paragraph), button: 2 };
+		page.emitDocument("mousedown", secondary);
+		expect(secondary.preventDefault).toHaveBeenCalled();
+
+		link.blur = vi.fn();
+		Object.defineProperty(page.page, "activeElement", { configurable: true, get: () => link });
+		const focusin = { isTrusted: true, target: link, stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() };
+		page.emitDocument("focusin", focusin);
+		expect(focusin.stopImmediatePropagation).toHaveBeenCalled();
+		// Blurred once the press has had its default, which a blur inside it would cancel.
+		expect(link.blur).not.toHaveBeenCalled();
+		page.frames.splice(0).forEach((frame) => frame());
+		expect(link.blur).toHaveBeenCalled();
 	});
 
 	it("puts the pins on the root, so a positioned body does not move them off their text", () => {
@@ -349,6 +574,7 @@ describe("render page bootstrap", () => {
 		page.emitDocument("click", { isTrusted: true, target: heading, composedPath: () => [heading, page.page], preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
 		top = -80;
 		page.emitDocument("scroll", {});
+		page.frames.splice(0).forEach((frame) => frame());
 		expect(page.postMessage).toHaveBeenCalledWith(expect.objectContaining({
 			method: "ao/commentPickRect",
 			params: { rect: { x: 10, y: -80, w: 200, h: 24 } },
@@ -548,5 +774,192 @@ describe("render page bootstrap", () => {
 		page.resize();
 		for (const frame of page.frames.splice(0)) frame();
 		expect(page.view.scrollTo).not.toHaveBeenCalled();
+	});
+
+	it("validates ao/clipboard-write requests", () => {
+		expect(readRenderClipboardWriteRequest({ jsonrpc: "2.0", id: "ao-copy-1", method: "ao/clipboard-write", params: { text: "hello" } })).toEqual({ id: "ao-copy-1", text: "hello" });
+		expect(readRenderClipboardWriteRequest({ jsonrpc: "2.0", method: "ao/clipboard-write", params: { text: "no id" } })).toBeUndefined();
+		expect(readRenderClipboardWriteRequest({ jsonrpc: "2.0", id: "ao-copy-1", method: "ao/clipboard-write", params: { text: 42 } })).toBeUndefined();
+		expect(readRenderClipboardWriteRequest({ jsonrpc: "2.0", id: "ao-copy-1", method: "ao/clipboard-write", params: { text: "x".repeat(1_048_577) } })).toBeUndefined();
+	});
+
+	it("falls back to host clipboard RPC when native navigator.clipboard.writeText rejects", async () => {
+		const location = new URL("https://reports.example/studio.html");
+		const frame = document.createElement("iframe");
+		document.body.append(frame);
+		const page = frame.contentDocument!;
+		page.head.innerHTML = `<style id="ao-theme">:root{}</style>`;
+		const windowEvents = new Map<string, (event: unknown) => void>();
+		const postMessage = vi.fn();
+		const host = { postMessage };
+		const nativeWriteText = vi.fn().mockRejectedValue(new Error("Permissions policy blocked"));
+		const view = {
+			parent: host,
+			navigator: { clipboard: { writeText: nativeWriteText } },
+			innerWidth: 720,
+			innerHeight: 480,
+			scrollX: 0,
+			scrollY: 0,
+			scrollTo: vi.fn(),
+			addEventListener: (name: string, callback: (event: unknown) => void) => windowEvents.set(name, callback),
+			requestAnimationFrame: vi.fn(),
+			setTimeout: vi.fn(() => 1),
+			clearTimeout: vi.fn(),
+		};
+		runInNewContext(bootstrapSource, { window: view, document: page, location, history: { state: null, replaceState: vi.fn() }, URL, URLSearchParams });
+
+		const copyPromise = view.navigator.clipboard.writeText("settings=ok");
+		await vi.waitFor(() => {
+			expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ method: "ao/clipboard-write" }), "*");
+		});
+		const call = postMessage.mock.calls.find(([message]) => (message as { method?: string }).method === "ao/clipboard-write");
+		const request = call![0] as { id: string; params: { text: string } };
+		expect(request.params.text).toBe("settings=ok");
+
+		// Echoed request (carries method, no result) must not resolve the copy promise.
+		windowEvents.get("message")?.({ source: host, data: { jsonrpc: "2.0", id: request.id, method: "ao/clipboard-write", params: { text: "settings=ok" } } });
+		let settled = false;
+		void copyPromise.then(() => { settled = true; });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(settled).toBe(false);
+
+		windowEvents.get("message")?.({ source: host, data: { jsonrpc: "2.0", id: request.id, result: {} } });
+		await expect(copyPromise).resolves.toBeUndefined();
+		frame.remove();
+	});
+
+	it("pauses playing and late-starting media elements while the frame is parked", () => {
+		const page = bootPage();
+		const audio = page.page.createElement("audio");
+		Object.defineProperty(audio, "paused", { configurable: true, value: false });
+		const pause = vi.spyOn(audio, "pause").mockImplementation(() => {});
+		page.page.body.append(audio);
+
+		page.context({ parked: true });
+		expect(pause).toHaveBeenCalledTimes(1);
+
+		audio.dispatchEvent(new Event("play"));
+		expect(pause).toHaveBeenCalledTimes(2);
+
+		page.context({ parked: false });
+		audio.dispatchEvent(new Event("play"));
+		expect(pause).toHaveBeenCalledTimes(2);
+	});
+
+	it("pauses and holds media that never joins the document while the frame is parked", async () => {
+		// Stands in for `new Audio(src)`: play()/pause() fire their events on the element only.
+		class FakeMedia extends EventTarget {
+			paused = true;
+			play() {
+				this.paused = false;
+				this.dispatchEvent(new Event("play"));
+				return Promise.resolve();
+			}
+			pause() {
+				if (this.paused) return;
+				this.paused = true;
+				this.dispatchEvent(new Event("pause"));
+			}
+		}
+		const nativePlay = vi.spyOn(FakeMedia.prototype, "play");
+		const page = bootPage("", { HTMLMediaElement: FakeMedia });
+
+		const music = new FakeMedia();
+		await music.play();
+		expect(music.paused).toBe(false);
+
+		page.context({ parked: true });
+		expect(music.paused).toBe(true);
+
+		// A sound started while parked is held, not played.
+		const effect = new FakeMedia();
+		await expect(effect.play()).resolves.toBeUndefined();
+		expect(effect.paused).toBe(true);
+		expect(nativePlay).toHaveBeenCalledTimes(1);
+
+		// A watched element that restarts without play() (controls, autoplay) is paused again.
+		music.paused = false;
+		music.dispatchEvent(new Event("play"));
+		expect(music.paused).toBe(true);
+
+		page.context({ parked: false });
+		await effect.play();
+		expect(effect.paused).toBe(false);
+		expect(nativePlay).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps AudioContext suspended across a quick unpark-park race without touching page-suspended contexts", async () => {
+		const location = new URL("https://reports.example/studio.html");
+		const frame = document.createElement("iframe");
+		document.body.append(frame);
+		const page = frame.contentDocument!;
+		page.head.innerHTML = `<style id="ao-theme">:root{}</style>`;
+		const windowEvents = new Map<string, (event: unknown) => void>();
+		const host = { postMessage: vi.fn() };
+		let resolveResume: (() => void) | undefined;
+		class FakeAudioContext {
+			state: "running" | "suspended";
+			suspendCalls = 0;
+			resumeCalls = 0;
+			constructor(initial: "running" | "suspended" = "running") {
+				this.state = initial;
+			}
+			suspend() {
+				this.suspendCalls += 1;
+				this.state = "suspended";
+				return Promise.resolve();
+			}
+			resume() {
+				this.resumeCalls += 1;
+				return new Promise<void>((resolve) => {
+					resolveResume = () => {
+						this.state = "running";
+						resolve();
+					};
+				});
+			}
+		}
+		const view: Record<string, unknown> = {
+			parent: host,
+			WeakRef,
+			AudioContext: FakeAudioContext,
+			innerWidth: 720,
+			innerHeight: 480,
+			scrollX: 0,
+			scrollY: 0,
+			scrollTo: vi.fn(),
+			addEventListener: (name: string, callback: (event: unknown) => void) => windowEvents.set(name, callback),
+			requestAnimationFrame: vi.fn(),
+			setTimeout: vi.fn(() => 1),
+			clearTimeout: vi.fn(),
+		};
+		runInNewContext(bootstrapSource, { window: view, document: page, location, history: { state: null, replaceState: vi.fn() }, URL, URLSearchParams });
+
+		const WrappedAudioContext = view.AudioContext as typeof FakeAudioContext;
+		const running = new WrappedAudioContext("running");
+		const pageSuspended = new WrappedAudioContext("suspended");
+		const sendParked = (parked: boolean) => {
+			windowEvents.get("message")?.({
+				source: host,
+				data: { jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { parked } },
+			});
+		};
+
+		sendParked(true);
+		expect(running.suspendCalls).toBe(1);
+		expect(pageSuspended.suspendCalls).toBe(0);
+
+		sendParked(false);
+		expect(running.resumeCalls).toBe(1);
+		expect(pageSuspended.resumeCalls).toBe(0);
+
+		// Park arrives before resume() settles.
+		sendParked(true);
+		expect(running.suspendCalls).toBe(2);
+		resolveResume?.();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(running.state).toBe("suspended");
+		expect(pageSuspended.resumeCalls).toBe(0);
+		frame.remove();
 	});
 });

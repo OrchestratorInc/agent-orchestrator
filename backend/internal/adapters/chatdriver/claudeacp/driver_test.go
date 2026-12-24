@@ -17,6 +17,7 @@ import (
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -195,6 +196,37 @@ func TestClaudeACPLaunchEnvTurnsArtifactsOffByDefault(t *testing.T) {
 	})
 }
 
+func TestClaudeACPLaunchEnvDisablesAutoUpdaterByDefault(t *testing.T) {
+	t.Run("default", func(t *testing.T) {
+		t.Setenv("DISABLE_AUTOUPDATER", "")
+		env := claudeACPLaunchEnv(nil, "/opt/claude", "", nil)
+		if got := env["DISABLE_AUTOUPDATER"]; got != "1" {
+			t.Fatalf("DISABLE_AUTOUPDATER = %q, want 1", got)
+		}
+	})
+	t.Run("project env", func(t *testing.T) {
+		t.Setenv("DISABLE_AUTOUPDATER", "")
+		env := claudeACPLaunchEnv(map[string]string{"DISABLE_AUTOUPDATER": "0"}, "/opt/claude", "", nil)
+		if got := env["DISABLE_AUTOUPDATER"]; got != "0" {
+			t.Fatalf("DISABLE_AUTOUPDATER = %q, want the project's value kept", got)
+		}
+	})
+	t.Run("daemon env", func(t *testing.T) {
+		t.Setenv("DISABLE_AUTOUPDATER", "0")
+		env := claudeACPLaunchEnv(nil, "/opt/claude", "", nil)
+		if got, set := env["DISABLE_AUTOUPDATER"]; set {
+			t.Fatalf("DISABLE_AUTOUPDATER = %q, want the inherited value left alone", got)
+		}
+	})
+	t.Run("blank project value keeps daemon choice", func(t *testing.T) {
+		t.Setenv("DISABLE_AUTOUPDATER", "0")
+		env := claudeACPLaunchEnv(map[string]string{"DISABLE_AUTOUPDATER": " "}, "/opt/claude", "", nil)
+		if got, set := env["DISABLE_AUTOUPDATER"]; set {
+			t.Fatalf("DISABLE_AUTOUPDATER = %q, want no overlay so the daemon's value reaches Claude", got)
+		}
+	})
+}
+
 func TestClaudeACPLaunchEnvAdvertisesSelectedModelWithoutProviderCatalog(t *testing.T) {
 	t.Setenv("CLAUDE_MODEL_CONFIG", "")
 	env := claudeACPLaunchEnv(nil, "/opt/claude", "claude-opus-4-7", nil)
@@ -341,8 +373,8 @@ func TestClaudeSessionMetaAppendsWithoutReplacingPreset(t *testing.T) {
 	if prompt["type"] != "preset" || prompt["preset"] != "claude_code" || prompt["append"] != "AO standing instructions" {
 		t.Fatalf("systemPrompt = %#v", prompt)
 	}
-	if options := claudeNestedMap(claudeNestedMap(meta, "claudeCode"), "options"); options["tools"] != nil {
-		t.Fatalf("ordinary session received a tool restriction: %#v", options)
+	if options := claudeNestedMap(claudeNestedMap(meta, "claudeCode"), "options"); options["tools"] != nil || options["env"] != nil {
+		t.Fatalf("ordinary session received a tool restriction or background env: %#v", options)
 	}
 }
 
@@ -354,9 +386,8 @@ func TestClaudeSessionMetaDisablesBackgroundTools(t *testing.T) {
 				SystemPrompt: "Return only task title and slug JSON.", DisableTools: true,
 				Env: map[string]string{claudeAutoCompactWindowEnv: window},
 			})
-			prompt := meta["systemPrompt"].(map[string]any)
-			if prompt["append"] != "Return only task title and slug JSON." {
-				t.Fatalf("text-only task received tool-use guidance: %#v", prompt)
+			if prompt := meta["systemPrompt"]; prompt != "Return only task title and slug JSON." {
+				t.Fatalf("background system prompt = %#v, want only the task instructions", prompt)
 			}
 			options := claudeNestedMap(claudeNestedMap(meta, "claudeCode"), "options")
 			tools, ok := options["tools"].([]string)
@@ -366,9 +397,12 @@ func TestClaudeSessionMetaDisablesBackgroundTools(t *testing.T) {
 			if options["strictMcpConfig"] != true || !reflect.DeepEqual(options["disallowedTools"], []string{"mcp__*"}) {
 				t.Fatalf("background task can inherit MCP tools: %#v", options)
 			}
+			env, _ := options["env"].(map[string]string)
+			if env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] != "1" || env["DISABLE_PROMPT_CACHING"] != "1" {
+				t.Fatalf("background env = %#v, want CLAUDE.md files and prompt caching off", env)
+			}
 			if window != "" {
-				env, ok := options["env"].(map[string]string)
-				if !ok || env[claudeAutoCompactWindowEnv] != window {
+				if env[claudeAutoCompactWindowEnv] != window {
 					t.Fatalf("lost compaction environment: %#v", options)
 				}
 			}
@@ -386,6 +420,31 @@ func TestClaudeSessionMetaAsksForSDKSessionState(t *testing.T) {
 	}
 }
 
+func TestClaudeSessionMetaForwardsClaudeCodePromptSuggestions(t *testing.T) {
+	meta := claudeSessionMeta(acpdriver.LaunchConfig{PromptSuggestions: true})
+	claudeCode := claudeNestedMap(meta, "claudeCode")
+	raw, _ := claudeCode["emitRawSDKMessages"].([]map[string]string)
+	if options := claudeNestedMap(claudeCode, "options"); options["promptSuggestions"] != true ||
+		len(raw) == 0 || raw[len(raw)-1]["type"] != "prompt_suggestion" {
+		t.Fatalf("claudeCode = %#v", claudeCode)
+	}
+	for _, cfg := range []acpdriver.LaunchConfig{{}, {PromptSuggestions: true, DisableTools: true}} {
+		claudeCode := claudeNestedMap(claudeSessionMeta(cfg), "claudeCode")
+		if options := claudeNestedMap(claudeCode, "options"); options["promptSuggestions"] != nil {
+			t.Fatalf("%+v asked for suggestions: %#v", cfg, claudeCode)
+		}
+	}
+}
+
+func TestClaudeSessionMetaTurnsRemoteControlOff(t *testing.T) {
+	for _, cfg := range []acpdriver.LaunchConfig{{}, {ReadOnly: true}, {DisableTools: true}} {
+		options := claudeNestedMap(claudeNestedMap(claudeSessionMeta(cfg), "claudeCode"), "options")
+		if settings := claudeNestedMap(options, "settings"); settings["remoteControlAtStartup"] != false {
+			t.Fatalf("%+v settings = %#v, want Remote Control off at startup", cfg, options["settings"])
+		}
+	}
+}
+
 func TestClaudeSessionMetaSendsReviewerToolListsWhenReadOnly(t *testing.T) {
 	meta := claudeSessionMeta(acpdriver.LaunchConfig{SystemPrompt: "Review the PR.", ReadOnly: true})
 	options := claudeNestedMap(claudeNestedMap(meta, "claudeCode"), "options")
@@ -398,6 +457,25 @@ func TestClaudeSessionMetaSendsReviewerToolListsWhenReadOnly(t *testing.T) {
 	}
 }
 
+func TestClaudeSessionMetaPassesClaudeInChromeOnlyToToolSessions(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_ENABLE_CFC", "")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(`{"claudeInChromeDefaultEnabled":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"CLAUDE_CONFIG_DIR": dir}
+	options := claudeNestedMap(claudeNestedMap(claudeSessionMeta(acpdriver.LaunchConfig{Env: env}), "claudeCode"), "options")
+	if encoded, _ := json.Marshal(options["extraArgs"]); string(encoded) != `{"chrome":null}` {
+		t.Fatalf("extraArgs = %s, want the adapter to pass a bare --chrome", encoded)
+	}
+	for _, cfg := range []acpdriver.LaunchConfig{{Env: env, DisableTools: true}, {Env: env, ReadOnly: true}} {
+		options := claudeNestedMap(claudeNestedMap(claudeSessionMeta(cfg), "claudeCode"), "options")
+		if options["extraArgs"] != nil {
+			t.Fatalf("%+v got extraArgs %#v", cfg, options["extraArgs"])
+		}
+	}
+}
+
 func TestClaudeSessionMetaKeepsBackgroundTasksToolless(t *testing.T) {
 	meta := claudeSessionMeta(acpdriver.LaunchConfig{ReadOnly: true, DisableTools: true})
 	options := claudeNestedMap(claudeNestedMap(meta, "claudeCode"), "options")
@@ -406,6 +484,9 @@ func TestClaudeSessionMetaKeepsBackgroundTasksToolless(t *testing.T) {
 	}
 	if !reflect.DeepEqual(options["disallowedTools"], []string{"mcp__*"}) {
 		t.Fatalf("background disallowedTools = %#v", options["disallowedTools"])
+	}
+	if title, _ := options["title"].(string); title == "" {
+		t.Fatal("a background task without a title makes Claude Code name it with a model call")
 	}
 }
 
@@ -444,6 +525,9 @@ func TestReviewerPermissionPolicyAllowsOnlyTheSubmitCommands(t *testing.T) {
 		{"shell write", worker, request(acpsdk.ToolKindExecute, "touch pwned"), "reject"},
 		{"submit with a chained command", worker, request(acpsdk.ToolKindExecute, post+"; rm -rf ."), "reject"},
 		{"file edit", worker, request(acpsdk.ToolKindEdit, post), "reject"},
+		{"omitted kind", worker, acpsdk.RequestPermissionRequest{Options: options, ToolCall: acpsdk.ToolCallUpdate{
+			ToolCallId: "call-1", RawInput: map[string]any{"command": post},
+		}}, "reject"},
 		{"no input", worker, acpsdk.RequestPermissionRequest{Options: options, ToolCall: acpsdk.ToolCallUpdate{
 			ToolCallId: "call-1", Kind: acpsdk.Ptr(acpsdk.ToolKindExecute),
 		}}, "reject"},
@@ -555,6 +639,18 @@ func TestRuntimeCommandOverride(t *testing.T) {
 	}
 	if launch.command != executable || len(launch.args) != 0 {
 		t.Fatalf("runtime = %#v", launch)
+	}
+}
+
+func TestHistoryCheckedLoadDoesNotShareAHost(t *testing.T) {
+	t.Setenv("CLAUDE_AGENT_LOGS", "")
+	cfg := acpdriver.LaunchConfig{SessionID: "s", SkillSessionID: "s", DataDir: "/data"}
+	if !sharesClaudeHost(cfg, nil) {
+		t.Fatal("an ordinary chat should share a host")
+	}
+	cfg.RequireHistory = true
+	if sharesClaudeHost(cfg, nil) {
+		t.Fatal("a history-checked load shares a host, which replays only the latest turn")
 	}
 }
 
@@ -775,6 +871,74 @@ func TestClaudeFamilyVersion(t *testing.T) {
 	}
 }
 
+// isolateClaudeSettings keeps this machine's Claude settings out of a test.
+func isolateClaudeSettings(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("ANTHROPIC_MODEL", "")
+	t.Setenv("ANTHROPIC_CUSTOM_MODEL_OPTION", "")
+	t.Setenv("CLAUDE_MODEL_CONFIG", "")
+}
+
+// A gateway that lists no models is known to serve only the model configured
+// for it. A native alias stays with Claude Code, and none configured is none.
+func TestClaudeConfiguredModelsOfAnUnlistedGateway(t *testing.T) {
+	isolateClaudeSettings(t)
+	for _, tc := range []struct {
+		model string
+		want  []ports.AgentModelInfo
+	}{
+		{"gateway-model", []ports.AgentModelInfo{{ID: "gateway-model", Label: "gateway-model", IsDefault: true}}},
+		{"opus", nil},
+		{"", nil},
+	} {
+		env := map[string]string{"ANTHROPIC_BASE_URL": "https://gateway.example.com", "ANTHROPIC_MODEL": tc.model}
+		if got := claudeConfiguredModels(context.Background(), t.TempDir(), env); !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("ANTHROPIC_MODEL=%q: models = %+v, want %+v", tc.model, got, tc.want)
+		}
+	}
+}
+
+// With only the configured model, Claude Code's picker offers that model and
+// none of its own aliases, and the custom option lets it select the gateway ID.
+func TestClaudeACPLaunchEnvLimitsAnUnlistedGatewayToItsModel(t *testing.T) {
+	isolateClaudeSettings(t)
+	models := []ports.AgentModelInfo{{ID: "gateway-model", Label: "gateway-model", IsDefault: true}}
+	env := claudeACPLaunchEnv(map[string]string{"ANTHROPIC_MODEL": "gateway-model"}, "/opt/claude", "gateway-model", models)
+	var config struct {
+		AvailableModels []string `json:"availableModels"`
+	}
+	if err := json.Unmarshal([]byte(env["CLAUDE_MODEL_CONFIG"]), &config); err != nil {
+		t.Fatalf("CLAUDE_MODEL_CONFIG = %q: %v", env["CLAUDE_MODEL_CONFIG"], err)
+	}
+	if !reflect.DeepEqual(config.AvailableModels, []string{"gateway-model"}) {
+		t.Fatalf("availableModels = %v, want only the gateway's model", config.AvailableModels)
+	}
+	if env["ANTHROPIC_CUSTOM_MODEL_OPTION"] != "gateway-model" {
+		t.Fatalf("ANTHROPIC_CUSTOM_MODEL_OPTION = %q, want the gateway's model", env["ANTHROPIC_CUSTOM_MODEL_OPTION"])
+	}
+}
+
+// The model IDs added to the endpoint follow its default, so a session can
+// switch among them, and Claude Code's aliases stay out even then.
+func TestClaudeConfiguredModelsIncludeTheAddedModels(t *testing.T) {
+	isolateClaudeSettings(t)
+	env := map[string]string{
+		"ANTHROPIC_BASE_URL": "https://gateway.example.com", "ANTHROPIC_MODEL": "added-2",
+		harnessendpoint.ClaudeModelListEnv: "added-1,opus,added-2",
+	}
+	want := []ports.AgentModelInfo{
+		{ID: "added-2", Label: "added-2", IsDefault: true},
+		{ID: "added-1", Label: "added-1"},
+	}
+	if got := claudeConfiguredModels(context.Background(), t.TempDir(), env); !reflect.DeepEqual(got, want) {
+		t.Fatalf("models = %+v, want %+v", got, want)
+	}
+}
+
 func TestFailureOriginStack(t *testing.T) {
 	err := checkpointUnsettled("missing boundary")
 	var mismatch *ports.ChatHistoryUnsettledError
@@ -782,4 +946,20 @@ func TestFailureOriginStack(t *testing.T) {
 		t.Fatalf("error = %v, want checkpoint mismatch", err)
 	}
 	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/claudeacp")
+}
+
+// A V2 orchestrator's workspace stays read-only through Claude's own deny rules;
+// its artifacts, outside the workspace, are approved edit by edit.
+func TestClaudeSessionMetaDeniesWorkspaceEditsWithoutFileEdits(t *testing.T) {
+	options := claudeNestedMap(claudeNestedMap(claudeSessionMeta(acpdriver.LaunchConfig{NoFileEdits: true, WorkspacePath: "/work/repo"}), "claudeCode"), "options")
+	if !reflect.DeepEqual(options["disallowedTools"], []string{"Edit(//work/repo/**)", "Write(//work/repo/**)"}) {
+		t.Fatalf("orchestrator options = %#v, want workspace edits denied", options)
+	}
+	if !reflect.DeepEqual(options["allowedTools"], []string{"mcp__ao__subagent_start"}) {
+		t.Fatalf("orchestrator lost its allowed tools: %#v", options)
+	}
+	worker := claudeNestedMap(claudeNestedMap(claudeSessionMeta(acpdriver.LaunchConfig{}), "claudeCode"), "options")
+	if _, denied := worker["disallowedTools"]; denied {
+		t.Fatalf("worker options = %#v, want no denied tools", worker)
+	}
 }

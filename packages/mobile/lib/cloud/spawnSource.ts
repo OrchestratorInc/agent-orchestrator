@@ -2,7 +2,7 @@ import type { AgentCatalog, AgentModelCatalog, ProjectDetail } from "../api";
 import { STANDALONE_PROJECT } from "../projectFilter";
 import type { SpawnComposerOption } from "../spawn-composer-controls.types";
 import { CLOUD_AGENT_LABELS, CLOUD_AGENTS, isAgentConnected } from "./agents";
-import { cloudModelLabel } from "./modelCatalog";
+import { cloudCatalogModels, cloudModelLabel } from "./modelCatalog";
 import type { CloudChatModels, CloudProject, CloudProviderConnection } from "./types";
 
 // The spawn sheet's machine picker offers Orchestrator Cloud beside the paired machines.
@@ -32,7 +32,7 @@ export function cloudProjectDetail(project: CloudProject): ProjectDetail {
 		id: project.id,
 		name: project.displayName,
 		agent: worker?.agent,
-		config: { worker: { agent: worker?.agent, agentConfig: { model: worker?.agentConfig?.model } } },
+		config: { worker: { agent: worker?.agent, agentConfig: { model: worker?.agentConfig?.model, effort: worker?.agentConfig?.effort } } },
 	};
 }
 
@@ -43,7 +43,8 @@ export function cloudModelCatalog(agentId: string, catalog: CloudChatModels, now
 		selectionMode: "catalog",
 		allowCustom: false,
 		// Each model's effort levels, so New task's effort control works as on a machine.
-		models: catalog.models.map((model) => ({
+		models: cloudCatalogModels(catalog).map((model) => ({
+			...(model.unavailableReason ? { unavailableReason: model.unavailableReason } : {}),
 			id: model.id,
 			// "Opus 5.5", not Claude's bare alias name "Opus", as the desktop names it.
 			label: cloudModelLabel(agentId, model),
@@ -54,6 +55,20 @@ export function cloudModelCatalog(agentId: string, catalog: CloudChatModels, now
 		source: catalog.source ?? "cloud",
 		stale: false,
 		fetchedAt: now.toISOString(),
+	};
+}
+
+/** cloudModelCatalog for New task: the default row is the model Cloud starts a session on when none is sent. */
+export function cloudNewTaskCatalog(agentId: string, catalog: CloudChatModels): AgentModelCatalog {
+	const listed = cloudModelCatalog(agentId, catalog);
+	const start = catalog.newSessionDefault;
+	if (!start || !listed.models.some((model) => model.id === start.model && !model.unavailableReason)) return listed;
+	return {
+		...listed,
+		cloudAppliesDefault: true,
+		models: listed.models.map((model) => model.id === start.model
+			? { ...model, isDefault: true, ...(start.reasoningEffort ? { defaultEffort: start.reasoningEffort } : {}) }
+			: { ...model, isDefault: false }),
 	};
 }
 

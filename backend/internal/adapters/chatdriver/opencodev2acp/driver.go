@@ -5,6 +5,7 @@ package opencodev2acp
 import (
 	"context"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 
@@ -28,6 +29,7 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		Configure:            configure,
 		SessionMode:          sessionMode,
 		SessionOptions:       sessionOptions,
+		SplitModelVariant:    splitModelVariant,
 		PermissionPolicy:     permissionPolicy,
 		ValidateTurnSettings: validateTurnSettings,
 		EncodeProviderConversationID: func(providerID string) string {
@@ -40,16 +42,20 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 }
 
 func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
-	content, err := opencodev2.PrepareACPConfigContent(
-		cfg.Env["OPENCODE_CONFIG_CONTENT"], cfg.SystemPrompt, cfg.Permissions)
+	config, ok := cfg.Env["OPENCODE_CONFIG_CONTENT"]
+	if !ok {
+		config = os.Getenv("OPENCODE_CONFIG_CONTENT")
+	}
+	content, err := opencodev2.PrepareACPConfigContent(config, cfg.SystemPrompt, cfg.Permissions, cfg.NoFileEdits)
 	if err != nil {
 		return nil, nil, err
 	}
-	dataHome, err := opencodev2.DataHome(ctx)
+	dataHome, err := opencodev2.LaunchDataHome(ctx, cfg.ResolvedBinary, cfg.WorkspacePath, cfg.ProviderConversationID, cfg.Env)
 	if err != nil {
 		return nil, nil, errors.Errorf("opencode-v2 ACP: prepare data home: %w", err)
 	}
-	env := map[string]string{"OPENCODE_CONFIG_CONTENT": content, "XDG_DATA_HOME": dataHome}
+	env := map[string]string{"OPENCODE_CONFIG_CONTENT": content}
+	opencodev2.SetDataHome(env, dataHome)
 	return []string{"acp"}, env, nil
 }
 
@@ -57,7 +63,7 @@ func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[s
 // discovery sees the providers the launched ACP session will accept. The probe
 // session is deleted afterwards so it never shows in OpenCode's history.
 func DiscoverConfigOptions(ctx context.Context, request ports.AgentModelDiscoveryRequest, log *slog.Logger) ([]ports.ChatConfigOption, error) {
-	args, overrides, err := configure(ctx, acpdriver.LaunchConfig{Env: request.Env})
+	args, overrides, err := configure(ctx, acpdriver.LaunchConfig{Env: request.Env, WorkspacePath: request.WorkingDir, ResolvedBinary: request.Binary})
 	if err != nil {
 		return nil, err
 	}
@@ -79,6 +85,25 @@ func DiscoverConfigOptions(ctx context.Context, request ports.AgentModelDiscover
 // updates go quiet for a second, and never waits more than five seconds, so a
 // cold picker is not held up by an agent that keeps reloading.
 var discoverySettle = acpdriver.ProbeSettle{Quiet: time.Second, Deadline: 5 * time.Second}
+
+// ProbeModelConfigOptions selects one advertised model in a disposable ACP
+// session and returns the configuration options that model advertises.
+func ProbeModelConfigOptions(ctx context.Context, request ports.AgentModelDiscoveryRequest, log *slog.Logger) ([]ports.ChatConfigOption, error) {
+	args, overrides, err := configure(ctx, acpdriver.LaunchConfig{Env: request.Env, WorkspacePath: request.WorkingDir, ResolvedBinary: request.Binary})
+	if err != nil {
+		return nil, err
+	}
+	env := make(map[string]string, len(request.Env)+len(overrides))
+	for key, value := range request.Env {
+		env[key] = value
+	}
+	for key, value := range overrides {
+		env[key] = value
+	}
+	launch := acpdriver.Launch{Command: request.Binary, Args: args, Env: env}
+	return acpdriver.ProbeModelConfigOptions(ctx, launch, request.WorkingDir, request.Model,
+		acpdriver.CommandProbeCleanup(launch, request.WorkingDir, deleteSessionArgs), log)
+}
 
 func deleteSessionArgs(sessionID string) []string {
 	return []string{"session", "delete", sessionID, "--standalone"}
@@ -105,6 +130,15 @@ func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
 		return nil
 	}
 	return options
+}
+
+// splitModelVariant maps provider/model#high to the base model plus an effort option.
+func splitModelVariant(model string) (string, acpdriver.SessionOption, bool) {
+	base, variant, found := strings.Cut(model, "#")
+	if !found || base == "" || variant == "" || strings.Contains(variant, "#") {
+		return "", acpdriver.SessionOption{}, false
+	}
+	return base, acpdriver.SessionOption{ID: "effort", Value: variant}, true
 }
 
 func validateTurnSettings(_ ports.PermissionMode, settings ports.ChatTurnSettings) error {

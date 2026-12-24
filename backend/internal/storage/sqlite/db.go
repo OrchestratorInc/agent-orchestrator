@@ -54,8 +54,9 @@ const readOnlyPragmas = "?mode=ro" +
 	"&_pragma=busy_timeout(5000)" +
 	"&_pragma=foreign_keys(ON)"
 
-// maxReaders caps the reader pool. WAL allows many concurrent readers.
-const maxReaders = 8
+// maxReaders caps the reader pool. Each connection keeps its own parsed copy of
+// the schema, about 6 MB, which stays allocated while any connection is open.
+const maxReaders = 2
 
 // databaseURI preserves filesystem characters instead of interpreting them as
 // SQLite URI parameters/fragments. Both pools and read-only opens must address
@@ -480,6 +481,9 @@ func migrate(db *sql.DB) (err error) {
 			err = errors.Join(err, errors.Errorf("restore timestamp repair triggers: %w", restoreErr))
 		}
 	}()
+	if err := repairRenumberedOrchestratorV2MigrationHistory(db); err != nil {
+		return errors.Errorf("repair renumbered Orchestrator V2 migration history: %w", err)
+	}
 	if err := repairRenumberedAgentInstallJobsMigrationHistory(db); err != nil {
 		return errors.Errorf("repair renumbered agent-install-jobs migration history: %w", err)
 	}
@@ -591,6 +595,56 @@ const (
 
 // Adopt identifiable quota previews without skipping main's unrelated 0213/0214.
 // Foreign 0201 receipts remain intact; collided quota receipts move with their schema.
+// orchestratorV2RenumberedMigrations maps the versions the Orchestrator V2
+// migrations had on their branch, before they were renumbered after main's,
+// to the versions they ship as. Only that branch ever used the old ones.
+var orchestratorV2RenumberedMigrations = []struct{ old, current int64 }{
+	{20261208144840232, 20261214200000000}, // project_repos_columns, first number
+	{20261208214058723, 20261214200000000}, // project_repos_columns, second number
+	{20261212114600000, 20261214200100000}, // orchestrator_identity_columns
+}
+
+// repairRenumberedOrchestratorV2MigrationHistory moves a branch build's
+// receipts for the Orchestrator V2 migrations to the versions they ship as.
+// Their columns are already there, so applying them again would fail with a
+// duplicate column; a receipt already at the shipped version wins.
+func repairRenumberedOrchestratorV2MigrationHistory(db *sql.DB) error {
+	var gooseTable int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'goose_db_version'`).Scan(&gooseTable); err != nil {
+		return err
+	}
+	if gooseTable == 0 {
+		return nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, m := range orchestratorV2RenumberedMigrations {
+		var oldApplied, currentApplied int
+		if err := tx.QueryRow(`
+SELECT COALESCE((SELECT is_applied FROM goose_db_version WHERE version_id = ? ORDER BY id DESC LIMIT 1), 0),
+       COALESCE((SELECT is_applied FROM goose_db_version WHERE version_id = ? ORDER BY id DESC LIMIT 1), 0)`,
+			m.old, m.current).Scan(&oldApplied, &currentApplied); err != nil {
+			return err
+		}
+		switch {
+		case oldApplied != 1:
+			continue
+		case currentApplied == 1:
+			if _, err := tx.Exec(`DELETE FROM goose_db_version WHERE version_id = ?`, m.old); err != nil {
+				return err
+			}
+		default:
+			if _, err := tx.Exec(`UPDATE goose_db_version SET version_id = ? WHERE version_id = ?`, m.current, m.old); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
 func repairRenumberedUsageLimitMigrationHistory(db *sql.DB) error {
 	var gooseTable int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'goose_db_version'`).Scan(&gooseTable); err != nil {
@@ -2400,7 +2454,8 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 	needsOpenInterpreter := !strings.Contains(schema, "'open-interpreter'")
 	needsTau := !strings.Contains(schema, "'tau'")
 	needsMastraCode := !strings.Contains(schema, "'mastra-code'")
-	if !needsMastraCode && !needsNativeAssistant && !needsMemcode && !needsStakpak && !needsMuse && !needsKimchi && !needsPrimeAgent && !needsOMP && !needsGemini && !needsUnreal && !needsCodewhale && !needsMiMo && !needsDeepSeek && !needsOpenHands && !needsCommandCode && !needsDockerAgent && !needsFX && !needsOpenCodeV2 && !needsMiniMaxCode && !needsOpenInterpreter && !needsTau {
+	needsPerplexity := !strings.Contains(schema, "'perplexity'")
+	if !needsPerplexity && !needsMastraCode && !needsNativeAssistant && !needsMemcode && !needsStakpak && !needsMuse && !needsKimchi && !needsPrimeAgent && !needsOMP && !needsGemini && !needsUnreal && !needsCodewhale && !needsMiMo && !needsDeepSeek && !needsOpenHands && !needsCommandCode && !needsDockerAgent && !needsFX && !needsOpenCodeV2 && !needsMiniMaxCode && !needsOpenInterpreter && !needsTau {
 		return nil
 	}
 	if _, err := db.Exec(`PRAGMA writable_schema = ON`); err != nil {
@@ -2467,6 +2522,12 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 			return errors.Errorf("schema repair: normalize Mastra Code constraint: %w", err)
 		}
 		needsMastraCode = true
+	}
+	if !needsPerplexity {
+		if _, err := db.Exec(`UPDATE sqlite_master SET sql = replace(sql, '''perplexity'', ', '') WHERE type = 'table' AND name = 'sessions'`); err != nil {
+			return errors.Errorf("schema repair: normalize Perplexity constraint: %w", err)
+		}
+		needsPerplexity = true
 	}
 	type replacement struct {
 		old string
@@ -2613,6 +2674,9 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 	if needsMastraCode {
 		repairs = append(repairs, replacement{"'fake'))", "'mastra-code', 'fake'))"})
 	}
+	if needsPerplexity {
+		repairs = append(repairs, replacement{"'fake'))", "'perplexity', 'fake'))"})
+	}
 	for _, r := range repairs {
 		if _, err := db.Exec(
 			`UPDATE sqlite_master
@@ -2688,6 +2752,9 @@ WHERE type = 'table' AND name = 'sessions'`,
 	}
 	if !strings.Contains(schema, "'mastra-code'") {
 		return errors.Errorf("schema repair: sessions harness constraint is missing Mastra Code")
+	}
+	if !strings.Contains(schema, "'perplexity'") {
+		return errors.Errorf("schema repair: sessions harness constraint is missing Perplexity")
 	}
 	return nil
 }

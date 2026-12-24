@@ -3,13 +3,12 @@ package copilot
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -108,7 +107,7 @@ func (p *Plugin) InstallAgentProfile(ctx context.Context, cfg ports.WorkspaceHoo
 		return errors.New("copilot.InstallAgentProfile: WorkspacePath is required")
 	}
 	if err := installCopilotAgent(cfg.WorkspacePath, cfg.SessionID, cfg.SystemPrompt, cfg.SystemPromptFile); err != nil {
-		return fmt.Errorf("copilot.InstallAgentProfile: %w", err)
+		return errors.Errorf("copilot.InstallAgentProfile: %w", err)
 	}
 	return nil
 }
@@ -122,10 +121,10 @@ func (p *Plugin) InstallAgentProfile(ctx context.Context, cfg ports.WorkspaceHoo
 // project-owned instructions.
 func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
 	if err := p.InstallAgentProfile(ctx, cfg); err != nil {
-		return fmt.Errorf("copilot.GetAgentHooks: %w", err)
+		return errors.Errorf("copilot.GetAgentHooks: %w", err)
 	}
 	if err := installCopilotHooks(cfg.WorkspacePath); err != nil {
-		return fmt.Errorf("copilot.GetAgentHooks: %w", err)
+		return errors.Errorf("copilot.GetAgentHooks: %w", err)
 	}
 	return nil
 }
@@ -166,7 +165,7 @@ func installCopilotHooks(workspacePath string) error {
 		return err
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(hooksPath), copilotHooksFileName); err != nil {
-		return fmt.Errorf("gitignore: %w", err)
+		return errors.Errorf("gitignore: %w", err)
 	}
 	return nil
 }
@@ -183,20 +182,20 @@ func installCopilotAgent(workspacePath, sessionID, inlinePrompt, promptFile stri
 	agentPath := copilotAgentPath(workspacePath, agentName)
 	existing, err := os.ReadFile(agentPath) //nolint:gosec // path built from caller-owned workspace dir
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("read %s: %w", agentPath, err)
+		return errors.Errorf("read %s: %w", agentPath, err)
 	}
 	if err == nil && !strings.Contains(string(existing), hookutil.CopilotAgentProfileSentinel) {
-		return fmt.Errorf("refusing to overwrite non-AO agent profile at %s", agentPath)
+		return errors.Errorf("refusing to overwrite non-AO agent profile at %s", agentPath)
 	}
 	if err := os.MkdirAll(filepath.Dir(agentPath), 0o750); err != nil {
-		return fmt.Errorf("create %s: %w", filepath.Dir(agentPath), err)
+		return errors.Errorf("create %s: %w", filepath.Dir(agentPath), err)
 	}
 	body := copilotAgentProfile(agentName, sessionID, systemPrompt)
 	if err := hookutil.AtomicWriteFile(agentPath, []byte(body), 0o600); err != nil {
-		return fmt.Errorf("write %s: %w", agentPath, err)
+		return errors.Errorf("write %s: %w", agentPath, err)
 	}
 	if err := ignoreCopilotPath(workspacePath, copilotAgentExcludePattern); err != nil {
-		return fmt.Errorf("git exclude: %w", err)
+		return errors.Errorf("git exclude: %w", err)
 	}
 	return nil
 }
@@ -222,7 +221,7 @@ func ignoreCopilotPath(workspacePath, pattern string) error {
 	excludePath := filepath.Join(gitDir, "info", "exclude")
 	data, err := os.ReadFile(excludePath) //nolint:gosec // path derived from the workspace .git metadata
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("read %s: %w", excludePath, err)
+		return errors.Errorf("read %s: %w", excludePath, err)
 	}
 	pattern = strings.TrimSpace(pattern)
 	if pattern == "" {
@@ -233,10 +232,10 @@ func ignoreCopilotPath(workspacePath, pattern string) error {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(excludePath), 0o750); err != nil {
-		return fmt.Errorf("create %s: %w", filepath.Dir(excludePath), err)
+		return errors.Errorf("create %s: %w", filepath.Dir(excludePath), err)
 	}
 	if err := hookutil.AtomicWriteFile(excludePath, []byte(body), 0o600); err != nil {
-		return fmt.Errorf("write %s: %w", excludePath, err)
+		return errors.Errorf("write %s: %w", excludePath, err)
 	}
 	return nil
 }
@@ -343,14 +342,14 @@ func workspaceGitCommonDir(workspacePath string) (string, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", nil
 		}
-		return "", fmt.Errorf("stat %s: %w", gitPath, err)
+		return "", errors.Errorf("stat %s: %w", gitPath, err)
 	}
 	if info.IsDir() {
 		return gitCommonDir(gitPath)
 	}
 	data, err := os.ReadFile(gitPath) //nolint:gosec // path built from caller-owned workspace dir
 	if err != nil {
-		return "", fmt.Errorf("read %s: %w", gitPath, err)
+		return "", errors.Errorf("read %s: %w", gitPath, err)
 	}
 	text := strings.TrimSpace(string(data))
 	const prefix = "gitdir:"
@@ -374,7 +373,7 @@ func gitCommonDir(gitDir string) (string, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return gitDir, nil
 		}
-		return "", fmt.Errorf("read %s: %w", commonPath, err)
+		return "", errors.Errorf("read %s: %w", commonPath, err)
 	}
 	dir := strings.TrimSpace(string(data))
 	if dir == "" {
@@ -403,7 +402,7 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 	}
 	file, err := readCopilotHooks(hooksPath)
 	if err != nil {
-		return fmt.Errorf("copilot.UninstallHooks: %w", err)
+		return errors.Errorf("copilot.UninstallHooks: %w", err)
 	}
 
 	for event, entries := range file.Hooks {
@@ -416,7 +415,7 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 	}
 
 	if err := writeCopilotHooks(hooksPath, file); err != nil {
-		return fmt.Errorf("copilot.UninstallHooks: %w", err)
+		return errors.Errorf("copilot.UninstallHooks: %w", err)
 	}
 	return nil
 }
@@ -437,7 +436,7 @@ func (p *Plugin) AreHooksInstalled(ctx context.Context, workspacePath string) (b
 	}
 	file, err := readCopilotHooks(hooksPath)
 	if err != nil {
-		return false, fmt.Errorf("copilot.AreHooksInstalled: %w", err)
+		return false, errors.Errorf("copilot.AreHooksInstalled: %w", err)
 	}
 
 	for _, entries := range file.Hooks {
@@ -464,13 +463,13 @@ func readCopilotHooks(hooksPath string) (copilotHookFile, error) {
 		return file, nil
 	}
 	if err != nil {
-		return copilotHookFile{}, fmt.Errorf("read %s: %w", hooksPath, err)
+		return copilotHookFile{}, errors.Errorf("read %s: %w", hooksPath, err)
 	}
 	if strings.TrimSpace(string(data)) == "" {
 		return file, nil
 	}
 	if err := json.Unmarshal(data, &file); err != nil {
-		return copilotHookFile{}, fmt.Errorf("parse %s: %w", hooksPath, err)
+		return copilotHookFile{}, errors.Errorf("parse %s: %w", hooksPath, err)
 	}
 	if file.Version == 0 {
 		file.Version = copilotHooksVersion
@@ -489,15 +488,15 @@ func writeCopilotHooks(hooksPath string, file copilotHookFile) error {
 	}
 
 	if err := os.MkdirAll(filepath.Dir(hooksPath), 0o750); err != nil {
-		return fmt.Errorf("create hooks dir: %w", err)
+		return errors.Errorf("create hooks dir: %w", err)
 	}
 	data, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
-		return fmt.Errorf("encode %s: %w", hooksPath, err)
+		return errors.Errorf("encode %s: %w", hooksPath, err)
 	}
 	data = append(data, '\n')
 	if err := hookutil.AtomicWriteFile(hooksPath, data, 0o600); err != nil {
-		return fmt.Errorf("write %s: %w", hooksPath, err)
+		return errors.Errorf("write %s: %w", hooksPath, err)
 	}
 	return nil
 }

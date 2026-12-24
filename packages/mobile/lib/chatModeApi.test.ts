@@ -5,7 +5,7 @@ vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 
 import { fetch as expoFetch } from "expo/fetch";
-import { ApiError, apiRequest, delegateTask, getAgentModels, getArchivedPRSessions, getArchivedSessions, getPreview, getSessions, getSettings, launchOrchestrator, mobileReachablePreviewURL, pinSession, renameSession, restoreSession, resumeSessionAgent, setSessionAutoInjectCI, setSessionAutoInjectReview, setSessionAutoReview, spawnSession, unpinSession, resetArchivePagingProbes } from "./api";
+import { ApiError, addProjectRepo, apiRequest, createOrchestratorProject, delegateTask, getAgentModels, getArchivedPRSessions, getArchivedSessions, getPreview, getSessions, getSettings, launchOrchestrator, mobileReachablePreviewURL, pinSession, renameSession, restoreSession, resumeSessionAgent, setOrchestratorNotifications, setSessionAutoInjectCI, setSessionAutoInjectReview, setSessionAutoReview, spawnSession, unpinSession, resetArchivePagingProbes } from "./api";
 import * as chatApi from "./chat/api";
 import { UNREACHABLE_ACTION_COPY, UnreachableError, userFacingError } from "./connectionError";
 import type { ServerConfig } from "./config";
@@ -127,6 +127,79 @@ describe("mobile Chat API boundaries", () => {
 		expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe("http://ao.test:3011/api/v1/sessions?active=true&kind=worker");
 		expect(vi.mocked(fetch).mock.calls).toHaveLength(3);
 		expect(result.archive).toEqual({ total: 5, byProject: { "p-1": 4, "": 1 } });
+	});
+
+	it("gives each orchestrator its project's V2 identity", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ archived: NO_ARCHIVE, sessions: [] }))
+			.mockResolvedValueOnce(response({ sessions: [{ id: "o-1", projectId: "p-1", kind: "orchestrator", mode: "chat" }, { id: "o-2", projectId: "p-2", kind: "orchestrator", mode: "chat" }] }))
+			.mockResolvedValueOnce(response({ projects: [
+				{ id: "p-1", name: "app", rootManaged: true, identity: { name: "QA", nameSet: true, color: "teal.tuner", setUp: true } },
+				{ id: "p-2", name: "site" },
+			] }));
+		const result = await getSessions(cfg);
+		expect(result.projects?.[0]).toMatchObject({ id: "p-1", rootManaged: true, identity: { name: "QA", color: "teal.tuner" } });
+		expect(result.orchestrators.find((o) => o.id === "o-1")?.identity).toMatchObject({ name: "QA", color: "teal.tuner", setUp: true });
+		expect(result.orchestrators.find((o) => o.id === "o-2")).not.toHaveProperty("identity");
+	});
+
+	it("dates an orchestrator by its conversation, not by a restart", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ archived: NO_ARCHIVE, sessions: [] }))
+			.mockResolvedValueOnce(response({ sessions: [
+				{ id: "o-1", projectId: "p-1", kind: "orchestrator", mode: "chat", replyAt: "2026-12-21T10:00:00Z", updatedAt: "2026-12-21T12:00:00Z", latestMessage: " Both green. ", unread: true },
+				{ id: "o-2", projectId: "p-2", kind: "orchestrator", mode: "chat", updatedAt: "2026-12-21T12:00:00Z" },
+			] }))
+			.mockResolvedValueOnce(response({ projects: [] }));
+		const { orchestrators } = await getSessions(cfg);
+		expect(orchestrators.find((o) => o.id === "o-1")).toMatchObject({ activityAt: "2026-12-21T10:00:00Z", latestMessage: "Both green.", unread: true });
+		expect(orchestrators.find((o) => o.id === "o-2")?.activityAt).toBe("2026-12-21T12:00:00Z");
+	});
+
+	it("creates an orchestrator in its own folder with its identity set up", async () => {
+		vi.mocked(fetch).mockResolvedValueOnce(response({ project: { id: "p-9" } }, 201));
+		await expect(createOrchestratorProject(cfg, { name: " PR Reviewer ", color: "violet.listener", objective: "Keep reviews moving.", objectiveTemplate: "pr-reviewer" })).resolves.toBe("p-9");
+		const [url, init] = vi.mocked(fetch).mock.calls[0];
+		expect(String(url)).toMatch(/\/api\/v1\/projects$/);
+		expect(JSON.parse(String(init?.body))).toEqual({ path: "", name: "PR Reviewer", repos: [], config: { identity: { name: "PR Reviewer", color: "violet.listener", setUp: true, objective: "Keep reviews moving.", objectiveTemplate: "pr-reviewer" } } });
+	});
+
+	it("treats a repo already in the project as added", async () => {
+		vi.mocked(fetch).mockResolvedValueOnce(response({ error: "conflict", code: "PROJECT_REPO_ALREADY_ADDED", message: "already added" }, 409));
+		await expect(addProjectRepo(cfg, "p-9", "/repos/app")).resolves.toBeUndefined();
+	});
+
+	it("tries a taken repo name again under the next one, so a retried create gets past a repo it already added", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ error: "conflict", code: "PROJECT_REPO_NAME_TAKEN", message: "name taken" }, 409))
+			.mockResolvedValueOnce(response({ error: "conflict", code: "PROJECT_REPO_ALREADY_ADDED", message: "already added" }, 409));
+		await expect(addProjectRepo(cfg, "p-9", "/repos/app/")).resolves.toBeUndefined();
+		expect(vi.mocked(fetch).mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ path: "/repos/app/" }, { path: "/repos/app/", name: "app-2" }]);
+	});
+
+	it("switches one orchestrator notification and answers the machine's saved choice", async () => {
+		vi.mocked(fetch).mockResolvedValueOnce(response({ defaultSessionMode: "chat", orchestratorNotifications: { needsYou: true, routines: true } }));
+		await expect(setOrchestratorNotifications(cfg, { routines: true })).resolves.toEqual({ needsYou: true, routines: true });
+		const [url, init] = vi.mocked(fetch).mock.calls[0];
+		expect(String(url)).toMatch(/\/api\/v1\/settings\/orchestrator-notifications$/);
+		expect(init?.method).toBe("PATCH");
+		expect(JSON.parse(String(init?.body))).toEqual({ routines: true });
+	});
+
+	it("carries a worker's order and read state from the daemon to the board", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ archived: NO_ARCHIVE, sessions: [{
+				id: "w-1", projectId: "p-1", mode: "chat",
+				lastInteractionAt: "2026-12-15T10:00:00Z", lastUserMessageAt: "2026-12-15T09:59:00Z",
+				replyAt: "2026-12-15T10:02:00Z", readAt: "2026-12-15T10:01:00Z", unread: true,
+			}] }))
+			.mockResolvedValueOnce(response({ sessions: [] }))
+			.mockResolvedValueOnce(response({ projects: [] }));
+		const [worker] = (await getSessions(cfg)).sessions;
+		expect(worker).toMatchObject({
+			lastInteractionAt: "2026-12-15T10:00:00Z", lastUserMessageAt: "2026-12-15T09:59:00Z",
+			replyAt: "2026-12-15T10:02:00Z", readAt: "2026-12-15T10:01:00Z", unread: true,
+		});
 	});
 
 	it("falls back to the full list on a daemon that predates paging, and remembers it", async () => {
@@ -332,6 +405,23 @@ describe("mobile Chat API boundaries", () => {
 		expect(JSON.parse(String(init?.body))).toEqual({ projectId: "p-1", brief: "", agent: "codex", model: "gpt-5", mode: "chat" });
 		expect(init?.headers).toMatchObject({ Authorization: "Bearer secret12", "X-AO-Expected-Host-ID": "h_A" });
 		expect(session).toMatchObject({ id: "w-2", projectId: "p-1", mode: "chat", provisionState: "failed", provisionError: "workspace setup failed" });
+	});
+
+	// As desktop's New chat sends it: Fast mode only when on, never a false the
+	// daemon would have to read as "off" for an agent that has none.
+	it("starts a task in Fast mode only when asked to", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ session: { id: "w-1", mode: "chat" } }, 201))
+			.mockResolvedValueOnce(response({ session: { id: "w-2", mode: "chat" } }, 201))
+			.mockResolvedValueOnce(response({ ok: true, workerId: "w-3" }, 202))
+			.mockResolvedValueOnce(response({ session: { id: "w-3", projectId: "p-1", mode: "chat" } }));
+		await spawnSession(cfg, { harness: "codex", model: "gpt-5", fastMode: true });
+		await spawnSession(cfg, { harness: "codex", model: "gpt-5", fastMode: false });
+		await delegateTask(cfg, { projectId: "p-1", brief: "Go", agent: "codex", model: "gpt-5", mode: "chat", fastMode: true });
+		const bodies = vi.mocked(fetch).mock.calls.map(([, init]) => init?.body && JSON.parse(String(init.body)));
+		expect(bodies[0]).toMatchObject({ harness: "codex", model: "gpt-5", fastMode: true });
+		expect(bodies[1]).not.toHaveProperty("fastMode");
+		expect(bodies[2]).toEqual({ projectId: "p-1", brief: "Go", agent: "codex", model: "gpt-5", fastMode: true, mode: "chat" });
 	});
 
 	it("forwards picked files as delegated worker attachments", async () => {
@@ -811,6 +901,22 @@ describe("mobile Chat API boundaries", () => {
 
 		expect(received).toEqual([1]);
 		expect(cursor).toBe(1);
+	});
+
+	it("asks for a compressed event stream and leaves Accept-Encoding to the native stack", async () => {
+		vi.mocked(expoFetch).mockResolvedValue(new Response(
+			replayFrames(1),
+		) as unknown as Awaited<ReturnType<typeof expoFetch>>);
+
+		await chatApi.streamGlobalConversationEvents(cfg, 7, new AbortController().signal, () => {});
+
+		const [url, init] = vi.mocked(expoFetch).mock.lastCall!;
+		expect(url).toBe("http://ao.test:3011/api/v1/events?after=7");
+		expect(init?.headers).toEqual({
+			Authorization: "Bearer secret12",
+			Accept: "text/event-stream",
+			"X-AO-Event-Stream-Compression": "1",
+		});
 	});
 });
 

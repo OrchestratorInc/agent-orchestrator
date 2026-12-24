@@ -10,11 +10,11 @@ import {
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { shortcutCategoryLabelKeys, shortcutLabelKeys } from "../i18n/key-maps";
+import { shortcutCategoryLabelKeys, shortcutLabelKey } from "../i18n/key-maps";
 import type { MessageKey } from "../i18n/messages";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { useKeybindingsStore } from "../stores/keybindings-store";
-import { useUiStore } from "../stores/ui-store";
+import { useUiStore, type ChatFollowUpMode, type ChatSendKeyMode } from "../stores/ui-store";
 import { useSplitPanesEnabled } from "../lib/split-panes";
 import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
@@ -33,11 +33,25 @@ type ShortcutSection = { id: string; title: string; rows: ShortcutRow[] };
 // Fixed, context-sensitive keys that belong to a surface rather than the app:
 // the chat composer, terminal, file editor and Browser panel handle them
 // themselves, so they are listed here for reference and are not customizable.
-function contextualShortcuts(isMac: boolean): readonly { id: string; label: MessageKey; bindings: readonly (readonly string[])[] }[] {
+function contextualShortcuts(
+	isMac: boolean,
+	chatSendKeyMode: ChatSendKeyMode,
+	chatFollowUpMode: ChatFollowUpMode,
+): readonly { id: string; label: MessageKey; bindings: readonly (readonly string[])[] }[] {
 	const primary = isMac ? "⌘" : "Ctrl";
+	const sendBinding: readonly string[] = chatSendKeyMode === "mod-enter" ? [primary, "Enter"] : ["Enter"];
+	const followUpRows: { id: string; label: MessageKey; bindings: readonly (readonly string[])[] }[] =
+		chatFollowUpMode === "steer"
+			? [
+				{ id: "steer", label: "shortcut.context.steer", bindings: [sendBinding] },
+				...(chatSendKeyMode === "enter" ? [{ id: "queue", label: "shortcut.context.queue" as MessageKey, bindings: [[primary, "Enter"]] }] : []),
+			]
+			: chatSendKeyMode === "enter"
+				? [{ id: "steer", label: "shortcut.context.steer", bindings: [[primary, "Enter"]] }]
+				: [];
 	return [
-		{ id: "send", label: "shortcut.context.send", bindings: [["Enter"]] },
-		{ id: "steer", label: "shortcut.context.steer", bindings: [[primary, "Enter"]] },
+		{ id: "send", label: "shortcut.context.send", bindings: [sendBinding] },
+		...followUpRows,
 		{ id: "stop", label: "shortcut.context.stop", bindings: [["Esc"]] },
 		{ id: "find", label: "shortcut.context.find", bindings: [[primary, "F"]] },
 		{ id: "text-size", label: "shortcut.context.textSize", bindings: [[primary, "+"], [primary, "−"]] },
@@ -52,6 +66,7 @@ type KeyboardShortcutsDialogProps = {
 	onOpenChange: (open: boolean) => void;
 	onCustomize?: () => void;
 	isMac?: boolean;
+	orchestratorV2?: boolean;
 };
 
 function isMacPlatform(): boolean {
@@ -94,20 +109,23 @@ function buildSections(
 	isMac: boolean,
 	overrides: Parameters<typeof effectiveShortcutBindings>[2],
 	include: (id: AppShortcutId) => boolean,
+	chatSendKeyMode: ChatSendKeyMode,
+	chatFollowUpMode: ChatFollowUpMode,
+	orchestratorV2: boolean,
 ): ShortcutSection[] {
 	const sections: ShortcutSection[] = SHORTCUT_CATEGORIES.map((category: ShortcutCategory) => ({
 		id: category,
 		title: t(shortcutCategoryLabelKeys[category]),
 		rows: APP_SHORTCUTS.filter((shortcut) => shortcut.category === category && include(shortcut.id)).map((shortcut) => ({
 			id: shortcut.id,
-			label: t(shortcutLabelKeys[shortcut.id]),
+			label: t(shortcutLabelKey(shortcut.id, orchestratorV2)),
 			bindings: effectiveShortcutBindings(shortcut.id, isMac, overrides).map((binding) => shortcutBindingKeys(binding, isMac)),
 		})),
 	}));
 	sections.push({
 		id: "context",
 		title: t("shortcut.category.context"),
-		rows: contextualShortcuts(isMac).map((shortcut) => ({ id: `context:${shortcut.id}`, label: t(shortcut.label), bindings: shortcut.bindings })),
+		rows: contextualShortcuts(isMac, chatSendKeyMode, chatFollowUpMode).map((shortcut) => ({ id: `context:${shortcut.id}`, label: t(shortcut.label), bindings: shortcut.bindings })),
 	});
 	return sections.filter((section) => section.rows.length > 0);
 }
@@ -153,6 +171,7 @@ export const KeyboardShortcutsDialog = memo(function KeyboardShortcutsDialog({
 	onOpenChange,
 	onCustomize,
 	isMac = isMacPlatform(),
+	orchestratorV2 = false,
 }: KeyboardShortcutsDialogProps) {
 	const { t } = useTranslation();
 	const restoreFocusOnClose = useRestoreFocusOnClose(open);
@@ -162,8 +181,9 @@ export const KeyboardShortcutsDialog = memo(function KeyboardShortcutsDialog({
 	// (Esc, the ✕, Customize, or the shortcut pressed again).
 	useEffect(() => { if (!open) setQuery(""); }, [open]);
 	const overrides = useKeybindingsStore((state) => state.overrides);
-	// Dictation is in preview behind Developer mode.
-	const developerMode = useUiStore((state) => state.developerMode);
+	const dictation = useUiStore((state) => state.dictation);
+	const chatSendKeyMode = useUiStore((state) => state.chatSendKeyMode);
+	const chatFollowUpMode = useUiStore((state) => state.chatFollowUpMode);
 	const splitPanes = useSplitPanesEnabled();
 	const helpBindings = effectiveShortcutBindings("keyboard-shortcuts", isMac, overrides);
 
@@ -171,9 +191,9 @@ export const KeyboardShortcutsDialog = memo(function KeyboardShortcutsDialog({
 		return buildSections(t, isMac, overrides, (id) =>
 			// The dialog's own chord sits in the footer, so it is not repeated as a row.
 			id !== "keyboard-shortcuts" &&
-			(id !== "dictate" || developerMode) &&
-			(!isSplitPaneShortcut(id) || splitPanes));
-	}, [developerMode, isMac, overrides, splitPanes, t]);
+			(id !== "dictate" || dictation) &&
+			(!isSplitPaneShortcut(id) || splitPanes), chatSendKeyMode, chatFollowUpMode, orchestratorV2);
+	}, [chatFollowUpMode, chatSendKeyMode, dictation, isMac, orchestratorV2, overrides, splitPanes, t]);
 
 	const shownSections = useMemo(() => {
 		const needles = searchText(query).split(/\s+/).filter(Boolean);

@@ -17,6 +17,7 @@ import (
 type ProbeSettle struct {
 	Quiet    time.Duration
 	Deadline time.Duration
+	started  func()
 }
 
 // probeConfigRecorder keeps the latest complete config-option catalog each
@@ -67,27 +68,30 @@ func (r *probeConfigRecorder) settle(ctx context.Context, sessionID string, sett
 		quiet := time.NewTimer(min(settle.Quiet, settle.Deadline))
 		defer quiet.Stop()
 		_, seen := r.snapshot(sessionID)
+		if settle.started != nil {
+			settle.started()
+		}
 	wait:
 		for {
+			quietEnded := false
 			select {
 			case <-ctx.Done():
 				return nil, false, ctx.Err()
 			case <-deadline.C:
 				break wait
 			case <-quiet.C:
-				break wait
+				quietEnded = true
 			case <-r.changed:
-				if _, count := r.snapshot(sessionID); count != seen {
-					seen = count
-					if !quiet.Stop() {
-						select {
-						case <-quiet.C:
-						default:
-						}
-					}
-					quiet.Reset(settle.Quiet)
-				}
 			}
+			if _, count := r.snapshot(sessionID); count != seen {
+				seen = count
+				quiet.Reset(settle.Quiet)
+			} else if quietEnded {
+				break wait
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
 		}
 	}
 	options, count := r.snapshot(sessionID)

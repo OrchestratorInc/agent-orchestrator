@@ -69,7 +69,7 @@ export function paceToReset(startMs: number, resetMs: number, atMs: number, used
 	return { atReset, runsOutAt: runsOut < resetMs ? new Date(runsOut) : null };
 }
 
-export function limitWindowPace(window: AgentAccountLimitWindow, fetchedAt: string): LimitPace | null {
+export function limitWindowPace(window: Pick<AgentAccountLimitWindow, "resetsAt" | "durationMinutes" | "usedPercent">, fetchedAt: string): LimitPace | null {
 	if (!window.resetsAt || !window.durationMinutes) return null;
 	const reset = Date.parse(window.resetsAt);
 	return paceToReset(reset - window.durationMinutes * 60_000, reset, Date.parse(fetchedAt), window.usedPercent);

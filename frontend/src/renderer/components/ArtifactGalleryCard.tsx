@@ -4,6 +4,7 @@ import { File } from "@/components/app-icons";
 import type { ArtifactRow } from "../lib/artifacts";
 import { formatTimeCompact } from "../lib/format-time";
 import { cn } from "../lib/utils";
+import { artifactDragProps } from "../lib/reference-drag";
 import { ArtifactShareMark } from "./ArtifactShareMark";
 import { ArtifactSnapshotThumbnail } from "./ArtifactSnapshotThumbnail";
 import { SharedArtifactThumbnail } from "./SharedArtifactThumbnail";
@@ -57,11 +58,12 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, previewL
 					: <ArtifactSnapshotThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} panelVisible={panelVisible} row={row} previewLive={previewLive} />}
 			</span>
 			<Pressable
-				className={cn("block w-full overflow-hidden rounded-md hover:bg-accent", selection?.disabledReason && "cursor-not-allowed hover:bg-transparent")}
+				aria-disabled={Boolean(selection?.disabledReason) || undefined}
+				className={cn("block w-full overflow-hidden rounded-md hover:bg-accent", selection?.disabledReason && "hover:bg-transparent")}
 				data-telemetry-id={selection ? undefined : "artifacts.open"}
 				onClick={selection ? toggle : onPreview}
 				title={selection?.disabledReason ?? `${row.sessionTitle} · ${row.path}`}
-				{...(selection ? { tabIndex: -1, "aria-hidden": true } : {})}
+				{...(selection ? { tabIndex: -1, "aria-hidden": true } : artifactDragProps(row))}
 			>
 				<span className="relative block aspect-[16/9] border-b border-border bg-[var(--solid-muted,var(--muted))]" />
 				<span className="block space-y-1 px-3 py-2.5">

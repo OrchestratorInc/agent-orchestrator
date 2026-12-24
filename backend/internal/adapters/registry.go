@@ -1,8 +1,9 @@
 package adapters
 
 import (
-	"fmt"
 	"sort"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Capability identifies a feature an adapter provides, such as running an
@@ -51,10 +52,10 @@ func NewRegistry() *Registry {
 func (r *Registry) Register(adapter Adapter) error {
 	manifest := adapter.Manifest()
 	if manifest.ID == "" {
-		return fmt.Errorf("adapter id is required")
+		return errors.Errorf("adapter id is required")
 	}
 	if _, exists := r.adapters[manifest.ID]; exists {
-		return fmt.Errorf("adapter %q is already registered", manifest.ID)
+		return errors.Errorf("adapter %q is already registered", manifest.ID)
 	}
 
 	r.adapters[manifest.ID] = adapter

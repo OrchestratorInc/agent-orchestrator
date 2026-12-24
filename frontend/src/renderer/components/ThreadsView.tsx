@@ -85,7 +85,7 @@ function ThreadsPage() {
 						</div>
 						{/* A switch with its label, so its on and off states read as such (a pressed button looked like a label). */}
 						<div className="ms-auto flex items-center gap-2">
-							<label className="cursor-pointer text-control text-muted-foreground" htmlFor={unreadOnlyId}>
+							<label className="text-control text-muted-foreground" htmlFor={unreadOnlyId}>
 								{t("threads.unreadOnly")}
 								{unreadCount > 0 ? <>{" · "}<span className="tabular-nums" data-threads-unread-count="">{unreadCount}</span></> : null}
 							</label>
@@ -118,8 +118,7 @@ function ThreadsPage() {
 								))}
 								{list.hasNextPage ? (
 									<li className="flex justify-center pt-2">
-										<Button data-threads-load-more="" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()} size="sm" type="button" variant="quiet">
-											{list.isFetchingNextPage ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /> : null}
+										<Button data-threads-load-more="" loading={list.isFetchingNextPage} loadingLabel={t("common.loading")} onClick={() => void list.fetchNextPage()} size="sm" type="button" variant="quiet">
 											{t("threads.loadMore")}
 										</Button>
 									</li>

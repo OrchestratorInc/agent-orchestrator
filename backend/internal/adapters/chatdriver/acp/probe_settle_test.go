@@ -140,10 +140,6 @@ func TestSettledDiscoveryCancellationStillRemovesProbeSession(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	agent := &fakeAgent{
 		newConfig: []acpsdk.SessionConfigOption{selectConfigOption("model", "Model", "model", "a/one", "a/one")},
-		afterNewSession: func(*acpsdk.AgentSideConnection) {
-			time.Sleep(20 * time.Millisecond)
-			cancel()
-		},
 	}
 	var removed []string
 	_, err := settledProbeDriver(agent).discoverConfigOptions(ctx, t.TempDir(), &probeCleanup{
@@ -151,7 +147,7 @@ func TestSettledDiscoveryCancellationStillRemovesProbeSession(t *testing.T) {
 			removed = append(removed, sessionID)
 			return nil
 		},
-	}, ProbeSettle{Quiet: time.Second, Deadline: 5 * time.Second})
+	}, ProbeSettle{Quiet: time.Second, Deadline: 5 * time.Second, started: cancel})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}

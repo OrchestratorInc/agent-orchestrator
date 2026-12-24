@@ -13,9 +13,11 @@
  * the same list stays where it was.
  */
 
+import type { components } from "../../../api/schema";
 import { fileChangeFiles, type ConversationActivity, type ConversationItem } from "../../types/conversation";
 import { activityCommandStep, activityToolStep, pastTenseHoldsOnFailure, type CommandStep } from "./activity-step";
-import { formatMcpToolDisplay } from "../../lib/mcp-tool";
+import { formatMcpToolDisplay, mcpToolName } from "../../lib/mcp-tool";
+import { agentLabel } from "../../lib/agent-options";
 
 /**
  * Tool names a provider uses for "start a subagent". `Task` is Claude's older name;
@@ -24,7 +26,8 @@ import { formatMcpToolDisplay } from "../../lib/mcp-tool";
 const LAUNCH_TOOLS = new Set(["Agent", "Task", "spawnAgent"]);
 
 /** Antigravity's launch, as its ACP driver names it. */
-LAUNCH_TOOLS.add("invoke_subagent");
+const AGY_LAUNCH_TOOL = "invoke_subagent";
+LAUNCH_TOOLS.add(AGY_LAUNCH_TOOL);
 
 /** The child's report back to its caller; its payload is the report, not a step. */
 const HANDBACK_TOOL = "SubagentHandback";
@@ -50,7 +53,19 @@ LAUNCH_TOOLS.add("subagent_fork");
 const ASYNC_RESULT = /^Async agent launched/;
 const DELIVERED_ELSEWHERE = /^This agent's report was delivered/;
 
-export type SubagentState = "working" | "done" | "failed" | "stopped" | "unknown";
+/** Copilot's note for a background launch. Rows stored before its driver marked them carry only this. */
+const STARTED_IN_BACKGROUND = /^Agent started in background with agent_id:/;
+
+/** `waiting` is a child whose question or approval the reader has to answer. */
+export type SubagentState = "working" | "waiting" | "done" | "failed" | "stopped" | "unknown";
+
+/** A subagent Orchestrator runs as a hidden session of its own. */
+export type SubagentSession = Pick<components["schemas"]["ControllersSessionView"],
+	"id" | "createdAt" | "displayName" | "harness" | "model" | "isTerminated" | "workspacePublished" | "displayStatus" | "status" | "activity" | "provisionState">;
+
+export function isUnfinished(agent: Subagent): boolean {
+	return agent.state === "working" || agent.state === "waiting";
+}
 
 /**
  * A launch with what `readSubagent` needs: the steps its turn carries, whether that
@@ -69,6 +84,7 @@ export type Subagent = {
 	title: string;
 	/** The provider's agent type, such as `Explore`. */
 	agentType?: string;
+	harness?: string;
 	prompt?: string;
 	/** Everything the child did, in order, without its hand-back. */
 	steps: ConversationActivity[];
@@ -160,8 +176,9 @@ export function readSubagent(
 	launch: ConversationActivity,
 	allSteps: readonly ConversationActivity[],
 	live: boolean,
-	stopped = false,
+	parentStopped = false,
 ): Subagent {
+	const stopped = parentStopped && !launchedSession(launch);
 	const input = launchInput(launch);
 	// The steps carry the whole chain under this launch, so an inner child's hand-back
 	// is among them. Only one addressed to this launch is its report, and a child that
@@ -181,19 +198,26 @@ export function readSubagent(
 	const runAfterReport = lastRun !== undefined && (handback === undefined || allSteps.indexOf(lastRun) > allSteps.indexOf(handback));
 	// A step the child itself took after its latest report means it is on another
 	// turn, which will end in a report of its own. A nested child's steps say nothing
-	// about this one: it can keep working after its parent reported.
-	const sinceReport = handback === undefined ? [] : allSteps.slice(allSteps.indexOf(handback) + 1).filter(addressed);
+	// about this one: it can keep working after its parent reported. Nor does what an
+	// Antigravity child said once it had reported ("Done; reported back"): its driver
+	// opens a run for any new work, so a message it finished starts none.
+	const closingMessage = (step: ConversationActivity) =>
+		launch.detail?.providerToolName === AGY_LAUNCH_TOOL && isChildMessage(step) && step.status === "completed";
+	const sinceReport = handback === undefined
+		? []
+		: allSteps.slice(allSteps.indexOf(handback) + 1).filter((step) => addressed(step) && !closingMessage(step));
 	const resumed = sinceReport.length > 0;
 	const result = launchResultText(launch);
 	// A background launch settles as soon as the child starts. The OpenCode, Codex,
 	// Copilot and Grok drivers say so in the detail; Claude says it in the result note.
-	const background = launch.detail?.background === true || ASYNC_RESULT.test(result);
+	const background = launch.detail?.background === true || ASYNC_RESULT.test(result) || STARTED_IN_BACKGROUND.test(result);
 	const startedAt = timeOf(launch.createdAt);
 	const lastStepAt = steps.reduce((latest, step) => Math.max(latest, timeOf(step.createdAt)), startedAt);
 	const base = {
 		launch,
 		title: stringOf(input.description) ?? launch.summary,
 		agentType: stringOf(input.subagent_type) ?? stringOf(launch.detail?.subagentType),
+		harness: stringOf(launch.detail?.harness),
 		prompt: stringOf(input.prompt),
 		steps,
 		startedAt,
@@ -204,6 +228,7 @@ export function readSubagent(
 	}
 	if (launch.status === "cancelled") return { ...base, state: "stopped", endedAt: lastStepAt };
 	if (!stopped && runs.some((run) => run.status === "running")) return { ...base, state: "working" };
+	if (!stopped && runs.some((run) => run.status === "pending")) return { ...base, state: "waiting" };
 	// The latest run ended with no report, such as when its controller went away.
 	if (runAfterReport) return { ...base, state: "unknown", endedAt: Math.max(lastStepAt, timeOf(lastRun?.createdAt ?? "")) };
 	// That turn is working only while it runs. One that ended with no report, such as
@@ -238,6 +263,199 @@ export function readSubagent(
 		return { ...base, state: "done", report, endedAt: lastStepAt };
 	}
 	return { ...base, state: "unknown", endedAt: lastStepAt };
+}
+
+export type SessionReport = { state?: string; body: string; createdAt: string };
+
+/** The tool call that started a subagent, which the subagent's own row stands for. */
+function isStartCall(item: ConversationItem): boolean {
+	if (item.kind !== "activity" || item.activityKind !== "mcp_tool" || item.status !== "completed") return false;
+	const { server, tool } = mcpToolName(item);
+	return server === "ao" && tool === "subagent_start";
+}
+
+/** What a subagent's session says about it; a report it filed says more. */
+function sessionState(session: SubagentSession): Exclude<SubagentState, "failed" | "unknown"> {
+	if (session.isTerminated || session.provisionState === "failed" || session.displayStatus === "Interrupted") return "stopped";
+	if (session.status === "needs_input") return "waiting";
+	return session.provisionState === "provisioning" || session.activity.state === "active" ? "working" : "done";
+}
+
+/** Draw each subagent session this chat started as one of its subagents; a worker it spawned stays a worker. */
+export function withSpawnedSessions(
+	items: ConversationItem[],
+	reports: ReadonlyMap<string, SessionReport>,
+	subagents: ReadonlyMap<string, SubagentSession> = new Map(),
+): ConversationItem[] {
+	if (!items.some(spawnedChild)) return items;
+	return items.flatMap((item): ConversationItem[] => {
+		if (isStartCall(item)) return [];
+		const child = spawnedChild(item);
+		if (!child || !isSubagentSpawn(item)) return [item];
+		const session = subagents.get(child);
+		const report = reports.get(child);
+		const reported = report?.state === "done" || report?.state === "stuck";
+		const state = session ? sessionState(session) : undefined;
+		const parent = item.providerItemId ?? item.id;
+		const harness = item.detail?.harness;
+		const launch: ConversationActivity = {
+			...item,
+			status: state === "stopped" && !reported ? "cancelled" : item.status,
+			providerItemId: parent,
+			detail: {
+				...item.detail,
+				background: true,
+				input: { description: item.detail?.displayName || child, subagent_type: harness ? agentLabel(harness) : "" },
+			},
+		};
+		const step = (suffix: string, status: ConversationActivity["status"], detail: ConversationActivity["detail"], createdAt: string): ConversationActivity => ({
+			kind: "activity",
+			id: `${item.id}:${suffix}`,
+			turnId: item.turnId,
+			providerItemId: `${parent}:${suffix}`,
+			sequence: item.sequence,
+			revision: 0,
+			activityKind: "mcp_tool",
+			status,
+			summary: "",
+			detail: { parentProviderItemId: parent, ...detail },
+			createdAt,
+		});
+		const run = state === "working" ? "running" : state === "waiting" ? "pending" : "completed";
+		const out: ConversationItem[] = [launch, step("run", run, { providerToolName: RUN_TOOL }, item.createdAt)];
+		if (session && state === "done" && !reported) {
+			// Its result is on the way.
+			out.push(step("report", "completed", { providerToolName: HANDBACK_TOOL, input: { message: "" } }, session.activity.lastActivityAt));
+		} else if (report && reported) {
+			out.push(step("report", report.state === "done" ? "completed" : "failed", { providerToolName: HANDBACK_TOOL, input: { message: report.body } }, report.createdAt));
+		}
+		return out;
+	});
+}
+
+/**
+ * Name the harness each launch ran under, for a session that changed harness since.
+ *
+ * A native launch records no harness, so its logo fell back to the session's current
+ * one: a Claude subagent turned into an OpenCode one the moment the session switched.
+ * The switch marker says which harness the session left, so every launch before it
+ * that names none ran under that one. A launch after the last switch is left alone and
+ * keeps falling back to the session's harness, which is still the one it ran under.
+ *
+ * Rows before `gapBeforeSequence` are an older window with unloaded history after it,
+ * so a switch past the gap says nothing about them: one may have happened unseen in
+ * between. A launch named before keeps the row it was given, so a turn that did not
+ * change is not drawn again.
+ */
+export function withLaunchHarness(items: ConversationItem[], gapBeforeSequence?: number): ConversationItem[] {
+	let left: string | undefined;
+	let changed = false;
+	let pastGap = false;
+	const out = items.slice();
+	for (let index = out.length - 1; index >= 0; index--) {
+		const item = out[index]!;
+		if (!pastGap && gapBeforeSequence !== undefined && item.sequence < gapBeforeSequence) {
+			pastGap = true;
+			left = undefined;
+		}
+		if (item.kind !== "activity") continue;
+		if (item.detail?.event === "provider_switch" || item.detail?.event === "context_reset") {
+			left = stringOf(item.detail.sourceHarness) ?? left;
+			continue;
+		}
+		if (!left || item.detail?.harness || !isSubagentLaunch(item)) continue;
+		let named = namedLaunches.get(item);
+		if (named?.detail?.harness !== left) {
+			named = { ...item, detail: { ...item.detail, harness: left } };
+			namedLaunches.set(item, named);
+		}
+		out[index] = named;
+		changed = true;
+	}
+	return changed ? out : items;
+}
+
+const namedLaunches = new WeakMap<ConversationActivity, ConversationActivity>();
+
+/** Whether a row records the start of a subagent, rather than of a worker. */
+export function isSubagentSpawn(item: ConversationItem): item is ConversationActivity {
+	return spawnedChild(item) !== undefined && item.kind === "activity" && item.detail?.subagent === true;
+}
+
+export type NestedSubagents = {
+	launches: ConversationActivity[];
+	steps: ReadonlyMap<string, ConversationActivity[]>;
+	live: ReadonlySet<string>;
+};
+
+/** The subagents a subagent started itself. `running` says its own turn still runs. */
+export function nestedSubagents(
+	items: ConversationItem[],
+	reports: ReadonlyMap<string, SessionReport>,
+	subagents: ReadonlyMap<string, SubagentSession>,
+	running: boolean,
+): NestedSubagents {
+	const team = partitionSubagentSteps(withSpawnedSessions(items, reports, subagents));
+	const launches = team.items.filter(isSubagentLaunch);
+	return { launches, steps: team.steps, live: new Set(running ? launches.map((launch) => launch.id) : []) };
+}
+
+/** The subagents whose start is in history that is not loaded, read from their sessions. */
+export function unloadedSubagents(
+	items: ConversationItem[],
+	reports: ReadonlyMap<string, SessionReport>,
+	sessions: ReadonlyMap<string, SubagentSession>,
+): SubagentRef[] {
+	const loaded = new Set(items.map(spawnedChild));
+	const starts = [...sessions.values()].filter((session) => !loaded.has(session.id)).map((session): ConversationActivity => ({
+		kind: "activity",
+		id: session.id,
+		sequence: 0,
+		revision: 0,
+		activityKind: "ao_action",
+		status: "completed",
+		summary: "",
+		detail: { action: "session.spawned", subagent: true, targetSessionId: session.id, displayName: session.displayName, harness: session.harness },
+		createdAt: session.createdAt,
+	}));
+	const { launches, steps } = nestedSubagents(starts, reports, sessions, false);
+	return launches
+		.map((launch) => ({ launch, steps: steps.get(launch.id) ?? [], live: false }))
+		.sort((a, b) => a.launch.createdAt.localeCompare(b.launch.createdAt));
+}
+
+export function launchedSession(launch: ConversationActivity): string | undefined {
+	return launch.activityKind === "ao_action" ? stringOf(launch.detail?.targetSessionId) : undefined;
+}
+
+const CHILD_STEP_KINDS = new Set(["command", "file_change", "mcp_tool", "ao_action"]);
+
+export function sessionChildTranscript(agent: Subagent, allItems: ConversationItem[], fromStart: boolean): Subagent {
+	const { items } = partitionSubagentSteps(allItems);
+	const prompt = fromStart ? items.find((item) => item.kind === "message" && item.role === "user") : undefined;
+	const steps = items.flatMap((item): ConversationActivity[] => {
+		if (item.kind === "activity") return (CHILD_STEP_KINDS.has(item.activityKind) && !isStartCall(item)) || isSubagentLaunch(item) ? [item] : [];
+		if (item === prompt || !item.text.trim() || (item.role !== "assistant" && item.role !== "user")) return [];
+		return [{
+			kind: "activity",
+			id: item.id,
+			turnId: item.turnId,
+			sequence: item.sequence,
+			revision: item.revision,
+			activityKind: "mcp_tool",
+			status: "completed",
+			summary: "",
+			detail: item.role === "user" ? { sentToChild: true, text: item.text } : { nestedAgent: true, text: item.text },
+			createdAt: item.createdAt,
+		}];
+	});
+	return { ...agent, prompt: prompt?.kind === "message" ? prompt.text : agent.prompt, steps };
+}
+
+function spawnedChild(item: ConversationItem): string | undefined {
+	if (item.kind !== "activity" || item.activityKind !== "ao_action" || item.status !== "completed") return undefined;
+	if (item.detail?.action !== "session.spawned") return undefined;
+	return stringOf(item.detail.targetSessionId);
 }
 
 /** What the child said or did last, for the one line under its name. */
@@ -303,20 +521,30 @@ export function childMessageText(step: ConversationActivity): string {
 
 export type StepSection =
 	| { kind: "said"; key: string; text: string }
-	| { kind: "run"; key: string; steps: ConversationActivity[] };
+	| { kind: "sent"; key: string; text: string }
+	| { kind: "run"; key: string; steps: ConversationActivity[] }
+	| { kind: "team"; key: string; steps: ConversationActivity[] };
 
-/** What the child wrote breaks its tool calls into runs, as the parent's prose does. */
-export function stepSections(steps: readonly ConversationActivity[]): StepSection[] {
+/**
+ * What the child wrote breaks its tool calls into runs, as the parent's prose does.
+ * The launches of its own subagents break them too.
+ */
+export function stepSections(steps: readonly ConversationActivity[], launches?: readonly ConversationActivity[]): StepSection[] {
 	const sections: StepSection[] = [];
 	for (const step of steps) {
+		if (step.detail?.sentToChild === true) {
+			sections.push({ kind: "sent", key: step.id, text: childMessageText(step) });
+			continue;
+		}
 		if (isChildMessage(step)) {
 			const text = childMessageText(step);
 			if (text) sections.push({ kind: "said", key: step.id, text });
 			continue;
 		}
+		const kind = launches?.some((launch) => launch.id === step.id) ? "team" : "run";
 		const last = sections.at(-1);
-		if (last?.kind === "run") last.steps.push(step);
-		else sections.push({ kind: "run", key: `run-${step.id}`, steps: [step] });
+		if (last?.kind === kind) last.steps.push(step);
+		else sections.push({ kind, key: `${kind}-${step.id}`, steps: [step] });
 	}
 	return sections;
 }
