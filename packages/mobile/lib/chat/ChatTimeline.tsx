@@ -86,7 +86,7 @@ import { InlineMessageEditor, type MessageEditDraft } from "./InlineMessageEdito
 import { useFlagValue, type Flag } from "./flag";
 import { JumpToLatest } from "./JumpToLatest";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
-import { atTail, beforeOlderRowsMounted, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, OLDER_LANDING_STALE_MS, type OlderLanding, personSettles, releaseAfterLanding, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
+import { atTail, awaitsTurn, beforeOlderRowsMounted, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, OLDER_LANDING_STALE_MS, type OlderLanding, personSettles, releaseAfterLanding, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
 import { createNativeFollow, watchedRef } from "./nativeFollow";
 import { ChatScroll } from "../../modules/chat-scroll";
 import { OrchestratorQuestionCard, OrchestratorQuestionContext, OrchestratorQuestionRecord } from "./OrchestratorQuestionCard";
@@ -677,6 +677,7 @@ function Timeline({
 		return fallback;
 	}, [anchor, groups]);
 	const anchorFound = sent ? anchor : undefined;
+	const awaitingKey = sent && awaitsTurn(snapshot, sent.item) ? groups[sent.index].key : undefined;
 	// The keyboard the message is laid out above, taken once per send in an
 	// effect (a shared value is not read while rendering): none for a send that
 	// closes it (the send button) or while it is closing. Read from the keyboard
@@ -1225,6 +1226,7 @@ function Timeline({
 								workedOpen={openWorked.has(group.key)}
 								onToggleWorked={rowHandlers.toggleWorked}
 								bubbles={Boolean(beforeOrchestrator && !beforeOrchestrator.has(group.items[0]?.id ?? ""))}
+								awaitsTurn={group.key === awaitingKey}
 								waitsOnAgents={Boolean(orchestrator.waitsOnAgents) && group === groups[groups.length - 1]}
 								startup={placement === "turn" && group.turnId === openingTurnId && !group.continuesTurn ? startup : undefined}
 								room={group.key === roomKey ? room : undefined}
@@ -1260,7 +1262,7 @@ function Timeline({
  * useStableGroups) and its handlers stable, so a streamed word re-renders the
  * turn it lands in and leaves every other turn on screen alone.
  */
-const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessionId, conversationId, canRollBack, approvalPending, inputPending, onDecide, onResolveInput, onRollback, onFork, editableTurns, onEditMessage, editDraft, onCancelEdit, onSubmitEdit, onEditFocus, answeredBelow, workedOpen, onToggleWorked, bubbles, waitsOnAgents, startup, room, roomItem, roomSend, onRoomPlaced, onRoomBlank }: {
+const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessionId, conversationId, canRollBack, approvalPending, inputPending, onDecide, onResolveInput, onRollback, onFork, editableTurns, onEditMessage, editDraft, onCancelEdit, onSubmitEdit, onEditFocus, answeredBelow, workedOpen, onToggleWorked, bubbles, awaitsTurn: awaiting, waitsOnAgents, startup, room, roomItem, roomSend, onRoomPlaced, onRoomBlank }: {
 	group: ConversationGroup;
 	sessionId: string;
 	conversationId: string;
@@ -1283,6 +1285,8 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 	onToggleWorked(key: string): void;
 	/** The turn is a V2 orchestrator's: what is said, in bubbles, and its face while it works. */
 	bubbles: boolean;
+	/** The message was just sent, and its turn has not started yet. */
+	awaitsTurn: boolean;
 	/** The chat ends here while agents the orchestrator started are at work. */
 	waitsOnAgents: boolean;
 	startup?: TimelineStartup;
@@ -1372,7 +1376,9 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 			{roomEnd(roomStyle)}
 		</View>;
 	}
-	const waiting = waitsOnAgents && bubbles ? <OrchestratorWorkingRow text="Waiting for its agents" /> : null;
+	const waiting = !bubbles ? null
+		: awaiting ? <OrchestratorWorkingRow text="Thinking" />
+		: waitsOnAgents ? <OrchestratorWorkingRow text="Waiting for its agents" /> : null;
 	// An orchestrator's wake shows only what it told the user, and a failure on their account: no status row, no actions.
 	if (orchestratorOn && isBareOrchestratorTurn(items)) {
 		const roomStyle = roomStyleFor(true);

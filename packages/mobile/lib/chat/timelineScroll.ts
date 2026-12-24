@@ -1,5 +1,5 @@
 import type { NativeScrollEvent } from "react-native";
-import type { ConversationItem } from "./types";
+import { queueHeldByFailure, type ConversationItem, type ConversationSnapshot } from "./types";
 
 type ScrollMetrics = Pick<NativeScrollEvent, "contentOffset" | "contentSize" | "layoutMeasurement">;
 
@@ -232,6 +232,18 @@ export function matchesSend(item: ConversationItem, anchor: SendAnchor): boolean
 	return !anchor.clientMessageId || id === undefined || id === anchor.clientMessageId;
 }
 
+/** Whether the message just sent still waits for the turn that answers it to start. */
+export function awaitsTurn(snapshot: Pick<ConversationSnapshot, "turns" | "controller">, sent: ConversationItem | undefined): boolean {
+	if (sent?.kind !== "message" || snapshot.turns.some((turn) => turn.state === "running")) return false;
+	if (!sent.turnId) return sent.id.startsWith(OPTIMISTIC_ID);
+	if (snapshot.controller.state === "stopped" || queueHeldByFailure(snapshot as ConversationSnapshot)) return false;
+	return snapshot.turns.some((turn) => turn.id === sent.turnId && turn.state === "queued");
+}
+
+const OPTIMISTIC_ID = "optimistic:";
+/** How long a returned send's early copy is drawn while the conversation does not show it under its key. */
+export const OPTIMISTIC_SETTLED_MS = 10_000;
+
 /**
  * The sent message as the list draws it before the conversation has it: a
  * human message in a turn of its own, or a steer in the running turn, after
@@ -239,7 +251,7 @@ export function matchesSend(item: ConversationItem, anchor: SendAnchor): boolean
  */
 export function optimisticSentItem(anchor: SendAnchor, newest: number): ConversationItem | undefined {
 	if (!anchor.text) return undefined;
-	const base = { id: `optimistic:${anchor.at}`, sequence: Math.max(newest, anchor.after) + 0.5, revision: 0, createdAt: new Date(anchor.at).toISOString() };
+	const base = { id: `${OPTIMISTIC_ID}${anchor.at}`, sequence: Math.max(newest, anchor.after) + 0.5, revision: 0, createdAt: new Date(anchor.at).toISOString() };
 	if (anchor.kind === "steer") {
 		return { ...base, kind: "activity", turnId: anchor.turnId, activityKind: "system", status: "completed", summary: anchor.text, detail: { event: "steer", text: anchor.text, clientMessageId: anchor.clientMessageId } };
 	}

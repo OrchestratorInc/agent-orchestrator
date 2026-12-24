@@ -75,7 +75,7 @@ import { onlyGreetingNote } from "./orchestratorChat";
 import { useOrchestratorSetup } from "./useOrchestratorSetup";
 import { SessionStartupStatus } from "./SessionStartup";
 import type { TimelineStartup } from "./ChatTimeline";
-import { newestSequence, type SendAnchor } from "./timelineScroll";
+import { newestSequence, OPTIMISTIC_SETTLED_MS, type SendAnchor } from "./timelineScroll";
 import { sessionStartupView, startupVisible } from "../session/sessionStartup";
 import { startSerialPoll } from "../session/serialPoll";
 import { STARTUP_POLL_MS } from "../session/startupPoll";
@@ -129,9 +129,6 @@ const COMPOSER_SETTLE_MS = 120;
 
 /** How long after an unanswered first load the chat reads again, while the app still reaches the machine. */
 export const UNANSWERED_LOAD_RETRY_MS = 10_000;
-
-/** How long a returned send's early copy is drawn while the conversation does not show it under its key. */
-const OPTIMISTIC_SETTLED_MS = 10_000;
 
 /**
  * What Resume sends with the agent picked after a usage limit (desktop's text). The request

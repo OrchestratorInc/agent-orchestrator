@@ -24,7 +24,8 @@ import { MessageFileSourceContext } from "../chat/messageFiles";
 import { questionInChat } from "../chat/orchestratorQuestion";
 import { requestDockModel } from "../chat/requestDockModel";
 import { SessionStartupStatus } from "../chat/SessionStartup";
-import type { ChatConfigOption, ChatImage, ChatResource, InputResponse, MessageFile, TurnSettings } from "../chat/types";
+import { sendWaitsInQueue, type ChatConfigOption, type ChatImage, type ChatResource, type InputResponse, type MessageFile, type TurnSettings } from "../chat/types";
+import { newestSequence, OPTIMISTIC_SETTLED_MS, type SendAnchor } from "../chat/timelineScroll";
 import { useChatKeyboard } from "../chat/useChatKeyboard";
 import { cloudFilesBackend } from "../files/cloudBackend";
 import { isAbsoluteFileReference, matchAbsoluteFile, matchBareFile } from "../chat/fileLinks";
@@ -566,6 +567,31 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		(...args: Parameters<typeof sendUntracked>) => trackMessageSent("chat", () => sendUntracked(...args)),
 		[sendUntracked],
 	);
+	// An orchestrator's chat shows a sent message before the Cloud has it, as a machine's does.
+	const [sendAnchor, setSendAnchor] = useState<SendAnchor | undefined>(undefined);
+	const sendClosesKeyboard = useRef(false);
+	const beginLeaseSend = lease.beginSend;
+	const noteSendStart = useCallback((closes: boolean) => {
+		sendClosesKeyboard.current = closes;
+		beginLeaseSend();
+	}, [beginLeaseSend]);
+	const hasFace = Boolean(orchestratorFace);
+	const sendFromComposer = useCallback(async (...args: Parameters<typeof send>) => {
+		if (!hasFace || !snapshot) return send(...args);
+		const [text, images, resources] = args;
+		const shown = !images?.length && !resources?.length && !sendWaitsInQueue(snapshot) ? text : undefined;
+		const at = Date.now();
+		const change = (next: (anchor: SendAnchor) => SendAnchor | undefined) => setSendAnchor((anchor) => anchor?.at === at ? next(anchor) : anchor);
+		setSendAnchor({ conversationId: snapshot.conversationId, after: newestSequence(snapshot.items), at, kind: "send", text: shown, closesKeyboard: sendClosesKeyboard.current });
+		try {
+			const id = await send(...args);
+			setTimeout(() => change((anchor) => ({ ...anchor, text: undefined })), OPTIMISTIC_SETTLED_MS);
+			return id;
+		} catch (error) {
+			change(() => undefined);
+			throw error;
+		}
+	}, [hasFace, send, snapshot]);
 	const queuedActions = queuedMessageActions({ shared: isShared, orgId, activeOrg: org, organizations: cloud.me?.organizations, canWrite: !readOnly && !terminated });
 	const { promoteQueuedTurn: steerQueued, cancelQueuedTurn: deleteQueued } = conversation;
 	const promoteQueuedTurn = useCallback(async (turnId: string) => {
@@ -1096,6 +1122,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 								startup={timelineStartup}
 								emptyHeading={orchestratorFace?.objective}
 								nextTurnId={turnLifecycle?.nextTurnId}
+								sendAnchor={sendAnchor}
 								underHeader={headerOverlap}
 								topInset={bannersHeight}
 								bottomInset={composerHeight}
@@ -1164,11 +1191,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 					notice={live && me ? <SharedComposerNotice live={live} lease={lease} me={me} settingsError={conversation.settingsShareError} /> : undefined}
 					presence={presence}
 					onDraftChange={lease.noteDraft}
-					onSendStart={lease.beginSend}
+					onSendStart={noteSendStart}
 					// Held while the switch stops this interface: the next one takes the message.
 					pending={conversation.sending || mobileInterfaceTransitionIsBusy(transition)}
 					interrupting={conversation.stopping}
-					onSend={send}
+					onSend={sendFromComposer}
 					onAcknowledgeSend={acknowledge}
 					onSteer={steer}
 					// Steer acts on a turn a worker took; a waiting message has none to steer.
