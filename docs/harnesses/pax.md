@@ -22,7 +22,7 @@ rejects. Updates run `uv tool upgrade pydantic-ai-pax`.
 
 ## Log in
 
-Pax signs in from inside its own TUI. **Log in to Pax** opens Pax and, once you
+AO signs in through Pax's own TUI. **Log in to Pax** opens Pax and, once you
 select **Open login**, types `/login`:
 
 - `/login openai-codex` (Pax's default model) or `/login github-copilot`;
@@ -51,7 +51,7 @@ pydantic-ai-pax --resume <uuid> [-m <provider:model>]       # restore
 - **First prompt**: Pax's shell reads no positional prompt, so AO types the task
   once the editor box (a rule directly above the `❯` row) is drawn.
 - **Folder trust**: the first time Pax starts in a repository it asks
-  **Do you trust the files in this folder?**. The answer covers the repository
+  **Trust <folder>? Yes / No**. The answer covers the repository
   and every linked worktree, so it is asked once per project. AO holds the
   first prompt while the question is on screen; answer it in the terminal.
 
@@ -66,7 +66,7 @@ banner; you do not need to `/project approve` them.
 
 | AO mode | Pax `permissions` |
 | --- | --- |
-| default, bypass-permissions | not set: your own `run.permissions` (default `full`) |
+| default, bypass-permissions | not set: your own `run.permissions` (Pax 1.0 starts in `auto`) |
 | auto | `auto`: risky commands (delete, push, install, network) ask first |
 | accept-edits | `read-only`: every write and command asks first. Pax has no edits-only mode, and `auto` would run commands without asking |
 
@@ -112,7 +112,11 @@ already holds.
 
 ## Not supported
 
-- **Chat**: Pax has no ACP server.
+- **Chat**: Pax 1.0 added an ACP server (`pydantic-ai-pax acp`), which AO does not
+  use yet. See [acp-bindings.md](acp-bindings.md).
+- **A repository with its own `.pax/settings.json`**: Pax 1.0 reads that file
+  first and `.clai/settings.json` only as a fallback, so the session would run
+  without AO's instructions and permission mode.
 - **Per-launch tool restrictions** and **reasoning effort** overrides: Pax's
   shell has no flags for them.
 - **Unattended version refresh**: AO cannot tell from the screen alone that an

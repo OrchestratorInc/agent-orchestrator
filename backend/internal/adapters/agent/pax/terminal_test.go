@@ -34,7 +34,7 @@ func TestDetectTerminalActivity(t *testing.T) {
 		{"boxed status", frame("┌──────────────────────┐", "│> Working ⠋ Ctrl+C to interrupt│", "└──────────────────────┘", toolbar), domain.ActivityActive, true},
 		{"question", frame("Which database?", "  1. Postgres", "  2. SQLite", "↑/↓ move - number/Enter choose - Esc decline"), domain.ActivityWaitingInput, true},
 		{"approval", frame("Approve?", "rm -rf build", "  1. Approve", "  2. Approve for this session", "  3. Deny", "↑/↓ move - number/Enter choose - Esc decline"), domain.ActivityBlocked, true},
-		{"trust question", frame("Do you trust the files in this folder?", "  1. Yes, I trust this folder", "  2. No, keep it untrusted", "↑/↓ move - number/Enter choose - Esc decline"), domain.ActivityWaitingInput, true},
+		{"trust question", frame("Trust /tmp/repo? Yes / No", "No keeps this folder untrusted; /trust changes it."), domain.ActivityWaitingInput, true},
 		{"chrome only in scrollback", frame(rule, "❯ ", rule, toolbar, "", "Pax printed a long answer here", "line 2", "line 3", "line 4"), "", false},
 		{"shell prompt", frame("❯ pax --session-id 1234"), "", false},
 	}
@@ -72,7 +72,7 @@ func TestReadinessPatternNeedsTheEditorBox(t *testing.T) {
 	if containsAny(frame("~/repo on main", "❯ pax"), hints.Patterns) {
 		t.Error("a shell prompt satisfied readiness")
 	}
-	if !containsAny(frame("Do you trust the files in this folder?"), hints.BlockingPatterns) {
+	if !containsAny(frame("Trust /tmp/repo? Yes / No", "No keeps this folder untrusted; /trust changes it."), hints.BlockingPatterns) {
 		t.Error("the folder trust question does not hold delivery")
 	}
 }

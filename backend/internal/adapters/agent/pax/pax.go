@@ -24,7 +24,7 @@
 // the rendered TUI; a user who adds AO's hook table once (docs/harnesses/pax.md)
 // also reports turns through `ao hooks pax` (hooks.go).
 //
-// Chat is not offered: Pax has no ACP server.
+// Chat is not offered: Pax 1.0's ACP server (`pax acp`) is not bound yet.
 package pax
 
 import (

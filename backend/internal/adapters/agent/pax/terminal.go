@@ -20,9 +20,11 @@ import (
 //	model · workspace · context …                  optional pinned row, then the toolbar
 //
 // A question the model or Pax asks (an `ask_user` question, a tool approval in
-// `auto` or `read-only` mode, the first-run folder trust question) replaces the
-// editor with a menu whose hint row ends in "Esc decline" or "Ctrl+C decline".
-// A tool approval's choices are "Approve", "Approve for this session" and "Deny".
+// `auto` or `read-only` mode) replaces the editor with a menu whose hint row
+// ends in "Esc decline" or "Ctrl+C decline". A tool approval's choices are
+// "Approve", "Approve for this session" and "Deny". The first-run folder trust
+// question is one row, "Trust <folder>? Yes / No", above a detail row
+// (pydantic_ai_pax/ui/menus/trust_prompt.py). Frames checked against Pax 1.0.0.
 const (
 	editorMarker     = "❯"
 	ruleRune         = '─'
@@ -32,7 +34,8 @@ const (
 	questionDecline  = "Esc decline"
 	questionCtrlC    = "Ctrl+C decline"
 	approvalChoice   = "Approve for this session"
-	trustQuestion    = "Do you trust the files in this folder?"
+	trustPrefix      = "Trust "
+	trustChoices     = "? Yes / No"
 	editorAfterARule = "─\n" + editorMarker
 )
 
@@ -60,7 +63,7 @@ func (*Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig) (
 		Lines:            80,
 		RenderedScreen:   true,
 		Patterns:         []string{editorAfterARule},
-		BlockingPatterns: []string{trustQuestion},
+		BlockingPatterns: []string{trustChoices},
 	}, ctx.Err()
 }
 
@@ -91,6 +94,9 @@ func (*Plugin) DetectTerminalActivity(output string) (domain.ActivityState, bool
 		if approval {
 			return domain.ActivityBlocked, true
 		}
+		return domain.ActivityWaitingInput, true
+	}
+	if trustQuestion(lines) {
 		return domain.ActivityWaitingInput, true
 	}
 	if statusBox(lines) {
@@ -189,6 +195,16 @@ func questionMenu(lines []string) (question, approval bool) {
 		}
 	}
 	return true, false
+}
+
+// trustQuestion reports the first-run folder trust question at the bottom.
+func trustQuestion(lines []string) bool {
+	for i := len(lines) - 1; i >= 0 && i >= len(lines)-3; i-- {
+		if strings.HasPrefix(lines[i], trustPrefix) && strings.HasSuffix(lines[i], trustChoices) {
+			return true
+		}
+	}
+	return false
 }
 
 // statusBox reports the boxed "> Working … Ctrl+C to interrupt" row Pax
