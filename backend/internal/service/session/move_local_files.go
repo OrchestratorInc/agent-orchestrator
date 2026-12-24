@@ -31,6 +31,16 @@ func (s *Service) MoveLocalFiles(ctx context.Context, id domain.SessionID) (sess
 	if project.Path != "" {
 		scan.Roots = []string{project.Path}
 	}
+	if project.Kind.WithDefault() == domain.ProjectKindWorkspace {
+		// The move carries these repositories, which can live outside the project's folder.
+		repos, err := s.workspaceRepos(ctx, project)
+		if err != nil {
+			return sessionmove.LocalFiles{}, err
+		}
+		for _, repo := range repos {
+			scan.Roots = append(scan.Roots, repo.source)
+		}
+	}
 	if t, ok := s.manager.(cloudTranscripts); ok {
 		var transcript bytes.Buffer
 		if _, err := t.WriteCloudTranscript(ctx, rec, project, &transcript, CloudTranscriptMaxBytes); err == nil {

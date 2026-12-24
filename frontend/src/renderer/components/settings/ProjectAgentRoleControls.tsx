@@ -95,7 +95,9 @@ export function AgentModelField({
 	// older control plane, opencode's credential-scoped list), never after a
 	// failed read: its models may not run in Cloud.
 	const localWanted = !cloudOrgId || listsLocalModelsForCloud(cloud.gap, agentId, projectId);
-	const query = useQuery({ ...agentModelsQueryOptions(agentId, projectId, hostId), enabled: localWanted });
+	// This replaces the query options' own `enabled`, so keep its agent check: with
+	// no agent resolved yet there are no models to ask for, only an error.
+	const query = useQuery({ ...agentModelsQueryOptions(agentId, projectId, hostId), enabled: localWanted && agentId !== "" });
 	const catalog: AgentModelCatalog | undefined = cloudListed
 		? cloudCatalogAsAgentCatalog(agentId, cloudListed)
 		: localWanted ? query.data : undefined;
@@ -227,7 +229,9 @@ export function AgentModelField({
 	}
 	// Cloud saves only explicit picks, but an unset model still names the one the
 	// agent uses by default rather than a generic placeholder.
-	const catalogDefault = followCatalogDefaults ? undefined : catalog?.models?.find((item) => item.isDefault && isConcreteModelID(item.id));
+	const cloudStart = role === "worker" || role === "orchestrator" ? cloudListed?.newSessionDefault : undefined;
+	const catalogDefault = followCatalogDefaults ? undefined
+		: catalog?.models?.find((item) => item.id === cloudStart?.model) ?? catalog?.models?.find((item) => item.isDefault && isConcreteModelID(item.id));
 	const unsetLabel = emptyLabel ?? (catalogDefault ? agentModelDisplayLabel(agentId, catalogDefault.label) : undefined);
 	const customModelEntry = catalog?.customModelEntry ?? (catalog?.allowCustom || allowCustomFallback ? "direct" : "none");
 	const refreshCatalog = async () => {
@@ -287,6 +291,7 @@ export function AgentModelField({
 				tuning={{
 					effort,
 					effortsWithoutModel: supportedEfforts,
+					defaultEffortWithoutModel: followCatalogDefaults ? undefined : cloudStart?.reasoningEffort,
 					onEffortChange,
 					onValidityChange,
 					roleLabel: t(`settings.models.${role}Role`),

@@ -6,3 +6,5 @@ frontend/src/renderer/routeTree.gen.ts text eol=lf
 # Embedded into the Go binary and run by sh as a git hook: a CRLF checkout
 # would break every hook in session worktrees.
 backend/internal/attribution/hook.sh text eol=lf
+# Preserve native terminal row boundaries in the captured fixture.
+backend/internal/adapters/agent/freebuff/testdata/pending-text-attachment.ansi.txt text eol=lf

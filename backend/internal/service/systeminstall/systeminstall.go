@@ -94,6 +94,8 @@ const (
 	TargetStakpak         Target = "stakpak"
 	TargetOpenInterpreter Target = "open-interpreter"
 	TargetTau             Target = "tau"
+	TargetPerplexity      Target = "perplexity"
+	TargetFreebuff        Target = "freebuff"
 	// TargetCloudflared is the optional connector that makes a paired phone
 	// reachable from outside the local network.
 	TargetCloudflared Target = "cloudflared"
@@ -110,7 +112,7 @@ var agentTargets = []Target{
 	TargetContinue, TargetDevin, TargetKiro, TargetKilocode, TargetVibe,
 	TargetMuse, TargetAgy, TargetAutohand, TargetKimchi, TargetPrimeAgent,
 	TargetOMP, TargetFX, TargetUnreal, TargetCodewhale, TargetMiMoCode, TargetMiniMaxCode, TargetDeepSeek, TargetOpenHands,
-	TargetCommandCode, TargetMastraCode, TargetDockerAgent, TargetMemcode, TargetHermes, TargetStakpak, TargetOpenInterpreter, TargetTau,
+	TargetCommandCode, TargetMastraCode, TargetDockerAgent, TargetMemcode, TargetHermes, TargetStakpak, TargetOpenInterpreter, TargetTau, TargetPerplexity, TargetFreebuff,
 }
 
 var agentTargetSet = func() map[Target]bool {
@@ -353,7 +355,7 @@ var homebrewFormulaBuiltLine = regexp.MustCompile(`The formula built, but you ma
 
 // Job is the tracked state of one harness operation for a Target.
 type Job struct {
-	Target              Target    `json:"target" enum:"tmux,gh,claude,claude-code,codex,cursor,opencode,opencode-v2,aider,copilot,grok,kimi,pi,amp,auggie,droid,crush,cline,goose,qwen,gemini,continue,devin,kiro,kilocode,vibe,muse,agy,autohand,kimchi,prime-agent,omp,fx,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau,cloudflared,cua-driver" description:"Fixed install target this job ran (or is running) for."`
+	Target              Target    `json:"target" enum:"tmux,gh,claude,claude-code,codex,cursor,opencode,opencode-v2,aider,copilot,grok,kimi,pi,amp,auggie,droid,crush,cline,goose,qwen,gemini,continue,devin,kiro,kilocode,vibe,muse,agy,autohand,kimchi,prime-agent,omp,fx,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau,perplexity,freebuff,cloudflared,cua-driver" description:"Fixed install target this job ran (or is running) for."`
 	Status              Status    `json:"status" enum:"idle,running,waiting_for_idle,installing,verifying,succeeded,failed,unsupported,interrupted" description:"Current lifecycle state of the job. waiting_for_idle: the update runs once every session using the harness is idle (Windows)."`
 	Method              string    `json:"method,omitempty" description:"Server-owned installation method selected for this harness job."`
 	Command             string    `json:"command,omitempty" description:"Human-readable install command, e.g. \"brew install tmux\", for display even before/without output."`
@@ -862,7 +864,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 			// installed copy's prefix and its Node do not apply.
 			plannedPrefix := plan.PackagePrefix
 			if baseline != nil && baseline.path != "" {
-				plan = targetInstalledCopy(s.goos, plan, target, baseline.path)
+				plan = targetInstalledCopy(s.goos, plan, target, baseline.installed)
 			}
 			if target == TargetKimi {
 				binaryPath := ""
@@ -873,6 +875,15 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 				plan = bindKimiInstallerUpdate(s.goos, plan, binaryPath, home, os.Getenv("PATH"))
 			}
 			plan = s.validateNPMUpdateTarget(ctx, plan, plannedPrefix)
+		}
+	}
+	if target == TargetGrok && baseline != nil {
+		installed, ok := baseline.scheme.parse(baseline.version)
+		if latest, valid := baseline.scheme.parse(baseline.latest); !ok || !valid || latest.core[0] != installed.core[0] {
+			baseline.latest = ""
+		}
+		if approved, valid := baseline.scheme.parse(expected); expected != "" && (!ok || !valid || approved.core[0] != installed.core[0]) {
+			return Job{}, ErrUpdateVersion
 		}
 	}
 	if operation == AgentOperationUpdate && expected != "" {
@@ -1425,13 +1436,42 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		return
 	}
 	defer release()
+	ctx, cancel := context.WithTimeout(parent, s.installTimeout)
+	defer cancel()
+	out := &capturedOutput{max: maxOutputBytes}
+	interrupted := func() bool {
+		if ctx.Err() == context.DeadlineExceeded {
+			s.finishAgentJob(job, StatusFailed, out.String(), fmt.Sprintf("%s timed out after %s", operation, s.installTimeout), "")
+			return true
+		}
+		if ctx.Err() == context.Canceled {
+			s.finishAgentJob(job, StatusInterrupted, out.String(), fmt.Sprintf("daemon shutdown interrupted %s", operation), "")
+			return true
+		}
+		return false
+	}
+	var grokEnv []string
+	if operation == AgentOperationUpdate && plan.Target == TargetGrok && plan.Method == "official-installer" && baseline != nil && baseline.path != "" {
+		current, err := s.verifier.Verify(ctx, TargetGrok)
+		if interrupted() {
+			return
+		}
+		version, ok := baseline.scheme.find(installedVersionText(TargetGrok, current.ResolvedPath, current.Output))
+		legacyRepair := plan.Script != nil && strings.HasPrefix(baseline.version, "1.") && (err != nil || !ok) && (!ok || version.core[0] == 1)
+		if current.ResolvedPath != baseline.path || !legacyRepair && (err != nil || !ok || version.display != baseline.version) {
+			s.finishAgentJob(job, StatusFailed, "", "Could not confirm the same Grok installation. Refresh and retry the update.", "")
+			return
+		}
+		if s.goos == "windows" && version.core[0] == 2 && plan.Script != nil {
+			grokEnv = plan.Script.Env
+			plan.Script = nil
+			plan.Command = []string{baseline.path, "update"}
+		}
+	}
 	plan = plan.withLinkedOpenCodeV1()
 	s.mu.Lock()
 	job.Command = displayCommand(plan)
 	s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(parent, s.installTimeout)
-	defer cancel()
-	out := &capturedOutput{max: maxOutputBytes}
 	outputWriter := io.Writer(out)
 	var devinOutput, homebrewOutput *markedOutput
 	if plan.Target == TargetDevin && plan.Method == "official-installer" && plan.Script != nil {
@@ -1450,6 +1490,17 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		// Live sessions still run the old keg; it is cleaned up after they move.
 		env = append(env, "HOMEBREW_NO_INSTALL_CLEANUP=1")
 		s.deferHomebrewCleanup(plan.Target, packageWithoutLatest(plan.Package))
+	}
+	if operation == AgentOperationInstall && plan.Target == TargetOpencode && plan.Script != nil && s.officialVersion != nil {
+		version, err := s.officialVersion(ctx, TargetOpencode)
+		if interrupted() {
+			return
+		}
+		if err != nil {
+			s.finishAgentJob(job, StatusFailed, "", fmt.Sprintf("Could not look up the newest OpenCode 1 release, so nothing was installed. Retry install. (%v)", err), "")
+			return
+		}
+		env = append(env, "VERSION="+version)
 	}
 	progress := newProgressTracker(outputWriter)
 	stopProgress := s.publishAgentProgress(job, out, progress)
@@ -1472,6 +1523,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	} else {
 		if plan.Method == "official-installer" {
 			env = append(env, vendorUpdateEnv[plan.Target]...)
+			env = append(env, grokEnv...)
 		}
 		runCommand := func(ctx context.Context, argv []string) error {
 			if s.installCommands != nil {
@@ -1504,12 +1556,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		}
 	}
 	stopProgress()
-	if ctx.Err() == context.DeadlineExceeded {
-		s.finishAgentJob(job, StatusFailed, out.String(), fmt.Sprintf("%s timed out after %s", operation, s.installTimeout), "")
-		return
-	}
-	if ctx.Err() == context.Canceled {
-		s.finishAgentJob(job, StatusInterrupted, out.String(), fmt.Sprintf("daemon shutdown interrupted %s", operation), "")
+	if interrupted() {
 		return
 	}
 	installConfirmed := runErr != nil && devinOutput != nil && devinOutput.Confirmed()

@@ -10,7 +10,7 @@ vi.mock("../../../lib/telemetry", async (importOriginal) => ({ ...(await importO
 vi.mock("../../../lib/cloud-suggestions/daemon", async (importOriginal) => ({ ...(await importOriginal<object>()), reportRequestOutcome: vi.fn(async () => undefined) }));
 
 // Each session's move is scripted: what its checks find and how its move ends.
-type Script = { unavailable?: string; access?: "sign_in" | "github"; completeError?: boolean; changes?: number; untracked?: boolean; withheld?: number; outcome: "moved" | "failed"; newProject?: boolean };
+type Script = { unavailable?: string; access?: "sign_in" | "github"; completeError?: boolean; changes?: number; untracked?: boolean; withheld?: number; localFiles?: number; outcome: "moved" | "failed"; newProject?: boolean };
 const scripts = vi.hoisted(() => new Map<string, Script>());
 const started = vi.hoisted(() => [] as string[]);
 // The Cloud project each start was told to move into ("" for none: it creates one when Cloud has none).
@@ -31,6 +31,9 @@ vi.mock("../../../hooks/useSessionMove", () => ({
 			withheld: Array.from({ length: script.withheld ?? 0 }, (_, i) => `.env${i}`),
 			branch: `branch-${session.id}`,
 			repo: "github.com/acme/api",
+			repoName: "acme/api",
+			accessRepos: ["acme/api"],
+			localSelected: new Set(Array.from({ length: script.localFiles ?? 0 }, (_, i) => `/tmp/f${i}`)),
 			project: script.newProject ? undefined : { id: "cp" },
 			step: moving ? "export" : undefined,
 			result,
@@ -105,6 +108,15 @@ describe("moving several sessions", () => {
 		open();
 		expect(screen.getByText(/They are committed and pushed too, so check them for secrets/)).toBeInTheDocument();
 		expect(screen.getByText(/Secret environment files such as .env are never pushed/)).toBeInTheDocument();
+	});
+
+	it("counts the files from outside the repository that go with the sessions that can move", () => {
+		scripts.set("w1", { localFiles: 2, outcome: "moved" });
+		scripts.set("w2", { localFiles: 1, outcome: "moved" });
+		scripts.set("w3", { localFiles: 4, unavailable: "No origin", outcome: "moved" });
+		renderWithApp(<MoveSessionsDialog />, sessions);
+		open();
+		expect(screen.getByTestId("move-sessions-local-files")).toHaveTextContent("Files from outside the repository go too: 3.");
 	});
 
 	it("moves them one after another, closes, and records the suggestion accepted", async () => {

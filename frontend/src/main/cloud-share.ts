@@ -134,6 +134,8 @@ export interface ResolvedShareFile {
 	/** The file's identity when it resolved: a later open must find the same file. */
 	dev: number;
 	ino: number;
+	/** When the file or its metadata last changed: a rewrite that keeps its size and modification time still changes this. */
+	ctimeMs: number;
 }
 
 /**
@@ -167,7 +169,7 @@ export async function resolveShareFile(dataDir: string, sessionId: unknown, relP
 	}
 	const stat = await fs.stat(realFile);
 	if (!stat.isFile()) throw new CloudShareError("invalid_file", "Only files can be shared.");
-	return { realPath: realFile, name: path.basename(realFile), relativePath: segments.join("/"), size: stat.size, dev: stat.dev, ino: stat.ino };
+	return { realPath: realFile, name: path.basename(realFile), relativePath: segments.join("/"), size: stat.size, dev: stat.dev, ino: stat.ino, ctimeMs: stat.ctimeMs };
 }
 
 /**
@@ -184,6 +186,32 @@ export async function statShareFile(file: ResolvedShareFile): Promise<string> {
 	const handle = await openResolved(file);
 	try {
 		return shareFileFingerprint(await handle.stat());
+	} finally {
+		await handle.close();
+	}
+}
+
+/** A file's SHA-256 and the version it is of; undefined when the file was written to while it was read. */
+export type ShareFileHash = { sha256: string; fingerprint: string } | undefined;
+
+/** A resolved file's SHA-256, read a chunk at a time. */
+export async function hashShareFile(file: ResolvedShareFile, signal?: AbortSignal): Promise<ShareFileHash> {
+	const handle = await openResolved(file);
+	try {
+		const stat = await handle.stat();
+		const hash = createHash("sha256");
+		const buffer = Buffer.alloc(READ_CHUNK);
+		let size = 0;
+		for (;;) {
+			signal?.throwIfAborted();
+			const { bytesRead } = await handle.read(buffer, 0, READ_CHUNK, null);
+			if (bytesRead === 0) break;
+			hash.update(buffer.subarray(0, bytesRead));
+			size += bytesRead;
+		}
+		const after = await handle.stat();
+		if (size !== stat.size || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs) return undefined;
+		return { sha256: hash.digest("hex"), fingerprint: shareFileFingerprint(stat) };
 	} finally {
 		await handle.close();
 	}
@@ -378,6 +406,32 @@ async function hostFileVersion(fetchHost: HostFetch, url: string, signal?: Abort
 	if (!version) throw new CloudShareError("host_unsupported", "The machine this file is on is running an older Orchestrator. Update it to share its files.");
 	const resolvedPath = hostResolvedPath(response.headers);
 	return { ...version, ...(resolvedPath ? { resolvedPath } : {}) };
+}
+
+/** A remote host's file's SHA-256, downloaded without keeping it, and checked as snapshotHostShareFile checks it. */
+export async function hashHostShareFile(fetchHost: HostFetch, file: { url: string }, signal?: AbortSignal): Promise<ShareFileHash> {
+	const response = await fetchHostWithin(fetchHost, file.url, { method: "GET" }, HOST_SHARE_TIMEOUTS.download, signal);
+	const version = hostShareFingerprint(response.headers);
+	if (!response.ok || !version || !response.body) {
+		await response.body?.cancel().catch(() => undefined);
+		return undefined;
+	}
+	const hash = createHash("sha256");
+	const reader = response.body.getReader();
+	let size = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			hash.update(value);
+			size += value.byteLength;
+			if (size > version.size) return undefined;
+		}
+	} finally {
+		await reader.cancel().catch(() => undefined);
+	}
+	if (size !== version.size || (await hostFileVersion(fetchHost, file.url, signal)).fingerprint !== version.fingerprint) return undefined;
+	return { sha256: hash.digest("hex"), fingerprint: version.fingerprint };
 }
 
 /**

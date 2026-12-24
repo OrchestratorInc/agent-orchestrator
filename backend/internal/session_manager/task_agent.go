@@ -28,7 +28,8 @@ type earlyAgent struct {
 	autoCompactWindow string
 	systemPrompt      string
 	// projectEnv is the project's environment the agent was launched with.
-	projectEnv map[string]string
+	projectEnv  map[string]string
+	endpointEnv map[string]string
 }
 
 func (a *earlyAgent) matches(b *earlyAgent) bool { return a != nil && reflect.DeepEqual(a, b) }
@@ -38,6 +39,7 @@ func (a *earlyAgent) matches(b *earlyAgent) bool { return a != nil && reflect.De
 // the choice. Only one preparation has an agent at a time: each is a process
 // the user may never send to.
 func (m *Manager) StartTaskAgent(token domain.TaskPreparationToken, cfg ports.SpawnConfig) {
+	m.noteTaskSpawnActivity()
 	m.changeTaskAgent(token, &cfg)
 }
 
@@ -197,6 +199,11 @@ func (m *Manager) startTaskAgent(ctx context.Context, prep *taskPreparation, cfg
 		return errors.Join(err, m.stopTaskAgent(ctx, prep))
 	}
 	spawn.AgentConfig, spawn.AgentConfigResolved = resolved, true
+	boundDefault := spawn.AgentAccountID == ""
+	var defaultRev uint64
+	if boundDefault {
+		defaultRev = m.agentDefaultRevision(spawn.Harness)
+	}
 	if m.agentAccounts != nil {
 		if err := m.agentAccounts.BindSession(ctx, id, spawn.Harness, spawn.AgentAccountID); err != nil {
 			return errors.Join(err, m.stopTaskAgent(ctx, prep))
@@ -207,11 +214,13 @@ func (m *Manager) startTaskAgent(ctx context.Context, prep *taskPreparation, cfg
 	if err != nil {
 		return errors.Join(err, m.stopTaskAgent(ctx, prep))
 	}
-	want, err := m.earlyAgentFor(ctx, id, spawn, systemPrompt, prep.project.Config.Env)
+	want, err := m.earlyAgentFor(ctx, id, spawn, systemPrompt, prep.project.Config.Env, "", false)
 	if err != nil {
 		return errors.Join(err, m.stopTaskAgent(ctx, prep))
 	}
 	if prep.agent.matches(want) && m.chat.HasLiveChatController(id) {
+		prep.agentBoundDefault = boundDefault
+		prep.agentDefaultRevision = defaultRev
 		return nil
 	}
 	if err := m.stopTaskAgent(ctx, prep); err != nil {
@@ -237,6 +246,8 @@ func (m *Manager) startTaskAgent(ctx context.Context, prep *taskPreparation, cfg
 	}
 	// Set first, so a start that fails half way is stopped and cleared too.
 	prep.agent = want
+	prep.agentBoundDefault = boundDefault
+	prep.agentDefaultRevision = defaultRev
 	if _, err := m.launchChatController(ctx, chatSpawn{
 		cfg: spawn, project: prep.project, projectKind: prep.project.Kind.WithDefault(), record: rec,
 		workspace: prep.workspace, workspaceProject: prep.workspaceProject,
@@ -248,7 +259,22 @@ func (m *Manager) startTaskAgent(ctx context.Context, prep *taskPreparation, cfg
 	return nil
 }
 
-func (m *Manager) earlyAgentFor(ctx context.Context, id domain.SessionID, cfg ports.SpawnConfig, systemPrompt string, projectEnv map[string]string) (*earlyAgent, error) {
+func (m *Manager) earlyAgentEndpointEnv(harness domain.AgentHarness, projectEnv map[string]string) (map[string]string, error) {
+	endpointEnv, err := m.loadHarnessEndpointEnv(harness, projectEnv, envKeysCaseInsensitive)
+	if err != nil {
+		return nil, err
+	}
+	if len(endpointEnv) == 0 {
+		return nil, nil
+	}
+	return endpointEnv, nil
+}
+
+func (m *Manager) earlyAgentFor(ctx context.Context, id domain.SessionID, cfg ports.SpawnConfig, systemPrompt string, projectEnv map[string]string, knownAccountID string, useKnownAccount bool) (*earlyAgent, error) {
+	endpointEnv, err := m.earlyAgentEndpointEnv(cfg.Harness, projectEnv)
+	if err != nil {
+		return nil, err
+	}
 	agent := &earlyAgent{
 		harness: cfg.Harness, agentConfig: cfg.AgentConfig, fastMode: cfg.FastMode,
 		autoCompactWindow: cfg.AutoCompactWindow, systemPrompt: systemPrompt,
@@ -256,12 +282,19 @@ func (m *Manager) earlyAgentFor(ctx context.Context, id domain.SessionID, cfg po
 	if len(projectEnv) > 0 {
 		agent.projectEnv = projectEnv
 	}
+	if len(endpointEnv) > 0 {
+		agent.endpointEnv = endpointEnv
+	}
 	if m.agentAccounts != nil {
-		accountID, err := m.agentAccounts.SessionAccountID(ctx, id, cfg.Harness)
-		if err != nil {
-			return nil, err
+		if useKnownAccount {
+			agent.accountID = knownAccountID
+		} else {
+			accountID, err := m.agentAccounts.SessionAccountID(ctx, id, cfg.Harness)
+			if err != nil {
+				return nil, err
+			}
+			agent.accountID = accountID
 		}
-		agent.accountID = accountID
 	}
 	return agent, nil
 }
@@ -296,10 +329,40 @@ func (m *Manager) stopTaskAgent(ctx context.Context, prep *taskPreparation) erro
 		return err
 	}
 	prep.agent = nil
+	prep.agentBoundDefault = false
+	prep.agentDefaultRevision = 0
 	prep.systemPromptFile = ""
 	return nil
 }
 
+type defaultAccountRevisionTracker interface {
+	DefaultAccountRevision(domain.AgentHarness) uint64
+}
+
+func (m *Manager) agentDefaultRevision(harness domain.AgentHarness) uint64 {
+	tracker, ok := m.agentAccounts.(defaultAccountRevisionTracker)
+	if !ok {
+		return 0
+	}
+	return tracker.DefaultAccountRevision(harness)
+}
+
+func (m *Manager) hasMatchingEarlyAccount(prep *taskPreparation, id domain.SessionID, harness domain.AgentHarness, accountID string, projectEnv map[string]string) bool {
+	if prep == nil || accountID != "" || m.agentAccounts == nil || m.chat == nil || !m.chat.HasLiveChatController(id) {
+		return false
+	}
+	endpointEnv, err := m.earlyAgentEndpointEnv(harness, projectEnv)
+	if err != nil {
+		return false
+	}
+	prep.agentMu.Lock()
+	defer prep.agentMu.Unlock()
+	if prep.agent == nil || prep.agent.harness != harness || !reflect.DeepEqual(prep.agent.endpointEnv, endpointEnv) {
+		return false
+	}
+	rev := m.agentDefaultRevision(harness)
+	return prep.agentBoundDefault && rev != 0 && prep.agentDefaultRevision == rev
+}
 func (m *Manager) clearTaskPreparationChat(ctx context.Context, id domain.SessionID) error {
 	if err := m.chat.StopChat(ctx, id); err != nil {
 		return errors.Errorf("stop prepared task's agent: %w", err)
@@ -312,7 +375,7 @@ func (m *Manager) clearTaskPreparationChat(ctx context.Context, id domain.Sessio
 // the replaced agent leaves nothing in the user's thread. A synchronous spawn
 // (usable false) always starts its own. An agent that fails to stop is an
 // error: it would take the send's prompt.
-func (m *Manager) takeTaskAgent(ctx context.Context, prep *taskPreparation, cfg ports.SpawnConfig, project domain.ProjectRecord, systemPrompt string, usable bool) (bool, error) {
+func (m *Manager) takeTaskAgent(ctx context.Context, prep *taskPreparation, cfg ports.SpawnConfig, project domain.ProjectRecord, systemPrompt string, usable, accountMatched bool) (bool, error) {
 	if err := lockContext(ctx, &prep.agentMu); err != nil {
 		return false, err
 	}
@@ -320,7 +383,8 @@ func (m *Manager) takeTaskAgent(ctx context.Context, prep *taskPreparation, cfg 
 	if prep.agent == nil {
 		return false, nil
 	}
-	want, err := m.earlyAgentFor(ctx, prep.record.ID, cfg, systemPrompt, project.Config.Env)
+	useKnownAccount := accountMatched && prep.agent.harness == cfg.Harness
+	want, err := m.earlyAgentFor(ctx, prep.record.ID, cfg, systemPrompt, project.Config.Env, prep.agent.accountID, useKnownAccount)
 	// The project as Send reads it: Setup added since the page opened rules the agent out.
 	if err == nil && usable && cfg.Fork == nil && m.canStartTaskAgentEarly(ctx, project, &cfg) &&
 		prep.agent.matches(want) && m.chat.HasLiveChatController(prep.record.ID) {

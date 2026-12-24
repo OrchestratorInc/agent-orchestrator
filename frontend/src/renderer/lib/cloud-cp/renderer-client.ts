@@ -6,6 +6,7 @@ import { appI18n } from "../../i18n";
 import { FREE_CLOUD_USED_CODE, noteFreeCloudRefusal, refusalTarget } from "../cloud-free";
 import { instrumentCloudClient, isCloudLimitCode, reportPlanRefusal } from "../cloud-telemetry";
 import { openCloudUpgrade } from "../cloud-upgrade";
+import { subscribeSideChatEventsBridged } from "./stream-bridge";
 import { raceAbort } from "./transport";
 
 type CloudCpBridgeRequest = (init: {
@@ -51,7 +52,7 @@ export const cloudCpFetch: typeof fetch = async (input, init) => {
 export function createRendererCloudCpClient(baseUrl: string): CloudCpClient {
 	// Funnel telemetry (cloud-telemetry.ts) wraps the client; it passes results
 	// and errors through unchanged.
-	return instrumentCloudClient(createCloudCpClient({
+	const client = createCloudCpClient({
 		baseUrl,
 		getToken: async () => MAIN_PROCESS_TOKEN,
 		fetchImpl: cloudCpFetch,
@@ -60,7 +61,12 @@ export function createRendererCloudCpClient(baseUrl: string): CloudCpClient {
 			void queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });
 		},
 		onPlanRefused: (code, request) => handlePlanRefusal(code, request),
-	}));
+	});
+	return instrumentCloudClient({
+		...client,
+		subscribeSideChatEvents: (orgId, sessionId, sideChatId, options) =>
+			subscribeSideChatEventsBridged({ baseUrl, orgId, sessionId, sideChatId, ...options }),
+	});
 }
 
 /**

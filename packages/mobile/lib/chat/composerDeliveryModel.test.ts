@@ -29,6 +29,14 @@ describe("mobile chat delivery", () => {
 		expect(composerDeliveryPresentation({ ...orchestrator, active: true }).placeholder).toBe("Send after this…");
 	});
 
+	it("sends straight in to an orchestrator, queueing only what cannot steer", () => {
+		expect(composerDeliveryRoute("send", true, true)).toBe("steer");
+		expect(composerDeliveryRoute("send", false, true)).toBe("queue");
+		const working = { active: true, canSteerQueued: false, hasDraft: true, hasAttachments: false, idlePlaceholder: "Message the orchestrator…", direct: true };
+		expect(composerDeliveryPresentation({ ...working, canSteer: true })).toEqual({ placeholder: "Message the orchestrator…", showSteerAction: false });
+		expect(composerDeliveryPresentation({ ...working, canSteer: false }).placeholder).toBe("Send after this…");
+	});
+
 	it("uses the primary composer control to stop only when there is a turn to stop and nothing to send", () => {
 		expect(composerPrimaryAction({ stoppable: true, hasDraft: false, hasAttachments: false })).toBe("stop");
 		expect(composerPrimaryAction({ stoppable: true, hasDraft: true, hasAttachments: false })).toBe("send");

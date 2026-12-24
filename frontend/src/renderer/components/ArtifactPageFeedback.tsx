@@ -8,7 +8,7 @@ import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { LocalUnplacedNote } from "./artifact-comments/LocalArtifactComments";
 import { LocalArtifactThreadsFooter } from "./artifact-comments/LocalArtifactThreadsFooter";
 import { LocalArtifactPageComments } from "./artifact-comments/LocalArtifactPageComments";
-import { FileAnnotationComposer } from "./WorkspaceDiffView";
+import { cancelFileAnnotations, FileAnnotationComposer } from "./WorkspaceDiffView";
 
 /** The framed page is in another origin, so feedback is on the whole file, not a selection in it. */
 export function ArtifactPageFeedback({
@@ -20,7 +20,7 @@ export function ArtifactPageFeedback({
 	name,
 	onFeedbackRequestConsumed,
 	path,
-	published = false,
+	publishedSlug = null,
 	noFeedback = false,
 	canSend = true,
 	onSent,
@@ -37,9 +37,9 @@ export function ArtifactPageFeedback({
 	name: string;
 	onFeedbackRequestConsumed?: (key: number) => void;
 	path: string;
-	/** The page has a published link: its comments are the published ones, and feedback here goes straight to the agent. */
-	published?: boolean;
-	/** Offers no feedback to the worker, as for an archived session's files. */
+	/** The page's published link, whose threads its comments are. */
+	publishedSlug?: string | null;
+	/** Takes no new comments, as a file not registered as an artifact; the ones it has still show, to reply to, resolve or delete. */
 	noFeedback?: boolean;
 	/** The session takes messages: unset for an archived or deleted one, whose comments stay but cannot be sent. */
 	canSend?: boolean;
@@ -51,10 +51,13 @@ export function ArtifactPageFeedback({
 }) {
 	const { t } = useTranslation();
 	const boxes = useFileAnnotation(sessionId, { hostId, source: name, sendMessage });
-	// An unpublished page's comments, on its elements or the whole file, are threads on it.
-	const local = !published && !noFeedback;
-	const queue = useArtifactCommentQueue({ artifact, canSend, hostId, name, onSent, path, sendMessage, sessionId });
-	const annotation = useQueuedArtifactAnnotation(boxes, queue, local);
+	// The page's comments, on its elements or the whole file, are threads on it (on its link once published).
+	const queue = useArtifactCommentQueue({ artifact, canSend, hostId, name, noFeedback, onSent, path, publishedSlug, sendMessage, sessionId });
+	const annotation = useQueuedArtifactAnnotation(boxes, queue);
+	// A box left open on a page that no longer takes new comments closes.
+	useEffect(() => {
+		if (noFeedback) cancelFileAnnotations(boxes, (open) => open.path === path);
+	}, [boxes, noFeedback, path]);
 	const pageRef = useRef<HTMLDivElement>(null);
 	// Comment mode ends with the page.
 	const queueKey = queue.key;
@@ -78,9 +81,9 @@ export function ArtifactPageFeedback({
 		<div className="relative flex h-full min-h-0 flex-col">
 			{target && !noFeedback ? <div data-artifact-comment-ui=""><FileAnnotationComposer annotation={annotation} target={target} /></div> : null}
 			<div className="relative min-h-0 flex-1 overflow-hidden" ref={pageRef}>{children}</div>
-			{local ? <LocalArtifactPageComments annotation={annotation} path={path} queue={queue} wrapperRef={pageRef} /> : null}
-			{local ? <LocalUnplacedNote queue={queue} /> : null}
-			{local ? <LocalArtifactThreadsFooter key={queue.key} queue={queue} /> : null}
+			<LocalArtifactPageComments annotation={annotation} path={path} queue={queue} wrapperRef={pageRef} />
+			<LocalUnplacedNote elementsDrawn queue={queue} />
+			<LocalArtifactThreadsFooter key={queue.key} queue={queue} />
 		</div>
 	);
 }

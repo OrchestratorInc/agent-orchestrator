@@ -769,3 +769,85 @@ func TestAsyncChatSpawnMarksBranchNamingOnce(t *testing.T) {
 		t.Fatalf("SetSessionBranchNaming writes = %v, want [true false]", got)
 	}
 }
+
+func TestTaskNamingWaitsForSpawnQuietWindow(t *testing.T) {
+	t.Run("defers naming past subsequent spawn activity and respects maxWait cap", func(t *testing.T) {
+		called := make(chan time.Time, 2)
+		launcher := &taskNamingLauncher{
+			result:   `{"title":"Fix login","slug":"fix-login"}`,
+			onNaming: func() { called <- time.Now() },
+		}
+		m, st, _ := newChatManager(t, launcher)
+		m.dataDir = t.TempDir()
+		m.taskNamingDelay = 40 * time.Millisecond
+		m.taskNamingQuietWindow = 60 * time.Millisecond
+		m.taskNamingMaxQuietWait = 250 * time.Millisecond
+		cfg := asyncChatSpawnConfig("Fix login")
+		cfg.NameFromPrompt = true
+		rec := domain.SessionRecord{ID: "mer-1", Harness: cfg.Harness}
+
+		wait, cancel := m.startTaskNaming(cfg, rec, st.projects["mer"].Config)
+		defer cancel()
+
+		time.Sleep(25 * time.Millisecond)
+		bumpAt := time.Now()
+		m.noteTaskSpawnActivity()
+
+		if got := wait(); got.Slug != "fix-login" {
+			t.Fatalf("name = %+v, want fix-login", got)
+		}
+		at := <-called
+		// quietWindow is clamped to delay (40ms), so naming must wait >= 40ms after bumpAt.
+		if sinceBump := at.Sub(bumpAt); sinceBump < 35*time.Millisecond {
+			t.Fatalf("naming ran %s after subsequent spawn, want >= 40ms quiet window", sinceBump)
+		}
+
+		// Continuous spawn activity still settles once maxWait expires.
+		m.taskNamingDelay = 20 * time.Millisecond
+		m.taskNamingQuietWindow = 20 * time.Millisecond
+		m.taskNamingMaxQuietWait = 70 * time.Millisecond
+		stopBumps := make(chan struct{})
+		go func() {
+			ticker := time.NewTicker(10 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stopBumps:
+					return
+				case <-ticker.C:
+					m.noteTaskSpawnActivity()
+				}
+			}
+		}()
+		capStart := time.Now()
+		waitCap, cancelCap := m.startTaskNaming(cfg, rec, st.projects["mer"].Config)
+		defer cancelCap()
+		if got := waitCap(); got.Slug != "fix-login" {
+			close(stopBumps)
+			t.Fatalf("capped name = %+v, want fix-login", got)
+		}
+		close(stopBumps)
+		atCap := <-called
+		if elapsed := atCap.Sub(capStart); elapsed < 70*time.Millisecond || elapsed > time.Second {
+			t.Fatalf("capped naming elapsed = %s, want within [70ms, 1s]", elapsed)
+		}
+	})
+
+	t.Run("defers branch rename when a spawn just occurred", func(t *testing.T) {
+		m, st, ws, _ := newGitTaskPreparationManager(t)
+		rec, root := launchedTaskSession(t, m, st, ws)
+		m.taskNamingDelay = 50 * time.Millisecond
+		m.taskNamingQuietWindow = 50 * time.Millisecond
+		m.taskNamingMaxQuietWait = 200 * time.Millisecond
+		bumpAt := time.Now()
+		m.noteTaskSpawnActivity()
+		m.nameTaskBranchLater(context.Background(), rec, root, nil, nameNow(generatedTaskName{Title: "Fix login", Slug: "fix-login"}), func() {})
+		elapsed := time.Since(bumpAt)
+		if elapsed < 45*time.Millisecond {
+			t.Fatalf("branch rename ran %s after spawn, want >= 50ms quiet window", elapsed)
+		}
+		if got := st.sessions[rec.ID].Metadata.Branch; got != "orchestrator/fix-login/root" {
+			t.Fatalf("branch = %q, want orchestrator/fix-login/root", got)
+		}
+	})
+}

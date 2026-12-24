@@ -967,7 +967,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 		return cloudSessionQueryState;
 	},
 	cloudSessionsQueryKey: ["cloud-sessions"],
-	useRemoteSessionProjectKind: () => undefined,
+	useRemoteSessionProject: () => undefined,
 	workspaceQueryKey: ["workspaces"],
 	useWorkspaceQuery: () => ({
 		data: workspaceQueryState.data,
@@ -988,6 +988,8 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 // real hooks would need a QueryClientProvider this suite deliberately omits.
 vi.mock("../hooks/useShellTerminals", () => ({
 	adoptedShellHandle: (handleId: string) => adoptedShellHandles.get(handleId),
+	isPendingShellHandle: (handleId: string) => handleId.startsWith("pending-shell:"),
+	shellTabIdentity: (handleId: string) => [...adoptedShellHandles].find(([, adopted]) => adopted === handleId)?.[0] ?? handleId,
 	useShellTerminals: () => ({ data: shellTerminalsState.loaded ? shellTerminalsState.data : undefined, isLoading: !shellTerminalsState.loaded }),
 	useOpenShellTerminal: () => ({ open: openShellTerminalMock, isPending: false }),
 	useCloseShellTerminal: () => ({
@@ -2364,6 +2366,29 @@ describe("SessionView", () => {
 		expect(screen.getByRole("status")).toHaveTextContent("Paused by Coder");
 		await waitFor(() => expect(cloudResumeMock).toHaveBeenCalledWith("cloud-org", "sess-2"));
 		expect(cloudResumeMock).toHaveBeenCalledTimes(1);
+	});
+
+	it("wakes a session opened again after a plan-held one was shown in between", async () => {
+		const opened = workerSession("sess-2");
+		opened.runtimeConnected = false;
+		opened.cloud = { orgId: "cloud-org", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" };
+		const held = workerSession("sess-1");
+		const heldCloud = held.cloud;
+		held.cloud = {
+			orgId: "cloud-org", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped",
+			pausedReason: "window_limit", pausedResetsAt: new Date(Date.now() + 3_600_000).toISOString(), pausedAutoResume: true,
+		};
+		try {
+			const view = render(<SessionView sessionId="sess-2" />);
+			await waitFor(() => expect(cloudResumeMock).toHaveBeenCalledWith("cloud-org", "sess-2"));
+			view.rerender(<SessionView sessionId="sess-1" />);
+			view.rerender(<SessionView sessionId="sess-2" />);
+			await waitFor(() => expect(cloudResumeMock).toHaveBeenCalledTimes(2));
+			// The plan-held session itself is never woken: the control plane resumes it.
+			expect(cloudResumeMock.mock.calls).toEqual([["cloud-org", "sess-2"], ["cloud-org", "sess-2"]]);
+		} finally {
+			held.cloud = heldCloud;
+		}
 	});
 
 	it("does not ask a waking session's absent worker to prepare its workspace", async () => {
@@ -7950,5 +7975,54 @@ describe("SessionView", () => {
 		workerSession("sess-1").previewRevision = 1;
 		rerender(<SessionView sessionId="sess-1" />);
 		expect(browserUnseen("sess-1")).toBe(false);
+	});
+
+	it("defers SessionInspector mount past frame 1 for a freshly provisioning session while keeping the rail container intact", async () => {
+		const worker = workerSession("sess-1");
+		worker.provisionState = "provisioning";
+		const frames: FrameRequestCallback[] = [];
+		const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+			frames.push(cb);
+			return frames.length;
+		});
+		const caf = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+		try {
+			render(<SessionView sessionId="sess-1" />);
+
+			expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "expanded");
+			expect(screen.queryByText("pop browser")).not.toBeInTheDocument();
+
+			act(() => {
+				for (const cb of frames.splice(0)) cb(16);
+			});
+			expect(screen.getByText("pop browser")).toBeInTheDocument();
+		} finally {
+			raf.mockRestore();
+			caf.mockRestore();
+		}
+	});
+
+	it("keeps SessionInspector mounted when closing the last docked panel while deferMount is still active", () => {
+		const worker = workerSession("sess-1");
+		worker.provisionState = "provisioning";
+		const frames: FrameRequestCallback[] = [];
+		const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+			frames.push(cb);
+			return frames.length;
+		});
+		const caf = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+		try {
+			openPRTab("sess-1", panelTabId("reviews"));
+			render(<SessionView sessionId="sess-1" />);
+			expect(screen.getByText("pop browser")).toBeInTheDocument();
+
+			act(() => resetPRTabs());
+			expect(screen.getByText("pop browser")).toBeInTheDocument();
+			expect(frames).toHaveLength(0);
+		} finally {
+			resetPRTabs();
+			raf.mockRestore();
+			caf.mockRestore();
+		}
 	});
 });

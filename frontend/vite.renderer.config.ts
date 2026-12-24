@@ -55,6 +55,7 @@ const POSTHOG_ORIGINS = (() => {
 })();
 
 function gitValue(args: string[], fallback: string): string {
+	if (process.env.VITEST) return fallback;
 	try {
 		const value = execFileSync("git", args, {
 			cwd: fileURLToPath(new URL("../", import.meta.url)),
@@ -67,23 +68,11 @@ function gitValue(args: string[], fallback: string): string {
 	}
 }
 
-function gitIsDirty(): boolean {
-	try {
-		return execFileSync("git", ["status", "--porcelain", "--untracked-files=all"], {
-			cwd: fileURLToPath(new URL("../", import.meta.url)),
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "ignore"],
-		}).trim().length > 0;
-	} catch {
-		return false;
-	}
-}
-
 const DEV_BUILD_INFO = {
 	branch: gitValue(["branch", "--show-current"], "main"),
 	commit: gitValue(["rev-parse", "--short", "HEAD"], "unknown"),
 	worktree: gitValue(["rev-parse", "--show-toplevel"], "unknown"),
-	isDirty: gitIsDirty(),
+	isDirty: Boolean(gitValue(["status", "--porcelain", "--untracked-files=all"], "")),
 };
 
 // Cloud terminals attach over a ticketed wss:// dialed directly from the

@@ -513,6 +513,24 @@ func TestDelegateTaskDefersScratchTitleRefinementAndRespectsCancel(t *testing.T)
 		t.Fatal("cancelled deferred title refinement invoked RunBackgroundTask")
 	default:
 	}
+
+	svc.titleRefinementDelay = 40 * time.Millisecond
+	svc.titleRefinementQuietWindow = 40 * time.Millisecond
+	svc.titleRefinementMaxQuietWait = 200 * time.Millisecond
+	if _, err := svc.DelegateTask(context.Background(), DelegateTaskInput{ProjectID: "ao", Brief: "Quiet window"}); err != nil {
+		t.Fatalf("DelegateTask: %v", err)
+	}
+	time.Sleep(25 * time.Millisecond)
+	bumpAt := time.Now()
+	svc.noteTaskSpawnActivity()
+	select {
+	case at := <-called:
+		if sinceBump := at.Sub(bumpAt); sinceBump < 35*time.Millisecond {
+			t.Fatalf("title refinement ran %s after subsequent spawn, want >= 40ms quiet window", sinceBump)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("quiet-window title refinement did not run")
+	}
 }
 
 func runInline(work func()) { work() }

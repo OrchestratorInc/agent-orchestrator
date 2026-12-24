@@ -76,7 +76,7 @@ export async function resolveLocalFile(file: MoveArtifactFile): Promise<Resolved
 		const holdsSecret = stat.size > MAX_SECRET_CHECK_BYTES || contentHoldsSecret(realPath, await fs.readFile(realPath, "utf8"));
 		if (holdsSecret) throw new CloudShareError("secret", "The file holds credentials.");
 	}
-	return { realPath, name: path.basename(realPath), relativePath: file.path, size: stat.size, dev: stat.dev, ino: stat.ino };
+	return { realPath, name: path.basename(realPath), relativePath: file.path, size: stat.size, dev: stat.dev, ino: stat.ino, ctimeMs: stat.ctimeMs };
 }
 
 export interface MoveArtifactsDeps {

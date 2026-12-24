@@ -5,10 +5,11 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import claudeCodeLogo from "../../assets/agents/claude-code.svg";
 import codexLogo from "../../assets/agents/codex.svg";
+import type { AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { forgetLastModels, rememberLastEffort, rememberLastModel } from "../../lib/last-models";
 import { useUiStore } from "../../stores/ui-store";
 import { agentReadiness, type AgentReadinessSnapshot } from "../../test/agent-readiness-fixtures";
-import { AgentModelPicker, autoCompactKind, type AccountChoice, type PendingAgentSwitch, type PickerSource } from "./AgentSwitchPicker";
+import { AgentModelPicker, autoCompactKind, hasPendingEffortDiff, type AccountChoice, type PendingAgentSwitch, type PickerSource } from "./AgentSwitchPicker";
 
 const unavailableGet = vi.hoisted(() => vi.fn());
 const readiness = vi.hoisted(() => ({ agents: [] as unknown[] }));
@@ -25,10 +26,13 @@ vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ ready: true, baseUrl: "https://cp.test", userId: "user-1", client: { listUserAgentModels: cloudModels } }),
 }));
 vi.mock("../../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ data: [], isError: false }) }));
-vi.mock("../../hooks/useAgentModelsQuery", () => ({
+type CatalogFixture = Pick<AgentModelCatalog, "models" | "refreshState" | "warning">;
+const catalogOverrides = vi.hoisted(() => new Map<string, () => CatalogFixture | Promise<CatalogFixture>>());
+vi.mock("../../hooks/useAgentModelsQuery", async (importOriginal) => ({
+	...await importOriginal<typeof import("../../hooks/useAgentModelsQuery")>(),
 	agentModelsQueryOptions: (agent: string) => ({
 		queryKey: ["agent-models", agent],
-		queryFn: async () => agent === "droid" ? {
+		queryFn: async () => catalogOverrides.get(agent)?.() ?? (agent === "droid" ? {
 			models: [], refreshState: "error",
 			refreshError: "droid failed to start: Cannot find module 'tree-sitter'\n    at Module._resolveFilename",
 		} : ({
@@ -49,12 +53,13 @@ vi.mock("../../hooks/useAgentModelsQuery", () => ({
 						: agent === "claude-code"
 						? [{ id: "opus", label: "Opus", isDefault: true, efforts: ["high", "xhigh", "max"], defaultEffort: "high" }]
 						: [],
-		}),
+		})),
 	}),
 }));
 
 function open(pending?: PendingAgentSwitch, terminal = false, harness = "claude-code", extra: Partial<PickerSource> = {}, loading = false, loadingModels = false, savedModel?: string, account?: AccountChoice) {
 	const onPendingChange = vi.fn();
+	const client = new QueryClient();
 	const current: PickerSource = {
 		models: [{ id: "opus", label: "Opus" }, { id: "sonnet", label: "Sonnet" }],
 		modelId: "opus",
@@ -66,7 +71,7 @@ function open(pending?: PendingAgentSwitch, terminal = false, harness = "claude-
 		...extra,
 	};
 	render(
-		<QueryClientProvider client={new QueryClient()}>
+		<QueryClientProvider client={client}>
 			<AgentModelPicker
 				currentHarness={harness}
 				current={current}
@@ -78,7 +83,7 @@ function open(pending?: PendingAgentSwitch, terminal = false, harness = "claude-
 			/>
 		</QueryClientProvider>,
 	);
-	return { current, onPendingChange };
+	return { current, onPendingChange, client };
 }
 
 describe("AgentModelPicker", () => {
@@ -87,6 +92,7 @@ describe("AgentModelPicker", () => {
 		unavailableGet.mockReset().mockResolvedValue({ data: { agents: [] }, error: undefined });
 		ensureReadiness.mockReset();
 		readiness.agents = [];
+		catalogOverrides.clear();
 		hostSettings.value = undefined;
 		window.localStorage.clear();
 		forgetLastModels();
@@ -248,6 +254,93 @@ describe("AgentModelPicker", () => {
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		await user.click(screen.getByRole("radio", { name: "1M" }));
 		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "claude-code", autoCompactWindow: "1m" }));
+	});
+
+	const empty: Partial<PickerSource> = { models: [], modelId: undefined, modelLabel: "Claude Code" };
+	const pickerTrigger = () => screen.getByRole("button", { name: /Agent, model and reasoning effort/ });
+	const modelsLoading = () => screen.queryByRole("menuitem", { name: "Loading models…" });
+
+	it("shows a disabled model-loading row for an empty refreshing catalog", async () => {
+		catalogOverrides.set("claude-code", () => ({ models: [], refreshState: "refreshing" }));
+		const user = userEvent.setup();
+		const { client } = open(undefined, false, "claude-code", empty);
+		await user.click(pickerTrigger());
+		await waitFor(() => expect(client.getQueryState(["agent-models", "claude-code"])?.status).toBe("success"));
+		expect(modelsLoading()).toHaveAttribute("aria-disabled", "true");
+	});
+
+	it("keeps a queued empty catalog loading until the pending agent's models arrive", async () => {
+		catalogOverrides.set("codex", () => ({ models: [], refreshState: "queued" }));
+		const user = userEvent.setup();
+		const { client } = open({ harness: "codex" });
+		const queryKey = ["agent-models", "codex"];
+		await user.click(pickerTrigger());
+		await waitFor(() => expect(client.getQueryState(queryKey)?.status).toBe("success"));
+		expect(modelsLoading()).toHaveAttribute("aria-disabled", "true");
+		await act(async () => { await client.refetchQueries({ queryKey }); });
+		expect(modelsLoading()).toHaveAttribute("aria-disabled", "true");
+		catalogOverrides.set("codex", () => ({ models: [{ id: "gpt-x", label: "GPT X" }] }));
+		await act(async () => { await client.refetchQueries({ queryKey }); });
+		expect(await screen.findByRole("menuitemradio", { name: /^GPT X/ })).toBeInTheDocument();
+		expect(modelsLoading()).not.toBeInTheDocument();
+	});
+
+	it("shows loading for a pending catalog until it settles empty", async () => {
+		const { promise, resolve } = Promise.withResolvers<CatalogFixture>();
+		catalogOverrides.set("claude-code", () => promise);
+		const user = userEvent.setup();
+		open(undefined, false, "claude-code", empty);
+		await user.click(pickerTrigger());
+		expect(modelsLoading()).toBeInTheDocument();
+		await act(async () => { resolve({ models: [] }); });
+		await waitFor(() => expect(modelsLoading()).not.toBeInTheDocument());
+	});
+
+	it("shows loading while the running agent restarts even after its catalog settles empty", async () => {
+		catalogOverrides.set("claude-code", () => ({ models: [] }));
+		const user = userEvent.setup();
+		const { client } = open(undefined, false, "claude-code", empty, false, true);
+		await user.click(pickerTrigger());
+		await waitFor(() => expect(client.getQueryState(["agent-models", "claude-code"])?.status).toBe("success"));
+		expect(modelsLoading()).toBeInTheDocument();
+	});
+
+	it("does not show the running agent's restart on a pending agent with a settled empty catalog", async () => {
+		catalogOverrides.set("codex", () => ({ models: [] }));
+		const user = userEvent.setup();
+		const { client } = open({ harness: "codex" }, false, "claude-code", empty, false, true);
+		await user.click(pickerTrigger());
+		await waitFor(() => expect(client.getQueryState(["agent-models", "codex"])?.status).toBe("success"));
+		await waitFor(() => expect(modelsLoading()).not.toBeInTheDocument());
+	});
+
+	it("shows only loading settings while both models and settings are loading", async () => {
+		catalogOverrides.set("claude-code", () => ({ models: [], refreshState: "refreshing" }));
+		const user = userEvent.setup();
+		const { client } = open(undefined, false, "claude-code", { ...empty, efforts: [] }, true, true);
+		await user.click(pickerTrigger());
+		await waitFor(() => expect(client.getQueryState(["agent-models", "claude-code"])?.status).toBe("success"));
+		expect(screen.getByText("Loading settings")).toBeInTheDocument();
+		expect(modelsLoading()).not.toBeInTheDocument();
+	});
+
+	it("shows a catalog warning instead of loading while the catalog is refreshing", async () => {
+		catalogOverrides.set("claude-code", () => ({ models: [], refreshState: "refreshing", warning: "Not configured" }));
+		const user = userEvent.setup();
+		open(undefined, false, "claude-code", empty);
+		await user.click(pickerTrigger());
+		expect(await screen.findByText(/Couldn't load Claude Code's models: Not configured/)).toBeInTheDocument();
+		expect(modelsLoading()).not.toBeInTheDocument();
+	});
+
+	it("keeps listed models visible without a loading row on background refresh", async () => {
+		catalogOverrides.set("claude-code", () => ({ models: [], refreshState: "refreshing" }));
+		const user = userEvent.setup();
+		const { client } = open();
+		await user.click(pickerTrigger());
+		await waitFor(() => expect(client.getQueryState(["agent-models", "claude-code"])?.status).toBe("success"));
+		expect(screen.getByRole("menuitemradio", { name: /^Opus/ })).toBeInTheDocument();
+		expect(modelsLoading()).not.toBeInTheDocument();
 	});
 
 	it("names no model while the agent starts again", () => {
@@ -1228,5 +1321,51 @@ describe("AgentModelPicker", () => {
 		expect(switcher).toHaveAttribute("title", "Work · me@work");
 		fireEvent.click(home);
 		expect(two.onPick).toHaveBeenCalledWith("b");
+	});
+
+	it("contrasts active running model and pending next model during active execution", async () => {
+		const user = userEvent.setup();
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<AgentModelPicker
+					currentHarness="claude-code"
+					current={{
+						models: [
+							{ id: "sonnet", label: "Sonnet" },
+							{ id: "opus", label: "Opus" },
+						],
+						modelId: "opus",
+						modelLabel: "Opus",
+						onPickModel: vi.fn(),
+						efforts: [],
+						onPickEffort: vi.fn(),
+					}}
+					agentSwitch={{
+						projectId: "",
+						activeTurn: { harness: "claude-code", modelId: "sonnet", modelLabel: "Sonnet" },
+						onPendingChange: vi.fn(),
+					}}
+				/>
+			</QueryClientProvider>,
+		);
+		const trigger = screen.getByRole("button", { name: "Running on Sonnet · Next: Opus" });
+		expect(trigger).toHaveTextContent("Sonnet");
+		expect(trigger).toHaveTextContent("Opus");
+		expect(trigger).toHaveTextContent("Next");
+
+		await user.click(trigger);
+		const sonnetRow = await screen.findByRole("menuitemradio", { name: /Sonnet/ });
+		const opusRow = await screen.findByRole("menuitemradio", { name: /Opus/ });
+		expect(sonnetRow).toHaveTextContent("Running");
+		expect(opusRow).toHaveTextContent("Next");
+	});
+
+	it("detects effort changes from an unset active effort without confusing unknown with default", () => {
+		expect(hasPendingEffortDiff(undefined, "high")).toBe(false);
+		expect(hasPendingEffortDiff("", "default")).toBe(false);
+		expect(hasPendingEffortDiff("", undefined)).toBe(false);
+		expect(hasPendingEffortDiff("", "high")).toBe(true);
+		expect(hasPendingEffortDiff("high", "")).toBe(true);
+		expect(hasPendingEffortDiff("low", "high")).toBe(true);
 	});
 });
