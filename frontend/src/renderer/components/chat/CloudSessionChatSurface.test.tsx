@@ -4499,6 +4499,14 @@ describe("CloudSessionChatSurface", () => {
 	});
 
 	it("takes no message for a bot the plan holds paused, so none is queued or steered", async () => {
+		cloudSetup.features = ["turn-continue"];
+		const at = (sequence: number, type: string, payload: Record<string, unknown>) =>
+			({ sessionId: session.id, sequence, type, payload, createdAt: `2026-12-09T09:0${sequence}:00Z` });
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [
+			at(1, "chat.user_message", { text: "fix the test", turnId: "turn-run" }),
+			at(2, "chat.turn_started", { turnId: "turn-run", attempt: 1 }),
+			at(3, "chat.turn_interrupted", { turnId: "turn-run", attempt: 1 }),
+		], hasMore: false, nextAfter: 3, hasOlder: false, nextBefore: 0 });
 		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const paused = { orgId: "org-1", desiredState: "paused", pausedReason: "window_limit", pausedResetsAt: new Date(Date.now() + 3_600_000).toISOString(), pausedAutoResume: true } as WorkspaceSession["cloud"];
@@ -4508,9 +4516,12 @@ describe("CloudSessionChatSurface", () => {
 			</QueryClientProvider>
 		);
 		const { rerender } = render(view(true, paused));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.continueTurnId).toBe("turn-run"));
 		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].sendBlockedReason).toBe("Your plan's limit is reached. Free up a session or upgrade, then send."));
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].onContinueTurn).toBeUndefined();
 		rerender(view(false, paused));
 		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].sendBlockedReason).toBeUndefined());
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].onContinueTurn).toBeTypeOf("function");
 		rerender(view(true, { orgId: "org-1" } as WorkspaceSession["cloud"]));
 		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].sendBlockedReason).toBeUndefined());
 	});

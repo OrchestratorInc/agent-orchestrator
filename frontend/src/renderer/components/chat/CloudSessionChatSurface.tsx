@@ -4317,7 +4317,7 @@ export function CloudSessionChatSurface({
 			fileAnnotationResolver={fileAnnotationResolver}
 			onInterrupt={workerTurn ? () => interrupt.mutate() : undefined}
 			// A picked agent takes the next message, which a Continue to the running agent would leave pending.
-			onContinueTurn={continueOffered && !pendingSwitch ? () => {
+			onContinueTurn={continueOffered && !pendingSwitch && !botPlanHeld ? () => {
 				const turnId = `${session.id}:${snapshot.continueTurnId ?? ""}`;
 				if (continueIntent.current?.turnId !== turnId) continueIntent.current = { turnId, clientMessageId: crypto.randomUUID(), sequence: snapshot.latestSequence };
 				const intent = continueIntent.current;
