@@ -237,7 +237,9 @@ func (p *schedule) done(now time.Time, asked bool, after time.Duration, err erro
 	}
 }
 
-func jitter(d time.Duration) time.Duration { return d + rand.N(d/5+1) }
+func jitter(d time.Duration) time.Duration {
+	return d + rand.N(d/5+1) //nolint:gosec // Spreading syncs is not security-sensitive.
+}
 
 func later(a, b time.Time) time.Time {
 	if a.After(b) {

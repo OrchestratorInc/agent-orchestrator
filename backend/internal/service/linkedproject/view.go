@@ -417,7 +417,8 @@ func (s *Service) places(link domain.ProjectLink) []Place {
 	fresh := func(at *time.Time) bool {
 		return at != nil && s.d.Now().Sub(*at) < quietAfter*link.SyncAfter
 	}
-	out := []Place{{Place: domain.PlaceCloud, Name: cloudName, SyncedAt: &link.SyncedAt, Reachable: fresh(&link.SyncedAt)}}
+	out := make([]Place, 0, 1+len(link.Computers))
+	out = append(out, Place{Place: domain.PlaceCloud, Name: cloudName, SyncedAt: &link.SyncedAt, Reachable: fresh(&link.SyncedAt)})
 	for _, computer := range link.Computers {
 		out = append(out, Place{
 			Place: computer.HostID, Name: placeName(computer.HostID, link.Computers), LocalProjectID: computer.LocalProjectID,

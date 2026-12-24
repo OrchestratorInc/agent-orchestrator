@@ -22,7 +22,6 @@ type cloud struct {
 	t        *testing.T
 	now      func() time.Time
 	projects map[string]*cloudProject
-	nudge    func(host string)
 }
 
 type cloudProject struct {

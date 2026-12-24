@@ -120,7 +120,7 @@ func (c *commandContext) linkedProjects(ctx context.Context, project string) (li
 
 // onlyPerson refuses an agent: a link shows a project's sessions in other places.
 func (c *commandContext) onlyPerson(verb string) error {
-	who := ""
+	var who string
 	switch {
 	case c.fromSession != "":
 		who = "an agent in a session"
@@ -410,7 +410,8 @@ func elsewhereHint(sessions []remoteSession) string {
 	var places []string
 	count := map[string]int{}
 	for _, sess := range sessions {
-		if count[sess.PlaceName]++; count[sess.PlaceName] == 1 {
+		count[sess.PlaceName]++
+		if count[sess.PlaceName] == 1 {
 			places = append(places, sess.PlaceName)
 		}
 	}

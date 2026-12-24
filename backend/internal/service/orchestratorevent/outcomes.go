@@ -328,7 +328,8 @@ func (o *Outcomes) remoteStatus(ctx context.Context, projectID domain.ProjectID,
 			others++
 			continue
 		}
-		if workers++; workers > maxStatusWorkers {
+		workers++
+		if workers > maxStatusWorkers {
 			continue
 		}
 		line := fmt.Sprintf("- %q (session %s, runs %s): ", s.Title, s.ID, s.Where())

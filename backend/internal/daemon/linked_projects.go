@@ -53,7 +53,8 @@ func (c cloudProjects) Sync(ctx context.Context, in linkedproject.SyncInput) (li
 
 func (c cloudProjects) Send(ctx context.Context, in linkedproject.MessageInput) (linkedproject.MessageReceipt, error) {
 	var out linkedproject.MessageReceipt
-	return out, c.post(ctx, "messages", in, &out)
+	err := c.post(ctx, "messages", in, &out)
+	return out, err
 }
 
 func (c cloudProjects) post(ctx context.Context, route string, in, out any) error {
@@ -140,7 +141,7 @@ func deliverPlaceMessage(sessions placeMessageSender) func(context.Context, doma
 		err := sessions.SendWithClientMessageID(ctx, id, text, messageID)
 		for _, before := range placeMessageRefusals {
 			if errors.Is(err, before.err) {
-				if restarts && before.means == linkedproject.ErrAgentExited {
+				if restarts && errors.Is(before.means, linkedproject.ErrAgentExited) {
 					return errors.Join(linkedproject.ErrNotYet, err)
 				}
 				return errors.Join(before.means, err)

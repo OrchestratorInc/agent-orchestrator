@@ -1181,7 +1181,7 @@ func TestReportsGoToTheOrchestratorThatHasTheWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, row := range sessions {
-		if row.ReportsHere != (want[row.ID] && !(row.ID == "moved" && row.Place == "cloud")) {
+		if row.ReportsHere != (want[row.ID] && (row.ID != "moved" || row.Place != "cloud")) {
 			t.Errorf("%s on %s reports here: %v", row.ID, row.Place, row.ReportsHere)
 		}
 	}

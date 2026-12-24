@@ -122,8 +122,8 @@ type ProjectLink struct {
 // ProjectMessageResult is how a message from another place ended here.
 type ProjectMessageResult string
 
+// The results; ProjectMessageDelivering is a message taken but not finished.
 const (
-	// ProjectMessageDelivering is a message taken but not finished.
 	ProjectMessageDelivering ProjectMessageResult = ""
 	ProjectMessageDelivered  ProjectMessageResult = "delivered"
 	ProjectMessageRefused    ProjectMessageResult = "refused"
