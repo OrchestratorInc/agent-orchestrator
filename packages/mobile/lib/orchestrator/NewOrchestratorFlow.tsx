@@ -9,7 +9,7 @@ import { botLookToken, type BotCharacter, type BotColor } from "../../../shared/
 import { agentErrorCopy } from "../agentError";
 import { AgentLogo } from "../AgentLogo";
 import { chatAgents, defaultAgentChoice, noOrchestratorAgentReason, orchestratorAgents, rankAgents, type AgentDefault, type RankedAgent } from "../agentPicker";
-import { addProjectRepo, ApiError, createOrchestratorProject, ensureOrchestratorChat, getAgentModels, getAgents, getChatPermissionModes, getProjects, getSettings, setOrchestratorAgent, setOrchestratorIdentity, type AgentModelCatalog, type NewOrchestratorInput } from "../api";
+import { addProjectRepo, ApiError, createOrchestratorProject, ensureOrchestratorChat, getAgentModels, getAgents, getChatPermissionModes, getSettings, type AgentModelCatalog } from "../api";
 import { EffortSliderGauge, EffortSliderHost } from "../effort-slider-host";
 import { effortLabel, spawnEffortChoices, spawnEffortToSend } from "../modelEffort";
 import { agentSheetRoute, modelSheetRoute } from "../sheetResult";
@@ -29,20 +29,12 @@ import { Button } from "../ui";
 import { waitForOrchestratorChat } from "./ensureChat";
 import { LiveOrchestratorFace } from "./LiveOrchestratorFace";
 import { LookPicker } from "./LookPicker";
+import { recoverLostCreate, type LostCreate } from "./lostCreate";
 import { ORCHESTRATOR_OBJECTIVES, objectiveTooLong, repoCandidates, startingIdentity, type OrchestratorObjective } from "./objectives";
 import { OrchestratorFace } from "./OrchestratorFace";
 import { SettingUpOrchestrator } from "./SettingUpOrchestrator";
 
 type Step = "objective" | "meet" | "repos" | "creating";
-type Made = { name: string; look: string; objective: string };
-/** A Create whose answer never came: the machine may have made it all the same. */
-type LostCreate = Made & { known: ReadonlySet<string>; projectId?: string; agent?: NewOrchestratorInput["agent"] };
-
-/** The orchestrator a lost Create made; undefined when it made none. */
-async function findCreated(config: ServerConfig, lost: LostCreate): Promise<string | undefined> {
-	return (await getProjects(config)).find((project) => project.rootManaged && !lost.known.has(project.id) &&
-		(project.identity?.name || project.name) === lost.name && project.identity?.color === lost.look && (project.identity?.objective ?? "") === lost.objective)?.id;
-}
 
 export function NewOrchestratorFlow({ config, hostId, connected, machineName, places, projects, onCreated, onSetUpFailed }: {
 	config: ServerConfig;
@@ -176,18 +168,7 @@ export function NewOrchestratorFlow({ config, hostId, connected, machineName, pl
 		try {
 			if (!projectId) {
 				const wanted = { name: trimmedName, look, objective: objectiveText.trim() };
-				if (lost) {
-					projectId = lost.projectId ?? await findCreated(config, lost);
-					if (projectId && (lost.projectId || wanted.name !== lost.name || wanted.look !== lost.look || wanted.objective !== lost.objective)) {
-						// Kept first: this answer can be lost too, and then its old look no longer finds it.
-						setLost({ ...lost, projectId });
-						await setOrchestratorIdentity(config, projectId, { name: wanted.name, color: wanted.look, objective: wanted.objective });
-					}
-					if (projectId && JSON.stringify(lost.agent) !== JSON.stringify(orchestratorAgent)) {
-						setLost({ ...lost, projectId, agent: orchestratorAgent });
-						await setOrchestratorAgent(config, projectId, orchestratorAgent);
-					}
-				}
+				if (lost) projectId = await recoverLostCreate(config, lost, wanted, orchestratorAgent, setLost);
 				if (!projectId) {
 					try {
 						projectId = await createOrchestratorProject(config, { name: trimmedName, color: look, objective: objectiveText, ...(objective ? { objectiveTemplate: objective.id } : {}), ...(orchestratorAgent ? { agent: orchestratorAgent } : {}) });

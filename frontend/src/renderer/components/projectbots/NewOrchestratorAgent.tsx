@@ -24,7 +24,7 @@ const NO_PICK: OrchestratorAgentPick = { harness: "", model: "", mode: "", effor
 export function useOrchestratorAgentChoices({ cloud, hostId }: { cloud: boolean; hostId?: string }) {
 	const { t } = useTranslation();
 	const readiness = useAgentReadinessQuery(!cloud, hostId);
-	const { settings } = useSettings(cloud ? undefined : hostId, !cloud);
+	const { settings, error: settingsError } = useSettings(cloud ? undefined : hostId, !cloud);
 	const connections = useProviderConnections(cloud);
 	const cloudChat = useCloudOffering(cloud).chatHarnesses;
 	const localChoices = useMemo(() => {
@@ -59,11 +59,13 @@ export function useOrchestratorAgentChoices({ cloud, hostId }: { cloud: boolean;
 			return modes && !modes.includes(starts) ? { ...choice, unavailable: t("agentSwitch.orchestratorUnsupported") } : choice;
 		});
 	}, [cloud, cloudChat, connections.data, localChoices, permissionModes, settings?.harnessDefaults, t]);
-	const loading = cloud ? !connections.data : !readiness.data || (Boolean(checked) && permissionQuery.isPending);
+	const loaded = cloud ? Boolean(connections.data) : Boolean(readiness.data) && (!checked || !permissionQuery.isPending) && Boolean(settings || settingsError);
+	const failed = cloud ? connections.isError : readiness.isError;
+	const loading = !loaded && !failed;
 	const usable = (id: string | undefined) => Boolean(id && choices.some((choice) => choice.id === id && !choice.unavailable));
 	const preferred = cloud ? selectCloudOrchestratorHarness(connections.data ?? []) : settings?.standaloneDefault?.agent;
 	const firstReady = choices.find((choice) => !choice.unavailable)?.id ?? "";
-	const defaultPick: OrchestratorAgentPick = loading || !firstReady ? NO_PICK
+	const defaultPick: OrchestratorAgentPick = !loaded || !firstReady ? NO_PICK
 		: usable(preferred) ? { harness: preferred as string, model: cloud ? "" : settings?.standaloneDefault?.model ?? "", mode: "", effort: cloud ? "" : settings?.standaloneDefault?.effort ?? "" }
 		: { ...NO_PICK, harness: firstReady };
 	return { choices, loading, defaultPick, usable };
@@ -75,6 +77,8 @@ export function useOrchestratorAgentChoices({ cloud, hostId }: { cloud: boolean;
  */
 export function useNewOrchestratorAgent({ cloud, hostId, cloudOrgId, disabled }: { cloud: boolean; hostId?: string; cloudOrgId?: string; disabled?: boolean }): {
 	pick?: OrchestratorAgentPick;
+	/** Its agents or its machine's default agent are still loading: what it would run on is not known yet. */
+	pending: boolean;
 	element: ReactNode;
 } {
 	const { t } = useTranslation();
@@ -133,5 +137,5 @@ export function useNewOrchestratorAgent({ cloud, hostId, cloudOrgId, disabled }:
 			</Button>
 		);
 	}
-	return { pick: pick.harness ? pick : undefined, element };
+	return { pick: pick.harness ? pick : undefined, pending: loading, element };
 }

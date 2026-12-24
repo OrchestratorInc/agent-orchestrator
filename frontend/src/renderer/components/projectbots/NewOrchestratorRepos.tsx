@@ -187,7 +187,7 @@ const LONG_LIST = 6;
  * to add stay on top, with the repos listed under them. Links
  * clone, in their rows, when Continue is pressed; then `onCreate` makes it.
  */
-export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, made, error, agent, onBack, onClose, onCreate }: {
+export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, made, error, agent, agentPending, onBack, onClose, onCreate }: {
 	draft: RepoDraft;
 	onDraft: (draft: RepoDraft) => void;
 	name: string;
@@ -198,6 +198,8 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	error?: string;
 	/** The agent, model and effort it runs on, beside where it is made. */
 	agent?: ReactNode;
+	/** What it runs on is still loading: it can't be made until that is known. */
+	agentPending?: boolean;
 	onBack: () => void;
 	onClose: () => void;
 	onCreate: (cloud: boolean, repos: readonly PickedRepo[]) => Promise<void>;
@@ -368,6 +370,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	});
 
 	const busy = working || creating;
+	const waitingForAgent = !made && Boolean(agentPending);
 	// Signed in, the organization and its offering load after: until they do, a plan with orchestrators is not known to be missing.
 	// A failed lookup is not a missing plan: it asks to retry, never to upgrade.
 	const offeringFailed = offering.ready && (offering.isError || (!cloudOrgId && Boolean(cloudOrg.error)));
@@ -683,11 +686,11 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			footer={toSetUp ? null : (
 				<>
 					<OnboardingBack onClick={onBack} disabled={busy || Boolean(made)} />
-					<Button variant="secondary" disabled={busy || (!canMake && !(made && (cloud || hostReady)))} onClick={() => void onCreate(cloud, [])}>
+					<Button variant="secondary" disabled={busy || waitingForAgent || (!canMake && !(made && (cloud || hostReady)))} onClick={() => void onCreate(cloud, [])}>
 						{t("bots.setup.later")}
 					</Button>
 					{canMake ? (
-						<Button variant="primary" loading={busy} disabled={busy || nothingPicked || pickedBlocked || (cloud && sources.busy)} onClick={() => void continueRepos()}>
+						<Button variant="primary" loading={busy} disabled={busy || waitingForAgent || nothingPicked || pickedBlocked || (cloud && sources.busy)} onClick={() => void continueRepos()}>
 							{t("bots.setup.continue")}
 						</Button>
 					) : null}

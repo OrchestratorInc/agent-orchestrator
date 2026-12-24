@@ -267,6 +267,7 @@ export function NewOrchestratorOnboarding() {
 				made={made}
 				error={error}
 				agent={agent.element}
+				agentPending={agent.pending}
 				onBack={() => setStep("character")}
 				onClose={close}
 				onCreate={create}

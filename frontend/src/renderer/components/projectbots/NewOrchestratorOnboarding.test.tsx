@@ -21,8 +21,8 @@ const { state, navigate, create, createCloud, addRepos, prepare, upgrade, machin
 		anotherAccountWorks: false,
 		remote: [] as { id: string; hostId: string; name: string; path: string; sessions: never[] }[],
 		workspaces: [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }] as { id: string; name: string; path: string; sessions: never[]; identity?: { name: string; color: string } }[],
-		readiness: {} as Record<string, object[] | undefined>,
-		settings: {} as Record<string, object | undefined>,
+		readiness: {} as Record<string, object[] | "pending" | undefined>,
+		settings: {} as Record<string, object | "pending" | undefined>,
 		permissionModes: undefined as { modes: Map<string, string[]>; unavailable: Map<string, string> } | undefined,
 	},
 	navigate: vi.fn(),
@@ -54,8 +54,18 @@ vi.mock("../../hooks/useProjectBot", () => ({
 vi.mock("../../hooks/useCloudOffering", () => ({
 	useCloudOffering: () => ({ ready: true, isLoading: state.offeringLoading, org: { id: "org-1", displayName: "Acme" }, features: state.features, chatHarnesses: [] }),
 }));
-vi.mock("../../hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: (_enabled: boolean, hostId?: string) => ({ data: state.readiness[hostId ?? "local"] ? { agents: state.readiness[hostId ?? "local"] } : undefined }) }));
-vi.mock("../../hooks/useSettings", () => ({ useSettings: (hostId?: string) => ({ settings: state.settings[hostId ?? "local"] }) }));
+vi.mock("../../hooks/useAgentReadinessQuery", () => ({
+	useAgentReadinessQuery: (_enabled: boolean, hostId?: string) => {
+		const agents = state.readiness[hostId ?? "local"];
+		return { data: Array.isArray(agents) ? { agents } : undefined, isError: agents === undefined };
+	},
+}));
+vi.mock("../../hooks/useSettings", () => ({
+	useSettings: (hostId?: string) => {
+		const settings = state.settings[hostId ?? "local"];
+		return { settings: settings === "pending" ? undefined : settings, error: settings === undefined ? "unavailable" : undefined };
+	},
+}));
 vi.mock("../../hooks/useChatPermissionModes", () => ({ useChatPermissionModesQuery: () => ({ data: state.permissionModes, isPending: false }) }));
 // The composer's picker, reduced to what the pop-up hands it and gets back.
 vi.mock("../settings/ProjectAgentRoleControls", () => ({
@@ -529,6 +539,34 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(picker()).toHaveAttribute("data-agent", "claude-code");
 		await next();
 		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green", objective: "", agent: { harness: "claude-code", model: "claude-code-model", mode: "", effort: "low" } });
+	});
+
+	it("holds Continue and Add later until it knows the agent, then makes it on the Settings default that arrived", async () => {
+		state.readiness.local = "pending";
+		state.settings.local = { chatHarnesses: ["claude-code", "codex"], standaloneDefault: { agent: "codex", model: "gpt-5.5", effort: "high" } };
+		const view = renderOnboarding();
+		await next();
+		await next();
+		expect(screen.getByRole("button", { name: "Add later" })).toBeDisabled();
+		expect(screen.queryByRole("group", { name: "Agent picker" })).toBeNull();
+		state.readiness.local = [readyAgent("claude-code", "Claude Code"), readyAgent("codex", "Codex")];
+		view.rerender(<TooltipProvider><NewOrchestratorOnboarding /></TooltipProvider>);
+		expect(picker()).toHaveAttribute("data-agent", "codex");
+		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		expect(create).toHaveBeenCalledWith(expect.objectContaining({ agent: { harness: "codex", model: "gpt-5.5", mode: "", effort: "high" } }));
+	});
+
+	it("still makes it, on the machine's own default agent, when its agents can't be read", async () => {
+		state.readiness.local = "pending";
+		state.settings.local = { chatHarnesses: ["codex"], standaloneDefault: { agent: "codex" } };
+		const view = renderOnboarding();
+		await next();
+		await next();
+		expect(screen.getByRole("button", { name: "Add later" })).toBeDisabled();
+		state.readiness.local = undefined;
+		view.rerender(<TooltipProvider><NewOrchestratorOnboarding /></TooltipProvider>);
+		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		expect(create).toHaveBeenCalledWith(expect.not.objectContaining({ agent: expect.anything() }));
 	});
 
 	it("keeps a model picked with its effort, as the picker sets them one after the other", async () => {
