@@ -553,6 +553,10 @@ type ChatUserMessage struct {
 	// SpawnOpeningPrompt excludes the task brief delivered during session creation
 	// from direct Chat message usage, regardless of who requested the spawn.
 	SpawnOpeningPrompt bool
+	// AgentNote travels to the agent with the message, hidden from the chat.
+	AgentNote string
+	// MentionedProjectIDs is part of the request's identity, so a retry cannot change who it is shared with.
+	MentionedProjectIDs []domain.ProjectID
 	// SenderSessionID identifies the AO session that authored an automation steer.
 	// It is presentation metadata only and is never sent to the provider.
 	SenderSessionID string
@@ -609,6 +613,32 @@ type MessageDeliveryOptions struct {
 	// relays leave an exited agent to its resume rules.
 	WakeIfExited bool
 }
+
+// MessageDeliveryState is what AO knows about a message it accepted for a
+// session, at the moment the send returns. Each value names the fact AO holds;
+// none of them means the agent acted on the message.
+type MessageDeliveryState string
+
+const (
+	// MessageDeliverySeenActive means a terminal agent was seen taking up this
+	// message: confirmation ran and the agent's prompt-submit hook recorded
+	// the coordination checkpoint naming this delivery's id. Session activity
+	// and the shared latest-prompt time never reach it, since another send can
+	// explain both, so a user-authored send reports at most accepted. Only
+	// harnesses that report both prompt-submit and blocked signals run
+	// confirmation.
+	MessageDeliverySeenActive MessageDeliveryState = "seen_active"
+	// MessageDeliveryDispatched means a Chat session started a new turn with the
+	// message. Some providers take the turn asynchronously and can still refuse
+	// it, so this does not say the provider has it.
+	MessageDeliveryDispatched MessageDeliveryState = "dispatched"
+	// MessageDeliveryQueued means AO holds the message durably behind a running
+	// turn, a sleeping session, or an interface handoff. Delivery is not confirmed.
+	MessageDeliveryQueued MessageDeliveryState = "queued"
+	// MessageDeliveryAccepted means AO wrote or recorded the message but has no
+	// signal that the agent took it up.
+	MessageDeliveryAccepted MessageDeliveryState = "accepted"
+)
 
 // ChatTurnSettings are the per-turn choices a provider accepts alongside the
 // message text.
@@ -1161,6 +1191,26 @@ type ChatInputResponder interface {
 	ResolveInput(ctx context.Context, requestID string, response ChatInputResponse) error
 }
 
+// ChatInputAnswerMessage is what ResolveInput returns for a question the agent
+// asked without waiting: its turn has ended, so the caller sends Text to the
+// agent as the next user message. The question settles once that turn starts.
+type ChatInputAnswerMessage struct {
+	Text string
+}
+
+func (m *ChatInputAnswerMessage) Error() string {
+	return "the answer goes to the agent as the next message"
+}
+
+// ChatInputAnswerPrefix starts the client message ID of an answer sent as the
+// user's next message.
+const ChatInputAnswerPrefix = "input-answer:"
+
+// UserMessage is the answer as the user's next message, once per question.
+func (m *ChatInputAnswerMessage) UserMessage(requestID string) ChatUserMessage {
+	return ChatUserMessage{Text: m.Text, Origin: domain.MessageOriginHuman, ClientMessageID: ChatInputAnswerPrefix + requestID}
+}
+
 // ErrChatReplyUndelivered means the answer was committed locally but the
 // provider transport refused the write. The saved answer must still be kept in
 // history, and the caller is told the delivery failed.
@@ -1585,4 +1635,37 @@ type ChatDriverRegistry interface {
 	// SupportsChat reports whether a harness has a Chat driver registered at
 	// all, without probing the local install.
 	SupportsChat(harness domain.AgentHarness) bool
+}
+
+// ErrChatAgentUpdateRequired means the installed agent is older than the
+// first release AO's Chat supports. See ChatAgentVersionError.
+var ErrChatAgentUpdateRequired = errors.New("agent update required for chat")
+
+// ChatAgentVersionError reports an installed agent older than the first
+// release AO's Chat supports. It is also ErrChatDriverIncompatible, so callers
+// that only know that sentinel keep treating it as an incompatible driver.
+type ChatAgentVersionError struct {
+	Harness domain.AgentHarness
+	// Product names what must be updated, such as "GitHub Copilot CLI".
+	Product   string
+	Installed string
+	Minimum   string
+	// UpdateCommand is set when the agent's own update does not fix it, such
+	// as a separately installed ACP adapter.
+	UpdateCommand string
+}
+
+func (e *ChatAgentVersionError) Error() string {
+	message := fmt.Sprintf("%s %s is too old for Chat. Update %s to version %s or newer", e.Product, e.Installed, e.Product, e.Minimum)
+	if e.Installed == "" {
+		message = fmt.Sprintf("this %s is too old for Chat. Update %s to version %s or newer", e.Product, e.Product, e.Minimum)
+	}
+	if e.UpdateCommand != "" {
+		message += " with `" + e.UpdateCommand + "`"
+	}
+	return message
+}
+
+func (e *ChatAgentVersionError) Unwrap() []error {
+	return []error{ErrChatAgentUpdateRequired, ErrChatDriverIncompatible}
 }

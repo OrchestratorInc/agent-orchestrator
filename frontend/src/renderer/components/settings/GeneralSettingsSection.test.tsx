@@ -88,6 +88,13 @@ describe("archived session retention", () => {
 		expect(screen.getByRole("button", { name: "Delete archived sessions" })).toHaveTextContent("After 14 days");
 	});
 
+	it("says kept artifacts stay on the Artifacts page, not editable, their comments not sent", () => {
+		settingsMock.mockReturnValue(settings({ sessionRetentionDays: 14 }));
+		renderSection();
+
+		expect(screen.getByText(/Their artifacts stay on the Artifacts page, where they can't be edited and comments on them don't go to an agent\./)).toBeInTheDocument();
+	});
+
 	it("hides the control on a daemon that cannot apply it", () => {
 		settingsMock.mockReturnValue(settings({}));
 		renderSection();

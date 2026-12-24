@@ -79,4 +79,8 @@ func TestOnlyDaemonHintsFollowTheHost(t *testing.T) {
 	if hint, fromDaemon := findHint(errNotSignedIn); fromDaemon || hint != "run `ao login`" {
 		t.Fatalf("local hint = %q (fromDaemon %v)", hint, fromDaemon)
 	}
+	rejected := deleteBlocked("w1", fmt.Errorf("closing links: %w", apiResponseError{StatusCode: 401}), signInToCloseLink, nil)
+	if hint, fromDaemon := findHint(rejected); fromDaemon || hint != signInToCloseLink {
+		t.Fatalf("sign-in hint = %q (fromDaemon %v), want this computer's sign-in", hint, fromDaemon)
+	}
 }

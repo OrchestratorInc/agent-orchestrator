@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -919,6 +920,7 @@ func (s *Service) requeueCatalog(projectID string, catalog ports.AgentModelCatal
 	catalog.Warning = ""
 	catalog.WarningCode = ""
 	catalog.LastSuccessAt = nil
+	catalog.ValidatedAt = time.Time{}
 	catalog.RetryAt = nil
 	_ = s.saveCatalog(s.ctx, projectID, catalog, time.Now().UTC().UnixNano(), 0)
 }
@@ -1108,6 +1110,8 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	configVersion, hasConfigVersion := s.catalogConfigFingerprint(ctx, request)
 	version := s.discoverer.CatalogFingerprint(ctx, request)
 	inputsChanged := hasCached && cached.BinaryVersion != version
+	// Read before a refresh clears RetryAt below: an early or interrupted refresh confirms nothing.
+	retryDue := cached.RefreshState != "refreshing" && !s.now().Before(cached.RetryAt)
 	explicitlyInvalidated := hasCached && (cached.RefreshState == "queued" || cached.RefreshState == "refreshing")
 	if hasCached && mode == modelLoadCached && cached.BinaryVersion == version {
 		// A command-backed catalog can drift without the binary or its config
@@ -1156,6 +1160,25 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 		discovering()
 	}
 	discovered, discoverErr := s.discoverer.Discover(ctx, request)
+	// A sign-in or account change clears the last success, so its first listing is taken as is.
+	if discoverErr == nil && confirmsShortListings(agentID) && hasCached && !inputsChanged && !catalogLastSuccess(cached.Catalog).IsZero() {
+		omitted := omittedModelIDs(discovered.Models, cached.Catalog.Models)
+		pending, held := unconfirmedOmissions(cached.Catalog)
+		if retryDue {
+			cached.Catalog.Models, omitted = dropConfirmedOmissions(cached.Catalog.Models, pending, omitted)
+		}
+		if len(omitted) > 0 {
+			discoverErr = errShortListingUnconfirmed
+			if !held {
+				// Earlier discovery failures must not use up the confirming retry.
+				cached.RetryCount = 0
+			} else if slices.ContainsFunc(omitted, func(id string) bool { return !slices.Contains(pending, id) }) {
+				// One more retry, at the longest delay: a listing that keeps changing must not run agy every minute.
+				cached.RetryCount = min(cached.RetryCount, int64(modelCatalogMaxRetries)-1)
+			}
+			cached.Catalog.Metadata = withUnconfirmedOmissions(cached.Catalog.Metadata, omitted)
+		}
+	}
 	discovered = applyCustomModelEntryPolicy(discovered, policy)
 	discovered.BinaryVersion = version
 	if errors.Is(discoverErr, ports.ErrAgentModelDiscoverySignInRequired) {
@@ -1273,6 +1296,66 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 		discovered.Warning = appendCacheWarning(discovered.Warning)
 	}
 	return discovered, nil
+}
+
+// errShortListingUnconfirmed marks a listing that dropped models from the
+// last good catalog and is waiting for a later listing to confirm it.
+var errShortListingUnconfirmed = errors.New("model listing omitted models from the last good catalog; keeping them until the next listing confirms")
+
+// confirmsShortListings names agents whose listing command can succeed with an
+// incomplete catalog. `agy models` was reported to answer with a shortened
+// list while its backend was still loading or signing in (#10031); how long
+// that lasts is unknown, so confirmation waits for the scheduled retry rather
+// than listing again at once.
+func confirmsShortListings(agentID string) bool {
+	return agentID == "agy"
+}
+
+// unconfirmedOmissionsKey is the metadata key for the model IDs the last short
+// listing omitted. It outlives failed retries; a successful listing drops it.
+const unconfirmedOmissionsKey = "unconfirmedOmissions"
+
+func unconfirmedOmissions(catalog ports.AgentModelCatalog) ([]string, bool) {
+	stored, ok := catalog.Metadata[unconfirmedOmissionsKey]
+	return strings.Split(stored, "\n"), ok
+}
+
+func withUnconfirmedOmissions(metadata map[string]string, omitted []string) map[string]string {
+	updated := make(map[string]string, len(metadata)+1)
+	maps.Copy(updated, metadata)
+	updated[unconfirmedOmissionsKey] = strings.Join(omitted, "\n")
+	return updated
+}
+
+func omittedModelIDs(listed, previous []ports.AgentModelInfo) []string {
+	ids := make(map[string]struct{}, len(listed))
+	for _, model := range listed {
+		ids[model.ID] = struct{}{}
+	}
+	var omitted []string
+	for _, model := range previous {
+		if _, ok := ids[model.ID]; !ok {
+			omitted = append(omitted, model.ID)
+		}
+	}
+	return omitted
+}
+
+// dropConfirmedOmissions removes the models both listings omitted and returns the IDs only the latest one did.
+func dropConfirmedOmissions(models []ports.AgentModelInfo, pending, omitted []string) ([]ports.AgentModelInfo, []string) {
+	var kept []ports.AgentModelInfo
+	var unconfirmed []string
+	for _, model := range models {
+		missing := slices.Contains(omitted, model.ID)
+		if missing && slices.Contains(pending, model.ID) {
+			continue
+		}
+		kept = append(kept, model)
+		if missing {
+			unconfirmed = append(unconfirmed, model.ID)
+		}
+	}
+	return kept, unconfirmed
 }
 
 // keepCatalogUntilSignIn handles discovery skipped because the agent is

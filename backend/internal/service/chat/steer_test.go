@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1295,5 +1296,25 @@ func TestCodexSteerBatchFoldsQueuedAndSteeredOrchestratorText(t *testing.T) {
 	file := overflowFile(t, workspace, items[0].Text)
 	if !strings.Contains(file, queued) || !strings.Contains(file, steer) {
 		t.Fatalf("overflow file is missing a message (%d bytes)", len(file))
+	}
+}
+
+func TestABotReplyStaysWithTheQueuedMessageThatMentionedIt(t *testing.T) {
+	h, _ := steerHarness(t)
+	ctx := context.Background()
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "@Bo look", Origin: domain.MessageOriginHuman, ClientMessageID: "mention-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.RecordBotReply(ctx, testSession, queued.ID, "mention-1:final", domain.BotReply{Status: domain.BotReplyAnswered, Text: "Done."}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return slices.ContainsFunc(s.Activities, func(a domain.ConversationActivity) bool { return a.ProviderItemID == "bot-reply:mention-1:final" })
+	})
+	for _, a := range snapshot.Activities {
+		if a.ProviderItemID == "bot-reply:mention-1:final" && a.TurnID != queued.ID {
+			t.Fatalf("bot reply is on turn %q, want the queued turn %q", a.TurnID, queued.ID)
+		}
 	}
 }
