@@ -1936,7 +1936,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// that isn't shown here.
 	useEffect(() => {
 		setTerminalTarget((current) =>
-			current.kind === "shell" && !shellTerminals.some((s) => s.handleId === current.handleId)
+			current.kind === "shell" &&
+				!shellTerminals.some((s) => s.handleId === (adoptedShellHandle(current.handleId) ?? current.handleId))
 				? { kind: "worker" }
 				: current,
 		);
