@@ -81,8 +81,10 @@ type textSpan struct{ start, end int }
 func literalTextSpans(page string) []textSpan {
 	var spans []textSpan
 	tokens := nethtml.NewTokenizer(strings.NewReader(page))
-	at, svgDepth := 0, 0
+	at := 0
 	literal, code := false, false
+	// One entry per open svg or foreignObject; HTML rules return inside foreignObject.
+	var svgScopes []bool
 	for {
 		kind := tokens.Next()
 		if kind == nethtml.ErrorToken {
@@ -97,21 +99,21 @@ func literalTextSpans(page string) []textSpan {
 			continue
 		}
 		name, _ := tokens.TagName()
-		switch string(name) {
-		case "svg":
+		inSVG := len(svgScopes) > 0 && svgScopes[len(svgScopes)-1]
+		switch tag := string(name); tag {
+		case "svg", "foreignobject":
 			literal = false
-			switch kind {
-			case nethtml.StartTagToken:
-				svgDepth++
-			case nethtml.EndTagToken:
-				svgDepth = max(0, svgDepth-1)
+			if kind == nethtml.StartTagToken {
+				svgScopes = append(svgScopes, tag == "svg")
+			} else if kind == nethtml.EndTagToken && len(svgScopes) > 0 {
+				svgScopes = svgScopes[:len(svgScopes)-1]
 			}
 		case "script", "style":
 			code = kind != nethtml.EndTagToken
 		case "title", "textarea":
-			literal = kind == nethtml.StartTagToken || kind == nethtml.SelfClosingTagToken && svgDepth == 0
+			literal = kind == nethtml.StartTagToken || kind == nethtml.SelfClosingTagToken && !inSVG
 			// In SVG these can be self-closing or hold elements that load images.
-			if svgDepth > 0 {
+			if inSVG {
 				tokens.NextIsNotRawText()
 			}
 		}
