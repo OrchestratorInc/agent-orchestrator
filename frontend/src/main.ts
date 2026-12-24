@@ -6241,9 +6241,7 @@ app.on("before-quit", (event) => {
 // When the link IS connected we do nothing here and rely on the OS closing the
 // fd on exit, which covers crash and SIGKILL uniformly.
 //
-// A keep-alive daemon (AO_KEEP_DAEMON, or one that replaced a daemon this app did
-// not start) is deliberately spawned without a supervisor link so it persists
-// across app quit, so this orphan-cleanup kill must be skipped.
+// A keep-alive daemon has no supervisor link on purpose, so never kill it here.
 process.on("exit", () => {
 	if (daemonProcess && !daemonProcessKeepAlive && !supervisorLink?.connected && !desktopAgentShutdownAccepted) {
 		killDaemon(daemonProcess);
