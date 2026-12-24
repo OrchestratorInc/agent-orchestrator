@@ -952,11 +952,6 @@ func (s *Service) SubmitMany(ctx context.Context, workerID domain.SessionID, rev
 		}
 		runs = append(runs, run)
 	}
-	for i := range runs {
-		if runs[i].PublishState == domain.ReviewPublishPending {
-			s.publish(ctx, &runs[i])
-		}
-	}
 	if len(runs) == 0 {
 		if len(supersededRunIDs) > 0 {
 			return nil, errors.Errorf("%w: no submittable review runs in submission (superseded: %s)", ErrInvalid, strings.Join(supersededRunIDs, ", "))
@@ -1041,6 +1036,7 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 		if githubReviewID != "" && s.reviewRefresher != nil {
 			s.reviewRefresher.RequestReviewRefresh(run.PRURL)
 		}
+		s.publish(ctx, &run)
 		// Only on the real running -> completed transition. Re-submitting an
 		// already-completed run returns early below, so telemetry stays idempotent
 		// the same way the store does.
@@ -1048,7 +1044,7 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 			"harness":            string(run.Harness),
 			"verdict":            string(verdict),
 			"duration_ms":        s.clock().Sub(run.CreatedAt).Milliseconds(),
-			"posted_to_provider": githubReviewID != "",
+			"posted_to_provider": run.GithubReviewID != "",
 			// Which pass produced this verdict. A manual and an automatic review
 			// mean different things about how the feature is being used, and the
 			// verdict split between them is the whole question.
@@ -1076,6 +1072,7 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 			if resubmitted {
 				run.Body, run.Findings = body, review.Findings
 				run.PublishState, run.PublishError = domain.ReviewPublishPending, ""
+				s.publish(ctx, &run)
 			}
 			break
 		}
@@ -1085,6 +1082,7 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 		if githubReviewID != "" && githubReviewID != run.GithubReviewID {
 			return domain.ReviewRun{}, errors.Errorf("%w: review run %q already recorded GitHub review id %q", ErrInvalid, runID, run.GithubReviewID)
 		}
+		s.publish(ctx, &run)
 	default:
 		return domain.ReviewRun{}, errors.Errorf("%w: review run %q is not running", errRunSuperseded, runID)
 	}
@@ -1092,11 +1090,11 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 	return run, nil
 }
 
-// publish posts a submitted review to the PR. Only the caller that claims the
+// publish posts a run whose publication is pending. Only the caller that claims the
 // run posts, and an unclear provider answer is recorded as uncertain instead of
 // being retried, so a review is never posted twice.
 func (s *Service) publish(ctx context.Context, run *domain.ReviewRun) {
-	if s.publisher == nil {
+	if s.publisher == nil || run.PublishState != domain.ReviewPublishPending {
 		return
 	}
 	claimed, err := s.store.ClaimReviewRunPublication(ctx, run.ID)
@@ -1144,6 +1142,8 @@ func (s *Service) postReview(ctx context.Context, run domain.ReviewRun) (domain.
 	switch {
 	case err == nil:
 		return domain.ReviewPublishPublished, "", result.ID
+	case errors.Is(err, ports.ErrSCMUnsupported):
+		return domain.ReviewPublishNone, "", ""
 	case errors.Is(err, ports.ErrSCMOutcomeUnknown):
 		return domain.ReviewPublishUncertain, err.Error(), ""
 	default:
