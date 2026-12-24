@@ -1,6 +1,8 @@
-import { sessionBrowserUnavailable } from "../lib/artifact-preview";
+import { sessionPreviewUnavailable } from "../lib/artifact-preview";
 import { BrowserIcon } from "./icons";
 import { BrowserSiteBlockRow, continueLabel, useUserBrowser } from "./BrowserContinueElsewhere";
+import { BrowserImportStart } from "./BrowserImportStart";
+import { RutoIllustration } from "./illustrations/RutoIllustration";
 import { canOpenInUserBrowser } from "../../shared/browser-site-block";
 import {
 	memo,
@@ -47,10 +49,14 @@ import {
 	ChevronDown,
 	ChevronRight,
 	ChevronUp,
+	CircleMinus,
+	Cloud,
+	Cookie,
 	Copy,
 	Download,
 	Eye,
 	ExternalLink,
+	Loader2,
 	Maximize2,
 	Minimize2,
 	RotateCcw,
@@ -65,16 +71,21 @@ import {
 	Tablet,
 	Trash2,
 	UserRound,
+	VolumeOff,
+	VolumeOn,
 	X,
 } from "@/components/app-icons";
 import { apiErrorMessage } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useBrowserView, type BrowserViewModel } from "../hooks/useBrowserView";
 import { useBrowserRuntimeState } from "../hooks/useBrowserRuntimeState";
+import { useLendHosts } from "../hooks/useLendHosts";
+import { useCloudCp } from "../hooks/useCloudCp";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { formatBrowserAnnotationMessage, type BrowserAnnotationSubmitPayload } from "../../shared/browser-annotations";
 import type { BrowserProfile } from "../../shared/browser-profiles";
-import type { WorkspaceSession } from "../types/workspace";
+import { sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { Button } from "./ui/button";
 import { ConfirmDialog } from "./ConfirmDialog";
 import {
@@ -86,7 +97,7 @@ import {
 import { SETTINGS_MENU_ROW, SETTINGS_MENU_SURFACE } from "./settings/SettingsMenuTrigger";
 import { Input } from "./ui/input";
 import { Pressable } from "./ui/pressable";
-import { TabCloseButton, TerminalTabFrame } from "./TerminalTabFrame";
+import { TabCloseButton, TerminalTabFrame, terminalTabActionClassName } from "./TerminalTabFrame";
 import { Popover, PopoverAnchor, PopoverContent } from "./ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { cn } from "../lib/utils";
@@ -99,7 +110,10 @@ import { useBrowserDownloads } from "../hooks/useBrowserDownloads";
 import { BrowserDownloadsList } from "./BrowserDownloadsList";
 import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { aoBridge } from "../lib/bridge";
-import { isHostLocalWebLink } from "../lib/loopback";
+import { bridgeErrorMessage, CloudSigninsDialog } from "./CloudSigninsDialog";
+import { uiUsage } from "../lib/ui-usage-telemetry";
+import { hostLoopbackUrl, isHostLocalWebLink } from "../lib/loopback";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 // One-click viewport width presets for responsive testing — height is shown
 // for reference but not enforced (only width drives CSS breakpoints, and
@@ -169,8 +183,15 @@ type BrowserPanelProps = {
 	session?: WorkspaceSession;
 	active: boolean;
 	poppedOut: boolean;
-	onTogglePopOut: (next: boolean) => void;
+	/** Maximize and back; without it (a page with no centre to fill) there is no button. */
+	onTogglePopOut?: (next: boolean) => void;
 	topbarHost?: HTMLElement | null;
+	/** True when browser tabs are hosted in the modular right-sidebar tab strip instead of inside this panel. */
+	externalTabs?: boolean;
+	/** Monotonic counter incremented when the host opens a new browser tab and wants focus in the URL bar. */
+	focusUrlRequest?: number;
+	/** True while an optimistically opened browser tab is waiting for the main process to finish creating it. */
+	pendingNewTab?: boolean;
 };
 
 type AnnotationStatus = "idle" | "picking" | "queued" | "sending" | "sent" | "error";
@@ -397,8 +418,8 @@ export function BrowserPanel({
 		poppedOut,
 		previewUrl: session.previewUrl,
 		previewRevision: session.previewRevision,
-		terminated: sessionBrowserUnavailable(session),
-		sessionEnded: session.isTerminated,
+		previewUnavailable: sessionPreviewUnavailable(session),
+		sessionEnded: !sessionIsActive(session),
 	});
 	const annotationQueue = useBrowserAnnotationQueue({
 		sessionId: session.id,
@@ -429,15 +450,19 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	browserView,
 	annotationQueue,
 	topbarHost,
+	externalTabs = false,
+	focusUrlRequest = 0,
+	pendingNewTab = false,
 }: BrowserPanelProps & { annotationQueue: BrowserAnnotationQueueModel; browserView: BrowserViewModel }) {
 	const { t } = useTranslation();
 	const prefersReducedMotion = useReducedMotion();
-	const browserUnavailable = sessionBrowserUnavailable(session);
+	const sessionEnded = Boolean(session && !sessionIsActive(session));
 	const {
 		viewId,
 		navState,
 		slotRef,
 		navigate,
+		navigateFromAddress = navigate,
 		goBack,
 		goForward,
 		reload,
@@ -451,6 +476,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		tabNotice,
 		selectTab,
 		closeTab,
+		muteTab = async () => undefined,
 		openTab,
 		reorderTabs,
 		closedTabs,
@@ -465,31 +491,43 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		annotationState = { count: 0, screenshotCount: 0, hasDraft: false },
 		setAnnotationMode,
 		annotationAction = async () => undefined,
+		cloudSession = false,
 	} = browserView;
 	const userBrowser = useUserBrowser();
-	const [urlInput, setUrlInput] = useState(navState.url);
+	const displayNavUrl = navState.url || navState.pendingUrl || "";
+	const [urlInput, setUrlInput] = useState(displayNavUrl);
 	// A popped-out panel is portaled outside #root; the popout flag covers that
-	// case, so this one marks only a live page docked inside the shell.
-	useDocumentFlag("data-browser-native-live", Boolean(navState.url) && !poppedOut);
+	// case, so this one marks only a live page actively docked inside the shell.
+	// Inactive panels stay mounted while the inspector is closed or covered by
+	// the launcher, so leaving this set would clear the session panel surface
+	// behind Quick Details.
+	useDocumentFlag("data-browser-native-live", active && Boolean(navState.url) && !poppedOut);
 	const [urlCopied, setUrlCopied] = useState(false);
 	const [historySuggestions, setHistorySuggestions] = useState<Array<{ url: string; title?: string }>>([]);
 	const historyMenuId = useId();
 	const [activeHistorySuggestion, setActiveHistorySuggestion] = useState(-1);
 	const [urlEditing, setUrlEditing] = useState(false);
+	const urlEditingRef = useRef(urlEditing);
+	urlEditingRef.current = urlEditing;
 	const { beginPicking, cancelPicking, enqueue, error, failPicking, queuedCount, retryQueued, status } =
 		annotationQueue;
 	const hasNativeBrowser = Boolean(window.ao?.browser);
 	const showStaticPreview = !hasNativeBrowser && navState.url !== "";
 	// Not on an agent tab: its page is its viewer's picture of the agent's page.
 	const onAgentTab = Boolean(tabs.find((tab) => tab.active)?.remote);
-	const canAnnotate = Boolean(session && window.ao?.browser && viewId && navState.url && !onAgentTab);
+	const canAnnotate = Boolean(session && !sessionEnded && window.ao?.browser && viewId && navState.url && !onAgentTab);
 	// An agent tab's localhost page is the host's: opened here it would be this
 	// computer's own. Before the viewer's first report the tab shows the viewer
 	// itself, an ao-preview-….localhost address, so that is held back too.
-	const agentPageOnHost = onAgentTab && isHostLocalWebLink(navState.url);
-	const canOpenElsewhere = Boolean(viewId) && canOpenInUserBrowser(navState.url, { agentTab: onAgentTab }) && !browserUnavailable;
+	const pageOnHost = onAgentTab ? isHostLocalWebLink(navState.url) : Boolean(session?.hostId && hostLoopbackUrl(navState.url));
+	const canOpenElsewhere = Boolean(viewId) && canOpenInUserBrowser(navState.url, { onHost: onAgentTab || Boolean(session?.hostId) });
 	const canRetryAnnotation = status === "error" && queuedCount > 0;
 	const [devicePreset, setDevicePreset] = useState<string | null>(null);
+	// Counts a person picking a different device frame, not re-picking the same one.
+	const chooseDevicePreset = (preset: string | null) => {
+		if (preset !== devicePreset) uiUsage.browserUsed("device_preset_change");
+		setDevicePreset(preset);
+	};
 	const [customDeviceWidth, setCustomDeviceWidth] = useState("390");
 	const customWidthInputRef = useRef<HTMLInputElement>(null);
 	const [controlsView, setControlsView] = useState<"root" | "devices" | "profiles">("root");
@@ -575,6 +613,20 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		[viewId],
 	);
 
+	const switchToImportedProfile = useCallback(
+		async (profileId: string) => {
+			const browser = window.ao?.browser;
+			if (!viewId || !browser) return false;
+			try {
+				await browser.selectProfile({ viewId, profileId, confirmed: false });
+				return (await browser.getProfile(viewId)).profileId === profileId;
+			} catch {
+				return false;
+			}
+		},
+		[viewId],
+	);
+
 	// The main process decides whether a switch needs confirming (the page has
 	// navigated) and reports failures; both are shown here, inside the app,
 	// rather than as native dialogs detached from the window.
@@ -623,6 +675,19 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			}),
 		[viewId],
 	);
+	const lastHandledFocusUrlRequestRef = useRef(focusUrlRequest);
+	useEffect(() => {
+		if (focusUrlRequest <= lastHandledFocusUrlRequestRef.current || !active) return;
+		lastHandledFocusUrlRequestRef.current = focusUrlRequest;
+		if (viewId) window.ao?.browser.notifyPanelUsed(viewId);
+		if (document.activeElement === urlInputRef.current) return;
+		const frame = window.requestAnimationFrame(() => {
+			if (document.activeElement === urlInputRef.current) return;
+			urlInputRef.current?.focus();
+			urlInputRef.current?.select();
+		});
+		return () => window.cancelAnimationFrame(frame);
+	}, [active, focusUrlRequest, viewId]);
 	useEffect(() => {
 		if (findOpenRequest <= 0) return;
 		if (findOpenRef.current) {
@@ -699,6 +764,28 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const canUseDevTools = hasNativeBrowser && Boolean(viewId) && Boolean(navState.url || devtoolsState.open);
 	const canTakeScreenshot = hasNativeBrowser && Boolean(viewId) && Boolean(navState.url);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	const signinsTarget = session?.cloud && !session.cloud.shared && session.workspaceId
+		? { orgId: session.cloud.orgId, projectId: session.workspaceId }
+		: null;
+	const [signinsOpen, setSigninsOpen] = useState(false);
+	const queryClient = useQueryClient();
+	const refreshSignins = useCallback(() => {
+		const queryKey = ["cloud-browser-signins"];
+		void queryClient.cancelQueries({ queryKey }).then(() => queryClient.invalidateQueries({ queryKey }));
+	}, [queryClient]);
+	useEffect(() => setSigninsOpen(false), [signinsTarget?.orgId, signinsTarget?.projectId]);
+	const clearSignins = useCallback(async () => {
+		if (!signinsTarget) return;
+		const project = session?.workspaceName;
+		try {
+			const cleared = await aoBridge.cloud.clearBrowserSignins(signinsTarget);
+			refreshSignins();
+			const done = t("browser.signins.cleared", { project });
+			showGlobalToast(cleared.failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: cleared.failed })}` : done, undefined, "top-center");
+		} catch (reason) {
+			showGlobalToast(bridgeErrorMessage(reason), undefined, "top-center");
+		}
+	}, [session?.workspaceName, showGlobalToast, signinsTarget?.orgId, signinsTarget?.projectId, t]);
 	const browserDownloads = useBrowserDownloads();
 	const [downloadsOpen, setDownloadsOpen] = useState(false);
 	const knownDownloadIds = useRef<Set<string> | null>(null);
@@ -747,7 +834,18 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	}, [showGlobalToast, t, viewId]);
 
 	useEffect(() => {
-		setUrlInput(navState.url);
+		if (!pendingNewTab) return;
+		setUrlInput("");
+		setUrlEditing(true);
+		if (viewId) window.ao?.browser.notifyPanelUsed(viewId);
+		const frame = window.requestAnimationFrame(() => {
+			urlInputRef.current?.focus();
+		});
+		return () => window.cancelAnimationFrame(frame);
+	}, [pendingNewTab, viewId]);
+	useEffect(() => {
+		if (urlEditingRef.current && !displayNavUrl) return;
+		setUrlInput(displayNavUrl);
 		setUrlCopied(false);
 		clearTimeout(copyFeedbackTimeoutRef.current);
 		setHistorySuggestions([]);
@@ -765,7 +863,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			window.cancelAnimationFrame(frame);
 			clearTimeout(copyFeedbackTimeoutRef.current);
 		};
-	}, [navState.url]);
+	}, [displayNavUrl]);
 
 	useEffect(() => {
 		const generation = ++historyRequestGenerationRef.current;
@@ -815,11 +913,11 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			historyRequestGenerationRef.current += 1;
 			urlInputRef.current?.blur();
 			setUrlEditing(false);
-			setUrlInput(navState.url);
+			setUrlInput(displayNavUrl);
 			setHistorySuggestions([]);
 			setActiveHistorySuggestion(-1);
 		});
-	}, [navState.url, viewId]);
+	}, [displayNavUrl, viewId]);
 
 	useEffect(() => {
 		const offSubmit = window.ao?.browser.onAnnotationSubmit((payload) => {
@@ -843,7 +941,8 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		setUrlInput(url);
 		setHistorySuggestions([]);
 		setActiveHistorySuggestion(-1);
-		void navigate(url);
+		uiUsage.browserUsed("addressbar_navigation");
+		void navigateFromAddress(url);
 	};
 
 	const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -887,7 +986,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		if (event.relatedTarget instanceof Node && historyMenuRef.current?.contains(event.relatedTarget)) return;
 		historyRequestGenerationRef.current += 1;
 		setUrlEditing(false);
-		setUrlInput(navState.url);
+		setUrlInput(displayNavUrl);
 		setHistorySuggestions([]);
 		setActiveHistorySuggestion(-1);
 	};
@@ -905,7 +1004,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	};
 
 	const openCurrentPageExternally = async () => {
-		if (!isWebLink(navState.url) || agentPageOnHost) return;
+		if (!isWebLink(navState.url) || pageOnHost) return;
 		await openLinkInSystemBrowser(await externalURL(navState.url));
 	};
 
@@ -942,11 +1041,25 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 
 	// A blank new tab has nowhere to go on its own, so send focus straight to
 	// the URL bar afterward instead of leaving the user to click into it.
+	const [openingTab, setOpeningTab] = useState(false);
 	const handleOpenTab = useCallback(async () => {
-		await openTab();
+		uiUsage.browserUsed("tab_new");
+		setOpeningTab(true);
+		try {
+			if ((await openTab()) === false) return;
+		} finally {
+			setOpeningTab(false);
+		}
 		urlInputRef.current?.focus();
 		urlInputRef.current?.select();
 	}, [openTab]);
+	useEffect(
+		() =>
+			window.ao?.browser.onNewTab?.((targetViewId) => {
+				if (targetViewId === viewId) void handleOpenTab();
+			}),
+		[handleOpenTab, viewId],
+	);
 
 	const handleSelectTab = useCallback(
 		async (tabId: string) => {
@@ -963,6 +1076,12 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			void closeTab(tabId);
 		},
 		[closeTab],
+	);
+	const handleMuteTab = useCallback(
+		(tabId: string, muted: boolean) => {
+			void muteTab(tabId, muted);
+		},
+		[muteTab],
 	);
 
 	const annotationStatusLabel =
@@ -983,6 +1102,9 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const runtimeState = useBrowserRuntimeState();
 	// A handshake in flight (launch, Reconnect, a daemon restart's first redial) is
 	// not a disconnect yet; alarming then would flash the alert on every relink.
+	const sessionHostId = session?.hostId;
+	const { hosts: lendHosts } = useLendHosts(Boolean(sessionHostId));
+	const lentTo = sessionHostId ? lendHosts.find((host) => host.hostId === sessionHostId && host.lend?.browser)?.label : undefined;
 	const runtimeDisconnected =
 		hasNativeBrowser && runtimeState !== null && !runtimeState.connected && !runtimeState.connecting;
 	const runtimeRejectedMessage = runtimeState?.rejected ? t(browserRuntimeRejectedKey(runtimeState.rejectionCode)) : null;
@@ -996,6 +1118,9 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	}, []);
 	const suggestionsOpen = urlEditing && historySuggestions.length > 0;
 	const currentURLIsWeb = isWebLink(navState.url);
+	const isLoading = navState.isLoading;
+	const isBlankTabLoading = isLoading && navState.url === "" && !navState.error;
+	const loadingTarget = displayNavUrl ? getDisplayUrl(displayNavUrl) : "";
 	const copyURLLabel = t(urlCopied ? "browser.urlCopied" : "browser.copyUrl");
 	const browserAddressBar = (
 		<form
@@ -1031,7 +1156,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							aria-haspopup="listbox"
 							aria-label={t("browser.url")}
 							className="browser-panel__url-input h-browser-url text-xs"
-							disabled={browserUnavailable}
 							onBlur={endUrlEditing}
 							onChange={(event) => handleURLChange(event.target.value)}
 							onClick={() => urlInputRef.current?.select()}
@@ -1039,7 +1163,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							onKeyDown={handleURLKeyDown}
 							placeholder={t("browser.urlPlaceholder")}
 							ref={urlInputRef}
-							value={urlEditing || poppedOut ? urlInput : getDisplayUrl(navState.url)}
+							value={pendingNewTab || urlEditing || poppedOut ? urlInput : getDisplayUrl(displayNavUrl)}
 						/>
 						{navState.url ? (
 							<BrowserControlTooltip label={copyURLLabel}>
@@ -1054,18 +1178,18 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 									type="button"
 									variant="quiet"
 								>
-									<span className="relative size-icon-base">
+									<span className="relative size-icon-md">
 										<Copy
 											aria-hidden="true"
 											className={cn(
-												"absolute inset-0 size-icon-base transition-[opacity,transform] duration-150 motion-reduce:transition-none",
+												"absolute inset-0 size-icon-md transition-[opacity,transform] duration-normal motion-reduce:transition-none",
 												urlCopied ? "scale-75 opacity-0" : "scale-100 opacity-100",
 											)}
 										/>
 										<Check
 											aria-hidden="true"
 											className={cn(
-												"absolute inset-0 size-icon-base text-success transition-[opacity,transform] duration-150 motion-reduce:transition-none",
+												"absolute inset-0 size-icon-md text-success transition-[opacity,transform] duration-normal motion-reduce:transition-none",
 												urlCopied ? "scale-100 opacity-100" : "scale-75 opacity-0",
 											)}
 										/>
@@ -1076,9 +1200,9 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						{/* On an agent's host page, aria-disabled rather than disabled: a
 						    disabled button would lose the tooltip that says why. */}
 						{currentURLIsWeb ? (
-							<BrowserControlTooltip label={agentPageOnHost ? t("browser.agentPageOnHost") : t("inspector.openInSystemBrowser")}>
+							<BrowserControlTooltip label={pageOnHost ? t("browser.agentPageOnHost") : t("inspector.openInSystemBrowser")}>
 									<Button
-										aria-disabled={agentPageOnHost || undefined}
+										aria-disabled={pageOnHost || undefined}
 										aria-label={t("inspector.openInSystemBrowser")}
 										className="browser-panel__url-external"
 										onClick={() => void openCurrentPageExternally()}
@@ -1086,7 +1210,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 										type="button"
 										variant="quiet"
 									>
-										<ExternalLink aria-hidden="true" className={cn("size-icon-base", agentPageOnHost && "opacity-50")} />
+										<ExternalLink aria-hidden="true" className={cn("size-icon-md", pageOnHost && "opacity-50")} />
 									</Button>
 							</BrowserControlTooltip>
 						) : null}
@@ -1161,9 +1285,12 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						>
 							{tabs.map((tab) => (
 								<SortableBrowserTopTab
+									isLoading={Boolean(tab.isLoading) || (tab.id === activeTabId && isLoading)}
 									key={tab.id}
 									onClose={handleCloseTab}
+									onMute={handleMuteTab}
 									onSelect={handleSelectTab}
+									pendingUrl={tab.pendingUrl ?? (tab.id === activeTabId ? navState.pendingUrl : undefined)}
 									selected={tab.id === activeTabId}
 									tab={tab}
 								/>
@@ -1181,13 +1308,13 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					<Button
 						aria-label={t("browser.openNewTab")}
 						className={cn(draggedTopTabId && "browser-panel__tab-new--dragging")}
-						disabled={browserUnavailable}
+						loading={openingTab}
 						onClick={() => void handleOpenTab()}
 						size="icon-sm"
 						type="button"
 						variant="quiet"
 					>
-						<Plus aria-hidden="true" className="size-icon-md" />
+						<Plus aria-hidden="true" className="size-icon-sm" />
 					</Button>
 				</BrowserControlTooltip>
 			</div>
@@ -1196,7 +1323,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const annotationIdle = annotationState.count === 0 && !annotationState.hasDraft;
 	const annotationToolbar = (
 		<div className="browser-panel__toolbar browser-panel__toolbar--annotation">
-			<div className="browser-panel__annotation-actions browser-panel__annotation-actions--leading">
+			<div className="browser-panel__annotation-actions">
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button
@@ -1208,7 +1335,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							type="button"
 							variant="destructive-ghost"
 						>
-							<Trash2 aria-hidden="true" className="size-icon-base" />
+							<Trash2 aria-hidden="true" className="size-icon-md" />
 						</Button>
 					</TooltipTrigger>
 					<TooltipContent data-browser-native-overlay="true" side="bottom">
@@ -1240,7 +1367,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							type="button"
 							variant="quiet"
 						>
-							<Camera aria-hidden="true" className="size-icon-base" />
+							<Camera aria-hidden="true" className="size-icon-md" />
 							{annotationState.screenshotCount > 0 ? (
 								<span className="browser-panel__annotation-icon-count">{annotationState.screenshotCount}</span>
 							) : null}
@@ -1273,7 +1400,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							type="button"
 							variant="quiet"
 						>
-							<Eye aria-hidden="true" className="size-icon-base" />
+							<Eye aria-hidden="true" className="size-icon-md" />
 						</Button>
 					</TooltipTrigger>
 					<TooltipContent data-browser-native-overlay="true" side="bottom">
@@ -1298,118 +1425,90 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			</div>
 		</div>
 	);
-	return (
-		<div
-			className={cn(
-				"browser-panel flex h-full min-h-browser-min flex-col overflow-hidden border border-border bg-background",
-				poppedOut && "browser-panel--popped-out",
-				agentStatusLabel && "browser-panel--agent-active",
-			)}
-			data-browser-dock-target={poppedOut ? undefined : ""}
-			data-browser-native-page={navState.url ? "live" : "empty"}
-			data-testid="browser-panel"
-			onBlurCapture={(event: FocusEvent<HTMLDivElement>) => {
-				if (!viewId || event.currentTarget.contains(event.relatedTarget)) return;
-				// Focus moving into the portaled omnibox is still browser chrome — do
-				// not drop the shortcut target or ⌘T/⌘W will create/close terminals.
-				if (topbarHost && event.relatedTarget instanceof Node && topbarHost.contains(event.relatedTarget)) {
-					return;
-				}
-				// relatedTarget is null or body/documentElement when focus leaves the
-				// document entirely (e.g. into the native page after a shortcut-driven
-				// tab close) or when an unmounting element drops focus to document.body.
-				// That is still browser context, so keep the shortcut target.
-				if (
-					!event.relatedTarget ||
-					event.relatedTarget === document.body ||
-					event.relatedTarget === document.documentElement
-				) {
-					return;
-				}
-				window.ao?.browser.notifyPanelBlur(viewId);
-			}}
-			onFocusCapture={() => {
-				if (viewId) window.ao?.browser.notifyPanelUsed(viewId);
-			}}
-			onPointerDownCapture={() => {
-				if (viewId) window.ao?.browser.notifyPanelUsed(viewId);
-			}}
-			role="tabpanel"
-		>
-			{topbarHost ? createPortal(browserAddressBar, topbarHost) : browserAddressBar}
-			<div
-				className="browser-panel__tab-row"
-				data-testid="browser-tab-row"
-			>
-				{browserTabBar}
-				<div className="browser-panel__toolbar" data-testid="browser-toolbar">
-							{runtimeDisconnected ? (
-								<div className="flex min-w-0 items-center gap-1.5 text-2xs text-destructive" data-testid="browser-runtime-alert" role="alert">
-									<span className="truncate" title={runtimeRejectedMessage ?? undefined}>
-										{runtimeRejectedMessage ?? t("browser.runtimeDisconnected")}
-									</span>
-									{/* Reconnecting sends the same token, which the daemon would refuse again. */}
-									{runtimeState.rejected ? null : (
-										<Button
-											className="shrink-0"
-											disabled={runtimeReconnectPending}
-											onClick={() => void reconnectRuntime()}
-											size="sm"
-											type="button"
-											variant="secondary"
-										>
-											{t("browser.reconnectRuntime")}
-										</Button>
-									)}
-								</div>
-							) : null}
-							<BrowserControlTooltip label={t("browser.back")}>
-								<span className="browser-panel__navigation-control inline-flex">
-							<Button
-								aria-label={t("browser.back")}
-								className="browser-panel__navigation-btn"
-								disabled={!navState.canGoBack || browserUnavailable}
-								onClick={() => void goBack()}
-								size="icon-sm"
-								type="button"
-								variant="quiet"
-							>
-								<ArrowLeft aria-hidden="true" className="size-icon-base" />
-							</Button>
-					</span>
-				</BrowserControlTooltip>
-				<BrowserControlTooltip label={t("browser.forward")}>
-					<span className="browser-panel__navigation-control inline-flex">
-							<Button
-								aria-label={t("browser.forward")}
-								className="browser-panel__navigation-btn"
-								disabled={!navState.canGoForward || browserUnavailable}
-								onClick={() => void goForward()}
-								size="icon-sm"
-								type="button"
-								variant="quiet"
-							>
-								<ArrowRight aria-hidden="true" className="size-icon-base" />
-							</Button>
-					</span>
-				</BrowserControlTooltip>
-				<BrowserControlTooltip label={navState.isLoading ? t("browser.stop") : t("browser.reload")}>
+	const browserNavButtons = (
+		<>
+			<BrowserControlTooltip label={t("browser.back")}>
+				<span className="browser-panel__navigation-control inline-flex">
 					<Button
-							aria-label={navState.isLoading ? t("browser.stop") : t("browser.reload")}
-							disabled={browserUnavailable}
-							className="browser-panel__navigation-btn"
-							onClick={() => void (navState.isLoading ? stop() : reload())}
-							size="icon-sm"
-							type="button"
-							variant="quiet"
-						>
-							{navState.isLoading ? (
-								<X aria-hidden="true" className="size-icon-base" />
-							) : (
-								<RefreshCw aria-hidden="true" className="size-icon-base" />
-							)}
+						aria-label={t("browser.back")}
+						className="browser-panel__navigation-btn"
+						disabled={!navState.canGoBack}
+						onClick={() => void goBack()}
+						size="icon-sm"
+						type="button"
+						variant="quiet"
+					>
+						<ArrowLeft aria-hidden="true" className="size-icon-md" />
 					</Button>
-				</BrowserControlTooltip>
+				</span>
+			</BrowserControlTooltip>
+			<BrowserControlTooltip label={t("browser.forward")}>
+				<span className="browser-panel__navigation-control inline-flex">
+					<Button
+						aria-label={t("browser.forward")}
+						className="browser-panel__navigation-btn"
+						disabled={!navState.canGoForward}
+						onClick={() => void goForward()}
+						size="icon-sm"
+						type="button"
+						variant="quiet"
+					>
+						<ArrowRight aria-hidden="true" className="size-icon-md" />
+					</Button>
+				</span>
+			</BrowserControlTooltip>
+			<BrowserControlTooltip label={navState.isLoading ? t("browser.stop") : t("browser.reload")}>
+				<Button
+					aria-label={navState.isLoading ? t("browser.stop") : t("browser.reload")}
+					className="browser-panel__navigation-btn"
+					onClick={() => void (navState.isLoading ? stop() : reload())}
+					size="icon-sm"
+					type="button"
+					variant="quiet"
+				>
+					{navState.isLoading ? (
+						<X aria-hidden="true" className="size-icon-md" />
+					) : (
+						<RefreshCw aria-hidden="true" className="size-icon-md" />
+					)}
+				</Button>
+			</BrowserControlTooltip>
+		</>
+	);
+	const browserToolbarActions = (
+		<>
+			{cloudSession && tabs.length > 0 ? (
+				<CloudSessionTabLocation
+					onAgentTab={onAgentTab}
+					onSendSignins={signinsTarget ? () => setSigninsOpen(true) : undefined}
+					signinsTarget={signinsTarget}
+				/>
+			) : null}
+			{lentTo ? (
+				<span className="min-w-0 truncate text-caption text-muted-foreground" data-testid="browser-lent-label">
+					{t("browser.lentTo", { name: lentTo })}
+				</span>
+			) : null}
+			{runtimeDisconnected ? (
+				<div className="flex min-w-0 items-center gap-1.5 text-caption text-destructive" data-testid="browser-runtime-alert" role="alert">
+					<span className="truncate" title={runtimeRejectedMessage ?? undefined}>
+						{runtimeRejectedMessage ?? t("browser.runtimeDisconnected")}
+					</span>
+					{/* Reconnecting sends the same token, which the daemon would refuse again. */}
+					{runtimeState.rejected ? null : (
+						<Button
+							className="shrink-0"
+							disabled={runtimeReconnectPending}
+							onClick={() => void reconnectRuntime()}
+							size="sm"
+							type="button"
+							variant="secondary"
+						>
+							{t("browser.reconnectRuntime")}
+						</Button>
+					)}
+				</div>
+			) : null}
 				{annotationStatusLabel ? (
 					<span className="sr-only" role="status">
 						{annotationStatusLabel}
@@ -1452,7 +1551,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 								type="button"
 								variant="quiet"
 							>
-								<MousePointer2 aria-hidden="true" className="size-icon-base" />
+								<MousePointer2 aria-hidden="true" className="size-icon-md" />
 								{annotationStatusLabel ? (
 									<span
 										aria-hidden="true"
@@ -1483,7 +1582,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 										type="button"
 										variant="quiet"
 									>
-										<Download aria-hidden="true" className="size-icon-base" />
+										<Download aria-hidden="true" className="size-icon-md" />
 										{hasActiveDownload ? <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-accent" /> : null}
 									</Button>
 							</DropdownMenuTrigger>
@@ -1508,17 +1607,19 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						</DropdownMenuContent>
 					</DropdownMenu>
 				) : null}
-				<BrowserControlTooltip label={t(poppedOut ? "common.returnToPanel" : "common.maximize")}>
-					<Button
-						aria-label={t(poppedOut ? "common.returnToPanel" : "common.maximize")}
-						onClick={() => onTogglePopOut(!poppedOut)}
-						size="icon-sm"
-						type="button"
-						variant="quiet"
-					>
-						{poppedOut ? <Minimize2 aria-hidden="true" className="size-icon-base" /> : <Maximize2 aria-hidden="true" className="size-icon-base" />}
-					</Button>
-				</BrowserControlTooltip>
+				{onTogglePopOut ? (
+					<BrowserControlTooltip label={t(poppedOut ? "common.returnToPanel" : "common.maximize")}>
+						<Button
+							aria-label={t(poppedOut ? "common.returnToPanel" : "common.maximize")}
+							onClick={() => onTogglePopOut(!poppedOut)}
+							size="icon-sm"
+							type="button"
+							variant="quiet"
+						>
+							{poppedOut ? <Minimize2 aria-hidden="true" className="size-icon-md" /> : <Maximize2 aria-hidden="true" className="size-icon-md" />}
+						</Button>
+					</BrowserControlTooltip>
+				) : null}
 				<DropdownMenu
 					onOpenChange={(open) => {
 						setControlsOpen(open);
@@ -1533,7 +1634,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 									type="button"
 									variant="quiet"
 								>
-									<MoreVertical aria-hidden="true" className="size-icon-base" />
+									<MoreVertical aria-hidden="true" className="size-icon-md" />
 								</Button>
 						</DropdownMenuTrigger>
 					</BrowserControlTooltip>
@@ -1551,11 +1652,11 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 										setControlsView("root");
 									}}
 								>
-									<ChevronRight aria-hidden="true" className="size-3.5 rotate-180 text-passive" />
+									<ChevronRight aria-hidden="true" className="size-icon-sm rotate-180 text-passive" />
 									{t("browser.devicePreset")}
 								</DropdownMenuItem>
 								<div className="my-1 h-px bg-border" role="separator" />
-						<DropdownMenuItem className="gap-1.5" onSelect={() => setDevicePreset(null)}>
+						<DropdownMenuItem className="gap-1.5" onSelect={() => chooseDevicePreset(null)}>
 							<span className="flex size-4 shrink-0 items-center justify-center">
 								{devicePreset === null ? <Check aria-hidden="true" className="text-accent" /> : null}
 							</span>
@@ -1569,12 +1670,12 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 									<DropdownMenuItem
 										className="gap-1.5"
 										key={preset.id}
-										onSelect={() => setDevicePreset(preset.id)}
+										onSelect={() => chooseDevicePreset(preset.id)}
 									>
 										<span className="flex size-4 shrink-0 items-center justify-center">
 											{devicePreset === preset.id ? <Check aria-hidden="true" className="text-accent" /> : null}
 										</span>
-										<PresetIcon aria-hidden="true" className="size-3.5 shrink-0 text-passive" />
+										<PresetIcon aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
 										<span className="flex-1 truncate">{preset.label}</span>
 										<span className="shrink-0 font-mono text-caption text-passive">
 											{preset.width}×{preset.height}
@@ -1608,7 +1709,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 								min={MIN_DEVICE_FRAME_WIDTH}
 								onChange={(event) => {
 									setCustomDeviceWidth(event.target.value);
-									setDevicePreset(CUSTOM_DEVICE_PRESET_ID);
+									chooseDevicePreset(CUSTOM_DEVICE_PRESET_ID);
 								}}
 								onClick={(event) => event.stopPropagation()}
 								onKeyDown={(event) => {
@@ -1629,7 +1730,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 										setControlsView("root");
 									}}
 								>
-									<ChevronRight aria-hidden="true" className="size-3.5 rotate-180 text-passive" />
+									<ChevronRight aria-hidden="true" className="size-icon-sm rotate-180 text-passive" />
 									{t("browser.profile.label")}
 								</DropdownMenuItem>
 								<div className="my-1 h-px bg-border" role="separator" />
@@ -1658,7 +1759,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 								)}
 								<div className="my-1 h-px bg-border" role="separator" />
 								<DropdownMenuItem onSelect={() => openGlobalSettings("browserProfiles")}>
-									<Settings2 aria-hidden="true" className="size-icon-base" />
+									<Settings2 aria-hidden="true" className="size-icon-md" />
 									{t("browser.profile.manage")}
 								</DropdownMenuItem>
 							</>
@@ -1671,10 +1772,10 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 										setControlsView("devices");
 									}}
 								>
-									<Monitor aria-hidden="true" className="size-icon-base shrink-0" />
+									<Monitor aria-hidden="true" className="size-icon-md shrink-0" />
 									<span className="flex-1">{t("browser.devicePreset")}</span>
 									{devicePreset !== null ? <span className="size-1.5 rounded-full bg-accent" /> : null}
-									<ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-passive" />
+									<ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
 								</DropdownMenuItem>
 								<DropdownMenuItem
 									className="gap-2"
@@ -1683,37 +1784,49 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 										setControlsView("profiles");
 									}}
 								>
-									<UserRound aria-hidden="true" className="size-icon-base shrink-0" />
+									<UserRound aria-hidden="true" className="size-icon-md shrink-0" />
 									<span className="flex-1">{t("browser.profile.label")}</span>
 									<span className="max-w-20 truncate text-caption text-passive">
 										{profileState.profileName ?? t("browser.profile.temporary")}
 									</span>
-									<ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-passive" />
+									<ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
 								</DropdownMenuItem>
 								<DropdownMenuItem
 									className="gap-2"
 									disabled={!canUseDevTools}
 									onSelect={() => void (devtoolsState.open ? closeDevTools() : openDevTools())}
 								>
-									<Bug aria-hidden="true" className="size-icon-base shrink-0" />
+									<Bug aria-hidden="true" className="size-icon-md shrink-0" />
 									<span className="flex-1">{t(devtoolsState.open ? "browser.closeDevTools" : "browser.openDevTools")}</span>
 									{devtoolsState.open ? <Check aria-hidden="true" className="text-accent" /> : null}
 								</DropdownMenuItem>
 								<DropdownMenuItem className="gap-2" disabled={!canTakeScreenshot} onSelect={() => void takeScreenshot()}>
-									<Camera aria-hidden="true" className="size-icon-base shrink-0" />
+									<Camera aria-hidden="true" className="size-icon-md shrink-0" />
 									<span className="flex-1">{t("browser.takeScreenshot")}</span>
 								</DropdownMenuItem>
 								<DropdownMenuItem className="gap-2" disabled={!canOpenElsewhere} onSelect={() => void openPageElsewhere()}>
-									<ExternalLink aria-hidden="true" className="size-icon-base shrink-0" />
+									<ExternalLink aria-hidden="true" className="size-icon-md shrink-0" />
 									<span className="flex-1">{continueLabel(t, userBrowser, "open")}</span>
 								</DropdownMenuItem>
 								<DropdownMenuItem className="gap-2" onSelect={() => openGlobalSettings("browserProfiles")}>
-									<Download aria-hidden="true" className="size-icon-base shrink-0" />
+									<Download aria-hidden="true" className="size-icon-md shrink-0" />
 									<span className="flex-1">{t("browser.downloads.title")}</span>
 								</DropdownMenuItem>
+								{signinsTarget ? (
+									<>
+										<DropdownMenuItem className="gap-2" onSelect={() => setSigninsOpen(true)}>
+											<Cookie aria-hidden="true" />
+											<span className="flex-1">{t("browser.signins.menuSend")}</span>
+										</DropdownMenuItem>
+										<DropdownMenuItem className="gap-2" onSelect={() => void clearSignins()}>
+											<CircleMinus aria-hidden="true" />
+											<span className="flex-1">{t("browser.signins.menuClear")}</span>
+										</DropdownMenuItem>
+									</>
+								) : null}
 								{closedTabs.length > 0 ? (
 									<DropdownMenuItem className="gap-2" onSelect={() => void reopenClosedTab()}>
-										<RotateCcw aria-hidden="true" className="size-icon-base shrink-0" />
+										<RotateCcw aria-hidden="true" className="size-icon-md shrink-0" />
 										<span className="flex-1">{t("browser.reopenClosedTab")}</span>
 									</DropdownMenuItem>
 								) : null}
@@ -1721,8 +1834,96 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						)}
 					</DropdownMenuContent>
 				</DropdownMenu>
-				</div>
-			</div>
+				{signinsTarget ? (
+					<CloudSigninsDialog
+						onOpenChange={setSigninsOpen}
+						onSent={(sites, failed) => {
+							refreshSignins();
+							const done = t("browser.signins.sent", { count: sites, project: session?.workspaceName });
+							showGlobalToast(failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: failed })}` : done, undefined, "top-center");
+						}}
+						open={signinsOpen}
+						orgId={signinsTarget.orgId}
+						projectId={signinsTarget.projectId}
+					/>
+				) : null}
+		</>
+	);
+	const unifiedBrowserToolbar = (
+		<div
+			className="browser-panel__unified-toolbar @container/browser-toolbar flex min-w-0 flex-1 items-center gap-1"
+			data-testid="browser-toolbar"
+			onFocusCapture={() => {
+				if (viewId) window.ao?.browser.notifyPanelUsed(viewId);
+			}}
+			onPointerDownCapture={() => {
+				if (viewId) window.ao?.browser.notifyPanelUsed(viewId);
+			}}
+		>
+			<div className="flex shrink-0 items-center gap-0.5">{browserNavButtons}</div>
+			{browserAddressBar}
+			<div className="flex shrink-0 items-center gap-0.5">{browserToolbarActions}</div>
+		</div>
+	);
+	return (
+		<div
+			className={cn(
+				"browser-panel flex h-full min-h-browser-min flex-col overflow-hidden border border-border bg-background",
+			)}
+			data-browser-dock-target={poppedOut ? undefined : ""}
+			data-browser-native-page={active && navState.url ? "live" : "empty"}
+			data-testid="browser-panel"
+			onBlurCapture={(event: FocusEvent<HTMLDivElement>) => {
+				if (!viewId || event.currentTarget.contains(event.relatedTarget)) return;
+				// Focus moving into the portaled omnibox is still browser chrome — do
+				// not drop the shortcut target or ⌘T/⌘W will create/close terminals.
+				if (topbarHost && event.relatedTarget instanceof Node && topbarHost.contains(event.relatedTarget)) {
+					return;
+				}
+				// relatedTarget is null or body/documentElement when focus leaves the
+				// document entirely (e.g. into the native page after a shortcut-driven
+				// tab close) or when an unmounting element drops focus to document.body.
+				// That is still browser context, so keep the shortcut target.
+				if (
+					!event.relatedTarget ||
+					event.relatedTarget === document.body ||
+					event.relatedTarget === document.documentElement
+				) {
+					return;
+				}
+				window.ao?.browser.notifyPanelBlur(viewId);
+			}}
+			onFocusCapture={() => {
+				if (viewId) window.ao?.browser.notifyPanelUsed(viewId);
+			}}
+			onPointerDownCapture={() => {
+				if (viewId) window.ao?.browser.notifyPanelUsed(viewId);
+			}}
+			role="tabpanel"
+		>
+			{externalTabs ? (
+				topbarHost ? (
+					createPortal(unifiedBrowserToolbar, topbarHost)
+				) : (
+					<div className="flex h-inspector-tabs shrink-0 items-center gap-1 border-b border-border-strong px-2">
+						{unifiedBrowserToolbar}
+					</div>
+				)
+			) : (
+				<>
+					{topbarHost ? createPortal(browserAddressBar, topbarHost) : browserAddressBar}
+					<div
+						className="browser-panel__tab-row"
+						data-testid="browser-tab-row"
+					>
+						{browserTabBar}
+						<div className="browser-panel__toolbar" data-testid="browser-toolbar">
+							{browserNavButtons}
+							{browserToolbarActions}
+						</div>
+					</div>
+				</>
+			)}
 			<BrowserSiteBlockRow siteBlock={navState.siteBlock} viewId={viewId} />
 			<AnimatePresence initial={false}>
 				{annotationMode ? (
@@ -1736,7 +1937,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						transition={
 							prefersReducedMotion
 								? { duration: 0 }
-								: { duration: 0.18, ease: [0.22, 1, 0.36, 1] }
+								: { duration: MOTION_S.moderate, ease: EASE_OUT }
 						}
 					>
 						{annotationToolbar}
@@ -1745,7 +1946,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			</AnimatePresence>
 			{findOpen ? (
 				<div className="browser-panel__find-row" role="search" data-testid="browser-find-row">
-					<Search aria-hidden="true" className="size-3.5 shrink-0 text-passive" />
+					<Search aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
 					<input
 						ref={findInputRef}
 						className="browser-panel__find-input"
@@ -1805,7 +2006,17 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					</Pressable>
 				</div>
 			) : null}
-			<div className="browser-panel__body flex min-h-0 flex-1 overflow-hidden">
+			<div className="browser-panel__body relative flex min-h-0 flex-1 overflow-hidden">
+				{isLoading ? (
+					<div
+						aria-label={t("browser.loading")}
+						className="browser-panel__loading-bar"
+						data-testid="browser-loading-bar"
+						role="progressbar"
+					>
+						<span aria-hidden="true" className="browser-panel__loading-bar-indicator" />
+					</div>
+				) : null}
 				<div
 					className="browser-panel__viewport relative min-h-0 flex-1 overflow-hidden"
 					// The live page paints as a separate native WebContentsView, not inside
@@ -1837,9 +2048,32 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						/>
 					</div>
 					{showStaticPreview ? <StaticPreview url={navState.url} /> : null}
-					{navState.url === "" ? (
+					<BrowserImportStart
+						blank={navState.url === "" && !isBlankTabLoading}
+						fallback={
+							<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-5 text-center text-xs text-muted-foreground">
+								{navState.error ? null : <RutoIllustration className="mb-3" scene="browser" size="panel" />}
+								<p>{t("browser.emptyUrl")}</p>
+							</div>
+						}
+						onUseProfile={switchToImportedProfile}
+						profileId={hasNativeBrowser ? profileState.profileId : null}
+					/>
+					{isBlankTabLoading ? (
 						<div className="pointer-events-none absolute inset-0 grid place-items-center p-5 text-center text-xs text-muted-foreground">
-							<p>{browserUnavailable ? t("browser.sessionEnded") : t("browser.emptyUrl")}</p>
+							<div
+								className="flex max-w-xs items-center gap-2 text-muted-foreground"
+								data-testid="browser-viewport-loading"
+								role="status"
+							>
+								<Loader2
+									aria-hidden="true"
+									className="size-icon-sm shrink-0 animate-spin text-status-working motion-reduce:animate-none"
+								/>
+								<span className="truncate">
+									{loadingTarget ? t("browser.loadingUrl", { target: loadingTarget }) : t("browser.loading")}
+								</span>
+							</div>
 						</div>
 					) : null}
 					{navState.error ? (
@@ -1876,6 +2110,58 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	);
 });
 
+function CloudSessionTabLocation({
+	onAgentTab,
+	onSendSignins,
+	signinsTarget,
+}: {
+	onAgentTab: boolean;
+	onSendSignins?: () => void;
+	signinsTarget: { orgId: string; projectId: string } | null;
+}) {
+	const { t } = useTranslation();
+	const { client, ready, baseUrl, userId } = useCloudCp(onAgentTab && Boolean(signinsTarget));
+	const signins = useQuery({
+		queryKey: ["cloud-browser-signins", userId, baseUrl, signinsTarget?.orgId, signinsTarget?.projectId],
+		enabled: ready && onAgentTab && Boolean(signinsTarget),
+		retry: false,
+		queryFn: ({ signal }) => client.getBrowserSignins(signinsTarget!.orgId, signinsTarget!.projectId, { signal }),
+	});
+	if (!onAgentTab) {
+		return <BrowserLocationLabel icon={<Monitor aria-hidden="true" className="size-icon-sm shrink-0" />} label={t("browser.onThisComputer")} />;
+	}
+	const sites = signins.data?.saved ? signins.data.sites : 0;
+	return (
+		<span className="flex min-w-0 items-center gap-1.5">
+			<BrowserLocationLabel
+				icon={<Cloud aria-hidden="true" className="size-icon-sm shrink-0" />}
+				label={sites > 0 ? t("browser.inCloudSignedIn", { count: sites }) : t("browser.inCloud")}
+			/>
+			{onSendSignins && signins.isSuccess ? (
+				<Button className="hidden shrink-0 @2xl/browser-toolbar:inline-flex" onClick={onSendSignins} type="button" variant="link">
+					{sites > 0 ? t("browser.signins.update") : t("browser.signins.menuSend")}
+				</Button>
+			) : null}
+		</span>
+	);
+}
+
+function BrowserLocationLabel({ icon, label }: { icon: ReactElement; label: string }) {
+	return (
+		<BrowserControlTooltip label={label}>
+			<span
+				aria-label={label}
+				className="flex min-w-0 items-center gap-1 px-1 text-caption text-muted-foreground"
+				data-testid="browser-location-label"
+				role="img"
+			>
+				{icon}
+				<span className="hidden truncate @2xl/browser-toolbar:inline">{label}</span>
+			</span>
+		</BrowserControlTooltip>
+	);
+}
+
 function BrowserControlTooltip({
 	children,
 	disabled = false,
@@ -1906,18 +2192,32 @@ function BrowserControlTooltip({
 const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 	tab,
 	selected,
+	isLoading,
+	pendingUrl,
 	onSelect,
 	onClose,
+	onMute,
 }: {
 	tab: BrowserViewModel["tabs"][number];
 	selected: boolean;
+	isLoading: boolean;
+	pendingUrl?: string;
 	onSelect: (tabId: string) => void;
 	onClose: (tabId: string) => void;
+	onMute: (tabId: string, muted: boolean) => void;
 }) {
 	const { t } = useTranslation();
 	const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: tab.id });
-	const label = browserTabLabel(tab.title, tab.url);
+	const tabUrl = !tab.url || tab.url === "about:blank" ? (pendingUrl ?? "") : tab.url;
+	const label = browserTabLabel(tab.title, tabUrl);
 	const close = useCallback(() => onClose(tab.id), [onClose, tab.id]);
+	// A quiet tab needs no mute control (nothing to mute), and an agent tab's
+	// page plays its audio on the remote host — muting the local viewer would
+	// have no effect on what the person hears.
+	const muted = tab.muted === true;
+	const showMute = tab.remote === undefined && (muted || tab.audible === true);
+	const muteLabel = muted ? t("browser.unmuteTab") : t("browser.muteTab");
+	const closeLabel = t("browser.closeTab", { title: label.title });
 	return (
 		<div
 			className={cn("browser-panel__tab", isDragging && "browser-panel__tab--drag-placeholder")}
@@ -1926,8 +2226,34 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 			style={{ transform: CSS.Transform.toString(transform), transition }}
 		>
 			<TerminalTabFrame
-				action={<TabCloseButton label={t("browser.closeTab", { title: label.title })} onClose={close} />}
+				action={
+					showMute ? (
+						<span className="flex items-center gap-1">
+							<Pressable
+								aria-label={muteLabel}
+								aria-pressed={muted}
+								className={terminalTabActionClassName}
+								onClick={(event) => {
+									event.stopPropagation();
+									onMute(tab.id, !muted);
+								}}
+								onDoubleClick={(event) => event.stopPropagation()}
+								type="button"
+							>
+								{muted ? (
+									<VolumeOff aria-hidden="true" className="size-icon-sm" />
+								) : (
+									<VolumeOn aria-hidden="true" className="size-icon-sm" />
+								)}
+							</Pressable>
+							<TabCloseButton label={closeLabel} onClose={close} />
+						</span>
+					) : (
+						<TabCloseButton label={closeLabel} onClose={close} />
+					)
+				}
 				actionPinned
+				actionWide={showMute}
 				active={selected}
 				buttonProps={{
 					...attributes,
@@ -1939,7 +2265,7 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 					title: label.title,
 					type: "button",
 				}}
-				icon={<BrowserTabIcon favicon={tab.favicon} />}
+				icon={<BrowserTabIcon favicon={tab.favicon} isLoading={isLoading} />}
 				label={label.title}
 				onClose={close}
 			/>
@@ -1947,7 +2273,16 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 	);
 });
 
-function BrowserTabIcon({ favicon }: { favicon?: string }) {
+export function BrowserTabIcon({ favicon, isLoading }: { favicon?: string; isLoading?: boolean }) {
+	if (isLoading) {
+		return (
+			<Loader2
+				aria-hidden="true"
+				className="size-icon-sm animate-spin text-status-working motion-reduce:animate-none"
+				data-testid="browser-tab-loading"
+			/>
+		);
+	}
 	return favicon ? (
 		<img alt="" className="size-icon-sm object-cover" src={favicon} />
 	) : (
@@ -1965,7 +2300,8 @@ export const BrowserTopTabDragOverlay = memo(function BrowserTopTabDragOverlay({
 	tab: BrowserViewModel["tabs"][number];
 }) {
 	const { t } = useTranslation();
-	const label = browserTabLabel(tab.title, tab.url);
+	const tabUrl = !tab.url || tab.url === "about:blank" ? (tab.pendingUrl ?? "") : tab.url;
+	const label = browserTabLabel(tab.title, tabUrl);
 	return (
 		<div
 			aria-hidden="true"
@@ -1979,7 +2315,7 @@ export const BrowserTopTabDragOverlay = memo(function BrowserTopTabDragOverlay({
 				actionPinned
 				active={tab.active}
 				buttonProps={{ tabIndex: -1, type: "button" }}
-				icon={<BrowserTabIcon favicon={tab.favicon} />}
+				icon={<BrowserTabIcon favicon={tab.favicon} isLoading={Boolean(tab.isLoading)} />}
 				label={label.title}
 			/>
 		</div>
@@ -2095,12 +2431,12 @@ function BrowserSuggestionIcon({ cachedFavicon, url, viewId }: { cachedFavicon?:
 		};
 	}, [cachedFavicon, directFavicon, nativeCompositionEnabled, url, viewId]);
 	if (!favicon) {
-		return <BrowserIcon aria-hidden="true" className="size-icon-base shrink-0 text-settings-muted" />;
+		return <BrowserIcon aria-hidden="true" className="size-icon-md shrink-0 text-settings-muted" />;
 	}
 	return (
 		<img
 			alt=""
-			className="size-icon-base shrink-0 rounded-sm object-contain"
+			className="size-icon-md shrink-0 rounded-sm object-contain"
 			onError={() => setFavicon(undefined)}
 			src={favicon}
 		/>

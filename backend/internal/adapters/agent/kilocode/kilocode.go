@@ -23,7 +23,6 @@ package kilocode
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -31,6 +30,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -214,6 +214,10 @@ type kilocodeInlineConfig struct {
 }
 
 type kilocodeAgentSettings struct {
+	// Mode is Kilo's agent kind ("primary"/"subagent"/"all"). The TUI selects
+	// AO's agent with --agent and works either way; the ACP path selects it
+	// with default_agent, which Kilo honors only for a primary agent.
+	Mode   string `json:"mode,omitempty"`
 	Prompt string `json:"prompt,omitempty"`
 	Model  string `json:"model,omitempty"`
 }
@@ -268,7 +272,7 @@ func kilocodeSystemPromptText(inline, file string) (string, error) {
 	}
 	data, err := os.ReadFile(file) //nolint:gosec // path is AO-owned launch config
 	if err != nil {
-		return "", fmt.Errorf("kilocode: read system prompt file: %w", err)
+		return "", errors.Errorf("kilocode: read system prompt file: %w", err)
 	}
 	return string(data), nil
 }

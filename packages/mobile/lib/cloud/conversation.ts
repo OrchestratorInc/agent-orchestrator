@@ -13,7 +13,13 @@ import type {
 	MessageFile,
 	PlanStep,
 } from "../chat/types";
-import { cloudLifecycleStage } from "./lifecycle";
+import { cloudAgentLabel } from "./agents";
+import { sameSentence, usageLimitSentence } from "../chat/providerError";
+import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
+import { agentSwitchedActivity, placeAgentSwitched } from "./agentSwitch";
+import { readCloudRenderRef } from "../chat/renderFrameModel";
+import { QUEUED_STEER_STALE_MS } from "./queuedMessages";
+import { cloudDelivery } from "./turnLifecycle";
 import type { CloudClientEvent, CloudSession } from "./types";
 
 // Projects a cloud session's durable chat events onto the phone's conversation
@@ -206,7 +212,22 @@ export type CloudSnapshotOptions = {
 	 * demand), so the first of them is not the session's first.
 	 */
 	partial?: boolean;
+	/** The reader's control-plane user id: a prompt someone else sent in a shared session names them. */
+	viewerUserId?: string;
+	/** When the snapshot is read, for steers of queued messages left unanswered too long. */
+	now?: number;
 };
+
+function authorOf(payload: Payload, viewerUserId: string | undefined): { authorName?: string } {
+	const name = promptAuthorName(payload as Record<string, unknown>, viewerUserId);
+	return name ? { authorName: name } : {};
+}
+
+/** The name to show on a prompt in a shared session: another participant's, never the reader's own. */
+export function promptAuthorName(payload: Record<string, unknown>, viewerUserId: string | undefined): string | undefined {
+	if (!viewerUserId || typeof payload.authorUserId !== "string" || payload.authorUserId === viewerUserId) return undefined;
+	return typeof payload.authorName === "string" && payload.authorName.trim() !== "" ? payload.authorName.trim() : undefined;
+}
 
 /**
  * The model a cloud session runs now, for its chat to name with nothing picked
@@ -223,6 +244,16 @@ export function cloudSessionModel(session: Pick<CloudSession, "model" | "current
 }
 
 /**
+ * Whether the items show any of the conversation: a message, or a step of one
+ * of its turns. Session and pull request updates, comments between people and
+ * an edit whose message is not loaded show none of it (the desktop's
+ * showsConversation).
+ */
+export function showsConversation(items: readonly ConversationItem[]): boolean {
+	return items.some((item) => item.kind === "message" || item.turnId !== undefined);
+}
+
+/**
  * The conversation a cloud session's events describe.
  *
  * Turns come from the turn events; assistant text is concatenated per
@@ -230,13 +261,23 @@ export function cloudSessionModel(session: Pick<CloudSession, "model" | "current
  * decision or when their turn ends. The first queued turn is shown as running
  * when nothing else is, because the worker may take a moment to claim it.
  */
+// Pull request feedback steered into the running turn draws as its event.
+function steeredPullRequestEvent(payload: Payload): { pullRequestEvent?: PullRequestAutomation } {
+	const pullRequestEvent = cloudPullRequestAutomation(payload.automation);
+	return pullRequestEvent ? { pullRequestEvent } : {};
+}
+
 export function cloudConversationSnapshot(session: CloudSession, events: readonly CloudClientEvent[], options: CloudSnapshotOptions = {}): ConversationSnapshot {
 	const turns = new Map<string, ConversationTurn>();
 	const assistant = new Map<string, ConversationMessage>();
+	/** Steers each turn has taken so far, in event order; see the assistant reply key. */
+	const steers = new Map<string, number>();
 	const approvals = new Map<string, ConversationActivity>();
 	const activities = new Map<string, ConversationActivity>();
 	const patches = new Map<string, FileChange[]>();
 	const steerable = new Set<string>();
+	const steerRequests = new Map<string, string>();
+	const withdrawn = new Set<string>();
 	const runs = new Map<string, { run: ScriptRun; activity: ConversationActivity }>();
 	const items: ConversationItem[] = [];
 	let usage: ConversationUsage | undefined;
@@ -249,6 +290,20 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 
 	for (const event of events) {
 		const payload = payloadOf(event);
+		if (event.type === "session.model_unavailable") {
+			const model = str(payload.model)?.trim();
+			if (!model) continue;
+			const used = payload.reason === "plan" ? str(payload.usedModel) : undefined;
+			const agent = cloudAgentLabel(str(payload.harness) ?? session.harness);
+			items.push({
+				kind: "activity", id: `cloud-model-unavailable-${event.sequence}`, sequence: event.sequence, revision: 1,
+				activityKind: "system", status: "completed",
+				summary: used ? `${model} isn't on your Google plan. Running ${used} instead.`
+					: `${model} isn't available to your ${agent} account in the cloud, so this session uses the default model.`,
+				detail: { event: "session.model_unavailable" }, createdAt: event.createdAt,
+			});
+			continue;
+		}
 		const turnId = turnIdOf(event);
 		if (turnId && !turns.has(turnId)) {
 			// A turn starts with its prompt. One whose first event here is any other
@@ -264,22 +319,43 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			});
 		}
 		const turn = turnId ? turns.get(turnId) : undefined;
+		const queuedTurnId = str(payload.queuedTurnId);
+		if (queuedTurnId && event.type === "chat.turn_steer_requested") steerRequests.set(queuedTurnId, event.createdAt);
+		else if (queuedTurnId && (event.type === "chat.turn_steered" || event.type === "chat.turn_steer_failed")) steerRequests.delete(queuedTurnId);
 
 		if (turn && event.type === "chat.turn_started") {
 			turn.state = "running";
 			turn.startedAt = event.createdAt;
 			turn.completedAt = undefined;
 			turn.errorMessage = undefined;
+			turn.usageLimit = undefined;
 			continue;
 		}
 		if (turn && event.type === "chat.turn_capabilities") {
 			if (payload.steering === true) steerable.add(turn.id);
 			continue;
 		}
+		if (turn && event.type === "chat.turn_interrupted" && (payload.reason === "deleted" || payload.reason === "steered")) {
+			turn.state = "cancelled";
+			turn.completedAt = event.createdAt;
+			withdrawn.add(turn.id);
+			continue;
+		}
 		if (turn && ENDED.has(event.type)) {
 			turn.state = event.type === "chat.turn_completed" ? "completed" : event.type === "chat.turn_interrupted" ? "interrupted" : "failed";
 			turn.completedAt = event.createdAt;
 			turn.errorMessage = str(payload.error);
+			// The cloud sends a quota refusal as its raw failure and never marks
+			// it, so the turn is marked here: it then reads as a usage limit, with
+			// the provider's sentence instead of the transport dump.
+			const limit = turn.state === "failed" && turn.errorMessage ? usageLimitSentence(turn.errorMessage) : undefined;
+			// A control plane that holds the turn at its agent's limit marks it, with the reset it read.
+			const marked = event.type === "chat.turn_aborted" && payload.reason === "usage_limit";
+			if (limit || marked) {
+				if (limit) turn.errorMessage = limit;
+				const resetsAt = marked ? str(payload.resetsAt) : undefined;
+				turn.usageLimit = { autoResume: false, ...(resetsAt ? { resetsAt } : {}) };
+			}
 			continue;
 		}
 		if (event.type === "chat.approval_requested") {
@@ -346,8 +422,21 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			}
 			const key = `${turn.id}:${id}`;
 			if (kind === "system") {
+				if (activities.has(key)) continue;
+				// A page the agent rendered (ao render, html_render), which the control
+				// plane records: loaded only when it names a render of this session.
+				const render = readCloudRenderRef(rawDetail as ActivityDetail, session.orgId, session.id);
+				if (render) {
+					const page: ConversationActivity = {
+						kind: "activity", id: `cloud-activity-${key}`, turnId: turn.id, sequence: event.sequence, revision: 1,
+						activityKind: "system", status: "completed", summary: render.title, detail: { event: "render", render }, createdAt: event.createdAt,
+					};
+					activities.set(key, page);
+					items.push(page);
+					continue;
+				}
 				// The worker's turn notice (an approval mode it substituted). Only its words are kept.
-				if (rawDetail.event !== "approval_mode.substituted" || typeof value.summary !== "string" || activities.has(key)) continue;
+				if (rawDetail.event !== "approval_mode.substituted" || typeof value.summary !== "string") continue;
 				const notice: ConversationActivity = {
 					kind: "activity", id: `cloud-activity-${key}`, turnId: turn.id, sequence: event.sequence, revision: 1,
 					activityKind: "system", status: "completed", summary: value.summary, detail: { event: "approval_mode.substituted" }, createdAt: event.createdAt,
@@ -426,6 +515,12 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			});
 			continue;
 		}
+		if (event.type === "chat.agent_switched") {
+			// The session's agent changed: the "Switched" line, above a message held for the new agent.
+			const activity = agentSwitchedActivity(payload, event.sequence, event.createdAt);
+			if (activity) placeAgentSwitched(items, activity, (id) => turns.get(id)?.state === "queued");
+			continue;
+		}
 
 		const text = str(payload.text);
 		if (event.type === "chat.user_message") {
@@ -436,6 +531,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			// A desktop message with quotes reads as it was typed, the quotes beside
 			// it; the agent got them inlined in `text`.
 			const quotes = automation ? undefined : messageQuotes(payload.content);
+			const pullRequestEvent = automation ? cloudPullRequestAutomation(payload.automation) : undefined;
 			items.push({
 				kind: "message", id: `cloud-event-${event.sequence}`, sequence: event.sequence, revision: 1, turnId,
 				role: "user", origin: automation ? "automation" : "human",
@@ -443,26 +539,44 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 				...(quotes ? { content: quotes } : {}),
 				...(files.length ? { files } : {}),
 				senderLabel: automation ? str(payload.senderLabel) : undefined,
+				...(automation ? {} : authorOf(payload, options.viewerUserId)),
 				senderSessionId: automation ? str(payload.senderSessionId) : undefined,
 				senderProjectId: automation ? str(payload.senderProjectId) : undefined,
 				senderDisplayName: automation ? str(payload.senderDisplayName) : undefined,
+				// A pull request event (failing CI, a review, merge conflicts) draws as that event.
+				...(pullRequestEvent ? { pullRequestEvent } : {}),
 				streaming: false, delivery: "accepted", createdAt: event.createdAt,
 			});
 			continue;
 		}
-		if (!text) continue;
+		const steeredFiles = event.type === "chat.turn_steered" ? messageFiles(payload.attachments) : [];
+		if (!text && !steeredFiles.length) continue;
 		if (event.type === "chat.turn_steered") {
+			// A steer of only files names them in its text, for a client that shows text alone.
+			const shown = steeredFiles.length && payload.displayText === "" ? "" : text ?? "";
+			if (turnId) steers.set(turnId, (steers.get(turnId) ?? 0) + 1);
 			items.push({
 				kind: "activity", id: `cloud-steer-${event.sequence}`, turnId, sequence: event.sequence, revision: 1,
-				activityKind: "system", status: "completed", summary: `Steered: ${text}`,
-				detail: { event: "steer", text, origin: "human", clientMessageId: str(payload.clientMessageId) }, createdAt: event.createdAt,
+				activityKind: "system", status: "completed", summary: `Steered: ${text ?? ""}`,
+				detail: {
+					event: "steer", text: shown, ...(steeredFiles.length ? { attachedFiles: steeredFiles } : {}), clientMessageId: str(payload.clientMessageId),
+					// An orchestrator's message steered into a busy worker names only its label.
+					...(payload.origin === "automation" ? { origin: "automation", senderDisplayName: str(payload.senderLabel), ...steeredPullRequestEvent(payload) } : { origin: "human" }),
+					// Deleted while the agent was taking it: it got the message anyway.
+					...(payload.deleteRequested === true ? { deliveredBeforeDelete: true } : {}),
+				},
+				createdAt: event.createdAt,
 			});
 			continue;
 		}
-		if (event.type !== "chat.assistant_delta") continue;
+		if (!text || event.type !== "chat.assistant_delta") continue;
 		// Older Codex workers persisted this CLI status line as assistant text.
 		if (session.harness === "codex" && text.trim() === "Reading additional input from stdin...") continue;
-		const key = `${turnId ?? `event-${event.sequence}`}:${str(payload.itemId) ?? "reply"}`;
+		// Output frames carry no message identity, so a turn's text is one reply
+		// until a steer: what the agent writes after it answers the steer, and is
+		// its own reply in the steer's part of the turn.
+		const steered = turnId ? steers.get(turnId) ?? 0 : 0;
+		const key = `${turnId ?? `event-${event.sequence}`}:${str(payload.itemId) ?? "reply"}${steered ? `:steer-${steered}` : ""}`;
 		const previous = assistant.get(key);
 		if (previous) {
 			previous.text += text;
@@ -487,15 +601,15 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			return match ? { ...file, patch: file.patch ?? match.patch } : file;
 		}) as FileChange[];
 	}
-	const ordered = [...turns.values()];
-	const stage = cloudLifecycleStage(session);
-	// A paused or starting sandbox runs nothing yet: its queued turn waits, it is not working.
-	const live = !stage || stage === "connected";
-	// The first durable send may wait for a worker to claim it; it is the active request.
-	if (live && !ordered.some((turn) => turn.state === "running") && !session.isTerminated) {
-		const next = ordered.find((turn) => turn.state === "queued");
-		if (next) next.state = "running";
+	// Each turn's state is the control plane's (see turnLifecycle.ts): a message
+	// stays queued until a worker takes it, however the session looks.
+	const ordered = [...turns.values()].filter((turn) => !withdrawn.has(turn.id));
+	const now = options.now ?? Date.now();
+	for (const [queuedTurnId, requestedAt] of steerRequests) {
+		const queued = turns.get(queuedTurnId);
+		if (queued?.state === "queued" && Date.parse(requestedAt) + QUEUED_STEER_STALE_MS > now) queued.steering = true;
 	}
+	const delivery = cloudDelivery(session);
 	const running = new Set(ordered.filter((turn) => turn.state === "running").map((turn) => turn.id));
 	for (const activity of activities.values()) {
 		if (activity.status === "running" && activity.turnId && !running.has(activity.turnId)) { activity.status = "cancelled"; activity.revision++; }
@@ -508,6 +622,15 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		}
 	}
 	const active = ordered.find((turn) => turn.state === "running");
+	heldUsageLimit(session, turns, items);
+	// A cloud Claude worker also sends its quota refusal as the turn's reply. A
+	// local turn has no reply there, only the usage-limit notice carrying the
+	// sentence, so the echo is dropped and the two read the same.
+	const echoesLimit = (item: ConversationItem) => {
+		if (item.kind !== "message" || item.role !== "assistant" || !item.turnId) return false;
+		const turn = turns.get(item.turnId);
+		return Boolean(turn?.usageLimit && turn.errorMessage && sameSentence(item.text, turn.errorMessage));
+	};
 	return {
 		conversationId: `cloud:${session.id}`,
 		sessionId: session.id,
@@ -516,12 +639,12 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		controller: {
 			state: session.isTerminated ? "stopped"
 				: active ? "busy"
-					: stage === "paused" ? "hibernated"
-						: !live ? "connecting"
-							: "ready",
+					: delivery.state === "open" ? "ready"
+						: delivery.reason === "paused" ? "hibernated"
+							: "connecting",
 		},
 		turns: ordered,
-		items,
+		items: items.filter((item) => !echoesLimit(item) && !(item.turnId && withdrawn.has(item.turnId))),
 		latestSequence: events.at(-1)?.sequence ?? 0,
 		oldestSequence: events[0]?.sequence ?? 1,
 		hasMoreBefore: partial,
@@ -529,6 +652,26 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		...(usage ? { usage } : {}),
 		capabilities: active && steerable.has(active.id) ? ["steer"] : [],
 	};
+}
+
+/**
+ * Puts the control plane's hold of a turn at its agent's own usage limit on that
+ * turn, so its notice offers Resume and auto-resume as the desktop's does. A
+ * reset that belongs to an account the session left is not shown: Resume then.
+ */
+function heldUsageLimit(session: CloudSession, turns: ReadonlyMap<string, ConversationTurn>, items: readonly ConversationItem[]) {
+	const hold = session.agentUsageLimit;
+	const turn = hold ? turns.get(hold.turnId) : undefined;
+	if (!hold || turn?.state !== "failed") return;
+	turn.usageLimit = {
+		autoResume: hold.autoResume && !hold.accountChanged,
+		...(hold.resetsAt && !hold.accountChanged ? { resetsAt: hold.resetsAt } : {}),
+		...(hold.resumeError ? { resumeError: hold.resumeError } : {}),
+	};
+	turn.providerTurnId = turn.id;
+	const human = items.some((item) => item.kind === "message" && item.role === "user" && item.turnId === turn.id && item.origin === "human");
+	if (human) turn.hasHumanPrompt = true;
+	else turn.hasEventPrompt = true;
 }
 
 /** The running turn a Stop applies to. */

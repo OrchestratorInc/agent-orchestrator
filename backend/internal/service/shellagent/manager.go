@@ -1,9 +1,9 @@
 package shellagent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"regexp"
 	"slices"
@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -352,8 +354,8 @@ func (m *Manager) recordHarness(ctx context.Context, handleID string, harness do
 func (m *Manager) ReadShellForeground(ctx context.Context, handleID string) (dir string, harness domain.AgentHarness, conversationID string, ok bool) {
 	ctx, cancel := context.WithTimeout(ctx, foregroundReadTimeout)
 	defer cancel()
-	fg, ok := m.readForeground(ctx, handleID)
-	if !ok {
+	fg, err := m.readForeground(ctx, handleID)
+	if err != nil {
 		return "", "", "", false
 	}
 	if fg.PGID > 0 {
@@ -366,11 +368,22 @@ func (m *Manager) ReadShellForeground(ctx context.Context, handleID string) (dir
 	return dir, harness, conversationID, true
 }
 
-func (m *Manager) readForeground(ctx context.Context, handleID string) (ports.TerminalForeground, bool) {
+// ShellRunsProgram is false for a terminal that can never name its foreground program.
+func (m *Manager) ShellRunsProgram(ctx context.Context, handleID string) bool {
+	ctx, cancel := context.WithTimeout(ctx, foregroundReadTimeout)
+	defer cancel()
+	fg, err := m.readForeground(ctx, handleID)
+	if err != nil {
+		return !errors.Is(err, ports.ErrTerminalForegroundUnavailable)
+	}
+	return fg.PGID > 0 && !process.LeadsSession(fg.PGID)
+}
+
+func (m *Manager) readForeground(ctx context.Context, handleID string) (ports.TerminalForeground, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	readings := make(chan ports.TerminalForeground, 1)
-	_ = m.rt.WatchTerminalForeground(ctx, ports.RuntimeHandle{ID: handleID}, func(fg ports.TerminalForeground) {
+	err := m.rt.WatchTerminalForeground(ctx, ports.RuntimeHandle{ID: handleID}, func(fg ports.TerminalForeground) {
 		select {
 		case readings <- fg:
 		default:
@@ -379,9 +392,9 @@ func (m *Manager) readForeground(ctx context.Context, handleID string) (ports.Te
 	})
 	select {
 	case fg := <-readings:
-		return fg, true
+		return fg, nil
 	default:
-		return ports.TerminalForeground{}, false
+		return ports.TerminalForeground{}, cmp.Or(err, context.DeadlineExceeded)
 	}
 }
 

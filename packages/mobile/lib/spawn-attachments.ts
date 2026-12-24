@@ -1,4 +1,5 @@
 import type { ComposerImageAsset } from "./chat/composerImages";
+import { attachmentSizeLabel } from "./cloud/attachments";
 import { sniffImageMimeType } from "./imageMime";
 
 export type SpawnAttachment = {
@@ -16,12 +17,14 @@ export type PickedSpawnAttachment = Omit<SpawnAttachment, "data" | "bytes"> & {
 };
 
 export const MAX_SPAWN_ATTACHMENTS = 8;
-const MAX_FILE_BYTES = 50 * 1024 * 1024;
+export const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 100 * 1024 * 1024;
 
 export function appendSpawnAttachments(
 	existing: readonly SpawnAttachment[],
 	incoming: readonly SpawnAttachment[],
+	/** The largest one file may be: a machine's 50 MB, or less where Orchestrator Cloud takes less. */
+	maxFileBytes = MAX_FILE_BYTES,
 ): { attachments: SpawnAttachment[]; error?: string } {
 	const attachments = [...existing];
 	let totalBytes = attachments.reduce((sum, item) => sum + item.bytes, 0);
@@ -36,8 +39,8 @@ export function appendSpawnAttachments(
 			error ??= `${item.name} is not a supported attachment type.`;
 			continue;
 		}
-		if (item.bytes > MAX_FILE_BYTES) {
-			error ??= `${item.name} must be under 50 MB.`;
+		if (item.bytes > maxFileBytes) {
+			error ??= `${item.name} must be under ${attachmentSizeLabel(maxFileBytes)}.`;
 			continue;
 		}
 		if (totalBytes + item.bytes > MAX_TOTAL_BYTES) {
@@ -54,6 +57,7 @@ export function appendSpawnAttachments(
 export async function readSpawnAttachments(
 	existing: readonly SpawnAttachment[],
 	incoming: readonly PickedSpawnAttachment[],
+	maxFileBytes = MAX_FILE_BYTES,
 ): Promise<{ attachments: SpawnAttachment[]; error?: string }> {
 	let attachments = [...existing];
 	let error: string | undefined;
@@ -68,7 +72,7 @@ export async function readSpawnAttachments(
 			continue;
 		}
 		const candidate: SpawnAttachment = { name: item.name, mimeType: item.mimeType, bytes: item.bytes, data: "", ...(item.previewUri ? { previewUri: item.previewUri } : {}) };
-		const next = appendSpawnAttachments(attachments, [candidate]);
+		const next = appendSpawnAttachments(attachments, [candidate], maxFileBytes);
 		if (next.error) {
 			error ??= next.error;
 			continue;

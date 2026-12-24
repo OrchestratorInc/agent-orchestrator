@@ -63,6 +63,8 @@ import openhandsDarkLogo from "../assets/agents/openhands-dark.svg";
 import openhandsLightLogo from "../assets/agents/openhands-light.svg";
 import opencodeDarkLogo from "../assets/agents/opencode-dark.svg";
 import opencodeLightLogo from "../assets/agents/opencode-light.svg";
+// https://www.perplexity.ai/favicon.svg
+import perplexityLogo from "../assets/agents/perplexity.svg";
 import piDarkLogo from "../assets/agents/pi-dark.svg";
 import piLightLogo from "../assets/agents/pi-light.svg";
 import primeAgentDarkLogo from "../assets/agents/prime-agent-dark.svg";
@@ -107,6 +109,7 @@ const LOGOS: AgentLogoSources = {
 	muse: museLogo,
 	memcode: memcodeLogo,
 	stakpak: stakpakLogo,
+	perplexity: perplexityLogo,
 	omp: ompLogo,
 	openhands: { light: openhandsLightLogo, dark: openhandsDarkLogo },
 	"open-interpreter": { light: openInterpreterLogo, dark: openInterpreterDarkLogo },

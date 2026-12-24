@@ -1,18 +1,24 @@
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DashboardSession } from "./api";
-import type { HostedProject } from "./hostedRows";
+import { hostedProjectKey, type HostedProject } from "./hostedRows";
 import type { HostSnapshot } from "./otherHosts";
 
 const fixtures = vi.hoisted(() => {
 	const push = vi.fn(), navigate = vi.fn();
 	return {
+		scrollToOffset: vi.fn(),
 		platform: "ios",
+		back: new Set<() => boolean>(),
+		focused: true,
+		keyboardUp: false,
 		headerHeight: 155,
+		navigation: { setOptions: vi.fn() },
 		hostStates: [] as HostSnapshot[],
 		projects: [] as HostedProject[],
 		refreshAll: vi.fn(async () => {}),
 		refreshHost: vi.fn(async (_hostId: string) => {}),
+		getArchivedSessions: vi.fn(async () => ({ sessions: [], nextCursor: null })),
 		select: vi.fn(),
 		showMenu: vi.fn(),
 		push,
@@ -23,8 +29,11 @@ const fixtures = vi.hoisted(() => {
 		connection: "open" as "open" | "closed",
 		cloudSessionsLoaded: false,
 		cloudSessionsError: null as string | null,
+		error: null as string | null,
 		cloud: null as null | { hostId: string; name: string; appearance: { symbol: string }; connection: "open"; projects: []; sessions: []; orchestrators: [] },
 		notificationsUnread: 0,
+		stripOrderLoaded: true,
+		sharedEntries: [] as unknown[],
 		theme: new Proxy({}, { get: (_, key) => `#${String(key)}` }),
 	};
 });
@@ -34,8 +43,9 @@ vi.mock("expo-router", async () => {
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
 	return {
 		useRouter: () => fixtures.router,
+		useNavigation: () => fixtures.navigation,
 		// Focused for the whole of a test: the effect runs once, as on mount.
-		useFocusEffect: (effect: () => void | (() => void)) => React.useEffect(effect, [effect]),
+		useFocusEffect: (effect: () => void | (() => void)) => React.useEffect(() => fixtures.focused ? effect() : undefined, [effect, fixtures.focused]),
 		Stack: {
 			SearchBar: host("StackSearchBar"),
 			Toolbar: Object.assign(host("StackToolbar"), {
@@ -49,10 +59,13 @@ vi.mock("expo-router", async () => {
 });
 vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => fixtures.headerHeight }));
 vi.mock("react-native", () => ({
-	ActivityIndicator: "ActivityIndicator", FlatList: "FlatList", ScrollView: "ScrollView", View: "View", Text: "Text", Pressable: "Pressable", Platform: { get OS() { return fixtures.platform; } },
-	Keyboard: { dismiss: vi.fn() }, StyleSheet: { create: (styles: object) => styles },
+	ActivityIndicator: "ActivityIndicator", FlatList: "FlatList", ScrollView: "ScrollView", View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", Platform: { get OS() { return fixtures.platform; } },
+	Keyboard: { dismiss: vi.fn(), isVisible: () => fixtures.keyboardUp }, StyleSheet: { create: (styles: object) => styles },
+	BackHandler: { addEventListener: (_event: string, handler: () => boolean) => { fixtures.back.add(handler); return { remove: () => fixtures.back.delete(handler) }; } },
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
+// The board's expired-session banner is under test in AccountExpiredBanner.test.tsx.
+vi.mock("./AccountExpiredBanner", () => ({ AccountExpiredBanner: "AccountExpiredBanner" }));
 vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), select: fixtures.select } }));
 vi.mock("./icons", () => ({ Feather: "Feather" }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Path: "Path", Rect: "Rect" }));
@@ -78,17 +91,21 @@ vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => ({
 	sessionsLoaded: fixtures.cloudSessionsLoaded, sessionsError: fixtures.cloudSessionsError,
 	refreshSessions: async () => {}, watch: () => () => {},
 }) }));
+vi.mock("./cloud/useSharedProjects", () => ({ useSharedProjects: () => ({ entries: fixtures.sharedEntries, loaded: true, error: null }) }));
 vi.mock("./store", () => ({ useApp: () => ({
-	configured: fixtures.configured, configResolved: true, connection: fixtures.connection, loading: false, error: null, cloud: fixtures.cloud,
-	config: { hostId: "mac" },
+	configured: fixtures.configured, configResolved: true, connection: fixtures.connection, loading: false, error: fixtures.error, cloud: fixtures.cloud,
+	config: { hostId: "mac" }, configForHost: (hostId: string) => ({ hostId }),
 	refreshAll: fixtures.refreshAll, refreshHost: fixtures.refreshHost,
 	allSessions: fixtures.hostStates.flatMap((host) => host.sessions.map((session) => ({ ...session, hostId: host.hostId }))), allProjects: fixtures.projects,
 	hostStates: fixtures.hostStates, notificationsUnread: fixtures.notificationsUnread,
 	phoneNetwork: { connected: true, internet: true },
 }) }));
 vi.mock("./FreshnessLine", () => ({ FreshnessLine: "FreshnessLine" }));
+vi.mock("./orchestrator-strip", () => ({ OrchestratorStrip: "OrchestratorStrip" }));
+vi.mock("./stripOrder", () => ({ useStripOrderLoaded: () => fixtures.stripOrderLoaded }));
+vi.mock("./useOrchestratorLauncher", () => ({ useOrchestratorLauncher: () => ({ busyProjects: new Set(), openOrchestrator: vi.fn(), openSession: vi.fn() }) }));
 vi.mock("./useMachineFreshness", () => ({ useMachineFreshness: () => new Map() }));
-vi.mock("./useBoardFailure", () => ({ useBoardFailure: () => ({ icon: "wifi-off", title: "Can't connect", hint: "Try again" }) }));
+vi.mock("./useBoardFailure", () => ({ useBoardFailure: () => ({ icon: "wifi-off", title: "Can't connect", hint: "Try again" }), useBoardFailureKind: () => "unreachable" }));
 vi.mock("./UnpairedState", () => ({ UnpairedState: "UnpairedState" }));
 vi.mock("./ThemeProvider", () => ({
 	useTheme: () => fixtures.theme,
@@ -104,13 +121,19 @@ vi.mock("./ui", async () => {
 });
 vi.mock("./worker-board-list", async () => {
 	const React = await import("react");
-	return { WorkerBoardList: ({ ListHeaderComponent, ListEmptyComponent, ...props }: { ListHeaderComponent: React.ReactNode; ListEmptyComponent: React.ReactNode; sessions: unknown[] }) =>
-		React.createElement("WorkerBoardList", props, ListHeaderComponent, props.sessions.length === 0 ? ListEmptyComponent : null) };
+	return { WorkerBoardList: ({ ListHeaderComponent, ListEmptyComponent, ...props }: { ListHeaderComponent: React.ReactNode; ListEmptyComponent: React.ReactNode; sessions: unknown[]; listRef?: { current: unknown } }) => {
+		if (props.listRef) props.listRef.current = { scrollToOffset: fixtures.scrollToOffset };
+		return React.createElement("WorkerBoardList", props, ListHeaderComponent, props.sessions.length === 0 ? ListEmptyComponent : null);
+	} };
 });
 // The real one draws nothing on iOS; this stands in for Android's FAB on both.
 vi.mock("./workers-idle-state", () => ({ WorkersIdleState: "WorkersIdleState" }));
-vi.mock("./archive/useLatestArchivedAt", () => ({ useLatestArchivedAt: () => undefined }));
-vi.mock("./frost", () => ({ useTabBarFrost: () => ({ inset: 0, frost: null }) }));
+// Every archive page read goes through this; the screen itself must make none.
+vi.mock("./api", () => ({ getArchivedSessions: fixtures.getArchivedSessions }));
+vi.mock("./frost", () => ({
+	useTabBarFrost: () => ({ inset: 0, frost: null }),
+	Frost: "Frost", FROST_TAIL: 56, frostStops: () => [], pillFrostStops: () => [],
+}));
 // As the real hook places the title's accessory: back to the page on iOS,
 // pinned under the bar (inside the edge) on Android.
 vi.mock("./largeTitle", async () => {
@@ -126,6 +149,7 @@ vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
 import { startNewTask } from "./newTaskAction";
 import FleetScreen from "../app/(tabs)/(workers)/index";
 import { WorkerBoardList } from "./worker-board-list";
+import { SEARCH_KEYBOARD_RETRY_MS } from "./worker-search-bar";
 import { WorkerEnvironmentFilter } from "./worker-environment-filter";
 import { ALL_WORKER_ENVIRONMENTS } from "./worker-controls";
 
@@ -134,9 +158,9 @@ let renderer: ReactTestRenderer;
 function toolbar(placement: "left" | "right"): ReactTestInstance | undefined {
 	return renderer.root.findAllByType("StackToolbar" as never).find((node) => node.props.placement === placement);
 }
-/** The filter menu: leading on iOS, the first trailing item on Android. */
+/** The filter menu: it leads the bar on both platforms. */
 function filterMenu(): ReactTestInstance {
-	const bar = fixtures.platform === "ios" ? toolbar("left")! : toolbar("right")!;
+	const bar = toolbar("left")!;
 	// Depth first, so the root menu comes before the submenus inside it.
 	return bar.findAllByType("StackToolbarMenu" as never)[0];
 }
@@ -151,7 +175,18 @@ function chooseMachine(name: string) {
 	act(() => strip.props.onSelectEnvironment(id));
 }
 function choices(menu: ReactTestInstance): ReactTestInstance[] {
-	return menu.findAllByType("StackToolbarMenuAction" as never);
+	return menu.findAllByType("StackToolbarMenuAction" as never).filter((node) => node.props.children !== "Search");
+}
+/** The board's search field, there only while a search is open. */
+function searchField(): ReactTestInstance | undefined {
+	return renderer.root.findAllByType("TextInput" as never).find((node) => node.props.testID === "worker-search-field");
+}
+/** The open search's spacer laying out, as it does once it has its place in the list. */
+function layOutSearch() {
+	act(() => renderer.root.findByProps({ testID: "worker-search-spacer" }).props.onLayout());
+}
+function searchAction(): ReactTestInstance {
+	return filterMenu().findAllByType("StackToolbarMenuAction" as never).find((node) => node.props.children === "Search")!;
 }
 function choose(menu: ReactTestInstance, label: string) {
 	const action = choices(menu).find((node) => node.props.children === label);
@@ -179,10 +214,16 @@ function session(id: string): DashboardSession {
 		createdAt: "2026-10-09T00:00:00Z", lastActivityAt: "2026-10-09T00:00:00Z",
 	};
 }
+// A machine's connection as the store publishes it: the reach the screen reads,
+// with the `connection` and `loading` derived from it.
+const CONNECTED = { reach: { phase: "connected", attempting: false }, connection: "open", loading: false } as const;
+const CONNECTING = { reach: { phase: "connecting", attempting: true }, connection: "connecting", loading: true } as const;
+const OFFLINE = { reach: { phase: "offline", attempting: false }, connection: "closed", loading: false } as const;
+const RETRYING = { reach: { phase: "offline", attempting: true }, connection: "closed", loading: false } as const;
 function snapshot(patch: Partial<HostSnapshot>): HostSnapshot {
 	return {
 		hostId: "windows", name: "Windows", appearance: { symbol: "desktop" },
-		endpoints: [], config: null, connection: "closed", loading: false, error: "Host is unreachable", errorStatus: null,
+		endpoints: [], config: null, ...OFFLINE, error: "Host is unreachable", errorStatus: null,
 		projects: [], projectsKnown: false, sessions: [], orchestrators: [], orchestratorId: null,
 		stats: {}, notificationsUnread: 0, lastSyncAt: 0, ...patch,
 	};
@@ -193,22 +234,29 @@ function project(id: string, name: string, hostId: string, hostName: string): Ho
 
 beforeEach(() => {
 	fixtures.platform = "ios";
+	fixtures.focused = true;
+	fixtures.keyboardUp = false;
 	fixtures.configured = true;
 	fixtures.connection = "open";
+	fixtures.error = null;
 	fixtures.cloud = null;
+	fixtures.stripOrderLoaded = true;
 	fixtures.cloudSessionsLoaded = false;
 	fixtures.cloudSessionsError = null;
 	fixtures.notificationsUnread = 0;
 	fixtures.projects = [];
+	fixtures.sharedEntries = [];
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixtures.refreshAll.mockClear();
+	fixtures.scrollToOffset.mockClear();
 	fixtures.refreshHost.mockClear();
+	fixtures.getArchivedSessions.mockClear();
 	fixtures.select.mockClear();
 	fixtures.showMenu.mockClear();
 	fixtures.push.mockClear();
 	fixtures.navigate.mockClear();
 	fixtures.hostStates = [
-		snapshot({ hostId: "mac", name: "Mac", connection: "open", error: null, sessions: [session("worker-1")] }),
+		snapshot({ hostId: "mac", name: "Mac", ...CONNECTED, error: null, sessions: [session("worker-1")] }),
 		snapshot({}),
 	];
 });
@@ -259,6 +307,8 @@ describe("Workers header", () => {
 		fixtures.hostStates = [];
 		act(() => { renderer = create(<FleetScreen />); });
 		expect(renderer.root.findByType("UnpairedState" as never)).toBeTruthy();
+		// An account that only used Cloud is unpaired once its session expires: the banner still says so.
+		expect(renderer.root.findAllByType("AccountExpiredBanner" as never)).toHaveLength(1);
 		expect(headerButtons().map((button) => button.props.accessibilityLabel)).toEqual(["Settings"]);
 		expect(toolbar("left")).toBeUndefined();
 		expect(renderer.root.findAllByType("StackSearchBar" as never)).toHaveLength(0);
@@ -295,25 +345,145 @@ describe("Workers filter menu", () => {
 	});
 
 	// Android's top app bar has no leading actions, and badges a filtered board.
-	it("heads the Android bar's trailing actions and badges a project-filtered board", () => {
+	it("leads the Android bar, across from its actions, and badges a project-filtered board", () => {
 		fixtures.platform = "android";
 		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("web", "Web", "mac", "Mac")];
 		act(() => { renderer = create(<FleetScreen />); });
-		expect(toolbar("left")).toBeUndefined();
-		expect(toolbar("right")!.props.children[0].props.accessibilityLabel).toBe("Filter workers");
+		expect(filterMenu().props.accessibilityLabel).toBe("Filter workers");
+		expect(toolbar("right")!.findAllByType("StackToolbarMenu" as never)).toHaveLength(0);
 		expect(filterMenu().findAllByType("StackToolbarBadge" as never)).toHaveLength(0);
 		choose(filterMenu(), "AO");
 		expect(filterMenu().findAllByType("StackToolbarBadge" as never)).toHaveLength(1);
 		expect(filterMenu().props.accessibilityLabel).toBe("Filter workers, filtered to AO");
 	});
 
-	// Machines are filtered by the chips alone; with one project there is
-	// nothing left for the filter to narrow.
-	it("leaves the filter out with one project, however many machines", () => {
+	it("holds Search alone with one project, however many machines", () => {
 		fixtures.projects = [project("ao", "AO", "mac", "Mac")];
 		act(() => { renderer = create(<FleetScreen />); });
-		expect(renderer.root.findAllByType("StackToolbarMenu" as never)).toHaveLength(0);
+		expect(filterMenu().findAllByType("StackToolbarMenuAction" as never).map((node) => node.props.children)).toEqual(["Search"]);
+		expect(filterMenu().findAllByType("StackToolbarMenu" as never).filter((node) => node.props.title)).toHaveLength(0);
 		expect(renderer.root.findAllByType(WorkerEnvironmentFilter)).toHaveLength(1);
+	});
+
+	// Nothing of the search is on the board until Search is chosen: no header
+	// search bar on either platform, and Cancel takes the field and its query away.
+	it.each(["ios", "android"] as const)("shows the %s search field only once Search is chosen, and takes it away on Cancel", (platform) => {
+		fixtures.platform = platform;
+		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
+		const focus = vi.fn();
+		act(() => { renderer = create(<FleetScreen />, { createNodeMock: (element) => element.type === "TextInput" ? { focus } : null }); });
+		expect(renderer.root.findAllByType("StackSearchBar" as never)).toHaveLength(0);
+		expect(searchField()).toBeUndefined();
+		act(() => searchAction().props.onPress());
+		expect(searchField()!.props.autoFocus).toBe(platform === "ios");
+		// The field is pinned on the page, not in the list, so scrolling the
+		// results never takes it away; a spacer holds its place in the list.
+		const bar = renderer.root.findByProps({ testID: "worker-search" });
+		expect(Object.assign({}, ...[bar.props.style].flat(Infinity))).toMatchObject({ position: "absolute" });
+		expect(renderer.root.findByType(WorkerBoardList).findAllByProps({ testID: "worker-search" })).toHaveLength(0);
+		// Rows pass under the pinned field into a fade, not a hard edge.
+		expect(renderer.root.findAllByType("Frost" as never)).toHaveLength(1);
+		// The board scrolls to the field once it has its height, and only then.
+		expect(fixtures.scrollToOffset).not.toHaveBeenCalled();
+		layOutSearch();
+		layOutSearch();
+		expect(fixtures.scrollToOffset).toHaveBeenCalledTimes(1);
+		expect(fixtures.scrollToOffset).toHaveBeenCalledWith({ offset: 0, animated: true });
+		// Search again with the field open brings it back into view at once.
+		act(() => searchAction().props.onPress());
+		expect(fixtures.scrollToOffset).toHaveBeenCalledTimes(2);
+		if (platform === "ios") expect(focus).toHaveBeenCalledTimes(1);
+		act(() => searchField()!.props.onChangeText("fix"));
+		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("fix");
+		act(() => renderer.root.findByProps({ testID: "worker-search-cancel" }).props.onPress());
+		expect(searchField()).toBeUndefined();
+		expect(renderer.root.findAllByType("Frost" as never)).toHaveLength(0);
+		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
+		// Opened again, it starts empty.
+		act(() => searchAction().props.onPress());
+		expect(searchField()!.props.value).toBe("");
+	});
+
+	// The filter menu's popup drops a keyboard asked for before it has gone.
+	it("raises the Android keyboard once the menu has gone, and again only if it isn't up", () => {
+		vi.useFakeTimers();
+		try {
+			fixtures.platform = "android";
+			fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
+			const focus = vi.fn();
+			const blur = vi.fn();
+			act(() => { renderer = create(<FleetScreen />, { createNodeMock: (element) => element.type === "TextInput" ? { focus, blur } : null }); });
+			act(() => searchAction().props.onPress());
+			expect(focus).not.toHaveBeenCalled();
+			act(() => { vi.advanceTimersByTime(SEARCH_KEYBOARD_RETRY_MS[0]); });
+			expect(blur).toHaveBeenCalledTimes(1);
+			expect(focus).toHaveBeenCalledTimes(1);
+			act(() => { vi.advanceTimersByTime(SEARCH_KEYBOARD_RETRY_MS[1]); });
+			expect(focus).toHaveBeenCalledTimes(2);
+			// Chosen again with the field open and the keys already up, nothing more is asked.
+			act(() => searchAction().props.onPress());
+			fixtures.keyboardUp = true;
+			act(() => { vi.advanceTimersByTime(SEARCH_KEYBOARD_RETRY_MS[1]); });
+			expect(focus).toHaveBeenCalledTimes(2);
+			// Cancelled before the menu has gone, nothing is asked for.
+			fixtures.keyboardUp = false;
+			act(() => searchAction().props.onPress());
+			act(() => renderer.root.findByProps({ testID: "worker-search-cancel" }).props.onPress());
+			act(() => { vi.advanceTimersByTime(SEARCH_KEYBOARD_RETRY_MS[1]); });
+			expect(focus).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("closes the Android search on Back", () => {
+		fixtures.platform = "android";
+		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(fixtures.back.size).toBe(0);
+		act(() => searchAction().props.onPress());
+		act(() => searchField()!.props.onChangeText("fix"));
+		let handled = false;
+		act(() => { handled = [...fixtures.back].some((handler) => handler()); });
+		expect(handled).toBe(true);
+		expect(searchField()).toBeUndefined();
+		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
+		expect(fixtures.back.size).toBe(0);
+	});
+
+	// A worker opened from the results keeps Back for itself, and the board it
+	// returns to still shows the query it is filtered by.
+	it("leaves Back to a screen pushed over an open Android search", () => {
+		fixtures.platform = "android";
+		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
+		act(() => { renderer = create(<FleetScreen />); });
+		act(() => searchAction().props.onPress());
+		act(() => searchField()!.props.onChangeText("pitstop"));
+		fixtures.focused = false;
+		act(() => { renderer.update(<FleetScreen />); });
+		expect(fixtures.back.size).toBe(0);
+		fixtures.focused = true;
+		act(() => { renderer.update(<FleetScreen />); });
+		expect(fixtures.back.size).toBe(1);
+		expect(searchField()!.props.value).toBe("pitstop");
+		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("pitstop");
+	});
+
+	it("ends the search when the board is unpaired", () => {
+		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
+		act(() => { renderer = create(<FleetScreen />); });
+		act(() => searchAction().props.onPress());
+		act(() => searchField()!.props.onChangeText("fix"));
+		const { configured, hostStates } = fixtures;
+		fixtures.configured = false;
+		fixtures.hostStates = [];
+		act(() => { renderer.update(<FleetScreen />); });
+		expect(searchField()).toBeUndefined();
+		fixtures.configured = configured;
+		fixtures.hostStates = hostStates;
+		act(() => { renderer.update(<FleetScreen />); });
+		expect(searchField()).toBeUndefined();
+		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
 	});
 
 	// A project filter can put every row on one machine while All machines stays
@@ -350,8 +520,8 @@ describe("Workers filter menu", () => {
 			act(() => { renderer = create(<FleetScreen />); });
 			expect(pinned()).toHaveLength(1);
 			expect(inList()).toHaveLength(0);
-			// A solid bar: the frost's tail lay over the chips and dimmed them at rest.
-			expect(renderer.root.findByType("LargeTitleEdge" as never).props.backdrop).toBe("solid");
+			// The default (lifted) frost: its tail comes up only once the list moves.
+			expect(renderer.root.findByType("LargeTitleEdge" as never).props.backdrop).toBeUndefined();
 			act(() => renderer.unmount());
 		}
 		act(() => { renderer = create(<FleetScreen />); });
@@ -360,7 +530,7 @@ describe("Workers filter menu", () => {
 	// An empty board explains itself, but a project or idle empty state would not
 	// say the phone is offline: the line stays, limited to that (no machine).
 	it("keeps only the phone-offline line on an empty board", () => {
-		fixtures.hostStates = [snapshot({ hostId: "mac", name: "Mac", connection: "open" })];
+		fixtures.hostStates = [snapshot({ hostId: "mac", name: "Mac", ...CONNECTED })];
 		act(() => { renderer = create(<FleetScreen />); });
 		const line = () => renderer.root.findAllByType("FreshnessLine" as never);
 		expect(line()[0].props.hostId).toBe("mac");
@@ -418,7 +588,7 @@ describe("Workers spawn action", () => {
 	// opens on Orchestrator Cloud rather than on a machine it cannot reach.
 	it("starts on Orchestrator Cloud when no machine is connected and Cloud is signed in", () => {
 		fixtures.connection = "closed";
-		for (const host of fixtures.hostStates) Object.assign(host, { connection: "closed", loading: false, error: "Host is unreachable" });
+		for (const host of fixtures.hostStates) Object.assign(host, { ...OFFLINE, error: "Host is unreachable" });
 		act(() => { renderer = create(<FleetScreen />); });
 		act(() => startNewTask(() => fixtures.push("/spawn")));
 		expect(fixtures.push).toHaveBeenLastCalledWith({ pathname: "/spawn", params: { hostId: "mac" } });
@@ -428,6 +598,54 @@ describe("Workers spawn action", () => {
 		act(() => { renderer = create(<FleetScreen />); });
 		act(() => startNewTask(() => fixtures.push("/spawn")));
 		expect(fixtures.push).toHaveBeenLastCalledWith({ pathname: "/spawn", params: { hostId: "orchestrator-cloud" } });
+	});
+
+	it("narrows the orchestrator strip to the filtered project", () => {
+		fixtures.hostStates = [
+			snapshot({ hostId: "mac", name: "Mac", ...CONNECTED, error: null, projects: [{ id: "ao", name: "AO" }, { id: "web", name: "Web" }] as never }),
+			snapshot({ hostId: "windows", name: "Windows", ...CONNECTED, error: null, projects: [{ id: "game", name: "Game" }] as never }),
+		];
+		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("web", "Web", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
+		act(() => { renderer = create(<FleetScreen />); });
+		const strip = () => renderer.root.findByType("OrchestratorStrip" as never).props as { rows: { project: { id: string } }[]; selectedProjectKey?: string };
+		expect(strip().rows.map((row) => row.project.id).sort()).toEqual(["ao", "game", "web"]);
+		choose(filterMenu(), "Game · Windows");
+		expect(strip().rows.map((row) => row.project.id)).toEqual(["game"]);
+		expect(strip().selectedProjectKey).toBe(hostedProjectKey({ id: "game", hostId: "windows" }));
+		choose(filterMenu(), "All projects");
+		expect(strip().rows).toHaveLength(3);
+	});
+
+	it("redraws the strip when only an orchestrator's name or look changes", () => {
+		const identity = { name: "Release Captain", nameSet: true, color: "teal.trumpeter", setUp: true, chatUnsupported: false };
+		const look = () => (renderer.root.findByType("OrchestratorStrip" as never).props as { rows: { project: { identity?: { color: string } } }[] }).rows[0].project.identity?.color;
+		const show = (value?: typeof identity) => {
+			fixtures.hostStates = [snapshot({ hostId: "mac", name: "Mac", ...CONNECTED, error: null, projects: [{ id: "ao", name: "AO", ...(value ? { identity: value } : {}) }] as never })];
+		};
+		show();
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(look()).toBeUndefined();
+		show(identity);
+		act(() => renderer.update(<FleetScreen />));
+		expect(look()).toBe("teal.trumpeter");
+		show({ ...identity, color: "blue" });
+		act(() => renderer.update(<FleetScreen />));
+		expect(look()).toBe("blue");
+	});
+
+	it("shows the strip for a Cloud user's one project, keeping the title until it can draw", () => {
+		fixtures.configured = false;
+		fixtures.hostStates = [];
+		fixtures.projects = [];
+		fixtures.cloud = { hostId: "orchestrator-cloud", name: "Cloud", appearance: { symbol: "cloud" }, connection: "open", projects: [{ id: "site", name: "Site" }] as never, sessions: [], orchestrators: [] };
+		fixtures.stripOrderLoaded = false;
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(fixtures.navigation.setOptions).toHaveBeenLastCalledWith(expect.objectContaining({ headerLargeTitleEnabled: true }));
+		fixtures.stripOrderLoaded = true;
+		act(() => renderer.update(<FleetScreen />));
+		const strip = renderer.root.findByType("OrchestratorStrip" as never).props as { rows: { project: { id: string; hostId: string } }[] };
+		expect(strip.rows.map((row) => [row.project.hostId, row.project.id])).toEqual([["orchestrator-cloud", "site"]]);
+		expect(fixtures.navigation.setOptions).toHaveBeenLastCalledWith(expect.objectContaining({ headerLargeTitleEnabled: false }));
 	});
 
 	it("carries the project filter into the spawn sheet", () => {
@@ -451,6 +669,23 @@ describe("Workers filtered to Cloud", () => {
 		chooseMachine("Cloud");
 		expect(renderer.root.findAllByType("ActivityIndicator" as never)).toHaveLength(1);
 		expect(renderer.root.findAllByType("EmptyState" as never)).toHaveLength(0);
+	});
+
+	// A session someone shared with this person is one of its Cloud workers here,
+	// as the desktop lists it with the person's own.
+	it("lists sessions shared with the person under All machines and Cloud, not under a machine", () => {
+		signIn();
+		fixtures.cloudSessionsLoaded = true;
+		const shared = { ...session("w-shared"), projectId: "p2", hostId: "orchestrator-cloud", cloudShare: { orgId: "o2", role: "viewer" } };
+		fixtures.sharedEntries = [{ row: { project: { id: "p2", hostId: "orchestrator-cloud", name: "billing-service" } }, sessions: [shared] }];
+		act(() => { renderer = create(<FleetScreen />); });
+		const ids = () => renderer.root.findByType(WorkerBoardList).props.sessions.map((row: DashboardSession) => row.id);
+		expect(ids()).toEqual(["worker-1", "w-shared"]);
+		expect(renderer.root.findByType(WorkerBoardList).props.extraProjects).toEqual([{ id: "p2", hostId: "orchestrator-cloud", name: "billing-service" }]);
+		chooseMachine("Cloud");
+		expect(ids()).toEqual(["w-shared"]);
+		chooseMachine("Mac");
+		expect(ids()).toEqual(["worker-1"]);
 	});
 
 	it("offers Retry when Cloud's first list failed", () => {
@@ -490,7 +725,7 @@ describe("Workers machine label", () => {
 	// No heading names the machine: one paired, or one chosen in the filter,
 	// and the rows leave its name off, since it would be the same on every row.
 	it("names no machine over the rows, which leave it off when all share one", () => {
-		fixtures.hostStates[1] = snapshot({ connection: "open", error: null, sessions: [session("worker-2")] });
+		fixtures.hostStates[1] = snapshot({ ...CONNECTED, error: null, sessions: [session("worker-2")] });
 		act(() => { renderer = create(<FleetScreen />); });
 		expect(renderer.root.findAllByProps({ testID: "worker-machine-heading" })).toHaveLength(0);
 		expect(renderer.root.findByType(WorkerBoardList).props.showMachine).toBe(true);
@@ -502,6 +737,98 @@ describe("Workers machine label", () => {
 		act(() => { renderer = create(<FleetScreen />); });
 		expect(renderer.root.findAllByProps({ testID: "worker-machine-heading" })).toHaveLength(0);
 		expect(renderer.root.findByType(WorkerBoardList).props.showMachine).toBe(false);
+	});
+});
+
+// Every machine down, nothing saved: the board used to spin whenever any one
+// of them was being retried, which an offline machine is for 15-35 s of every
+// ~50 s, so the spinner and "No machines connected" took turns forever.
+describe("Workers board with every machine offline", () => {
+	beforeEach(() => {
+		fixtures.connection = "closed";
+		fixtures.hostStates = [
+			snapshot({ hostId: "mac", name: "Mac", ...OFFLINE }),
+			snapshot({ hostId: "windows", name: "Windows", ...OFFLINE }),
+		];
+	});
+	const spinners = () => renderer.root.findAllByType("ActivityIndicator" as never).length;
+
+	it("says no machines are connected while one of them is being retried", () => {
+		Object.assign(fixtures.hostStates[1], RETRYING);
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(spinners()).toBe(0);
+		expect(renderer.root.findByType("EmptyState" as never).props.title).toBe("No machines connected");
+		// Every later retry, of either machine: the board stays put.
+		Object.assign(fixtures.hostStates[0], RETRYING);
+		Object.assign(fixtures.hostStates[1], OFFLINE);
+		act(() => renderer.update(<FleetScreen />));
+		expect(spinners()).toBe(0);
+		expect(renderer.root.findByType("EmptyState" as never).props.title).toBe("No machines connected");
+	});
+
+	it("still waits for a machine that has not been reached yet", () => {
+		Object.assign(fixtures.hostStates[1], CONNECTING);
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(spinners()).toBe(1);
+	});
+
+	// Back from the background, a connected machine's route is checked again
+	// before a credential goes to it. That is not the machine connecting again.
+	it("keeps a connected machine's board while its route is checked again", () => {
+		Object.assign(fixtures.hostStates[1], { ...CONNECTED, connection: "connecting", reach: { phase: "connected", attempting: true }, error: null });
+		selectWindows();
+		expect(renderer.root.findAllByProps({ testID: "worker-machine-status" })).toHaveLength(0);
+		expect(emptyState().props.title).toBe("No workers on Windows");
+	});
+});
+
+// One machine paired and it isn't answering at launch: the store has no error
+// of its own yet, and the board used to say the machine was merely idle.
+describe("Workers board with its only machine offline", () => {
+	beforeEach(() => {
+		fixtures.connection = "closed";
+		fixtures.hostStates = [snapshot({ hostId: "mac", name: "Mac", ...OFFLINE })];
+	});
+
+	it("says it can't reach the machine and offers Retry, with no machine to switch to", async () => {
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(emptyState().props.title).toBe("Can't reach Mac");
+		expect(renderer.root.findAllByType("WorkersIdleState" as never)).toHaveLength(0);
+		expect(renderer.root.findAllByType("EnvironmentPicker" as never)).toHaveLength(0);
+		const retry = renderer.root.findAllByType("Button" as never).find((node) => node.props.title === "Retry")!;
+		await act(async () => retry.props.onPress());
+		expect(fixtures.refreshAll).toHaveBeenCalledTimes(1);
+	});
+	it("keeps Scan beside Retry when the machine turned the phone away", () => {
+		fixtures.error = "Unauthorized";
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(renderer.root.findAllByType("Button" as never).map((node) => node.props.title)).toEqual(["Retry", "Scan"]);
+	});
+	it("leaves Cloud's board alone when signed in", () => {
+		fixtures.cloud = { hostId: "cloud", name: "Orchestrator Cloud", appearance: { symbol: "cloud" }, connection: "open", projects: [], sessions: [], orchestrators: [] };
+		fixtures.cloudSessionsLoaded = true;
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(renderer.root.findAllByProps({ testID: "worker-machine-status" })).toHaveLength(0);
+	});
+});
+
+describe("Workers filtered to nothing", () => {
+	it("shows every machine again from an empty machine's board", () => {
+		Object.assign(fixtures.hostStates[1], { ...CONNECTED, error: null });
+		selectWindows();
+		const showAll = renderer.root.findByType("EmptyState" as never).findByType("Button" as never);
+		expect(showAll.props.title).toBe("Show all machines");
+		act(() => showAll.props.onPress());
+		expect(selectedEnvironment()).toBe("All machines");
+	});
+	it("shows every project again from an empty project's board", () => {
+		fixtures.projects = [project("project-1", "Web", "mac", "Mac"), project("project-2", "Docs", "mac", "Mac")];
+		act(() => { renderer = create(<FleetScreen />); });
+		choose(filterMenu(), "Docs");
+		const empty = renderer.root.findByType("EmptyState" as never);
+		expect(empty.props.title).toBe("No workers in Docs");
+		act(() => empty.findByType("Button" as never).props.onPress());
+		expect(renderer.root.findAllByType("EmptyState" as never)).toHaveLength(0);
 	});
 });
 
@@ -518,19 +845,19 @@ describe("Workers selected-machine reachability", () => {
 		expect(emptyState().props.message).toContain("workers");
 	});
 	it("shows connecting instead of an empty board during the selected machine's initial connection", () => {
-		Object.assign(fixtures.hostStates[1], { connection: "connecting", loading: true, error: null });
+		Object.assign(fixtures.hostStates[1], { ...CONNECTING, error: null });
 		selectWindows();
 		expect(emptyState().props.title).toBe("Connecting to Windows");
 	});
 	it("updates the selected-machine message as connection attempts finish", () => {
 		fixtures.hostStates[0].sessions = [];
-		Object.assign(fixtures.hostStates[1], { connection: "connecting", loading: true, error: null });
+		Object.assign(fixtures.hostStates[1], { ...CONNECTING, error: null });
 		selectWindows();
 		expect(emptyState().props.title).toBe("Connecting to Windows");
-		Object.assign(fixtures.hostStates[1], { connection: "closed", loading: false, error: "Host is unreachable" });
+		Object.assign(fixtures.hostStates[1], { ...OFFLINE, error: "Host is unreachable" });
 		act(() => renderer.update(<FleetScreen />));
 		expect(emptyState().props.title).toBe("Can't reach Windows");
-		Object.assign(fixtures.hostStates[1], { connection: "open", error: null });
+		Object.assign(fixtures.hostStates[1], { ...CONNECTED, error: null });
 		act(() => renderer.update(<FleetScreen />));
 		expect(emptyState().props.title).toBe("No workers on Windows");
 	});
@@ -595,7 +922,7 @@ describe("Workers selected-machine reachability", () => {
 		expect(selectedEnvironment()).toBe("Mac");
 	});
 	it("keeps the small connecting indicator beside its status and away from the picker", () => {
-		Object.assign(fixtures.hostStates[1], { connection: "connecting", loading: true, error: null, appearance: { symbol: "laptop" } });
+		Object.assign(fixtures.hostStates[1], { ...CONNECTING, error: null, appearance: { symbol: "laptop" } });
 		selectWindows();
 		const status = renderer.root.findByProps({ testID: "worker-machine-status" });
 		expect(status.findByType("ActivityIndicator" as never).props.size).toBe("small");
@@ -607,7 +934,7 @@ describe("Workers selected-machine reachability", () => {
 	// One unanswered poll on the selected machine is a blip, not a machine that is down.
 	it("says reconnecting, not can't reach, after a single unanswered poll", async () => {
 		const { EMPTY_LINK_TRACKER, recordPoll } = await import("./linkHealth");
-		Object.assign(fixtures.hostStates[1], { connection: "closed", loading: false, linkTracker: recordPoll(EMPTY_LINK_TRACKER, "no-answer", Date.now()) });
+		Object.assign(fixtures.hostStates[1], { ...OFFLINE, linkTracker: recordPoll(EMPTY_LINK_TRACKER, "no-answer", Date.now()) });
 		selectWindows();
 		const status = renderer.root.findByProps({ testID: "worker-machine-status" });
 		expect(status.findByType("Text" as never).props.children).toBe("Reconnecting…");
@@ -615,7 +942,7 @@ describe("Workers selected-machine reachability", () => {
 		expect(renderer.root.findByProps({ testID: "worker-machine-hint" }).props.children).toMatch(/^Still trying to reach/);
 	});
 	it("uses the no-workers state only once the selected machine is connected", () => {
-		Object.assign(fixtures.hostStates[1], { connection: "open", error: null });
+		Object.assign(fixtures.hostStates[1], { ...CONNECTED, error: null });
 		selectWindows();
 		expect(emptyState().props.title).toBe("No workers on Windows");
 	});
@@ -624,5 +951,30 @@ describe("Workers selected-machine reachability", () => {
 		selectWindows();
 		expect(renderer.root.findByType("WorkerBoardList" as never).props.sessions).toHaveLength(1);
 		expect(renderer.root.findAllByType("EmptyState" as never)).toHaveLength(0);
+	});
+});
+
+describe("Workers idle line", () => {
+	const idleLine = () => renderer.root.findByType(WorkerBoardList).props.ListEmptyComponent.props;
+
+	// A machine that pages its archive sends only counts with the poll. Nothing is
+	// read from an archive until Archive is opened, an idle board included, so the
+	// line names no finish time for it rather than reading pages to find one.
+	it("reads nothing from a paged archive while the board is idle", async () => {
+		fixtures.hostStates = [snapshot({ hostId: "mac", name: "Mac", ...CONNECTED, error: null, archive: { total: 3, byProject: { "project-1": 3 } } })];
+		act(() => { renderer = create(<FleetScreen />); });
+		await act(async () => { await Promise.resolve(); });
+		expect(renderer.root.findAllByType("WorkersIdleState" as never)).toHaveLength(1);
+		expect(idleLine().lastFinishedAt).toBeUndefined();
+		expect(fixtures.getArchivedSessions).not.toHaveBeenCalled();
+	});
+
+	// An older machine sends its archived workers with the poll: those say when.
+	it("names the newest finish a machine sent with its poll", () => {
+		const done = { ...session("done"), status: "terminated", isTerminated: true, lastEventAt: "2026-10-30T15:00:00Z" } as DashboardSession;
+		fixtures.hostStates = [snapshot({ hostId: "mac", name: "Mac", ...CONNECTED, error: null, sessions: [done] })];
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(idleLine().lastFinishedAt).toBe("2026-10-30T15:00:00Z");
+		expect(fixtures.getArchivedSessions).not.toHaveBeenCalled();
 	});
 });

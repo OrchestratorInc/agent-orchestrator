@@ -10,7 +10,7 @@ import type { CloudCpProxyRequestInit, CloudCpStreamEvent } from "../../../main/
 import { aoBridge } from "../bridge";
 import { CloudCpAuthError, CloudCpError } from "./errors";
 import { createSseFrameParser, type CloudCpSseFrame } from "./sse";
-import type { CloudCpClientEvent, CloudCpNotificationEvent, CloudCpSessionLive } from "./types";
+import type { CloudCpClientEvent, CloudCpNotificationEvent, CloudCpSessionLive, CloudCpSideChatEvent } from "./types";
 
 /** The slice of the preload cloudCp bridge this adapter needs. */
 export interface CloudCpStreamBridge {
@@ -49,6 +49,8 @@ export interface SubscribeSessionEventsBridgedOptions {
 	onLive?: (live: CloudCpSessionLive) => void;
 	/** Invoked once the stream is open (the control plane accepted it), before any frame. */
 	onOpen?: () => void;
+	/** Invoked for every chunk the stream receives, keepalives included. */
+	onActivity?: () => void;
 	/** Invoked on setup or mid-stream failure. Aborts via `signal` are silent. */
 	onError?: (error: CloudCpError) => void;
 	/** Aborting closes the stream and resolves the subscription promise. */
@@ -88,7 +90,7 @@ function errorFromOpenFailure(error: unknown): CloudCpError {
  * callers cannot leak unhandled rejections.
  */
 export async function subscribeSessionEventsBridged(options: SubscribeSessionEventsBridgedOptions): Promise<void> {
-	const { baseUrl, orgId, sessionId, after, live, types, onEvent, onLive, onOpen, onError, signal } = options;
+	const { baseUrl, orgId, sessionId, after, live, types, onEvent, onLive, onOpen, onActivity, onError, signal } = options;
 	const bridge = options.bridge ?? aoBridge.cloudCp;
 	if (isAborted(signal)) return;
 
@@ -137,6 +139,7 @@ export async function subscribeSessionEventsBridged(options: SubscribeSessionEve
 		unsubscribe = bridge.onStreamEvent(streamId, (event) => {
 			if (settled) return;
 			if (event.type === "chunk") {
+				onActivity?.();
 				for (const frame of parser.push(event.data)) deliver(frame);
 				return;
 			}
@@ -196,14 +199,51 @@ export async function subscribeSessionEventsBridged(options: SubscribeSessionEve
 /** The org-level durable notification stream, kept on the Electron proxy so
  * renderer code never sees the cloud bearer credential. */
 export async function subscribeNotificationEventsBridged(options: SubscribeNotificationEventsBridgedOptions): Promise<void> {
-	const { baseUrl, orgId, after, onEvent, onError, signal } = options;
+	const { orgId, ...stream } = options;
+	await subscribeEventStream(`/api/cloud/v1/orgs/${encodeURIComponent(orgId)}/notification-events`, stream);
+}
+
+export type SubscribeMyNotificationEventsBridgedOptions = Omit<SubscribeNotificationEventsBridgedOptions, "orgId">;
+
+/**
+ * The caller's notification events from every organization (a mentioned
+ * guest's in other workspaces included), as the org stream delivers one
+ * organization's. A control plane without the route answers 404, 405 or 501
+ * through onError.
+ */
+export async function subscribeMyNotificationEventsBridged(options: SubscribeMyNotificationEventsBridgedOptions): Promise<void> {
+	await subscribeEventStream("/api/cloud/v1/me/notification-events", options);
+}
+
+export interface SubscribeSideChatEventsBridgedOptions extends Omit<SubscribeMyNotificationEventsBridgedOptions, "onEvent"> {
+	orgId: string;
+	sessionId: string;
+	sideChatId: string;
+	onEvent: (event: CloudCpSideChatEvent) => void;
+	/** The control plane accepted the stream. One too old to stream answers its JSON page, then ends without an event. */
+	onOpen?: () => void;
+}
+
+/** One side chat's events after a sequence, then live. */
+export async function subscribeSideChatEventsBridged({ orgId, sessionId, sideChatId, ...stream }: SubscribeSideChatEventsBridgedOptions): Promise<void> {
+	await subscribeEventStream(
+		`/api/cloud/v1/orgs/${encodeURIComponent(orgId)}/sessions/${encodeURIComponent(sessionId)}/side-chats/${encodeURIComponent(sideChatId)}/events`, stream);
+}
+
+interface EventStreamOptions<T> extends Omit<SubscribeMyNotificationEventsBridgedOptions, "onEvent"> {
+	onEvent: (event: T) => void;
+	onOpen?: () => void;
+}
+
+async function subscribeEventStream<T>(basePath: string, options: EventStreamOptions<T>): Promise<void> {
+	const { baseUrl, after, onEvent, onOpen, onError, signal } = options;
 	const bridge = options.bridge ?? aoBridge.cloudCp;
 	if (isAborted(signal)) return;
 	const fail = (error: CloudCpError): void => { if (!isAborted(signal)) onError?.(error); };
 	const query = after === undefined ? "" : `?after=${encodeURIComponent(String(after))}`;
 	let streamId: string;
 	try {
-		({ streamId } = await bridge.openStream({ baseUrl: baseUrl.replace(/\/+$/, ""), path: `/api/cloud/v1/orgs/${encodeURIComponent(orgId)}/notification-events${query}`, method: "GET", headers: { Accept: "text/event-stream" } }));
+		({ streamId } = await bridge.openStream({ baseUrl: baseUrl.replace(/\/+$/, ""), path: `${basePath}${query}`, method: "GET", headers: { Accept: "text/event-stream" } }));
 	} catch (error) { fail(errorFromOpenFailure(error)); return; }
 	if (isAborted(signal)) { bridge.closeStream(streamId); return; }
 	const parser = createSseFrameParser();
@@ -213,7 +253,9 @@ export async function subscribeNotificationEventsBridged(options: SubscribeNotif
 		const finish = () => { if (settled) return; settled = true; unsubscribe(); signal?.removeEventListener("abort", abort); resolve(); };
 		const abort = () => { bridge.closeStream(streamId); finish(); };
 		function deliver(data: string): void {
-			try { onEvent(JSON.parse(data) as CloudCpNotificationEvent); } catch { fail(new CloudCpError("The notification stream sent a frame with malformed JSON.", { status: 200 })); }
+			// An event earlier in the same chunk may have aborted the subscription: nothing after it goes out.
+			if (settled) return;
+			try { onEvent(JSON.parse(data) as T); } catch { fail(new CloudCpError("The event stream sent a frame with malformed JSON.", { status: 200 })); }
 		}
 		unsubscribe = bridge.onStreamEvent(streamId, (event) => {
 			if (settled) return;
@@ -221,6 +263,7 @@ export async function subscribeNotificationEventsBridged(options: SubscribeNotif
 			if (event.type === "end") { for (const frame of parser.flush()) deliver(frame.data); finish(); return; }
 			fail(new CloudCpError(event.message, { status: 0 })); finish();
 		});
+		onOpen?.();
 		if (signal !== undefined) signal.addEventListener("abort", abort, { once: true });
 	});
 }

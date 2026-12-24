@@ -5,7 +5,6 @@ import {
 	boardKanbanColumnOrder,
 	getAgentActivityView as getPortableAgentActivityView,
 	getAttentionZoneView as getPortableAttentionZoneView,
-	getAttentionZoneViewForZone as getPortableAttentionZoneViewForZone,
 	getKanbanColumnView as getPortableKanbanColumnView,
 	getSessionStatusView as getPortableSessionStatusView,
 	getSessionTimelinePillView as getPortableSessionTimelinePillView,
@@ -48,13 +47,6 @@ export function getAttentionZoneView(
 	t: TFunction = appI18n.t,
 ): AttentionZoneView {
 	return getPortableAttentionZoneView(status, translator(t));
-}
-
-export function getAttentionZoneViewForZone(
-	zone: AttentionZone,
-	t: TFunction = appI18n.t,
-): AttentionZoneView {
-	return getPortableAttentionZoneViewForZone(zone, translator(t));
 }
 
 export type SessionStatusDotView = {
@@ -177,15 +169,24 @@ export function isSessionRowWorking(session: {
 	return session.provisionState === "provisioning" || isAgentActivityWorking(session.activity);
 }
 
+export type SessionRowIndicator = "working" | "fixing_ci" | SessionRowMarker;
+
+export function isSessionRowWorkingIndicator(indicator: SessionRowIndicator | null): indicator is "working" | "fixing_ci" {
+	return indicator === "working" || indicator === "fixing_ci";
+}
+
 /**
- * The icon that leads a sidebar row: the working spinner while the agent works,
- * then what the user has to act on (input, CI, review), then the PR state.
- * Null leaves the quiet dot.
+ * The icon that leads a sidebar row: the working spinner while the agent works
+ * (tinted validating-pink while fixing CI failures), then what the user has to
+ * act on (input, CI, review), then the PR state. Null leaves the quiet dot.
  */
 export function getSessionRowIndicator(
 	session: Parameters<typeof getSessionRowMarker>[0] & Parameters<typeof isSessionRowWorking>[0],
-): "working" | SessionRowMarker | null {
-	return isSessionRowWorking(session) ? "working" : getSessionRowMarker(session);
+): SessionRowIndicator | null {
+	if (isSessionRowWorking(session)) {
+		return session.displayStatus === "Fixing CI failures" ? "fixing_ci" : "working";
+	}
+	return getSessionRowMarker(session);
 }
 
 // The agent has stopped and is waiting on the user (a question or a decision).
@@ -235,25 +236,6 @@ export function getSessionTimelinePillView(
 ): SessionTimelinePillView {
 	return getPortableSessionTimelinePillView(status, translator(t));
 }
-
-/** Live labels for the current locale (getters re-resolve on each access). */
-export const attentionZoneLabel: Record<AttentionZone, string> = {
-	get merge() {
-		return getAttentionZoneViewForZone("merge").label;
-	},
-	get action() {
-		return getAttentionZoneViewForZone("action").label;
-	},
-	get pending() {
-		return getAttentionZoneViewForZone("pending").label;
-	},
-	get working() {
-		return getAttentionZoneViewForZone("working").label;
-	},
-	get done() {
-		return getAttentionZoneViewForZone("done").label;
-	},
-};
 
 export {
 	attentionZone,

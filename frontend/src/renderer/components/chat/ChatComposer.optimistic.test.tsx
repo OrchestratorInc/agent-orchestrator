@@ -61,7 +61,7 @@ describe("optimistic message delivery", () => {
 		});
 		try {
 			await typeInLexicalEditor(field, "unsaved next draft");
-			expect(screen.getByRole("alert")).toHaveTextContent("couldn’t be saved");
+			await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("couldn’t be saved"));
 
 			await act(async () => pending.resolve());
 
@@ -115,6 +115,30 @@ describe("optimistic message delivery", () => {
 			},
 		});
 	}
+
+	it("puts a failed long paste back in the box when a same-named file beside it was cancelled during a restore", async () => {
+		const sessionId = "optimistic-restore-paste-same-name";
+		const pending = pendingSend();
+		const fail: ((error: Error) => void)[] = [];
+		const stage = vi.fn(() => new Promise<string[]>((_, reject) => { fail.push(reject); }));
+		render(
+			<TooltipProvider>
+				<ChatComposer draftSessionId={sessionId} onSend={pending.onSend} onStageAttachments={stage} restoring />
+			</TooltipProvider>,
+		);
+		const field = await startSend(pending.onSend, "first message");
+		const log = `notes\n${"line\n".repeat(1000)}`;
+		fireEvent.paste(field, { clipboardData: { files: [], items: [], getData: (type: string) => (type === "text/plain" ? log : ""), setData: () => undefined } });
+		await screen.findByLabelText("Attaching notes.txt");
+		fireEvent.paste(field, { clipboardData: { files: [new File(["x"], "notes.txt", { type: "text/plain" })], items: [], getData: () => "", setData: () => undefined } });
+		await waitFor(() => expect(screen.getAllByLabelText("Attaching notes.txt")).toHaveLength(2));
+
+		await userEvent.click(screen.getAllByRole("button", { name: "Cancel attaching notes.txt" })[1]!);
+		await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+		await act(async () => fail[0]!(new Error("disk full")));
+
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.text).toBe(log));
+	});
 
 	it("takes files for the next message during a restore and keeps them when the first message lands", async () => {
 		const sessionId = "optimistic-restore-next-files";
@@ -277,7 +301,7 @@ describe("optimistic message delivery", () => {
 		});
 		try {
 			await typeInLexicalEditor(field, "next draft during read failure");
-			expect(screen.getByRole("alert")).toHaveTextContent("couldn’t be saved");
+			await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("couldn’t be saved"));
 		} finally {
 			getItem.mockRestore();
 		}
@@ -304,7 +328,7 @@ describe("optimistic message delivery", () => {
 		await waitFor(() => expect(field).toHaveAttribute("contenteditable", "true"));
 		await typeInLexicalEditor(field, "saved next draft");
 		expect(field).toHaveTextContent("saved next draft");
-		expect(readChatSessionDraft(sessionId).composer.text).toBe("saved next draft");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.text).toBe("saved next draft"));
 		const read = window.localStorage.getItem.bind(window.localStorage);
 		const getItem = vi.spyOn(window.localStorage, "getItem").mockImplementation((key) => {
 			if (key === draftKey) throw new DOMException("temporarily unreadable", "SecurityError");
@@ -340,6 +364,8 @@ describe("optimistic message delivery", () => {
 		);
 		const field = await startSend(pending.onSend, "original request");
 		await typeInLexicalEditor(field, "/");
+		// Into Skills first: a bare slash opens on the tree's top level.
+		if (menuState === "selected") fireEvent.keyDown(field, { key: "ArrowRight" });
 		fireEvent.keyDown(field, { key: menuState === "selected" ? "ArrowDown" : "Escape" });
 		if (menuState === "selected") {
 			expect(screen.getByRole("option", { name: /^Beta/ })).toHaveAttribute("aria-selected", "true");
@@ -400,7 +426,7 @@ describe("optimistic message delivery", () => {
 		await act(async () => { editor.dispatchCommand(REDO_COMMAND, undefined); });
 
 		expect(field).toHaveTextContent("draft B");
-		expect(readChatSessionDraft(sessionId).composer.text).toBe("draft B");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.text).toBe("draft B"));
 		expect(pending.onSend).toHaveBeenCalledOnce();
 	});
 

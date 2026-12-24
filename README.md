@@ -65,7 +65,7 @@ Pick the agent and model per task, then work in structured chat or the agent's o
 
 #### Supported agents
 
-Worker, Chat, and reviewer support differ by agent; the [agent setup guides](https://docs.orchestrator.inc/plugins/agents) have the current matrix.
+Orchestrator ships adapters for the 45 agents below. Worker, Chat, and reviewer support differ by agent; the [agent setup guides](https://docs.orchestrator.inc/plugins/agents) have the current matrix.
 
 <table>
   <tr valign="middle">
@@ -141,6 +141,7 @@ Worker, Chat, and reviewer support differ by agent; the [agent setup guides](htt
   <tr valign="middle">
     <td valign="middle" nowrap><picture><source media="(prefers-color-scheme: dark)" srcset="frontend/src/renderer/assets/agents/docker-agent-dark.svg" /><img src="frontend/src/renderer/assets/agents/docker-agent-light.svg" alt="Docker Agent" width="24" height="24" align="middle" /></picture> &nbsp; <b>Docker Agent</b></td>
     <td valign="middle" nowrap><img src="frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
+    <td valign="middle" nowrap><img src="frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
   </tr>
 </table>
 
@@ -159,7 +160,7 @@ Control the agents running on your desktop from your phone. Install the app for 
 
 ### Cloud Agents
 
-Run workers in hosted workspaces instead of on your machine. Choose **Clone to the cloud** and pick a GitHub repository to start.
+Run workers in hosted workspaces instead of on your machine. Choose **New cloud project** and pick a GitHub repository to start.
 
 - **Keep running.** Tasks keep going with your laptop closed.
 - **Follow along.** Open the chat, files, and terminal from the desktop app.
@@ -188,7 +189,7 @@ Open Orchestrator.inc and point it at the repository you want it to manage. The 
 
 ### Install with your coding agent
 
-Ask your coding agent to "set up Orchestrator" and point it at [orchestrator.inc/install.md](https://orchestrator.inc/install.md), or at [Use Orchestrator from your coding agent](https://docs.orchestrator.inc/agent-setup) in the docs. Both walk through the install, adding a repository, and starting a worker with the `ao` CLI.
+Ask your coding agent to "set up Orchestrator" and point it at [orchestrator.inc/install.md](https://orchestrator.inc/install.md), or at [Use Orchestrator from your coding agent](https://docs.orchestrator.inc/agent-setup) in the docs. Both walk through the install, adding a repository, and starting a worker with the `ao` CLI. The docs page leads with the one-command path (`ao setup --json`, then `ao task start "<brief>" --wait`); `install.md` still walks the manual `ao project add` and `ao spawn` steps.
 
 Install from a terminal:
 
@@ -202,7 +203,7 @@ brew install --cask agent-orchestrator
 winget install --id OrchestratorInc.AgentOrchestrator -e
 ```
 
-The app bundles the `ao` CLI. Without the Homebrew cask, it isn't on your `PATH`; on macOS it is at `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao`. Signing in to a coding agent and to GitHub (`gh auth login`) still needs a person.
+The app bundles the `ao` CLI and links it onto your `PATH` on first launch when it can; otherwise, on macOS it is at `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao`. Signing in to a coding agent and to GitHub (`gh auth login`) still needs a person.
 
 ## Documentation
 

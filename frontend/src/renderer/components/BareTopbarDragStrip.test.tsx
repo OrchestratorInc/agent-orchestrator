@@ -18,6 +18,8 @@ describe("BareTopbarDragStrip", () => {
 		render(<BareTopbarDragStrip />);
 		const strip = screen.getByTestId("bare-topbar-drag-strip");
 		expect(strip).toHaveAttribute("aria-hidden", "true");
+		expect(strip).toHaveClass("bare-topbar-drag-strip");
+		expect(strip).not.toHaveClass("top-0");
 		// React sets the vendor property directly, which jsdom does not reflect as CSS text.
 		expect((strip.style as CSSStyleDeclaration & { WebkitAppRegion?: string }).WebkitAppRegion).toBe("drag");
 	});

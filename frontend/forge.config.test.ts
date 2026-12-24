@@ -112,6 +112,15 @@ describe("native runtime resources", () => {
 		expect(extraResourcesForPlatform("win32")).not.toContain("update-helper");
 	});
 
+	it("ships the license notice of the presentation viewer's MPL-2.0 code on every platform", () => {
+		for (const platform of ["darwin", "linux", "win32"] as const) {
+			expect(extraResourcesForPlatform(platform)).toContain("assets/mtx-decompressor.LICENSE");
+		}
+		const notice = readFileSync(join(process.cwd(), "assets/mtx-decompressor.LICENSE"), "utf8");
+		expect(notice).toContain("https://github.com/ChristopherVR/mtx-decompressor");
+		expect(notice).toContain("Mozilla Public License Version 2.0");
+	});
+
 	it("bundles both menu bar wake icon resolutions", () => {
 		expect(extraResourcesForPlatform("darwin")).toEqual(expect.arrayContaining([
 			"assets/trayAwakeIconTemplate.png",
@@ -430,11 +439,15 @@ describe("Linux package maintainer", () => {
 });
 
 describe("packaged authentication callback registration", () => {
-	it("declares ao-app in the macOS bundle and Linux package metadata", () => {
+	it("declares ao-app and ao in the macOS bundle and Linux package metadata", () => {
 		expect(config.packagerConfig?.protocols).toEqual([
 			{
 				name: "Orchestrator authentication callback",
 				schemes: ["ao-app"],
+			},
+			{
+				name: "Orchestrator session link",
+				schemes: ["ao"],
 			},
 		]);
 
@@ -449,13 +462,14 @@ describe("packaged authentication callback registration", () => {
 			const maker = makers.find((candidate) => candidate.name === name);
 			expect(maker?.config?.options?.mimeType).toEqual([
 				"x-scheme-handler/ao-app",
+				"x-scheme-handler/ao",
 			]);
 		}
 	});
 });
 
-describe("packaged native dependencies", () => {
-	it("keeps the SQLite runtime available to the Vite main bundle", () => {
+describe("packaged Vite bundle", () => {
+	it("ships only the built Vite output without node_modules or source maps", () => {
 		const ignore = config.packagerConfig?.ignore;
 		expect(ignore).toBeTypeOf("function");
 		if (typeof ignore !== "function") return;
@@ -465,10 +479,7 @@ describe("packaged native dependencies", () => {
 		expect(ignore("/.vite/build/main.js.map")).toBe(true);
 		expect(ignore("/.vite/renderer/main_window/assets/index-RzpjvxTk.js.map")).toBe(true);
 		expect(ignore("/.vite/renderer/main_window/assets/index-RzpjvxTk.js")).toBe(false);
-		expect(ignore("/node_modules")).toBe(false);
-		expect(ignore("/node_modules/better-sqlite3/build/Release/better_sqlite3.node")).toBe(false);
-		expect(ignore("/node_modules/bindings/bindings.js")).toBe(false);
-		expect(ignore("/node_modules/file-uri-to-path/index.js")).toBe(false);
+		expect(ignore("/node_modules")).toBe(true);
 		expect(ignore("/node_modules/react/index.js")).toBe(true);
 		expect(ignore("/src/main.ts")).toBe(true);
 		expect(config.hooks?.prePackage).toBeTypeOf("function");

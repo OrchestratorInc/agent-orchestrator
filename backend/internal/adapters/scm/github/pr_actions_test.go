@@ -328,7 +328,29 @@ func TestPullRequestDetailsCarryConversationComments(t *testing.T) {
 	if !second.IsBot || len(second.Body) > domain.MaxPullRequestCommentBodyBytes || !strings.HasPrefix(long, second.Body) {
 		t.Fatalf("second body len=%d bot=%v, want a bounded prefix from a bot", len(second.Body), second.IsBot)
 	}
+	// A cut body is marked, and its hash covers the whole body, so an edit
+	// past the cut still changes it.
+	if first.BodyTruncated || first.BodyHash != "" || !second.BodyTruncated || second.BodyHash == "" {
+		t.Fatalf("truncation: first=%v/%q second=%v/%q", first.BodyTruncated, first.BodyHash, second.BodyTruncated, second.BodyHash)
+	}
+	nodes[2] = map[string]any{"id": "IC_2", "body": long + "!", "createdAt": "2026-10-29T09:00:00Z", "author": map[string]any{"login": "ci", "__typename": "Bot"}}
+	edited := pullRequestDetailsFromGraphQL(map[string]any{"conversation": map[string]any{"nodes": nodes}}).Conversation[1]
+	if edited.Body != second.Body || edited.BodyHash == second.BodyHash {
+		t.Fatalf("an edit past the cut kept the hash %q", edited.BodyHash)
+	}
 	if empty := pullRequestDetailsFromGraphQL(map[string]any{}); empty.Conversation == nil || len(empty.Conversation) != 0 {
 		t.Fatalf("conversation without comments = %#v, want an empty list", empty.Conversation)
+	}
+}
+
+func TestReviewThreadSideIsKeptOnlyForTheOldFile(t *testing.T) {
+	for side, want := range map[string]string{"LEFT": "LEFT", "RIGHT": "", "": ""} {
+		thread := scmThreadFromGraphQL(map[string]any{"id": "PRRT_1", "path": "a.go", "line": float64(3), "diffSide": side})
+		if thread.Side != want {
+			t.Errorf("side %q = %q, want %q", side, thread.Side, want)
+		}
+	}
+	if query := buildReviewThreadsQuery(ports.SCMPRRef{Number: 1}, "", false); !strings.Contains(query, "diffSide") {
+		t.Errorf("review threads query does not read diffSide:\n%s", query)
 	}
 }

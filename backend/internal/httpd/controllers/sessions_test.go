@@ -48,6 +48,7 @@ import (
 )
 
 type fakeSessionService struct {
+	restorePicks          sessionsvc.RestoreSettings
 	artifactsRegistered   []string
 	artifactsWorkingDir   string
 	artifactsUnregistered []string
@@ -77,6 +78,8 @@ type fakeSessionService struct {
 	sendErr                    error
 	preparedProject            domain.ProjectID
 	canceledPreparation        string
+	taskAgentToken             string
+	taskAgentInput             *sessionsvc.DelegateTaskInput
 	cleanupProjects            []domain.ProjectID
 	cleanupResult              []domain.SessionID
 	cleanupSkipped             []sessionsvc.CleanupSkipped
@@ -425,7 +428,8 @@ func (f *fakeSessionService) SetAutoReview(_ context.Context, id domain.SessionI
 	return s, nil
 }
 
-func (f *fakeSessionService) Restore(_ context.Context, id domain.SessionID) (sessionsvc.RestoreOutcome, error) {
+func (f *fakeSessionService) RestoreWithSettings(_ context.Context, id domain.SessionID, picks sessionsvc.RestoreSettings) (sessionsvc.RestoreOutcome, error) {
+	f.restorePicks = picks
 	s := f.sessions[id]
 	s.IsTerminated = false
 	s.Status = domain.StatusIdle
@@ -524,12 +528,25 @@ func (f *fakeSessionService) DelegateTask(_ context.Context, in sessionsvc.Deleg
 	if f.delegationErr != nil {
 		return sessionsvc.DelegateTaskOutcome{}, f.delegationErr
 	}
-	return sessionsvc.DelegateTaskOutcome{WorkerID: "ao-worker", OrchestratorID: "ao-orch"}, nil
+	return sessionsvc.DelegateTaskOutcome{
+		WorkerID:       "ao-worker",
+		OrchestratorID: "ao-orch",
+		Session: &domain.Session{
+			ID:        "ao-worker",
+			ProjectID: in.ProjectID,
+			Kind:      domain.KindWorker,
+			Mode:      domain.SessionModeChat,
+		},
+	}, nil
 }
 
 func (f *fakeSessionService) PrepareTask(_ context.Context, projectID domain.ProjectID) (string, error) {
 	f.preparedProject = projectID
 	return "prep-token", nil
+}
+
+func (f *fakeSessionService) SetTaskAgent(_ context.Context, token string, in *sessionsvc.DelegateTaskInput) {
+	f.taskAgentToken, f.taskAgentInput = token, in
 }
 
 func (f *fakeSessionService) CancelTaskPreparation(_ context.Context, token string) error {
@@ -771,6 +788,14 @@ func (f *fakeSessionService) UpdateWorkspaceFile(_ context.Context, id domain.Se
 	return file, f.workspaceErr
 }
 
+func (f *fakeSessionService) GetMemoryFile(ctx context.Context, id domain.SessionID, path, _ string) (sessionsvc.WorkspaceFileDetail, error) {
+	return f.GetWorkspaceFile(ctx, id, path, "")
+}
+
+func (f *fakeSessionService) UpdateMemoryFile(ctx context.Context, id domain.SessionID, input sessionsvc.UpdateWorkspaceFileInput, _ string) (sessionsvc.WorkspaceFileDetail, error) {
+	return f.UpdateWorkspaceFile(ctx, id, input)
+}
+
 func (f *fakeSessionService) GetWorkspaceFileBlob(_ context.Context, id domain.SessionID, path string, side sessionsvc.WorkspaceFileBlobSide) (sessionsvc.WorkspaceFileBlob, error) {
 	if f.workspaceErr != nil {
 		return sessionsvc.WorkspaceFileBlob{}, f.workspaceErr
@@ -906,6 +931,95 @@ func (f *fakeSessionService) ListWorkspaceTree(_ context.Context, id domain.Sess
 		return f.workspaceTree, nil
 	}
 	return sessionsvc.WorkspaceTree{SessionID: id, Path: path}, nil
+}
+
+func TestSessionsAPI_MemcodeModelPendingUntilLaunch(t *testing.T) {
+	svc := newFakeSessionService()
+	sess := svc.sessions["ao-1"]
+	sess.Harness = domain.HarnessMemcode
+	sess.Mode = domain.SessionModeTUI
+	sess.Metadata.Model = ""
+	sess.Metadata.RuntimeLaunchID = ""
+	svc.sessions["ao-1"] = sess
+	srv := newSessionTestServer(t, svc)
+
+	for _, tc := range []struct {
+		name     string
+		model    string
+		launch   string
+		pending  bool
+		imported bool
+	}{
+		{name: "resolving", pending: true},
+		{name: "selected model", model: "opus", launch: "launch-1"},
+		{name: "custom endpoint default", launch: "launch-1"},
+		{name: "imported idle session", imported: true},
+	} {
+		sess.Metadata.Model = tc.model
+		sess.Metadata.RuntimeLaunchID = tc.launch
+		sess.Metadata.ImportSource = nil
+		if tc.imported {
+			sess.Metadata.ImportSource = &domain.SessionImportSource{}
+		}
+		svc.sessions["ao-1"] = sess
+		body, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions/ao-1", "")
+		if status != http.StatusOK {
+			t.Fatalf("%s: GET = %d: %s", tc.name, status, body)
+		}
+		var response struct {
+			Session struct {
+				Model        string `json:"model"`
+				ModelPending bool   `json:"modelPending"`
+			} `json:"session"`
+		}
+		mustJSON(t, body, &response)
+		if response.Session.Model != tc.model || response.Session.ModelPending != tc.pending {
+			t.Fatalf("%s: model/pending = %q/%t, want %q/%t", tc.name, response.Session.Model, response.Session.ModelPending, tc.model, tc.pending)
+		}
+	}
+}
+
+func TestSessionsAPI_SelectionSurvivesLiveAndRestoredReads(t *testing.T) {
+	svc := newFakeSessionService()
+	sess := svc.sessions["ao-1"]
+	sess.Metadata.Model = "gpt-6.1-sol"
+	sess.Metadata.Effort = "high"
+	svc.sessions["ao-1"] = sess
+	srv := newSessionTestServer(t, svc)
+
+	for _, restored := range []bool{false, true} {
+		if restored {
+			sess := svc.sessions["ao-1"]
+			sess.IsTerminated = true
+			svc.sessions["ao-1"] = sess
+			body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/restore", "{}")
+			if status != http.StatusOK || !strings.Contains(string(body), `"effort":"high"`) {
+				t.Fatalf("restore response = %d: %s", status, body)
+			}
+		}
+		for _, path := range []string{"/api/v1/sessions/ao-1", "/api/v1/sessions?project=ao"} {
+			body, status, _ := doRequest(t, srv, "GET", path, "")
+			if status != http.StatusOK {
+				t.Fatalf("GET %s = %d: %s", path, status, body)
+			}
+			var response map[string]json.RawMessage
+			mustJSON(t, body, &response)
+			var selected struct {
+				Model  string `json:"model"`
+				Effort string `json:"effort"`
+			}
+			if path == "/api/v1/sessions/ao-1" {
+				mustJSON(t, response["session"], &selected)
+			} else {
+				var sessions []json.RawMessage
+				mustJSON(t, response["sessions"], &sessions)
+				mustJSON(t, sessions[0], &selected)
+			}
+			if selected.Model != "gpt-6.1-sol" || selected.Effort != "high" {
+				t.Fatalf("restored=%t GET %s selection = %+v", restored, path, selected)
+			}
+		}
+	}
 }
 
 func TestSessionsAPI_ListWorkspaceTree(t *testing.T) {
@@ -1219,6 +1333,38 @@ func TestSessionsAPI_ListRejectsBadPagingQuery(t *testing.T) {
 	}
 }
 
+func TestSessionsAPI_URLOpensTheSessionOnThisMachine(t *testing.T) {
+	svc := newFakeSessionService()
+	solo := svc.sessions["ao-1"]
+	solo.ID, solo.ProjectID = "solo 1", ""
+	svc.sessions[solo.ID] = solo
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Sessions: svc, HostID: "h_1"}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+
+	for _, tc := range []struct{ method, path, body, want string }{
+		{"GET", "/api/v1/sessions/ao-1", "", "https://orchestrator.inc/open/session/ao/ao-1?host=h_1"},
+		{"GET", "/api/v1/sessions/solo%201", "", "https://orchestrator.inc/open/session/__standalone__/solo%201?host=h_1"},
+		{"POST", "/api/v1/sessions/ao-1/send", `{"message":"go"}`, "https://orchestrator.inc/open/session/ao/ao-1?host=h_1"},
+	} {
+		body, status, _ := doRequest(t, srv, tc.method, tc.path, tc.body)
+		var got struct {
+			URL     string `json:"url"`
+			Session struct {
+				URL string `json:"url"`
+			} `json:"session"`
+		}
+		mustJSON(t, body, &got)
+		link := got.Session.URL
+		if tc.method == "POST" {
+			link = got.URL
+		}
+		if status != http.StatusOK || link != tc.want {
+			t.Fatalf("%s %s = %d url %q, want %q; body=%s", tc.method, tc.path, status, link, tc.want, body)
+		}
+	}
+}
+
 func TestSessionsAPI_ListSpawnGetAndActions(t *testing.T) {
 	svc := newFakeSessionService()
 	s := svc.sessions["ao-1"]
@@ -1320,6 +1466,20 @@ func TestSessionsAPI_ListSpawnGetAndActions(t *testing.T) {
 	mustJSON(t, body, &restored)
 	if restored.SessionID != "ao-2" || restored.RestoreMode != "native" {
 		t.Fatalf("restore response = %#v", restored)
+	}
+	if svc.restorePicks != (sessionsvc.RestoreSettings{}) {
+		t.Fatalf("an empty restore body picked %+v", svc.restorePicks)
+	}
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-2/restore", `{"model":" opus ","effort":"high"}`)
+	if status != http.StatusOK || svc.restorePicks != (sessionsvc.RestoreSettings{Model: "opus", Effort: "high"}) {
+		t.Fatalf("restore on a model = %d picks=%+v body=%s", status, svc.restorePicks, body)
+	}
+	svc.restorePicks = sessionsvc.RestoreSettings{}
+	if _, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-2/restore", `{"model":"`+strings.Repeat("m", 257)+`"}`); status != http.StatusBadRequest || svc.restorePicks != (sessionsvc.RestoreSettings{}) {
+		t.Fatalf("oversized model = %d picks=%+v, want 400 and no restore", status, svc.restorePicks)
+	}
+	if _, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-2/restore", `{"model":`); status != http.StatusBadRequest {
+		t.Fatalf("malformed restore body = %d, want 400", status)
 	}
 
 	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-2/exit-agent", "")
@@ -1934,6 +2094,32 @@ func TestSessionsAPI_SpawnRejectsUnknownExplicitMode(t *testing.T) {
 	assertErrorCode(t, body, status, http.StatusBadRequest, "SESSION_MODE_INVALID")
 	if len(svc.sessions) != 1 {
 		t.Fatalf("invalid mode created a session: %#v", svc.sessions)
+	}
+}
+
+func TestSessionsAPI_CloudSpawn(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	post := func(kind, project string, walled bool) (string, int, string) {
+		svc.lastSpawn = ports.SpawnConfig{}
+		body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-spawns", fmt.Sprintf(`{"projectId":"ao","kind":%q,"clientRequestId":"r1","walled":%t,"origin":{"sessionId":"c1","name":"n","projectName":%q}}`, kind, walled, project))
+		return string(body), status, svc.lastSpawn.ClientRequestHash
+	}
+	_, status, walled := post("worker", "p", true)
+	if status != http.StatusCreated || !svc.lastSpawn.Walled {
+		t.Fatalf("walled start: status %d, spawn %+v", status, svc.lastSpawn)
+	}
+	if _, _, again := post("worker", "p", true); again != walled {
+		t.Fatal("an identical retry changed its request hash")
+	}
+	if _, _, full := post("worker", "p", false); full == walled {
+		t.Fatal("a walled and an unwalled start share a request hash")
+	}
+	if body, status, hash := post("orchestrator", "p", true); status != http.StatusUnprocessableEntity || hash != "" {
+		t.Fatalf("walled orchestrator: status %d %s", status, body)
+	}
+	if body, status, hash := post("worker", strings.Repeat("p", 201), true); status != http.StatusBadRequest || hash != "" {
+		t.Fatalf("long project name: status %d %s", status, body)
 	}
 }
 
@@ -2813,6 +2999,62 @@ func TestSessionsAPI_PreviewFileDoesNotCrossSessionThroughCanonicalSymlink(t *te
 	}
 }
 
+type preparationAttachmentSessionService struct {
+	*fakeSessionService
+	preparations map[domain.SessionID]domain.SessionRecord
+}
+
+func (s *preparationAttachmentSessionService) GetAttachmentRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	if rec, ok := s.preparations[id]; ok {
+		return rec, nil
+	}
+	return s.GetRecord(ctx, id)
+}
+
+func TestSessionsAPI_PreviewFileServesPreparedSessionAttachmentsOnly(t *testing.T) {
+	dataDir := t.TempDir()
+	workspace := t.TempDir()
+	want := []byte("\x89PNG\r\n\x1a\nprepared-image")
+	store := attachmentstore.New(dataDir)
+	if err := store.Put(context.Background(), "ao-prep", workspace, "attachment-1.png", want); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "secret.txt"), []byte("nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := &preparationAttachmentSessionService{
+		fakeSessionService: newFakeSessionService(),
+		preparations: map[domain.SessionID]domain.SessionRecord{
+			"ao-prep": {
+				ID:                "ao-prep",
+				IsTaskPreparation: true,
+				Metadata:          domain.SessionMetadata{WorkspacePath: workspace},
+			},
+		},
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(
+		config.Config{DataDir: dataDir}, log, nil, httpd.APIDeps{Sessions: svc}, httpd.ControlDeps{},
+	))
+	t.Cleanup(srv.Close)
+
+	body, status, _ := doRequest(t, srv, http.MethodGet,
+		"/api/v1/sessions/ao-prep/preview/files/.ao/attachments/attachment-1.png", "")
+	if status != http.StatusOK {
+		t.Fatalf("prepared attachment preview = %d, body=%s", status, body)
+	}
+	if !bytes.Equal(body, want) {
+		t.Fatalf("prepared attachment body = %q, want %q", body, want)
+	}
+
+	otherBody, otherStatus, _ := doRequest(t, srv, http.MethodGet,
+		"/api/v1/sessions/ao-prep/preview/files/secret.txt", "")
+	if otherStatus != http.StatusNotFound || !bytes.Contains(otherBody, []byte(`"code":"SESSION_NOT_FOUND"`)) {
+		t.Fatalf("non-attachment file on preparation = %d, %s; want SESSION_NOT_FOUND", otherStatus, otherBody)
+	}
+}
+
 func TestSessionsAPI_PreviewOriginErrorContract(t *testing.T) {
 	svc := newFakeSessionService()
 	workspace := t.TempDir()
@@ -2909,7 +3151,7 @@ func TestSessionsAPI_ArtifactMediaETagTracksRapidReplacements(t *testing.T) {
 			if first.StatusCode != http.StatusOK || body != "first clip" || etag == "" || lastModified == "" {
 				t.Fatalf("initial response: status=%d body=%q headers=%v", first.StatusCode, body, first.Header)
 			}
-			if first.Header.Get("Access-Control-Allow-Origin") != "http://localhost:5173" || first.Header.Get("Access-Control-Expose-Headers") != "ETag" {
+			if first.Header.Get("Access-Control-Allow-Origin") != "http://localhost:5173" || first.Header.Get("Access-Control-Expose-Headers") != "ETag, Content-Length, Content-Range, Accept-Ranges" {
 				t.Fatalf("ETag must be readable by the renderer: headers=%v", first.Header)
 			}
 			if first.Header.Get("Cache-Control") != "private, no-cache" {
@@ -4753,6 +4995,58 @@ func TestSessionsAPI_ResolveWorkspacePath(t *testing.T) {
 	}
 }
 
+func TestSessionsAPI_MemoryFile(t *testing.T) {
+	svc := newFakeSessionService()
+	svc.workspaceFile = sessionsvc.WorkspaceFileDetail{
+		SessionID:       "ao-1",
+		Path:            "no-artifacts-use-repo.md",
+		Status:          sessionsvc.WorkspaceFileUnmodified,
+		Content:         "# Rule\n",
+		Editable:        true,
+		FileFingerprint: "fp-1",
+	}
+	srv := newSessionTestServer(t, svc)
+
+	body, status, headers := doRequest(t, srv, http.MethodGet, "/api/v1/sessions/ao-1/memory/file?path="+url.QueryEscape("no-artifacts-use-repo.md"), "")
+	assertJSON(t, headers)
+	if status != http.StatusOK {
+		t.Fatalf("GET memory file = %d body=%s", status, body)
+	}
+	var got controllers.WorkspaceFileResponse
+	mustJSON(t, body, &got)
+	if got.Path != "no-artifacts-use-repo.md" || got.Content != "# Rule\n" {
+		t.Fatalf("GET response = %#v", got)
+	}
+
+	_, status, _ = doRequest(t, srv, http.MethodGet, "/api/v1/sessions/ao-1/memory/file", "")
+	if status != http.StatusBadRequest {
+		t.Fatalf("GET memory file without path = %d, want 400", status)
+	}
+
+	body, status, _ = doRequest(t, srv, http.MethodPut, "/api/v1/sessions/ao-1/memory/file", `{"path":"no-artifacts-use-repo.md","content":"# New\n","expectedFileFingerprint":"fp-1"}`)
+	if status != http.StatusOK {
+		t.Fatalf("PUT memory file = %d body=%s", status, body)
+	}
+	mustJSON(t, body, &got)
+	if got.Content != "# New\n" {
+		t.Fatalf("PUT response = %#v", got)
+	}
+
+	_, status, _ = doRequest(t, srv, http.MethodPut, "/api/v1/sessions/ao-1/memory/file", `{"path":"no-artifacts-use-repo.md","expectedFileFingerprint":"fp-1"}`)
+	if status != http.StatusBadRequest {
+		t.Fatalf("PUT memory file without content = %d, want 400", status)
+	}
+
+	body, status, _ = doRequest(t, srv, http.MethodPut, "/api/v1/sessions/ao-1/memory/file", `{"path":"no-artifacts-use-repo.md","content":"","expectedFileFingerprint":"fp-1"}`)
+	if status != http.StatusOK {
+		t.Fatalf("PUT memory file with explicit empty content = %d body=%s", status, body)
+	}
+	mustJSON(t, body, &got)
+	if got.Content != "" {
+		t.Fatalf("PUT empty content response = %#v", got)
+	}
+}
+
 func TestSessionsAPI_GetWorkspaceFileBlob(t *testing.T) {
 	svc := newFakeSessionService()
 	svc.workspaceBlob = sessionsvc.WorkspaceFileBlob{
@@ -5005,12 +5299,13 @@ func TestSessionsAPI_DelegateTask(t *testing.T) {
 		t.Fatalf("delegate = %d, want 202; body=%s", status, body)
 	}
 	var got struct {
-		OK             bool   `json:"ok"`
-		WorkerID       string `json:"workerId"`
-		OrchestratorID string `json:"orchestratorId"`
+		OK             bool                     `json:"ok"`
+		WorkerID       string                   `json:"workerId"`
+		OrchestratorID string                   `json:"orchestratorId"`
+		Session        *controllers.SessionView `json:"session"`
 	}
 	mustJSON(t, body, &got)
-	if !got.OK || got.WorkerID != "ao-worker" || got.OrchestratorID != "ao-orch" {
+	if !got.OK || got.WorkerID != "ao-worker" || got.OrchestratorID != "ao-orch" || got.Session == nil || got.Session.ID != "ao-worker" || got.Session.ProjectID != "ao" {
 		t.Fatalf("response = %#v", got)
 	}
 	if svc.delegationInput.ProjectID != "ao" || svc.delegationInput.Brief != "Fix it" || svc.delegationInput.Branch != "ao/new-task" || svc.delegationInput.RequestedAgent != domain.HarnessCursor || svc.delegationInput.Model != "sonnet-custom" || svc.delegationInput.Effort == nil || *svc.delegationInput.Effort != "high" || svc.delegationInput.RequestedMode != domain.SessionModeChat || svc.delegationInput.ApprovalMode != domain.PermissionModeBypassPermissions || svc.delegationInput.TaskPreparation != "prep-token" {
@@ -5056,6 +5351,15 @@ func TestSessionsAPI_PreparesAndCancelsTaskWorkspace(t *testing.T) {
 	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/projects/ao/tasks/prepare", "")
 	if status != http.StatusAccepted || svc.preparedProject != "ao" || !strings.Contains(string(body), `"taskPreparation":"prep-token"`) {
 		t.Fatalf("prepare = %d %s, project %q", status, body, svc.preparedProject)
+	}
+	_, status, _ = doRequest(t, srv, http.MethodPut, "/api/v1/task-preparations/prep-token/agent", `{"agent":"codex","model":"gpt-5","effort":"high","approvalMode":"auto"}`)
+	if in := svc.taskAgentInput; status != http.StatusNoContent || svc.taskAgentToken != "prep-token" || in == nil ||
+		in.RequestedAgent != domain.HarnessCodex || in.Model != "gpt-5" || in.Effort == nil || *in.Effort != "high" || in.ApprovalMode != domain.PermissionModeAuto {
+		t.Fatalf("set agent = %d, token %q, input %+v", status, svc.taskAgentToken, in)
+	}
+	_, status, _ = doRequest(t, srv, http.MethodDelete, "/api/v1/task-preparations/prep-token/agent", "")
+	if status != http.StatusNoContent || svc.taskAgentInput != nil {
+		t.Fatalf("stop agent = %d, input %+v", status, svc.taskAgentInput)
 	}
 	_, status, _ = doRequest(t, srv, http.MethodDelete, "/api/v1/task-preparations/prep-token", "")
 	if status != http.StatusNoContent || svc.canceledPreparation != "prep-token" {
@@ -5805,5 +6109,94 @@ func TestSessionsAPI_DeleteSessionRefusal(t *testing.T) {
 	body, status, _ := doRequest(t, srv, http.MethodDelete, "/api/v1/sessions/ao-1", "")
 	if status != http.StatusConflict || !strings.Contains(string(body), "WORKSPACE_NOT_RELEASED") {
 		t.Fatalf("delete = %d %s, want 409 WORKSPACE_NOT_RELEASED", status, body)
+	}
+}
+
+// An artifact file's response names the file its path resolves to, so the
+// desktop can keep a shared page's files to the page's own folder.
+func TestSessionsAPI_PreviewArtifactNamesResolvedPath(t *testing.T) {
+	artifacts := t.TempDir()
+	for _, dir := range []string{"docs", "private"} {
+		if err := os.MkdirAll(filepath.Join(artifacts, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"docs/a b.png", "private/customer.png"} {
+		if err := os.WriteFile(filepath.Join(artifacts, filepath.FromSlash(name)), []byte("png"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join("..", "private", "customer.png"), filepath.Join(artifacts, "docs", "link.png")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	svc := newFakeSessionService()
+	s := svc.sessions["ao-1"]
+	s.Metadata = domain.SessionMetadata{WorkspacePath: t.TempDir(), ArtifactDir: artifacts}
+	svc.sessions["ao-1"] = s
+	srv := newSessionTestServer(t, svc)
+	for _, tc := range []struct{ path, want string }{
+		{"docs/a%20b.png", "docs/a%20b.png"},
+		{"docs/link.png", "private/customer.png"},
+	} {
+		_, status, headers := doRequest(t, srv, http.MethodGet, "/api/v1/sessions/ao-1/preview/files/"+tc.path+"?source=artifact&raw=true", "")
+		if status != http.StatusOK || headers.Get(previewutil.ResolvedPathHeader) != tc.want {
+			t.Fatalf("%s: status %d, %s = %q, want %q", tc.path, status, previewutil.ResolvedPathHeader, headers.Get(previewutil.ResolvedPathHeader), tc.want)
+		}
+	}
+}
+
+// `notes.txt ` and `notes.txt` are different files. A trimmed read handed the
+// editor the sibling's content and fingerprint, so the next save was stale.
+func TestSessionsAPI_FileReadsKeepBoundarySpacesInPath(t *testing.T) {
+	srv := newSessionTestServer(t, newFakeSessionService())
+	for _, route := range []string{"workspace/file", "memory/file"} {
+		for _, name := range []string{"notes.txt ", " notes.txt"} {
+			body, status, _ := doRequest(t, srv, http.MethodGet, "/api/v1/sessions/ao-1/"+route+"?path="+url.QueryEscape(name), "")
+			if status != http.StatusOK {
+				t.Fatalf("GET %s %q = %d; body=%s", route, name, status, body)
+			}
+			var got struct {
+				Path string `json:"path"`
+			}
+			if err := json.Unmarshal(body, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Path != name {
+				t.Fatalf("GET %s read %q, want %q", route, got.Path, name)
+			}
+		}
+		if _, status, _ := doRequest(t, srv, http.MethodGet, "/api/v1/sessions/ao-1/"+route+"?path="+url.QueryEscape("  "), ""); status != http.StatusBadRequest {
+			t.Fatalf("GET %s with a blank path = %d, want 400", route, status)
+		}
+	}
+}
+
+func TestSessionsAPI_FileRevisionKeepsBoundarySpacesInPath(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, http.MethodGet, "/api/v1/sessions/ao-1/workspace/file/revision?side=after&path="+url.QueryEscape("notes.txt "), "")
+	if status != http.StatusOK {
+		t.Fatalf("GET revision = %d; body=%s", status, body)
+	}
+	if svc.workspaceRevisionPath != "notes.txt " {
+		t.Fatalf("revision read %q, want %q", svc.workspaceRevisionPath, "notes.txt ")
+	}
+}
+
+// Bots are retired: their list filter is refused, never ignored, so an old
+// client cannot mistake every session for one bot's. The parent filter, which
+// sessions use for the workers they started, stays.
+func TestSessionsAPI_ListRefusesTheRetiredBotFilter(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+
+	body, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions?botId=bot-1", "")
+	if status != http.StatusBadRequest || !strings.Contains(string(body), "no longer supported") {
+		t.Fatalf("GET sessions?botId = %d %s, want 400 naming the retired filter", status, body)
+	}
+	for _, query := range []string{"project=ao", "parentSessionId=ao-1"} {
+		if _, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions?"+query, ""); status != http.StatusOK {
+			t.Fatalf("GET sessions?%s = %d, want 200", query, status)
+		}
 	}
 }

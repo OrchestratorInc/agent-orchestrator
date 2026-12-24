@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -67,6 +70,8 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 			Method string          `json:"method"`
 			Params struct {
 				ModeID    string `json:"modeId"`
+				ConfigID  string `json:"configId"`
+				Value     string `json:"value"`
 				SessionID string `json:"sessionId"`
 				Prompt    []struct {
 					Text string `json:"text"`
@@ -86,6 +91,9 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 			f, err := os.OpenFile(record, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 			if err == nil {
 				detail := request.Params.ModeID
+				if request.Method == "session/set_config_option" {
+					detail = request.Params.ConfigID + "=" + request.Params.Value
+				}
 				if detail == "" {
 					detail = request.Params.SessionID
 				}
@@ -99,7 +107,11 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 			if steering {
 				meta = `"_meta":{"steering":{"supported":true}},`
 			}
-			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}},"authMethods":[],%s"agentInfo":{"name":"OpenCode","version":%q}}}`+"\n", request.ID, meta, os.Getenv("AO_TEST_OPENCODE_VERSION"))
+			sessionCaps := `{"resume":{}}`
+			if os.Getenv("AO_TEST_OPENCODE_V2_DELETE") == "1" {
+				sessionCaps = `{"resume":{},"delete":{}}`
+			}
+			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":%s},"authMethods":[],%s"agentInfo":{"name":"OpenCode","version":%q}}}`+"\n", request.ID, sessionCaps, meta, os.Getenv("AO_TEST_OPENCODE_VERSION"))
 		case "session/prompt":
 			if !steering {
 				_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{}}`+"\n", request.ID)
@@ -127,7 +139,13 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n", heldPrompt)
 			heldPrompt = nil
 		case "session/new":
-			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"opencode-v2-provider","configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"provider/default","options":[{"value":"provider/default","name":"Default"}]},{"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"default","options":[{"value":"default","name":"Default"}]},{"id":"mode","name":"Session Mode","category":"mode","type":"select","currentValue":"build","options":[{"value":"build","name":"Build"},{"value":"plan","name":"Plan"}]}]}}`+"\n", request.ID)
+			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"opencode-v2-provider","configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"provider/default","options":[{"value":"provider/default","name":"Default"},{"value":"provider/model","name":"Model"}]},{"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"default","options":[{"value":"default","name":"Default"},{"value":"low","name":"Low"},{"value":"high","name":"High"}]},{"id":"mode","name":"Session Mode","category":"mode","type":"select","currentValue":"build","options":[{"value":"build","name":"Build"},{"value":"plan","name":"Plan"}]}]}}`+"\n", request.ID)
+		case "session/set_config_option":
+			if request.Params.ConfigID == "effort" && !slices.Contains([]string{"default", "low", "high"}, request.Params.Value) {
+				_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Invalid params: effort not offered: %s"}}`+"\n", request.ID, request.Params.Value)
+				continue
+			}
+			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{}}`+"\n", request.ID)
 		case "session/set_mode":
 			if request.Params.ModeID != "build" && request.Params.ModeID != "plan" {
 				_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Invalid params: mode not found: %s"}}`+"\n", request.ID, request.Params.ModeID)
@@ -156,6 +174,10 @@ if [ "$1" = "--version" ]; then
 fi
 printf 'argv:%s\n' "$*" >> "$AO_TEST_OPENCODE_V2_ACP_CALLS"
 printf 'config:%s\n' "$OPENCODE_CONFIG_CONTENT" >> "$AO_TEST_OPENCODE_V2_ACP_CALLS"
+printf 'data-home:%s\n' "$XDG_DATA_HOME" >> "$AO_TEST_OPENCODE_V2_ACP_CALLS"
+if [ "$OPENCODE_API_KEY" = "project-test-key" ]; then
+  printf 'project-key-forwarded\n' >> "$AO_TEST_OPENCODE_V2_ACP_CALLS"
+fi
 exec "$AO_TEST_OPENCODE_V2_ACP_BINARY" -test.run=TestOpenCodeV2ACPProviderHelper
 `
 	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
@@ -167,6 +189,96 @@ exec "$AO_TEST_OPENCODE_V2_ACP_BINARY" -test.run=TestOpenCodeV2ACPProviderHelper
 	t.Setenv("AO_TEST_OPENCODE_V2_ACP_PROVIDER", "1")
 	t.Setenv("AO_TEST_OPENCODE_V2_ACP_CALLS", calls)
 	return binary, calls
+}
+
+func TestOpenCodeDiscoveryUsesSessionLaunchConfigWithoutPrompt(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		list       func(context.Context, ports.AgentModelDiscoveryRequest, *slog.Logger) ([]ports.ChatConfigOption, error)
+		deleteArgv string
+	}{
+		{"opencode", opencodeacp.DiscoverConfigOptions, "argv:session delete opencode-v2-provider\n"},
+		{"opencode-v2", DiscoverConfigOptions, "argv:session delete opencode-v2-provider --standalone\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			binary, calls := writeOpenCodeACPExecutable(t, "2.0.16")
+			t.Setenv("XDG_DATA_HOME", t.TempDir())
+			t.Setenv("HOME", t.TempDir())
+			env := map[string]string{
+				"OPENCODE_CONFIG_CONTENT": `{"provider":{"custom":{"name":"Project provider"}}}`,
+				"OPENCODE_API_KEY":        "project-test-key", "XDG_DATA_HOME": t.TempDir(),
+			}
+			got, err := test.list(context.Background(), ports.AgentModelDiscoveryRequest{
+				Binary: binary, WorkingDir: t.TempDir(), Env: env,
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) == 0 || got[0].Current.Select != "provider/default" || got[0].Choices[0].Value != "provider/default" {
+				t.Fatalf("ACP catalog = %#v", got)
+			}
+			data, err := os.ReadFile(calls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"argv:acp\n", "initialize:", "session/new:", "Project provider", "project-key-forwarded\n"} {
+				if !strings.Contains(string(data), want) {
+					t.Fatalf("discovery missing %q:\n%s", want, data)
+				}
+			}
+			if strings.Contains(string(data), "session/prompt:") || strings.Contains(string(data), "session/set_config_option:") {
+				t.Fatalf("discovery sent a prompt or applied settings:\n%s", data)
+			}
+			dataHome := env["XDG_DATA_HOME"]
+			if test.name == "opencode-v2" {
+				dataHome, err = opencodev2.DataHome(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !strings.Contains(string(data), "data-home:"+dataHome+"\n") || env["XDG_DATA_HOME"] == dataHome && test.name == "opencode-v2" {
+				t.Fatalf("discovery did not use session data home %q:\n%s", dataHome, data)
+			}
+			// OpenCode keeps every session/new in its history; without an ACP
+			// session/delete the probe is removed with the CLI, in the same home.
+			deleted := strings.SplitN(string(data), test.deleteArgv, 2)
+			if len(deleted) != 2 || !strings.Contains(deleted[1], "data-home:"+dataHome+"\n") {
+				t.Fatalf("discovery did not delete its probe session with %q:\n%s", test.deleteArgv, data)
+			}
+		})
+	}
+}
+
+func TestOpenCodeDiscoveryDeletesProbeSessionOverACP(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		list func(context.Context, ports.AgentModelDiscoveryRequest, *slog.Logger) ([]ports.ChatConfigOption, error)
+	}{
+		{"opencode", opencodeacp.DiscoverConfigOptions},
+		{"opencode-v2", DiscoverConfigOptions},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			binary, calls := writeOpenCodeACPExecutable(t, "2.4.1")
+			t.Setenv("AO_TEST_OPENCODE_V2_DELETE", "1")
+			t.Setenv("XDG_DATA_HOME", t.TempDir())
+			t.Setenv("HOME", t.TempDir())
+			if _, err := test.list(context.Background(), ports.AgentModelDiscoveryRequest{
+				Binary: binary, WorkingDir: t.TempDir(),
+			}, nil); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(calls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(data), "session/delete:opencode-v2-provider\n") {
+				t.Fatalf("discovery did not delete its probe session over ACP:\n%s", data)
+			}
+			if strings.Contains(string(data), "argv:session delete") {
+				t.Fatalf("discovery also ran the CLI delete:\n%s", data)
+			}
+		})
+	}
 }
 
 func TestLaunchesOpenCodeACPWithTheBuiltInModeAdvertisedAtStartup(t *testing.T) {
@@ -196,6 +308,59 @@ func TestLaunchesOpenCodeACPWithTheBuiltInModeAdvertisedAtStartup(t *testing.T) 
 	}
 	if !strings.Contains(string(data), "session/set_mode:build\n") {
 		t.Fatalf("v2 approval mode was not applied through ACP:\n%s", data)
+	}
+}
+
+func TestStartTranslatesModelEffortSuffixOverACP(t *testing.T) {
+	for _, test := range []struct {
+		name, model, effort string
+		want, reject        []string
+	}{
+		{"ordinary id", "provider/model", "", []string{"model=provider/model"}, []string{"effort="}},
+		{"suffix", "provider/model#high", "", []string{"model=provider/model", "effort=high"}, []string{"#high"}},
+		{"explicit effort wins", "provider/model#high", "low", []string{"model=provider/model", "effort=low"}, []string{"effort=high", "#high"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, calls := writeOpenCodeACPExecutable(t, "2.0.0")
+			conversation, err := New(opencodev2.New(), nil).Start(context.Background(), ports.ChatStartConfig{
+				SessionID: "v2-suffix", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+				Model: test.model, Effort: test.effort,
+			})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			defer func() { _ = conversation.(ports.ChatProviderTerminator).Terminate() }()
+			data, err := os.ReadFile(calls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range test.want {
+				if !strings.Contains(string(data), "session/set_config_option:"+want+"\n") {
+					t.Errorf("missing set_config_option %s:\n%s", want, data)
+				}
+			}
+			for _, reject := range test.reject {
+				if strings.Contains(string(data), "set_config_option:"+reject) || (strings.HasPrefix(reject, "#") && strings.Contains(string(data), reject+"\n")) {
+					t.Errorf("unexpected %s:\n%s", reject, data)
+				}
+			}
+		})
+	}
+}
+
+func TestStartRejectsUnofferedEffortSuffix(t *testing.T) {
+	_, calls := writeOpenCodeACPExecutable(t, "2.0.0")
+	conversation, err := New(opencodev2.New(), nil).Start(context.Background(), ports.ChatStartConfig{
+		SessionID: "v2-bad-suffix", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+		Model: "provider/model#unsupported",
+	})
+	if err == nil {
+		_ = conversation.(ports.ChatProviderTerminator).Terminate()
+		t.Fatal("Start accepted an effort the catalog does not offer")
+	}
+	data, _ := os.ReadFile(calls)
+	if !strings.Contains(string(data), "session/set_config_option:effort=unsupported\n") {
+		t.Fatalf("suffix was not translated into an effort option:\n%s", data)
 	}
 }
 
@@ -264,6 +429,18 @@ func TestModelAndEffortOptionsKeepProviderOrder(t *testing.T) {
 	for _, model := range []string{"provider", "/model", "provider/", " provider/model"} {
 		if err := validateTurnSettings(ports.PermissionModeDefault, ports.ChatTurnSettings{Model: model}); !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
 			t.Fatalf("model %q error = %v", model, err)
+		}
+	}
+}
+
+func TestSplitModelVariantTranslatesEffortSuffix(t *testing.T) {
+	base, variant, ok := splitModelVariant("provider/model#high")
+	if !ok || base != "provider/model" || variant != (acpdriver.SessionOption{ID: "effort", Value: "high"}) {
+		t.Fatalf("split = %q, %#v, %v", base, variant, ok)
+	}
+	for _, model := range []string{"provider/model", "provider/model#", "#high", "provider/model#a#b"} {
+		if _, _, ok := splitModelVariant(model); ok {
+			t.Errorf("splitModelVariant(%q) split, want unchanged", model)
 		}
 	}
 }
@@ -522,4 +699,12 @@ func waitForCall(ctx context.Context, t *testing.T, calls, prefix string) {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	err := validateTurnSettings(ports.PermissionModeDefault, ports.ChatTurnSettings{Model: "invalid"})
+	if !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
+		t.Fatalf("error = %v, want wrapped cause", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/opencodev2acp")
 }

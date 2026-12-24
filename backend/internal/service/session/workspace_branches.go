@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // maxWorkspaceBranches caps the branch list, checked-out row included.
@@ -95,7 +95,7 @@ func (s *Service) ListWorkspaceBranches(ctx context.Context, id domain.SessionID
 	if !projectOK || project.Kind.WithDefault() == domain.ProjectKindSingleRepo {
 		// HEAD is read from the files git reads; the recorded branch stands in
 		// only when they cannot be read.
-		if _, branch, head, ok := readGitHead(root); ok {
+		if _, _, branch, head, ok := readGitHead(root); ok {
 			checkedOut.Name, checkedOut.TipSHA, checkedOut.Detached = branch, head, branch == ""
 		}
 		if checkedOut.Detached {
@@ -214,7 +214,7 @@ func gitRemoteURLs(ctx context.Context, root string) map[string]string {
 func (s *Service) readableWorkspacePRs(ctx context.Context, id domain.SessionID) ([]domain.PullRequest, error) {
 	prs, err := s.store.ListPRsBySession(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("list PRs for branches: %w", err)
+		return nil, errors.Errorf("list PRs for branches: %w", err)
 	}
 	var readable []domain.PullRequest
 	for _, group := range groupPullRequestAliases(prs) {

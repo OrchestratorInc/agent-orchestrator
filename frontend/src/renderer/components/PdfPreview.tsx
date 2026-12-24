@@ -3,8 +3,10 @@ import { useTranslation } from "react-i18next";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask, TextLayer } from "pdfjs-dist";
 import { useArtifactZoomTarget } from "../lib/artifact-zoom";
 import { aoBridge } from "../lib/bridge";
+import { registerPdfDocumentText } from "../lib/pdf-document-text";
 import { formatBytes } from "./ReadOnlyFileView";
 import { PanelMessage } from "./WorkspaceDiffView";
+import { usePdfArtifactFind } from "../hooks/usePdfArtifactFind";
 
 type Pdfjs = typeof import("pdfjs-dist");
 type PageSize = { width: number; height: number };
@@ -101,6 +103,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 	loadRef.current = load;
 	const { controller: zoomController, zoom } = useArtifactZoomTarget(!firstPageOnly);
 	const zoomRef = useRef(zoom);
+	usePdfArtifactFind(loaded?.pdf, scrollRef, !cover && !firstPageOnly && !cloud);
 
 	// Keeps the point under the pinch (or the pane's center) in place as the pages resize.
 	useLayoutEffect(() => {
@@ -152,6 +155,12 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 
 	useEffect(() => {
 		const element = scrollRef.current;
+		if (!loaded || !element || cover || firstPageOnly) return;
+		return registerPdfDocumentText(element, () => readPdfText(loaded.pdf));
+	}, [cover, firstPageOnly, loaded]);
+
+	useEffect(() => {
+		const element = scrollRef.current;
 		if (!element || typeof ResizeObserver === "undefined") return;
 		let timer: number | null = null;
 		let measured = false;
@@ -185,7 +194,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 	}
 	if (tooLarge !== null) return <PanelMessage>{t("files.explorer.tooLarge", { size: formatBytes(tooLarge) })}</PanelMessage>;
 	return (
-		<div aria-label={path} className="board-scrollbar min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-surface p-3" ref={scrollRef} role="document">
+		<div aria-label={path} className="board-scrollbar min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-surface p-3" data-artifact-scroll="" data-pdf-document="" ref={scrollRef} role="document">
 			{!loaded ? (
 				<PanelMessage>{t("files.loading")}</PanelMessage>
 			) : width > 0 ? (
@@ -198,6 +207,15 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 			) : null}
 		</div>
 	);
+}
+
+async function readPdfText(pdf: PDFDocumentProxy): Promise<string> {
+	const pages: string[] = [];
+	for (let page = 1; page <= pdf.numPages; page++) {
+		const content = await (await pdf.getPage(page)).getTextContent();
+		pages.push(content.items.map((item) => ("str" in item ? item.str : "")).join(""));
+	}
+	return pages.join("\n");
 }
 
 async function readPdf(src: string): Promise<Uint8Array> {
@@ -224,6 +242,12 @@ function PdfPage({ pageNumber, pdf, pdfjs, root, scale, size }: {
 	const textRef = useRef<HTMLDivElement>(null);
 	const [near, setNear] = useState(false);
 	const drawnRef = useRef(false);
+	useEffect(() => {
+		const page = pageRef.current;
+		const reveal = () => setNear(true);
+		page?.addEventListener("artifact-find-reveal", reveal);
+		return () => page?.removeEventListener("artifact-find-reveal", reveal);
+	}, []);
 	// The page resizes with every zoom step; it redraws once the zoom settles.
 	const [drawScale, setDrawScale] = useState(scale);
 	useEffect(() => {

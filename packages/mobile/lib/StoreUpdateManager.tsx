@@ -7,7 +7,7 @@ import { floorSignal, floorTarget, nextSnooze, shouldPrompt, tierOf, type Snooze
 import { VERSION_FLOOR } from "./versionFloor";
 import { promptStoreUpdate } from "./storeUpdatePrompt";
 import { loadSnooze, saveSnooze } from "./storeUpdateStore";
-import { useApp } from "./store";
+import { useAppSelector } from "./store";
 
 // Headless. Mounted beside UpdatesManager in `app/_layout.tsx`; asks the store
 // once per launch whether a newer **native binary** exists, and either nudges
@@ -20,7 +20,7 @@ import { useApp } from "./store";
 export function StoreUpdateManager(): null {
 	const pathname = usePathname();
 	const navState = useRootNavigationState();
-	const { config } = useApp();
+	const config = useAppSelector((state) => state.config);
 	const [snooze, setSnooze] = useState<Snooze | null | undefined>(undefined);
 	// Runs once per launch, like OnboardingGate: a second prompt in one session
 	// is nagging, not helpfulness.

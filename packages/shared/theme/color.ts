@@ -52,6 +52,12 @@ export function mixColor(from: string, to: string, amount: number): string {
 	return toHex(oklabToRgb([0, 1, 2].map((i) => a[i] + (b[i] - a[i]) * amount) as Lab));
 }
 
+/** A CSS `oklch(l c h)` colour as sRGB hex, clipped to the gamut. */
+export function oklchToHex(l: number, c: number, hue: number): string {
+	const radians = (hue * Math.PI) / 180;
+	return toHex(oklabToRgb([l, c * Math.cos(radians), c * Math.sin(radians)]));
+}
+
 /** Append an alpha channel to a hex color as #rrggbbaa. */
 export function withAlpha(hex: string, alpha: number): string {
 	return `${toHex(parseHex(hex))}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;

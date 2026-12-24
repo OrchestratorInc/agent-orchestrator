@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -16,6 +14,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -212,11 +212,11 @@ func (c *codexAccountCatalog) refresh() error {
 		return errors.New("codex account storage is unavailable")
 	}
 	if err := ensurePrivateDirectory(c.root); err != nil {
-		return fmt.Errorf("prepare Codex account catalog: %w", err)
+		return errors.Errorf("prepare Codex account catalog: %w", err)
 	}
 	entries, err := os.ReadDir(c.root)
 	if err != nil {
-		return fmt.Errorf("read Codex account catalog: %w", err)
+		return errors.Errorf("read Codex account catalog: %w", err)
 	}
 	next := make(map[string]codexAccountRecord)
 	for _, entry := range entries {
@@ -526,11 +526,11 @@ func (c *codexAccountCatalog) commitPending(pendingDir string, observation ports
 	}
 	descriptorPath := filepath.Join(pendingDir, codexAccountDescriptorFilename)
 	if err := writePrivateFileAtomic(descriptorPath, append(data, '\n')); err != nil {
-		return codexAccountRecord{}, fmt.Errorf("write Codex account descriptor: %w", err)
+		return codexAccountRecord{}, errors.Errorf("write Codex account descriptor: %w", err)
 	}
 	target := filepath.Join(c.root, id)
 	if err := renameCodexAccountDirectory(pendingDir, target); err != nil {
-		return codexAccountRecord{}, fmt.Errorf("commit Codex account: %w", err)
+		return codexAccountRecord{}, errors.Errorf("commit Codex account: %w", err)
 	}
 	if err := syncDirectory(c.root); err != nil {
 		return codexAccountRecord{}, err
