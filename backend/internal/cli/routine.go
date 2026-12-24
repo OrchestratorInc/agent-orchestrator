@@ -51,6 +51,9 @@ func newRoutineCommandFor(ctx *commandContext, path, noun, short, long string) *
 		Args:    usageArgs(cobra.MinimumNArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			project := strings.TrimSpace(args[0])
+			if project == "" {
+				return usageError{errors.New("usage: project id is required")}
+			}
 			r := routineConfig{
 				Name: strings.TrimSpace(name), Schedule: strings.TrimSpace(schedule),
 				Instruction: strings.TrimSpace(strings.Join(args[1:], " ")),

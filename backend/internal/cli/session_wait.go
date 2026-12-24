@@ -102,7 +102,7 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 	if opts.timeout <= 0 || opts.interval <= 0 {
 		return usageError{errors.New("--timeout and --interval must be above zero")}
 	}
-	if c.host != "" && !cmd.Flags().Changed("interval") {
+	if c.host != "" && !cmd.Flags().Changed("interval") && c.daemonHosted() {
 		opts.interval = 10 * time.Second
 	}
 	for i, arg := range ids {
