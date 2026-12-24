@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -113,7 +115,7 @@ func verifyCursorLogin(ctx context.Context, binary string) (bool, domain.AgentAu
 	started := time.Now()
 	out, runErr := cursorModelsRunner(probeCtx, binary, withoutEnv(agentlaunch.ProcessEnvForLaunchBinary(probeCtx, binary), cursorLoginCredentialEnv, runtime.GOOS == "windows"))
 	status := ports.AgentAuthStatusUnknown
-	if runErr != nil && probeCtx.Err() == nil && authprobe.StatusFromText(string(out)) == ports.AgentAuthStatusUnauthorized {
+	if runErr != nil && !errors.Is(runErr, exec.ErrWaitDelay) && probeCtx.Err() == nil && authprobe.StatusFromText(string(out)) == ports.AgentAuthStatusUnauthorized {
 		status = ports.AgentAuthStatusUnauthorized
 	}
 	step := authprobe.CommandStep(binary, []string{"models"}, status, runErr, probeCtx.Err(), started)

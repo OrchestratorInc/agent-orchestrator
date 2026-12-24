@@ -653,7 +653,7 @@ func discoverCommandCatalog(ctx context.Context, agentID, binary, workingDir str
 		output, err = spec.command(runCtx, binary, workingDir, env).CombinedOutput()
 	}
 	if err != nil {
-		if spec.loginFailureSignIn && runCtx.Err() == nil && authprobe.StatusFromText(string(output)) == ports.AgentAuthStatusUnauthorized {
+		if spec.loginFailureSignIn && !errors.Is(err, exec.ErrWaitDelay) && runCtx.Err() == nil && authprobe.StatusFromText(string(output)) == ports.AgentAuthStatusUnauthorized {
 			return base, errors.Errorf("%s model discovery: %w: %s", agentID, ports.ErrAgentModelDiscoverySignInRequired, discoveryErrorDetail(output))
 		}
 		return base, modelDiscoveryError(runCtx, agentID, err, output)
