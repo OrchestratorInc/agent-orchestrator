@@ -123,7 +123,7 @@ function isMissingCommand(error: unknown): boolean {
 }
 
 /**
- * An AppImage writes the entry when it is missing or names another path, and
+ * An AppImage writes the entry when it is missing or different, and
  * makes it the default for each scheme. Any other build (deb/rpm) keeps the
  * package's own registration and only removes an entry of ours whose
  * executable is gone (a deleted AppImage, an uninstalled package). Never throws.
