@@ -1296,6 +1296,11 @@ export function fromSessionChatSettings(shared: CloudCpSessionChatSettings | und
 	};
 }
 
+/** Owner-set settings as one comparable value. */
+function sharedSettingsKey(shared: CloudCpSessionChatSettings | undefined): string {
+	return JSON.stringify(toSessionChatSettings(fromSessionChatSettings(shared)));
+}
+
 /** The composer's turn settings, as the session's owner-set settings. */
 export function toSessionChatSettings(settings: CloudTurnSettings): CloudCpSessionChatSettings {
 	return {
@@ -2568,13 +2573,13 @@ export function CloudSessionChatSurface({
 	// settings here are still the old agent's, never the new one's.
 	const agentLeftRef = useRef(false);
 	// The settings key whose choice was not shared for that, until it turns out
-	// the agent was not left after all.
-	const heldShareRef = useRef("");
+	// the agent was not left after all, and the shared settings it was to replace.
+	const heldShareRef = useRef<{ key: string; replaces: string }>(undefined);
 	const shareSettings = useMutation({
 		mutationFn: async (next: CloudTurnSettings) => {
 			if (!cloud) return;
 			if (agentLeftRef.current) {
-				heldShareRef.current = settingsKey;
+				heldShareRef.current = { key: settingsKey, replaces: sharedSettingsKey(live?.chatSettings) };
 				return;
 			}
 			const { models: listed, pendingModel: pending } = listedModelsRef.current;
@@ -2617,6 +2622,11 @@ export function CloudSessionChatSurface({
 	const liveCanConfigure = live?.canConfigure === true;
 	const liveSettingsEmpty = live ? Object.keys(live.chatSettings ?? {}).length === 0 : false;
 	const shareSettingsNow = shareSettings.mutate;
+	// What a person who cannot set them sends with, as the control plane decides
+	// it: the owner's settings as they are now, or their own while there are none.
+	const lockedSettingsRef = useRef<CloudTurnSettings>(undefined);
+	lockedSettingsRef.current = settingsLocked ? (liveSettingsEmpty ? ownSettings : settings) : undefined;
+	const sendSettings = () => lockedSettingsRef.current ?? settingsRef.current.settings;
 	const modelsQuery = useQuery({
 		// A deleted session has no worker and cannot be resumed (only restored),
 		// so it is not asked. Keying on the worker generation reloads the
@@ -2716,26 +2726,29 @@ export function CloudSessionChatSurface({
 	const listAhead = agreed !== undefined && agreed.agent !== session.provider && agreed.sequence === lastSwitch?.sequence;
 	const agentLeft = agentsDiffer && !listAhead;
 	agentLeftRef.current = agentLeft;
+	// The live state can still hold the old agent's settings after the list and
+	// the history name the new one: those last seen live, or the choice this
+	// window had for it. Neither is a choice made for the new agent.
+	const liveSettings = live ? sharedSettingsKey(live.chatSettings) : undefined;
+	const lastSettingsRef = useRef<{ session: string; key: string; seen: (string | undefined)[]; before: (string | undefined)[] }>(undefined);
 	useEffect(() => {
-		if (!liveCanConfigure || agentLeft || !heldShareRef.current) return;
-		const held = heldShareRef.current === settingsKey;
-		heldShareRef.current = "";
-		if (!held) return;
+		const last = lastSettingsRef.current;
+		const before = last?.session !== session.id ? [] : last.key === settingsKey ? last.before : last.seen;
+		lastSettingsRef.current = { session: session.id, key: settingsKey, before, seen: [liveSettings, sharedSettingsKey(toSessionChatSettings(ownSettings))] };
+	}, [liveSettings, ownSettings, session.id, settingsKey]);
+	useEffect(() => {
+		const held = heldShareRef.current;
+		if (!liveCanConfigure || agentLeft || !held) return;
+		heldShareRef.current = undefined;
+		if (held.key !== settingsKey) return;
+		// The owner chose again in another window meanwhile: that is the newer choice.
+		if (!liveSettingsEmpty && liveSettings !== held.replaces && !lastSettingsRef.current?.before.includes(liveSettings)) return;
 		seededSettingsRef.current = settingsKey;
 		shareSettingsNow(settingsRef.current.settings);
-	}, [agentLeft, liveCanConfigure, settingsKey, shareSettingsNow]);
-	// The live state can still hold the old agent's settings after the list and
-	// the history name the new one: those are not a choice made for it.
-	const liveSettings = live ? JSON.stringify(live.chatSettings ?? {}) : undefined;
-	const lastLiveRef = useRef<{ session: string; key: string; settings?: string; before?: string }>(undefined);
-	useEffect(() => {
-		const last = lastLiveRef.current;
-		const before = last?.session !== session.id ? undefined : last.key === settingsKey ? last.before : last.settings;
-		lastLiveRef.current = { session: session.id, key: settingsKey, settings: liveSettings, before };
-	}, [liveSettings, session.id, settingsKey]);
+	}, [agentLeft, liveCanConfigure, liveSettings, liveSettingsEmpty, settingsKey, shareSettingsNow]);
 	useEffect(() => {
 		if (!liveCanConfigure || !historyRead || agentLeft || seededSettingsRef.current === settingsKey) return;
-		if (!liveSettingsEmpty && liveSettings === lastLiveRef.current?.before) return;
+		if (!liveSettingsEmpty && lastSettingsRef.current?.before.includes(liveSettings)) return;
 		seededSettingsRef.current = settingsKey;
 		if (liveSettingsEmpty && Object.keys(toSessionChatSettings(settingsRef.current.settings)).length > 0) shareSettingsNow(settingsRef.current.settings);
 	}, [agentLeft, historyRead, liveCanConfigure, liveSettings, liveSettingsEmpty, settingsKey, shareSettingsNow]);
@@ -3063,7 +3076,7 @@ export function CloudSessionChatSurface({
 	// replace these settings before the message goes, and Plan must hold through
 	// it. Only a catalog that says the agent has no Plan drops it, and not around
 	// a switch, when that catalog can already be the other agent's.
-	const planPicked = () => settingsRef.current.settings.executionMode === "plan" &&
+	const planPicked = () => sendSettings().executionMode === "plan" &&
 		(Boolean(pendingSwitch) || Boolean(cloudSwitch.running) || agentsDiffer || !modelsQuery.data || modelsQuery.data.modes?.includes("plan") === true);
 	const send = useMutation({
 		// `sessionId` and `orgId` name the session the send went to: this surface
@@ -3080,7 +3093,7 @@ export function CloudSessionChatSurface({
 			// picks are not its. One sent while a switch runs, or after it, before
 			// the session list shows the new agent, leaves out only the model picks:
 			// the approval mode is the user's for any agent.
-			const ownSettings: CloudTurnSettings = shown && !afterSwitch && settingsRef.current.key === settingsKey ? settingsRef.current.settings : {};
+			const ownSettings: CloudTurnSettings = shown && !afterSwitch && settingsRef.current.key === settingsKey ? sendSettings() : {};
 			const selectedSettings: CloudTurnSettings = (cloudSwitch.running && cloudSwitch.running.targetHarness !== session.provider) || agentLeftRef.current
 				? { ...ownSettings, model: undefined, reasoningEffort: undefined, fastMode: undefined } : ownSettings;
 			// Without the user's pick the turn carries no approval mode: the

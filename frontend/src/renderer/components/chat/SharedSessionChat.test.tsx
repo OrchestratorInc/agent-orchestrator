@@ -197,6 +197,23 @@ describe("shared session chat", () => {
 		expect(mocks.setSessionChatSettings).not.toHaveBeenCalled();
 	});
 
+	it("sends a guest's message with the owner's settings as they are now, and a member's own while there are none", async () => {
+		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:codex`, JSON.stringify({ model: "own-pick" }));
+		mocks.live = liveState({}, [me, alice], false, "user-me", { model: "opus" }, false);
+		const { queryClient, rerender } = renderSurface();
+		await waitFor(() => expect(lastProps()).toBeDefined());
+		const sentUnder = async (settings: CloudCpSessionLive["chatSettings"], id: string) => {
+			mocks.live = liveState({}, [me, alice], false, "user-me", settings, false);
+			rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={session} /></QueryClientProvider>);
+			await act(async () => { await lastProps().onSend("go", [], id); });
+			const { model, mode } = mocks.sendSessionMessage.mock.lastCall?.[2] as { model?: string; mode?: string };
+			return { model, mode };
+		};
+		expect(await sentUnder({ model: "sonnet", mode: "read-only" }, "m-plan")).toEqual({ model: "sonnet", mode: "read-only" });
+		expect(await sentUnder({ model: "sonnet" }, "m-agent")).toEqual({ model: "sonnet", mode: "standard" });
+		expect(await sentUnder({}, "m-none")).toEqual({ model: "own-pick", mode: "standard" });
+	});
+
 	it("makes the owner's choice the session's, on opening it and on every change", async () => {
 		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:codex`, JSON.stringify({ model: "sonnet", reasoningEffort: "medium" }));
 		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
@@ -307,6 +324,28 @@ describe("shared session chat", () => {
 		expect(mocks.setSessionChatSettings.mock.calls).toEqual(shared ? [["org-1", session.id, shared]] : []);
 	});
 
+	it.each([
+		["leaves a newer choice from another window alone", { model: "sonnet", mode: "read-only" as const }, []],
+		["is saved once the old agent's settings are cleared", {}, [["org-1", session.id, { model: "opus" }]]],
+	])("a held choice %s", async (_, meanwhile, shared) => {
+		const switched = (sequence: number, sourceHarness: string, targetHarness: string): CloudCpClientEvent => (
+			{ sessionId: session.id, sequence, type: "chat.agent_switched", payload: { sourceHarness, targetHarness }, createdAt: "2026-12-24T00:00:00Z" });
+		const left = switched(1, "claude-code", "agy");
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		mocks.listChatEvents.mockResolvedValue({ events: [left], hasMore: false, nextAfter: 1 });
+		mocks.live = liveState({}, [me], true, "user-me", { model: "gemini-4-neon-high" }, true);
+		const { queryClient, rerender } = renderSurface({ ...session, provider: "claude-code" });
+		await waitFor(() => expect((mocks.chatProps.mock.lastCall?.[0] as { snapshot: { items: unknown[] } }).snapshot.items).toHaveLength(1));
+		await act(async () => (mocks.chatProps.mock.lastCall?.[0] as { onChooseSettings: (next: object, picked?: string) => void }).onChooseSettings({ model: "opus" }, "model"));
+		mocks.live = liveState({}, [me], true, "user-me", meanwhile, true);
+		rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, provider: "claude-code" }} /></QueryClientProvider>);
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+		expect(mocks.setSessionChatSettings).not.toHaveBeenCalled();
+		act(() => { queryClient.setQueryData(["cloud-chat-events", "org-1", session.id], [left, switched(2, "agy", "claude-code")]); });
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+		expect(mocks.setSessionChatSettings.mock.calls).toEqual(shared);
+	});
+
 	it("neither sends nor shares the old agent's model while cached history already says it was left", async () => {
 		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:agy`, JSON.stringify({ model: "gemini-4-neon-high", executionMode: "plan" }));
 		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
@@ -325,7 +364,7 @@ describe("shared session chat", () => {
 		expect(mocks.setSessionChatSettings).not.toHaveBeenCalled();
 	});
 
-	it("shares the new agent's saved choice when the old agent's settings clear only after the switch shows", async () => {
+	it("shares the new agent's saved choice when the old agent's settings, and a late pick for it, clear only after the switch shows", async () => {
 		const pick = { model: "gemini-4-neon-high" };
 		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:claude-code`, JSON.stringify({ model: "claude-opus-5-6", executionMode: "plan" }));
 		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
@@ -333,9 +372,16 @@ describe("shared session chat", () => {
 		const { queryClient, rerender } = renderSurface({ ...session, provider: "agy" });
 		const show = () => rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, provider: "claude-code" }} /></QueryClientProvider>);
 		await waitFor(() => expect(mocks.listChatEvents).toHaveBeenCalled());
+		const late = { model: "gemini-4-carbon-high" };
+		act(() => (mocks.chatProps.mock.lastCall?.[0] as { onChooseSettings: (next: object, picked?: string) => void }).onChooseSettings(late, "model"));
+		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenCalledWith("org-1", session.id, late));
+		mocks.setSessionChatSettings.mockClear();
 		act(() => { queryClient.setQueryData(["cloud-chat-events", "org-1", session.id], [
 			{ sessionId: session.id, sequence: 1, type: "chat.agent_switched", payload: { sourceHarness: "agy", targetHarness: "claude-code" }, createdAt: "2026-12-24T00:00:00Z" },
 		]); });
+		show();
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+		mocks.live = liveState({}, [me], true, "user-me", late, true);
 		show();
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
 		expect(mocks.setSessionChatSettings).not.toHaveBeenCalled();
