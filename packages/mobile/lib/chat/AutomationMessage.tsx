@@ -29,6 +29,7 @@ import { haptics } from "../haptics";
 import { sessionHostId } from "../hostedRows";
 import { Feather, type FeatherIconName } from "../icons";
 import { openGitHub } from "../openGitHub";
+import { useOrchestratorSessions } from "../orchestrator/useWorkerOwners";
 import { useAppSelector } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
@@ -64,7 +65,8 @@ import {
 	type ReviewComment,
 	type WorkerUpdate,
 } from "./automationMessages";
-import type { ConversationItem } from "./types";
+import { OrchestratorBubble } from "./OrchestratorBubble";
+import type { ConversationItem, ConversationMessage } from "./types";
 
 /** `HH:MM` in the device's zone, written by hand: Hermes' Intl is partial. */
 export function clockTime(iso: string): string {
@@ -146,7 +148,7 @@ export const ConversationHarness = createContext<string | undefined>(undefined);
  * board leaves it out (a daemon that pages its archive omits finished workers,
  * and those are most of the workers that report).
  */
-function useSession(sessionId: string | undefined): DashboardSession | undefined {
+export function useSession(sessionId: string | undefined): DashboardSession | undefined {
 	const { sessions, config } = useWorkerDirectory();
 	const live = sessionId ? sessions.get(sessionId) : undefined;
 	const key = config && sessionId && !live ? sessionReadKey(config, sessionId) : undefined;
@@ -161,12 +163,12 @@ function useSession(sessionId: string | undefined): DashboardSession | undefined
 }
 
 /** The worker's harness mark; until its session is read, or if it cannot be, the chat's own agent. */
-function WorkerLogo({ session }: { session: DashboardSession | undefined }) {
+export function WorkerLogo({ session, harness }: { session: DashboardSession | undefined; harness?: string }) {
 	const fallback = useContext(ConversationHarness);
-	return <AgentLogo harness={session?.harness || fallback} size={16} />;
+	return <AgentLogo harness={session?.harness || harness || fallback} size={16} />;
 }
 
-function useOpenSession(update: Pick<WorkerUpdate, "sessionId" | "projectId">) {
+export function useOpenSession(update: Pick<WorkerUpdate, "sessionId" | "projectId">) {
 	const { config } = useWorkerDirectory();
 	const session = useSession(update.sessionId);
 	const projectId = update.projectId ?? session?.projectId;
@@ -339,11 +341,39 @@ function ArtifactLine({ path, update, hostId }: { path: string; update: WorkerUp
 	);
 }
 
+/** The name and look of the V2 orchestrator that sent something, when the app shows it as one. */
+function useOrchestratorSender(session: DashboardSession | undefined, sessionId: string | undefined) {
+	const { config } = useWorkerDirectory();
+	const orchestratorOf = useOrchestratorSessions();
+	return orchestratorOf((session && sessionHostId(session)) ?? config?.hostId ?? "", sessionId);
+}
+
+/** The task an orchestrator opened this worker's chat with, as its message. `children`, the user's bubble, stays for any other sender. */
+export function OpeningBrief({ message, text, note, children }: { message: ConversationMessage; text: string; note?: string; children: ReactNode }) {
+	const session = useSession(message.senderSessionId);
+	const open = useOpenSession({ sessionId: message.senderSessionId, projectId: message.senderProjectId });
+	const orchestrator = useOrchestratorSender(session, message.senderSessionId);
+	if (!orchestrator) return <>{children}</>;
+	return (
+		<OrchestratorBubble testID="opening-brief" {...orchestrator} note={note ?? formatReplyTime(message.createdAt)} onOpen={open}>
+			<Folded><ChatMarkdown text={safeMarkdown(text)} fitsText /></Folded>
+		</OrchestratorBubble>
+	);
+}
+
 /** In a worker's chat, a message another agent sent it: who, when, and what it said. */
 function FromAgent({ update }: { update: WorkerUpdate }) {
 	const styles = useThemedStyles(makeStyles);
 	const session = useSession(update.sessionId);
 	const openSession = useOpenSession(update);
+	const orchestrator = useOrchestratorSender(session, update.sessionId);
+	if (orchestrator) {
+		return (
+			<OrchestratorBubble testID="agent-message" {...orchestrator} note={formatReplyTime(update.createdAt)} onOpen={openSession}>
+				<Folded><ChatMarkdown text={safeMarkdown(update.body)} fitsText /></Folded>
+			</OrchestratorBubble>
+		);
+	}
 	const name = session?.kind === "orchestrator" ? "Orchestrator" : session?.displayName || update.name;
 	return (
 		<View style={styles.event} testID="agent-message">

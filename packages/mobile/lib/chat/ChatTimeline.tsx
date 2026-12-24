@@ -51,7 +51,8 @@ import { OrchestratorWorkingRow } from "./OrchestratorWorkingRow";
 import { botReplyOf } from "./botMentions";
 import { BotReplyRow } from "./BotReplyRow";
 import { ReplyBubble, ReplyBubbles } from "./ReplyBubbles";
-import { accountFailure, isBareOrchestratorTurn, orchestratorEraMarker, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat } from "./orchestratorChat";
+import { accountFailure, isBareOrchestratorTurn, orchestratorEraMarker, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat, startedWorkerOf } from "./orchestratorChat";
+import { StartedWorkers } from "./StartedWorkers";
 import { RenderFrame } from "./RenderFrame";
 import { useCloudChat } from "./cloudRenderSource";
 import { notifyRenderViewport, readArtifactRef, readRenderRef } from "./renderFrameModel";
@@ -177,7 +178,7 @@ import { AccountHandoffRow, UsageLimitNotice } from "./UsageLimitNotice";
 import { accountHandoffNote } from "./usageLimit";
 import { TurnArtifacts, useTurnArtifactSource } from "./TurnArtifacts";
 import { turnResults } from "./turnArtifactsModel";
-import { ConversationHarness, LatestWorkerUpdates, OriginMessageView, PullRequestEvent, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
+import { ConversationHarness, LatestWorkerUpdates, OpeningBrief, OriginMessageView, PullRequestEvent, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
 import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, sharedFrom, stripSenderPrefix, type PullRequestRef } from "./automationMessages";
 import { samePullRequest } from "../../../shared/chat/pull-request-automation";
 import { isAutomationSteer, SteerNote } from "./SteerMessage";
@@ -1396,7 +1397,8 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 	}
 	const partition = partitionTurnItems(items, group.turn);
 	if (bubbles) {
-		const said = items.filter(saidInOrchestratorChat);
+		const said = items.filter((item) => saidInOrchestratorChat(item) && !startedWorkerOf(item));
+		const workers = items.flatMap((item) => startedWorkerOf(item) ?? []);
 		const ended = Boolean(partition?.settled) && group.endsTurn !== false;
 		const reply = [...said].reverse().find((item): item is ConversationMessage => item.kind === "message" && item.role === "assistant");
 		const tail = items[items.length - 1];
@@ -1405,6 +1407,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 		return <OrchestratorTurnContext.Provider value>
 			<View style={roomStyle}>
 				{renderRows(said)}
+				{workers.length ? <StartedWorkers workers={workers} /> : null}
 				{ended && group.turn?.state === "failed" && !group.turn.errorMessage && !group.turn.usageLimit ? <View style={styles.assistantRow}><ReplyBubble><Text style={styles.bubbleText}>I ran into a problem and could not finish.</Text></ReplyBubble></View> : null}
 				{working ? <OrchestratorWorkingRow {...working} /> : null}
 				{ended && group.turn && reply ? <TurnActions turn={group.turn} reply={reply} /> : null}
@@ -1555,7 +1558,7 @@ const TimelineItem = memo(function TimelineItem({
 			const { body, attachments } = stagedAttachmentParts(humanVisibleText(item.text));
 			// Long-press opens Edit and Copy, so the text is not selectable: a
 			// selection would take the same gesture.
-			return (
+			const own = (
 				<>
 				{reports.length > 0 ? <WorkerUpdateRows updates={reports} /> : null}
 				<View ref={userRow.ref} style={styles.userRow} onLayout={userRow.onLayout}>
@@ -1576,6 +1579,8 @@ const TimelineItem = memo(function TimelineItem({
 				</View>
 				</>
 			);
+			const wordsOnly = attachments.length === 0 && !item.content?.length && !item.files?.length;
+			return item.senderSessionId && wordsOnly ? <OpeningBrief message={item} text={body} note={delivery}>{own}</OpeningBrief> : own;
 		}
 		// The note that asks a new orchestrator to open its chat is for the agent only (as on desktop).
 		if (item.role === "user" && item.origin !== "human" && item.clientMessageId?.startsWith("orchestrator-greeting:")) return null;

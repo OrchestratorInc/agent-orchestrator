@@ -210,6 +210,17 @@ export function saidInOrchestratorChat(item: ConversationItem): boolean {
 	return item.detail?.event !== undefined && !compactionUnderWay(item);
 }
 
+export type StartedWorker = { sessionId: string; projectId?: string; name?: string; harness?: string };
+
+/** The worker a recorded spawn started, for its card; a subagent and a routine's hidden worker have none. */
+export function startedWorkerOf(item: ConversationItem): StartedWorker | undefined {
+	if (item.kind !== "activity" || item.activityKind !== "ao_action" || item.status !== "completed") return undefined;
+	const { action, targetSessionId, subagent, routine, displayName, harness } = (item.detail ?? {}) as Record<string, unknown>;
+	const sessionId = text(targetSessionId);
+	if (action !== "session.spawned" || !sessionId || subagent === true || routine === true) return undefined;
+	return { sessionId, name: text(displayName) || undefined, harness: text(harness) || undefined };
+}
+
 function compactionUnderWay(item: ConversationItem): boolean {
 	return item.kind === "activity" && item.detail?.event === "compaction" && item.status === "running";
 }
