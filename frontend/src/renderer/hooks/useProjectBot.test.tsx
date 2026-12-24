@@ -35,7 +35,7 @@ function wrapper({ children }: { children: ReactNode }) {
 describe("useCreateOrchestratorProject", () => {
 	beforeEach(() => postMock.mockReset());
 
-	it("sends the new orchestrator's look as config.identity, which the daemon accepts", async () => {
+	it("sends the new orchestrator's name and look as config.identity, which the daemon accepts", async () => {
 		postMock.mockResolvedValue({ data: { project: { id: "nova" } } });
 		const { result } = renderHook(() => useCreateOrchestratorProject(), { wrapper });
 		let id: string | undefined;
@@ -44,7 +44,7 @@ describe("useCreateOrchestratorProject", () => {
 		});
 		expect(id).toBe("nova");
 		expect(postMock).toHaveBeenCalledWith("/api/v1/projects", {
-			body: { path: "", name: "Nova", repos: [], config: { identity: { color: "violet", setUp: true } } },
+			body: { path: "", name: "Nova", repos: [], config: { identity: { name: "Nova", color: "violet", setUp: true } } },
 		});
 		// The daemon refuses an unknown config key, so the retired name must not come back.
 		expect(postMock.mock.calls[0][1].body.config).not.toHaveProperty("bot");

@@ -183,6 +183,24 @@ test('every lane is used by a workflow', () => {
   }
 });
 
+test('CI workflows avoid PR cache writes and split Go mod cache from per-job build caches', () => {
+  const goAction = readFileSync(new URL('../.github/actions/setup-go-cached/action.yml', import.meta.url), 'utf8');
+  assert.match(goAction, /key: go-mod-\$\{\{ runner\.os \}\}-\$\{\{ hashFiles\('backend\/go\.sum'\) \}\}/);
+  assert.match(goAction, /run: go mod download/);
+  assert.match(goAction, /key: go-build-\$\{\{ inputs\.name \}\}-\$\{\{ runner\.os \}\}-/);
+  assert.doesNotMatch(goAction, /~\/\.cache\/go-build\n\s+~\/go\/pkg\/mod/);
+
+  for (const name of ['ci.yml', 'frontend.yml', 'go.yml', 'mobile.yml']) {
+    const text = readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), 'utf8');
+    assert.doesNotMatch(text, /^\s+cache:\s*npm$/m, `${name} should use main-only npm cache saves`);
+  }
+  const fe = readFileSync(new URL('../.github/workflows/frontend.yml', import.meta.url), 'utf8');
+  const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const unifiedKey = "npm-frontend-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('frontend/package-lock.json', 'packages/product-ui/package-lock.json') }}";
+  assert.ok(fe.includes(unifiedKey));
+  assert.ok(ci.includes(unifiedKey));
+});
+
 test('every always-run vitest file exists', () => {
   const list = readFileSync(new URL('../frontend/scripts/ci-vitest-always-run.txt', import.meta.url), 'utf8').split('\n').filter(Boolean);
   assert.ok(list.length > 0);

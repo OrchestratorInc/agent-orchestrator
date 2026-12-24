@@ -37,6 +37,10 @@ export type CloudSessionEventsResume = number | "loading" | undefined;
 export interface CloudSessionEventsSubscriber {
 	/** Each client event, in stream order. It may repeat one already held. */
 	onEvent?: (event: CloudCpClientEvent) => void;
+	/** The only event types `onEvent` needs; every type when left out. */
+	types?: readonly string[];
+	/** Events of `types` may have been skipped: the stream moved on to what another subscriber holds. */
+	onSkip?: () => void;
 	/** Lists this person as a viewer of the session while subscribed, and fills the state's `live`. */
 	live?: boolean;
 	/** Read when the stream (re)connects with nothing to resume from yet. */
@@ -55,6 +59,7 @@ interface Connection {
 	controller: AbortController;
 	live: boolean;
 	events: boolean;
+	types: readonly string[] | undefined;
 	after: number | undefined;
 	openedAt?: number;
 	/** When the stream last sent anything, a keepalive included. */
@@ -74,6 +79,8 @@ interface Hub {
 	delay: number;
 	/** The newest sequence the stream delivered: a reconnect resumes after it. */
 	lastSequence?: number;
+	/** The types the stream that set lastSequence asked for: it skipped the others. */
+	lastTypes?: readonly string[];
 	waitingSince?: number;
 	/** Subscribers that joined since the connection was last brought in line. */
 	joined: CloudSessionEventsSubscriber[];
@@ -95,6 +102,21 @@ function wantsEvents(hub: Hub): boolean {
 	return false;
 }
 
+/** The event types the subscribers need between them, or undefined for every type. */
+function wantedTypes(hub: Hub): readonly string[] | undefined {
+	const types = new Set<string>();
+	for (const subscriber of hub.subscribers) {
+		if (!subscriber.onEvent) continue;
+		if (!subscriber.types) return undefined;
+		for (const type of subscriber.types) types.add(type);
+	}
+	return [...types].sort();
+}
+
+function covers(served: readonly string[] | undefined, wanted: readonly string[] | undefined): boolean {
+	return !served || Boolean(wanted?.every((type) => served.includes(type)));
+}
+
 function publish(hub: Hub, state: CloudSessionEventsState): void {
 	if (hub.state.open === state.open && hub.state.live === state.live) return;
 	hub.state = state.open || state.live ? state : CLOSED_CLOUD_SESSION_EVENTS;
@@ -107,9 +129,9 @@ function clearTimer(hub: Hub): void {
 }
 
 /** Where a new connection starts: after the newest delivered event, else after what every subscriber holds. */
-function resumePoint(hub: Hub, from: number | undefined): { after: number | undefined } | "wait" {
+function resumePoint(hub: Hub, from: number | undefined, types: readonly string[] | undefined): { after: number | undefined } | "wait" {
 	if (from !== undefined) return { after: from };
-	if (hub.lastSequence !== undefined) return { after: hub.lastSequence };
+	if (hub.lastSequence !== undefined && covers(hub.lastTypes, types)) return { after: hub.lastSequence };
 	const known: number[] = [];
 	let loading = false;
 	for (const subscriber of hub.subscribers) {
@@ -122,7 +144,9 @@ function resumePoint(hub: Hub, from: number | undefined): { after: number | unde
 		hub.waitingSince ??= Date.now();
 		if (Date.now() - hub.waitingSince < RESUME_WAIT_MAX_MS) return "wait";
 	}
-	return { after: known.length ? Math.min(...known) : undefined };
+	// One still loading may hold less than the others, or than a stream that skipped its types delivered.
+	if (loading) return { after: undefined };
+	return { after: known.length ? Math.min(...known) : hub.lastSequence };
 }
 
 function connect(hub: Hub, from?: number): void {
@@ -136,14 +160,27 @@ function connect(hub: Hub, from?: number): void {
 		publish(hub, CLOSED_CLOUD_SESSION_EVENTS);
 		return;
 	}
-	const resume = events ? resumePoint(hub, from) : { after: undefined };
+	const types = events ? wantedTypes(hub) : ["session.live"];
+	const resume = events ? resumePoint(hub, from, types) : { after: undefined };
 	if (resume === "wait") {
+		publish(hub, { open: false, live: hub.state.live });
 		hub.timer = setTimeout(() => connect(hub), RESUME_WAIT_STEP_MS);
 		return;
 	}
 	hub.waitingSince = undefined;
+	if (events) {
+		if (!covers(hub.lastTypes, types)) {
+			// Told to read again rather than sent the events in between, which can be a whole chat.
+			if ((resume.after ?? 0) > (hub.lastSequence ?? 0)) for (const subscriber of [...hub.subscribers]) subscriber.onSkip?.();
+			hub.lastSequence = resume.after;
+		} else if (from !== undefined) {
+			// A replay from here: a drop before it catches up resumes where it got to.
+			hub.lastSequence = from;
+		}
+		hub.lastTypes = types;
+	}
 	// Counted from the connect, so one that hangs before the control plane answers reconnects too.
-	const connection: Connection = { controller: new AbortController(), live, events, after: resume.after, received: false, activeAt: Date.now() };
+	const connection: Connection = { controller: new AbortController(), live, events, types, after: resume.after, received: false, activeAt: Date.now() };
 	hub.connection = connection;
 	const { baseUrl, orgId, sessionId } = hub.target;
 	void subscribeSessionEventsBridged({
@@ -153,7 +190,7 @@ function connect(hub: Hub, from?: number): void {
 		after: resume.after,
 		live,
 		// A stream only for live state asks for no client events, so nothing is replayed.
-		types: events ? undefined : ["session.live"],
+		types,
 		signal: connection.controller.signal,
 		bridge: hub.bridge,
 		onOpen: () => {
@@ -223,7 +260,8 @@ function settle(hub: Hub): void {
 		connect(hub);
 		return;
 	}
-	if (connection.live !== wantsLive(hub) || connection.events !== wantsEvents(hub)) {
+	const events = wantsEvents(hub);
+	if (connection.live !== wantsLive(hub) || connection.events !== events || (events && !covers(connection.types, wantedTypes(hub)))) {
 		restart(hub);
 		return;
 	}

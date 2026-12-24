@@ -495,8 +495,9 @@ type AgentModelInfo struct {
 	// provider's own ascending order. Empty means the model takes no effort
 	// setting, which is a real answer rather than a missing one — Sonnet 4.5
 	// and Haiku 4.5 accept none while the 5 family accepts five — so a picker
-	// must render no effort control at all rather than an empty one.
-	Efforts       []string `json:"efforts,omitempty"`
+	// must render no effort control at all rather than an empty one. A nil list
+	// means the provider did not say.
+	Efforts       []string `json:"efforts,omitzero"`
 	DefaultEffort string   `json:"defaultEffort,omitempty"`
 	// SupportsFast reports that the model can run on the provider's faster tier.
 	SupportsFast bool `json:"supportsFast,omitempty"`
@@ -731,6 +732,10 @@ type NativeMessage struct {
 
 // NativeSessionSnapshot is what a harness reports about one live top-level session.
 type NativeSessionSnapshot struct {
+	// SessionID and LaunchID name the AO launch it runs in, when the harness records them.
+	SessionID domain.SessionID
+	LaunchID  string
+
 	WorkspacePath  string
 	AgentSessionID string
 	TranscriptPath string

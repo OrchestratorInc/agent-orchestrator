@@ -1967,6 +1967,7 @@ func (s *Service) Send(
 		msg.Text = reports.AppendToUserMessage(msg.Text)
 	}
 	msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, orchestratorNote)
+	msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, msg.AgentNote)
 	var turn domain.ConversationTurn
 	if record.ProvisionState.IsProvisioning() || record.HibernatedAt != nil || behindAccountMove {
 		// Keep messages on the durable queue until provisioning finishes so a
@@ -2300,7 +2301,13 @@ func (s *Service) ResolveInput(
 	if err := s.store.RecordSessionEngaged(ctx, id, s.now()); err != nil {
 		return err
 	}
-	return controller.ResolveInput(ctx, requestID, response)
+	err = controller.ResolveInput(ctx, requestID, response)
+	var asMessage *ports.ChatInputAnswerMessage
+	if !errors.As(err, &asMessage) {
+		return err
+	}
+	_, err = s.Send(ctx, id, asMessage.UserMessage(requestID))
+	return err
 }
 
 // ResolveInputForOwner answers structured input for an owner-specific controller.
@@ -2309,7 +2316,13 @@ func (s *Service) ResolveInputForOwner(ctx context.Context, owner domain.Convers
 	if err != nil {
 		return err
 	}
-	return controller.ResolveInput(ctx, requestID, response)
+	err = controller.ResolveInput(ctx, requestID, response)
+	var asMessage *ports.ChatInputAnswerMessage
+	if !errors.As(err, &asMessage) {
+		return err
+	}
+	_, err = s.SendForOwner(ctx, owner, asMessage.UserMessage(requestID))
+	return err
 }
 
 // Interrupt cancels a session's in-flight turn.

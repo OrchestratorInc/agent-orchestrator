@@ -1032,6 +1032,7 @@ it("loads older remote history once while refreshing only the latest page", asyn
 		const url = new URL(request.url);
 		let body: unknown;
 		if (url.pathname.endsWith("/projects")) body = { projects: [{ id: "project-1", name: "Remote", path: "/remote" }] };
+		else if (url.pathname.endsWith("/sessions") && url.searchParams.get("kind") === "subagent") body = { sessions: [] };
 		else if (url.pathname.endsWith("/sessions")) body = { sessions: [{ id: "session-1", projectId: "project-1", harness: "codex", status: "working", mode: "chat", prs: [] }] };
 		else if (url.pathname.endsWith("/conversation")) {
 			conversationReads.push(url);
