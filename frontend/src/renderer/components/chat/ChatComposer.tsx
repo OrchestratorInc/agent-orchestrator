@@ -1752,7 +1752,8 @@ export const ChatComposer = memo(function ChatComposer({
 		if (shownTriggerKey === undefined) return;
 		const onPointerDown = (event: PointerEvent) => {
 			if (event.target instanceof Node && formRef.current?.contains(event.target)) return;
-			dismissTrigger(shownTriggerKey);
+			editor.current?.flushPendingSnapshot();
+			dismissTrigger(triggerRef.current?.key ?? null);
 		};
 		document.addEventListener("pointerdown", onPointerDown, true);
 		return () => document.removeEventListener("pointerdown", onPointerDown, true);
