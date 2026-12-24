@@ -2046,7 +2046,6 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 						animation={preview.animation}
 						className="w-72 p-0"
 						collisionPadding={8}
-						hideWhenDetached
 						side="right"
 						sideOffset={12}
 						{...preview.contentProps}
@@ -3048,7 +3047,6 @@ const SessionRow = memo(function SessionRow({
 					animation={preview.animation}
 					className="w-[17rem] border-0 bg-transparent p-0"
 					collisionPadding={8}
-					hideWhenDetached
 					side="right"
 					sideOffset={12}
 					{...preview.contentProps}
