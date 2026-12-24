@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import type { PilotTask, PlanChange, RoleChange } from "../shared/pilot-tree";
+import { canSplit } from "../shared/pilot-tree";
 import { buildTree, planArgs, roleArgs } from "./pilot-plan";
 
 const requestId = "cab1cbf3-9e60-4506-9433-34cbbb55b66d";
@@ -40,6 +41,26 @@ it("assembles nested groups even when priority sorts children before parents", (
 	const result = buildTree({ tasks, actor: "pc-worker" });
 	expect(result.progress).toEqual({ done: 1, total: 2 });
 	expect(result.tasks[0].children?.[0].progress).toEqual({ done: 1, total: 1 });
+});
+
+it("sends the split through stdin and keeps the split parent in the tree", () => {
+	const target = { id: "T-7", requestId, revision: 8 };
+	const tasks = [{ key: "part", title: "Check one part", definition: { type: "execution" as const }, after: [] }];
+	expect(planArgs({ ...target, kind: "split", tasks })).toEqual(
+		["split", "T-7", "-", "--request-id=" + requestId, "--rev=8"]);
+	expect(() => planArgs({ ...target, kind: "split", tasks: [] })).toThrow();
+
+	const parent: PilotTask = { id: "T-7", seq: 7, parent: null, state: "open", split: true, summary: false,
+		title: "Parent", priority: "P2", creator: "agent", revision: 8, hosts: ["any"], execution_host: null, owner: null };
+	const child = { ...parent, id: "T-8", seq: 8, parent: parent.id, split: false, state: "done", archived_at: "then" };
+	const tree = buildTree({ tasks: [child, parent], actor: "principal" });
+	expect(tree.tasks[0].progress).toEqual({ done: 1, total: 1 });
+	expect(tree.tasks[0].children).toEqual([child]);
+	expect(canSplit(parent, "principal")).toBe(false);
+	expect(canSplit({ ...child, archived_at: null, state: "open", split_level: 3 }, "principal")).toBe(false);
+	expect(canSplit({ ...child, archived_at: null, state: "open", generation: 1 }, "principal")).toBe(false);
+	expect(canSplit({ ...child, archived_at: null, state: "open" }, "someone-else")).toBe(false);
+	expect(canSplit({ ...child, archived_at: null, state: "open" }, "agent")).toBe(true);
 });
 
 it("builds role changes from structured values and refuses other roles and malformed targets", () => {
