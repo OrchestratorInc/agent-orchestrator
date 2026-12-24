@@ -11,6 +11,16 @@ import {
 } from "../src/index.js";
 
 describe("CloudClient", () => {
+  it("redeems a workspace ticket with the same pane request ID", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ ticket: "issued" }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+    const terminalId = "26558454-8abe-41df-9363-b661eeafce23";
+    const { ticket } = await client.createTerminalTicket("org", "session", "workspace", { terminalId });
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ kind: "workspace", terminalId }));
+    const ordinary = "wss://cloud.test/api/cloud/v1/terminal?ticket=issued&after=0&kind=workspace";
+    expect(client.terminalUrl(ticket)).toBe(ordinary);
+    expect(client.terminalUrl(ticket, { terminalId })).toBe(ordinary + "&terminalId=" + terminalId);
+  });
   it("loads normalized project settings and preserves PATCH omissions", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ project: { id: "project" } }));
     const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
@@ -21,6 +31,45 @@ describe("CloudClient", () => {
     expect(fetchMock.mock.calls[1]?.[1]?.body).toBe(JSON.stringify({ config: { reviewers: [{ harness: "claude-code", agentConfig: { model: "review-model", effort: "high", permissions: "auto" } }] } }));
     await client.updateProjectSettings("org/1", "project/1", { config: { worker: null, orchestrator: null } });
     expect(fetchMock.mock.calls[2]?.[1]?.body).toBe('{"config":{"worker":null,"orchestrator":null}}');
+  });
+  it("creates orchestrators and changes their identity, repositories and chat", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ project: { id: "project" }, repositories: [] }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+    await client.createOrchestrator("org/1", { name: "Nova", color: "violet", orchestratorId: "6b1f1c1e-0000-4000-8000-000000000001" }, { idempotencyKey: "key-1" });
+    await client.setOrchestratorIdentity("org/1", "project/1", { objective: "Ship it", setUp: true });
+    await client.setOrchestratorMode("org/1", "project/1", "v2");
+    await client.listProjectRepositories("org/1", "project/1");
+    await client.addProjectRepository("org/1", "project/1", { githubRepositoryId: "42" });
+    await client.removeProjectRepository("org/1", "project/1", "api/v2");
+    await client.ensureChatOrchestrator("org/1", "project/1", { harness: "codex" });
+    const calls = fetchMock.mock.calls.map(([url, init]) => [init?.method ?? "GET", String(url)]);
+    expect(calls).toEqual([
+      ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/orchestrators"],
+      ["PATCH", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/identity"],
+      ["PATCH", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/orchestrator-mode"],
+      ["GET", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repos"],
+      ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repos"],
+      ["DELETE", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repos/api%2Fv2"],
+      ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/orchestrator/ensure-chat"],
+    ]);
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("Idempotency-Key")).toBe("key-1");
+    expect(fetchMock.mock.calls[2]?.[1]?.body).toBe('{"mode":"v2"}');
+    expect(fetchMock.mock.calls[4]?.[1]?.body).toBe('{"githubRepositoryId":"42"}');
+  });
+  it("lists and decides repository requests", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ repositoryRequests: [] }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+    await client.listProjectRepositoryRequests("org/1", "project/1");
+    await client.listProjectRepositoryRequests("org/1", "project/1", { status: "pending", sessionId: "s/1" });
+    await client.approveRepositoryRequest("org/1", "request/1");
+    await client.declineRepositoryRequest("org/1", "request/1");
+    const calls = fetchMock.mock.calls.map(([url, init]) => [init?.method ?? "GET", String(url)]);
+    expect(calls).toEqual([
+      ["GET", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repository-requests"],
+      ["GET", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repository-requests?status=pending&sessionId=s%2F1"],
+      ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/repository-requests/request%2F1/approve"],
+      ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/repository-requests/request%2F1/decline"],
+    ]);
   });
   it("loads the authenticated account and organization memberships", async () => {
     const account = {
@@ -584,6 +633,162 @@ describe("CloudClient", () => {
     expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: "DELETE" });
   });
 
+  it("manages bring-your-own compute connections without reading secrets back", async () => {
+    const connection = {
+      id: "11111111-1111-4111-8111-111111111111",
+      provider: "daytona",
+      label: "Team Daytona",
+      config: { region: "us" },
+      createdAt: "2026-12-04T00:00:00Z",
+      validation: { state: "unvalidated", checkedAt: null },
+      prepare: { state: "none", updatedAt: null },
+      sessionsActive: 0,
+    };
+    const provider = {
+      type: "daytona",
+      label: "Daytona",
+      capabilities: { pause: true, snapshot: true, maxLifetimeMinutes: null, regions: ["us", "eu"], sizes: [], gpu: false },
+      fields: [{ key: "apiKey", label: "API key", kind: "secret", required: true }],
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ providers: [provider] }))
+      .mockResolvedValueOnce(jsonResponse({ connections: [connection] }))
+      .mockResolvedValueOnce(jsonResponse(connection, 201))
+      .mockResolvedValueOnce(jsonResponse(connection))
+      .mockResolvedValueOnce(jsonResponse(connection))
+      .mockResolvedValueOnce(jsonResponse({ ...connection, validation: { state: "valid", checkedAt: "2026-12-04T00:01:00Z" } }))
+      .mockResolvedValueOnce(jsonResponse({ ...connection, prepare: { state: "running", updatedAt: "2026-12-04T00:02:00Z" } }, 202))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const client = createCloudClient({
+      baseUrl: "https://cloud.example.com",
+      getAccessToken: () => "access-token",
+      fetch: fetchMock as typeof fetch,
+    });
+    const id = connection.id;
+
+    await expect(client.listComputeProviders("tenant")).resolves.toEqual([provider]);
+    await expect(client.listComputeConnections("tenant")).resolves.toEqual([connection]);
+    await expect(client.createComputeConnection("tenant", {
+      provider: "daytona", label: "Team Daytona", config: { region: "us" }, secrets: { apiKey: "key-value" },
+    })).resolves.toEqual(connection);
+    await expect(client.getComputeConnection("tenant", id)).resolves.toEqual(connection);
+    await client.updateComputeConnection("tenant", id, { secrets: { apiKey: "rotated" } });
+    await expect(client.validateComputeConnection("tenant", id)).resolves.toMatchObject({ validation: { state: "valid" } });
+    await expect(client.prepareComputeConnection("tenant", id)).resolves.toMatchObject({ prepare: { state: "running" } });
+    await expect(client.deleteComputeConnection("tenant", id, { force: true })).resolves.toBeUndefined();
+
+    const base = "https://cloud.example.com/api/cloud/v1/orgs/tenant/compute";
+    const calls = fetchMock.mock.calls as Array<[string, RequestInit]>;
+    expect(calls.map(([url, init]) => `${init.method} ${url}`)).toEqual([
+      `GET ${base}/providers`,
+      `GET ${base}/connections`,
+      `POST ${base}/connections`,
+      `GET ${base}/connections/${id}`,
+      `PATCH ${base}/connections/${id}`,
+      `POST ${base}/connections/${id}/validate`,
+      `POST ${base}/connections/${id}/prepare`,
+      `DELETE ${base}/connections/${id}?force=true`,
+    ]);
+    // Requests that carry secrets are never cached.
+    expect(calls[2]?.[1]).toMatchObject({ cache: "no-store" });
+    expect(calls[4]?.[1]).toMatchObject({ cache: "no-store", body: JSON.stringify({ secrets: { apiKey: "rotated" } }) });
+    expect(calls[0]?.[1].cache).toBeUndefined();
+  });
+
+  it("reads and changes the signed-in user's data retention, dry run first", async () => {
+    const retention = {
+      retentionDays: 180,
+      defaultDays: 180,
+      followsDefault: true,
+      options: [30, 60, 90, 180, 365],
+      updatedAt: null,
+    };
+    const chosen = { ...retention, retentionDays: 30, followsDefault: false, updatedAt: "2026-11-15T10:00:00Z", sessionsToDelete: 12 };
+    const fetchMock = vi
+      .fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse(retention))
+      .mockResolvedValueOnce(jsonResponse(retention))
+      .mockResolvedValueOnce(jsonResponse({ ...retention, sessionsToDelete: 12 }))
+      .mockResolvedValueOnce(jsonResponse(chosen))
+      .mockResolvedValueOnce(jsonResponse({ ...retention, updatedAt: "2026-11-16T10:00:00Z", sessionsToDelete: 0 }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+
+    await expect(client.getDataRetention()).resolves.toEqual(retention);
+    await expect(client.putDataRetention({ retentionDays: 30, dryRun: true }))
+      .resolves.toMatchObject({ retentionDays: 180, sessionsToDelete: 12 });
+    await expect(client.putDataRetention({ retentionDays: 30, dryRun: false }))
+      .resolves.toMatchObject({ retentionDays: 30, followsDefault: false, updatedAt: "2026-11-15T10:00:00Z", sessionsToDelete: 12 });
+    // null goes back to the deployment's default.
+    await expect(client.putDataRetention({ retentionDays: null }))
+      .resolves.toMatchObject({ retentionDays: 180, followsDefault: true, sessionsToDelete: 0 });
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://cloud.test/api/cloud/v1/me/data-retention");
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "GET" });
+    expect(fetchMock.mock.calls[1]?.[0]).toBe("https://cloud.test/api/cloud/v1/me/data-retention");
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ retentionDays: 30, dryRun: true }) });
+    expect(fetchMock.mock.calls[2]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ retentionDays: 30, dryRun: false }) });
+    expect(fetchMock.mock.calls[3]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ retentionDays: null }) });
+  });
+
+  it("edits the profile, uploads its picture and deletes the account", async () => {
+    const profile = {
+      id: "00000000-0000-4000-8000-000000000001", email: "ada@example.com", displayName: "Ada", providerDisplayName: "Ada L",
+      displayNameCustom: true, avatarUrl: null, avatarSource: "none",
+      avatarUpload: { enabled: true, maxBytes: 2097152, maxDimension: 4096, contentTypes: ["image/png", "image/jpeg", "image/webp"] },
+    };
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse(profile))
+      .mockResolvedValueOnce(jsonResponse(profile))
+      .mockResolvedValueOnce(jsonResponse(profile))
+      .mockResolvedValueOnce(jsonResponse({ ...profile, avatarSource: "uploaded" }))
+      .mockResolvedValueOnce(jsonResponse(profile))
+      .mockResolvedValueOnce(jsonResponse({ status: "finishing", deletedAt: "2026-12-18T10:00:00Z" }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+
+    await expect(client.getProfile()).resolves.toEqual(profile);
+    await client.updateProfile({ displayName: "Ada" });
+    const image = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" });
+    await expect(client.putProfileAvatar(image)).resolves.toMatchObject({ avatarSource: "uploaded" });
+    await client.deleteProfileAvatar();
+    await expect(client.deleteAccount({ confirmation: "ada@example.com" })).resolves.toMatchObject({ status: "finishing" });
+
+    expect(fetchMock.mock.calls.map(([url, init]) => `${init?.method} ${String(url)}`)).toEqual([
+      "GET https://cloud.test/api/cloud/v1/me/profile",
+      "PATCH https://cloud.test/api/cloud/v1/me/profile",
+      "PUT https://cloud.test/api/cloud/v1/me/profile/avatar",
+      "DELETE https://cloud.test/api/cloud/v1/me/profile/avatar",
+      "POST https://cloud.test/api/cloud/v1/me/deletion",
+    ]);
+    const upload = fetchMock.mock.calls[2]?.[1];
+    expect(new Headers(upload?.headers).get("Content-Type")).toBe("image/png");
+    expect(new Headers(upload?.headers).get("Authorization")).toBe("Bearer token");
+    expect(upload?.body).toBe(image);
+    expect(fetchMock.mock.calls[4]?.[1]).toMatchObject({ body: JSON.stringify({ confirmation: "ada@example.com" }) });
+  });
+
+  it("records the default worker session interface", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ interfaceMode: "chat" }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+
+    await expect(client.putDefaultInterface({ interfaceMode: "chat" })).resolves.toEqual({ interfaceMode: "chat" });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://cloud.test/api/cloud/v1/me/default-interface");
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ interfaceMode: "chat" }) });
+  });
+
+  it("surfaces a refused data retention change as a typed error", async () => {
+    const fetchMock = vi
+      .fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({}))
+      .mockResolvedValueOnce(jsonResponse({ error: "Bad Request", code: "invalid_retention", message: "Choose one of 30, 60, 90, 180 or 365 days.", requestId: "r-1" }, 400))
+      .mockResolvedValueOnce(jsonResponse({ error: "Unauthorized", code: "unauthorized", message: "Sign in again.", requestId: "r-2" }, 401));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+
+    await expect(client.putDataRetention({ retentionDays: 45 })).rejects.toMatchObject({
+      name: "CloudApiError", status: 400, code: "invalid_retention",
+    });
+    await expect(client.getDataRetention()).rejects.toMatchObject({
+      name: "CloudApiError", status: 401, code: "unauthorized",
+    });
+  });
+
   it("throws a typed error with the standard error envelope", async () => {
     const fetchMock = vi.fn(
       async (_input: RequestInfo | URL, _init?: RequestInit) =>
@@ -1001,6 +1206,99 @@ describe("CloudClient", () => {
     expect(requestHeaders(fetchMock, 0).get("Idempotency-Key")).toBe("steer-one");
   });
 
+  it("sends a steer's mentions as typed tokens", async () => {
+    const fetchMock = vi.fn<
+      (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+    >(async () => jsonResponse({ event: {} }, 202));
+    const client = createCloudClient({
+      baseUrl: "https://cloud.example.com",
+      getAccessToken: () => "access-token",
+      fetch: fetchMock as typeof fetch,
+    });
+
+    await client.steerTurn("tenant", "session", "turn", {
+      text: "@Priya Shah check the backoff",
+      mentions: [
+        { kind: "person", userId: "00000000-0000-4000-8000-000000000001" },
+        { kind: "team", teamId: "00000000-0000-4000-8000-000000000002" },
+      ],
+    }, { idempotencyKey: "steer-two" });
+
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({
+      text: "@Priya Shah check the backoff",
+      mentions: [
+        { kind: "person", userId: "00000000-0000-4000-8000-000000000001" },
+        { kind: "team", teamId: "00000000-0000-4000-8000-000000000002" },
+      ],
+    }));
+  });
+
+  it("edits a queued message through the public client", async () => {
+    const event = {
+      sessionId: "session", sequence: 3, type: "chat.user_message_edited",
+      payload: { turnId: "turn", messageSequence: 2, text: "Use the new parser" }, createdAt: "2026-11-12T00:00:00Z",
+    };
+    const fetchMock = vi.fn<
+      (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+    >(async () => jsonResponse({ event }, 200));
+    const client = createCloudClient({
+      baseUrl: "https://cloud.example.com",
+      getAccessToken: () => "access-token",
+      fetch: fetchMock as typeof fetch,
+    });
+
+    await expect(client.editQueuedMessage("tenant", "session", "turn one", {
+      text: "Use the new parser", attachmentIds: ["file"],
+    })).resolves.toEqual({ event });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "https://cloud.example.com/api/cloud/v1/orgs/tenant/sessions/session/turns/turn%20one/edit",
+    );
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("POST");
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ text: "Use the new parser", attachmentIds: ["file"] }));
+  });
+
+  it("steers a queued message through the public client", async () => {
+    const event = {
+      sessionId: "session", sequence: 9, type: "chat.turn_steer_requested", createdAt: "2026-11-13T00:00:00Z",
+      payload: { turnId: "running", text: "report progress", clientMessageId: "steer-key", queuedTurnId: "turn one" },
+    };
+    const fetchMock = vi.fn<
+      (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+    >(async () => jsonResponse({ event }, 202));
+    const client = createCloudClient({
+      baseUrl: "https://cloud.example.com",
+      getAccessToken: () => "access-token",
+      fetch: fetchMock as typeof fetch,
+    });
+
+    await expect(client.steerQueuedMessage("tenant", "session", "turn one", { idempotencyKey: "steer-key", composerEpoch: 3 }))
+      .resolves.toEqual({ event });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "https://cloud.example.com/api/cloud/v1/orgs/tenant/sessions/session/turns/turn%20one/steer-queued",
+    );
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("POST");
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ composerEpoch: 3 }));
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("Idempotency-Key")).toBe("steer-key");
+  });
+
+  it("deletes a queued message through the public client", async () => {
+    const fetchMock = vi.fn<
+      (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+    >(async () => jsonResponse({ ok: true }, 202));
+    const client = createCloudClient({
+      baseUrl: "https://cloud.example.com",
+      getAccessToken: () => "access-token",
+      fetch: fetchMock as typeof fetch,
+    });
+
+    await expect(client.deleteQueuedMessage("tenant", "session", "turn one")).resolves.toEqual({ ok: true });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "https://cloud.example.com/api/cloud/v1/orgs/tenant/sessions/session/turns/turn%20one/delete",
+    );
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("POST");
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBeUndefined();
+  });
+
   it("submits an approval decision through the public client", async () => {
     const fetchMock = vi.fn<
       (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
@@ -1018,6 +1316,70 @@ describe("CloudClient", () => {
     );
     expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("POST");
     expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ decisionId: "approve" }));
+  });
+
+  it("routes service keys to the organization's key resources", async () => {
+    const key = { id: "key 1", name: "ci", level: "operate", last4: "abcd", createdBy: "user", createdAt: "2026-12-05T00:00:00Z", expiresAt: "2027-03-05T00:00:00Z" };
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async (_input, init) => {
+      if (init?.method === "DELETE" || init?.method === "PUT") return new Response(null, { status: 204 });
+      return jsonResponse({ keys: [key], key, secret: "aok_secret" });
+    });
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock as typeof fetch });
+    const base = "https://cloud.test/api/cloud/v1/orgs/org%2F1/service-keys";
+
+    await expect(client.listServiceKeys("org/1")).resolves.toMatchObject({ keys: [key] });
+    await expect(client.createServiceKey("org/1", { name: "ci", level: "read" })).resolves.toMatchObject({ key, secret: "aok_secret" });
+    await expect(client.setServiceKeyComputers("org/1", "key 1", { computerIds: ["h_air"] })).resolves.toBeUndefined();
+    await expect(client.revokeServiceKey("org/1", "key 1")).resolves.toBeUndefined();
+
+    const calls = fetchMock.mock.calls.map(([input, init]) => [String(input), init?.method ?? "GET", init?.body ?? null]);
+    expect(calls).toEqual([
+      [base, "GET", null],
+      [base, "POST", JSON.stringify({ name: "ci", level: "read" })],
+      [`${base}/key%201/computers`, "PUT", JSON.stringify({ computerIds: ["h_air"] })],
+      [`${base}/key%201`, "DELETE", null],
+    ]);
+  });
+
+  it.each(["codex", "agy"] as const)("routes %s Cloud automations to the organization's automation resources", async (harness) => {
+    const automation = { id: "auto 1" };
+    const run = { id: "run", automationId: "auto 1", status: "pending" };
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async (input, init) => {
+      if (init?.method === "DELETE" && String(input).endsWith("/automations/auto%201")) return new Response(null, { status: 204 });
+      return jsonResponse({ items: [], page: { hasMore: false }, automation, run, subscribed: init?.method === "PUT" });
+    });
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock as typeof fetch });
+    const base = "https://cloud.test/api/cloud/v1/orgs/org%2F1/automations";
+
+    await client.listAutomations("org/1", { projectId: "project", limit: 100, cursor: "next" });
+    await expect(client.getAutomation("org/1", "auto 1")).resolves.toMatchObject({ automation });
+    await client.createAutomation("org/1", {
+      projectId: "project", displayName: "Nightly debt", prompt: "List debt.", harness,
+      rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0", timezone: "Asia/Kolkata",
+      mode: "trusted", maxRuntimeMinutes: 60, deleteSessionOnComplete: false, enabled: true,
+    });
+    await client.updateAutomation("org/1", "auto 1", { enabled: false });
+    await expect(client.deleteAutomation("org/1", "auto 1")).resolves.toBeUndefined();
+    await client.listAutomationRuns("org/1", "auto 1", { limit: 20 });
+    await expect(client.runAutomationNow("org/1", "auto 1", { idempotencyKey: "run-now-1" })).resolves.toMatchObject({ run });
+    await expect(client.setAutomationSubscription("org/1", "auto 1", true)).resolves.toMatchObject({ subscribed: true });
+    await client.setAutomationSubscription("org/1", "auto 1", false);
+
+    const calls = fetchMock.mock.calls.map(([input, init]) => [String(input), init?.method ?? "GET"]);
+    expect(calls).toEqual([
+      [`${base}?cursor=next&limit=100&projectId=project`, "GET"],
+      [`${base}/auto%201`, "GET"],
+      [base, "POST"],
+      [`${base}/auto%201`, "PATCH"],
+      [`${base}/auto%201`, "DELETE"],
+      [`${base}/auto%201/runs?limit=20`, "GET"],
+      [`${base}/auto%201/runs`, "POST"],
+      [`${base}/auto%201/subscription`, "PUT"],
+      [`${base}/auto%201/subscription`, "DELETE"],
+    ]);
+    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toMatchObject({ harness, timezone: "Asia/Kolkata" });
+    expect(fetchMock.mock.calls[3]?.[1]?.body).toBe(JSON.stringify({ enabled: false }));
+    expect(new Headers(fetchMock.mock.calls[6]?.[1]?.headers).get("Idempotency-Key")).toBe("run-now-1");
   });
 });
 

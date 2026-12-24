@@ -23,7 +23,7 @@ func buildClineHookDispatcher(t *testing.T) (string, string) {
 		t.Fatal(err)
 	}
 	// Shell metacharacters and quotes in real paths must remain literal.
-	dir := filepath.Join(t.TempDir(), "owner's $data `dir` \u4e16\u754c")
+	dir := filepath.Join(t.TempDir(), "owner's D\u2019Angelo \u2018x\u201a\u201b $data `dir` \u4e16\u754c")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -4,7 +4,7 @@ import { PAIRING_QR_VERSION, QrCanvas } from "./QrCanvas";
 
 /** Crossfade between codes: long enough to read as one code becoming the
  *  next, short enough that a fresh code is scannable at once. Matches the
- *  `duration-200` on each slot below. */
+ *  `duration-moderate` on each slot below. */
 export const QR_FADE_MS = 200;
 
 /** Slack after a fade before the code beneath it is dropped, so it never goes
@@ -151,7 +151,7 @@ export const PairingQr = memo(function PairingQr({
 							// beneath it completely.
 							"absolute inset-0 bg-white",
 							index === model.front ? "z-10" : "z-0",
-							slot.fade ? "transition-opacity duration-200 ease-out motion-reduce:transition-none" : "transition-none",
+							slot.fade ? "transition-opacity duration-moderate ease-out motion-reduce:transition-none" : "transition-none",
 							slot.visible ? "opacity-100" : "opacity-0",
 						)}
 					>

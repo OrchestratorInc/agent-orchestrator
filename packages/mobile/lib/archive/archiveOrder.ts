@@ -1,3 +1,4 @@
+import { eventAtOf } from "../agentsView";
 import type { DashboardSession } from "../api";
 
 /**
@@ -58,4 +59,19 @@ export function mergeArchiveStreams(streams: readonly ArchiveStream[]): { rows: 
 	}
 	const rows = streams.flatMap((stream) => stream.rows).sort(compareArchived);
 	return { rows: boundary ? rows.filter((row) => compareArchived(row, boundary) <= 0) : rows, limiting };
+}
+
+/** The newest event among some sessions, or undefined when none has a usable time. */
+export function latestEventAt(sessions: readonly DashboardSession[]): string | undefined {
+	let latest: string | undefined;
+	let latestTime = -Infinity;
+	for (const session of sessions) {
+		const at = eventAtOf(session);
+		const time = Date.parse(at);
+		if (time > latestTime) {
+			latest = at;
+			latestTime = time;
+		}
+	}
+	return latest;
 }

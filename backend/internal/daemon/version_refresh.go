@@ -8,7 +8,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
@@ -26,16 +25,19 @@ type versionRefreshSettings interface {
 // AO_TUI_VERSION_REFRESH idle terminal sessions, still on a replaced harness
 // release to the installed one, and removes Homebrew kegs kept for sessions
 // that have all moved. It runs whether or not idle hibernation is on, and a
-// moved chat is always started again right away on the new release.
-func runVersionRefreshSweep(ctx context.Context, cfg config.Config, settings versionRefreshSettings, sessions sessionLifecycle, installs *systeminstall.Service, telemetry ports.EventSink, log *slog.Logger) {
-	ticker := time.NewTicker(versionRefreshSweepTick)
-	defer ticker.Stop()
-	gauge := staleSessionsGauge{sink: telemetry}
+// moved chat is always started again right away on the new release. Each pass
+// also resumes the sessions the last desktop quit stopped mid-turn, so they
+// carry on after a restart without a person asking them to.
+func runVersionRefreshSweep(ctx context.Context, cfg config.Config, settings versionRefreshSettings, sessions sessionLifecycle, installs *systeminstall.Service, startupReconciled <-chan struct{}, log *slog.Logger) {
+	timer := time.NewTimer(versionRefreshSweepTick + 17*time.Second)
+	defer timer.Stop()
+	gauge := staleSessionsGauge{log: log}
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
+			timer.Reset(versionRefreshSweepTick)
 		}
 		gauge.observe(ctx, sessions)
 		policy := versionRefreshPolicy(ctx, cfg, settings)
@@ -52,6 +54,13 @@ func runVersionRefreshSweep(ctx context.Context, cfg config.Config, settings ver
 		if err := sessions.RetryVersionMoves(ctx); err != nil && ctx.Err() == nil {
 			log.Warn("resuming sessions after a failed version move failed", "err", err)
 		}
+		// Resuming waits for the startup reconcile: it reattaches the agents
+		// that survived, and a resume racing it could start a second one.
+		if reconciled(startupReconciled) {
+			if err := sessions.ResumeAfterQuit(ctx); err != nil && ctx.Err() == nil {
+				log.Warn("resuming interrupted sessions and starting orchestrators failed", "err", err)
+			}
+		}
 		if installs != nil {
 			installs.RunDeferredCleanups(ctx)
 			installs.RemoveUnusedManagedReleases(ctx)
@@ -59,14 +68,10 @@ func runVersionRefreshSweep(ctx context.Context, cfg config.Config, settings ver
 	}
 }
 
-// EventStaleSessions reports, per harness, how many live sessions still run a
-// replaced release. The rollout target is about zero within an hour of an update.
-const EventStaleSessions = "ao.harness.stale_sessions"
-
 // staleSessionsGauge reports stale-session counts every staleSessionsEvery,
 // and only for harnesses that have some now or had some at the last report.
 type staleSessionsGauge struct {
-	sink     ports.EventSink
+	log      *slog.Logger
 	last     map[domain.AgentHarness]int64
 	reported time.Time
 }
@@ -74,7 +79,7 @@ type staleSessionsGauge struct {
 const staleSessionsEvery = 10 * time.Minute
 
 func (g *staleSessionsGauge) observe(ctx context.Context, sessions sessionLifecycle) {
-	if g.sink == nil || time.Since(g.reported) < staleSessionsEvery {
+	if g.log == nil || time.Since(g.reported) < staleSessionsEvery {
 		return
 	}
 	counts, err := sessions.CountStaleBinarySessions(ctx)
@@ -88,10 +93,7 @@ func (g *staleSessionsGauge) observe(ctx context.Context, sessions sessionLifecy
 		}
 	}
 	for harness, count := range counts {
-		g.sink.Emit(ctx, ports.TelemetryEvent{
-			Name: EventStaleSessions, Source: "daemon", OccurredAt: time.Now().UTC(), Level: ports.TelemetryLevelInfo,
-			Payload: map[string]any{"harness": string(harness), "sessions": count},
-		})
+		g.log.Info("harness stale sessions", "harness", string(harness), "sessions", count)
 	}
 	g.last = counts
 }
@@ -113,4 +115,17 @@ func managedHarnessRoot(cfg config.Config) string {
 		return ""
 	}
 	return filepath.Join(cfg.DataDir, "harnesses")
+}
+
+// reconciled reports a closed (or absent) startup-reconcile signal.
+func reconciled(done <-chan struct{}) bool {
+	if done == nil {
+		return true
+	}
+	select {
+	case <-done:
+		return true
+	default:
+		return false
+	}
 }

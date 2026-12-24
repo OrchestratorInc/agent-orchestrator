@@ -2,14 +2,17 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 var (
+	// ErrTerminalMessageNotReady refuses a paste into native decisions or drafts.
+	ErrTerminalMessageNotReady = errors.New("terminal composer is not ready for a message")
 	// ErrUnsupportedEffort reports a value the selected model did not advertise.
 	ErrUnsupportedEffort = errors.New("unsupported model effort")
 	// ErrModelCapabilitiesUnavailable reports tuning that cannot be validated safely.
@@ -23,6 +26,9 @@ var (
 	// ErrAgentVersionTooOld means the provider rejected the selected model
 	// because the installed agent CLI predates it; updating the CLI fixes it.
 	ErrAgentVersionTooOld = errors.New("agent CLI is too old for the selected model")
+	// ErrModelEffortProbeUnavailable means the agent cannot probe one model's
+	// advertised reasoning levels (for example a harness without an ACP probe).
+	ErrModelEffortProbeUnavailable = errors.New("model effort probe unavailable")
 )
 
 // ErrAgentBinaryNotFound is returned by agent adapters when neither PATH nor
@@ -54,6 +60,17 @@ var ErrAgentModelDiscoveryCredentialRejected = errors.New("agent: credential rej
 // a stored login whose access token expired while a refresh token remains.
 // The agent CLI renews such a login on its next run; it is not a sign-out.
 var ErrAgentModelDiscoveryCredentialExpired = errors.New("agent: stored login expired while listing models")
+
+// ErrAgentModelDiscoveryNoListing marks a provider that answered but offers no
+// model listing: a gateway that serves requests without a models endpoint
+// (HTTP 404 or 405), or one that lists none. A model the user configured for
+// that provider is then the only model it is known to serve.
+var ErrAgentModelDiscoveryNoListing = errors.New("agent: provider does not list its models")
+
+// ErrAgentModelConfigurationMissing marks a discovery that found no model
+// configuration for an agent that reads its models from config files. It is
+// setup state, not a transient failure: nothing changes it but the user.
+var ErrAgentModelConfigurationMissing = errors.New("model configuration was not found")
 
 // AgentAuthStatus describes the result of a short local auth probe for an
 // installed agent. It is advisory only: credentials, quota, selected model
@@ -135,6 +152,33 @@ func (e *AuthEvidence) Identity() domain.AgentAccountIdentity {
 	return e.identity
 }
 
+type authEnvironmentKey struct{}
+
+// WithAuthEnvironment returns a context whose authentication checks see
+// overrides on top of AO's own environment, as the harness's sessions do: AO
+// exports every saved provider key to itself, but holds back from a harness a
+// key that would replace its own sign-in. An empty value reads as unset.
+func WithAuthEnvironment(ctx context.Context, overrides map[string]string) context.Context {
+	if len(overrides) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, authEnvironmentKey{}, overrides)
+}
+
+// AuthEnvironmentOverride reports the value an authentication check must use
+// for name instead of AO's environment, if the context carries one.
+func AuthEnvironmentOverride(ctx context.Context, name string) (string, bool) {
+	overrides, _ := ctx.Value(authEnvironmentKey{}).(map[string]string)
+	value, ok := overrides[name]
+	return value, ok
+}
+
+// AuthEnvironmentOverrides returns every override the context carries.
+func AuthEnvironmentOverrides(ctx context.Context) map[string]string {
+	overrides, _ := ctx.Value(authEnvironmentKey{}).(map[string]string)
+	return overrides
+}
+
 // RecordAuthDiagnostic retains an adapter-authored check outcome, including
 // unsuccessful attempts. Never pass raw errors, credential values or CLI output.
 func RecordAuthDiagnostic(ctx context.Context, diagnostic domain.AgentAuthDiagnostic) {
@@ -175,9 +219,19 @@ type AgentRuntimeAuthChecker interface {
 // AgentRuntimeCredentialEnv reports the credential environment AO adds when it
 // launches a local session from dataDir (such as a login AO saved itself), so
 // work done outside a session, like model discovery or the computer's account
-// check, sees the same credential. It returns nil when AO adds none.
+// check, sees the same credential. base is the environment that work already
+// has over the daemon's own (the keys AO holds back from the harness), and the
+// credential is chosen against it as a session launch chooses it. It returns
+// base plus that credential, or nil when both are empty. base is not mutated.
 type AgentRuntimeCredentialEnv interface {
-	RuntimeCredentialEnv(dataDir string) map[string]string
+	RuntimeCredentialEnv(dataDir string, base map[string]string) map[string]string
+}
+
+// AgentAuthCacheInvalidator is implemented by an adapter that remembers what its
+// own authentication checks found, so a recheck after a login sees the login
+// instead of the answer from before it.
+type AgentAuthCacheInvalidator interface {
+	InvalidateAuthCache()
 }
 
 // Agent is the contract every CLI coding agent adapter (claude-code, codex, …)
@@ -231,6 +285,31 @@ type AgentLaunchAuthValidator interface {
 	ValidateLaunchAuth(ctx context.Context, workingDir string, env map[string]string) (AgentAuthStatus, error)
 }
 
+// AgentSkillRequest describes the session an agent's skills are asked about.
+type AgentSkillRequest struct {
+	WorkspacePath string
+	Env           map[string]string
+	// Chat is true for a chat session, false for a terminal one.
+	Chat bool
+}
+
+// AgentSkillSupport is how an agent finds the user's skills.
+type AgentSkillSupport struct {
+	// Native are the folders of user skills the agent loads itself, whatever
+	// its workspace.
+	Native []string
+	// Layout is where the agent looks for skills in a directory its adapter
+	// adds to one session, as a skillbridge layout. Empty means the adapter
+	// adds none, and the session is pointed at a list of skills instead.
+	Layout string
+}
+
+// AgentSkillSource is the optional capability of an adapter that knows where
+// its agent finds skills.
+type AgentSkillSource interface {
+	SkillSupport(context.Context, AgentSkillRequest) AgentSkillSupport
+}
+
 // AgentBinaryResolver is the optional capability adapters expose when their
 // binary can be checked without constructing a real session launch command.
 type AgentBinaryResolver interface {
@@ -260,6 +339,22 @@ type AgentNativeSessionResolver interface {
 	ResolveNativeSessionID(ctx context.Context, cfg NativeSessionResolveConfig) (sessionID string, ok bool, err error)
 }
 
+// AgentTerminalReplyReader is an optional capability for a Terminal UI harness
+// whose Stop hook omits the turn's reply. The daemon reads the reply from the
+// adapter's native history when a stop arrives without one, so the hook CLI
+// never opens agent storage itself. It returns "" when no reply is available.
+type AgentTerminalReplyReader interface {
+	TerminalTurnReply(ctx context.Context, cfg TerminalReplyConfig) string
+}
+
+// TerminalReplyConfig locates one AO session's adapter-owned native history.
+// NativeSessionID is the hook's native thread, or "" when it reported none.
+type TerminalReplyConfig struct {
+	DataDir         string
+	SessionID       domain.SessionID
+	NativeSessionID string
+}
+
 // NativeSessionResolveConfig identifies one supervised agent launch. DataDir
 // and the two AO ids locate adapter-owned launch metadata without trusting a
 // provider-supplied path.
@@ -267,6 +362,11 @@ type NativeSessionResolveConfig struct {
 	DataDir   string
 	SessionID domain.SessionID
 	LaunchID  string
+	// Env is the session's runtime environment, as the runtime layers it over
+	// the daemon's for the agent process, for adapters whose lookup runs the
+	// agent CLI against a store that project-level settings or credentials
+	// select. nil means the caller has none.
+	Env map[string]string
 }
 
 // AgentBinaryResolutionInvalidator is an optional capability for adapters that
@@ -333,6 +433,15 @@ type AgentInterfaceHandoffHistoryProbe interface {
 	) (bool, error)
 }
 
+// AgentProcessConversationReader is an OPTIONAL capability for agents a user
+// starts by hand in a shell terminal: it names the native conversation a
+// running agent process is in, so the shell can resume exactly that one after
+// the app restarts. pid leads the agent's foreground process group. ok=false
+// when the process does not say.
+type AgentProcessConversationReader interface {
+	ProcessConversationID(ctx context.Context, pid int) (id string, ok bool, err error)
+}
+
 // AgentInterfaceHandoffStorageBridge is an OPTIONAL capability for adapters
 // whose native conversation files live in interface-specific storage roots.
 // Session Manager calls it only after the source controller is stopped.
@@ -386,8 +495,9 @@ type AgentModelInfo struct {
 	// provider's own ascending order. Empty means the model takes no effort
 	// setting, which is a real answer rather than a missing one — Sonnet 4.5
 	// and Haiku 4.5 accept none while the 5 family accepts five — so a picker
-	// must render no effort control at all rather than an empty one.
-	Efforts       []string `json:"efforts,omitempty"`
+	// must render no effort control at all rather than an empty one. A nil list
+	// means the provider did not say.
+	Efforts       []string `json:"efforts,omitzero"`
 	DefaultEffort string   `json:"defaultEffort,omitempty"`
 	// SupportsFast reports that the model can run on the provider's faster tier.
 	SupportsFast bool `json:"supportsFast,omitempty"`
@@ -491,6 +601,20 @@ type AgentModelCatalogScopeCache interface {
 	ListAgentModelCatalogs(ctx context.Context) ([]CachedAgentModelCatalog, error)
 }
 
+// AgentModelEfforts are the reasoning levels an ACP session advertised for the
+// model it selected. Empty Efforts is a known answer that the model takes no
+// effort setting.
+type AgentModelEfforts struct {
+	Efforts       []string `json:"efforts"`
+	DefaultEffort string   `json:"defaultEffort,omitempty"`
+}
+
+// AgentModelEffortProber optionally probes the reasoning levels of one model
+// selected in task setup without rediscovering the model list.
+type AgentModelEffortProber interface {
+	ProbeModelEfforts(ctx context.Context, request AgentModelDiscoveryRequest) (AgentModelEfforts, error)
+}
+
 // AgentModelDiscoveryRequest describes one bounded, adapter-defined model
 // discovery attempt. Args remain owned by the concrete discovery adapter.
 type AgentModelDiscoveryRequest struct {
@@ -498,6 +622,9 @@ type AgentModelDiscoveryRequest struct {
 	Binary     string
 	WorkingDir string
 	Env        map[string]string
+	// Model names one advertised model for an effort probe; ordinary catalog
+	// discovery leaves it empty.
+	Model string
 	// CredentialType names a cloud credential kind (e.g. "anthropic_api_key")
 	// when discovery must reflect the models a *cloud* session's pushed
 	// credential can run rather than the local machine's own auth. Adapters that
@@ -528,6 +655,12 @@ const (
 	// process supervisor because the adapter has no reliable exit hook.
 	AgentExitDetectionSupervisor AgentExitDetectionMode = "supervisor"
 )
+
+// AgentInterruptInputProvider selects a native cancellation key for TUIs where
+// Ctrl+C does not cancel the active turn. The input is sent without Enter.
+type AgentInterruptInputProvider interface {
+	InterruptInput() string
+}
 
 // AgentExitDetector is an optional adapter capability. Adapters that omit it
 // keep their existing launch behavior.
@@ -589,16 +722,59 @@ type TranscriptTurnFailureDetector interface {
 	LastTurnFailure(ctx context.Context, transcriptPath string) (failure TurnFailure, ok bool, err error)
 }
 
+// NativeMessage is one message a harness recorded: a user prompt, or an
+// assistant reply when Assistant is set.
+type NativeMessage struct {
+	Assistant bool
+	Text      string
+	At        time.Time
+}
+
+// NativeSessionSnapshot is what a harness reports about one live top-level session.
+type NativeSessionSnapshot struct {
+	// SessionID and LaunchID name the AO launch it runs in, when the harness records them.
+	SessionID domain.SessionID
+	LaunchID  string
+
+	WorkspacePath  string
+	AgentSessionID string
+	TranscriptPath string
+	StartedAt      time.Time
+	// Working is the harness's own report that a turn is running.
+	Working bool
+	// Messages are the user and assistant messages from the transcript's tail,
+	// oldest first, so turns that finished between polls can all be replayed.
+	Messages []NativeMessage
+}
+
+// NativeSessionObserver is implemented by adapters whose harness can't call AO's
+// hooks but reports its live sessions itself. ok is false when the installed
+// version doesn't need it, so hook signals aren't doubled.
+type NativeSessionObserver interface {
+	ObserveNativeSessions(ctx context.Context, dataDir string) (sessions []NativeSessionSnapshot, ok bool, err error)
+}
+
 // TerminalActivityOptions lets an adapter declare how the shared observer
 // should read its terminal and which native decision states it can report.
 type TerminalActivityOptions struct {
 	PreferStyledOutput bool
-	SupportsBlocked    bool
+	// RawOutputFallback lets a PreferStyledOutput adapter keep reconciling
+	// from raw output when the runtime reports
+	// ErrStyledTerminalOutputUnavailable (older ConPTY pty-hosts). Adapters
+	// whose detection is only sound on the rendered screen leave it false.
+	RawOutputFallback bool
+	SupportsBlocked   bool
 }
 
 // TerminalActivityOptionsProvider exposes an adapter's terminal observation needs.
 type TerminalActivityOptionsProvider interface {
 	TerminalActivityOptions() TerminalActivityOptions
+}
+
+// TurnInterruptKey declares a key that stops a running turn without exiting
+// the harness. Harnesses without this capability refuse explicit Stop turn.
+type TurnInterruptKey interface {
+	InterruptKey() string
 }
 
 // EmptyComposerDetector is an opt-in safety capability for unsolicited
@@ -641,11 +817,30 @@ type WaitingTerminalActivityDetector interface {
 // TerminalActivityDetector, in which case AO waits for an authoritative idle
 // detection. A non-positive timeout always preserves immediate delivery.
 type PromptReadinessHints struct {
-	InitialDelay time.Duration
-	Patterns     []string
-	PollInterval time.Duration
-	Timeout      time.Duration
-	Lines        int
+	// RequireReady refuses delivery when startup markers are absent or the wait budget expires.
+	RequireReady bool
+	// RequireCurrentLaunchSignal requires the lifecycle's first signal for this launch in addition
+	// to a terminal marker. This prevents preserved pane history from proving current readiness.
+	RequireCurrentLaunchSignal bool
+	InitialDelay               time.Duration
+	Patterns                   []string
+	PollInterval               time.Duration
+	Timeout                    time.Duration
+	Lines                      int
+	// RenderedScreen matches against the runtime's rendered current viewport
+	// (StyledTerminalOutputReader) instead of the raw output ring. Full-screen
+	// TUIs draw on the alternate screen, so their text never appears as a
+	// contiguous run in raw output. Runtimes without a rendered view for the
+	// handle fall back to raw output.
+	RenderedScreen bool
+	// MatchRenderedScreen lets a reviewer recognize a structured prompt footer.
+	// It receives the reviewer ID and an ANSI-stripped rendered frame, never raw output or scrollback
+	// alone, and replaces Patterns as the readiness test when set.
+	MatchRenderedScreen func(reviewerID, screen string) bool
+	// BlockingPatterns hold readiness while any of them is visible, for startup
+	// dialogs that also show a ready marker. If one is still visible when
+	// Timeout elapses, delivery is abandoned instead of typed into the dialog.
+	BlockingPatterns []string
 }
 
 // AgentResolver maps a session's harness onto the Agent adapter that drives it,
@@ -724,12 +919,11 @@ type ActiveTurnSteerer interface {
 	SteersActiveTurn() bool
 }
 
-// MetadataKeyAgentSessionID is the SessionRef.Metadata key that carries an
-// agent's native session id. It matches the json tag on
-// domain.SessionMetadata.AgentSessionID and the key the adapters read, so the
-// Session Manager can bridge its typed metadata onto a SessionRef without
-// either side hard-coding the other's vocabulary.
-const MetadataKeyAgentSessionID = "agentSessionId"
+// MetadataKeyAgentSessionID and MetadataKeyNativeTranscriptPath bridge typed session metadata onto SessionRef without adapters hard-coding domain JSON vocabulary.
+const (
+	MetadataKeyAgentSessionID       = "agentSessionId"
+	MetadataKeyNativeTranscriptPath = "nativeTranscriptPath"
+)
 
 // MetadataKeySessionMode is the SessionRef.Metadata key that carries the
 // current session mode (e.g. "chat" or "tui").
@@ -804,9 +998,16 @@ type LaunchConfig struct {
 	WorkspacePath    string
 	// Env is the environment the runtime layers over the daemon's own for this
 	// launch (the project env plus AO's variables). The session manager sets it
-	// for PreLaunch, so an adapter prepares the provider config the launched
-	// process will actually read (for example a project CLAUDE_CONFIG_DIR).
+	// for PreLaunch and command construction, so an adapter prepares the
+	// provider config, and picks the flags, the launched process will actually
+	// read (for example a project CLAUDE_CONFIG_DIR). A key set to "" is unset
+	// in the launch; a key absent here keeps the daemon's value. Read-only.
 	Env map[string]string
+}
+
+// AgentConnectorArgs is implemented by adapters whose CLI takes extra tool servers on its command line.
+type AgentConnectorArgs interface {
+	ConnectorArgs(ctx context.Context, servers []ChatMCPServerConfig, token, file string) (args []string, env map[string]string, err error)
 }
 
 // WorkspaceHookConfig carries inputs needed to install workspace-local agent hooks.
@@ -818,6 +1019,12 @@ type WorkspaceHookConfig struct {
 	SystemPrompt     string
 	SystemPromptFile string
 	WorkspacePath    string
+	ChatMode         bool
+	// Restore fields are empty for fresh launches. NativeSessionID is the exact
+	// selected identity after imported-session preparation, never a guessed id;
+	// ImportConfigDir is set only while that identity is an import's.
+	NativeSessionID string
+	ImportConfigDir string
 }
 
 // RestoreConfig carries inputs needed to continue an existing native agent session.
@@ -840,6 +1047,23 @@ type RestoreConfig struct {
 	// system-prompt flag should re-apply this in their resume command.
 	SystemPrompt     string
 	SystemPromptFile string
+	// Env is the environment the runtime layers over the daemon's own for the
+	// resumed process, as LaunchConfig.Env is for a launch.
+	Env map[string]string
+}
+
+// NativeRestoreVerifier is required by CLIs whose resume command can silently
+// open fresh history. AO checks current-generation native evidence and a
+// rendered viewport before publishing the replacement runtime.
+type NativeRestoreVerifier interface {
+	VerifyNativeRestore(context.Context, RestoreConfig, string, string) (bool, error)
+}
+
+// TerminalMessageInputGuard opts a harness into serialized pane input and
+// validates pasted messages against the current rendered composer. Raw user
+// keystrokes remain available for native decisions and editing drafts.
+type TerminalMessageInputGuard interface {
+	ValidateTerminalMessage(output, message string) error
 }
 
 // SessionRef identifies an AO session whose agent-owned metadata may be read.
@@ -873,10 +1097,11 @@ const (
 	PermissionModeAcceptEdits       = domain.PermissionModeAcceptEdits
 	PermissionModeAuto              = domain.PermissionModeAuto
 	PermissionModeBypassPermissions = domain.PermissionModeBypassPermissions
+	PermissionModeAsk               = domain.PermissionModeAsk
 )
 
 // NormalizePermissionMode collapses an empty or unrecognized mode to
-// PermissionModeDefault, leaving the four known modes unchanged. Adapters call
+// PermissionModeDefault, leaving the known modes unchanged. Adapters call
 // it so a stored value they don't recognize defers to the agent's own config
 // (usually by emitting no flag) rather than mapping onto a bogus one.
 func NormalizePermissionMode(mode PermissionMode) PermissionMode {
@@ -884,7 +1109,8 @@ func NormalizePermissionMode(mode PermissionMode) PermissionMode {
 	case PermissionModeDefault,
 		PermissionModeAcceptEdits,
 		PermissionModeAuto,
-		PermissionModeBypassPermissions:
+		PermissionModeBypassPermissions,
+		PermissionModeAsk:
 		return mode
 	default:
 		return PermissionModeDefault

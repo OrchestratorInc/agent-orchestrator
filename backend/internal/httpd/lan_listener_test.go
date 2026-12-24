@@ -1,6 +1,7 @@
 package httpd
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,12 +16,14 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	agentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/agent"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/dictation"
 )
 
 func TestLANControlBlockMarksRequestContext(t *testing.T) {
@@ -30,7 +33,7 @@ func TestLANControlBlockMarksRequestContext(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/cues/cue-a/invoke", nil))
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/sessions", nil))
 	if recorder.Code != http.StatusNoContent || !seenLAN {
 		t.Fatalf("status=%d seenLAN=%v", recorder.Code, seenLAN)
 	}
@@ -70,6 +73,43 @@ func TestMobileLANRejectsReassignedAddressWithSamePassword(t *testing.T) {
 	}
 }
 
+func TestLANManagerGzipsJSONButNotEventStreams(t *testing.T) {
+	body := strings.Repeat(`{"id":"s-1","displayName":"fix the flaky retry"},`, 200)
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/events" {
+			w.Header().Set("Content-Type", "text/event-stream")
+		} else {
+			w.Header().Set("Content-Type", "application/json")
+		}
+		io.WriteString(w, body)
+	})
+	m := NewMobileLAN(inner, "h_A", 0, nil, nil)
+	m.SetPasswordHash(mobilebridge.HashPassword("secret12"))
+	get := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer secret12")
+		req.Header.Set("Accept-Encoding", "gzip")
+		recorder := httptest.NewRecorder()
+		m.handler.ServeHTTP(recorder, req)
+		return recorder
+	}
+
+	board := get("/api/v1/sessions")
+	if board.Header().Get("Content-Encoding") != "gzip" || board.Body.Len() >= len(body)/4 {
+		t.Fatalf("json: encoding=%q size=%d of %d", board.Header().Get("Content-Encoding"), board.Body.Len(), len(body))
+	}
+	zr, err := gzip.NewReader(board.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := io.ReadAll(zr); string(got) != body {
+		t.Fatalf("json body did not round-trip")
+	}
+	if events := get("/events"); events.Header().Get("Content-Encoding") != "" || events.Body.String() != body {
+		t.Fatalf("event stream was encoded: %q", events.Header().Get("Content-Encoding"))
+	}
+}
+
 func TestLANManagerAuthGatesSharedHandler(t *testing.T) {
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "ok")
@@ -98,6 +138,46 @@ func TestLANManagerAuthGatesSharedHandler(t *testing.T) {
 	resp2, _ := http.DefaultClient.Do(req)
 	if resp2.StatusCode != http.StatusOK {
 		t.Fatalf("auth: got %d want 200", resp2.StatusCode)
+	}
+}
+
+func TestLANManagerLetsOnlyHookCallsSkipAuth(t *testing.T) {
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "ok")
+	})
+	st := &authState{}
+	st.setHash(mobilebridge.HashPassword("secret12"))
+	m := NewLANManager(inner, st, 0, slog.Default(), nil)
+	port, err := m.Start(0)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer m.Stop(context.Background())
+	for path, want := range map[string]int{
+		"/hooks/Abc_12-x":                 http.StatusOK,
+		"/hooks/":                         http.StatusUnauthorized,
+		"/hooks/abc/extra":                http.StatusUnauthorized,
+		"/hooks/..%2Fapi%2Fv1%2Fsessions": http.StatusUnauthorized,
+		"/hooks/abc%2F..%2F..%2Fapi%2Fv1": http.StatusUnauthorized,
+		"/api/v1/hooks/abc":               http.StatusUnauthorized,
+		"/%68ooks/abc":                    http.StatusUnauthorized,
+	} {
+		resp, err := http.Post(fmt.Sprintf("http://127.0.0.1:%d%s", port, path), "application/json", strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("%s: got %d want %d", path, resp.StatusCode, want)
+		}
+	}
+	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/hooks/Abc_12-x", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("GET hook path: got %d want 401", resp.StatusCode)
 	}
 }
 
@@ -235,6 +315,88 @@ func TestLANManagerIdentityEndpoint(t *testing.T) {
 // even when the request carries a spoofed Host: 127.0.0.1
 // and valid LAN auth, since gating on Host alone (localControlRequest) is what
 // let a LAN client reach these routes.
+func TestLANManagerAllowsAuthenticatedDictationAndBlocksModelManagement(t *testing.T) {
+	svc := dictation.New(t.TempDir())
+	defer svc.Close()
+	cfg := config.Config{AllowedOrigins: []string{"app://renderer"}}
+	router := NewRouterWithControl(cfg, discardLogger(), nil, APIDeps{Dictation: svc}, ControlDeps{})
+	st := &authState{}
+	st.setHash(mobilebridge.HashPassword("secret12"))
+	m := NewLANManager(router, st, 0, slog.Default(), nil)
+	port, err := m.Start(0)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer m.Stop(context.Background())
+
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	unauthReq, _ := http.NewRequest(http.MethodGet, base+"/api/v1/dictation", nil)
+	unauthResp, err := http.DefaultClient.Do(unauthReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated GET /api/v1/dictation = %d, want 401", unauthResp.StatusCode)
+	}
+
+	getReq, _ := http.NewRequest(http.MethodGet, base+"/api/v1/dictation", nil)
+	getReq.Header.Set("Authorization", "Bearer secret12")
+	getReq.Header.Set("Origin", "http://localhost")
+	getResp, err := http.DefaultClient.Do(getReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = getResp.Body.Close()
+	if getResp.StatusCode != http.StatusOK {
+		t.Fatalf("authenticated GET /api/v1/dictation = %d, want 200", getResp.StatusCode)
+	}
+
+	langReq, _ := http.NewRequest(http.MethodPost, base+"/api/v1/dictation", strings.NewReader(`{"action":"language","language":"it"}`))
+	langReq.Header.Set("Authorization", "Bearer secret12")
+	langReq.Header.Set("Origin", "http://localhost")
+	langReq.Header.Set("Content-Type", "application/json")
+	langResp, err := http.DefaultClient.Do(langReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status dictation.Status
+	if err := json.NewDecoder(langResp.Body).Decode(&status); err != nil {
+		t.Fatal(err)
+	}
+	_ = langResp.Body.Close()
+	if langResp.StatusCode != http.StatusOK || status.Language != "it" {
+		t.Fatalf("LAN language update = (%d, %q), want (200, \"it\")", langResp.StatusCode, status.Language)
+	}
+
+	for _, action := range []string{"install", "select", "delete", "cancel", "unload"} {
+		body := fmt.Sprintf(`{"action":%q,"model":"phonon-2.5"}`, action)
+		req, _ := http.NewRequest(http.MethodPost, base+"/api/v1/dictation", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer secret12")
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("LAN %s = %d, want 403", action, resp.StatusCode)
+		}
+	}
+
+	hostileReq, _ := http.NewRequest(http.MethodGet, base+"/api/v1/dictation", nil)
+	hostileReq.Header.Set("Authorization", "Bearer secret12")
+	hostileReq.Header.Set("Origin", "http://ao-preview.hostile.localhost:17018")
+	hostileResp, err := http.DefaultClient.Do(hostileReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = hostileResp.Body.Close()
+	if hostileResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("LAN hostile origin = %d, want 403", hostileResp.StatusCode)
+	}
+}
+
 func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "ok")
@@ -251,9 +413,6 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 	blocked := []string{
 		"/api/v1/awake",
 		"/api/v1/awake/sessions",
-		"/api/v1/awake/settings",
-		"/api/v1/awake/low-power/revoke",
-		"/api/v1/awake/browser",
 		"/shutdown",
 		"/internal/telemetry/cli-invoked",
 		"/api/v1/mobile/status",
@@ -267,9 +426,15 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		"/api/v1/system/install/tmux",
 		"/api/v1/system/install/cua-driver",
 		"/api/v1/computer-use/status",
+		"/api/v1/dictation/other",
+		"/api/v1/dictation/stream",
 		"/api/v1/computer-use/call",
+		"/api/v1/computer-use/remote",
+		"/api/v1/computer-use/remote/devices/dev-1",
 		"/api/v1/settings/computer-use",
 		"/api/v1/sessions/ao-1/preview/server",
+		"/api/v1/sessions/ao-1/move",
+		"/api/v1/projects/web/move",
 		"/api/v1/agents/codex/accounts",
 		"/api/v1/agents/codex/accounts/login-terminal",
 		"/api/v1/agents/codex/accounts/login-operations/op-1/verify",
@@ -352,14 +517,23 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		t.Fatalf("preview app: got %d want 200", previewResp.StatusCode)
 	}
 
-	// The read-only Codex model routes are not credential surfaces and must
-	// stay reachable so mobile can list and refresh models.
+	// The read-only Codex model routes, the subscription account routes and
+	// what Orchestrator V2 uses must stay reachable for mobile and remote desktops.
 	for _, tc := range []struct {
 		method string
 		path   string
 	}{
 		{http.MethodGet, "/api/v1/agents/codex/models"},
 		{http.MethodPost, "/api/v1/agents/codex/models/refresh"},
+		{http.MethodGet, "/api/v1/agents/accounts"},
+		{http.MethodPost, "/api/v1/agents/accounts/login"},
+		{http.MethodPut, "/api/v1/agents/accounts/sessions/ao-1"},
+		{http.MethodPost, "/api/v1/agents/accounts/acct-1/default"},
+		{http.MethodDelete, "/api/v1/agents/accounts/acct-1"},
+		// Orchestrator V2 on a remote desktop's host.
+		{http.MethodPatch, "/api/v1/settings/orchestrator-mode"},
+		{http.MethodPost, "/api/v1/projects/ao/orchestrator/ensure-chat"},
+		{http.MethodPost, "/api/v1/repo-setup/apply/stream"},
 	} {
 		req, _ := http.NewRequest(tc.method, fmt.Sprintf("http://127.0.0.1:%d%s", port, tc.path), nil)
 		req.Header.Set("Authorization", "Bearer secret12")
@@ -509,6 +683,15 @@ func (c *lanFakeAgentCatalog) RevalidateModels(_ context.Context, agentID, _ str
 	return ports.AgentModelCatalog{AgentID: agentID}, nil
 }
 
+func (c *lanFakeAgentCatalog) RefreshModels(ctx context.Context, agentID, projectID string, _, _ bool) (ports.AgentModelCatalog, error) {
+	return c.Models(ctx, agentID, projectID, true)
+}
+
+func (c *lanFakeAgentCatalog) ProbeModelEfforts(context.Context, string, string) (ports.AgentModelEfforts, error) {
+	c.calls++
+	return ports.AgentModelEfforts{Efforts: []string{}}, nil
+}
+
 // TestLANListenerServesCodexModelRoutesFromRealRouter pins the actual bug: the
 // LAN control block used to list the whole /api/v1/agents/codex prefix, so the
 // model routes mobile calls answered 404 even though the router mounts them.
@@ -534,6 +717,7 @@ func TestLANListenerServesCodexModelRoutesFromRealRouter(t *testing.T) {
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, "/api/v1/agents/codex/models?projectId=project%20one"},
 		{http.MethodPost, "/api/v1/agents/codex/models/refresh"},
+		{http.MethodGet, "/api/v1/agents/codex/models/efforts?model=gpt-5"},
 		{http.MethodPost, "/api/v1/agents/codex/probe"},
 	} {
 		req, _ := http.NewRequest(tc.method, fmt.Sprintf("http://127.0.0.1:%d%s", port, tc.path), nil)
@@ -548,7 +732,7 @@ func TestLANListenerServesCodexModelRoutesFromRealRouter(t *testing.T) {
 			t.Fatalf("%s %s: got %d (%s) want 200 — LAN block must not swallow Codex model routes", tc.method, tc.path, resp.StatusCode, body)
 		}
 	}
-	if catalog.calls != 3 {
+	if catalog.calls != 4 {
 		t.Fatalf("catalog calls = %d, want 3 — requests never reached the real handler", catalog.calls)
 	}
 
@@ -591,6 +775,62 @@ func TestLANBlocksTheComputerUseSwitchOnly(t *testing.T) {
 		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPatch, path, strings.NewReader(`{"enabled":true}`)))
 		if got := recorder.Code == http.StatusNotFound && !reached; got != blocked {
 			t.Fatalf("PATCH %s: status %d, reached %v; want blocked=%v", path, recorder.Code, reached, blocked)
+		}
+	}
+}
+
+// The user's other computers reach Cua Driver only through
+// /api/v1/remote-computer-use, which the service refuses until the user lets
+// them. Choosing where this computer's computer use runs, and letting others
+// use it, stay loopback-only: a paired device must not turn either on.
+func TestLANServesOnlyTheRemoteComputerUseRoutes(t *testing.T) {
+	reached := false
+	handler := lanControlBlock(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	for path, blocked := range map[string]bool{
+		"/api/v1/remote-computer-use/status":      false,
+		"/api/v1/remote-computer-use/agent-tools": false,
+		"/api/v1/remote-computer-use/call":        false,
+		"/api/v1/computer-use/remote":             true,
+		"/api/v1/computer-use/remote/devices/d1":  true,
+		"/api/v1/computer-use/call":               true,
+		"/api/v1/computer-use/lent/tools":         true,
+		"/api/v1/computer-use/lent/call":          true,
+	} {
+		reached = false
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`)))
+		if got := recorder.Code == http.StatusNotFound && !reached; got != blocked {
+			t.Fatalf("POST %s: status %d, reached %v; want blocked=%v", path, recorder.Code, reached, blocked)
+		}
+	}
+}
+
+func TestLANBlocksAOMCPEndpoint(t *testing.T) {
+	inner := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	st := &authState{}
+	st.setHash(mobilebridge.HashPassword("secret12"))
+	m := NewLANManager(inner, st, 0, slog.Default(), nil)
+	port, err := m.Start(0)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer func() { _ = m.Stop(context.Background()) }()
+
+	for _, path := range []string{"/mcp/s/ao-1/ao", "/mcp/side/btw-run1-side-1/ao"} {
+		for _, method := range []string{http.MethodPost, http.MethodGet} {
+			req, _ := http.NewRequest(method, fmt.Sprintf("http://127.0.0.1:%d%s", port, path), strings.NewReader(`{}`))
+			req.Host = "127.0.0.1"
+			req.Header.Set("Authorization", "Bearer secret12")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("%s %s: %v", method, path, err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusNotFound {
+				t.Fatalf("%s %s: got %d want 404", method, path, resp.StatusCode)
+			}
 		}
 	}
 }

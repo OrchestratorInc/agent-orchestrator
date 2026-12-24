@@ -2,8 +2,6 @@ package cline
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -13,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -104,12 +103,12 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	}
 	executable, err := agentlaunch.Executable()
 	if err != nil {
-		return fmt.Errorf("cline.GetAgentHooks: resolve AO executable: %w", err)
+		return errors.Errorf("cline.GetAgentHooks: resolve Orchestrator executable: %w", err)
 	}
 
 	hooksDir := clineHooksDir(cfg.WorkspacePath)
 	if err := os.MkdirAll(hooksDir, 0o750); err != nil {
-		return fmt.Errorf("cline.GetAgentHooks: create hook dir: %w", err)
+		return errors.Errorf("cline.GetAgentHooks: create hook dir: %w", err)
 	}
 
 	// Only scripts AO actually wrote go into the workspace .gitignore: a
@@ -124,7 +123,7 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		}
 		script := renderClineHookScript(spec.Subcommand, executable, cfg)
 		if err := hookutil.AtomicWriteFile(scriptPath, []byte(script), 0o700); err != nil {
-			return fmt.Errorf("cline.GetAgentHooks: write %s: %w", spec.Event, err)
+			return errors.Errorf("cline.GetAgentHooks: write %s: %w", spec.Event, err)
 		}
 		written = append(written, clineHookScriptName(spec.Event))
 	}
@@ -142,12 +141,12 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		legacyPath := filepath.Join(hooksDir, legacy)
 		if hookutil.FileExists(legacyPath) && isManagedClineHook(legacyPath) {
 			if err := os.Remove(legacyPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("cline.GetAgentHooks: remove legacy %s: %w", spec.Event, err)
+				return errors.Errorf("cline.GetAgentHooks: remove legacy %s: %w", spec.Event, err)
 			}
 		}
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(hooksDir, written...); err != nil {
-		return fmt.Errorf("cline.GetAgentHooks: gitignore: %w", err)
+		return errors.Errorf("cline.GetAgentHooks: gitignore: %w", err)
 	}
 	return nil
 }
@@ -182,7 +181,7 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 				continue
 			}
 			if err := os.Remove(scriptPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("cline.UninstallHooks: remove %s: %w", spec.Event, err)
+				return errors.Errorf("cline.UninstallHooks: remove %s: %w", spec.Event, err)
 			}
 		}
 	}
@@ -315,15 +314,15 @@ func renderPowerShellClineHookScript(subcommand, executable string, cfg ports.Wo
 	// stream preserves it exactly.
 	b.WriteString("try {\n")
 	b.WriteString("  $psi = New-Object System.Diagnostics.ProcessStartInfo\n")
-	b.WriteString("  $psi.FileName = '" + strings.ReplaceAll(executable, "'", "''") + "'\n")
+	b.WriteString("  $psi.FileName = " + quotePowerShell(executable) + "\n")
 	b.WriteString("  $psi.Arguments = '" + clineHookArgumentsPrefix + subcommand + "'\n")
 	b.WriteString("  $psi.UseShellExecute = $false\n")
 	b.WriteString("  $psi.CreateNoWindow = $true\n")
 	b.WriteString("  $psi.RedirectStandardInput = $true\n")
-	b.WriteString("  if ([string]::IsNullOrWhiteSpace($env:AO_REVIEW_SESSION_ID) -or (-not [string]::IsNullOrEmpty($env:AO_REVIEW_WORKER_SESSION_ID) -and $env:AO_REVIEW_WORKER_SESSION_ID -cne '" + strings.ReplaceAll(cfg.SessionID, "'", "''") + "')) {\n")
+	b.WriteString("  if ([string]::IsNullOrWhiteSpace($env:AO_REVIEW_SESSION_ID) -or (-not [string]::IsNullOrEmpty($env:AO_REVIEW_WORKER_SESSION_ID) -and $env:AO_REVIEW_WORKER_SESSION_ID -cne " + quotePowerShell(cfg.SessionID) + ")) {\n")
 	env := clineHookEnvironment(cfg)
 	for _, key := range slices.Sorted(maps.Keys(env)) {
-		b.WriteString("    $psi.EnvironmentVariables['" + key + "'] = '" + strings.ReplaceAll(env[key], "'", "''") + "'\n")
+		b.WriteString("    $psi.EnvironmentVariables['" + key + "'] = " + quotePowerShell(env[key]) + "\n")
 	}
 	b.WriteString("  }\n")
 	b.WriteString("  $p = [System.Diagnostics.Process]::Start($psi)\n")
@@ -335,6 +334,11 @@ func renderPowerShellClineHookScript(subcommand, executable string, cfg ports.Wo
 	b.WriteString(`Write-Output '{"cancel": false}'` + "\n")
 	return b.String()
 }
+
+// PowerShell also ends a single-quoted string at typographic single quotes.
+var powerShellQuotes = strings.NewReplacer("'", "''", "\u2018", "\u2018\u2018", "\u2019", "\u2019\u2019", "\u201a", "\u201a\u201a", "\u201b", "\u201b\u201b")
+
+func quotePowerShell(value string) string { return "'" + powerShellQuotes.Replace(value) + "'" }
 
 func isManagedClineHook(scriptPath string) bool {
 	data, err := os.ReadFile(scriptPath) //nolint:gosec // path built from caller-owned workspace dir

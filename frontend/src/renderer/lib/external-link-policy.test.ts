@@ -4,7 +4,6 @@ import { aoBridge } from "./bridge";
 import {
 	handleModifierLinkClick,
 	isPotentialWorkspaceFileLink,
-	isWorkspaceHtmlLink,
 	openLinkInSystemBrowser,
 	workspaceFilePath,
 } from "./external-link-policy";
@@ -70,14 +69,6 @@ describe("external link policy", () => {
 		expect(warn).toHaveBeenCalledWith("Unable to open link in system browser", error);
 	});
 
-	it("recognizes only existing safe workspace HTML links", () => {
-		expect(isWorkspaceHtmlLink("./test-ui.html", ["test-ui.html"])).toBe(true);
-		expect(isWorkspaceHtmlLink("/tmp/worktree/test-ui.html", ["test-ui.html"])).toBe(true);
-		expect(isWorkspaceHtmlLink("README.md", ["README.md"])).toBe(false);
-		expect(isWorkspaceHtmlLink("../test-ui.html", ["../test-ui.html"])).toBe(false);
-		expect(isWorkspaceHtmlLink("missing.html", ["test-ui.html"])).toBe(false);
-	});
-
 	it("resolves relative, POSIX, Windows, and file URLs to workspace files", () => {
 		const paths = ["reports/final report.html", "README.md"];
 		expect(workspaceFilePath("./reports/final%20report.html#results", paths)).toBe("reports/final report.html");
@@ -100,5 +91,24 @@ describe("external link policy", () => {
 		expect(isPotentialWorkspaceFileLink("javascript:alert(1)")).toBe(false);
 		expect(isPotentialWorkspaceFileLink("file://[")).toBe(false);
 		expect(isPotentialWorkspaceFileLink("../outside/report.html")).toBe(false);
+	});
+
+	it("reads a top-level file with a line suffix as a file, not a scheme", () => {
+		expect(isPotentialWorkspaceFileLink("README.md:5")).toBe(true);
+		expect(isPotentialWorkspaceFileLink("main.go:42:3")).toBe(true);
+		expect(isPotentialWorkspaceFileLink("main.c++:42")).toBe(true);
+		expect(isPotentialWorkspaceFileLink("tel:5551234")).toBe(false);
+		expect(isPotentialWorkspaceFileLink("..\\README.md:5")).toBe(false);
+	});
+
+	it("keeps bare host and port references out of workspace file routing", () => {
+		expect(isPotentialWorkspaceFileLink("127.0.0.1:8080")).toBe(false);
+		expect(isPotentialWorkspaceFileLink("api.example.com:443")).toBe(false);
+		expect(isPotentialWorkspaceFileLink("./api.example.com:443")).toBe(true);
+	});
+
+	it("checks long dotted hrefs in linear time", () => {
+		expect(isPotentialWorkspaceFileLink(`${"a.".repeat(100_000)}!`)).toBe(false);
+		expect(isPotentialWorkspaceFileLink(`${"a.".repeat(100_000)}+:5`)).toBe(false);
 	});
 });

@@ -20,7 +20,6 @@ package cline
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -30,6 +29,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -141,6 +141,9 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 // GetRestoreCommandWithSessionID returns the native identity selected by the
 // command so the manager validates recovered history rather than stale metadata.
 func (p *Plugin) GetRestoreCommandWithSessionID(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, agentSessionID string, ok bool, err error) {
+	if cfg.Session.Metadata[ports.MetadataKeyImportSourceNativeID] != "" {
+		return p.importedRestoreCommand(ctx, cfg)
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, "", false, err
 	}
@@ -198,7 +201,7 @@ func clineHistorySessionID(ctx context.Context, binary, workspacePath, storedID 
 	cmd.Dir = workspacePath
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("cline: read session history: %w", err)
+		return "", errors.Errorf("cline: read session history: %w", err)
 	}
 
 	var history []struct {
@@ -206,7 +209,7 @@ func clineHistorySessionID(ctx context.Context, binary, workspacePath, storedID 
 		CWD       string `json:"cwd"`
 	}
 	if err := json.Unmarshal(out, &history); err != nil {
-		return "", fmt.Errorf("cline: parse session history: %w", err)
+		return "", errors.Errorf("cline: parse session history: %w", err)
 	}
 	want := filepath.Clean(workspacePath)
 	var newestID string
@@ -289,8 +292,11 @@ func appendApprovalFlags(cmd *[]string, permissions ports.PermissionMode) {
 		// Auto-approve every tool for unattended runs.
 		*cmd = append(*cmd, "--auto-approve", "true")
 	case ports.PermissionModeBypassPermissions:
-		// yolo mode: auto-approve tools with the restricted (safer) toolset.
-		*cmd = append(*cmd, "--yolo")
+		// Bypass maps onto --auto-approve, not --yolo: Cline's --yolo forces
+		// headless plain-text output (exit-when-complete), which contradicts
+		// this adapter's TUI assumptions (readiness hints, terminal activity
+		// detection, and after-start prompt injection). See #4944.
+		*cmd = append(*cmd, "--auto-approve", "true")
 	}
 }
 

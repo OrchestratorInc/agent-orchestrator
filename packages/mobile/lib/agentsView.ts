@@ -8,8 +8,9 @@
 // groupSessions.
 import type { DashboardPR, DashboardSession, KanbanColumn } from "./api";
 import { compareArchived } from "./archive/archiveOrder";
+import { isCloudHost } from "./cloud/mapping";
 import { relativeTime } from "./notificationView";
-import { prLifecycle, type Tone } from "./prView";
+import { prLifecycle, type PRLifecycle, type Tone } from "./prView";
 import { attentionOf, sessionTitle } from "./sessionStatus";
 import { statusVisual, type Theme } from "./theme";
 
@@ -40,7 +41,7 @@ export type BoardZone = "needs_you" | "needs_review" | "ready" | "building" | "v
 const AGENT_BLOCKED = new Set(["needs_input", "stuck", "errored"]);
 
 export function agentBlocked(session: Pick<DashboardSession, "status" | "displayStatus">): boolean {
-	return AGENT_BLOCKED.has(session.status ?? "") || session.displayStatus === "Blocked";
+	return AGENT_BLOCKED.has(session.status ?? "") || session.displayStatus === "Blocked" || session.displayStatus === "Needs input";
 }
 
 /**
@@ -171,6 +172,21 @@ function time(value: string | null | undefined): number {
 	return Number.isNaN(parsed) ? 0 : parsed;
 }
 
+// Desktop sidebar's order (last message); Cloud sends no message time, so it uses the last update.
+export function boardOrderAt(session: DashboardSession): string {
+	if (isCloudHost(orderHostId(session))) return session.updatedAt || session.lastActivityAt || session.createdAt || "";
+	return session.lastInteractionAt
+		|| session.lastUserMessageAt
+		|| (session.needsResume ? session.lastActivityAt : "")
+		|| session.createdAt
+		|| "";
+}
+
+/** A finished turn no client has read yet, as the worker's daemon reports it. */
+export function workerUnread(session: Pick<DashboardSession, "unread">): boolean {
+	return session.unread === true;
+}
+
 export type WorkerRowPresentation = {
 	title: string;
 	project: string;
@@ -204,7 +220,7 @@ export function workerRowPresentation(
 	const visual = statusVisual(t, session.status);
 	const elapsedStatuses = new Set(["idle", "no_signal", "unknown", "done", "killed", "terminated"]);
 	// The time the board is ordered by, so a row says why it sits where it does.
-	const elapsed = relativeTime(eventAtOf(session), now);
+	const elapsed = relativeTime(boardOrderAt(session), now);
 	const useElapsed = elapsedStatuses.has(session.status ?? "") && Boolean(elapsed);
 
 	return {
@@ -229,8 +245,9 @@ function compareEvent(a: DashboardSession, b: DashboardSession, newestFirst: boo
  * The board: Pinned, Needs you, Recent, and the archive.
  *
  * Needs you reads oldest first, so whoever has been waiting longest is at the
- * top. Recent reads newest first. A busy agent does not float up for being
- * busy — see eventAtOf. Empty sections are dropped rather than rendered as
+ * top. Recent reads by the last message, newest first, as desktop's sidebar
+ * does (see boardOrderAt), so a worker's own activity never reorders it while
+ * someone looks. Empty sections are dropped rather than rendered as
  * empty headers; on a phone a run of empty titles is most of the screen.
  */
 export function groupSessions(
@@ -251,7 +268,7 @@ export function groupSessions(
 	// the first slot. Activity is the fallback for older daemon versions.
 	pinned.sort((a, b) => (b.pinnedAt ?? b.lastActivityAt ?? "").localeCompare(a.pinnedAt ?? a.lastActivityAt ?? ""));
 	needsYou.sort((a, b) => compareEvent(a, b, false));
-	recent.sort((a, b) => compareEvent(a, b, true));
+	recent.sort((a, b) => time(boardOrderAt(b)) - time(boardOrderAt(a)));
 
 	const sections = (["needs_you", "recent"] as const)
 		.map((zone) => ({ zone, ...sectionMeta(t, zone), data: zone === "needs_you" ? needsYou : recent }))
@@ -263,139 +280,9 @@ export function groupSessions(
 	return { pinned, sections, archived };
 }
 
-/**
- * The order the user is looking at, held still while they look.
- *
- * Re-sorting on every poll would move a row out from under a thumb. The board
- * takes a snapshot when it is opened or refreshed and keeps each section in
- * that order; rows still update in place. Section membership stays live, so a
- * worker that starts waiting on you still moves to Needs you at once.
- */
-export type OrderSnapshot = { rank: Record<string, number>; eventAt: Record<string, string>; pinned: Record<string, true>; hosts: Record<string, true> };
-
 // Do not import hostedRows here: its orchestrator presentation depends on us.
 function orderHostId(session: DashboardSession): string {
 	return "hostId" in session && typeof session.hostId === "string" ? session.hostId : "";
-}
-
-export function snapshotOrder(ordered: DashboardSession[], keyOf: (s: DashboardSession) => string, previous?: OrderSnapshot): OrderSnapshot {
-	const rank: Record<string, number> = {};
-	const eventAt: Record<string, string> = {};
-	const pinned: Record<string, true> = {};
-	const hosts: Record<string, true> = {};
-	ordered.forEach((s, i) => {
-		rank[keyOf(s)] = i;
-		eventAt[keyOf(s)] = eventAtOf(s);
-		if (s.isPinned) pinned[keyOf(s)] = true;
-		hosts[orderHostId(s)] = true;
-	});
-	const next = { rank, eventAt, pinned, hosts };
-	// Focus/foreground can accept the same order more than once. Preserve the
-	// snapshot identity so that doing so does not rebuild the whole list.
-	if (previous && (Object.keys(next) as (keyof OrderSnapshot)[]).every(field => {
-		const entries = Object.entries(next[field]);
-		return entries.length === Object.keys(previous[field]).length && entries.every(([key, value]) => previous[field][key] === value);
-	})) return previous;
-	return next;
-}
-
-/** Initial loading from another machine establishes a baseline, not news. */
-export function hasNewHost(snapshot: OrderSnapshot, sessions: DashboardSession[]): boolean {
-	return sessions.some((session) => !snapshot.hosts[orderHostId(session)]);
-}
-
-/**
- * Adds a newly loaded machine's workers to the held order without re-sorting
- * anything already shown. Each one is placed after the shown row that precedes
- * it in the fresh order, so a baseline lands where it belongs while any news
- * held behind the pill stays held. When nothing is held, the next comparison
- * finds the order already fresh or re-sorts it as usual.
- */
-export function absorbNewHosts(
-	snapshot: OrderSnapshot,
-	fresh: DashboardSession[],
-	keyOf: (s: DashboardSession) => string,
-): OrderSnapshot {
-	const incoming = fresh.filter((session) => !snapshot.hosts[orderHostId(session)]);
-	if (incoming.length === 0) return snapshot;
-	const following = new Map<string | null, string[]>();
-	let anchor: string | null = null;
-	for (const session of fresh) {
-		const key = keyOf(session);
-		if (snapshot.hosts[orderHostId(session)]) {
-			if (key in snapshot.rank) anchor = key;
-			continue;
-		}
-		following.set(anchor, [...(following.get(anchor) ?? []), key]);
-	}
-	const shown = Object.keys(snapshot.rank).sort((left, right) => snapshot.rank[left] - snapshot.rank[right]);
-	const merged = [...(following.get(null) ?? []), ...shown.flatMap((key) => [key, ...(following.get(key) ?? [])])];
-	const eventAt = { ...snapshot.eventAt };
-	const pinned = { ...snapshot.pinned };
-	const hosts = { ...snapshot.hosts };
-	for (const session of incoming) {
-		eventAt[keyOf(session)] = eventAtOf(session);
-		if (session.isPinned) pinned[keyOf(session)] = true;
-		hosts[orderHostId(session)] = true;
-	}
-	return { rank: Object.fromEntries(merged.map((key, index) => [key, index])), eventAt, pinned, hosts };
-}
-
-/**
- * One section's sessions in a snapshot's order. Sessions the snapshot has not
- * seen go first, where a new one belongs anyway; Array.sort is stable, so they
- * keep their fresh order among themselves.
- */
-export function holdOrder(
-	snapshot: OrderSnapshot,
-	data: DashboardSession[],
-	keyOf: (s: DashboardSession) => string,
-): DashboardSession[] {
-	return [...data].sort((a, b) => (snapshot.rank[keyOf(a)] ?? -1) - (snapshot.rank[keyOf(b)] ?? -1));
-}
-
-/**
- * How many sessions have news since the snapshot: an event newer than the one
- * it recorded, or a new worker on a previously loaded host. Initial loading
- * from a new host is not an update. This count is cumulative until accepted.
- */
-export function updatedSince(
-	snapshot: OrderSnapshot,
-	sessions: DashboardSession[],
-	keyOf: (s: DashboardSession) => string,
-): number {
-	return sessions.filter((s) => {
-		if (!snapshot.hosts[orderHostId(s)]) return false;
-		const before = snapshot.eventAt[keyOf(s)];
-		return before === undefined || time(eventAtOf(s)) > time(before);
-	}).length;
-}
-
-/**
- * Whether the board should take a new snapshot from the fresh order.
- *
- * - No snapshot yet, or one taken before anything loaded.
- * - The user pinned or unpinned a worker. It is their own action, so it applies
- *   at once, even while the pill is holding other news back.
- * - The held order differs from the fresh one with no news behind it.
- * - News arrived without moving anything (the row was already in place). It is
- *   already in view, so the snapshot absorbs it. Otherwise the pill would count
- *   it later, and a pin made after it would stay ranked by its old position.
- *
- * Only a reorder with news behind it is held, behind the "N updated" pill. A
- * snapshot taken from `fresh` never asks for another, so this cannot loop.
- * Another machine's first workers are absorbed first (see absorbNewHosts).
- */
-export function shouldResnapshot(
-	snapshot: OrderSnapshot | null,
-	fresh: DashboardSession[],
-	stale: boolean,
-	keyOf: (s: DashboardSession) => string,
-): boolean {
-	if (snapshot === null || Object.keys(snapshot.rank).length === 0) return true;
-	if (fresh.some((s) => !!s.isPinned !== (snapshot.pinned[keyOf(s)] === true))) return true;
-	const news = updatedSince(snapshot, fresh, keyOf) > 0;
-	return stale !== news;
 }
 
 /**
@@ -442,18 +329,36 @@ export function trackerIssueId(issueId?: string | null): string | null {
 	return TRACKER_PROVIDER_PREFIXES.some((prefix) => id.startsWith(prefix)) ? id : null;
 }
 
+/** One run of the PR line: a lifecycle group in its own color, or plain glue. */
+export type PrLineSegment = { text: string; tone?: Tone };
+
+const LIFECYCLE_TONE: Record<PRLifecycle, Tone> = {
+	open: "success",
+	draft: "passive",
+	merged: "merged",
+	closed: "error",
+};
+
 /**
- * The card's PR line, grouped by lifecycle the way desktop's board card does:
- * `PR #12, #13 open`. Returns null when the session has no PR, so the card
- * renders nothing rather than an empty row.
+ * The archived row's PR line, grouped by lifecycle the way desktop's board card
+ * does: `PR #12, #13 open`. Returns null when the session has no PR, so the row
+ * renders nothing rather than an empty line. (The live board row shows a pill
+ * instead: see workerRowPullRequest.)
+ *
+ * Each lifecycle group carries its own tone, so a worker with one open PR and
+ * several merged ones shows the open number green and the merged ones purple.
+ * One tone for the whole line painted every merged number green beside the open
+ * one, and once the line truncated, the "merged" word that told them apart was
+ * gone too. The "PR" lead and the separators have no tone and keep the row's
+ * own metadata color.
  */
-export function prLine(session: DashboardSession): { text: string; tone: Tone } | null {
+export function prLine(session: DashboardSession): { text: string; segments: PrLineSegment[] } | null {
 	const list: DashboardPR[] = session.prs?.length ? session.prs : session.pr ? [session.pr] : [];
 	const real = list.filter((pr) => pr?.number > 0);
 	if (real.length === 0) return null;
 
 	// Group in first-seen order, matching desktop's groupPRsByLifecycle.
-	const groups = new Map<string, number[]>();
+	const groups = new Map<PRLifecycle, number[]>();
 	for (const pr of real) {
 		const life = prLifecycle(pr);
 		const nums = groups.get(life);
@@ -461,15 +366,10 @@ export function prLine(session: DashboardSession): { text: string; tone: Tone } 
 		else groups.set(life, [pr.number]);
 	}
 
-	const parts = [...groups.entries()].map(([life, nums]) => `${nums.map((n) => `#${n}`).join(", ")} ${life}`);
-	// One tone for the whole line: the worst lifecycle present.
-	const lifecycles = [...groups.keys()];
-	const tone: Tone = lifecycles.includes("closed")
-		? "error"
-		: lifecycles.includes("open")
-			? "success"
-			: lifecycles.includes("merged")
-				? "merged"
-				: "passive";
-	return { text: `PR ${parts.join(" · ")}`, tone };
+	const segments: PrLineSegment[] = [{ text: "PR " }];
+	[...groups.entries()].forEach(([life, nums], index) => {
+		if (index > 0) segments.push({ text: " · " });
+		segments.push({ text: `${nums.map((n) => `#${n}`).join(", ")} ${life}`, tone: LIFECYCLE_TONE[life] });
+	});
+	return { text: segments.map((segment) => segment.text).join(""), segments };
 }

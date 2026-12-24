@@ -1,4 +1,6 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { aoBridge } from "../lib/bridge";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import * as codeSelection from "./diffs/useCodeSelection";
 import { subscribeChatComposerReferences } from "../lib/chat-context-bus";
 import { createElement, type ReactNode } from "react";
@@ -27,18 +29,19 @@ vi.mock("../lib/host-clients", () => {
 		subscribeConnectedHosts: () => () => undefined,
 	};
 });
+const annotationLists: unknown[] = [];
 vi.mock("@pierre/diffs/react", () => ({
 	File: ({ edit, editStateKey, file, lineAnnotations, onEditChange, options, renderAnnotation, renderGutterUtility, selectedLines }: {
 		edit?: boolean;
 		editStateKey?: string;
 		file: { name: string; contents: string };
-		lineAnnotations?: Array<{ lineNumber: number }>;
+		lineAnnotations?: Array<{ lineNumber: number; metadata?: unknown }>;
 		onEditChange?: (event: { file: { contents: string } }) => void;
 		options: { enableGutterUtility?: boolean; onPostRender?: () => void; overflow: string; unsafeCSS?: string };
-		renderAnnotation?: () => ReactNode;
+		renderAnnotation?: (line: { lineNumber: number; metadata?: unknown }) => ReactNode;
 		renderGutterUtility?: (getHoveredLine: () => { lineNumber: number }) => ReactNode;
 		selectedLines?: { start: number; end: number } | null;
-	}) => (
+	}) => (annotationLists.push(lineAnnotations),
 		<div data-testid="pierre-file" data-selected-lines={selectedLines ? `${selectedLines.start}-${selectedLines.end}` : undefined} data-edit={String(Boolean(edit))} data-edit-state-key={editStateKey} data-file-name={file.name} data-gutter-enabled={String(Boolean(options.enableGutterUtility))} data-overflow={options.overflow} data-surface-css={options.unsafeCSS}>
 			{createElement("diffs-container", { ref: (element: HTMLElement | null) => {
 				if (!element || element.shadowRoot) return;
@@ -52,7 +55,8 @@ vi.mock("@pierre/diffs/react", () => ({
 			<code>{file.contents}</code>
 			{edit ? <button onClick={() => onEditChange?.({ file: { contents: "edited\n" } })} type="button">type edit</button> : null}
 			{renderGutterUtility?.(() => ({ lineNumber: 1 }))}
-			{lineAnnotations?.map(({ lineNumber }) => <div key={lineNumber}>{renderAnnotation?.()}</div>)}
+			{/* Keyed by place, as Pierre keys its annotation slots. */}
+			{lineAnnotations?.map((line, index) => <div key={index}>{renderAnnotation?.(line)}</div>)}
 		</div>
 	),
 }));
@@ -87,9 +91,97 @@ describe("ReadOnlyFileView", () => {
 		const view=render(<ReadOnlyFileView annotation={annotation()} detail={baseDetail()} sessionId="sess-1" source={{kind:"snapshot",label:"Commit",commitShas:[sha]}}/>);
 		const args=hook.mock.lastCall!;
 		expect(args[2]).toBe(true);
-		act(()=>{args[1]({host:document.createElement("div"),point:{x:0,y:0},dragging:false,range:{start:1,end:1},rows:[{kind:"context",oldNo:1,newNo:1,text:"captured();"}]})});
+		const host=document.createElement("div");
+		act(()=>{args[1]({host,point:{x:0,y:0},dragging:false,range:{start:1,end:1},rows:[{kind:"context",oldNo:1,newNo:1,text:"captured();"}],snapshot:{anchor:{column:host,row:host,rowIndex:0,offset:0,text:"captured();",rowCount:1},focus:{column:host,row:host,rowIndex:0,offset:0,text:"captured();",rowCount:1},rows:[]}})});
 		expect(accept).toHaveBeenCalledWith(expect.objectContaining({commitSha:sha,source:{kind:"workspace"},scope:"committed"}));
 		view.unmount();hook.mockRestore();remove();
+	});
+	it("opens a note on an unpublished artifact's selected lines, instead of a chat reference", () => {
+		const hook=vi.spyOn(codeSelection,"useCodeSelection");
+		const begin=vi.fn();
+		const view=render(<ReadOnlyFileView annotation={annotation({begin,add:vi.fn()})} detail={baseDetail({path:"app.ts",content:"one();\ntwo();\nthree();\n"})} sessionId="sess-1" source={{kind:"artifact",rawUrl:"http://x/app.ts"}}/>);
+		const args=hook.mock.lastCall!;
+		expect(args[2]).toBe(true);
+		const host=document.createElement("div");
+		let asked: boolean|void=false;
+		act(()=>{asked=args[1]({host,point:{x:0,y:0},dragging:false,range:{start:3,end:2},rows:[],snapshot:{anchor:{column:host,row:host,rowIndex:1,offset:4,text:"three();",rowCount:3},focus:{column:host,row:host,rowIndex:0,offset:3,text:"two();",rowCount:3},rows:[{text:"two();"},{text:"three();"}]}} as never)});
+		expect(asked).toBe(true);
+		expect(begin).toHaveBeenCalledWith(expect.objectContaining({path:"app.ts",side:"file",line:2,endLine:3,lineText:"two();\nthree();",copyText:"();\nthre",surface:"focused"}));
+		view.unmount();hook.mockRestore();
+	});
+	it("opens the note box once lines are selected in an unpublished artifact, with no Ask in chat step", () => {
+		let current: codeSelection.CodeSelection | null = null;
+		const listeners = new Set<() => void>();
+		const source = { get: () => current, set: vi.fn(), subscribe: (listener: () => void) => { listeners.add(listener); return () => void listeners.delete(listener); } };
+		const ask = vi.fn(() => true);
+		const hook = vi.spyOn(codeSelection, "useCodeSelection").mockReturnValue({ source, ask, dismiss: vi.fn() });
+		const select = (dragging: boolean) => act(() => {
+			current = { dragging, range: { start: 1, end: 2 } } as codeSelection.CodeSelection;
+			for (const listener of listeners) listener();
+		});
+		const view = render(<ReadOnlyFileView annotation={annotation({ add: vi.fn() })} detail={baseDetail({ path: "app.ts", content: "one();\ntwo();\n" })} sessionId="sess-1" source={{ kind: "artifact", rawUrl: "http://x/app.ts" }} />);
+		select(true);
+		expect(ask).not.toHaveBeenCalled();
+		select(false);
+		expect(ask).toHaveBeenCalledOnce();
+		expect(screen.queryByRole("button", { name: /Ask in chat/ })).not.toBeInTheDocument();
+		view.unmount(); hook.mockRestore();
+	});
+	it("keeps the open note box, and what is written in it, when the same lines are selected again", () => {
+		const hook=vi.spyOn(codeSelection,"useCodeSelection");
+		const begin=vi.fn();
+		const open={path:"app.ts",side:"file" as const,line:2,endLine:3,lineKind:"context" as const,lineText:"two();\nthree();",scope:"uncommitted" as const,surface:"focused" as const};
+		const view=render(<ReadOnlyFileView annotation={annotation({begin,add:vi.fn(),targets:[open],draftFor:()=>"Rename these"})} detail={baseDetail({path:"app.ts",content:"one();\ntwo();\nthree();\n"})} scope="uncommitted" sessionId="sess-1" source={{kind:"artifact",rawUrl:"http://x/app.ts"}}/>);
+		const args=hook.mock.lastCall!;
+		const host=document.createElement("div");
+		act(()=>{args[1]({host,point:{x:0,y:0},dragging:false,range:{start:2,end:3},rows:[],snapshot:{anchor:{column:host,row:host,rowIndex:0,offset:0,text:"",rowCount:1},focus:{column:host,row:host,rowIndex:0,offset:0,text:"",rowCount:1},rows:[]}} as never)});
+		expect(begin).not.toHaveBeenCalled();
+		act(()=>{args[1]({host,point:{x:0,y:0},dragging:false,range:{start:1,end:3},rows:[],snapshot:{anchor:{column:host,row:host,rowIndex:0,offset:0,text:"",rowCount:1},focus:{column:host,row:host,rowIndex:0,offset:0,text:"",rowCount:1},rows:[]}} as never)});
+		expect(begin).toHaveBeenCalledWith(expect.objectContaining({line:1,endLine:3}));
+		view.unmount();hook.mockRestore();
+	});
+	it("copies the selected lines from an open line note box, as the selection is gone", () => {
+		const open={path:"app.ts",side:"file" as const,line:2,endLine:3,lineKind:"context" as const,lineText:"two();\nthree();",scope:"uncommitted" as const,surface:"focused" as const};
+		const view=render(<ReadOnlyFileView annotation={annotation({add:vi.fn(),targets:[open]})} detail={baseDetail({path:"app.ts",content:"one();\ntwo();\nthree();\n"})} scope="uncommitted" sessionId="sess-1" source={{kind:"artifact",rawUrl:"http://x/app.ts"}}/>);
+		const setData=vi.fn();
+		fireEvent.copy(screen.getByRole("textbox"),{clipboardData:{setData}});
+		expect(setData).toHaveBeenCalledWith("text/plain","two();\nthree();");
+		view.unmount();
+	});
+	it("copies only the selected part of the lines from an open line note box", () => {
+		const open={path:"app.ts",side:"file" as const,line:2,lineKind:"context" as const,lineText:"two(\"value\");",copyText:"\"value\"",scope:"uncommitted" as const,surface:"focused" as const};
+		const view=render(<ReadOnlyFileView annotation={annotation({add:vi.fn(),targets:[open]})} detail={baseDetail({path:"app.ts",content:"one();\ntwo(\"value\");\n"})} scope="uncommitted" sessionId="sess-1" source={{kind:"artifact",rawUrl:"http://x/app.ts"}}/>);
+		const setData=vi.fn();
+		fireEvent.copy(screen.getByRole("textbox"),{clipboardData:{setData}});
+		expect(setData).toHaveBeenCalledWith("text/plain","\"value\"");
+		view.unmount();
+	});
+	it("keeps each open note box's own text when an earlier box closes", () => {
+		const first={path:"app.ts",side:"file" as const,line:1,lineKind:"context" as const,lineText:"one();",scope:"uncommitted" as const,surface:"focused" as const};
+		const second={...first,line:3,endLine:4,lineText:"three();\nfour();"};
+		const drafts:Record<number,string>={1:"fix A",3:"fix B"};
+		const model=(targets:typeof first[])=>annotation({targets,add:vi.fn(),draftFor:(target)=>drafts[target.line ?? 0] ?? ""});
+		const detail=baseDetail({path:"app.ts",content:"one();\ntwo();\nthree();\nfour();\n"});
+		const view=render(<ReadOnlyFileView annotation={model([first,second])} detail={detail} scope="uncommitted" sessionId="sess-1" source={{kind:"artifact",rawUrl:"http://x/app.ts"}}/>);
+		expect(screen.getAllByRole("textbox").map((box)=>(box as HTMLTextAreaElement).value)).toEqual(["fix A","fix B"]);
+		view.rerender(<ReadOnlyFileView annotation={model([second])} detail={detail} scope="uncommitted" sessionId="sess-1" source={{kind:"artifact",rawUrl:"http://x/app.ts"}}/>);
+		expect(screen.getAllByRole("textbox").map((box)=>(box as HTMLTextAreaElement).value)).toEqual(["fix B"]);
+		view.unmount();
+	});
+	it("gives the code view the same list of boxes until one opens or closes, as a new list redraws its rows mid-drag", () => {
+		const first = { path: "app.ts", side: "file" as const, line: 1, lineKind: "context" as const, lineText: "one();", scope: "uncommitted" as const, surface: "focused" as const };
+		const one = [first];
+		const two = [first, { ...first, line: 3, lineText: "three();" }];
+		const detail = baseDetail({ path: "app.ts", content: "one();\ntwo();\nthree();\n" });
+		const shown = (targets: typeof one) => <ReadOnlyFileView annotation={annotation({ add: vi.fn(), targets })} detail={detail} scope="uncommitted" sessionId="sess-1" source={{ kind: "artifact", rawUrl: "http://x/app.ts" }} />;
+		const view = render(shown(one));
+		const before = annotationLists.at(-1);
+		expect(before).toHaveLength(1);
+		view.rerender(shown(one));
+		expect(annotationLists.at(-1)).toBe(before);
+		view.rerender(shown(two));
+		expect(annotationLists.at(-1)).toHaveLength(2);
+		view.unmount();
 	});
 	it("consumes a requested source line once per request key", async () => {
 		lineScrollIntoView.mockClear();
@@ -220,9 +312,56 @@ describe("ReadOnlyFileView", () => {
 		expect(screen.getByRole("img")).not.toHaveAttribute("src");
 	});
 
-	it("shows a binary placeholder for a non-image binary file", () => {
-		render(<ReadOnlyFileView annotation={annotation()} detail={baseDetail({ binary: true, content: "" })} sessionId="sess-1" />);
-		expect(screen.getByText("Binary file preview is not available.")).toBeInTheDocument();
+	it("reveals an unsupported ZIP artifact using the existing native action", async () => {
+		const open = vi.spyOn(aoBridge.editorHandoff, "openArtifacts").mockResolvedValue({ id: "file-manager", kind: "file_manager", name: "Finder" });
+		const client = new QueryClient();
+		render(<QueryClientProvider client={client}><ReadOnlyFileView annotation={annotation()} detail={baseDetail({ binary: true, content: "", path: "exports/report.ZIP" })} sessionId="sess-1" source={{ kind: "artifact" }} /></QueryClientProvider>);
+		expect(screen.getByText("Preview isn't available for .ZIP files.")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: /^Show in/ }));
+		await waitFor(() => expect(open).toHaveBeenCalledWith({ sessionId: "sess-1", path: "exports/report.ZIP", targetId: "file-manager" }));
+		open.mockRestore();
+	});
+
+	it("opens a local binary artifact in the system's app from the artifacts folder", async () => {
+		const open = vi.spyOn(aoBridge.localFile, "openInDefaultApp").mockResolvedValue({ outcome: "opened" });
+		const client = new QueryClient();
+		render(<QueryClientProvider client={client}><ReadOnlyFileView annotation={annotation()} detail={baseDetail({ binary: true, content: "", path: "exports/report.docx" })} sessionId="sess-1" source={{ kind: "artifact" }} /></QueryClientProvider>);
+		expect(screen.getByRole("button", { name: /^Show in/ })).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Open in default app" }));
+		await waitFor(() => expect(open).toHaveBeenCalledWith({ sessionId: "sess-1", path: "exports/report.docx", root: "artifact" }));
+		open.mockRestore();
+	});
+
+	it("explains a reveal failure and clears it when another artifact opens", async () => {
+		const open = vi.spyOn(aoBridge.editorHandoff, "openArtifacts").mockRejectedValue(new Error("This session has no artifacts folder yet."));
+		const client = new QueryClient();
+		const view = (path: string) => <QueryClientProvider client={client}><ReadOnlyFileView annotation={annotation()} detail={baseDetail({ binary: true, content: "", path })} sessionId="sess-1" source={{ kind: "artifact" }} /></QueryClientProvider>;
+		const { rerender } = render(view("report.zip"));
+		fireEvent.click(screen.getByRole("button", { name: /^Show in/ }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("This session has no artifacts folder yet.");
+		rerender(view("archive"));
+		expect(screen.getByText("Preview isn't available for this file type.")).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		open.mockRestore();
+	});
+
+	it.each(["remote", "cloud"])("does not offer a local reveal for a %s artifact", (location) => {
+		const client = new QueryClient();
+		render(<QueryClientProvider client={client}><ReadOnlyFileView annotation={annotation()} detail={baseDetail({ binary: true, content: "", path: "report.zip" })} hostId={location === "remote" ? "remote-1" : undefined} sessionId="sess-1" source={{ kind: "artifact", cloud: location === "cloud" }} /></QueryClientProvider>);
+		expect(screen.getByText("Preview isn't available for .zip files.")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /^Show in/ })).not.toBeInTheDocument();
+	});
+
+	it("shows a binary placeholder with an Open in default app button for a local workspace binary file", async () => {
+		const openDefault = vi.spyOn(aoBridge.localFile, "openInDefaultApp").mockResolvedValue({ outcome: "opened" });
+		try {
+			render(<ReadOnlyFileView annotation={annotation()} detail={baseDetail({ binary: true, content: "", path: "docs/spec.docx" })} sessionId="sess-1" />);
+			expect(screen.getByText("Binary file preview is not available.")).toBeInTheDocument();
+			fireEvent.click(screen.getByRole("button", { name: "Open in default app" }));
+			await waitFor(() => expect(openDefault).toHaveBeenCalledWith({ sessionId: "sess-1", path: "docs/spec.docx" }));
+		} finally {
+			openDefault.mockRestore();
+		}
 	});
 
 	it("shows a too-large fallback instead of attempting to render truncated content", () => {

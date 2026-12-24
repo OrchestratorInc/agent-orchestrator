@@ -1,6 +1,7 @@
 import type { CloudCpSessionChild } from "./cloud-cp";
 import type { PRState, PullRequestFacts, WorkspaceSummary } from "../types/workspace";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
+import { noPRDetails } from "./pr-display";
 import type { ShellTerminal } from "../hooks/useShellTerminals";
 
 const now = new Date().toISOString();
@@ -118,7 +119,7 @@ export const mockWorkspaces: WorkspaceSummary[] = [
 				branch: "demo/browser-preview-stack",
 				status: "review_pending",
 				kanbanColumn: "needs_review",
-				displayStatus: "Needs human review",
+				displayStatus: "Awaiting review",
 				issueId: "github:4479",
 				createdAt: hoursAgo(7),
 				updatedAt: minutesAgo(7),
@@ -147,7 +148,7 @@ export const mockWorkspaces: WorkspaceSummary[] = [
 				branch: "demo/project-settings-copy",
 				status: "review_pending",
 				kanbanColumn: "needs_review",
-				displayStatus: "Review pending",
+				displayStatus: "Awaiting review",
 				createdAt: hoursAgo(4),
 				updatedAt: minutesAgo(31),
 				activity: { state: "idle", lastActivityAt: minutesAgo(31) },
@@ -210,7 +211,7 @@ export const mockWorkspaces: WorkspaceSummary[] = [
 				branch: "demo/install-docs",
 				status: "working",
 				kanbanColumn: "building",
-				displayStatus: "Awaiting PR",
+				displayStatus: "Working",
 				createdAt: hoursAgo(2),
 				updatedAt: minutesAgo(13),
 				activity: { state: "active", lastActivityAt: minutesAgo(13) },
@@ -241,6 +242,7 @@ const prSummary = (sessionId: string, number: number, overrides: Partial<Session
 	const facts = session?.prs.find((item) => item.number === number);
 	const url = facts?.url ?? `https://github.com/Untrivial-ai/agent-orchestrator/pull/${number}`;
 	return {
+		...noPRDetails(),
 		url,
 		htmlUrl: url,
 		number,
@@ -258,6 +260,7 @@ const prSummary = (sessionId: string, number: number, overrides: Partial<Session
 		changedFiles: 3,
 		ci: {
 			autoInjectCI: true,
+			checks: [],
 			state: facts?.ci === "failing" ? "failing" : facts?.ci === "pending" ? "pending" : "passing",
 			failingChecks: [],
 		},
@@ -301,6 +304,7 @@ export const mockSessionScmSummaries: Record<string, SessionPRSummary[]> = {
 		prSummary("demo-ci-failed", 324, {
 			ci: {
 				autoInjectCI: false,
+				checks: [],
 				state: "failing",
 				failingChecks: [
 					{
@@ -420,6 +424,7 @@ export const mockSessionScmSummaries: Record<string, SessionPRSummary[]> = {
 			deletions: 17,
 			ci: {
 				autoInjectCI: true,
+				checks: [],
 				state: "failing",
 				failingChecks: [
 					{
@@ -457,6 +462,7 @@ export const mockSessionScmSummaries: Record<string, SessionPRSummary[]> = {
 			deletions: 22,
 			ci: {
 				autoInjectCI: true,
+				checks: [],
 				state: "failing",
 				failingChecks: [
 					{
@@ -624,39 +630,94 @@ const demoChild = (
 	prs,
 });
 
-export const mockOrchestratorChildren: Record<string, CloudCpSessionChild[]> = {
-	"ao-demo-orchestrator": [
-		demoChild("11111111-1111-4111-8111-111111111111", "Fix flaky CI", "ci_failed", "active", [
+const demoOrchestratorHeadChildren: CloudCpSessionChild[] = [
+	demoChild("11111111-1111-4111-8111-111111111111", "Fix flaky CI", "ci_failed", "active", [
+		{
+			url: "https://github.com/me/ao-demo/pull/321",
+			number: 321,
+			state: "open",
+			ci: "failing",
+			review: "none",
+			mergeability: "unstable",
+			reviewComments: false,
+			updatedAt: minutesAgo(6),
+		},
+	]),
+	demoChild("22222222-2222-4222-8222-222222222222", "Dark mode toggle", "working", "active", []),
+	demoChild(
+		"33333333-3333-4333-8333-333333333333",
+		"Update onboarding copy",
+		"merged",
+		"idle",
+		[
 			{
-				url: "https://github.com/me/ao-demo/pull/321",
-				number: 321,
-				state: "open",
-				ci: "failing",
-				review: "none",
-				mergeability: "unstable",
+				url: "https://github.com/me/ao-demo/pull/318",
+				number: 318,
+				state: "merged",
+				ci: "passing",
+				review: "approved",
+				mergeability: "mergeable",
 				reviewComments: false,
-				updatedAt: minutesAgo(6),
+				updatedAt: hoursAgo(1),
 			},
-		]),
-		demoChild("22222222-2222-4222-8222-222222222222", "Dark mode toggle", "working", "active", []),
-		demoChild(
-			"33333333-3333-4333-8333-333333333333",
-			"Update onboarding copy",
-			"merged",
-			"idle",
-			[
-				{
-					url: "https://github.com/me/ao-demo/pull/318",
-					number: 318,
-					state: "merged",
-					ci: "passing",
-					review: "approved",
-					mergeability: "mergeable",
-					reviewComments: false,
-					updatedAt: hoursAgo(1),
-				},
-			],
-			true,
-		),
-	],
+		],
+		true,
+	),
+	];
+
+type DemoPr = [repo: string, number: number, state: CloudCpSessionChild["prs"][number]["state"], ci: string, review?: string, mergeability?: string];
+
+// A busy orchestrator for the Workers list: every state the list groups by,
+// PRs on several repositories, and one worker queued for cloud capacity.
+const demoWorkerSpecs: Array<[name: string, status: string, activity: string, minutes: number, prs?: DemoPr[], extra?: Partial<CloudCpSessionChild>]> = [
+	["verify-issue-9200", "ci_failed", "idle", 6, [["ao-demo", 9666, "open", "failing"]]],
+	["usage-limit-fix", "changes_requested", "idle", 22, [["ao-cloud", 282, "open", "passing", "changes_requested"]]],
+	["fork-push-rca", "needs_input", "waiting_input", 3, [], { harness: "codex" }],
+	["move-session-rca", "needs_input", "blocked", 41],
+	["credits-backend", "unknown", "unknown", 9, [], { runtimeConnected: false, runtimeState: "provisioning", startupError: { code: "capacity_unavailable", message: "Waiting for AO Cloud capacity", at: minutesAgo(9) } }],
+	["billing-webhooks", "pr_open", "idle", 15, [["ao-cloud", 291, "open", "passing", "none", "conflicting"]]],
+	["review-promo-codes", "working", "active", 1, [["ao-cloud", 288, "open", "pending"]]],
+	["in-app-nudges", "working", "active", 2, [["ao-demo", 9671, "draft", "pending"], ["ao-cloud", 290, "open", "passing"]]],
+	["sidebar-contrast", "working", "active", 4],
+	["model-picker-persist", "working", "active", 12, [], { harness: "codex" }],
+	["bot-sessions-path", "working", "active", 7, [["ao-demo", 9674, "open", "pending"]]],
+	["archive-search-keys", "working", "active", 18],
+	["review-comments-line", "working", "active", 3, [["ao-demo", 9668, "open", "passing"]]],
+	["tailscale-tls-pairing", "working", "active", 9],
+	["artifact-versions-ui", "working", "active", 5],
+	["pricing-page-refresh", "working", "active", 11, [["ao-site", 141, "open", "pending"]]],
+	["leave-shared", "review_pending", "idle", 35, [["ao-cloud", 286, "open", "passing"]]],
+	["claim-pr-checks", "pr_open", "idle", 48, [["ao-demo", 9662, "open", "passing"], ["ao-cloud", 284, "open", "passing"]]],
+	["cmdk-shortcuts", "review_pending", "idle", 64, [["ao-demo", 9655, "open", "passing"]]],
+	["dialog-frame", "mergeable", "idle", 72, [["ao-demo", 9651, "open", "passing", "approved"]]],
+	["settings-fields", "approved", "idle", 90, [["ao-demo", 9649, "open", "passing", "approved"]]],
+	["auto-inject-ci", "review_pending", "idle", 230, [["ao-cloud", 264, "open", "passing"], ["ao-cloud", 263, "merged", "passing"]]],
+	["sandbox-provider-pick", "idle", "idle", 95],
+	["presence-touch", "idle", "idle", 130],
+	["session-move-export", "idle", "idle", 160, [], { harness: "codex" }],
+	["workspace-diff-perf", "idle", "idle", 260],
+	["chrome-icon-set", "merged", "idle", 70, [["ao-demo", 9687, "merged", "passing", "approved"]], { isTerminated: true }],
+	["interface-v2-default", "merged", "idle", 140, [["ao-demo", 9680, "merged", "passing", "approved"]], { isTerminated: true }],
+	["bot-sessions", "merged", "idle", 220, [["ao-demo", 9474, "merged", "passing"], ["ao-cloud", 271, "merged", "passing"]], { isTerminated: true }],
+	["resize-grip-line", "terminated", "exited", 980, [], { isTerminated: true }],
+];
+
+const demoWorkers: CloudCpSessionChild[] = demoWorkerSpecs.map(([name, status, activityState, minutes, prs = [], extra = {}], index) => ({
+	...demoChild(`demo-worker-${String(index).padStart(2, "0")}`, name, status, activityState, prs.map(([repo, number, state, ci, review = "none", mergeability = "mergeable"]) => ({
+		url: `https://github.com/me/${repo}/pull/${number}`,
+		number,
+		state,
+		ci,
+		review,
+		mergeability,
+		failingChecks: ci === "failing" ? [{ name: "typecheck", status: "failed" as const, conclusion: "failure" }, { name: "e2e-smoke", status: "failed" as const, conclusion: "failure" }] : undefined,
+		reviewComments: false,
+		updatedAt: minutesAgo(minutes),
+	})), extra.isTerminated ?? false),
+	updatedAt: minutesAgo(minutes),
+	...extra,
+}));
+
+export const mockOrchestratorChildren: Record<string, CloudCpSessionChild[]> = {
+	"ao-demo-orchestrator": [...demoOrchestratorHeadChildren, ...demoWorkers],
 };

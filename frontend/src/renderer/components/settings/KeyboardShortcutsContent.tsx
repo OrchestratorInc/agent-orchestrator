@@ -1,10 +1,12 @@
-import { AlertCircle, Check, Keyboard, MoreHorizontal, Pencil, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { AlertCircle, Check, Keyboard, MoreHorizontal, Pencil, Plus, RotateCcw, Search, Trash2, X } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { shortcutCategoryLabelKeys, shortcutLabelKeys } from "../../i18n/key-maps";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { shortcutCategoryLabelKeys, shortcutLabelKey } from "../../i18n/key-maps";
+import { useLeftSidebarV2Enabled } from "../../lib/left-sidebar-v2";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
 	APP_SHORTCUTS,
+	isSplitPaneShortcut,
 	effectiveShortcutBindings,
 	SHORTCUT_CATEGORIES,
 	shortcutBindingKeys,
@@ -20,19 +22,20 @@ import { isMacPlatform } from "../../lib/platform";
 import { aoBridge } from "../../lib/bridge";
 import { cn } from "../../lib/utils";
 import { useKeybindingsStore } from "../../stores/keybindings-store";
+import { useUiStore } from "../../stores/ui-store";
+import { useAncestorsUntilFlag } from "../../hooks/useElementFlag";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { RutoIllustration } from "../illustrations/RutoIllustration";
 import { ShortcutKeys, shortcutKeysDescription } from "../ShortcutKeys";
 import { RadioGroup } from "radix-ui";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { SettingsSection } from "./SettingsSection";
 import { HARNESS_CARD_CLASS, HARNESS_CARD_ROW_CLASS } from "./harness/harness-ui";
 import "./keyboard-shortcuts.css";
-
-function shortcutLabel(id: AppShortcutId, t: TFunction): string {
-	return t(shortcutLabelKeys[id]);
-}
+import { useSplitPanesEnabled } from "../../lib/split-panes";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 function shortcutCategoryLabel(category: ShortcutCategory, t: TFunction): string {
 	return t(shortcutCategoryLabelKeys[category]);
@@ -109,6 +112,8 @@ export function KeyboardShortcutsContent({
 	isMac?: boolean;
 }) {
 	const { t } = useTranslation();
+	const sidebarV2 = useLeftSidebarV2Enabled();
+	const shortcutLabel = useCallback((id: AppShortcutId) => t(shortcutLabelKey(id, sidebarV2)), [sidebarV2, t]);
 	const reduceMotion = useReducedMotion();
 	const overrides = useKeybindingsStore((state) => state.overrides);
 	const setOverrides = useKeybindingsStore((state) => state.setOverrides);
@@ -218,17 +223,21 @@ export function KeyboardShortcutsContent({
 		return () => body.removeEventListener("scroll", toTop);
 	}, [bounded]);
 
+	const dictation = useUiStore((state) => state.dictation);
+	const splitPanes = useSplitPanesEnabled();
 	const filteredShortcuts = useMemo(() => {
 		const needles = searchText(query).split(/\s+/).filter(Boolean);
 		return APP_SHORTCUTS.filter((shortcut) => {
+			if (shortcut.id === "dictate" && !dictation) return false;
+			if (isSplitPaneShortcut(shortcut.id) && !splitPanes) return false;
 			if (modifiedOnly && !Object.hasOwn(overrides, shortcut.id)) return false;
 			const labels = effectiveShortcutBindings(shortcut.id, isMac, overrides)
 				.map((candidate) => `${shortcutBindingLabel(candidate, isMac)} ${bindingDescription(candidate, isMac)}`)
 				.join(" ");
-			const haystack = searchText(`${shortcutLabel(shortcut.id, t)} ${shortcutCategoryLabel(shortcut.category, t)} ${labels}`);
+			const haystack = searchText(`${shortcutLabel(shortcut.id)} ${shortcutCategoryLabel(shortcut.category, t)} ${labels}`);
 			return needles.every((needle) => haystack.includes(needle));
 		});
-	}, [isMac, overrides, query, modifiedOnly, t]);
+	}, [dictation, isMac, overrides, query, modifiedOnly, shortcutLabel, splitPanes, t]);
 
 	const mutate = async (id: AppShortcutId, operation: () => Promise<void>) => {
 		if (savingRef.current) return false;
@@ -265,8 +274,8 @@ export function KeyboardShortcutsContent({
 			);
 		}
 		if (!await mutate(targetId, () => setOverrides(next))) return false;
-		const targetLabel = shortcutLabel(targetId, t);
-		const conflictLabel = conflictingId ? shortcutLabel(conflictingId, t) : undefined;
+		const targetLabel = shortcutLabel(targetId);
+		const conflictLabel = conflictingId ? shortcutLabel(conflictingId) : undefined;
 		showToast({
 			title: conflictingId ? t("shortcut.reassigned") : t("shortcut.updated"),
 			body: conflictingId
@@ -326,7 +335,7 @@ export function KeyboardShortcutsContent({
 			);
 			if (conflicting) {
 				if (conflicting.customizable === false) {
-					setRecordingError(t("shortcut.usedByFixed", { binding: shortcutBindingLabel(candidate, isMac), name: shortcutLabel(conflicting.id, t) }));
+					setRecordingError(t("shortcut.usedByFixed", { binding: shortcutBindingLabel(candidate, isMac), name: shortcutLabel(conflicting.id) }));
 					return;
 				}
 				setConflict({
@@ -350,7 +359,7 @@ export function KeyboardShortcutsContent({
 		if (!await mutate(id, () => resetBinding(id))) return;
 		showToast({
 			title: t("shortcut.restored"),
-			body: t("shortcut.restoredBody", { name: shortcutLabel(id, t) }),
+			body: t("shortcut.restoredBody", { name: shortcutLabel(id) }),
 			undo: async () => {
 				if (await mutate(id, () => setOverrides(before))) showToast({ title: t("shortcut.undone") });
 			},
@@ -364,12 +373,15 @@ export function KeyboardShortcutsContent({
 		if (!await mutate(id, () => setOverrides({ ...before, [id]: current.filter((_, candidateIndex) => candidateIndex !== index) }))) return;
 		showToast({
 			title: t("shortcut.removed"),
-			body: removed ? t("shortcut.removedBody", { name: shortcutLabel(id, t), binding: shortcutBindingLabel(removed, isMac) }) : undefined,
+			body: removed ? t("shortcut.removedBody", { name: shortcutLabel(id), binding: shortcutBindingLabel(removed, isMac) }) : undefined,
 			undo: async () => {
 				if (await mutate(id, () => setOverrides(before))) showToast({ title: t("shortcut.undone") });
 			},
 		});
 	};
+
+	const listRef = useRef<HTMLDivElement>(null);
+	useAncestorsUntilFlag(listRef, ".settings-thin-scrollbar", "data-shortcuts-layout-ancestor", bounded);
 
 	return (
 		<>
@@ -380,8 +392,8 @@ export function KeyboardShortcutsContent({
 					sectionId="keyboard-shortcuts"
 					toolbar={
 						<div className="shortcut-toolbar sticky top-toolbar z-10 flex flex-wrap items-center gap-2 bg-(--color-bg-primary) pb-2">
-							<div className="flex h-9 min-w-40 flex-1 items-center gap-2 rounded-md border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-3 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-(--color-settings-accent)">
-								<Search aria-hidden="true" className="size-4 shrink-0 text-settings-muted" />
+							<div data-field="search" className="flex h-9 min-w-40 flex-1 items-center gap-2 rounded-md border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-3 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-(--color-settings-accent)">
+								<Search aria-hidden="true" className="size-icon-md shrink-0 text-settings-muted" />
 								<input
 									ref={searchRef}
 									type="search"
@@ -391,7 +403,7 @@ export function KeyboardShortcutsContent({
 									value={query}
 									onChange={(event) => { if (recording) endRecording(false); setQuery(event.target.value); }}
 								/>
-								{query ? <button type="button" className="shortcut-icon-button -mr-2" aria-label={t("shortcut.clearSearch")} onClick={() => { setQuery(""); searchRef.current?.focus(); }}><X className="size-4" aria-hidden="true" /></button> : null}
+								{query ? <Button type="button" variant="quiet" size="icon" className="-mr-2" aria-label={t("shortcut.clearSearch")} onClick={() => { setQuery(""); searchRef.current?.focus(); }}><X className="size-icon-md" aria-hidden="true" /></Button> : null}
 							</div>
 							<RadioGroup.Root value={modifiedOnly ? "modified" : "all"} onValueChange={(value) => { if (recording) endRecording(false); setModifiedOnly(value === "modified"); }} aria-label={t("shortcut.filterLabel")} className="settings-segment rounded-md">
 								<RadioGroup.Item value="all" className="settings-segment-item rounded-md">{t("shortcut.allCommands")}</RadioGroup.Item>
@@ -400,13 +412,13 @@ export function KeyboardShortcutsContent({
 						</div>
 					}
 				>
-					<div className="flex min-w-0 flex-col gap-3">
+					<div className="shortcut-list-column flex min-w-0 flex-col gap-3">
 						<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
 							<p className="min-w-0 flex-1 text-xs leading-5 text-settings-muted">{t("shortcut.settingsIntro")}</p>
-							<Button type="button" variant="ghost" size="sm" className="h-8 text-settings-muted" disabled={Object.keys(overrides).length === 0 || saving || Boolean(recording)} onClick={() => setConfirmResetAll(true)}><RotateCcw className="size-4" aria-hidden="true" />{t("shortcut.resetAll")}</Button>
+							<Button type="button" variant="quiet" size="default" disabled={Object.keys(overrides).length === 0 || saving || Boolean(recording)} onClick={() => setConfirmResetAll(true)}><RotateCcw className="size-icon-md" aria-hidden="true" />{t("shortcut.resetAll")}</Button>
 						</div>
 						<span className="text-xs text-settings-muted" aria-live="polite">{t("shortcut.resultCount", { count: filteredShortcuts.length })}</span>
-						<div data-shortcuts-list="" className={cn(HARNESS_CARD_CLASS, "shortcut-list harness-list-scrollbar")}>
+						<div ref={listRef} data-shortcuts-list="" className={cn(HARNESS_CARD_CLASS, "harness-list-scrollbar")}>
 						{filteredShortcuts.length > 0 ? <>
 				{SHORTCUT_CATEGORIES.map((category) => {
 					const shortcuts = filteredShortcuts.filter((shortcut) => shortcut.category === category);
@@ -419,8 +431,8 @@ export function KeyboardShortcutsContent({
 								const modified = Object.hasOwn(overrides, shortcut.id);
 								const isRecording = recording?.id === shortcut.id;
 								const isExpanded = expanded === shortcut.id;
-								const label = shortcutLabel(shortcut.id, t);
-								return <div className={cn("shortcut-item", isRecording && "is-recording")} key={shortcut.id}>
+								const label = shortcutLabel(shortcut.id);
+								return <div key={shortcut.id}>
 									<div className={cn(HARNESS_CARD_ROW_CLASS, "flex-wrap gap-x-4 gap-y-2")}>
 										<div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-sm leading-5 text-settings-label [overflow-wrap:anywhere]"><span>{label}</span>{modified ? <span className="shortcut-modified">{t("shortcut.modified")}</span> : null}{savingId === shortcut.id ? <span className="text-control text-muted-foreground" role="status">{t("shortcut.saving")}</span> : null}</div>
 										<div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-3 gap-y-2">
@@ -431,19 +443,19 @@ export function KeyboardShortcutsContent({
 											{shortcut.customizable === false ? <span className="shortcut-fixed" title={t("shortcut.fixedIndexed")}>{t("shortcut.fixed")}</span> : <>
 												<Tooltip>
 													<TooltipTrigger asChild>
-														<button type="button" className="shortcut-icon-button" id={`${contentId}-${shortcut.id}-edit`} disabled={saving || Boolean(recording)} aria-label={t("shortcut.changeAria", { name: label })} onClick={(event) => void beginRecording({ id: shortcut.id, mode: "replace" }, event.currentTarget)}><Pencil className="size-4" aria-hidden="true" /></button>
+														<Button type="button" variant="quiet" size="icon" id={`${contentId}-${shortcut.id}-edit`} disabled={saving || Boolean(recording)} aria-label={t("shortcut.changeAria", { name: label })} onClick={(event) => void beginRecording({ id: shortcut.id, mode: "replace" }, event.currentTarget)}><Pencil className="size-icon-md" aria-hidden="true" /></Button>
 													</TooltipTrigger>
 													<TooltipContent>{t("shortcut.changeAria", { name: label })}</TooltipContent>
 												</Tooltip>
-												<button type="button" className="shortcut-icon-button" id={`${contentId}-${shortcut.id}-options`} aria-label={t("shortcut.manageAria", { name: label })} aria-expanded={isExpanded} aria-controls={`${contentId}-${shortcut.id}-manage`} disabled={saving || Boolean(recording)} onClick={() => setExpanded(isExpanded ? null : shortcut.id)}><MoreHorizontal className="size-4" aria-hidden="true" /></button>
+												<Button type="button" variant="quiet" size="icon" id={`${contentId}-${shortcut.id}-options`} aria-label={t("shortcut.manageAria", { name: label })} aria-expanded={isExpanded} data-active={isExpanded} aria-controls={`${contentId}-${shortcut.id}-manage`} disabled={saving || Boolean(recording)} onClick={() => setExpanded(isExpanded ? null : shortcut.id)}><MoreHorizontal className="size-icon-md" aria-hidden="true" /></Button>
 											</>}
 										</div>
 										</div>
 									</div>
 									{isRecording ? <div ref={captureRef} className="shortcut-recorder" tabIndex={0} role="group" aria-label={t("shortcut.recordingAria", { name: label })} aria-describedby={`${contentId}-recording-help`} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) endRecording(false); }}>
-										<Keyboard className="size-5 shrink-0" aria-hidden="true" />
+										<Keyboard className="size-icon-lg shrink-0" aria-hidden="true" />
 										<div className="min-w-0 flex-1"><p>{recordingReady ? t("shortcut.pressRecording") : t("shortcut.preparing")}</p><p id={`${contentId}-recording-help`} className="shortcut-recording-help">{t("shortcut.recordingHelp")}</p>{recordingError ? <p role="alert" className="shortcut-error">{recordingError}</p> : null}</div>
-										<Button type="button" variant="outline" className="shortcut-button" onClick={() => endRecording()}>{t("confirm.cancel")}</Button>
+										<Button type="button" variant="secondary" onClick={() => endRecording()}>{t("confirm.cancel")}</Button>
 									</div> : null}
 									<AnimatePresence initial={false}>
 									{isExpanded && !isRecording ? <motion.div
@@ -452,14 +464,14 @@ export function KeyboardShortcutsContent({
 										initial={reduceMotion ? false : { height: 0, opacity: 0 }}
 										animate={{ height: "auto", opacity: 1 }}
 										exit={reduceMotion ? undefined : { height: 0, opacity: 0 }}
-										transition={reduceMotion ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+										transition={reduceMotion ? { duration: 0 } : { duration: MOTION_S.moderate, ease: EASE_OUT }}
 									>
 									<div className="shortcut-management" id={`${contentId}-${shortcut.id}-manage`}>
-										{bindings.map((binding, index) => <div className="shortcut-manage-binding" key={`${binding.key}-${index}`}><BindingKeys binding={binding} isMac={isMac} /><Tooltip><TooltipTrigger asChild><button type="button" className="shortcut-icon-button" disabled={saving} aria-label={t("shortcut.removeBindingAria", { binding: shortcutBindingLabel(binding, isMac), name: label })} onClick={() => void handleRemoveBinding(shortcut.id, index)}><Trash2 className="size-4" aria-hidden="true" /></button></TooltipTrigger><TooltipContent>{t("shortcut.removeBindingAria", { binding: shortcutBindingLabel(binding, isMac), name: label })}</TooltipContent></Tooltip></div>)}
+										{bindings.map((binding, index) => <div className="shortcut-manage-binding" key={`${binding.key}-${index}`}><BindingKeys binding={binding} isMac={isMac} /><Tooltip><TooltipTrigger asChild><Button type="button" variant="destructive-ghost" size="icon" disabled={saving} aria-label={t("shortcut.removeBindingAria", { binding: shortcutBindingLabel(binding, isMac), name: label })} onClick={() => void handleRemoveBinding(shortcut.id, index)}><Trash2 className="size-icon-md" aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("shortcut.removeBindingAria", { binding: shortcutBindingLabel(binding, isMac), name: label })}</TooltipContent></Tooltip></div>)}
 										<div className="shortcut-manage-actions">
-											{bindings.length < 2 ? <Button type="button" variant="outline" className="shortcut-button" disabled={saving} aria-label={t("shortcut.addAltAria", { name: label })} onClick={(event) => void beginRecording({ id: shortcut.id, mode: "add" }, event.currentTarget)}><Plus className="size-4" aria-hidden="true" />{t("shortcut.addAlternative")}</Button> : null}
-											{modified ? <Button type="button" variant="ghost" className="shortcut-button" disabled={saving} aria-label={t("shortcut.resetAria", { name: label })} onClick={() => void handleResetBinding(shortcut.id)}><RotateCcw className="size-4" aria-hidden="true" />{t("shortcut.restoreDefault")}</Button> : null}
-											<Button type="button" variant="ghost" className="shortcut-button ml-auto" aria-label={t("shortcut.closeManageAria", { name: label })} onClick={() => { setExpanded(null); document.getElementById(`${contentId}-${shortcut.id}-options`)?.focus(); }}>{t("common.close")}</Button>
+											{bindings.length < 2 ? <Button type="button" variant="secondary" disabled={saving} aria-label={t("shortcut.addAltAria", { name: label })} onClick={(event) => void beginRecording({ id: shortcut.id, mode: "add" }, event.currentTarget)}><Plus className="size-icon-md" aria-hidden="true" />{t("shortcut.addAlternative")}</Button> : null}
+											{modified ? <Button type="button" variant="ghost" disabled={saving} aria-label={t("shortcut.resetAria", { name: label })} onClick={() => void handleResetBinding(shortcut.id)}><RotateCcw className="size-icon-md" aria-hidden="true" />{t("shortcut.restoreDefault")}</Button> : null}
+											<Button type="button" variant="ghost" className="ml-auto" aria-label={t("shortcut.closeManageAria", { name: label })} onClick={() => { setExpanded(null); document.getElementById(`${contentId}-${shortcut.id}-options`)?.focus(); }}>{t("common.close")}</Button>
 										</div>
 									</div>
 									</motion.div> : null}
@@ -471,7 +483,7 @@ export function KeyboardShortcutsContent({
 					</section>;
 				})}
 						</> : null}
-				{filteredShortcuts.length === 0 ? <div className="shortcut-empty"><Search className="size-6" aria-hidden="true" /><p>{modifiedOnly && !query ? t("shortcut.noModified") : t("shortcut.noMatching")}</p><span>{modifiedOnly && !query ? t("shortcut.noModifiedHelp") : t("shortcut.noMatchingHelp")}</span><Button type="button" variant="outline" className="shortcut-button" onClick={() => { setQuery(""); setModifiedOnly(false); searchRef.current?.focus(); }}>{t("shortcut.showAll")}</Button></div> : null}
+				{filteredShortcuts.length === 0 ? <div className="shortcut-empty">{modifiedOnly && !query ? <RutoIllustration scene="shortcuts" size="panel" /> : <Search className="size-icon-display" aria-hidden="true" />}<p>{modifiedOnly && !query ? t("shortcut.noModified") : t("shortcut.noMatching")}</p><span>{modifiedOnly && !query ? t("shortcut.noModifiedHelp") : t("shortcut.noMatchingHelp")}</span><Button type="button" variant="secondary" onClick={() => { setQuery(""); setModifiedOnly(false); searchRef.current?.focus(); }}>{t("shortcut.showAll")}</Button></div> : null}
 						</div>
 					</div>
 				</SettingsSection>
@@ -483,29 +495,31 @@ export function KeyboardShortcutsContent({
 					aria-live="polite"
 					aria-atomic="true"
 				>
-					{toast.error ? <AlertCircle className="mt-0.5 size-4 shrink-0 text-error" aria-hidden="true" /> : <Check className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />}
+					{toast.error ? <AlertCircle className="mt-0.5 size-icon-md shrink-0 text-error" aria-hidden="true" /> : <Check className="mt-0.5 size-icon-md shrink-0 text-success" aria-hidden="true" />}
 					<div className="min-w-0 flex-1">
 						<p className="text-sm font-medium text-settings-label">{toast.title}</p>
 						{toast.body ? <p className="mt-0.5 text-caption text-settings-muted">{toast.body}</p> : null}
 					</div>
 					{toast.undo ? (
-						<button
+						<Button
 							type="button"
-							className="shortcut-button text-control font-medium text-settings-label hover:underline"
+							variant="link"
+							className="text-control font-medium text-settings-label"
 							disabled={saving}
 							onClick={() => void toast.undo?.()}
 						>
 							{t("shortcut.undo")}
-						</button>
+						</Button>
 					) : null}
-					<button
+					<Button
 						type="button"
-						className="shortcut-icon-button"
+						variant="quiet"
+						size="icon"
 						aria-label={t("shortcut.dismissNotification")}
 						onClick={() => setToast(null)}
 					>
-						<X className="size-icon-base" aria-hidden="true" />
-					</button>
+						<X className="size-icon-md" aria-hidden="true" />
+					</Button>
 				</div>
 			) : null}
 			</div>
@@ -543,8 +557,8 @@ export function KeyboardShortcutsContent({
 					conflict
 						? t("shortcut.conflictBody", {
 								binding: shortcutBindingLabel(conflict.binding, isMac),
-								from: shortcutLabel(conflict.conflictingId, t),
-								to: shortcutLabel(conflict.targetId, t),
+								from: shortcutLabel(conflict.conflictingId),
+								to: shortcutLabel(conflict.targetId),
 							})
 						: ""
 				}

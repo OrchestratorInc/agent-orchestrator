@@ -1,13 +1,13 @@
-import { motion, useReducedMotion } from "motion/react";
 import { useCanGoBack, useRouter } from "@tanstack/react-router";
-import { ArrowLeft, ArrowRight, PanelLeft } from "lucide-react";
+import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { SHELL_PANEL_SPRING } from "@/lib/motion-spring";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { sidebarIsVisible, useUiStore } from "../stores/ui-store";
 import { AOMascot } from "./AOMascot";
+import type { AppShortcutId } from "../../shared/shortcuts";
 import { BuildInfoTooltip } from "./BuildInfoTooltip";
+import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 const isMac = isMacPlatform();
@@ -43,11 +43,33 @@ export function useCanGoForward(): boolean {
   return canGoForward;
 }
 
+function TitlebarBrand({ brandRef }: { brandRef: React.Ref<HTMLSpanElement> }) {
+  const label = (
+    <span className="inline-flex min-w-0 items-center gap-1.5">
+      <AOMascot className="h-5.5 w-5.5 shrink-0 -translate-y-[1.5px]" />
+      <span className="min-w-0 truncate -translate-y-px" data-brand-label="">Orchestrator</span>
+    </span>
+  );
+  return (
+    <span
+      className="flex w-max max-w-full min-w-0 select-none items-center gap-1.5 whitespace-nowrap text-base font-semibold leading-tight tracking-tight-lg text-foreground"
+      data-sidebar-brand=""
+      ref={brandRef}
+    >
+      <BuildInfoTooltip>{label}</BuildInfoTooltip>
+    </span>
+  );
+}
+
 export function TitlebarNav({
+  sidebarV2 = false,
+  onBack,
   historyLocked = false,
   isFullScreen = false,
   zoomFactor = 1,
 }: {
+  sidebarV2?: boolean;
+  onBack?: () => void;
   historyLocked?: boolean;
   isFullScreen?: boolean;
   zoomFactor?: number;
@@ -59,17 +81,34 @@ export function TitlebarNav({
   const canGoBack = useCanGoBack();
   const canGoForward = useCanGoForward();
   // The brand and the arrows swap instantly with the sidebar toggle.
-  const showBrand = isSidebarOpen;
-  // The sidebar's minimum width is measured from the brand label, which only
-  // exists once this mounts it. Nudge the sidebar's resize re-clamp so a stored
-  // or default width narrower than the label grows to fit it. Fullscreen and
-  // zoom move the label with the traffic-light reserve, and the window's own
-  // resize fires before that lands, so nudge again once the label has moved.
+  const showBrand = isSidebarOpen && !sidebarV2;
+  const splitControls = sidebarV2 && isSidebarOpen;
+  // The sidebar's minimum width is measured from the brand label. Nudge the
+  // sidebar's resize re-clamp so a stored or default width narrower than the
+  // label grows to fit it. The label stays mounted while the sidebar is shut,
+  // so after its first showing only fullscreen and zoom can move it. A
+  // synthetic resize on every sidebar toggle woke every resize listener in the
+  // app at the toggle's start. A fullscreen or zoom change while the sidebar is
+  // shut is kept for the next opening, so the width never stays at the old fit.
+  const brandNudged = useRef(false);
+  const reclampPending = useRef(false);
   useEffect(() => {
+    if (!showBrand || (brandNudged.current && !reclampPending.current)) return;
+    brandNudged.current = true;
+    reclampPending.current = false;
+    window.dispatchEvent(new Event("resize"));
+  }, [showBrand]);
+  const chromeKey = `${isFullScreen}:${zoomFactor}:${sidebarV2}`;
+  const lastChromeKey = useRef(chromeKey);
+  useEffect(() => {
+    if (lastChromeKey.current === chromeKey) return;
+    lastChromeKey.current = chromeKey;
     if (showBrand) window.dispatchEvent(new Event("resize"));
-  }, [showBrand, isFullScreen, zoomFactor]);
+    else reclampPending.current = true;
+    // showBrand is read, not a trigger: a sidebar toggle must not nudge.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chromeKey]);
 
-  if (!isMac && !isLinux) return null;
   // Native fullscreen changes only the horizontal traffic-light reserve.
   // Sidebar and route state must never move the navigation centerline.
   const leftClass = !isMac
@@ -79,135 +118,121 @@ export function TitlebarNav({
     : isFullScreen
       ? "left-titlebar-cluster-left-fullscreen"
       : "left-titlebar-cluster-left";
-  // top-0 plus the traffic-light row height puts this row on the native
-  // buttons' centreline; fullscreen has no frame, so it uses the flush row.
   const topClass = isMac ? "top-0" : "top-0.75";
-  const heightClass = isMac && !isFullScreen ? "h-traffic-light-clearance" : "h-toolbar";
+  const heightClass = isMac ? "h-traffic-light-clearance" : "h-toolbar";
 
   // With the sidebar open the brand sits where the history arrows would be;
-  // collapsed, the arrows take its place.
-  const arrowsVisible = !showBrand;
-  const prefersReducedMotion = useReducedMotion();
-  const transition = prefersReducedMotion ? { duration: 0 } : SHELL_PANEL_SPRING;
+  // collapsed, the arrows take its place immediately.
+  const arrowsVisible = !isSidebarOpen;
 
   // The brand sits in this fixed row, not inside the sidebar, so it does not
   // shrink when a small window caps the sidebar narrower than the label. Cap it
   // to the sidebar's right edge so it truncates instead of overlapping the tabs.
   const brandRef = useRef<HTMLSpanElement>(null);
-  const [brandMaxWidth, setBrandMaxWidth] = useState<number | undefined>(undefined);
   useEffect(() => {
     if (!showBrand) return;
     const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
-    if (!sidebar) return;
-    const fit = () => {
-      const brand = brandRef.current;
-      if (!brand) return;
-      // Layout width, not its painted right edge: the sidebar may still be sliding
-      // in from off-canvas when this runs, and the slide leaves offsetWidth alone.
-      const available = sidebar.offsetWidth - brand.getBoundingClientRect().left - 12;
-      setBrandMaxWidth(Math.max(24, Math.floor(available)));
+    const brand = brandRef.current;
+    if (!sidebar || !brand) return;
+    const brandLeft = brand.getBoundingClientRect().left;
+    let lastSidebarWidth = -1;
+    const fit = (sidebarWidth: number) => {
+      if (sidebarWidth <= 0) return;
+      if (sidebarWidth === lastSidebarWidth) return;
+      lastSidebarWidth = sidebarWidth;
+      const available = sidebarWidth - brandLeft - 12;
+      brand.style.maxWidth = `${Math.max(24, Math.floor(available))}px`;
     };
-    fit();
-    const observer = new ResizeObserver(fit);
+    fit(sidebar.offsetWidth);
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.borderBoxSize?.[0]?.inlineSize ?? sidebar.offsetWidth;
+      fit(width);
+    });
     observer.observe(sidebar);
-    window.addEventListener("resize", fit);
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", fit);
+      brand.style.removeProperty("max-width");
     };
-  }, [showBrand]);
+  }, [isFullScreen, showBrand, zoomFactor]);
+
+  if (!isMac && !isLinux) return null;
+
+  const toggle = (
+    <TitlebarButton
+      label={
+        isSidebarOpen ? t("shell.collapseSidebar") : t("shell.expandSidebar")
+      }
+      onClick={toggleSidebar}
+      shortcut="toggle-sidebar"
+    >
+      <PanelLeft className="size-icon-md" aria-hidden="true" />
+    </TitlebarButton>
+  );
 
   return (
-    <div
+    <nav
+      aria-label={t("shell.titlebarNavLabel")}
       className={`fixed ${topClass} ${leftClass} z-titlebar flex ${heightClass} items-center gap-1`}
+      data-sidebar-titlebar={sidebarV2 ? "" : undefined}
+      data-sidebar-controls={splitControls ? (isMac && !isFullScreen ? "traffic-lights" : "plain") : undefined}
       data-slot="titlebar-nav"
     >
-      <TitlebarButton
-        label={
-          isSidebarOpen ? t("shell.collapseSidebar") : t("shell.expandSidebar")
-        }
-        onClick={toggleSidebar}
-        title={
-          isSidebarOpen
-            ? t("titlebar.collapseSidebarShortcut")
-            : t("titlebar.expandSidebarShortcut")
-        }
-      >
-        <PanelLeft className="size-icon-lg" aria-hidden="true" />
-      </TitlebarButton>
-      {/* The brand and the history arrows trade places by animating width, on the
-          same spring as the sidebar, so the brand closes with the sidebar edge.
+      {!splitControls && toggle}
+      {/* The brand and the history arrows trade places instantly with the sidebar.
           The hidden side collapses to width 0 and is inert, so it never leaves an
           invisible no-drag hole in the window-drag region. */}
-      <div className="flex items-center">
-        <motion.div
-          animate={{ width: showBrand ? "auto" : 0, opacity: showBrand ? 1 : 0 }}
+      <div className="flex min-w-0 items-center">
+        <div
           aria-hidden={showBrand ? undefined : true}
           className="overflow-hidden"
           data-slot="titlebar-brand"
-          initial={false}
           inert={!showBrand}
-          transition={transition}
+          style={{ width: showBrand ? "auto" : "0px", opacity: showBrand ? 1 : 0 }}
         >
-          {/* Not a button on purpose. Only the label opts out of window drag (for
-              the build-info tooltip); the rest of the row stays draggable. */}
-          <span
-            className="inline-flex select-none items-center gap-1.5 translate-y-0.5 whitespace-nowrap text-base font-semibold leading-tight tracking-tight-lg text-foreground"
-            data-sidebar-brand=""
-            ref={brandRef}
-            style={{ maxWidth: brandMaxWidth }}
-          >
-            <BuildInfoTooltip>
-              <span className="inline-flex min-w-0 items-center gap-1.5">
-                <AOMascot className="h-5.5 w-5.5 shrink-0" />
-                <span className="min-w-0 truncate" data-brand-label="">Orchestrator</span>
-              </span>
-            </BuildInfoTooltip>
-          </span>
-        </motion.div>
-        <motion.div
-          animate={{ width: arrowsVisible ? "auto" : 0, opacity: arrowsVisible ? 1 : 0 }}
+          {!sidebarV2 && <TitlebarBrand brandRef={brandRef} />}
+        </div>
+        <div
           aria-hidden={arrowsVisible ? undefined : true}
           className="overflow-hidden"
           data-slot="titlebar-history"
-          initial={false}
           inert={!arrowsVisible}
-          transition={transition}
+          style={{ width: arrowsVisible ? "auto" : "0px", opacity: arrowsVisible ? 1 : 0 }}
         >
           <div className="flex items-center gap-1">
             <TitlebarButton
-              disabled={historyLocked || !canGoBack}
+              disabled={!onBack && (historyLocked || !canGoBack)}
               label={t("titlebar.goBack")}
-              onClick={() => router.history.back()}
-              title={t("titlebar.goBack")}
+              onClick={onBack ?? (() => router.history.back())}
+              shortcut="history-back"
             >
-              <ArrowLeft className="size-icon-lg" aria-hidden="true" />
+              <ArrowLeft className="size-icon-md" aria-hidden="true" />
             </TitlebarButton>
             <TitlebarButton
               disabled={historyLocked || !canGoForward}
               label={t("titlebar.goForward")}
               onClick={() => router.history.forward()}
-              title={t("titlebar.goForward")}
+              shortcut="history-forward"
             >
-              <ArrowRight className="size-icon-lg" aria-hidden="true" />
+              <ArrowRight className="size-icon-md" aria-hidden="true" />
             </TitlebarButton>
           </div>
-        </motion.div>
+        </div>
       </div>
-    </div>
+      {splitControls && toggle}
+    </nav>
   );
 }
 
 function TitlebarButton({
   label,
-  title,
+  shortcut,
   disabled,
   tabIndex,
   onClick,
   children,
 }: {
   label: string;
-  title: string;
+  shortcut: AppShortcutId;
   disabled?: boolean;
   tabIndex?: number;
   onClick: () => void;
@@ -217,21 +242,23 @@ function TitlebarButton({
     <Tooltip>
       <TooltipTrigger asChild>
         <span className="inline-flex">
-          <button
+          <Button
             aria-label={label}
             aria-disabled={disabled || undefined}
-            className="grid size-control-md place-items-center rounded-md text-passive transition-colors hover:bg-interactive-hover hover:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-55 disabled:hover:bg-transparent disabled:hover:text-passive"
+            className="disabled:opacity-55"
             disabled={disabled}
             onClick={onClick}
+            size="icon-sm"
             style={noDragStyle}
             tabIndex={tabIndex}
             type="button"
+            variant="quiet"
           >
             {children}
-          </button>
+          </Button>
         </span>
       </TooltipTrigger>
-      <TooltipContent side="bottom">{title}</TooltipContent>
+      <TooltipContent shortcut={shortcut} side="bottom">{label}</TooltipContent>
     </Tooltip>
   );
 }

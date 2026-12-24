@@ -9,9 +9,10 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // DefaultPort is the LAN listener's default port for the Connect Mobile
@@ -41,6 +42,8 @@ type State struct {
 	// AccountTokenOwner makes issuance idempotent for retries by the same AO
 	// account while still allowing an intentional re-link by another account.
 	AccountTokenOwner string `json:"accountTokenOwner,omitempty"`
+	// RequireDeviceCredentials makes the remote listener refuse the pairing password.
+	RequireDeviceCredentials bool `json:"requireDeviceCredentials,omitempty"`
 	// NoPublicTunnel keeps the self-hosted remote listener off the managed
 	// Cloudflare tunnel, including after daemon restart. Old Connect Mobile
 	// configs default to false and keep their existing behavior.
@@ -57,9 +60,10 @@ type State struct {
 	// ServeCleanupPending survives a failed Tailscale Serve teardown so a later
 	// tunnel-only setup cannot inherit an AO-owned tailnet route.
 	ServeCleanupPending bool `json:"serveCleanupPending,omitempty"`
-	// KeepAwake is the user's choice to keep this Mac from idle-sleeping while
-	// the bridge is on. Kept separate from Enabled so turning the bridge off and
-	// on again does not forget it.
+	ServePort           int  `json:"servePort,omitempty"`
+	UseTailscale        bool `json:"useTailscale,omitempty"`
+	// KeepAwake is an independent wake choice. Changing the mobile listener's
+	// Enabled state does not acquire or release wake ownership.
 	KeepAwake    bool `json:"keepAwake"`
 	KeepAwakeLid bool `json:"keepAwakeLid,omitempty"`
 	// BrowserRemoteAccess is an explicit, additional opt-in for streaming and
@@ -80,11 +84,11 @@ func Load(path string) (State, error) {
 		return State{}, nil
 	}
 	if err != nil {
-		return State{}, fmt.Errorf("read mobile config: %w", err)
+		return State{}, errors.Errorf("read mobile config: %w", err)
 	}
 	var s State
 	if err := json.Unmarshal(b, &s); err != nil {
-		return State{}, fmt.Errorf("parse mobile config: %w", err)
+		return State{}, errors.Errorf("parse mobile config: %w", err)
 	}
 	return s, nil
 }
@@ -94,7 +98,7 @@ func Load(path string) (State, error) {
 // documented decision — see the State doc comment.
 func Save(path string, s State) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("mkdir mobile dir: %w", err)
+		return errors.Errorf("mkdir mobile dir: %w", err)
 	}
 	//nolint:gosec // G117: persisting the rotating LAN password is the deliberate, documented purpose of State (see its doc comment).
 	b, err := json.MarshalIndent(s, "", "  ")

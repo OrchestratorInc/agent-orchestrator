@@ -5,12 +5,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
@@ -42,6 +43,7 @@ type IngestorConfig struct {
 	Clock            func() time.Time
 	Pricing          *pricing.Manager
 	OnPricingError   func(error)
+	SQLiteChunkRows  int
 	// RequestAttributionRepair asks for a legacy repair pass. See
 	// notifyLateRouteEvidence for the one window it closes.
 	RequestAttributionRepair func()
@@ -59,13 +61,14 @@ type IngestResult struct {
 	ReplacementSourceID int64
 }
 
-// Ingestor incrementally processes registered transcript files when the
-// watcher, a hook, startup reconciliation, or a retry timer requests work.
+// Ingestor incrementally processes registered transcript files when a usage
+// read, a finalizing session, or a retry timer requests work.
 type Ingestor struct {
 	store            ingestorStore
 	chunkBytes       int64
 	recordBytes      int
 	finalizationWait time.Duration
+	sqliteChunkRows  int
 	now              func() time.Time
 	pricing          *pricing.Manager
 	onPricingError   func(error)
@@ -85,6 +88,9 @@ func NewIngestor(store ingestorStore, cfg IngestorConfig) *Ingestor {
 	if cfg.FinalizationWait <= 0 {
 		cfg.FinalizationWait = defaultFinalizationWait
 	}
+	if cfg.SQLiteChunkRows <= 0 {
+		cfg.SQLiteChunkRows = defaultSQLiteChunkRows
+	}
 	if cfg.Clock == nil {
 		cfg.Clock = time.Now
 	}
@@ -96,6 +102,7 @@ func NewIngestor(store ingestorStore, cfg IngestorConfig) *Ingestor {
 		chunkBytes:       cfg.ChunkBytes,
 		recordBytes:      cfg.RecordBytes,
 		finalizationWait: cfg.FinalizationWait,
+		sqliteChunkRows:  cfg.SQLiteChunkRows,
 		now:              cfg.Clock,
 		pricing:          cfg.Pricing,
 		onPricingError:   cfg.OnPricingError,
@@ -105,8 +112,8 @@ func NewIngestor(store ingestorStore, cfg IngestorConfig) *Ingestor {
 }
 
 // Ingest processes one source from its durable cursor. It never loops on an
-// incomplete trailing record; a later filesystem event will enqueue the source
-// again after the provider finishes the record.
+// incomplete trailing record; the next read after the provider finishes the
+// record picks it up.
 func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, error) {
 	if err := ctx.Err(); err != nil {
 		return IngestResult{}, err
@@ -127,8 +134,11 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 			source.Source,
 			domain.UsageErrorInvalidParserState,
 			now,
-			fmt.Errorf("decode parser state: %w", err),
+			errors.Errorf("decode parser state: %w", err),
 		)
+	}
+	if sqliteUsageSource(source.Source.Kind) {
+		return i.ingestSQLite(ctx, source, parserState, now)
 	}
 	file, err := i.openTranscript(source.Source.ArtifactPath) //nolint:gosec // path was validated at registration.
 	if err != nil {
@@ -168,11 +178,17 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 	if !parserCheckpointsEqual(cursorSample.checkpoint, parserState.Integrity.Checkpoint) {
 		return i.resetSourceGeneration(ctx, source, identity, now)
 	}
+	// A conflict leaves unread bytes. Suppress repeated ingestion only while
+	// that file snapshot is unchanged, so in-place corrections can recover.
+	conflict := parserState.Integrity.ConflictSnapshot
 	if source.Source.State == domain.UsageSourceComplete &&
 		source.BindingState != domain.UsageBindingFinalizing &&
-		info.Size() == source.Source.ByteOffset {
+		(info.Size() == source.Source.ByteOffset ||
+			(source.Source.LastErrorCode == domain.UsageErrorSourceEventConflict &&
+				conflict != nil && conflict.Size == info.Size() && conflict.ModTime.Equal(info.ModTime()))) {
 		return result, nil
 	}
+	parserState.Integrity.ConflictSnapshot = nil
 	if (source.BindingState == domain.UsageBindingComplete || source.BindingState == domain.UsageBindingPartial) &&
 		info.Size() > source.Source.ByteOffset {
 		if _, err := i.store.UpdateUsageBindingState(
@@ -303,6 +319,27 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 			errors.New("transcript changed during ingestion"),
 		)
 	}
+	fileSnapshot := &conflictSnapshotV1{Size: snapshot.size, ModTime: snapshot.modTime}
+	if done, err := i.applyParsedChunk(ctx, source, &parsed, fileSnapshot, &result, now); err != nil || done {
+		return result, err
+	}
+	i.notifyLateRouteEvidence(ctx, source.Source.ID)
+	result.Reconcile = parsed.newCodexChild
+	if parsed.Cursor.State == domain.UsageSourceComplete {
+		return result, i.completeBinding(ctx, source.Source.BindingID, now)
+	}
+	result.More = progressed && !chunk.atEOF && !chunk.readToEOF
+	return result, nil
+}
+
+func (i *Ingestor) applyParsedChunk(
+	ctx context.Context,
+	source domain.UsageSourceContext,
+	parsed *parseResult,
+	conflict *conflictSnapshotV1,
+	result *IngestResult,
+	now time.Time,
+) (done bool, err error) {
 	apply := func() error {
 		return i.store.ApplyUsageChunk(
 			ctx,
@@ -317,6 +354,9 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 		apply = func() error {
 			return i.pricing.WithSnapshot(ctx, func(snapshot *pricing.Snapshot) error {
 				for index := range parsed.Events {
+					if parsed.Events[index].Costs.EstimatedCostNanos != nil {
+						continue
+					}
 					// Live ingestion prices only what the transcript or the
 					// binding's route hint named outright. Resolving the model
 					// against the catalog would turn "one catalog lists this
@@ -327,7 +367,7 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 					estimate, estimateErr := snapshot.Estimate(parsed.Events[index])
 					if estimateErr != nil {
 						parsed.Events[index].Costs.PricingVersion = snapshot.ProviderVersion(parsed.Events[index].BillingProviderID)
-						i.onPricingError(fmt.Errorf("estimate usage event %q: %w", parsed.Events[index].SourceEventKey, estimateErr))
+						i.onPricingError(errors.Errorf("estimate usage event %q: %w", parsed.Events[index].SourceEventKey, estimateErr))
 						continue
 					}
 					parsed.Events[index].Costs = domain.UsageEventCosts{
@@ -351,30 +391,43 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 	}
 	if err := apply(); err != nil {
 		if errors.Is(err, domain.ErrUsageSourceEventConflict) {
-			if _, markErr := i.store.MarkUsageSourceState(
+			// The failed transaction did not advance the cursor or parser.
+			// Persist the quarantine against that original state, with the
+			// same revision check used for a successful chunk.
+			conflictState, stateErr := decodeParserState(source.Source)
+			if stateErr != nil {
+				return true, errors.Join(err, stateErr)
+			}
+			conflictState.Integrity.ConflictSnapshot = conflict
+			encoded, stateErr := json.Marshal(conflictState)
+			if stateErr != nil {
+				return true, errors.Join(err, stateErr)
+			}
+			conflictCursor := cursorFromSource(source.Source, source.Source.ByteOffset, now)
+			conflictCursor.State = domain.UsageSourceComplete
+			conflictCursor.ParserStateJSON = string(encoded)
+			conflictCursor.LastErrorCode = domain.UsageErrorSourceEventConflict
+			if markErr := i.store.ApplyUsageChunk(
 				ctx,
 				source.Source.ID,
-				domain.UsageSourceComplete,
-				domain.UsageErrorSourceEventConflict,
+				source.Source.ByteOffset,
+				source.Source.UpdatedAt,
+				conflictCursor,
 				nil,
-				now,
 			); markErr != nil {
-				return result, errors.Join(err, markErr)
+				return true, errors.Join(err, markErr)
 			}
+			// Retrying cannot resolve a conflict, so drop any finalization
+			// quiet-period retry scheduled above.
+			result.RetryAt = nil
 			if source.BindingState == domain.UsageBindingFinalizing {
-				return result, i.completeBinding(ctx, source.Source.BindingID, now)
+				return true, i.completeBinding(ctx, source.Source.BindingID, now)
 			}
-			return result, nil
+			return true, nil
 		}
-		return result, fmt.Errorf("apply usage source %d: %w", source.Source.ID, err)
+		return true, errors.Errorf("apply usage source %d: %w", source.Source.ID, err)
 	}
-	i.notifyLateRouteEvidence(ctx, source.Source.ID)
-	result.Reconcile = parsed.newCodexChild
-	if parsed.Cursor.State == domain.UsageSourceComplete {
-		return result, i.completeBinding(ctx, source.Source.BindingID, now)
-	}
-	result.More = progressed && !chunk.atEOF && !chunk.readToEOF
-	return result, nil
+	return false, nil
 }
 
 // notifyLateRouteEvidence asks for a repair pass when a chunk landed
@@ -664,7 +717,7 @@ func (i *Ingestor) retrySource(
 	if cause == nil {
 		cause = errors.New(code)
 	}
-	return result, fmt.Errorf("usage source %d: %w", source.ID, cause)
+	return result, errors.Errorf("usage source %d: %w", source.ID, cause)
 }
 
 func (i *Ingestor) completeBinding(ctx context.Context, bindingID int64, now time.Time) error {

@@ -11,9 +11,10 @@ package sessionguard
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"sync"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -32,6 +33,11 @@ type SessionReader interface {
 // check-then-write race that a boolean "input allowed" query cannot avoid.
 type InputLease interface {
 	AcquireSessionInput(id domain.SessionID) (release func(), ok bool)
+}
+
+// MessageInputChecker runs under the input lease at the actual paste boundary.
+type MessageInputChecker interface {
+	ValidateSessionMessageInput(context.Context, domain.SessionRecord, string) error
 }
 
 // Outcome reports what a guarded write did. Anything other than Sent means the
@@ -317,7 +323,21 @@ func (g *Guard) coordinationUnderMutation(
 // decision or waiting at the prompt — because an automated paste+Enter there
 // either answers a dialog or submits text the user never saw.
 func (g *Guard) Nudge(ctx context.Context, id domain.SessionID, msg string) (Outcome, error) {
+	if ports.ParkedFromContext(ctx) {
+		return g.send(ctx, id, msg, g.refuseParkedNudge)
+	}
 	return g.send(ctx, id, msg, g.refuseNudge)
+}
+
+// refuseParkedNudge lets a parked write reach a Chat session that is waiting
+// on the user: it only joins the queue, so it cannot answer a question or a
+// permission request, and goes with the user's next message. A terminal
+// session has no queue, so it keeps the ordinary refusal.
+func (g *Guard) refuseParkedNudge(rec domain.SessionRecord) (Outcome, bool) {
+	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		return SuppressedUnknown, false
+	}
+	return g.refuseNudge(rec)
 }
 
 // NudgeUrgent writes an AO-initiated message that must reach the agent even
@@ -421,7 +441,7 @@ func (g *Guard) sendAdmitted(ctx context.Context, id domain.SessionID, msg strin
 func (g *Guard) sendAdmittedChecked(ctx context.Context, id domain.SessionID, msg string, refuse func(domain.SessionRecord) (Outcome, bool), preWrite func(context.Context, domain.SessionRecord) error, composerBusy func(context.Context, domain.SessionRecord) (bool, func())) (Outcome, error) {
 	rec, ok, err := g.store.GetSession(ctx, id)
 	if err != nil {
-		return SuppressedUnknown, fmt.Errorf("guard %s: read session: %w", id, err)
+		return SuppressedUnknown, errors.Errorf("guard %s: read session: %w", id, err)
 	}
 	if !ok {
 		g.logger.Info("sessionguard: write suppressed", "sessionID", id, "reason", "not_found")
@@ -441,7 +461,18 @@ func (g *Guard) sendAdmittedChecked(ctx context.Context, id domain.SessionID, ms
 	}
 	if preWrite != nil {
 		if err := preWrite(ctx, rec); err != nil {
-			return SuppressedUnknown, fmt.Errorf("guard %s: pre-write check: %w", id, err)
+			return SuppressedUnknown, errors.Errorf("guard %s: pre-write check: %w", id, err)
+		}
+	}
+	g.leaseMu.RLock()
+	checker, guarded := g.lease.(MessageInputChecker)
+	g.leaseMu.RUnlock()
+	if guarded {
+		if err := checker.ValidateSessionMessageInput(ctx, rec, msg); err != nil {
+			if errors.Is(err, ports.ErrTerminalMessageNotReady) {
+				return SuppressedAwaitingUser, nil
+			}
+			return SuppressedUnknown, errors.Errorf("guard %s: terminal input: %w", id, err)
 		}
 	}
 	// Composer-occupancy check runs last, under the held input lease and on the
@@ -462,10 +493,16 @@ func (g *Guard) sendAdmittedChecked(ctx context.Context, id domain.SessionID, ms
 	// A cancelled probe reports "no draft" so it fails open, but its caller is
 	// gone: never let that turn into a write.
 	if err := ctx.Err(); err != nil {
-		return SuppressedUnknown, fmt.Errorf("guard %s: %w", id, err)
+		return SuppressedUnknown, errors.Errorf("guard %s: %w", id, err)
+	}
+	// Tau's Textual composer needs a complete paste event: raw chunked
+	// multiline text can submit mid-message and leave a remainder draft.
+	// Frame only admitted nonempty messages; Enter nudges stay unchanged.
+	if rec.Harness == domain.HarnessTau && msg != "" {
+		msg = "\x1b[200~" + msg + "\x1b[201~"
 	}
 	if err := g.messenger.Send(ctx, id, msg); err != nil {
-		return Sent, fmt.Errorf("guard %s: send: %w", id, err)
+		return Sent, errors.Errorf("guard %s: send: %w", id, err)
 	}
 	return Sent, nil
 }

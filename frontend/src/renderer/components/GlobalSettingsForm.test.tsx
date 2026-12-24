@@ -4,6 +4,11 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../i18n";
 import { GlobalSettingsForm, type GlobalSettingsSection } from "./GlobalSettingsForm";
+import { apiClient } from "../lib/api-client";
+import { newChatDraftScope, readChatSessionDraft } from "../lib/chat-drafts";
+import { buildSettingsCommands } from "../lib/palette-registry";
+import { REPORT_PROBLEM_PROMPT } from "../lib/report-problem";
+import { findSettingsTarget } from "../lib/settings-focus";
 import { useLocaleStore } from "../stores/locale-store";
 import { useSoundNotificationsStore } from "../stores/sound-notifications-store";
 import { useTerminalShellStore } from "../stores/terminal-shell-store";
@@ -12,7 +17,17 @@ import { useTelemetryPolicyStore } from "../stores/telemetry-policy-store";
 import { useAnalyticsOptOutStore } from "../stores/analytics-opt-out-store";
 import { TooltipProvider } from "./ui/tooltip";
 
-const { harnessSettingsSectionMock } = vi.hoisted(() => ({ harnessSettingsSectionMock: vi.fn() }));
+const { harnessSettingsSectionMock, triageLaunch, captureRendererEventMock } = vi.hoisted(() => ({
+	harnessSettingsSectionMock: vi.fn(),
+	triageLaunch: vi.fn(),
+	captureRendererEventMock: vi.fn().mockResolvedValue(true),
+}));
+
+vi.mock("../lib/telemetry", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/telemetry")>()),
+	captureRendererEvent: captureRendererEventMock,
+}));
+vi.mock("../lib/shell-context", () => ({ useShell: () => ({ daemonStatus: { state: "ready" } }) }));
 
 vi.mock("./settings/HarnessSettingsSection", () => ({
 	HarnessSettingsSection: (props: { focusAgentId?: string; hostId?: string; titleHidden?: boolean }) => {
@@ -26,6 +41,8 @@ vi.mock("./settings/HarnessSettingsSection", () => ({
 vi.mock("./settings/DefaultCloudSandboxRow", () => ({
 	DefaultCloudSandboxSection: () => <div data-testid="default-cloud-sandbox-section" />,
 }));
+
+vi.mock("./settings/DictationSection", () => ({ DictationSection: () => <div data-testid="dictation-section" /> }));
 
 // The real section polls the daemon's /computer-use routes; ComputerUseSection.test covers it.
 vi.mock("./settings/ComputerUseSection", () => ({
@@ -114,14 +131,15 @@ vi.mock("../lib/platform", async (importOriginal) => {
 vi.mock("../lib/bridge", () => ({
 	aoBridge: {
 		app: { getVersion, openExternal },
+		triage: { launch: triageLaunch },
 		clipboard: { writeText },
 		daemon: { getStatus: getDaemonStatus },
-		remotes: { list: vi.fn(async () => []) },
+		remotes: { list: vi.fn(async () => []), setLend: vi.fn(), onLendChanged: () => () => undefined },
 		cliLink: {
-			setEnabled: vi.fn(async () => undefined),
 			inspect: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 			link: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 			unlink: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
+			addToPath: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 		},
 		updateSettings: {
 			get: getUpdate,
@@ -218,6 +236,8 @@ beforeEach(async () => {
 	updOnStatus.mockReturnValue(() => undefined);
 	getVersion.mockResolvedValue("1.4.0");
 	getDaemonStatus.mockResolvedValue({ state: "ready" });
+	triageLaunch.mockResolvedValue({ ok: true });
+	useUiStore.setState({ newTaskRequest: null });
 	writeText.mockResolvedValue(undefined);
 	openExternal.mockResolvedValue(undefined);
 	featListBuilds.mockResolvedValue([]);
@@ -249,13 +269,42 @@ beforeEach(async () => {
 		saving: false,
 		saveError: false,
 	});
-	useUiStore.setState({ developerMode: false, remoteHosts: false, diagnostics: false, sideChats: false, windowTranslucency: false, navigationGestures: false });
+	useUiStore.setState({ developerMode: false, remoteHosts: false, diagnostics: false, dictation: false, windowTranslucency: false, chatSendKeyMode: "enter", chatFollowUpMode: "queue", navigationGestures: false, openOrchestratorOnProjectClick: true });
 	useTelemetryPolicyStore.setState({ view: { eventsEnabled: false, consentGeneration: "generation-off", updatedAt: "2026-08-28T10:15:30.000Z", acknowledged: true, state: "applied", environmentVeto: false, durabilitySupported: true }, loaded: true, saving: false, saveError: false });
 	useAnalyticsOptOutStore.setState({ optedOut: false, loaded: false, saving: false, loadError: false, saveError: false });
 	document.documentElement.lang = "en";
 });
 
 describe("GlobalSettingsForm", () => {
+	it("offers open orchestrator on project click on by default and saves the switch", async () => {
+		const user = userEvent.setup();
+		captureRendererEventMock.mockClear();
+		renderForm("general");
+		const toggle = screen.getByRole("switch", { name: "Open orchestrator on project click" });
+		expect(toggle).toHaveAttribute("aria-checked", "true");
+		await user.click(toggle);
+		expect(toggle).toHaveAttribute("aria-checked", "false");
+		expect(useUiStore.getState().openOrchestratorOnProjectClick).toBe(false);
+		expect(window.localStorage.getItem("ao.openOrchestratorOnProjectClick")).toBe("false");
+		expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
+			opens_orchestrator: false,
+			source: "settings",
+		});
+		await user.click(toggle);
+		expect(toggle).toHaveAttribute("aria-checked", "true");
+		expect(window.localStorage.getItem("ao.openOrchestratorOnProjectClick")).toBe("true");
+		expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
+			opens_orchestrator: true,
+			source: "settings",
+		});
+	});
+
+	it("shows the Dictation page without Developer Mode", () => {
+		useUiStore.setState({ developerMode: false, dictation: true });
+		renderForm("dictation");
+		expect(screen.getByTestId("dictation-section")).toBeInTheDocument();
+	});
+
 	it("offers navigation gestures off by default and saves the switch", async () => {
 		const user = userEvent.setup();
 		renderForm("general");
@@ -290,6 +339,12 @@ describe("GlobalSettingsForm", () => {
 		expect(screen.queryByRole("switch", { name: "Window transparency" })).not.toBeInTheDocument();
 	});
 
+	it("has no Interface v2 switch", async () => {
+		renderForm("general");
+		await screen.findByRole("switch", { name: "Developer mode" });
+		expect(screen.queryByRole("switch", { name: "Interface v2" })).not.toBeInTheDocument();
+	});
+
 	it("propagates a Harness focus target through the settings catalog", async () => {
 		renderForm("harness", "cursor");
 
@@ -322,9 +377,8 @@ describe("GlobalSettingsForm", () => {
 		expect(await screen.findByRole("heading", { name: "Version" }, { timeout: 5_000 })).toBeInTheDocument();
 		expect(screen.getByRole("heading", { name: "Preferences" })).toBeInTheDocument();
 		expect(screen.getByText("Advanced")).toBeInTheDocument();
-		expect(screen.getByText("Report a problem")).toBeInTheDocument();
-		// Report form is inline — no dialog, fields directly present.
-		expect(screen.getByLabelText("Title")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Report a problem" })).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "GitHub" })).toBeInTheDocument();
 	});
 
 	it("persists developer mode and reveals feature builds", async () => {
@@ -348,19 +402,27 @@ describe("GlobalSettingsForm", () => {
 		expect(screen.getByTestId("default-cloud-sandbox-section")).toBeInTheDocument();
 	});
 
-	it("reveals the Side chats toggle only in Developer mode and persists it", async () => {
+	it("reveals the Orchestrator attribution beta switch only in Developer mode", async () => {
+		const user = userEvent.setup();
+		renderForm("general");
+		await screen.findByRole("switch", { name: "Developer mode" });
+		expect(screen.queryByRole("switch", { name: "Orchestrator attribution (beta)" })).not.toBeInTheDocument();
+
+		await user.click(screen.getByRole("switch", { name: "Developer mode" }));
+		const toggle = await screen.findByRole("switch", { name: "Orchestrator attribution (beta)" });
+		// Off until the daemon reports the setting.
+		expect(toggle).toHaveAttribute("aria-checked", "false");
+	});
+
+	it("has no Side chats switch, in or out of Developer mode", async () => {
 		const user = userEvent.setup();
 		renderForm("general");
 		await screen.findByRole("switch", { name: "Developer mode" });
 		expect(screen.queryByRole("switch", { name: "Side chats" })).not.toBeInTheDocument();
 
 		await user.click(screen.getByRole("switch", { name: "Developer mode" }));
-		const toggle = await screen.findByRole("switch", { name: "Side chats" });
-		expect(toggle).toHaveAttribute("aria-checked", "false");
-
-		await user.click(toggle);
-		expect(window.localStorage.getItem("ao.sideChats")).toBe("true");
-		expect(useUiStore.getState().sideChats).toBe(true);
+		await screen.findByRole("switch", { name: "Split panes" });
+		expect(screen.queryByRole("switch", { name: "Side chats" })).not.toBeInTheDocument();
 	});
 
 	it("offers Chrome mode only in Developer mode, as a link to the Browser settings", async () => {
@@ -431,6 +493,42 @@ describe("GlobalSettingsForm", () => {
 		expect(screen.getByText("主题")).toBeInTheDocument();
 		expect(document.documentElement.lang).toBe("zh-CN");
 		expect(useLocaleStore.getState().locale).toBe("zh-CN");
+	});
+
+	it("selects and persists both chat send key modes in General settings", async () => {
+		const user = userEvent.setup();
+		renderForm("general");
+		const preference = await screen.findByLabelText("Chat send key");
+		expect(preference).toHaveTextContent("Enter sends; Shift+Enter inserts newline");
+
+		await user.click(preference);
+		await user.click(await screen.findByRole("menuitem", { name: "Enter inserts newline; Cmd/Ctrl+Enter sends" }));
+		expect(useUiStore.getState().chatSendKeyMode).toBe("mod-enter");
+		expect(window.localStorage.getItem("ao.chatSendKeyMode")).toBe("mod-enter");
+		expect(preference).toHaveTextContent("Enter inserts newline; Cmd/Ctrl+Enter sends");
+
+		await user.click(preference);
+		await user.click(await screen.findByRole("menuitem", { name: "Enter sends; Shift+Enter inserts newline" }));
+		expect(useUiStore.getState().chatSendKeyMode).toBe("enter");
+		expect(window.localStorage.getItem("ao.chatSendKeyMode")).toBe("enter");
+	});
+
+	it("selects and persists both mid-turn follow-up modes in General settings", async () => {
+		const user = userEvent.setup();
+		renderForm("general");
+		const preference = await screen.findByLabelText("While agent is working");
+		expect(preference).toHaveTextContent("Queue for next turn");
+
+		await user.click(preference);
+		await user.click(await screen.findByRole("menuitem", { name: "Steer running turn" }));
+		expect(useUiStore.getState().chatFollowUpMode).toBe("steer");
+		expect(window.localStorage.getItem("ao.chatFollowUpMode")).toBe("steer");
+		expect(preference).toHaveTextContent("Steer running turn");
+
+		await user.click(preference);
+		await user.click(await screen.findByRole("menuitem", { name: "Queue for next turn" }));
+		expect(useUiStore.getState().chatFollowUpMode).toBe("queue");
+		expect(window.localStorage.getItem("ao.chatFollowUpMode")).toBe("queue");
 	});
 
 	it("toggles sound notifications on and persists the change", async () => {
@@ -508,6 +606,30 @@ describe("GlobalSettingsForm", () => {
 		await waitFor(() => expect(setUiSettings).toHaveBeenCalledWith({ terminalShell: { kind: "git-bash" } }));
 	});
 
+	it("lists the shells the daemon detected outside Windows and stores the picked path", async () => {
+		isWindowsPlatform.mockReturnValue(false);
+		const user = userEvent.setup();
+		const qc = renderForm();
+		qc.setQueryData(["terminal-shells"], {
+			default: { id: "auto", name: "zsh", path: "/bin/zsh" },
+			shells: [
+				{ id: "/opt/homebrew/bin/fish", name: "fish", path: "/opt/homebrew/bin/fish" },
+				{ id: "/bin/zsh", name: "zsh", path: "/bin/zsh" },
+			],
+		});
+
+		expect(await screen.findByText("Applies to new terminals. Open terminals keep their shell.")).toBeInTheDocument();
+		await user.click(await screen.findByLabelText("Terminal shell"));
+		expect(await screen.findByRole("menuitem", { name: /System default/ })).toHaveTextContent("/bin/zsh");
+		expect(screen.queryByRole("menuitem", { name: "Git Bash" })).not.toBeInTheDocument();
+		await user.click(await screen.findByRole("menuitem", { name: /fish/ }));
+
+		await waitFor(() =>
+			expect(setUiSettings).toHaveBeenCalledWith({ terminalShell: { kind: "custom", path: "/opt/homebrew/bin/fish" } }),
+		);
+		await waitFor(() => expect(screen.getByLabelText("Terminal shell")).toHaveTextContent("fish"));
+	});
+
 	it("picks the default editor from the installed editors and updates every session's cached state", async () => {
 		const user = userEvent.setup();
 		const qc = renderForm("general");
@@ -552,11 +674,9 @@ describe("GlobalSettingsForm", () => {
 		renderForm();
 
 		await user.click(await screen.findByLabelText("Terminal shell"));
-		await user.click(await screen.findByRole("menuitem", { name: "Custom path" }));
-		await waitFor(() => expect(setUiSettings).toHaveBeenCalledWith({ terminalShell: { kind: "custom" } }));
+		await user.click(await screen.findByRole("menuitem", { name: "Custom…" }));
 
-		setUiSettings.mockClear();
-		await user.click(screen.getByRole("button", { name: "Edit Shell executable" }));
+		await user.click(await screen.findByRole("button", { name: "Edit Shell executable" }));
 		const input = screen.getByLabelText("Shell executable");
 		await user.type(input, "C:\\Tools\\bash.exe");
 		await user.keyboard("{Escape}");
@@ -574,7 +694,7 @@ describe("GlobalSettingsForm", () => {
 
 		await user.click(toggle);
 
-		expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the sound notifications preference.");
+		expect(await screen.findByText("Could not save the sound notifications preference.")).toHaveAttribute("role", "alert");
 		expect(useSoundNotificationsStore.getState().enabled).toBe(true);
 		expect(toggle).toBeChecked();
 	});
@@ -604,9 +724,9 @@ describe("GlobalSettingsForm", () => {
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
-	it("renders the report form inline without a dialog", async () => {
+	it("renders the report action inline without a dialog", async () => {
 		renderForm();
-		expect(await screen.findByLabelText("Title")).toBeInTheDocument();
+		expect(await screen.findByRole("button", { name: "Report a problem" })).toBeInTheDocument();
 		expect(screen.queryByRole("dialog", { name: "Report a problem" })).not.toBeInTheDocument();
 	});
 
@@ -635,6 +755,36 @@ describe("GlobalSettingsForm", () => {
 		expect(screen.getByTestId("app-version")).toHaveTextContent("v1.4.0");
 		expect(screen.queryByText(/^1\.4\.0-nightly/)).toBeNull();
 		expect(await screen.findByText(/Nightly updates daily and may be unstable or cause data loss/i)).toBeInTheDocument();
+	});
+
+	it("offers the Release Candidate channel only in Developer Mode", async () => {
+		renderForm();
+		await userEvent.click(await screen.findByLabelText("Updates channel", {}, { timeout: 5000 }));
+		expect(await screen.findByRole("menuitem", { name: "Nightly (Pre-release)" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "Release Candidate (Pre-release)" })).toBeNull();
+	});
+
+	it("switches to the Release Candidate channel in Developer Mode and checks it", async () => {
+		useUiStore.setState({ developerMode: true });
+		renderForm();
+		await userEvent.click(await screen.findByLabelText("Updates channel", {}, { timeout: 5000 }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Release Candidate (Pre-release)" }));
+		await waitFor(() =>
+			expect(setUpdate).toHaveBeenCalledWith(expect.objectContaining({ channel: "rc", nightlyAck: false, feature: null })),
+		);
+		await waitFor(() =>
+			expect(updCheck).toHaveBeenCalledWith(expect.objectContaining({ settings: expect.objectContaining({ channel: "rc" }) })),
+		);
+		expect(await screen.findByText(/Release candidates are the next Stable/i)).toBeInTheDocument();
+	});
+
+	it("shows a saved Release Candidate channel as Stable once Developer Mode is off", async () => {
+		getUpdate.mockResolvedValue({ enabled: false, channel: "rc", nightlyAck: false, feature: null, macDifferentialUpdates: true });
+		renderForm();
+		await waitFor(() => expect(getUpdate).toHaveBeenCalled());
+		expect(await screen.findByText(/Stable is released and tested/i, {}, { timeout: 5000 })).toBeInTheDocument();
+		expect(screen.queryByText(/Release candidates are the next Stable/i)).toBeNull();
+		expect(screen.getByLabelText("Updates channel")).toHaveTextContent("Stable");
 	});
 
 	it("checks the newly selected channel and explains how to switch after an update", async () => {
@@ -686,9 +836,11 @@ describe("GlobalSettingsForm", () => {
 		getVersion.mockResolvedValue("1.4.0-nightly.202608271030");
 		renderForm();
 		// The channel badge is gone (it repeated the channel picker); an installed
-		// nightly is identified by its full stamp under the base version.
+		// nightly shows its base version, with the full stamp in the label's
+		// tooltip and accessible name.
 		await waitFor(() => expect(screen.getByTestId("app-version")).toHaveTextContent("v1.4.0"));
-		expect(await screen.findByText("1.4.0-nightly.202608271030")).toBeInTheDocument();
+		expect(screen.getByTestId("app-version")).toHaveAttribute("title", "1.4.0-nightly.202608271030");
+		expect(screen.getByTestId("app-version")).toHaveAttribute("aria-label", "Current version - v1.4.0-nightly.202608271030");
 	});
 
 	it("shows a repeated timeout once and keeps manual retry available", async () => {
@@ -740,13 +892,13 @@ describe("GlobalSettingsForm", () => {
 		await userEvent.click(button);
 
 		expect(button).toBeDisabled();
-		expect(button).toHaveTextContent("Checking for updates…");
-		expect(button.querySelector("svg")).toHaveClass("animate-spin");
+		expect(button).toHaveTextContent(/^Checking for updates$/);
+		expect(button.querySelector(".session-spinner")).toBeInTheDocument();
 		const statusLine = screen.getByTestId("update-status-line");
 		expect(statusLine).not.toHaveTextContent("Checking for updates…");
 		expect(statusLine.querySelector("svg")).toBeNull();
-		// The slot keeps one description line while the button owns the feedback.
-		expect(statusLine).toHaveClass("min-h-4");
+		// The row keeps the updater's last answer while the button owns the feedback.
+		expect(statusLine).not.toBeEmptyDOMElement();
 
 		act(() => finishCheck());
 		await waitFor(() => expect(button).toBeEnabled(), { timeout: 1_500 });
@@ -771,8 +923,10 @@ describe("GlobalSettingsForm", () => {
 
 		act(() => emit({ state: "not-available", checkedAt: Date.now(), requestId }));
 
-		await waitFor(() => expect(screen.getByTestId("update-status-line")).toHaveTextContent("You're on the latest version."), { timeout: 1_500 });
-		expect(button).toBeEnabled();
+		// The row shows the updater's answer at once; the button is released after
+		// the manual check's minimum visible time.
+		expect(screen.getByTestId("update-status-line")).toHaveTextContent("You're on the latest version.");
+		await waitFor(() => expect(button).toBeEnabled(), { timeout: 1_500 });
 	});
 
 	it("stops manual loading when a completed check is immediately followed by the restored staged update", async () => {
@@ -830,7 +984,9 @@ describe("GlobalSettingsForm", () => {
 		renderForm();
 
 		const formatted = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "medium" }).format(checkedAt);
-		expect(await screen.findByTestId("update-checked-at")).toHaveTextContent(formatted);
+		// The row says how long ago; the exact time is the tooltip.
+		const checked = await screen.findByTestId("update-checked-at");
+		expect(checked.querySelector("[title]")).toHaveAttribute("title", formatted);
 		expect(screen.getByTestId("update-status-line")).toHaveTextContent("You're on the latest version.");
 	});
 
@@ -887,114 +1043,26 @@ describe("GlobalSettingsForm", () => {
 		expect(guidance).toBeInTheDocument();
 	});
 
-	it("opens feedback from settings and copies redacted report drafts", async () => {
-		const user = userEvent.setup();
-		const open = vi.spyOn(window, "open").mockReturnValue(null);
-		getVersion.mockResolvedValue("9.9.9-test");
-		getDaemonStatus.mockResolvedValue({
-			state: "ready",
-			message: "Listening at http://127.0.0.1:31001?token=secret",
-		});
+	it("opens a standalone agent with the report prompt filled in", async () => {
 		renderForm();
-
-		await user.type(await screen.findByLabelText("Title"), "Create project fails in /Users/alice/private-repo");
-		await user.type(
-			screen.getByLabelText("What happened?"),
-			"Open http://127.0.0.1:5173/projects/demo?access_token=local-secret and click Create. Show a clear prerequisite error.",
-		);
-		expect(screen.queryByRole("combobox", { name: "Report type" })).not.toBeInTheDocument();
-		expect(screen.queryByLabelText("Include safe diagnostics")).not.toBeInTheDocument();
-		expect(screen.queryByLabelText("Expected behavior")).not.toBeInTheDocument();
-		expect(screen.getByRole("group", { name: "Report destination" })).toBeInTheDocument();
-		expect(screen.queryByRole("radiogroup", { name: "Report destination" })).not.toBeInTheDocument();
-		expect(screen.queryByLabelText("Report preview")).not.toBeInTheDocument();
-
-		expect(screen.getByRole("button", { name: /copy & create github issue/i })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: /copy & open discord/i })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: /copy & open email/i })).toBeInTheDocument();
-		expect(screen.getByLabelText("What happened?")).toHaveClass("resize-none");
-		await user.click(screen.getByRole("button", { name: /copy & create github issue/i }));
-
-		await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-		const copied = writeText.mock.calls[0][0] as string;
-		expect(copied).toContain("Create project fails");
-		expect(copied).toContain("AO version: 9.9.9-test");
-		expect(copied).toContain("Daemon: ready");
-		expect(copied).toContain("[redacted-local-path]");
-		expect(copied).toContain("[redacted-local-url]");
-		expect(copied).not.toContain("/Users/alice");
-		expect(copied).not.toContain("local-secret");
-		expect(copied).not.toContain("## Type");
-		expect(copied).not.toContain("Generated locally by AO");
-		expect(openExternal).toHaveBeenCalledWith(
-			expect.stringContaining("https://github.com/Untrivial-ai/agent-orchestrator/issues/new"),
-		);
-		expect(open).not.toHaveBeenCalled();
-		expect(screen.getByLabelText("Title")).toHaveValue("");
-		expect(screen.getByLabelText("What happened?")).toHaveValue("");
+		await userEvent.click(await screen.findByRole("button", { name: "Report a problem" }));
+		expect(useUiStore.getState().newTaskRequest).toEqual(expect.objectContaining({ projectId: "__standalone__" }));
+		expect(readChatSessionDraft(newChatDraftScope()).composer.text).toBe(REPORT_PROBLEM_PROMPT);
+		expect(triageLaunch).not.toHaveBeenCalled();
 	});
 
-	it("opens Discord support and lets Windows users choose an email provider", async () => {
-		const user = userEvent.setup();
-		const open = vi.spyOn(window, "open").mockReturnValue(null);
-		getVersion.mockRejectedValue(new Error("version unavailable"));
-		getDaemonStatus.mockRejectedValue(new Error("daemon unavailable"));
+	it("opens secondary support links without requiring a draft", async () => {
 		renderForm();
-
-		await user.type(await screen.findByLabelText("Title"), "Need help with setup");
-		await user.type(screen.getByLabelText("What happened?"), "The setup flow stalls after the first prompt.");
-
-		expect(screen.getByRole("button", { name: /copy & open discord/i })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: /copy & open email/i })).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: /copy & open discord/i }));
-		await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-		expect(writeText.mock.calls[0][0]).toContain("**AO feedback**");
-		expect(screen.getByText("Discord draft copied.")).toBeInTheDocument();
-		expect(screen.getByLabelText("Title")).toHaveValue("");
-		expect(screen.getByLabelText("What happened?")).toHaveValue("");
-
-		expect(screen.getByRole("button", { name: /copy & open email/i })).toBeDisabled();
-		await user.type(screen.getByLabelText("Title"), "Need help with setup");
-		expect(screen.queryByText("Discord draft copied.")).not.toBeInTheDocument();
-		await user.type(screen.getByLabelText("What happened?"), "The setup flow stalls after the first prompt.");
-		await user.click(screen.getByRole("button", { name: /copy & open email/i }));
-		await user.click(await screen.findByRole("menuitem", { name: "Gmail" }));
-
-		await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
-		expect(writeText.mock.calls[0][0]).toContain("Daemon: unknown");
-		expect(writeText.mock.calls[1][0]).toContain("To: prasad@untrivial.ai");
-		expect(writeText.mock.calls[1][0]).toContain("AO feedback");
+		await waitFor(() => expect(screen.getByRole("link", { name: "GitHub" }).getAttribute("href")).toContain("body="));
+		for (const name of ["GitHub", "Discord", "Email"]) {
+			await userEvent.click(await screen.findByRole("link", { name }));
+		}
+		const github = new URL(openExternal.mock.calls[0][0]);
+		expect(`${github.origin}${github.pathname}`).toBe("https://github.com/OrchestratorInc/agent-orchestrator/issues/new");
+		expect(github.searchParams.get("body")).toContain("Safe diagnostics");
 		expect(openExternal).toHaveBeenCalledWith("https://discord.gg/WjKNa7EbB8");
-		expect(openExternal).toHaveBeenCalledWith(expect.stringContaining("https://mail.google.com/mail/"));
-		expect(open).not.toHaveBeenCalled();
-	});
-
-	it("keeps the direct system email handoff outside Windows", async () => {
-		const user = userEvent.setup();
-		isWindowsPlatform.mockReturnValue(false);
-		renderForm();
-
-		await user.type(await screen.findByLabelText("Title"), "Need help with setup");
-		await user.type(screen.getByLabelText("What happened?"), "The setup flow stalls after the first prompt.");
-		await user.click(screen.getByRole("button", { name: /copy & open email/i }));
-
-		await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-		expect(openExternal).toHaveBeenCalledWith(expect.stringContaining("mailto:prasad@untrivial.ai"));
-		expect(screen.queryByRole("menuitem", { name: "Gmail" })).not.toBeInTheDocument();
-	});
-
-	it("keeps the report form to title and details while tailoring placeholder guidance", async () => {
-		renderForm();
-
-		expect(await screen.findByLabelText("Title")).toHaveAttribute("placeholder", "Brief Title");
-		expect(screen.getByLabelText("What happened?")).toHaveAttribute(
-			"placeholder",
-			"Share what happened, what you expected, and how to reproduce it.",
-		);
-		expect(screen.queryByLabelText("Expected behavior")).not.toBeInTheDocument();
-		expect(screen.queryByRole("combobox", { name: "Report type" })).not.toBeInTheDocument();
-		expect(screen.queryByLabelText("Include safe diagnostics")).not.toBeInTheDocument();
-		expect(screen.queryByLabelText("Report preview")).not.toBeInTheDocument();
+		expect(openExternal).toHaveBeenCalledWith("mailto:prasad@untrivial.ai?cc=prateek@orchestrator.inc");
+		expect(writeText).not.toHaveBeenCalled();
 	});
 
 	it("surfaces a Return action for a persisted feature pin", async () => {
@@ -1063,4 +1131,43 @@ it("keeps running version separate while live download progress becomes install 
 	act(() => emit({ state: "downloaded", version: "2.0.0" }));
 	expect(screen.getByRole("button", { name: "Restart & install" })).toBeEnabled();
 	expect(screen.getByTestId("app-version")).toHaveTextContent("v1.4.0");
+});
+
+// Every state-dependent row is on screen here, so a miss means the palette entry
+// names a label its page never shows.
+describe("command palette settings entries", () => {
+	const rows = buildSettingsCommands(appI18n.t.bind(appI18n), { developerMode: true, diagnostics: true, mac: true })
+		.flatMap(({ id, action }) => (action?.kind === "open-settings-section" && action.focus ? [{ id, section: action.section, label: action.focus }] : []));
+
+	it.each([...new Set(rows.map((row) => row.section))])("each land on a row of the %s page", async (section) => {
+		isMacPlatform.mockReturnValue(true);
+		isWindowsPlatform.mockReturnValue(false);
+		useUiStore.setState({ developerMode: true });
+		getUpdate.mockResolvedValue({ enabled: true, channel: "latest", nightlyAck: false, feature: { pr: 7, title: "Example" } });
+		featListBuilds.mockResolvedValue([{ pr: 7, title: "Example" }]);
+		const get = vi.spyOn(apiClient, "GET").mockImplementation(async (path) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "tui", chatHarnesses: [], cloudEnabled: false, localEnabled: true, sessionRetentionDays: 30 } } as never;
+			if (path === "/api/v1/mobile/devices") return { data: { devices: [{ id: "phone", kind: "device", deviceName: "Phone", platform: "ios", live: true }] } } as never;
+			if (path === "/api/v1/mobile/status") {
+				return { data: {
+					enabled: true, host: "192.168.1.42", port: 3011, password: "fake-password-for-testing", requireDeviceCredentials: true, hostId: "h_fixture", warning: "",
+					endpoints: [{ kind: "lan", host: "192.168.1.42", port: 3011, secure: false }],
+					securePairing: { enabled: false, available: false, active: false, host: "", port: 0, reason: "" },
+					keepAwake: { supported: true, enabled: false, active: false, hasBattery: true, lidSupported: true },
+				} } as never;
+			}
+			return { error: { message: `Unexpected GET ${path}` } } as never;
+		});
+		const post = vi.spyOn(apiClient, "POST").mockResolvedValue({ data: { code: "Code1234", expiresAt: new Date(Date.now() + 600_000).toISOString() } } as never);
+		try {
+			renderForm(section);
+			await waitFor(() => {
+				const page = screen.getByLabelText("Settings");
+				expect(rows.filter((row) => row.section === section && !findSettingsTarget(page, row.label)).map((row) => row.id)).toEqual([]);
+			}, { timeout: 3_000 });
+		} finally {
+			get.mockRestore();
+			post.mockRestore();
+		}
+	});
 });

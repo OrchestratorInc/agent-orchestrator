@@ -9,10 +9,22 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/pagecomments"
 )
 
 //go:embed render_bootstrap.js
 var bootstrapJS string
+
+//go:embed artifact_find.js
+var artifactFindJS string
+
+// bootstrapScript runs the shared find engine, comment mode
+// (pagecomments.Core) and the bootstrap as one classic script. The engine is
+// an ES module for the renderer, so its single export keyword is dropped, and
+// all run inside a function so neither adds a global name that an agent page
+// could collide with or replace.
+var bootstrapScript = "(function () {\n" + strings.Replace(artifactFindJS, "export function createArtifactSearchEngine(", "function createArtifactSearchEngine(", 1) + "\n" + pagecomments.Core + "\n" + bootstrapJS + "\n})();"
 
 // The variables agent pages style against (documented in commands/render.md).
 // The host replaces this rule before first paint with the reader's live theme.
@@ -22,29 +34,118 @@ const defaultThemeCSS = `:root{color-scheme:dark;--background:oklch(0.210 0.002 
 // The inline frame grows to fit the page, so a scrollbar inside the reply would
 // read as a box within the thread; it stays hidden. Fullscreen shows it again
 // (render_bootstrap.js). The page's own CSS overrides all of this.
-const baseCSS = `html{background:var(--background);color:var(--foreground);font-family:var(--font-sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;scrollbar-width:none}html::-webkit-scrollbar{display:none}body{margin:0}code,kbd,pre,samp{font-family:var(--font-mono)}` +
+const baseCSS = `html{font:14px/1.5 var(--font-sans);color:var(--foreground);background:var(--background);-webkit-font-smoothing:antialiased}body{margin:0}pre,code,kbd,samp{font-family:var(--font-mono)}html{scrollbar-width:none}html::-webkit-scrollbar{display:none}` +
 	// Pages written for Codex's visualize skill use these token names; they map onto the AO theme.
 	// This rule follows #ao-theme, so each alias resolves to the live host theme.
 	`:root{--viz-series-1:var(--chart-1);--viz-series-2:var(--chart-2);--viz-series-3:var(--chart-3);--viz-series-4:var(--chart-4);--viz-series-5:var(--chart-5);--viz-series-6:var(--chart-6);--viz-text:var(--foreground);--viz-muted:var(--muted-foreground);--viz-bg:var(--background);--viz-panel:var(--card);--viz-border:var(--border);--viz-accent:var(--accent);--viz-accent-text:var(--accent-foreground);--viz-accent-bg:var(--muted);--viz-warning:var(--warning);--blue:var(--chart-1);--green:var(--success);--orange:var(--warning);--yellow:var(--chart-3);--purple:var(--chart-4);--red:var(--destructive)}`
+
+// recolorMarker marks a page written for a browser's white canvas (see
+// writtenForWhiteCanvas). In dark theme the bootstrap checks the contrast the
+// page actually shows and, when its text cannot be read on the theme's dark
+// background, recolors what the page fixes.
+const recolorMarker = `<style id="ao-recolor"></style>`
+
+// themeVariables are the names a page styles against to follow the theme.
+var themeVariables = func() map[string]bool {
+	names := map[string]bool{}
+	for _, css := range []string{defaultThemeCSS, baseCSS} {
+		for _, match := range regexp.MustCompile(`(--[a-z0-9-]+):`).FindAllStringSubmatch(css, -1) {
+			names[match[1]] = true
+		}
+	}
+	return names
+}()
+
+var (
+	// A text color the page fixes: the value's first word is captured.
+	pageTextColor = regexp.MustCompile(`(?i)(?:^|[^-\w])color\s*:\s*(#|[a-z-]+)`)
+	// Values that fix no color of the page's own.
+	unfixedColors   = map[string]bool{"var": true, "inherit": true, "initial": true, "unset": true, "revert": true, "revert-layer": true, "currentcolor": true, "transparent": true, "canvastext": true}
+	pageVariableUse = regexp.MustCompile(`(?i)var\(\s*(--[a-z0-9-]+)`)
+	// A name the page declares, with any space CSS allows before the colon.
+	pageVariableDeclaration = regexp.MustCompile(`(?i)(--[a-z0-9-]+)\s*:`)
+	// Text that declares no style: scripts and comments.
+	pageNotStyle = regexp.MustCompile(`(?is)<script\b.*?</script\s*>|/\*.*?\*/|<!--.*?-->`)
+	// The page handles dark itself, or says which scheme it is drawn for.
+	pageColorScheme = regexp.MustCompile(`(?i)color-scheme|light-dark\(`)
+	// A background on the root or body itself, alone or compounded as in
+	// body.dark (not on something inside it, as in body .card),
+	// from a rule, an attribute, or a utility class.
+	pageCanvas = regexp.MustCompile(`(?is)(?:(?:^|[\s,;}>])(?:html|body)|:root)(?:[.#:\[][^\s,{}<>+~]*)?\s*(?:,[^{}<>]*)?\{[^{}]*\bbackground(?:-color)?\s*:|<(?:html|body)\b[^>]*\b(?:bgcolor\s*=|style\s*=\s*["'][^"']*background|class\s*=\s*["'][^"']*\bbg-)`)
+)
+
+// writtenForWhiteCanvas reports whether page was written for a browser's
+// default white canvas rather than for the theme: it fixes text colors of its
+// own, sets no page background, uses no theme variable, and does nothing about
+// dark mode. On the theme's dark background such a page's dark text cannot be
+// read. A page that sets no colors at all already follows the theme.
+func writtenForWhiteCanvas(page string) bool {
+	// A script may handle dark mode, so it is read for that and nothing else.
+	if pageColorScheme.MatchString(page) {
+		return false
+	}
+	page = pageNotStyle.ReplaceAllString(page, " ")
+	if pageCanvas.MatchString(page) {
+		return false
+	}
+	// A name the page declares itself is its own variable, not the theme's.
+	// Collected once: a page can use a variable many thousands of times.
+	var declared map[string]bool
+	for _, match := range pageVariableUse.FindAllStringSubmatch(page, -1) {
+		// Custom property names are case-sensitive: --FOREGROUND is not --foreground.
+		name := match[1]
+		if !themeVariables[name] {
+			continue
+		}
+		if declared == nil {
+			declared = map[string]bool{}
+			for _, declaration := range pageVariableDeclaration.FindAllStringSubmatch(page, -1) {
+				declared[declaration[1]] = true
+			}
+		}
+		if !declared[name] {
+			return false
+		}
+	}
+	for _, match := range pageTextColor.FindAllStringSubmatch(page, -1) {
+		if !unfixedColors[strings.ToLower(match[1])] {
+			return true
+		}
+	}
+	return false
+}
 
 var (
 	// A BOM, whitespace, and comments may precede the doctype. Anything inserted
 	// before the doctype would drop the page into quirks mode.
 	leadingDoctype = regexp.MustCompile(`(?is)^\x{FEFF}?(?:\s|<!--.*?-->)*<!doctype[^>]*>`)
-	pageViewport   = regexp.MustCompile(`(?i)<meta\s[^>]*name\s*=\s*["']?viewport`)
-	// Characters a file system refuses, and control characters.
-	unsafeFileNameChars = regexp.MustCompile(`[\\/:*?"<>|\p{Cc}]+`)
+	// A <meta> whose name attribute is exactly viewport, in any letter case.
+	pageViewport = regexp.MustCompile(`(?i)<meta\s(?:[^>]*?\s)?name\s*=\s*(?:"viewport"|'viewport'|viewport[\s/>])`)
 )
 
-// FileName is the file a saved render is written to: its title, without
-// characters a file system refuses, whitespace collapsed, capped at 120 runes.
-// A port of renderFileName in frontend/src/renderer/lib/render-frame.ts.
+// ContentSecurityPolicy is the sandbox every served render runs in, wherever
+// it is served from (the daemon's render route, the AO Cloud control plane's).
+// Scripts run, but the page gets an opaque origin, so it is kept out of the
+// app's session and storage and cannot call the server that serves it. No
+// popups, no modals, no top navigation. No workers: a worker's requests carry
+// no frame, so the desktop app's guard that keeps agent pages off the local
+// network could not see them.
+const ContentSecurityPolicy = "sandbox allow-scripts allow-forms; worker-src 'none'"
+
+// maxFileNameChars caps a saved render's file name, in runes, before ".html".
+const maxFileNameChars = 120
+
+// FileName is the file a saved render is written to: the words of its title,
+// split at whitespace, control characters, and characters a file system
+// refuses. renderFileName in frontend/src/renderer/lib/render-frame.ts names
+// it the same way, so U+FEFF, which JavaScript counts as whitespace, splits too.
 func FileName(title string) string {
-	// JS \s, which the renderer collapses, also matches U+FEFF.
-	isSpace := func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' }
-	name := strings.Join(strings.FieldsFunc(unsafeFileNameChars.ReplaceAllString(title, " "), isSpace), " ")
-	if runes := []rune(name); len(runes) > 120 {
-		name = strings.TrimSpace(string(runes[:120]))
+	words := strings.FieldsFunc(title, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || r == '\uFEFF' || strings.ContainsRune(`\/:*?"<>|`, r)
+	})
+	name := strings.Join(words, " ")
+	if runes := []rune(name); len(runes) > maxFileNameChars {
+		name = strings.TrimRight(string(runes[:maxFileNameChars]), " ")
 	}
 	if name == "" {
 		name = "Page"
@@ -55,7 +156,7 @@ func FileName(title string) string {
 // Version names the bootstrap this build injects. The render route puts it in
 // the ETag, so a page fetched before a daemon upgrade is not reused after it.
 var Version = func() string {
-	sum := sha256.Sum256([]byte(inject("")))
+	sum := sha256.Sum256([]byte(inject("") + recolorMarker))
 	return hex.EncodeToString(sum[:])[:12]
 }()
 
@@ -94,15 +195,17 @@ func Document(stored []byte) []byte {
 // markup. Right after the doctype the HTML parser opens the implied <head> for
 // them; the page's own <html> start tag then only merges its attributes and its
 // <head> start tag is ignored, so the page's styles and scripts still come
-// after the bootstrap. This needs neither an HTML tokenizer (golang.org/x/net
-// is not a dependency) nor T3's backreference regex, which RE2 cannot express.
-// The viewport meta follows the script, outside the block Document removes, so
-// injecting twice yields the same document.
+// after the bootstrap, with no HTML tokenizer (golang.org/x/net is not a
+// dependency). The viewport meta follows the script, outside the block
+// Document removes, so injecting twice yields the same document.
 func inject(page string) string {
 	var b strings.Builder
 	b.WriteString(themeStyleOpen + defaultThemeCSS + `</style>`)
 	b.WriteString(`<style>` + baseCSS + `</style>`)
-	b.WriteString(`<script>` + bootstrapJS + `</script>`)
+	if writtenForWhiteCanvas(page) {
+		b.WriteString(recolorMarker)
+	}
+	b.WriteString(`<script>` + bootstrapScript + `</script>`)
 	if !pageViewport.MatchString(page) {
 		b.WriteString(viewportMeta)
 	}

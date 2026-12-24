@@ -1,8 +1,15 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { getDocument } from "pdfjs-dist";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { imageCommentAnchor } from "../../shared/artifact-comments";
+import { useArtifactCommentQueue } from "../hooks/useArtifactCommentQueue";
+import { ArtifactZoomContext, ArtifactZoomController } from "../lib/artifact-zoom";
 import { aoBridge } from "../lib/bridge";
+import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
+import { LocalMediaCommentsContext } from "./artifact-comments/LocalArtifactMediaComments";
 import { FileMediaPreview } from "./FileMediaPreview";
+import { TooltipProvider } from "./ui/tooltip";
 
 vi.mock("../lib/api-client", () => ({ getApiBaseUrl: () => "http://127.0.0.1:3001" }));
 vi.mock("../hooks/useHostConnection", () => ({
@@ -10,11 +17,22 @@ vi.mock("../hooks/useHostConnection", () => ({
 }));
 
 vi.mock("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "pdf.worker.js" }));
-vi.mock("pdfjs-dist", () => ({ GlobalWorkerOptions: {}, getDocument: vi.fn(), TextLayer: class {} }));
+const textLayer = vi.hoisted(() => ({ render: vi.fn(async () => {}), cancel: vi.fn() }));
+vi.mock("pdfjs-dist", () => ({
+	GlobalWorkerOptions: {},
+	getDocument: vi.fn(),
+	TextLayer: class {
+		render = textLayer.render;
+		cancel = textLayer.cancel;
+	},
+}));
 
 describe("FileMediaPreview", () => {
 	afterEach(() => {
 		vi.unstubAllGlobals();
+		textLayer.render.mockClear();
+		textLayer.cancel.mockClear();
+		useArtifactCommentsStore.setState({ pending: {}, sending: [], pickingFor: null, shown: null });
 	});
 
 	it.each(["image", "video", "audio"] as const)("uses renderer-origin CORS for protected %s", (kind) => {
@@ -119,12 +137,16 @@ describe("FileMediaPreview", () => {
 		};
 		vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve({ numPages: 2, getPage: async () => page }), destroy: async () => {} } as unknown as ReturnType<typeof getDocument>);
 		const source = { kind: "artifact" as const, cloud: true, rawUrl: "https://cp.test/api/cloud/v1/artifact-files/t/report.pdf?v=1" };
-		render(<FileMediaPreview kind="pdf" path="report.pdf" sessionId="session-1" source={source} version={1} />);
+		const view = render(<FileMediaPreview kind="pdf" path="report.pdf" sessionId="session-1" source={source} version={1} />);
 
 		await waitFor(() => expect(document.querySelectorAll("[data-page-number]")).toHaveLength(2));
+		await waitFor(() => expect(document.querySelectorAll(".endOfContent")).toHaveLength(2));
 		expect(fetchFile).toHaveBeenCalledWith(source.rawUrl);
 		expect(getDocument).toHaveBeenCalledWith({ data: bytes });
 		expect(browserFetch).not.toHaveBeenCalled();
+		await waitFor(() => expect(textLayer.render).toHaveBeenCalledTimes(2));
+		view.unmount();
+		expect(textLayer.cancel).toHaveBeenCalledTimes(2);
 		fetchFile.mockRestore();
 	});
 
@@ -149,5 +171,31 @@ describe("FileMediaPreview", () => {
 		expect(await screen.findByText("File is too large to preview (200.0 MB).")).toBeInTheDocument();
 		expect(cancel).toHaveBeenCalled();
 		expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+	});
+
+	it("enables zoom on live image artifacts until comment mode is active", () => {
+		const controller = new ArtifactZoomController();
+		const key = artifactCommentsKey("session-1", "shot.png");
+		function Harness() {
+			const queue = useArtifactCommentQueue({ name: "shot.png", path: "shot.png", sendMessage: vi.fn().mockResolvedValue(undefined), sessionId: "session-1" });
+			return (
+				<TooltipProvider>
+					<ArtifactZoomContext.Provider value={controller}>
+						<LocalMediaCommentsContext.Provider value={queue}>
+							<FileMediaPreview kind="image" path="shot.png" sessionId="session-1" source={{ kind: "artifact", rawUrl: "http://ao-preview-artifact.abc.localhost/shot.png?raw=true" }} version={1} />
+						</LocalMediaCommentsContext.Provider>
+					</ArtifactZoomContext.Provider>
+				</TooltipProvider>
+			);
+		}
+		render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+		expect(controller.hasTarget()).toBe(true);
+		act(() => { useArtifactCommentsStore.getState().setPicking(key); });
+		expect(controller.hasTarget()).toBe(false);
+		act(() => { useArtifactCommentsStore.getState().setPicking(null); });
+		expect(controller.hasTarget()).toBe(true);
+		// A thread on the image keeps its pins on show out of comment mode.
+		act(() => { useArtifactCommentsStore.getState().addThread(key, { sessionId: "session-1", path: "shot.png", name: "shot.png" }, { place: { kind: "media", anchor: imageCommentAnchor({ x: 0.1, y: 0.1, w: 0.2, h: 0.2 }) }, body: "Crop this" }); });
+		expect(controller.hasTarget()).toBe(false);
 	});
 });

@@ -6,12 +6,12 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"net"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 )
@@ -59,7 +59,7 @@ func RunHost(ctx context.Context, in io.Reader, out io.Writer, opts HostOptions)
 		}
 		var hello hostFrame
 		if err := json.Unmarshal(raw, &hello); err != nil {
-			errCh <- fmt.Errorf("parse extension hello: %w", err)
+			errCh <- errors.Errorf("parse extension hello: %w", err)
 			return
 		}
 		helloCh <- hello
@@ -74,23 +74,23 @@ func RunHost(ctx context.Context, in io.Reader, out io.Writer, opts HostOptions)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	if hello.Type != "hello" || hello.Protocol != HostProtocol {
+	if hello.Type != "hello" || hello.Protocol < minHostProtocol || hello.Protocol > HostProtocol {
 		_ = writer.write(hostFrame{Type: "error", Code: "PROTOCOL_MISMATCH", Protocol: HostProtocol,
-			Message: "The AO extension and AO app versions do not match; update both"})
-		return fmt.Errorf("extension protocol %d, host protocol %d", hello.Protocol, HostProtocol)
+			Message: "The Orchestrator extension and Orchestrator app versions do not match; update both"})
+		return errors.Errorf("extension protocol %d, host protocol %d-%d", hello.Protocol, minHostProtocol, HostProtocol)
 	}
 
 	endpoint, err := ReadEndpoint(opts.EndpointPath)
 	if err != nil {
-		_ = writer.write(hostFrame{Type: "error", Code: "DAEMON_UNAVAILABLE", Message: "AO is not running"})
+		_ = writer.write(hostFrame{Type: "error", Code: "DAEMON_UNAVAILABLE", Message: "Orchestrator is not running"})
 		return err
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	conn, err := opts.Dial(dialCtx, endpoint.Address)
 	cancel()
 	if err != nil {
-		_ = writer.write(hostFrame{Type: "error", Code: "DAEMON_UNAVAILABLE", Message: "AO is not running"})
-		return fmt.Errorf("connect to AO: %w", err)
+		_ = writer.write(hostFrame{Type: "error", Code: "DAEMON_UNAVAILABLE", Message: "Orchestrator is not running"})
+		return errors.Errorf("connect to AO: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
 	daemonHello, err := json.Marshal(map[string]interface{}{
@@ -104,7 +104,7 @@ func RunHost(ctx context.Context, in io.Reader, out io.Writer, opts HostOptions)
 		return err
 	}
 	if _, err := conn.Write(append(daemonHello, '\n')); err != nil {
-		_ = writer.write(hostFrame{Type: "error", Code: "DAEMON_UNAVAILABLE", Message: "AO closed the connection"})
+		_ = writer.write(hostFrame{Type: "error", Code: "DAEMON_UNAVAILABLE", Message: "Orchestrator closed the connection"})
 		return err
 	}
 	scanner := bufio.NewScanner(conn)
@@ -113,8 +113,8 @@ func RunHost(ctx context.Context, in io.Reader, out io.Writer, opts HostOptions)
 	// (bad token, protocol mismatch, another Chrome profile already connected).
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if !scanner.Scan() {
-		_ = writer.write(hostFrame{Type: "error", Code: "DAEMON_UNAVAILABLE", Message: "AO closed the connection"})
-		return fmt.Errorf("no hello reply from AO: %w", scanner.Err())
+		_ = writer.write(hostFrame{Type: "error", Code: "DAEMON_UNAVAILABLE", Message: "Orchestrator closed the connection"})
+		return errors.Errorf("no hello reply from AO: %w", scanner.Err())
 	}
 	_ = conn.SetReadDeadline(time.Time{})
 	var reply struct {
@@ -122,17 +122,17 @@ func RunHost(ctx context.Context, in io.Reader, out io.Writer, opts HostOptions)
 		Error *browserruntime.CommandError `json:"error"`
 	}
 	if json.Unmarshal(scanner.Bytes(), &reply) != nil || reply.Type != "hello-ok" {
-		code, message := "DAEMON_REJECTED", "AO refused the connection"
+		code, message := "DAEMON_REJECTED", "Orchestrator refused the connection"
 		if reply.Error != nil {
 			code, message = reply.Error.Code, reply.Error.Message
 		}
 		if code == "BROWSER_RUNTIME_BUSY" {
-			message = "Another Chrome profile is already connected to AO"
+			message = "Another Chrome profile is already connected to Orchestrator"
 		}
 		_ = writer.write(hostFrame{Type: "error", Code: code, Message: message})
-		return fmt.Errorf("AO rejected the host: %s", code)
+		return errors.Errorf("AO rejected the host: %s", code)
 	}
-	if err := writer.write(hostFrame{Type: "ready", Protocol: HostProtocol}); err != nil {
+	if err := writer.write(hostFrame{Type: "ready", Protocol: hello.Protocol}); err != nil {
 		return err
 	}
 
@@ -153,7 +153,7 @@ func RunHost(ctx context.Context, in io.Reader, out io.Writer, opts HostOptions)
 				continue
 			}
 			if probe.Type == "rejected" {
-				code, message := "BROWSER_RUNTIME_BUSY", "Another Chrome profile is already connected to AO"
+				code, message := "BROWSER_RUNTIME_BUSY", "Another Chrome profile is already connected to Orchestrator"
 				if probe.Error != nil {
 					code = probe.Error.Code
 				}
@@ -225,7 +225,7 @@ func readNative(in io.Reader, limit int) ([]byte, error) {
 	}
 	size := binary.LittleEndian.Uint32(header[:])
 	if int64(size) > int64(limit) {
-		return nil, fmt.Errorf("native message of %d bytes exceeds %d", size, limit)
+		return nil, errors.Errorf("native message of %d bytes exceeds %d", size, limit)
 	}
 	body := make([]byte, size)
 	if _, err := io.ReadFull(in, body); err != nil {
@@ -249,7 +249,7 @@ func (w *nativeWriter) write(frame hostFrame) error {
 
 func (w *nativeWriter) writeRaw(data []byte) error {
 	if len(data) > maxToExtensionBytes {
-		return fmt.Errorf("native message of %d bytes exceeds %d", len(data), maxToExtensionBytes)
+		return errors.Errorf("native message of %d bytes exceeds %d", len(data), maxToExtensionBytes)
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()

@@ -1,3 +1,5 @@
+export type RendererException = { type: string; frames: Array<{ function: string; filename?: string; lineno?: number; colno?: number; debug_id?: string }> };
+
 export const AGENT_SWITCH_FAILURE_PRODUCTION_ENABLED = true;
 
 export type TelemetryPolicyDiskRecord = {
@@ -29,7 +31,7 @@ export type RendererTelemetryCapture = {
 	message: string;
 	level?: "fatal" | "error" | "warning" | "info";
 	tags?: Record<string, string>;
-	exception?: { type: string; frames: Array<{ function: string; lineno?: number }> };
+	exception?: RendererException & { causes?: RendererException[] };
 };
 
 export type RendererTelemetryCaptureInput = Omit<RendererTelemetryCapture, "consentGeneration">;
@@ -39,7 +41,6 @@ export const TELEMETRY_CLEAR_RENDERER_QUEUES_CHANNEL = "telemetry:clearRendererQ
 export const TELEMETRY_RENDERER_QUEUES_CLEARED_CHANNEL = "telemetry:rendererQueuesCleared";
 
 export type RendererTelemetryQueuePurgeRequest = { requestId: string };
-export type RendererTelemetryQueuePurgeResult = { requestId: string; ok: boolean };
 
 export type TelemetryPolicyParseResult =
 	| { ok: true; record: TelemetryPolicyDiskRecord }

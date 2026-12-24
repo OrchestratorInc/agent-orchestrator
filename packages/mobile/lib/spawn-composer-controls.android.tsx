@@ -1,20 +1,45 @@
-import { Feather } from "./icons";
-import { useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { AgentLogo } from "./AgentLogo";
-import { useTheme } from "./ThemeProvider";
-import type { Theme } from "./theme";
+import {
+	Box,
+	Column,
+	DropdownMenu,
+	Host,
+	HorizontalDivider,
+	Icon,
+	RNHostView,
+	Text,
+	TextButton,
+} from "@expo/ui/jetpack-compose";
+import { fillMaxWidth, height, padding, semantics, testID, width } from "@expo/ui/jetpack-compose/modifiers";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { StyleSheet, View } from "react-native";
+import { ComposerControlsRow, KEEP_KEYBOARD, MenuRow, ModelCapsuleMenu, useCloseMenuOnBack, useMenuTriggers } from "./composeMenu.android";
+import { effortGaugeToggles } from "./effort-gauge";
+import { EffortSliderGauge, EffortSliderHost } from "./effort-slider-host";
+import { haptics } from "./haptics";
+import { ModelWheelHost } from "./model-wheel";
+import { PermissionPickerButton, PermissionPickerHost } from "./permission-picker";
+import { SpawnComposer } from "./spawn-composer";
 import type { SpawnComposerControlsProps, SpawnComposerOption } from "./spawn-composer-controls.types";
-import { type, space } from "./tokens";
-import { MicKey } from "./voice/MicKey";
+import { useSpawnPickers } from "./spawnPickers";
+import type { Theme } from "./theme";
+import { useTheme, useThemeState, useThemedStyles } from "./ThemeProvider";
+import { materialDrawable } from "./toolbarIcon.android";
+import { font, iconSize, space, touchTarget } from "./tokens";
 
-type OpenMenu = "host" | "project" | "harness" | "model" | "attach" | null;
+type OpenMenu = "host" | "project" | "account";
 
-const ATTACH_OPTIONS: readonly SpawnComposerOption[] = [
-	{ id: "photo", label: "Choose photo", icon: "image" },
-	{ id: "file", label: "Choose file", icon: "file-text" },
-];
+type MenuOption = { id: string; label: string; detail?: string; leading?: ReactNode; sectionBreakBefore?: boolean };
 
+/**
+ * Spawn's controls as Material 3, laid out as on iOS: the machine and the
+ * project each on its own line, then the chat's composer, its controls row
+ * holding who runs the task at the start and the approval mode at the end, as
+ * the chat's holds the turn settings. Each selector is a dropdown menu
+ * anchored to the button that names the current choice; each agent in its menu
+ * opens one level down onto its models. Compose owns the 48dp targets, the
+ * ripples and the menu semantics; TalkBack hears the chosen row as selected
+ * from its check, not from its colour.
+ */
 export function SpawnComposerControls({
 	hosts,
 	hostId,
@@ -24,209 +49,229 @@ export function SpawnComposerControls({
 	onSelectProject,
 	agents,
 	harness,
-	onSelectHarness,
-	models,
+	agentModels,
 	modelSelection,
 	modelLabel,
-	onSelectModel,
+	usesDefaultModel,
+	onSelectAgentModel,
+	onBrowseModels,
+	approvalModes,
+	approvalMode,
+	onSelectApprovalMode,
+	effortChoices,
+	onSelectEffort,
+	fast,
+	ultracode,
+	settingsTemplate,
+	focused,
 	onChoosePhoto,
 	onChooseFile,
+	onPasteImages,
+	attachDisabled,
 	voice,
+	prompt,
+	onChangePrompt,
+	onLoadSkills,
+	placeholder,
+	attachments,
 	onSpawn,
 	busy,
 	disabled,
+	sendLabel,
+	hideRunSettings,
 }: SpawnComposerControlsProps) {
 	const t = useTheme();
-	const styles = makeStyles(t);
-	const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
-	const selectedHost = hosts.find((host) => host.id === hostId);
+	const { scheme } = useThemeState();
+	const styles = useThemedStyles(makeStyles);
+	const [openMenu, setOpenMenu] = useState<OpenMenu | null>(null);
+	const close = () => { setOpenMenu(null); };
+	// The chat's own effort slider and permission picker, over the keyboard;
+	// typing puts them away.
+	const pickers = useSpawnPickers({ agents, agentModels, harness, modelSelection, onSelectAgentModel, onBrowseModels, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate, focused });
+	const effortSlider = pickers.effortSlider;
+	const pickerSwitches = useMemo(() => [effortSlider, pickers.model.slider, pickers.permissions.slider], [effortSlider, pickers.model.slider, pickers.permissions.slider]);
+	useCloseMenuOnBack(Boolean(openMenu), close);
+	// Each menu's trigger opens it and closes it again.
+	const triggers = useMenuTriggers();
+	const toggle = (name: OpenMenu) => triggers.onTrigger(name, openMenu === name, () => setOpenMenu(name), close);
 	const selectedProject = projects.find((project) => project.id === projectId);
-	const hostLabel = selectedHost?.label ?? "Choose machine";
+	const hostLabel = hosts.find((host) => host.id === hostId)?.label ?? "Choose machine";
 	const projectLabel = selectedProject?.label ?? "Choose project";
 	const harnessLabel = agents.find((agent) => agent.id === harness)?.label ?? "Choose harness";
-	const modelOptions = [{ id: "__auto__", label: "Automatic" }, ...models];
-	const options = openMenu === "host" ? hosts : openMenu === "project" ? projects : openMenu === "harness" ? agents : openMenu === "attach" ? ATTACH_OPTIONS : modelOptions;
-	const selectedValue = openMenu === "host" ? (hostId ?? "") : openMenu === "project" ? (projectId ?? "") : openMenu === "harness" ? harness : openMenu === "attach" ? "" : modelSelection;
-	const menuTitle = openMenu === "host" ? "Run on" : openMenu === "project" ? "Project" : openMenu === "harness" ? "Agent" : openMenu === "attach" ? "Attach" : "Model";
-
-	const selectOption = (value: string) => {
-		if (openMenu === "host") onSelectHost(value);
-		if (openMenu === "project") onSelectProject(value);
-		if (openMenu === "harness") onSelectHarness(value);
-		if (openMenu === "model") onSelectModel(value);
-		if (openMenu === "attach" && value === "photo") onChoosePhoto();
-		if (openMenu === "attach" && value === "file") onChooseFile();
-		setOpenMenu(null);
+	// The model the task runs: the one picked or pinned, else the catalog's own
+	// default by name, and the agent's name only when the catalog names none.
+	const agentTitle = usesDefaultModel ? agentModels[harness]?.defaultLabel ?? harnessLabel : modelLabel;
+	// Only a real change is worth a tick; the owner ignores a repeat anyway.
+	const choose = (current: string | null, apply: (id: string) => void) => (id: string) => {
+		close();
+		if (id === current) return;
+		haptics.select();
+		apply(id);
 	};
-
-	// Choices replace the controls inside Spawn's own sheet. They used to open a
-	// second sheet on top of it, so picking a project, agent and model stacked
-	// three sheets deep.
-	if (openMenu) {
-		return (
-			<OptionList
-				title={menuTitle}
-				options={options}
-				selectedValue={selectedValue}
-				showAgentLogos={openMenu === "harness"}
-				onSelect={selectOption}
-				onBack={() => setOpenMenu(null)}
-			/>
-		);
-	}
+	const menu = (name: OpenMenu) => ({ expanded: openMenu === name, onExpand: toggle(name), onDismiss: triggers.onDismiss(name, close) });
 
 	return (
 		<View style={styles.stack}>
-			<View style={styles.destinationRow}>
-				<SelectorButton label={`Run on ${hostLabel}`} icon="monitor" onPress={() => setOpenMenu("host")} style={styles.destinationButton} />
-				<SelectorButton label={projectLabel} icon={selectedProject?.icon ?? "folder"} onPress={() => setOpenMenu("project")} style={styles.destinationButton} />
-			</View>
+			{/* Where the task runs as plain rows above the composer, one line
+			    each: the machine, then the project. */}
+			<Host matchContents={{ vertical: true }} colorScheme={scheme}>
+				<Column modifiers={[fillMaxWidth()]}>
+					<SelectorMenu
+						{...menu("host")}
+						label={hostLabel}
+						accessibilityLabel={`Run on ${hostLabel}`}
+						leading={<HostGlyph host={hosts.find((host) => host.id === hostId)} />}
+						// Each machine with its glyph, as each project has its folder.
+						options={hosts.map((host) => ({ ...host, leading: <HostGlyph host={host} /> }))}
+						selectedId={hostId}
+						onSelect={choose(hostId, onSelectHost)}
+						testTag="spawn-host"
+					/>
+					<SelectorMenu
+						{...menu("project")}
+						label={projectLabel}
+						accessibilityLabel={`Project, ${projectLabel}`}
+						leading={<ProjectGlyph project={selectedProject} />}
+						options={projects.map((project) => ({ ...project, leading: <ProjectGlyph project={project} /> }))}
+						selectedId={projectId}
+						onSelect={choose(projectId, onSelectProject)}
+						testTag="spawn-project"
+					/>
+				</Column>
+			</Host>
 
-			<View style={styles.rail}>
-				<Pressable
-					accessibilityRole="button"
-					accessibilityLabel="Attach"
-					android_ripple={{ color: t.accentTint, borderless: true, radius: 20 }}
-					onPress={() => setOpenMenu("attach")}
-					style={styles.attach}
-				>
-					<Feather name="paperclip" size={20} color={t.textSecondary} />
-				</Pressable>
-				<View style={styles.divider} />
-				<SelectorButton label={harnessLabel} icon="terminal" harness={harness} onPress={() => setOpenMenu("harness")} style={styles.railButton} />
-				<View style={styles.divider} />
-				<SelectorButton label={modelLabel} onPress={() => setOpenMenu("model")} style={styles.railButton} />
-				<View style={styles.divider} />
-				{/* Plain, like the paperclip: the rail is the surface, and a second
-				    disc inside it would compete with Start task. */}
-				<MicKey
-					variant="plain"
-					size={42}
-					glyphSize={20}
-					state={voice.state}
-					mode={voice.mode}
-					onPressIn={voice.onPressIn}
-					onPressOut={voice.onPressOut}
+			{/* The chat's pickers, over the keyboard in a window of their own. */}
+			<EffortSliderHost slider={effortSlider} choices={effortChoices} busy={busy} onChoose={onSelectEffort} fast={fast} ultracode={ultracode} overKeyboard />
+			<PermissionPickerHost slider={pickers.permissions.slider} choices={pickers.permissions.choices} busy={busy} onChoose={pickers.permissions.choose} />
+			<ModelWheelHost {...pickers.model} busy={busy} />
+
+			<View onLayout={(event) => effortSlider.setBottom(event.nativeEvent.layout.height)}>
+				<SpawnComposer
+					prompt={prompt}
+					attachments={attachments}
+					onChangePrompt={onChangePrompt}
+					pickers={pickerSwitches}
+					onLoadSkills={onLoadSkills}
+					placeholder={placeholder}
+					onChoosePhoto={onChoosePhoto}
+					onChooseFile={onChooseFile}
+					onPasteImages={onPasteImages}
+					attachDisabled={attachDisabled}
+					voice={voice}
+					onSpawn={onSpawn}
+					busy={busy}
+					disabled={disabled}
+					sendLabel={sendLabel}
+					hideSettings={hideRunSettings}
+					settings={
+						<ComposerControlsRow
+							// Who runs the task: the harness's mark and the model it runs. A
+							// tap opens the model wheel, where the agent and model are picked.
+							capsule={
+								<ModelCapsuleMenu
+									expanded={false}
+									onDismiss={close}
+									harness={harness}
+									title={agentTitle}
+									onClick={() => {
+										close();
+										haptics.tap();
+										pickers.closeAllBut("model");
+										pickers.model.slider.setOpen(!pickers.model.slider.isOpen());
+									}}
+									// With no agent to list, the wheels show nothing: the capsule waits until one arrives.
+									enabled={!busy && pickers.model.agents.length > 0}
+									testTag="spawn-harness"
+									// The capsule shows the model alone; TalkBack hears the agent too, as VoiceOver does.
+									contentDescription={agentTitle === harnessLabel ? harnessLabel : `${harnessLabel}, ${agentTitle}`}
+								>{null}</ModelCapsuleMenu>
+							}
+							// The effort as a speedometer lit to the chosen level; a tap
+							// opens the effort slider over the keyboard. A model with no
+							// levels still has it while the slider carries a switch.
+							effort={effortChoices.length || fast || ultracode ? <EffortSliderGauge slider={effortSlider} choices={effortChoices} toggles={effortGaugeToggles(fast, ultracode)} onPress={() => { close(); pickers.closeAllBut("effort"); }} disabled={busy} testID="spawn-effort" /> : null}
+							// The approval mode as its own icon, as the chat's; a tap opens
+							// the chat's permission picker.
+							end={
+								<Box contentAlignment="center" modifiers={[width(touchTarget), height(touchTarget)]}>
+									<RNHostView matchContents>
+										<PermissionPickerButton
+											slider={pickers.permissions.slider}
+											choices={pickers.permissions.choices}
+											disabled={busy}
+											onPress={() => { close(); pickers.closeAllBut("permissions"); }}
+											testID="spawn-approval"
+										/>
+									</RNHostView>
+								</Box>
+							}
+						/>
+					}
 				/>
 			</View>
-
-			<Pressable
-				accessibilityRole="button"
-				accessibilityLabel={busy ? "Starting task" : "Start task"}
-				accessibilityState={{ disabled }}
-				testID="spawn-submit"
-				disabled={disabled}
-				android_ripple={{ color: "rgba(255,255,255,0.18)" }}
-				onPress={onSpawn}
-				style={[styles.spawn, { opacity: disabled ? 0.68 : 1 }]}
-			>
-				{busy ? <ActivityIndicator size="small" color={t.onAccent} /> : null}
-				<Text style={styles.spawnLabel}>{busy ? "Starting…" : "Start task"}</Text>
-			</Pressable>
-
 		</View>
 	);
 }
 
-function SelectorButton({ label, icon, harness, onPress, style }: {
+/**
+ * A text button that names the current choice and opens its options as a
+ * dropdown menu below it. It takes the width its label needs, and a long label
+ * ellipsizes before it can push the arrow out.
+ */
+function SelectorMenu({ label, accessibilityLabel, leading, options, selectedId, expanded, onExpand, onDismiss, onSelect, testTag }: {
 	label: string;
-	icon?: keyof typeof Feather.glyphMap;
-	harness?: string;
-	onPress: () => void;
-	style?: object;
+	/** What TalkBack hears when the label alone is too terse, such as a bare machine name. */
+	accessibilityLabel?: string;
+	leading?: ReactNode;
+	options: readonly MenuOption[];
+	selectedId: string | null;
+	expanded: boolean;
+	onExpand: () => void;
+	onDismiss: () => void;
+	onSelect: (id: string) => void;
+	testTag: string;
 }) {
 	const t = useTheme();
-	const styles = makeStyles(t);
 	return (
-		<Pressable
-			accessibilityRole="button"
-			accessibilityLabel={label}
-			android_ripple={{ color: t.accentTint }}
-			onPress={onPress}
-			style={[styles.selector, style]}
-		>
-			{harness ? <AgentLogo harness={harness} size={20} /> : icon ? <Feather name={icon} size={15} color={t.textSecondary} /> : null}
-			<Text numberOfLines={1} style={styles.selectorLabel}>{label}</Text>
-			<Feather name="chevron-down" size={15} color={t.textTertiary} />
-		</Pressable>
+		<DropdownMenu expanded={expanded} properties={KEEP_KEYBOARD} onDismissRequest={onDismiss} color={t.bgElevated}>
+			<DropdownMenu.Trigger>
+				<TextButton onClick={onExpand} colors={{ contentColor: t.textPrimary }} modifiers={[testID(testTag), ...(accessibilityLabel ? [semantics({ contentDescription: accessibilityLabel })] : [])]}>
+					{leading ?? null}
+					<Text
+						maxLines={1}
+						overflow="ellipsis"
+						style={{ typography: "bodyLarge", fontFamily: font.regular }}
+						modifiers={[padding(leading ? space.sm : 0, 0, space.xxs, 0)]}
+					>
+						{label}
+					</Text>
+					<Icon source={materialDrawable("unfold_more")} size={iconSize.md} tint={t.textTertiary} />
+				</TextButton>
+			</DropdownMenu.Trigger>
+			<DropdownMenu.Items>
+				{options.map((option) => (
+					<Fragment key={option.id}>
+						{option.sectionBreakBefore ? <HorizontalDivider color={t.borderDefault} /> : null}
+						<MenuRow label={option.label} detail={option.detail} leading={option.leading} selected={option.id === selectedId} onClick={() => onSelect(option.id)} />
+					</Fragment>
+				))}
+			</DropdownMenu.Items>
+		</DropdownMenu>
 	);
 }
 
-function OptionList({ title, options, selectedValue, showAgentLogos, onSelect, onBack }: {
-	title: string;
-	options: readonly SpawnComposerOption[];
-	selectedValue: string;
-	showAgentLogos?: boolean;
-	onSelect: (value: string) => void;
-	onBack: () => void;
-}) {
+/** A machine's glyph: a computer, or Orchestrator Cloud's cloud. */
+function HostGlyph({ host }: { host?: SpawnComposerOption }) {
 	const t = useTheme();
-	const styles = makeStyles(t);
-	return (
-		<View style={styles.stack}>
-			<Pressable
-				accessibilityRole="button"
-				accessibilityLabel="Back"
-				android_ripple={{ color: t.accentTint }}
-				onPress={onBack}
-				style={styles.optionHeader}
-			>
-				<Feather name="chevron-left" size={20} color={t.textSecondary} />
-				<Text style={styles.optionTitle}>{title}</Text>
-			</Pressable>
-			<ScrollView style={styles.optionList} showsVerticalScrollIndicator={false}>
-				{options.map((option, index) => {
-					const selected = option.id === selectedValue;
-					return (
-						<Pressable
-							key={option.id}
-							accessibilityRole="button"
-							accessibilityState={{ selected }}
-							android_ripple={{ color: t.accentTint }}
-							onPress={() => onSelect(option.id)}
-							style={[styles.optionRow, index > 0 && !option.sectionBreakBefore && styles.optionBorder, option.sectionBreakBefore && styles.optionSectionBreak, selected && styles.optionSelected]}
-						>
-							{showAgentLogos ? <AgentLogo harness={option.id} size={24} /> : option.icon ? <Feather name={option.icon} size={20} color={t.textSecondary} /> : null}
-							<Text numberOfLines={2} style={[styles.optionLabel, selected && styles.optionLabelSelected]}>{option.label}</Text>
-							{selected ? <Feather name="check" size={20} color={t.accent} /> : null}
-						</Pressable>
-					);
-				})}
-			</ScrollView>
-		</View>
-	);
+	return <Icon source={materialDrawable(host?.icon === "cloud" ? "cloud" : "laptop")} size={iconSize.lg} tint={t.textSecondary} />;
 }
 
-const makeStyles = (t: Theme) => StyleSheet.create({
-	stack: { gap: space.sm },
-	destinationRow: { minHeight: 36, flexDirection: "row", alignItems: "center", gap: space.xs },
-	destinationButton: { flex: 1, minWidth: 0, height: 36, paddingHorizontal: space.sm, backgroundColor: "transparent" },
-	rail: {
-		height: 52,
-		flexDirection: "row",
-		alignItems: "center",
-		paddingHorizontal: space.xxs,
-		borderRadius: 16,
-		borderCurve: "continuous",
-		backgroundColor: t.bgElevated,
-		borderWidth: StyleSheet.hairlineWidth,
-		borderColor: t.borderDefault,
-		overflow: "hidden",
-	},
-	attach: { width: 42, height: 42, borderRadius: 20, alignItems: "center", justifyContent: "center", overflow: "hidden" },
-	divider: { width: StyleSheet.hairlineWidth, height: 24, backgroundColor: t.borderDefault },
-	selector: { minHeight: 36, flexDirection: "row", alignItems: "center", gap: space.xs, borderRadius: 12, overflow: "hidden" },
-	railButton: { flex: 1, minWidth: 0, height: 42, paddingHorizontal: space.sm },
-	selectorLabel: { fontFamily: "Geist_600SemiBold", flexShrink: 1, color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600" },
-	spawn: { height: 44, flexDirection: "row", gap: space.sm, borderRadius: 16, borderCurve: "continuous", alignItems: "center", justifyContent: "center", overflow: "hidden", backgroundColor: t.accent },
-	spawnLabel: { fontFamily: "Geist_600SemiBold", color: t.onAccent, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600" },
-	optionHeader: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.xs, borderRadius: 12, overflow: "hidden" },
-	optionTitle: { fontFamily: "Geist_600SemiBold", color: t.textPrimary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600" },
-	optionList: { maxHeight: 340, borderRadius: 16, backgroundColor: t.bgElevated, overflow: "hidden" },
-	optionRow: { minHeight: 54, paddingHorizontal: space.lg, paddingVertical: space.md, flexDirection: "row", alignItems: "center", gap: space.md },
-	optionBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.borderSubtle },
-	optionSectionBreak: { marginTop: space.xs, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.borderDefault },
-	optionSelected: { backgroundColor: t.accentTint },
-	optionLabel: { fontFamily: "Geist_400Regular", flex: 1, color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
-	optionLabelSelected: { fontFamily: "Geist_600SemiBold", color: t.accent, fontWeight: "600" },
+function ProjectGlyph({ project }: { project?: SpawnComposerOption }) {
+	const t = useTheme();
+	const source = materialDrawable(project?.icon === "message-square-plus" ? "add_comment" : project?.icon === "folder-plus" ? "create_new_folder" : "folder");
+	return <Icon source={source} size={iconSize.lg} tint={t.textSecondary} />;
+}
+
+const makeStyles = (_t: Theme) => StyleSheet.create({
+	stack: { gap: space.xs },
 });

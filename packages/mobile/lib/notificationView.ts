@@ -81,10 +81,37 @@ export function notificationVisual(t: Theme, type: string): NotificationVisual {
 			return { icon: "git-pull-request-arrow", color: t.green, label: "Review completed" };
 		case "review_changes_requested":
 			return { icon: "message-square-dot", color: t.amber, label: "Review changes requested" };
+		case "turn_finished":
+			return { icon: "bell", color: t.green, label: "Replied" };
+		// An orchestrator speaking for itself: a question it needs answered, or a
+		// routine's result it passes on.
+		case "orchestrator_message":
+			return { icon: "message-square-dot", color: t.blue, label: "Orchestrator" };
+		// Orchestrator Cloud's types, which share this list.
+		case "agent_failed":
+			return { icon: "bell", color: t.red, label: "Agent failed" };
+		case "agent_completed":
+			return { icon: "bell", color: t.green, label: "Completed" };
+		case "pr_opened":
+			return { icon: "git-pull-request-arrow", color: t.blue, label: "PR opened" };
+		case "review_feedback":
+			return { icon: "message-square-dot", color: t.amber, label: "Review feedback" };
+		case "merge_requested":
+			return { icon: "git-pull-request-arrow", color: t.amber, label: "Merge requested" };
+		case "merge_request_merged":
+			return { icon: "git-merge", color: t.purple, label: "Merged" };
+		case "merge_request_rejected":
+			return { icon: "git-pull-request-closed", color: t.red, label: "Merge rejected" };
 		default:
 			return { icon: "bell", color: t.textTertiary, label: type || "Notification" };
 	}
 }
+
+/**
+ * Types whose session is the place to answer them. An orchestrator message's
+ * session is the orchestrator itself, so a tap opens its chat.
+ */
+const OPENS_SESSION: ReadonlySet<string> = new Set(["needs_input", "turn_finished", "orchestrator_message"]);
 
 /**
  * Where tapping a notification should land. Mirrors the routing PushManager
@@ -102,7 +129,7 @@ export function notificationTarget(n: { type: string; sessionId?: string; hostId
 	if ((n.type === "review_completed" || n.type === "review_changes_requested") && sessionId && n.prUrl) {
 		return `/review/${encodeURIComponent(sessionId)}?prUrl=${encodeURIComponent(n.prUrl)}&hostId=${hostId}`;
 	}
-	return n.type === "needs_input" && sessionId ? `/session/${encodeURIComponent(sessionId)}?hostId=${hostId}` : `/prs?hostId=${hostId}`;
+	return OPENS_SESSION.has(n.type) && sessionId ? `/session/${encodeURIComponent(sessionId)}?hostId=${hostId}` : `/prs?hostId=${hostId}`;
 }
 
 /** Compact "3m" / "4h" / "2d" stamp. Returns "" for an unparseable timestamp. */
@@ -144,7 +171,7 @@ export type NotificationAction =
 
 export function notificationAction(
 	n: { type: string; sessionId?: string; prUrl?: string },
-	state: { terminated: boolean; sessionsReady: boolean },
+	state: { terminated: boolean; sessionsReady: boolean; restorable?: boolean },
 ): NotificationAction {
 	const sessionId = n.sessionId?.trim();
 	if (n.type === "review_completed" || n.type === "review_changes_requested") {
@@ -157,7 +184,8 @@ export function notificationAction(
 	// The board has not loaded yet, so whether it is terminated is unknown.
 	// Guessing "open" would land on a screen that cannot resolve the session.
 	if (!state.sessionsReady) return { kind: "none" };
-	const offerRestore = state.terminated && n.type === "needs_input";
+	// One the daemon cannot restore (no workspace was ever recorded) just opens.
+	const offerRestore = state.terminated && state.restorable !== false && n.type === "needs_input";
 	if (offerRestore) return { kind: "restore", sessionId };
 	return { kind: "open", sessionId };
 }

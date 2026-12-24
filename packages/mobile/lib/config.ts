@@ -1,7 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
 import { normalizeServerHost, type EndpointKind } from "./endpoints";
-import { useCallback, useEffect, useState } from "react";
 
 // The user points the app at their AO daemon (over Tailscale/LAN). We store the
 // host + API port; HTTP and WS URLs are derived from them. The Go daemon serves
@@ -129,30 +128,19 @@ export function muxUrl(cfg: ServerConfig): string {
  * project list would be a bug in whichever disagreed.
  */
 export function machineIdentity(cfg: ServerConfig): string {
-	if (cfg.hostId) return `host.${cfg.hostId}`;
+	if (cfg.hostId) return hostMachineIdentity(cfg.hostId);
 	return `${cfg.secure ? "https" : "http"}.${cfg.host}.${cfg.httpPort}`;
+}
+
+/**
+ * The same identity for a paired machine named only by its host id, for when
+ * there is no verified config for it: in the background, or while its
+ * endpoints are being raced.
+ */
+export function hostMachineIdentity(hostId: string): string {
+	return `host.${hostId}`;
 }
 
 export function isConfigured(cfg: ServerConfig): boolean {
 	return normalizeServerHost(cfg.host).length > 0;
-}
-
-// Small reactive hook so screens re-render when the config changes.
-export function useServerConfig() {
-	const [config, setConfig] = useState<ServerConfig | null>(null);
-
-	const reload = useCallback(async () => {
-		setConfig(await loadConfig());
-	}, []);
-
-	useEffect(() => {
-		reload();
-	}, [reload]);
-
-	const update = useCallback(async (cfg: ServerConfig) => {
-		await saveConfig(cfg);
-		setConfig(cfg);
-	}, []);
-
-	return { config, update, reload };
 }

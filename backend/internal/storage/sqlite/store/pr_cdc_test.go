@@ -53,6 +53,34 @@ func TestPRChecksCDC_EmitsOnInsertAndStatusUpdate(t *testing.T) {
 	}
 }
 
+func TestPRChecksSameNameKeepsActionableLinkUntilAllPass(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	rec, err := s.CreateSession(ctx, sampleRecord("mer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := domain.PullRequest{URL: "https://example/pr/2", SessionID: rec.ID, Number: 2, HeadSHA: "head", CI: domain.CIFailing, UpdatedAt: time.Now()}
+	failed := domain.PullRequestCheck{Name: "lint", CommitHash: "head", Status: domain.PRCheckCancelled, URL: "https://example/check/cancelled", CreatedAt: pr.UpdatedAt}
+	passed := domain.PullRequestCheck{Name: "lint", CommitHash: "head", Status: domain.PRCheckPassed, URL: "https://example/check/passed", CreatedAt: pr.UpdatedAt}
+	if err := s.WritePR(ctx, pr, []domain.PullRequestCheck{failed, passed}, nil); err != nil {
+		t.Fatal(err)
+	}
+	checks, err := s.ListChecks(ctx, pr.URL)
+	if err != nil || len(checks) != 1 || checks[0].Status != domain.PRCheckCancelled || checks[0].URL != failed.URL {
+		t.Fatalf("same-name checks = %+v, err %v; want current cancelled link", checks, err)
+	}
+	pr.CI = domain.CIPassing
+	if err := s.WritePR(ctx, pr, []domain.PullRequestCheck{passed}, nil); err != nil {
+		t.Fatal(err)
+	}
+	checks, err = s.ListChecks(ctx, pr.URL)
+	if err != nil || len(checks) != 1 || checks[0].Status != domain.PRCheckPassed || checks[0].URL != passed.URL {
+		t.Fatalf("replacement checks = %+v, err %v; want passed link", checks, err)
+	}
+}
+
 func TestPRReviewThreadsCDC_EmitsOnInsertAndResolvedTransition(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -223,18 +251,18 @@ func TestReviewRunCDC_EmitsOnInsertAndLifecycleUpdates(t *testing.T) {
 	}
 
 	insertRun("run-complete", "sha-1", domain.ReviewTriggerAuto)
-	if ok, err := s.UpdateReviewRunResult(ctx, "run-complete", domain.ReviewRunComplete, domain.VerdictApproved, "done", "gh-review-1", true); err != nil || !ok {
+	if ok, err := finishReviewRun(ctx, s, "run-complete", domain.ReviewRunCompleted, domain.VerdictApproved, "done", "gh-review-1", true); err != nil || !ok {
 		t.Fatalf("complete update ok=%v err=%v", ok, err)
 	}
 
 	insertRun("run-failed", "sha-2", domain.ReviewTriggerManual)
-	if n, err := s.SupersedeStaleRunningReviewRuns(ctx, rec.ID, review.PRURL, "sha-new", "stale"); err != nil || n != 1 {
-		t.Fatalf("supersede stale runs n=%d err=%v", n, err)
+	if ids, err := s.TransitionReviewRunsForOlderSHA(ctx, rec.ID, review.PRURL, "sha-new", domain.ActiveReviewRunStatuses, domain.ReviewRunSuperseded, domain.ReviewRunPatch{}); err != nil || len(ids) != 1 {
+		t.Fatalf("supersede stale runs ids=%v err=%v", ids, err)
 	}
 
 	insertRun("run-cancelled", "sha-3", domain.ReviewTriggerManual)
-	if n, err := s.CancelRunningReviewRunsBySession(ctx, rec.ID, "cancelled"); err != nil || n != 1 {
-		t.Fatalf("cancel runs n=%d err=%v", n, err)
+	if ids, err := s.TransitionReviewRunsBySession(ctx, rec.ID, nil, domain.ActiveReviewRunStatuses, domain.ReviewRunCancelled, domain.ReviewRunPatch{CancelledBy: domain.ReviewCancelledByUser}); err != nil || len(ids) != 1 {
+		t.Fatalf("cancel runs ids=%v err=%v", ids, err)
 	}
 
 	rows, err := s.EventsAfter(ctx, 0, 100)
@@ -267,8 +295,112 @@ func TestReviewRunCDC_EmitsOnInsertAndLifecycleUpdates(t *testing.T) {
 	if err := json.Unmarshal(updated[0].Payload, &updatedPayload); err != nil {
 		t.Fatalf("updated payload JSON: %v", err)
 	}
-	if updatedPayload["id"] != "run-complete" || updatedPayload["status"] != "complete" || updatedPayload["githubReviewId"] != "gh-review-1" {
+	if updatedPayload["id"] != "run-complete" || updatedPayload["status"] != "completed" || updatedPayload["githubReviewId"] != "gh-review-1" {
 		t.Fatalf("updated payload = %#v", updatedPayload)
+	}
+}
+
+func TestReviewerSurfaceAndConfigCDC(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	rec, err := s.CreateSession(ctx, sampleRecord("mer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+
+	cursor, err := s.LatestSeq(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextPayloads := func() []map[string]any {
+		t.Helper()
+		events, err := s.EventsAfter(ctx, cursor, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []map[string]any
+		for _, ev := range events {
+			cursor = ev.Seq
+			if ev.Type != cdc.EventSessionUpdated || ev.SessionID != string(rec.ID) {
+				continue
+			}
+			var payload map[string]any
+			if err := json.Unmarshal(ev.Payload, &payload); err != nil {
+				t.Fatalf("unmarshal payload: %v", err)
+			}
+			out = append(out, payload)
+		}
+		return out
+	}
+
+	if ok, err := s.SetSessionReviewerConfig(ctx, rec.ID, domain.ReviewerCodex, domain.AgentConfig{Model: "gpt-5"}, now); err != nil || !ok {
+		t.Fatalf("SetSessionReviewerConfig: ok=%v err=%v", ok, err)
+	}
+	got := nextPayloads()
+	if len(got) != 1 || got[0]["reviewerConfigChanged"] != true || got[0]["reviewerHarness"] != string(domain.ReviewerCodex) {
+		t.Fatalf("reviewer config change events = %#v, want 1 reviewerConfigChanged event", got)
+	}
+	if ok, err := s.SetSessionReviewerConfig(ctx, rec.ID, domain.ReviewerCodex, domain.AgentConfig{Model: "gpt-5"}, now.Add(time.Second)); err != nil || !ok {
+		t.Fatalf("SetSessionReviewerConfig no-op: ok=%v err=%v", ok, err)
+	}
+	if got := nextPayloads(); len(got) != 0 {
+		t.Fatalf("unchanged reviewer config emitted %#v, want none", got)
+	}
+	if ok, err := s.SetSessionAutoReview(ctx, rec.ID, true, now.Add(2*time.Second)); err != nil || !ok {
+		t.Fatalf("SetSessionAutoReview: ok=%v err=%v", ok, err)
+	}
+	got = nextPayloads()
+	if len(got) != 1 || got[0]["reviewerConfigChanged"] != true || got[0]["autoReviewEnabled"] != true {
+		t.Fatalf("auto-review toggle events = %#v, want 1 reviewerConfigChanged event", got)
+	}
+
+	review := domain.Review{
+		ID:                    "rev-surface-1",
+		SessionID:             rec.ID,
+		ProjectID:             rec.ProjectID,
+		Harness:               domain.ReviewerCodex,
+		PRURL:                 "https://example/pr/1",
+		ReviewerHandleID:      "codex-pane",
+		ReviewerActivityState: domain.ActivityIdle,
+		InterfaceMode:         domain.ReviewerInterfaceTUI,
+		CreatedAt:             now,
+		UpdatedAt:             now,
+	}
+	if err := s.UpsertReview(ctx, review); err != nil {
+		t.Fatal(err)
+	}
+	got = nextPayloads()
+	if len(got) != 1 || got[0]["reviewSurface"] != true || got[0]["reviewId"] != review.ID || got[0]["reviewerHandleId"] != "codex-pane" {
+		t.Fatalf("review insert events = %#v, want 1 reviewSurface event", got)
+	}
+	if err := s.ClearReviewerHandleByHarness(ctx, rec.ID, domain.ReviewerCodex); err != nil {
+		t.Fatal(err)
+	}
+	got = nextPayloads()
+	if len(got) != 1 || got[0]["reviewSurface"] != true || got[0]["reviewerHandleId"] != "" {
+		t.Fatalf("clear handle events = %#v, want 1 reviewSurface event with empty handle", got)
+	}
+	if err := s.ClearReviewerHandleByHarness(ctx, rec.ID, domain.ReviewerCodex); err != nil {
+		t.Fatal(err)
+	}
+	if got := nextPayloads(); len(got) != 0 {
+		t.Fatalf("redundant clear handle emitted %#v, want none", got)
+	}
+	if ok, err := s.UpdateReviewActivity(ctx, review.ID, domain.ActivityExited, "", ""); err != nil || !ok {
+		t.Fatalf("UpdateReviewActivity: ok=%v err=%v", ok, err)
+	}
+	got = nextPayloads()
+	if len(got) != 1 || got[0]["reviewSurface"] != true || got[0]["reviewerActivityState"] != string(domain.ActivityExited) {
+		t.Fatalf("review activity events = %#v, want 1 reviewSurface event with exited activity", got)
+	}
+	if err := s.ArchiveReviewsBySession(ctx, rec.ID, now.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	got = nextPayloads()
+	if len(got) != 1 || got[0]["reviewSurface"] != true || got[0]["isArchived"] != true {
+		t.Fatalf("archive review events = %#v, want 1 reviewSurface event with isArchived=true", got)
 	}
 }
 
@@ -434,6 +566,60 @@ func TestClaimPRSnapshotsDisabledSessionAutoInjectCI(t *testing.T) {
 	}
 	if got.AutoInjectCI {
 		t.Fatal("claimed PR did not snapshot the session's disabled CI injection policy")
+	}
+}
+
+// A session reviewing someone else's PR turns CI fixing off before claiming it.
+// When the PR row already exists from an earlier, finished owner whose switch
+// was on, the claim must apply the new owner's switch, not keep the old one.
+func TestClaimPRTakeoverAppliesNewOwnerAutoInjectCI(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	firstRecord := sampleRecord("mer")
+	firstRecord.AutoInjectCI = true
+	first, err := s.CreateSession(ctx, firstRecord)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewerRecord := sampleRecord("mer")
+	reviewerRecord.AutoInjectCI = false
+	reviewer, err := s.CreateSession(ctx, reviewerRecord)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := domain.PullRequest{
+		URL:       "https://github.com/acme/repo/pull/125",
+		SessionID: first.ID,
+		Number:    125,
+		CI:        domain.CIFailing,
+		UpdatedAt: time.Now().UTC(),
+	}
+	if _, err := s.ClaimPR(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := s.GetPR(ctx, pr.URL); !got.AutoInjectCI {
+		t.Fatal("first claim did not snapshot the enabled CI injection policy")
+	}
+	first.IsTerminated = true
+	first.UpdatedAt = time.Now().UTC().Truncate(time.Second)
+	if err := s.UpdateSession(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+
+	pr.SessionID = reviewer.ID
+	if _, err := s.ClaimPR(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve, false); err != nil {
+		t.Fatalf("claim from terminated owner: %v", err)
+	}
+	got, ok, err := s.GetPR(ctx, pr.URL)
+	if err != nil || !ok {
+		t.Fatalf("get claimed PR: ok=%v err=%v", ok, err)
+	}
+	if got.SessionID != reviewer.ID {
+		t.Fatalf("owner = %s, want %s", got.SessionID, reviewer.ID)
+	}
+	if got.AutoInjectCI {
+		t.Fatal("claimed PR kept the previous owner's enabled CI injection policy")
 	}
 }
 

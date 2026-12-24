@@ -325,7 +325,7 @@ describe("modelCatalogAuthIssue", () => {
 
 	it("leaves other warnings alone", () => {
 		expect(modelCatalogAuthIssue({ warning: "codex model discovery returned no models" })).toBeUndefined();
-		expect(modelCatalogAuthIssue({ warning: "Models loaded, but AO could not update the model cache." })).toBeUndefined();
+		expect(modelCatalogAuthIssue({ warning: "Models loaded, but Orchestrator could not update the model cache." })).toBeUndefined();
 		expect(modelCatalogAuthIssue(undefined)).toBeUndefined();
 	});
 });
@@ -343,6 +343,9 @@ describe("invalidateAgentModelCatalogs", () => {
 			settingsRevalidation: ["agent-model-revalidation", "local", "claude-code", "", "t1"],
 			remoteRevalidation: ["agent-model-revalidation", "box-a", "claude-code", "", "t1"],
 			otherRevalidation: ["agent-model-revalidation", "", "codex", "", "t1"],
+			localEfforts: ["agent-model-efforts", "claude-code", "", "model-a"],
+			remoteEfforts: ["agent-model-efforts", "box-a", "claude-code", "", "model-a"],
+			otherEfforts: ["agent-model-efforts", "codex", "", "model-a"],
 		} as const;
 		for (const key of Object.values(keys)) client.setQueryData(key, { models: [] });
 		const invalidated = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated === true;
@@ -352,14 +355,14 @@ describe("invalidateAgentModelCatalogs", () => {
 	it("drops one agent's local catalogs and revalidations only", async () => {
 		const { client, keys, invalidated } = seeded();
 		await invalidateAgentModelCatalogs(client, "claude-code");
-		expect([keys.local, keys.localProject, keys.pickerRevalidation, keys.composerRevalidation, keys.settingsRevalidation].every(invalidated)).toBe(true);
-		expect([keys.otherAgent, keys.remote, keys.remoteRevalidation, keys.otherRevalidation].some(invalidated)).toBe(false);
+		expect([keys.local, keys.localProject, keys.pickerRevalidation, keys.composerRevalidation, keys.settingsRevalidation, keys.localEfforts].every(invalidated)).toBe(true);
+		expect([keys.otherAgent, keys.remote, keys.remoteRevalidation, keys.otherRevalidation, keys.remoteEfforts, keys.otherEfforts].some(invalidated)).toBe(false);
 	});
 
 	it("scopes a remote host's invalidation to that host", async () => {
 		const { client, keys, invalidated } = seeded();
 		await invalidateAgentModelCatalogs(client, "claude-code", "box-a");
-		expect(invalidated(keys.remote) && invalidated(keys.remoteRevalidation)).toBe(true);
-		expect([keys.local, keys.composerRevalidation, keys.otherRevalidation].some(invalidated)).toBe(false);
+		expect(invalidated(keys.remote) && invalidated(keys.remoteRevalidation) && invalidated(keys.remoteEfforts)).toBe(true);
+		expect([keys.local, keys.composerRevalidation, keys.otherRevalidation, keys.localEfforts, keys.otherEfforts].some(invalidated)).toBe(false);
 	});
 });
