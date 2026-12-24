@@ -1753,6 +1753,7 @@ async function createWindowInternal(): Promise<void> {
 		openInUserBrowser: (url) => userBrowser.open(url),
 		describeUserBrowser: () => userBrowser.describe(),
 		openSessionLink: (url) => void handleCloudDeepLinkAndFocus(url),
+		artifactViewerOrigins: SHARED_ARTIFACT_VIEWER_ORIGINS,
 		prepareBrowserPartition: (partition) =>
 			applyBrowserIdentity(session.fromPartition(partition), {
 				chromeVersion: process.versions.chrome,

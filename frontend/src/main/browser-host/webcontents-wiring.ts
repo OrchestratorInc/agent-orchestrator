@@ -1,4 +1,5 @@
 import type { WebContents } from "electron";
+import { parseSharedArtifactLink } from "../../../../packages/shared/artifacts/shared-artifact-link";
 import { isProjectDeepLink, isSessionDeepLink } from "../../shared/deep-links";
 import {
   type BrowserEntry,
@@ -105,6 +106,7 @@ export function hardenWebContents(
   entry: BrowserEntry,
   isCurrent: () => boolean,
   openSessionLink: (url: string) => void,
+  openArtifactLink: (url: string) => void,
   popupWebPreferences: Electron.WebPreferences,
   createPopup: (
     windowOptions: BrowserPopupOptions,
@@ -131,6 +133,10 @@ export function hardenWebContents(
       if (!isCurrent()) return;
       if (isSessionDeepLink(url) || isProjectDeepLink(url)) {
         openSessionLink(url);
+        return;
+      }
+      if (parseSharedArtifactLink(url, options.artifactViewerOrigins)) {
+        openArtifactLink(url);
         return;
       }
       entry.state = { ...entry.state, error: "Unsupported browser URL" };

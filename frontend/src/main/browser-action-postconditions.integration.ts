@@ -19,6 +19,7 @@ function requiredEnvironmentVariable(name: string): string {
 const fixturePath = requiredEnvironmentVariable("AO_BROWSER_POSTCONDITION_FIXTURE");
 const userDataPath = requiredEnvironmentVariable("AO_BROWSER_POSTCONDITION_USER_DATA");
 app.setPath("userData", userDataPath);
+const artifactAppLink = "ao-app://shared-artifact?url=https%3A%2F%2Forchestrator.inc%2Fartifact%2Fabc123";
 
 // Exercise the extension's actual input loop against Chromium, rather than a
 // fake that cannot observe click default actions such as form submission.
@@ -165,6 +166,13 @@ async function run(): Promise<void> {
 			response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
 			response.end(`<!doctype html><title>Native popup child</title><h1>Child report</h1>
 				<button onclick="this.textContent='Child changed'">Change child</button>`);
+			return;
+		}
+		if (request.url === "/artifact-link") {
+			response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+			response.end(`<!doctype html><title>Artifact link</title><style>html,body{margin:0}a{display:block;height:100vh}</style>
+				<a id="open" href="${artifactAppLink}">Open on orchestrator</a>
+				<script>window.blurs = 0; addEventListener("blur", () => window.blurs++);</script>`);
 			return;
 		}
 		if (request.url === "/drag-regions") {
@@ -558,6 +566,57 @@ async function run(): Promise<void> {
 		process.stdout.write("browser popup handle, cross-origin messaging, shared browser profile and self-close integration passed\n");
 
 		host.destroyAll();
+		const opened: string[] = [];
+		const linkHost = createBrowserViewHost({
+			...hostOptions,
+			shellWebContents: { ...(shellWebContents as object), focus: () => window.webContents.focus() } as never,
+			openSessionLink: (url) => opened.push(url),
+		});
+		try {
+			await linkHost.execute("artifact-link", "open", { url: `http://127.0.0.1:${address.port}/artifact-link` });
+			const { viewId } = await ipcHandlers.get("browser:ensure")!({ sender: shellWebContents }, "artifact-link") as { viewId: string };
+			ipcEvents.get("browser:setBounds")!({ sender: shellWebContents }, {
+				viewId, revision: 1, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true,
+			});
+			const contents = activeWebContents();
+			window.show();
+			window.focus();
+			await waitForFirstFrame(contents);
+			const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+			const openedCount = async (count: number) => {
+				const limit = Date.now() + 5_000;
+				while (opened.length < count && Date.now() < limit) await settle(25);
+				await settle(100);
+				assert.deepEqual(opened, Array(count).fill(artifactAppLink));
+			};
+			const followFromScript = () => contents.executeJavaScript(`setTimeout(() => { location.href = ${JSON.stringify(artifactAppLink)}; }, 0); 0`);
+
+			await followFromScript();
+			await settle(300);
+			await openedCount(0);
+
+			contents.focus();
+			await settle(200);
+			const focused = await contents.executeJavaScript("document.hasFocus()") as boolean;
+			for (const type of ["mouseDown", "mouseUp"] as const) contents.sendInputEvent({ type, x: 100, y: 100, button: "left", clickCount: 1 });
+			await openedCount(1);
+			if (focused) assert.ok(await contents.executeJavaScript("window.blurs") > 0, "the page must lose focus, or it offers a download");
+
+			await settle(1_100);
+			await followFromScript();
+			await settle(300);
+			await openedCount(1);
+
+			contents.focus();
+			await contents.executeJavaScript("document.getElementById('open').focus()");
+			contents.sendInputEvent({ type: "keyDown", keyCode: "Enter" });
+			contents.sendInputEvent({ type: "char", keyCode: "\r" });
+			contents.sendInputEvent({ type: "keyUp", keyCode: "Enter" });
+			await openedCount(2);
+			process.stdout.write(`browser shared artifact link integration passed (page focus checked: ${focused})\n`);
+		} finally {
+			linkHost.destroyAll();
+		}
 		const nativeRuntimeDataDir = path.join(userDataPath, "native-runtime");
 		nativeRuntime = new AgentBrowserRuntime({
 			binaryPath: path.resolve("agent-browser", process.platform === "win32" ? "agent-browser.exe" : "agent-browser"),
