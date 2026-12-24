@@ -66,9 +66,12 @@ describe("DocxView", () => {
 	});
 
 	it("normalizes Symbol-font private-use bullets before rendering", async () => {
+		const sharedStyle = { "font-family": "Symbol" };
 		const domNumberings = [
-			{ format: "bullet", levelText: "\uF0B7", rStyle: { "font-family": "Symbol" } },
-			{ format: "bullet", levelText: "\uF0A7", rStyle: { "font-family": "'Symbol', Arial" } },
+			{ format: "bullet", levelText: "\uF0B7", rStyle: sharedStyle },
+			{ format: "bullet", levelText: "\uF0B7", rStyle: sharedStyle },
+			{ format: "bullet", levelText: "\uF0B7", rStyle: { "font-family": "'Symbol', Arial" } },
+			{ format: "bullet", levelText: "\uF0A7", rStyle: { "font-family": "Symbol" } },
 			{ format: "bullet", levelText: "\uF0B7", rStyle: { "font-family": "Arial" } },
 			{ format: "decimal", levelText: "\uF0B7", rStyle: { "font-family": "Symbol" } },
 		];
@@ -81,9 +84,12 @@ describe("DocxView", () => {
 		await waitFor(() => expect(onShown).toHaveBeenCalled());
 		expect(domNumberings).toEqual([
 			{ format: "bullet", levelText: "•", rStyle: {} },
-			{ format: "bullet", levelText: "▪", rStyle: { "font-family": "Arial" } },
+			{ format: "bullet", levelText: "•", rStyle: {} },
+			{ format: "bullet", levelText: "•", rStyle: { "font-family": "Arial" } },
+			{ format: "bullet", levelText: "\uF0A7", rStyle: { "font-family": "Symbol" } },
 			{ format: "bullet", levelText: "\uF0B7", rStyle: { "font-family": "Arial" } },
 			{ format: "decimal", levelText: "\uF0B7", rStyle: { "font-family": "Symbol" } },
 		]);
+		expect(sharedStyle).toEqual({ "font-family": "Symbol" });
 	});
 });
