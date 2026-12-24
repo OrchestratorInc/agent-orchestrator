@@ -271,6 +271,7 @@ import { createAwakeTrayMonitor } from "./main/awake-tray";
 import { createBrowserDownloadManager } from "./main/browser-download-manager";
 import { registerAgentLoginIpc } from "./main/agent-login-ipc";
 import { registerChatImageIpc } from "./main/chat-image-ipc";
+import { registerClipboardFileIpc } from "./main/clipboard-file-ipc";
 import { createArtifactSnapshotStore, registerArtifactSnapshotIpc, registerArtifactSnapshotProtocol } from "./main/artifact-snapshots";
 import { ARTIFACT_SNAPSHOT_SCHEME } from "./shared/artifact-snapshot";
 import { createLocalFileService, registerLocalFileProtocol } from "./main/local-file";
@@ -4832,6 +4833,12 @@ registerChatImageIpc({
 	dialog,
 	downloadsDirectory: () => app.getPath("downloads"),
 	appName: app.getName(),
+});
+registerClipboardFileIpc({
+	ipcMain,
+	folder: path.join(desktopDataDir, "copied-files"),
+	platform: process.platform,
+	writeClipboard: (formats) => clipboard.write([new ClipboardItem(formats)]),
 });
 const artifactSnapshotRenderer = createArtifactSnapshotRenderer({
 	BrowserWindow,

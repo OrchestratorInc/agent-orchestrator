@@ -402,6 +402,25 @@ describe("SessionArtifactsView for a cloud session", () => {
 		save.mockRestore();
 	});
 
+	it("downloads and copies a local GIF's original bytes from the card menu", async () => {
+		const gif = new Uint8Array([71, 73, 70, 56, 57, 97]);
+		const fetchFile = vi.fn().mockImplementation(async () => new Response(gif));
+		vi.stubGlobal("fetch", fetchFile);
+		const save = vi.spyOn(aoBridge.chatImage, "save").mockResolvedValue(true);
+		const writeFile = vi.spyOn(aoBridge.clipboard, "writeFile").mockResolvedValue(undefined);
+		renderView(<SessionArtifactsView session={session([{ kind: "file", name: "demo.gif", path: "media/demo.gif", rawUrl: "http://127.0.0.1:3002/demo.gif?raw=true", size: 6, updatedAt: "2026-09-24T00:00:00Z" }])} />);
+
+		for (const [action, spy] of [["Download", save], ["Copy file", writeFile]] as const) {
+			await userEvent.click(screen.getByRole("button", { name: "More actions: demo.gif" }));
+			await userEvent.click(screen.getByRole("menuitem", { name: action }));
+			await vi.waitFor(() => expect(spy).toHaveBeenCalledWith({ name: "demo.gif", bytes: gif }));
+		}
+		expect(fetchFile).toHaveBeenCalledWith("http://127.0.0.1:3002/demo.gif?raw=true");
+		vi.unstubAllGlobals();
+		save.mockRestore();
+		writeFile.mockRestore();
+	});
+
 	it("opens a cloud session's artifacts in a folder, with no terminal action", async () => {
 		renderView(<SessionArtifactsView session={cloudSession()} />);
 		expect(screen.getAllByRole("button", { name: /^Open in / })).toHaveLength(1);
@@ -1060,13 +1079,12 @@ describe("SessionArtifactsView", () => {
 		await vi.waitFor(() => expect(screen.getByTestId("artifact-view")).toHaveAttribute("data-editing", "true"));
 	});
 
-	it("limits the card menu to showing the file in the file manager", async () => {
+	it("limits the card menu to showing and downloading the file", async () => {
 		const openArtifacts = vi.spyOn(aoBridge.editorHandoff, "openArtifacts");
 		renderView(<SessionArtifactsView session={session()} />);
 		await userEvent.click(screen.getByRole("button", { name: "More actions: notes.md" }));
 		const items = screen.getAllByRole("menuitem");
-		expect(items).toHaveLength(1);
-		expect(items[0]).toHaveTextContent(/^Show in /);
+		expect(items.map((item) => item.textContent)).toEqual([expect.stringMatching(/^Show in /), "Download"]);
 		await userEvent.click(items[0]);
 		expect(openArtifacts).toHaveBeenCalledWith({ sessionId: "sess-1", targetId: "file-manager", path: "notes.md" });
 		openArtifacts.mockRestore();
@@ -1474,7 +1492,7 @@ describe("SessionArtifactsView", () => {
 		expect(screen.getAllByText("plan.md")).toHaveLength(1);
 		await userEvent.click(screen.getByRole("button", { name: "plan.md" }));
 		const items = screen.getAllByRole("menuitem").map((item) => item.textContent);
-		expect(items).toEqual(["Version history", "Add to GitHub issue", expect.stringMatching(/^Show in /), expect.stringMatching(/^Show in /), "Copy as Markdown", "Delete artifact"]);
+		expect(items).toEqual(["Version history", "Add to GitHub issue", expect.stringMatching(/^Show in /), expect.stringMatching(/^Show in /), "Copy as Markdown", "Download", "Delete artifact"]);
 		await userEvent.click(screen.getByRole("menuitem", { name: /^Show in (?!Terminal)/ }));
 		await userEvent.click(screen.getByRole("button", { name: "plan.md" }));
 		await userEvent.click(screen.getByRole("menuitem", { name: "Show in Terminal" }));
@@ -1548,11 +1566,11 @@ describe("SessionArtifactsView", () => {
 	});
 
 	it.each([
-		{ location: "local", hostId: undefined, cloud: false, path: "chart.png", separators: 1, actions: [expect.stringMatching(/^Show in /), expect.stringMatching(/^Show in /), "Open in browser", "Delete artifact"] },
-		{ location: "remote", hostId: "remote-1", cloud: false, path: "chart.png", separators: 0, actions: ["Delete artifact"] },
-		{ location: "cloud", hostId: undefined, cloud: true, path: "chart.png", separators: 2, actions: [expect.stringMatching(/^Show in /), "Open in browser", "Download", "Delete artifact"] },
-		{ location: "local", hostId: undefined, cloud: false, path: "notes.md", separators: 3, actions: ["Add to GitHub issue", expect.stringMatching(/^Show in /), expect.stringMatching(/^Show in /), "Copy as Markdown", "Delete artifact"] },
-		{ location: "remote", hostId: "remote-1", cloud: false, path: "notes.md", separators: 2, actions: ["Add to GitHub issue", "Copy as Markdown", "Delete artifact"] },
+		{ location: "local", hostId: undefined, cloud: false, path: "chart.png", separators: 2, actions: [expect.stringMatching(/^Show in /), expect.stringMatching(/^Show in /), "Open in browser", "Copy file", "Download", "Delete artifact"] },
+		{ location: "remote", hostId: "remote-1", cloud: false, path: "chart.png", separators: 1, actions: ["Copy file", "Download", "Delete artifact"] },
+		{ location: "cloud", hostId: undefined, cloud: true, path: "chart.png", separators: 2, actions: [expect.stringMatching(/^Show in /), "Open in browser", "Copy file", "Download", "Delete artifact"] },
+		{ location: "local", hostId: undefined, cloud: false, path: "notes.md", separators: 3, actions: ["Add to GitHub issue", expect.stringMatching(/^Show in /), expect.stringMatching(/^Show in /), "Copy as Markdown", "Download", "Delete artifact"] },
+		{ location: "remote", hostId: "remote-1", cloud: false, path: "notes.md", separators: 2, actions: ["Add to GitHub issue", "Copy as Markdown", "Download", "Delete artifact"] },
 		{ location: "cloud", hostId: undefined, cloud: true, path: "notes.md", separators: 3, actions: ["Add to GitHub issue", expect.stringMatching(/^Show in /), "Copy as Markdown", "Download", "Delete artifact"] },
 	])("separates only populated action groups for $location $path", async ({ hostId, cloud, path, separators, actions }) => {
 		const artifact: SessionArtifact = { kind: "file", name: path, path, size: 2, updatedAt: "2026-09-24T00:00:00Z" };
@@ -1579,7 +1597,7 @@ describe("SessionArtifactsView", () => {
 		renderView(<SessionArtifactsView hostId="remote-1" request={{ key: 1, path: "data.json" }} session={session([other])} />);
 
 		await userEvent.click(screen.getByRole("button", { name: "data.json" }));
-		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Version history", "Copy contents", "Delete artifact"]);
+		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Version history", "Copy contents", "Download", "Delete artifact"]);
 		await userEvent.click(screen.getByRole("menuitem", { name: "Copy contents" }));
 
 		await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("contents of data.json"));

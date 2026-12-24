@@ -3317,6 +3317,7 @@
 	"artifacts.copyMarkdown": "Копировать как Markdown",
 	"artifacts.copyContents": "Копировать содержимое",
 	"artifacts.download": "Скачать",
+	"artifacts.copyFile": "Копировать файл",
 	"artifacts.media.saveVideo": "Сохранить видео",
 	"artifacts.media.saveVideoFailed": "Не удалось сохранить видео",
 	"artifacts.media.tryAgain": "Ссылка обновлена. Попробуйте ещё раз.",

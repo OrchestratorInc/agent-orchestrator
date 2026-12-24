@@ -3272,6 +3272,7 @@
 	"artifacts.copyMarkdown": "Markdown olarak kopyala",
 	"artifacts.copyContents": "İçeriği kopyala",
 	"artifacts.download": "İndir",
+	"artifacts.copyFile": "Dosyayı kopyala",
 	"artifacts.media.saveVideo": "Videoyu kaydet",
 	"artifacts.media.saveVideoFailed": "Video kaydedilemedi",
 	"artifacts.media.tryAgain": "Bağlantı yenilendi. Tekrar deneyin.",

@@ -2766,6 +2766,7 @@
 	"artifacts.copyMarkdown": "Als Markdown kopieren",
 	"artifacts.copyContents": "Inhalt kopieren",
 	"artifacts.download": "Herunterladen",
+	"artifacts.copyFile": "Datei kopieren",
 	"artifacts.media.saveVideo": "Video speichern",
 	"artifacts.media.saveVideoFailed": "Video konnte nicht gespeichert werden",
 	"artifacts.media.tryAgain": "Der Link wurde erneuert. Versuche es noch einmal.",

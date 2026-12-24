@@ -3363,6 +3363,7 @@
 	"artifacts.copyMarkdown": "Copy as Markdown",
 	"artifacts.copyContents": "Copy contents",
 	"artifacts.download": "Download",
+	"artifacts.copyFile": "Copy file",
 	"artifacts.media.saveVideo": "Save video",
 	"artifacts.media.saveVideoFailed": "Couldn’t save video",
 	"artifacts.media.tryAgain": "The link was renewed. Try again.",
