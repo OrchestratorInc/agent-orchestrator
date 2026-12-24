@@ -1079,7 +1079,7 @@ func (w *Workspace) isDirtyIgnoringSubmodules(ctx context.Context, path string) 
 // tree, index, and untracked changes, and its HEAD is compared to the gitlink
 // in its parent's index, so a commit made after the pre-check is not silently
 // deleted.
-func (w *Workspace) submodulesDirty(ctx context.Context, movedPath string, submodules []submoduleCheckout) (dirty, conclusive bool) {
+func (w *Workspace) submodulesDirty(ctx context.Context, movedPath string, submodules []submoduleCheckout) (reason string, dirty, conclusive bool) {
 	gitdirs := make(map[string]string, len(submodules))
 	for _, sm := range submodules {
 		gitdirs[sm.displayPath] = sm.gitdir
@@ -1088,36 +1088,36 @@ func (w *Workspace) submodulesDirty(ctx context.Context, movedPath string, submo
 		worktree := filepath.Join(movedPath, filepath.FromSlash(sm.displayPath))
 		out, err := w.run(ctx, w.binary, "--git-dir", sm.gitdir, "--work-tree", worktree, "status", "--porcelain", "--ignore-submodules=all")
 		if err != nil {
-			return false, false
+			return "", false, false
 		}
 		if strings.TrimSpace(string(out)) != "" {
-			return true, true
+			return fmt.Sprintf("submodule %q has uncommitted changes", sm.displayPath), true, true
 		}
 
 		// Pruning deletes .git/worktrees/<id>/modules/<name> along with the
 		// submodule's object store, local branches, reflogs, and stashes.
-		// Refuse when any local branch, HEAD, or reflog commit is not reachable
-		// from a remote, or when a stash exists. Avoid --all so tags fetched
+		// Check stashes before --reflog so a stash is reported as stashed
+		// changes rather than unpushed commits, and avoid --all so tags fetched
 		// from upstream whose branch was deleted do not look like unpushed work
 		// (a submodule pinned directly to an off-branch tag is still refused).
-		unpushed, err := w.run(ctx, w.binary, "--git-dir", sm.gitdir, "--work-tree", worktree, "rev-list", "--branches", "HEAD", "--reflog", "--not", "--remotes")
-		if err != nil {
-			return false, false
-		}
-		if strings.TrimSpace(string(unpushed)) != "" {
-			return true, true
-		}
 		stashes, err := w.run(ctx, w.binary, "--git-dir", sm.gitdir, "--work-tree", worktree, "for-each-ref", "refs/stash")
 		if err != nil {
-			return false, false
+			return "", false, false
 		}
 		if strings.TrimSpace(string(stashes)) != "" {
-			return true, true
+			return fmt.Sprintf("submodule %q has stashed changes", sm.displayPath), true, true
+		}
+		unpushed, err := w.run(ctx, w.binary, "--git-dir", sm.gitdir, "--work-tree", worktree, "rev-list", "--branches", "HEAD", "--reflog", "--not", "--remotes")
+		if err != nil {
+			return "", false, false
+		}
+		if strings.TrimSpace(string(unpushed)) != "" {
+			return fmt.Sprintf("submodule %q has unpushed commits", sm.displayPath), true, true
 		}
 
 		head, err := w.run(ctx, w.binary, "--git-dir", sm.gitdir, "--work-tree", worktree, "rev-parse", "HEAD")
 		if err != nil {
-			return false, false
+			return "", false, false
 		}
 
 		var indexed []byte
@@ -1126,30 +1126,30 @@ func (w *Workspace) submodulesDirty(ctx context.Context, movedPath string, submo
 		} else {
 			parentGitdir, ok := gitdirs[sm.parent]
 			if !ok {
-				return false, false
+				return "", false, false
 			}
 			parentWT := filepath.Join(movedPath, filepath.FromSlash(sm.parent))
 			indexed, err = w.run(ctx, w.binary, "--git-dir", parentGitdir, "--work-tree", parentWT, "ls-files", "--stage", "--", ":(literal)"+sm.path)
 		}
 		if err != nil {
-			return false, false
+			return "", false, false
 		}
 		lines := strings.Split(strings.TrimSpace(string(indexed)), "\n")
 		if len(lines) == 0 || lines[0] == "" {
-			return false, false
+			return "", false, false
 		}
 		entry := strings.Fields(lines[0])
 		if len(entry) < 3 {
-			return false, false
+			return "", false, false
 		}
 		if entry[2] != "0" || len(lines) > 1 {
-			return true, true
+			return fmt.Sprintf("submodule %q has unmerged changes", sm.displayPath), true, true
 		}
 		if strings.TrimSpace(string(head)) != entry[1] {
-			return true, true
+			return fmt.Sprintf("submodule %q HEAD differs from superproject index", sm.displayPath), true, true
 		}
 	}
-	return false, true
+	return "", false, true
 }
 
 func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (ports.WorkspaceReclaim, error) {

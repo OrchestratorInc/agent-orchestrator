@@ -130,20 +130,23 @@ func (w *Workspace) worktreeRegistration(ctx context.Context, repo, path string)
 // worktreeRegistration: an unreadable status is not a clean status. It takes a
 // path rather than the worktree's registered location because the fast path
 // asks about the directory after it has been moved aside.
-func (w *Workspace) worktreeDirty(ctx context.Context, path string, submodules []submoduleCheckout) (dirty, conclusive bool) {
+func (w *Workspace) worktreeDirty(ctx context.Context, path string, submodules []submoduleCheckout) (reason string, dirty, conclusive bool) {
 	if len(submodules) == 0 {
 		dirty, err := w.isDirtyWithSubmodules(ctx, path)
 		if err != nil {
-			return false, false
+			return "", false, false
 		}
-		return dirty, true
+		if dirty {
+			return "worktree has uncommitted changes", true, true
+		}
+		return "", false, true
 	}
 	dirty, err := w.isDirtyIgnoringSubmodules(ctx, path)
 	if err != nil {
-		return false, false
+		return "", false, false
 	}
 	if dirty {
-		return true, true
+		return "worktree has uncommitted changes", true, true
 	}
 	return w.submodulesDirty(ctx, path, submodules)
 }
@@ -189,14 +192,14 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 			w.undiscard(discarded, path)
 			return false, nil //nolint:nilerr // inconclusive submodule discovery falls back to git worktree remove
 		}
-		dirty, conclusive := w.worktreeDirty(ctx, discarded, submodules)
+		reason, dirty, conclusive := w.worktreeDirty(ctx, discarded, submodules)
 		if !conclusive {
 			w.undiscard(discarded, path)
 			return false, nil
 		}
 		if dirty {
 			w.undiscard(discarded, path)
-			return true, errors.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty)
+			return true, errors.Errorf("gitworktree: refusing to remove %q: %w (%s)", path, ports.ErrWorkspaceDirty, reason)
 		}
 	}
 	if _, err := w.run(ctx, w.binary, worktreePruneArgs(repo)...); err != nil {
