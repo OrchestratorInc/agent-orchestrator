@@ -46,7 +46,7 @@ import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
 import { SettingUpOrchestrator } from "../orchestrator/SettingUpOrchestrator";
 import { OrchestratorWorkingRow } from "./OrchestratorWorkingRow";
 import { ReplyBubble, ReplyBubbles } from "./ReplyBubbles";
-import { accountFailure, isBareOrchestratorTurn, isSettingUp, orchestratorEraMarker, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat } from "./orchestratorChat";
+import { accountFailure, isBareOrchestratorTurn, isSettingUp, orchestratorEraMarker, orchestratorEraSeams, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat } from "./orchestratorChat";
 import { RenderFrame } from "./RenderFrame";
 import { useCloudChat } from "./cloudRenderSource";
 import { notifyRenderViewport, readArtifactRef, readRenderRef } from "./renderFrameModel";
@@ -618,11 +618,8 @@ function Timeline({
 		return optimistic ? [...readable, optimistic] : readable;
 	}, [anchor, orchestrator.v2, orchestrator.hadOrchestrator, sentTurnId, snapshot]);
 	// What its chat held before it became an orchestrator keeps the look it had.
-	const beforeOrchestrator = useMemo(() => {
-		if (!orchestrator.face && !orchestrator.hadOrchestrator) return undefined;
-		const eras = orchestratorEras(items, Boolean(orchestrator.face));
-		return new Set(items.filter((_, index) => !eras[index]).map((item) => item.id));
-	}, [items, orchestrator.face, orchestrator.hadOrchestrator]);
+	const eras = useMemo(() => orchestrator.face || orchestrator.hadOrchestrator ? orchestratorEras(items, Boolean(orchestrator.face)) : undefined, [items, orchestrator.face, orchestrator.hadOrchestrator]);
+	const beforeOrchestrator = useMemo(() => eras && new Set(items.filter((_, index) => !eras[index]).map((item) => item.id)), [eras, items]);
 	// Each worker's newest report, read once per item list and kept as the same set
 	// until some worker reports again, so settled rows stay idle while a reply streams.
 	const latestKeys = useMemo(() => latestWorkerUpdateKeys(items), [items]);
@@ -630,7 +627,12 @@ function Timeline({
 	// Keyed on the signature, not the set: a new set with the same keys keeps the old one.
 	const latestUpdates = useMemo(() => latestKeys, [latestSignature]);
 	// Where older pages joined, so their rows go in above the ones being read.
-	const seams = usePageSeams(items);
+	const pageSeams = usePageSeams(items);
+	// A turn that ran across a V1/V2 switch splits there, so each side draws in its own version.
+	const seams = useMemo(() => {
+		const crossings = eras ? orchestratorEraSeams(items, eras) : undefined;
+		return crossings?.size ? new Set([...pageSeams, ...crossings]) : pageSeams;
+	}, [eras, items, pageSeams]);
 	const plan = useMemo(() => conversationTimelineRenderPlan(snapshot, items, seams), [items, seams, snapshot.turns]);
 	// An empty conversation draws no list: native code lets go of the one it
 	// had, and a list drawn again is handed over on its first layout.
