@@ -112,6 +112,7 @@ func (c *conversation) Steer(
 		turn = providerTurnID
 	}
 	c.recordTurnReply(turn)
+	c.resolveSteeredQuestion(msg.ClientMessageID)
 	return ports.ChatTurnRef{ProviderTurnID: c.scopedID(turn)}, nil
 }
 

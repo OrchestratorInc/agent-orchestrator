@@ -27,7 +27,7 @@ func steerConversation(t *testing.T) (*conversation, *scriptedServer) {
 	d, srv := newTestDriver(t)
 	srv.respondTo(codexproto.MethodTurnSteer, `{"turnId":"turn-1"}`)
 
-	opened, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+	opened, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -99,6 +99,73 @@ func TestSteerSendsTheProvidersPreconditionShape(t *testing.T) {
 	if params.Input[1].Type != codexproto.UserInputTypeImage || params.Input[1].URL == nil ||
 		*params.Input[1].URL != "data:image/png;base64,aGVsbG8=" {
 		t.Errorf("image input = %+v", params.Input[1])
+	}
+}
+
+func TestSteerSettlesOnlyTheAcknowledgedAsyncQuestion(t *testing.T) {
+	for _, action := range []ports.ChatInputAction{ports.ChatInputActionAccept, ports.ChatInputActionCancel} {
+		t.Run(string(action), func(t *testing.T) {
+			conv, srv := steerConversation(t)
+			question := notification{
+				Method: codexproto.MethodItemCompleted,
+				Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","item":{"type":"agentMessage","id":"q1","questions":[{"title":"Pick a color","options":["Green","Blue"]}]}}`),
+			}
+			if _, ok := conv.parkAsyncQuestion(question, "thread-1"); !ok {
+				t.Fatal("question was not parked")
+			}
+			response := ports.ChatInputResponse{Action: action}
+			if action == ports.ChatInputActionAccept {
+				response.Content = map[string]any{"question_0": "Green"}
+			}
+			_, err := conv.resolveAsyncQuestion("q1", response)
+			var answer *ports.ChatInputAnswerMessage
+			if !errors.As(err, &answer) || !answer.PreferSteer {
+				t.Fatalf("resolve question = %v, want a steerable answer", err)
+			}
+			if action == ports.ChatInputActionAccept && answer.Text != "Green" {
+				t.Fatalf("answer = %q, want Green", answer.Text)
+			}
+
+			refuseSteer(srv, `{"code":-32600,"message":"no active turn to steer"}`)
+			if _, err := conv.Steer(t.Context(), "turn-1", answer.UserMessage("q1")); err == nil {
+				t.Fatal("expected steer refusal")
+			}
+			conv.mu.Lock()
+			pending := conv.asyncQuestions["q1"] != nil
+			conv.mu.Unlock()
+			if !pending {
+				t.Fatal("refused steer settled the question")
+			}
+
+			srv.mu.Lock()
+			delete(srv.failures, codexproto.MethodTurnSteer)
+			srv.mu.Unlock()
+			if _, err := conv.Steer(t.Context(), "turn-1", answer.UserMessage("q1")); err != nil {
+				t.Fatalf("Steer: %v", err)
+			}
+			conv.mu.Lock()
+			pending = conv.asyncQuestions["q1"] != nil
+			conv.mu.Unlock()
+			if pending {
+				t.Fatal("acknowledged steer left the question pending")
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			for {
+				select {
+				case event := <-conv.Events():
+					if event.Kind == ports.ChatEventInputResolved && event.RequestID == "q1" {
+						var detail struct{ Action ports.ChatInputAction }
+						if err := json.Unmarshal(event.Detail, &detail); err != nil || detail.Action != action {
+							t.Fatalf("question resolution = %s, want %s", event.Detail, action)
+						}
+						return
+					}
+				case <-ctx.Done():
+					t.Fatal("acknowledged steer emitted no question resolution")
+				}
+			}
+		})
 	}
 }
 

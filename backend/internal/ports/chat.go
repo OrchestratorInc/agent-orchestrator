@@ -1187,10 +1187,10 @@ type ChatInputResponder interface {
 }
 
 // ChatInputAnswerMessage is what ResolveInput returns for a question the agent
-// asked without waiting: its turn has ended, so the caller sends Text to the
-// agent as the next user message. The question settles once that turn starts.
+// asked without waiting. The caller delivers Text as a user message.
 type ChatInputAnswerMessage struct {
-	Text string
+	Text        string
+	PreferSteer bool
 }
 
 func (m *ChatInputAnswerMessage) Error() string {

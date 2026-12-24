@@ -43,6 +43,40 @@ type steerRecorder struct {
 	landed string
 }
 
+type asyncAnswerSteerer struct {
+	*steerRecorder
+}
+
+func (s *asyncAnswerSteerer) ResolveInput(context.Context, string, ports.ChatInputResponse) error {
+	return &ports.ChatInputAnswerMessage{Text: "Green", PreferSteer: true}
+}
+
+func TestResolveAsyncInputSteersTheAcknowledgedTurn(t *testing.T) {
+	provider := &asyncAnswerSteerer{newSteerRecorder()}
+	h := newHarnessWithConversationAndStore(t, provider, func(st *store.Store) chatsvc.Store { return st })
+	ctx := t.Context()
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "Ask me for a color", ClientMessageID: "initial", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.ProviderTurnID})
+	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
+		return len(snapshot.Turns) == 1 && snapshot.Turns[0].State == domain.TurnStateRunning
+	})
+	if err := h.svc.ResolveInput(ctx, testSession, "q1", ports.ChatInputResponse{Action: ports.ChatInputActionAccept}); err != nil {
+		t.Fatal(err)
+	}
+	calls := provider.steers()
+	if len(calls) != 1 || calls[0].turnID != turn.ProviderTurnID || calls[0].msg.Text != "Green" {
+		t.Fatalf("steer calls = %+v, want Green delivered to turn %s", calls, turn.ProviderTurnID)
+	}
+	if got := len(provider.sentMessages()); got != 1 {
+		t.Fatalf("sent messages = %d, want just the initial message", got)
+	}
+}
+
 type cancelAfterSteerRecorder struct {
 	*steerRecorder
 	cancel context.CancelFunc
