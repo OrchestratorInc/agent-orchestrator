@@ -5118,13 +5118,14 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 		color: inherit;
 	}
 
-	& :is([data-message-token], [data-mention-chip], [data-pr-chip], [data-named-path], .bg-chat-file, code.text-markdown-code) {
+	& :is([data-message-token], [data-image-chip], [data-mention-chip], [data-pr-chip], [data-named-path], .bg-chat-file, code.text-markdown-code) {
 		background: color-mix(in oklch, var(--bot-bubble) 72%, black);
 		color: var(--color-chat-user-bubble-foreground);
 	}
 
 	& .group:hover > .bg-chat-file,
-	& a:is([data-pr-chip], [data-message-token]):hover {
+	& a:is([data-pr-chip], [data-message-token]):hover,
+	& [data-image-chip]:hover {
 		background: color-mix(in oklch, var(--bot-bubble) 64%, black);
 	}
 }
