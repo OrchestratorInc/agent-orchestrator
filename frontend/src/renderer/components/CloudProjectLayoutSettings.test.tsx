@@ -87,13 +87,17 @@ it("keeps a repository approved while the page is open when other changes are sa
 	};
 	mocks.repositoryRequests.mockResolvedValue({ repositoryRequests: [request] });
 	mocks.approve.mockImplementation(async () => {
-		mocks.repositoryRequests.mockResolvedValue({ repositoryRequests: [{ ...request, status: "approved" }] });
-		mocks.get.mockResolvedValue({ project: project({ repos: [stored, billing] }) });
+		mocks.repositoryRequests.mockReturnValue(new Promise(() => undefined));
+		const approved = project({ repos: [stored, billing] });
+		mocks.get.mockResolvedValue({ project: approved });
+		return { repositoryRequest: { ...request, status: "approved" }, project: approved };
 	});
 	renderWith(<CloudProjectRepositoriesSettings projectId="p" cloudOrgId="org-1" />);
 	await userEvent.click(await screen.findByRole("button", { name: "Add a repository" }));
 	await userEvent.click(await screen.findByRole("option", { name: /acme\/voice-calling-ai/ }));
 	await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+	expect(await screen.findByText("acme/billing was added to this project")).toBeInTheDocument();
+	expect(screen.queryByRole("alert")).toBeNull();
 	expect(await screen.findByText("../billing")).toBeInTheDocument();
 	fireEvent.submit(document.getElementById("project-settings-form")!);
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
@@ -112,6 +116,16 @@ it("saves only this page's change on top of what the server has, before the page
 	expect(mocks.patch.mock.calls[0][2]).toEqual({ config: { repos: [release, { url: "https://github.com/acme/voice-calling-ai" }] } });
 	expect(await screen.findByText("../billing")).toBeInTheDocument();
 	expect(screen.queryByText("../11x")).toBeNull();
+});
+
+it("says the project is full when repositories added elsewhere leave no room for this page's", async () => {
+	renderWith(<CloudProjectRepositoriesSettings projectId="p" cloudOrgId="org-1" />);
+	await userEvent.click(await screen.findByRole("button", { name: "Add a repository" }));
+	await userEvent.click(await screen.findByRole("option", { name: /acme\/voice-calling-ai/ }));
+	mocks.get.mockResolvedValue({ project: project({ repos: Array.from({ length: 10 }, (_, i) => ({ url: `https://github.com/acme/r${i}` })) }) });
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	expect(await screen.findByText("A project can have at most 10 additional repositories.")).toBeInTheDocument();
+	expect(mocks.patch).not.toHaveBeenCalled();
 });
 
 it("opens the picker for a newly added repository and drops the row when it is dismissed", async () => {

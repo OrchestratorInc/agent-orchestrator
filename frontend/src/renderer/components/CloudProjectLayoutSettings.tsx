@@ -203,10 +203,13 @@ function RepositoriesForm({ project, readOnly, onSaveState }: LoadedProps) {
 	// Applied to the list as it is on the server when the save runs, so a repository added or removed meanwhile stays so.
 	const changeRepos = async (added: readonly string[], removed: readonly string[]) => {
 		const current = projectAdditionalRepos((await client.getProject(project.orgId, project.id)).project.config);
-		return [
+		const merged = [
 			...current.filter((repo) => !removed.some((url) => sameRepository(url, repo.url))),
 			...withoutRepositories(added, current.map((repo) => repo.url)).map((url) => ({ url })),
 		];
+		const problem = additionalReposProblem(project.repositoryUrl, merged.map((repo) => repo.url));
+		if (problem?.kind === "limit") throw new Error(additionalReposProblemMessage(t, problem));
+		return merged;
 	};
 	// What the server last saved, read by a save when it runs rather than when
 	// it was started: a folder upload's save starts when the upload does, and

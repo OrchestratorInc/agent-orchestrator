@@ -3,7 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudCpError, type CloudCpRepositoryRequest } from "../lib/cloud-cp";
-import { publishLiveCloudNotificationEvent } from "../lib/cloud-notifications";
+import { cloudInboxQueryKey, publishLiveCloudNotificationEvent } from "../lib/cloud-notifications";
 import { projectReposQueryKey } from "../hooks/useProjectBot";
 import { cloudSessionsQueryKey } from "../hooks/useWorkspaceQuery";
 import { ProjectRepositoryRequests, SessionRepositoryRequests } from "./RepositoryRequests";
@@ -48,6 +48,10 @@ const decided = (id: string, status: "approved" | "declined") => {
 };
 const chat = (version?: string) => <QueryClientProvider client={queryClient}><SessionRepositoryRequests orgId="org" projectId="project" sessionId="session" version={version} /></QueryClientProvider>;
 const settings = () => <QueryClientProvider client={queryClient}><ProjectRepositoryRequests orgId="org" projectId="project" /></QueryClientProvider>;
+const notify = (type: string, projectId: string) => act(async () => publishLiveCloudNotificationEvent({
+	sequence: 1, orgId: "org", recipientUserId: "u1", kind: "notification_created", createdAt: "",
+	notification: { id: "n", source: "cloud", orgId: "org", projectId, type, title: "", body: "", status: "unread", createdAt: "", updatedAt: "" },
+}));
 const card = (repo: string) => screen.findByRole("group", { name: repo });
 
 beforeEach(() => {
@@ -225,15 +229,37 @@ describe("ProjectRepositoryRequests", () => {
 		render(settings());
 		await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
 		server = [request("1", "acme/api")];
-		const notify = (type: string, projectId: string) => act(async () => publishLiveCloudNotificationEvent({
-			sequence: 1, orgId: "org", recipientUserId: "u1", kind: "notification_created", createdAt: "",
-			notification: { id: "n", source: "cloud", orgId: "org", projectId, type, title: "", body: "", status: "unread", createdAt: "", updatedAt: "" },
-		}));
 		await notify("mentioned", "project");
 		await notify("repository_requested", "other");
 		expect(mocks.list).toHaveBeenCalledTimes(1);
 		await notify("repository_requested", "project");
 		expect(await card("acme/api")).toBeInTheDocument();
+	});
+
+	it("reads again for a request that arrives during the first read", async () => {
+		mocks.list.mockImplementationOnce(() => new Promise(() => undefined));
+		render(settings());
+		await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
+		await notify("repository_requested", "project");
+		expect(await card("acme/api")).toBeInTheDocument();
+	});
+
+	it("catches up from the inbox on what the stream missed, an approval included", async () => {
+		const settingsKey = ["cloud-project-settings", "https://cp.test", "org", "project"];
+		const inbox = (resolvedAt?: string) => queryClient.setQueryData(cloudInboxQueryKey("https://cp.test", "u1"), {
+			items: [{ id: "n", type: "repository_requested", projectId: "project", resolvedAt }], unreadCount: 0,
+		});
+		queryClient.setQueryData(settingsKey, {});
+		server = [];
+		render(settings());
+		await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
+		server = [request("1", "acme/api")];
+		act(() => { inbox(); });
+		await card("acme/api");
+		server = [...server, request("2", "acme/web", { status: "approved" })];
+		act(() => { inbox("2026-12-23T10:00:00Z"); });
+		await waitFor(() => expect(queryClient.getQueryState(settingsKey)?.isInvalidated).toBe(true));
+		expect(mocks.list).toHaveBeenCalledTimes(3);
 	});
 
 	it("says when the session that asked has ended", async () => {

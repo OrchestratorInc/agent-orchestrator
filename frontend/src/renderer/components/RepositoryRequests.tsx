@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
+import type { RefetchOptions } from "@tanstack/react-query";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCloudOrg } from "../hooks/useCloudOrg";
@@ -110,7 +111,7 @@ function RepositoryRequest({ request, orgId, source, sessionEnded = false, onRef
 	orgId: string;
 	source?: ReactNode;
 	sessionEnded?: boolean;
-	onRefresh: () => Promise<unknown>;
+	onRefresh: (options?: RefetchOptions) => Promise<unknown>;
 	onDismiss: () => void;
 }) {
 	const { t } = useTranslation();
