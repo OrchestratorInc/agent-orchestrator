@@ -124,22 +124,22 @@ func jsonFirstLine(text string) []byte {
 	return bytes.Trim(out.Bytes(), "\"\n")
 }
 
-// keepFirstPrompts makes the next launch go on with each first prompt the quit
-// cut off: an agent that has it is asked to continue, any other starts again
-// with the prompt back in its queue.
-func (m *Manager) keepFirstPrompts(ctx context.Context, prompts []domain.UnfinishedPrompt) error {
+// keepPrompts makes the next launch go on with each prompt the quit cut off: an
+// agent that has it is asked to continue, and a chat without its first prompt
+// starts again with the prompt back in its queue.
+func (m *Manager) keepPrompts(ctx context.Context, prompts []domain.UnfinishedPrompt) error {
 	store, _ := m.store.(unfinishedPromptStore)
 	var errs []error
 	for _, prompt := range prompts {
-		if !prompt.First {
-			continue
-		}
 		if m.promptTaken(ctx, prompt) {
 			turn, err := store.TurnByID(ctx, prompt.TurnID)
 			if err == nil && turn.State != domain.TurnStateCompleted {
 				err = m.noteResumeAfterQuit(prompt.SessionID)
 			}
 			errs = append(errs, err)
+			continue
+		}
+		if !prompt.First {
 			continue
 		}
 		requeued, err := store.RequeueFirstPrompt(ctx, prompt)
@@ -157,7 +157,7 @@ func (m *Manager) keepFirstPrompts(ctx context.Context, prompts []domain.Unfinis
 // beginAgainAfterRestart marks a start the stop cut off.
 func (m *Manager) beginAgainAfterRestart(ctx context.Context, id domain.SessionID) error {
 	prompts := slices.DeleteFunc(m.unfinishedPrompts(ctx), func(prompt domain.UnfinishedPrompt) bool { return prompt.SessionID != id })
-	err := m.keepFirstPrompts(ctx, prompts)
+	err := m.keepPrompts(ctx, prompts)
 	if store, ok := m.store.(unfinishedPromptStore); ok {
 		err = errors.Join(err, store.ForgetUnusedProvider(ctx, id))
 	}
@@ -174,8 +174,10 @@ func (m *Manager) StopAgentsForQuit(ctx context.Context) error {
 		return errors.Errorf("stop agents for quit: %w", err)
 	}
 	errs := make(chan error, len(records))
+	waiting := map[domain.SessionID]bool{}
 	var workers sync.WaitGroup
 	for _, rec := range records {
+		waiting[rec.ID] = rec.Activity.State.NeedsInput()
 		if rec.IsTerminated || rec.IsTaskPreparation {
 			continue
 		}
@@ -232,5 +234,7 @@ func (m *Manager) StopAgentsForQuit(ctx context.Context) error {
 	for err := range errs {
 		failures = append(failures, err)
 	}
-	return errors.Join(append(failures, m.keepFirstPrompts(ctx, m.unfinishedPrompts(ctx)))...)
+	// An agent that waited for the user is left to them.
+	prompts := slices.DeleteFunc(m.unfinishedPrompts(ctx), func(prompt domain.UnfinishedPrompt) bool { return waiting[prompt.SessionID] })
+	return errors.Join(append(failures, m.keepPrompts(ctx, prompts))...)
 }
