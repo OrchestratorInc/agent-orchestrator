@@ -2112,6 +2112,21 @@ describe("CloudSessionChatSurface", () => {
 		expect(plan).toMatchObject({ summary: "Gemini 4 Neon isn't on your Google plan. Running Gemini 4 Hydrogen instead." });
 	});
 
+	it("says which effort, or which reviewer model, the account could not run", () => {
+		const summaries = [
+			{ type: "session.effort_unavailable", payload: { effort: "max", model: "opus", harness: "claude-code" } },
+			{ type: "session.effort_unavailable", payload: { effort: "xhigh", model: "opus", harness: "claude-code", role: "reviewer" } },
+			{ type: "session.reviewer_model_unavailable", payload: { model: "opus", harness: "claude-code" } },
+			{ type: "session.effort_unavailable", payload: { harness: "claude-code" } },
+		].map((event) => toSnapshot(session, [{ sessionId: session.id, sequence: 1, createdAt: "2026-10-01T00:00:00Z", ...event }]).items.map((item) => item.kind === "activity" ? item.summary : ""));
+		expect(summaries).toEqual([
+			["Max effort isn't available for this session's model on your Claude Code account in the cloud, so it uses the model's default effort."],
+			["Extra high effort isn't available for the reviewer's model on your Claude Code account in the cloud, so reviews use the model's default effort."],
+			["opus isn't available to your Claude Code account in the cloud, so reviews in this session use the default model."],
+			[],
+		]);
+	});
+
 	it("shows a project setup outcome as a system row outside any turn", () => {
 		const events: CloudCpClientEvent[] = [
 			{ sessionId: session.id, sequence: 1, type: "workspace.setup", payload: { status: "succeeded", exitCode: 0, durationMs: 12_400, output: "stack up" }, createdAt: "2026-10-01T00:00:00Z" },
@@ -3904,6 +3919,22 @@ describe("CloudSessionChatSurface", () => {
 		expect(cloudMocks.sendSessionMessage).toHaveBeenLastCalledWith("org-1", session.id, {
 			text: "third", reasoningEffort: "high", mode: "trusted", approvalMode: "default",
 		}, { idempotencyKey: "trusted-3" });
+	});
+
+	it("shows the approval mode the project chose, without sending it", async () => {
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
+		cloudMocks.sendSessionMessage.mockResolvedValue({ event: {} });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(
+			<QueryClientProvider client={queryClient}>
+				<CloudSessionChatSurface session={{ ...session, provider: "claude-code", cloud: { orgId: "org-1", permissionMode: "trusted", currentApprovalMode: "default" } }} />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].onSend).toBeTypeOf("function"));
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.settings?.approvalMode).toBe("default");
+		await cloudMocks.chatProps.mock.lastCall?.[0].onSend("go", [], "project-approval");
+		expect(cloudMocks.sendSessionMessage).toHaveBeenLastCalledWith("org-1", session.id, { text: "go", mode: "trusted" }, { idempotencyKey: "project-approval" });
 	});
 
 	it("sends the shown default once the user picks it from the approval menu", async () => {

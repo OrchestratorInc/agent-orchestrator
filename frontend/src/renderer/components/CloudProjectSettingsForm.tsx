@@ -136,7 +136,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 	const hasRepository = !standalone || (asOrchestrator && additionalRepos.length > 0);
 	return <ProjectSettingsEditor initialValues={editorDraft(cloudProjectSettingsDraft(project))} section={section}
 		// A standalone project has no repository, so no branches or pull requests to configure.
-		capabilities={{ workflow: hasRepository, sessionPrefix: true, intake: intakeVisible, reviewer: true, requiredAgents: true, workersRequestReview: hasRepository, coAuthorCommits: hasRepository, allowDefaultBranchPush: hasRepository && guardsDefaultBranch && (mayAllowDefaultBranchPush || "locked"), orchestrator: asOrchestrator, nameLimit: 120, requiredBranch: true, runtimeDefaults: true }}
+		capabilities={{ workflow: hasRepository, sessionPrefix: true, intake: intakeVisible, reviewer: true, requiredAgents: true, workersRequestReview: hasRepository, coAuthorCommits: hasRepository, allowDefaultBranchPush: hasRepository && guardsDefaultBranch && (mayAllowDefaultBranchPush || "locked"), orchestrator: asOrchestrator, nameLimit: 120, requiredBranch: true, runtimeDefaults: true, orchestratorBypasses: project.orchestratorMode === "v2" }}
 		repository={standalone ? undefined : project.repositoryUrl}
 		details={[
 			{ label: t("settings.project.id"), value: project.id },
