@@ -45,7 +45,8 @@ func findHint(err error) (hint string, fromDaemon bool) {
 	var h errorHinter
 	for err != nil && errors.As(err, &h) {
 		if hint := h.errorHint(); hint != "" {
-			return hint, errors.As(h, new(apiResponseError))
+			_, own := h.(hintedError)
+			return hint, !own && errors.As(h, new(apiResponseError))
 		}
 		err = errors.Unwrap(h)
 	}

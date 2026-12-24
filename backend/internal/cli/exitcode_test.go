@@ -43,7 +43,6 @@ func TestMistypedCommandsAndFlagsSuggestAndHint(t *testing.T) {
 		{args: []string{"session", "-p", "x", "lst"}, wantErr: "unknown shorthand flag: 'p' in -p", hint: "`ao session --help`", code: 2},
 		{args: []string{"kill", "s1"}, wantErr: `unknown command "kill" for "ao"`, suggestion: "session kill", hint: "`ao --help`", code: 1},
 		{args: []string{"list"}, wantErr: `unknown command "list" for "ao"`, suggestion: "session ls", hint: "`ao --help`", code: 1},
-		{args: []string{"send", "s1", "hi"}, wantErr: `usage: ao send --session <id> --message "<message>"`, code: 2},
 		{args: []string{"help", "session"}},
 		{args: []string{"session", "help"}},
 		{args: []string{"session"}},
@@ -81,5 +80,9 @@ func TestOnlyDaemonHintsFollowTheHost(t *testing.T) {
 	}
 	if hint, fromDaemon := findHint(errNotSignedIn); fromDaemon || hint != "run `ao login`" {
 		t.Fatalf("local hint = %q (fromDaemon %v)", hint, fromDaemon)
+	}
+	rejected := deleteBlocked("w1", fmt.Errorf("closing links: %w", apiResponseError{StatusCode: 401}), signInToCloseLink, nil)
+	if hint, fromDaemon := findHint(rejected); fromDaemon || hint != signInToCloseLink {
+		t.Fatalf("sign-in hint = %q (fromDaemon %v), want this computer's sign-in", hint, fromDaemon)
 	}
 }

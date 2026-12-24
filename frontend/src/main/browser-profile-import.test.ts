@@ -950,12 +950,13 @@ describe("BrowserProfileImportService", () => {
 		}
 	});
 
-	it("imports cookies from older Firefox schemas without sameSite", async () => {
+	it("imports legacy Firefox cookies without creating WAL sidecars in the closed profile", async () => {
 		const root = await fixtureRoot();
 		const appData = path.join(root, "roaming");
 		const profileRoot = path.join(appData, "Mozilla", "Firefox", "Profiles", "legacy.default-release");
 		await mkdir(profileRoot, { recursive: true });
 		const database = new Database(path.join(profileRoot, "cookies.sqlite"));
+		database.pragma("journal_mode = WAL");
 		database.exec(`
 			CREATE TABLE moz_cookies (
 				host TEXT, name TEXT, value TEXT, path TEXT, expiry INTEGER,
@@ -965,6 +966,7 @@ describe("BrowserProfileImportService", () => {
 			INSERT INTO moz_cookies VALUES ('.example.com', 'legacy', 'value', '/', 1893456000, 1, 1, '', 2, 1);
 		`);
 		database.close();
+		expect(await readdir(profileRoot)).toEqual(["cookies.sqlite"]);
 		const stateDir = path.join(root, "ao-state");
 		const profileStore = new BrowserProfileStore({ stateDir });
 		await profileStore.load();
@@ -993,6 +995,7 @@ describe("BrowserProfileImportService", () => {
 			destination: { mode: "merge", name: "Legacy Firefox" },
 		}, vi.fn());
 
+		expect(await readdir(profileRoot)).toEqual(["cookies.sqlite"]);
 		expect(setCookie).toHaveBeenCalledWith(expect.objectContaining({ name: "legacy", sameSite: "unspecified" }));
 		expect(result.entries[0]!.warnings).toContainEqual({ code: "cookie-attributes-defaulted", count: 1 });
 	});

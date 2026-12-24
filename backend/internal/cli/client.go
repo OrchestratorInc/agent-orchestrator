@@ -35,7 +35,11 @@ const maxDrainedBodyBytes = 4 << 10
 
 const agentTokenEnv = "AO_TOKEN"
 
-type rawResponse struct{ body []byte }
+type rawResponse struct {
+	body []byte
+	// succeeded is set once the daemon answered 2xx, even if reading body failed.
+	succeeded bool
+}
 
 const maxRawResponseBytes = 64 << 20
 
@@ -371,6 +375,7 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 		return apiResponseError{StatusCode: resp.StatusCode, ErrorBody: e}
 	}
 	if raw, ok := out.(*rawResponse); ok {
+		raw.succeeded = true
 		raw.body, err = io.ReadAll(io.LimitReader(resp.Body, maxRawResponseBytes+1))
 		if err == nil && len(raw.body) > maxRawResponseBytes {
 			return fmt.Errorf("the response is over %d MiB; narrow the request", maxRawResponseBytes>>20)
