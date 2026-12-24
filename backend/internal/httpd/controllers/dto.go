@@ -1738,6 +1738,9 @@ type SendSessionMessageResponse struct {
 	SessionID domain.SessionID `json:"sessionId"`
 	URL       string           `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
 	Message   string           `json:"message"`
+	// Delivery is what the daemon knew about the message when it answered. It is
+	// omitted by older daemons; a client treats that as accepted.
+	Delivery string `json:"delivery,omitempty" enum:"seen_active,dispatched,queued,accepted" description:"What the daemon knew when it answered: seen_active, a terminal agent was seen taking the message up; dispatched, a Chat turn was started with it, which the provider can still refuse; queued, it is held behind the running turn, a sleeping session, or an interface handoff, and its delivery is not confirmed; accepted, it was written or recorded with no signal that the agent took it up. None of these means the agent acted on it."`
 }
 
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.
