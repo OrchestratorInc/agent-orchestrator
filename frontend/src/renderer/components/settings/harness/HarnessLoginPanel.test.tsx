@@ -676,6 +676,28 @@ describe("HarnessLoginPanel", () => {
 		}
 	});
 
+	it("keeps a remote Claude sign-in running while only its localhost link is known", async () => {
+		reach.value = true;
+		vi.stubGlobal("ao", { ...window.ao, browser: {} });
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const claude: AgentLoginSnapshot = { ...snapshot, agentId: "claude-code", method: "browser", deviceCode: undefined, loginUrl: undefined, callbackUrl: "https://claude.com/cai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1234%2Fcallback" };
+		vi.mocked(startAgentUILogin).mockResolvedValue(claude);
+		vi.mocked(getAgentUILogin).mockResolvedValue(claude);
+		const openBrowser = vi.fn(() => vi.fn());
+		try {
+			render(<SettingsBrowserLinkContext.Provider value={openBrowser}><HarnessLoginPanel agentId="claude-code" methods={[{ id: "browser", label: "Claude", secret: false }]} hostId="remote-1" onVerify={vi.fn()} onClose={vi.fn()} /></SettingsBrowserLinkContext.Provider>);
+			await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(document.querySelector<HTMLElement>("[data-login-method]")!);
+			await waitFor(() => expect(openBrowser).toHaveBeenCalledOnce());
+			await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
+			expect(cancelAgentUILogin).not.toHaveBeenCalled();
+			expect(screen.getByRole("button", { name: "Open sign-in page" })).toBeEnabled();
+		} finally {
+			vi.useRealTimers();
+			reach.value = undefined;
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("ends a verified sign-in before closing, and stays open when that fails", async () => {
 		vi.mocked(getAgentUILogin).mockResolvedValue({ ...snapshot, status: "succeeded" });
 		vi.mocked(cancelAgentUILogin).mockRejectedValueOnce(new Error("Host is disconnected"));
