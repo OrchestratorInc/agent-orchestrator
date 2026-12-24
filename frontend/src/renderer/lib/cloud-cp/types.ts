@@ -73,6 +73,8 @@ export interface CloudCpOffering {
 	features: string[];
 	/** The largest file one attachment may be, sent with the attachments feature. */
 	maxAttachmentBytes?: number;
+	maxTranscriptBytes?: number;
+	maxTranscriptUploadBytes?: number;
 	/**
 	 * The org holds the coder capability (WorkOS metadata capabilities=coder):
 	 * it may connect its own Coder deployment, and its Coder sessions are not
@@ -2391,6 +2393,8 @@ export interface CloudCpMoveExportResponse {
 		repositories?: { repoKey: string; url: string; directory: string; main?: boolean; tip?: string; wip?: boolean }[];
 	};
 	handoffNote: string;
+	transcriptOmitted?: string;
+	transcriptBase64?: Blob;
 	/** Base64 gzip, as move/import takes it. Absent for another agent or when none was captured. */
 	transcript?: { agentSessionId: string; projectDir: string; transcriptGzip: string; sidecarGzip?: string };
 	/** The session's artifact files, which are not on the branch. complete is false when the last changes may be missing. Listed because the client asks with copyArtifacts; absent from an older control plane or one that keeps no artifacts. */

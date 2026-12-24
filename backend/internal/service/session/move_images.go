@@ -30,7 +30,7 @@ func (w *transcriptWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (s *Service) packMoveTranscript(ctx context.Context, t cloudTranscripts, rec domain.SessionRecord, project domain.ProjectRecord, preview bool) (MoveTranscript, error) {
+func (s *Service) packMoveTranscript(ctx context.Context, t cloudTranscripts, rec domain.SessionRecord, project domain.ProjectRecord, limits MoveTranscriptLimits, preview bool) (MoveTranscript, error) {
 	var buf bytes.Buffer
 	var dst io.Writer = &buf
 	if preview {
@@ -39,18 +39,18 @@ func (s *Service) packMoveTranscript(ctx context.Context, t cloudTranscripts, re
 	var rawBytes int64
 	compress := func(write func(io.Writer) error) error {
 		buf.Reset()
-		zw := gzip.NewWriter(&transcriptWriter{ctx, dst, int64(cloudUploadMaxBytes)})
-		raw := &transcriptWriter{ctx, zw, CloudTranscriptMaxBytes}
+		zw := gzip.NewWriter(&transcriptWriter{ctx, dst, limits.MaxUploadBytes})
+		raw := &transcriptWriter{ctx, zw, limits.MaxBytes}
 		if err := write(raw); err != nil {
 			return err
 		}
-		rawBytes = CloudTranscriptMaxBytes - raw.remaining
+		rawBytes = limits.MaxBytes - raw.remaining
 		return zw.Close()
 	}
 	var id string
 	err := compress(func(w io.Writer) error {
 		var err error
-		id, err = t.WriteCloudTranscript(ctx, rec, project, w, CloudTranscriptMaxBytes)
+		id, err = t.WriteCloudTranscript(ctx, rec, project, w, limits.MaxBytes)
 		return err
 	})
 	if !errors.Is(err, nativetransfer.ErrTooLarge) || (rec.Harness != domain.HarnessClaudeCode && rec.Harness != domain.HarnessCodex) {
@@ -69,7 +69,7 @@ func (s *Service) packMoveTranscript(ctx context.Context, t cloudTranscripts, re
 	if err != nil {
 		return MoveTranscript{}, err
 	}
-	omitted, err := nativetransfer.FitCloudImages(ctx, f, CloudTranscriptMaxBytes, compress)
+	omitted, err := nativetransfer.FitCloudImages(ctx, f, limits.MaxBytes, compress)
 	if err != nil {
 		return MoveTranscript{}, err
 	}

@@ -3,6 +3,8 @@
 
 /** The most bytes one binary request carries either way. */
 export const MAX_CLOUD_CP_BINARY_BYTES = 32 * 1024 * 1024;
+export const MAX_TRANSCRIPT_UPLOAD_BYTES = 128 * 1024 * 1024;
+export const MAX_TRANSCRIPT_BYTES = 256 * 1024 * 1024;
 
 /** How long a binary request may take when its caller names no limit. */
 export const DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS = 120_000;

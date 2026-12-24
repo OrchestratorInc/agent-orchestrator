@@ -257,13 +257,32 @@ type MoveTranscriptInfo struct {
 	SidecarUnavailable string
 }
 
-// CloudTranscriptMaxBytes is the largest conversation a move carries: AO Cloud
-// keeps a session's transcript up to 64 MiB.
-const CloudTranscriptMaxBytes = 64 << 20
+// CloudTranscriptMaxBytes caps the uncompressed conversation in either direction.
+const (
+	CloudTranscriptMaxBytes = 256 << 20
+	cloudUploadMaxBytes     = 128 << 20
+	cloudSidecarMaxBytes    = 64 << 20
+)
 
-// cloudUploadMaxBytes is the most AO Cloud takes in one upload of a gzipped
-// conversation, or of its gzipped sidecar folder.
-var cloudUploadMaxBytes = 32 << 20
+var cloudSidecarUploadMaxBytes = 32 << 20
+
+// MoveTranscriptLimits contains the raw and gzip sizes advertised by Cloud.
+type MoveTranscriptLimits struct {
+	MaxBytes       int64
+	MaxUploadBytes int64
+}
+
+func (limits MoveTranscriptLimits) bounded() MoveTranscriptLimits {
+	if limits.MaxBytes <= 0 {
+		limits.MaxBytes = 64 << 20
+	}
+	if limits.MaxUploadBytes <= 0 {
+		limits.MaxUploadBytes = 32 << 20
+	}
+	limits.MaxBytes = min(limits.MaxBytes, CloudTranscriptMaxBytes)
+	limits.MaxUploadBytes = min(limits.MaxUploadBytes, cloudUploadMaxBytes)
+	return limits
+}
 
 // countingWriter counts what is written through it.
 type countingWriter struct{ n int64 }
@@ -286,7 +305,7 @@ type cloudTranscripts interface {
 // and any refusal, before the agent stops. It contacts origin once, with a
 // dry-run push, to check that this machine may push the branch. repositories
 // is MoveExportInput.Repositories.
-func (s *Service) PreviewMove(ctx context.Context, id domain.SessionID, repositories bool) (MovePreview, error) {
+func (s *Service) PreviewMove(ctx context.Context, id domain.SessionID, repositories bool, limits MoveTranscriptLimits) (MovePreview, error) {
 	rec, project, _, err := s.moveSource(ctx, id, false)
 	if err != nil {
 		return MovePreview{}, err
@@ -295,7 +314,7 @@ func (s *Service) PreviewMove(ctx context.Context, id domain.SessionID, reposito
 		if !repositories {
 			return MovePreview{}, errMoveNeedsRepositories()
 		}
-		return s.previewWorkspaceMove(ctx, rec, project)
+		return s.previewWorkspaceMove(ctx, rec, project, limits)
 	}
 	wt := rec.Metadata.WorkspacePath
 	defaultBranch, err := sessionmove.RefuseDefaultBranch(ctx, wt, project.Config.WorktreeBaseBranch())
@@ -315,7 +334,7 @@ func (s *Service) PreviewMove(ctx context.Context, id domain.SessionID, reposito
 	if err := sessionmove.CheckPushAccess(ctx, wt, c); err != nil {
 		return MovePreview{}, s.moveAPIError(ctx, err)
 	}
-	return MovePreview{Branch: c.Branch, DefaultBranch: defaultBranch, Changes: c.Changes, Withheld: c.Withheld, Transcript: s.moveTranscriptInfo(ctx, rec, project), Artifacts: s.artifactTotals(ctx, rec)}, nil
+	return MovePreview{Branch: c.Branch, DefaultBranch: defaultBranch, Changes: c.Changes, Withheld: c.Withheld, Transcript: s.moveTranscriptInfo(ctx, rec, project, limits), Artifacts: s.artifactTotals(ctx, rec)}, nil
 }
 
 // moveSource loads a session that can move to AO Cloud and its project.
@@ -779,7 +798,8 @@ func moveAPIError(err error) error {
 	return err
 }
 
-func (s *Service) moveTranscriptInfo(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) MoveTranscriptInfo {
+func (s *Service) moveTranscriptInfo(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord, limits MoveTranscriptLimits) MoveTranscriptInfo {
+	limits = limits.bounded()
 	t, ok := s.manager.(cloudTranscripts)
 	if !ok {
 		return MoveTranscriptInfo{Unavailable: "unsupported"}
@@ -790,10 +810,10 @@ func (s *Service) moveTranscriptInfo(ctx context.Context, rec domain.SessionReco
 		return MoveTranscriptInfo{Unavailable: "unsupported"}
 	case err != nil:
 		return MoveTranscriptInfo{Unavailable: "not_found"}
-	case size > CloudTranscriptMaxBytes && rec.Harness != domain.HarnessClaudeCode && rec.Harness != domain.HarnessCodex:
+	case size > limits.MaxBytes && rec.Harness != domain.HarnessClaudeCode && rec.Harness != domain.HarnessCodex:
 		return MoveTranscriptInfo{Bytes: size, Unavailable: "too_large"}
 	}
-	packed, err := s.packMoveTranscript(ctx, t, rec, project, true)
+	packed, err := s.packMoveTranscript(ctx, t, rec, project, limits, true)
 	if errors.Is(err, nativetransfer.ErrTooLarge) {
 		return MoveTranscriptInfo{Bytes: size, Unavailable: "too_large"}
 	}
@@ -805,7 +825,7 @@ func (s *Service) moveTranscriptInfo(ctx context.Context, rec domain.SessionReco
 	// which the app says before the move.
 	if sidecar, err := t.CloudSidecarInfo(ctx, rec, project); err == nil && sidecar.Bytes > 0 {
 		var packed countingWriter
-		if _, err := t.WriteCloudSidecar(ctx, rec, project, &packed, CloudTranscriptMaxBytes); err != nil || packed.n > int64(cloudUploadMaxBytes) {
+		if _, err := t.WriteCloudSidecar(ctx, rec, project, &packed, cloudSidecarMaxBytes); err != nil || packed.n > int64(cloudSidecarUploadMaxBytes) {
 			info.SidecarUnavailable = "too_large"
 		} else {
 			info.Bytes += sidecar.Bytes
@@ -833,7 +853,7 @@ type MoveTranscript struct {
 
 // MoveTranscript returns a stopped session's agent conversation for a move to
 // AO Cloud, which resumes it instead of starting from the handoff note.
-func (s *Service) MoveTranscript(ctx context.Context, id domain.SessionID) (MoveTranscript, error) {
+func (s *Service) MoveTranscript(ctx context.Context, id domain.SessionID, limits MoveTranscriptLimits) (MoveTranscript, error) {
 	rec, project, _, err := s.moveSource(ctx, id, true)
 	if err != nil {
 		return MoveTranscript{}, err
@@ -842,7 +862,7 @@ func (s *Service) MoveTranscript(ctx context.Context, id domain.SessionID) (Move
 	if !ok {
 		return MoveTranscript{}, apierr.NotImplemented("MOVE_UNSUPPORTED", "This build cannot read agent conversations")
 	}
-	out, err := s.packMoveTranscript(ctx, t, rec, project, false)
+	out, err := s.packMoveTranscript(ctx, t, rec, project, limits.bounded(), false)
 	switch {
 	case errors.Is(err, sessionmanager.ErrCloudTranscriptUnsupported):
 		return MoveTranscript{}, apierr.Conflict("MOVE_TRANSCRIPT_UNSUPPORTED", "Orchestrator Cloud can resume only Claude Code, Codex, OpenCode 2 and Cursor conversations.", nil)
@@ -854,8 +874,8 @@ func (s *Service) MoveTranscript(ctx context.Context, id domain.SessionID) (Move
 		return MoveTranscript{}, apierr.Conflict("MOVE_TRANSCRIPT_UNAVAILABLE", "The agent's conversation could not be read.", map[string]any{"detail": err.Error()})
 	}
 	var sidecar bytes.Buffer
-	switch ok, err := t.WriteCloudSidecar(ctx, rec, project, &sidecar, CloudTranscriptMaxBytes); {
-	case errors.Is(err, nativetransfer.ErrTooLarge), err == nil && sidecar.Len() > cloudUploadMaxBytes:
+	switch ok, err := t.WriteCloudSidecar(ctx, rec, project, &sidecar, cloudSidecarMaxBytes); {
+	case errors.Is(err, nativetransfer.ErrTooLarge), err == nil && sidecar.Len() > cloudSidecarUploadMaxBytes:
 		out.SidecarOmitted = "too_large"
 	case err != nil:
 		s.moveLog().WarnContext(ctx, "move: sidecar folder stays behind", "session", id, "err", err)
@@ -1048,7 +1068,7 @@ func writeImportArchive(ctx context.Context, dir string, harness domain.AgentHar
 	}
 	if len(t.SidecarGzip) > 0 {
 		sidecar := filepath.Join(dir, t.AgentSessionID)
-		sidecarErr = nativetransfer.ExtractClaudeSidecar(bytes.NewReader(t.SidecarGzip), sidecar, CloudTranscriptMaxBytes)
+		sidecarErr = nativetransfer.ExtractClaudeSidecar(bytes.NewReader(t.SidecarGzip), sidecar, cloudSidecarMaxBytes)
 		if sidecarErr == nil {
 			sidecarErr = nativetransfer.FillCloudHome(sidecar)
 		}

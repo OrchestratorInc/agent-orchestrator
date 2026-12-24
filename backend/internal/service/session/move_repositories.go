@@ -250,12 +250,12 @@ func (s *Service) currentRepository(ctx context.Context, repo workspaceRepo) wor
 	return repo
 }
 
-func (s *Service) previewWorkspaceMove(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) (MovePreview, error) {
+func (s *Service) previewWorkspaceMove(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord, limits MoveTranscriptLimits) (MovePreview, error) {
 	repos, branch, err := s.planWorkspaceMove(ctx, rec, project)
 	if err != nil {
 		return MovePreview{}, err
 	}
-	out := MovePreview{Branch: branch, Transcript: s.moveTranscriptInfo(ctx, rec, project), Artifacts: s.artifactTotals(ctx, rec)}
+	out := MovePreview{Branch: branch, Transcript: s.moveTranscriptInfo(ctx, rec, project, limits), Artifacts: s.artifactTotals(ctx, rec)}
 	for i, repo := range repos {
 		out.Repositories = append(out.Repositories, MovePreviewRepository{
 			RepoKey: repo.key, URL: repo.url, Directory: repo.directory, Main: i == 0,

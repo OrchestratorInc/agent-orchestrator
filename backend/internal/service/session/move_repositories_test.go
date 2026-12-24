@@ -222,7 +222,7 @@ func TestMoveCarriesEveryRepositoryBothWays(t *testing.T) {
 	from.start("ws-1", movedBranch, false)
 	from.makeMovedWork()
 
-	preview, err := from.svc.PreviewMove(context.Background(), "ws-1", true)
+	preview, err := from.svc.PreviewMove(context.Background(), "ws-1", true, MoveTranscriptLimits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,7 +382,7 @@ func TestMoveOfSeveralRepositoriesIsAllOrNothing(t *testing.T) {
 			c.makeMovedWork()
 			tc.breakIt(c, origins)
 			head := moveGit(t, c.dir("web"), "rev-parse", "HEAD")
-			_, previewErr := c.svc.PreviewMove(context.Background(), "ws-1", true)
+			_, previewErr := c.svc.PreviewMove(context.Background(), "ws-1", true, MoveTranscriptLimits{})
 			_, exportErr := c.export()
 			for _, err := range []error{previewErr, exportErr} {
 				if got := moveRefusal(t, err); got.Code != tc.code || !strings.Contains(got.Message, tc.names) {
@@ -439,7 +439,7 @@ func TestMoveOfSeveralRepositoriesRefusesAnOlderApp(t *testing.T) {
 	c := newComputer(t, origins)
 	c.start("ws-1", movedBranch, false)
 	c.makeMovedWork()
-	_, previewErr := c.svc.PreviewMove(context.Background(), "ws-1", false)
+	_, previewErr := c.svc.PreviewMove(context.Background(), "ws-1", false, MoveTranscriptLimits{})
 	_, exportErr := c.svc.ExportMove(context.Background(), "ws-1", MoveExportInput{MoveID: "m-1"})
 	for _, err := range []error{previewErr, exportErr} {
 		if got := moveRefusal(t, err); got.Code != "MOVE_UNSUPPORTED_PROJECT" {
@@ -610,7 +610,7 @@ func TestMoveOfOneRepositoryLeavesNoCommitsOnTheSessionBranch(t *testing.T) {
 				Activity: domain.Activity{State: domain.ActivityExited}, Metadata: domain.SessionMetadata{WorkspacePath: wt, Branch: movedBranch},
 			}
 			svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: st}})
-			_, previewErr := svc.PreviewMove(context.Background(), "one-1", false)
+			_, previewErr := svc.PreviewMove(context.Background(), "one-1", false, MoveTranscriptLimits{})
 			_, exportErr := svc.ExportMove(context.Background(), "one-1", MoveExportInput{MoveID: "m-1"})
 			for _, err := range []error{previewErr, exportErr} {
 				if !tc.refused {
