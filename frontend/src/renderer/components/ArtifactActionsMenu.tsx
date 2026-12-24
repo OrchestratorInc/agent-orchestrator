@@ -176,6 +176,7 @@ export function ArtifactActionsMenu({
 			await (session.cloud
 				? cloudClient.deleteSessionArtifact(session.cloud.orgId, session.id, artifact.path).catch((error: unknown) => { throw artifactChangeError(error, t("artifacts.viewOnly")); })
 				: deleteSessionArtifactFile({ path: artifact.path, sessionId: session.id, hostId }));
+			void aoBridge.artifactSnapshot.discard({ sessionId: session.id, path: artifact.path, hostId: session.cloud ? undefined : hostId, cloud: session.cloud && { orgId: session.cloud.orgId } }).catch(() => undefined);
 			// Unsent comments on it have nothing left to point at.
 			useArtifactCommentsStore.getState().pruneArtifact(session.id, artifact.path, session.cloud ? undefined : hostId, artifact.id, notesPathShared);
 			return links.unpublish();

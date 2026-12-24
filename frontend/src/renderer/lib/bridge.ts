@@ -230,6 +230,7 @@ export const aoBridge: AoBridge =
 		},
 		artifactSnapshot: {
 			request: async () => false,
+			discard: async () => undefined,
 		},
 		daemon: {
 			getStatus: async () => ({

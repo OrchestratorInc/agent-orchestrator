@@ -650,7 +650,9 @@ const api = {
 	// Cards load them from the snapshot scheme; this only asks for a missing one.
 	artifactSnapshot: {
 		/** Renders a missing preview; true once it is cached. */
-		request: (job: unknown) => ipcRenderer.invoke("artifactSnapshot:request", job) as Promise<boolean>,
+		request: (job: unknown, ahead = false) => ipcRenderer.invoke("artifactSnapshot:request", job, ahead) as Promise<boolean>,
+		/** Tells the cache a file changed to version `keep`, or was deleted when there is none. */
+		discard: (file: unknown, keep?: string) => ipcRenderer.invoke("artifactSnapshot:discard", file, keep) as Promise<void>,
 	},
 	// Session and project share links this device made (main/session-share-urls.ts).
 	sessionShareUrls: {

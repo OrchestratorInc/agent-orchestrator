@@ -1,11 +1,13 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useSnapshotsAhead } from "../hooks/useSnapshotsAhead";
 import type { ArtifactRow } from "../lib/artifacts";
+import type { WorkspaceSummary } from "../types/workspace";
 import { ArtifactSnapshotThumbnail, ArtifactTileThumbnail } from "./ArtifactSnapshotThumbnail";
 
-const mocks = vi.hoisted(() => ({ request: vi.fn(), state: "content" }));
+const mocks = vi.hoisted(() => ({ request: vi.fn(), discard: vi.fn(), state: "content" }));
 
-vi.mock("../lib/bridge", () => ({ aoBridge: { artifactSnapshot: { request: mocks.request } } }));
+vi.mock("../lib/bridge", () => ({ aoBridge: { artifactSnapshot: { request: mocks.request, discard: mocks.discard } } }));
 vi.mock("./ArtifactThumbnail", () => ({
 	ArtifactThumbnail: ({ pageHeight }: { pageHeight?: number }) => <div data-testid="live-thumbnail" data-page-height={pageHeight} data-preview-state={mocks.state} />,
 }));
@@ -52,6 +54,7 @@ beforeEach(() => {
 	observers.length = 0;
 	mocks.state = "content";
 	mocks.request.mockResolvedValue(true);
+	mocks.discard.mockResolvedValue(undefined);
 	vi.stubGlobal("IntersectionObserver", FakeObserver);
 	// A rendered image decodes before the cards swap to it.
 	Object.defineProperty(HTMLImageElement.prototype, "decode", { configurable: true, value: () => Promise.resolve() });
@@ -298,5 +301,61 @@ describe("ArtifactTileThumbnail", () => {
 		scrollIntoView();
 		await act(() => vi.advanceTimersByTimeAsync(2_000));
 		expect(mocks.request).not.toHaveBeenCalled();
+	});
+});
+
+describe("an edited file's card", () => {
+	const page = (updatedAt: string) => row({ path: "kept.html", name: "kept.html", kind: "html", updatedAt });
+	const earlier = (container: HTMLElement) => container.querySelector("img[data-earlier-picture]");
+
+	it("keeps the earlier picture until the new one is ready, and drops it when the new one fails", async () => {
+		const { container, rerender } = render(<ArtifactSnapshotThumbnail row={page("2026-11-10T10:00:00Z")} />);
+		fireEvent.load(container.querySelector("img")!);
+		const first = container.querySelector("img")!.getAttribute("src");
+
+		rerender(<ArtifactSnapshotThumbnail row={page("2026-11-10T11:00:00Z")} />);
+		expect(earlier(container)).toHaveAttribute("src", first);
+		fireEvent.error(container.querySelector("img:not([data-earlier-picture])")!);
+		expect(earlier(container)).toHaveAttribute("src", first);
+		scrollIntoView();
+		await act(() => vi.advanceTimersByTimeAsync(500));
+		expect(earlier(container)).toBeNull();
+		fireEvent.load(container.querySelector("img")!);
+
+		mocks.request.mockResolvedValue(false);
+		rerender(<ArtifactSnapshotThumbnail row={page("2026-11-10T12:00:00Z")} />);
+		fireEvent.error(container.querySelector("img:not([data-earlier-picture])")!);
+		expect(earlier(container)).not.toBeNull();
+		scrollIntoView();
+		await act(() => vi.advanceTimersByTimeAsync(500));
+		expect(earlier(container)).toBeNull();
+	});
+});
+
+describe("useSnapshotsAhead", () => {
+	const workspace = (files: Array<[path: string, minute: number]>, extra: Partial<WorkspaceSummary> = {}) => ({
+		id: "p1",
+		name: "Project",
+		...extra,
+		sessions: [{ id: "s1", title: "Session", outputType: "artifact", artifactFiles: files.map(([path, minute]) => ({ path, name: path, kind: /html$/.test(path) ? "html" : "file", updatedAt: `2026-11-10T10:${minute}:00Z`, registered: true })) }],
+	}) as unknown as WorkspaceSummary;
+	const asked = () => mocks.request.mock.calls.map(([job, ahead]) => [job.path, job.updatedAt.slice(14, 16), ahead]);
+
+	it("asks for a settled local file, never a page's or another host's, and tells main when a file changes", async () => {
+		const elsewhere = workspace([["remote.csv", 10]], { id: "p2", hostId: "host-2" });
+		const { rerender, unmount } = renderHook(({ files }) => useSnapshotsAhead([workspace(files), elsewhere]), {
+			initialProps: { files: [["rows.csv", 10], ["page.html", 10], ["notes.zip", 10]] as Array<[string, number]> },
+		});
+		await act(() => vi.advanceTimersByTimeAsync(1_500));
+		rerender({ files: [["rows.csv", 11], ["page.html", 10], ["notes.zip", 10]] });
+		expect(mocks.discard).toHaveBeenCalledWith({ sessionId: "s1", path: "rows.csv" }, "2026-11-10T10:11:00Z");
+		await act(() => vi.advanceTimersByTimeAsync(1_500));
+		expect(asked()).toEqual([]);
+		await act(() => vi.advanceTimersByTimeAsync(500));
+		expect(asked()).toEqual([["rows.csv", "11", true]]);
+		rerender({ files: [["rows.csv", 11], ["page.html", 10], ["notes.zip", 10], ["new.md", 12]] });
+		unmount();
+		await act(() => vi.advanceTimersByTimeAsync(5_000));
+		expect(asked()).toHaveLength(1);
 	});
 });

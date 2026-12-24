@@ -1921,7 +1921,7 @@ async function createWindowInternal(): Promise<void> {
 		// The snapshot window is a BaseWindow too: left open it would count as the app's last window,
 		// and the requests still queued must not open another one.
 		artifactSnapshotStore.cancel();
-		artifactSnapshotRenderer.close();
+		for (const renderer of artifactSnapshotRenderers) renderer.close();
 		chatDraftRisks = [];
 		chatDraftDialog = undefined;
 		chatDraftQuitConfirmed = false;
@@ -4791,7 +4791,7 @@ registerChatImageIpc({
 	downloadsDirectory: () => app.getPath("downloads"),
 	appName: app.getName(),
 });
-const artifactSnapshotRenderer = createArtifactSnapshotRenderer({
+const artifactSnapshotRenderers = [0, 1].map(() => createArtifactSnapshotRenderer({
 	BrowserWindow,
 	preload: preloadPath(),
 	pageUrl: () => new URL("artifact-snapshot.html", rendererUrl()).href,
@@ -4800,10 +4800,11 @@ const artifactSnapshotRenderer = createArtifactSnapshotRenderer({
 		const contents = getShellWebContents();
 		return contents !== null && !contents.isDestroyed();
 	},
-});
+}));
 const artifactSnapshotStore = createArtifactSnapshotStore({
 	directory: path.join(desktopDataDir, "artifact-previews"),
-	render: artifactSnapshotRenderer.render,
+	render: artifactSnapshotRenderers[0]!.render,
+	spareRender: artifactSnapshotRenderers[1]!.render,
 });
 registerArtifactSnapshotIpc({ ipcMain, store: artifactSnapshotStore });
 registerCloudArtifactIpc({

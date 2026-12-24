@@ -6,8 +6,10 @@ import {
 	getSnapshotStatus,
 	keepLoadedSnapshot,
 	keyedSignal,
+	lastShownSnapshot,
 	markSnapshotMissing,
 	markSnapshotRendered,
+	rememberShownSnapshot,
 	snapshotThemeKey,
 	subscribeSnapshotStatus,
 	subscribeToSnapshotTheme,
@@ -15,6 +17,7 @@ import {
 import { aoBridge } from "../lib/bridge";
 import type { ArtifactRow } from "../lib/artifacts";
 import { LOCAL_HOST } from "../lib/hosts";
+import { cn } from "../lib/utils";
 import { artifactFileIcon } from "./artifact-file-icon";
 import { ArtifactThumbnail } from "./ArtifactThumbnail";
 
@@ -30,6 +33,9 @@ const SNAPSHOT_AFTER_MS = 500;
  * costing the hidden window a render a minute.
  */
 const MAX_REQUESTS = 4;
+/** The earlier picture goes once the new content is drawn, or has failed; a page's frame reports content before it has painted, and one past the live limit reports unavailable. */
+const EARLIER_PAGE_CLASS = "group-has-[[data-preview-state=error]]/pending:hidden group-has-[[data-preview-state=unavailable]]/pending:hidden";
+const EARLIER_CLASS = `${EARLIER_PAGE_CLASS} group-has-[[data-preview-state=content]]/pending:hidden`;
 
 // Which card may draw an HTML artifact live while it has no snapshot: the first to ask, then the
 // next when that one goes. A page runs its script in every frame it is drawn in, so two live cards
@@ -79,6 +85,7 @@ function liveKey(job: ArtifactSnapshotJob): string {
  * cache, so a first visit is never slower; once it has been on screen with its preview drawn,
  * main renders the snapshot in the background, and every card showing it swaps to the image.
  * Of an HTML page's cards only one draws live; the others show the file's icon until the image is ready.
+ * An edited file's card keeps its earlier picture meanwhile, unless the new one fails.
  */
 export function ArtifactSnapshotThumbnail({ row, previewLive = true, size, panelVisible = true }: {
 	row: ArtifactRow;
@@ -96,16 +103,33 @@ export function ArtifactSnapshotThumbnail({ row, previewLive = true, size, panel
 	const live = useLiveLease(liveKey(job), page && status === "missing" && previewLive);
 	const accountBound = isAccountBoundSnapshot(job);
 	const src = status === "ready" ? `${url}&r=1` : url;
-	if (status === "missing") return <PendingThumbnail job={job} live={!page || live} panelVisible={panelVisible} previewLive={previewLive} row={row} url={url} />;
+	const [failedUrl, setFailedUrl] = useState<string>();
+	const [brokenSrc, setBrokenSrc] = useState<string>();
+	const earlier = lastShownSnapshot(job);
+	const earlierPicture = earlier && earlier !== src && earlier !== brokenSrc && status !== "ready" && failedUrl !== url
+		? <img alt="" className={cn("absolute inset-0 size-full object-cover object-top", !page ? EARLIER_CLASS : previewLive && EARLIER_PAGE_CLASS)} data-earlier-picture="" draggable={false} onError={() => setBrokenSrc(earlier)} src={earlier} />
+		: null;
+	if (status === "missing") {
+		return (
+			<span className="group/pending pointer-events-none absolute inset-0 block overflow-hidden" aria-hidden="true">
+				<PendingThumbnail job={job} live={!page || live} onFailed={() => setFailedUrl(url)} panelVisible={panelVisible} previewLive={previewLive} row={row} url={url} />
+				{earlierPicture}
+			</span>
+		);
+	}
 	return (
 		<span className="pointer-events-none absolute inset-0 block overflow-hidden bg-[var(--solid-muted,var(--muted))]" aria-hidden="true">
+			{earlierPicture}
 			<img
 				alt=""
-				className="size-full object-cover object-top"
+				className="relative size-full object-cover object-top"
 				decoding="sync"
 				draggable={false}
 				onError={() => markSnapshotMissing(url)}
-				onLoad={accountBound ? undefined : () => keepLoadedSnapshot(src)}
+				onLoad={accountBound ? undefined : () => {
+					keepLoadedSnapshot(src);
+					rememberShownSnapshot(job, src);
+				}}
 				src={src}
 			/>
 		</span>
@@ -117,7 +141,7 @@ export function ArtifactSnapshotThumbnail({ row, previewLive = true, size, panel
  * has been drawn on screen for a while, or, while another card draws the page live, the file's
  * icon, which asks once it has been on screen for a while.
  */
-function PendingThumbnail({ row, previewLive, live, job, url, panelVisible }: { row: ArtifactRow; previewLive: boolean; live: boolean; job: ArtifactSnapshotJob; url: string; panelVisible: boolean }) {
+function PendingThumbnail({ row, previewLive, live, job, url, panelVisible, onFailed }: { row: ArtifactRow; previewLive: boolean; live: boolean; job: ArtifactSnapshotJob; url: string; panelVisible: boolean; onFailed: () => void }) {
 	const container = useRef<HTMLSpanElement>(null);
 	// Counted for the card's whole mount, not per run of the effect: a card that becomes the live
 	// one restarts the effect, and must not get a fresh budget for the same snapshot.
@@ -149,6 +173,7 @@ function PendingThumbnail({ row, previewLive, live, job, url, panelVisible }: { 
 			// delay has passed and the card is still in view, so a card showing the icon does not
 			// keep it until it remounts; a few times only.
 			const askAgain = () => {
+				if (!disposed) onFailed();
 				if (!disposed && sent.count < MAX_REQUESTS) retry = setTimeout(() => observer.observe(element), ARTIFACT_SNAPSHOT_RETRY_MS + 1_000);
 			};
 			void aoBridge.artifactSnapshot.request(job).then((ok) => {
