@@ -809,13 +809,13 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 				if (!config) throw new Error(RECONNECTING_ACTION_COPY);
 				await resumeSessionAgent(config, session.id);
 			}
-			await conversation.acknowledgeSend(await sendConversation(emoji, undefined, undefined, [excerpt]));
+			await conversation.react(emoji, excerpt);
 		} catch (cause) {
-			Alert.alert("Couldn't react", userFacingError(cause));
+			Alert.alert("Couldn't react", conversationActionError(cause));
 			throw cause;
 		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [config, conversation.acknowledgeSend, sendConversation, session.id, wakesOnSend]);
+	}, [config, conversation.react, session.id, wakesOnSend]);
 	const replyTo = useCallback(({ text, ...source }: ChatExcerpt) => addResponseToChat(text, source), [addResponseToChat]);
 	const messageActions = useMessageActions({ on: Boolean(orchestratorFace), items: conversation.snapshot?.items, storageKey: composerKey, newId: clientMessageId, onReact: canAnswer ? reactTo : undefined, onReply: canAnswer ? replyTo : undefined });
 	useSwipeToReply(canAnswer);

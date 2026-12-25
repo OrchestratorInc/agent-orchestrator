@@ -212,6 +212,8 @@ export type MobileConversation = {
 	retrySend(id: string): Promise<void>;
 	discardSend(id: string): Promise<void>;
 	acknowledgeSend(id: string): Promise<void>;
+	/** A message that only reacts to another. It keeps no retry record: one that fails is taken back. */
+	react(emoji: string, excerpt: ChatExcerpt): Promise<void>;
 	steer(text: string, id?: string, typed?: string, orSend?: boolean): Promise<string>;
 	promoteQueuedTurn(turnId: string): Promise<void>;
 	cancelQueuedTurn(turnId: string): Promise<void>;
@@ -1120,6 +1122,10 @@ export function useMobileConversation(
 		// Plain text only: one with files or quotes cannot come back whole.
 		if (discarded && !discarded.hasAttachments && !discarded.excerpts?.length) setDiscardedSend({ id, text: retriedDraft(discarded) });
 	}, [pendingKey, pendingSends]);
+	const react = useCallback(async (emoji: string, excerpt: ChatExcerpt) => {
+		await trackMessageSent("chat", () => withConnection((c) => sendConversationMessage(c, sessionId, { text: emoji, clientMessageId: clientMessageId(), excerpts: [excerpt] })));
+		await refresh().catch(() => {});
+	}, [refresh, sessionId, withConnection]);
 	const acknowledgeSend = useCallback(async (id: string) => {
 		if (pendingKey) await clearPendingSend(pendingKey, id);
 		setCompletedRetry((current) => current?.id === id ? undefined : current);
@@ -1310,6 +1316,7 @@ export function useMobileConversation(
 		retrySend,
 		discardSend,
 		acknowledgeSend,
+		react,
 		steer,
 		promoteQueuedTurn,
 		cancelQueuedTurn,

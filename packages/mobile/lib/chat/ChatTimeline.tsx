@@ -1059,10 +1059,22 @@ function Timeline({
 	}, [bottomInset, fieldReveals, setFollowsTail, topInset, underHeader]);
 
 	const finder = useContext(MessageActionsContext)?.finder;
-	const sought = useRef<{ source: MessageSource; pages: number; followed: boolean; until?: number; jumpAt?: number; jumped?: boolean; restsAt?: number } | undefined>(undefined);
+	const sought = useRef<{ source: MessageSource; pages: number; until?: number; jumpAt?: number; jumped?: boolean; restsAt?: number } | undefined>(undefined);
 	const seekTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	useEffect(() => () => clearTimeout(seekTimer.current), []);
 	const leavesEndUntil = useRef(0);
+	// Loading pages for a seek pauses the follow; one that ends without moving the list resumes it.
+	const pausedFollow = useRef(false);
+	const pauseFollow = () => {
+		if (leavesEndUntil.current !== Infinity) pausedFollow.current = followsTail.current;
+		leavesEndUntil.current = Infinity;
+		setFollowsTail(false);
+	};
+	const resumeFollow = useCallback(() => {
+		if (leavesEndUntil.current !== Infinity) return;
+		leavesEndUntil.current = 0;
+		if (pausedFollow.current) setFollowsTail(true);
+	}, [setFollowsTail]);
 	const stopGliding = glide.stop;
 	const leaveEnd = useCallback(() => {
 		stopGliding();
@@ -1080,7 +1092,7 @@ function Timeline({
 		view.measureInWindow((_x, top, _width, height) => scroll.measureInWindow((_listX, listTop, _listWidth, listHeight) => {
 			const visibleTop = listTop + underHeader + topInset + space.md;
 			const keyboardTop = Keyboard.isVisible() ? Keyboard.metrics()?.screenY : undefined;
-			const visibleBottom = Math.min(listTop + listHeight, keyboardTop ?? Infinity) - bottomInset - space.md;
+			const visibleBottom = Math.min(listTop + listHeight, keyboardTop ?? Infinity) - bottomInset - (composerGrowth?.value ?? 0) - space.md;
 			const fits = height <= visibleBottom - visibleTop;
 			if (top >= visibleTop && (fits ? top + height : top) <= visibleBottom) return placed(undefined);
 			view.measureLayout(content, (_contentX, contentTop) => {
@@ -1101,17 +1113,12 @@ function Timeline({
 				sought.current = undefined;
 				haptics.warning();
 				// Once the last page's rows have settled, unless the person has scrolled since.
-				setTimeout(() => {
-					if (sought.current || leavesEndUntil.current !== Infinity) return;
-					leavesEndUntil.current = 0;
-					if (now.followed) setFollowsTail(true);
-				}, LEAVE_END_MS);
+				setTimeout(() => { if (!sought.current) resumeFollow(); }, LEAVE_END_MS);
 				return;
 			}
 			now.pages += 1;
 			// Following would take the list to its end as the page lands.
-			leavesEndUntil.current = Infinity;
-			setFollowsTail(false);
+			pauseFollow();
 			onLoadOlder();
 			return;
 		}
@@ -1119,6 +1126,7 @@ function Timeline({
 		now.until ??= at + SEEK_MS;
 		if (at > now.until) {
 			sought.current = undefined;
+			resumeFollow();
 			return;
 		}
 		clearTimeout(seekTimer.current);
@@ -1141,6 +1149,7 @@ function Timeline({
 				now.restsAt ??= now.jumped ? at + SEEK_AGAIN_MS : at;
 				if (at < now.restsAt) return;
 				sought.current = undefined;
+				resumeFollow();
 				bubble.flash();
 				return;
 			}
@@ -1160,21 +1169,21 @@ function Timeline({
 		leavesEndUntil.current = 0;
 	}, []);
 	useEffect(() => {
-		const now = sought.current;
+		resumeFollow();
 		endSeek();
-		if (now?.followed) setFollowsTail(true);
-	}, [conversationId, endSeek, setFollowsTail]);
+	}, [conversationId, endSeek, resumeFollow]);
 	const latestSeek = useRef(seek);
 	latestSeek.current = seek;
 	useEffect(() => { latestSeek.current(); }, [groups, loadingOlder, olderFailed]);
 	useEffect(() => {
 		if (!finder) return;
 		finder.show = (source) => {
-			sought.current = { source, pages: 0, followed: followsTail.current };
+			resumeFollow();
+			sought.current = { source, pages: 0 };
 			latestSeek.current();
 		};
 		return () => { finder.show = undefined; };
-	}, [finder, followsTail]);
+	}, [finder, resumeFollow]);
 
 	const settingUp = Boolean(orchestrator.face && orchestrator.settingUp);
 	if (plan.kind === "empty" || settingUp) openedAt.current = undefined;
@@ -1832,7 +1841,7 @@ const TimelineItem = memo(function TimelineItem({
 		const steered = <>{body ? <SentText selectable={!inOrchestratorTurn} style={[styles.userText, tintedText]} text={body} /> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}{files(Boolean(body) || attachments.length > 0)}</>;
 		return <View style={[styles.userRow, joined]}>
 			{inOrchestratorTurn
-				? <MessageBubble own copyText={body} size={steerWidth} bubble={[styles.userBubble, styles.wholeBubble, tintedBubble, joinedOwn]}><SentResponseQuotes content={steeredReferences(detail)} onTint={Boolean(tint)} />{steered}</MessageBubble>
+				? <MessageBubble own target={body.trim() ? { conversationId, messageId: item.id, revision: item.revision, role: "user", turnId: item.turnId, text: body, start: text.indexOf(body) } : undefined} copyText={body} size={steerWidth} bubble={[styles.userBubble, styles.wholeBubble, tintedBubble, joinedOwn]}><SentResponseQuotes content={steeredReferences(detail)} onTint={Boolean(tint)} />{steered}</MessageBubble>
 				: <View style={[styles.userBubble, tintedBubble, steerWidth]}>{steered}</View>}
 			{/* Every message goes straight to an orchestrator, so "Steered" marks nothing there. */}
 			{inOrchestratorTurn ? null : <SteerNote detail={detail} />}
