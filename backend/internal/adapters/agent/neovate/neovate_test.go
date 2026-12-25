@@ -405,3 +405,26 @@ for (const sessionId of ['a1b2c3d4', 'agent-e4853dd9', '00128ea3']) console.log(
 		t.Fatalf("instructions for first, subagent, cleared = %q, %v", out, err)
 	}
 }
+
+func TestLaunchNeedsAModelFromAOOrNeovate(t *testing.T) {
+	home, workspace := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	launch := func() error {
+		_, err := (&Plugin{resolvedBinary: "neovate"}).GetLaunchCommand(context.Background(), ports.LaunchConfig{WorkspacePath: workspace, SessionID: "ao-session", Prompt: "task"})
+		return err
+	}
+	var refused *ports.AgentConfigRefusedError
+	if err := launch(); !errors.As(err, &refused) {
+		t.Fatalf("launch without a model = %v", err)
+	}
+	for _, path := range []string{filepath.Join(home, ".neovate", "config.json"), filepath.Join(workspace, ".neovate", "config.local.json")} {
+		writeTestFile(t, path, `{"model":"local/custom"}`)
+		if err := launch(); err != nil {
+			t.Fatalf("launch with a model in %s = %v", path, err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

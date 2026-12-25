@@ -73,7 +73,18 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	if len(cfg.AllowedTools) != 0 || len(cfg.DisallowedTools) != 0 {
 		return nil, errors.New("neovate: tool-restricted launches are unsupported")
 	}
-	return p.command(ctx, cfg.WorkspacePath, cfg.SessionID, cfg.Permissions, "", cfg.Prompt)
+	cmd, err := p.command(ctx, cfg.WorkspacePath, cfg.SessionID, cfg.Permissions, "", cfg.Prompt)
+	if err != nil || strings.TrimSpace(cfg.Config.Model) != "" {
+		return cmd, err
+	}
+	configured, err := modelConfigured(cfg.WorkspacePath)
+	if err != nil {
+		return nil, err
+	}
+	if !configured {
+		return nil, &ports.AgentConfigRefusedError{Message: "Neovate has no model configured, so the task would never run. Choose a model for this session, or run neovate in a terminal, pick one with /model, then try again."}
+	}
+	return cmd, nil
 }
 
 // GetRestoreCommand fails closed if the exact native transcript is unavailable.

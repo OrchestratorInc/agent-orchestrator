@@ -468,7 +468,7 @@ func TestReleasedNeovateRejectsUnacceptedTasks(t *testing.T) {
 			if err := plugin.GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: workspace, SessionID: "ao-session", SystemPrompt: "AO_HIDDEN_NEGATIVE_CASE"}); err != nil {
 				t.Fatal(err)
 			}
-			argv, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{WorkspacePath: workspace, SessionID: "ao-session", Prompt: "AO_UNACCEPTED_TASK"})
+			argv, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{WorkspacePath: workspace, SessionID: "ao-session", Prompt: "AO_UNACCEPTED_TASK", Config: ports.AgentConfig{Model: "ao/test"}})
 			if err != nil {
 				t.Fatal(err)
 			}

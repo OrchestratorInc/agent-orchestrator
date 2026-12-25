@@ -134,13 +134,29 @@ func providerOfKeyEnv(name string) string {
 	return name
 }
 
+// modelConfigured reads the files Neovate takes its model from.
+func modelConfigured(workspace string) (bool, error) {
+	config, err := readNativeConfig()
+	for _, name := range []string{"config.json", "config.local.json"} {
+		if err != nil || config.Model != "" {
+			break
+		}
+		config, err = readConfigFile(filepath.Join(workspace, ".neovate", name))
+	}
+	return config.Model != "", err
+}
+
 func readNativeConfig() (nativeConfig, error) {
-	var config nativeConfig
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return config, err
+		return nativeConfig{}, err
 	}
-	data, err := os.ReadFile(filepath.Join(home, ".neovate", "config.json")) //nolint:gosec // official local provider config
+	return readConfigFile(filepath.Join(home, ".neovate", "config.json"))
+}
+
+func readConfigFile(path string) (nativeConfig, error) {
+	var config nativeConfig
+	data, err := os.ReadFile(path) //nolint:gosec // official local provider config
 	if errors.Is(err, os.ErrNotExist) {
 		return config, nil
 	}
