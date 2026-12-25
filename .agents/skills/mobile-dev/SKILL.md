@@ -33,7 +33,7 @@ Run `ao device status`. Test one iOS and one Android device, taking the first th
 
 | | iOS | Android |
 | --- | --- | --- |
-| 1 | Simulator: `ao device open --platform ios --own` | Emulator: `ao device open --platform android --own` |
+| 1 | Simulator: `ao device open --platform ios --own --model "iPhone 17 Pro"` | Emulator: `ao device open --platform android --own` |
 | 2 | A connected phone that `ao device status` lists | Same |
 | 3 | A connected phone that isn't listed: the person tests by hand | Same |
 
