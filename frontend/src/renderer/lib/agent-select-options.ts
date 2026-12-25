@@ -250,14 +250,15 @@ export function buildRankedAgentOptions({
 
 /** Installed, with a sign-in that works, is not needed, or has credentials not yet verified. */
 export function startsLocally(agent: AgentInfo): boolean {
-	return agent.installation.state === "installed" && (isReadyAgent(agent) || agent.authentication.state === "configured");
+	return canStartSessions(agent.id) && agent.installation.state === "installed" && (isReadyAgent(agent) || agent.authentication.state === "configured");
 }
 
 export type ComposerAgentChoice = { id: string; label: string; unavailable?: string };
 
 /**
  * The agents the composer's picker offers, ranked as in New Task. Chat agents and installed agents
- * that are signed out are still offered dimmed with the reason, so the picker opens their setup.
+ * that are signed out are still offered dimmed with the reason, so the picker opens their setup. An
+ * installed agent that cannot start sessions is listed with that reason, with no setup to open.
  */
 export function composerAgentChoices({ agents, cloud, hostId, launchableLocalDefault, chatAgents, fallbackAgents, reasons }: {
 	agents: readonly AgentInfo[] | undefined;
@@ -266,14 +267,17 @@ export function composerAgentChoices({ agents, cloud, hostId, launchableLocalDef
 	launchableLocalDefault?: string;
 	chatAgents: readonly string[];
 	fallbackAgents: readonly AgentInfo[];
-	reasons: { notInstalled: string; notSignedIn: string; needsSetup: string };
+	reasons: { notInstalled: string; notSignedIn: string; needsSetup: string; cannotStart: string };
 }): ComposerAgentChoice[] {
 	const ranked = buildRankedAgentOptions({ agents: agents ? [...agents] : undefined, priorityRank: DEFAULT_AGENT_PRIORITY_RANK, fallbackAgents: [...fallbackAgents] });
-	if (!agents) return ranked.map(({ id, label }) => ({ id, label }));
+	if (!agents) return ranked.filter(({ id }) => canStartSessions(id)).map(({ id, label }) => ({ id, label }));
 	const runs = hostId ? isLaunchableAgent : startsLocally;
 	const offeredForSetup = (agent: AgentInfo) => !cloud && (chatAgents.includes(agent.id) || agent.authentication.state === "unauthorized");
 	return ranked.flatMap((agent) => {
 		if (agent.id === launchableLocalDefault || runs(agent)) return [{ id: agent.id, label: agent.label }];
+		if (!canStartSessions(agent.id)) {
+			return !cloud && agent.installation.state === "installed" ? [{ id: agent.id, label: agent.label, unavailable: reasons.cannotStart }] : [];
+		}
 		if (!offeredForSetup(agent)) return [];
 		const unavailable = agent.installation.state === "not_installed" ? reasons.notInstalled
 			: agent.authentication.state === "unauthorized" ? reasons.notSignedIn

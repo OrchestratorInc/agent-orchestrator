@@ -36,7 +36,7 @@ export function useOrchestratorAgentChoices({ cloud, hostId }: { cloud: boolean;
 			hostId,
 			chatAgents,
 			fallbackAgents: AGENT_OPTIONS.map((agent) => unknownAgentReadiness(agent, agentLabel(agent))),
-			reasons: { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup") },
+			reasons: { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup"), cannotStart: t("agentSwitch.cannotStart") },
 		}).filter((choice) => chatAgents.includes(choice.id));
 	}, [cloud, hostId, readiness.data?.agents, settings?.chatHarnesses, t]);
 	// A new orchestrator starts in the agent's default permission mode, which some agents cannot run Chat in.
@@ -44,7 +44,7 @@ export function useOrchestratorAgentChoices({ cloud, hostId }: { cloud: boolean;
 	const permissionQuery = useChatPermissionModesQuery(hostId, checked || undefined);
 	const permissionModes = permissionQuery.data;
 	const choices = useMemo((): ComposerAgentChoice[] => {
-		const reasons = { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup") };
+		const reasons = { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup"), cannotStart: t("agentSwitch.cannotStart") };
 		if (cloud) {
 			const agents = cloudAgentInfos(connections.data).filter((agent) => !cloudChat.length || cloudChat.includes(agent.id));
 			const ready = composerAgentChoices({ agents, cloud: true, chatAgents: [], fallbackAgents: [], reasons });

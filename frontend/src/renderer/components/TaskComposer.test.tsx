@@ -4768,6 +4768,17 @@ describe("useTaskLaunch agent choices", () => {
 			.toEqual(["claude-code", "codex: Not installed", "goose: Not signed in"]));
 	});
 
+	it.each(["configured", "unauthorized"] as const)("lists an agent that cannot start sessions only with that reason when it is %s", async (authentication) => {
+		h.get.mockResolvedValue({ data: { status: "ok", project: { agent: "claude-code", config: {} } } });
+		h.agentCatalog = { agents: [
+			agentReadiness("claude-code", "Claude Code"),
+			agentReadiness("freebuff", "Freebuff", { authentication }),
+		] };
+		render(<Wrap><Choices /></Wrap>);
+		await waitFor(() => expect(screen.getAllByRole("listitem").map((item) => item.textContent).sort())
+			.toEqual(["claude-code", "freebuff: Can't start yet"]));
+	});
+
 	it("passes a not-installed Antigravity to the picker with its setup reason instead of dropping it (#7640)", async () => {
 		h.get.mockResolvedValue({ data: { status: "ok", project: { agent: "claude-code", config: {} } } });
 		h.agentCatalog = { agents: [
