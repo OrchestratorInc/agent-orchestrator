@@ -582,7 +582,7 @@ func (s *Service) switchToFallbackAgent(ctx context.Context, deps accountHandoff
 	var lastErr error
 	again := false
 	for _, target := range agents {
-		if target == record.Harness || chain.limited[target] {
+		if domain.SameAgent(target, record.Harness) || chain.limited[target] {
 			continue
 		}
 		switched, err := s.switchToAgent(ctx, record, source, target)
@@ -675,6 +675,7 @@ func (s *Service) fallbackChain(ctx context.Context, history switchHistory, turn
 		}
 		if !limitResetSince(refused.UsageLimit, activity.CreatedAt, s.now()) {
 			chain.limited[marker.SourceHarness] = true
+			chain.limited[domain.OtherOpenCode(marker.SourceHarness)] = true
 		}
 	}
 	return chain, nil

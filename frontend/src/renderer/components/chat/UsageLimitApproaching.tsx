@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Gauge } from "@/components/app-icons";
 import type { AgentAccount, AgentAccountLimitWindow } from "../../hooks/useAgentAccounts";
 import { useSettings } from "../../hooks/useSettings";
-import { agentLabel } from "../../lib/agent-options";
+import { agentLabel, otherOpenCode } from "../../lib/agent-options";
 import { formatResetTime } from "../../lib/usage-limits";
 import { NudgeComposerBand } from "../nudges/Nudges";
 import { SwitchAgentOffer, useSwitchableAgents } from "./UsageLimitSwitchHint";
@@ -53,7 +53,7 @@ export function UsageLimitApproaching({ harness, model, account, hostId, onPick 
 		? t("chat.usageLimit.approachingResets", { agent, percent, time: reset })
 		: t("chat.usageLimit.approaching", { agent, percent });
 	const fallbacks = settings?.limitAgentFallbacks;
-	const next = fallbacks?.filter((id) => id !== harness).map(agentLabel) ?? [];
+	const next = fallbacks?.filter((id) => id !== harness && id !== otherOpenCode(harness)).map(agentLabel) ?? [];
 	const agents = new Intl.ListFormat(i18n.language, { type: "unit" }).format(next);
 	const offer = fallbacks?.length === 0 && onPick && others.length > 0;
 	const message = settings?.accountHandoff
