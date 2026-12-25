@@ -7,6 +7,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionfork"
 )
 
 // roleFillingStore adds the optional role-agent filler to fakeStore.
@@ -290,6 +291,37 @@ func TestSpawnStartsSavedOpenCodeOnVersion2WhenBothAreInstalled(t *testing.T) {
 			}
 			if fc.spawnedCfg.Harness != tc.want {
 				t.Fatalf("spawned on %q, want %q", fc.spawnedCfg.Harness, tc.want)
+			}
+		})
+	}
+}
+
+func TestSpawnRefusesNativeForkOfOpenCode1ChatNotYetOnVersion2(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		fork    ports.SpawnFork
+		refused bool
+	}{
+		{"native fork", ports.SpawnFork{PrepareChat: func(context.Context, ports.ForkTarget) (string, error) { return "", nil }}, true},
+		{"text handoff", ports.SpawnFork{Handoff: func(context.Context, ports.ForkTarget) (string, error) { return "", nil }}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+			fc := &fakeCommander{}
+			svc := &Service{manager: fc, store: st, agentReadiness: &perAgentReadiness{snapshots: map[string]domain.AgentReadinessSnapshot{
+				"opencode": {ID: "opencode-v2", Installation: domain.AgentInstallationObservation{State: domain.AgentInstallationInstalled}},
+			}}}
+			_, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessOpenCode, Fork: &tc.fork})
+			if !tc.refused {
+				if err != nil || fc.spawnedCfg.Harness != domain.HarnessOpenCodeV2 {
+					t.Fatalf("spawned on %q, err = %v", fc.spawnedCfg.Harness, err)
+				}
+				return
+			}
+			var refusal *sessionfork.Refusal
+			if !errors.As(err, &refusal) || refusal.Message != "Resume this session to fork it." || fc.spawned {
+				t.Fatalf("err = %v, spawned = %v", err, fc.spawned)
 			}
 		})
 	}
