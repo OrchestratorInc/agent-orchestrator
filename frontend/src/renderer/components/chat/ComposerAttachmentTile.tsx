@@ -10,7 +10,7 @@ import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
 import { useMediaGalleryItem } from "../MediaViewer";
 import { Pressable } from "../ui/pressable";
 import { AttachmentLightbox } from "./AttachmentLightbox";
-import { readTextPrefix, TEXT_PREVIEW_BYTES } from "./AttachmentFilePreview";
+import { isBinaryPlist, readTextPrefix, TEXT_PREVIEW_BYTES } from "./AttachmentFilePreview";
 import { attachmentPreviewKind, attachmentTypeLabel, formatAttachmentSize } from "./messageAttachments";
 
 const PdfPreview = lazy(() => import("../PdfPreview").then((module) => ({ default: module.PdfPreview })));
@@ -305,7 +305,10 @@ function TextThumbnail({ file, url }: { file?: File; url?: string }) {
 		setText(undefined);
 		const controller = new AbortController();
 		const read = file
-			? file.slice(0, TEXT_PREVIEW_BYTES).text()
+			? file.slice(0, TEXT_PREVIEW_BYTES).arrayBuffer().then((buffer) => {
+				const bytes = new Uint8Array(buffer);
+				return isBinaryPlist(bytes) ? undefined : new TextDecoder().decode(bytes);
+			})
 			: url
 				? fetch(`${url}${url.includes("?") ? "&" : "?"}raw=true`, {
 					signal: controller.signal,
