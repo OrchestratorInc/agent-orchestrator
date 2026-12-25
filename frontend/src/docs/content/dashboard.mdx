@@ -185,7 +185,7 @@ The desktop app writes settings through the daemon API; it does not directly edi
 - **Agents**: the agent, model, effort, and approval mode for the worker, orchestrator, and reviewer roles.
 - **Scripts** and **Environment**: setup and cleanup steps and environment variables for each new workspace.
 
-Cloud projects add pages such as **Repositories**, **Instructions**, and **Sharing**. Worker and orchestrator rules for a local project are set with [`ao project set-config`](/configuration/projects#update-from-the-cli). GitHub and GitLab provide pull-request and issue data.
+Cloud projects add pages such as **Repositories**, **Instructions**, and **Sharing**. When your Cloud deployment supports it, their **General** page also has [**Allow agents to approve pull requests**](/guides/cloud#follow-the-work), which is off until an organization owner or admin turns it on. Worker and orchestrator rules for a local project are set with [`ao project set-config`](/configuration/projects#update-from-the-cli). GitHub and GitLab provide pull-request and issue data.
 
 ## Keyboard shortcuts
 
