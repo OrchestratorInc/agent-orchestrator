@@ -1751,6 +1751,12 @@ async function createWindowInternal(): Promise<void> {
 		browserProfileStore,
 		isProjectBrowserTemporary: createProjectBrowserTemporaryLookup({
 			daemonPort: () => (daemonStatus.state === "ready" ? daemonStatus.port : undefined),
+			hostApi: (hostId) => {
+				const url = remoteRegistry.apiBase(hostId);
+				if (url) return { url };
+				const lent = lendStates.get(hostId) === "connected" ? lendHosts.find((entry) => entry.hostId === hostId) : undefined;
+				return lent && lentConnection(lent);
+			},
 		}),
 		browserHistoryStore,
 		browserDownloadManager: createBrowserDownloadManager({
@@ -4559,6 +4565,10 @@ const lentComputerUse = async (route: "tools" | "call", hostId: string, body: un
 	}
 	return route === "tools" ? payload.tools : payload;
 };
+const lentConnection = (entry: RemoteEntry) => ({
+	url: entry.url,
+	headers: { authorization: `Bearer ${entry.password}`, ...(entry.hostId ? { "x-ao-expected-host-id": entry.hostId } : {}) },
+});
 const refreshLentLinks = async (): Promise<void> => {
 	const generation = ++lentRefreshGeneration;
 	const hosts = await remotesIpc.lendHosts();
@@ -4577,7 +4587,7 @@ const refreshLentLinks = async (): Promise<void> => {
 	lendIdentity = { hostId, name };
 	lentLinks = startLentLinks({
 		hosts: () => lendHosts,
-		connection: (entry) => ({ url: entry.url, headers: { authorization: `Bearer ${entry.password}`, ...(entry.hostId ? { "x-ao-expected-host-id": entry.hostId } : {}) } }),
+		connection: lentConnection,
 		identity: () => lendIdentity,
 		execute: async (sessionId, action, args, signal) => {
 			await browserLiveCopy?.ready();
