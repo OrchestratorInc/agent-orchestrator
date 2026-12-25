@@ -35,6 +35,8 @@ const codepoints: Record<RegistryAndroidSymbol, number> = {
 	keep_off: 0xe6f9,
 	edit: 0xe3c9,
 	content_copy: 0xe14d,
+	reply: 0xe15e,
+	text_select_start: 0xf735,
 	share: 0xe80d,
 	open_in_new: 0xe89e,
 	refresh: 0xe5d5,

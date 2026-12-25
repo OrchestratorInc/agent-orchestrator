@@ -114,6 +114,7 @@ import { artifactLink, sessionLink } from "./automationMessages";
 import { readSession } from "./sessionLookup";
 import { rememberChatSkills } from "./rememberedSkills";
 import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchestratorChatCopy";
+import { MessageActionsContext, useMessageActions, useSwipeToReply } from "./messageActions";
 import { OrchestratorChatContext } from "./orchestratorChatContext";
 import { useExperiment } from "../experiments/store";
 import { isCloudHost } from "../cloud/mapping";
@@ -797,6 +798,23 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		dismissConnector();
 		setQuoteRequest({ id: `${Date.now()}-${++quoteSequence.current}`, text, source, composerKey });
 	}, [composerKey, dismissConnector, request?.sequence]);
+	const canAnswer = Boolean(orchestratorFace && conversation.snapshot?.supportsExcerpts && !conversation.saved && !terminated && !failedStart && !interfaceTransitionActive);
+	const reactTo = useCallback(async (emoji: string, excerpt: ChatExcerpt) => {
+		try {
+			if (wakesOnSend && latestSnapshot.current?.controller.state === "stopped") {
+				if (!config) throw new Error(RECONNECTING_ACTION_COPY);
+				await resumeSessionAgent(config, session.id);
+			}
+			await conversation.acknowledgeSend(await sendConversation(emoji, undefined, undefined, [excerpt]));
+		} catch (cause) {
+			Alert.alert("Couldn't react", userFacingError(cause));
+			throw cause;
+		}
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [config, conversation.acknowledgeSend, sendConversation, session.id, wakesOnSend]);
+	const replyTo = useCallback(({ text, ...source }: ChatExcerpt) => addResponseToChat(text, source), [addResponseToChat]);
+	const messageActions = useMessageActions({ on: Boolean(orchestratorFace), items: conversation.snapshot?.items, storageKey: composerKey, newId: clientMessageId, onReact: canAnswer ? reactTo : undefined, onReply: canAnswer ? replyTo : undefined });
+	useSwipeToReply(canAnswer);
 	const quoteHandled = useCallback((id: string) => setQuoteRequest((current) => current?.id === id ? undefined : current), []);
 
 	const loadWorkspaceFiles = useCallback(async () => {
@@ -1464,6 +1482,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 				<FilesNavigationContext.Provider value={filesNavigation}>
 				<TurnArtifactsContext.Provider value={turnArtifacts}>
 				<TurnRecoveryContext.Provider value={turnRecovery}>
+				<MessageActionsContext.Provider value={messageActions}>
 				{timelineMounted ? <ChatTimeline
 					snapshot={snapshot}
 					liveReplies={conversation.liveReplies}
@@ -1499,6 +1518,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					sendAnchor={sendAnchor}
 					emptyHeading={emptyHeading}
 				/> : null}
+				</MessageActionsContext.Provider>
 				</TurnRecoveryContext.Provider>
 				</TurnArtifactsContext.Provider>
 				</FilesNavigationContext.Provider>

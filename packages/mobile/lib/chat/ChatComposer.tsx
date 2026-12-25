@@ -79,6 +79,8 @@ import { queuedConversationMessages } from "./timelineModel";
 import { userFacingError } from "../connectionError";
 import type { DashboardPR } from "../api";
 import { PRChipContent, prChipAccessibilityLabel } from "./PRChip";
+import { isReplyId } from "./messageReactions";
+import { ReplyPreview } from "./ReplyPreview";
 import { decodeResponseDraft, encodeResponseDraft, responseReplyText, responseExcerpts, isChatExcerpt, type ResponseQuote, type ResponseQuoteRequest } from "./responseQuotes";
 import { afterDraftWrites } from "./pendingSend";
 import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
@@ -482,6 +484,8 @@ function Composer({
 	const canEmbedFiles = snapshot.capabilities?.includes("embedded_context");
 	const voice = useVoiceInput({ onTranscript: useCallback((spoken: string) => { setText((old) => old ? `${old} ${spoken}` : spoken); setCursor(undefined); }, []) });
 	const hasDraft = Boolean(text.trim() || quotes.length);
+	/** A reply says something of its own; quotes alone can go as context. */
+	const onlyReplies = !text.trim() && quotes.length > 0 && quotes.every((quote) => isReplyId(quote.source?.id));
 	const listening = voice.state === "starting" || voice.state === "recording";
 	const transcribing = voice.state === "transcribing";
 	const dictating = listening || transcribing;
@@ -549,7 +553,9 @@ function Composer({
 	useEffect(() => {
 		if (!quoteRequest || consumedQuote.current === quoteRequest.id) return;
 		consumedQuote.current = quoteRequest.id;
-		const next = [...latestQuotes.current, { id: quoteRequest.id, text: quoteRequest.text, source: quoteRequest.source }];
+		// A message answers one other, so a new reply takes the last one's place.
+		const kept = isReplyId(quoteRequest.source?.id) ? latestQuotes.current.filter((quote) => !isReplyId(quote.source?.id)) : latestQuotes.current;
+		const next = [...kept, { id: quoteRequest.id, text: quoteRequest.text, source: quoteRequest.source }];
 		latestQuotes.current = next;
 		setQuotes(next);
 		onQuoteHandled?.(quoteRequest.id);
@@ -1124,7 +1130,7 @@ function Composer({
 	const placeholder = lockedPlaceholder !== undefined ? lockedPlaceholder : machineState ? machineState.text : stopped ? "Agent is stopped" : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
 	const prChip = pullRequests && onOpenPullRequest ? pullRequests : undefined;
 	const sendBlocked = Boolean(disabled || stopped || machineDown || pending || submitting || (draftKey && !draftLoaded));
-	const nothingToSend = !hasDraft && attachments.length === 0;
+	const nothingToSend = (!hasDraft || onlyReplies) && attachments.length === 0;
 	const send = (intent: ComposerDeliveryIntent, from?: "keyboard") => {
 		if (!canSubmit || nothingToSend || machineDown) return;
 		settle(() => { void latestSubmit.current(intent, from); });
@@ -1454,7 +1460,9 @@ function Composer({
 				<ComposerMenuAnchor>
 				{quotes.length ? <ScrollView style={styles.quotes} keyboardShouldPersistTaps="handled">
 					{quotes.map((quote) => <View key={quote.id} style={styles.quote}>
-						<Text numberOfLines={2} style={styles.quoteText} accessibilityLabel={`Quoted response: ${quote.text}`}>{quote.text}</Text>
+						{isReplyId(quote.source?.id)
+							? <View style={styles.replyQuote}><ReplyPreview id={quote.source?.id} text={quote.text} /></View>
+							: <Text numberOfLines={2} style={styles.quoteText} accessibilityLabel={`Quoted response: ${quote.text}`}>{quote.text}</Text>}
 						<Pressable accessibilityRole="button" accessibilityLabel={`Remove quote: ${quote.text}`} android_ripple={iconFeedback.android_ripple} onPress={() => {
 							const next = latestQuotes.current.filter((item) => item.id !== quote.id);
 							latestQuotes.current = next;
@@ -1538,7 +1546,7 @@ function Composer({
 				{prList.open && pillHeight && pullRequests && onOpenPullRequest ? <PullRequestPickerOverlay bottom={pillHeight} rows={pullRequests.rows} onChoose={(pr) => { closePRList(); onOpenPullRequest(pr); }} /> : null}
 				</ComposerMenuAnchor>
 			</View>}
-			{editor.overlay({ text, sendBlocked, canSendEmpty: quotes.length > 0 || attachments.length > 0 })}
+			{editor.overlay({ text, sendBlocked, canSendEmpty: (quotes.length > 0 && !onlyReplies) || attachments.length > 0 })}
 			{/* The effort slider and the permission picker open over the
 			    keyboard, in a window of their own, as ChatGPT's do (see
 			    ComposerOverlay's overKeyboard). */}
@@ -1665,6 +1673,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	chipCount: { fontFamily: t.fontMono, flexShrink: 0, fontSize: type.footnote.fontSize },
 	quotes: { maxHeight: 120, flexGrow: 0, marginTop: space.xxs, marginHorizontal: space.sm },
 	quote: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.sm },
+	replyQuote: { flex: 1, minWidth: 0 },
 	quoteText: { ...type.subheadline, flex: 1, minWidth: 0, paddingVertical: space.xs, color: t.textSecondary },
 	removeQuote: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
 	// The composer, or a control in it, that cannot act right now.

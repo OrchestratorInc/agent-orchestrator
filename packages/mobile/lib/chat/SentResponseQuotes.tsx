@@ -2,11 +2,15 @@ import { Text, View } from "react-native";
 import { rowDividerWidth } from "../divider";
 import { useTheme } from "../ThemeProvider";
 import { prose, space, type } from "../tokens";
+import { replyOf } from "./messageReactions";
+import { ReplyPreview } from "./ReplyPreview";
 import type { ConversationContentSummary } from "./types";
 
 /** Desktop uses an annotation chip; mobile keeps the referenced text readable. */
-export function SentResponseQuotes({ content }: { content?: readonly ConversationContentSummary[] }) {
+export function SentResponseQuotes({ content, onTint }: { content?: readonly ConversationContentSummary[]; onTint?: boolean }) {
 	const t = useTheme();
+	const reply = replyOf(content);
+	if (reply?.text) return <View style={{ marginBottom: space.sm }}><ReplyPreview id={reply.annotationId} text={reply.text} onTint={onTint} /></View>;
 	const excerpts = content?.filter((item) => item.type === "excerpt" && item.text) ?? [];
 	if (!excerpts.length) return null;
 	return <View style={{ gap: space.md, marginBottom: space.md, paddingBottom: space.md, borderBottomWidth: rowDividerWidth, borderBottomColor: t.borderSubtle }}>

@@ -130,7 +130,10 @@ const KEYBOARD_CLOSE_CAP_MS = 600;
 /** How often a follow that waits for a gliding request card looks again. */
 const CARD_MOVING_RECHECK_MS = 100;
 import { useMessageEdit } from "./useMessageEdit";
+import { MessageBubble } from "./MessageBubble";
+import { MessageMenuProvider } from "./MessageMenu";
 import { MessageContextMenu } from "./MessageContextMenu";
+import { reactionOf, replyOf, steeredReferences } from "./messageReactions";
 import type {
 	ConversationActivity,
 	ConversationItem,
@@ -621,7 +624,9 @@ function Timeline({
 	const orchestrator = useOrchestratorChat();
 	const items = useMemo(() => {
 		const all = readableConversationItems(snapshot, sentTurnId, orchestrator.on);
-		const readable = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns) : orchestrator.hadOrchestrator ? orchestratorV2Items(all, snapshot.turns, false) : all;
+		const said = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns) : orchestrator.hadOrchestrator ? orchestratorV2Items(all, snapshot.turns, false) : all;
+		// A reaction shows on its message's bubble; one that brought worker reports stays for those.
+		const readable = orchestrator.v2 || orchestrator.hadOrchestrator ? said.filter((item) => !reactionOf(item) || (item.kind === "message" && piggybackedUpdates(item).length > 0)) : said;
 		if (!anchor?.text || snapshot.items.some((item) => matchesSend(item, anchor))) return readable;
 		const optimistic = optimisticSentItem(anchor, newestSequence(snapshot.items));
 		return optimistic ? [...readable, optimistic] : readable;
@@ -1130,6 +1135,7 @@ function Timeline({
 					<Animated.View style={[styles.timelineWrap, growthLift]}>
 						<OrchestratorQuestionContext.Provider value={openQuestion}>
 						<RevealFocusedField.Provider value={revealField}>
+						<MessageMenuProvider on={Boolean(orchestrator.face)}>
 						<FlatList<ConversationGroup>
 							ref={listRef}
 							renderScrollComponent={renderScrollComponent}
@@ -1248,6 +1254,7 @@ function Timeline({
 								onRoomBlank={group.key === roomKey && group === groups[groups.length - 1] ? roomLift.setBlank : undefined}
 							/>}
 						/>
+						</MessageMenuProvider>
 						</RevealFocusedField.Provider>
 						</OrchestratorQuestionContext.Provider>
 						{/* An unresolved edit whose prompt left the conversation keeps its Retry and
@@ -1499,7 +1506,7 @@ function AssistantReply({ message, conversationId, completed }: { message: Conve
 	// Kept as one object while the reply holds still, so the selection handler
 	// built from it stays the same and the memoized text and code blocks hold.
 	const selectionSource = useMemo(() => quotable ? { conversationId, messageId: message.id, revision: message.revision } : undefined, [quotable, conversationId, message.id, message.revision]);
-	if (useContext(OrchestratorTurnContext)) return <ReplyBubbles text={text} streaming={message.streaming || revealing} selectionSource={selectionSource} />;
+	if (useContext(OrchestratorTurnContext)) return <ReplyBubbles text={text} streaming={message.streaming || revealing} selectionSource={selectionSource} turnId={message.turnId} />;
 	return <ChatMarkdown text={text} streaming={message.streaming || revealing} continuousSelection selectionSource={selectionSource} />;
 }
 
@@ -1558,6 +1565,17 @@ const TimelineItem = memo(function TimelineItem({
 			// the worker rows they are, above what the user typed.
 			const reports = piggybackedUpdates(item);
 			const { body, attachments } = stagedAttachmentParts(humanVisibleText(item.text));
+			if (reports.length > 0 && reactionOf(item)) return <WorkerUpdateRows updates={reports} />;
+			const content = (
+				<>
+					<SentResponseQuotes content={item.content} onTint={Boolean(tint)} />
+					{body ? <SentText style={[styles.userText, tintedText]} text={body} /> : null}
+					{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}
+					{item.files?.length ? <MessageFiles files={item.files} spaced={Boolean(body) || attachments.length > 0} /> : null}
+					{delivery ? <Text style={styles.delivery}>{delivery}</Text> : null}
+				</>
+			);
+			const quotes = item.content?.some((content) => content.type === "excerpt" && content.text) && !replyOf(item.content);
 			// Long-press opens Edit and Copy, so the text is not selectable: a
 			// selection would take the same gesture.
 			const own = (
@@ -1566,18 +1584,18 @@ const TimelineItem = memo(function TimelineItem({
 				<View ref={userRow.ref} style={styles.userRow} onLayout={userRow.onLayout}>
 					{/* Someone else's prompt in a shared Cloud session names them, as the desktop's does. */}
 					{item.authorName ? <Text numberOfLines={1} style={styles.author} testID="chat-message-author">{item.authorName}</Text> : null}
-					<MessageContextMenu canEdit={Boolean(onEdit)} onAction={(action) => {
+					{inOrchestratorTurn ? <MessageBubble
+						own
+						target={body.trim() && !delivery ? { conversationId, messageId: item.id, revision: item.revision, role: "user", turnId: item.turnId, text: body, start: item.text.indexOf(body) } : undefined}
+						copyText={editableMessageText(humanVisibleText(item.text)).body}
+						size={[{ maxWidth: bubbleWidth }, quotes && { width: bubbleWidth }]}
+						bubble={[styles.userBubble, styles.wholeBubble, tintedBubble]}
+					>{content}</MessageBubble> : <MessageContextMenu canEdit={Boolean(onEdit)} onAction={(action) => {
 						if (action === "edit") onEdit?.(item);
 						else { void Clipboard.setStringAsync(editableMessageText(humanVisibleText(item.text)).body.trim()); haptics.success(); }
 					}}>
-						<View style={[styles.userBubble, tintedBubble, { maxWidth: bubbleWidth }, item.content?.some((content) => content.type === "excerpt" && content.text) && { width: bubbleWidth }]}>
-							<SentResponseQuotes content={item.content} />
-							{body ? <SentText style={[styles.userText, tintedText]} text={body} /> : null}
-							{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}
-							{item.files?.length ? <MessageFiles files={item.files} spaced={Boolean(body) || attachments.length > 0} /> : null}
-							{delivery ? <Text style={styles.delivery}>{delivery}</Text> : null}
-						</View>
-					</MessageContextMenu>
+						<View style={[styles.userBubble, tintedBubble, { maxWidth: bubbleWidth }, quotes && { width: bubbleWidth }]}>{content}</View>
+					</MessageContextMenu>}
 				</View>
 				</>
 			);
@@ -1613,7 +1631,7 @@ const TimelineItem = memo(function TimelineItem({
 	if (item.detail?.event === "provider_switch") {
 		return <ProviderSwitchMarker activity={item} />;
 	}
-	if (orchestratorOn && orchestratorMessageOf(item)) return <OrchestratorMessageRow activity={item} />;
+	if (orchestratorOn && orchestratorMessageOf(item)) return <OrchestratorMessageRow activity={item} conversationId={conversationId} />;
 	const botReply = orchestratorOn ? botReplyOf(item) : undefined;
 	if (botReply) return <BotReplyRow reply={botReply} createdAt={item.createdAt} />;
 	const era = orchestratorOn ? orchestratorEraMarker(item) : undefined;
@@ -1638,8 +1656,12 @@ const TimelineItem = memo(function TimelineItem({
 		const { body, attachments } = stagedAttachmentParts(text);
 		// This row never measures, so it sizes from the current estimate rather
 		// than a width inherited on mount, and follows the window when it turns.
+		const steerWidth = { maxWidth: Math.floor(rowEstimate * 0.88) };
+		const steered = <>{body ? <SentText selectable={!inOrchestratorTurn} style={[styles.userText, tintedText]} text={body} /> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}{files(Boolean(body) || attachments.length > 0)}</>;
 		return <View style={styles.userRow}>
-			<View style={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]}>{body ? <SentText selectable style={[styles.userText, tintedText]} text={body} /> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}{files(Boolean(body) || attachments.length > 0)}</View>
+			{inOrchestratorTurn
+				? <MessageBubble own copyText={body} size={steerWidth} bubble={[styles.userBubble, styles.wholeBubble, tintedBubble]}><SentResponseQuotes content={steeredReferences(detail)} onTint={Boolean(tint)} />{steered}</MessageBubble>
+				: <View style={[styles.userBubble, tintedBubble, steerWidth]}>{steered}</View>}
 			{/* Every message goes straight to an orchestrator, so "Steered" marks nothing there. */}
 			{inOrchestratorTurn ? null : <SteerNote detail={detail} />}
 		</View>;
@@ -2800,6 +2822,7 @@ const makeStyles = (t: Theme) => {
 		userRow: { alignItems: "flex-end", paddingTop: space.md, paddingBottom: space.xs },
 		author: { maxWidth: "88%", paddingHorizontal: space.xxs, paddingBottom: space.xxs, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, color: t.textTertiary },
 		userBubble: { maxWidth: "88%", backgroundColor: userMessageSurfaceStyle(t).backgroundColor, borderRadius: radius.xl, borderCurve: "continuous", paddingHorizontal: space.lg, paddingVertical: space.md },
+		wholeBubble: { maxWidth: "100%" },
 		userText: { fontFamily: "DMSans_400Regular", color: userMessageSurfaceStyle(t).foregroundColor, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
 		delivery: { fontFamily: "DMSans_400Regular", marginTop: space.xxs, color: t.amber, fontSize: type.footnote.fontSize },
 		attachments: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },

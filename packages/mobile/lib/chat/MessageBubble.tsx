@@ -1,0 +1,142 @@
+import { useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewInstance, type ViewStyle } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import Animated, { interpolate, useAnimatedStyle, useSharedValue, withSpring, ZoomIn, ZoomOut } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
+import { AppSymbol } from "../AppSymbol";
+import { haptics } from "../haptics";
+import type { Theme } from "../theme";
+import { useTheme, useThemedStyles } from "../ThemeProvider";
+import { duration, iconSize, radius, space, spring } from "../tokens";
+import { useReducedMotion } from "../useReducedMotion";
+import { BubbleTextContext } from "./bubbleText";
+import { MessageActionsContext } from "./messageActions";
+import { OpenMessageMenu } from "./MessageMenu";
+import { type MessageTarget, reactionKey } from "./messageReactions";
+
+/** How far a swipe goes before letting go replies. */
+const REPLY_AT = 56;
+/** Past it, the bubble follows the finger this much less. */
+const RESISTANCE = 0.2;
+const HOLD_MS = 320;
+const BADGE = 26;
+/** How much of the badge hangs under its bubble. */
+const BADGE_HANG = 16;
+const REPLY_ICON = 32;
+const PLAIN_TEXT = { selectable: false };
+
+/**
+ * One bubble in an orchestrator's chat: a press and hold opens its menu, a
+ * swipe to the right replies to it, and its reaction hangs from its corner.
+ */
+export function MessageBubble({ target, copyText, own = false, swipes = true, size, bubble, children, testID }: {
+	/** The message it stands for; without one it can only be copied. */
+	target?: MessageTarget;
+	copyText: string;
+	/** The person's own, on the right. */
+	own?: boolean;
+	/** Off for a bubble that scrolls sideways itself. */
+	swipes?: boolean;
+	size?: StyleProp<ViewStyle>;
+	bubble?: StyleProp<ViewStyle>;
+	children: ReactNode;
+	testID?: string;
+}) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	const reduceMotion = useReducedMotion();
+	const actions = useContext(MessageActionsContext);
+	const openMenu = useContext(OpenMessageMenu);
+	const box = useRef<ViewInstance>(null);
+	const [lifted, setLifted] = useState(false);
+	const x = useSharedValue(0);
+	const armed = useSharedValue(false);
+	const reaction = target && actions?.reactions.get(reactionKey(target));
+	const canReply = Boolean(target && swipes && actions?.reply);
+
+	const latest = useRef({ target, copyText, own, bubble, children, actions, openMenu, reaction });
+	latest.current = { target, copyText, own, bubble, children, actions, openMenu, reaction };
+	const open = useCallback(() => {
+		const { target, copyText, own, bubble, children, reaction } = latest.current;
+		const measure = (then: (frame: { x: number; y: number; width: number; height: number } | undefined) => void) => {
+			if (!box.current) return then(undefined);
+			box.current.measureInWindow((left, top, width, height) => then(width && height ? { x: left, y: top, width, height } : undefined));
+		};
+		measure((frame) => {
+			if (!frame || !latest.current.openMenu) return;
+			haptics.press();
+			latest.current.openMenu({ frame, measure, target, copyText, own, reaction, setLifted, content: <BubbleTextContext.Provider value={PLAIN_TEXT}><View style={[bubble, { width: frame.width }]}>{children}</View></BubbleTextContext.Provider> });
+		});
+	}, []);
+	const reply = useCallback(() => {
+		const { target, actions } = latest.current;
+		if (target) actions?.reply?.(target);
+	}, []);
+	const bump = useCallback(() => haptics.armed(), []);
+
+	const gesture = useMemo(() => {
+		const swipe = Gesture.Pan()
+			.enabled(canReply)
+			.activeOffsetX(14)
+			.failOffsetX(-10)
+			.failOffsetY([-10, 10])
+			.onUpdate((event) => {
+				const dragged = Math.max(0, event.translationX);
+				x.value = dragged <= REPLY_AT ? dragged : REPLY_AT + (dragged - REPLY_AT) * RESISTANCE;
+				const past = dragged >= REPLY_AT;
+				if (past !== armed.value) {
+					armed.value = past;
+					if (past) scheduleOnRN(bump);
+				}
+			})
+			.onEnd(() => {
+				if (armed.value) scheduleOnRN(reply);
+			})
+			.onFinalize(() => {
+				armed.value = false;
+				x.value = reduceMotion ? 0 : withSpring(0, spring.snappy);
+			});
+		const hold = Gesture.LongPress().minDuration(HOLD_MS).maxDistance(12).onStart(() => scheduleOnRN(open));
+		return Gesture.Race(swipe, hold);
+	}, [armed, bump, canReply, open, reduceMotion, reply, x]);
+	const moved = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
+	const arrow = useAnimatedStyle(() => ({
+		opacity: interpolate(x.value, [12, REPLY_AT], [0, 1], "clamp"),
+		transform: [{ scale: interpolate(x.value, [12, REPLY_AT], [0.5, 1], "clamp") }],
+	}));
+	const text = useMemo(() => ({ selectable: false, openMenu: open }), [open]);
+
+	return (
+		<View style={[own ? styles.own : styles.theirs, size]}>
+			{canReply ? <Animated.View pointerEvents="none" style={[styles.arrow, arrow]}><AppSymbol name="reply" size={iconSize.sm} color={t.textPrimary} /></Animated.View> : null}
+			<GestureDetector gesture={gesture}>
+				<Animated.View style={[moved, reaction ? styles.reacted : undefined, lifted && styles.lifted]}>
+					<View ref={box} collapsable={false} style={bubble} testID={testID}>
+						<BubbleTextContext.Provider value={text}>{children}</BubbleTextContext.Provider>
+					</View>
+					{reaction ? (
+						<Animated.View key={reaction.id} entering={reduceMotion ? undefined : ZoomIn.springify().damping(14).stiffness(260)} exiting={reduceMotion ? undefined : ZoomOut.duration(duration.fast)} style={[styles.badgePlace, own ? styles.badgeOwn : styles.badgeTheirs]}>
+							<Pressable accessibilityRole="button" accessibilityLabel={`Remove ${reaction.emoji} reaction`} hitSlop={space.sm} onPress={() => { haptics.tap(); actions?.unreact(reaction.id); }} style={styles.badge}>
+								<Text allowFontScaling={false} style={styles.badgeText}>{reaction.emoji}</Text>
+							</Pressable>
+						</Animated.View>
+					) : null}
+				</Animated.View>
+			</GestureDetector>
+		</View>
+	);
+}
+
+const makeStyles = (t: Theme) => StyleSheet.create({
+	theirs: { alignSelf: "flex-start" },
+	own: { alignSelf: "flex-end" },
+	arrow: { position: "absolute", left: space.xs, top: "50%", marginTop: -REPLY_ICON / 2, width: REPLY_ICON, height: REPLY_ICON, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: t.bgElevated },
+	reacted: { paddingBottom: BADGE_HANG },
+	lifted: { opacity: 0 },
+	badgePlace: { position: "absolute", bottom: 0 },
+	badgeTheirs: { left: space.md },
+	badgeOwn: { right: space.md },
+	// Ringed in the page's colour, so it reads as sitting on the bubble's edge.
+	badge: { minWidth: BADGE + 8, height: BADGE, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: t.bgElevated, borderWidth: 2, borderColor: t.bgBase },
+	badgeText: { fontSize: 14, lineHeight: 18 },
+});

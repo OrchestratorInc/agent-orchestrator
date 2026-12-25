@@ -13,7 +13,7 @@ import { ReplyBubble } from "./ReplyBubbles";
 import type { ConversationActivity } from "./types";
 
 /** A tell or digest, drawn as the orchestrator's reply: its headline, then the rest behind "Show more". */
-export function OrchestratorMessageRow({ activity }: { activity: ConversationActivity }) {
+export function OrchestratorMessageRow({ activity, conversationId }: { activity: ConversationActivity; conversationId: string }) {
 	const styles = useThemedStyles(makeStyles);
 	const [open, setOpen] = useState(false);
 	const { face } = useOrchestratorChat();
@@ -35,7 +35,7 @@ export function OrchestratorMessageRow({ activity }: { activity: ConversationAct
 	);
 	return (
 		<View style={styles.row} testID="orchestrator-message">
-			{face ? <ReplyBubble fills={Boolean(list) || open}>{content}</ReplyBubble> : <View style={styles.plain}>{content}</View>}
+			{face ? <ReplyBubble fills={Boolean(list) || open} copyText={message.detail ? `${body}\n\n${message.detail}` : body} target={{ conversationId, messageId: activity.id, revision: activity.revision, role: "assistant", turnId: activity.turnId, text: body, start: 0 }}>{content}</ReplyBubble> : <View style={styles.plain}>{content}</View>}
 		</View>
 	);
 }
