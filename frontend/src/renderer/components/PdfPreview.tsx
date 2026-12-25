@@ -448,7 +448,7 @@ function PdfPage({ onNavigateToPage, pageNumber, pdf, pdfjs, root, scale, size }
 						return link.kind === "web" ? (
 							<a
 								aria-label={link.url}
-								className="pointer-events-auto absolute block cursor-pointer rounded-xs focus-visible:outline-2 focus-visible:outline-ring"
+								className="pointer-events-auto absolute block rounded-xs focus-visible:outline-2 focus-visible:outline-ring"
 								href={link.url}
 								key={link.id}
 								onClick={(event) => {
@@ -462,7 +462,7 @@ function PdfPage({ onNavigateToPage, pageNumber, pdf, pdfjs, root, scale, size }
 						) : (
 							<button
 								aria-label={`Page ${link.pageNumber}`}
-								className="pointer-events-auto absolute block cursor-pointer rounded-xs focus-visible:outline-2 focus-visible:outline-ring"
+								className="pointer-events-auto absolute block rounded-xs focus-visible:outline-2 focus-visible:outline-ring"
 								key={link.id}
 								onClick={() => onNavigateToPage(link.pageNumber)}
 								style={style}
