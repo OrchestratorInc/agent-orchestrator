@@ -566,11 +566,13 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// While the agent runs in a mode it needed (Pi only bypassed), a switch away goes back
 	// to the chat's own, which its switch marker keeps.
 	const chatPermissionMode = useMemo(() => {
-		const detail = providerSwitchMarker?.kind === "activity" ? providerSwitchMarker.detail : undefined;
+		const marker = snapshot?.items.findLast((item) =>
+			item.kind === "activity" && (item.detail?.event === "provider_switch" || item.detail?.event === "context_reset"));
+		const detail = marker?.kind === "activity" ? marker.detail : undefined;
 		return detail?.targetHarness === currentHarness && detail?.permissionMode === snapshot?.settings.approvalMode
 			? detail?.chatPermissionMode
 			: undefined;
-	}, [currentHarness, providerSwitchMarker, snapshot?.settings.approvalMode]);
+	}, [currentHarness, snapshot?.items, snapshot?.settings.approvalMode]);
 	// The modes follow the shown switch, so a sent one keeps its starting mode until the chat catches up.
 	const permissionModes = useChatPermissionModes(hostId, displayedSwitch?.harness);
 	// A V2 orchestrator always runs with permissions bypassed, when its agent can run so;

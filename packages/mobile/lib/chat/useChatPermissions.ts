@@ -71,7 +71,7 @@ export function switchBackMode(snapshot: Pick<ConversationSnapshot, "harness" | 
 	let detail: ActivityDetail | undefined;
 	for (let index = snapshot.items.length - 1; index >= 0 && !detail; index--) {
 		const item = snapshot.items[index];
-		if (item.kind === "activity" && item.detail?.event === "provider_switch") detail = item.detail;
+		if (item.kind === "activity" && (item.detail?.event === "provider_switch" || item.detail?.event === "context_reset")) detail = item.detail;
 	}
 	return detail && detail.targetHarness === snapshot.harness && detail.permissionMode === mode ? detail.chatPermissionMode : undefined;
 }

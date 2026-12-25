@@ -152,7 +152,6 @@ const CLOUD_APPROVAL_MODES = new Set(["default", "accept-edits", "auto", "bypass
 
 /** The session's approval mode as Cloud's createSession takes it, or undefined to leave Cloud's. */
 export function cloudApprovalMode(local: string | undefined): CloudSessionRequest["approvalMode"] {
-	if (local === "ask") return "accept-edits";
 	return local && CLOUD_APPROVAL_MODES.has(local) ? (local as CloudSessionRequest["approvalMode"]) : undefined;
 }
 
