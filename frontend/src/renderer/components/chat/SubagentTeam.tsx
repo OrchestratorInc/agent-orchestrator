@@ -64,21 +64,18 @@ export function SubagentsBubble({ launches, harness, onOpen }: {
 }) {
 	const { t } = useTranslation();
 	const names = useMemo(
-		() => launches.map((launch) => {
-			const agent = readSubagent(launch, [], false);
-			return (
-				<span key={launch.id}>
-					<AgentAvatar decorative provider={agent.harness ?? harness ?? "claude-code"} className={STARTED_AGENT_MARK_CLASS} />
-					{onOpen ? (
-						<Pressable className={cn("inline", STARTED_AGENT_NAME_CLASS)} onClick={() => onOpen(launch.id)}>
-							{agent.title}
-						</Pressable>
-					) : (
-						<span className="font-medium">{agent.title}</span>
-					)}
-				</span>
-			);
-		}),
+		() => launches.map((launch) => (
+			<span key={launch.id}>
+				<AgentAvatar decorative provider={harness ?? "claude-code"} className={STARTED_AGENT_MARK_CLASS} />
+				{onOpen ? (
+					<button type="button" className={cn("inline text-left", STARTED_AGENT_NAME_CLASS)} onClick={() => onOpen(launch.id)}>
+						{readSubagent(launch, [], false).title}
+					</button>
+				) : (
+					<span className="font-medium">{readSubagent(launch, [], false).title}</span>
+				)}
+			</span>
+		)),
 		[launches, harness, onOpen],
 	);
 	return <StartedAgentsBubble data-testid="subagent-team" createdAt={launches[0]?.createdAt} names={names} sentence={(list) => t("bots.chat.startedSubagents", { count: launches.length, list })} />;
