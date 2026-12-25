@@ -806,6 +806,7 @@ retryProjection:
 	// generation, and main turn. Reduce it as one durable state machine so a Stop
 	// whose UserPromptSubmit was lost can never borrow the prior turn's prompt.
 	checkpoint := rec.Metadata
+	completedCheckpoint := false
 	previousNativeID := rec.Metadata.AgentSessionID
 	if previousNativeID == "" {
 		previousNativeID = rec.Metadata.ProviderConversationID
@@ -977,6 +978,7 @@ retryProjection:
 			checkpoint.LatestAssistantUpdate = s.LatestAssistantUpdate
 			checkpoint.LatestAssistantUpdateAt = timeOr(s.Timestamp, now)
 			checkpoint.ConversationCheckpointState = domain.ConversationCheckpointComplete
+			completedCheckpoint = true
 		} else if ownerGeneration != "" && checkpointNativeID != "" {
 			if rec.Harness == domain.HarnessAgy && mode == domain.SessionModeTUI {
 				// Antigravity's documented PreInvocation and Stop hooks carry the
@@ -1275,10 +1277,13 @@ retryProjection:
 	waitingEvents := m.waitingInputEvents(next, prevState, prevAt, now)
 	died := (s.Event == "process-failed" || s.Event == "chat.controller.failed") && prevState != domain.ActivityExited &&
 		next.Activity.State == domain.ActivityExited && m.agentEvents != nil && !m.sessionMutationInProgress(id)
-	finishedWaiting := next.Activity.State == domain.ActivityWaitingInput &&
-		next.Metadata.ConversationCheckpointState == domain.ConversationCheckpointComplete
-	quiescedWithMergePolicy := prevState != domain.ActivityIdle && prevState != domain.ActivityExited &&
-		(next.Activity.State == domain.ActivityIdle || next.Activity.State == domain.ActivityExited || finishedWaiting) &&
+	finishedIdle := prevState == domain.ActivityIdle && !prevAt.IsZero() &&
+		next.Metadata.ConversationCheckpointState == domain.ConversationCheckpointComplete &&
+		!next.Metadata.ConversationCheckpointUnsettled && next.Metadata.LatestAssistantUpdateAt.Equal(prevAt)
+	finishedWaiting := next.Activity.State == domain.ActivityWaitingInput && (completedCheckpoint || finishedIdle)
+	stopped := prevState != domain.ActivityIdle && prevState != domain.ActivityExited &&
+		(next.Activity.State == domain.ActivityIdle || next.Activity.State == domain.ActivityExited)
+	quiescedWithMergePolicy := (stopped || finishedWaiting) &&
 		!next.IsTerminated && canAutoArchiveOnPRMerge(next) && m.completionTerminator != nil
 	// Recorded under the lock, so turn starts and ends land in activity-commit order.
 	if m.turnRecorder != nil && prevState != domain.ActivityActive && !prevState.NeedsInput() && next.Activity.State == domain.ActivityActive {

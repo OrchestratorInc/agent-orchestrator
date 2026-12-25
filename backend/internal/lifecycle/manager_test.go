@@ -3938,21 +3938,37 @@ func TestApplyActivitySignal_QuiescingCompletesDeferredMergeTermination(t *testi
 }
 
 func TestMergeArchiveOnFinishedWaitingInput(t *testing.T) {
-	m, st, _ := newManager()
-	terminator := &fakeCompletionTerminator{}
-	m.SetCompletionTerminator(terminator)
-	rec := working("mer-1")
-	rec.TerminateOnPRMerge = true
-	rec.Metadata.ConversationCheckpointState = domain.ConversationCheckpointComplete
-	st.sessions[rec.ID] = rec
-	st.prs[rec.ID] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+	for _, tc := range []struct {
+		name string
+		prev domain.ActivityState
+		want int
+	}{
+		{"idle notification after stop", domain.ActivityIdle, 1},
+		{"input request during a later turn", domain.ActivityActive, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, _ := newManager()
+			terminator := &fakeCompletionTerminator{}
+			m.SetCompletionTerminator(terminator)
+			rec := working("mer-1")
+			rec.TerminateOnPRMerge = true
+			rec.Activity.State = tc.prev
+			rec.Metadata.ConversationCheckpointState = domain.ConversationCheckpointComplete
+			rec.Metadata.LatestAssistantUpdateAt = rec.Activity.LastActivityAt
+			if tc.prev == domain.ActivityActive {
+				rec.Metadata.LatestAssistantUpdateAt = rec.Activity.LastActivityAt.Add(-time.Minute)
+			}
+			st.sessions[rec.ID] = rec
+			st.prs[rec.ID] = []domain.PullRequest{{URL: "pr1", Merged: true}}
 
-	if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{Valid: true, State: domain.ActivityWaitingInput}); err != nil {
-		t.Fatal(err)
-	}
-	m.deferredWG.Wait()
-	if terminator.calls != 1 {
-		t.Fatalf("terminator calls before sweep = %d, want 1", terminator.calls)
+			if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{Valid: true, State: domain.ActivityWaitingInput, Event: "notification"}); err != nil {
+				t.Fatal(err)
+			}
+			m.deferredWG.Wait()
+			if terminator.calls != tc.want {
+				t.Fatalf("terminator calls before sweep = %d, want %d", terminator.calls, tc.want)
+			}
+		})
 	}
 }
 
