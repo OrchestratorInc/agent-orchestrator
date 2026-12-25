@@ -667,12 +667,15 @@ describe("shell workspace startup", () => {
 		await ShellRouteComponent.preload?.();
 		await import("../components/chat/OrchestratorStartingChat");
 	}, 120_000);
+	// The first renders transform the whole shell graph, which takes longer than
+	// the 20s default on a runner without the vitest fsModuleCache (its cache key
+	// changes with the lockfile and is saved only by a completed main run).
 	it("reports the first frame that shows the workspace, for launch timing", async () => {
 		shellMocks.reportSessionsShown.mockClear();
 		shellMocks.state.daemonStatus = { state: "ready", port: 4777 };
 		await renderShell();
 		await waitFor(() => expect(shellMocks.reportSessionsShown).toHaveBeenCalledTimes(1));
-	});
+	}, 120_000);
 
 	it("reports no frame while the daemon has failed, even with workspace data cached", async () => {
 		shellMocks.reportSessionsShown.mockClear();
@@ -681,7 +684,7 @@ describe("shell workspace startup", () => {
 		await renderShell();
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		expect(shellMocks.reportSessionsShown).not.toHaveBeenCalled();
-	});
+	}, 120_000);
 
 	it("reports no frame while the startup loader is up", async () => {
 		shellMocks.reportSessionsShown.mockClear();
