@@ -28,6 +28,7 @@ vi.mock("../../hooks/useCloudCp", () => ({
 	}),
 }));
 vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: mocks.org.value }) }));
+vi.mock("../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ features: [] }) }));
 vi.mock("../../hooks/useOrgCoderConfig", () => ({
 	orgCoderConfigQueryKey: ["cloud-org-coder-config"],
 	useOrgCoderConfig: () => mocks.config,

@@ -8,6 +8,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
+import { isCoderGatewayRefusal } from "../lib/cloud-cp";
 import type { CloudCpCoderTemplate } from "../lib/cloud-cp/types";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOffering } from "./useCloudOffering";
@@ -20,6 +21,8 @@ export interface UseCoderTemplatesResult {
 	// a dropdown can ignore it; the settings page uses it to show a "couldn't load"
 	// state.
 	isError: boolean;
+	/** With isError: a gateway in front of the org's Coder turned the control plane away. */
+	gatewayRefused?: boolean;
 }
 
 export function useCoderTemplates(orgId: string | undefined, enabled: boolean): UseCoderTemplatesResult {
@@ -39,5 +42,6 @@ export function useCoderTemplates(orgId: string | undefined, enabled: boolean): 
 		templates: query.data ?? [],
 		isLoading: query.isLoading,
 		isError: query.isError || (enabled && !hasCoder && offeringFailed),
+		gatewayRefused: isCoderGatewayRefusal(query.error),
 	};
 }
