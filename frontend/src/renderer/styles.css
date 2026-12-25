@@ -2772,8 +2772,19 @@ textarea,
 	--tree-tail: calc(var(--spacing) * 4.5);
 }
 
+/* Detailed workers' arms meet the title line's centre, 15px down the 48px row. */
 .sidebar-tree[data-orchestrator-workers="detailed"] {
-	--tree-tail: calc(var(--spacing) * 7);
+	--tree-arm-y: calc(var(--spacing) * 3.75);
+	--tree-tail: calc(var(--spacing) * 9.25);
+}
+
+.sidebar-tree[data-orchestrator-workers="detailed"] .sidebar-tree-item::before {
+	bottom: auto;
+	height: calc(var(--tree-arm-y) * 2);
+}
+
+.sidebar-tree[data-orchestrator-workers="detailed"] [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child::after {
+	top: calc(var(--tree-arm-y) - var(--tree-elbow));
 }
 
 /* The same tree rail for nested lists in the chat (Interface v2): the calls in
@@ -5074,6 +5085,24 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 [data-bubble-stack] > :not([data-bubble-user]) + [data-bubble-user] {
 	margin-top: 6px;
+}
+
+/* The "New messages" line sits 12px from what is above it, as from what is
+   below: its own 8px over the 4px row gap, none under the user's message or
+   a question card (4px plus their 8px already), and where it opens a turn,
+   12px less the turn's own gap (--bubble-row-gap, from bubbleRowGapAbove). */
+[data-bubble-stack] [data-new-messages] {
+	margin-top: 8px;
+}
+
+[data-bubble-stack] > [data-bubble-user] + :not([data-bubble-user]) [data-new-messages],
+[data-bubble-stack] > :has(> .chat-question-card) + * [data-new-messages],
+[data-bubble-stack] > :has(> [data-bubble-row] > .chat-question-card) + * [data-new-messages] {
+	margin-top: 0;
+}
+
+[data-bubble-stack] > :first-child [data-new-messages] {
+	margin-top: calc(12px - var(--bubble-row-gap, 12px));
 }
 
 /* The live row under a reply is just one more bot bubble: the same 4px as the

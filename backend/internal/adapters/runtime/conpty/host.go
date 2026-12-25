@@ -64,7 +64,7 @@ type ServeConfig struct {
 // invoked via the returned ShutdownFunc. It pumps PTY output into the ring
 // and broadcasts to all clients, accepts new clients (replaying ring snapshot),
 // and dispatches client messages. On PTY exit it broadcasts a status update
-// but stays alive (keep-alive, mirroring tmux behavior). Returns when shut down.
+// but stays alive (keep-alive). Returns when shut down.
 func Serve(ctx context.Context, cfg ServeConfig) error {
 	return newHost(cfg).run(ctx)
 }
@@ -81,7 +81,6 @@ func newHost(cfg ServeConfig) *host {
 		surface: newAsyncSurface(initialConPTYColumns, initialConPTYRows,
 			func(cols, rows int) surfaceSink { return newRenderedSurface(cols, rows) }, cfg.Ring.Replay, cfg.LazySurface),
 		modes:      newModeTracker(),
-		da1C:       make(chan struct{}, 4),
 		replayWait: replayDecisionWait,
 		shutdownC:  make(chan struct{}),
 	}
@@ -152,12 +151,11 @@ type host struct {
 	// attaching after they scrolled out of the ring still receives them (see
 	// modeTracker). record updates it together with the ring under mu, so when
 	// handleConn snapshots the ring, the tracker is up to the same chunk.
-	modes      *modeTracker
-	fg         *foregroundTracker // nil where the PTY cannot name its foreground
-	fgOnce     sync.Once
-	fgWatchers atomic.Int32
-	// da1C queues DA1 replies for writeDA1Replies (see deviceattrs.go).
-	da1C chan struct{}
+	modes        *modeTracker
+	deviceReplyC chan []byte
+	fg           *foregroundTracker // nil where the PTY cannot name its foreground
+	fgOnce       sync.Once
+	fgWatchers   atomic.Int32
 	// title is the normalized title the program last set. It is kept with no
 	// client attached, so a watcher that connects later still learns it.
 	// Guarded by mu.
@@ -217,10 +215,11 @@ func (h *host) applyLargestLocked() {
 // run is the main event loop.
 func (h *host) run(ctx context.Context) error {
 	// Pump PTY output to ring + broadcast.
-	go h.pumpPTY()
 	if answersDeviceAttributes {
-		go h.writeDA1Replies()
+		h.deviceReplyC = make(chan []byte, modeReplyLimit+da1Reserve)
+		go h.writeDeviceReplies()
 	}
+	go h.pumpPTY()
 
 	// Watch for ctx cancellation and trigger shutdown.
 	go func() {
@@ -284,14 +283,14 @@ func (h *host) shutdown() {
 // update but does NOT close the listener (keep-alive).
 func (h *host) pumpPTY() {
 	buf := make([]byte, 32*1024)
-	var da1 da1Scanner
+	queries := &modeTracker{replies: h.deviceReplyC}
 	var titles oscTitleScanner
 	for {
 		n, err := h.cfg.PTY.Read(buf)
-		if n > 0 && answersDeviceAttributes {
-			h.queueDA1Replies(da1.scan(buf[:n]))
-		}
 		if n > 0 {
+			if answersDeviceAttributes {
+				_, _ = queries.Write(buf[:n])
+			}
 			if raw, ok := titles.scan(buf[:n]); ok {
 				h.setTitle(domain.NormalizeTerminalTitle(raw))
 			}
@@ -593,8 +592,8 @@ func (h *host) handleConn(conn net.Conn) {
 	// alternate-screen / mouse / bracketed-paste handshake a full-screen
 	// program prints once at startup is the first thing it forgets; without
 	// the prefix a late attacher renders the replay in its normal buffer with
-	// mouse reporting off and cannot scroll the program (#5039). tmux re-sends
-	// these on every attach, and the mux layer relies on the runtime doing so
+	// mouse reporting off and cannot scroll the program (#5039). The mux
+	// layer relies on the runtime re-sending these on every attach
 	// (internal/terminal/attachment.go).
 	//
 	// Restore re-scans the snapshot under h.mu, so PTY output waits for it.
@@ -655,7 +654,7 @@ func (h *host) handleConn(conn net.Conn) {
 func (h *host) handleClientMsg(conn net.Conn, msgType byte, payload []byte) {
 	switch msgType {
 	case MsgTerminalInput:
-		if answersDeviceAttributes && da1Replies.Match(payload) {
+		if answersDeviceAttributes && deviceReplies.Match(payload) {
 			return // the host already answered (see deviceattrs.go)
 		}
 		if h.fgWatchers.Load() > 0 {
