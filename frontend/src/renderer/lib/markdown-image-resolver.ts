@@ -18,6 +18,18 @@ export function isAbsoluteMarkdownAssetSrc(src: string): boolean {
 	return ABSOLUTE_SRC.test(src) || src.startsWith("/");
 }
 
+const WEB_BASE = "http://markdown-asset.invalid/";
+
+/** True when showing `src` would contact a web host: `https:`, `http:`, or a `//host` path. */
+export function isWebMarkdownAssetSrc(src: string): boolean {
+	try {
+		const url = new URL(src, WEB_BASE);
+		return (url.protocol === "http:" || url.protocol === "https:") && url.host !== new URL(WEB_BASE).host;
+	} catch {
+		return false;
+	}
+}
+
 /**
  * POSIX join + normalize, without Node's `path` module — `nodeIntegration` is
  * disabled in this Electron app, so `path` is not resolvable in the renderer.

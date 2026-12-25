@@ -60,6 +60,7 @@ import { useLatestCallback } from "../../hooks/useStable";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
 import { isHostLocalWebLink } from "../../lib/loopback";
+import { isWebMarkdownAssetSrc } from "../../lib/markdown-image-resolver";
 import { canonicalLanguage, streamingCodeHighlighter } from "../../lib/code-highlight";
 import { fenceOf, textOf } from "../../lib/markdown-fence";
 import { CODE_ISLAND, COPY_ISLAND, EMOJI_GRAPHEME, GRAPHEME_SEGMENTER, IMAGE_ISLAND, LINK_ISLAND, codeBlockIsland, codeIsland, headingIslands, imageIsland, islandHref, linkIsland, proseIslands, unescapeHtml } from "../../lib/stream-islands";
@@ -107,6 +108,7 @@ import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 import { ChatFileIcon, FileChip } from "./ChatFileIcon";
 import { COMPOSER_CHIP_LINK_CLASS, ComposerChipFace, composerChipClass, LinkedSessionChipFace } from "./ComposerChip";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
+import { PRDescriptionImage } from "../PRDescriptionImage";
 import { ChatImage, ChatImageGallery, ChatImageLinkScope, isImageOnlyParagraph } from "./ChatImage";
 import { useChatWorkspaceVideoSrc } from "./chat-image-source";
 import { fileMediaKind, mediaCrossOrigin } from "../../lib/file-media";
@@ -954,6 +956,7 @@ function MarkdownVideo({ src, alt }: { src: string; alt?: string }) {
 function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
 	const safeOrigin = useContext(SafeOriginContent);
 	const inert = useContext(InertImages);
+	const insideLink = useContext(InsideMarkdownLink);
 	const { remoteHost } = useContext(OpenChatLink);
 	if (safeOrigin || inert) return <span className="text-muted-foreground">{alt || (typeof src === "string" ? src : "")}</span>;
 	if (remoteHost && typeof src === "string" && isHostLocalWebLink(src)) {
@@ -962,6 +965,7 @@ function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
 	if (typeof src === "string" && fileMediaKind(src.replace(/[?#].*$/, "")) === "video") {
 		return <MarkdownVideo src={src} alt={alt} />;
 	}
+	if (typeof src === "string" && isWebMarkdownAssetSrc(src)) return <PRDescriptionImage alt={alt} src={src} pullRequest={false} inert={insideLink} />;
 	return <ChatImage src={src} alt={alt} />;
 }
 

@@ -1,10 +1,21 @@
 import { describe, expect, it } from "vitest";
 import {
 	isAbsoluteMarkdownAssetSrc,
+	isWebMarkdownAssetSrc,
 	resolveMarkdownAssetPath,
 	resolveArtifactImageSrc,
 	resolveMarkdownImageSrc,
 } from "./markdown-image-resolver";
+
+describe("isWebMarkdownAssetSrc", () => {
+	it.each(["https://example.com/a.png", "HTTP://127.0.0.1:3001/api/v1/a", " https://example.com/a.png", "//example.com/a.png", "/\\example.com/a.png", "\\\\example.com\\a.png"])("names a web host: %s", (src) => {
+		expect(isWebMarkdownAssetSrc(src)).toBe(true);
+	});
+
+	it.each(["./a.png", "../a.png", "assets/a.png", "/assets/a.png", "data:image/png;base64,AAA", "blob:app://renderer/1", "app://renderer/a.png", "http://"])("names no web host: %s", (src) => {
+		expect(isWebMarkdownAssetSrc(src)).toBe(false);
+	});
+});
 
 describe("isAbsoluteMarkdownAssetSrc", () => {
 	it("treats scheme-qualified and root-relative sources as absolute", () => {
