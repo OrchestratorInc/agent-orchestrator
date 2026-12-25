@@ -274,7 +274,9 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 			Reason: "Unreal Agent is built into Orchestrator; update Orchestrator to update the harness.",
 		}}
 	case TargetNeovate:
-		plans = []Plan{s.planNPM(target, "@neovate/code@0.28.5")}
+		plan := s.planNPM(target, "@neovate/code@0.28.5")
+		plan.Package = "@neovate/code"
+		plans = []Plan{plan}
 	case TargetMiniMaxCode:
 		// The official installers install npm latest into ~/.minimax-code
 		// (%USERPROFILE%\.minimax-code on Windows) with a private Node runtime
@@ -427,6 +429,11 @@ func (s requestPlanner) planKiroInstall() Plan {
 }
 
 func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Plan {
+	if operation == AgentOperationUpdate && plan.Target == TargetNeovate {
+		plan.Unsupported, plan.Command = true, nil
+		plan.Reason = "Orchestrator supports Neovate Code 0.28.5 only. Reinstall it to get that version back."
+		return plan
+	}
 	if operation == AgentOperationUpdate && plan.Method == "npm" && (plan.daemonRuntimeRejected || plan.daemonPrefixRejected) {
 		// The installed copy may live under another prefix (nvm, fnm, ~/.local)
 		// with its own Node. The update validates that installation once the
