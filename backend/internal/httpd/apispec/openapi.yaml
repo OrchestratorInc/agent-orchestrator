@@ -27758,6 +27758,8 @@ components:
       type: object
     CloudAccessRequest:
       properties:
+        askedAgain:
+          type: boolean
         askedAt:
           format: date-time
           type: string
@@ -27775,6 +27777,7 @@ components:
       - projectName
       - request
       - askedAt
+      - askedAgain
       type: object
     CloudAccessRequestsResponse:
       properties:
@@ -27833,6 +27836,8 @@ components:
       properties:
         name:
           maxLength: 200
+          type: string
+        outsideFeedback:
           type: string
         projectName:
           maxLength: 200

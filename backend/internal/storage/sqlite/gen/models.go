@@ -295,12 +295,14 @@ type ChatAttachmentLease struct {
 }
 
 type CloudSessionAccess struct {
-	CloudSessionID string
-	Name           string
-	ProjectName    string
-	Request        string
-	State          string
-	AskedAt        time.Time
+	CloudSessionID  string
+	Name            string
+	ProjectName     string
+	Request         string
+	OutsideFeedback string
+	AskedAgain      bool
+	State           string
+	AskedAt         time.Time
 }
 
 type CodexAccountSwitch struct {

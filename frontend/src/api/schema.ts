@@ -9249,6 +9249,7 @@ export interface components {
             shutdown?: boolean;
         };
         CloudAccessRequest: {
+            askedAgain: boolean;
             /** Format: date-time */
             askedAt: string;
             name: string;
@@ -9282,6 +9283,7 @@ export interface components {
         };
         CloudSpawnOrigin: {
             name: string;
+            outsideFeedback?: string;
             projectName: string;
             sessionId: string;
         };
