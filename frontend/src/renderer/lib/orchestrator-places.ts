@@ -18,8 +18,8 @@ type Place = Pick<WorkspaceSummary, "id" | "hostId">;
 
 /**
  * One orchestrator may have its project on this computer, in Cloud and on
- * remote hosts. The home is the one it runs on now; the others hold only
- * workers.
+ * remote hosts. The home is the one it runs on now, or ran on last; the
+ * others hold only workers.
  */
 export type OrchestratorPlaces = {
 	/** The project that shows the orchestrator of this one: itself unless another place runs it. */
@@ -100,6 +100,22 @@ function copiesOf(group: readonly WorkspaceSummary[], { moving, moved }: Session
 }
 
 /**
+ * Where the orchestrator of these places ended last: a new one starts there,
+ * not wherever the person happens to be. One that moved away did not end.
+ */
+function lastHome(group: readonly WorkspaceSummary[], leaving: ReadonlySet<string>): WorkspaceSummary | undefined {
+	let last: { project: WorkspaceSummary; at: number } | undefined;
+	for (const project of group) {
+		for (const session of project.sessions) {
+			if (!isOrchestratorSession(session) || session.movedTo || leaving.has(sessionUiKey(session.id, session.hostId ?? project.hostId))) continue;
+			const at = Date.parse(session.updatedAt) || 0;
+			if (!last || at > last.at) last = { project, at };
+		}
+	}
+	return last?.project;
+}
+
+/**
  * Joins the projects that are one orchestrator: those with the same permanent
  * orchestrator id, and those a link names. Never by repository or name.
  * `leaving` are orchestrator sessions a move is taking away, which count as
@@ -163,7 +179,7 @@ export function joinOrchestratorPlaces(
 			if (rest.length > 1) members.set(keyOf(home), [home, ...rest.filter((project) => project !== home)]);
 			continue;
 		}
-		const home = staying[0] ?? running[0] ?? group[0];
+		const home = staying[0] ?? running[0] ?? lastHome(group, leaving) ?? group[0];
 		for (const project of group) {
 			homes.set(keyOf(project), home);
 			rowKeys.set(keyOf(project), keyOf(group[0]));

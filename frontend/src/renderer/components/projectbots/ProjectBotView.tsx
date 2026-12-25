@@ -133,14 +133,15 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	}, [agentConnected, agentMissing, connections.isSuccess, projectId, refetchEnsure, startFailed]);
 	const homeWasLive = useRef({ id: "", live: false });
 	useEffect(() => {
-		if (guest) return;
+		// The place this page is leaving must not start another one.
+		if (guest || elsewhere) return;
 		const seen = homeWasLive.current;
 		if (seen.id !== homeId) homeWasLive.current = { id: homeId, live: homeStillLive };
 		else if (seen.live && !homeStillLive) {
 			homeWasLive.current = { id: homeId, live: false };
 			void refetchEnsure();
 		} else if (homeStillLive) homeWasLive.current = { id: homeId, live: true };
-	}, [guest, homeId, homeStillLive, refetchEnsure]);
+	}, [elsewhere, guest, homeId, homeStillLive, refetchEnsure]);
 	const gone = !loading && !workspace;
 	useEffect(() => {
 		if (gone) void navigate({ to: "/" });

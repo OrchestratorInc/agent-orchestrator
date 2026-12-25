@@ -198,6 +198,17 @@ describe("ProjectBotView after ready", () => {
 		rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
 		expect(refetch).toHaveBeenCalledTimes(1);
 	});
+
+	it("starts none in the place the orchestrator just left", () => {
+		const orchestrator = { id: "ao-1", kind: "orchestrator", mode: "chat", isTerminated: false };
+		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [orchestrator], identity: bot };
+		const { rerender } = show();
+		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [{ ...orchestrator, isTerminated: true }], identity: bot };
+		state.home = { id: "ao-cloud", name: "ao", path: "", kind: "cloud", cloudOrgId: "org-1", sessions: [], identity: bot };
+		rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
+		expect(navigate).toHaveBeenCalledTimes(1);
+		expect(refetch).not.toHaveBeenCalled();
+	});
 });
 
 describe("ProjectBotView for a guest of a project shared from another organization", () => {

@@ -97,6 +97,18 @@ describe("joinOrchestratorPlaces", () => {
 		expect(places.doubles).toEqual([[here, there]]);
 	});
 
+	it("stays where the orchestrator ended last, so a new one starts there and not here as well", () => {
+		const ended = (id: string, updatedAt: string, over: Partial<WorkspaceSession> = {}) => orchestrator(id, { isTerminated: true, updatedAt, ...over });
+		const here = project("here", { sessions: [ended("l1", "2026-12-25T01:00:00Z")] });
+		const there = cloud("there", { sessions: [ended("c1", "2026-12-25T02:00:00Z")] });
+		const home = (projects: WorkspaceSummary[], leaving?: string[]) => joinOrchestratorPlaces(projects, { cloudUserId: "me", leaving: new Set(leaving) }).homeOf(here).id;
+		expect(home([here, there])).toBe("there");
+		expect(home([{ ...here, sessions: [ended("l2", "2026-12-25T03:00:00Z")] }, there])).toBe("here");
+		// One that moved away did not end where it was.
+		expect(home([{ ...here, sessions: [ended("l2", "2026-12-25T03:00:00Z", { movedTo: { orgId: "org", sessionId: "c1" } })] }, there])).toBe("there");
+		expect(home([here, there], ["c1"])).toBe("here");
+	});
+
 	it("counts an ended orchestrator as not running", () => {
 		const here = project("here", { sessions: [orchestrator("l1", { isTerminated: true })] });
 		const there = cloud("there", { sessions: [orchestrator("c1")] });
