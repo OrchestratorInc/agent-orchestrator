@@ -252,7 +252,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if opts.claimPR != "" {
 				if err := ctx.postJSON(cmd.Context(), "sessions/"+url.PathEscape(res.Session.ID)+"/pr/claim", claimPRRequest{PR: claimRef, AllowTakeover: !opts.noTakeover && !opts.review}, &claim); err != nil {
 					if ctx.host != "" && ctx.daemonHosted() {
-						return fmt.Errorf("failed to claim PR %s: %w; worker %s keeps running on %s without it: claim it with `ao session claim-pr --host %s %s %s`, since running this spawn again starts a second worker",
+						return fmt.Errorf("failed to claim PR %s: %w; worker %s keeps running on %s without it: claim it with `ao session claim-pr --host %q %s %s`, since running this spawn again starts a second worker",
 							opts.claimPR, err, res.Session.ID, ctx.host, ctx.host, res.Session.ID, opts.claimPR)
 					}
 					if killErr := ctx.rollbackSpawnedSession(cmd.Context(), res.Session.ID); killErr != nil {
