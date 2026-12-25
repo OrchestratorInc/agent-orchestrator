@@ -734,7 +734,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return;
 				const checked = await checkAuth(workflow.agentId, { fresh: true });
 				const readiness = queryClient.getQueryData<AgentReadiness>(readinessKey);
-				connected = checked?.agent?.authStatus === "authorized" && reportsAuthDiagnostic(readiness?.agents.find((agent) => agent.id === workflow.agentId), "perplexity_connected");
+				const agent = readiness?.agents.find((candidate) => candidate.id === workflow.agentId);
+				connected = checked?.agent?.authStatus === "authorized" && agent?.authentication.freshness === "fresh" && reportsAuthDiagnostic(agent, "perplexity_connected");
 			}
 			setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? {
 				...current, phase: "finished", reason: t(connected ? "settings.harness.perplexityConnectDone" : "settings.harness.perplexityConnectUnconfirmed"),

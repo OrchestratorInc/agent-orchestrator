@@ -1105,9 +1105,8 @@ describe("HarnessSettingsSection", () => {
 
 	it("asks before connecting Perplexity and keeps the terminal until it is closed", async () => {
 		const perplexity = agentReadiness("perplexity", "Perplexity");
-		const { authentication } = perplexity;
-		const readiness = { agents: [...readyCatalog().agents, perplexity] } as unknown as ReturnType<typeof readyCatalog>;
-		Object.assign(authentication, { diagnostics: [{ code: "perplexity_not_connected", method: "perplexity device status", reason: "", checkedAt: "2026-12-26T00:00:00Z" }] });
+		const withDevice = (code?: string, freshness = "fresh") => ({ ...perplexity, authentication: { ...perplexity.authentication, freshness, diagnostics: code ? [{ code, method: "perplexity device status", reason: "", checkedAt: "2026-12-26T00:00:00Z" }] : [] } });
+		const readiness = { agents: [...readyCatalog().agents, withDevice("perplexity_not_connected")] } as unknown as ReturnType<typeof readyCatalog>;
 		mockInstalledOperations(undefined, readiness);
 		const get = vi.mocked(apiClient.GET).getMockImplementation()!;
 		vi.mocked(apiClient.GET).mockImplementation(async (path, options) => {
@@ -1121,8 +1120,11 @@ describe("HarnessSettingsSection", () => {
 		vi.mocked(apiClient.POST).mockImplementation(async (path, options) => {
 			if (path === "/api/v1/agents/{agent}/connect") return { data: { agentId: "perplexity", action: "connect", terminal: { handleId: "connect-perplexity", title: "perplexity connect", createdAt: "2026-12-26T00:00:00Z", workingDir: "/tmp" } } } as never;
 			if (path === "/api/v1/agents/{agent}/probe") {
-				Object.assign(authentication, { diagnostics: ++checks > 1 ? [{ code: "perplexity_connected", method: "perplexity device status", reason: "", checkedAt: "2026-12-26T00:00:00Z" }] : [] });
+				checks += 1;
 				return { data: { agent: { id: "perplexity", authStatus: "authorized" } } } as never;
+			}
+			if (path === "/api/v1/agents/readiness/ensure" && checks > 0) {
+				return { data: { agents: [checks === 1 ? withDevice() : withDevice("perplexity_connected", checks === 2 ? "stale" : "fresh")] } } as never;
 			}
 			return (post as (path: string, options: unknown) => Promise<never>)(path, options);
 		});
@@ -1137,9 +1139,9 @@ describe("HarnessSettingsSection", () => {
 		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/connect", expect.anything());
 		await userEvent.click(within(dialog).getByRole("button", { name: "Connect" }));
 		await userEvent.click(await within(page).findByRole("button", { name: "Complete login terminal" }));
-		// The first check says nothing about the device, which is no proof of a connection.
-		expect(await within(page).findByText("Connected. You can close this terminal.", {}, { timeout: 5000 })).toBeInTheDocument();
-		expect(checks).toBe(2);
+		// A check without a device state, then a stale one, are no proof of a connection.
+		expect(await within(page).findByText("Connected. You can close this terminal.", {}, { timeout: 8000 })).toBeInTheDocument();
+		expect(checks).toBe(3);
 		expect(within(page).getByTestId("harness-auth-terminal")).toBeInTheDocument();
 		expect(apiClient.DELETE).not.toHaveBeenCalled();
 		await userEvent.click(within(page).getByRole("button", { name: "Update" }));
