@@ -174,7 +174,7 @@ func TestOrchestratorRoutineEditsTheProjectConfig(t *testing.T) {
 	writeRunFileFor(t, cfg, srv)
 
 	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
-		"orchestrator", "routine", "add", "demo", "--name", "Morning brief", "--schedule", "0 9 * * *", "Summarize", "overnight")
+		"orchestrator", "routine", "add", "demo", "--name", "Morning brief", "--schedule", "0 9 * * *", "--timezone", "Europe/London", "Summarize", "overnight")
 	if err != nil {
 		t.Fatalf("orchestrator routine add failed: %v\nstderr=%s", err, errOut)
 	}
@@ -182,11 +182,27 @@ func TestOrchestratorRoutineEditsTheProjectConfig(t *testing.T) {
 		t.Fatalf("requests = %q, want %q", capture.requests, want)
 	}
 	routines := putConfig(t, capture).Routines
-	if len(routines) != 1 || routines[0].Name != "Morning brief" || routines[0].Instruction != "Summarize overnight" {
+	if len(routines) != 1 || routines[0].Name != "Morning brief" || routines[0].Instruction != "Summarize overnight" || routines[0].Timezone != "Europe/London" {
 		t.Fatalf("PUT routines = %+v", routines)
+	}
+	var table strings.Builder
+	if err := writeRoutineTable(&table, "project", []routineListEntry{{ProjectID: "demo", routineConfig: routineConfig{ID: routines[0].ID, Schedule: routines[0].Schedule, Timezone: routines[0].Timezone}}}); err != nil || !strings.Contains(table.String(), "(Europe/London)") {
+		t.Fatalf("routine list = %q, %v; want the routine's time zone", table.String(), err)
 	}
 	if !strings.Contains(out, "to orchestrator demo") {
 		t.Fatalf("output = %q, want orchestrator wording", out)
+	}
+	capture.requests = nil
+	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"routine", "add", "demo", "--name", "N", "--schedule", "0 9 * * *", "--timezone", "Local", "x"); ExitCode(err) != 2 || len(capture.requests) != 0 {
+		t.Fatalf("--timezone Local: err = %v, requests = %q; want a usage error and no request", err, capture.requests)
+	}
+
+	capture.putReply = `{"project":{"id":"demo","config":{"routines":[{"id":"7b4c1f0e-0000-4000-8000-000000000002","name":"Morning brief","schedule":"0 9 * * *","instruction":"Summarize"}]}}}`
+	out, errOut, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"routine", "add", "demo", "--name", "Morning brief", "--schedule", "0 9 * * *", "Summarize")
+	if err != nil || !strings.Contains(out, "added routine 7b4c1f0e-0000-4000-8000-000000000002 ") {
+		t.Fatalf("routine add printed %q (%v, %s), want the id the daemon saved", out, err, errOut)
 	}
 }
 
