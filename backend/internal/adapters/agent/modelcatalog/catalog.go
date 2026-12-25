@@ -1077,7 +1077,17 @@ func modelDiscoveryError(runCtx context.Context, agentID string, commandErr erro
 	if errors.Is(commandErr, exec.ErrWaitDelay) {
 		return modelDiscoveryPipeError{agentID: agentID, cause: diagnostic}
 	}
+	if agentID == "cursor" && cursorRejectedCredential(output) {
+		return errors.Errorf("%w: %w", diagnostic, ports.ErrAgentModelDiscoveryCredentialRejected)
+	}
 	return diagnostic
+}
+
+// cursorRejectedCredential matches what `cursor-agent models` prints when Cursor refuses a saved login or API key.
+func cursorRejectedCredential(output []byte) bool {
+	text := strings.ToLower(string(output))
+	return strings.Contains(text, "authentication failed: your cursor credentials") ||
+		strings.Contains(text, "the provided api key is invalid")
 }
 
 // discoveryErrorDetailMax bounds how much command output a discovery error
