@@ -438,7 +438,7 @@ func TestProjectDefaultAgentsAreShownAndPinned(t *testing.T) {
 		t.Fatalf("reviewers after the worker's agent changed too = %+v", got.Reviewers)
 	}
 	put = nil
-	if _, _, err := executeCLI(t, deps, "orchestrator", "set-config", "demo", "--worker-agent", "", "--reviewer-effort", "high"); err == nil || put != nil {
+	if _, _, err := executeCLI(t, deps, "orchestrator", "set-config", "demo", "--worker-agent", "", "--reviewer-effort", "high"); ExitCode(err) != 2 || put != nil {
 		t.Fatalf("pinned a reviewer nobody named: %v, %s", err, put)
 	}
 	defaults = ""

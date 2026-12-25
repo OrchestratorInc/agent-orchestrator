@@ -670,7 +670,7 @@ func setReviewer(cfg *projectConfig, opts projectSetConfigOptions, changed func(
 	}
 	if reviewer.Harness == "" {
 		if cfg.Worker.Agent == "" {
-			return errors.New("reviews follow each worker's agent, as the project names no worker agent; name a reviewer with --reviewer-agent")
+			return usageError{errors.New("reviews follow each worker's agent, as the project names no worker agent; name a reviewer with --reviewer-agent")}
 		}
 		runs := domain.ProjectConfig{AgentConfig: cfg.AgentConfig, Worker: domain.RoleOverride{Harness: domain.AgentHarness(cfg.Worker.Agent), AgentConfig: cfg.Worker.AgentConfig}}
 		harness, config := runs.DefaultWorkerReviewer()

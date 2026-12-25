@@ -216,7 +216,7 @@ type catalogRead struct {
 }
 
 // withCatalogReadOnce makes every check under ctx use one read of each saved
-// catalog, and start no refresh.
+// catalog, and force no refresh.
 func withCatalogReadOnce(ctx context.Context) context.Context {
 	return context.WithValue(ctx, catalogReadsKey{}, map[domain.AgentHarness]catalogRead{})
 }

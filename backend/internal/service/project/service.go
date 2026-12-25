@@ -977,7 +977,14 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if err := m.refuseAgentAccessChange(ctx, string(id), in.Config); err != nil {
 		return Project{}, err
 	}
-	if err := m.checkDefaultAgents(ctx, row, in.Config); err != nil {
+	// The save keeps an active Chat's agent and model, so only the pair it leaves is judged.
+	judged, next := row, in.Config
+	for _, config := range []*domain.ProjectConfig{&judged.Config, &next} {
+		if *config, err = m.store.WithChatOrchestratorSelection(ctx, row.ID, *config); err != nil {
+			return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+		}
+	}
+	if err := m.checkDefaultAgents(ctx, judged, next); err != nil {
 		return Project{}, err
 	}
 	updated, err := m.store.UpdateProjectSettings(ctx, string(id), inDisplayName, in.Config)
