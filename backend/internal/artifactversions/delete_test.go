@@ -205,9 +205,15 @@ func TestDeleteDeliverablesPutsEverythingBackWhenAMoveFails(t *testing.T) {
 	}
 }
 
-type failingArtifactDeletes struct{ *sqlite.Store }
+type failingArtifactDeletes struct {
+	*sqlite.Store
+	before func()
+}
 
-func (failingArtifactDeletes) DeleteSessionArtifactsWithVersions(context.Context, domain.SessionID, []string) ([]string, error) {
+func (s failingArtifactDeletes) DeleteSessionArtifactsWithVersions(context.Context, domain.SessionID, []string) ([]string, error) {
+	if s.before != nil {
+		s.before()
+	}
 	return nil, errors.New("database is locked")
 }
 
@@ -220,7 +226,7 @@ func TestDeleteDeliverablesPutsEverythingBackWhenTheDatabaseFails(t *testing.T) 
 	h.register("a.html")
 	h.register("b.html")
 
-	if err := New(failingArtifactDeletes{h.store}, h.dataDir(), nil).DeleteDeliverables(h.ctx, h.sess); err == nil {
+	if err := New(failingArtifactDeletes{Store: h.store}, h.dataDir(), nil).DeleteDeliverables(h.ctx, h.sess); err == nil {
 		t.Fatal("DeleteDeliverables succeeded, want the database error")
 	}
 
@@ -231,6 +237,38 @@ func TestDeleteDeliverablesPutsEverythingBackWhenTheDatabaseFails(t *testing.T) 
 	}
 	if trash, _ := os.ReadDir(filepath.Join(h.dataDir(), trashDir)); len(trash) != 0 {
 		t.Fatalf("trash entries = %v, want none left for a later delete to empty", trash)
+	}
+}
+
+func TestDeleteDeliverablesKeepsFilesItCannotPutBackFromLaterDeletes(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory this user cannot change")
+	}
+	h := newHarness(t)
+	h.write("a.html", "a")
+	h.tick()
+	h.tick()
+	h.register("a.html")
+	lock := func() { _ = os.Chmod(h.dir, 0o500) }
+	t.Cleanup(func() { _ = os.Chmod(h.dir, 0o700) })
+
+	if err := New(failingArtifactDeletes{Store: h.store, before: lock}, h.dataDir(), nil).DeleteDeliverables(h.ctx, h.sess); err == nil {
+		t.Fatal("DeleteDeliverables succeeded, want the database error")
+	}
+	if err := os.Chmod(h.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.cap.DeleteSession(h.ctx, "other-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	trash := filepath.Join(h.dataDir(), trashDir)
+	entries, _ := os.ReadDir(trash)
+	if len(entries) != 1 {
+		t.Fatalf("trash entries = %v, want the files that could not go back", entries)
+	}
+	if got, err := os.ReadFile(filepath.Join(trash, entries[0].Name(), "a.html")); err != nil || string(got) != "a" {
+		t.Fatalf("a.html after another session's delete = %q, %v; want it kept", got, err)
 	}
 }
 

@@ -21,6 +21,11 @@ import (
 // there as a session.
 const trashDir = "artifacts-trash"
 
+// pendingSuffix marks a trash entry whose delete has not finished. emptyTrash
+// leaves it, so the files of a delete that failed and could not be put back
+// are never removed by a later delete.
+const pendingSuffix = ".pending"
+
 // DeleteSession deletes a session's artifact files, version history included,
 // and its artifact rows, and leaves an empty artifact directory behind so a
 // restored session starts with one.
@@ -94,18 +99,20 @@ func (c *Capturer) DeleteDeliverables(ctx context.Context, sess domain.SessionRe
 	trash := filepath.Join(c.dataDir, trashDir)
 	c.emptyTrash(trash)
 	moved := filepath.Join(trash, fmt.Sprintf("%s-%d", sess.ID, c.now().UnixNano()))
-	movedEntries, err := moveEntries(dir, moved, entries)
+	staged := moved + pendingSuffix
+	movedEntries, err := moveEntries(dir, staged, entries)
 	if err != nil {
 		return errors.Errorf("delete artifacts %s: %w", sess.ID, err)
 	}
 	sums, err := c.forgetEntries(ctx, sess.ID, entries)
 	if err != nil {
-		return errors.Join(err, putBack(dir, moved, movedEntries))
+		return errors.Join(err, putBack(dir, staged, movedEntries))
 	}
 	if err := c.removeBlobs(ctx, sess.ID, dir, sums); err != nil {
 		c.logger.Warn("delete artifacts: unused versions not removed", "session", sess.ID, "err", err)
 	}
-	if err := os.RemoveAll(moved); err != nil {
+	if err := os.RemoveAll(staged); err != nil {
+		_ = os.Rename(staged, moved)
 		c.logger.Warn("delete artifacts: trash cleanup failed; retried on the next delete", "session", sess.ID, "path", moved, "err", err)
 	}
 	return nil
@@ -224,6 +231,9 @@ func (c *Capturer) emptyTrash(trash string) {
 		return
 	}
 	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), pendingSuffix) {
+			continue
+		}
 		if err := os.RemoveAll(filepath.Join(trash, entry.Name())); err != nil {
 			c.logger.Debug("delete artifacts: trash entry still locked", "path", entry.Name(), "err", err)
 		}
