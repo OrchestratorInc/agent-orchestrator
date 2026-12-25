@@ -99,6 +99,6 @@ export function useBotLastMessage(homeSessionId: string | undefined, hostId?: st
 		},
 		enabled: Boolean(homeSessionId),
 		// This daemon's events refresh it when its chat changes (event-transport).
-		refetchInterval: () => !homeSessionId || (!cloudOrgId && !hostId && getEventsConnectionState() === "connected") ? false : BOT_LAST_MESSAGE_REFETCH_MS,
+		refetchInterval: (query) => !homeSessionId || (!cloudOrgId && !hostId && getEventsConnectionState() === "connected" && query.state.status !== "error") ? false : BOT_LAST_MESSAGE_REFETCH_MS,
 	});
 }
