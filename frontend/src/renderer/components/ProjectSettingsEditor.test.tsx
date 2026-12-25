@@ -408,7 +408,7 @@ describe("orchestrator defaults refreshed from Chat", () => {
 		expect(rebased(at(edits), at(shown), at(outside))).toEqual(at(want));
 	});
 
-	it("saves an outside change again when the page's own save may have overwritten it", async () => {
+	it.each([false, true])("saves an outside change again when the page's own save may have overwritten it, already read back: %s", async (readBack) => {
 		let finish!: (result: {}) => void;
 		const save = vi.fn().mockReturnValueOnce(new Promise<{}>((resolve) => { finish = resolve; })).mockResolvedValue({});
 		const queryClient = new QueryClient();
@@ -418,6 +418,7 @@ describe("orchestrator defaults refreshed from Chat", () => {
 		await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
 		view.rerender(refreshedEditor({ ...initialValues, workerModel: "outside-model" }, save, undefined, queryClient));
 		await act(async () => finish({}));
+		if (readBack) view.rerender(refreshedEditor({ ...initialValues, orchestratorAgent: "goose" }, save, undefined, queryClient));
 		await waitFor(() => expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ orchestratorAgent: "goose", workerModel: "outside-model" }), expect.any(Object)));
 	});
 
