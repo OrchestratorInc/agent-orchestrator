@@ -182,6 +182,9 @@ export type BrowserOpenTabInput = {
   viewId: string;
   url?: string;
   preview?: boolean;
+  show?: boolean;
+  // With show: loads in the sandbox page that opens, whatever tab is in front by then.
+  address?: string;
 };
 
 export type BrowserShortcutInput = {
@@ -365,6 +368,8 @@ export type BrowserViewHostOptions = {
   /** Which browser openInUserBrowser would use, to name the action. */
   describeUserBrowser?: () => Promise<UserBrowser>;
   openSessionLink?: (url: string) => void;
+  /** Sites whose shared-artifact links the panel hands to the app; production only when unset. */
+  artifactViewerOrigins?: readonly string[];
   // Configures a browser partition's session before its first page exists.
   prepareBrowserPartition?: (partition: string) => void;
   routeBrowserPartition?: (partition: string, hostId: string) => Promise<void>;
@@ -378,7 +383,7 @@ export type BrowserViewHostOptions = {
   // Test hook: how long a tab's initial about:blank load may take before
   // awaiting callers get a typed failure instead of hanging forever.
   entryReadyTimeoutMs?: number;
-  // True when the session's project opts every session into Temporary. Asked
+  // True when the session, or every session of its project, starts in Temporary. Asked
   // once before a session's browser is created; a failure counts as false.
   isProjectBrowserTemporary?: (sessionId: string) => Promise<boolean>;
   // Test hook: how long a never-shown agent tab is put on screen (1px at the
@@ -492,6 +497,8 @@ export type BrowserEntry = {
   // (openAgentTab). Until then it has no viewer, so no socket or CDP session
   // on the agent's host.
   viewer?: string;
+  // An address typed before the viewer reached the agent's browser.
+  pendingRemoteURL?: string;
   // Its page as the viewers' tab lists show it: what the tab shows until its
   // own viewer reports.
   listed?: { title: string; url: string };
@@ -625,6 +632,14 @@ export type BrowserSessionEntry = {
   // Agent tabs are numbered apart (a1, a2, ...) and kept from agent-browser:
   // it numbers the tabs it knows t1, t2, ... and AO relies on those matching.
   agentTabNumber?: number;
+  // A Cloud session: the person's new tabs open in the sandbox's browser.
+  newTabsInCloud?: boolean;
+  // New sandbox pages the person asked for that no viewer has listed yet.
+  personAgentPages?: Array<{
+    resolve: (entry: BrowserEntry) => void;
+    reject: (error: unknown) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }>;
   snapshotDeltaBaseline?: {
     tabId: string;
     interactive: boolean;
@@ -776,6 +791,12 @@ export const REMOTE_PREVIEW_URL = /^https:\/\/ao-preview-[0-9a-f]{32}\.localhost
 // wait-action ceiling, so only a genuinely stuck load trips it.
 export const DEFAULT_ENTRY_READY_TIMEOUT_MS = 60_000;
 export const DEFAULT_AGENT_TAB_PRIME_MS = 300;
+export const LINK_INPUT_WINDOW_MS = 1_000;
+const LINK_POINTER_TYPES: ReadonlySet<string> = new Set(["mouseUp", "gestureTap", "touchEnd"]);
+const LINK_KEY_TYPES: ReadonlySet<string> = new Set(["rawKeyDown", "keyDown"]);
+export function isLinkInput(input: { type: string; key?: string }): boolean {
+  return LINK_POINTER_TYPES.has(input.type) || (LINK_KEY_TYPES.has(input.type) && (input.key === "Enter" || input.key === " "));
+}
 // A tab drawing out of sight is a page that never throttles: once the agent
 // has sent nothing for this long, its tab stops drawing until the next command.
 export const DEFAULT_AGENT_IDLE_RELEASE_MS = 15_000;

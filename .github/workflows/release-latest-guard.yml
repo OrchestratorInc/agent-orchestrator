@@ -16,6 +16,7 @@ jobs:
     # release, so the check fails red every hour.
     if: ${{ !github.event.repository.fork }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:
@@ -85,6 +86,7 @@ jobs:
     # latest stable tag (see #4467).
     if: ${{ !github.event.repository.fork }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:

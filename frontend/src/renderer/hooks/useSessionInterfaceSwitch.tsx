@@ -235,6 +235,14 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 			case "recovery_required":
 				setConfirmedDraftDiscard(undefined);
 				break;
+			case "activating":
+			case "draining":
+			case "preflighting":
+			case "requested":
+			case "source_stopped":
+			case "source_stopping":
+			case "target_starting":
+				break;
 		}
 	}, [confirmedDraftDiscard, interfaceSwitch.transition, owner]);
 

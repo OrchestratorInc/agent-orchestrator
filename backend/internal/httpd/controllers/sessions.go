@@ -167,6 +167,12 @@ type sessionMessageOptionsSender interface {
 	SendWithOptions(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error
 }
 
+// sessionMessageDeliveryStateSender also reports what the daemon knew about
+// the message's delivery when the send returned.
+type sessionMessageDeliveryStateSender interface {
+	SendWithDeliveryState(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error)
+}
+
 // ActivityRecorder applies an agent activity-state signal to a session. It is
 // satisfied directly by *lifecycle.Manager: an activity signal is a pure
 // lifecycle reduction (no runtime/workspace teardown), so it bypasses
@@ -525,6 +531,10 @@ func (c *SessionsController) startSession(w http.ResponseWriter, r *http.Request
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_ISOLATION", "isolation must be \"shared\" or \"worktree\", and is for a subagent only", nil)
 		return
 	}
+	if in.BrowserTemporary && c.AgentBrowser != nil {
+		envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "validation", "TEMPORARY_BROWSER_UNSUPPORTED", "This computer has one browser that all its sessions share, so a session cannot start in a temporary browser", nil)
+		return
+	}
 	attachments, attachErr := decodeSpawnAttachments(in.Attachments)
 	if attachErr != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", attachErr.code, attachErr.message, nil)
@@ -543,7 +553,7 @@ func (c *SessionsController) startSession(w http.ResponseWriter, r *http.Request
 	}
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow, IsolateSubagent: in.Isolation == "worktree", SenderSessionID: in.SenderSessionID, AwaitSubagent: in.AwaitResult, Walled: origin != nil && origin.Walled, CloudOrigin: origin})
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow, IsolateSubagent: in.Isolation == "worktree", SenderSessionID: in.SenderSessionID, AwaitSubagent: in.AwaitResult, Walled: origin != nil && origin.Walled, CloudOrigin: origin, BrowserTemporary: in.BrowserTemporary})
 	if errors.Is(err, ports.ErrWalledUnsupported) {
 		envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "validation", "WALLED_UNSUPPORTED", ports.ErrWalledUnsupported.Error(), nil)
 		return
@@ -2797,13 +2807,18 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	message := domain.SanitizeControlChars(in.Message)
 	name := senderName(r, in.SenderName, in.SenderSessionID)
 	var err error
+	var delivery ports.MessageDeliveryState
 	if in.UserAuthored || in.SenderSessionID != "" || name != "" {
-		sender, ok := c.Svc.(sessionMessageOptionsSender)
-		if !ok {
+		options := ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name}
+		switch sender := c.Svc.(type) {
+		case sessionMessageDeliveryStateSender:
+			delivery, err = sender.SendWithDeliveryState(r.Context(), sessionID(r), message, attachment, options)
+		case sessionMessageOptionsSender:
+			err = sender.SendWithOptions(r.Context(), sessionID(r), message, attachment, options)
+		default:
 			apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/send")
 			return
 		}
-		err = sender.SendWithOptions(r.Context(), sessionID(r), message, attachment, ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name})
 	} else {
 		err = c.Svc.Send(r.Context(), sessionID(r), message, attachment)
 	}
@@ -2831,7 +2846,7 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	if recorder, ok := c.Svc.(UserMessageRecorder); ok {
 		recordUserMessage(r.Context(), recorder, sessionID(r), in.SenderSessionID, false)
 	}
-	response := SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message}
+	response := SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message, Delivery: string(delivery)}
 	if rec, getErr := c.Svc.GetRecord(r.Context(), sessionID(r)); getErr == nil {
 		response.URL = sessionLinkURL(c.HostID, rec.ProjectID, rec.ID)
 	}
@@ -3382,7 +3397,13 @@ func (c *SessionsController) listOrchestrators(w http.ResponseWriter, r *http.Re
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{Sessions: sessionViews(r, c.HostID, sessions)})
+	// The same latest line and read state as the sessions list: clients list orchestrators from here.
+	views, err := c.withReadStates(r, c.withLatestMessages(r, sessionViews(r, c.HostID, sessions)))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{Sessions: views})
 }
 
 func (c *SessionsController) getOrchestrator(w http.ResponseWriter, r *http.Request) {
@@ -3762,7 +3783,7 @@ func (c *SessionsController) withLatestMessages(r *http.Request, views []Session
 			continue
 		}
 		if text, ok := texts[views[i].ID]; ok {
-			if line := latestMessageLine(text); line != "" {
+			if line := latestMessageLine(text); line != "" || text == "" {
 				views[i].LatestMessage = line
 			}
 		}

@@ -41,6 +41,7 @@ function Sources({ existing = [] }: { existing?: string[] }) {
 	return (
 		<>
 			<button type="button" onClick={sources.openFolder}>Open folder</button>
+			<button type="button" onClick={sources.connect}>Connect more</button>
 			{sources.authorization}
 			{sources.element}
 		</>
@@ -96,6 +97,17 @@ describe("useCloudRepoSources", () => {
 		await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Retry" })).toBeNull());
 		expect(createGitHubRepository).toHaveBeenCalledTimes(1);
 		expect(onRepos).toHaveBeenLastCalledWith(["https://github.com/acme/test"]);
+	});
+
+	it("keeps Retry open once the uploaded repository has joined the bot meanwhile", async () => {
+		createGitHubRepository.mockResolvedValue({ repository: { fullName: "acme/test" } });
+		onRepos.mockRejectedValueOnce(new Error("Couldn't add it."));
+		const { rerender } = render(<Sources />);
+		await userEvent.click(screen.getByRole("button", { name: "Open folder" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Create and upload" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't add it.");
+		rerender(<Sources existing={["https://github.com/acme/test"]} />);
+		expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
 	});
 
 	it("goes on to the next folder when one is left with Back, and does nothing when Finder is cancelled", async () => {
@@ -195,6 +207,52 @@ describe("a connection whose GitHub authorization ended", () => {
 		rerender(<Sources />);
 		expect(screen.queryByRole("button", { name: "Authorize GitHub" })).toBeNull();
 		expect(screen.getByText(connectError)).toBeInTheDocument();
+	});
+
+	it("uploads a folder to any account the app is installed on, starting with the bot's first repo's", async () => {
+		installations = [{ accountLogin: "personal" }, { accountLogin: "Acme" }];
+		chosen = ["/code/test"];
+		render(<Sources existing={["https://github.com/acme/api"]} />);
+		await userEvent.click(screen.getByRole("button", { name: "Open folder" }));
+		const owner = await screen.findByRole("combobox", { name: "Owner" });
+		expect(owner).toBeEnabled();
+		expect(owner).toHaveTextContent("Acme");
+	});
+
+	it("picks the upload owner once the installations load after the review opened", async () => {
+		installations = [];
+		chosen = ["/code/test"];
+		const { rerender } = render(<Sources existing={["https://github.com/acme/api"]} />);
+		await userEvent.click(screen.getByRole("button", { name: "Open folder" }));
+		await screen.findByRole("combobox", { name: "Owner" });
+		installations = [{ accountLogin: "personal" }, { accountLogin: "Acme" }];
+		rerender(<Sources existing={["https://github.com/acme/api"]} />);
+		expect(screen.getByRole("combobox", { name: "Owner" })).toHaveTextContent("Acme");
+		expect(screen.getByRole("button", { name: "Create and upload" })).toBeEnabled();
+	});
+
+	it("says why connecting more repositories failed while an account is already connected", async () => {
+		installations = [{ accountLogin: "acme" }];
+		connectError = "GitHub didn't finish connecting.";
+		render(<Sources />);
+		expect(screen.queryByText(connectError)).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Connect more" }));
+		expect(await screen.findByText(connectError)).toBeInTheDocument();
+		expect(connect).toHaveBeenCalledTimes(1);
+	});
+
+	it("refuses an upload whose repository would check out into the same folder as one the bot has, before creating it", async () => {
+		installations = [{ accountLogin: "personal" }];
+		chosen = ["/code/api"];
+		render(<Sources existing={["https://github.com/acme/api"]} />);
+		await userEvent.click(screen.getByRole("button", { name: "Open folder" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("personal/api would check out into the same folder as another repository (api).");
+		expect(screen.getByRole("button", { name: "Create and upload" })).toBeDisabled();
+		await userEvent.clear(screen.getByRole("textbox", { name: "Name" }));
+		await userEvent.type(screen.getByRole("textbox", { name: "Name" }), "api-copy");
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.getByRole("button", { name: "Create and upload" })).toBeEnabled();
+		expect(createGitHubRepository).not.toHaveBeenCalled();
 	});
 
 	it("asks for nothing while every authorization holds", () => {

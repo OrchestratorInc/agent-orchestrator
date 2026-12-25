@@ -60,6 +60,11 @@ func prepareCueCommand(dataDir string, argv []string, command string) (cueComman
 		file = fishSingleQuote(filepath.ToSlash(result.file))
 		quoted = fishSingleQuote(command)
 		evaluation = "eval " + fishSingleQuote("set -e AO_CUE_COMMAND; "+command) + "\n"
+		// Full job control for this command gives it its own process group, as if typed, so its tab can name it.
+		evaluation = "if status is-interactive-job-control\n" +
+			"function _ao_cue_job_control --on-event fish_prompt\n" +
+			"status job-control interactive\nfunctions --erase _ao_cue_job_control\nend\n" +
+			"status job-control full\nend\n" + evaluation
 		result.input = "source " + file
 		script = "set -e AO_CUE_COMMAND\ncommand rm -- " + file + "; or return\n"
 	case "pwsh.exe", "powershell.exe":

@@ -354,6 +354,13 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--color-interactive-hover: var(--bridge-interactive-hover);
 	--color-interactive-active: var(--bridge-interactive-active);
 
+	/* The spreadsheet viewer's grid: white paper in either app theme, so these never follow it. */
+	--color-sheet-header: oklch(97% 0 0);
+	--color-sheet-line: oklch(92.2% 0 0);
+	--color-sheet-header-line: oklch(87% 0 0);
+	--color-sheet-header-foreground: oklch(55.6% 0 0);
+	--color-sheet-foreground: oklch(20.5% 0 0);
+
 	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 	--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 	/* Drawer settle for the sidebar and shell panel. */
@@ -569,10 +576,6 @@ html[data-modal-handoff] .dialog-overlay,
 
 @utility tracking-settings-section {
 	letter-spacing: var(--tracking-settings-section);
-}
-
-@utility tracking-settings-mono {
-	letter-spacing: var(--tracking-settings-mono);
 }
 
 @utility border-settings {
@@ -1032,6 +1035,18 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	display: block;
 }
 
+/* The band drags even while a page draws no header yet (loading, a notice). */
+.panel-topbar-drag-band {
+	position: absolute;
+	inset: 0 0 auto;
+	z-index: -1;
+	height: var(--size-toolbar);
+}
+
+.center-panel-shell--bare .panel-topbar-drag-band {
+	display: none;
+}
+
 /* Arriving from a floating page the surface is square; the corners snap to
  * the frame instead of morphing while its edge is visible. */
 .center-panel-shell--bare > .center-panel-surface {
@@ -1101,8 +1116,8 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 
 /* The Orchestrators / Sessions split (SidebarSectionsSplit). Until its divider
  * is dragged both wrappers are display: contents, so the sections stay rows of
- * the grid above and share it as before. Once dragged, Orchestrators takes at
- * most the saved height and Sessions the rest; neither drops below a header and
+ * the grid above and share it as before. Once dragged, Orchestrators takes
+ * the chosen height and Sessions the rest; neither drops below a header and
  * about one row (--sidebar-section-min, SIDEBAR_SECTION_MIN_PX in the
  * component), against the real sidebar space (100cqh), as the window resizes. */
 .sidebar-sections-split,
@@ -1119,7 +1134,7 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 
 .sidebar-sections-split[data-split="custom"] > [data-orchestrators-section] {
 	flex: none;
-	max-height: max(
+	height: max(
 		var(--sidebar-section-min),
 		min(var(--sidebar-orchestrators-height), 100cqh - var(--sidebar-section-min) - var(--space-2))
 	);
@@ -1421,6 +1436,17 @@ button.settings-row-bar {
 	min-height: calc(var(--spacing) * 11.5);
 	padding-block: var(--space-1_5);
 	padding-inline: var(--space-3);
+}
+
+/* Project and orchestrator settings dialog: a dialog's solid surfaces make
+ * the card colour equal the dialog's own, so its groups take a faint tint of
+ * the text colour, and the same tint for the lines between their rows. */
+[data-project-settings] .settings-grouped-rows {
+	background-color: color-mix(in oklab, var(--color-text-primary) 5%, transparent);
+}
+
+[data-project-settings] .settings-grouped-rows > * + * {
+	border-top-color: color-mix(in oklab, var(--color-text-primary) 5%, transparent);
 }
 
 @utility settings-content-row {
@@ -1817,18 +1843,6 @@ button.settings-row-bar {
 	&[data-state="checked"] {
 		background-color: var(--color-bg-settings-menu-selected);
 		color: var(--color-text-settings-title);
-	}
-}
-
-@utility settings-mobile-steps {
-	list-style-type: decimal;
-	padding-left: var(--space-4);
-	font-size: var(--font-size-caption);
-	line-height: var(--leading-settings-mobile-hint);
-	color: var(--color-text-settings-muted);
-
-	& > li + li {
-		margin-top: calc(var(--spacing) * 1.5);
 	}
 }
 
@@ -2594,8 +2608,9 @@ textarea,
 }
 
 /* Sidebar session titles: one line with no ellipsis. A title that doesn't fit
-   (useTitleMarquee sets data-overflow) fades out at its right edge; while the
-   row is hovered, after about 1.5s, it slides to its end and back in a
+   (useTitleMarquee sets data-overflow) fades out at its right edge; one more
+   than 24px too long (data-marquee) also, while the row is hovered, after
+   about 1.5s, slides to its end and back in a
    loop, fading the left edge once the start has moved out. Leaving the row
    drops the animation, so the title snaps straight back to its start. The
    working shimmer's copy carries its own track and moves in step. */
@@ -2631,18 +2646,18 @@ textarea,
 /* Only with motion allowed: under reduced motion the title keeps its static
    fade and never slides. Scroll runs purely on the GPU compositor (`translate`). */
 @media (prefers-reduced-motion: no-preference) {
-	.group\/session-row[data-marquee-ready]:hover .session-title[data-overflow] .session-title-track,
-	.group\/session-row[data-focus-visible-within] .session-title[data-overflow] .session-title-track,
-	[data-quick-details-row]:is(:hover, :focus-visible) .session-title[data-overflow] .session-title-track {
+	.group\/session-row[data-marquee-ready]:hover .session-title[data-marquee] .session-title-track,
+	.group\/session-row[data-focus-visible-within] .session-title[data-marquee] .session-title-track,
+	[data-quick-details-row]:is(:hover, :focus-visible) .session-title[data-marquee] .session-title-track {
 		animation: session-title-scroll var(--marquee-duration) var(--session-title-ease) var(--marquee-delay) infinite alternate both;
 	}
 
 	/* The fade moves with the slide: the left edge fades in once the start has
 	   gone and the right one clears at the end, so the title's last word reads.
 	   Only the hovered or focused row animates, so the per-frame mask is cheap. */
-	.group\/session-row[data-marquee-ready]:hover .session-title[data-overflow],
-	.group\/session-row[data-focus-visible-within] .session-title[data-overflow],
-	[data-quick-details-row]:is(:hover, :focus-visible) .session-title[data-overflow] {
+	.group\/session-row[data-marquee-ready]:hover .session-title[data-marquee],
+	.group\/session-row[data-focus-visible-within] .session-title[data-marquee],
+	[data-quick-details-row]:is(:hover, :focus-visible) .session-title[data-marquee] {
 		animation: session-title-fade var(--marquee-duration) var(--session-title-ease) var(--marquee-delay) infinite alternate both;
 	}
 }
@@ -2748,6 +2763,28 @@ textarea,
 	border-left: var(--tree-stroke) solid var(--tree-line);
 	border-bottom: var(--tree-stroke) solid var(--tree-line);
 	border-bottom-left-radius: var(--tree-elbow);
+}
+
+/* Left sidebar v2: an orchestrator's workers hang off the same rail, its spine
+   under the 32px mascot (10px inset plus half). */
+.sidebar-tree[data-orchestrator-workers] {
+	--tree-x: calc(var(--spacing) * 6.5);
+	--tree-tail: calc(var(--spacing) * 4.5);
+}
+
+/* Detailed workers' arms meet the title line's centre, 15px down the 48px row. */
+.sidebar-tree[data-orchestrator-workers="detailed"] {
+	--tree-arm-y: calc(var(--spacing) * 3.75);
+	--tree-tail: calc(var(--spacing) * 9.25);
+}
+
+.sidebar-tree[data-orchestrator-workers="detailed"] .sidebar-tree-item::before {
+	bottom: auto;
+	height: calc(var(--tree-arm-y) * 2);
+}
+
+.sidebar-tree[data-orchestrator-workers="detailed"] [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child::after {
+	top: calc(var(--tree-arm-y) - var(--tree-elbow));
 }
 
 /* The same tree rail for nested lists in the chat (Interface v2): the calls in
@@ -3310,19 +3347,6 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-end]
 	}
 }
 
-@keyframes ao-startup-status-in {
-	from {
-		opacity: 0;
-		filter: blur(2px);
-		transform: translateY(3px);
-	}
-	to {
-		opacity: 1;
-		filter: blur(0);
-		transform: translateY(0);
-	}
-}
-
 .ao-startup-screen {
 	/* Startup precedes all app chrome, so it must not inherit the inset center
 	 * panel's asymmetric frame. Cover the renderer viewport until the board is
@@ -3335,13 +3359,6 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-end]
 .ao-startup-logo {
 	animation: ao-startup-logo-breathe 3.2s ease-in-out infinite;
 	filter: drop-shadow(0 7px 20px rgb(0 0 0 / 0.28));
-}
-
-/* Startup requirements checklist — each row fades/slides in on its own
- * staggered delay (set inline per-row via animation-delay). `both` holds the "from" state
- * (invisible) for the duration of that delay instead of flashing in early. */
-.ao-startup-checklist__row {
-	animation: ao-startup-status-in var(--duration-moderate) var(--ease-out) both;
 }
 
 /* Mobile device "Removed · Undo" row: a hairline at the row's bottom edge that
@@ -3740,11 +3757,11 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 		--nav-row-reach: 2px;
 	}
 
-	[data-slot="sidebar"] [data-orchestrators-section] [data-orchestrator-row]:first-child [data-orchestrator-open]::after {
+	[data-slot="sidebar"] [data-orchestrators-section] [data-orchestrator-group]:first-child > [data-orchestrator-row] [data-orchestrator-open]::after {
 		top: 0;
 	}
 
-	[data-slot="sidebar"] [data-orchestrators-section] [data-orchestrator-row]:last-child [data-orchestrator-open]::after {
+	[data-slot="sidebar"] [data-orchestrators-section] [data-orchestrator-group]:last-child > [data-orchestrator-row]:last-child [data-orchestrator-open]::after {
 		bottom: 0;
 	}
 
@@ -3761,6 +3778,17 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	[data-slot="sidebar"] .sidebar-tree:not([data-tree-more]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child [data-session-open]::after,
 	[data-slot="sidebar"] .sidebar-tree-item[data-tree-more] button.group\/nav-row::after {
 		bottom: -4px;
+	}
+
+	/* Compact workers sit 2px apart, matching the flat list's 1px reach. */
+	[data-slot="sidebar"] .sidebar-tree[data-orchestrator-workers] .sidebar-tree-item {
+		--nav-row-reach: 1px;
+	}
+
+	[data-slot="sidebar"] .sidebar-tree[data-orchestrator-workers] [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:is(:first-child, :last-child) [data-session-row]::before,
+	[data-slot="sidebar"] .sidebar-tree[data-orchestrator-workers] [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:is(:first-child, :last-child) [data-session-open]::after {
+		top: calc(-1 * var(--nav-row-reach));
+		bottom: calc(-1 * var(--nav-row-reach));
 	}
 
 	[data-slot="sidebar"] li.group\/menu-item:hover > button.group\/nav-row > [data-nav-row-highlight-idle] {
@@ -3879,8 +3907,7 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.ao-startup-logo,
-	.ao-startup-checklist__row {
+	.ao-startup-logo {
 		animation: none;
 	}
 
@@ -4631,22 +4658,15 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	animation: none;
 }
 
-/* The parent reserves one compact footprint; the expanded dock floats above it. */
+/* The parent takes the dock's whole height, open or folded, so the floating
+   stack's measured height (--composer-float-height) keeps every queued row of
+   the transcript clear of it. */
 .cursor-chat-composer-queue {
 	--queue-dock-header-height: 2rem;
 	--queue-dock-row-height: 2.5rem;
 	--queue-dock-collapsed-height: calc(var(--queue-dock-header-height) + var(--queue-dock-row-height));
 	position: relative;
-	height: var(--queue-dock-collapsed-height);
-	min-height: var(--queue-dock-collapsed-height);
 	flex-shrink: 0;
-}
-
-.cursor-chat-composer-queue .queue-dock {
-	position: absolute;
-	right: 0;
-	bottom: 0;
-	left: 0;
 }
 
 /* On a translucent window bg-surface is a 5% tint, so the transcript under
@@ -4941,6 +4961,14 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	border-bottom-left-radius: 4px;
 }
 
+[data-bubble-user] > :has(+ div .cursor-chat-human-message) > [data-bot-reply] {
+	border-bottom-right-radius: 4px;
+}
+
+[data-bubble-user] > :has(> [data-bot-reply]) + div .cursor-chat-human-message {
+	border-top-right-radius: 4px;
+}
+
 /* The user's: a message with no time stamp between it and the one above. */
 [data-bubble-stack] > [data-bubble-user] + [data-bubble-user][data-bubble-starts] :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
 	border-top-right-radius: 4px;
@@ -4952,7 +4980,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 /* Each message the person sends opens its own turn, so a run of them (sent
    while the bot is busy) is a run of turns, not of siblings in one stack. The
-   turns sit 2px apart (ChatWorkspace's bubbleRowGapAbove), and where the second
+   turns sit 4px apart (ChatWorkspace's bubbleRowGapAbove), and where the second
    is marked data-bubble-joined the corners where they meet tighten as above. */
 [data-bubble-joined] > [data-bubble-stack]:first-child > [data-bubble-user]:first-child :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
 	border-top-right-radius: 4px;
@@ -4962,25 +4990,93 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	border-bottom-right-radius: 4px;
 }
 
-/* Bubbles in a row sit 2px apart. The gap is the rows' own padding (with a
+/* The bot's turns in a row (its tells and replies while the person is away) join
+   the same way, 4px apart, until a time stamp opens a new group. Both rows are
+   marked by ChatWorkspace (bubbleRowGapAbove), so nothing here looks across rows. */
+[data-bubble-bot-joined] > [data-bubble-stack] > [data-bubble-starts]:first-child [data-bubble-row]:first-child > .chat-reply-bubble,
+[data-bubble-bot-joined] > [data-bubble-stack] > :first-child > [data-bubble-starts] [data-bubble-row]:first-child > .chat-reply-bubble {
+	border-top-left-radius: 4px;
+}
+
+[data-bubble-bot-joins-below] > [data-bubble-stack] > [data-bubble-ends]:last-child [data-bubble-row]:last-child > .chat-reply-bubble,
+[data-bubble-bot-joins-below] > [data-bubble-stack] > :last-child > [data-bubble-ends] [data-bubble-row]:last-child > .chat-reply-bubble {
+	border-bottom-left-radius: 4px;
+}
+
+/* Bubbles in a row sit 4px apart. The gap is the rows' own padding (with a
    matching negative margin, so nothing moves), so the pointer passing from one
    bubble to the next never leaves a row and the hover actions do not flicker. */
 [data-bubble-turn] [data-bubble-row],
 [data-bubble-turn] [data-bubble-user] {
-	padding-block: 1px;
-	margin-block: -1px;
+	padding-block: 2px;
+	margin-block: -2px;
+}
+
+[data-bubble-row] > .chat-bot-reaction {
+	position: relative;
+	align-self: flex-end;
+	flex: none;
+	width: 0;
+	height: 0;
+	margin-left: -4px;
+	z-index: 1;
+}
+
+.chat-bot-reaction > button {
+	display: grid;
+	place-items: center;
+	width: 30px;
+	height: 30px;
+	border: 1px solid var(--color-border);
+	border-radius: 50%;
+	background: var(--color-raised);
+	font-size: var(--text-sm);
+	line-height: 1;
+	user-select: none;
+}
+
+:root:not([data-theme="light"]) .chat-bot-reaction > button {
+	background: var(--color-surface);
+}
+
+[data-bubble-row] > .chat-bot-reaction > button {
+	position: absolute;
+	top: 0;
+	left: 0;
+	translate: -50% -50%;
+}
+
+[data-bubble-turn] [data-bubble-row]:has(> .chat-bot-reaction) {
+	padding-bottom: 18px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	[data-bubble-turn] [data-bubble-row] {
+		transition: padding-bottom var(--duration-moderate) var(--ease-out);
+	}
+
+	.chat-bot-reaction > button {
+		animation: chat-reaction-in var(--duration-moderate) var(--ease-out);
+	}
+}
+
+@keyframes chat-reaction-in {
+	from {
+		transform: scale(0);
+		opacity: 0;
+	}
 }
 
 /* The pieces of one reply sit as close as its bubbles do. */
 [data-bubble-turn] [data-bubble-parts] {
-	row-gap: 2px;
+	row-gap: 4px;
 }
 
-/* Everything one side says in a row (bubbles, cards, a question) sits 2px
-   apart; the gap opens back to 10px where the other side takes over. A user
+/* Everything one side says in a row (bubbles, cards, a question) sits 4px
+   apart; the gap opens back to 12px where the other side takes over. A user
    message carries 2px of its own padding above, so it takes 2px less. */
 [data-bubble-stack] {
-	row-gap: 2px;
+	row-gap: 4px;
 }
 
 [data-bubble-stack] > [data-bubble-user] + :not([data-bubble-user]) {
@@ -4991,7 +5087,25 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	margin-top: 6px;
 }
 
-/* The live row under a reply is just one more bot bubble: the same 2px as the
+/* The "New messages" line sits 12px from what is above it, as from what is
+   below: its own 8px over the 4px row gap, none under the user's message or
+   a question card (4px plus their 8px already), and where it opens a turn,
+   12px less the turn's own gap (--bubble-row-gap, from bubbleRowGapAbove). */
+[data-bubble-stack] [data-new-messages] {
+	margin-top: 8px;
+}
+
+[data-bubble-stack] > [data-bubble-user] + :not([data-bubble-user]) [data-new-messages],
+[data-bubble-stack] > :has(> .chat-question-card) + * [data-new-messages],
+[data-bubble-stack] > :has(> [data-bubble-row] > .chat-question-card) + * [data-new-messages] {
+	margin-top: 0;
+}
+
+[data-bubble-stack] > :first-child [data-new-messages] {
+	margin-top: calc(12px - var(--bubble-row-gap, 12px));
+}
+
+/* The live row under a reply is just one more bot bubble: the same 4px as the
    rest, not the pull-up it takes to meet the plain chat's 10px gap. With
    nothing to show (the reply is streaming) it takes no room at all: left in the
    flow at 0px it still took its gap and margin, so the turn came up 4px short
@@ -5042,25 +5156,26 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 		color: inherit;
 	}
 
-	& :is([data-message-token], [data-mention-chip], [data-pr-chip], [data-named-path], .bg-chat-file, code.text-markdown-code) {
+	& :is([data-message-token], [data-image-chip], [data-mention-chip], [data-pr-chip], [data-named-path], .bg-chat-file, code.text-markdown-code) {
 		background: color-mix(in oklch, var(--bot-bubble) 72%, black);
 		color: var(--color-chat-user-bubble-foreground);
 	}
 
 	& .group:hover > .bg-chat-file,
-	& a:is([data-pr-chip], [data-message-token]):hover {
+	& a:is([data-pr-chip], [data-message-token]):hover,
+	& [data-image-chip]:hover {
 		background: color-mix(in oklch, var(--bot-bubble) 64%, black);
 	}
 }
 
-/* A question card is a big round box, so at the 2px a line of bubbles sits
+/* A question card is a big round box, so at the 4px a line of bubbles sits
    apart it read as stuck to the message next to it. The cards of a turn sit
-   10px apart, and 10px from the bubble above and below (the 2px row gap plus
+   12px apart, and 12px from the bubble above and below (the 4px row gap plus
    8px of their own). A card straight after the user's message keeps that
    message's own gap. */
 [data-bubble-stack] > :has(> .chat-question-card),
 [data-bubble-stack] > :has(> [data-bubble-row] > .chat-question-card) {
-	row-gap: 10px;
+	row-gap: 12px;
 	margin-block: 8px;
 }
 
@@ -5141,9 +5256,8 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 /* A bubble arriving in a bubbles chat fades in and scales from 0.96 where it
    will sit, from the corner nearest its sender: the bot's top left, the
-   user's top right. It does not rise: the view's own glide to the end (shared
-   with every chat) brings it into sight, and a rise on top of that read as two
-   motions at once. */
+   user's top right. It does not rise: the view jumps to the end as it lands,
+   so the scale alone says it arrived. */
 @keyframes chat-bubble-in {
 	from {
 		opacity: 0;
@@ -5806,7 +5920,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	display: flex;
 	flex-shrink: 0;
 	align-items: center;
-	justify-content: space-between;
+	justify-content: flex-end;
 	gap: var(--space-3);
 	width: var(--ao-sidebar-w, var(--size-sidebar-default));
 	padding-inline: calc(var(--space-3) + 1px);
@@ -9146,7 +9260,7 @@ html[data-new-desktop-ui] .sidebar-rail-clip :is([data-sidebar-topnav], [data-si
 /* The first nav row (Search) starts on the centre panel's top line: the
  * sidebar starts just under the 50px band, whose last pixel is the panel's
  * top edge, so the header drops its padding and rises that 1px. */
-html[data-new-desktop-ui][data-ao-platform="darwin"] .app-shell-root [data-slot="sidebar"] [data-slot="sidebar-header"] {
+html[data-new-desktop-ui][data-ao-platform="darwin"] .app-shell-root [data-slot="sidebar"] [data-topbar-offset] [data-slot="sidebar-header"] {
 	margin-top: -1px;
 	padding-top: 0;
 }
@@ -10773,8 +10887,8 @@ html[data-window-inactive="true"] :is(
 	.animate-bounce,
 	.animate-ping,
 	.bot-typing-dot,
-	.session-title[data-overflow],
-	.session-title[data-overflow] .session-title-track
+	.session-title[data-marquee],
+	.session-title[data-marquee] .session-title-track
 ),
 html[data-window-inactive="true"] .animate-attention-card-pulse::before {
 	animation-play-state: paused !important;

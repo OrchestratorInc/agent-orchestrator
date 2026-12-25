@@ -8,7 +8,9 @@ const { state, navigate, setBot, refetch, ensureEnabled } = vi.hoisted(() => ({
 	state: {
 		workspace: undefined as object | undefined,
 		ensure: { data: undefined as object | undefined, error: null as object | null },
+		agents: [] as string[],
 		hosts: [] as object[],
+		hostsSettled: false,
 		cloudLoading: false,
 	},
 	navigate: vi.fn(),
@@ -18,7 +20,15 @@ const { state, navigate, setBot, refetch, ensureEnabled } = vi.hoisted(() => ({
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("../../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => "v2" }));
-vi.mock("../../hooks/useRemoteHosts", () => ({ useRemoteHosts: () => ({ hosts: state.hosts }) }));
+vi.mock("../../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ isSuccess: true, data: state.agents.map((provider) => ({ id: provider, provider, label: "default", validationState: "valid" })) }) }));
+vi.mock("../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ selfServeBilling: true, canManageBilling: true }) }));
+vi.mock("../../hooks/useHostConnection", () => ({
+	useConnectedHosts: () => (state.hosts as Array<{ hostId: string; status: string }>).filter((host) => host.status === "connected").map((host) => host.hostId),
+}));
+vi.mock("../../lib/shell-context", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../lib/shell-context")>()),
+	useShellMaybe: () => ({ remoteHosts: state.hosts, remoteHostsSettled: state.hostsSettled }),
+}));
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useCloudWorkspacesLoading: () => state.cloudLoading,
 	useWorkspaceQuery: () => ({ data: state.workspace ? [state.workspace] : [], isLoading: false }),
@@ -50,6 +60,7 @@ vi.mock("../bots/BotChatSurface", async (importOriginal) => ({
 vi.mock("../bots/BotCharacterPicker", () => ({ BotCharacterPicker: () => <span>characters</span> }));
 vi.mock("../bots/BotColorPicker", () => ({ BotColorPicker: () => <span>colours</span> }));
 
+import { useUiStore } from "../../stores/ui-store";
 import { ProjectBotView, useProjectWorkspace } from "./ProjectBotView";
 
 const bot = { name: "Ops", color: "blue", objective: "", setUp: true, nameSet: false };
@@ -64,6 +75,7 @@ describe("ProjectBotView", () => {
 		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [], identity: bot };
 		state.ensure = { data: undefined, error: null };
 		state.hosts = [];
+		state.hostsSettled = false;
 		state.cloudLoading = false;
 	});
 
@@ -81,7 +93,7 @@ describe("ProjectBotView", () => {
 		state.ensure.data = { state: "switching" };
 		const { rerender } = show();
 		expect(screen.getByRole("heading", { name: "Ops" })).toBeInTheDocument();
-		expect(screen.getByRole("status")).toHaveTextContent("Setting up Ops…");
+		expect(screen.getByRole("status")).toHaveTextContent("Setting up Ops");
 
 		state.ensure.data = { state: "ready", session: { id: "ao-orchestrator-1" } };
 		rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
@@ -103,6 +115,38 @@ describe("ProjectBotView", () => {
 		expect(refetch).toHaveBeenCalled();
 	});
 
+	it("has the bot say its plan's limit is reached when Cloud refuses to start it", async () => {
+		state.workspace = { id: "ao", name: "ao", path: "", kind: "cloud", cloudOrgId: "org-1", cloudOrchestratorMode: "v2", sessions: [], identity: bot };
+		state.agents = ["codex"];
+		state.ensure.data = { state: "failed", reasonCode: "WORKER_SLOTS_FULL", reason: "All your plan's running sessions are in use. Pause or archive one, or upgrade your plan." };
+		show();
+		const notice = screen.getByTestId("bot-limit-notice");
+		expect(notice).toHaveTextContent("I can't start: your plan's limit is reached.");
+		expect(notice).toHaveTextContent("All your plan's running sessions are in use.");
+		expect(screen.getByRole("button", { name: "Upgrade plan" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(refetch).toHaveBeenCalled();
+	});
+
+	it("asks for a coding agent where a Cloud orchestrator can't start for want of one, and starts it once one is connected", async () => {
+		state.workspace = { id: "ao", name: "ao", path: "", kind: "cloud", cloudOrgId: "org-1", cloudOrchestratorMode: "v2", sessions: [], identity: bot };
+		state.agents = [];
+		state.ensure.data = { state: "failed", reason: "Choose the agent this orchestrator runs on." };
+		const view = show();
+		expect(screen.getByRole("status")).toHaveTextContent("Connect a coding agent to run this orchestrator in Orchestrator Cloud.");
+		expect(screen.queryByText("Choose the agent this orchestrator runs on.")).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Go to Agents settings" }));
+		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "harness", harnessView: "cloud" });
+		state.workspace = { ...state.workspace, id: "second" };
+		view.rerender(<ProjectBotView projectId="second" panelOpen={false} onPanelOpenChange={() => undefined} />);
+		expect(screen.getByRole("status")).toHaveTextContent("Connect a coding agent");
+		expect(refetch).not.toHaveBeenCalled();
+		state.agents = ["codex"];
+		view.rerender(<ProjectBotView projectId="second" panelOpen={false} onPanelOpenChange={() => undefined} />);
+		expect(refetch).toHaveBeenCalled();
+		expect(screen.getByRole("alert")).toHaveTextContent("Choose the agent this orchestrator runs on.");
+	});
+
 	it("keeps an existing orchestrator's own look and name on first open and marks it set up, with no pop-up", () => {
 		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [], identity: { ...bot, setUp: false } };
 		state.ensure.data = { state: "switching" };
@@ -117,6 +161,26 @@ describe("ProjectBotView", () => {
 		state.hosts = [{ hostId: "h1", label: "Studio", status: "connected" }];
 		show("h1");
 		expect(screen.getByRole("alert")).toHaveTextContent("Update Studio to use Orchestrator V2");
+	});
+
+	it("shows the kept chat while its host reconnects, and a reconnecting page with nothing kept", () => {
+		state.hosts = [{ hostId: "h1", label: "Studio", status: "offline", unreachable: true }];
+		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [{ id: "ao-1", kind: "orchestrator", mode: "chat", isTerminated: false }], identity: bot };
+		const { unmount } = show("h1");
+		expect(screen.getByText("chat ao-1")).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(ensureEnabled).not.toHaveBeenCalledWith(true);
+		unmount();
+		state.workspace = undefined;
+		const second = show("h1");
+		expect(screen.getByRole("heading", { name: "Reconnecting to Studio…" })).toBeVisible();
+		expect(screen.getByRole("button", { name: "Retry Studio" })).toBeVisible();
+		expect(navigate).not.toHaveBeenCalled();
+		second.unmount();
+		state.hosts = [];
+		state.hostsSettled = true;
+		show("h1");
+		expect(navigate).toHaveBeenCalledWith({ to: "/" });
 	});
 });
 

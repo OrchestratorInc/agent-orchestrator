@@ -31,7 +31,6 @@ const bot = { id: "b1", name: "Nova", color: "red", objective: "", repos: [] } a
 const repo = (fullName: string) => ({ url: `https://github.com/${fullName}`, fullName, owner: fullName.split("/")[0]!, isPrivate: true });
 const connected = (extra: Record<string, unknown> = {}) => ({
 	granted: [repo("acme/api"), repo("acme/web")],
-	account: undefined,
 	connected: true,
 	connecting: false,
 	connect: vi.fn(),
@@ -76,6 +75,19 @@ describe("BotSetup for a cloud orchestrator", () => {
 
 		await user.click(within(card()).getByRole("button", { name: "Continue" }));
 		expect(saveRepos).toHaveBeenCalledWith(["https://github.com/acme/api", "https://github.com/acme/web"]);
+	});
+
+	it("holds Continue while two picked repos would check out into the same folder", async () => {
+		sources.current = connected({ granted: [repo("acme/api"), repo("globex/api")] });
+		const user = userEvent.setup();
+		render(<Harness />);
+		await user.click(within(card()).getByRole("button", { name: "Add repositories" }));
+		await user.click(await screen.findByRole("option", { name: "acme/api" }));
+		await user.click(screen.getByRole("option", { name: "globex/api" }));
+		await user.keyboard("{Escape}");
+		expect(within(card()).getByLabelText(/globex\/api would check out into the same folder as another repository \(api\)/)).toBeInTheDocument();
+		expect(within(card()).getByRole("button", { name: "Continue" })).toBeDisabled();
+		expect(saveRepos).not.toHaveBeenCalled();
 	});
 
 	it("lets an attached repo that was unticked be picked again through its folder", async () => {

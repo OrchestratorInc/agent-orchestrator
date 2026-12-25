@@ -1,4 +1,4 @@
-//go:build !linux && !darwin
+//go:build !linux && !darwin && !windows
 
 package sessionartifacts
 
@@ -10,6 +10,8 @@ import (
 
 // quickIdentity reports nothing on this platform, so a rename here is seen
 // as a delete and a new file.
-func quickIdentity(fs.FileInfo) domain.FileIdentity { return domain.FileIdentity{} }
+func quickIdentity(string, fs.FileInfo) domain.FileIdentity { return domain.FileIdentity{} }
 
-func fullIdentity(_ string, info fs.FileInfo) domain.FileIdentity { return quickIdentity(info) }
+func fullIdentity(path string, info fs.FileInfo) domain.FileIdentity {
+	return quickIdentity(path, info)
+}
