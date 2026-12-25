@@ -145,8 +145,9 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 			"session's existing device of that platform; opening the other platform adds a\n" +
 			"second device, so the session holds one of each.\n\n" +
 			"When none is free, Orchestrator makes one. --own asks for one made for this session, and\n" +
-			"--model for one of that model. Orchestrator deletes a device it made a few days after the\n" +
-			"session ends.",
+			"--model for one of that model. An agent can open a connected phone only once a\n" +
+			"person picked it for the session: in the Device tab, or with --device in their own\n" +
+			"terminal. Orchestrator deletes a device it made a few days after the session ends.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			body, err := withPlatform(map[string]any{})
@@ -397,10 +398,7 @@ func writeDeviceStatus(w io.Writer, s deviceStatusDTO, jsonOutput bool) error {
 		return writeJSON(w, s)
 	}
 	state := s.State
-	switch {
-	case !s.Available:
-		state = "unavailable (devices are a Developer mode preview: turn on Developer mode in Orchestrator's Settings > General)"
-	case !s.Enabled:
+	if !s.Enabled {
 		state = "off (run `ao device setup` to turn it on)"
 	}
 	if _, err := fmt.Fprintf(w, "Device support: %s\n", state); err != nil {
