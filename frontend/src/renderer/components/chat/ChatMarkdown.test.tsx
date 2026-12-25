@@ -870,6 +870,16 @@ describe("ChatMarkdown", () => {
 		expect(container.querySelectorAll("[data-link-favicon]")).toHaveLength(1);
 	});
 
+	it("keeps a web link's icon in one unbreakable unit that adds no text to the link", () => {
+		renderWithQueries(<ChatMarkdown text="take a look at https://auth.orchestrator.inc/" />);
+		const link = screen.getByRole("link", { name: "https://auth.orchestrator.inc/" });
+		const favicon = link.querySelector("[data-link-favicon]")!;
+		expect(favicon).toHaveClass("whitespace-nowrap");
+		expect(favicon).toHaveAttribute("aria-hidden", "true");
+		expect(favicon.firstElementChild).toHaveClass("inline-flex");
+		expect(link.textContent).toBe("https://auth.orchestrator.inc/");
+	});
+
 	it("opens links while streaming, as once settled", async () => {
 		const onSessionLinkOpen = vi.fn();
 		const onLinkOpen = vi.fn();

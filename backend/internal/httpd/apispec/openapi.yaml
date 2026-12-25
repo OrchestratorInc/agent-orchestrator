@@ -31979,6 +31979,8 @@ components:
           type: boolean
         supportsFileReferences:
           type: boolean
+        supportsSteerExcerpts:
+          type: boolean
         threadState:
           $ref: '#/components/schemas/ConversationThreadStatePayload'
         title:
@@ -32705,6 +32707,38 @@ components:
       required:
       - command
       - args
+      type: object
+    DeviceBuild:
+      properties:
+        notShared:
+          description: Why an app that could have been saved was not.
+          type: string
+        reused:
+          description: The app was one saved from an earlier install.
+          type: boolean
+        savedAt:
+          description: When the reused app was saved.
+          format: date-time
+          type:
+          - "null"
+          - string
+        shared:
+          description: The app was saved for the project's other sessions.
+          type: boolean
+      required:
+      - reused
+      - shared
+      type: object
+    DeviceDevServer:
+      properties:
+        answering:
+          description: Something listens on the port.
+          type: boolean
+        port:
+          type: integer
+      required:
+      - port
+      - answering
       type: object
     DeviceLease:
       properties:
@@ -34048,9 +34082,13 @@ components:
       type: object
     InstallSessionDeviceRequest:
       properties:
+        fingerprint:
+          description: Expo fingerprint of the app's native code for the device's
+            platform. Required without a path.
+          type: string
         path:
-          description: Absolute path to a .app bundle (iOS) or .apk (Android).
-          minLength: 1
+          description: Absolute path to a .app bundle (iOS) or .apk (Android). Without
+            it, the build saved for this fingerprint is installed.
           type: string
         platform:
           description: Which of the session's devices; required when it holds one
@@ -34059,8 +34097,13 @@ components:
           - ios
           - android
           type: string
-      required:
-      - path
+        private:
+          description: Do not save this build for the project's other sessions.
+          type: boolean
+        toolchain:
+          description: Xcode build version that makes the session's iOS apps, such
+            as 27C47.
+          type: string
       type: object
     KillReviewResponse:
       properties:
@@ -34103,6 +34146,11 @@ components:
           description: Bundle identifier (iOS) or package name (Android).
           minLength: 1
           type: string
+        devServerPort:
+          description: Port of the app's dev server on this machine, for a debug app.
+          maximum: 65535
+          minimum: 1
+          type: integer
         platform:
           description: Which of the session's devices; required when it holds one
             of each.
@@ -35543,6 +35591,8 @@ components:
         runAs:
           type: string
         schedule:
+          type: string
+        timezone:
           type: string
       required:
       - id
@@ -38214,6 +38264,13 @@ components:
       type: object
     SessionDeviceResponse:
       properties:
+        build:
+          $ref: '#/components/schemas/DeviceBuild'
+          description: The build an install used. Set when installing.
+        devServer:
+          $ref: '#/components/schemas/DeviceDevServer'
+          description: The dev server a launch pointed the app at. Set when launching
+            with devServerPort.
         lease:
           anyOf:
           - type: "null"
@@ -41034,6 +41091,10 @@ components:
           type: array
         clientMessageId:
           type: string
+        excerpts:
+          items:
+            $ref: '#/components/schemas/ConversationExcerptReferenceRequest'
+          type: array
         recoverOnly:
           type: boolean
         senderName:

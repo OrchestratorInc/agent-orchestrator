@@ -594,6 +594,15 @@ export function FileContentPane({
 		</Tooltip>
 	);
 	const pathSegments = splitFilePathSegments(detail.path);
+	const directorySegments = pathSegments.slice(0, -1);
+	const isAbsolutePath = directorySegments[0] === "";
+	const realDirectories = isAbsolutePath ? directorySegments.slice(1) : directorySegments;
+	const hasDirectory = directorySegments.length > 0;
+	const directoryLabel = realDirectories.length > 2
+		? `…/${realDirectories[realDirectories.length - 1]}`
+		: realDirectories.length > 0
+			? `${isAbsolutePath ? "/" : ""}${realDirectories.join("/")}`
+			: "";
 	// HTML has no Rich preview here: its rendered view is the session's Browser,
 	// which serves the live workspace file, so not for a commit or deleted file.
 	const browserPage = openInBrowser && source.kind === "workspace" && !commitSha && !detail.deleted && /\.html?$/i.test(detail.path);
@@ -679,16 +688,16 @@ export function FileContentPane({
 	) : null) : toolbarActions;
 	const compactTabs = toolbarHost !== undefined ? (toolbarHost && headerActions ? createPortal(headerActions, toolbarHost) : null) : (
 		<div data-selection-toolbar-header="" className="sticky top-0 z-20 flex min-h-9 items-center gap-2 border-b border-border bg-background px-3 py-1">
-			<nav aria-label={t("files.filePath")} className="flex min-w-0 flex-1 items-center gap-1.5" title={detail.path}>
-				<WorkspaceEntryIcon className="size-icon-md" kind="file" name={fileName} />
-				<span className="flex min-w-0 items-center text-xs">
-					{pathSegments.slice(0, -1).map((segment, index) => (
-						<span className="flex min-w-0 shrink items-center text-muted-foreground" key={`${index}:${segment}`}>
-							<span className="truncate">{segment}</span>
-							<span aria-hidden="true" className="px-1 text-passive">/</span>
+			<nav aria-label={t("files.filePath")} className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden" title={detail.path}>
+				<WorkspaceEntryIcon className="size-icon-md shrink-0" kind="file" name={fileName} />
+				<span className="flex min-w-0 items-center overflow-hidden text-xs">
+					{hasDirectory ? (
+						<span className="flex min-w-0 shrink-999 items-center overflow-hidden text-muted-foreground">
+							{directoryLabel ? <span className="min-w-0 truncate">{directoryLabel}</span> : null}
+							<span aria-hidden="true" className="shrink-0 px-1 text-passive">/</span>
 						</span>
-					))}
-					<span className="shrink-0 truncate text-foreground">{fileName}</span>
+					) : null}
+					<span className="min-w-0 shrink truncate text-foreground">{fileName}</span>
 				</span>
 				{unsavedIndicator}
 				{detail.status !== "unmodified" ? (

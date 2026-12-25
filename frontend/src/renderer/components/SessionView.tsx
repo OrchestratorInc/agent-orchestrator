@@ -2,6 +2,7 @@ import { WorkerLabelContext } from "./WorkerLabelContext";
 import type { CloudErrorCopy } from "../lib/cloud-error-copy";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clearQuickDetailsEntry, quickDetailsEntryPending } from "../lib/quick-details-entry";
+import { beginTerminalTypeAhead, cancelUnboundTerminalTypeAhead } from "../lib/terminal-type-ahead";
 import { DeviceRevealWatcher } from "./DeviceRevealWatcher";
 import { CloudDesktopRevealWatcher } from "./CloudDesktopRevealWatcher";
 import { getApiBaseUrl } from "../lib/api-client";
@@ -947,6 +948,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			try {
 				await resumeAgentOnOpen(id, hostId);
 			} catch (error) {
+				if (apiErrorCode(error) === "AGENT_NOT_EXITED") return;
 				if (!resumeMayRecover(error)) throw error;
 				await new Promise((resolve) => setTimeout(resolve, 3_000));
 				if (openedSession.current !== opening) throw error;
@@ -1525,7 +1527,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// session's worktree (the project id is only the fallback when the session's
 	// workspace can no longer be resolved).
 	const openShellTab = useCallback((agent?: string) => {
+		beginTerminalTypeAhead();
 		const shell = openShellTerminal.open({ projectId: session?.workspaceId, sessionId, cloud: session?.cloud, agent });
+		cancelUnboundTerminalTypeAhead();
 		if (!shell) return;
 		deactivatePRTab(uiSessionId);
 		setFileTabsBySession((current) => ({
@@ -2665,8 +2669,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		setTerminalTarget({ generation: shell.createdAt, kind: "shell", handleId: key, sessionId, title: shell.title });
 		return key;
 	};
-	useSessionShortcut("split-shell-terminal", () => splitNewTerminalRef.current("right"), splitPanes && Boolean(session) && !isOrchestrator);
-	useSessionShortcut("split-shell-terminal-down", () => splitNewTerminalRef.current("bottom"), splitPanes && Boolean(session) && !isOrchestrator);
+	const splitNewTerminalFromShortcut = (side: SplitSide) => {
+		beginTerminalTypeAhead();
+		splitNewTerminalRef.current(side);
+		cancelUnboundTerminalTypeAhead();
+	};
+	useSessionShortcut("split-shell-terminal", () => splitNewTerminalFromShortcut("right"), splitPanes && Boolean(session) && !isOrchestrator);
+	useSessionShortcut("split-shell-terminal-down", () => splitNewTerminalFromShortcut("bottom"), splitPanes && Boolean(session) && !isOrchestrator);
 
 	const cloudSplitEnabled = Boolean(session?.cloud && cloudCreator && splitPanes && !isOrchestrator && !hostId);
 	const cloudSplitVisible = mainViewVisible && !browserPopOutMounted && !filesPoppedOut;
@@ -3591,7 +3600,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	useEffect(() => {
 		if (floatingDetailsSession && (canDockQuickDetails || !quickDetailsShown || !floatingDetailsOpen)) setFloatingDetailsSession(undefined);
 	}, [canDockQuickDetails, floatingDetailsOpen, floatingDetailsSession, quickDetailsShown]);
-	const isQuickDetailsVisible = quickDetailsShown && (canDockQuickDetails || floatingDetailsOpen) && Boolean(session) && !quickDetailsEntering;
+	const quickDetailsOffered = Boolean(session) && !session?.cloudOrigin;
+	const isQuickDetailsVisible = quickDetailsOffered && quickDetailsShown && (canDockQuickDetails || floatingDetailsOpen) && !quickDetailsEntering;
 
 	const handleToggleQuickDetails = useCallback(() => {
 		if (canDockQuickDetails) toggleQuickDetails(uiSessionId, { closeInspector: true });
@@ -3764,8 +3774,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				return;
 			}
 			const shell = shellTerminals[shellTerminals.length - 1];
+			if (!shell && !isOrchestrator) {
+				addShellTerminal();
+				return;
+			}
 			if (shell) selectShellTerminal(shell.handleId);
-			else if (!isOrchestrator) addShellTerminal();
 			focusAfterPaint(".xterm-helper-textarea");
 		},
 		hasInspector,
@@ -3931,7 +3944,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-slot="session-panel-body">
 						{session ? <MoveBanner session={session} /> : null}
 						{session?.cloudOrigin && sessionIsActive(session) ? (
-							<BannerRow icon={<CloudMark />} title={t(session.cloudOrigin.walled ? "session.cloudOrigin.walled" : "session.cloudOrigin.full", { project: session.cloudOrigin.projectName })}>
+							<BannerRow icon={<CloudMark />} title={t(session.cloudOrigin.walled ? "session.cloudOrigin.walled" : "remote.cloudAgents.full")} detail={t("session.cloudOrigin.startedBy", { name: session.cloudOrigin.name, project: session.cloudOrigin.projectName })}>
 								<Button size="sm" variant="secondary" onClick={() => terminateSession.mutate(session)}>{t("remote.stopSession")}</Button>
 							</BannerRow>
 						) : null}
@@ -4306,7 +4319,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						onPanelVisibleChange={handleInspectorPanelVisibleChange}
 						onRestoreSessionLayout={resetInspectorWorkspaceResize}
 						renderQuickDetails={
-							session ? (inspectorOpen: boolean) => (
+							session && quickDetailsOffered ? (inspectorOpen: boolean) => (
 								<SessionQuickDetailsFloatingPanel
 									embedded
 									inspectorOpen={inspectorOpen}
@@ -4387,7 +4400,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				) : null}
 			</div>
 			<PageTopbarTrailingAction>
-				{hasInspector && session ? (
+				{quickDetailsOffered ? (
 					<QuickDetailsTriggerSlot
 						uiSessionId={uiSessionId}
 						isOpen={isQuickDetailsVisible}
