@@ -2123,10 +2123,7 @@ export const ComposerEditor = memo(forwardRef<
 								menuOpen ? `${menuId}-option-${activeIndex}` : undefined
 							}
 							aria-autocomplete={suggestion ? "both" : "list"}
-							onCompositionStart={() => {
-								compositionEndedAtRef.current = Infinity;
-								onCompositionChange(true);
-							}}
+							onCompositionStart={() => onCompositionChange(true)}
 							onCompositionEnd={(event) => {
 								compositionEndedAtRef.current = event.nativeEvent.timeStamp;
 								onCompositionChange(false);

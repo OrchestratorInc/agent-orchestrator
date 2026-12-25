@@ -3813,23 +3813,19 @@ describe("ChatWorkspace timeline", () => {
 		snapshot.items = snapshot.items.filter((item) => !(item.kind === "activity" && item.activityKind === "approval" && item.status === "pending"));
 		render(<ChatWorkspace snapshot={snapshot} onInterrupt={onInterrupt} />);
 		const field = screen.getByLabelText("Message the agent");
-		const pressEscape = (init: KeyboardEventInit = {}) => {
-			const event = createEvent.keyDown(field, { key: "Escape", ...init });
-			return { event, send: () => fireEvent(field, event) };
-		};
+		const sendAt = (timeStamp: number, event: Event) => fireEvent(field, Object.defineProperty(event, "timeStamp", { value: timeStamp }));
+		const escape = (init: KeyboardEventInit = {}) => createEvent.keyDown(field, { key: "Escape", ...init });
 
-		fireEvent.compositionStart(field);
-		const native = pressEscape({ isComposing: true });
-		native.send();
-		const legacy = pressEscape({ keyCode: 229 });
-		legacy.send();
-		const late = pressEscape();
-		fireEvent.compositionEnd(field);
-		late.send();
+		sendAt(100, createEvent.compositionStart(field));
+		const composing = [escape({ isComposing: true }), escape({ keyCode: 229 }), escape()];
+		sendAt(110, composing[0]!);
+		sendAt(120, composing[1]!);
+		sendAt(140, createEvent.compositionEnd(field));
+		sendAt(130, composing[2]!);
 		expect(onInterrupt).not.toHaveBeenCalled();
-		for (const { event } of [native, legacy, late]) expect(event.defaultPrevented).toBe(false);
+		for (const event of composing) expect(event.defaultPrevented).toBe(false);
 
-		pressEscape().send();
+		sendAt(150, escape());
 		expect(onInterrupt).toHaveBeenCalledOnce();
 	});
 
