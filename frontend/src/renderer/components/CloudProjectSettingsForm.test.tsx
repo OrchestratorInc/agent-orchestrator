@@ -746,13 +746,17 @@ describe("Cloud project settings", () => {
 			const offering = { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features: ["project.pullRequestApproval"] };
 			mocks.me.mockResolvedValue({ activeOrganizationId: "active", organizations: [{ id: "active", name: "Active", role: "owner", offering }, { id: "org", name: "Project's", role: "member", offering }] });
 			mount("general");
-			await waitFor(() => expect(screen.getByRole("switch", { name: label })).toBeDisabled());
+			await screen.findByRole("switch", { name: label });
+			await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+			expect(screen.getByRole("switch", { name: label })).toBeDisabled();
 		});
 
 		it("is locked for a member", async () => {
 			serve("member", ["project.pullRequestApproval"]);
 			mount("general");
-			await waitFor(() => expect(screen.getByRole("switch", { name: label })).toBeDisabled());
+			await screen.findByRole("switch", { name: label });
+			await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+			expect(screen.getByRole("switch", { name: label })).toBeDisabled();
 			expect(screen.getByRole("switch", { name: "Add Orchestrator as a commit co-author" })).toBeEnabled();
 		});
 	});
