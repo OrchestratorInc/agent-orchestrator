@@ -103,12 +103,13 @@ describe("a sent message", () => {
 	// so what fills it in (Thinking, Working, tools, the reply, its fold) moves
 	// nothing; only a reply that outgrows the room scrolls the list.
 	it("holds room below its turn while it is the newest row", () => {
-		expect(source).toContain("const roomKey = sent && sent.index === newestLiveGroupIndex(groups) ? groups[sent.index].key : undefined;");
+		expect(source).toContain("const roomKey = sent && sent.index === newestLiveGroupIndex(groups, nextTurnId) ? groups[sent.index].key : undefined;");
 		expect(source).toContain("room={group.key === roomKey ? room : undefined}");
 		expect(source).toContain("return room ? { minHeight: roomOffset + room } : undefined;");
 		// Three quarters of the way up, not all the way.
 		expect(source).toContain("share: SENT_ROOM_SHARE");
-		expect(source.match(/<View style=\{roomStyle\}>/g)).toHaveLength(3);
+		expect(source.match(/<View style=\{roomStyle\}>/g)).toHaveLength(5);
+		expect(source.match(/\{roomEnd\(roomStyle\)\}/g)).toHaveLength(5);
 	});
 
 	it("is brought to the top once, never out from under the person's finger", () => {
@@ -151,13 +152,13 @@ describe("a sent message", () => {
 	// keyboard taken out of the room rested the message halfway down.
 	it("lays the room out for the keyboard left after the send", () => {
 		expect(source).toContain("const closing = sentClosesKeyboard || (keyboardMoving.value && !keyboardOpening.value);");
-		expect(source).toContain("keyboard: closing ? 0 : keyboardInset.current");
+		expect(source).toContain("keyboard: closing ? 0 : keyboardRoom()");
 	});
 
 	// Started before the keyboard reported closing, the move stopped short of an end the keyboard then moved.
 	it("moves a send that closes the keyboard once it has closed", () => {
 		expect(source).toContain("sendScroll.current.closesKeyboard = closesKeyboardRef.current;\n\t\tsendScroll.current.keyboardWaited = false;");
-		expect(source).toContain("if (send.closesKeyboard && !send.keyboardWaited && keyboardOffset !== undefined && keyboardInset.current > 0) {\n\t\t\t\tsend.keyboardWaited = true;\n\t\t\t\tfollowAfterKeyboard.current = true;");
+		expect(source).toContain("if (send.closesKeyboard && !send.keyboardWaited && keyboardOffset !== undefined && keyboardRoom() > 0) {\n\t\t\t\tsend.keyboardWaited = true;\n\t\t\t\tfollowAfterKeyboard.current = true;");
 		expect(source).toContain("setTimeout(() => { if (send.pending === at) latestFollow.current(); }, KEYBOARD_CLOSE_CAP_MS);");
 	});
 
@@ -182,7 +183,7 @@ describe("a sent message", () => {
 		expect(source).toContain("if (held) send.awaiting = undefined;\n\t\t\tif (send.pending === sentAt) send.pending = undefined;\n\t\t\tif (held) requestAnimationFrame(() => latestFollowTail.current());");
 		expect(source).toContain("send.pending = send.awaiting;\n\t\tsend.awaiting = undefined;");
 		expect(source).toContain("scrollToLatest(true, true);");
-		expect(source).toContain("if (viewportHeight.current && !native) glide.place(endOffset());");
+		expect(source).toContain("if (viewportHeight.current && !native) glide.place(contentHeight.current, viewportHeight.current - scrollInset.current, restingTop);");
 		expect(source).toContain("if (sendScroll.current.awaiting !== undefined) return;\n\t\t// A send that waited for the keyboard to close makes its move now.\n\t\tif (sendScroll.current.pending !== undefined) followToLatest();\n\t\telse scrollToLatest(false);");
 		expect(source).toContain("if (Date.now() < send.until) {\n\t\t\tsend.owed = true;");
 	});
@@ -194,12 +195,13 @@ describe("following a growing reply", () => {
 	it("glides to the end while following, and snaps while opening or with reduced motion", () => {
 		expect(source).toContain("const glides = () => keyboardOffset !== undefined && follow.settled && !reduceMotion && viewportHeight.current > 0;");
 		expect(source).toContain("follow.glides = keyboardOffset !== undefined && !reduceMotion;");
-		expect(source).toContain("if (glides()) glide.glideTo(endOffset(), viewportHeight.current);");
+		expect(source).toContain("if (glides()) glide.glideTo(contentHeight.current, viewportHeight.current - scrollInset.current, restingTop, viewportHeight.current);");
 		expect(source).toContain("const animated = requestedAnimated && !reduceMotion;");
 	});
 
-	it("starts the next glide where a drag left the list", () => {
-		expect(source).toContain("const offset = event.nativeEvent.contentOffset.y;\n\t\tglide.place(offset);");
+	it("leaves where a drag came to rest to the UI thread, which may know of a later move", () => {
+		expect(source).not.toContain("glide.place(offset)");
+		expect(source).toContain("glide.stop();\n\t\tconst resting = ");
 	});
 });
 
@@ -233,8 +235,9 @@ describe("sent human message actions", () => {
 	});
 
 	it("keeps the bubble text unselectable so the long-press opens the menu", () => {
-		expect(human).toContain("<Text style={styles.userText}>{body}</Text>");
+		expect(human).toContain("<SentText style={[styles.userText, tintedText]} text={body} />");
 		expect(human).not.toContain("<Text selectable");
+		expect(human).not.toContain("<SentText selectable");
 	});
 });
 
@@ -299,12 +302,12 @@ describe("jump to latest", () => {
 		expect(source).toContain("if (!followsTail.current || dragging.current) return;");
 		expect(source).toContain("if (followsTail.current && !dragging.current) requestAnimationFrame(followTail);");
 	});
-	// iOS anchored a long chat's opening follow to the spacer below its tall
-	// replies and scrolled back up by the spacer's offset when it was recycled.
-	it("anchors what is on screen only while the person reads above the end", () => {
-		expect(source).toContain("maintainVisibleContentPosition={visibleContentAnchor(Platform.OS, following)}");
+	// A flick let go near the end still counts as following while it coasts away.
+	// With nothing anchored then, an older page landing above threw the reader
+	// that page's height up the conversation.
+	it("anchors what is on screen from the moment the chat has opened, following or not", () => {
+		expect(source).toContain("maintainVisibleContentPosition={visibleContentAnchor(Platform.OS, opened)}");
 		expect(source).not.toContain("maintainVisibleContentPosition={{");
-		expect(source).toContain("followsTail.current = next;\n\t\tsetFollowing(next);");
 		expect(source.match(/followsTail\.current = /g)).toHaveLength(1);
 	});
 	// iOS reports each instant step of the jump as momentum ending.
@@ -376,7 +379,7 @@ describe("jump to latest", () => {
 		// Floating above what sits over the list's end, so it never moves the
 		// composer or the conversation, and fading rather than popping.
 		// It steps aside while the composer is open; only the jump re-renders for it.
-		expect(source).toContain("{showJump ? <JumpOverlay hidden={jumpHidden} bottom={bottomInset} drop={composerDeficit} onPress={jumpToLatest} /> : null}");
+		expect(source).toContain("{showJump ? <JumpOverlay hidden={jumpHidden} bottom={bottomInset} drop={composerDeficit} rise={keyboardOffset === undefined ? undefined : composerGrowth} onPress={jumpToLatest} /> : null}");
 		// `bottomInset` holds the composer open; the jump shows only while it is
 		// closed, so it drops by the controls row the closed pill does not draw,
 		// rather than floating that far above the pill.
@@ -385,7 +388,7 @@ describe("jump to latest", () => {
 			expect(screen).toContain("onExpandedChange={composerOpen.set}");
 			expect(screen).toContain("composerDeficit={composerDeficit}\n");
 		}
-		expect(source).toContain("bottom: Math.max(0, bottom - (drop ? drop.value : 0))");
+		expect(source).toContain("bottom: Math.max(0, bottom - (drop ? drop.value : 0) + (rise ? rise.value : 0))");
 		// Faded as one picture: per-draw fading left the Compose button's shadow
 		// and icon layer behind as an empty box while the list scrolled.
 		expect(source).toContain("exiting={FadeOut.duration(JUMP_FADE_MS)} needsOffscreenAlphaCompositing");

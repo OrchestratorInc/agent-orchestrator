@@ -1990,6 +1990,34 @@ describe("controller recovery", () => {
 		expect(result.current.localEchos[0]?.delivery).toBeUndefined();
 	});
 
+	it("resumes a stopped agent before sending, showing the message meanwhile", async () => {
+		const RESUME = "/api/v1/sessions/{sessionId}/resume-agent";
+		const MESSAGES = "/api/v1/sessions/{sessionId}/conversation/messages";
+		const resumed = deferred<{ data: object; error: undefined; response: { status: number } }>();
+		postMock.mockImplementation(async (path: string) => path === RESUME
+			? resumed.promise
+			: { data: { turnId: "turn-1", state: "running" }, error: undefined, response: { status: 200 } });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		queryClient.setQueryData(conversationQueryKey("ao-1"), { pages: [toSnapshot({ ...WIRE, controller: "stopped" } as never)], pageParams: [undefined] });
+		const { result } = renderHook(() => useConversationCommands("ao-1"), {
+			wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+		const posted = () => postMock.mock.calls.map(([path]) => path).filter((path) => path === RESUME || path === MESSAGES);
+
+		let sending: Promise<unknown> = Promise.resolve();
+		act(() => {
+			sending = result.current.send({ text: "wake up", clientMessageId: "m1" });
+		});
+		await waitFor(() => expect(result.current.localEchos).toMatchObject([{ clientMessageId: "m1" }]));
+		expect(posted()).toEqual([RESUME]);
+
+		await act(async () => {
+			resumed.resolve({ data: {}, error: undefined, response: { status: 200 } });
+			await sending;
+		});
+		expect(posted()).toEqual([RESUME, MESSAGES]);
+	});
+
 	describe("sending to an archived chat", () => {
 		const RESTORE = "/api/v1/sessions/{sessionId}/restore";
 		const MESSAGES = "/api/v1/sessions/{sessionId}/conversation/messages";
@@ -2420,7 +2448,7 @@ describe("toSnapshot", () => {
 		if (expectedAction) expect(item.inputResponse?.content).toEqual(content);
 	});
 
-	it("keeps the sender's clientMessageId on a user message so its echo can be matched", () => {
+	it("keeps the client ID and routing when a queued message replaces its echo", () => {
 		const snapshot = toSnapshot({
 			conversationId: "c1",
 			sessionId: "s1",
@@ -2428,7 +2456,7 @@ describe("toSnapshot", () => {
 			mode: "chat",
 			controller: "ready",
 			latestSequence: 1,
-			turns: [],
+			turns: [{ id: "t1", state: "queued", requestedAt: "2026-10-08T00:00:00Z", switchTo: "codex", resetContext: true }],
 			messages: [
 				{
 					kind: "message",
@@ -2450,6 +2478,7 @@ describe("toSnapshot", () => {
 
 		const message = snapshot.items.find((item) => item.kind === "message");
 		expect(message).toMatchObject({ id: "m1", clientMessageId: "client-1" });
+		expect(snapshot.turns[0]).toMatchObject({ id: "t1", switchTo: "codex", resetContext: true });
 	});
 });
 

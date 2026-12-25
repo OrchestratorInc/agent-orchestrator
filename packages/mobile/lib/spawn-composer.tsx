@@ -286,7 +286,7 @@ function useSkillSuggestions({ prompt, onChangePrompt, onLoadSkills, enabled }: 
 	// stores (SpawnSuggestionHost) and so renders again, without end.
 	const changePrompt = useRef(onChangePrompt);
 	changePrompt.current = onChangePrompt;
-	const select = useCallback((value: string) => {
+	const select = useCallback(({ value }: { value: string }) => {
 		const { prompt: text, cursor: caret } = latest.current;
 		const trigger = findComposerSuggestion(text, caret);
 		if (trigger?.kind !== "skills") return;

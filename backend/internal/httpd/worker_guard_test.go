@@ -46,6 +46,8 @@ func guardedRouter(mode domain.OrchestratorMode, worker bool) http.Handler {
 		r.Method(method, pattern, http.HandlerFunc(echo))
 	}
 	r.Post("/api/v1/sessions/{sessionId}/provider-switch", echo)
+	r.Post("/api/v1/sessions/{sessionId}/conversation/switch-and-continue", echo)
+	r.Patch("/api/v1/sessions/{sessionId}/conversation/config-options/{configId}", echo)
 	r.Post("/api/v1/reports", echo)
 	r.Get("/api/v1/sessions", echo)
 	r.Get("/api/v1/projects", echo)
@@ -102,6 +104,7 @@ func TestWorkerGuardRefusesOrchestratorOnlyCommandsFromV2Workers(t *testing.T) {
 	h := guardedRouter(domain.OrchestratorModeV2, true)
 	for _, path := range []string{
 		"/api/v1/sessions",
+		"/api/v1/cloud-spawns",
 		"/api/v1/orchestrators",
 		"/api/v1/orchestrators/delegate",
 		"/api/v1/sessions/ao-1/fork",
@@ -224,24 +227,76 @@ func TestWorkerGuardKeepsAgentAccessSettingsForTheUserInV2(t *testing.T) {
 }
 
 func TestWorkerGuardRefusesV2AgentsSwitchingASessionToBypass(t *testing.T) {
-	const path = "/api/v1/sessions/ao-2/provider-switch"
-	for body, want := range map[string]int{
-		`{"targetHarness":"claude-code","permissionMode":"bypass-permissions"}`:   http.StatusForbidden,
-		`{"targetHarness":"claude-code","permissionMode":" bypass-permissions "}`: http.StatusForbidden,
-		`{"targetHarness":"codex","permissionMode":"default"}`:                    http.StatusForbidden,
-		`{"permissionMode":"default"}`:                                            http.StatusForbidden,
-		`{"targetHarness":"unreal-agent"}`:                                        http.StatusForbidden,
-		`{`:                                                                       http.StatusForbidden,
-		`{"targetHarness":"claude-code","permissionMode":"default"}`:              http.StatusOK,
-		`{"targetHarness":"codex","permissionMode":"auto"}`:                       http.StatusOK,
-		`{"targetHarness":"codex","model":"m"}`:                                   http.StatusOK,
+	for _, path := range []string{
+		"/api/v1/sessions/ao-2/provider-switch",
+		"/api/v1/sessions/ao-2/conversation/switch-and-continue",
 	} {
-		rec := guardedCall(t, guardedRouter(domain.OrchestratorModeV2, false), http.MethodPost, path, "ao-1", body)
-		if rec.Code != want || (want == http.StatusOK && rec.Body.String() != body) {
-			t.Fatalf("switch %s = %d %s, want %d", body, rec.Code, rec.Body.String(), want)
+		for body, want := range map[string]int{
+			`{"targetHarness":"claude-code","permissionMode":"bypass-permissions"}`:   http.StatusForbidden,
+			`{"targetHarness":"claude-code","permissionMode":" bypass-permissions "}`: http.StatusForbidden,
+			`{"targetHarness":"codex","permissionMode":"default"}`:                    http.StatusForbidden,
+			`{"permissionMode":"default"}`:                                            http.StatusForbidden,
+			`{"targetHarness":"unreal-agent"}`:                                        http.StatusForbidden,
+			`{`:                                                                       http.StatusForbidden,
+			`{"targetHarness":"claude-code","permissionMode":"default"}`:              http.StatusOK,
+			`{"targetHarness":"codex","permissionMode":"auto"}`:                       http.StatusOK,
+			`{"targetHarness":"codex","model":"m"}`:                                   http.StatusOK,
+		} {
+			rec := guardedCall(t, guardedRouter(domain.OrchestratorModeV2, false), http.MethodPost, path, "ao-1", body)
+			if rec.Code != want || (want == http.StatusOK && rec.Body.String() != body) {
+				t.Fatalf("switch %s %s = %d %s, want %d", path, body, rec.Code, rec.Body.String(), want)
+			}
+			if rec := guardedCall(t, guardedRouter(domain.OrchestratorModeV2, false), http.MethodPost, path, "", body); rec.Code != http.StatusOK {
+				t.Fatalf("switch %s %s by the user = %d, want 200", path, body, rec.Code)
+			}
 		}
-		if rec := guardedCall(t, guardedRouter(domain.OrchestratorModeV2, false), http.MethodPost, path, "", body); rec.Code != http.StatusOK {
-			t.Fatalf("switch %s by the user = %d, want 200", body, rec.Code)
+	}
+
+	const switchContinuePath = "/api/v1/sessions/ao-2/conversation/switch-and-continue"
+	for body, want := range map[string]int{
+		`{"configOptions":{"mode":{"value":"bypassPermissions"}}}`:                     http.StatusForbidden,
+		`{"configOptions":{"mode":{"value":"ao-bypass"}}}`:                             http.StatusForbidden,
+		`{"configOptions":{"mode":{"value":"yolo"}}}`:                                  http.StatusForbidden,
+		`{"configOptions":{"mode":{"value":"unknown-mode"}}}`:                          http.StatusForbidden,
+		`{"configOptions":{"mode":{"enabled":true}}}`:                                  http.StatusForbidden,
+		`{"configOptions":{"mode":{"value":"default"}}}`:                               http.StatusForbidden,
+		`{"configOptions":{"permissions-mode":{"value":"yolo"}}}`:                      http.StatusForbidden,
+		`{"targetHarness":"claude-code","configOptions":{"mode":{"value":"auto"}}}`:    http.StatusOK,
+		`{"targetHarness":"claude-code","configOptions":{"mode":{"value":"default"}}}`: http.StatusOK,
+	} {
+		rec := guardedCall(t, guardedRouter(domain.OrchestratorModeV2, false), http.MethodPost, switchContinuePath, "ao-1", body)
+		if rec.Code != want {
+			t.Fatalf("switch-and-continue %s = %d %s, want %d", body, rec.Code, rec.Body.String(), want)
+		}
+		if rec := guardedCall(t, guardedRouter(domain.OrchestratorModeV2, false), http.MethodPost, switchContinuePath, "", body); rec.Code != http.StatusOK {
+			t.Fatalf("switch-and-continue %s by the user = %d, want 200", body, rec.Code)
+		}
+	}
+
+	for _, tc := range []struct {
+		configID string
+		body     string
+		want     int
+	}{
+		{"mode", `{"value":"bypassPermissions"}`, http.StatusForbidden},
+		{"mode", `{"value":"ao-bypass"}`, http.StatusForbidden},
+		{"mode", `{"value":"bypass"}`, http.StatusForbidden},
+		{"mode", `{"value":"yolo"}`, http.StatusForbidden},
+		{"mode", `{"value":"unknown"}`, http.StatusForbidden},
+		{"mode", `{"enabled":true}`, http.StatusForbidden},
+		{"permissions-mode", `{"value":"yolo"}`, http.StatusForbidden},
+		{"mode", `{"value":"auto"}`, http.StatusOK},
+		{"mode", `{"value":"acceptEdits"}`, http.StatusOK},
+		{"mode", `{"value":"default"}`, http.StatusOK},
+		{"model", `{"value":"claude-opus"}`, http.StatusOK},
+	} {
+		path := "/api/v1/sessions/ao-2/conversation/config-options/" + tc.configID
+		rec := guardedCall(t, guardedRouter(domain.OrchestratorModeV2, false), http.MethodPatch, path, "ao-1", tc.body)
+		if rec.Code != tc.want {
+			t.Fatalf("config-option %s %s = %d %s, want %d", tc.configID, tc.body, rec.Code, rec.Body.String(), tc.want)
+		}
+		if rec := guardedCall(t, guardedRouter(domain.OrchestratorModeV2, false), http.MethodPatch, path, "", tc.body); rec.Code != http.StatusOK {
+			t.Fatalf("config-option %s %s by the user = %d, want 200", tc.configID, tc.body, rec.Code)
 		}
 	}
 }

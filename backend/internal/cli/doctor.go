@@ -30,7 +30,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/tmuxbin"
 )
 
 type doctorLevel string
@@ -123,6 +122,7 @@ var harnessProbeSpecs = map[string]harnessProbeSpec{
 	// is the built-in shell; the full name resolves on every platform.
 	"memcode":      {BinaryName: "memcode", VersionArg: "--version"},
 	"mastra-code":  {BinaryName: "mastracode"},
+	"freebuff":     {BinaryName: "freebuff", VersionArg: "--version"},
 	"command-code": {BinaryName: "command-code", VersionArg: "--version"},
 	"hermes":       {BinaryName: "hermes", VersionArg: "--version"},
 	"stakpak":      {BinaryName: "stakpak", VersionArg: "--version"},
@@ -132,6 +132,7 @@ var harnessProbeSpecs = map[string]harnessProbeSpec{
 	// CLI also installs `interpreter`, so the version line must identify it.
 	"open-interpreter": {BinaryName: "interpreter", VersionArg: "--version", ExpectedVersionPrefix: "interpreter 0.0.56"},
 	"tau":              {BinaryName: "tau", VersionArg: "--version", VersionCheck: tau.CheckVersion},
+	"perplexity":       {BinaryName: "perplexity", VersionArg: "--version", ExpectedVersionPrefix: "perplexity "},
 }
 
 func newDoctorCommand(ctx *commandContext) *cobra.Command {
@@ -297,11 +298,16 @@ func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
 		checks = append(checks, doctorCheck{Level: level, Section: doctorSectionCore, Name: "daemon", Message: msg})
 	}
 
-	checks = append(checks,
-		c.checkGit(ctx),
-		c.checkTerminalRuntime(ctx),
-		c.checkAOBinary(daemonExe),
-	)
+	checks = append(checks, c.checkGit(ctx))
+	if runtime.GOOS == "windows" {
+		checks = append(checks, doctorCheck{
+			Level:   doctorPass,
+			Section: doctorSectionTools,
+			Name:    "conpty",
+			Message: "ConPTY (built-in): no external terminal multiplexer required on Windows",
+		})
+	}
+	checks = append(checks, c.checkAOBinary(daemonExe))
 	if check, ok := c.checkAOLoginShell(ctx, daemonExe, cfg.DataDir); ok {
 		checks = append(checks, check)
 	}
@@ -589,38 +595,6 @@ func (c *commandContext) checkGit(ctx context.Context) doctorCheck {
 		return doctorCheck{Level: doctorWarn, Section: doctorSectionTools, Name: "git", Message: fmt.Sprintf("%s (version %s; Orchestrator expects >= %s for worktrees)", path, version, minGitVersion)}
 	}
 	return doctorCheck{Level: doctorPass, Section: doctorSectionTools, Name: "git", Message: fmt.Sprintf("%s (version %s; supports worktrees)", path, version)}
-}
-
-// checkTerminalRuntime checks the runtime multiplexer used on this platform:
-// tmux on Darwin/Linux, ConPTY (built-in) on Windows.
-func (c *commandContext) checkTerminalRuntime(ctx context.Context) doctorCheck {
-	if runtime.GOOS == "windows" {
-		return doctorCheck{
-			Level:   doctorPass,
-			Section: doctorSectionTools,
-			Name:    "conpty",
-			Message: "ConPTY (built-in): no external terminal multiplexer required on Windows",
-		}
-	}
-	return c.checkTmux(ctx)
-}
-
-func (c *commandContext) checkTmux(ctx context.Context) doctorCheck {
-	resolution, err := tmuxbin.ResolveWith(os.Getenv("AO_TMUX_BINARY"), c.deps.Executable, c.deps.LookPath)
-	if err != nil || resolution.Path == "" {
-		return doctorCheck{Level: doctorWarn, Section: doctorSectionTools, Name: "tmux", Message: "no configured, bundled, or system tmux found for this ao process; required on macOS/Linux to start sessions"}
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	out, err := c.deps.CommandOutput(reqCtx, resolution.Path, "-V")
-	if err != nil {
-		return doctorCheck{Level: doctorFail, Section: doctorSectionTools, Name: "tmux", Message: fmt.Sprintf("%s (%s for this ao process): %v", resolution.Path, resolution.Source, err)}
-	}
-	version := firstOutputLine(out)
-	if version == "" {
-		version = "version unknown"
-	}
-	return doctorCheck{Level: doctorPass, Section: doctorSectionTools, Name: "tmux", Message: fmt.Sprintf("%s (%s for this ao process; %s)", resolution.Path, resolution.Source, version)}
 }
 
 // checkHooksLog surfaces recent agent hook delivery failures. `ao hooks`

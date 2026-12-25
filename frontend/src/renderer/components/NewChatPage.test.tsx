@@ -39,6 +39,7 @@ const h = vi.hoisted(() => ({
 	modelWarningRetries: true,
 	offering: { ready: false, loaded: false, org: undefined as { id: string } | undefined, features: [] as string[], maxAttachmentBytes: undefined as number | undefined },
 	workspaces: [] as Array<Record<string, unknown>>,
+	remoteWorkspaces: [] as Array<Record<string, unknown>>,
 	preparedSessionId: "",
 	autoCompact: undefined as { value?: "200k" | "1m" | "off"; beforeStart?: boolean; onChange: (value?: "200k" | "1m" | "off") => void } | undefined,
 }));
@@ -108,7 +109,7 @@ vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => h.offering
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: h.workspaces }),
 	useCloudProjectsQuery: () => ({ data: [], isPending: false }),
-	useRemoteWorkspaces: () => ({ data: [] }),
+	useRemoteWorkspaces: () => ({ data: h.remoteWorkspaces }),
 	workspaceQueryKeyForHost: () => ["workspaces"],
 }));
 
@@ -155,6 +156,7 @@ beforeEach(() => {
 	h.modelWarningRetries = true;
 	h.offering = { ready: false, loaded: false, org: undefined, features: [], maxAttachmentBytes: undefined };
 	h.workspaces = [{ id: "proj-1", name: "Project", kind: "project", sessions: [] }];
+	h.remoteWorkspaces = [];
 	h.preparedSessionId = "";
 	window.localStorage.clear();
 });
@@ -323,16 +325,38 @@ describe("NewChatPage", () => {
 			const tray = h.workspace?.composerTray;
 			cleanup();
 			render(<QueryClientProvider client={new QueryClient()}>{tray}</QueryClientProvider>);
-			await user.click(screen.getByRole("button", { name: "Project: Session" }));
+			await user.click(screen.getByRole("button", { name: "Project: Standalone session" }));
 		};
 		await openPicker();
-		expect(await screen.findByRole("menuitem", { name: "Session" })).toBeInTheDocument();
+		expect(await screen.findByRole("menuitem", { name: "Standalone session" })).toBeInTheDocument();
 		expect(screen.queryByRole("menuitem", { name: "Cloud session" })).toBeNull();
 
 		h.offering = { ready: true, loaded: true, org: { id: "org-1" }, features: ["share", "standalone_agents"], maxAttachmentBytes: undefined };
 		await openPicker();
 		await user.click(await screen.findByRole("menuitem", { name: "Cloud session" }));
 		expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/new", search: expect.objectContaining({ project: CLOUD_STANDALONE_WORKSPACE_ID }) }));
+	});
+
+	it("filters V2 orchestrators by machine and opens the remote copy of a local project ID", async () => {
+		const user = userEvent.setup();
+		const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+		client.setQueryData(["settings"], { orchestratorMode: "v2" });
+		const project = { id: "app", name: "repo", sessions: [], identity: { name: "Atlas", setUp: true, color: "violet" } };
+		h.workspaces = [project, { ...project, id: "cloud-app", kind: "cloud", identity: { ...project.identity, name: "Nova" } }];
+		h.remoteWorkspaces = [{ ...project, hostId: "studio" }];
+		render(<QueryClientProvider client={client}><NewChatPage projectId="app" /></QueryClientProvider>);
+		const tray = h.workspace?.composerTray;
+		cleanup();
+		render(<QueryClientProvider client={client}>{tray}</QueryClientProvider>);
+		await user.click(screen.getByRole("button", { name: "Orchestrator: Atlas" }));
+		expect(screen.getAllByRole("menuitem", { name: /Atlas/ })).toHaveLength(2);
+		expect(screen.getByRole("menuitem", { name: /Nova/ })).toBeInTheDocument();
+		await user.click(screen.getByRole("menuitem", { name: /Machine/ }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: "studio" }));
+		expect(screen.queryByRole("menuitem", { name: /Nova/ })).toBeNull();
+		expect(h.navigate).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("menuitem", { name: /Atlas/ }));
+		expect(h.navigate).toHaveBeenCalledWith({ to: "/new", search: { host: "studio", project: "app" }, replace: true });
 	});
 
 	it("lists the person's Cloud projects beside local ones from a local start, most recently active first", async () => {
@@ -348,12 +372,12 @@ describe("NewChatPage", () => {
 		const tray = h.workspace?.composerTray;
 		cleanup();
 		render(<QueryClientProvider client={new QueryClient()}>{tray}</QueryClientProvider>);
-		await user.click(screen.getByRole("button", { name: "Project: Session" }));
+		await user.click(screen.getByRole("button", { name: "Project: Standalone session" }));
 		await screen.findByRole("menuitem", { name: "Local repo" });
 		// By accessible name: an avatar's letter tile is hidden from it, and a Cloud
 		// project's name ends with its Cloud mark.
 		const items = screen.getAllByRole("menuitem");
-		const order = [/^Session$/, /^Cloud repo/, /^Local repo$/, /^Idle repo$/].map((name) => items.indexOf(screen.getByRole("menuitem", { name })));
+		const order = [/^Standalone session$/, /^Cloud repo/, /^Local repo$/, /^Idle repo$/].map((name) => items.indexOf(screen.getByRole("menuitem", { name })));
 		expect(order).toEqual([...order].sort((left, right) => left - right));
 		expect(screen.queryByRole("menuitem", { name: /^Their repo/ })).toBeNull();
 	});
@@ -898,7 +922,7 @@ describe("Home (the New session page the app opens on)", () => {
 		const tray = h.workspace?.composerTray;
 		cleanup();
 		render(<QueryClientProvider client={new QueryClient()}>{tray}</QueryClientProvider>);
-		await userEvent.setup().click(screen.getByRole("button", { name: "Project: Session" }));
+		await userEvent.setup().click(screen.getByRole("button", { name: "Project: Standalone session" }));
 		await userEvent.setup().click(await screen.findByRole("menuitem", { name: "Project" }));
 		expect(h.navigate).toHaveBeenLastCalledWith({ to: "/", search: { project: "proj-1", host: undefined }, replace: true });
 	});
