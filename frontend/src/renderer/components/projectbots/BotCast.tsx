@@ -305,7 +305,6 @@ export function BotCast() {
 			return;
 		}
 
-		// One clock for the pile and the chats, which stops while the window is hidden.
 		let clock = 0;
 		let last = 0;
 		let frame = 0;
@@ -422,7 +421,7 @@ export function BotCast() {
 			role="img"
 			aria-label={t("projectBots.intro.previewLabel")}
 			data-bot-cast=""
-			className="relative h-93 w-full shrink-0 select-none overflow-hidden border-b border-(--color-border-settings-dialog) bg-sidebar"
+			className="relative h-93 min-h-0 w-full select-none overflow-hidden border-b border-(--color-border-settings-dialog) bg-sidebar"
 		>
 			<div aria-hidden="true" className="pointer-events-none absolute inset-0 flex">
 				<div className="relative w-60 shrink-0">
