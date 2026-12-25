@@ -183,7 +183,7 @@ func (p *Plugin) AugmentRuntimeLaunchEnv(env map[string]string, dataDir string, 
 }
 
 // AugmentRuntimeArgvEnv repeats --model as JCODE_MODEL: the TUI opens new sessions on its own default despite the flag.
-// It also stamps a --resume launch for IsResumePlaceholder.
+// It also stamps a --resume launch for SessionIDFromHook.
 func (p *Plugin) AugmentRuntimeArgvEnv(env map[string]string, argv []string) {
 	if i := slices.Index(argv, "--model"); i >= 0 && i+1 < len(argv) {
 		env["JCODE_MODEL"] = argv[i+1]
@@ -193,23 +193,31 @@ func (p *Plugin) AugmentRuntimeArgvEnv(env map[string]string, argv []string) {
 	}
 }
 
-// IsResumePlaceholder reports whether a session_start hook is for one of the
-// empty sessions jcode creates while it starts with --resume. A later /clear
-// has the same "create" source but a creation time outside the window.
-func IsResumePlaceholder(event string, payload []byte) bool {
+type hookPayload struct {
+	SessionID string `json:"session_id"`
+	Source    string `json:"source"`
+}
+
+// resumePlaceholder reports whether a hook is for one of the empty sessions
+// jcode creates while it starts with --resume. A later /clear has the same
+// "create" source but a creation time outside the window.
+func (h hookPayload) resumePlaceholder() bool {
 	resumedAt, err := strconv.ParseInt(os.Getenv(resumedAtEnv), 10, 64)
-	if err != nil || event != "session-start" {
+	if err != nil || h.Source != "create" || !nativeIDPattern.MatchString(h.SessionID) {
 		return false
 	}
-	var start struct {
-		SessionID string `json:"session_id"`
-		Source    string `json:"source"`
-	}
-	if json.Unmarshal(payload, &start) != nil || start.Source != "create" || !nativeIDPattern.MatchString(start.SessionID) {
-		return false
-	}
-	createdAt, err := strconv.ParseInt(strings.Split(start.SessionID, "_")[2], 10, 64)
+	createdAt, err := strconv.ParseInt(strings.Split(h.SessionID, "_")[2], 10, 64)
 	return err == nil && createdAt-resumedAt < resumeWindow.Milliseconds()
+}
+
+// SessionIDFromHook returns the native id a hook reports, or none for a
+// resume's empty sessions.
+func SessionIDFromHook(payload []byte) (string, bool) {
+	var hook hookPayload
+	if json.Unmarshal(payload, &hook) != nil || hook.SessionID == "" || hook.resumePlaceholder() {
+		return "", false
+	}
+	return hook.SessionID, true
 }
 
 // userHookCommands returns the user's commands for one event, from the
@@ -381,10 +389,16 @@ func (p *Plugin) FirstSignalProvesInputReady() bool { return true }
 
 // DeriveActivityState maps AO's JCode hook callbacks onto activity states.
 // session_start fires when the TUI attaches (create, attach or resume), before
-// any turn, so it reports idle.
-func DeriveActivityState(event string, _ []byte) (domain.ActivityState, bool) {
+// any turn, so it reports idle, except for a resume's empty sessions.
+func DeriveActivityState(event string, payload []byte) (domain.ActivityState, bool) {
 	switch event {
-	case "session-start", "stop":
+	case "session-start":
+		var hook hookPayload
+		if json.Unmarshal(payload, &hook) == nil && hook.resumePlaceholder() {
+			return "", false
+		}
+		return domain.ActivityIdle, true
+	case "stop":
 		return domain.ActivityIdle, true
 	case "user-prompt-submit":
 		return domain.ActivityActive, true

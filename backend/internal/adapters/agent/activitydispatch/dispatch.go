@@ -93,12 +93,16 @@ var Derivers = map[string]DeriveFunc{
 
 // AgentSessionID extracts a native resumable-session identifier from an
 // adapter's hook payload. Most adapters obtain this metadata through other
-// mechanisms; Cline exposes its root session id in lifecycle hook payloads.
+// mechanisms; Cline exposes its root session id in lifecycle hook payloads, and
+// JCode's hooks also name empty sessions that must not be saved.
 func AgentSessionID(agent string, payload []byte) (string, bool) {
-	if agent != "cline" {
-		return "", false
+	switch agent {
+	case "cline":
+		return cline.SessionIDFromHook(payload)
+	case "jcode":
+		return jcode.SessionIDFromHook(payload)
 	}
-	return cline.SessionIDFromHook(payload)
+	return "", false
 }
 
 // SignalCoverage describes how much of a harness lifecycle AO can observe.
