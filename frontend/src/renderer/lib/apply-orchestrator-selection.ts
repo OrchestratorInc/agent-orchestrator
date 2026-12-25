@@ -11,6 +11,13 @@ export class OrchestratorBusyError extends Error {
 	}
 }
 
+/** The running Chat did not take the choice, whatever the project's saved defaults come to say. */
+export class OrchestratorSwitchError extends Error {
+	constructor(cause: unknown) {
+		super(cause instanceof Error ? cause.message : String(cause), { cause });
+	}
+}
+
 const BUSY_CODES = new Set(["PROVIDER_SWITCH_busy", "PROVIDER_SWITCH_pending_interaction"]);
 
 // Apply Settings through the same provider/settings boundary as Chat. A failed

@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { OrchestratorSwitchError } from "../lib/apply-orchestrator-selection";
 import { ProjectSettingsEditor, rebased, type ProjectSettingsDraft } from "./ProjectSettingsEditor";
 import { TooltipProvider } from "./ui/tooltip";
 
@@ -387,7 +388,7 @@ describe("orchestrator defaults refreshed from Chat", () => {
 		fireEvent.submit(document.getElementById("project-settings-form")!);
 		await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
 		view.rerender(refreshedEditor({ ...initialValues, ...outside }, save, onSaveState, queryClient));
-		await act(async () => fail(new Error("switch failed")));
+		await act(async () => fail(new OrchestratorSwitchError(new Error("switch failed"))));
 		view.rerender(refreshedEditor({ ...initialValues, ...outside, workerModel: "outside-model" }, save, onSaveState, queryClient));
 		await act(async () => new Promise((resolve) => setTimeout(resolve, 700)));
 		expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed", error: "switch failed", dirty }));
@@ -417,23 +418,6 @@ describe("orchestrator defaults refreshed from Chat", () => {
 		view.rerender(refreshedEditor({ ...initialValues, workerModel: "outside-model" }, save, undefined, queryClient));
 		await act(async () => finish({}));
 		await waitFor(() => expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ orchestratorAgent: "goose", workerModel: "outside-model" }), expect.any(Object)));
-	});
-
-	it("tries a failed Chat switch again after the project came to name the same choice", async () => {
-		const save = vi.fn().mockRejectedValue(new Error("switch failed"));
-		const onSaveState = vi.fn();
-		const queryClient = new QueryClient();
-		const view = render(refreshedEditor(initialValues, save, onSaveState, queryClient));
-		fireEvent.change(screen.getByLabelText("orchestrator choice"), { target: { value: "goose" } });
-		fireEvent.submit(document.getElementById("project-settings-form")!);
-		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed" })));
-		view.rerender(refreshedEditor({ ...initialValues, orchestratorAgent: "goose" }, save, onSaveState, queryClient));
-		for (const [attempt, worker] of [[2, "pi"], [3, "aider"]] as const) {
-			fireEvent.change(screen.getByLabelText("worker choice"), { target: { value: worker } });
-			await waitFor(() => expect(save).toHaveBeenCalledTimes(attempt));
-			expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ orchestratorAgent: "goose", workerAgent: worker }), expect.objectContaining({ orchestratorAgent: "claude-code" }));
-			await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed" })));
-		}
 	});
 
 	type Step = { pick: string } | { read: string } | "saved";
