@@ -392,6 +392,8 @@ func transferable(rec domain.SessionRecord, project domain.ProjectRecord) error 
 		return errors.Errorf("%w: only workers and orchestrators can move", ErrTransferUnsupported)
 	case rec.ProjectID == "" || project.Kind.WithDefault() != domain.ProjectKindSingleRepo:
 		return errors.Errorf("%w: only single-repository projects can move", ErrTransferUnsupported)
+	case ports.InRemovedCloudSandbox(rec.Metadata.WorkspacePath):
+		return errors.Errorf("%w: %w", ErrTransferUnsupported, ports.ErrCloudSandboxRemoved)
 	case rec.Metadata.Branch == "" || rec.Metadata.WorkspacePath == "":
 		return errors.Errorf("%w: the session has no worktree branch", ErrTransferUnsupported)
 	}

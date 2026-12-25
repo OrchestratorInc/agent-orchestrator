@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestReceiveTransferRefusesMalformedPreservedRef(t *testing.T) {
@@ -21,6 +22,17 @@ func TestReceiveTransferRefusesMalformedPreservedRef(t *testing.T) {
 		if !errors.Is(err, ErrTransferUnsupported) {
 			t.Fatalf("preserved ref %q: err = %v, want ErrTransferUnsupported", ref, err)
 		}
+	}
+}
+
+func TestTransferRefusesASessionFromTheRemovedCloudSandbox(t *testing.T) {
+	rec := domain.SessionRecord{Kind: domain.KindWorker, ProjectID: "web", Metadata: domain.SessionMetadata{Branch: "feat/x", WorkspacePath: "/m/web/web-1"}}
+	if err := transferable(rec, domain.ProjectRecord{}); err != nil {
+		t.Fatalf("ordinary session: %v", err)
+	}
+	rec.Metadata.WorkspacePath = "/m/.orchestrator-sandbox/web/web-1"
+	if err := transferable(rec, domain.ProjectRecord{}); !errors.Is(err, ErrTransferUnsupported) || !errors.Is(err, ports.ErrCloudSandboxRemoved) {
+		t.Fatalf("err = %v", err)
 	}
 }
 

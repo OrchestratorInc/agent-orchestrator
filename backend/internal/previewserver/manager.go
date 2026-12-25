@@ -26,6 +26,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 const (
@@ -233,6 +234,9 @@ func (m *Manager) Start(
 		}
 	}()
 
+	if ports.InRemovedCloudSandbox(workspacePath) {
+		return stoppedStatus(sessionID), Error{Code: "CLOUD_SANDBOX_REMOVED", Message: ports.ErrCloudSandboxRemoved.Error()}
+	}
 	cfg, err := loadConfiguration(workspacePath, configurationName)
 	if err != nil {
 		return stoppedStatus(sessionID), err

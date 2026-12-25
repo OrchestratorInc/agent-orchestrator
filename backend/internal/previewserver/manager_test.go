@@ -391,3 +391,9 @@ func assertPreviewErrorCode(t *testing.T, err error, code string) {
 		t.Fatalf("error = %#v, want %s", err, code)
 	}
 }
+
+func TestManagerRefusesARemovedCloudSandboxWorktree(t *testing.T) {
+	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	_, err := manager.Start(context.Background(), "session", filepath.Join(t.TempDir(), ".orchestrator-sandbox", "project", "session"), "", nil)
+	assertPreviewErrorCode(t, err, "CLOUD_SANDBOX_REMOVED")
+}

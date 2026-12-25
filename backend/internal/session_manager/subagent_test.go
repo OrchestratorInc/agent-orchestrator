@@ -231,6 +231,12 @@ func TestSubagentRefusedInPlanModeOrWithoutARunningParent(t *testing.T) {
 	if _, _, _, err := m.Spawn(context.Background(), awaited); err != nil {
 		t.Fatalf("terminal that waits for the result itself: err = %v", err)
 	}
+	sandboxed := parent
+	sandboxed.Metadata.WorkspacePath = "/m/.orchestrator-sandbox/p/" + string(parent.ID)
+	st.sessions[parent.ID] = sandboxed
+	if _, _, _, err := m.Spawn(context.Background(), subagentConfig(parent.ID)); !errors.Is(err, ports.ErrCloudSandboxRemoved) {
+		t.Fatalf("removed-sandbox parent: err = %v", err)
+	}
 	parent.IsTerminated = true
 	st.sessions[parent.ID] = parent
 	if _, _, _, err := m.Spawn(context.Background(), subagentConfig(parent.ID)); !errors.Is(err, ErrSubagentInvalid) {

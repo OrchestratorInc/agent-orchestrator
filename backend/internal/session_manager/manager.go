@@ -9363,6 +9363,9 @@ func (m *Manager) provisionSpawnWorkspace(ctx context.Context, project domain.Pr
 // made explicit: a recreated worktree of an existing session keeps the choice
 // that session started with.
 func (m *Manager) provisionWorkspaceWith(ctx context.Context, project domain.ProjectRecord, sessionID domain.SessionID, workspacePath string, choice attributionChoice, decided string) error {
+	if ports.InRemovedCloudSandbox(workspacePath) {
+		return nil
+	}
 	// Before post-create commands, so commits they make are credited too.
 	var coAuthor string
 	if choice == attributionDecided {
