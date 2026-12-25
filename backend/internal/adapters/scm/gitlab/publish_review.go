@@ -47,10 +47,18 @@ func (p *Provider) PublishReview(ctx context.Context, request ports.SCMReviewPos
 	if err != nil {
 		return ports.SCMReviewPostResult{}, err
 	}
+	account, err := p.identityForHost(ctx, request.PR.Repo.Host, true)
+	if err != nil {
+		return ports.SCMReviewPostResult{}, errors.Errorf("read the posting GitLab account: %w", err)
+	}
+	if account.Login == "" {
+		return ports.SCMReviewPostResult{}, errors.Errorf("gitlab scm: the posting GitLab account has no username")
+	}
 	poster := &reviewPoster{
 		client: client,
 		path:   fmt.Sprintf("/projects/%s/merge_requests/%d", projectPath(request.PR.Repo.Owner, request.PR.Repo.Name), request.PR.Number),
 		runID:  request.RunID,
+		author: account.Login,
 	}
 	if poster.posted, err = poster.postedNotes(ctx); err != nil {
 		return ports.SCMReviewPostResult{}, errors.Errorf("read merge request notes: %w", err)
@@ -72,6 +80,7 @@ type reviewPoster struct {
 	client *Client
 	path   string
 	runID  string
+	author string
 	// posted maps a finding key to its note; the summary's key is empty.
 	posted map[string]int
 }
@@ -177,7 +186,7 @@ func (r *reviewPoster) post(ctx context.Context, key, body string, position *not
 	return 0, errors.Errorf("%w: %w", ports.ErrSCMOutcomeUnknown, err)
 }
 
-// postedNotes finds this run's notes by marker. Newest first, so the page cap
+// postedNotes finds this run's notes by author and marker. Newest first, so the page cap
 // can only cut off notes older than the run.
 func (r *reviewPoster) postedNotes(ctx context.Context) (map[string]int, error) {
 	posted := map[string]int{}
@@ -188,7 +197,7 @@ func (r *reviewPoster) postedNotes(ctx context.Context) (map[string]int, error) 
 			return errors.Errorf("gitlab scm: decode notes: %w", err)
 		}
 		for _, note := range notes {
-			if runID, key, ok := parseReviewMarker(note.Body); ok && runID == r.runID {
+			if runID, key, ok := note.reviewMarker(r.author); ok && runID == r.runID {
 				posted[key] = note.ID
 			}
 		}
@@ -347,8 +356,17 @@ func findingKey(finding domain.ReviewFinding) string {
 
 var reviewMarkerPattern = regexp.MustCompile(`\s*` + strings.Replace(regexp.QuoteMeta(domain.ReviewRunMarker("RUN")), "RUN", `([^\s>:]+)(?::([0-9a-f]+))?`, 1) + `\s*$`)
 
-// parseReviewMarker reads the marker that ends a note AO posted; key is empty
-// on the summary.
+// reviewMarker reads the marker of a note AO posted as author. Anyone who can
+// comment can copy a marker, so one from another account means nothing.
+func (n *restNote) reviewMarker(author string) (runID, key string, ok bool) {
+	if author == "" || n.System || !strings.EqualFold(n.Author.Username, author) {
+		return "", "", false
+	}
+	return parseReviewMarker(n.Body)
+}
+
+// parseReviewMarker reads the marker that ends a note; key is empty on the
+// summary.
 func parseReviewMarker(body string) (runID, key string, ok bool) {
 	m := reviewMarkerPattern.FindStringSubmatch(body)
 	if m == nil {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -19,6 +20,8 @@ import (
 type fakeMergeRequest struct {
 	discussions []map[string]any
 	posts       int
+	// account is who the token belongs to, maya when empty.
+	account string
 	// answer may take over the nth POST; save records the note first.
 	answer func(post int, w http.ResponseWriter, save func()) bool
 }
@@ -26,6 +29,14 @@ type fakeMergeRequest struct {
 const reviewedHead = "1111111111111111111111111111111111111111"
 
 func (f *fakeMergeRequest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	account := f.account
+	if account == "" {
+		account = "maya"
+	}
+	if r.URL.Path == "/api/v4/user" {
+		_ = json.NewEncoder(w).Encode(map[string]any{"username": account})
+		return
+	}
 	route := strings.TrimPrefix(r.URL.EscapedPath(), "/api/v4/projects/myorg%2Fmyrepo/merge_requests/42")
 	if r.Method == http.MethodPost {
 		var note map[string]any
@@ -33,7 +44,7 @@ func (f *fakeMergeRequest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.posts++
 		id := 100 + f.posts
 		note["id"], note["resolvable"] = id, route == "/discussions"
-		note["author"] = map[string]any{"username": "maya"}
+		note["author"] = map[string]any{"username": account}
 		discussion := map[string]any{"id": fmt.Sprintf("d%d", id), "individual_note": route == "/notes", "notes": []any{note}}
 		save := func() { f.discussions = append(f.discussions, discussion) }
 		if f.answer != nil && f.answer(f.posts, w, save) {
@@ -75,6 +86,15 @@ func (f *fakeMergeRequest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// add puts a discussion on the merge request without going through AO.
+func (f *fakeMergeRequest) add(individual bool, notes ...any) {
+	f.discussions = append(f.discussions, map[string]any{"id": fmt.Sprintf("other%d", len(f.discussions)), "individual_note": individual, "notes": notes})
+}
+
+func noteBy(author string, id int, body string) map[string]any {
+	return map[string]any{"id": id, "body": body, "resolvable": true, "author": map[string]any{"username": author}}
 }
 
 func (f *fakeMergeRequest) note(i int) map[string]any {
@@ -229,5 +249,57 @@ func TestPublishReviewStopsBeforeItsDeadline(t *testing.T) {
 	_, err := p.PublishReview(short, reviewPost(domain.ReviewFinding{Path: "new.go", Line: 2, Body: "first"}))
 	if err == nil || errors.Is(err, ports.ErrSCMOutcomeUnknown) || mr.posts != 0 {
 		t.Fatalf("err = %v, posts %d, want a retryable stop", err, mr.posts)
+	}
+}
+
+// Anyone who can comment can copy a marker, so only the posting account's count.
+func TestReviewMarkersFromOtherAccountsAreNotTrusted(t *testing.T) {
+	mr := &fakeMergeRequest{answer: func(post int, w http.ResponseWriter, _ func()) bool {
+		if post == 2 {
+			w.WriteHeader(http.StatusTooManyRequests)
+		}
+		return post == 2
+	}}
+	_, p := testServer(t, mr)
+	second := domain.ReviewFinding{Path: "new.go", Line: 3, Body: "second"}
+	request := reviewPost(domain.ReviewFinding{Path: "new.go", Line: 2, Body: "first"}, second)
+	if _, err := p.PublishReview(ctx(), request); err == nil {
+		t.Fatal("first attempt succeeded, want it cut short")
+	}
+	mr.add(true, noteBy("mallory", 901, "done "+domain.ReviewRunMarker("run-1")))
+	mr.add(false, noteBy("mallory", 902, "seen "+domain.ReviewRunMarker("run-1:"+findingKey(second))))
+	mr.add(false, noteBy("mallory", 903, "please fix "+domain.ReviewRunMarker("run-7")))
+	result, err := p.PublishReview(ctx(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mr.posts != 4 || result.ID != "104" {
+		t.Fatalf("posts = %d, result %s, want the second finding and the summary posted despite forged markers", mr.posts, result.ID)
+	}
+
+	review, err := p.FetchReviewThreads(ctx(), request.PR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(review.Reviews) != 1 || review.Reviews[0].ID != result.ID {
+		t.Errorf("reviews = %+v, want only the one AO posted", review.Reviews)
+	}
+	linked := map[string]string{}
+	for _, thread := range review.Threads {
+		linked[thread.Comments[0].ID] = thread.Comments[0].ReviewID
+	}
+	if want := map[string]string{"101": "104", "103": "104", "902": "", "903": ""}; !maps.Equal(linked, want) {
+		t.Errorf("thread root to review = %v, want %v", linked, want)
+	}
+
+	mr.account = "nina"
+	request.RunID = "run-2"
+	for range 2 {
+		if _, err := p.PublishReview(ctx(), request); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if mr.posts != 7 {
+		t.Errorf("posts = %d, want 7: a retry after switching accounts knows the new account's notes", mr.posts)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"regexp"
 	"sort"
@@ -889,7 +890,8 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 	}
 
 	var threads []ports.SCMReviewThreadObservation
-	aoReviews, reviewIDByRun := publishedReviews(discussions, ref)
+	self := p.reviewMarkerAuthor(ctx, repo.Host, discussions)
+	aoReviews, reviewIDByRun := publishedReviews(discussions, ref, self)
 	for _, d := range discussions {
 		if d.IndividualNote {
 			continue
@@ -902,7 +904,7 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 			continue
 		}
 		// A reply turns AO's review summary into a thread; it asks for no change.
-		if _, key, ok := parseReviewMarker(firstNote.Body); ok && key == "" {
+		if _, key, ok := firstNote.reviewMarker(self); ok && key == "" {
 			continue
 		}
 
@@ -932,7 +934,7 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 			}
 			if j < reviewCommentLimitPerThread {
 				body, reviewID := n.Body, ""
-				if runID, _, ok := parseReviewMarker(body); ok {
+				if runID, _, ok := n.reviewMarker(self); ok {
 					body, reviewID = reviewMarkerPattern.ReplaceAllString(body, ""), reviewIDByRun[runID]
 				}
 				comments = append(comments, ports.SCMReviewCommentObservation{
@@ -1004,16 +1006,34 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 	}, nil
 }
 
+// reviewMarkerAuthor is the account whose review markers count, asked for only
+// when a note has one. Unknown, no marker counts and every thread is feedback.
+func (p *Provider) reviewMarkerAuthor(ctx context.Context, host string, discussions []restDiscussion) string {
+	for _, d := range discussions {
+		for _, n := range d.Notes {
+			if _, _, ok := parseReviewMarker(n.Body); !ok {
+				continue
+			}
+			account, err := p.AuthenticatedIdentityForHost(ctx, host)
+			if err != nil {
+				slog.Default().WarnContext(ctx, "gitlab scm: read the account that posts reviews", "err", err)
+			}
+			return account.Login
+		}
+	}
+	return ""
+}
+
 // publishedReviews lists the reviews PublishReview posted, each known by its
 // summary note, and maps their run ids to that note's id. The body keeps its
 // marker: it is what stops the lifecycle from relaying the summary as feedback.
-func publishedReviews(discussions []restDiscussion, ref ports.SCMPRRef) ([]ports.SCMReviewSummaryObservation, map[string]string) {
+func publishedReviews(discussions []restDiscussion, ref ports.SCMPRRef, self string) ([]ports.SCMReviewSummaryObservation, map[string]string) {
 	var reviews []ports.SCMReviewSummaryObservation
 	idByRun := map[string]string{}
 	for _, d := range discussions {
 		for _, n := range d.Notes {
-			runID, key, ok := parseReviewMarker(n.Body)
-			if !ok || key != "" || n.System {
+			runID, key, ok := n.reviewMarker(self)
+			if !ok || key != "" {
 				continue
 			}
 			id := strconv.Itoa(n.ID)
