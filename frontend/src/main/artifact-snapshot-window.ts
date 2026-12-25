@@ -16,6 +16,7 @@ import {
 	type ArtifactSnapshotJob,
 	artifactSnapshotDimensions,
 } from "../shared/artifact-snapshot";
+import { UNGUARDED_BLINK_FEATURES } from "./render-frame-network";
 import { SnapshotCancelledError, type SnapshotRenderer, SnapshotUnavailableError } from "./artifact-snapshots";
 
 /** The page reports one of these while it draws the preview. */
@@ -94,6 +95,7 @@ export function createArtifactSnapshotRenderer(deps: WindowDeps): { render: Snap
 				webPreferences: {
 					offscreen: true,
 					sandbox: true,
+					disableBlinkFeatures: UNGUARDED_BLINK_FEATURES,
 					contextIsolation: true,
 					nodeIntegration: false,
 					backgroundThrottling: false,

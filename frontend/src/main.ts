@@ -85,7 +85,7 @@ import { createResourceSampler } from "./main/resource-sampler";
 import type { LaunchSteps, LaunchTimingStart, ResourceSummary } from "./shared/performance-telemetry";
 import { readNativeAppIcon } from "./main/native-app-icon";
 import { blocksRenderFrameNavigation, cloudArtifactPrefix, createCloudArtifactFrameRegistry } from "./main/render-frame-guard";
-import { agentPageRequestAllowed, nearestAgentPage } from "./main/render-frame-network";
+import { agentPageRequestAllowed, isOtherPagesFramelessRequest, nearestAgentPage } from "./main/render-frame-network";
 import { isAgentPageUrl } from "./shared/agent-page-url";
 import {
 	decideRelocation,
@@ -1578,9 +1578,10 @@ async function createWindowInternal(): Promise<void> {
 	// Agent pages framed in the chat (renders, HTML artifacts) stay off this
 	// computer and its network, as the render check's window does: they may
 	// load public addresses and their own files. A request is judged by the
-	// nearest agent page around its frame; the app's own pass untouched. Pages
-	// cannot start workers (their CSP has worker-src 'none'), whose requests
-	// carry no frame.
+	// nearest agent page around its frame; the app's own pass untouched. A
+	// shared or service worker's requests carry no frame: only the app's own
+	// may go out, which also keeps a page it frames from registering one.
+	const appOrigin = rendererOriginOf(rendererUrl());
 	const blockedPageHosts = new Set<string>();
 	const guardAgentPageRequest = (details: Electron.OnBeforeRequestListenerDetails, callback: (response: Electron.CallbackResponse) => void): void => {
 		// Loading an agent page into a frame is always allowed: the page's own
@@ -1595,7 +1596,7 @@ async function createWindowInternal(): Promise<void> {
 		} catch {
 			// The frame went away mid-request; nothing of its page is left to load.
 		}
-		if (!pageUrl) return callback({});
+		if (!pageUrl) return callback({ cancel: !details.frame && isOtherPagesFramelessRequest(details.initiatorOrigin, appOrigin) });
 		void agentPageRequestAllowed(details.url, pageUrl).then(
 			(allowed) => {
 				if (!allowed) {
