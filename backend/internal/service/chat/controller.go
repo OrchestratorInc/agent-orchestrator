@@ -330,6 +330,8 @@ type Controller struct {
 	dispatchingTurnID string
 	// preparingTurnID holds a dispatched turn's snapshot work, before dispatchingTurnID.
 	preparingTurnID string
+	// activityMu orders dispatch's working report against provider idle.
+	activityMu sync.Mutex
 	// sendingTurnID is the last turn Send decided to dispatch rather than queue. Its
 	// row is written queued before dispatch moves it on, so a snapshot read in that
 	// gap would show an idle agent's message as waiting in the queue. It is kept after
@@ -2542,19 +2544,24 @@ func (c *Controller) dispatch(
 
 	// The file snapshot and artifact baseline can hold the provider start for
 	// seconds under load; the turn is already AO's work, so it reads as working.
+	c.activityMu.Lock()
 	c.mu.Lock()
 	c.preparingTurnID = turnID
 	c.mu.Unlock()
 	c.reportActivity(ctx, domain.ActivityActive, "chat.turn.dispatching", c.now())
+	c.activityMu.Unlock()
 	started := false
 	defer func() {
 		if started {
 			return
 		}
+		c.activityMu.Lock()
+		defer c.activityMu.Unlock()
 		c.mu.Lock()
-		stopped := c.state == ports.ChatControllerStopped
+		stillWorking := c.state == ports.ChatControllerStopped || c.pendingTurnID != "" || c.compactionPending ||
+			c.providerCycle || c.threadState.Status == domain.ThreadStatusActive
 		c.mu.Unlock()
-		if !stopped {
+		if !stillWorking {
 			c.reportActivity(context.WithoutCancel(ctx), domain.ActivityIdle, "chat.turn.dispatch_failed", c.now())
 		}
 	}()
@@ -5378,11 +5385,18 @@ func (c *Controller) reportProviderState(ctx context.Context, state *ports.ChatT
 	if state == nil {
 		return
 	}
+	idle := state.Status == domain.ThreadStatusIdle
+	if idle {
+		c.activityMu.Lock()
+	}
 	c.mu.Lock()
 	c.providerCycle = state.Status == domain.ThreadStatusActive
 	turnInFlight := c.pendingTurnID != "" || c.dispatchingTurnID != "" || c.preparingTurnID != "" || c.compactionPending
 	c.mu.Unlock()
 	if turnInFlight {
+		if idle {
+			c.activityMu.Unlock()
+		}
 		return
 	}
 	switch state.Status {
@@ -5391,15 +5405,11 @@ func (c *Controller) reportProviderState(ctx context.Context, state *ports.ChatT
 	case domain.ThreadStatusIdle:
 		// An open approval or question still waits on the user.
 		if pending, err := c.store.HasPendingConversationInteractions(ctx, c.conversation.ID); err != nil || pending {
-			return
-		}
-		c.mu.Lock()
-		turnInFlight = c.pendingTurnID != "" || c.dispatchingTurnID != "" || c.preparingTurnID != "" || c.compactionPending
-		c.mu.Unlock()
-		if turnInFlight {
+			c.activityMu.Unlock()
 			return
 		}
 		c.reportActivity(ctx, domain.ActivityIdle, "chat.provider.idle", now)
+		c.activityMu.Unlock()
 		if c.needsEndpointRefresh() {
 			c.tryTriggerEndpointRefresh()
 		}
