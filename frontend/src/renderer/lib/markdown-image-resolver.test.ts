@@ -8,7 +8,7 @@ import {
 } from "./markdown-image-resolver";
 
 describe("isWebMarkdownAssetSrc", () => {
-	it.each(["https://example.com/a.png", "HTTP://127.0.0.1:3001/api/v1/a", " https://example.com/a.png", "//example.com/a.png", "/\\example.com/a.png", "\\\\example.com\\a.png"])("names a web host: %s", (src) => {
+	it.each(["https://example.com/a.png", "HTTP://127.0.0.1:3001/api/v1/a", " https://example.com/a.png", "//example.com/a.png", "/\\example.com/a.png", "\\\\example.com\\a.png", "http:127.0.0.1:3001/a", "http:/example.com/a.png", "HTTP:localhost:3001/a", "https:example.com/a.png"])("names a web host: %s", (src) => {
 		expect(isWebMarkdownAssetSrc(src)).toBe(true);
 	});
 

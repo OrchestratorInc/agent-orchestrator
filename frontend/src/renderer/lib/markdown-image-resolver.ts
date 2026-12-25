@@ -18,16 +18,18 @@ export function isAbsoluteMarkdownAssetSrc(src: string): boolean {
 	return ABSOLUTE_SRC.test(src) || src.startsWith("/");
 }
 
-const WEB_BASE = "http://markdown-asset.invalid/";
+const WEB_HOST = "markdown-asset.invalid";
 
-/** True when showing `src` would contact a web host: `https:`, `http:`, or a `//host` path. */
+/** True when showing `src` would contact a web host: `https:` or `http:` with or without `//`, or a `//host` path. */
 export function isWebMarkdownAssetSrc(src: string): boolean {
-	try {
-		const url = new URL(src, WEB_BASE);
-		return (url.protocol === "http:" || url.protocol === "https:") && url.host !== new URL(WEB_BASE).host;
-	} catch {
-		return false;
-	}
+	return ["http:", "https:"].some((scheme) => {
+		try {
+			const url = new URL(src, `${scheme}//${WEB_HOST}/`);
+			return (url.protocol === "http:" || url.protocol === "https:") && url.host !== WEB_HOST;
+		} catch {
+			return false;
+		}
+	});
 }
 
 /**

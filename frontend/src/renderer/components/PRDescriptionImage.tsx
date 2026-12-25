@@ -53,7 +53,7 @@ export function PRDescriptionImage({ alt, src, pullRequest = true, inert = false
 		errorFallback: (
 			<>
 				<Image aria-hidden="true" className="size-icon-md text-passive" />
-				{pullRequest ? <p className="m-0 max-w-sm text-center text-xs text-muted-foreground">{t("pr.description.imageFailed")}</p> : null}
+				<p className="m-0 max-w-sm text-center text-xs text-muted-foreground">{t(pullRequest ? "pr.description.imageFailed" : "files.imagePreviewFailed")}</p>
 			</>
 		),
 	}] : []), [name, pullRequest, src, t]);
