@@ -11474,7 +11474,7 @@ export interface components {
             /** @enum {string} */
             fireMode: "on_event" | "at_time" | "unless_event_by";
             firedReportId?: string;
-            /** @description The orchestrator chat turn its last firing was delivered into, so that reply is the reminder the user asked for. */
+            /** @description The orchestrator chat turn its last firing was delivered into, so that reply can say what woke it. */
             firedTurnId?: string;
             id: string;
             instruction: string;

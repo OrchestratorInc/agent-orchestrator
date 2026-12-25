@@ -762,3 +762,30 @@ func (q *Queries) SetOrchestratorPRWatchSeen(ctx context.Context, arg SetOrchest
 	_, err := q.db.ExecContext(ctx, setOrchestratorPRWatchSeen, arg.PRSeen, arg.ID)
 	return err
 }
+
+const setReportWatchesFiredTurn = `-- name: SetReportWatchesFiredTurn :exec
+UPDATE orchestrator_follow_ups
+SET fired_turn_id = ?1
+WHERE kind = 'event_watch' AND fired_report_id IN (/*SLICE:report_ids*/?)
+`
+
+type SetReportWatchesFiredTurnParams struct {
+	FiredTurnID string
+	ReportIds   []string
+}
+
+func (q *Queries) SetReportWatchesFiredTurn(ctx context.Context, arg SetReportWatchesFiredTurnParams) error {
+	query := setReportWatchesFiredTurn
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.FiredTurnID)
+	if len(arg.ReportIds) > 0 {
+		for _, v := range arg.ReportIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:report_ids*/?", strings.Repeat(",?", len(arg.ReportIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:report_ids*/?", "NULL", 1)
+	}
+	_, err := q.db.ExecContext(ctx, query, queryParams...)
+	return err
+}

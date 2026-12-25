@@ -8332,6 +8332,7 @@
 	"followUps.aWorker": "воркером",
 	"followUps.you": "Вы",
 	"followUps.firedLabel": "Напоминание, о котором вы просили",
+	"followUps.watchFiredLabel": "Новость от наблюдения",
 	"followUps.undo": "Отменить",
 	"followUps.manage": "Управлять",
 	"followUps.hint.title": "Напоминания и наблюдения",

@@ -7770,6 +7770,7 @@
 	"followUps.aWorker": "a worker",
 	"followUps.you": "You",
 	"followUps.firedLabel": "Reminder you asked for",
+	"followUps.watchFiredLabel": "Update from a watch",
 	"followUps.undo": "Undo",
 	"followUps.manage": "Manage",
 	"followUps.hint.title": "Reminders and watches",

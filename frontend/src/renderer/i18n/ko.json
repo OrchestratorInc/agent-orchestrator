@@ -7790,6 +7790,7 @@
 	"followUps.aWorker": "워커",
 	"followUps.you": "나",
 	"followUps.firedLabel": "요청한 리마인더",
+	"followUps.watchFiredLabel": "지켜보기 업데이트",
 	"followUps.undo": "실행 취소",
 	"followUps.manage": "관리",
 	"followUps.hint.title": "리마인더와 지켜보기",

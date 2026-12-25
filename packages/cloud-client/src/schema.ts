@@ -7867,7 +7867,7 @@ export interface components {
             createdTurnId?: string;
             /**
              * Format: uuid
-             * @description The orchestrator chat turn its last firing woke, so that reply is the reminder the user asked for.
+             * @description The orchestrator chat turn its last firing woke, so that reply can say what woke it.
              */
             firedTurnId?: string;
         };

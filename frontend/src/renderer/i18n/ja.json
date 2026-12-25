@@ -7790,6 +7790,7 @@
 	"followUps.aWorker": "ワーカー",
 	"followUps.you": "あなた",
 	"followUps.firedLabel": "依頼されたリマインダー",
+	"followUps.watchFiredLabel": "見守りからの更新",
 	"followUps.undo": "元に戻す",
 	"followUps.manage": "管理",
 	"followUps.hint.title": "リマインダーと見守り",

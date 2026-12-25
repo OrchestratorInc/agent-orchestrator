@@ -7772,6 +7772,7 @@
 	"followUps.aWorker": "一个 worker",
 	"followUps.you": "你",
 	"followUps.firedLabel": "你要的提醒",
+	"followUps.watchFiredLabel": "来自关注的更新",
 	"followUps.undo": "撤销",
 	"followUps.manage": "管理",
 	"followUps.hint.title": "提醒和关注",

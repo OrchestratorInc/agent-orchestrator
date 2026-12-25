@@ -8065,6 +8065,7 @@
 	"followUps.aWorker": "um worker",
 	"followUps.you": "Você",
 	"followUps.firedLabel": "Lembrete que você pediu",
+	"followUps.watchFiredLabel": "Atualização de um acompanhamento",
 	"followUps.undo": "Desfazer",
 	"followUps.manage": "Gerenciar",
 	"followUps.hint.title": "Lembretes e acompanhamentos",

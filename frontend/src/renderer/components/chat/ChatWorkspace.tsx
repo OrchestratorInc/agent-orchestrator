@@ -207,7 +207,7 @@ import {
 	TimeStampedMessages,
 	useTimeStamps,
 } from "./ChatTimelineItems";
-import { ReminderAskedForLabel, TurnFollowUpLines, useTurnFollowUps } from "../bots/OrchestratorFollowUpLine";
+import { FollowUpFiredLabel, TurnFollowUpLines, useTurnFollowUps } from "../bots/OrchestratorFollowUpLine";
 import { BotMessageAction, BotReactions, botReactionOf, botTranscript, reactionKey, readRemovedReactions, type BotReaction, REACTION_PREFIX, REPLY_PREFIX, type BotMessageTarget } from "./BotMessageActions";
 import { useFirstNewMessageId } from "./chatReadThrough";
 import { drawnAsMessage, TimelineStartTime, timeStampedMessageIds } from "./chatTimeStamps";
@@ -8682,7 +8682,7 @@ const TurnGroup = memo(function TurnGroup({
 	if (spawnTree && !finalReply) body.push(spawnTree);
 	body.push(...renderWorkerRuns(botRuns));
 	const endsTurn = Boolean(outcome) && !group.earlierSegment;
-	if (endsTurn && turnFollowUps.fired) body.push(<ReminderAskedForLabel key="turn-reminder-fired" />);
+	if (endsTurn) for (const kind of turnFollowUps.fired) body.push(<FollowUpFiredLabel key={`turn-${kind}-fired`} kind={kind} />);
 	if (endsTurn && turnFollowUps.set.length > 0) body.push(<TurnFollowUpLines key="turn-follow-ups" followUps={turnFollowUps.set} hinted={turnFollowUps.hinted} />);
 	if (cardsLeft.length > 0) body.push(spawnCards(cardsLeft));
 	const commandRuns = !bubbleReplies ? [] : group.items.flatMap((item) => {

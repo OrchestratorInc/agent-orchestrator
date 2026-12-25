@@ -7790,6 +7790,7 @@
 	"followUps.aWorker": "einen Worker",
 	"followUps.you": "Du",
 	"followUps.firedLabel": "Erinnerung, um die du gebeten hast",
+	"followUps.watchFiredLabel": "Neuigkeit aus einer Beobachtung",
 	"followUps.undo": "Rückgängig",
 	"followUps.manage": "Verwalten",
 	"followUps.hint.title": "Erinnerungen und Beobachtungen",

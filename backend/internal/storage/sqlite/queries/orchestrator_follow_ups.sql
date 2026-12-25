@@ -110,3 +110,8 @@ WHERE id = sqlc.arg(id) AND status = 'open' AND target_kind = 'pr' AND due_at IS
 UPDATE orchestrator_follow_ups
 SET fired_turn_id = sqlc.arg(fired_turn_id)
 WHERE id = sqlc.arg(id);
+
+-- name: SetReportWatchesFiredTurn :exec
+UPDATE orchestrator_follow_ups
+SET fired_turn_id = sqlc.arg(fired_turn_id)
+WHERE kind = 'event_watch' AND fired_report_id IN (sqlc.slice(report_ids));

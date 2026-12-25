@@ -8065,6 +8065,7 @@
 	"followUps.aWorker": "un worker",
 	"followUps.you": "Tú",
 	"followUps.firedLabel": "Recordatorio que pediste",
+	"followUps.watchFiredLabel": "Novedad de una vigilancia",
 	"followUps.undo": "Deshacer",
 	"followUps.manage": "Gestionar",
 	"followUps.hint.title": "Recordatorios y vigilancias",

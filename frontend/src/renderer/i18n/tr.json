@@ -7770,6 +7770,7 @@
 	"followUps.aWorker": "bir worker",
 	"followUps.you": "Sen",
 	"followUps.firedLabel": "İstediğin hatırlatıcı",
+	"followUps.watchFiredLabel": "Bir izlemeden güncelleme",
 	"followUps.undo": "Geri al",
 	"followUps.manage": "Yönet",
 	"followUps.hint.title": "Hatırlatıcılar ve izlemeler",

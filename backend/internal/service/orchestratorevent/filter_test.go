@@ -509,6 +509,17 @@ func TestFollowUpRemembersTheTurnsThatSetAndFiredIt(t *testing.T) {
 	if err != nil || len(listed) != 1 || listed[0].Status != domain.FollowUpFired || listed[0].FiredTurnID != "turn-"+strconv.Itoa(len(f.delivery.sent)) {
 		t.Fatalf("listed = %+v, %v; want it fired into the delivered turn", listed, err)
 	}
+	worker := f.session(domain.KindWorker)
+	watch, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: orchestrator, WorkerID: worker, State: "done", Timeout: time.Hour, Instruction: "review it"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.report(worker, domain.ReportDone, "merged")
+	f.runDue()
+	turn := "turn-" + strconv.Itoa(len(f.delivery.sent))
+	if listed, err = svc.ListProject(f.ctx, "proj"); err != nil || len(listed) != 2 || listed[1].ID != watch.ID || listed[1].FiredTurnID != turn || turn == listed[0].FiredTurnID {
+		t.Fatalf("listed = %+v, %v; want the watch fired into its report's turn %s", listed, err, turn)
+	}
 	f.now = f.now.Add(FiredFollowUpShown + time.Hour)
 	if listed, err := svc.ListProject(f.ctx, "proj"); err != nil || len(listed) != 0 {
 		t.Fatalf("listed long after = %+v, %v", listed, err)

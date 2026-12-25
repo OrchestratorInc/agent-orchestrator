@@ -87,28 +87,32 @@ export function TurnFollowUpsProvider({ ops, workerName, onManage, children }: {
 	return <TurnFollowUps.Provider value={value}>{children}</TurnFollowUps.Provider>;
 }
 
-/** The turn's open reminders and watches, and whether a reminder fired into it. */
-export function useTurnFollowUps(turnId: string | undefined): { set: OrchestratorFollowUp[]; fired: boolean; hinted: boolean } {
+export type FiredKind = "reminder" | "watch";
+
+/** The turn's open reminders and watches, and which kinds fired into it. */
+export function useTurnFollowUps(turnId: string | undefined): { set: OrchestratorFollowUp[]; fired: FiredKind[]; hinted: boolean } {
 	const value = useContext(TurnFollowUps);
 	return useMemo(() => {
-		if (!value || !turnId) return { set: [], fired: false, hinted: false };
+		if (!value || !turnId) return { set: [], fired: [], hinted: false };
 		const open = value.followUps.filter((f) => f.status === "open" && f.createdTurnId);
 		const set = open.filter((f) => f.createdTurnId === turnId);
+		const woke = value.followUps.filter((f) => f.firedTurnId === turnId);
 		return {
 			set,
-			fired: value.followUps.some((f) => f.firedTurnId === turnId),
+			fired: [...(woke.some(isReminder) ? ["reminder" as const] : []), ...(woke.some((f) => !isReminder(f)) ? ["watch" as const] : [])],
 			hinted: set.length > 0 && open.at(-1)?.createdTurnId === turnId,
 		};
 	}, [turnId, value]);
 }
 
-/** The muted label on a reply a reminder woke the orchestrator for. */
-export function ReminderAskedForLabel() {
+/** The muted label on a reply a reminder or a watch woke the orchestrator for. */
+export function FollowUpFiredLabel({ kind }: { kind: FiredKind }) {
 	const { t } = useTranslation();
+	const Icon = kind === "reminder" ? Clock : Eye;
 	return (
-		<div className="flex items-center gap-1.5 text-caption text-muted-foreground" data-follow-up-fired="">
-			<Clock className="size-icon-xs" aria-hidden="true" />
-			<span>{t("followUps.firedLabel")}</span>
+		<div className="flex items-center gap-1.5 text-caption text-muted-foreground" data-follow-up-fired={kind}>
+			<Icon className="size-icon-xs" aria-hidden="true" />
+			<span>{t(kind === "reminder" ? "followUps.firedLabel" : "followUps.watchFiredLabel")}</span>
 		</div>
 	);
 }
