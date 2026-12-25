@@ -134,9 +134,8 @@ The CLI's hand-mirrored DTOs are a deliberate manual boundary and are not genera
 ## PR hygiene
 
 - Follow `.agents/skills/pr-description/SKILL.md` for every PR description: verified change counts first, then the impact, then before-and-after evidence, with screenshots or recordings for UI changes.
-- Open every PR as a draft (`gh pr create --draft`). Mark it ready (`gh pr ready`) once the local CI jobs below pass, you have reviewed the full diff yourself, and the description is complete.
-- After marking it ready, wait for CI and the AI reviews to finish, then push all the fixes together: each push to a ready PR can restart both. Return the PR to draft for major rework.
-- Before marking a PR ready, run the CI jobs for the areas you touched locally, with the workflow's commands, pinned runtimes and complete suites, not only focused tests. Fix failures and rerun the affected suites, then check the remote results once it is ready. If a job cannot run locally (another OS, Docker, credentials), say exactly which one in the PR, mark it ready when everything else is done, and verify that job in CI; never label it locally passed. Never run publishing or a production deployment as a validation step.
+- Open PRs as drafts while you are still working on them. CI and AI review feedback on unfinished work mostly tells you things you already know, which clutters your context and spends shared runner time and review budget. Moving a PR to ready is your own call, with no need to ask: do it once you are satisfied the work is complete and outside feedback would tell you something new. If that feedback leads to major rework, the PR can go back to draft.
+- Before handing over a PR, run the CI jobs for the areas you touched locally, with the workflow's commands, pinned runtimes and complete suites, not only focused tests. Fix failures and rerun the affected suites, then check the remote results too. If a job cannot run locally (another OS, Docker, credentials), say exactly which one and verify it in CI; never label it locally passed. Never run publishing or a production deployment as a validation step.
 - Branch from `main` unless explicitly continuing an existing PR.
 - Keep one issue per PR. If asked for separate work, create a separate branch and PR.
 - Use conventional commit messages (`feat:`, `fix:`, `docs:`, `test:`, `chore:`).
