@@ -1596,6 +1596,25 @@ describe("ChatMarkdown images", () => {
 			expect(opened).not.toHaveAttribute("crossorigin");
 			expect(opened).toHaveAttribute("referrerpolicy", "no-referrer");
 		});
+
+		it(`opens an image only at the address that was clicked (streaming: ${streaming})`, async () => {
+			const user = userEvent.setup();
+			const reply = (text: string) => (
+				<ChatImageSourceProvider sessionId="session-1">
+					<ChatMarkdown streaming={streaming} text={text} />
+				</ChatImageSourceProvider>
+			);
+			const { container, rerender } = render(reply("![diagram](//example.com/d.png)"));
+			const placeholder = await screen.findByRole("button", { name: "Open image: diagram" });
+			expect(placeholder).toHaveAttribute("title", "https://example.com/d.png");
+			await user.click(placeholder);
+			expect((await screen.findByRole("dialog", { name: "diagram" })).querySelector("img")).toHaveAttribute("src", "https://example.com/d.png");
+
+			rerender(reply("![diagram](//other.example/d.png)"));
+			await waitFor(() => expect(screen.getByRole("button", { name: "Open image: diagram" })).toHaveAttribute("title", "https://other.example/d.png"));
+			expect(screen.queryByRole("dialog")).toBeNull();
+			expect(container.ownerDocument.querySelector("img")).toBeNull();
+		});
 	}
 });
 

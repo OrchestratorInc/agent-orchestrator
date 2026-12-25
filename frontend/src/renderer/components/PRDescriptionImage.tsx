@@ -16,6 +16,12 @@ export function isWebImageUrl(src: string | undefined): src is string {
 	}
 }
 
+/** The address a web image names, reading a `//host` form as https; undefined for anything else. */
+function webImageAddress(src: string | undefined): string | undefined {
+	const address = src?.trim().replace(/^[/\\]{2}/, "https://");
+	return isWebImageUrl(address) ? address : undefined;
+}
+
 /** The hast node react-markdown hands a link renderer, as far as this check reads it. */
 type LinkNode = { children?: Array<{ type: string; tagName?: string; value?: string }> } | undefined;
 
@@ -41,13 +47,14 @@ export function linksOnlyImages(node: LinkNode): boolean {
  */
 export function PRDescriptionImage({ alt, src, pullRequest = true, inert = false }: { alt?: string; src?: string; pullRequest?: boolean; inert?: boolean }) {
 	const { t } = useTranslation();
-	const [open, setOpen] = useState(false);
+	const address = webImageAddress(src);
+	const [opened, setOpened] = useState<string>();
 	const name = alt?.trim() || t("pr.description.image");
-	const items = useMemo<MediaViewerItem[]>(() => (src && isWebImageUrl(src) ? [{
+	const items = useMemo<MediaViewerItem[]>(() => (address ? [{
 		kind: "image",
-		src,
+		src: address,
 		name,
-		openOriginalUrl: src,
+		openOriginalUrl: address,
 		crossOrigin: undefined,
 		referrerPolicy: "no-referrer",
 		errorFallback: (
@@ -56,9 +63,9 @@ export function PRDescriptionImage({ alt, src, pullRequest = true, inert = false
 				<p className="m-0 max-w-sm text-center text-xs text-muted-foreground">{t(pullRequest ? "pr.description.imageFailed" : "files.imagePreviewFailed")}</p>
 			</>
 		),
-	}] : []), [name, pullRequest, src, t]);
+	}] : []), [address, name, pullRequest, t]);
 
-	if (inert || !isWebImageUrl(src)) {
+	if (inert || !address) {
 		return (
 			<span className="inline-flex max-w-full items-center gap-1 align-middle text-passive">
 				<Image aria-hidden="true" className="size-icon-xs shrink-0" />
@@ -76,18 +83,19 @@ export function PRDescriptionImage({ alt, src, pullRequest = true, inert = false
 					"transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
 				)}
 				data-testid="pr-description-image"
-				onClick={() => setOpen(true)}
+				onClick={() => setOpened(address)}
+				title={address}
 				type="button"
 			>
 				<Image aria-hidden="true" className="size-icon-xs shrink-0" />
 				<span className="truncate">{name}</span>
 			</Pressable>
-			{open ? (
+			{opened === address ? (
 				<MediaViewer
 					ariaDescription={pullRequest ? t("pr.description.imageFromDescription") : undefined}
 					index={0}
 					items={items}
-					onOpenChange={setOpen}
+					onOpenChange={(open) => setOpened(open ? address : undefined)}
 				/>
 			) : null}
 		</>
