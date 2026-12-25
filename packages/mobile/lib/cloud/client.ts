@@ -691,17 +691,17 @@ export function createCloudClient(options: CloudClientOptions) {
 		// ---- Personal coding-agent credentials
 		listProviderConnections: () =>
 			json<{ providerConnections: CloudProviderConnection[] }>("GET", "/me/providers"),
-		putProviderConnection: async (agent: string, credentialType: string, secret: string, account?: ClaudeLoginAccount) => {
+		putProviderConnection: async (agent: string, credentialType: string, secret: string, account?: ClaudeLoginAccount, signal?: AbortSignal) => {
 			// Both attempts save as the account that started, even if another signs in between them.
 			const token = await bearer();
 			const put = (body: object) =>
-				json<{ providerConnection: CloudProviderConnection }>("PUT", `/me/providers/${seg(agent)}`, { body, token, timeoutMs: 30_000 });
+				json<{ providerConnection: CloudProviderConnection }>("PUT", `/me/providers/${seg(agent)}`, { body, token, signal, timeoutMs: 30_000 });
 			if (!account) return put({ credentialType, secret });
 			try {
 				return await put({ credentialType, secret, account });
 			} catch (error) {
 				// A control plane older than the account field refuses the whole body.
-				if (error instanceof CloudError && error.status === 400) return put({ credentialType, secret });
+				if (error instanceof CloudError && error.status === 400 && !signal?.aborted) return put({ credentialType, secret });
 				throw error;
 			}
 		},

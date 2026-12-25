@@ -137,6 +137,7 @@ export default function CloudAgentScreen() {
 	const [retrying, setRetrying] = useState(false);
 	const codexAbort = useRef<AbortController | null>(null);
 	const browserCancel = useRef<(() => void) | null>(null);
+	const saveAbort = useRef<AbortController | null>(null);
 	const submitRef = useRef<() => void>(() => {});
 	// Each sign-in is an attempt; cancelling, going back to the choices and
 	// leaving the page end it. Every step after a wait checks it is still the
@@ -163,6 +164,7 @@ export default function CloudAgentScreen() {
 		if (signedInAs.current === accountId) return;
 		signedInAs.current = accountId;
 		attempt.current++;
+		saveAbort.current?.abort();
 		codexAbort.current?.abort();
 		browserCancel.current?.();
 		setBusy(false);
@@ -238,7 +240,9 @@ export default function CloudAgentScreen() {
 	const provider = signInPage.account;
 
 	const save = async (credentialType: string, value: string, account?: ClaudeLoginAccount) => {
-		const { providerConnection } = await client.putProviderConnection(agent, credentialType, value, account);
+		const controller = new AbortController();
+		saveAbort.current = controller;
+		const { providerConnection } = await client.putProviderConnection(agent, credentialType, value, account, controller.signal);
 		await refreshConnections();
 		if (providerConnection.validationState === "invalid") throw new Error(`${label} didn't accept that credential.`);
 		haptics.success();
