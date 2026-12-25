@@ -655,6 +655,45 @@ describe("Cloud project settings", () => {
 			}
 		});
 
+		const showSection = (view: ReturnType<typeof mount>, section: "general" | "agents") => view.rerender(<QueryClientProvider client={queryClient}><TooltipProvider><ProjectSettingsForm projectId="project" cloudOrgId="org" section={section} onSaveState={vi.fn()} /></TooltipProvider></QueryClientProvider>);
+
+		it("stays on and locked until off is confirmed, also when the page is left and opened again", async () => {
+			project.config = { ...project.config, allowPullRequestApproval: true };
+			serve("admin", ["project.pullRequestApproval"]);
+			const save = mocks.patch.getMockImplementation()!;
+			let answer: (() => void) | undefined;
+			mocks.patch.mockImplementationOnce((org: string, id: string, patch: CloudCpProjectSettingsRequest) => new Promise((resolve) => { answer = () => resolve(save(org, id, patch)); }));
+			const view = mount("general");
+			await waitFor(() => expect(screen.getByRole("switch", { name: label })).toBeEnabled());
+			await userEvent.click(screen.getByRole("switch", { name: label }));
+			await waitFor(() => expect(answer).toBeDefined());
+			showSection(view, "agents");
+			await waitFor(() => expect(screen.queryByRole("switch", { name: label })).not.toBeInTheDocument());
+			showSection(view, "general");
+			const toggle = await screen.findByRole("switch", { name: label });
+			await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+			expect(toggle).toBeChecked();
+			expect(toggle).toBeDisabled();
+			await act(async () => answer?.());
+			await waitFor(() => expect(toggle).toBeEnabled());
+			expect(toggle).not.toBeChecked();
+		});
+
+		it("shows on when its own read fails but the project says on", async () => {
+			serve("admin", ["project.pullRequestApproval"]);
+			const view = mount("general");
+			await waitFor(() => expect(screen.getByRole("switch", { name: label })).toBeEnabled());
+			expect(screen.getByRole("switch", { name: label })).not.toBeChecked();
+			showSection(view, "agents");
+			await waitFor(() => expect(screen.queryByRole("switch", { name: label })).not.toBeInTheDocument());
+			project = { ...project, config: { ...project.config, allowPullRequestApproval: true } };
+			await act(() => queryClient.refetchQueries({ queryKey: ["cloud-project-settings"] }));
+			mocks.get.mockRejectedValue(new CloudCpError("offline", { status: 0, code: "network" }));
+			showSection(view, "general");
+			await waitFor(() => expect(screen.getByRole("switch", { name: label })).toBeEnabled());
+			expect(screen.getByRole("switch", { name: label })).toBeChecked();
+		});
+
 		it("is not put back by a late answer to another save", async () => {
 			serve("admin", ["project.pullRequestApproval"]);
 			mocks.orgCoderConfig = { baseUrl: "https://coder.test", templateId: "tpl-1" };

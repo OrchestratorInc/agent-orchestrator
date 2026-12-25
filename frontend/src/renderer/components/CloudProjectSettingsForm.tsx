@@ -1,4 +1,4 @@
-import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ProjectSettingsRow, ProjectSettingsSection as SettingsGroup, ProjectSettingsValueRow } from "@aoagents/product-ui";
 import { TriangleAlert } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
@@ -191,7 +191,10 @@ function PullRequestApprovalSwitch({ project, locked }: { project: CloudCpProjec
 		retry: false,
 	};
 	const allowed = useQuery({ ...approvals, initialData: project.config?.allowPullRequestApproval ?? false });
+	const mutationKey = ["cloud-project-approvals-save", baseUrl, project.orgId, project.id];
+	const saving = useMutationState({ filters: { mutationKey, status: "pending" }, select: (mutation) => mutation.state.variables === true });
 	const save = useMutation({
+		mutationKey,
 		mutationFn: (allowPullRequestApproval: boolean) => client.updateProjectSettings(project.orgId, project.id, { config: { allowPullRequestApproval } }),
 		onSuccess: async (response) => {
 			await queryClient.cancelQueries({ queryKey: approvals.queryKey });
@@ -212,8 +215,8 @@ function PullRequestApprovalSwitch({ project, locked }: { project: CloudCpProjec
 	});
 	const label = t("settings.project.pullRequestApproval");
 	return <SettingsRow label={label} description={t("settings.project.pullRequestApprovalDescription")}>
-		<Switch id="project-pull-request-approval" aria-label={label} disabled={locked || save.isPending || allowed.isFetching}
-			checked={save.isPending ? save.variables : allowed.data}
+		<Switch id="project-pull-request-approval" aria-label={label} disabled={locked || saving.length > 0 || allowed.isFetching}
+			checked={saving.includes(true) || allowed.data || (allowed.isError && project.config?.allowPullRequestApproval === true)}
 			onCheckedChange={(checked) => save.mutate(checked)} />
 	</SettingsRow>;
 }
