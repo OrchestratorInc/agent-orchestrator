@@ -54,19 +54,6 @@ func init() {
 			s.writeAll(ops)
 		}
 	}
-	// fixer writes its operands (the current folder when it names none) only with one of flags.
-	fixer := func(flags ...string) func(*scan, []value) {
-		return func(s *scan, args []value) {
-			if !long(args, flags...) {
-				return
-			}
-			ops := operands(args)
-			if len(ops) == 0 {
-				ops = []value{here}
-			}
-			s.writeAll(ops)
-		}
-	}
 	output := func(flags ...string) func(*scan, []value) {
 		return func(s *scan, args []value) { s.outputFlags(args, flags...) }
 	}
@@ -80,9 +67,7 @@ func init() {
 		"mkdir": mkdirWrites, "touch": every("-t", "-d", "-r"), "tee": every(), "sponge": every(),
 		"truncate": every("-s", "--size", "-r"), "mv": mvWrites,
 		"chmod": recursive(1, "R"), "chown": recursive(1, "R"), "chgrp": recursive(1, "R"),
-		"cp": into(true), "ln": into(false), "install": into(false), "rsync": into(false), "scp": into(true), "ditto": into(false),
-		"gofmt": fixer("-w"), "goimports": fixer("-w"), "gofumpt": fixer("-w"), "prettier": fixer("-w", "--write"),
-		"eslint": fixer("--fix"), "ruff": fixer("--fix"), "biome": fixer("--write", "--fix"),
+		"cp": into(true), "ln": into(false), "install": into(false), "rsync": rsyncWrites(into(false)), "scp": into(true), "ditto": into(false),
 		"sort": output("-o", "--output"), "tree": output("-o"), "base64": output("-o", "--output"),
 		"gzip": compress, "gunzip": compress, "bzip2": compress, "xz": compress,
 		"sed": sedWrites, "perl": perlWrites, "find": findWrites, "dd": ddWrites, "patch": patchWrites,
@@ -121,6 +106,15 @@ func mvWrites(s *scan, args []value) {
 	s.write(target)
 }
 
+func rsyncWrites(writes func(*scan, []value)) func(*scan, []value) {
+	options := grammar{short: "BMTef", long: []string{"--exclude", "--exclude-from", "--filter", "--include", "--include-from", "--rsh"}}
+	return func(s *scan, args []value) {
+		if !slices.ContainsFunc(options.all(args), func(o option) bool { return o.name == "-n" || o.name == "--dry-run" }) {
+			writes(s, args)
+		}
+	}
+}
+
 // remotePath reports an rsync or scp target on another machine.
 func remotePath(path string) bool {
 	host, _, ok := strings.Cut(path, ":")
@@ -156,7 +150,8 @@ func perlWrites(s *scan, args []value) {
 	}
 }
 
-func findWrites(s *scan, args []value) {
+// findRoots are the folders find searches.
+func findRoots(args []value) []value {
 	roots := []value{}
 	for _, a := range args {
 		if strings.HasPrefix(a.text, "-") || a.text == "(" || a.text == "!" {
@@ -167,23 +162,37 @@ func findWrites(s *scan, args []value) {
 	if len(roots) == 0 {
 		roots = append(roots, here)
 	}
-	depth := everything
+	return roots
+}
+
+func findDepth(args []value) int {
 	if levels, ok := flagValue(args, "-maxdepth"); ok {
 		if n, err := strconv.Atoi(levels.text); err == nil && levels.known {
-			depth = n
+			return n
 		}
 	}
+	return everything
+}
+
+// findReach is how deep the paths find passes on may be repos. Only the tests in
+// before, those ahead of its action, decide what it passes on.
+func findReach(args, before []value) (reach int, filesOnly bool) {
+	kind, _ := flagValue(before, "-type")
+	filesOnly = kind.text == "f" && !long(before, "-o", "-or", "-not", "!", ",")
+	reach = findDepth(args)
+	if !filesOnly {
+		reach++ // a folder found at the last level may be a repo
+	}
+	return reach, filesOnly
+}
+
+func findWrites(s *scan, args []value) {
+	roots := findRoots(args)
 	for i, a := range args {
-		// Only the tests before an action decide what it is given.
-		kind, _ := flagValue(args[:i], "-type")
-		filesOnly := kind.text == "f" && !long(args[:i], "-o", "-or", "-not", "!", ",")
-		reach := depth
-		if !filesOnly {
-			reach++ // a folder found at the last level may be a repo
-		}
+		reach, filesOnly := findReach(args, args[:i])
 		switch a.text {
 		case "-delete":
-			s.tree(roots, depth, false)
+			s.tree(roots, findDepth(args), false)
 		case "-fprint", "-fprint0", "-fprintf", "-fls":
 			if i+1 < len(args) {
 				s.write(args[i+1])

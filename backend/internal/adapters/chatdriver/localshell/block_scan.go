@@ -102,8 +102,12 @@ type scan struct {
 	loops  []*state                // what break and continue leave, for each loop being read
 	steps  *int                    // shared with subshells
 	reason string
+	whole  string          // the command as given
+	feeds  string          // the command whose output it reads
+	wrote  map[string]bool // files the command writes, shared with subshells
 	depth  int
 	input  string // what the command reads, as far as known
+	listed []item // the temp files the command reads the names of
 
 	traps   []string // commands this shell runs on a signal or at its end
 	visited state    // its folders and functions since the first trap
@@ -124,7 +128,7 @@ type frame struct {
 
 func newScan(policy Policy, dir string) *scan {
 	s := &scan{
-		policy: policy, called: map[*syntax.Stmt]bool{}, frames: map[*syntax.Stmt]*frame{}, steps: new(int),
+		policy: policy, called: map[*syntax.Stmt]bool{}, frames: map[*syntax.Stmt]*frame{}, steps: new(int), wrote: map[string]bool{},
 		visited: state{dead: true}, exits: state{dead: true},
 		at: state{dirs: []string{dir}, vars: map[string]string{"TMPDIR": os.TempDir()}, made: map[string]string{}, funcs: map[string][]*syntax.Stmt{}},
 	}
@@ -213,6 +217,10 @@ func (s *scan) render(word *syntax.Word) string {
 	for _, part := range word.Parts {
 		if quoted, ok := part.(*syntax.DblQuoted); ok {
 			for _, inner := range quoted.Parts {
+				if lit, ok := inner.(*syntax.Lit); ok {
+					b.WriteString(quotedEscapes.Replace(lit.Value))
+					continue
+				}
 				add(inner)
 			}
 			continue
@@ -304,7 +312,7 @@ func (s *scan) stmt(n *syntax.Stmt) (failed state, sure bool) {
 // redirected reads a statement. The shell opens its files before it runs it.
 func (s *scan) redirected(n *syntax.Stmt) (failed state, sure bool) {
 	before, opens := s.at.clone(), true
-	defer func(input string) { s.input = input }(s.input)
+	defer func(input string, listed []item) { s.input, s.listed = input, listed }(s.input, s.listed)
 	for _, r := range n.Redirs {
 		s.substitutions(r)
 		s.redirect(r)
@@ -386,16 +394,18 @@ func (s *scan) command(cmd syntax.Command) (failed state, sure bool) {
 		s.loop(func() {
 			failed, _ := s.list(n.Cond)
 			after := s.at
-			s.settle(s.list(n.Do))
+			s.each(s.reading(n.Cond), s.listed, n.Do)
 			s.at = join(join(s.at, failed), after)
 		})
 	case *syntax.ForClause:
 		s.substitutions(n.Loop)
 		s.loop(func() {
+			name := ""
+			var items []item
 			if iter, ok := n.Loop.(*syntax.WordIter); ok {
-				delete(s.at.vars, iter.Name.Value)
+				name, items = iter.Name.Value, s.items(iter.Items)
 			}
-			s.settle(s.list(n.Do))
+			s.each(name, items, n.Do)
 		})
 	case *syntax.CaseClause:
 		s.caseClause(n)
@@ -498,12 +508,20 @@ func (s *scan) binary(n *syntax.BinaryCmd) (failed state, sure bool) {
 	// A pipe: zsh runs its last command in the shell itself, bash does not.
 	before := s.at.clone()
 	s.child(func(c *scan) { c.stmt(n.X) })
-	input := s.input
-	s.input = s.piped(n.X)
+	input, listed, feeds := s.input, s.listed, s.feeds
+	s.input, s.listed, s.feeds = s.piped(n.X), s.lists(n.X), printed(n.X)
 	s.settle(s.stmt(n.Y))
-	s.input = input
+	s.input, s.listed, s.feeds = input, listed, feeds
 	s.at = join(before, s.at)
 	return s.at.clone(), false
+}
+
+func printed(stmt *syntax.Stmt) string {
+	var b strings.Builder
+	if err := syntax.NewPrinter().Print(&b, stmt); err != nil {
+		return ""
+	}
+	return b.String()
 }
 
 func (s *scan) ifClause(n *syntax.IfClause) {
