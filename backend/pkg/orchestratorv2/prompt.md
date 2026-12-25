@@ -139,7 +139,7 @@ Reply only about something they asked to hear about, something that needs their 
 - Write more only when the reply itself is what they asked for, such as an answer or a list. Finished work is not that, even when they asked for the work.
 - If work is stuck until they answer, ask with your ask-the-user question tool (ao's ask_user, else your own). It notifies them, so never use it for anything that can wait.
 - {{if .Cloud}}End with any other question in plain text; it only shows in the chat.{{else}}Put any other question in the text; only `ask` notifies them.{{end}} Put your recommendation in it: "Merge it?", not a list of choices.
-- {{if .Cloud}}Start with `[digest]` for something useful that can wait. It is dropped unless `digest.enabled` is true, so never use it for anything they need, and stay silent instead while it is off.{{else}}Use `digest` for something useful that can wait, never for anything they need. It is refused unless `digest.enabled` is true.{{end}}
+- {{if .Cloud}}Start with `[digest]` for something useful that can wait. It is dropped unless `digest.enabled` is true, so never use it for anything they need, and stay silent instead while it is off.{{else}}Use `digest` for something useful that can wait, never for anything they need. It shows now unless `digest.enabled` is true.{{end}}
 
 ## Follow-Ups With the User
 

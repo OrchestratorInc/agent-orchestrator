@@ -15,14 +15,14 @@ var finishWakeTool = &mcp.Tool{
 	Name:  "finish_wake",
 	Title: "Finish a wake",
 	Description: "For orchestrators only: says what the user hears of a background wake. Call it once, after your last command, with the wake key from the wake message, then write nothing more. " +
-		"The last call before your turn ends counts. A refusal says what to choose instead.",
+		"The last call before your turn ends counts.",
 	InputSchema: map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"wake":   stringProp("The wake key, such as wk_1a2b3c."),
-			"show":   enumProp("now shows text in the chat, ask also notifies the user because you need their answer, digest keeps it for later, silent shows nothing.", "now", "ask", "digest", "silent"),
+			"show":   enumProp("now shows text in the chat, ask also notifies the user because you need their answer, digest keeps it for later (shown now while the digest is off), silent shows nothing.", "now", "ask", "digest", "silent"),
 			"text":   stringProp("What the user reads. Required unless show is silent."),
-			"reason": stringProp("Why, in a few words, for the log. Required for silent when the user asked for this."),
+			"reason": stringProp("Why, in a few words, for the log."),
 		},
 		"required":             []string{"wake", "show"},
 		"additionalProperties": false,

@@ -92,8 +92,8 @@ func TestFinishWakePassesTheChoiceAndItsRefusal(t *testing.T) {
 	if rec := post(`{"show":"now","text":"Ready.","reason":"asked"}`); rec.Code != http.StatusOK || len(svc.finished) != 1 || svc.finished[0] != want {
 		t.Fatalf("status %d, calls %+v", rec.Code, svc.finished)
 	}
-	svc.err = apierr.Conflict("FINISH_WAKE_USER_ASKED", "use now", nil)
-	if rec := post(`{"show":"silent"}`); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "FINISH_WAKE_USER_ASKED") {
+	svc.err = apierr.Conflict("WAKE_NOT_OPEN", "that wake has ended", nil)
+	if rec := post(`{"show":"silent"}`); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "WAKE_NOT_OPEN") {
 		t.Fatalf("refusal: status %d, body %s", rec.Code, rec.Body)
 	}
 }

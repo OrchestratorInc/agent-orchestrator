@@ -33464,8 +33464,7 @@ components:
     FinishWakeRequest:
       properties:
         reason:
-          description: Why, for the log; required for silent when the user asked for
-            the work.
+          description: Why, for the log.
           type: string
         show:
           description: Whether and how the user hears about the wake.

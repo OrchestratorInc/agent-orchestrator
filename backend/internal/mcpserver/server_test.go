@@ -389,8 +389,8 @@ func TestMCPFinishWakeReportsTheRefusal(t *testing.T) {
 	if call := daemon.last(t, "POST", "/api/v1/sessions/ao-1/wakes/wk_1/finish"); call.caller != "ao-1" {
 		t.Fatalf("caller = %q", call.caller)
 	}
-	answer = fixed(409, `{"message":"Call finish_wake again with show now","code":"FINISH_WAKE_USER_ASKED"}`)
-	if text, isError := callTool(t, "finish_wake", map[string]any{"wake": "wk_1", "show": "silent"}); !isError || !strings.Contains(text, "again with show now") {
+	answer = fixed(409, `{"message":"That wake has ended","code":"WAKE_NOT_OPEN"}`)
+	if text, isError := callTool(t, "finish_wake", map[string]any{"wake": "wk_1", "show": "silent"}); !isError || !strings.Contains(text, "That wake has ended") {
 		t.Fatalf("isError = %v, text = %s", isError, text)
 	}
 }

@@ -136,7 +136,7 @@ type openWake struct {
 	NeedsUser bool
 	// AskedAt is when the user asked for the subagent work that ended in this wake; zero when they did not, or it is not known.
 	AskedAt time.Time
-	// Asked is set when the user asked for anything behind this wake, so silent needs a reason.
+	// Asked is set when the user asked for anything behind this wake.
 	Asked bool
 	// Choice is what finish_wake last chose, applied when the turn ends.
 	Choice *wakeChoice
