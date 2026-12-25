@@ -426,7 +426,6 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
             active: entry.tabId === liveSession.activeTabId,
             attached: true,
             ownership: entry.openedByAgent === true ? "owned" : "borrowed",
-            ...(entry.favicon ? { faviconUrl: entry.favicon } : {}),
           });
         }
         return out;
