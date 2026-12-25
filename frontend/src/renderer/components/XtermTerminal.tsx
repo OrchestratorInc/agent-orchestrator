@@ -35,6 +35,7 @@ import type {
 import { aoBridge } from "../lib/bridge";
 import { isDialogOrMenuOpenOutside } from "../lib/dom-selectors";
 import { TERMINAL_FONT_SIZE_DEFAULT } from "../lib/design-tokens";
+import { isTerminalFocusHandoff } from "../lib/terminal-type-ahead";
 import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { findSessionLinks } from "../lib/session-links";
 import { droppedPathsText } from "../lib/terminal-drop";
@@ -325,23 +326,7 @@ function terminalHasFocus(host: HTMLElement): boolean {
 function canAutoFocusTerminal(host: HTMLElement): boolean {
 	if (isDialogOrMenuOpenOutside(host)) return false;
 	const activeElement = document.activeElement;
-	if (!(activeElement instanceof HTMLElement) || activeElement === document.body || !activeElement.isConnected) return true;
-	if (host.contains(activeElement)) return true;
-	// Selecting a session in the sidebar deliberately leaves its navigation
-	// button focused. Terminal tabs and controls that launch an inline PTY are
-	// the same intentional handoff. Every other focused control remains
-	// authoritative.
-	return (
-		activeElement.matches("button[aria-current='page']") ||
-		activeElement.matches("button[data-terminal-focus-handoff='true']") ||
-		(activeElement.matches("button[role='tab']") &&
-			activeElement.closest('[data-testid="session-workspace-topbar"]') !== null) ||
-		// Shell-tab close/rename affordances carry the marker on the button
-		// itself (ShellTerminalTab). Match the button directly — not via
-		// closest() — because the session tab's ⋮ trigger sits inside a
-		// wrapper div[data-terminal-tab-action] that must stay excluded.
-		activeElement.matches("button[data-terminal-tab-action='true']")
-	);
+	return (activeElement !== null && host.contains(activeElement)) || isTerminalFocusHandoff(activeElement);
 }
 
 type XtermInternal = Terminal & {

@@ -3773,8 +3773,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				return;
 			}
 			const shell = shellTerminals[shellTerminals.length - 1];
+			if (!shell && !isOrchestrator) {
+				addShellTerminal();
+				return;
+			}
 			if (shell) selectShellTerminal(shell.handleId);
-			else if (!isOrchestrator) addShellTerminal();
 			focusAfterPaint(".xterm-helper-textarea");
 		},
 		hasInspector,

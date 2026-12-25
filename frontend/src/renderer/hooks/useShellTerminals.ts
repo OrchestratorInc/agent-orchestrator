@@ -22,6 +22,7 @@ import {
 } from "./optimistic-renames";
 import { markTerminalHandleFresh } from "../lib/fresh-terminal-handles";
 import { paneTerminalGridHint } from "../lib/terminal-grid-hint";
+import { bindTerminalTypeAhead } from "../lib/terminal-type-ahead";
 import type { components } from "../../api/schema";
 import { apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -521,6 +522,7 @@ export function useOpenShellTerminal(hostId?: HostId) {
 			queryClient.getQueryData<ShellTerminal[]>(queryKey) ?? [],
 			hostId,
 		);
+		bindTerminalTypeAhead(optimisticShell.handleId);
 		// Send the create request before anything renders. The click's state
 		// updates render synchronously in a microtask, ahead of the mutation's own
 		// async steps, so a request started by mutationFn waited for a full
