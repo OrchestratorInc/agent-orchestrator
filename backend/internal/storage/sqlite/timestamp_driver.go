@@ -54,7 +54,10 @@ type timestampConn struct {
 }
 
 // Without this every call parses and plans its SQL again, triggers included.
-const statementCacheLimit = 256
+const (
+	statementCacheLimit  = 256
+	statementCacheMaxSQL = 16 << 10
+)
 
 type cachedStatement struct {
 	sqliteStmt
@@ -102,7 +105,7 @@ func (c *timestampConn) statement(ctx context.Context, q string) (*cachedStateme
 		s.inUse, s.lastUsed = true, c.uses
 		return s, nil
 	}
-	if c.statements == nil || !cacheableStatement(q) {
+	if c.statements == nil || len(q) > statementCacheMaxSQL || !cacheableStatement(q) {
 		return nil, nil
 	}
 	if len(c.statements) >= statementCacheLimit && !c.evictStatement() {
@@ -190,11 +193,12 @@ func (r *cachedRows) Next(dest []driver.Value) error {
 	return err
 }
 func (r *cachedRows) Close() error {
-	err := r.timestampRows.Close()
-	if r.release != nil {
-		r.release(err == nil && !r.failed)
-		r.release = nil
+	if r.release == nil {
+		return nil
 	}
+	err := r.timestampRows.Close()
+	r.release(err == nil && !r.failed)
+	r.release = nil
 	return err
 }
 

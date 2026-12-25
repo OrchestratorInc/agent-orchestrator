@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -186,19 +187,23 @@ func TestStatementCacheIsBoundedAndClosesWithItsConnection(t *testing.T) {
 	}
 	exec(`CREATE TABLE sample(id INTEGER PRIMARY KEY, name TEXT)`)
 	exec(`PRAGMA user_version = 3`)
+	exec(`INSERT INTO sample(id, name) VALUES (0, '` + strings.Repeat("x", statementCacheMaxSQL) + `')`)
 	if prepared != 0 || len(conn.statements) != 0 {
-		t.Fatalf("DDL and PRAGMA were cached: prepared=%d cached=%d", prepared, len(conn.statements))
+		t.Fatalf("DDL, PRAGMA or oversized SQL was cached: prepared=%d cached=%d", prepared, len(conn.statements))
+	}
+	for range 2 {
+		exec(`DELETE FROM sample; INSERT INTO sample(id, name) VALUES (11, 'script')`)
 	}
 	for i := 1; i <= 10; i++ {
 		exec(`INSERT INTO sample(id, name) VALUES (?, ?)`, driver.NamedValue{Ordinal: 1, Value: int64(i)}, driver.NamedValue{Ordinal: 2, Value: "n"})
 	}
-	if prepared != 1 {
-		t.Fatalf("10 identical inserts prepared %d statements, want 1", prepared)
+	if prepared != 2 {
+		t.Fatalf("a script run twice and 10 identical inserts prepared %d statements, want 2", prepared)
 	}
 	if _, err := conn.ExecContext(ctx, `INSERT INTO sample(id, name) VALUES (?, ?)`, []driver.NamedValue{{Ordinal: 1, Value: int64(1)}, {Ordinal: 2, Value: "dup"}}); err == nil {
 		t.Fatal("duplicate key was accepted")
 	}
-	if len(conn.statements) != 0 || closed != 1 {
+	if len(conn.statements) != 1 || closed != 1 {
 		t.Fatalf("failed statement stayed cached: cached=%d closed=%d", len(conn.statements), closed)
 	}
 	for i := 0; i < statementCacheLimit+50; i++ {
@@ -207,7 +212,7 @@ func TestStatementCacheIsBoundedAndClosesWithItsConnection(t *testing.T) {
 			t.Fatal(err)
 		}
 		dest := make([]driver.Value, 1)
-		if err := rows.Next(dest); err != nil || dest[0] != int64(10+i) {
+		if err := rows.Next(dest); err != nil || dest[0] != int64(11+i) {
 			t.Fatalf("query %d: %v %v", i, dest[0], err)
 		}
 		if err := rows.Close(); err != nil {
