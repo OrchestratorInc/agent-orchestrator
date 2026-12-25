@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -204,6 +205,9 @@ func (m *Manager) StartInterfaceTransition(
 	}
 	if rec.Kind == domain.KindSubagent {
 		return domain.SessionInterfaceTransition{}, errors.Errorf("%w: a subagent runs in Chat only", ErrSubagentInvalid)
+	}
+	if box.Root(rec.Metadata.WorkspacePath) != "" {
+		return domain.SessionInterfaceTransition{}, ports.ErrWalledUnsupported
 	}
 	store, ok := m.store.(interfaceTransitionStore)
 	if !ok {
@@ -1461,7 +1465,7 @@ func (m *Manager) stopSourceController(ctx context.Context, rec domain.SessionRe
 
 // stopSourceControllerConclusive makes one retry because both shipped runtime
 // teardown and Chat stop are idempotent. A TUI liveness probe can turn a failed
-// tmux command into a conclusive success when the process did in fact exit. Chat
+// stop into a conclusive success when the process did in fact exit. Chat
 // Service retains a controller whose event stream has not stopped, so its retry
 // waits for the same process rather than losing the only handle to it.
 func (m *Manager) stopSourceControllerConclusive(rec domain.SessionRecord) error {
@@ -1788,7 +1792,7 @@ func (m *Manager) deliverTransitionMessages(
 	// error that leaves the message pending in this durable outbox for the next
 	// delivery attempt, so nothing is lost or concatenated.
 	for _, message := range messages {
-		if err := m.send(ctx, transition.SessionID, message.Message, message.ClientMessageID, ports.MessageDeliveryOptions{AuthoredByUser: message.AuthoredByUser, SenderSessionID: message.SenderSessionID, InteractionAt: message.CreatedAt}); err != nil {
+		if err := m.send(ctx, transition.SessionID, message.Message, message.ClientMessageID, ports.MessageDeliveryOptions{AuthoredByUser: message.AuthoredByUser, SenderSessionID: message.SenderSessionID, SenderName: message.SenderName, InteractionAt: message.CreatedAt}); err != nil {
 			return errors.Errorf("deliver transition %s message %d: %w", transition.ID, message.ID, err)
 		}
 		if err := store.MarkSessionInterfaceTransitionMessageDelivered(ctx, message.ID, m.clock()); err != nil {

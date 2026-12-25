@@ -247,6 +247,7 @@ if (typeof window !== "undefined") {
 		app: {
 			getVersion: async () => "0.0.0-test",
 			chooseDirectory: async () => null,
+			chooseDirectories: async () => [],
 			chooseZipFile: async () => null,
 			checkGitRepository: async () => true,
 			openExternal: async () => undefined,
@@ -360,6 +361,11 @@ if (typeof window !== "undefined") {
 			invite: async () => ({ people: [], teams: [], workspaces: [] }),
 			removeGrant: async () => undefined,
 			onProgress: () => () => undefined,
+		},
+		cloudMove: {
+			uploadArtifacts: async () => ({ left: [] }),
+			downloadArtifacts: async () => ({ files: [], left: [] }),
+			onArtifactsProgress: () => () => undefined,
 		},
 		cloudArtifact: {
 			fetch: async () => new Uint8Array(),
@@ -530,6 +536,8 @@ if (typeof window !== "undefined") {
 			notifyPanelUsed: () => undefined,
 			notifyPanelBlur: () => undefined,
 			onUsage: () => () => undefined,
+			setNewTabsInCloud: () => undefined,
+			onNewTab: () => () => undefined,
 			onFocusLocation: () => () => undefined,
 			onFindOpen: () => () => undefined,
 			onReopenClosedTab: () => () => undefined,
@@ -606,6 +614,7 @@ if (typeof window !== "undefined") {
 		},
 		appState: {
 			firstRunLaunch: () => false,
+			sideBySide: () => false,
 			getMigration: async () => ({ status: "pending" }),
 			setMigration: async () => undefined,
 			getExperimentCohort: async () => null,
@@ -660,6 +669,7 @@ if (typeof window !== "undefined") {
 		remotes: {
 			list: async () => [],
 			syncAccountHosts: async () => undefined,
+			rename: async () => false,
 			linkAccountHost: async () => undefined,
 			add: async () => "offline" as const,
 			update: async () => "offline" as const,
@@ -669,6 +679,7 @@ if (typeof window !== "undefined") {
 			hostUpdate: async () => null,
 			checkHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
 			startHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
+			logHarnessSync: async () => undefined,
 			computerName: async () => "Test computer",
 			setLend: async () => undefined,
 			startMove: async () => ({ ok: false, status: 501, body: {} }),
@@ -684,6 +695,8 @@ if (typeof window !== "undefined") {
 			getSession: async () => null,
 			signIn: async () => undefined,
 			signOut: async () => undefined,
+			finishPaneSplit: async () => undefined,
+			claimPaneSplit: async () => true,
 			providerAuthAvailable: async () => false,
 			cancelProviderAuth: async () => undefined,
 			connectProviderAuth: async () => undefined,
@@ -719,6 +732,7 @@ if (typeof window !== "undefined") {
 			closeStream: () => undefined,
 			onStreamEvent: () => () => undefined,
 			agentBrowserUrl: async () => "",
+			desktopEndpoint: async () => null,
 		},
 	};
 } // end if (typeof window !== "undefined")

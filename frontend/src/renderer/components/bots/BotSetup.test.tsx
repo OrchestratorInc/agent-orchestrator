@@ -129,7 +129,7 @@ describe("BotSetup", () => {
 		const choices = within(card).getAllByRole("button").map((button) => button.textContent);
 		expect(choices[0]).toBe("AwebLast used");
 		expect(choices[1]).toBe("Bapi");
-		expect(choices.slice(2)).toEqual(["Open a local folder", "Clone a repo", "Add later", "Continue"]);
+		expect(choices.slice(2)).toEqual(["Add a local folder", "Clone a repo", "Add later", "Continue"]);
 	});
 
 	it("never suggests a folder Orchestrator owns, such as another orchestrator's", () => {
@@ -163,7 +163,7 @@ describe("BotSetup", () => {
 		card.focus();
 		await userEvent.keyboard("b");
 		expect(within(card).getByRole("button", { name: /api/ })).toHaveAttribute("aria-pressed", "true");
-		await userEvent.click(within(card).getByRole("button", { name: /Open a local folder/ }));
+		await userEvent.click(within(card).getByRole("button", { name: /Add a local folder/ }));
 		expect(within(card).getByRole("button", { name: /new/ })).toHaveAttribute("aria-pressed", "true");
 		expect(replaceRepos).not.toHaveBeenCalled();
 		await userEvent.click(continueButton);
@@ -175,8 +175,8 @@ describe("BotSetup", () => {
 		render(<HostHarness />);
 		const choices = within(reposCard()).getAllByRole("button").map((button) => button.textContent);
 		// Neither this machine's projects nor its recent folders.
-		expect(choices).toEqual(["Abox-api", "Open a folder on Box B", "Clone a repo", "Add later", "Continue"]);
-		await userEvent.click(within(reposCard()).getByRole("button", { name: "Open a folder on Box B" }));
+		expect(choices).toEqual(["Abox-api", "Add a folder on Box B", "Clone a repo", "Add later", "Continue"]);
+		await userEvent.click(within(reposCard()).getByRole("button", { name: "Add a folder on Box B" }));
 		expect(checkRepo).toHaveBeenCalledWith("/src/new", "box-b");
 		await userEvent.click(within(reposCard()).getByRole("button", { name: "Continue" }));
 		expect(replaceRepos).toHaveBeenCalled();
@@ -191,7 +191,7 @@ describe("BotSetup", () => {
 	it("sets up a self-hosted orchestrator's folder that isn't a Git repo yet, as on this computer", async () => {
 		checkRepo.mockImplementation(async (path: string) => ({ path, name: "new", ready: false }));
 		render(<HostHarness />);
-		await userEvent.click(within(reposCard()).getByRole("button", { name: "Open a folder on Box B" }));
+		await userEvent.click(within(reposCard()).getByRole("button", { name: "Add a folder on Box B" }));
 		await userEvent.click(within(reposCard()).getByRole("button", { name: "Continue" }));
 		expect(await screen.findByText("Set up /src/new")).toBeInTheDocument();
 		expect(replaceRepos).not.toHaveBeenCalled();
@@ -200,7 +200,7 @@ describe("BotSetup", () => {
 	it("sets up a picked folder that isn't a Git repo on a remote before saving anything", async () => {
 		checkRepo.mockImplementation(async (path: string) => ({ path, name: "new", ready: path !== "/src/new" }));
 		render(<Harness />);
-		await userEvent.click(within(reposCard()).getByRole("button", { name: /Open a local folder/ }));
+		await userEvent.click(within(reposCard()).getByRole("button", { name: /Add a local folder/ }));
 		await userEvent.click(within(reposCard()).getByRole("button", { name: "Continue" }));
 		expect(await screen.findByText("Set up /src/new")).toBeInTheDocument();
 		expect(replaceRepos).not.toHaveBeenCalled();
@@ -372,7 +372,7 @@ describe("BotSetup", () => {
 		checkRepo.mockImplementation(async (path: string) => ({ path, name: "new", ready: path !== "/src/new" }));
 		replaceRepos.mockRejectedValueOnce({ code: "INTERNAL", message: "Couldn't save" });
 		render(<Harness />);
-		await userEvent.click(within(reposCard()).getByRole("button", { name: /Open a local folder/ }));
+		await userEvent.click(within(reposCard()).getByRole("button", { name: /Add a local folder/ }));
 		await userEvent.click(within(reposCard()).getByRole("button", { name: "Continue" }));
 		await userEvent.click(await screen.findByRole("button", { name: "finish repo setup" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save");
@@ -389,7 +389,7 @@ describe("BotSetup", () => {
 		checkRepo.mockImplementation(async (path: string) => ({ path, name: "new", ready: false }));
 		render(<Harness />);
 		await userEvent.click(within(reposCard()).getByRole("button", { name: /^api/ }));
-		await userEvent.click(within(reposCard()).getByRole("button", { name: /Open a local folder/ }));
+		await userEvent.click(within(reposCard()).getByRole("button", { name: /Add a local folder/ }));
 		await userEvent.click(within(reposCard()).getByRole("button", { name: "Continue" }));
 		await userEvent.click(await screen.findByRole("button", { name: "pick another for the last" }));
 		// api is set up now and checks ready; the save still names where it went.

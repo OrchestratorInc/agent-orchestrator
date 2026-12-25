@@ -21,7 +21,7 @@ import {
 } from "./ChatComposer";
 import { SendsDirectly } from "./chatBubble";
 import { captureFileReference } from "../../../shared/chat-file-reference";
-import { sendReferenceToChat } from "../../lib/chat-context-bus";
+import { sendDesktopAnnotationToChat, sendReferenceToChat } from "../../lib/chat-context-bus";
 import { attachmentURL } from "./messageAttachments";
 import { getApiBaseUrl } from "../../lib/api-client";
 import { TooltipProvider } from "../ui/tooltip";
@@ -1176,7 +1176,7 @@ describe("send keys", () => {
 		expect(screen.queryByRole("button", { name: "Retry message safely" })).not.toBeInTheDocument();
 	});
 
-	it("queues instead of steering when excerpts are attached", async () => {
+	it("queues instead of steering when excerpts are attached and the steer cannot carry them", async () => {
 		const sessionId = "composer-excerpt-no-steer";
 		const excerpts = [{ id: "keep", conversationId: "conversation-1", messageId: "source-1", revision: 1, text: "keep me", role: "assistant" as const }];
 		writeChatExcerptReferences(sessionId, excerpts);
@@ -1189,6 +1189,64 @@ describe("send keys", () => {
 		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
 		expect(onSteer).not.toHaveBeenCalled();
 		expect(onSend.mock.calls[0]?.[4]).toEqual(excerpts.map(upgradeExcerpt));
+	});
+
+	it("steers a reply with its excerpt where the steer carries excerpts", async () => {
+		const sessionId = "composer-reply-steers";
+		const excerpts = [{ id: "bot-reply:assistant:1", conversationId: "conversation-1", messageId: "source-1", revision: 1, text: "use the cache", role: "assistant" as const }];
+		writeChatExcerptReferences(sessionId, excerpts);
+		const onSend = vi.fn();
+		const onSteer = vi.fn().mockResolvedValue({ status: "accepted" });
+		render(<ChatComposer onSend={onSend} onSteer={onSteer} steerTakesExcerpts canSteer willQueue draftSessionId={sessionId} />);
+		const field = screen.getByLabelText("Message the agent");
+		await typeInComposer(field, "not that one");
+		fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+		await waitFor(() => expect(onSteer).toHaveBeenCalledOnce());
+		expect(onSend).not.toHaveBeenCalled();
+		expect(onSteer.mock.calls[0]?.[0]).toBe("not that one");
+		expect(onSteer.mock.calls[0]?.[5]).toEqual(excerpts.map(upgradeExcerpt));
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.excerpts ?? []).toEqual([]));
+	});
+
+	it("keeps a reply's excerpt in the draft when its steer is refused", async () => {
+		const sessionId = "composer-reply-steer-refused";
+		const excerpts = [{ id: "bot-reply:assistant:1", conversationId: "conversation-1", messageId: "source-1", revision: 1, text: "use the cache", role: "assistant" as const }];
+		writeChatExcerptReferences(sessionId, excerpts);
+		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "source message changed; reselect it", code: "CHAT_EXCERPT_STALE" });
+		render(<ChatComposer onSend={vi.fn()} onSteer={onSteer} steerTakesExcerpts canSteer willQueue draftSessionId={sessionId} />);
+		const field = screen.getByLabelText("Message the agent");
+		await typeInComposer(field, "not that one");
+		fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+		await waitFor(() => expect(screen.getByText("source message changed; reselect it")).toBeInTheDocument());
+		const draft = readChatSessionDraft(sessionId).composer;
+		expect(draft.delivery).toBeUndefined();
+		expect(draft.excerpts).toEqual(excerpts.map(upgradeExcerpt));
+		expect(field.textContent).toBe("not that one");
+	});
+
+	it.each(["/goal pause", "/GOAL pause"])("sends the Orchestrator command %s instead of steering it into the running turn", async (command) => {
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		const onSteer = vi.fn();
+		const skills = [{ name: "goal", displayName: "goal", description: "Set a goal", source: "AO" }];
+		render(<ChatComposer onSend={onSend} onSteer={onSteer} canSteer willQueue skills={skills} draftSessionId={`composer-own-command-no-steer-${command}`} />);
+		const field = screen.getByLabelText("Message the agent");
+		await typeInComposer(field, command);
+		fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+		expect(onSteer).not.toHaveBeenCalled();
+		expect(onSend.mock.calls[0]?.[0]).toBe(command);
+	});
+
+	it("still steers an Orchestrator command that only runs bare, such as /compact with text after it", async () => {
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		const onSteer = vi.fn().mockResolvedValue(undefined);
+		render(<ChatComposer onSend={onSend} onSteer={onSteer} onCompact={vi.fn()} canSteer willQueue draftSessionId="composer-bare-command-steers" />);
+		const field = screen.getByLabelText("Message the agent");
+		await typeInComposer(field, "/compact the logs first");
+		fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+		await waitFor(() => expect(onSteer).toHaveBeenCalledOnce());
+		expect(onSteer.mock.calls[0]?.[0]).toBe("/compact the logs first");
+		expect(onSend).not.toHaveBeenCalled();
 	});
 
 	it.each<[string, string, string?]>([
@@ -1374,7 +1432,7 @@ describe("send keys", () => {
 			await typeInComposer(field, "accepted but not recorded");
 			fireEvent.keyDown(field, { key: "Enter" });
 			expect(await screen.findByRole("alert")).toHaveTextContent("acceptance couldn’t be recorded");
-			expect(field).toHaveAttribute("contenteditable", "false");
+			await waitFor(() => expect(field).toHaveAttribute("contenteditable", "false"));
 
 			failAcceptance = false;
 			expect(readChatSessionDraft(sessionId).composer.delivery?.state).toBe("dispatching");
@@ -2573,6 +2631,18 @@ describe("slash commands", () => {
 		}
 		expect(screen.queryByText("Couldn't load this session's skills.")).toBeNull();
 		expect(reachedPage).not.toHaveBeenCalled();
+	});
+
+	it("says why the skills failed, without a spinner, and asks again from Retry", async () => {
+		const onRetrySkills = vi.fn();
+		const { field } = renderComposer({ skills: [], skillsFailed: true, skillsError: "The session is busy or still starting.", onRetrySkills });
+		await typeInComposer(field, "/");
+		const note = screen.getByRole("status");
+		expect(note).toHaveTextContent("Couldn't load this session's skills. The session is busy or still starting.");
+		expect(within(note).queryByRole("button")).toBeNull();
+		expect(note.parentElement?.querySelector(".animate-spin")).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(onRetrySkills).toHaveBeenCalledTimes(1);
 	});
 
 	it("says the files are loading on the first @, and closes with Escape", async () => {
@@ -4860,6 +4930,66 @@ describe("queue hint while a send waits for its turn", () => {
 			window.ResizeObserver = originalResizeObserver;
 		}
 	});
+
+	it("coordinates Cloud Desktop annotation staging with concurrent send so crop and text deliver together", async () => {
+		const sessionId = "desktop-annotation-concurrent-send";
+		const stage = deferred<string[]>();
+		const onStageAttachments = vi.fn(() => stage.promise);
+		const { onSend, field } = renderComposer({
+			draftSessionId: sessionId,
+			onStageAttachments,
+		});
+
+		await typeInComposer(field, "check this");
+		const crop = new File([new Uint8Array([137, 80, 78, 71])], "cloud-desktop-region.png", { type: "image/png" });
+		const annotationPromise = sendDesktopAnnotationToChat(sessionId, {
+			text: "[Cloud Desktop region: 10,20 100x80]\nFix button alignment",
+			file: crop,
+		});
+
+		await waitFor(() => expect(onStageAttachments).toHaveBeenCalledTimes(1));
+
+		fireEvent.keyDown(field, { key: "Enter" });
+		expect(onSend).not.toHaveBeenCalled();
+
+		await act(async () => {
+			stage.resolve([".ao/attachments/attachment-crop.png"]);
+			await Promise.resolve();
+		});
+
+		await expect(annotationPromise).resolves.toEqual({ accepted: true });
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+		const [sentText] = onSend.mock.calls[0]!;
+		expect(sentText).toContain("check this");
+		expect(sentText).toContain("[Cloud Desktop region: 10,20 100x80]\nFix button alignment");
+		expect(sentText).toContain(".ao/attachments/attachment-crop.png");
+	});
+
+	it("restores the held history draft before staging a Cloud Desktop annotation", async () => {
+		const sessionId = "desktop-annotation-history-draft";
+		const onStageAttachments = vi.fn(async () => [".ao/attachments/attachment-history.png"]);
+		const { field } = renderComposer({
+			draftSessionId: sessionId,
+			sentMessages: ["old recalled message"],
+			onStageAttachments,
+		});
+
+		await typeInComposer(field, "unsent work");
+		await placeLexicalCaret(field, 0);
+		fireEvent.keyDown(field, { key: "ArrowUp" });
+		expect(composerWireText(field)).toBe("old recalled message");
+
+		const crop = new File([new Uint8Array([137, 80, 78, 71])], "cloud-desktop-region.png", { type: "image/png" });
+		const result = await sendDesktopAnnotationToChat(sessionId, {
+			text: "[Cloud Desktop region: 0,0 50x50]\nInspect header",
+			file: crop,
+		});
+
+		expect(result).toEqual({ accepted: true });
+		expect(composerWireText(field)).toContain("unsent work");
+		expect(composerWireText(field)).toContain("[Cloud Desktop region: 0,0 50x50]\nInspect header");
+		expect(composerWireText(field)).not.toContain("old recalled message");
+	});
 });
 
 describe("fresh sessions", () => {
@@ -5464,6 +5594,17 @@ describe("post-paint snapshot deferral", () => {
 			}
 		});
 	}
+
+	it("keeps what was typed just before a Cloud Desktop annotation arrives", async () => {
+		const sessionId = "desktop-annotation-unpublished-text";
+		const { field } = renderComposer({ draftSessionId: sessionId });
+		await typeInComposer(field, "look at");
+		await insertCharactersWithoutPaint(field, " this");
+		await act(async () => { await sendDesktopAnnotationToChat(sessionId, { text: "[Cloud Desktop region]" }); });
+		expect(composerWireText(field)).toContain("look at this");
+		expect(readChatSessionDraft(sessionId).composer.text).toContain("look at this");
+		await act(() => new Promise<void>((resolve) => { requestAnimationFrame(() => requestAnimationFrame(() => resolve())); }));
+	});
 
 	it("defers snapshot publication past paint and coalesces rapid keystrokes", async () => {
 		vi.useFakeTimers();

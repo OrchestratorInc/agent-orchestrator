@@ -2,7 +2,8 @@ import { render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { rest } from "../../lib/bot-figure";
 import { BotMascot } from "./BotMascot";
-import { type Frame, loopPosition, WorkingMascot } from "./useMascotPose";
+import { type Frame, loopPosition } from "../../../../../packages/shared/orchestrator/bot-idle";
+import { WorkingMascot } from "./useMascotPose";
 
 describe("loopPosition", () => {
 	const frames: Frame[] = [[100, rest], [50, { eyes: "blink" }], [200, rest]];

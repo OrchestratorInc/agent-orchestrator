@@ -26,7 +26,7 @@ export type ShareSendMemo = { paths?: string[]; attachmentIds?: string[] };
  * is staged in the workspace and named in the message, and images also travel
  * inline when the harness can see them. A worker mid-turn queues it.
  */
-export async function sendShare(cfg: ServerConfig, share: ShareSend, memo: ShareSendMemo = {}): Promise<void> {
+export async function sendShare(cfg: ServerConfig, share: ShareSend, memo: ShareSendMemo = {}, onStaged?: (paths: string[]) => Promise<void>): Promise<void> {
 	// Typed by the bytes, as the composer does: a picker can label a re-encoded JPEG by its source's type.
 	const files: ChatImage[] = await Promise.all(share.files.map(async (file) => {
 		const data = await file.readData();
@@ -35,7 +35,10 @@ export async function sendShare(cfg: ServerConfig, share: ShareSend, memo: Share
 	}));
 	let text = share.text.trim();
 	if (files.length) {
-		memo.paths ??= await stageConversationAttachments(cfg, share.sessionId, files);
+		if (!memo.paths) {
+			memo.paths = await stageConversationAttachments(cfg, share.sessionId, files);
+			await onStaged?.(memo.paths);
+		}
 		text = withAttachmentReferences(text, memo.paths);
 	}
 	const attachments = inlineImages(files, share.takesImages);

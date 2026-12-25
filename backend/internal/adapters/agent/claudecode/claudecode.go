@@ -11,7 +11,7 @@
 //
 // Claude Code starts an interactive session by default (no -p/--print), which
 // is exactly what AO wants: a live agent the user can attach to in the
-// browser terminal or via `tmux attach`. The initial task prompt is passed
+// terminal. The initial task prompt is passed
 // as the positional argument; the orchestrator system prompt (if any) is
 // appended to Claude's default system prompt so its built-in coding
 // instructions are preserved.
@@ -458,6 +458,11 @@ func claudeInChromeSwitch(env map[string]string) string {
 		return value
 	}
 	return os.Getenv(claudeInChromeEnv)
+}
+
+// ClaudeInChromeEnvValue reads CLAUDE_CODE_ENABLE_CFC from env as a launch on goos does.
+func ClaudeInChromeEnvValue(env map[string]string, goos string) (string, bool) {
+	return claudeInChromeEnvValue(env, goos)
 }
 
 // claudeInChromeEnvValue is the CLAUDE_CODE_ENABLE_CFC value env sets and

@@ -54,6 +54,9 @@ const fixtures = vi.hoisted(() => {
 		freshConversation: conversation,
 		refreshBoard: vi.fn(async () => {}),
 		boardRows: [] as unknown[],
+		presentation: undefined as Record<string, unknown> | undefined,
+		orchestratorMode: "v1",
+		ensureChat: vi.fn(async (_config: unknown, _projectId: string) => ({ state: "ready" })),
 		setWorkerRead: vi.fn(async (..._args: unknown[]) => {}),
 		refreshHost: vi.fn(async (_hostId: string) => {}),
 		link: { unreachable: false, health: "ok" },
@@ -86,7 +89,7 @@ vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 0 }));
 vi.mock("react-native-reanimated", () => ({ useSharedValue: <T,>(value: T) => ({ value }), useAnimatedReaction: () => {}, runOnJS: <F,>(fn: F) => fn }));
 vi.mock("react-native-worklets", () => ({ scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }));
 vi.mock("react-native-keyboard-controller", async () => ({ KeyboardAvoidingView: await host("KeyboardAvoidingView"), KeyboardGestureArea: await host("KeyboardGestureArea"), useKeyboardHandler: () => {}, useReanimatedFocusedInput: () => ({ input: { value: null } }) }));
-vi.mock("../api", () => ({ ApiError: class ApiError extends Error {}, apiRequest: vi.fn(() => new Promise(() => {})), mobileReachablePreviewURL: () => undefined, restoreSession: vi.fn(), resumeSessionAgent: vi.fn(), getChatPermissionModes: vi.fn(async () => new Map()) }));
+vi.mock("../api", () => ({ ensureOrchestratorChat: fixtures.ensureChat, ApiError: class ApiError extends Error {}, apiRequest: vi.fn(() => new Promise(() => {})), mobileReachablePreviewURL: () => undefined, restoreSession: vi.fn(), resumeSessionAgent: vi.fn(), getChatPermissionModes: vi.fn(async () => new Map()) }));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("../InlineBanner", async () => ({ InlineBanner: await host("InlineBanner") }));
@@ -125,8 +128,11 @@ vi.mock("../headerPill", async () => ({ HeaderPill: await host("HeaderPill"), He
 vi.mock("../stackScreenOptions", () => ({ stackScreenOptions: () => ({}), SYSTEM_GLASS_HEADER: false }));
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: (_target, key) => `#${String(key)}` });
-	return { useTheme: () => theme, useThemedStyles: (factory: (value: unknown) => unknown) => factory(theme) };
+	return { useTheme: () => theme, useThemeState: () => ({ theme, scheme: "dark" }), useThemedStyles: (factory: (value: unknown) => unknown) => factory(theme) };
 });
+vi.mock("../orchestrator/useWorkerOwners", () => { const none = () => undefined; return { useWorkerOwners: () => none }; });
+vi.mock("../experiments/store", () => ({ useExperiment: () => false }));
+vi.mock("../orchestrator/useOrchestratorPresentation", () => ({ ORCHESTRATOR_V2_EXPERIMENT: "orchestrator-v2", useOrchestratorPresentation: (_hostId: unknown, name: string) => fixtures.presentation ?? { kind: "project", name }, useShownOrchestratorModes: () => () => fixtures.orchestratorMode }));
 vi.mock("./api", () => ({
 	getWorkspacePaths: vi.fn(),
 	openSessionShell: vi.fn(),
@@ -136,6 +142,8 @@ vi.mock("./api", () => ({
 	forkSession: () => Promise.resolve(undefined),
 }));
 vi.mock("./requestDockModel", () => ({ requestDockModel: () => undefined }));
+vi.mock("./useConnectorRequests", () => ({ useConnectorRequests: () => ({ model: null, actions: {}, dismissed: false, dismiss: () => {}, restore: () => {} }) }));
+vi.mock("./ConnectorRequestCard", async () => ({ ConnectorRequestCard: await host("ConnectorRequestCard") }));
 vi.mock("./ChatComposer", async () => ({ ChatComposer: await host("ChatComposer") }));
 vi.mock("./KeyboardFollower", async () => ({ KeyboardFollower: await host("KeyboardFollower") }));
 vi.mock("./ChatMarkdown", async () => ({ ChatLinkProvider: await host("ChatLinkProvider") }));
@@ -176,6 +184,7 @@ vi.mock("./useAgentSwitchMenu", () => ({ useAgentSwitchMenu: fixtures.agentSwitc
 // Whether the chat says its content is on screen, for session-open timing.
 vi.mock("../telemetry/useSessionSurface", () => ({ useSessionContentShown: fixtures.contentShown }));
 vi.mock("../useLastVerifiedConfig", () => ({ useLastVerifiedConfig: () => undefined }));
+vi.mock("../orchestrator/SettingUpPage", () => ({ SettingUpPage: () => null }));
 vi.mock("./SessionStartup", async () => ({ SessionStartupStatus: await host("SessionStartupStatus") }));
 vi.mock("../session/sessionStartup", () => ({ sessionStartupView: () => undefined, startupVisible: () => false }));
 vi.mock("../session/serialPoll", () => ({ startSerialPoll: () => () => {} }));
@@ -206,6 +215,7 @@ vi.mock("./automationMessages", () => ({ sessionLink: () => undefined }));
 vi.mock("./sessionLookup", () => ({ readSession: vi.fn(async () => undefined) }));
 
 import { ChatSessionScreen, UNANSWERED_LOAD_RETRY_MS } from "./ChatSessionScreen";
+import { resumeSessionAgent } from "../api";
 import { INTERFACE_HANDOFF_WAIT_MS } from "../session/useInterfaceHandoff";
 
 const session = { id: "worker-1", projectId: "project-1", displayName: "Fix the bug", status: "working", activity: "idle", mode: "chat" } as never;
@@ -218,6 +228,9 @@ beforeEach(() => {
 	fixtures.link = { unreachable: false, health: "ok" };
 	fixtures.refreshBoard.mockReset().mockResolvedValue(undefined);
 	fixtures.boardRows = [];
+	fixtures.presentation = undefined;
+	fixtures.orchestratorMode = "v1";
+	fixtures.ensureChat.mockClear();
 	fixtures.setWorkerRead.mockReset().mockResolvedValue(undefined);
 	fixtures.refreshHost.mockReset().mockResolvedValue(undefined);
 	fixtures.agentSwitchMenu.mockReset().mockReturnValue(undefined);
@@ -666,6 +679,74 @@ describe("A send waiting for the machine's connection", () => {
 		await rerender();
 		expect(bannerTitles()).toEqual([]);
 		expect(waitingCopy()).toBe(false);
+	});
+});
+
+describe("A new V2 orchestrator's chat", () => {
+	const orchestrator = { id: "orch-1", projectId: "project-1", projectName: "QA", status: "working", mode: "chat" } as never;
+	const greeting = { id: "note", kind: "message", role: "user", origin: "automation", clientMessageId: "orchestrator-greeting:1", sequence: 1, turnId: "hello" };
+	const hello = { id: "hi", kind: "message", role: "assistant", text: "Hi, I'm QA.", sequence: 2, turnId: "hello" };
+	const show = async (state: string, turns: unknown[], items: unknown[]) => {
+		fixtures.conversation = { ...fixtures.conversation, snapshot: { ...fixtures.conversation.snapshot, controller: { state }, turns, items } };
+		await act(async () => { renderer ? renderer.update(<ChatSessionScreen session={orchestrator} />) : (renderer = create(<ChatSessionScreen session={orchestrator} />)); });
+	};
+	const locked = () => [composer().props.lockedPlaceholder, composer().props.starting];
+	const LOCKED = ["Message QA…", true];
+	const OPEN = [undefined, false];
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		fixtures.presentation = { kind: "orchestrator", name: "QA", look: "blue.conductor", character: "conductor" };
+	});
+
+	it("takes no message until its hello, through the moment before the hello is asked for", async () => {
+		await show("connecting", [], []);
+		expect(locked()).toEqual(LOCKED);
+		await show("running", [], []);
+		expect(locked()).toEqual(LOCKED);
+		await show("running", [{ id: "hello", state: "running" }], [greeting]);
+		await act(async () => { vi.advanceTimersByTime(60_000); });
+		expect(locked()).toEqual(LOCKED);
+		await show("running", [{ id: "hello", state: "running" }], [greeting, hello]);
+		expect(locked()).toEqual(OPEN);
+	});
+
+	it("takes one when the hello never comes, or its agent stopped", async () => {
+		await show("connecting", [], []);
+		await show("running", [{ id: "hello", state: "failed" }], [greeting]);
+		expect(locked()).toEqual(LOCKED);
+		await act(async () => { vi.advanceTimersByTime(4_000); });
+		expect(locked()).toEqual(OPEN);
+	});
+
+	it("wakes its stopped agent before the message goes out, without the stopped banner", async () => {
+		const wake = Promise.withResolvers<void>();
+		vi.mocked(resumeSessionAgent).mockReset().mockReturnValueOnce(wake.promise);
+		await show("stopped", [], [greeting, hello]);
+		expect(composer().props.wakesOnSend).toBe(true);
+		const sent = composer().props.onSend("Ship it") as Promise<string>;
+		await act(async () => {});
+		expect(fixtures.conversation.send).not.toHaveBeenCalled();
+		expect(bannerTitles()).toEqual([]);
+		await act(async () => { wake.resolve(); await sent; });
+		expect(fixtures.conversation.send).toHaveBeenCalledTimes(1);
+	});
+
+	it("gives a message back with the reason when its agent does not wake", async () => {
+		vi.mocked(resumeSessionAgent).mockReset().mockRejectedValueOnce(new Error("The worktree is gone"));
+		await show("stopped", [], [greeting, hello]);
+		await act(async () => { await expect(composer().props.onSend("Ship it")).rejects.toThrow("The worktree is gone"); });
+		expect(fixtures.conversation.send).not.toHaveBeenCalled();
+		expect(find("ChatTimeline")[0].props.sendAnchor).toBeUndefined();
+	});
+
+	it("asks its machine for its chat once per opening, so new replies are marked as an orchestrator's", async () => {
+		await show("ready", [], [greeting, hello]);
+		expect(fixtures.ensureChat).not.toHaveBeenCalled();
+		fixtures.orchestratorMode = "v2";
+		await show("ready", [], [greeting, hello]);
+		await show("ready", [], [greeting, hello]);
+		expect(fixtures.ensureChat.mock.calls.map(([, projectId]) => projectId)).toEqual(["project-1"]);
 	});
 });
 
