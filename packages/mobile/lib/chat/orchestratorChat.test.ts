@@ -93,6 +93,16 @@ describe("orchestratorV2Items", () => {
 		const items = [ask, working, reply, wake, wakeWork, wakeReply, told];
 		expect(ids(orchestratorV2Items(items, [turn("t1"), turn("t2")]))).toEqual(ids([ask, working, reply, told]));
 	});
+	it("shows a subagent result's answer, which nothing else tells, and keeps a silent one hidden", () => {
+		const note = "Reports since your previous turn:\n\n[done] Research\n\nThe user doesn't see this message or your subagents. If other parts of this work are still running, end with no text.";
+		const results = message("user", "automation", note, "t1");
+		const read = activity("mcp_tool", {}, "t1", "ao: session_read");
+		const answer = message("assistant", "provider", "Usage is up and frames got smoother.", "t1");
+		const quiet = message("user", "automation", note, "t2");
+		const nothing = message("assistant", "provider", "", "t2");
+		const items = [results, read, answer, quiet, nothing];
+		expect(ids(orchestratorV2Items(items, [turn("t1"), turn("t2")]))).toEqual(ids([read, answer]));
+	});
 	it("never shows a reply marked for the digest, whoever opened its turn", () => {
 		const ask = message("user", "human", "Anything new?", "t1");
 		const marked = message("assistant", "provider", "**[Digest]** Nothing new.", "t1");

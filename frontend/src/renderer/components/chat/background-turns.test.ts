@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ConversationMessage } from "../../types/conversation";
+import type { ConversationActivity, ConversationMessage } from "../../types/conversation";
 import { daemonTurnIds, opensWithDigestMarker, shownWakeItems } from "./background-turns";
 
 const lead = (turnId: string, extra: Partial<ConversationMessage> = {}): ConversationMessage => ({
@@ -12,6 +12,19 @@ describe("daemonTurnIds", () => {
 		const turns = daemonTurnIds([lead("wake"), lead("hello", { clientMessageId: "orchestrator-greeting:qa-engineer-2" })]);
 		expect(turns.has("wake")).toBe(true);
 		expect(turns.has("hello")).toBe(false);
+	});
+
+	it("shows a subagent result's answer once, and keeps a silent or digest-marked one hidden", () => {
+		const results = (turnId: string) => lead(turnId, { text: "Reports since your previous turn:\n\n[done] [Research](ao://sessions/p/s-1)\n\nThe user doesn't see this message or your subagents. If other parts of this work are still running, end with no text." });
+		const step: ConversationActivity = { kind: "activity", id: "a-step", turnId: "answered", sequence: 2, revision: 0, activityKind: "mcp_tool", status: "completed", summary: "ao: session_read", createdAt: "2026-12-20T00:00:01Z" };
+		const said = (id: string, turnId: string, text: string): ConversationMessage => ({ ...lead(turnId), id, sequence: 3, role: "assistant", origin: "provider", text });
+		const answer = said("answer", "answered", "Usage is up and frames got smoother.");
+		const items = [results("answered"), step, answer, results("silent"), said("blank", "silent", " "), results("digest"), said("marked", "digest", "[digest] Filed."), lead("wake"), said("wake-reply", "wake", "Merged.")];
+		const daemon = daemonTurnIds(items);
+		expect([...daemon].sort()).toEqual(["digest", "silent", "wake"]);
+		const answered = [step, answer];
+		expect(shownWakeItems(answered, { state: "completed" }, daemon)).toBe(answered);
+		expect(shownWakeItems([items[7]!, items[8]!], { state: "completed" }, daemon)).toEqual([]);
 	});
 });
 

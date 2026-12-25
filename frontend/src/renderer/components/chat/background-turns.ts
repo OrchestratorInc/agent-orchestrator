@@ -117,19 +117,33 @@ export function isDaemonLead(lead: ConversationItem | undefined): boolean {
 	return isWorkerLead(lead) || (lead.origin === "automation" && !lead.authoredByUser && !lead.continuation && automationOf(lead) === null);
 }
 
+const SUBAGENT_NOTE = "The user doesn't see this message or your subagents.";
+
+/** AO's message bringing an orchestrator its subagents' results (`orchestratorv2.SubagentNote`). */
+const isSubagentResults = (item: ConversationItem | undefined) =>
+	item?.kind === "message" && item.role === "user" && item.origin === "automation" && item.text.includes(SUBAGENT_NOTE);
+
 /**
  * The turns AO opened, read from a chat's items before any view drops their
  * opening message: a bot chat hides AO's prompts, which would otherwise make a
- * wake turn read as the user's.
+ * wake turn read as the user's. A turn that brought subagents' results and got
+ * a reply is not one: no wake owns it, so nothing tells that reply, and the
+ * turn shows as the user's own do.
  */
 export function daemonTurnIds(items: readonly ConversationItem[]): ReadonlySet<string> {
 	const seen = new Set<string>();
 	const daemon = new Set<string>();
+	const results = new Set<string>();
+	const answered = new Set<string>();
 	for (const item of items) {
-		if (!item.turnId || seen.has(item.turnId)) continue;
+		if (!item.turnId) continue;
+		if (item.kind === "message" && item.role === "assistant" && item.text.trim() && !isDigestReply(item)) answered.add(item.turnId);
+		if (seen.has(item.turnId)) continue;
 		seen.add(item.turnId);
 		if (isDaemonLead(item)) daemon.add(item.turnId);
+		if (isSubagentResults(item)) results.add(item.turnId);
 	}
+	for (const turnId of results) if (answered.has(turnId)) daemon.delete(turnId);
 	return daemon;
 }
 
