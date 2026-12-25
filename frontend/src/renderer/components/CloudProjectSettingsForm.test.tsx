@@ -571,35 +571,61 @@ describe("Cloud project settings", () => {
 			await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { allowPullRequestApproval: false } }));
 		});
 
-		it("goes back, saying why, when the server refuses it, and lets the rest save", async () => {
+		it("goes back, saying why, and locks when the server refuses it, without holding back another edit", async () => {
 			serve("admin", ["project.pullRequestApproval"]);
 			const save = mocks.patch.getMockImplementation()!;
 			mocks.patch.mockImplementation(async (org: string, id: string, patch: CloudCpProjectSettingsRequest) => {
-				if (patch.config?.allowPullRequestApproval !== undefined) throw new CloudCpError("You do not have permission to perform this action.", { status: 403, code: "forbidden" });
-				return save(org, id, patch);
+				if (patch.config?.allowPullRequestApproval === undefined) return save(org, id, patch);
+				serve("member", ["project.pullRequestApproval"]);
+				throw new CloudCpError("You do not have permission to perform this action.", { status: 403, code: "forbidden" });
 			});
 			useUiStore.setState({ globalToast: null, globalToasts: [] });
 			mount("general");
 			const toggle = await screen.findByRole("switch", { name: label });
 			const coAuthor = screen.getByRole("switch", { name: "Add Orchestrator as a commit co-author" });
-			await userEvent.click(toggle);
 			await userEvent.click(coAuthor);
+			await userEvent.click(toggle);
 			await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { coAuthorCommits: false } }));
-			await waitFor(() => expect(toggle).not.toBeChecked());
+			await waitFor(() => expect(toggle).toBeDisabled());
+			expect(toggle).not.toBeChecked();
 			expect(coAuthor).not.toBeChecked();
-			expect(project.config.coAuthorCommits).toBe(false);
 			expect(useUiStore.getState().globalToast).toMatchObject({
 				title: "Only an organization owner or admin can let agents approve pull requests, so this setting was not changed.", tone: "error",
 			});
 		});
 
-		it("still reports a refusal of another setting", async () => {
+		it("shows what the server has when the answer to turning it on is lost", async () => {
 			serve("admin", ["project.pullRequestApproval"]);
-			mocks.patch.mockRejectedValue(new CloudCpError("Not allowed", { status: 403, code: "forbidden" }));
-			const onSaveState = vi.fn();
-			mount("general", onSaveState);
-			await userEvent.click(await screen.findByRole("switch", { name: "Add Orchestrator as a commit co-author" }));
-			await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed", error: "Not allowed" })));
+			const save = mocks.patch.getMockImplementation()!;
+			mocks.patch.mockImplementationOnce(async (org: string, id: string, patch: CloudCpProjectSettingsRequest) => {
+				await save(org, id, patch);
+				throw new CloudCpError("network", { status: 0, code: "network" });
+			});
+			mount("general");
+			const toggle = await screen.findByRole("switch", { name: label });
+			await userEvent.click(toggle);
+			await waitFor(() => expect(toggle).toBeEnabled());
+			expect(toggle).toBeChecked();
+			await userEvent.click(toggle);
+			await waitFor(() => expect(project.config.allowPullRequestApproval).toBe(false));
+		});
+
+		it.each([false, true])("never claims off while the server cannot say so (was on: %s)", async (allowed) => {
+			project.config = { ...project.config, allowPullRequestApproval: allowed };
+			serve("admin", ["project.pullRequestApproval"]);
+			useUiStore.setState({ globalToast: null, globalToasts: [] });
+			mount("general");
+			const toggle = await screen.findByRole("switch", { name: label });
+			const offline = new CloudCpError("offline", { status: 0, code: "network" });
+			mocks.patch.mockRejectedValueOnce(offline);
+			mocks.get.mockRejectedValueOnce(offline);
+			await userEvent.click(toggle);
+			await waitFor(() => expect(toggle).toBeEnabled());
+			expect(toggle).toBeChecked();
+			expect(useUiStore.getState().globalToast?.title).toMatch(/^Could not confirm this change/);
+			await userEvent.click(toggle);
+			await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { allowPullRequestApproval: false } }));
+			await waitFor(() => expect(toggle).not.toBeChecked());
 		});
 
 		it("goes by the role in the project's organization, not in the active one", async () => {
@@ -607,20 +633,6 @@ describe("Cloud project settings", () => {
 			mocks.me.mockResolvedValue({ activeOrganizationId: "active", organizations: [{ id: "active", name: "Active", role: "owner", offering }, { id: "org", name: "Project's", role: "member", offering }] });
 			mount("general");
 			await waitFor(() => expect(screen.getByRole("switch", { name: label })).toBeDisabled());
-		});
-
-		it("is not sent once the control plane stops offering it", async () => {
-			serve("admin", ["project.pullRequestApproval"]);
-			mocks.patch.mockRejectedValueOnce(new Error("offline"));
-			const onSaveState = vi.fn();
-			mount("general", onSaveState);
-			await userEvent.click(await screen.findByRole("switch", { name: label }));
-			await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed" })));
-			serve("admin", []);
-			await queryClient.invalidateQueries();
-			await waitFor(() => expect(screen.queryByRole("switch", { name: label })).not.toBeInTheDocument());
-			await userEvent.click(screen.getByRole("switch", { name: "Add Orchestrator as a commit co-author" }));
-			await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { coAuthorCommits: false } }));
 		});
 
 		it("is locked for a member", async () => {

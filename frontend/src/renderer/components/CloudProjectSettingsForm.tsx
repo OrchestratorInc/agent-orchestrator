@@ -16,7 +16,7 @@ import { defaultReviewerHarness } from "../lib/reviewer-harnesses";
 import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, credentialModelScope } from "../lib/cloud-agents";
 import { agentLabel } from "../lib/agent-options";
 import { coderWorkspaceNamePrefixFor, isValidCoderWorkspaceNamePrefix } from "../lib/coder-workspace-name";
-import { CODER_PROVIDER, ORCHESTRATOR_OBJECTIVES_FEATURE, ORCHESTRATOR_ON_CODER_FEATURE, PULL_REQUEST_APPROVAL_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
+import { CODER_PROVIDER, ORCHESTRATOR_OBJECTIVES_FEATURE, ORCHESTRATOR_ON_CODER_FEATURE, PULL_REQUEST_APPROVAL_FEATURE, cloudMeQueryKey, projectSandboxProvider } from "../lib/cloud-offering";
 import { isCloudWorkspaceProject, isStandaloneCloudProject, projectAdditionalRepos, projectConfigText, projectRepositoryUrls, repoDirName } from "../lib/cloud-project-repos";
 import { CloudCpError, type CloudCpOrchestratorSandboxProvider, type CloudCpProject, type CloudCpProjectCoderConfig, type CloudCpProjectSettingsRequest } from "../lib/cloud-cp";
 import { cloudProjectSettingsDraft, cloudProjectSettingsPatch, type CloudProjectRoleDraft, type CloudProjectSettingsDraft } from "../lib/cloud-project-settings";
@@ -77,8 +77,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 	// The project's organization, which settings can open without it being the active one.
 	const offering = useCloudOffering(true, project.orgId);
 	const usesCoder = offering.hasCoder && projectSandboxProvider(project.config, offering) === CODER_PROVIDER;
-	const offersApprovals = offering.features.includes(PULL_REQUEST_APPROVAL_FEATURE);
-	const mayAllowApprovals = offering.role === "owner" || offering.role === "admin";
+	const savingApprovals = useIsMutating({ mutationKey: approvalSettingKey(baseUrl, project) }) > 0;
 	const standalone = isStandaloneCloudProject(project);
 	const additionalRepos = projectAdditionalRepos(project.config);
 	// A workspace lists its repositories as equals, the way a local workspace lists its own.
@@ -94,7 +93,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
 	};
 	const save = async (values: ProjectSettingsDraft) => {
-		const patch = cloudProjectSettingsPatch(saved.current, { ...toCloudDraft(values), ...(asOrchestrator ? { displayName: saved.current.displayName } : {}), ...(offersApprovals ? {} : { allowPullRequestApproval: saved.current.allowPullRequestApproval }) });
+		const patch = cloudProjectSettingsPatch(saved.current, { ...toCloudDraft(values), ...(asOrchestrator ? { displayName: saved.current.displayName } : {}) });
 		let updated: CloudCpProject | undefined;
 		const name = values.displayName.trim();
 		// First, so a name another orchestrator has stops the save before anything else changes.
@@ -108,20 +107,18 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 			updated = (await client.updateProjectSettings(project.orgId, project.id, patch)).project;
 		} catch (error) {
 			// A control plane from before the co-author setting or the intake label
-			// rejects it, and any refuses approvals to someone no longer an admin.
-			// Save the rest and put the setting back, so later saves do not keep
-			// failing on it.
-			const rejected = patch.config?.allowPullRequestApproval !== undefined && error instanceof CloudCpError && error.status === 403 && error.code === "forbidden" ? "allowPullRequestApproval" as const
-				: patch.config?.coAuthorCommits !== undefined && coAuthorCommitsUnsupported(error) ? "coAuthorCommits" as const
+			// rejects it. Save the rest and put the setting back, so later saves do
+			// not keep failing on it.
+			const unsupported = patch.config?.coAuthorCommits !== undefined && coAuthorCommitsUnsupported(error) ? "coAuthorCommits" as const
 				: patch.config?.trackerIntake?.label !== undefined && configKeyUnsupported(error, "trackerIntake.label") ? "trackerIntake" as const
 				: undefined;
-			if (!rejected || !patch.config) throw error;
-			const { [rejected]: _rejected, ...config } = patch.config;
+			if (!unsupported || !patch.config) throw error;
+			const { [unsupported]: _unsupported, ...config } = patch.config;
 			const rest: CloudCpProjectSettingsRequest = { ...patch };
 			if (Object.keys(config).length > 0) rest.config = config;
 			else delete rest.config;
 			if (Object.keys(rest).length > 0) updated = (await client.updateProjectSettings(project.orgId, project.id, rest)).project;
-			showGlobalToast(t(REJECTED_SETTING_MESSAGES[rejected]), undefined, "error");
+			showGlobalToast(t(unsupported === "coAuthorCommits" ? "settings.cloudProject.coAuthorCommitsUnsupported" : "settings.cloudProject.intakeLabelUnsupported"), undefined, "error");
 		}
 		if (updated) {
 			saved.current = cloudProjectSettingsDraft(updated);
@@ -137,7 +134,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 	const hasRepository = !standalone || (asOrchestrator && additionalRepos.length > 0);
 	return <ProjectSettingsEditor initialValues={editorDraft(cloudProjectSettingsDraft(project))} section={section}
 		// A standalone project has no repository, so no branches or pull requests to configure.
-		capabilities={{ workflow: hasRepository, sessionPrefix: true, intake: intakeVisible, reviewer: true, requiredAgents: true, workersRequestReview: hasRepository, allowPullRequestApproval: hasRepository && offersApprovals && (mayAllowApprovals || "locked"), coAuthorCommits: hasRepository, orchestrator: asOrchestrator, nameLimit: 120, requiredBranch: true, runtimeDefaults: true, orchestratorBypasses: project.orchestratorMode === "v2" }}
+		capabilities={{ workflow: hasRepository, sessionPrefix: true, intake: intakeVisible, reviewer: true, requiredAgents: true, workersRequestReview: hasRepository, coAuthorCommits: hasRepository, orchestrator: asOrchestrator, nameLimit: 120, requiredBranch: true, runtimeDefaults: true, orchestratorBypasses: project.orchestratorMode === "v2" }}
 		repository={standalone ? undefined : project.repositoryUrl}
 		details={[
 			{ label: t("settings.project.id"), value: project.id },
@@ -150,6 +147,10 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		]}
 		workspaceRepos={workspace ? projectRepositoryUrls(project).map((url) => ({ name: repoDirName(url), relativePath: repoDirName(url), repo: url })) : undefined}
 		generalExtra={extra} orchestratorExtra={extra}
+		pullRequestExtra={hasRepository && offering.features.includes(PULL_REQUEST_APPROVAL_FEATURE)
+			? <PullRequestApprovalSwitch project={project} locked={offering.role !== "owner" && offering.role !== "admin"} publish={publish} /> : undefined}
+		// Both answers carry the whole project, so the draft's save waits for the switch's.
+		disabled={savingApprovals}
 		look={asOrchestrator ? (nameField) => <OrchestratorLookSettings nameField={nameField} projectId={project.id} target={{ cloudOrgId: project.orgId }} name={project.identity?.name ?? project.displayName} look={project.identity?.color}
 			onSaved={(updated) => { if (updated) publish(updated as CloudCpProject); }} /> : undefined}
 		objective={asOrchestrator ? <OrchestratorObjectiveSettings projectId={project.id} target={{ cloudOrgId: project.orgId }} identity={project.identity}
@@ -174,11 +175,49 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		save={save} onSaveState={onSaveState} />;
 }
 
-const REJECTED_SETTING_MESSAGES = {
-	allowPullRequestApproval: "settings.cloudProject.pullRequestApprovalForbidden",
-	coAuthorCommits: "settings.cloudProject.coAuthorCommitsUnsupported",
-	trackerIntake: "settings.cloudProject.intakeLabelUnsupported",
-} as const;
+const approvalSettingKey = (baseUrl: string, project: CloudCpProject) => ["cloud-project-approval-setting", baseUrl, project.orgId, project.id];
+
+/**
+ * Whether agents may approve pull requests. Saved alone, so a refusal never
+ * holds back another edit. After a save with no clear answer it shows what the
+ * server has, or on while that cannot be read, so it never claims off unproven.
+ */
+function PullRequestApprovalSwitch({ project, locked, publish }: { project: CloudCpProject; locked: boolean; publish: (project: CloudCpProject) => void }) {
+	const { t } = useTranslation();
+	const { client, baseUrl } = useCloudCp();
+	const queryClient = useQueryClient();
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	const settingsKey = cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id);
+	const save = useMutation({
+		mutationKey: approvalSettingKey(baseUrl, project),
+		mutationFn: (allowPullRequestApproval: boolean) => client.updateProjectSettings(project.orgId, project.id, { config: { allowPullRequestApproval } }),
+		onSuccess: async (response) => {
+			await queryClient.cancelQueries({ queryKey: settingsKey });
+			publish(response.project);
+		},
+		onError: async (error, wanted) => {
+			const forbidden = error instanceof CloudCpError && error.status === 403 && error.code === "forbidden";
+			const refused = error instanceof CloudCpError && error.status >= 400 && error.status < 500;
+			if (forbidden) void queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });
+			await queryClient.cancelQueries({ queryKey: settingsKey });
+			const current = await client.getProject(project.orgId, project.id).then((response) => response.project, () => undefined);
+			if (current) publish(current);
+			else if (!refused) {
+				queryClient.setQueryData<CloudCpProject>(settingsKey, (known) => known && { ...known, config: { ...known.config, allowPullRequestApproval: true } });
+				void queryClient.invalidateQueries({ queryKey: settingsKey, refetchType: "none" });
+			}
+			if (current && (current.config?.allowPullRequestApproval ?? false) === wanted) return;
+			showGlobalToast(t(forbidden ? "settings.cloudProject.pullRequestApprovalForbidden" : current || refused ? "settings.project.saveFailed" : "settings.cloudProject.pullRequestApprovalUnconfirmed"),
+				!forbidden && error instanceof Error ? error.message : undefined, "error");
+		},
+	});
+	const label = t("settings.project.pullRequestApproval");
+	return <SettingsRow label={label} description={t("settings.project.pullRequestApprovalDescription")}>
+		<Switch id="project-pull-request-approval" aria-label={label} disabled={locked || save.isPending}
+			checked={save.isPending ? save.variables : project.config?.allowPullRequestApproval ?? false}
+			onCheckedChange={(checked) => save.mutate(checked)} />
+	</SettingsRow>;
+}
 
 /**
  * A control plane that predates the co-author setting rejects it as an unknown
@@ -533,7 +572,7 @@ function CloudAgentPicker({ role, draft, value, disabled, onChange }: ProjectAge
 function toEditorDraft(values: CloudProjectSettingsDraft): ProjectSettingsDraft {
 	return {
 		displayName: values.displayName, defaultBranch: values.defaultBranch, autoReview: values.autoReview,
-		sessionPrefix: values.sessionPrefix, workersRequestReview: values.workersRequestReview, allowPullRequestApproval: values.allowPullRequestApproval, coAuthorCommits: values.coAuthorCommits, digestEnabled: values.digestEnabled,
+		sessionPrefix: values.sessionPrefix, workersRequestReview: values.workersRequestReview, coAuthorCommits: values.coAuthorCommits, digestEnabled: values.digestEnabled,
 		intakeEnabled: values.intake.enabled, intakeRepo: values.intake.repo, intakeAssignee: values.intake.assignee, intakeLabel: values.intake.label,
 		workerAgent: values.worker.agent, orchestratorAgent: values.orchestrator.agent, reviewerHarness: values.reviewer.agent,
 		workerModel: values.worker.agentConfig.model, orchestratorModel: values.orchestrator.agentConfig.model, reviewerModel: values.reviewer.agentConfig.model,
@@ -560,7 +599,6 @@ function toCloudDraft(values: ProjectSettingsDraft): CloudProjectSettingsDraft {
 	return {
 		displayName: values.displayName, defaultBranch: values.defaultBranch, sessionPrefix: values.sessionPrefix, autoReview: values.autoReview,
 		workersRequestReview: values.workersRequestReview ?? false,
-		allowPullRequestApproval: values.allowPullRequestApproval ?? false,
 		coAuthorCommits: values.coAuthorCommits ?? true,
 		digestEnabled: values.digestEnabled ?? false,
 		intake: { enabled: values.intakeEnabled, repo: values.intakeRepo, assignee: values.intakeAssignee, label: values.intakeLabel ?? "" },

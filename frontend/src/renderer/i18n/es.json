@@ -4578,6 +4578,7 @@
 	"settings.project.pullRequestApproval": "Permitir que los agentes aprueben pull requests",
 	"settings.project.pullRequestApprovalDescription": "Si está desactivado, los agentes pueden comentar y solicitar cambios, pero no aprobar ni descartar una revisión. Solo un propietario o administrador de la organización puede cambiarlo.",
 	"settings.cloudProject.pullRequestApprovalForbidden": "Solo un propietario o administrador de la organización puede permitir que los agentes aprueben pull requests, así que este ajuste no se ha cambiado.",
+	"settings.cloudProject.pullRequestApprovalUnconfirmed": "No se pudo confirmar este cambio, así que es posible que los agentes puedan aprobar pull requests. Para asegurarte de que no puedan, vuelve a desactivarlo.",
 	"settings.project.workersRequestReviewDescription": "When enabled, new workers start an Orchestrator review of their own PR once it is ready, and again after each fix. When disabled, workers ask before starting one.",
 	"settings.project.workersRequestReviewToggle": "Workers request a built-in review",
 	"settings.project.browser": "Navegador",
