@@ -1434,8 +1434,14 @@ export function PendingModelSwitchNotice({
 	if (shown && phase !== "shown") setPhase("shown");
 	if (!shown && phase === "shown") setPhase("held");
 	useLayoutEffect(() => {
-		if (phase === "shown" && rootRef.current) setHeight(rootRef.current.offsetHeight);
-	}, [phase, queuedCount, blockedReason]);
+		const root = rootRef.current;
+		if (phase !== "shown" || !root) return;
+		setHeight(root.offsetHeight);
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(() => setHeight(root.offsetHeight));
+		observer.observe(root);
+		return () => observer.disconnect();
+	}, [phase]);
 	useEffect(() => {
 		if (phase !== "held") return;
 		holdElapsed.current = false;
