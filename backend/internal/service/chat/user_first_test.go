@@ -2,8 +2,6 @@ package chat_test
 
 import (
 	"context"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
 	"slices"
 	"strings"
 	"sync"
@@ -11,9 +9,11 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
