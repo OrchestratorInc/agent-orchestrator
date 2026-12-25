@@ -436,7 +436,7 @@ it("renames this computer on the account, leaving its address, and keeps the nam
 	const url = `https://${fake.TAILNET}`;
 	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url, token: fake.TOKEN });
 	renderAccess();
-	const toggle = await readySwitch();
+	const toggle = await readyAccess();
 	const typeName = async (name: string) => {
 		fireEvent.click(await screen.findByRole("button", { name: "Edit Name" }));
 		const input = screen.getByRole("textbox", { name: "Name" });
@@ -457,10 +457,10 @@ it("renames this computer on the account, leaving its address, and keeps the nam
 	fake.cloud.failPut = false;
 
 	fake.cloud.hosts.get(fake.HOST_ID)!.label = "Renamed on a phone";
-	fireEvent.click(toggle);
+	flip(toggle);
 	await waitFor(() => expect(fake.cloud.hosts.size).toBe(0));
-	await waitFor(() => expect(toggle).toBeEnabled());
-	fireEvent.click(toggle);
+	await readyAccess();
+	flip(toggle);
 	await waitFor(() => expect(fake.cloud.hosts.get(fake.HOST_ID)?.label).toBe("Renamed on a phone"));
 });
 
@@ -475,7 +475,7 @@ it("saves names committed during a save in order, keeps one being typed, and dro
 		return fake.cloudRequest(input);
 	};
 	renderAccess();
-	await readySwitch();
+	await readyAccess();
 	const typeName = async (name: string) => {
 		fireEvent.click(await screen.findByRole("button", { name: "Edit Name" }));
 		const input = screen.getByRole("textbox", { name: "Name" });
