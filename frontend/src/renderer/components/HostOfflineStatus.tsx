@@ -46,21 +46,22 @@ function useHostRetry(host: RemoteHost | undefined) {
 	return { retrying, retried, retry, canRetry: Boolean(retryRemoteHosts) };
 }
 
-function HostOfflineAction({ host, label, retry, variant }: { host: RemoteHost | undefined; label: string; retry: ReturnType<typeof useHostRetry>; variant: "primary" | "secondary" }) {
+function HostOfflineAction({ host, hostId, label, retry, variant }: { host: RemoteHost | undefined; hostId?: string; label: string; retry: ReturnType<typeof useHostRetry>; variant: "primary" | "secondary" }) {
+	const name = label || host?.hostId || hostId;
 	const { t } = useTranslation();
 	if (host?.status === "connecting" || retry.retrying) return <Button type="button" size="sm" variant={variant} aria-busy="true" disabled>{t("terminal.connecting")}</Button>;
 	if (host?.failureReason === "unauthorized") {
 		return <Button type="button" size="sm" variant={variant} onClick={() => useUiStore.getState().openGlobalSettings("remoteHosts", { preserveProject: true })}>{t("remote.editHost", { label })}</Button>;
 	}
 	return (
-		<Button type="button" size="sm" variant={variant} aria-label={label ? t("remote.retryHost", { label }) : undefined} disabled={!retry.canRetry} onClick={() => void retry.retry()}>
+		<Button type="button" size="sm" variant={variant} aria-label={name ? t("remote.retryHost", { label: name }) : undefined} disabled={!retry.canRetry} onClick={() => void retry.retry()}>
 			<RotateCw className="size-icon-sm" aria-hidden="true" />
 			{t("remote.retry")}
 		</Button>
 	);
 }
 
-export function HostOfflineStatus({ host, label, updatedAt }: { host: RemoteHost | undefined; label: string; updatedAt?: number }) {
+export function HostOfflineStatus({ host, hostId, label, updatedAt }: { host: RemoteHost | undefined; hostId?: string; label: string; updatedAt?: number }) {
 	const { t } = useTranslation();
 	const retry = useHostRetry(host);
 	const reason = offlineReason(host, t);
@@ -77,7 +78,7 @@ export function HostOfflineStatus({ host, label, updatedAt }: { host: RemoteHost
 				<TooltipContent className="max-w-72">{reason}{updatedAt ? ` ${t("remote.offlineCopy")}` : ""}</TooltipContent>
 			</Tooltip>
 			{updatedAt ? <span className="shrink-0 text-muted-foreground">· {t("shell.updatedAt", { time: formatTimeCompact(new Date(updatedAt).toISOString()) })}</span> : null}
-			<HostOfflineAction host={host} label={label} retry={retry} variant="secondary" />
+			<HostOfflineAction host={host} hostId={hostId} label={label} retry={retry} variant="secondary" />
 			{retry.retried && host?.status === "offline" && !retry.retrying ? <span className="min-w-0 truncate text-muted-foreground" data-testid="host-offline-reason" title={reason}>{reason}</span> : null}
 		</div>
 	);
@@ -95,7 +96,7 @@ export function HostAwayBanner({ hostId }: { hostId: string }) {
 	const lastSeenAt = useHostLastSeenAt(hostId);
 	return (
 		<div className="flex shrink-0 items-center border-b border-border bg-surface px-4 py-2">
-			<HostOfflineStatus host={host} label={host?.label ?? ""} updatedAt={lastSeenAt} />
+			<HostOfflineStatus host={host} hostId={hostId} label={host?.label ?? ""} updatedAt={lastSeenAt} />
 		</div>
 	);
 }
@@ -114,7 +115,7 @@ export function HostReconnectingEmpty({ hostId, description }: { hostId: string;
 				role="status"
 				title={reconnecting ? reconnectingText(label, t) : label || t("remote.offline")}
 				description={reconnecting ? description : offlineReason(host, t)}
-				actions={<HostOfflineAction host={host} label={label} retry={retry} variant="primary" />}
+				actions={<HostOfflineAction host={host} hostId={hostId} label={label} retry={retry} variant="primary" />}
 			/>
 		</div>
 	);
