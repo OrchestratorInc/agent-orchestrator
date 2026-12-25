@@ -623,6 +623,8 @@ type PromptSender struct {
 	SessionID       domain.SessionID
 	AutomationRunID domain.AutomationRunID
 	AutomationName  string
+	// UserTask keeps a brief SessionID wrote delivered and queued as the user's task.
+	UserTask bool
 }
 
 // MessageDeliveryOptions describes facts about the message independent of the

@@ -2876,6 +2876,19 @@ describe("ChatWorkspace timeline", () => {
 		expect(await screen.findByText("The session is gone.")).toBeInTheDocument();
 	});
 
+	it("steers a reply with its excerpt, and sends the excerpt with it when the turn ended first", async () => {
+		const snapshot = { ...chatFixtureEmpty, sessionId: "steer-reply-fallback", supportsSteerExcerpts: true, latestSequence: 1, turns: [{ id: "t", state: "running" as const, requestedAt: "2026-08-11T10:01:00Z", startedAt: "2026-08-11T10:01:00Z" }], items: [] };
+		writeChatExcerptReferences(snapshot.sessionId, [{ id: "bot-reply:assistant:1", conversationId: snapshot.conversationId, messageId: "source", revision: 1, role: "assistant", text: "use the cache" }]);
+		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "The turn ended.", code: "CHAT_NO_ACTIVE_TURN" });
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		render(<ChatWorkspace snapshot={snapshot} onSend={onSend} onSteer={onSteer} />);
+		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "not that one");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+		expect(onSteer.mock.calls[0]?.[5]).toEqual([expect.objectContaining({ id: "bot-reply:assistant:1", text: "use the cache" })]);
+		expect(onSend.mock.calls[0]?.[3]).toEqual(onSteer.mock.calls[0]?.[5]);
+	});
+
 	it("sends a Cloud steer refused TURN_FINISHED as a message", async () => {
 		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "chat.draft.steerTurnEnded", code: "TURN_FINISHED" });
 		const onSend = vi.fn().mockResolvedValue(undefined);

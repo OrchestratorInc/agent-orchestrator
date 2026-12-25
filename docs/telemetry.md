@@ -532,7 +532,8 @@ Orchestrator.inc sends structured events in a few broad categories:
   project, or path
 - Whether the app shows Orchestrator V1 or V2: `orchestrator_mode` (`v1` or
   `v2`) on the daily `ao.app.active` heartbeat when the daemon can read the
-  setting, and `ao.orchestrators.mode_changed` (`from` and `to`, each `v1` or
+  setting, or the value this app last read when the daemon has not answered
+  yet, and `ao.orchestrators.mode_changed` (`from` and `to`, each `v1` or
   `v2`, and `source`) when you change it in Settings. `source` is `settings`
   for turning V2 off, `intro_got_it` or `intro_dismissed` for keeping V2 from
   its pop-up, and `intro_not_now` (`from` and `to` both `v1`) for turning it
@@ -1050,12 +1051,14 @@ The daemon sends one event when something stops a user from using an agent,
 so a spike can be counted by unique installs and alerted on. Every value comes
 from a fixed list: no error message, prompt, path, account or model ID is sent.
 The same failure (same event and values) is sent at most once per 5 minutes
-while the daemon runs (a restart starts the window again), and the normal
+(`ao.agents.check_failed`: once per 24 hours) while the daemon runs (a restart
+starts the window again), and the normal
 per-event caps below still apply. Alerts count unique users, so a repeat does
 not change them. Expected states are
-not failures: a signed-out agent, a usage limit (`ao.sessions.usage_limited`
-covers it), a cancelled request, a cancelled sign-in or a reconnect to a
-chat whose agent is no longer running sends nothing.
+not failures: a signed-out agent, a sign-in check the agent cannot answer
+either way, a usage limit (`ao.sessions.usage_limited` covers it), a
+cancelled request, a cancelled sign-in or a reconnect to a chat whose agent
+is no longer running sends nothing.
 
 | Event | When it is sent | Properties |
 | --- | --- | --- |
@@ -1076,14 +1079,16 @@ chat whose agent is no longer running sends nothing.
   the agent answered with, when it answered with one.
 - `error_code` on the Chat, ACP and model events is `prompt_stalled`,
   `history_load_failed`, `resume_failed`, `timeout`, `auth_required`,
-  `auth_expired`, a lowercase AO API error code, or the error's type
+  `auth_expired`, `config_missing` (an agent that lists models only from its
+  own configuration file has none), a lowercase AO API error code, or the
+  error's type
   (`exec_exit`, `network`, `filesystem`, `sqlite`, `context_deadline`,
   `api_error`, `unknown`). A prompt the agent ended with a failing stop reason
   and no error reports `stop_refusal`, `stop_max_tokens`,
   `stop_max_turn_requests` or `stop_other` on `ao.acp.failed`. On
   `ao.agents.check_failed` it is
   `install_check_timeout`, `install_check_failed`, `auth_check_timeout`,
-  `auth_check_failed`, `auth_check_inconclusive` or `native_login_rejected`.
+  `auth_check_failed` or `native_login_rejected`.
 - `method` is the sign-in method ID AO offers (for example `browser`,
   `device_code`, `api_key`), or `other`. `outcome` is `failed` or `timed_out`.
   `account` is true for a sign-in into a separate agent account folder.
