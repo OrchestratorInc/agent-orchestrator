@@ -2698,6 +2698,8 @@ func mapSessionError(err error) error {
 			"Orchestrator could not safely reconnect to the session's still-running chat process: "+err.Error(), nil)
 	case errors.As(err, &tooOldErr):
 		return apierr.Conflict(ChatAgentUpdateRequiredCode, tooOldErr.Error(), ChatAgentUpdateRequiredDetails(tooOldErr))
+	case errors.Is(err, ports.ErrOpenCodeHistoryNotMoved):
+		return apierr.Conflict("OPENCODE_HISTORY_NOT_MOVED", ports.ErrOpenCodeHistoryNotMoved.Error(), nil)
 	case errors.Is(err, ports.ErrChatDriverUnavailable):
 		return apierr.Conflict("CHAT_DRIVER_UNAVAILABLE", err.Error(), nil)
 	case errors.Is(err, ports.ErrChatDriverIncompatible):

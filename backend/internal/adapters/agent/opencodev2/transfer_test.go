@@ -1,7 +1,9 @@
 package opencodev2
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -231,5 +233,76 @@ func TestConversationImportPutsTheCopyBackWhateverStopsIt(t *testing.T) {
 				t.Fatalf("restored = %v, want %v", restored, tc.wantRestored)
 			}
 		})
+	}
+}
+
+// OpenCode 2 opens an unknown id as an empty chat, so a chat the OpenCode 1
+// store does not hold must fail before anything is imported.
+func TestImportOpenCode1(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixture")
+	}
+	const id = "ses_e34d0cd52ffeMzGW05mHN4RIm7"
+	store, converted, staged := t.TempDir(), filepath.Join(t.TempDir(), "converted.db"), filepath.Join(t.TempDir(), "staged.db")
+	for path, query := range map[string]string{
+		filepath.Join(store, "opencode.db"): "CREATE TABLE session (id TEXT); INSERT INTO session VALUES ('" + id + "'), ('ses_other');" +
+			"CREATE TABLE part (id TEXT, session_id TEXT); CREATE INDEX part_idx ON part (session_id);" +
+			"INSERT INTO part VALUES ('kept', '" + id + "'), ('other', 'ses_other');" +
+			"CREATE TABLE migration (id TEXT); INSERT INTO migration VALUES ('one'), ('two')",
+		converted: "CREATE TABLE session_v2 (id TEXT); INSERT INTO session_v2 VALUES ('" + id + "')",
+	} {
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := os.ReadFile(filepath.Join(store, "opencode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, log := t.TempDir(), filepath.Join(t.TempDir(), "calls")
+	script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 2.0.0; exit; fi\necho \"$1 $2\" >> " + log + "\n" +
+		"if [ \"$1\" = acp ]; then cp \"$XDG_DATA_HOME/opencode/opencode.db\" " + staged + "; cp " + converted + " \"$XDG_DATA_HOME/opencode/opencode.db\"; cat; fi\n" +
+		"if [ \"$2\" = export ]; then printf '%s' '{\"info\":{\"id\":\"" + id + "\"},\"messages\":[]}'; fi\n"
+	if err := os.WriteFile(filepath.Join(dir, "opencode"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+"/usr/bin:/bin")
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+
+	if err := New().ImportOpenCode1(context.Background(), store, "ses_missing", t.TempDir(), nil); err == nil {
+		t.Fatal("a chat missing from the OpenCode 1 store was imported")
+	}
+	if calls, _ := os.ReadFile(log); len(calls) != 0 {
+		t.Fatalf("calls for a missing chat = %q", calls)
+	}
+	if err := New().ImportOpenCode1(context.Background(), store, id, t.TempDir(), nil); err != nil {
+		t.Fatal(err)
+	}
+	calls, _ := os.ReadFile(log)
+	if got := strings.Join(strings.Fields(string(calls)), " "); got != "acp session export session export session delete session import" {
+		t.Fatalf("calls = %q", got)
+	}
+	db, err := sql.Open("sqlite", staged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var copied string
+	if err := db.QueryRow(`SELECT (SELECT group_concat(id) FROM session) || ' ' || (SELECT group_concat(id) FROM part) || ' ' || (SELECT count(*) FROM migration)`).Scan(&copied); err != nil || copied != id+" kept 2" {
+		t.Fatalf("converted store = %q, %v", copied, err)
+	}
+	if after, err := os.ReadFile(filepath.Join(store, "opencode.db")); err != nil || !bytes.Equal(after, before) {
+		t.Fatalf("the OpenCode 1 store changed: %v", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(data, "opencode-v2-home", ".session-source-*")); len(left) != 0 {
+		t.Fatalf("snapshot left behind: %q", left)
 	}
 }

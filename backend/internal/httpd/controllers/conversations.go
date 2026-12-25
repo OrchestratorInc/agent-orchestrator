@@ -1859,6 +1859,10 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			sessionsvc.ChatAgentUpdateRequiredCode, tooOldErr.Error(), sessionsvc.ChatAgentUpdateRequiredDetails(tooOldErr))
 
+	case errors.Is(err, ports.ErrOpenCodeHistoryNotMoved):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"OPENCODE_HISTORY_NOT_MOVED", ports.ErrOpenCodeHistoryNotMoved.Error(), nil)
+
 	case errors.Is(err, ports.ErrChatDriverUnavailable):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_DRIVER_UNAVAILABLE", err.Error(), nil)

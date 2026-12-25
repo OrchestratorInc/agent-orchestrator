@@ -1970,6 +1970,40 @@ func (q *Queries) MarkSessionMoved(ctx context.Context, arg MarkSessionMovedPara
 	return result.RowsAffected()
 }
 
+const moveSessionHarness = `-- name: MoveSessionHarness :execrows
+UPDATE sessions SET
+    harness = ?1,
+    provider_conversation_id = ?2
+WHERE id = ?3
+  AND harness = ?4
+  AND agent_session_id = ?5
+  AND provider_conversation_id = ?6
+`
+
+type MoveSessionHarnessParams struct {
+	Harness                        domain.AgentHarness
+	ProviderConversationID         string
+	ID                             domain.SessionID
+	ExpectedHarness                domain.AgentHarness
+	ExpectedAgentSessionID         string
+	ExpectedProviderConversationID string
+}
+
+func (q *Queries) MoveSessionHarness(ctx context.Context, arg MoveSessionHarnessParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, moveSessionHarness,
+		arg.Harness,
+		arg.ProviderConversationID,
+		arg.ID,
+		arg.ExpectedHarness,
+		arg.ExpectedAgentSessionID,
+		arg.ExpectedProviderConversationID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const nextSessionNum = `-- name: NextSessionNum :one
 SELECT COALESCE(MAX(num), 0) + 1 AS next FROM sessions WHERE project_id = ?
 `

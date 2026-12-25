@@ -48,6 +48,8 @@ var (
 	// resumed. Callers must surface a recovery choice, never silently start a
 	// new provider conversation.
 	ErrChatResumeFailed = errors.New("chat conversation resume failed")
+	// ErrOpenCodeHistoryNotMoved means an OpenCode 1 session still runs on OpenCode 1.
+	ErrOpenCodeHistoryNotMoved = errors.New("Orchestrator could not bring this OpenCode 1 chat over to OpenCode 2. The chat was not changed. Try again, or install OpenCode 1 to open it there")
 	// ErrSessionOpenElsewhere means another writer owns the native conversation.
 	ErrSessionOpenElsewhere = errors.New("this is open elsewhere; close it there to continue here")
 	// ErrChatUsageLimited means a usage limit refused resuming the conversation.

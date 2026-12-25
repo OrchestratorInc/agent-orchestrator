@@ -5412,6 +5412,11 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 			ctx, operation, rec, project, ws, requireNativeHistory, false, prepareOnSwitch, reservedGeneration, historyPolicy,
 		)
 	}
+	rec, releaseMove, err := m.moveToOpenCode2(ctx, operation, rec, project, ws.Path)
+	if err != nil {
+		return RestoreResult{}, err
+	}
+	defer releaseMove()
 	launch := launchSource{env: project.Config.Env}
 	preparedImportEnv := rec.Metadata.ImportSource != nil && rec.NeedsImportResume()
 	if preparedImportEnv && forceFresh {
