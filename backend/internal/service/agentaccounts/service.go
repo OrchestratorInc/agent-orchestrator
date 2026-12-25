@@ -1882,13 +1882,11 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 			}
 		})
 	}
-	if !hasCandidate {
-		s.log.Info("account handoff: no target", "session", id, "model", model)
-		return "", nil
+	if hasCandidate {
+		wg.Go(func() {
+			currentReading = s.read(ctx, current)
+		})
 	}
-	wg.Go(func() {
-		currentReading = s.read(ctx, current)
-	})
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -1926,8 +1924,13 @@ func (s *Service) accountIdentity(account domain.AgentAccount, r *reading) (emai
 	orgID = s.lastOrg[account.ID].id
 	cached := s.readings[account.ID]
 	s.mu.Unlock()
-	if email == "" && cached != nil && cached.identity.SignedIn {
-		email = cached.identity.Email
+	if cached != nil && cached.identity.SignedIn {
+		if email == "" {
+			email = cached.identity.Email
+		}
+		if orgID == "" {
+			orgID = cached.identity.OrgID
+		}
 	}
 	if r != nil && r.identity.SignedIn {
 		if r.identity.Email != "" {
