@@ -96,7 +96,7 @@ import { InlineMessageEditor, type MessageEditDraft } from "./InlineMessageEdito
 import { useFlagValue, type Flag } from "./flag";
 import { JumpToLatest } from "./JumpToLatest";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
-import { atTail, awaitsTurn, beforeOlderRowsMounted, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, OLDER_LANDING_STALE_MS, type OlderLanding, personSettles, releaseAfterLanding, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
+import { atTail, awaitsTurn, beforeOlderRowsMounted, contentEnd, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, OLDER_LANDING_STALE_MS, type OlderLanding, personSettles, releaseAfterLanding, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
 import { createNativeFollow, watchedRef } from "./nativeFollow";
 import { ChatScroll } from "../../modules/chat-scroll";
 import { OrchestratorQuestionCard, OrchestratorQuestionContext, OrchestratorQuestionRecord } from "./OrchestratorQuestionCard";
@@ -402,13 +402,9 @@ function Timeline({
 	});
 	useEffect(() => () => follow.native.release(), [follow]);
 	const followsTail = follow.followsTail;
-	// The same, for what the list draws from it (`visibleContentAnchor`). Set
-	// with the ref, through `setFollowsTail`.
-	const [following, setFollowing] = useState(true);
 	const [roomLift] = useState(createSentRoomLift);
 	const setFollowsTail = useCallback((next: boolean) => {
 		followsTail.current = next;
-		setFollowing(next);
 		roomLift.setFollowing(next);
 	}, [followsTail, roomLift]);
 	// The list's own height and its content's, for `scrollToLatest`.
@@ -765,10 +761,7 @@ function Timeline({
 	const rowState = useMemo(() => ({ openWorked, edits, editDraft, firstNewId, roomKey, room, roomItem, sentAt }), [editDraft, edits, firstNewId, openWorked, room, roomItem, roomKey, sentAt]);
 	const jumpViewPosition = 0.18;
 	// Where the native scrollToEnd lands: past its content inset, the keyboard's and the typed lines' room.
-	const endOffset = () => {
-		const overflow = contentHeight.current - (viewportHeight.current - scrollInset.current);
-		return Platform.OS === "ios" && underHeader > 0 ? Math.max(overflow, -underHeader) : Math.max(overflow, 0);
-	};
+	const endOffset = () => contentEnd(contentHeight.current, viewportHeight.current - scrollInset.current, restingTop);
 	// A glide needs the chat's own scroll view, a list that has opened and settled, and motion.
 	const glides = () => keyboardOffset !== undefined && follow.settled && !reduceMotion && viewportHeight.current > 0;
 	// The native follow starts once the list has opened, and glides when this one would: once settled, not under Reduce Motion or without the chat's scroll view.
@@ -793,7 +786,7 @@ function Timeline({
 	const scrollToLatest = (requestedAnimated: boolean, native = false) => {
 		const animated = requestedAnimated && !reduceMotion;
 		if (animated && !native && glides()) {
-			glide.glideTo(endOffset(), viewportHeight.current);
+			glide.glideTo(contentHeight.current, viewportHeight.current - scrollInset.current, restingTop, viewportHeight.current);
 			return;
 		}
 		glide.stop();
@@ -810,7 +803,7 @@ function Timeline({
 		else listRef.current?.scrollToEnd({ animated });
 		// A scroll of ours may report no event (iOS throttles them): the next glide starts here.
 		// A native animated one reports where it ended (`settle`).
-		if (viewportHeight.current && !native) glide.place(endOffset());
+		if (viewportHeight.current && !native) glide.place(contentHeight.current, viewportHeight.current - scrollInset.current, restingTop);
 		scrolledToEnd.current = endOffset();
 	};
 	// A send's move to its message is one native animated scroll. The send
@@ -874,7 +867,7 @@ function Timeline({
 			follow.native.catchUp();
 			return;
 		}
-		if (glides()) glide.glideTo(endOffset(), viewportHeight.current);
+		if (glides()) glide.glideTo(contentHeight.current, viewportHeight.current - scrollInset.current, restingTop, viewportHeight.current);
 		else scrollToLatest(false);
 	};
 	// The follow to the newest message that output and measuring rows ask for.
@@ -1116,7 +1109,7 @@ function Timeline({
 				return;
 			}
 			now.pages += 1;
-			// The list holds what is on screen as a page lands above only while it does not follow.
+			// Following would take the list to its end as the page lands.
 			leavesEndUntil.current = Infinity;
 			setFollowsTail(false);
 			onLoadOlder();
@@ -1239,7 +1232,8 @@ function Timeline({
 			return;
 		}
 		const offset = event.nativeEvent.contentOffset.y;
-		glide.place(offset);
+		// Only a stop: the glide saw this rest on the UI thread, and iOS may have moved the list since.
+		glide.stop();
 		const resting = atTail(event.nativeEvent, scrollInset.current, RESUME_SLOP);
 		setFollowsTail(released ? resting : followsAfterRest(releasedAt.current, offset, resting));
 		// Only once whether to follow is final: the native follow is handed the
@@ -1317,9 +1311,9 @@ function Timeline({
 							updateCellsBatchingPeriod={32}
 							windowSize={5}
 							// Content off screen can resize (a page measured ahead, earlier history
-							// loading in); what is on screen stays put on both platforms. Not on
-							// iOS while following the newest message (see `visibleContentAnchor`).
-							maintainVisibleContentPosition={visibleContentAnchor(Platform.OS, following)}
+							// loading in); what is on screen stays put on both platforms, on
+							// iOS once the chat has opened (see `visibleContentAnchor`).
+							maintainVisibleContentPosition={visibleContentAnchor(Platform.OS, opened)}
 							onScrollBeginDrag={() => { endSeek(); olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}
 							onScrollEndDrag={(event) => settle(event, true)}
 							// Momentum after the person's own drag is still theirs. Android also
