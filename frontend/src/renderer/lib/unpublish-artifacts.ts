@@ -74,19 +74,26 @@ export function trackPublish(baseUrl: string, target: UnpublishTarget, done: Pro
 
 /**
  * What a delete removes: one file, or every file of a session when path is
- * unset, on the remote host hostId names, or on this computer when unset.
+ * unset, on the remote host hostId names, or on this computer when unset. A
+ * file's artifact ID, when it and a publish both have one, matches the publish
+ * made on it before it moved, and not one of another file once at its path.
  */
-export type DeleteScope = { hostId?: string; sessionId: string; path?: string };
+export type DeleteScope = { hostId?: string; sessionId: string; path?: string; id?: string };
 
-/** Waits for the publishes made on what a delete removes, and returns their files. */
-async function settledPublishes(baseUrl: string, deleting: readonly DeleteScope[]): Promise<UnpublishTarget[]> {
-	const running = [...publishes.values()].filter((entry) =>
-		entry.baseUrl === baseUrl
-		&& deleting.some((scope) => (scope.hostId ?? null) === (entry.target.hostId ?? null)
-			&& scope.sessionId === entry.target.sessionId
-			&& (scope.path === undefined || scope.path === entry.target.path)));
+/**
+ * Waits for the publishes made on what a delete removes, and returns each one's
+ * key and file, at the path the delete names the file by.
+ */
+async function settledPublishes(baseUrl: string, deleting: readonly DeleteScope[]): Promise<{ key: string; target: UnpublishTarget }[]> {
+	const running = [...publishes].flatMap(([key, { baseUrl: published, target, done }]) => {
+		const scope = published !== baseUrl ? undefined : deleting.find(({ hostId, sessionId, path, id }) =>
+			(hostId ?? null) === (target.hostId ?? null)
+			&& sessionId === target.sessionId
+			&& (path === undefined || (id && target.artifactId ? id === target.artifactId : path === target.path)));
+		return scope ? [{ key, done, target: { ...target, path: scope.path ?? target.path } }] : [];
+	});
 	await Promise.allSettled(running.map(({ done }) => done));
-	return running.map(({ target }) => target);
+	return running;
 }
 
 /** Calls listener after links were unpublished here, so link lists are read again. */
@@ -205,7 +212,7 @@ export function sessionDeleteTargets(baseUrl: string, session: WorkspaceSession,
 export async function prepareArchiveUnpublish(baseUrl: string, session: WorkspaceSession, bridge: UnpublishBridge = aoBridge.cloudShare): Promise<PendingUnpublish> {
 	const deleted = sessionArchiveDeletedFiles(session);
 	const deleting: DeleteScope[] = session.artifactDeleteKeepsOtherFiles
-		? deleted.map(({ path }) => ({ hostId: session.hostId, sessionId: session.id, path }))
+		? deleted.map(({ id, path }) => ({ hostId: session.hostId, sessionId: session.id, path, id }))
 		: [{ hostId: session.hostId, sessionId: session.id }];
 	return prepareUnpublish(baseUrl, await deleteTargets(baseUrl, session, deleted, bridge), { deleting, bridge });
 }
@@ -264,7 +271,8 @@ export async function prepareUnpublish(
 	{ deleting = known, bridge = aoBridge.cloudShare }: { deleting?: readonly DeleteScope[]; bridge?: UnpublishBridge } = {},
 ): Promise<PendingUnpublish> {
 	if (!baseUrl) return known.length === 0 ? NOTHING_TO_UNPUBLISH : { unpublish: async () => known.length };
-	const publishedMeanwhile = (await settledPublishes(baseUrl, deleting))
+	const settled = await settledPublishes(baseUrl, deleting);
+	const publishedMeanwhile = settled.map(({ target }) => target)
 		.filter((target) => !known.some((file) => publishKey(baseUrl, file) === publishKey(baseUrl, target)));
 	const files = [...known, ...publishedMeanwhile];
 	if (files.length === 0) return NOTHING_TO_UNPUBLISH;
@@ -278,7 +286,7 @@ export async function prepareUnpublish(
 	return {
 		unpublish: async () => {
 			// The files are gone: their publishes no longer need finding.
-			for (const file of files) publishes.delete(publishKey(baseUrl, file));
+			for (const { key } of settled) publishes.delete(key);
 			if (shareIds.size === 0) return unresolved;
 			const results = await Promise.allSettled([...shareIds].map((shareId) => bridge.unpublish(baseUrl, shareId)));
 			for (const listener of listeners) listener();
