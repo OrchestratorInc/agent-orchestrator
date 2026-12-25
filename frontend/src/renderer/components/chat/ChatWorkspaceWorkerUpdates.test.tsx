@@ -2129,6 +2129,24 @@ describe("Orchestrator V2 chat", () => {
 			expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
 		});
 
+		it("lets the user edit or delete a message that waits in the chat", async () => {
+			const user = userEvent.setup();
+			const ask = { ...human("t4", 4, "What is the status?"), delivery: "queued" as const };
+			const onCancelQueuedTurn = vi.fn().mockRejectedValueOnce(new Error("It is already running.")).mockResolvedValue(undefined);
+			const value = running("t3", [human("t3", 3, "Check CI"), busy, ask], ["t4"]);
+			const view = show(value, { onCancelQueuedTurn, onEditQueuedTurn: vi.fn(), onSend: vi.fn() });
+			await user.click(screen.getByRole("button", { name: "Edit queued message" }));
+			expect(await screen.findByLabelText("Message the agent")).toHaveTextContent("What is the status?");
+			await user.click(screen.getByRole("button", { name: "Delete queued message" }));
+			expect(await screen.findByText("It is already running.")).toBeInTheDocument();
+			await user.click(screen.getByRole("button", { name: "Delete queued message" }));
+			expect(onCancelQueuedTurn).toHaveBeenLastCalledWith("t4");
+			await waitFor(() => expect(screen.getByLabelText("Message the agent")).not.toHaveTextContent("What is the status?"));
+			view.unmount();
+			show(running("t4", [human("t3", 3, "Check CI"), human("t4", 4, "What is the status?")]), { onCancelQueuedTurn, onEditQueuedTurn: vi.fn(), onSend: vi.fn() });
+			expect(screen.queryByRole("button", { name: /queued message/ })).not.toBeInTheDocument();
+		});
+
 		it("keeps the queue dock for a message a failed turn of the user's own holds", () => {
 			const value = snapshot([human("t3", 3, "Check CI"), { ...human("t4", 4, "What is the status?"), delivery: "queued" }]);
 			value.turns = value.turns.map((turn) => turn.id === "t3" ? { ...turn, state: "failed", error: "boom" } : { ...turn, state: "queued", completedAt: undefined });

@@ -508,14 +508,27 @@ func TestAStopThatFailsIsTriedAgainAndNothingIsLostOrDoubled(t *testing.T) {
 	}
 }
 
+func await(t *testing.T, done <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the turn was never about to be stopped")
+	}
+}
+
 func TestAQuestionThatOpensAsTheTurnIsBeingStoppedIsLeftOpen(t *testing.T) {
 	r := newUserFirstRig(t, false)
 	r.hold(t, 100*time.Millisecond)
 	var once sync.Once
-	r.provider.onWithdraw = func() { once.Do(func() { r.asks(t) }) }
+	asked := make(chan struct{})
+	r.provider.onWithdraw = func() { once.Do(func() { r.asks(t); close(asked) }) }
 
 	r.send(t, questionText, domain.MessageOriginHuman)
-	time.Sleep(400 * time.Millisecond)
+	await(t, asked)
+	r.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return !slices.ContainsFunc(s.Turns, func(turn domain.ConversationTurn) bool { return turn.RetryOfTurnID != "" })
+	})
 	if got := r.interrupts(); len(got) != 0 {
 		t.Fatalf("interrupted %v, want the question left open", got)
 	}
@@ -543,17 +556,10 @@ func TestAMessageTheAgentTakesAsTheTurnIsBeingStoppedIsNotSentAgain(t *testing.T
 	}
 
 	r.send(t, questionText, domain.MessageOriginHuman)
-	select {
-	case <-withdrawn:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the turn was never about to be stopped")
-	}
-	time.Sleep(300 * time.Millisecond)
-	if snapshot := r.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return true }); slices.ContainsFunc(snapshot.Activities, func(a domain.ConversationActivity) bool {
-		return strings.Contains(string(a.Detail), `"held"`)
-	}) {
-		t.Fatal("the message is still held, so it would be sent again if the turn fails later")
-	}
+	await(t, withdrawn)
+	r.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return !slices.ContainsFunc(s.Activities, func(a domain.ConversationActivity) bool { return strings.Contains(string(a.Detail), `"held"`) })
+	})
 	r.end(t, 1, domain.TurnStateCompleted)
 
 	if sent := r.awaitSent(t, 2); len(r.interrupts()) != 0 || sent[1] != reportText {

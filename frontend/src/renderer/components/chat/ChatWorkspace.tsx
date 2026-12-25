@@ -205,6 +205,8 @@ import {
 	FirstNewMessage,
 	TimeStampedMessages,
 	useTimeStamps,
+	QueuedPromptActions,
+	type QueuedPromptAction,
 } from "./ChatTimelineItems";
 import { FollowUpFiredLabel, TurnFollowUpLines, useTurnFollowUps } from "../bots/OrchestratorFollowUpLine";
 import { BotMessageAction, BotReactions, botReactionOf, botTranscript, reactionKey, readRemovedReactions, type BotReaction, REACTION_PREFIX, REPLY_PREFIX, type BotMessageTarget } from "./BotMessageActions";
@@ -2671,6 +2673,16 @@ function ChatWorkspaceContent({
 		}),
 		[activeRemoteHostId, assetBaseUrl, queuedLocalBaseUrl, snapshot.sessionId],
 	);
+	const queuedPromptActions = useMemo(() => {
+		if (!queuedInline || newWorkDisabled || queuedMessages.length === 0) return undefined;
+		return new Map(queuedMessages.map(({ turnId, message }): [string, QueuedPromptAction] => [turnId, {
+			onEdit: draftPersistenceAvailable && onEditQueuedTurn && (canEditQueuedMessage?.(message) ?? true)
+				? () => beginQueuedEdit(turnId, message.text) : undefined,
+			onDelete: onCancelQueuedTurn && (canCancelQueuedMessage?.(message) ?? true)
+				? () => handleCancelQueuedTurn(turnId) : undefined,
+			busy: Boolean(queueEdit?.clientMessageId) || cancelQueuedTurnPendingTurnId === turnId,
+		}]));
+	}, [beginQueuedEdit, canCancelQueuedMessage, canEditQueuedMessage, cancelQueuedTurnPendingTurnId, draftPersistenceAvailable, handleCancelQueuedTurn, newWorkDisabled, onCancelQueuedTurn, onEditQueuedTurn, queueEdit?.clientMessageId, queuedInline, queuedMessages]);
 	const composerQueuedDock = useMemo(
 		() =>
 			visibleQueuedMessages.length > 0 ? (
@@ -3248,6 +3260,7 @@ function ChatWorkspaceContent({
 							<ChatReviewerProvider onOpenReviewer={openReviewerTab}>
 
 								{conversationEmpty ? <ForkTextCopyNotice /> : null}
+								<QueuedPromptActions.Provider value={queuedPromptActions}>
 								<BotQuestion.Provider value={botQuestion}>
 								<ChatProject.Provider value={session?.workspaceId}>
 								<OpeningBriefTitle.Provider value={briefTitle}>
@@ -3331,6 +3344,7 @@ function ChatWorkspaceContent({
 								</OpeningBriefTitle.Provider>
 								</ChatProject.Provider>
 								</BotQuestion.Provider>
+								</QueuedPromptActions.Provider>
 							</ChatReviewerProvider>
 							</ChatTokenSkills.Provider>
 							</ChatHostId.Provider>
