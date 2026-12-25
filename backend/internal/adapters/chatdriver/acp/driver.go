@@ -143,10 +143,9 @@ type Config struct {
 	// LoadLosesContext marks an agent whose session/load accepts the id but not the conversation, so restoring a
 	// session that is no longer running fails with ErrChatResumeFailed instead of continuing without its context.
 	LoadLosesContext bool
-	// LocateTranscript says where the agent's saved conversation is, given the
-	// environment it was launched with. It is asked only when the agent reports
+	// LocateTranscript says where the saved conversation of a launch is. It is asked only when the agent reports
 	// the conversation missing, to tell a deleted one from one it cannot see.
-	LocateTranscript func(ctx context.Context, env map[string]string, conversationID string) ports.ChatTranscriptLocation
+	LocateTranscript func(context.Context, LaunchConfig) ports.ChatTranscriptLocation
 	// ImplicitWorkspaceDirectories declares that this agent's filesystem reach
 	// is the whole workspace root through its own process (a shell-executing
 	// agent bound to the session cwd), so multi-repo workspaces' child
@@ -1024,9 +1023,10 @@ func (d *Driver) logStartStage(sessionID domain.SessionID, stage string, started
 }
 
 // logRestoreStage logs a session/load or session/resume and reports whether AO
-// recovers by starting fresh. Only a failure it does not recover from is counted.
+// starts fresh in place of a missing session. resumeFresh then counts the
+// missing session only if that start fails too.
 func (d *Driver) logRestoreStage(
-	ctx context.Context, conv *conversation, cfg ports.ChatResumeConfig, stage string, started time.Time, err error,
+	ctx context.Context, conv *conversation, launchCfg LaunchConfig, cfg ports.ChatResumeConfig, stage string, started time.Time, err error,
 ) (startFresh bool) {
 	if !isACPResourceNotFound(err) {
 		d.logStartStage(cfg.SessionID, stage, started, err)
@@ -1037,12 +1037,31 @@ func (d *Driver) logRestoreStage(
 		return true
 	}
 	d.logStage(cfg.SessionID, stage, started, "error")
-	transcript := ports.ChatTranscriptUnknown
-	if d.cfg.LocateTranscript != nil {
-		transcript = d.cfg.LocateTranscript(ctx, conv.proc.env, cfg.ProviderConversationID)
-	}
-	failuretelemetry.ACPSessionMissing(d.cfg.Harness, stage, acpResourceNotFound, err, cfg.HasPriorTurns, transcript)
+	d.recordMissingSession(ctx, conv, launchCfg, cfg, stage, err)
 	return false
+}
+
+func (d *Driver) recordMissingSession(ctx context.Context, conv *conversation, launchCfg LaunchConfig, cfg ports.ChatResumeConfig, stage string, err error) {
+	launchCfg.Env = conv.proc.env
+	failuretelemetry.ACPSessionMissing(d.cfg.Harness, stage, acpResourceNotFound, err, cfg.HasPriorTurns, d.locateTranscript(ctx, launchCfg))
+}
+
+// locateTranscript gives up after transcriptLocateTimeout: file system calls
+// ignore the context, and the caller still has a failed resume to report.
+func (d *Driver) locateTranscript(ctx context.Context, cfg LaunchConfig) ports.ChatTranscriptLocation {
+	if d.cfg.LocateTranscript == nil {
+		return ports.ChatTranscriptUnknown
+	}
+	ctx, cancel := context.WithTimeout(ctx, transcriptLocateTimeout)
+	defer cancel()
+	located := make(chan ports.ChatTranscriptLocation, 1)
+	go func() { located <- d.cfg.LocateTranscript(ctx, cfg) }()
+	select {
+	case location := <-located:
+		return location
+	case <-ctx.Done():
+		return ports.ChatTranscriptUnknown
+	}
 }
 
 func (d *Driver) logStage(sessionID domain.SessionID, stage string, started time.Time, outcome string) {
@@ -1290,10 +1309,10 @@ func (d *Driver) resumeSession(
 		loadStarted := time.Now()
 		resp, err := historyConversation.loadHistory(resumeCtx)
 		end := conv.endOf(resumeCtx)
-		startFresh := d.logRestoreStage(ctx, conv, cfg, "session_load", loadStarted, err)
+		startFresh := d.logRestoreStage(ctx, conv, launchCfg, cfg, "session_load", loadStarted, err)
 		if err != nil {
 			if startFresh {
-				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers)
+				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers, "session_load", err)
 			}
 			conv.discard()
 			return nil, resumeLoadError(end, err)
@@ -1310,10 +1329,10 @@ func (d *Driver) resumeSession(
 			McpServers:            mcpServers,
 		})
 		end := conv.endOf(resumeCtx)
-		startFresh := d.logRestoreStage(ctx, conv, cfg, "session_resume", resumeStarted, err)
+		startFresh := d.logRestoreStage(ctx, conv, launchCfg, cfg, "session_resume", resumeStarted, err)
 		if err != nil {
 			if startFresh {
-				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers)
+				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers, "session_resume", err)
 			}
 			conv.discard()
 			return nil, resumeSessionError(end, err)
@@ -1369,10 +1388,15 @@ func (d *Driver) resumeFresh(
 	cfg ports.ChatResumeConfig,
 	additional []string,
 	mcpServers []acpsdk.McpServer,
+	stage string,
+	missing error,
 ) (ports.ChatConversation, error) {
 	settings := ports.ChatTurnSettings{Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions}
 	if err := d.openNewSession(ctx, conv, init, launchCfg, settings, additional, mcpServers); err != nil {
 		conv.discard()
+		if !expectedACPFailure(err) {
+			d.recordMissingSession(ctx, conv, launchCfg, cfg, stage, missing)
+		}
 		return nil, errors.Errorf("%w: start fresh in place of missing ACP session: %w", ports.ErrChatResumeFailed, err)
 	}
 	d.log.Info("chat: ACP session missing; started fresh",
@@ -1439,6 +1463,9 @@ func (d *Driver) connect(
 
 // errHostNeverStarted is a reattached persistent host that holds no session.
 var errHostNeverStarted = errors.New("persistent ACP host never finished starting")
+
+// transcriptLocateTimeout bounds the lookup of a missing session's transcript.
+const transcriptLocateTimeout = 2 * time.Second
 
 // startupRetryDelay lets an exited agent release its host before the retry.
 const startupRetryDelay = 500 * time.Millisecond
@@ -2254,15 +2281,20 @@ func toleratedStartStageError(stage string, err error) bool {
 	return stage == "initial_settings" && errors.Is(err, ErrACPSetterUnsupported)
 }
 
-// recordACPFailure counts an ACP failure for alerting. Signed-out agents,
-// usage limits, cancelled requests and a reconnect that finds no running host
-// are expected and stay out.
-func recordACPFailure(harness domain.AgentHarness, stage string, err error) {
-	if err == nil || isACPAuthRequired(err) || isACPRequestCancelled(err) ||
+// expectedACPFailure reports a signed-out agent, a usage limit, a cancelled
+// request or a reconnect that finds no running host, which are not failures to
+// alert on.
+func expectedACPFailure(err error) bool {
+	return isACPAuthRequired(err) || isACPRequestCancelled(err) || errors.Is(err, context.Canceled) ||
 		errors.Is(err, ports.ErrChatHostNotRunning) ||
 		errors.Is(err, ports.ErrChatAuthRequired) || errors.Is(err, ports.ErrAgentAuthRequired) ||
 		errors.Is(err, ports.ErrChatUsageLimited) || isACPUsageLimit(err) ||
-		domain.ParseConversationUsageLimit(err.Error(), nil) != nil {
+		domain.ParseConversationUsageLimit(err.Error(), nil) != nil
+}
+
+// recordACPFailure counts an ACP failure for alerting.
+func recordACPFailure(harness domain.AgentHarness, stage string, err error) {
+	if err == nil || expectedACPFailure(err) {
 		return
 	}
 	rpcCode := 0

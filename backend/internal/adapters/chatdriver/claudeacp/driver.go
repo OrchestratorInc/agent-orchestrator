@@ -244,35 +244,33 @@ func requireClaudeChatVersion(ctx context.Context, binary string) error {
 }
 
 type claudeTranscriptProbe interface {
+	nativeConfigDirResolver
 	NativeConversationExists(context.Context, ports.SessionRef, string, map[string]string) (bool, error)
 }
 
-func claudeTranscriptLocator(plugin claudePlugin) func(context.Context, map[string]string, string) ports.ChatTranscriptLocation {
-	return func(ctx context.Context, env map[string]string, id string) ports.ChatTranscriptLocation {
+// claudeTranscriptLocator looks in the folder the launch gave Claude, then in
+// the daemon's own and in ~/.claude.
+func claudeTranscriptLocator(plugin claudePlugin) func(context.Context, acpdriver.LaunchConfig) ports.ChatTranscriptLocation {
+	return func(ctx context.Context, cfg acpdriver.LaunchConfig) ports.ChatTranscriptLocation {
 		probe, ok := plugin.(claudeTranscriptProbe)
 		if !ok {
 			return ports.ChatTranscriptUnknown
 		}
-		found, err := probe.NativeConversationExists(ctx, ports.SessionRef{}, id, env)
-		if err != nil {
-			return ports.ChatTranscriptUnknown
-		}
-		if found {
-			return ports.ChatTranscriptVisible
-		}
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return ports.ChatTranscriptUnknown
-		}
-		for _, dir := range []string{os.Getenv("CLAUDE_CONFIG_DIR"), filepath.Join(home, ".claude")} {
-			if strings.TrimSpace(dir) == "" {
-				continue
-			}
-			found, err := probe.NativeConversationExists(ctx, ports.SessionRef{}, id, map[string]string{"CLAUDE_CONFIG_DIR": dir})
+		for i, env := range []map[string]string{cfg.Env, nil, {"CLAUDE_CONFIG_DIR": ""}} {
+			dir, err := probe.NativeSessionConfigDir(ctx, env)
 			if err != nil {
 				return ports.ChatTranscriptUnknown
 			}
-			if found {
+			if !filepath.IsAbs(dir) {
+				dir = filepath.Join(cfg.WorkspacePath, dir)
+			}
+			found, err := probe.NativeConversationExists(ctx, ports.SessionRef{}, cfg.ProviderConversationID, map[string]string{"CLAUDE_CONFIG_DIR": dir})
+			switch {
+			case err != nil:
+				return ports.ChatTranscriptUnknown
+			case found && i == 0:
+				return ports.ChatTranscriptVisible
+			case found:
 				return ports.ChatTranscriptOtherFolder
 			}
 		}

@@ -1081,9 +1081,9 @@ is no longer running sends nothing.
   the agent answered with, when it answered with one.
 - A saved session the agent no longer finds (`rpc_code` -32002 on
   `session_load` or `session_resume`) is sent only when AO cannot recover. A
-  chat that never had a message starts fresh and sends nothing. The event then
-  also carries `had_messages`, true when AO has earlier messages of the chat
-  (always false for a side chat), and `transcript`, where the agent's saved
+  chat that never had a message starts fresh and sends nothing, unless that
+  start fails too. The event then also carries `had_messages`, true when AO
+  knows of earlier messages of the chat and left out otherwise, and `transcript`, where the agent's saved
   conversation is: `visible` (in the folder the agent was started with),
   `other_folder` (only in the computer's own folder), `absent` (in neither) or
   `unknown` (AO did not or could not look; only Claude Code is checked).

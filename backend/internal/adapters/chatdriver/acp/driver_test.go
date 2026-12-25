@@ -857,6 +857,8 @@ type fakeAgent struct {
 	loadUpdateBatches [][]acpsdk.SessionUpdate
 	blockLoadCall     int
 	blockResume       bool
+	resumeErr         error
+	newWithoutID      bool
 	blockInitialize   bool
 	onInitialize      func()
 	loadStarted       chan struct{}
@@ -1184,6 +1186,9 @@ func (a *fakeAgent) NewSession(ctx context.Context, params acpsdk.NewSessionRequ
 	if a.afterNewSession != nil {
 		go a.afterNewSession(a.conn)
 	}
+	if a.newWithoutID {
+		return acpsdk.NewSessionResponse{}, nil
+	}
 	return acpsdk.NewSessionResponse{SessionId: "claude-session-1", ConfigOptions: a.newConfig, Modes: a.newModes}, nil
 }
 func (a *fakeAgent) ResumeSession(ctx context.Context, params acpsdk.ResumeSessionRequest) (acpsdk.ResumeSessionResponse, error) {
@@ -1195,6 +1200,9 @@ func (a *fakeAgent) ResumeSession(ctx context.Context, params acpsdk.ResumeSessi
 	if block {
 		<-ctx.Done()
 		return acpsdk.ResumeSessionResponse{}, ctx.Err()
+	}
+	if a.resumeErr != nil {
+		return acpsdk.ResumeSessionResponse{}, a.resumeErr
 	}
 	return acpsdk.ResumeSessionResponse{}, nil
 }
@@ -8724,9 +8732,14 @@ func TestACPDriverResumeStartsFreshOnlyForMissingSessionWhenAllowed(t *testing.T
 		name           string
 		loadErr        error
 		freshIfMissing bool
+		resumeOnly     bool
+		freshFails     bool
 		wantFresh      bool
 	}{
 		{name: "missing and allowed", loadErr: notFound, freshIfMissing: true, wantFresh: true},
+		{name: "missing on resume and allowed", loadErr: notFound, freshIfMissing: true, resumeOnly: true, wantFresh: true},
+		{name: "missing and the fresh start fails", loadErr: notFound, freshIfMissing: true, freshFails: true},
+		{name: "missing on resume without proof", loadErr: notFound, resumeOnly: true},
 		{name: "missing without proof", loadErr: notFound},
 		{name: "provider failure with proof", loadErr: errors.New("transcript replay failed"), freshIfMissing: true},
 	}
@@ -8738,6 +8751,13 @@ func TestACPDriverResumeStartsFreshOnlyForMissingSessionWhenAllowed(t *testing.T
 				capabilities: &acpsdk.AgentCapabilities{LoadSession: true},
 				failLoadFrom: 1,
 				failLoadErr:  tt.loadErr,
+				newWithoutID: tt.freshFails,
+			}
+			wantStage := "session_load"
+			if tt.resumeOnly {
+				wantStage = "session_resume"
+				agent.resumeErr = tt.loadErr
+				agent.capabilities = &acpsdk.AgentCapabilities{SessionCapabilities: acpsdk.SessionCapabilities{Resume: &acpsdk.SessionResumeCapabilities{}}}
 			}
 			driver := New(Config{
 				Harness:      domain.HarnessClaudeCode,
@@ -8759,12 +8779,12 @@ func TestACPDriverResumeStartsFreshOnlyForMissingSessionWhenAllowed(t *testing.T
 				agent.mu.Lock()
 				newCwd := agent.newParams.Cwd
 				agent.mu.Unlock()
-				if newCwd != "" {
+				if newCwd != "" && !tt.freshFails {
 					t.Fatal("a reload failure without proof started a fresh provider session")
 				}
 				if len(sink.events) != 1 || sink.events[0].Name != failuretelemetry.ACPFailed ||
-					sink.events[0].Payload["stage"] != "session_load" {
-					t.Fatalf("events = %#v, want one session_load failure", sink.events)
+					sink.events[0].Payload["stage"] != wantStage {
+					t.Fatalf("events = %#v, want one %s failure", sink.events, wantStage)
 				}
 				return
 			}
