@@ -2407,8 +2407,26 @@ func TestProviderSwitchStartsATargetThatRunsOnlyBypassedWithPermissionsBypassed(
 	}
 }
 
+type failingSnapshotReader struct {
+	chatsvc.SnapshotReader
+	fail atomic.Bool
+}
+
+func (r *failingSnapshotReader) LoadConversationSnapshot(ctx context.Context, id string) (chatsvc.ConversationRows, error) {
+	if r.fail.Load() {
+		return chatsvc.ConversationRows{}, errors.New("snapshot read failed")
+	}
+	return r.SnapshotReader.LoadConversationSnapshot(ctx, id)
+}
+
 func TestAskModeSurvivesAContextResetAndCannotBePicked(t *testing.T) {
-	h, _, driver := newEditHarness(t, false)
+	reader := &failingSnapshotReader{}
+	h, _, driver := newEditHarnessWithStoreAndReader(t, false,
+		func(st *store.Store) chatsvc.Store { return st },
+		func(inner chatsvc.SnapshotReader) chatsvc.SnapshotReader {
+			reader.SnapshotReader = inner
+			return reader
+		})
 	ctx := context.Background()
 	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{ApprovalMode: domain.PermissionModeAsk}); !errors.Is(err, chatsvc.ErrAskModeNotCurrent) {
 		t.Fatalf("picking ask mode: %v, want refusal", err)
@@ -2436,6 +2454,12 @@ func TestAskModeSurvivesAContextResetAndCannotBePicked(t *testing.T) {
 	if got := lastStart(driver).Permissions; got != ports.PermissionModeDefault {
 		t.Fatalf("Claude permissions after Codex's ask mode = %q, want default", got)
 	}
+	reader.fail.Store(true)
+	var refusal *domain.ProviderSwitchError
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex}); !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalUnavailable {
+		t.Fatalf("switch with an unreadable saved mode: %v, want unavailable", err)
+	}
+	reader.fail.Store(false)
 	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex}); err != nil {
 		t.Fatal(err)
 	}

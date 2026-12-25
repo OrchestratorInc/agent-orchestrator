@@ -443,14 +443,16 @@ export function TurnSettingsBar({
 	const pendingAgent = pending ? agentLabel(pending.harness) : "";
 	const pendingRuns = (mode: ApprovalMode) => !pendingModes || pendingModes.includes(mode);
 	const chatMode = shownModeOption?.choices.find((choice) => choice.value === shownModeOption.currentValue)?.permissionMode
-		?? settings.approvalMode ?? (readOnly && pending?.harness === "codex" ? "accept-edits" : "default");
-	const pendingWanted = pending?.approvalMode ?? agentSwitch?.chatPermissionMode ?? chatMode;
+		?? settings.approvalMode ?? "default";
+	const switchBackMode = agentSwitch?.chatPermissionMode ?? (readOnly ? "ask" : chatMode);
+	const pendingReadOnly = pending?.harness === "codex" && !pending.approvalMode && switchBackMode === "ask";
+	const pendingWanted = pending?.approvalMode ?? (switchBackMode === "ask" ? "default" : switchBackMode);
 	const pendingMode = pendingRuns(pendingWanted) ? pendingWanted : pendingModes?.[0] ?? pendingWanted;
 	const [pendingCopy, pendingOrder] = pending?.harness === "codex" ? [CODEX_APPROVAL_COPY, CODEX_APPROVAL_ORDER] as const
 		: pending?.harness === "agy" ? [AGY_APPROVAL_COPY, AGY_APPROVAL_ORDER] as const
 		: [pending?.harness === "perplexity" ? PERPLEXITY_APPROVAL_COPY : APPROVAL_COPY, APPROVAL_ORDER] as const;
-	const pendingShown = shownApprovalMode(pending?.harness, pendingMode);
-	const startsInNote = pendingMode !== pendingWanted
+	const pendingShown = pendingReadOnly ? undefined : shownApprovalMode(pending?.harness, pendingMode);
+	const startsInNote = !pendingReadOnly && pendingMode !== pendingWanted
 		? t("agentSwitch.startsInMode", { agent: pendingAgent, mode: pendingCopy[pendingWanted].label, target: pendingCopy[pendingMode].label })
 		: undefined;
 	const primaryModelOption = grouped.model.at(0);
@@ -667,10 +669,10 @@ export function TurnSettingsBar({
 						{children}
 						{showPendingPermissions && pending && agentSwitch ? (
 							<Picker
-								label={pendingCopy[pendingShown].label}
+								label={pendingShown ? pendingCopy[pendingShown].label : t("chat.permissions.readOnly")}
 								title={startsInNote ?? `Approval policy for ${pendingAgent}`}
 								disabled={optionDisabled}
-								leadIcon={permissionIcon(permissionLook(pending.harness, pendingShown))}
+								leadIcon={permissionIcon(pendingShown && permissionLook(pending.harness, pendingShown))}
 								showCaret
 								alert={Boolean(startsInNote)}
 							>
@@ -679,6 +681,8 @@ export function TurnSettingsBar({
 										<TriangleAlert aria-hidden="true" className="mt-[0.8px] size-icon-sm shrink-0" />
 										<span>{startsInNote}</span>
 									</p>
+								) : pendingReadOnly ? (
+									<p role="note" className="px-3 py-2 text-caption leading-snug text-muted-foreground">{t("chat.permissions.readOnlyNote")}</p>
 								) : null}
 								{pendingOrder.map((mode) => (
 									<PermissionRow

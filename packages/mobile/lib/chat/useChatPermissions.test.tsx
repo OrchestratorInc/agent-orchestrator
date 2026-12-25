@@ -115,6 +115,9 @@ describe("chat permissions", () => {
 		]);
 		// One picked for the switch wins.
 		expect(pendingSwitchChoices({ ...pick, approvalMode: "default" }, "auto").mode).toBe("default");
+		const readOnly = pendingSwitchChoices(pick, "ask");
+		expect(readOnly.choices.some((choice) => choice.selected)).toBe(false);
+		expect(readOnly.note).toContain("Read only");
 	});
 
 	it("offers the mode the chat had before this agent came in, while the agent keeps the one it started in", () => {

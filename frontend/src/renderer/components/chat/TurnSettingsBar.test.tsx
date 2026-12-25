@@ -2304,6 +2304,19 @@ describe("permissions for the agent picked for the next message", () => {
 		expect(screen.getByRole("button", { name: "Approval policy for Claude Code" })).toHaveTextContent("Accept edits");
 	});
 
+	it("previews Read only for Codex when the chat goes back to asking", () => {
+		render(
+			<TurnSettingsBar
+				harness="claude-code"
+				models={[]}
+				settings={{ approvalMode: "default" }}
+				onChange={vi.fn()}
+				agentSwitch={{ projectId: "p", pending: { harness: "codex" }, chatPermissionMode: "ask", onPendingChange: vi.fn() }}
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "Approval policy for Codex" })).toHaveTextContent("Read only");
+	});
+
 	it("shows the pending agent's modes in place of the running agent's own mode option", async () => {
 		const user = userEvent.setup();
 		const onPendingChange = vi.fn();
