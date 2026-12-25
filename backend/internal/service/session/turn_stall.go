@@ -2,6 +2,7 @@ package session
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -10,6 +11,13 @@ import (
 // DefaultTurnStallAfter is how long an active turn may go without output, tool
 // activity, or hook events before reads flag it as quiet.
 const DefaultTurnStallAfter = 10 * time.Minute
+
+// quietAgents lists the agents a live run showed never read as quiet while busy.
+// Every other agent stays Working until it has such a run.
+var quietAgents = map[domain.SessionMode][]domain.AgentHarness{
+	domain.SessionModeTUI:  {domain.HarnessClaudeCode},
+	domain.SessionModeChat: {domain.HarnessClaudeCode},
+}
 
 type turnActivityFacts struct {
 	LaunchID        string `json:"launchId"`
@@ -68,15 +76,14 @@ func deriveTurnStall(
 	hasRunningToolOrSubagent bool,
 	now time.Time,
 ) (bool, int64) {
+	mode := domain.NormalizeSessionMode(rec.Mode)
+	if !slices.Contains(quietAgents[mode], rec.Harness) {
+		return false, 0
+	}
 	if rec.IsTerminated || rec.Activity.State != domain.ActivityActive || rec.Activity.LastActivityAt.IsZero() {
 		return false, 0
 	}
-	terminal := domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI
 	if hasRunningToolOrSubagent || convLife.HasRunningTool {
-		return false, 0
-	}
-	// Most other agents' terminal hooks do not report each command, so a busy worker looks silent.
-	if terminal && rec.Harness != domain.HarnessClaudeCode {
 		return false, 0
 	}
 	newest := rec.Activity.LastActivityAt
@@ -89,7 +96,7 @@ func deriveTurnStall(
 			newest = candidate
 		}
 	}
-	if terminal && rec.Metadata.NativeIdentityObservedAt.After(newest) {
+	if mode == domain.SessionModeTUI && rec.Metadata.NativeIdentityObservedAt.After(newest) {
 		newest = rec.Metadata.NativeIdentityObservedAt
 	}
 	hookAt, hasRunningChild := hookFactLiveness(rec)
