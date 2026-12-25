@@ -737,11 +737,10 @@ func TestServerStopsWhenIPv6ListenerFails(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	runErr := make(chan error, 1)
 	go func() { runErr <- srv.Run(ctx) }()
 
-	base4 := "http://" + srv.Addr().String()
-	waitForHealth(t, base4)
 	select {
 	case err := <-runErr:
 		if err == nil || !strings.Contains(err.Error(), "permanent ipv6 accept failure") {

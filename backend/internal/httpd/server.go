@@ -173,6 +173,7 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 
 	listen4 := newLoopbackAcceptListener(s.listen, s.log)
 	serveErr := make(chan error, 1)
+	serve6Err := make(chan error, 1)
 	go func() {
 		s.log.Info("daemon listening", "addr", s.Addr().String(), "pid", info.PID)
 		// Serve returns ErrServerClosed on a clean Shutdown; that is success.
@@ -191,10 +192,7 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 			defer close(listen6Done)
 			if err := s.http.Serve(listen6); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				s.log.Error("IPv6 loopback listener stopped", "addr", s.listen6.Addr().String(), "err", err)
-				select {
-				case serveErr <- err:
-				default:
-				}
+				serve6Err <- err
 			}
 		}()
 	}
@@ -211,7 +209,19 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 		if listen6 != nil {
 			_ = listen6.Close()
 			<-listen6Done
+			select {
+			case ipv6Err := <-serve6Err:
+				if ipv6Err != nil {
+					return ipv6Err
+				}
+			default:
+			}
 		}
+		return err
+	case err := <-serve6Err:
+		_ = s.http.Close()
+		_ = listen6.Close()
+		<-listen6Done
 		return err
 	case <-s.shutdownRequested:
 		requestedShutdown = true
@@ -245,6 +255,13 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 	err := <-serveErr
 	if listen6Done != nil {
 		<-listen6Done
+		select {
+		case ipv6Err := <-serve6Err:
+			if ipv6Err != nil {
+				return ipv6Err
+			}
+		default:
+		}
 	}
 	return err
 }
