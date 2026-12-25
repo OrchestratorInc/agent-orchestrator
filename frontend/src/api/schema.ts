@@ -10098,6 +10098,8 @@ export interface components {
         };
         ControllersKillSessionRequest: {
             callerSessionId?: string;
+            /** @description Deletes only these artifact entries, with their saved versions, once the session is archived, and keeps its other files. Each is the path of a file in the session's artifactFiles or, for the files inside a bundle, the bundle directory; any other path is skipped. Sent instead of deleteArtifacts when the session has artifactDeleteKeepsOtherFiles. */
+            deleteArtifactPaths?: string[];
             deleteArtifacts?: boolean;
         };
         ControllersListKeptArtifactsResponse: {
@@ -10419,7 +10421,7 @@ export interface components {
         };
         ControllersSessionView: {
             activity: components["schemas"]["DomainActivity"];
-            /** @description Set when archiving with deleteArtifacts deletes only the artifacts the session's lists show and keeps the other files in its artifact directory. Absent from a daemon that deletes the whole directory. */
+            /** @description Set when the kill route takes deleteArtifactPaths, so archiving deletes only the artifacts counted and keeps the other files in the session's artifact directory. Absent from a daemon that can only delete the whole directory. */
             artifactDeleteKeepsOtherFiles?: boolean;
             artifactFiles?: components["schemas"]["SessionArtifact"][];
             autoInjectCI: boolean;

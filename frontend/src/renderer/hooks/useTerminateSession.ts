@@ -2,7 +2,7 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { useCallback, useSyncExternalStore } from "react";
 import { hashKey, type QueryClient, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
-import { sessionArchiveDeletedFiles, sessionArtifacts, STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
+import { sessionArchiveDeletedFiles, sessionArchiveEntries, sessionArtifacts, STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { cloudSessionsQueryKey, remoteSessionsQueryKey, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import {
 	applyTerminatedSession,
@@ -92,13 +92,18 @@ async function archiveSession(queryClient: QueryClient, session: TerminateSessio
 
 	const { data, error, response } = await (session.hostId ? clientForHost(session.hostId) : apiClient).POST("/api/v1/sessions/{sessionId}/kill", {
 		params: { path: { sessionId: session.id } },
-		body: session.deleteArtifacts ? { deleteArtifacts: true } : undefined,
+		body: session.deleteArtifacts ? deleteArtifactsBody(session) : undefined,
 	});
 	if (error) {
 		const fallback = response ? `Failed to terminate session (${response.status})` : "Failed to terminate session";
 		throw apiErrorException(error, fallback);
 	}
 	return data?.artifactsDeleted === true;
+}
+
+/** Names the counted entries, so a file that changed since the dialog never widens the delete. */
+function deleteArtifactsBody(session: WorkspaceSession) {
+	return session.artifactDeleteKeepsOtherFiles ? { deleteArtifactPaths: sessionArchiveEntries(session) } : { deleteArtifacts: true };
 }
 
 // The merged board recomputes cloud cards from cloudSessionsQueryKey, NOT from

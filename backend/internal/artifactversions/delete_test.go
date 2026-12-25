@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
@@ -98,7 +97,7 @@ func (h *harness) exists(rel string) bool {
 	return err == nil
 }
 
-func TestDeleteDeliverablesDeletesWhatTheListsShowAndKeepsTheRest(t *testing.T) {
+func TestDeleteEntriesDeletesTheGivenEntriesAndKeepsTheRest(t *testing.T) {
 	h := newHarness(t)
 	h.write("report.html", "<h1>v1</h1>")
 	h.write("copy.html", "<h1>v1</h1>")
@@ -106,23 +105,20 @@ func TestDeleteDeliverablesDeletesWhatTheListsShowAndKeepsTheRest(t *testing.T) 
 	h.write("start.sh", "echo start")
 	h.write("notes/draft.md", "# draft")
 	h.write("node_modules/tool/index.js", "module.exports = 1")
+	outside := filepath.Join(filepath.Dir(h.dir), "outside.txt")
+	if err := os.WriteFile(outside, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	h.tick()
 	h.tick()
 	h.write("report.html", "<h1>v2</h1>")
 	h.tick()
 	h.tick()
-	h.register("report.html")
-	bundle, err := sessionartifacts.Registrable(h.dir, "Brand.icon")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := h.store.AddSessionArtifacts(h.ctx, h.sess.ID, []domain.SessionArtifactRegistration{bundle}, h.sess.CreatedAt); err != nil {
-		t.Fatal(err)
-	}
 	own := h.versions("report.html")[0].SHA256
 	shared := h.versions("copy.html")[0].SHA256
 
-	if err := h.cap.DeleteDeliverables(h.ctx, h.sess); err != nil {
+	paths := []string{"report.html", "Brand.icon", "notes", "node_modules/tool/index.js", ".versions", "../outside.txt"}
+	if err := h.cap.DeleteEntries(h.ctx, h.sess, paths); err != nil {
 		t.Fatal(err)
 	}
 
@@ -135,6 +131,9 @@ func TestDeleteDeliverablesDeletesWhatTheListsShowAndKeepsTheRest(t *testing.T) 
 		if !h.exists(kept) {
 			t.Errorf("%s was deleted, want it kept", kept)
 		}
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Errorf("a file outside the artifact directory was deleted: %v", err)
 	}
 	if len(h.versions("report.html")) != 0 || len(h.versions("Brand.icon/icon.json")) != 0 || h.row("report.html").ID != "" || h.row("Brand.icon").ID != "" {
 		t.Fatal("a deleted artifact kept its row or versions")
@@ -158,26 +157,32 @@ func TestDeleteDeliverablesDeletesWhatTheListsShowAndKeepsTheRest(t *testing.T) 
 	}
 }
 
-func TestDeleteDeliverablesWithNothingRegisteredDeletesTheRootFiles(t *testing.T) {
+func TestDeleteEntriesSkipsAGoneEntryInsteadOfWidening(t *testing.T) {
 	h := newHarness(t)
-	h.write("summary.md", "# done")
-	h.write("evidence/01.png", "png")
+	h.write("report.html", "<h1>v1</h1>")
+	h.write("start.sh", "echo start")
+	h.write("backup.sql", "-- dump")
 	h.tick()
 	h.tick()
+	h.register("report.html")
 
-	if err := h.cap.DeleteDeliverables(h.ctx, h.sess); err != nil {
-		t.Fatal(err)
+	for range 2 {
+		if err := h.cap.DeleteEntries(h.ctx, h.sess, []string{"report.html"}); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	if h.exists("summary.md") {
-		t.Error("summary.md is still there, want it deleted")
+	if h.exists("report.html") {
+		t.Error("report.html is still there, want it deleted")
 	}
-	if !h.exists("evidence/01.png") || len(h.versions("evidence/01.png")) != 1 {
-		t.Error("evidence/01.png or its version was deleted, want both kept")
+	for _, kept := range []string{"start.sh", "backup.sql"} {
+		if !h.exists(kept) || len(h.versions(kept)) != 1 {
+			t.Errorf("%s or its version was deleted by the repeated delete, want both kept", kept)
+		}
 	}
 }
 
-func TestDeleteDeliverablesPutsEverythingBackWhenAMoveFails(t *testing.T) {
+func TestDeleteEntriesPutsEverythingBackWhenAMoveFails(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a directory this user cannot change")
 	}
@@ -194,8 +199,8 @@ func TestDeleteDeliverablesPutsEverythingBackWhenAMoveFails(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
 
-	if err := h.cap.DeleteDeliverables(h.ctx, h.sess); err == nil {
-		t.Fatal("DeleteDeliverables succeeded, want the failed move's error")
+	if err := h.cap.DeleteEntries(h.ctx, h.sess, []string{"a.html", "locked/b.html"}); err == nil {
+		t.Fatal("DeleteEntries succeeded, want the failed move's error")
 	}
 
 	for _, rel := range []string{"a.html", "locked/b.html"} {
@@ -217,7 +222,7 @@ func (s failingArtifactDeletes) DeleteSessionArtifactsWithVersions(context.Conte
 	return nil, errors.New("database is locked")
 }
 
-func TestDeleteDeliverablesPutsEverythingBackWhenTheDatabaseFails(t *testing.T) {
+func TestDeleteEntriesPutsEverythingBackWhenTheDatabaseFails(t *testing.T) {
 	h := newHarness(t)
 	h.write("a.html", "a")
 	h.write("b.html", "b")
@@ -226,8 +231,8 @@ func TestDeleteDeliverablesPutsEverythingBackWhenTheDatabaseFails(t *testing.T) 
 	h.register("a.html")
 	h.register("b.html")
 
-	if err := New(failingArtifactDeletes{Store: h.store}, h.dataDir(), nil).DeleteDeliverables(h.ctx, h.sess); err == nil {
-		t.Fatal("DeleteDeliverables succeeded, want the database error")
+	if err := New(failingArtifactDeletes{Store: h.store}, h.dataDir(), nil).DeleteEntries(h.ctx, h.sess, []string{"a.html", "b.html"}); err == nil {
+		t.Fatal("DeleteEntries succeeded, want the database error")
 	}
 
 	for _, rel := range []string{"a.html", "b.html"} {
@@ -240,7 +245,7 @@ func TestDeleteDeliverablesPutsEverythingBackWhenTheDatabaseFails(t *testing.T) 
 	}
 }
 
-func TestDeleteDeliverablesKeepsFilesItCannotPutBackFromLaterDeletes(t *testing.T) {
+func TestDeleteEntriesKeepsFilesItCannotPutBackFromLaterDeletes(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a directory this user cannot change")
 	}
@@ -252,8 +257,8 @@ func TestDeleteDeliverablesKeepsFilesItCannotPutBackFromLaterDeletes(t *testing.
 	lock := func() { _ = os.Chmod(h.dir, 0o500) }
 	t.Cleanup(func() { _ = os.Chmod(h.dir, 0o700) })
 
-	if err := New(failingArtifactDeletes{Store: h.store, before: lock}, h.dataDir(), nil).DeleteDeliverables(h.ctx, h.sess); err == nil {
-		t.Fatal("DeleteDeliverables succeeded, want the database error")
+	if err := New(failingArtifactDeletes{Store: h.store, before: lock}, h.dataDir(), nil).DeleteEntries(h.ctx, h.sess, []string{"a.html"}); err == nil {
+		t.Fatal("DeleteEntries succeeded, want the database error")
 	}
 	if err := os.Chmod(h.dir, 0o700); err != nil {
 		t.Fatal(err)

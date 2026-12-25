@@ -728,7 +728,7 @@ type SessionView struct {
 	LastEventAt                   time.Time             `json:"lastEventAt"`
 	PRs                           []SessionPRFacts      `json:"prs"`
 	ArtifactFiles                 []SessionArtifactView `json:"artifactFiles,omitempty"`
-	ArtifactDeleteKeepsOtherFiles bool                  `json:"artifactDeleteKeepsOtherFiles,omitempty" description:"Set when archiving with deleteArtifacts deletes only the artifacts the session's lists show and keeps the other files in its artifact directory. Absent from a daemon that deletes the whole directory."`
+	ArtifactDeleteKeepsOtherFiles bool                  `json:"artifactDeleteKeepsOtherFiles,omitempty" description:"Set when the kill route takes deleteArtifactPaths, so archiving deletes only the artifacts counted and keeps the other files in the session's artifact directory. Absent from a daemon that can only delete the whole directory."`
 }
 
 // SessionArtifactView is one inferred file artifact for a session.
@@ -1642,9 +1642,11 @@ type InterfaceTransitionNoticeAckResponse struct {
 
 // KillSessionRequest is the optional body of POST /api/v1/sessions/{sessionId}/kill.
 // DeleteArtifacts empties the session's artifact directory once it is
-// terminated. Only the archive dialog sets it; the CLI and the reaper never do.
+// terminated, and DeleteArtifactPaths deletes only the entries it names. Only
+// the archive dialog sets them; the CLI and the reaper never do.
 type KillSessionRequest struct {
-	DeleteArtifacts bool `json:"deleteArtifacts,omitempty"`
+	DeleteArtifacts     bool     `json:"deleteArtifacts,omitempty"`
+	DeleteArtifactPaths []string `json:"deleteArtifactPaths,omitempty" description:"Deletes only these artifact entries, with their saved versions, once the session is archived, and keeps its other files. Each is the path of a file in the session's artifactFiles or, for the files inside a bundle, the bundle directory; any other path is skipped. Sent instead of deleteArtifacts when the session has artifactDeleteKeepsOtherFiles."`
 	// CallerSessionID is supplied by `ao session kill` inside an AO session.
 	// The session that spawned the killed one shows the termination in its
 	// chat only when it is the caller.

@@ -74,12 +74,14 @@ func (c *Capturer) DeleteSession(ctx context.Context, id domain.SessionID) error
 	return nil
 }
 
-// DeleteDeliverables deletes the artifacts the lists show and the archive
-// dialog counts, with their version history, and keeps every other file. It
-// holds the capture and track locks, so no capture or read sees a folder half
-// deleted, and a failed move or database write puts the files back: it deletes
-// all or none.
-func (c *Capturer) DeleteDeliverables(ctx context.Context, sess domain.SessionRecord) error {
+// DeleteEntries deletes the artifact entries at paths, the files and bundle
+// directories the archive dialog counted, with their version history, and keeps
+// every other file. A path the lists do not show as an entry is skipped, so a
+// file already gone or a repeated request never widens the delete. It holds the
+// capture and track locks, so no capture or read sees a folder half deleted,
+// and a failed move or database write puts the files back: it deletes all or
+// none.
+func (c *Capturer) DeleteEntries(ctx context.Context, sess domain.SessionRecord, paths []string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if sessionartifacts.Dir(c.dataDir, sess.ID) == "" {
@@ -89,7 +91,17 @@ func (c *Capturer) DeleteDeliverables(ctx context.Context, sess domain.SessionRe
 	if err != nil {
 		return err
 	}
-	entries := sessionartifacts.Deliverables(files)
+	listed := make(map[string]bool, len(files))
+	for _, file := range files {
+		listed[cmp.Or(sessionartifacts.BundleOf(file.Path), file.Path)] = true
+	}
+	var entries []string
+	for _, entry := range paths {
+		if listed[entry] {
+			delete(listed, entry)
+			entries = append(entries, entry)
+		}
+	}
 	if len(entries) == 0 {
 		return nil
 	}

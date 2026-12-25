@@ -1672,7 +1672,7 @@ func (s *Service) RequestKill(ctx context.Context, id domain.SessionID) (session
 // production implementation is *artifactversions.Capturer.
 type artifactDeleter interface {
 	DeleteSession(ctx context.Context, id domain.SessionID) error
-	DeleteDeliverables(ctx context.Context, sess domain.SessionRecord) error
+	DeleteEntries(ctx context.Context, sess domain.SessionRecord, paths []string) error
 }
 
 // artifactTracker lists a session's artifact files from its artifact rows and
@@ -1695,12 +1695,14 @@ func (s *Service) listArtifacts(ctx context.Context, rec domain.SessionRecord, r
 	return observation.Apply(rows), nil
 }
 
-// DeleteArtifacts deletes the artifacts a terminated session's lists show, the
-// ones the archive dialog counts, with their version history and rows, then
-// reconciles its OutputType. Other files in the artifact directory are kept.
+// DeleteArtifacts deletes a terminated session's artifact files, version
+// history included, and its artifact rows, then reconciles its OutputType. The
+// directory itself is kept, so a restored session starts with an empty one.
+// Given paths, the entries the archive dialog counted, it deletes only those
+// and keeps the other files.
 // Only the user's archive choice calls this; kill, cleanup and the reaper
 // never delete artifacts.
-func (s *Service) DeleteArtifacts(ctx context.Context, id domain.SessionID) error {
+func (s *Service) DeleteArtifacts(ctx context.Context, id domain.SessionID, paths []string) error {
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
 		return toAPIError(err)
@@ -1720,7 +1722,11 @@ func (s *Service) DeleteArtifacts(ctx context.Context, id domain.SessionID) erro
 	if stored := rec.Metadata.ArtifactDir; stored != "" && filepath.Clean(stored) != sessionartifacts.Dir(s.dataDir, id) {
 		return errors.Errorf("delete artifacts %s: artifact dir %q is outside the data dir", id, stored)
 	}
-	err = s.artifactDeleter.DeleteDeliverables(ctx, rec)
+	if len(paths) > 0 {
+		err = s.artifactDeleter.DeleteEntries(ctx, rec, paths)
+	} else {
+		err = s.artifactDeleter.DeleteSession(ctx, id)
+	}
 	// Reconcile even after a failure: the files may already be gone while the
 	// artifact rows were not dropped, and OutputType must follow what is on disk.
 	if s.outputTypeReconciler != nil {
