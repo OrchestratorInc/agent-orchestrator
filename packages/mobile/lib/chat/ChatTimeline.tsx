@@ -384,9 +384,9 @@ function Timeline({
 	const [following, setFollowing] = useState(true);
 	const [roomLift] = useState(createSentRoomLift);
 	// Where the end was when the reader opened a row there (see `readerOpens`).
-	const openedFrom = useRef<number | undefined>(undefined);
+	const openedEnd = useRef<number | undefined>(undefined);
 	const setFollowsTail = useCallback((next: boolean) => {
-		openedFrom.current = undefined;
+		openedEnd.current = undefined;
 		followsTail.current = next;
 		setFollowing(next);
 		roomLift.setFollowing(next);
@@ -668,7 +668,7 @@ function Timeline({
 	// list inside the composer's height hid a last activity row under the dock.
 	// The keyboard takes back a little of the gap (see `keyboardOffset`).
 	const endPad = bottomInset ? bottomInset + CONVERSATION_END_GAP : space.xxxl;
-	const { floor, onContentHeight } = useContentFloor(following);
+	const { floor, settling, onContentHeight } = useContentFloor(following);
 	const contentStyle = useMemo(() => {
 		const padded = headerPad || topInset || bottomInset
 			? [styles.content, { paddingTop: space.md + headerPad + topInset, paddingBottom: endPad }]
@@ -754,32 +754,33 @@ function Timeline({
 		follow.glides = keyboardOffset !== undefined && !reduceMotion;
 		follow.sync();
 	}, [follow, keyboardOffset, opened, reduceMotion]);
-	// Following the end past a row the reader opened loses it; the follow resumes if the end hardly moved.
-	const { readerOpens } = useStableFunctionProps({ readerOpens: () => {
-		if (!followsTail.current) return;
-		const end = endOffset();
-		glide.stop();
-		setFollowsTail(false);
-		openedFrom.current = end;
-	} });
-	// Room below a sent message can take the opened row in: the content keeps its height, so `onContentSizeChange` never comes.
-	useLayoutEffect(() => {
-		if (following || openedFrom.current === undefined) return;
+	const committedEnd = () => {
 		const scroll = listRef.current?.getNativeScrollRef() as { getInnerViewRef?(): ViewInstance | null } | null | undefined;
-		scroll?.getInnerViewRef?.()?.measure((_x, _y, _width, height) => {
-			if (openedFrom.current === undefined || Math.abs(height - contentHeight.current) >= 1) return;
+		const height = scroll?.getInnerViewRef?.()?.getBoundingClientRect().height ?? contentHeight.current;
+		return contentEnd(height, viewportHeight.current - scrollInset.current, restingTop);
+	};
+	// Following the end past a row the reader opened loses it; the follow resumes if the end hardly moved.
+	const { readerOpens, afterOpening } = useStableFunctionProps({
+		readerOpens: () => {
+			if (!followsTail.current) return;
+			const end = committedEnd();
+			glide.stop();
+			setFollowsTail(false);
+			openedEnd.current = end;
+		},
+		afterOpening: () => {
+			if (openedEnd.current === undefined) return;
+			const added = committedEnd() - openedEnd.current;
+			openedEnd.current = undefined;
+			if (added >= RESUME_SLOP) return setShowJump(true);
 			setFollowsTail(true);
 			requestAnimationFrame(() => latestFollowTail.current());
-		});
-	}, [following, setFollowsTail]);
-	const followAfterOpening = () => {
-		if (openedFrom.current === undefined) return;
-		if (endOffset() - openedFrom.current < RESUME_SLOP) setFollowsTail(true);
-		else {
-			openedFrom.current = undefined;
-			setShowJump(true);
-		}
-	};
+		},
+	});
+	// Measured as the row opens: the next `onContentSizeChange` can be about an older page landing.
+	useLayoutEffect(() => {
+		if (!following) afterOpening();
+	}, [afterOpening, following]);
 	// The ScrollView's own end, not FlatList's: FlatList measures to the last row
 	// and footer and leaves out the content's bottom padding, so it stopped short
 	// of the newest message by the composer's height.
@@ -1210,7 +1211,8 @@ function Timeline({
 								// Whenever the list is not following, the jump to the newest message
 								// is offered, on this path and in `settle`.
 								const resting = atTail(event.nativeEvent, scrollInset.current, RESUME_SLOP);
-								if (!dragging.current && resting && openedFrom.current === undefined) setFollowsTail(true);
+								// The event can predate a row just opened, so the end is checked as laid out now.
+								if (!dragging.current && resting && !followsTail.current && !settling() && committedEnd() - scrollOffset.current < RESUME_SLOP) setFollowsTail(true);
 								setShowJump(!followsTail.current && !resting);
 								notifyRenderViewport();
 								if (readsLandedRows(event.nativeEvent)) loadOlderNear(scrollOffset.current);
@@ -1234,7 +1236,6 @@ function Timeline({
 							onContentSizeChange={(_width, height) => {
 								contentHeight.current = height;
 								onContentHeight(height);
-								followAfterOpening();
 								measureFill();
 								notifyRenderViewport();
 								// Not while the person scrolls: a drag or its fling owns the list.

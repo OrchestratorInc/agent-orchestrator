@@ -23,14 +23,13 @@ afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.useRe
 
 it("holds the content's height for a moment after a row shrinks, then lets go", () => {
 	show(false);
-	height(30_000);
-	expect(held.floor).toBeUndefined();
 	height(24_000);
-	expect(held.floor).toBe(24_000);
+	expect(held.settling()).toBe(true);
 	pass(CONTENT_FLOOR_MS - 1);
 	expect(held.floor).toBe(24_000);
 	pass(1);
 	expect(held.floor).toBeUndefined();
+	expect(held.settling()).toBe(false);
 });
 
 it("comes to rest after letting go shortens the content once more", () => {
@@ -59,12 +58,25 @@ it("starts the wait over when another row shrinks", () => {
 	expect(held.floor).toBe(22_000);
 });
 
-it("leaves growing content alone", () => {
-	show(false);
+it("leaves a reply that grows line by line alone", () => {
+	show(true);
 	height(24_000);
-	height(30_000);
+	show(false);
+	const settled = renders;
+	height(24_024);
+	height(24_200);
 	expect(held.floor).toBeUndefined();
-	expect(renders).toBe(1);
+	expect(renders).toBe(settled);
+});
+
+it("holds the taller height once an older page lands, through the shrink that follows", () => {
+	show(true);
+	height(6_000);
+	show(false);
+	height(57_000);
+	expect(held.floor).toBe(57_000);
+	pass(CONTENT_FLOOR_MS);
+	expect(held.floor).toBeUndefined();
 });
 
 it("holds nothing while following, and drops a floor when following resumes", () => {
