@@ -326,6 +326,8 @@ const EXPECTED_API_ERROR_CODES = new Set([
 	"HARNESS_ACTIVE",
 	// A remote host paired with a device token; the reporter stops asking it.
 	"ATTENTION_REQUIRES_DESKTOP",
+	// The composer rereads background tasks every 5 s; the agent was busy or gone.
+	"BACKGROUND_TASKS_UNAVAILABLE",
 ]);
 
 // Codes that are an expected state only on one route.
