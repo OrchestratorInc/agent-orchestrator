@@ -31,7 +31,7 @@
 
 <br />
 
-Orchestrator.inc（原名 Agent Orchestrator）是一款开源（Apache-2.0）桌面应用和 CLI，可并行运行多个编程智能体，每个智能体都在自己的 Git worktree 和分支中工作，并把 CI 失败、评审意见和合并冲突交还给负责对应拉取请求的智能体。它支持 38 种编程智能体，包括 Claude Code、Codex 和 Cursor，可在 macOS、Windows 和 Linux 上运行，并提供 iPhone、iPad 和 Android 应用。
+Orchestrator.inc（原名 Agent Orchestrator）是一款开源（Apache-2.0）桌面应用和 CLI，可并行运行多个编程智能体，每个智能体都在自己的 Git worktree 和分支中工作，并把 CI 失败、评审意见和合并冲突交还给负责对应拉取请求的智能体。它支持 45 种编程智能体，包括 Claude Code、Codex 和 Cursor，可在 macOS、Windows 和 Linux 上运行，并提供 iPhone、iPad 和 Android 应用。
 
 ## 为什么选择 Orchestrator.inc
 
@@ -207,21 +207,21 @@ Orchestrator.inc 是一款开源桌面应用和 CLI，用于在同一个仓库�
 <details>
 <summary>Orchestrator.inc 和 Agent Orchestrator 是同一个产品吗？</summary>
 
-是的。Orchestrator.inc 是 Agent Orchestrator（AO）的新名称：项目、仓库和 Apache-2.0 许可证都没有变，只是改了名字。`ao` CLI 命令和 `agent-orchestrator-darwin-arm64.dmg` 等发布文件仍沿用原来的名称，因此现有的安装和脚本可以继续使用。
+是的。Orchestrator.inc 是 Agent Orchestrator（AO）的新名称：项目、仓库和 Apache-2.0 许可证都没有变，只是改了名字。`ao` CLI 命令和 `agent-orchestrator-win32-x64.exe` 等部分发布文件仍沿用原来的名称，因此现有的安装和 `ao` 脚本可以继续使用。
 
 </details>
 
 <details>
 <summary>它支持哪些编程智能体？</summary>
 
-Orchestrator.inc 支持 38 种编程智能体，包括 Claude Code、Codex、Cursor、opencode、Aider、GitHub Copilot、Gemini CLI、Goose 和 Cline。每个项目可以分别选择自己的 worker、编排和评审智能体，你也可以为每项任务选择智能体和模型。各智能体的支持情况不同；当前的支持矩阵请查看[智能体设置指南](https://docs.orchestrator.inc/plugins/agents)。
+Orchestrator.inc 支持 45 种编程智能体，包括 Claude Code、Codex、Cursor、opencode、Aider、GitHub Copilot、Gemini CLI、Goose 和 Cline。每个项目可以分别选择自己的 worker、编排和评审智能体，你也可以为每项任务选择智能体和模型。各智能体的支持情况不同；当前的支持矩阵请查看[智能体设置指南](https://docs.orchestrator.inc/plugins/agents)。
 
 </details>
 
 <details>
 <summary>Orchestrator.inc 会把我的代码发送到别处吗？</summary>
 
-不会。在桌面端，你的代码、worktree 和智能体都留在你自己的机器上，Orchestrator.inc 也不会代理智能体的 API 调用。遥测只包含有限的使用情况和可靠性数据，绝不包括你的代码、提示词、智能体对话或凭据，并且可以在设置中关闭。只有在你选择 Cloud Agents 时，代码才会进入托管工作区。
+不会。在桌面端，你的代码、worktree 和智能体都留在你自己的机器上，Orchestrator.inc 也不会代理智能体的模型 API 调用。遥测只包含有限的使用情况和可靠性数据，其中有安装 ID 和你的 GitHub 用户名；如果你登录了 AO Cloud，还会包括你的用户 ID 和电子邮件地址。遥测绝不包括你的代码、提示词、智能体对话或凭据，并且可以在设置中关闭。只有在你选择 Cloud Agents 时，代码才会进入托管工作区。
 
 </details>
 

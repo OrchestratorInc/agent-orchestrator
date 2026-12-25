@@ -31,7 +31,7 @@
 
 <br />
 
-Orchestrator.inc（旧称 Agent Orchestrator）は、オープンソース（Apache-2.0）のデスクトップアプリ兼 CLI です。複数のコーディングエージェントをそれぞれ専用の Git worktree とブランチで並列に動かし、CI の失敗、レビューコメント、マージコンフリクトを各プルリクエストを担当するエージェントへ戻します。Claude Code、Codex、Cursor を含む 38 のコーディングエージェントに対応し、macOS、Windows、Linux で動作するほか、iPhone、iPad、Android 向けのアプリもあります。
+Orchestrator.inc（旧称 Agent Orchestrator）は、オープンソース（Apache-2.0）のデスクトップアプリ兼 CLI です。複数のコーディングエージェントをそれぞれ専用の Git worktree とブランチで並列に動かし、CI の失敗、レビューコメント、マージコンフリクトを各プルリクエストを担当するエージェントへ戻します。Claude Code、Codex、Cursor を含む 45 のコーディングエージェントに対応し、macOS、Windows、Linux で動作するほか、iPhone、iPad、Android 向けのアプリもあります。
 
 ## Orchestrator.inc を使う理由
 
@@ -207,21 +207,21 @@ Orchestrator.inc は、1 つのリポジトリで複数の AI コーディング
 <details>
 <summary>Orchestrator.inc は Agent Orchestrator と同じものですか？</summary>
 
-はい。Orchestrator.inc は Agent Orchestrator（AO）の新しい名前です。プロジェクト、リポジトリ、Apache-2.0 ライセンスは同じで、変わったのは名前だけです。`ao` CLI コマンドや `agent-orchestrator-darwin-arm64.dmg` などのリリースファイル名は旧名のままなので、既存のインストールやスクリプトはそのまま使えます。
+はい。Orchestrator.inc は Agent Orchestrator（AO）の新しい名前です。プロジェクト、リポジトリ、Apache-2.0 ライセンスは同じで、変わったのは名前だけです。`ao` CLI コマンドや `agent-orchestrator-win32-x64.exe` など一部のリリースファイル名は旧名のままなので、既存のインストールや `ao` を使うスクリプトはそのまま使えます。
 
 </details>
 
 <details>
 <summary>どのコーディングエージェントに対応していますか？</summary>
 
-Orchestrator.inc は、Claude Code、Codex、Cursor、opencode、Aider、GitHub Copilot、Gemini CLI、Goose、Cline を含む 38 のコーディングエージェントに対応しています。プロジェクトごとにワーカー、オーケストレーター、レビュアーのエージェントを選べ、タスクごとにエージェントとモデルも選べます。対応状況はエージェントによって異なるため、最新の対応表は[エージェントのセットアップガイド](https://docs.orchestrator.inc/plugins/agents)をご覧ください。
+Orchestrator.inc は、Claude Code、Codex、Cursor、opencode、Aider、GitHub Copilot、Gemini CLI、Goose、Cline を含む 45 のコーディングエージェントに対応しています。プロジェクトごとにワーカー、オーケストレーター、レビュアーのエージェントを選べ、タスクごとにエージェントとモデルも選べます。対応状況はエージェントによって異なるため、最新の対応表は[エージェントのセットアップガイド](https://docs.orchestrator.inc/plugins/agents)をご覧ください。
 
 </details>
 
 <details>
 <summary>Orchestrator.inc はコードをどこかに送信しますか？</summary>
 
-いいえ。デスクトップでは、コード、worktree、エージェントはすべて手元のマシンにとどまり、Orchestrator.inc がエージェントの API 呼び出しを中継することもありません。テレメトリは限定的な利用状況と信頼性のデータだけで、コード、プロンプト、エージェントとの会話、認証情報は含まれず、設定でオフにできます。コードがホスト型ワークスペースに移るのは、Cloud Agents を選んだ場合だけです。
+いいえ。デスクトップでは、コード、worktree、エージェントはすべて手元のマシンにとどまり、Orchestrator.inc がエージェントのモデル API 呼び出しを中継することもありません。テレメトリは限定的な利用状況と信頼性のデータで、インストール ID と GitHub ユーザー名が含まれ、AO Cloud にサインインしている場合はユーザー ID とメールアドレスも含まれます。コード、プロンプト、エージェントとの会話、認証情報が含まれることはなく、設定でオフにできます。コードがホスト型ワークスペースに移るのは、Cloud Agents を選んだ場合だけです。
 
 </details>
 

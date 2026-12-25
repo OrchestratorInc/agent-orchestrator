@@ -31,7 +31,7 @@
 
 <br />
 
-Orchestrator.inc (früher Agent Orchestrator) ist eine Open-Source-Desktop-App mit CLI (Apache-2.0), die viele Coding-Agenten parallel ausführt, jeden in einem eigenen Git-Worktree und Branch, und CI-Fehler, Review-Kommentare und Merge-Konflikte an den Agenten zurückgibt, dem der jeweilige Pull Request gehört. Sie unterstützt 38 Coding-Agenten, darunter Claude Code, Codex und Cursor, läuft unter macOS, Windows und Linux und hat Apps für iPhone, iPad und Android.
+Orchestrator.inc (früher Agent Orchestrator) ist eine Open-Source-Desktop-App mit CLI (Apache-2.0), die viele Coding-Agenten parallel ausführt, jeden in einem eigenen Git-Worktree und Branch, und CI-Fehler, Review-Kommentare und Merge-Konflikte an den Agenten zurückgibt, dem der jeweilige Pull Request gehört. Sie unterstützt 45 Coding-Agenten, darunter Claude Code, Codex und Cursor, läuft unter macOS, Windows und Linux und hat Apps für iPhone, iPad und Android.
 
 ## Warum Orchestrator.inc
 
@@ -207,21 +207,21 @@ Orchestrator.inc ist eine Open-Source-Desktop-App mit CLI, mit der du eine ganze
 <details>
 <summary>Ist Orchestrator.inc dasselbe wie Agent Orchestrator?</summary>
 
-Ja. Orchestrator.inc ist der neue Name von Agent Orchestrator (AO): dasselbe Projekt, dasselbe Repository und dieselbe Apache-2.0-Lizenz. Nur der Name hat sich geändert. Der CLI-Befehl `ao` und Release-Dateinamen wie `agent-orchestrator-darwin-arm64.dmg` verwenden weiter den früheren Namen, sodass bestehende Installationen und Skripte weiter funktionieren.
+Ja. Orchestrator.inc ist der neue Name von Agent Orchestrator (AO): dasselbe Projekt, dasselbe Repository und dieselbe Apache-2.0-Lizenz. Nur der Name hat sich geändert. Der CLI-Befehl `ao` und einige Release-Dateinamen wie `agent-orchestrator-win32-x64.exe` verwenden weiter den früheren Namen, sodass bestehende Installationen und `ao`-Skripte weiter funktionieren.
 
 </details>
 
 <details>
 <summary>Welche Coding-Agenten werden unterstützt?</summary>
 
-Orchestrator.inc unterstützt 38 Coding-Agenten, darunter Claude Code, Codex, Cursor, opencode, Aider, GitHub Copilot, Gemini CLI, Goose und Cline. Jedes Projekt wählt seine eigenen Worker-, Orchestrator- und Reviewer-Agenten, und du wählst Agent und Modell pro Aufgabe. Die Unterstützung unterscheidet sich je nach Agent; die aktuelle Übersicht steht in den [Einrichtungsanleitungen für Agenten](https://docs.orchestrator.inc/plugins/agents).
+Orchestrator.inc unterstützt 45 Coding-Agenten, darunter Claude Code, Codex, Cursor, opencode, Aider, GitHub Copilot, Gemini CLI, Goose und Cline. Jedes Projekt wählt seine eigenen Worker-, Orchestrator- und Reviewer-Agenten, und du wählst Agent und Modell pro Aufgabe. Die Unterstützung unterscheidet sich je nach Agent; die aktuelle Übersicht steht in den [Einrichtungsanleitungen für Agenten](https://docs.orchestrator.inc/plugins/agents).
 
 </details>
 
 <details>
 <summary>Sendet Orchestrator.inc meinen Code irgendwohin?</summary>
 
-Nein. Auf dem Desktop bleiben dein Code, deine Worktrees und deine Agenten auf deinem Rechner, und Orchestrator.inc leitet die API-Aufrufe deiner Agenten nicht über einen Proxy. Die Telemetrie umfasst nur begrenzte Nutzungs- und Zuverlässigkeitsdaten, niemals deinen Code, deine Prompts, Agenten-Konversationen oder Zugangsdaten, und du kannst sie in den Einstellungen abschalten. Code landet nur in gehosteten Workspaces, wenn du Cloud Agents wählst.
+Nein. Auf dem Desktop bleiben dein Code, deine Worktrees und deine Agenten auf deinem Rechner, und Orchestrator.inc leitet die Modell-API-Aufrufe deiner Agenten nicht über einen Proxy. Die Telemetrie umfasst nur begrenzte Nutzungs- und Zuverlässigkeitsdaten mit einer Installations-ID und deinem GitHub-Benutzernamen sowie, wenn du dich bei AO Cloud anmeldest, deine Benutzer-ID und E-Mail-Adresse. Sie enthält niemals deinen Code, deine Prompts, Agenten-Konversationen oder Zugangsdaten, und du kannst sie in den Einstellungen abschalten. Code landet nur in gehosteten Workspaces, wenn du Cloud Agents wählst.
 
 </details>
 

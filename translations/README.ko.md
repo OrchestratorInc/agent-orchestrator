@@ -31,7 +31,7 @@
 
 <br />
 
-Orchestrator.inc(이전 이름 Agent Orchestrator)는 오픈 소스(Apache-2.0) 데스크톱 앱이자 CLI로, 여러 코딩 에이전트를 각자의 Git worktree와 브랜치에서 병렬로 실행하고 CI 실패, 리뷰 코멘트, 머지 충돌을 각 풀 리퀘스트를 맡은 에이전트에게 돌려보냅니다. Claude Code, Codex, Cursor를 포함한 38개의 코딩 에이전트를 지원하며, macOS, Windows, Linux에서 실행되고 iPhone, iPad, Android 앱도 제공합니다.
+Orchestrator.inc(이전 이름 Agent Orchestrator)는 오픈 소스(Apache-2.0) 데스크톱 앱이자 CLI로, 여러 코딩 에이전트를 각자의 Git worktree와 브랜치에서 병렬로 실행하고 CI 실패, 리뷰 코멘트, 머지 충돌을 각 풀 리퀘스트를 맡은 에이전트에게 돌려보냅니다. Claude Code, Codex, Cursor를 포함한 45개의 코딩 에이전트를 지원하며, macOS, Windows, Linux에서 실행되고 iPhone, iPad, Android 앱도 제공합니다.
 
 ## 왜 Orchestrator.inc인가
 
@@ -207,21 +207,21 @@ Orchestrator.inc는 하나의 저장소에서 여러 AI 코딩 에이전트를 �
 <details>
 <summary>Orchestrator.inc는 Agent Orchestrator와 같은 제품인가요?</summary>
 
-네. Orchestrator.inc는 Agent Orchestrator(AO)의 새 이름입니다. 프로젝트, 저장소, Apache-2.0 라이선스는 그대로이고 이름만 바뀌었습니다. `ao` CLI 명령과 `agent-orchestrator-darwin-arm64.dmg` 같은 릴리스 파일 이름은 이전 이름을 계속 사용하므로, 기존 설치와 스크립트는 그대로 동작합니다.
+네. Orchestrator.inc는 Agent Orchestrator(AO)의 새 이름입니다. 프로젝트, 저장소, Apache-2.0 라이선스는 그대로이고 이름만 바뀌었습니다. `ao` CLI 명령과 `agent-orchestrator-win32-x64.exe` 같은 일부 릴리스 파일 이름은 이전 이름을 계속 사용하므로, 기존 설치와 `ao` 스크립트는 그대로 동작합니다.
 
 </details>
 
 <details>
 <summary>어떤 코딩 에이전트를 지원하나요?</summary>
 
-Orchestrator.inc는 Claude Code, Codex, Cursor, opencode, Aider, GitHub Copilot, Gemini CLI, Goose, Cline을 포함한 38개의 코딩 에이전트를 지원합니다. 프로젝트마다 워커, 오케스트레이터, 리뷰어 에이전트를 따로 고를 수 있고, 작업마다 에이전트와 모델을 선택할 수 있습니다. 지원 범위는 에이전트마다 다르며, 최신 현황은 [에이전트 설정 가이드](https://docs.orchestrator.inc/plugins/agents)에서 확인하세요.
+Orchestrator.inc는 Claude Code, Codex, Cursor, opencode, Aider, GitHub Copilot, Gemini CLI, Goose, Cline을 포함한 45개의 코딩 에이전트를 지원합니다. 프로젝트마다 워커, 오케스트레이터, 리뷰어 에이전트를 따로 고를 수 있고, 작업마다 에이전트와 모델을 선택할 수 있습니다. 지원 범위는 에이전트마다 다르며, 최신 현황은 [에이전트 설정 가이드](https://docs.orchestrator.inc/plugins/agents)에서 확인하세요.
 
 </details>
 
 <details>
 <summary>Orchestrator.inc가 제 코드를 어딘가로 보내나요?</summary>
 
-아니요. 데스크톱에서는 코드, worktree, 에이전트가 모두 사용자의 컴퓨터에 머물며, Orchestrator.inc는 에이전트의 API 호출을 프록시하지 않습니다. 텔레메트리는 제한된 사용 및 안정성 데이터뿐이며 코드, 프롬프트, 에이전트 대화, 자격 증명은 절대 포함하지 않고, 설정에서 끌 수 있습니다. 코드는 Cloud Agents를 선택한 경우에만 호스팅된 워크스페이스로 옮겨집니다.
+아니요. 데스크톱에서는 코드, worktree, 에이전트가 모두 사용자의 컴퓨터에 머물며, Orchestrator.inc는 에이전트의 모델 API 호출을 프록시하지 않습니다. 텔레메트리는 제한된 사용 및 안정성 데이터로, 설치 ID와 GitHub 사용자 이름을 포함하며 AO Cloud에 로그인하면 사용자 ID와 이메일 주소도 포함합니다. 코드, 프롬프트, 에이전트 대화, 자격 증명은 절대 포함하지 않으며, 설정에서 끌 수 있습니다. 코드는 Cloud Agents를 선택한 경우에만 호스팅된 워크스페이스로 옮겨집니다.
 
 </details>
 
