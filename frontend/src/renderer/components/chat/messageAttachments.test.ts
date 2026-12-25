@@ -39,6 +39,9 @@ describe("which files the app can show", () => {
 		["docx", ["a.docx"]],
 		["xlsx", ["a.xlsx"]],
 		["pptx", ["a.pptx"]],
+		["odt", ["a.odt"]],
+		["rtf", ["a.rtf"]],
+		["epub", ["a.epub"]],
 		[undefined, ["a.zip", "a.doc", "a.bin", "a.html.zip", "a"]],
 	])("shows as %s", (kind, names) => {
 		expect(names.map(attachmentPreviewKind)).toEqual(names.map(() => kind));

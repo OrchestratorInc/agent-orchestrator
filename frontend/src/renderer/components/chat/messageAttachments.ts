@@ -135,7 +135,14 @@ export const ATTACHMENT_TILE_SOLID_FILL_CLASS = "bg-[var(--solid-bg-primary,var(
 /** The type pill laid over a preview: solid, so it reads on any frame. */
 export const ATTACHMENT_TILE_OVERLAY_PILL_CLASS = `pointer-events-none absolute bottom-1.5 left-1.5 text-foreground ${ATTACHMENT_TILE_SOLID_FILL_CLASS}`;
 
-export type AttachmentPreviewKind = "video" | "pdf" | "text" | "audio" | OfficeKind;
+export type AttachmentPreviewKind = "video" | "pdf" | "text" | "audio" | OfficeKind | TextDocumentKind;
+
+/** Documents with no viewer of their own, shown as their text (lib/document-text). */
+export type TextDocumentKind = "odt" | "rtf" | "epub";
+
+export function textDocumentKind(path: string): TextDocumentKind | undefined {
+	return /\.(odt|rtf|epub)$/i.exec(path)?.[1].toLowerCase() as TextDocumentKind | undefined;
+}
 
 const TEXT_PREVIEW_PATH = /\.(?:txt|md|mdx|json|jsonl|yaml|yml|toml|ini|conf|log|xml|css|js|jsx|ts|tsx|sql|sh|py|go|rs|diff|patch|csv|tsv)$/i;
 const SOURCE_PREVIEW_PATH = /\.(?:html?|xhtml|scss|sass|less|mjs|cjs|mts|cts|vue|svelte|c|cc|cpp|cxx|h|hh|hpp|hxx|m|mm|cs|java|kt|kts|scala|gradle|swift|dart|php|lua|pl|r|bash|zsh|fish|ps1|bat|graphql|proto|tf|env|properties|cfg|jsonc|json5|ndjson|geojson|rst|tex|srt|vtt)$|(?:^|\/)(?:\.env\.[\w.-]+|Dockerfile|Makefile)$/i;
@@ -144,7 +151,7 @@ const SOURCE_PREVIEW_PATH = /\.(?:html?|xhtml|scss|sass|less|mjs|cjs|mts|cts|vue
 export function attachmentPreviewKind(path: string): AttachmentPreviewKind | undefined {
 	const media = fileMediaKind(path);
 	if (media === "video" || media === "pdf" || media === "audio") return media;
-	return officeKind(path) ?? (TEXT_PREVIEW_PATH.test(path) || SOURCE_PREVIEW_PATH.test(path) ? "text" : undefined);
+	return officeKind(path) ?? textDocumentKind(path) ?? (TEXT_PREVIEW_PATH.test(path) || SOURCE_PREVIEW_PATH.test(path) ? "text" : undefined);
 }
 
 export function attachmentURL(apiBaseUrl: string, sessionId: string, path: string): string {

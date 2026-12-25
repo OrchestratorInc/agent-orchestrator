@@ -340,6 +340,7 @@
 	"chat.attachment.viewerTruncated": "Showing the first {{size}}",
 	"chat.attachment.saveWhole": "Save the whole file",
 	"chat.attachment.unreadable": "This file can't be shown. It may be damaged or password protected.",
+	"chat.attachment.textOnly": "Text only. Formatting isn't shown.",
 	"chat.annotationReferences": "Referenced chat annotations",
 	"chat.annotation.commentPlaceholder": "Add a comment",
 	"chat.annotation.commentLabel": "Comment on the selected text",

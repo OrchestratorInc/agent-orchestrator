@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { useRestoreFocusOnClose } from "../../hooks/useRestoreFocusOnClose";
 import { mediaCrossOrigin } from "../../lib/file-media";
+import { OfficeTooLargeError } from "../../lib/office-zip";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { useMediaGalleryItem } from "../MediaViewer";
@@ -20,6 +21,7 @@ import {
 	attachmentTypeLabel,
 	formatAttachmentSize,
 	type AttachmentPreviewKind,
+	type TextDocumentKind,
 } from "./messageAttachments";
 
 // Loaded on first use: the PDF viewer pulls in the diff library, which registers
@@ -92,39 +94,53 @@ async function saveFile(src: string, name: string) {
 	if (!local) setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-function TextViewer({ src, name, start, onOpenChange }: {
+type TextFailure = "read" | "unreadable" | "tooLarge";
+
+async function readAttachmentText(src: string, document: TextDocumentKind | undefined, signal: AbortSignal): Promise<{ text: string; more: boolean } | TextFailure> {
+	if (document) {
+		const { DocumentUnreadableError, fetchDocumentText } = await import("../../lib/document-text");
+		return fetchDocumentText(rawTextUrl(src), document, TEXT_VIEWER_BYTES, signal).catch((error: unknown) =>
+			error instanceof DocumentUnreadableError ? "unreadable" : error instanceof OfficeTooLargeError ? "tooLarge" : "read");
+	}
+	const response = await fetch(rawTextUrl(src), {
+		signal,
+		headers: src.startsWith("blob:") ? undefined : { Range: `bytes=0-${TEXT_VIEWER_BYTES}` },
+	});
+	if (!response.ok) throw new AoError("ATTACHMENT_TEXT_READ_FAILED", `Read failed: ${response.status}`);
+	return readTextUpTo(response, TEXT_VIEWER_BYTES);
+}
+
+function TextViewer({ src, name, document, start, onOpenChange }: {
 	src: string;
 	name: string;
+	/** Set for a document shown as its text alone. */
+	document?: TextDocumentKind;
 	start?: string;
 	onOpenChange: (open: boolean) => void;
 }) {
 	const { t } = useTranslation();
 	const [full, setFull] = useState<{ text: string; more: boolean }>();
-	const [failed, setFailed] = useState(false);
+	const [failed, setFailed] = useState<TextFailure>();
 	const [attempt, setAttempt] = useState(0);
 	const [saving, setSaving] = useState(false);
 	const restoreFocusOnClose = useRestoreFocusOnClose(true);
 	useEffect(() => {
 		const controller = new AbortController();
-		void fetch(rawTextUrl(src), {
-			signal: controller.signal,
-			headers: src.startsWith("blob:") ? undefined : { Range: `bytes=0-${TEXT_VIEWER_BYTES}` },
-		})
-			.then((response) => {
-				if (!response.ok) throw new AoError("ATTACHMENT_TEXT_READ_FAILED", `Read failed: ${response.status}`);
-				return readTextUpTo(response, TEXT_VIEWER_BYTES);
-			})
-			.then(setFull)
-			.catch(() => {
-				if (!controller.signal.aborted) setFailed(true);
+		void readAttachmentText(src, document, controller.signal)
+			.catch((): TextFailure => "read")
+			.then((result) => {
+				if (controller.signal.aborted) return;
+				if (typeof result === "string") setFailed(result);
+				else setFull(result);
 			});
 		return () => controller.abort();
-	}, [src, attempt]);
+	}, [src, document, attempt]);
 	return (
 		<Dialog open onOpenChange={onOpenChange}>
 			<DialogContent aria-describedby={undefined} onCloseAutoFocus={restoreFocusOnClose} className="flex h-[85vh] max-w-4xl flex-col gap-2 p-3">
 				<div className="flex min-w-0 items-center gap-2 pr-8">
 					<DialogTitle className="min-w-0 flex-1 truncate text-sm">{name}</DialogTitle>
+					{full && document ? <span className="text-xs text-muted-foreground">{t("chat.attachment.textOnly")}</span> : null}
 					{full?.more ? (
 						<>
 							<span className="text-xs text-muted-foreground">{t("chat.attachment.viewerTruncated", { size: formatAttachmentSize(TEXT_VIEWER_BYTES) })}</span>
@@ -145,7 +161,7 @@ function TextViewer({ src, name, start, onOpenChange }: {
 						</>
 					) : full ? (
 						<CopyButton text={full.text} label="Copy text" />
-					) : failed ? (
+					) : failed && failed !== "read" ? null : failed ? (
 						<>
 							<span role="alert" className="text-xs text-destructive">{t("chat.attachment.readFailed")}</span>
 							<Button
@@ -153,7 +169,7 @@ function TextViewer({ src, name, start, onOpenChange }: {
 								variant="secondary"
 								size="xs"
 								onClick={() => {
-									setFailed(false);
+									setFailed(undefined);
 									setAttempt((count) => count + 1);
 								}}
 							>
@@ -164,7 +180,11 @@ function TextViewer({ src, name, start, onOpenChange }: {
 						<span className="text-xs text-muted-foreground">{t("common.loading")}</span>
 					)}
 				</div>
-				<pre className="m-0 min-h-0 flex-1 select-text overflow-auto whitespace-pre-wrap break-words font-mono text-sm text-foreground">{full?.text ?? start}</pre>
+				{!full && failed && failed !== "read" ? (
+					<p role="alert" className="m-auto p-6 text-center text-xs text-muted-foreground">{t(failed === "tooLarge" ? "files.office.tooLarge" : "chat.attachment.unreadable")}</p>
+				) : (
+					<pre className="m-0 min-h-0 flex-1 select-text overflow-auto whitespace-pre-wrap break-words font-mono text-sm text-foreground">{full?.text ?? start}</pre>
+				)}
 			</DialogContent>
 		</Dialog>
 	);
@@ -181,12 +201,14 @@ export function AttachmentReader({ kind, src, name, start, onOpenChange, onError
 	onError?: () => void;
 }) {
 	if (kind === "video") return <AttachmentLightbox open onOpenChange={onOpenChange} kind="video" src={src} name={name} details={attachmentTypeLabel(name)} onError={onError} />;
-	if (kind === "text") return <TextViewer src={src} name={name} start={start} onOpenChange={onOpenChange} />;
+	if (kind === "text" || kind === "odt" || kind === "rtf" || kind === "epub") {
+		return <TextViewer src={src} name={name} document={kind === "text" ? undefined : kind} start={start} onOpenChange={onOpenChange} />;
+	}
 	return <DocumentViewer kind={kind} src={src} name={name} onOpenChange={onOpenChange} onError={onError} />;
 }
 
 function DocumentViewer({ kind, src, name, onOpenChange, onError }: {
-	kind: Exclude<AttachmentPreviewKind, "video" | "text">;
+	kind: Exclude<AttachmentPreviewKind, "video" | "text" | TextDocumentKind>;
 	src: string;
 	name: string;
 	onOpenChange: (open: boolean) => void;
@@ -230,7 +252,7 @@ function DocumentViewer({ kind, src, name, onOpenChange, onError }: {
  * A preview laid over a file tile: a video's first frame, a PDF's first page, or
  * the start of a text file, with its type as a chip. It loads only near the
  * viewport, and the name card under it shows until it paints or if it fails.
- * Audio and Office files keep the name card, which opens them.
+ * Audio, Office files and other documents keep the name card, which opens them.
  */
 export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }: {
 	kind: AttachmentPreviewKind;

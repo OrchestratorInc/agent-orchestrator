@@ -304,6 +304,7 @@
 	"chat.attachment.viewerTruncated": "Показаны первые {{size}}",
 	"chat.attachment.saveWhole": "Сохранить файл целиком",
 	"chat.attachment.unreadable": "Не удаётся показать этот файл. Возможно, он повреждён или защищён паролем.",
+	"chat.attachment.textOnly": "Только текст. Форматирование не показано.",
 	"chat.annotationReferences": "Упомянутые аннотации чата",
 	"chat.annotation.commentPlaceholder": "Добавить комментарий",
 	"chat.annotation.commentLabel": "Комментарий к выделенному тексту",

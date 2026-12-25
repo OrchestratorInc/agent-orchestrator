@@ -300,6 +300,7 @@
 	"chat.attachment.viewerTruncated": "最初の {{size}} を表示しています",
 	"chat.attachment.saveWhole": "ファイル全体を保存",
 	"chat.attachment.unreadable": "このファイルは表示できません。破損しているか、パスワードで保護されている可能性があります。",
+	"chat.attachment.textOnly": "テキストのみ。書式は表示されません。",
 	"chat.annotationReferences": "Referenced chat annotations",
 	"chat.annotation.commentPlaceholder": "コメントを追加",
 	"chat.annotation.commentLabel": "選択したテキストへのコメント",

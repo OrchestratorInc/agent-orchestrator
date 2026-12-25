@@ -1,0 +1,368 @@
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import type { TextDocumentKind } from "../components/chat/messageAttachments";
+import { readBoundedResponseBytes } from "../hooks/useSessionWorkspaceFiles";
+import { loadChunk, OfficeChunkError } from "./office-chunk";
+import { MAX_OFFICE_BYTES } from "./office-files";
+import { checkOfficeZip, OfficeTooLargeError, type OfficeZipLimits } from "./office-zip";
+
+const MiB = 1024 * 1024;
+/** The parts are parsed whole on the main thread, so less text is taken than from Office files. */
+const ZIP_LIMITS: OfficeZipLimits = { entries: 10_000, total: 200 * MiB, xml: 32 * MiB };
+
+export type DocumentText = { text: string; more: boolean };
+
+/** Read, but damaged, protected, or not what its name says. */
+export class DocumentUnreadableError extends AoError {
+	constructor(reason: string, options?: ErrorOptions) {
+		super("DOCUMENT_UNREADABLE", reason, options);
+	}
+}
+
+const unreadable = (reason: string) => new DocumentUnreadableError(reason);
+
+/** Collects plain text up to a length, joining runs of blank lines. */
+class TextSink {
+	private parts: string[] = [];
+	private length = 0;
+	private newlines = 2;
+	more = false;
+	constructor(private readonly limit: number) {}
+	add(text: string) {
+		if (!text || this.more) return;
+		this.push(text);
+		this.newlines = 0;
+	}
+	private push(text: string) {
+		const room = this.limit - this.length;
+		if (text.length > room) this.more = true;
+		const kept = text.slice(0, room);
+		this.parts.push(kept);
+		this.length += kept.length;
+	}
+	/** Ends the line, leaving at most `blank` empty lines after it. */
+	line(blank = 0) {
+		while (this.newlines <= blank && !this.more) {
+			this.hardLine();
+		}
+	}
+	/** Ends the line even when it is empty. */
+	hardLine() {
+		if (this.more) return;
+		this.push("\n");
+		this.newlines += 1;
+	}
+	get atLineStart() {
+		return this.newlines > 0;
+	}
+	result(): DocumentText {
+		return { text: this.parts.join("").trimEnd(), more: this.more };
+	}
+}
+
+/** Parsed only to be read: a parsed document has no page, so nothing in it runs or loads. */
+function parseXml(xml: string): Document | undefined {
+	if (/<!ENTITY/i.test(xml)) throw unreadable("Entity declarations are not read");
+	const document = new DOMParser().parseFromString(xml, "application/xml");
+	return document.getElementsByTagName("parsererror").length > 0 ? undefined : document;
+}
+
+const byName = (document: Document, name: string) => Array.from(document.getElementsByTagNameNS("*", name));
+
+async function openArchive(bytes: Uint8Array): Promise<(path: string) => Promise<string | undefined>> {
+	await checkOfficeZip(bytes, ZIP_LIMITS);
+	const { default: JSZip } = await loadChunk(() => import("jszip"));
+	const zip = await JSZip.loadAsync(bytes);
+	return async (path) => {
+		const raw = await (Object.hasOwn(zip.files, path) ? zip.files[path] : undefined)?.async("uint8array");
+		if (!raw) return undefined;
+		const utf16 = raw[0] === 0xff && raw[1] === 0xfe ? "utf-16le" : raw[0] === 0xfe && raw[1] === 0xff ? "utf-16be" : undefined;
+		return new TextDecoder(utf16 ?? "utf-8").decode(raw);
+	};
+}
+
+const ODT_TEXT = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+const ODT_SKIPPED = new Set(["annotation", "tracked-changes", "sequence-decls", "variable-decls", "user-field-decls", "forms", "note-citation", "object", "object-ole"]);
+const MAX_SPACES = 256;
+
+function writeOdt(node: Node, sink: TextSink) {
+	for (const child of Array.from(node.childNodes)) {
+		if (sink.more) return;
+		if (child.nodeType === Node.TEXT_NODE) {
+			const parent = child.parentElement;
+			if (parent?.namespaceURI !== ODT_TEXT || parent.localName === "list" || parent.localName === "section") continue;
+			sink.add((child.textContent ?? "").replace(/[\t\r\n ]+/g, " "));
+			continue;
+		}
+		if (!(child instanceof Element) || ODT_SKIPPED.has(child.localName)) continue;
+		switch (child.localName) {
+			case "s":
+				sink.add(" ".repeat(Math.min(MAX_SPACES, Math.max(1, Number(child.getAttributeNS(ODT_TEXT, "c")) || 1))));
+				break;
+			case "tab":
+				sink.add("\t");
+				break;
+			case "line-break":
+				sink.hardLine();
+				break;
+			case "note":
+				sink.add(" [");
+				sink.add((childrenNamed(child, "note-body")[0]?.textContent ?? "").trim());
+				sink.add("]");
+				break;
+			case "table-row":
+				sink.line();
+				sink.add(childrenNamed(child, "table-cell").map((cell) => Array.from(cell.children, (block) => block.textContent ?? "").join(" ").replace(/\s+/g, " ").trim()).join("\t"));
+				sink.hardLine();
+				break;
+			case "p":
+			case "h":
+				writeOdt(child, sink);
+				sink.hardLine();
+				break;
+			default:
+				writeOdt(child, sink);
+		}
+	}
+}
+
+const childrenNamed = (element: Element, name: string) => Array.from(element.children).filter((child) => child.localName === name);
+
+async function readOdt(bytes: Uint8Array, sink: TextSink) {
+	const read = await openArchive(bytes);
+	if (/<(?:[\w.-]+:)?encryption-data\b/.test((await read("META-INF/manifest.xml")) ?? "")) throw unreadable("Password protected");
+	const content = parseXml((await read("content.xml")) ?? "");
+	const body = content && byName(content, "body")[0];
+	if (!body) throw unreadable("No document text");
+	writeOdt(body, sink);
+}
+
+const HTML_SKIPPED = new Set(["script", "style", "head", "template", "noscript", "svg", "math", "iframe", "object", "rt", "rp"]);
+const HTML_BLOCKS = new Set(["address", "article", "aside", "blockquote", "body", "dd", "div", "dl", "dt", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section", "table", "tr", "ul"]);
+const SPACED_BLOCKS = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "p", "pre", "blockquote", "table"]);
+
+function writeHtml(node: Node, sink: TextSink, pre = false) {
+	for (const child of Array.from(node.childNodes)) {
+		if (sink.more) return;
+		if (child.nodeType === Node.TEXT_NODE || child.nodeType === Node.CDATA_SECTION_NODE) {
+			const text = child.textContent ?? "";
+			const collapsed = pre ? text : text.replace(/[\t\r\n\f ]+/g, " ");
+			sink.add(!pre && sink.atLineStart ? collapsed.trimStart() : collapsed);
+			continue;
+		}
+		if (!(child instanceof Element)) continue;
+		const name = child.localName.toLowerCase();
+		if (HTML_SKIPPED.has(name)) continue;
+		if (name === "br") {
+			sink.hardLine();
+			continue;
+		}
+		const block = HTML_BLOCKS.has(name);
+		const blank = SPACED_BLOCKS.has(name) ? 1 : 0;
+		if (block) sink.line(blank);
+		if (name === "li") sink.add("• ");
+		writeHtml(child, sink, pre || name === "pre");
+		if (name === "td" || name === "th") sink.add("\t");
+		if (block) sink.line(blank);
+	}
+}
+
+/** The archive path `href` names, read from the folder of `from`. */
+function resolvePath(from: string, href: string): string | undefined {
+	try {
+		const url = new URL(href, `http://book/${from.split("/").map(encodeURIComponent).join("/")}`);
+		return url.host === "book" ? decodeURIComponent(url.pathname.replace(/^\/+/, "")) : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+async function readEpub(bytes: Uint8Array, sink: TextSink) {
+	const read = await openArchive(bytes);
+	const container = parseXml((await read("META-INF/container.xml")) ?? "");
+	const packagePath = container && byName(container, "rootfile")[0]?.getAttribute("full-path");
+	const book = packagePath ? parseXml((await read(packagePath)) ?? "") : undefined;
+	if (!packagePath || !book) throw unreadable("Not an EPUB");
+	const encryption = await read("META-INF/encryption.xml");
+	const encryptionDocument = encryption === undefined ? undefined : parseXml(encryption);
+	if (encryption !== undefined && !encryptionDocument) throw unreadable("Protected");
+	const encrypted = new Set((encryptionDocument ? byName(encryptionDocument, "CipherReference") : []).map((entry) => resolvePath("", entry.getAttribute("URI") ?? "")));
+	const items = new Map(byName(book, "item").map((item) => [item.getAttribute("id"), item.getAttribute("href")]));
+	let chapters = 0;
+	for (const entry of byName(book, "itemref")) {
+		if (sink.more) return;
+		const href = items.get(entry.getAttribute("idref"));
+		const path = href ? resolvePath(packagePath, href) : undefined;
+		if (!path) continue;
+		if (encrypted.has(path)) throw unreadable("Protected");
+		const source = await read(path);
+		if (source === undefined) continue;
+		const chapter = parseXml(source) ?? new DOMParser().parseFromString(source, "text/html");
+		const body = byName(chapter, "body")[0];
+		if (!body) continue;
+		chapters += 1;
+		sink.line(1);
+		writeHtml(body, sink);
+	}
+	if (chapters === 0) throw unreadable("No chapters");
+}
+
+const RTF_SKIPPED = new Set(["fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "header", "headerl", "headerr", "headerf", "footer", "footerl", "footerr", "footerf", "themedata", "datastore", "xmlnstbl", "listtable", "listoverridetable", "revtbl", "rsidtbl", "generator", "fldinst", "bkmkstart", "bkmkend", "annotation", "atnid", "atnauthor", "tc", "xe", "nonshppict", "sp"]);
+const RTF_SYMBOLS: Record<string, string> = { tab: "\t", emdash: "—", endash: "–", bullet: "•", lquote: "‘", rquote: "’", ldblquote: "“", rdblquote: "”", emspace: "\u2003", enspace: "\u2002", cell: "\t", nestcell: "\t" };
+const RTF_LINES = new Set(["par", "line", "row", "nestrow", "sect", "page"]);
+/** Windows character sets, by the number a font gives, as the code pages text is in. */
+const RTF_CHARSETS: Record<number, number> = { 128: 932, 129: 949, 134: 936, 136: 950, 161: 1253, 162: 1254, 163: 1258, 177: 1255, 178: 1256, 186: 1257, 204: 1251, 222: 874, 238: 1250 };
+const CODE_PAGES: Record<number, string> = { 932: "shift_jis", 936: "gbk", 949: "euc-kr", 950: "big5", 10000: "macintosh", 65001: "utf-8" };
+
+function codePageDecoder(page: number): TextDecoder {
+	try {
+		return new TextDecoder(CODE_PAGES[page] ?? `windows-${page}`);
+	} catch {
+		return new TextDecoder("windows-1252");
+	}
+}
+
+type RtfGroup = { skip: boolean; hidden: boolean; fonts: boolean; unicodeSkip: number; font: number };
+
+function readRtf(bytes: Uint8Array, sink: TextSink) {
+	const at = (index: number) => bytes[index] ?? 0;
+	const start = at(0) === 0xef && at(1) === 0xbb && at(2) === 0xbf ? 3 : 0;
+	if (String.fromCharCode(...bytes.subarray(start, start + 5)) !== "{\\rtf") throw unreadable("Not an RTF file");
+	const letter = (code: number) => (code >= 0x61 && code <= 0x7a) || (code >= 0x41 && code <= 0x5a);
+	const digit = (code: number) => code >= 0x30 && code <= 0x39;
+	const fontPages = new Map<number, number>();
+	const decoders = new Map<number, TextDecoder>();
+	const stack: RtfGroup[] = [];
+	let group: RtfGroup = { skip: false, hidden: false, fonts: false, unicodeSkip: 1, font: -1 };
+	let page = 1252;
+	let pending: number[] = [];
+	let toSkip = 0;
+	const silent = () => group.skip || group.hidden;
+	const flush = () => {
+		if (pending.length === 0) return;
+		const code = fontPages.get(group.font) ?? page;
+		let decoder = decoders.get(code);
+		if (!decoder) decoders.set(code, decoder = codePageDecoder(code));
+		sink.add(decoder.decode(Uint8Array.from(pending)));
+		pending = [];
+	};
+	const byte = (value: number) => {
+		if (toSkip > 0) toSkip -= 1;
+		else if (!silent()) pending.push(value);
+	};
+	const text = (value: string) => {
+		if (toSkip > 0) {
+			toSkip -= 1;
+			return;
+		}
+		flush();
+		if (!silent()) sink.add(value);
+	};
+	let index = start;
+	while (index < bytes.length && !sink.more) {
+		const code = at(index);
+		if (code === 0x7b) {
+			flush();
+			toSkip = 0;
+			stack.push(group);
+			group = { ...group };
+			index += 1;
+		} else if (code === 0x7d) {
+			flush();
+			toSkip = 0;
+			const outer = stack.pop();
+			if (!outer) throw unreadable("Unbalanced groups");
+			group = outer;
+			index += 1;
+			if (stack.length === 0) return;
+		} else if (code === 0x0d || code === 0x0a || code === 0) {
+			index += 1;
+		} else if (code !== 0x5c) {
+			byte(code);
+			index += 1;
+		} else if (!letter(at(index + 1))) {
+			const symbol = String.fromCharCode(at(index + 1));
+			index += 2;
+			if (symbol === "'") {
+				const value = Number.parseInt(String.fromCharCode(at(index), at(index + 1)), 16);
+				if (!Number.isNaN(value)) byte(value);
+				index += 2;
+			} else if (symbol === "*") {
+				group.skip = true;
+			} else if (symbol === "\\" || symbol === "{" || symbol === "}") {
+				byte(symbol.charCodeAt(0));
+			} else if (symbol === "~") {
+				text("\u00a0");
+			} else if (symbol === "_") {
+				text("\u2011");
+			} else if (symbol === "\n" || symbol === "\r") {
+				flush();
+				if (!silent()) sink.hardLine();
+			}
+		} else {
+			let end = index + 1;
+			while (letter(at(end)) && end - index < 33) end += 1;
+			const word = String.fromCharCode(...bytes.subarray(index + 1, end));
+			const numberAt = end;
+			if (at(end) === 0x2d) end += 1;
+			while (digit(at(end)) && end - numberAt < 12) end += 1;
+			const value = end > numberAt ? Number(String.fromCharCode(...bytes.subarray(numberAt, end))) : undefined;
+			index = at(end) === 0x20 ? end + 1 : end;
+			if (word === "bin") {
+				index += Math.max(0, value || 0);
+			} else if (word === "u") {
+				text(String.fromCharCode((value ?? 0) & 0xffff));
+				toSkip = group.unicodeSkip;
+			} else if (word === "uc") {
+				group.unicodeSkip = Math.min(16, Math.max(0, value ?? 1));
+			} else if (word === "fonttbl") {
+				group.skip = true;
+				group.fonts = true;
+			} else if (RTF_SKIPPED.has(word)) {
+				group.skip = true;
+			} else if (word === "ansicpg") {
+				page = value || page;
+			} else if (word === "mac") {
+				page = 10000;
+			} else if (word === "f") {
+				flush();
+				group.font = value ?? 0;
+			} else if (word === "plain") {
+				flush();
+				group.hidden = false;
+				group.font = -1;
+			} else if (word === "fcharset") {
+				const fontPage = RTF_CHARSETS[value ?? 0];
+				if (group.fonts && fontPage) fontPages.set(group.font, fontPage);
+			} else if (word === "v" || word === "deleted") {
+				flush();
+				group.hidden = value !== 0;
+			} else if (Object.hasOwn(RTF_SYMBOLS, word)) {
+				text(RTF_SYMBOLS[word]);
+			} else if (RTF_LINES.has(word)) {
+				flush();
+				if (!silent()) sink.hardLine();
+			}
+		}
+	}
+	if (!sink.more) throw unreadable("The file is cut short");
+}
+
+export async function fetchDocumentText(url: string, kind: TextDocumentKind, limit: number, signal: AbortSignal): Promise<DocumentText> {
+	const response = await fetch(url, { signal });
+	if (!response.ok) throw new AoError("ATTACHMENT_TEXT_READ_FAILED", `Read failed: ${response.status}`);
+	const { bytes, truncated } = await readBoundedResponseBytes(response, MAX_OFFICE_BYTES);
+	if (truncated) throw new OfficeTooLargeError();
+	return readDocumentText(bytes, kind, limit).catch((error: unknown) => {
+		if (error instanceof OfficeTooLargeError || error instanceof OfficeChunkError) throw error;
+		throw new DocumentUnreadableError("The document could not be read", { cause: error });
+	});
+}
+
+/** The words of a document, without its formatting, up to `limit` characters. */
+export async function readDocumentText(bytes: Uint8Array, kind: TextDocumentKind, limit: number): Promise<DocumentText> {
+	const sink = new TextSink(limit);
+	if (kind === "odt") await readOdt(bytes, sink);
+	else if (kind === "epub") await readEpub(bytes, sink);
+	else readRtf(bytes, sink);
+	return sink.result();
+}
