@@ -308,7 +308,7 @@ export async function moveSession(
 		 * with its rules, routines and reminders, and no branch. adoptWorkers are
 		 * the workers that already run in Cloud, which report to it there.
 		 */
-		orchestrator?: { projectId: string; adoptWorkers: string[] };
+		orchestrator?: { projectId: string; name: string; adoptWorkers: string[] };
 	},
 	deps: MoveDeps,
 ): Promise<MoveResult> {
@@ -594,7 +594,7 @@ export async function moveSession(
 		projectId,
 		kind: input.orchestrator ? "orchestrator" : "worker",
 		harness: target.harness,
-		displayName: clipCodeUnits(m.displayName || target.harness, 100),
+		displayName: clipCodeUnits(m.displayName || input.orchestrator?.name || target.harness, 100),
 		// The note runs as a message of the person: an orchestrator that has its conversation needs none, and arrives quietly.
 		prompt: input.orchestrator && transcriptImportId ? "" : exported.data.handoffNote,
 		...(input.orchestrator ? {} : { branch: m.branch }),
@@ -984,6 +984,15 @@ export async function moveSessionHere(
 		deps.onStep?.("artifacts");
 		// A file that does not arrive is still in Cloud, which then keeps the session.
 		downloaded = await deps.downloadArtifacts(artifactFiles).catch(() => downloaded);
+	}
+	if (input.orchestrator && !input.importUnsettled) {
+		// It moves whole or not at all: a copy that Cloud keeps for what is missing here would be a second orchestrator.
+		if (input.expectTranscript && !exported.transcript) {
+			throw new MoveError("Orchestrator Cloud could not hand over its conversation.", "export", undefined, await restart());
+		}
+		if (downloaded.left.length > 0 || exported.artifacts?.complete === false) {
+			throw new MoveError("Some of its artifact files did not arrive.", "artifacts", undefined, await restart());
+		}
 	}
 
 	deps.onStep?.("import");

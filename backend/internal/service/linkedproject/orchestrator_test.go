@@ -2,6 +2,7 @@ package linkedproject
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -235,6 +236,17 @@ func TestWhereAnOrchestratorThatMovedRunsNow(t *testing.T) {
 			t.Errorf("%s: %+v, want %+v", when, got, want)
 		}
 	}
+	// Its workers here still know it by the id it had here.
+	messaged := func(when string, want *domain.SessionRef) {
+		t.Helper()
+		got, err := a.resolve(ctx, string(boss.ID), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (got == nil) != (want == nil) || (got != nil && (got.card.Place != want.Place || got.card.ID != want.SessionID)) {
+			t.Errorf("a message %s: %+v, want %+v", when, got, want)
+		}
+	}
 	there := &domain.SessionRef{Place: "cloud", SessionID: "c-boss"}
 	now("without a link", there)
 	c.link("P", "h_a", "web")
@@ -245,18 +257,25 @@ func TestWhereAnOrchestratorThatMovedRunsNow(t *testing.T) {
 	c.projects["P"].cards = []domain.SessionCard{cardOf("cloud", "c-boss", false)}
 	a.mustSync()
 	now("while it runs there", there)
+	messaged("while it runs there", there)
 	at.at = at.at.Add(time.Minute)
 	c.link("P", "h_b", "site")
 	c.projects["P"].cards = []domain.SessionCard{cardOf("cloud", "c-boss", true)}
 	c.projects["P"].computer["h_b"].cards = []domain.SessionCard{cardOf("h_b", "site-1", false)}
 	a.mustSync()
 	now("once it moved on", &domain.SessionRef{Place: "h_b", SessionID: "site-1"})
+	messaged("once it moved on", &domain.SessionRef{Place: "h_b", SessionID: "site-1"})
 	c.projects["P"].computer["h_b"].cards = nil
 	at.at = at.at.Add(time.Minute)
 	a.mustSync()
 	now("once it ended", nil)
+	messaged("once it ended", nil)
 
 	next := a.session("web", orchestrator)
+	refusal := (*apierr.Error)(nil)
+	if err := a.Suggest(ctx, string(boss.ID), apierr.Conflict("SESSION_TERMINATED", "Session is terminated", nil)); !errors.As(err, &refusal) || !strings.Contains(refusal.Message, "as session "+string(next.ID)+" now") {
+		t.Errorf("a message to it once one runs here: %v", err)
+	}
 	at.at = at.at.Add(time.Minute)
 	a.mustSync()
 	if parent := a.sent("P", string(worker.ID)).Parent; parent == nil || *parent != ref("h_a", string(next.ID)) {
@@ -307,4 +326,28 @@ func TestProjectsRunElsewhereOnlyWhereAOCloudOffersIt(t *testing.T) {
 	offered("with the app signed in, before this computer is connected", true)
 	app = false
 	offered("after the app closed", false)
+}
+
+func TestAWorkerSeesThatItsOrchestratorInAnotherPlaceWrites(t *testing.T) {
+	c, _ := newCloud(t)
+	a := c.computer("h_a", "web")
+	worker := string(a.session("web", nil).ID)
+	c.link("P", "h_a", "web")
+	c.projects["P"].cards = []domain.SessionCard{
+		{ID: "c-boss", Kind: domain.KindOrchestrator, Place: domain.PlaceCloud},
+		{ID: "c-worker", Kind: domain.KindWorker, Place: domain.PlaceCloud},
+	}
+	a.mustSync()
+	c.projects["P"].computer["h_a"].inbox = []Message{
+		{ID: "m1", To: worker, From: MessageSender{Place: domain.PlaceCloud, SessionID: "c-boss", Title: "Checkout"}, Text: "go on"},
+		{ID: "m2", To: worker, From: MessageSender{Place: domain.PlaceCloud, SessionID: "c-worker"}, Text: "hi"},
+		{ID: "m3", To: worker, From: MessageSender{Place: domain.PlaceCloud}, Text: "from a person"},
+	}
+	a.mustSync()
+	requireEqual(t, "delivered", a.delivered, []string{
+		worker + `: [from orchestrator c-boss on Cloud, "Checkout"] go on`,
+		worker + ": [from c-worker on Cloud] hi",
+		worker + ": [from Cloud] from a person",
+	})
+	requireEqual(t, "senders", a.senders, []string{"Checkout", "Cloud", "Cloud"})
 }

@@ -1,6 +1,8 @@
 package session
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"strings"
@@ -285,6 +287,45 @@ func TestAnOrchestratorArrivesOnce(t *testing.T) {
 	}
 	if got := st.projects["mer"].Config.Orchestrator.Harness; got != domain.HarnessCodex {
 		t.Errorf("the project's orchestrator agent is %s", got)
+	}
+}
+
+// An orchestrator arrives with its conversation or not at all: a copy that
+// stays in Cloud for the rest of it would be a second one.
+func TestAnOrchestratorNeedsItsConversation(t *testing.T) {
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	_, _ = zw.Write([]byte(`{"type":"user","cwd":"/workspace/repository","message":{"role":"user","content":"hi"}}` + "\n"))
+	_ = zw.Close()
+	const id = "0b5a6c1e-3f2d-4c8a-9e7b-1d2c3b4a5f60"
+	for _, tc := range []struct {
+		name          string
+		gzip, sidecar []byte
+		spawnErr      error
+	}{
+		{name: "unreadable", gzip: []byte("plain")},
+		{name: "a part of it unreadable", gzip: gz.Bytes(), sidecar: []byte("plain")},
+		{name: "not placed", gzip: gz.Bytes(), spawnErr: errors.Join(ports.ErrTransferConversation, errors.New("no folder"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+			fc := &fakeCommander{spawnErr: tc.spawnErr}
+			in := orchestratorImport()
+			in.Manifest.Harness = domain.HarnessClaudeCode
+			in.Transcript = &MoveImportTranscript{AgentSessionID: id, ProjectDir: "/home/agent/.claude/projects/-workspace-repository", Gzip: tc.gzip, SidecarGzip: tc.sidecar}
+			_, err := NewWithDeps(Deps{Manager: fc, Store: newOrchestratorMoves(st)}).ImportMove(context.Background(), in)
+			if code := moveRefusal(t, err).Code; code != "MOVE_CONVERSATION_NOT_PLACED" || fc.spawned {
+				t.Fatalf("refused with %s, started: %v", code, fc.spawned)
+			}
+			if tc.spawnErr == nil {
+				return
+			}
+			fc.spawnErr = nil
+			if _, err := NewWithDeps(Deps{Manager: fc, Store: newOrchestratorMoves(st)}).ImportMove(context.Background(), in); err != nil || !fc.spawnedCfg.Transfer.ConversationRequired {
+				t.Errorf("tried again: %v, with %+v", err, fc.spawnedCfg.Transfer)
+			}
+		})
 	}
 }
 

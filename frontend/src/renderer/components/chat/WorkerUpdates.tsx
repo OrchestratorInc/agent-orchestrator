@@ -59,6 +59,8 @@ const SENDER_PREFIX = /^\[from (?:worker\s+)?([\w.-]+)(?:\s+"([^"]*)")?\]/;
 // The `[via <tool>]` or `[via <tool> #<tag>]` prefix an outside tool puts on what it sends through AO's API,
 // as integrations/grok-bot does. The tag only lets the tool find its reply.
 const VIA_PREFIX = /^\[via ([^\]#\n]{1,60}?)(?: #[^\]\n]*)?\]\s*/;
+// The `[from <session> on <place>, "<name>"]` prefix of a message from a session in another place, which the row names already.
+const PLACE_PREFIX = /^\[from [^\]\n]*\]\s*/;
 // The prompt AO used to send the orchestrator to name a new task, and the command it answered with.
 const TITLE_UPDATE = "AO TASK TITLE UPDATE";
 const RENAME_COMMAND = /\bao'?\s+session\s+rename\s+\S+\s+(["'])(.+?)\1/;
@@ -153,7 +155,7 @@ export const relayedVia = cachedBy((item): { name: string; body: string } | null
 	const text = humanVisibleText(raw);
 	const via = VIA_PREFIX.exec(text);
 	const name = stored?.trim() || via?.[1]?.trim();
-	return name ? { name, body: via ? text.slice(via[0].length) : text } : null;
+	return name ? { name, body: via ? text.slice(via[0].length) : text.replace(PLACE_PREFIX, "") } : null;
 });
 
 export function isTaskTitleUpdate(item: ConversationItem): boolean {

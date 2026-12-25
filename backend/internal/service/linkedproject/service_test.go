@@ -537,7 +537,7 @@ func TestAMessageThatCannotArriveYetIsTriedLessAndLessOften(t *testing.T) {
 	c.link("P", "h_b", "site")
 	b.mustSync()
 	tries, busy := 0, true
-	b.d.Deliver = func(_ context.Context, id domain.SessionID, text, _ string) error {
+	b.d.Deliver = func(_ context.Context, id domain.SessionID, _, text, _ string) error {
 		if id == "site-1" {
 			if tries++; busy {
 				return ErrNotYet
@@ -579,7 +579,7 @@ func TestNoMessageArrivesBeforeTheSessionsAreBack(t *testing.T) {
 	c.link("P", "h_b", "site")
 	c.projects["P"].computer["h_b"].inbox = []Message{{ID: "m", To: "site-1", From: MessageSender{Place: "h_a"}, Text: "hi"}}
 	delivered := make(chan struct{})
-	b.d.Deliver = func(context.Context, domain.SessionID, string, string) error {
+	b.d.Deliver = func(context.Context, domain.SessionID, string, string, string) error {
 		close(delivered)
 		return nil
 	}
@@ -728,7 +728,7 @@ func TestSendFindsTheSessionOrAsksWhichOne(t *testing.T) {
 		}
 		return rec
 	}
-	movedSameID, movedOtherID := movedAs("web-3"), movedAs("web-40")
+	movedSameID, movedOtherID, movedOn := movedAs("web-3"), movedAs("web-40"), movedAs("web-41")
 	requireEqual(t, "the moved session's id", movedSameID.ID, "web-3")
 	c.link("P", "h_a", "web")
 	c.link("P", "h_b", "web")
@@ -738,7 +738,7 @@ func TestSendFindsTheSessionOrAsksWhichOne(t *testing.T) {
 	c.projects["P"].cards = []domain.SessionCard{{ID: "s1", Place: domain.PlaceCloud}, {ID: "s2", Place: domain.PlaceCloud, Ended: true}}
 	b.cards = []domain.SessionCard{{ID: "web-1", Place: "h_b"}, {ID: string(gone.ID), Place: "h_b"}, {ID: "web-7", Place: "h_b"},
 		{ID: string(unlinked.ID), Place: "h_b"}, {ID: string(unlinkedGone.ID), Place: "h_b", Ended: true},
-		{ID: string(movedSameID.ID), Place: "h_b"}, {ID: string(movedOtherID.ID), Place: "h_b"}, {ID: "web-40", Place: "h_b"}}
+		{ID: string(movedSameID.ID), Place: "h_b"}, {ID: string(movedOtherID.ID), Place: "h_b"}, {ID: "web-40", Place: "h_b"}, {ID: "web-41", Place: "h_b", Ended: true}}
 	cc.cards = []domain.SessionCard{{ID: "web-7", Place: "h_c"}, {ID: "web-1", Place: "h_c", Ended: true}, {ID: string(movedSameID.ID), Place: "h_c"}}
 	a.mustSync()
 
@@ -754,7 +754,8 @@ func TestSendFindsTheSessionOrAsksWhichOne(t *testing.T) {
 		{string(unlinked.ID), "Studio", "h_b"},
 		{string(unlinkedGone.ID), "", "here"},
 		{string(movedSameID.ID), "", "h_b"},
-		{string(movedOtherID.ID), "", "here"},
+		{string(movedOtherID.ID), "", "h_b"},
+		{string(movedOn.ID), "", "here"},
 		{"web-1", "studio", "h_b"},
 		{"web-1", "Pat's laptop", "h_c"},
 		{"web-1", "h_c", "h_c"},
@@ -781,7 +782,7 @@ func TestSendFindsTheSessionOrAsksWhichOne(t *testing.T) {
 	ended := apierr.Conflict("SESSION_TERMINATED", "Session is terminated", nil)
 	for id, want := range map[domain.SessionID]string{
 		gone.ID:         "Session is terminated. A session web-2 also runs elsewhere; reach it with --place Studio.",
-		movedSameID.ID:  `Session is terminated. A session web-3 also runs elsewhere; reach it with --place Studio or --place 'Pat'\''s laptop'.`,
+		movedOn.ID:      "That session moved and has a new id now. Find it with `ao session ls --everywhere`, then use that id.",
 		unlinkedGone.ID: "Session is terminated",
 		"web-1":         "Session is terminated",
 		"web-7":         "Session is terminated",

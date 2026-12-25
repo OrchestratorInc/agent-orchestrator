@@ -32,7 +32,7 @@ describe("moving an orchestrator to Cloud", () => {
 	const exported = { manifest: { branch: "", tip: "", wip: false, repoKey: "", harness: "claude-code", mode: "chat", displayName: "Ops" }, handoffNote: "note", changes: 0, conversationOnly: true };
 	const input = {
 		sessionId: "o-1", moveId: "m-1", target: { orgId: "org", projectId: "twin", harness: "claude-code", chat: true },
-		orchestrator: { projectId: "ops", adoptWorkers: ["cloud-w1"] },
+		orchestrator: { projectId: "ops", name: "Ops", adoptWorkers: ["cloud-w1"] },
 	};
 	const replies = { [EXIT]: ok(), [EXPORT]: ok(exported), [`GET ${STATE}`]: ok(state), [COMPLETE]: ok(), [RESUME]: ok() };
 	const cloud = (put: () => Promise<unknown> = async () => state) => ({
@@ -58,6 +58,13 @@ describe("moving an orchestrator to Cloud", () => {
 		expect(request).not.toHaveProperty("branch");
 		expect(request).not.toHaveProperty("repositories");
 		expect(cp.putOrchestratorState).toHaveBeenCalledWith("org", "twin", { ...carried, adoptWorkers: ["cloud-w1"] });
+	});
+
+	it("goes by its project's name where the session has none", async () => {
+		const cp = cloud();
+		const unnamed = { ...exported, manifest: { ...exported.manifest, displayName: "" } };
+		await moveSession(input, { source: daemon({ ...replies, [EXPORT]: ok(unnamed) }, []) as unknown as MoveDeps["source"], cloud: cp, wait });
+		expect(cp.createSession.mock.calls[0][1]).toMatchObject({ displayName: "Ops" });
 	});
 
 	it("arrives quietly with its conversation, and starts from the note only without one", async () => {
@@ -160,6 +167,19 @@ describe("moving an orchestrator to this computer", () => {
 		expect(local.POST.mock.calls[0][1]).toMatchObject({ body: { kind: "orchestrator", workers: ["cloud-w1", "cloud-w2"], projectId: "ops" } });
 		expect(local.PUT.mock.calls[0][1]).toMatchObject({ body: carried });
 		expect(cp.deleteSession).toHaveBeenCalledTimes(1);
+	});
+
+	it("moves whole or not at all, so that no second one stays in Cloud for what is missing here", async () => {
+		const files = { files: [{ path: "a.html", size: 3, sha256: "x" }], complete: true };
+		for (const [answer, step] of [[exported, "export"], [{ ...exported, transcript: {}, artifacts: files }, "artifacts"], [{ ...exported, transcript: {}, artifacts: { files: [], complete: false } }, "artifacts"]] as const) {
+			const calls: string[] = [];
+			const cp = cloud({ exportSessionMove: async () => answer });
+			const failure = await moveSessionHere({ ...input, expectTranscript: true }, { daemon: daemon(replies, calls) as unknown as MoveHereDeps["daemon"], cloud: cp, wait, downloadArtifacts: async () => { throw new Error("offline"); } }).catch((error: unknown) => error);
+			expect(failure).toMatchObject({ step, rolledBack: true });
+			expect(calls).toEqual([]);
+			expect(cp.restartSessionAgent).toHaveBeenCalledTimes(1);
+			expect(cp.deleteSession).not.toHaveBeenCalled();
+		}
 	});
 
 	it("keeps Cloud's going when its rules can't be read", async () => {

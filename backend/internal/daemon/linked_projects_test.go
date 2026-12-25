@@ -109,7 +109,7 @@ type placeSender struct {
 	sent  *[]string
 }
 
-func (s placeSender) SendWithClientMessageID(_ context.Context, _ domain.SessionID, _, messageID string) error {
+func (s placeSender) SendFrom(_ context.Context, _ domain.SessionID, _, _, messageID string) error {
 	if s.sent == nil {
 		return s.err
 	}
@@ -145,7 +145,7 @@ func TestDeliverPlaceMessageSaysWhenTheSessionGotNothing(t *testing.T) {
 		if err != nil {
 			sent = errors.Errorf("send web-1: %w", err)
 		}
-		got := deliverPlaceMessage(placeSender{err: sent, start: sessionmanager.ErrAgentExited})(context.Background(), "web-1", "hi", "m1")
+		got := deliverPlaceMessage(placeSender{err: sent, start: sessionmanager.ErrAgentExited})(context.Background(), "web-1", "", "hi", "m1")
 		if !errors.Is(got, want) || (got == nil) != (want == nil) {
 			t.Errorf("%v: %v, want %v", err, got, want)
 		}
@@ -163,7 +163,7 @@ func TestAMessageWaitsForAnAgentThatAORestarts(t *testing.T) {
 		chatsvc.ErrNoController:       linkedproject.ErrNotYet,
 		sessionmanager.ErrTerminated:  linkedproject.ErrSessionEnded,
 	} {
-		got := deliverPlaceMessage(placeSender{err: sent, restarts: true})(context.Background(), "web-1", "hi", "m1")
+		got := deliverPlaceMessage(placeSender{err: sent, restarts: true})(context.Background(), "web-1", "", "hi", "m1")
 		if !errors.Is(got, want) || errors.Is(got, linkedproject.ErrAgentExited) {
 			t.Errorf("%v: %v, want %v", sent, got, want)
 		}
@@ -181,7 +181,7 @@ func TestAMessageStartsAnAgentThatStoppedWithTheComputer(t *testing.T) {
 		{sessionmanager.ErrAgentExited, linkedproject.ErrAgentExited, 1},
 	} {
 		var sent []string
-		got := deliverPlaceMessage(placeSender{err: chatsvc.ErrNoController, start: tc.start, sent: &sent})(context.Background(), "web-1", "hi", "m1")
+		got := deliverPlaceMessage(placeSender{err: chatsvc.ErrNoController, start: tc.start, sent: &sent})(context.Background(), "web-1", "", "hi", "m1")
 		if !errors.Is(got, tc.want) || (got == nil) != (tc.want == nil) || len(sent) != tc.sends || errors.Is(got, linkedproject.ErrNotYet) && errors.Is(got, linkedproject.ErrAgentExited) {
 			t.Errorf("start %v: %v after %d sends, want %v after %d", tc.start, got, len(sent), tc.want, tc.sends)
 		}

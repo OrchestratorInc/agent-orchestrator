@@ -1727,6 +1727,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// A V2 orchestrator never falls back to TUI: it runs in Chat or does not start.
 	modeExplicitlyRequested := cfg.RequestedMode.Valid() || m.chatOnlyOrchestrator(ctx, cfg.Kind)
 	mode := m.resolveSessionMode(ctx, cfg.Kind, cfg.RequestedMode)
+	if cfg.Transfer != nil && cfg.Transfer.NativeArchive != "" {
+		// Chat would start a new conversation. Whoever moved it switches it to
+		// Chat once it has resumed; a V2 orchestrator too.
+		mode = domain.SessionModeTUI
+	}
 	if mode == domain.SessionModeChat && m.chat != nil && cfg.AgentConfig.Permissions == "" &&
 		effectiveAgentConfig(cfg.Harness, cfg.Kind, project.Config).Permissions == "" {
 		// Auto is AO's generic default, not a provider capability. An agent
@@ -2304,6 +2309,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if cfg.Transfer != nil {
 		if cfg.Transfer.NativeArchive != "" {
 			transferNativeID, err = m.placeTransferConversation(ctx, cfg.Harness, ws.Path, env, cfg.Transfer.NativeArchive)
+			if err != nil && cfg.Transfer.ConversationRequired {
+				m.logger.Warn("spawn: moved conversation cannot be resumed", "sessionID", id, "error", err)
+				m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
+				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnTransfer, errors.Join(ports.ErrTransferConversation, err))
+			}
 			if err != nil {
 				m.logger.Warn("spawn: moved conversation cannot be resumed; starting from the handoff note", "sessionID", id, "error", err)
 				transferNativeID = ""
@@ -7195,7 +7205,13 @@ func (m *Manager) SendWithDeliveryState(ctx context.Context, id domain.SessionID
 // caller can later read whether that exact message reached the agent, was
 // queued for a sleeping session, or failed. Terminal sessions deliver as Send.
 func (m *Manager) SendWithClientMessageID(ctx context.Context, id domain.SessionID, message, clientMessageID string) error {
-	return m.send(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{InteractionAt: m.clock()})
+	return m.SendFrom(ctx, id, "", message, clientMessageID)
+}
+
+// SendFrom is SendWithClientMessageID for a message with a named sender that is
+// no session of this computer.
+func (m *Manager) SendFrom(ctx context.Context, id domain.SessionID, sender, message, clientMessageID string) error {
+	return m.send(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{InteractionAt: m.clock(), SenderName: sender})
 }
 
 // SendBotAutomationPrompt admits a prompt to Chat without deferring it across an interface switch.

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MoveError, type MoveHereResult, type MoveResult } from "../lib/move-session";
+import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 
 type Script = { unavailable?: string; access?: "sign_in"; outcome?: "moved" | "failed"; until?: Promise<void> };
@@ -164,6 +165,13 @@ describe("moving an orchestrator to this computer", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Move here" }));
 		await waitFor(() => expect(goTo).toHaveBeenCalledWith("ops"));
 		expect(onClose).toHaveBeenCalled();
+	});
+
+	it("says when Cloud kept its copy", async () => {
+		move({ start: vi.fn(async () => ({ projectId: "ops", sessionId: "o2", warnings: [], keptInCloud: true, copyInUse: true }) as unknown as MoveHereResult) });
+		renderWithApp(<MoveOrchestratorHere session={cloudOrchestrator} orgId="org" onClose={onClose} />);
+		await userEvent.click(screen.getByRole("button", { name: "Move here" }));
+		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toMatch("The Cloud session was used again after the move"));
 	});
 
 	it("shows a failed step with Try again and what still runs", () => {

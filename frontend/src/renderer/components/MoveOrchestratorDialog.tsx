@@ -16,7 +16,7 @@ import { useUiStore } from "../stores/ui-store";
 import { CLOUD_PROJECT_KIND, type WorkspaceSession } from "../types/workspace";
 import { BatchMoveRow, type RowState } from "./cloud-suggestions/MoveSessionsDialog";
 import { MoveCloudAccess, useMoveSignIn } from "./MoveCloudAccess";
-import { moveFailureNote, MoveStepList } from "./MoveSteps";
+import { keptInCloudNotes, moveFailureNote, MoveStepList } from "./MoveSteps";
 import { MoveWarnings } from "./MoveWarnings";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
@@ -223,7 +223,7 @@ export function MoveOrchestratorHere({ session, orgId, onClose }: { session: Wor
 	};
 	const start = async () => {
 		const moved = await move.start();
-		if (moved && !moved.deleteError) open(moved.projectId, moved.warnings);
+		if (moved && !moved.deleteError) open(moved.projectId, [...keptInCloudNotes(t, moved), ...moved.warnings]);
 	};
 	return (
 		<MoveFrame

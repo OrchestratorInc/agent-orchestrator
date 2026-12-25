@@ -62,7 +62,7 @@ type Deps struct {
 	HostID string
 	// Deliver gives a session a message from an agent. Its error says whether
 	// the session got it: see ErrNotYet.
-	Deliver func(ctx context.Context, id domain.SessionID, text, messageID string) error
+	Deliver func(ctx context.Context, id domain.SessionID, sender, text, messageID string) error
 	// AppStartsWorkers says that the desktop app starts workers in Cloud now. It
 	// also connects this computer, so the first one needs no connection yet.
 	AppStartsWorkers func() bool

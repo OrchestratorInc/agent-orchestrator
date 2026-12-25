@@ -1,7 +1,8 @@
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Check, CircleAlert, Loader2 } from "@/components/app-icons";
 import { MOVE_STEPS } from "../hooks/useSessionMove";
-import { MoveError, type MoveStep } from "../lib/move-session";
+import { MoveError, type MoveHereResult, type MoveStep } from "../lib/move-session";
 import { formatBytes } from "./ReadOnlyFileView";
 
 /** A move's steps; finished is set once the session runs at its destination. */
@@ -69,4 +70,18 @@ export function moveFailureNote(error: Error, notes: { unknown: string; notRolle
 					? notes.resumed
 					: notes.rolledBack;
 	return note ? <p className="text-settings-muted">{note}</p> : null;
+}
+
+/** Why Cloud kept its copy of a session that runs here now; none when it ended there. */
+export function keptInCloudNotes(t: TFunction, moved: MoveHereResult): string[] {
+	const files = moved.artifactsLeft?.paths ?? [];
+	return [
+		...(moved.copyInUse ? [t("moveHere.keptInUse")] : moved.keptInCloud ? [t("moveHere.doneKeptInCloud")] : []),
+		...(moved.artifactsLeft ? [
+			t("moveHere.artifactsLeft", { count: moved.artifactsLeft.files, size: formatBytes(moved.artifactsLeft.bytes) }),
+			files.slice(0, 5).join(", ") + (files.length > 5 ? ", …" : ""),
+		] : []),
+		...(moved.artifactsUnconfirmed ? [t("moveHere.artifactsUnconfirmed")] : []),
+		...(moved.artifactsUnlisted ? [t("moveHere.artifactsUnlisted")] : []),
+	];
 }

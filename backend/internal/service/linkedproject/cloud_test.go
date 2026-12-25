@@ -172,6 +172,7 @@ type computer struct {
 	store     *sqlite.Store
 	cloud     *at
 	delivered []string
+	senders   []string
 	refuse    error
 }
 
@@ -185,10 +186,11 @@ func (c *cloud) computer(host string, projects ...string) *computer {
 	}
 	comp.Service = New(Deps{
 		Store: comp.store, Sessions: storedSessions{comp.store}, Cloud: comp.cloud, HostID: host, Now: c.now,
-		Deliver: func(_ context.Context, id domain.SessionID, text, messageID string) error {
+		Deliver: func(_ context.Context, id domain.SessionID, sender, text, messageID string) error {
 			if comp.refuse != nil {
 				return comp.refuse
 			}
+			comp.senders = append(comp.senders, sender)
 			comp.delivered = append(comp.delivered, fmt.Sprintf("%s: %s", id, text))
 			return nil
 		},

@@ -664,10 +664,16 @@ func (s *Service) replayImport(ctx context.Context, in MoveImportInput, hash str
 	return MoveImportOutcome{Session: sess, Warnings: warnings, ConversationIncomplete: incomplete, ArtifactsMissing: missing}, true, nil
 }
 
+// errMoveConversation refuses an orchestrator whose conversation cannot go on here.
+var errMoveConversation = apierr.Conflict("MOVE_CONVERSATION_NOT_PLACED", "This computer could not continue its conversation.", nil)
+
 // startMoved starts a session that came from AO Cloud: on its conversation when
 // that came along and can be placed here, else on cfg.Prompt.
 func (s *Service) startMoved(ctx context.Context, in MoveImportInput, cfg ports.SpawnConfig, notice string, spawn func(context.Context, ports.SpawnConfig) (domain.Session, int, int, error)) (MoveImportOutcome, error) {
 	m := in.Manifest
+	// An orchestrator arrives whole or not at all: the copy its source would
+	// keep for what is missing here would be a second orchestrator.
+	whole := in.Kind == domain.KindOrchestrator
 	var warnings []string
 	incomplete := false
 	if t := in.Transcript; t != nil && movesConversation(m.Harness) {
@@ -684,11 +690,16 @@ func (s *Service) startMoved(ctx context.Context, in MoveImportInput, cfg ports.
 		}
 		if err != nil {
 			s.moveLog().WarnContext(ctx, "move: conversation cannot be read", "move", in.MoveID, "err", err)
+		}
+		if whole && (incomplete || err != nil) {
+			return MoveImportOutcome{}, errMoveConversation
+		}
+		if err != nil {
 			warnings = append(warnings, "The conversation could not be read, so the session starts from the handoff note.")
 			incomplete = true
 		} else {
 			// The resumed conversation holds the task; the note is only its fallback.
-			cfg.Transfer = &ports.SpawnTransfer{NativeArchive: archive, FallbackPrompt: cfg.Prompt, SystemNote: notice}
+			cfg.Transfer = &ports.SpawnTransfer{NativeArchive: archive, FallbackPrompt: cfg.Prompt, ConversationRequired: whole, SystemNote: notice}
 			cfg.Prompt = ""
 		}
 	}
@@ -717,6 +728,9 @@ func (s *Service) startMoved(ctx context.Context, in MoveImportInput, cfg ports.
 		if err == nil {
 			warnings = append(warnings, movedChatInTerminal)
 		}
+	}
+	if errors.Is(err, ports.ErrTransferConversation) {
+		return MoveImportOutcome{}, errMoveConversation
 	}
 	if err != nil {
 		return MoveImportOutcome{}, err

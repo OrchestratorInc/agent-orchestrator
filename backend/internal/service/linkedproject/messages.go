@@ -147,16 +147,24 @@ func shown(rec domain.SessionRecord) bool {
 func (s *Service) deliver(ctx context.Context, p ProjectAnswer, m Message) (refused string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, deliveryTimeout)
 	defer cancel()
+	cards, cardsErr := s.d.Store.RemoteSessionCards(ctx, p.LocalProjectID)
+	fromOrchestrator := cardsErr == nil && slices.ContainsFunc(cards, func(card domain.SessionCard) bool {
+		return card.Kind == domain.KindOrchestrator && card.Place == m.From.Place && card.ID == m.From.SessionID
+	})
 	sender := placeName(m.From.Place, p.Computers)
+	name := cmp.Or(m.From.Title, sender)
 	if m.From.SessionID != "" {
 		sender = m.From.SessionID + " on " + sender
 		if m.From.Title != "" {
 			sender += fmt.Sprintf(", %q", m.From.Title)
 		}
 	}
+	if fromOrchestrator {
+		sender = "orchestrator " + sender
+	}
 	text := "[from " + strings.NewReplacer("[", "(", "]", ")").Replace(received(sender, 300)) + "] " + domain.SanitizeControlChars(m.Text)
 	now := s.d.Now()
-	switch err := s.d.Deliver(ctx, domain.SessionID(m.To), text, messageIDPrefix+m.ID); {
+	switch err := s.d.Deliver(ctx, domain.SessionID(m.To), received(name, maxName), text, messageIDPrefix+m.ID); {
 	case err == nil, errors.Is(err, ports.ErrDeliveryUnconfirmed):
 	case errors.Is(err, ErrNotYet):
 		return "", err
@@ -168,10 +176,8 @@ func (s *Service) deliver(ctx context.Context, p ProjectAnswer, m Message) (refu
 		s.d.Logger.Warn("linked projects: deliver message", "message", m.ID, "session", m.To, "err", err)
 		return "Delivery did not finish, so the message may not have arrived.", nil
 	}
-	cards, err := s.d.Store.RemoteSessionCards(ctx, p.LocalProjectID)
-	if err == nil && slices.ContainsFunc(cards, func(card domain.SessionCard) bool {
-		return card.Kind == domain.KindOrchestrator && card.Place == m.From.Place && card.ID == m.From.SessionID
-	}) {
+	err = cardsErr
+	if fromOrchestrator {
 		// New work, as from an orchestrator here.
 		err = s.d.Store.RecordSessionInteraction(ctx, domain.SessionID(m.To), "", now)
 	}
@@ -264,15 +270,24 @@ func (s *Service) resolve(ctx context.Context, id, place string) (*remoteSession
 	}
 	if here.IsTerminated {
 		at, err := s.whereNow(ctx, here)
-		if err != nil {
+		if err != nil || at.Place == s.d.HostID {
 			return nil, err
 		}
-		for _, r := range found {
-			if r.card.Place == at.Place && r.card.ID == at.SessionID {
-				return &r, nil
-			}
+		// It has a new id there.
+		moved, _, err := s.remoteNamed(ctx, at.SessionID, at.Place)
+		if moved = live(moved); err != nil || len(moved) > 0 {
+			return first(moved), err
 		}
-		return nil, nil
+		if here.Kind != domain.KindOrchestrator || here.MovedTo == nil {
+			return nil, nil
+		}
+		// It moved on from there. A project has one orchestrator, whatever its id.
+		now, err := s.OrchestratorNow(ctx, here.ProjectID, *here.MovedTo)
+		if err != nil || now == nil {
+			return nil, err
+		}
+		moved, _, err = s.remoteNamed(ctx, now.SessionID, now.Place)
+		return first(live(moved)), err
 	}
 	// Every computer numbers its sessions, so another project's says nothing.
 	found = slices.DeleteFunc(live(found), func(r remoteSession) bool { return r.link.ProjectID != here.ProjectID })
@@ -280,6 +295,13 @@ func (s *Service) resolve(ctx context.Context, id, place string) (*remoteSession
 		return nil, nil
 	}
 	return choose(id, found, true)
+}
+
+func first(found []remoteSession) *remoteSession {
+	if len(found) == 0 {
+		return nil
+	}
+	return &found[0]
 }
 
 // Suggest adds to the refusal of a send to an ended session here where else a
@@ -292,6 +314,15 @@ func (s *Service) Suggest(ctx context.Context, id string, err error) error {
 	here, isHere, readErr := s.d.Store.GetSession(ctx, domain.SessionID(id))
 	if readErr != nil || !isHere || !here.IsTerminated {
 		return err
+	}
+	if at, readErr := s.whereNow(ctx, here); readErr == nil && at.Place != s.d.HostID {
+		message := "That session moved and has a new id now. Find it with `ao session ls --everywhere`, then use that id."
+		if here.Kind == domain.KindOrchestrator {
+			if latest, found, readErr := s.d.Store.LatestOrchestrator(ctx, here.ProjectID); readErr == nil && found && !latest.IsTerminated {
+				message = fmt.Sprintf("The orchestrator moved and runs as session %s now. Use that id.", latest.ID)
+			}
+		}
+		return apierr.New(refusal.Kind, refusal.Code, message, refusal.Details)
 	}
 	found, _, readErr := s.remoteNamed(ctx, id, "")
 	if readErr != nil {
