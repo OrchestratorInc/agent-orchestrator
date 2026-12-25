@@ -18,6 +18,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
 )
 
+var ErrRequestedShutdownTimeout = errors.New("requested daemon shutdown timed out")
+
 // Server is the daemon's HTTP server together with its lifecycle: bind the
 // loopback port, publish the running.json handshake, serve until the context
 // is cancelled, then shut down gracefully and clean up the handshake file.
@@ -186,10 +188,12 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 		listen6Done = make(chan struct{})
 		go func() {
 			defer close(listen6Done)
-			// Shutdown closes this listener too. Losing it otherwise leaves the
-			// daemon serving 127.0.0.1, so it is logged, not fatal.
 			if err := s.http.Serve(listen6); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				s.log.Warn("IPv6 loopback listener stopped", "addr", s.listen6.Addr().String(), "err", err)
+				s.log.Error("IPv6 loopback listener stopped", "addr", s.listen6.Addr().String(), "err", err)
+				select {
+				case serveErr <- err:
+				default:
+				}
 			}
 		}()
 	}
@@ -197,6 +201,7 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 		onReady()
 	}
 
+	requestedShutdown := false
 	select {
 	case err := <-serveErr:
 		// Serve died on its own (bind already happened, so this is a real
@@ -208,6 +213,7 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 		}
 		return err
 	case <-s.shutdownRequested:
+		requestedShutdown = true
 		s.log.Info("shutdown requested over HTTP", "timeout", s.cfg.ShutdownTimeout)
 	case <-ctx.Done():
 		// A signal means daemon replacement. Take the shutdown once so a later
@@ -227,7 +233,11 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 			_ = listen6.Close()
 			<-listen6Done
 		}
-		return errors.Errorf("graceful shutdown exceeded %s: %w", s.cfg.ShutdownTimeout, err)
+		shutdownErr := errors.Errorf("graceful shutdown exceeded %s: %w", s.cfg.ShutdownTimeout, err)
+		if requestedShutdown {
+			return errors.Errorf("%w: %v", ErrRequestedShutdownTimeout, shutdownErr)
+		}
+		return shutdownErr
 	}
 
 	s.log.Info("daemon stopped cleanly")

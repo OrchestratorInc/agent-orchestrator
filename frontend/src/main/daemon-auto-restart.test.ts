@@ -27,6 +27,10 @@ describe("daemonExitWasUngraceful", () => {
 		).toBe(true);
 	});
 
+	it("treats the requested-shutdown timeout exit code as intentional without output", () => {
+		expect(daemonExitWasUngraceful({ runFilePresent: false, runFilePid: null, childPid: 42, code: 76, signal: null })).toBe(false);
+	});
+
 	it("treats a clean zero exit without a run-file as a stop", () => {
 		expect(
 			daemonExitWasUngraceful({ runFilePresent: false, runFilePid: null, childPid: 42, code: 0, signal: null }),

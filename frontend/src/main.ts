@@ -3409,7 +3409,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		});
 		const exitedPid = child.pid ?? null;
 		const generation = daemonAutoRestartGeneration;
-		const intentionalStop = daemonOutputIndicatesRequestedStop(exitOutput);
+		const intentionalStop = code === 76 || daemonOutputIndicatesRequestedStop(exitOutput);
 		const anotherDaemonRunning = exitReason === "already_running" || exitReason === "data_dir_locked";
 		void readRunFileState().then((runFile) => {
 			const observed = { daemonPid: exitedPid, code, signal, runFilePresent: runFile.present, runFilePid: runFile.pid };

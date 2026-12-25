@@ -778,16 +778,17 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		}
 	});
 
-	it("honors a graceful nonzero CLI stop", async () => {
+	it("does not restart after a keep-alive CLI stop times out with empty output", async () => {
 		const h = setup();
+		h.env.AO_KEEP_DAEMON = "1";
 		await h.start();
 		h.setMarker(Object.assign(new Error("missing"), { code: "ENOENT" }));
-		h.setOutput('msg="shutdown requested over HTTP" timeout=10s\nError: graceful shutdown exceeded 10s: context deadline exceeded\n');
-		h.crash(1);
+		h.setOutput("");
+		h.crash(76);
 		await vi.advanceTimersByTimeAsync(2000);
 		expect(h.spawn).toHaveBeenCalledTimes(1);
 		expect(h.lifecycleLog).toHaveBeenCalledWith("daemon_restart_decision", expect.objectContaining({
-			code: 1, runFilePresent: false, decision: "no_restart", cause: "requested_stop",
+			code: 76, runFilePresent: false, decision: "no_restart", cause: "requested_stop",
 		}));
 	});
 

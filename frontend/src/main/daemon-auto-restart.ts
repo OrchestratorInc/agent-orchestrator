@@ -54,6 +54,7 @@ export function daemonOutputIndicatesRequestedStop(output: string | undefined): 
  */
 export function daemonExitWasUngraceful(facts: DaemonExitFacts): boolean {
 	if (facts.childPid === null || !Number.isSafeInteger(facts.childPid) || facts.childPid <= 1) return false;
+	if (facts.code === 76) return false;
 	if (facts.intentionalStop || facts.anotherDaemonRunning) return false;
 	if (facts.runFilePresent) {
 		return facts.runFilePid === facts.childPid;

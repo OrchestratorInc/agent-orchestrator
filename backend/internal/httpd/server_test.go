@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -713,7 +714,7 @@ func TestServerStopsOnPermanentIPv4AcceptError(t *testing.T) {
 	}
 }
 
-func TestServerKeepsIPv4AliveOnPermanentIPv6AcceptError(t *testing.T) {
+func TestServerStopsWhenIPv6ListenerFails(t *testing.T) {
 	requireIPv6Loopback(t)
 	runPath := filepath.Join(t.TempDir(), "running.json")
 	cfg := config.Config{
@@ -741,18 +742,19 @@ func TestServerKeepsIPv4AliveOnPermanentIPv6AcceptError(t *testing.T) {
 
 	base4 := "http://" + srv.Addr().String()
 	waitForHealth(t, base4)
-	// Wait longer than the IPv6 retry budget to confirm IPv4 keeps serving.
-	time.Sleep(1 * time.Second)
-	waitForHealth(t, base4)
-
-	cancel()
 	select {
 	case err := <-runErr:
-		if err != nil {
-			t.Fatalf("Run returned error on shutdown: %v", err)
+		if err == nil || !strings.Contains(err.Error(), "permanent ipv6 accept failure") {
+			t.Fatalf("Run error = %v, want IPv6 listener failure", err)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("Run did not return after context cancel")
+		cancel()
+		t.Fatal("Run did not stop after IPv6 listener failure")
+	}
+	if info, err := runfile.Read(runPath); err != nil {
+		t.Fatalf("read run-file after IPv6 failure: %v", err)
+	} else if info != nil {
+		t.Fatal("run-file remains after IPv6 listener failure")
 	}
 }
 
