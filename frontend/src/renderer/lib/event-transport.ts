@@ -224,6 +224,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			// at most once per BOT_LAST_MESSAGE_REFETCH_MS, instead of on a timer.
 			const botPreviewRefreshes = new Map<string, { at: number; timer?: ReturnType<typeof setTimeout> }>();
 			const refreshBotPreview = (sessionId: string) => {
+				if (!queryClient.getQueryCache().find({ queryKey: botLastMessageQueryKey(sessionId) })) return;
 				let entry = botPreviewRefreshes.get(sessionId);
 				if (!entry) {
 					entry = { at: Number.NEGATIVE_INFINITY };
@@ -915,7 +916,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						setEventsConnectionState("connected");
 						// Events emitted during the gap were lost; refetch once on (re)open.
 						refreshWorkspaces();
-						invalidate(["bots", "last-message", "local"]);
+						if (queryClient.getQueryCache().findAll({ queryKey: ["bots", "last-message", "local"] }).length > 0) invalidate(["bots", "last-message", "local"]);
 					};
 					source.onerror = () => {
 						if (disposed || source !== connectedSource) return;
