@@ -6387,6 +6387,7 @@ func (q *Queries) SelectTurnToolTimes(ctx context.Context, turnID sql.NullString
 const selectTurnUserSteers = `-- name: SelectTurnUserSteers :many
 SELECT id, created_at,
        CAST(COALESCE(json_extract(detail_json, '$.sentAt'), '') AS TEXT) AS sent_at,
+       CAST(COALESCE(json_extract(detail_json, '$.taken'), 0) AS INTEGER) AS taken,
        CAST(COALESCE(json_extract(detail_json, '$.sourceTurnId'), '') AS TEXT) AS source_turn_id,
        CAST(COALESCE(json_extract(detail_json, '$.held'), 0) AS INTEGER) AS held
 FROM conversation_activities
@@ -6409,6 +6410,7 @@ type SelectTurnUserSteersRow struct {
 	ID           string
 	CreatedAt    time.Time
 	SentAt       string
+	Taken        int64
 	SourceTurnID string
 	Held         int64
 }
@@ -6427,6 +6429,7 @@ func (q *Queries) SelectTurnUserSteers(ctx context.Context, arg SelectTurnUserSt
 			&i.ID,
 			&i.CreatedAt,
 			&i.SentAt,
+			&i.Taken,
 			&i.SourceTurnID,
 			&i.Held,
 		); err != nil {

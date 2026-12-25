@@ -402,7 +402,7 @@ func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID, note s
 	}
 	activityID := c.newID()
 	activity, err := makeSteerActivity(activityID, msg, turnID, steerProviderInput{
-		Text: providerMessage.Text, Content: providerMessage.Content, SourceTurnIDs: []string{turnID}, SentAt: sentAt,
+		Text: providerMessage.Text, Content: providerMessage.Content, SourceTurnIDs: []string{turnID}, SentAt: sentAt, Taken: ref.Taken,
 	})
 	if err != nil {
 		return PromoteQueuedTurnResult{}, settleUncertain(err)
@@ -1032,6 +1032,7 @@ type steerProviderInput struct {
 	StoredOnTurn  bool
 	// SentAt is when it went to the provider, which may answer before the steer is recorded.
 	SentAt time.Time
+	Taken  bool
 }
 
 func makeSteerActivity(
@@ -1071,6 +1072,9 @@ func makeSteerActivity(
 		detail["providerInputStoredOnTurn"] = providerInputs[0].StoredOnTurn
 		if !providerInputs[0].SentAt.IsZero() {
 			detail["sentAt"] = providerInputs[0].SentAt.UTC().Format(time.RFC3339Nano)
+		}
+		if providerInputs[0].Taken {
+			detail["taken"] = true
 		}
 	}
 	if len(msg.Content) > 0 {

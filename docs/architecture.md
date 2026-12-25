@@ -797,7 +797,8 @@ its own; the stopped work runs after it. A background turn (a wake, report or
 automation) whose agent cannot take the message is stopped at once. Work the user
 started or joined resumes before reports, as a continuation whose replies they
 see. The agent has taken a message once every tool call it was waiting on ended,
-or it ended one reply and began another; text alone does not count. The daemon
+or it ended one reply and began another; text alone does not count. A driver whose
+steer returns only once the agent has the message says so, and that settles it. The daemon
 never stops a turn with an open approval or question, or one that runs no tool
 call and can be steered or is the user's. A stop that fails, or that is no longer
 wanted by the time it would reach the agent, is undone and the wait starts again.

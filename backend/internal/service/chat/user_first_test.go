@@ -330,6 +330,21 @@ func TestAMessageTheAgentTookBeforeTheSteerReturnedIsNotSentAgain(t *testing.T) 
 	}
 }
 
+// Antigravity has the message once its steer returns, and may answer it in the turn's first reply.
+func TestAMessageTheAgentHadWhenTheSteerReturnedIsNotSentAgain(t *testing.T) {
+	r := newUserFirstRig(t, true)
+	r.provider.taken = true
+	r.hold(t, 200*time.Millisecond)
+	r.send(t, questionText, domain.MessageOriginHuman)
+	r.says(t, 1, "All green.")
+	r.awaitTool(t, 1, domain.ActivityStatusRunning)
+
+	time.Sleep(500 * time.Millisecond)
+	if sent := r.provider.sentTexts(); len(sent) != 1 || len(r.interrupts()) != 0 {
+		t.Fatalf("provider got %q with interrupts %v, want the answered message left alone", sent, r.interrupts())
+	}
+}
+
 func TestADaemonThatDiesWhileStoppingAWakeDoesNotCountTheUsersMessageAsAnswered(t *testing.T) {
 	r := newUserFirstRig(t, true)
 	r.provider.onInterrupt = func(string) {}

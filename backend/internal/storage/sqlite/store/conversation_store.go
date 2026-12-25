@@ -3472,7 +3472,7 @@ func steerHold(ctx context.Context, q *gen.Queries, conversationID, turnID strin
 		}
 	}
 	for _, steer := range steers {
-		if steer.SourceTurnID == "" || steerTaken(steer, tools, replies) {
+		if steer.SourceTurnID == "" || steer.Taken != 0 || steerTaken(steer, tools, replies) {
 			hold.Joined = true
 		} else {
 			hold.Untaken = append(hold.Untaken, steer.SourceTurnID)

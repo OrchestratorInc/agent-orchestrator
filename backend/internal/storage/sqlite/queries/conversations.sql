@@ -2833,6 +2833,7 @@ ORDER BY sequence;
 -- name: SelectTurnUserSteers :many
 SELECT id, created_at,
        CAST(COALESCE(json_extract(detail_json, '$.sentAt'), '') AS TEXT) AS sent_at,
+       CAST(COALESCE(json_extract(detail_json, '$.taken'), 0) AS INTEGER) AS taken,
        CAST(COALESCE(json_extract(detail_json, '$.sourceTurnId'), '') AS TEXT) AS source_turn_id,
        CAST(COALESCE(json_extract(detail_json, '$.held'), 0) AS INTEGER) AS held
 FROM conversation_activities

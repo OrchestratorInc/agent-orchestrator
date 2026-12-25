@@ -41,6 +41,7 @@ type steerRecorder struct {
 	calls  []steerCall
 	err    error
 	landed string
+	taken  bool
 	// onSteer runs while the agent takes the text, before the call returns.
 	onSteer func()
 	// onWithdraw runs when a stop aimed at a turn begins, before it reaches the provider.
@@ -107,7 +108,7 @@ func (s *steerRecorder) Steer(
 	if landed == "" {
 		landed = providerTurnID
 	}
-	return ports.ChatTurnRef{ProviderTurnID: landed}, nil
+	return ports.ChatTurnRef{ProviderTurnID: landed, Taken: s.taken}, nil
 }
 
 func (s *steerRecorder) steers() []steerCall {
