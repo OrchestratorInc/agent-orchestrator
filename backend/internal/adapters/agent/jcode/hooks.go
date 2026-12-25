@@ -1,6 +1,7 @@
 package jcode
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/internal/procmem"
 )
 
 const (
@@ -33,6 +35,7 @@ const (
 	socketName     = "jcode.sock"
 	longestSocket  = "jcode-debug.sock"
 	stopTimeout    = 15 * time.Second
+	killTimeout    = 5 * time.Second
 	resumedAtEnv   = "AO_JCODE_RESUMED_AT"
 	resumeWindow   = 5 * time.Second
 	runtimeDirMode = 0o700
@@ -301,12 +304,64 @@ func (p *Plugin) TerminateNativeSession(ctx context.Context, session ports.Sessi
 	}
 	stopCtx, cancel := context.WithTimeout(ctx, stopTimeout)
 	defer cancel()
-	cmd := process.CommandContext(stopCtx, binary, "--no-update", "server", "stop", "--force") //nolint:gosec // adapter-resolved binary, static args
+	before, identitiesErr := procmem.Identities(ctx)
+	cmd := process.CommandContext(stopCtx, binary, "--no-update", "server", "stop", "--force", "--json") //nolint:gosec // adapter-resolved binary, static args
 	cmd.Env = append(os.Environ(), "JCODE_RUNTIME_DIR="+dir, "JCODE_SOCKET="+socket, "JCODE_NON_INTERACTIVE=1")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return errors.Errorf("jcode: stop session daemon: %w: %s", err, strings.TrimSpace(string(out)))
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return errors.Errorf("jcode: stop session daemon: %w: %s", err, strings.TrimSpace(string(out)+stderr.String()))
 	}
-	return nil
+	var stopped struct {
+		PID int `json:"signaled_pid"`
+	}
+	if identitiesErr != nil || json.Unmarshal(out, &stopped) != nil || stopped.PID <= 1 || !before[stopped.PID].Known() {
+		return nil
+	}
+	return killProcessTree(ctx, stopped.PID, before)
+}
+
+// killProcessTree kills what the stopped daemon leaves behind: jcode v1.11.7
+// runs each shell command in a process group of its own, which outlives it.
+func killProcessTree(ctx context.Context, root int, identities map[int]procmem.Identity) error {
+	tree := map[int]string{root: identities[root].Start}
+	ctx, cancel := context.WithTimeout(ctx, killTimeout)
+	defer cancel()
+	for {
+		for grew := true; grew; {
+			grew = false
+			for pid, identity := range identities {
+				parentStart, ok := tree[identity.PPID]
+				if _, seen := tree[pid]; !seen && ok && identity.Known() && identities[identity.PPID].Start == parentStart {
+					tree[pid], grew = identity.Start, true
+				}
+			}
+		}
+		current, err := procmem.Identities(ctx)
+		if err != nil {
+			return errors.Errorf("jcode: read processes left by the session daemon: %w", err)
+		}
+		alive := 0
+		for pid, start := range tree {
+			if current[pid].Start != start {
+				continue
+			}
+			alive++
+			if proc, err := os.FindProcess(pid); err == nil {
+				_ = proc.Kill()
+			}
+		}
+		if alive == 0 {
+			return nil
+		}
+		identities = current
+		select {
+		case <-ctx.Done():
+			return errors.Errorf("jcode: %d processes of the session daemon did not stop", alive)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 // QuitKey is Ctrl+C, which jcode takes as quit on the second press. jcode saves

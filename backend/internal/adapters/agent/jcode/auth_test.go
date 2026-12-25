@@ -147,7 +147,7 @@ func TestTerminateNativeSessionStopsOnlyThisSessionsDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(log)
-	if !strings.Contains(string(data), "server stop --force JCODE_RUNTIME_DIR="+dir+" JCODE_SOCKET="+filepath.Join(dir, "jcode.sock")+" ") {
+	if !strings.Contains(string(data), "server stop --force --json JCODE_RUNTIME_DIR="+dir+" JCODE_SOCKET="+filepath.Join(dir, "jcode.sock")+" ") {
 		t.Fatalf("stop argv/env = %q", data)
 	}
 }
