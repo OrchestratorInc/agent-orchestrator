@@ -1524,11 +1524,12 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 			env = append(env, vendorUpdateEnv[plan.Target]...)
 			env = append(env, grokEnv...)
 		}
+		commandOutput := io.Writer(progress)
 		runCommand := func(ctx context.Context, argv []string) error {
 			if s.installCommands != nil {
-				return s.installCommands.RunInstall(ctx, ports.InstallCommand{Argv: argv, Env: env}, progress, progress)
+				return s.installCommands.RunInstall(ctx, ports.InstallCommand{Argv: argv, Env: env}, commandOutput, commandOutput)
 			}
-			return s.commands.Run(ctx, argv, progress, progress)
+			return s.commands.Run(ctx, argv, commandOutput, commandOutput)
 		}
 		for _, argv := range plan.Prepare {
 			if err := runCommand(ctx, argv); err != nil && ctx.Err() == nil {
@@ -1542,9 +1543,10 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 			strings.Contains(out.String(), cursorLoginRejected) {
 			_, _ = io.WriteString(out, cursorAnonymousRetry)
 			env = append(env, cursorIgnoreSavedLogin)
+			retryOutput := &markedOutput{dst: progress, marker: cursorLoginRejectedText, maxPending: maxOutputBytes}
+			commandOutput = retryOutput
 			runErr = runCommand(ctx, plan.Command)
-			_, retryOutput, _ := strings.Cut(out.String(), cursorAnonymousRetry)
-			loginRejected = strings.Contains(retryOutput, cursorLoginRejected)
+			loginRejected = retryOutput.Confirmed()
 		}
 		// Cleanup undoes what Prepare changed, so it runs even after a timeout
 		// or a failed Command. Each step has its own deadline: one that hangs
@@ -1628,6 +1630,8 @@ const (
 	cursorIgnoreSavedLogin = "AGENT_CLI_CREDENTIAL_STORE=memory"
 	cursorAnonymousRetry   = "\nCursor rejected the saved login. Updating without it.\n"
 )
+
+var cursorLoginRejectedText = regexp.MustCompile(regexp.QuoteMeta(cursorLoginRejected))
 
 // wingetNoApplicationsFound is APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND,
 // winget's exit code for an ID its catalog does not have. Matching the code,

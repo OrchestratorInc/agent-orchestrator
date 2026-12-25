@@ -80,6 +80,11 @@ func TestSwitchedCursorCommandNeverRunsGrok(t *testing.T) {
 
 	point(release("2026.12.15-99da7c2"))
 	expect("not switched", launcher)
+	for _, path := range []string{"/usr/local/bin/cursor-agent", "/opt/homebrew/bin/cursor-agent"} {
+		if _, err := os.Stat(path); err == nil {
+			t.Skip("a Cursor CLI outside the test home is installed")
+		}
+	}
 	point(grok)
 	expect("switched while the daemon runs", release("2026.12.15-99da7c2"))
 	if err := os.MkdirAll(filepath.Dir(release("2026.12.23-045d656")), 0o755); err != nil {
@@ -95,11 +100,6 @@ func TestSwitchedCursorCommandNeverRunsGrok(t *testing.T) {
 	point(grok)
 	if err := os.RemoveAll(versions); err != nil {
 		t.Fatal(err)
-	}
-	for _, path := range []string{"/usr/local/bin/cursor-agent", "/opt/homebrew/bin/cursor-agent"} {
-		if _, err := os.Stat(path); err == nil {
-			t.Skip("a Cursor CLI outside the test home is installed")
-		}
 	}
 	if got, err := plugin.ResolveBinary(t.Context()); !errors.Is(err, ports.ErrAgentBinaryNotFound) {
 		t.Fatalf("only Grok installed: ResolveBinary() = %q, %v; want ErrAgentBinaryNotFound", got, err)

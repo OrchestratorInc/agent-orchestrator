@@ -749,7 +749,7 @@ func TestCursorUpdateRetriesWithoutARejectedLogin(t *testing.T) {
 		wantHint   bool
 	}{
 		{name: "rejected login", target: TargetCursor, outputs: []string{rejected}, wantRuns: 2, wantStatus: StatusSucceeded},
-		{name: "rejected again", target: TargetCursor, outputs: []string{rejected, rejected}, wantRuns: 2, wantStatus: StatusFailed, wantHint: true},
+		{name: "rejected again", target: TargetCursor, outputs: []string{rejected, strings.Repeat("Downloading\n", 400) + rejected}, wantRuns: 2, wantStatus: StatusFailed, wantHint: true},
 		{name: "retry fails another way", target: TargetCursor, outputs: []string{rejected, offline}, wantRuns: 2, wantStatus: StatusFailed},
 		{name: "other cursor failure", target: TargetCursor, outputs: []string{offline}, wantRuns: 1, wantStatus: StatusFailed},
 		{name: "other harness", target: TargetGrok, outputs: []string{rejected}, wantRuns: 1, wantStatus: StatusFailed},
