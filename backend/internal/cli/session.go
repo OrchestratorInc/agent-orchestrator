@@ -747,6 +747,10 @@ func (c *commandContext) claimSessionPR(ctx context.Context, cmd *cobra.Command,
 }
 
 func (c *commandContext) fetchProjectDetails(ctx context.Context, id string) (projectDetails, error) {
+	if c.host != "" && c.daemonHosted() {
+		defer func(host string) { c.host = host }(c.host)
+		c.host = ""
+	}
 	var res projectGetResult
 	if err := c.getJSON(ctx, "projects/"+url.PathEscape(id), &res); err != nil {
 		return projectDetails{}, err

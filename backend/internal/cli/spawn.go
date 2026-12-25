@@ -377,10 +377,6 @@ func (c *commandContext) fetchAgentInventory(ctx context.Context, refresh bool) 
 }
 
 func (c *commandContext) resolveSpawnProject(ctx context.Context, explicit string) (projectDetails, error) {
-	if c.host != "" && c.daemonHosted() {
-		defer func(host string) { c.host = host }(c.host)
-		c.host = ""
-	}
 	if id := strings.TrimSpace(explicit); id != "" {
 		return c.fetchProjectDetails(ctx, id)
 	}
