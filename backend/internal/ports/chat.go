@@ -592,10 +592,21 @@ type ChatUserMessage struct {
 	// Continuation marks the user's one-click "continue" after stopping a turn,
 	// so the timeline can show a marker instead of a message bubble.
 	Continuation bool
+	// ContinueTurnID optionally targets an explicit interrupted turn to continue
+	// ahead of any preserved queued messages during switch-and-continue.
+	ContinueTurnID string `json:"-"`
 	// QueuedProviderSwitch is the switch this message waits for in the queue: it
 	// was sent to another agent while the current one was working. It is internal,
 	// never supplied by a client.
 	QueuedProviderSwitch string
+}
+
+// PromptSender is who wrote a session's opening prompt: another session's agent, an
+// automation run, or the user when it is empty.
+type PromptSender struct {
+	SessionID       domain.SessionID
+	AutomationRunID domain.AutomationRunID
+	AutomationName  string
 }
 
 // MessageDeliveryOptions describes facts about the message independent of the
@@ -700,6 +711,19 @@ type ChatModelLister interface {
 // as. Optional: without it, a model id runs only as itself.
 type ChatModelVariantResolver interface {
 	ModelVariantBase(model string) (base string, ok bool)
+}
+
+// ChatModelSwitchValidator is implemented by drivers that check whether the
+// current conversation can safely switch to a target model before stopping
+// active work.
+type ChatModelSwitchValidator interface {
+	ValidateModelSwitch(ctx context.Context, model string) error
+}
+
+// ChatTurnIdleWaiter is implemented by drivers whose active turn may still be
+// unwinding briefly after Interrupt returns ErrChatNoActiveTurn.
+type ChatTurnIdleWaiter interface {
+	WaitTurnIdle(ctx context.Context) error
 }
 
 // ChatConfigOptionType is the interaction an advertised provider setting needs.
@@ -1187,10 +1211,11 @@ type ChatInputResponder interface {
 }
 
 // ChatInputAnswerMessage is what ResolveInput returns for a question the agent
-// asked without waiting: its turn has ended, so the caller sends Text to the
-// agent as the next user message. The question settles once that turn starts.
+// asked without waiting. The caller reports whether the message was sent or queued.
 type ChatInputAnswerMessage struct {
-	Text string
+	Text       string
+	Attempt    int
+	FinishSend func(error)
 }
 
 func (m *ChatInputAnswerMessage) Error() string {
@@ -1201,9 +1226,13 @@ func (m *ChatInputAnswerMessage) Error() string {
 // user's next message.
 const ChatInputAnswerPrefix = "input-answer:"
 
-// UserMessage is the answer as the user's next message, once per question.
+// UserMessage is the answer as the user's next message, once per submission.
 func (m *ChatInputAnswerMessage) UserMessage(requestID string) ChatUserMessage {
-	return ChatUserMessage{Text: m.Text, Origin: domain.MessageOriginHuman, ClientMessageID: ChatInputAnswerPrefix + requestID}
+	id := ChatInputAnswerPrefix + requestID
+	if m.Attempt > 0 {
+		id = fmt.Sprintf("%sretry:%d:%s", ChatInputAnswerPrefix, m.Attempt, requestID)
+	}
+	return ChatUserMessage{Text: m.Text, Origin: domain.MessageOriginHuman, ClientMessageID: id}
 }
 
 // ErrChatReplyUndelivered means the answer was committed locally but the

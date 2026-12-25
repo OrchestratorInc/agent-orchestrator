@@ -19,7 +19,7 @@ const WENT_WRONG: Record<string, string> = {
 };
 
 /** An orchestrator's routines, once it has any: what each does and when, and a switch that pauses it. */
-export function OrchestratorRoutines({ config, projectId }: { config: ServerConfig; projectId: string }) {
+export function OrchestratorRoutines({ config, projectId, revision = 0 }: { config: ServerConfig; projectId: string; revision?: number }) {
 	const styles = useThemedStyles(makeStyles);
 	const { scheme } = useThemeState();
 	const [routines, setRoutines] = useState<OrchestratorRoutine[]>([]);
@@ -36,7 +36,7 @@ export function OrchestratorRoutines({ config, projectId }: { config: ServerConf
 			.catch((cause) => { if (isLatest()) setReadError(userFacingError(cause)); });
 		return () => { latestRead.current += 1; };
 	}, [config, projectId]);
-	useEffect(() => read(), [read]);
+	useEffect(() => read(), [read, revision]);
 	if (routines.length === 0) {
 		return readError ? (
 			<>

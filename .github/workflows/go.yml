@@ -266,8 +266,8 @@ jobs:
       - name: Test Windows background task log redirects
         run: go test -race -count=1 -run '^(TestStdoutFile|TestRedirectedOutput)' ./internal/adapters/chatdriver/backgroundtasks/
 
-      - name: Test Windows shell terminal start grid (pty-host --size)
-        run: go test -race -count=3 -v -run '^(TestConPTYStartsAtRequestedGrid|TestHostStartGrid|TestPtyHostArgsCarryInitialGrid|TestPtyHostArgsCarryHostOptions)$' ./internal/adapters/runtime/conpty/
+      - name: Test Windows terminal host start grid and restart
+        run: go test -race -count=3 -v -run '^(TestConPTYStartsAtRequestedGrid|TestHostStartGrid|TestPtyHostArgsCarryInitialGrid|TestPtyHostArgsCarryHostOptions|TestCreateReplacesHostThatDied)$' ./internal/adapters/runtime/conpty/
 
       - name: Test Windows Cue shell readiness and command delivery
         run: go test -race -count=1 -timeout=10m -run '^TestCue' ./internal/service/shellterm

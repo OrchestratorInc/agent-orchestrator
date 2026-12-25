@@ -39,7 +39,7 @@ import {
 import { useCloudOrg } from "../../hooks/useCloudOrg";
 import { useCloudProjectsQuery, useSharedCloudWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { agentLabel, type AgentId } from "../../lib/agent-options";
-import { DEFAULT_AGENT_PRIORITY_RANK, defaultProjectAgents, preferredAgentList } from "../../lib/agent-select-options";
+import { DEFAULT_AGENT_PRIORITY_RANK, defaultProjectAgents, isBuiltInAgent, isUnusedBuiltInAgent, preferredAgentList } from "../../lib/agent-select-options";
 import { toReviewerHarnessId } from "../../lib/reviewer-harnesses";
 import { readProjectDefaults, saveProjectDefaults } from "../../lib/project-defaults";
 import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machine-sim";
@@ -500,7 +500,7 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 		const missing: OnboardingMissing[] = [];
 		if (ghInstalled === false) missing.push("gh");
 		if (ghInstalled === true && ghAuth.data?.satisfied === false) missing.push("gh_auth");
-		if (agents && !agents.some((agent) => agent.installation.state === "installed")) missing.push("agent");
+		if (agents && !agents.some((agent) => agent.installation.state === "installed" && !isUnusedBuiltInAgent(agent))) missing.push("agent");
 		else if (agents && readyAgents === 0) missing.push("agent_auth");
 		return missing.join(",") || undefined;
 	};
@@ -1149,7 +1149,7 @@ function useToolAgents() {
 				(DEFAULT_AGENT_PRIORITY_RANK.get(a.agent.id) ?? 99) - (DEFAULT_AGENT_PRIORITY_RANK.get(b.agent.id) ?? 99) ||
 				a.agent.label.localeCompare(b.agent.label));
 		const agents = rows
-			.filter(({ agent }) => agent.installation.state !== "not_installed" || SUGGESTED_AGENTS.includes(agent.id))
+			.filter(({ agent }) => (agent.installation.state !== "not_installed" && !isUnusedBuiltInAgent(agent)) || SUGGESTED_AGENTS.includes(agent.id))
 			.slice(0, 6);
 		// Every other harness AO knows, behind "N more harnesses".
 		const shown = new Set(agents.map(({ agent }) => agent.id));
@@ -1320,7 +1320,7 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 	// while the daemon looks over every harness.)
 	const pinned = more.filter(({ agent, state }) => {
 		const view = agentInstalls.view(agent.id);
-		return state === "ready" || state === "signin" || view.busy || view.ended;
+		return state === "ready" || (state === "signin" && !isUnusedBuiltInAgent(agent)) || view.busy || view.ended;
 	});
 	const pinnedIds = new Set(pinned.map(({ agent }) => agent.id));
 	const listed = [...agents, ...pinned];
@@ -1342,7 +1342,7 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 				detail={manual && !view.ended ? plan?.reason : undefined}
 				trailing={view.busy ? <InstallProgress compact job={view.job} label={agent.label} />
 					: signingIn ? <RowSpinner />
-					: state === "ready" ? <RowState>{t("settings.harness.installed")}</RowState>
+					: state === "ready" ? <RowState>{t(isBuiltInAgent(agent) ? "settings.harness.builtIn" : "settings.harness.installed")}</RowState>
 					: state === "signin" ? (
 						<Button size="sm" variant="secondary" disabled={startAuth.isPending} onClick={() => void signIn(agent.id)}>{t("firstRun.signIn")}</Button>
 					)
