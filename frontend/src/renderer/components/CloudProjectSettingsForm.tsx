@@ -78,8 +78,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 	const offering = useCloudOffering(true, project.orgId);
 	const usesCoder = offering.hasCoder && projectSandboxProvider(project.config, offering) === CODER_PROVIDER;
 	const offersApprovals = offering.features.includes(PULL_REQUEST_APPROVAL_FEATURE);
-	// A role not known yet leaves the decision to the server.
-	const mayAllowApprovals = offering.role === undefined || offering.role === "owner" || offering.role === "admin";
+	const mayAllowApprovals = offering.role === "owner" || offering.role === "admin";
 	const standalone = isStandaloneCloudProject(project);
 	const additionalRepos = projectAdditionalRepos(project.config);
 	// A workspace lists its repositories as equals, the way a local workspace lists its own.
@@ -95,7 +94,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
 	};
 	const save = async (values: ProjectSettingsDraft) => {
-		const patch = cloudProjectSettingsPatch(saved.current, { ...toCloudDraft(values), ...(asOrchestrator ? { displayName: saved.current.displayName } : {}) });
+		const patch = cloudProjectSettingsPatch(saved.current, { ...toCloudDraft(values), ...(asOrchestrator ? { displayName: saved.current.displayName } : {}), ...(offersApprovals ? {} : { allowPullRequestApproval: saved.current.allowPullRequestApproval }) });
 		let updated: CloudCpProject | undefined;
 		const name = values.displayName.trim();
 		// First, so a name another orchestrator has stops the save before anything else changes.

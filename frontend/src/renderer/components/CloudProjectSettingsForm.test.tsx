@@ -609,6 +609,20 @@ describe("Cloud project settings", () => {
 			await waitFor(() => expect(screen.getByRole("switch", { name: label })).toBeDisabled());
 		});
 
+		it("is not sent once the control plane stops offering it", async () => {
+			serve("admin", ["project.pullRequestApproval"]);
+			mocks.patch.mockRejectedValueOnce(new Error("offline"));
+			const onSaveState = vi.fn();
+			mount("general", onSaveState);
+			await userEvent.click(await screen.findByRole("switch", { name: label }));
+			await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed" })));
+			serve("admin", []);
+			await queryClient.invalidateQueries();
+			await waitFor(() => expect(screen.queryByRole("switch", { name: label })).not.toBeInTheDocument());
+			await userEvent.click(screen.getByRole("switch", { name: "Add Orchestrator as a commit co-author" }));
+			await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { coAuthorCommits: false } }));
+		});
+
 		it("is locked for a member", async () => {
 			serve("member", ["project.pullRequestApproval"]);
 			mount("general");
