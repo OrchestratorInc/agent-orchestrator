@@ -6,7 +6,9 @@ usage() {
 A throwaway Orchestrator daemon with its own data, for testing and recording.
 
   lab.sh start            build the daemon from this checkout, start it, add a demo project
-  lab.sh pair             print the host, port and password for Connect manually
+  lab.sh connect ios|android AGENT_DEVICE
+                          pair the installed app; AGENT_DEVICE is the command ao device open printed
+  lab.sh pair             print the host, port and password, to type them on a phone
   lab.sh chat NAME TEXT   start a real demo chat (uses your signed-in Claude Code)
   lab.sh ao ARGS...       run any ao command against the lab daemon
   lab.sh pause | resume   freeze the daemon to test offline and reconnecting states
@@ -66,6 +68,43 @@ pair() {
 		console.log(`iOS simulator     127.0.0.1\nAndroid emulator  10.0.2.2\nPhone, same Wi-Fi ${lan ? lan.address : "no network"}\nPort              ${s.port}\nPassword          ${s.password}`);'
 }
 
+connect() {
+	need_running
+	[ $# -eq 2 ] || { usage >&2; exit 2; }
+	local app host status port password screen
+	case $1 in
+		ios) app=${AO_MOBILE_APP:-aoagents.ao} host=127.0.0.1 ;;
+		android) app=${AO_MOBILE_APP:-aoagents.dev.test} host=10.0.2.2 ;;
+		*) usage >&2; exit 2 ;;
+	esac
+	status=$(api GET mobile/status)
+	port=$(node -pe 'JSON.parse(process.argv[1]).port' "$status")
+	password=$(node -pe 'JSON.parse(process.argv[1]).password' "$status")
+	"$2" open "$app" --launch-url aomobile://connect >/dev/null
+	"$2" wait 'id="manual-connect-name"' 20000 >/dev/null
+	"$2" fill 'id="manual-connect-name"' "Studio Mac" >/dev/null
+	"$2" fill 'id="manual-connect-host"' "$host" >/dev/null
+	"$2" fill 'id="manual-connect-port"' "$port" >/dev/null
+	"$2" fill 'id="manual-connect-password"' "$password" >/dev/null 2>&1 || { echo "Could not fill the password" >&2; exit 1; }
+	"$2" click 'role=button label="Connect"' >/dev/null
+	for _ in $(seq 10); do
+		sleep 1
+		screen=$("$2" snapshot -i 2>/dev/null || true)
+		case $screen in
+			*'"Not Now"'*) "$2" click 'role=button label="Not Now"' >/dev/null ;;
+			*'Connect manually'*) ;;
+			*) break ;;
+		esac
+	done
+	"$2" open "$app" --relaunch --launch-url aomobile:/// >/dev/null
+	for _ in $(seq 10); do
+		sleep 1
+		if "$2" snapshot -i 2>/dev/null | grep -q 'Weather app'; then echo "Paired: the app shows the lab's demo project"; return; fi
+	done
+	echo "The app doesn't show the lab's demo project. Take a screenshot to see why." >&2
+	exit 1
+}
+
 chat() {
 	need_running
 	[ $# -eq 2 ] || { usage >&2; exit 2; }
@@ -86,7 +125,7 @@ command=${1:-}
 [ $# -gt 0 ] && shift
 case $command in
 	start | pair | stop) "$command" ;;
-	chat) chat "$@" ;;
+	chat | connect) "$command" "$@" ;;
 	ao) need_running; lab_env "$lab/ao" "$@" ;;
 	pause) need_running; kill -STOP "$(cat "$lab/pid")"; echo "Paused. Resume before stopping." ;;
 	resume) need_running; kill -CONT "$(cat "$lab/pid")"; echo "Resumed" ;;

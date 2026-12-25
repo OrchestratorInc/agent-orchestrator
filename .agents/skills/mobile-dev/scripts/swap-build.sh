@@ -26,6 +26,7 @@ mobile="$root/packages/mobile"
 cache=${AO_MOBILE_BUILDS:-/tmp/ao-mobile-builds}
 for name in $(env | sed -n 's/^\(AO_[A-Z0-9_]*\)=.*/\1/p'); do unset "$name"; done
 unset CI
+export SENTRY_DISABLE_AUTO_UPLOAD=true EXPO_PUBLIC_AO_TELEMETRY_DISABLED=1 EXPO_PUBLIC_SENTRY_DSN=
 
 fingerprint() {
 	(cd "$1" && npx expo-updates runtimeversion:resolve --platform "$2" 2>/dev/null) |
@@ -37,10 +38,18 @@ sdk_tool() {
 	find "$sdk/build-tools" -name "$1" -maxdepth 2 2>/dev/null | sort -V | tail -1
 }
 
+logged() {
+	local log=$1
+	shift
+	"$@" >>"$log" 2>&1 && return
+	{ grep -E 'error:|FAILED|What went wrong|^> ' "$log" | tail -20; echo "Full log: $log"; } >&2
+	return 1
+}
+
 extension() { if [ "$1" = ios ]; then echo app; else echo apk; fi; }
 
 native() {
-	local platform=$1 given=${2:-} out built
+	local platform=$1 given=${2:-} out built log
 	out="$cache/$platform-$(fingerprint "$mobile" "$platform").$(extension "$platform")"
 	mkdir -p "$cache"
 	if [ -n "$given" ]; then
@@ -48,14 +57,16 @@ native() {
 		cp -R "$given" "$out"
 	elif [ ! -e "$out" ]; then
 		cd "$mobile"
+		log="$cache/native-$platform.log"
+		: >"$log"
+		echo "Building $platform. Log: $log" >&2
+		logged "$log" npx expo prebuild --platform "$platform"
 		if [ "$platform" = ios ]; then
-			npx expo prebuild --platform ios >&2
-			(cd ios && xcodebuild -workspace Orchestrator.xcworkspace -scheme Orchestrator -configuration Release \
-				-sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
-				ARCHS="$(uname -m)" CODE_SIGN_IDENTITY=- -quiet >&2)
+			logged "$log" xcodebuild -workspace ios/Orchestrator.xcworkspace -scheme Orchestrator -configuration Release \
+				-sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/build \
+				ARCHS="$(uname -m)" CODE_SIGN_IDENTITY=- -quiet
 			built=ios/build/Build/Products/Release-iphonesimulator/Orchestrator.app
 		else
-			npx expo prebuild --platform android >&2
 			perl -0pi -e 's/(expo\.modules\.updates\.ENABLED"\s+android:value=")true/$1false/' android/app/src/main/AndroidManifest.xml
 			grep -q 'updates.ENABLED" android:value="false"' android/app/src/main/AndroidManifest.xml ||
 				{ echo "Could not turn updates off in the Android build" >&2; exit 1; }
@@ -64,9 +75,9 @@ native() {
 			if [ -f android/app/google-services.json ]; then
 				perl -pi -e 's/("package_name":\s*")aoagents\.dev"/$1aoagents.dev.test"/' android/app/google-services.json
 			fi
-			(cd android && ./gradlew :app:assembleRelease -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease \
+			logged "$log" android/gradlew -p android :app:assembleRelease -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease \
 				-PreactNativeArchitectures="$([ "$(uname -m)" = arm64 ] && echo arm64-v8a || echo x86_64)" \
-				-Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=1536m" --max-workers=4 -q >&2)
+				-Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=1536m" --max-workers=4 -q
 			built=android/app/build/outputs/apk/release/app-release.apk
 		fi
 		cp -R "$built" "$out"
@@ -106,9 +117,9 @@ js() {
 		exit 1
 	fi
 	work=$(mktemp -d)
-	trap 'rm -rf "$work"' EXIT
+	trap "rm -rf '$work'" EXIT
 	mkdir -p "$work/assets"
-	(cd "$tree" && EXPO_PUBLIC_AO_TELEMETRY_DISABLED=1 NODE_ENV=production npx expo export:embed --platform "$platform" \
+	(cd "$tree" && NODE_ENV=production npx expo export:embed --platform "$platform" \
 		--dev false --minify true --entry-file node_modules/expo-router/entry.js \
 		--bundle-output "$work/main.js" --assets-dest "$work/assets" --reset-cache >&2)
 	hermesc="$tree/node_modules/hermes-compiler/hermesc/$([ "$(uname)" = Darwin ] && echo osx-bin || echo linux64-bin)/hermesc"

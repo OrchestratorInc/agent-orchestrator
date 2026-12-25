@@ -19,7 +19,7 @@ Scripts are in this folder. Run them with `bash`, from anywhere in the checkout;
 
 1. **Agree on the change.** For a bug, reproduce it and find the root cause first. For UI, read `DESIGN.md`, `packages/mobile/lib/tokens.ts` and nearby screens; each platform should feel native. If the request conflicts with `DESIGN.md` or an existing rule in the code, tell the person before building.
 2. **Pick devices** (next section).
-3. **Start the demo lab:** `bash $S/lab.sh start`. Pair the app with **Connect manually**, using what it prints. Add chats with `lab.sh chat`.
+3. **Start the demo lab:** `bash $S/lab.sh start`, then add chats with `lab.sh chat`. After installing a build, pair it with `lab.sh connect ios|android <agent-device command>`.
 4. **Capture "before"** from the merge base.
 5. **Build the change and test it.** Go through the feature, then the cases that fit from [edge-cases.md](references/edge-cases.md). Run `npm run typecheck` and `npm test` in `packages/mobile`.
 6. **Capture "after"** with the same chat, screen and theme.
@@ -56,6 +56,7 @@ bash $S/swap-build.sh native ios                                # once per nativ
 bash $S/swap-build.sh js ios "$(git merge-base HEAD $R/main)" /tmp/before.app
 bash $S/swap-build.sh js ios . /tmp/after.app
 ao device install /tmp/before.app --platform ios
+bash $S/lab.sh connect ios <agent-device command>
 bash $S/record.sh start ios <device id> /tmp/before-ios.mp4     # tap through the flow, then stop
 bash $S/record.sh stop /tmp/before-ios.mp4
 bash $S/pr-media.sh pair /tmp/before-ios.mp4 /tmp/after-ios.mp4 /tmp/ios.mp4
