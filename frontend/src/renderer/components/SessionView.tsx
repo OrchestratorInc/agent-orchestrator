@@ -4616,10 +4616,12 @@ function showPanelInSidebar(sessionKey: string, view: InspectorView, before: str
 	if (before !== view) {
 		// An entry the sidebar still holds for the panel moves too: in front of
 		// `before`, or last for a drop on the sidebar's body.
-		const tabs = (useUiStore.getState().inspectorSessions[sessionKey]?.openTabs ?? []).filter((tab) => tab !== view);
+		const open = useUiStore.getState().inspectorSessions[sessionKey]?.openTabs ?? [];
+		const group = view === "sideChat" ? open.filter(tab => tab.startsWith("sideChat:")) : [];
+		const tabs = open.filter(tab => tab !== view && !group.includes(tab));
 		const at = before === null ? tabs.length : tabs.indexOf(before as InspectorView);
 		if (at !== -1) {
-			tabs.splice(at, 0, view);
+			tabs.splice(at, 0, ...group, view);
 			ui.reorderInspectorTabs(sessionKey, tabs);
 		}
 	}

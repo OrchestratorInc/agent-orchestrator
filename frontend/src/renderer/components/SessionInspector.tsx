@@ -761,9 +761,11 @@ export const SessionInspector = memo(function SessionInspector({
 	const selectedTab: InspectorView = view === "sideChat" && sideChatTabs?.activeId
 		? `sideChat:${sideChatTabs.activeId}` : view;
 	const stored = normalizeInspectorOpenTabs(storedTabIds, view);
-	const rawOpenTabIds = stored.filter(id => id.startsWith("sideChat:") ? sideTabs.has(id) : id !== "sideChat" || !sideTabs.size);
+	const rawOpenTabIds = stored.filter(id => !id.startsWith("sideChat:") || sideTabs.has(id));
 	const missingSides = [...sideTabs.keys()].filter(id => !rawOpenTabIds.includes(id));
-	rawOpenTabIds.push(...missingSides);
+	const sideMarker = rawOpenTabIds.indexOf("sideChat");
+	if (sideMarker >= 0 && sideTabs.size) rawOpenTabIds.splice(sideMarker, 1, ...missingSides);
+	else rawOpenTabIds.push(...missingSides);
 	const hasBrowserInStrip = rawOpenTabIds.some((id) => isBrowserInspectorView(id)) || isBrowserInspectorView(view);
 	const openTabIds: InspectorView[] = (() => {
 		if (!modularBrowserTabs || !hasBrowserInStrip || liveBrowserTabs.length === 0) {

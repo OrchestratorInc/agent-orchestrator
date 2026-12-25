@@ -1,5 +1,5 @@
 import type { InspectorTab } from "@aoagents/product-ui";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 
@@ -43,9 +43,18 @@ export function useSideChatTab(uiSessionId: string, available: boolean) {
 	const present = current?.present;
 	const creating = current?.creating ?? false;
 	const unavailable = current?.unavailable === true;
+	const populatedSession = useRef<string | undefined>(undefined);
 	useEffect(() => {
+		const hadSides = populatedSession.current === uiSessionId;
+		populatedSession.current = present && !unavailable ? uiSessionId : undefined;
 		if (!unavailable && (present !== false || creating)) return;
-		if (useUiStore.getState().inspectorSessions[uiSessionId]?.view === "sideChat") setInspectorView(uiSessionId, "summary");
+		const ui = useUiStore.getState();
+		const inspector = ui.inspectorSessions[uiSessionId];
+		if (inspector?.view !== "sideChat") return;
+		if (hadSides && !unavailable && inspector.openTabs?.every(id => id === "sideChat" || id.startsWith("sideChat:"))) {
+			ui.setInspectorOpen(uiSessionId, false);
+		}
+		setInspectorView(uiSessionId, "summary");
 	}, [creating, present, unavailable, setInspectorView, uiSessionId]);
 	return {
 		sideChatTabs: available && !unavailable && tabs?.key === uiSessionId ? tabs.model : undefined,
