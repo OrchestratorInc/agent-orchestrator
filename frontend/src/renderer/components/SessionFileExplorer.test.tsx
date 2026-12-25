@@ -4,12 +4,14 @@ import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionFileExplorer } from "./SessionFileExplorer";
+import { SessionFiles } from "./SessionFiles";
 import { FilesActionsHostContext, FilesTopbarHostContext } from "./files-topbar-host";
 import { TooltipProvider } from "./ui/tooltip";
 import { useUiStore } from "../stores/ui-store";
 import { sessionSourceFileQueryOptions, type ReviewTarget, type WorkspaceBranches, type WorkspaceCommitSummary, type WorkspaceHistoryResponse } from "../hooks/useSessionWorkspaceFiles";
 import { sessionUiKey } from "../lib/hosts";
 import type { TreeNode } from "../hooks/useSessionWorkspaceTree";
+import type { WorkspaceSession } from "../types/workspace";
 
 const { getMock, postMock, hostAGetMock, hostBGetMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn(), hostAGetMock: vi.fn(), hostBGetMock: vi.fn() }));
 
@@ -51,6 +53,7 @@ vi.mock("./FileTree", () => ({
 		filterText,
 		onSelectPath,
 		onPrefetchPath,
+		onEmptyChange,
 	}: {
 		changedOnly: boolean;
 		changedOnlyData: TreeNode[];
@@ -58,6 +61,7 @@ vi.mock("./FileTree", () => ({
 		filterText: string;
 		onSelectPath: (node: { path: string; type: "file" }) => void;
 		onPrefetchPath?: (node: TreeNode) => void;
+		onEmptyChange?: (empty: boolean) => void;
 	}) => {
 		const [expanded, setExpanded] = useState(false);
 		const filePaths = (nodes: TreeNode[]): string[] => nodes.flatMap((node) => node.children ? filePaths(node.children) : [node.path]);
@@ -67,6 +71,7 @@ vi.mock("./FileTree", () => ({
 			<span data-testid="tree-files">{filePaths(changedOnlyData).join(" ")}</span>
 			<span data-testid="tree-filter">{filterText}</span>
 			<button onClick={() => setExpanded((current) => !current)} type="button">expand src</button>
+			<button onClick={() => onEmptyChange?.(true)} type="button">report empty tree</button>
 			{expanded ? <span>src directory expanded</span> : null}
 			<button onPointerEnter={() => onPrefetchPath?.({ name: selectablePath.split("/").pop()!, path: selectablePath, type: "file" })} onClick={() => onSelectPath({ path: selectablePath, type: "file" })} type="button">
 				select {selectablePath}
@@ -84,7 +89,7 @@ vi.mock("./diffs/WorkspaceReviewPane", () => ({
 		<div data-testid="review-pane">
 			<span data-testid="review-filter">{filter}</span>
 			<span data-testid="review-scroll">{scrollRequest ? `${scrollRequest.path}:${scrollRequest.key}` : ""}</span>
-			<span data-testid="review-target">{target.key}</span>
+			<span data-state={target.state} data-testid="review-target">{target.key}</span>
 			<span data-testid="review-collapse">{collapseRequest ? `${collapseRequest.expand ? "expand" : "collapse"}:${collapseRequest.key}` : ""}</span>
 			<button onClick={() => onAllCollapsedChange?.(true)} type="button">Report all collapsed</button>
 			<button onClick={() => onAllCollapsedChange?.(false)} type="button">Report an expanded file</button>
@@ -127,6 +132,19 @@ describe("SessionFileExplorer", () => {
 		postMock.mockReset();
 		hostAGetMock.mockReset();
 		hostBGetMock.mockReset();
+	});
+
+	it("waits for a starting session's worktree instead of reading it and showing an error", () => {
+		renderWithQuery(<SessionFileExplorer sessionId="starting-session" workspacePending />);
+		expect(screen.getByText("Setting up this session's workspace…")).toBeTruthy();
+		expect(getMock).not.toHaveBeenCalled();
+	});
+
+	it("reads the files of a session whose start failed instead of waiting for its worktree", async () => {
+		const session = { id: "failed-session", workspacePublished: false, provisionState: "failed" } as WorkspaceSession;
+		renderWithQuery(<SessionFiles session={session} />);
+		await waitFor(() => expect(getMock).toHaveBeenCalled());
+		expect(screen.queryByText("Setting up this session's workspace…")).toBeNull();
 	});
 
 	it("warms the exact file query on hover so opening it needs no second request", async () => {
@@ -235,20 +253,35 @@ describe("SessionFileExplorer", () => {
 		widthSpy.mockRestore();
 	});
 
+	it("makes the split inert under the full-view empty state", async () => {
+		const widthSpy = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(500);
+		useUiStore.getState().setFilesChangedOnly("sess-explorer-empty-max", false);
+		const { container } = renderWithQuery(<SessionFileExplorer isMaximized sessionId="sess-explorer-empty-max" />);
+		const split = () => container.querySelector('[data-slot="resizable-panel-group"]');
+		await waitFor(() => expect(split()).toBeInTheDocument());
+		expect(split()).not.toHaveAttribute("inert");
+
+		fireEvent.click(screen.getByRole("button", { name: "report empty tree" }));
+
+		expect(await screen.findByRole("heading", { name: "This folder is empty" })).toBeVisible();
+		expect(split()).toHaveAttribute("inert");
+		widthSpy.mockRestore();
+	});
+
 	it("offers the diff layout in All files only while the maximized preview shows a changed file", async () => {
 		useUiStore.getState().setFilesChangedOnly("sess-layout-docked", false);
 		const docked = renderWithQuery(<SessionFileExplorer onOpenFile={vi.fn()} sessionId="sess-layout-docked" />);
 		expect(await screen.findByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
 		// Docked, the tree opens plain files in the centre: nothing here to lay out.
-		expect(screen.queryByRole("button", { name: "Split diff view" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "View options" })).not.toBeInTheDocument();
 		docked.unmount();
 
 		useUiStore.getState().setFilesChangedOnly("sess-layout-max", false);
 		renderWithQuery(<SessionFileExplorer isMaximized sessionId="sess-layout-max" />);
 		expect(await screen.findByTestId("content-pane")).toHaveTextContent("none");
-		expect(screen.queryByRole("button", { name: "Split diff view" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "View options" })).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "select src/App.tsx" }));
-		expect(screen.getByRole("button", { name: "Split diff view" })).toBeInTheDocument();
+		expect(await screen.findByRole("button", { name: "View options" })).toBeInTheDocument();
 	});
 
 	it("keeps the header in place when switching between the Changes and Files views", async () => {
@@ -281,7 +314,7 @@ describe("SessionFileExplorer", () => {
 		const start = titlebar.querySelector(".files-popout-titlebar__start");
 		const end = titlebar.querySelector(".files-popout-titlebar__end");
 		expect(start).toContainElement(changes);
-		expect(end).toContainElement(screen.getByRole("button", { name: "Split diff view" }));
+		expect(end).toContainElement(screen.getByRole("button", { name: "View options" }));
 		expect(end).toContainElement(screen.getByRole("tab", { name: "Changes" }));
 		expect(end?.lastElementChild).toContainElement(screen.getByRole("button", { name: "Return to panel" }));
 		expect(container.querySelector("header")).toBeNull();
@@ -305,7 +338,7 @@ describe("SessionFileExplorer", () => {
 		expect(await screen.findByTestId("review-pane")).toBeInTheDocument();
 		expect(filterHost).toContainElement(screen.getByRole("textbox", { name: "Filter files" }));
 		expect(actionsHost).toContainElement(screen.getByRole("button", { name: "Maximize" }));
-		const viewOptions = screen.getByRole("button", { name: "Split diff view" });
+		const viewOptions = screen.getByRole("button", { name: "View options" });
 		expect(actionsHost).not.toContainElement(viewOptions);
 		const header = viewOptions.closest("header");
 		expect(header).not.toBeNull();
@@ -313,6 +346,47 @@ describe("SessionFileExplorer", () => {
 		expect(viewOptions.compareDocumentPosition(screen.getByRole("tab", { name: "Changes" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		expect(header).toContainElement(screen.getByRole("tab", { name: "Changes" }));
 		filterHost.remove();
+		actionsHost.remove();
+	});
+
+	it("lays the whole header out in the inspector's toolbar row, with the filter behind a search button", async () => {
+		const rowHost = document.createElement("div");
+		rowHost.setAttribute("data-files-toolbar-row", "");
+		const actionsHost = document.createElement("div");
+		document.body.append(rowHost, actionsHost);
+		renderWithQuery(
+			<FilesTopbarHostContext.Provider value={rowHost}>
+				<FilesActionsHostContext.Provider value={actionsHost}>
+					<SessionFileExplorer onToggleMaximized={vi.fn()} sessionId="sess-explorer-row" />
+				</FilesActionsHostContext.Provider>
+			</FilesTopbarHostContext.Provider>,
+		);
+
+		expect(await screen.findByTestId("review-pane")).toBeInTheDocument();
+		// One row: the Changes / Files switch first, the layout toggle after it, no header of its own.
+		const changes = screen.getByRole("tab", { name: "Changes" });
+		const layout = screen.getByRole("button", { name: "View options" });
+		expect(rowHost).toContainElement(changes);
+		expect(rowHost).toContainElement(layout);
+		expect(changes.closest("header")).toBeNull();
+		expect(changes.compareDocumentPosition(layout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(actionsHost).toContainElement(screen.getByRole("button", { name: "Maximize" }));
+
+		// The filter opens from its button, and closes again once it is cleared.
+		expect(screen.queryByRole("textbox", { name: "Filter files" })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Filter files" }));
+		const filter = screen.getByRole("textbox", { name: "Filter files" });
+		expect(rowHost).toContainElement(filter);
+		expect(filter).toHaveFocus();
+		await userEvent.type(filter, "src");
+		await userEvent.tab();
+		expect(screen.getByRole("textbox", { name: "Filter files" })).toHaveValue("src");
+		await userEvent.click(screen.getByRole("textbox", { name: "Filter files" }));
+		await userEvent.keyboard("{Escape}");
+		expect(screen.queryByRole("textbox", { name: "Filter files" })).not.toBeInTheDocument();
+		// Focus lands on the search button that replaced the field, not on the page.
+		expect(screen.getByRole("button", { name: "Filter files" })).toHaveFocus();
+		rowHost.remove();
 		actionsHost.remove();
 	});
 
@@ -355,9 +429,30 @@ describe("SessionFileExplorer", () => {
 		// included, so the tree starts right under the top bar.
 		expect(screen.queryByRole("button", { name: /^Changes to review/ })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /^Branch to review/ })).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Split diff view" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "View options" })).not.toBeInTheDocument();
 		expect(container.querySelector("header")).toBeNull();
 		titlebar.remove();
+	});
+
+	it("hands a View in diff request back when there is nothing to review", async () => {
+		getMock.mockResolvedValue({
+			data: {
+				sessionId: "sess-clean",
+				files: [],
+				sections: { committed: [], staged: [], unstaged: [], untracked: [] },
+				commits: [],
+				summary: { additions: 0, deletions: 0, files: 0 },
+				truncated: false,
+				workspaceVersion: "clean-1",
+			},
+		});
+		const onThreadRequestHandled = vi.fn();
+		const onThreadRequestMissed = vi.fn();
+		renderWithQuery(<SessionFileExplorer onOpenFile={vi.fn()} onThreadRequestHandled={onThreadRequestHandled} onThreadRequestMissed={onThreadRequestMissed} sessionId="sess-clean" threadRequest={{ threadId: "T1", key: 1 }} />);
+		await waitFor(() => expect(onThreadRequestMissed).toHaveBeenCalledWith(1));
+		expect(await screen.findByTestId("tree-changed-only")).toHaveTextContent("false");
+		expect(onThreadRequestMissed).toHaveBeenCalledOnce();
+		expect(onThreadRequestHandled).toHaveBeenCalledOnce();
 	});
 
 	it("shows only the tree beside the preview when a maximized session has nothing to review", async () => {
@@ -491,33 +586,36 @@ describe("SessionFileExplorer", () => {
 		expect(screen.queryByRole("button", { name: "Wrap lines" })).not.toBeInTheDocument();
 	});
 
-	it("switches the diff layout directly", async () => {
+	it("switches the diff layout through View options", async () => {
 		window.localStorage.setItem("ao.files.diffStyle", "unified");
 		const onSplitChange = vi.fn();
 		renderWithQuery(<SessionFileExplorer onSplitChange={onSplitChange} sessionId="sess-explorer-3" />);
 		expect(await screen.findByTestId("review-pane")).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button",{name:"Split diff view"}));
-  expect(screen.getByRole("button",{name:"Unified diff view"})).toHaveAttribute("aria-pressed","true");
+		await userEvent.click(screen.getByRole("button", { name: "View options" }));
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "Split" }));
 
 		expect(onSplitChange).toHaveBeenCalledWith(true);
 		expect(window.localStorage.getItem("ao.files.diffStyle")).toBe("split");
 	});
 
-	it("collapses and expands all files with one click", async () => {
+	it("collapses and expands all files through View options", async () => {
 		renderWithQuery(<SessionFileExplorer sessionId="sess-explorer-collapse" />);
 		expect(await screen.findByTestId("review-pane")).toBeInTheDocument();
 
-		expect(screen.getByRole("button", { name: "Collapse all files" }).querySelector("svg")).toHaveClass("icon-list-chevrons-down-up");
-		await userEvent.click(screen.getByRole("button", { name: "Collapse all files" }));
+		await userEvent.click(screen.getByRole("button", { name: "View options" }));
+		expect(screen.getByRole("menuitem", { name: "Collapse all files" }).querySelector("svg")).toHaveClass("icon-list-chevrons-down-up");
+		await userEvent.click(screen.getByRole("menuitem", { name: "Collapse all files" }));
 		expect(screen.getByTestId("review-collapse")).toHaveTextContent("collapse:1");
 
 		// Once the review reports every file collapsed, the menu offers the way back.
 		await userEvent.click(screen.getByRole("button", { name: "Report all collapsed" }));
-		expect(screen.getByRole("button", { name: "Expand all files" }).querySelector("svg")).toHaveClass("icon-list-chevrons-up-down");
-		await userEvent.click(screen.getByRole("button", { name: "Expand all files" }));
+		await userEvent.click(screen.getByRole("button", { name: "View options" }));
+		expect(screen.getByRole("menuitem", { name: "Expand all files" }).querySelector("svg")).toHaveClass("icon-list-chevrons-up-down");
+		await userEvent.click(screen.getByRole("menuitem", { name: "Expand all files" }));
 		expect(screen.getByTestId("review-collapse")).toHaveTextContent("expand:2");
 		await userEvent.click(screen.getByRole("button", { name: "Report an expanded file" }));
-		expect(screen.getByRole("button", { name: "Collapse all files" }).querySelector("svg")).toHaveClass("icon-list-chevrons-down-up");
+		await userEvent.click(screen.getByRole("button", { name: "View options" }));
+		expect(screen.getByRole("menuitem", { name: "Collapse all files" }).querySelector("svg")).toHaveClass("icon-list-chevrons-down-up");
 	});
 
 	it("opens the maximize tooltip on hover or keyboard focus, not when focus is handed back", async () => {
@@ -629,8 +727,7 @@ describe("SessionFileExplorer review pickers", () => {
 		});
 		renderWithQuery(<SessionFileExplorer sessionId="sess-empty-scope" />);
 
-		expect(await screen.findByRole("button", { name: "Collapse all files" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Split diff view" })).toBeInTheDocument();
+		await screen.findByRole("button", { name: /^Changes to review:/ });
 		// Nothing is staged, so the menu leaves Staged out.
 		await userEvent.click(changesTrigger());
 		expect((await screen.findAllByRole("menuitemradio")).map((item) => item.textContent?.replace(/[+−]\d+/g, ""))).toEqual(["Uncommitted", "Unstaged"]);
@@ -639,15 +736,13 @@ describe("SessionFileExplorer review pickers", () => {
 		// Staged picked earlier and since emptied.
 		act(() => useUiStore.getState().setFilesSelection("sess-empty-scope", { branch: { kind: "checked_out" }, changes: { kind: "staged" } }));
 		await waitFor(() => expect(screen.getByTestId("review-target")).toHaveTextContent("staged"));
-		expect(screen.queryByRole("button", { name: "Split diff view" })).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Collapse all files" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "View options" })).not.toBeInTheDocument();
 		// The view tabs stay: All files still has something to show.
 		expect(screen.getByRole("tab", { name: "Files" })).toBeInTheDocument();
 
 		await userEvent.click(changesTrigger());
 		await userEvent.click(await screen.findByRole("menuitemradio", { name: /^Unstaged/ }));
-		expect(await screen.findByRole("button", { name: "Split diff view" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Collapse all files" })).toBeInTheDocument();
+		expect(await screen.findByRole("button", { name: "View options" })).toBeInTheDocument();
 	});
 
 	it("drops the maximized changed-files rail while the review has no files", async () => {
@@ -733,6 +828,30 @@ describe("SessionFileExplorer review pickers", () => {
 			expect.stringMatching(/^fix\/crash.*Pull request #42 · Updated/),
 		]);
 		expect(rows[0]).toHaveAttribute("aria-checked", "true");
+	});
+
+	it("reviews the branch's commits from the manifest while its history loads, and browses their snapshot once it lands", async () => {
+		const sessionId = "sess-all-commits";
+		const committed = { ...manifest, files: [changed], sections: { uncommitted: [], committed: [changed], staged: [], unstaged: [], untracked: [] }, summary: { additions: 1, deletions: 0, files: 1 } };
+		let resolveHistory: (value: { data: WorkspaceHistoryResponse }) => void = () => {};
+		getMock.mockImplementation(async (path: string) => {
+			if (path.endsWith("/workspace/manifest")) return { data: { ...committed, sessionId } };
+			if (path.endsWith("/workspace/branches")) return { data: { ...branchList, sessionId } };
+			if (path.endsWith("/workspace/history")) return new Promise((resolve) => { resolveHistory = resolve; });
+			throw new Error(`Unexpected GET ${path}`);
+		});
+		renderWithQuery(<SessionFileExplorer sessionId={sessionId} />);
+
+		// The manifest lists the whole range's files, so the review needs no second round trip.
+		expect(await screen.findByTestId("review-target")).toHaveAttribute("data-state", "ready");
+		expect(screen.getByTestId("review-target")).toHaveTextContent("committed");
+		// Browsing that range's snapshot waits for the tip its history fences it to.
+		await userEvent.click(screen.getByRole("tab", { name: "Files" }));
+		expect(screen.getByText("Loading files...")).toBeInTheDocument();
+		expect(screen.queryByTestId("tree-changed-only")).not.toBeInTheDocument();
+		await act(async () => resolveHistory({ data: { ...checkedOutHistory, sessionId } }));
+		expect(await screen.findByTestId("tree-changed-only")).toHaveTextContent("false");
+		expect(screen.queryByText("Loading files...")).not.toBeInTheDocument();
 	});
 
 	it("picking another branch offers only commits, hides the view tabs, and sends only read requests", async () => {

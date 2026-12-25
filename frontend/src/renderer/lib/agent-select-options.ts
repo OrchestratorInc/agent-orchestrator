@@ -1,4 +1,5 @@
-import { isOrchestratorSession, type WorkspaceSession } from "../types/workspace";
+import { SESSION_UNAVAILABLE_AGENTS, canStartSessions } from "../../../../packages/shared/session/session-unavailable-agents";
+import { agentLabel, otherOpenCode } from "./agent-options";
 import { defaultReviewerHarness } from "./reviewer-harnesses";
 
 export type AgentInfo = {
@@ -7,6 +8,7 @@ export type AgentInfo = {
 		freshness: "fresh" | "stale" | "checking";
 	};
 	effectiveReadiness: "ready" | "not_ready" | "unknown";
+	builtIn?: boolean;
 	id: string;
 	installation: {
 		state: "installed" | "not_installed" | "unknown";
@@ -17,13 +19,7 @@ export type AgentInfo = {
 	usageCount: number;
 };
 
-export type RoleSession = Pick<WorkspaceSession, "id" | "provider" | "kind" | "createdAt">;
-
-// Only recent habits drive onboarding defaults: a harness used heavily
-// months ago must not outvote what the user reaches for now.
-export const ROLE_HISTORY_WINDOW_MS = 48 * 60 * 60 * 1000;
-
-export const DEFAULT_AGENT_PRIORITY = ["claude-code", "codex", "cursor", "opencode", "opencode-v2", "aider"] as const;
+export const DEFAULT_AGENT_PRIORITY = ["claude-code", "codex", "cursor", "opencode-v2", "opencode", "aider"] as const;
 export const DEFAULT_AGENT_PRIORITY_RANK = new Map<string, number>(
 	DEFAULT_AGENT_PRIORITY.map((agent, index) => [agent, index]),
 );
@@ -56,6 +52,21 @@ export function unknownAgentReadiness(id: string, label: string): AgentInfo {
 	};
 }
 
+export function withOneOpenCode<T extends AgentInfo>(agents: readonly T[]): T[] {
+	const rank = (id: string) => ["not_installed", "unknown", "installed"].indexOf(agents.find((agent) => agent.id === id)?.installation.state ?? "");
+	const hidden = rank("opencode") > rank("opencode-v2") ? "opencode-v2" : "opencode";
+	return agents.filter((agent) => agent.id !== hidden)
+		.map((agent) => otherOpenCode(agent.id) ? { ...agent, label: agentLabel(agent.id) } : agent);
+}
+
+export function listedAgentId(id: string, agents: readonly AgentInfo[] | undefined): string {
+	const other = otherOpenCode(id);
+	if (!agents || !other) return id;
+	const state = (agentId: string) => agents.find((agent) => agent.id === agentId)?.installation.state ?? "not_installed";
+	const moves = state(id) === "not_installed" || (id === "opencode" && state(other) === "installed");
+	return moves && withOneOpenCode(agents).some((agent) => agent.id === other) ? other : id;
+}
+
 export function agentLabelCompare(a: AgentInfo, b: AgentInfo): number {
 	return a.label.localeCompare(b.label) || a.id.localeCompare(b.id);
 }
@@ -66,42 +77,6 @@ export function agentUsageCompare(a: AgentInfo, b: AgentInfo): number {
 	const byRecency = (b.lastUsedAt ?? "").localeCompare(a.lastUsedAt ?? "");
 	if (byRecency !== 0) return byRecency;
 	return 0;
-}
-
-export function defaultAuthorizedAgentForRole(
-	authorizedAgents: AgentInfo[],
-	sessions: RoleSession[],
-	role: "worker" | "orchestrator",
-): string {
-	const eligible = new Set(authorizedAgents.map((agent) => agent.id));
-	const usage = new Map<string, { count: number; latest: number }>();
-	const cutoff = Date.now() - ROLE_HISTORY_WINDOW_MS;
-	for (const session of sessions) {
-		if (!isRoleSession(session, role) || !eligible.has(session.provider)) continue;
-		const at = session.createdAt ? Date.parse(session.createdAt) : Number.NaN;
-		if (Number.isNaN(at) || at < cutoff) continue;
-		const prev = usage.get(session.provider) ?? { count: 0, latest: Number.NEGATIVE_INFINITY };
-		usage.set(session.provider, { count: prev.count + 1, latest: Math.max(prev.latest, at) });
-	}
-	const empty = { count: 0, latest: Number.NEGATIVE_INFINITY };
-	return [...authorizedAgents]
-		.sort((a, b) => {
-			const aUsage = usage.get(a.id) ?? empty;
-			const bUsage = usage.get(b.id) ?? empty;
-			return (
-				bUsage.count - aUsage.count ||
-				bUsage.latest - aUsage.latest ||
-				(DEFAULT_AGENT_PRIORITY_RANK.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
-					(DEFAULT_AGENT_PRIORITY_RANK.get(b.id) ?? Number.MAX_SAFE_INTEGER) ||
-				agentLabelCompare(a, b)
-			);
-		})[0]?.id ?? "";
-}
-
-// Role matching reuses the board's definition: orchestrators are explicit,
-// everything else counts as worker history.
-function isRoleSession(session: RoleSession, role: "worker" | "orchestrator"): boolean {
-	return role === "orchestrator" ? isOrchestratorSession(session) : !isOrchestratorSession(session);
 }
 
 export type ProjectAgentDefaults = {
@@ -118,10 +93,19 @@ function isConfirmedAgent(agent: AgentInfo): boolean {
 		["authorized", "not_applicable", "configured"].includes(agent.authentication.state);
 }
 
+// How much AO knows about an agent: confirmed installed and signed in, found
+// installed with sign-in not checked yet, or not checked at all.
+function readinessTier(agent: AgentInfo): number {
+	if (isConfirmedAgent(agent)) return 2;
+	return agent.installation.state === "installed" ? 1 : 0;
+}
+
 /**
  * The agents a new project can start on, most preferred first. Agents AO found
- * installed and signed in come before agents it has not confirmed yet; within
- * each group, AO's integration priority decides. Missing or signed-out agents
+ * installed and signed in come first, then agents it found installed but whose
+ * sign-in it has not checked, then agents it has not checked at all, so an
+ * agent that may not be installed never beats one that is. Within each group,
+ * AO's integration priority decides. Missing or signed-out agents
  * are left out. "configured" counts as signed in: AO cannot verify most
  * credentials, and that is not a reason to pass over an agent.
  */
@@ -131,7 +115,7 @@ export function preferredAgentList(agents: readonly AgentInfo[]): string[] {
 		.filter(isLaunchableAgent)
 		.sort(
 			(a, b) =>
-				Number(isConfirmedAgent(b)) - Number(isConfirmedAgent(a)) ||
+				readinessTier(b) - readinessTier(a) ||
 				priority(a) - priority(b) ||
 				agentLabelCompare(a, b),
 		)
@@ -172,6 +156,10 @@ export function defaultProjectAgents(agents: readonly AgentInfo[]): ProjectAgent
 }
 
 function agentStatus(agent: AgentInfo): Pick<RankedAgentOption, "status" | "statusTone"> {
+	const unavailable = SESSION_UNAVAILABLE_AGENTS.get(agent.id);
+	if (unavailable) {
+		return { status: unavailable, statusTone: "muted" };
+	}
 	if (agent.installation.state === "not_installed") {
 		return { status: "Needs install", statusTone: "muted" };
 	}
@@ -197,13 +185,32 @@ function agentStatus(agent: AgentInfo): Pick<RankedAgentOption, "status" | "stat
 
 /** Cached known-good agents remain usable while the daemon refreshes them. */
 export function isReadyAgent(agent: AgentInfo): boolean {
-	return agent.installation.state === "installed" &&
+	return canStartSessions(agent.id) && agent.installation.state === "installed" &&
 		(agent.authentication.state === "authorized" || agent.authentication.state === "not_applicable");
+}
+
+/** Compiled into Orchestrator, so the user never installed it. */
+export function isBuiltInAgent(agent: Pick<AgentInfo, "builtIn"> | undefined): boolean {
+	return agent?.builtIn === true;
+}
+
+/** A built-in agent the user has not given a provider: present, but nothing they set up. */
+export function isUnusedBuiltInAgent(agent: Pick<AgentInfo, "builtIn" | "authentication"> | undefined): boolean {
+	return isBuiltInAgent(agent) && agent?.authentication.state === "unauthorized";
 }
 
 /** Unknown readiness is not a rejection; only definite failures block launch. */
 export function isLaunchableAgent(agent: AgentInfo): boolean {
-	return agent.installation.state !== "not_installed" && agent.authentication.state !== "unauthorized";
+	return canStartSessions(agent.id) && agent.installation.state !== "not_installed" && agent.authentication.state !== "unauthorized";
+}
+
+/**
+ * Whether AO has found a launchable agent installed. A pick saved to an
+ * existing project needs one: with every agent unchecked the ranking always
+ * starts with Claude Code, installed or not.
+ */
+export function hasInstalledAgent(agents: readonly AgentInfo[]): boolean {
+	return agents.some((agent) => isLaunchableAgent(agent) && agent.installation.state === "installed");
 }
 
 export function buildRankedAgentOptions({
@@ -217,7 +224,7 @@ export function buildRankedAgentOptions({
 	fallbackAgents: AgentInfo[];
 	filter?: (agent: AgentInfo) => boolean;
 }): RankedAgentOption[] {
-	return (agents ?? fallbackAgents)
+	return withOneOpenCode(agents ?? fallbackAgents)
 		.filter((agent) => (filter ? filter(agent) : true))
 		.map((agent) => {
 			const isInstallationUnknown = agent.installation.state === "unknown";
@@ -228,11 +235,12 @@ export function buildRankedAgentOptions({
 				agent.authentication.state === "unknown" || agent.authentication.state === "configured";
 			const isAuthorized =
 				agent.authentication.state === "authorized" || agent.authentication.state === "not_applicable";
-			const isDefinitelyUnavailable =
+			const isDefinitelyUnavailable = !canStartSessions(agent.id) ||
 				agent.installation.state === "not_installed" || agent.authentication.state === "unauthorized";
 			const isSelectable = !isDefinitelyUnavailable;
-			const rank =
-				isAuthorized && agent.installation.state === "installed"
+			const rank = !canStartSessions(agent.id)
+				? 3
+				: isAuthorized && agent.installation.state === "installed"
 					? 0
 					: !isDefinitelyUnavailable && (isInstallationUnknown || isAuthUnknown)
 						? 1
@@ -254,4 +262,38 @@ export function buildRankedAgentOptions({
 				a.priorityRank - b.priorityRank ||
 				agentLabelCompare(a, b),
 		);
+}
+
+/** Installed, with a sign-in that works, is not needed, or has credentials not yet verified. */
+export function startsLocally(agent: AgentInfo): boolean {
+	return agent.installation.state === "installed" && (isReadyAgent(agent) || agent.authentication.state === "configured");
+}
+
+export type ComposerAgentChoice = { id: string; label: string; unavailable?: string };
+
+/**
+ * The agents the composer's picker offers, ranked as in New Task. Chat agents and installed agents
+ * that are signed out are still offered dimmed with the reason, so the picker opens their setup.
+ */
+export function composerAgentChoices({ agents, cloud, hostId, launchableLocalDefault, chatAgents, fallbackAgents, reasons }: {
+	agents: readonly AgentInfo[] | undefined;
+	cloud: boolean;
+	hostId?: string;
+	launchableLocalDefault?: string;
+	chatAgents: readonly string[];
+	fallbackAgents: readonly AgentInfo[];
+	reasons: { notInstalled: string; notSignedIn: string; needsSetup: string };
+}): ComposerAgentChoice[] {
+	const ranked = buildRankedAgentOptions({ agents: agents ? [...agents] : undefined, priorityRank: DEFAULT_AGENT_PRIORITY_RANK, fallbackAgents: [...fallbackAgents] });
+	if (!agents) return ranked.map(({ id, label }) => ({ id, label }));
+	const runs = hostId ? isLaunchableAgent : startsLocally;
+	const offeredForSetup = (agent: AgentInfo) => !cloud && (chatAgents.includes(agent.id) || agent.authentication.state === "unauthorized");
+	return ranked.flatMap((agent) => {
+		if (agent.id === launchableLocalDefault || runs(agent)) return [{ id: agent.id, label: agent.label }];
+		if (!offeredForSetup(agent)) return [];
+		const unavailable = agent.installation.state === "not_installed" ? reasons.notInstalled
+			: agent.authentication.state === "unauthorized" ? reasons.notSignedIn
+			: reasons.needsSetup;
+		return [{ id: agent.id, label: agent.label, unavailable }];
+	});
 }

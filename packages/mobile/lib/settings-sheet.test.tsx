@@ -2,6 +2,7 @@ import { act, create } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const fixtures = vi.hoisted(() => ({ platform: { OS: "android" }, theme: new Proxy({}, { get: () => "#000000" }) }));
+vi.mock("./headerPill", () => ({ pillHeaderOptions: () => ({}), pillScreenLayout: undefined, PillHeaderFrame: ({ children }: { children: unknown }) => children }));
 vi.mock("react-native", () => ({ Platform: fixtures.platform, View: "View" }));
 vi.mock("expo-router", async () => {
 	const React = await import("react");
@@ -19,13 +20,21 @@ vi.mock("react-native-keyboard-controller", () => ({ KeyboardProvider: "Keyboard
 vi.mock("./KeyboardResumeResync", () => ({ KeyboardResumeResync: () => null }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaProvider: "SafeAreaProvider" }));
 vi.mock("./ThemeProvider", () => ({ ThemeProvider: "ThemeProvider", useTheme: () => fixtures.theme, useThemeState: () => ({ scheme: "dark" }) }));
-vi.mock("./themeStore", () => ({ loadThemeSettings: async () => ({ preference: "system", style: "orchestrate" }) }));
-vi.mock("./store", () => ({ AppProvider: "AppProvider" }));
+vi.mock("./themeStore", () => ({ loadThemeSettings: async () => ({ preference: "system", style: "orchestrate" }), readThemeSettingsSync: () => null }));
+vi.mock("./store", () => ({ AppProvider: "AppProvider", startLaunchConnect: () => {} }));
+vi.mock("./KeyboardPreloader", () => ({ KeyboardPreloader: () => null }));
+vi.mock("./warmMainQueueModules", () => ({ warmMainQueueModules: () => {} }));
 vi.mock("./cloud/CloudProvider", () => ({ CloudProvider: "CloudProvider" }));
+vi.mock("./cloud/renderAccess", () => ({ CloudRenderAccessRoot: "CloudRenderAccessRoot" }));
 vi.mock("./OnboardingGate", () => ({ OnboardingGate: () => null }));
+vi.mock("./RouteRestorer", () => ({ RouteRestorer: () => null }));
+vi.mock("./files/reviewPersistence", () => ({ startReviewPersistence: async () => {} }));
+vi.mock("./incomingShare", () => ({ sweepSharedFiles: () => {} }));
 vi.mock("./TelemetryManager", () => ({ TelemetryManager: () => null }));
 vi.mock("./PushManager", () => ({ PushManager: () => null }));
 vi.mock("./UpdatesManager", () => ({ UpdatesManager: () => null }));
+vi.mock("./UpdateScreen", () => ({ UpdateScreen: () => null }));
+vi.mock("./UpdateRouteKeeper", () => ({ UpdateRouteKeeper: () => null }));
 vi.mock("./StoreUpdateManager", () => ({ StoreUpdateManager: () => null }));
 
 import RootLayout from "../app/_layout";

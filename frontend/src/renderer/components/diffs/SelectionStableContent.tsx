@@ -20,13 +20,22 @@ export function useSelectionSnapshot<T>(
 ): T {
 	const snapshot = useRef({ value, identity });
 	const [selected, setSelected] = useState(false);
+	const selectedRef = useRef(false);
+	selectedRef.current = selected;
 	useEffect(() => {
 		const update = () => setSelected(hasCodeSelection(container.current));
+		const onSelectionChange = () => {
+			if (!selectedRef.current) {
+				const active = document.activeElement;
+				if (active instanceof Element && active.closest('[contenteditable="true"], input, textarea')) return;
+			}
+			update();
+		};
 		update();
-		document.addEventListener("selectionchange", update);
+		document.addEventListener("selectionchange", onSelectionChange);
 		document.addEventListener("pointerup", update);
 		return () => {
-			document.removeEventListener("selectionchange", update);
+			document.removeEventListener("selectionchange", onSelectionChange);
 			document.removeEventListener("pointerup", update);
 		};
 	}, [container, identity]);

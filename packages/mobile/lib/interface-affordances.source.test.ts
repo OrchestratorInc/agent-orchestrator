@@ -30,6 +30,13 @@ describe("Interface affordances", () => {
 			}
 		});
 
+		// A folding section header is the whole row, but the plain header is only
+		// 43 tall: short of 44pt on iOS and 48dp on Android.
+		it("makes a folding section header at least a touch target tall", () => {
+			expect(ui).toContain("[s.listSectionHeader, s.listSectionToggle, bare && s.listSectionBare, pressed && feedback.pressed]");
+			expect(ui).toContain("listSectionToggle: { minHeight: touchTarget, paddingTop: Math.max(space.xl, touchTarget - type.footnote.lineHeight - space.xs) },");
+		});
+
 		it("pins the Button's name to its title so a spinner does not erase it", () => {
 			expect(ui).toContain("accessibilityLabel={title}");
 			expect(ui).toContain("accessibilityState={{ disabled: disabled || loading, busy: loading }}");
@@ -88,7 +95,7 @@ describe("Interface affordances", () => {
 	it("keeps a list that holds an input tappable while the keyboard is up", () => {
 		// Android's default `never` spends the first tap on the keyboard, so a row
 		// under a focused field takes two taps to choose.
-		for (const file of ["./NativePickerList.tsx", "./chat/ComposerPickerSheet.tsx"]) {
+		for (const file of ["./NativePickerList.tsx", "./chat/ComposerSuggestionPanel.tsx"]) {
 			expect(source(file), `${file} should keep taps while the keyboard is up`).toContain(
 				'keyboardShouldPersistTaps="handled"',
 			);

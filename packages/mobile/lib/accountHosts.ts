@@ -1,11 +1,13 @@
+import { fitHostLabel } from "../../shared/hosts/host-label";
 import { clearPreviousAccount, getAccountAccessToken, loadAccount, loadPreviousAccount, type Account } from "./account";
 import { ignoredAccountHosts, moveIgnoredAccountHosts, mutateAccountHosts } from "./accountHostPreferences";
-import { isTailscaleHost } from "./connectionError";
+import { endpointKindForHost } from "./connectionFields";
 import { forgetPairedHost } from "./disconnect";
 import { noteRequestAnswered } from "./answeredRequests";
 import { endpointBaseUrl, type Endpoint } from "./endpoints";
-import { loadHosts, saveHost, type Host } from "./hosts";
+import { loadHosts, saveHost, updateHost, type Host, type HostMetadata, type HostNaming } from "./hosts";
 import { isQuickTunnelHost } from "./staleTunnel";
+import { isAbortError, request } from "./request";
 
 export { ignoreAccountHost, unignoreAccountHost } from "./accountHostPreferences";
 
@@ -13,19 +15,14 @@ const CONTROL_PLANE = (process.env.EXPO_PUBLIC_AO_CLOUD_API_BASE_URL || "https:/
 type AccountHost = { hostId: string; label: string; url: string; token: string };
 
 // Tunnels are a quick tunnel's name or AO Cloud's fixed address,
-// h-<20 hex>.<zone>, over https. Anything else, a custom domain included, is
-// kept beside the pairing's tunnel rather than in its place.
-function isTunnelAddress(url: URL): boolean {
-	const name = url.hostname.toLowerCase();
-	return url.protocol === "https:" && (isQuickTunnelHost(name) || /^h-[0-9a-f]{20}\.[^.]+\.[^.]+/.test(name));
-}
-
+// h-<20 hex>.<zone>, over https (see isTunnelHost). Anything else, a custom
+// domain included, is kept beside the pairing's tunnel rather than in its place.
 function endpoint(raw: string): Endpoint | null {
 	try {
 		const url = new URL(raw);
 		if ((url.protocol !== "https:" && url.protocol !== "http:") || !url.hostname || url.username || url.password) return null;
 		return {
-			kind: url.hostname.endsWith(".ts.net") || isTailscaleHost(url.hostname) ? "tailscale" : isTunnelAddress(url) ? "tunnel" : "lan",
+			kind: endpointKindForHost(url.hostname, url.protocol === "https:"),
 			host: url.hostname,
 			port: Number(url.port || (url.protocol === "https:" ? 443 : 80)),
 			secure: url.protocol === "https:",
@@ -51,28 +48,52 @@ export function syncAccountHosts(account: Account): Promise<void> {
 	const current = async () => (await loadAccount())?.id === account.id && generation === syncGeneration;
 	const promise = (async () => {
 		if (await current()) await performSync(account, controller.signal, current);
-	})().finally(() => {
+	})().catch((error: unknown) => {
+		// Cancelled (sign-out, the app leaving the foreground): not a failure.
+		if (controller.signal.aborted && isAbortError(error)) return;
+		throw error;
+	}).finally(() => {
 		if (pendingSync?.promise === promise) pendingSync = undefined;
 	});
 	pendingSync = { accountId: account.id, controller, promise };
 	return promise;
 }
 
+/** Sends a new name, marked for its account when it was saved, now. */
+export async function shareHostName(): Promise<void> {
+	const account = await loadAccount();
+	if (!account) return;
+	// A sync already running may have read the names before this one was saved.
+	const running = pendingSync;
+	if (running?.accountId === account.id) {
+		await running.promise.catch(() => {});
+		if (running.controller.signal.aborted) return;
+	}
+	await syncAccountHosts(account);
+}
+
+/** The latest rename wins: one waiting on this phone, else one made on the account since the last sync. */
+function syncedName(existing: HostMetadata | undefined, listed: string, accountId: string): HostNaming {
+	const label = listed.trim();
+	if (!existing) return { name: label || listed, accountLabel: label || undefined };
+	if (!label) return { name: existing.name, accountLabel: existing.accountLabel, nameUnsentTo: existing.nameUnsentTo };
+	if (existing.nameUnsentTo === accountId) {
+		return { name: existing.name, accountLabel: label, nameUnsentTo: fitHostLabel(existing.name) === label ? undefined : accountId };
+	}
+	// Without a tracked label, only an account machine's name may be a stale copy.
+	const renamed = fitHostLabel(existing.name) !== label &&
+		(existing.accountLabel === undefined ? Boolean(existing.accountUserId) : existing.accountLabel !== label);
+	return renamed ? { name: label, accountLabel: label, nameUnsentTo: undefined } : { name: existing.name, accountLabel: label, nameUnsentTo: existing.nameUnsentTo };
+}
+
 async function syncFetch(url: string, init: RequestInit, timeoutMs: number, signal: AbortSignal): Promise<{ ok: boolean; status: number; body: unknown }> {
-	const controller = new AbortController();
-	const abort = () => controller.abort();
-	signal.addEventListener("abort", abort);
-	if (signal.aborted) controller.abort();
-	const timer = setTimeout(abort, timeoutMs);
-	try {
-		const startedAt = Date.now();
-		const response = await fetch(url, { ...init, signal: controller.signal });
+	const startedAt = Date.now();
+	// Cancellation and the timeout cover reading the body too.
+	return request(url, { ...init, timeoutMs, signal }, async (response) => {
 		noteRequestAnswered(startedAt);
-		// Keep cancellation and the timeout alive until the body finishes too.
 		const body: unknown = response.ok && init.method !== "PUT" ? await response.json() : undefined;
 		return { ok: response.ok, status: response.status, body };
-	}
-	finally { clearTimeout(timer); signal.removeEventListener("abort", abort); }
+	});
 }
 
 // A session from the previous WorkOS environment tagged this phone's account
@@ -90,7 +111,7 @@ async function adoptPreviousAccount(account: Account, listed: Set<string>, curre
 			if (!await current()) return false;
 			await moveIgnoredAccountHosts(previous.id, account.id);
 			for (const host of await loadHosts()) {
-				if (host.accountUserId === previous.id && listed.has(host.id)) await saveHost({ ...host, accountUserId: account.id });
+				if (host.accountUserId === previous.id && listed.has(host.id)) await saveHost({ ...host, accountUserId: account.id, nameUnsentTo: host.nameUnsentTo && account.id });
 			}
 			return true;
 		});
@@ -128,7 +149,7 @@ async function performSync(account: Account, signal: AbortSignal, current: () =>
 				if (!claim.ok) continue;
 				const issued = claim.body as { hostId?: string; token?: string; hostKey?: string };
 				if (issued.hostId !== manual.id || !/^[0-9a-f]{64}$/.test(issued.token ?? "")) continue;
-				const item = { hostId: manual.id, label: manual.name, url: base, token: issued.token! };
+				const item = { hostId: manual.id, label: fitHostLabel(manual.name), url: base, token: issued.token! };
 				if (!await current() || (await ignoredAccountHosts(account.id)).has(manual.id)) break;
 				const saved = await syncFetch(`${CONTROL_PLANE}/api/cloud/v1/me/hosts/${encodeURIComponent(manual.id)}`, {
 					method: "PUT", headers: { Authorization: `Bearer ${access}`, "Content-Type": "application/json" },
@@ -148,6 +169,20 @@ async function performSync(account: Account, signal: AbortSignal, current: () =>
 		if (!await current()) return;
 		if (old.accountUserId && (old.accountUserId !== account.id || !ids.has(old.id))) await forgetPairedHost(old, { ignoreAccount: false });
 	}
+	for (const unsent of await loadHosts()) {
+		const item = visible.find((candidate) => candidate.hostId === unsent.id);
+		const label = fitHostLabel(unsent.name);
+		if (!item || unsent.nameUnsentTo !== account.id || !label || label === item.label.trim()) continue;
+		if (!await current()) return;
+		try {
+			// A changed token would make AO Cloud replace the machine's tunnel.
+			const saved = await syncFetch(`${CONTROL_PLANE}/api/cloud/v1/me/hosts/${encodeURIComponent(item.hostId)}`, {
+				method: "PUT", headers: { Authorization: `Bearer ${access}`, "Content-Type": "application/json" },
+				body: JSON.stringify({ label, url: item.url, token: item.token }),
+			}, 10_000, signal);
+			if (saved.ok) item.label = label;
+		} catch { /* The name stays queued for the next sync. */ }
+	}
 	for (const item of visible) {
 		await mutateAccountHosts(async () => {
 			if (!await current() || (await ignoredAccountHosts(account.id)).has(item.hostId)) return;
@@ -155,15 +190,20 @@ async function performSync(account: Account, signal: AbortSignal, current: () =>
 			if (!address || !/^h_[0-9a-f-]{36}$/.test(item.hostId) || !/^[0-9a-f]{64}$/.test(item.token)) return;
 			const existing = (await loadHosts()).find((host) => host.id === item.hostId);
 			if (!await current()) return;
+			const namingOf = (saved: HostMetadata | undefined) => syncedName(saved, item.label, account.id);
+			const naming = namingOf(existing);
+			const nameCurrent = !!existing && existing.name === naming.name && existing.accountLabel === naming.accountLabel && existing.nameUnsentTo === naming.nameUnsentTo;
 			if (existing && !existing.accountUserId) {
 				// Keep the original pairing password and private-network endpoints,
 				// but accept the host's newly published quick-tunnel address. A
 				// fixed address goes beside the pairing's tunnel, not in its place:
 				// a listing the machine no longer updates, after a new password or
 				// a link to another account, keeps a fixed address nothing serves.
-				const endpoints = [address, ...existing.endpoints.filter((candidate) =>
+				const endpointsOf = (saved: HostMetadata) => [address, ...saved.endpoints.filter((candidate) =>
 					address.kind === "tunnel" && isQuickTunnelHost(address.host) ? candidate.kind !== "tunnel" : JSON.stringify(candidate) !== JSON.stringify(address))];
-				if (JSON.stringify(endpoints) !== JSON.stringify(existing.endpoints)) await saveHost({ ...existing, endpoints });
+				if (!nameCurrent || JSON.stringify(endpointsOf(existing)) !== JSON.stringify(existing.endpoints)) {
+					await updateHost(item.hostId, (saved) => ({ ...namingOf(saved), endpoints: endpointsOf(saved) }));
+				}
 				return;
 			}
 			// Connecting saves the machine's advertised routes beside the listed
@@ -171,22 +211,18 @@ async function performSync(account: Account, signal: AbortSignal, current: () =>
 			// to the listed address alone restarted the connection on every sync.
 			const routesCurrent = !!existing && existing.accountUserId === account.id && existing.token === item.token &&
 				existing.endpoints.some((candidate) => JSON.stringify(candidate) === JSON.stringify(address));
-			// The name follows the account's label until the phone renames the
-			// machine. A machine saved before labels were tracked takes the
-			// label once: its name can't be told apart from a stale one.
-			const label = item.label.trim();
-			const followsAccount = !existing || existing.accountLabel === undefined || existing.name === existing.accountLabel;
-			const name = label && followsAccount ? label : existing?.name ?? item.label;
-			const accountLabel = label || existing?.accountLabel;
-			if (routesCurrent && existing.name === name && existing.accountLabel === accountLabel) return;
+			if (routesCurrent) {
+				if (!nameCurrent) await updateHost(item.hostId, namingOf);
+				return;
+			}
 			await saveHost({
 				// The icon is a phone preference and survives rotated credentials and routes.
-				id: item.hostId, name, accountLabel, platform: existing?.platform ?? "unknown",
+				id: item.hostId, ...naming, platform: existing?.platform ?? "unknown",
 				appearance: existing?.appearance,
-				endpoints: routesCurrent ? existing.endpoints : [address], token: item.token,
+				endpoints: [address], token: item.token,
 				lastConnected: existing?.lastConnected ?? 0,
 				accountUserId: account.id,
-			} satisfies Host);
+			} satisfies Host, namingOf);
 		});
 	}
 }

@@ -40,6 +40,7 @@ func TestTerminalImportUsesNativeRestoreAndAdoptsWithoutChat(t *testing.T) {
 			a := &terminalImportAgent{native: native}
 			rt := &fakeRuntime{}
 			m, st, _ := newExitedResumeManager(t, rt, a)
+			m.dataDir = t.TempDir()
 			workspace := t.TempDir()
 			child := filepath.Join(workspace, "child")
 			if err := os.Mkdir(child, 0o700); err != nil {
@@ -69,7 +70,7 @@ func TestTerminalImportUsesNativeRestoreAndAdoptsWithoutChat(t *testing.T) {
 				t.Fatalf("restore/preflight import context missing: restores=%#v probes=%#v", a.restores, a.probes)
 			}
 			for _, probe := range a.probes {
-				if probe.Metadata[ports.MetadataKeyImportSourceNativeID] != "native-terminal" || probe.Metadata[ports.MetadataKeyImportConfigDir] != rec.Metadata.ImportSource.ConfigDir || probe.WorkspacePath != child {
+				if probe.Metadata[ports.MetadataKeyImportSourceNativeID] != "native-terminal" || probe.Metadata[ports.MetadataKeyImportConfigDir] != rec.Metadata.ImportSource.ConfigDir || probe.WorkspacePath != child || probe.DataDir != m.dataDir {
 					t.Fatalf("strict probe lost import identity/worktree: %#v", probe)
 				}
 			}
@@ -98,8 +99,8 @@ func TestTerminalImportAdmissionPreservesIdleSessionGuards(t *testing.T) {
 	}{
 		{name: "ordinary idle terminal without runtime"},
 		{name: "adopted import without runtime", imported: true, adopted: true},
-		{name: "pending import with runtime", imported: true, handle: "tmux-mer-1", launch: "launch-old"},
-		{name: "pending import with handle only", imported: true, handle: "tmux-mer-1"},
+		{name: "pending import with runtime", imported: true, handle: "pane-mer-1", launch: "launch-old"},
+		{name: "pending import with handle only", imported: true, handle: "pane-mer-1"},
 		{name: "pending import with launch only", imported: true, launch: "launch-old"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

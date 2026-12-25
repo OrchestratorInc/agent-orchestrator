@@ -18,7 +18,8 @@ import {
 	useTeam,
 	useTeams,
 } from "../../hooks/useTeams";
-import type { CloudCpShareEntry, CloudCpTeam, CloudCpTeamDetail, CloudCpTeamImpact, CloudCpTeamMember } from "../../lib/cloud-cp";
+import type { CloudCpShareEntry, CloudCpTeam, CloudCpTeamDeparture, CloudCpTeamDetail, CloudCpTeamImpact, CloudCpTeamMember } from "../../lib/cloud-cp";
+import { useUiStore } from "../../stores/ui-store";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { AccessMenu } from "../share/AccessMenu";
 import { defaultCap, listNames, roleLabel } from "../share/accessLabels";
@@ -122,7 +123,7 @@ function TeamsSkeleton() {
 		<div className="settings-grouped-rows flex w-full flex-col" aria-busy="true">
 			{[0, 1, 2].map((row) => (
 				<div key={row} className="settings-row-bar flex items-center gap-3">
-					<Skeleton className="size-7 rounded-[7px]" />
+					<Skeleton className="size-7 rounded-md" />
 					<Skeleton className="h-3 w-48 rounded" />
 				</div>
 			))}
@@ -159,7 +160,7 @@ function TeamsList({ orgId, manage, titleHidden, focusTeamId, onOpen }: {
 	}, [focusTeamId, loading]);
 	const newTeamButton = (
 		<Button type="button" variant="primary" size="sm" className="gap-1.5" onClick={() => setCreating(true)} data-teams-new="">
-			<Plus className="size-3.5" aria-hidden="true" />
+			<Plus className="size-icon-sm" aria-hidden="true" />
 			{t("teams.newTeam")}
 		</Button>
 	);
@@ -204,8 +205,8 @@ function TeamsList({ orgId, manage, titleHidden, focusTeamId, onOpen }: {
 		return (
 			<>
 				<div className="flex flex-col items-center gap-2 py-16 text-center" data-teams-empty="">
-					<span className="grid size-10 place-items-center rounded-[9px] bg-foreground/[0.11] text-foreground/80">
-						<Users className="size-4.5" aria-hidden="true" />
+					<span className="grid size-10 place-items-center rounded-lg bg-foreground/[0.11] text-foreground">
+						<Users className="size-icon-lg" aria-hidden="true" />
 					</span>
 					<h3 className="mt-2 text-heading-sm font-semibold text-foreground">{t("teams.emptyTitle")}</h3>
 					<p className="mb-3 text-control text-muted-foreground">{t("teams.emptyBody")}</p>
@@ -244,7 +245,7 @@ function TeamListRow({ team, subtitle, onOpen }: { team: CloudCpTeam; subtitle: 
 				<span className="block truncate text-control leading-4 text-settings-muted">{subtitle}</span>
 			</span>
 			{team.yourRole ? <span className="shrink-0 text-control text-settings-muted">{team.yourRole === "owner" ? t("teams.roleOwner") : t("teams.roleMember")}</span> : null}
-			<ChevronRight className="size-icon-md shrink-0 text-passive" aria-hidden="true" />
+			<ChevronRight className="size-icon-sm shrink-0 text-passive" aria-hidden="true" />
 		</Pressable>
 	);
 }
@@ -346,6 +347,31 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 			setDetail((data) => ({ ...data, members: data.members.map((other) => (other.id === member.id ? { ...other, role: member.role } : other)) }));
 		},
 		onSettled: settle,
+	});
+	// Pending state and failures are per member: these callbacks run for every request, not only the latest.
+	const [reinviting, setReinviting] = useState<ReadonlySet<string>>(() => new Set());
+	const reinvite = useMutation({
+		mutationKey: teamChange,
+		mutationFn: (member: CloudCpTeamMember) => client.reinviteTeamMember(team.orgId, team.teamId, member.id),
+		onMutate: (member) => {
+			setReinviting((ids) => new Set(ids).add(member.id));
+		},
+		onSuccess: (next, member) => {
+			applyDetail(next);
+			useUiStore.getState().showGlobalToast(t("teams.reinvited", { name: memberName(t, member) }), undefined, "success");
+		},
+		onError: (error, member) => {
+			const detail = teamErrorMessage(error, "");
+			useUiStore.getState().showGlobalToast(t("teams.reinviteFailed", { name: memberName(t, member) }), detail || undefined, "error");
+		},
+		onSettled: (_next, _error, member) => {
+			setReinviting((ids) => {
+				const rest = new Set(ids);
+				rest.delete(member.id);
+				return rest;
+			});
+			return settle();
+		},
 	});
 	const changeShare = useMutation({
 		mutationKey: teamChange,
@@ -452,7 +478,7 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 			type="button"
 			variant="quiet"
 			size="none"
-			className="-ml-1 h-6 gap-1 self-start px-1 text-control [&_svg]:size-3.5"
+			className="-ml-1 h-6 gap-1 self-start px-1 text-control [&_svg]:size-icon-sm"
 			onClick={onBack}
 			data-team-back=""
 		>
@@ -476,6 +502,10 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 	const owners = data.members.filter((member) => member.role === "owner").length;
 	const members = showAll ? data.members : data.members.slice(0, MEMBERS_SHOWN);
 	const hidden = data.members.length - members.length;
+	const leftBy = new Map<string, CloudCpTeamDeparture[]>();
+	for (const departure of manage ? data.departures ?? [] : []) {
+		leftBy.set(departure.memberId, [...(leftBy.get(departure.memberId) ?? []), departure]);
+	}
 	const inTeam = new Set(data.members.flatMap((member) => (member.email ? [`email:${member.email.toLowerCase()}`] : [])));
 	const shareError = changeShare.error ?? stopShare.error;
 
@@ -497,7 +527,7 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 								if (name !== data.team.name) rename.mutate(name);
 							}}
 						>
-							<Input value={renaming} autoFocus maxLength={80} onChange={(event) => { setRenaming(event.target.value); rename.reset(); }} aria-label={t("teams.name")} className="h-9 max-w-80 text-base" />
+							<Input value={renaming} autoFocus maxLength={80} onChange={(event) => { setRenaming(event.target.value); rename.reset(); }} aria-label={t("teams.name")} data-field="field" className="h-9 max-w-80 text-base" />
 							<Button type="submit" variant="primary" size="sm" disabled={!renaming.trim()}>{t("teams.save")}</Button>
 							<Button type="button" variant="ghost" size="sm" onClick={() => { setRenaming(null); rename.reset(); }}>{t("confirm.cancel")}</Button>
 						</form>
@@ -511,7 +541,7 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 						team.external && !manage ? (
 							data.team.yourRole ? (
 								<Button type="button" variant="secondary" size="sm" className="gap-1.5" onClick={() => setConfirming({ kind: "leave" })} data-team-leave="">
-									<LogOut className="size-3.5" aria-hidden="true" />
+									<LogOut className="size-icon-sm" aria-hidden="true" />
 									{t("teams.leave")}
 								</Button>
 							) : null
@@ -519,7 +549,7 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 							<DropdownMenu modal={false}>
 								<DropdownMenuTrigger asChild>
 									<Button type="button" variant="ghost" size="sm" aria-label={t("teams.moreActions")} data-team-actions="">
-										<MoreHorizontal className="size-4" aria-hidden="true" />
+										<MoreHorizontal className="size-icon-md" aria-hidden="true" />
 									</Button>
 								</DropdownMenuTrigger>
 								<DropdownMenuContent align="end" className="w-48">
@@ -581,7 +611,7 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 							className="flex-1"
 						/>
 						<Button type="button" variant="secondary" className="gap-1.5" disabled={adding.length === 0 || add.isPending} onClick={() => add.mutate(adding)}>
-							<UserPlus className="size-3.5" aria-hidden="true" />
+							<UserPlus className="size-icon-sm" aria-hidden="true" />
 							{t("teams.add")}
 						</Button>
 					</div>
@@ -593,6 +623,13 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 						member={member}
 						manage={manage}
 						lastOwner={member.role === "owner" && owners <= 1}
+						left={leftBy.get(member.id)}
+						reinviting={reinviting.has(member.id)}
+						onReinvite={() => {
+							if (reinviting.has(member.id)) return;
+							changeRole.reset();
+							reinvite.mutate(member);
+						}}
 						onRole={(role) => changeRole.mutate({ member, role })}
 						onRemove={() => setConfirming({ kind: "remove", member })}
 					/>
@@ -612,8 +649,8 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 					<SettingsRow
 						key={`${entry.projectId}:${entry.scope}:${entry.sessionId ?? ""}`}
 						leading={entry.scope === "session"
-							? <MessageSquare className="size-4 text-muted-foreground" aria-hidden="true" />
-							: <Folder className="size-4 text-muted-foreground" aria-hidden="true" />}
+							? <MessageSquare className="size-icon-md text-muted-foreground" aria-hidden="true" />
+							: <Folder className="size-icon-md text-muted-foreground" aria-hidden="true" />}
 						label={entry.scope === "session" ? entry.sessionName || entry.projectName : entry.projectName}
 						description={entry.scope === "session"
 							? t("teams.shareOfSession", { project: entry.projectName, name: entry.sharedByName || t("teams.someone") })
@@ -697,14 +734,23 @@ function confirmBody(t: TFunction, confirming: Confirming, data: CloudCpTeamDeta
 	return t("teams.deleteLoses", { count: impact.people, lost, team });
 }
 
+function leftText(t: TFunction, left: CloudCpTeamDeparture[]): string {
+	const first = left[0]!;
+	const name = first.scope === "session" ? first.sessionName || first.projectName : first.projectName;
+	return left.length > 1 ? t("teams.leftMany", { name, count: left.length - 1 }) : t("teams.left", { name });
+}
+
 function memberName(t: TFunction, member: CloudCpTeamMember): string {
 	return member.name || member.email || t("teams.someone");
 }
 
-function MemberRow({ member, manage, lastOwner, onRole, onRemove }: {
+function MemberRow({ member, manage, lastOwner, left, reinviting, onReinvite, onRole, onRemove }: {
 	member: CloudCpTeamMember;
 	manage: boolean;
 	lastOwner: boolean;
+	left?: CloudCpTeamDeparture[];
+	reinviting: boolean;
+	onReinvite: () => void;
 	onRole: (role: "owner" | "member") => void;
 	onRemove: () => void;
 }) {
@@ -717,9 +763,13 @@ function MemberRow({ member, manage, lastOwner, onRole, onRemove }: {
 	const roleReason = (role: "owner" | "member") =>
 		role === "owner" ? t("teams.ownerNeedsWorkspace") : t("teams.lastOwnerStays");
 	const name = member.name || member.email || t("teams.invitedPerson");
-	const description = member.invited
+	const leftSomething = manage && (left?.length ?? 0) > 0;
+	const detail = member.invited
 		? t("teams.addedByEmail")
 		: member.name && member.email ? member.email : undefined;
+	const description = leftSomething
+		? <>{detail ? <span className="block">{detail}</span> : null}<span className="block">{leftText(t, left!)}</span></>
+		: detail;
 	return (
 		<SettingsRow
 			leading={<PersonAvatar name={member.name} email={member.email} invited={member.invited} />}
@@ -728,6 +778,21 @@ function MemberRow({ member, manage, lastOwner, onRole, onRemove }: {
 			data-team-member={member.id}
 		>
 			<div className="flex items-center gap-1">
+				{leftSomething ? (
+					<Button
+						type="button"
+						variant="secondary"
+						size="sm"
+						className="gap-1.5"
+						disabled={reinviting}
+						aria-label={t("teams.reinviteFor", { name })}
+						onClick={onReinvite}
+						data-member-reinvite=""
+					>
+						<UserPlus className="size-icon-sm" aria-hidden="true" />
+						{t("teams.reinvite")}
+					</Button>
+				) : null}
 				{manage ? (
 					<SettingsOptionMenu
 						value={member.role}
@@ -750,7 +815,7 @@ function MemberRow({ member, manage, lastOwner, onRole, onRemove }: {
 					<DropdownMenu modal={false}>
 						<DropdownMenuTrigger asChild>
 							<Button type="button" variant="quiet" size="icon-sm" aria-label={t("teams.memberActions", { name })} data-member-actions="">
-								<MoreHorizontal className="size-4" aria-hidden="true" />
+								<MoreHorizontal className="size-icon-md" aria-hidden="true" />
 							</Button>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="end" className="w-44">

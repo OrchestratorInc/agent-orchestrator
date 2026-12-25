@@ -45,7 +45,7 @@ func TestTerminalLoginExclusionSurvivesDaemonRestart(t *testing.T) {
 	}
 	// Reopen the actual database and rebuild both services, keeping only the
 	// runtime and app-run identity as Electron does across a daemon restart.
-	reopened, err := sqlite.Open(dataDir)
+	reopened, err := sqlite.OpenPreMigrated(dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,6 +111,11 @@ func TestTerminalLoginExclusionSurvivesDaemonRestart(t *testing.T) {
 
 func TestManagedAccountLoginDoesNotExcludeMainAuthentication(t *testing.T) {
 	for _, provider := range domain.AgentAccountProviders {
+		if provider == domain.AgentAccountProviderOpencode {
+			// OpenCode's account is the computer's own login and refuses every
+			// isolated sign-in, so it has no managed login to place here.
+			continue
+		}
 		for _, flow := range []string{"add", "sign-in-again"} {
 			for _, action := range []string{"inline", "terminal", "logout"} {
 				t.Run(string(provider)+"/"+flow+"/"+action, func(t *testing.T) {
@@ -132,9 +137,9 @@ func TestManagedAccountLoginDoesNotExcludeMainAuthentication(t *testing.T) {
 						if err := store.CreateAgentAccount(ctx, account); err != nil {
 							t.Fatal(err)
 						}
-						managed, err = accounts.StartSignInAgain(ctx, account.ID)
+						managed, err = accounts.StartSignInAgain(ctx, account.ID, agentaccounts.LoginRequest{})
 					} else {
-						managed, err = accounts.StartLogin(ctx, provider)
+						managed, err = accounts.StartLogin(ctx, provider, agentaccounts.LoginRequest{})
 					}
 					if err != nil {
 						t.Fatal(err)
@@ -179,6 +184,9 @@ func (isolatedAccountProvider) Limits(context.Context, string) (domain.AgentAcco
 	return domain.AgentAccountLimits{}, nil
 }
 func (p isolatedAccountProvider) LoginArgv(context.Context) ([]string, error) {
+	if p.provider == domain.AgentAccountProviderOpencode {
+		return nil, ports.ErrAgentAccountProviderMismatch
+	}
 	if p.provider == domain.AgentAccountProviderClaude {
 		return []string{"claude", "auth", "login"}, nil
 	}

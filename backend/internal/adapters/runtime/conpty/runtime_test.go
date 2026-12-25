@@ -3,6 +3,7 @@ package conpty
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -234,10 +235,20 @@ func TestRuntimeRejectsStyledOutputFromARecoveredLegacyHost(t *testing.T) {
 			return
 		}
 		defer func() { _ = conn.Close() }()
+		// A legacy host ignores MsgControlReq; record the request after it.
 		header := make([]byte, 5)
-		if _, readErr := io.ReadFull(conn, header); readErr != nil {
-			serverDone <- readErr
-			return
+		for {
+			if _, readErr := io.ReadFull(conn, header); readErr != nil {
+				serverDone <- readErr
+				return
+			}
+			if _, readErr := io.CopyN(io.Discard, conn, int64(binary.BigEndian.Uint32(header[1:]))); readErr != nil {
+				serverDone <- readErr
+				return
+			}
+			if header[0] != MsgControlReq {
+				break
+			}
 		}
 		requestType <- header[0]
 		payload := []byte(fmt.Sprintf(`{"alive":true,"pid":%d}`, livePID()))
@@ -472,13 +483,69 @@ func TestCreate_DuplicateErrors(t *testing.T) {
 	hosts["sess-dup"].cleanup(t)
 }
 
+func TestCreateReplacesHostThatDied(t *testing.T) {
+	for _, tt := range []struct {
+		name            string
+		daemonRestarted bool
+	}{
+		{name: "while the daemon runs"},
+		{name: "before the daemon restarted and its pid was reused", daemonRestarted: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateRegistry(t)
+			hosts := map[string]*inProcHost{}
+			opts := Options{Spawner: fakeSpawnerFor(t, hosts, livePID()), HandlePrefix: "ptyhost-v1:"}
+			cfg := ports.RuntimeConfig{SessionID: "sess-1", WorkspacePath: "/tmp/w", Argv: []string{"sh"}}
+			rt := New(opts)
+			if _, err := rt.Create(context.Background(), cfg); err != nil {
+				t.Fatal(err)
+			}
+			hosts["sess-1"].cleanup(t)
+			if tt.daemonRestarted {
+				rt = New(opts)
+			}
+
+			handle, err := rt.Create(context.Background(), cfg)
+			if err != nil {
+				t.Fatalf("Create after the host died: %v", err)
+			}
+			defer hosts["sess-1"].cleanup(t)
+			for _, id := range []string{handle.ID, "sess-1"} {
+				if alive, err := rt.IsAlive(context.Background(), ports.RuntimeHandle{ID: id}); err != nil || !alive {
+					t.Fatalf("IsAlive(%q) = %v, %v, want the new host", id, alive, err)
+				}
+			}
+		})
+	}
+}
+
+func TestCreateWorksAfterACancelledStart(t *testing.T) {
+	isolateRegistry(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	hosts := map[string]*inProcHost{}
+	cfg := ports.RuntimeConfig{SessionID: "sess-1", WorkspacePath: "/tmp/w", Argv: []string{"sh"}}
+	cancelled := New(Options{Spawner: func(ctx context.Context, _, _ string, _ []string, _ map[string]string, _ HostOptions) (string, int, error) {
+		cancel()
+		return "", 0, ctx.Err()
+	}})
+	if _, err := cancelled.Create(ctx, cfg); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled Create = %v", err)
+	}
+
+	restarted := New(Options{Spawner: fakeSpawnerFor(t, hosts, livePID())})
+	if _, err := restarted.Create(context.Background(), cfg); err != nil {
+		t.Fatalf("Create after a cancelled start: %v", err)
+	}
+	hosts["sess-1"].cleanup(t)
+}
+
 // TestCreate_InvalidIDErrors verifies Create rejects invalid session ids.
 func TestCreate_InvalidIDErrors(t *testing.T) {
 	isolateRegistry(t)
 	rt := New(Options{Spawner: fakeSpawnerFor(t, nil, livePID())})
 	ctx := context.Background()
 
-	for _, bad := range []string{"", "has space", "has/slash", "has.dot"} {
+	for _, bad := range []string{"", "has space", "has/slash", ".leading", "trailing.", "has..gap"} {
 		_, err := rt.Create(ctx, ports.RuntimeConfig{
 			SessionID:     domain.SessionID(bad),
 			WorkspacePath: "/tmp/w",
@@ -486,6 +553,35 @@ func TestCreate_InvalidIDErrors(t *testing.T) {
 		})
 		if err == nil {
 			t.Fatalf("Create(%q): expected error for invalid id, got nil", bad)
+		}
+	}
+}
+
+func TestDottedSessionAndReviewerHandlesRestoreWithoutCollision(t *testing.T) {
+	isolateRegistry(t)
+	hosts := map[string]*inProcHost{}
+	rt := New(Options{Spawner: fakeSpawnerFor(t, hosts, livePID())})
+	ctx := context.Background()
+	ids := []string{"memron.ai-2", "memron-ai-2", "review-memron.ai-2"}
+	for _, id := range ids {
+		handle, err := rt.Create(ctx, ports.RuntimeConfig{
+			SessionID: domain.SessionID(id), WorkspacePath: t.TempDir(), Argv: []string{"agent"},
+		})
+		if err != nil {
+			t.Fatalf("Create(%q): %v", id, err)
+		}
+		if handle.ID != id {
+			t.Fatalf("Create(%q) handle = %q", id, handle.ID)
+		}
+		t.Cleanup(func() { hosts[id].cleanup(t) })
+	}
+	// A new adapter has no in-memory sessions and must resolve each exact handle
+	// through the durable registry, including the reviewer pane.
+	restored := New(Options{})
+	for _, id := range ids {
+		alive, err := restored.IsAlive(ctx, ports.RuntimeHandle{ID: id})
+		if err != nil || !alive {
+			t.Fatalf("restored IsAlive(%q) = %v, %v", id, alive, err)
 		}
 	}
 }

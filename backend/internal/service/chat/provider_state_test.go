@@ -899,6 +899,43 @@ func TestMCPServerReportsMergeByName(t *testing.T) {
 	}
 }
 
+func TestMCPServerOriginsPreservedAndFilledOnSnapshot(t *testing.T) {
+	h := newHarness(t)
+	h.svc.SetMCPServerOrigins(func(_ context.Context, _ domain.SessionID, _ domain.AgentHarness, _, _ string) map[string]string {
+		return map[string]string{
+			"arena":  "https://mcp.are.na",
+			"workos": "https://mcp.workos.com",
+		}
+	})
+
+	h.conv.emit(
+		ports.ChatEvent{Kind: ports.ChatEventMCPServers, MCPServers: []ports.ChatMCPServer{
+			{Name: "arena", Status: "starting", Origin: "https://mcp.are.na"},
+			{Name: "workos", Status: "ready"},
+		}},
+		ports.ChatEvent{Kind: ports.ChatEventMCPServers, MCPServers: []ports.ChatMCPServer{
+			{Name: "arena", Status: "ready"},
+		}},
+	)
+
+	stored := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Conversation.MCPServers) == 2 && s.Conversation.MCPServers[0].Status == "ready"
+	})
+	if stored.Conversation.MCPServers[0].Origin != "https://mcp.are.na" {
+		t.Fatalf("stored origin = %q, want preserved origin", stored.Conversation.MCPServers[0].Origin)
+	}
+
+	snap, err := h.svc.Snapshot(context.Background(), testSession)
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if len(snap.Conversation.MCPServers) != 2 ||
+		snap.Conversation.MCPServers[0].Origin != "https://mcp.are.na" ||
+		snap.Conversation.MCPServers[1].Origin != "https://mcp.workos.com" {
+		t.Fatalf("snapshot MCPServers = %+v", snap.Conversation.MCPServers)
+	}
+}
+
 // A driver whose provider cannot reload gets a permanent answer, so a client stops
 // offering the control rather than retrying something that will never work.
 func TestReloadMCPServersUnsupportedIsPermanent(t *testing.T) {
@@ -1190,4 +1227,49 @@ func TestATurnAfterARefusedLoginReadsTheAccountAgain(t *testing.T) {
 	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "second"})
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Turns) == 2 })
 	countsAfter(1, 1)
+}
+
+// An agent's own cycle after a turn (Antigravity or Claude Code answering a
+// background command that finished) is turn-less. The ACP driver gives each
+// cycle its own items and settles them when it ends, so the rows stop
+// streaming and a later cycle is a message of its own, not more text on an
+// earlier one.
+func TestProviderCycleItemsSettleAsTheirOwnRows(t *testing.T) {
+	h := newHarness(t)
+	cycle := func(id, text string) {
+		h.conv.emit(
+			ports.ChatEvent{Kind: ports.ChatEventProviderState, ThreadState: &ports.ChatThreadState{Status: domain.ThreadStatusActive}},
+			ports.ChatEvent{Kind: ports.ChatEventActivityStarted, ProviderItemID: "thought-" + id,
+				ActivityKind: domain.ActivityKindReasoning, ActivityStatus: domain.ActivityStatusRunning, Summary: "Reasoning"},
+			ports.ChatEvent{Kind: ports.ChatEventReasoningDelta, ProviderItemID: "thought-" + id, Delta: "thinking"},
+			ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderItemID: "assistant-" + id, Delta: text},
+			ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderItemID: "assistant-" + id, Text: text},
+			ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderItemID: "thought-" + id,
+				ActivityKind: domain.ActivityKindReasoning, ActivityStatus: domain.ActivityStatusCompleted,
+				Summary: "Reasoning", Text: "thinking"},
+			ports.ChatEvent{Kind: ports.ChatEventProviderState, ThreadState: &ports.ChatThreadState{Status: domain.ThreadStatusIdle}},
+		)
+	}
+	cycle("cycle-1", "All checks passed.")
+	awaitActivityEvent(t, h.activity, "chat.provider.idle", domain.ActivityIdle)
+	cycle("cycle-2", "Second note.")
+
+	// Each event commits on its own, and the reasoning completes after the
+	// message, so wait for both.
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Messages) == 2 && !s.Messages[1].Streaming &&
+			activityByItem(s, "thought-cycle-1").Status == domain.ActivityStatusCompleted &&
+			activityByItem(s, "thought-cycle-2").Status == domain.ActivityStatusCompleted
+	})
+	for i, want := range []string{"All checks passed.", "Second note."} {
+		message := snapshot.Messages[i]
+		if message.Text != want || message.Streaming || message.TurnID != "" {
+			t.Fatalf("cycle message %d = %+v, want settled turn-less %q", i, message, want)
+		}
+	}
+	for _, id := range []string{"thought-cycle-1", "thought-cycle-2"} {
+		if activity := activityByItem(snapshot, id); activity.Status != domain.ActivityStatusCompleted || activity.TurnID != "" {
+			t.Fatalf("cycle reasoning %s = %+v, want completed and turn-less", id, activity)
+		}
+	}
 }

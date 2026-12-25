@@ -2,12 +2,13 @@ package shellterm
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -19,6 +20,7 @@ type cueShellReadiness struct {
 	argv    []string
 	env     map[string]string
 	file    string
+	autorun bool
 	cleanup func()
 }
 
@@ -26,11 +28,19 @@ func shellSingleQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
+var powershellQuoteEscaper = strings.NewReplacer("'", "''", "‘", "‘‘", "’", "’’", "‚", "‚‚", "‛", "‛‛")
+
 func powershellSingleQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+	return "'" + powershellQuoteEscaper.Replace(value) + "'"
 }
 
 func prepareCueShellReadiness(dataDir string, argv []string, env map[string]string) (cueShellReadiness, error) {
+	return prepareCueShell(dataDir, argv, env, "")
+}
+
+// prepareCueShell also runs commandFile from the first-prompt hook in fish,
+// bash and zsh, so the command starts with nothing typed at the prompt.
+func prepareCueShell(dataDir string, argv []string, env map[string]string, commandFile string) (cueShellReadiness, error) {
 	getenv := func(key string) string {
 		if value, ok := env[key]; ok {
 			return value
@@ -57,11 +67,11 @@ func prepareCueShellReadiness(dataDir string, argv []string, env map[string]stri
 	}
 	dir := filepath.Join(dataDir, "cue-readiness")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return result, fmt.Errorf("prepare cue shell readiness: %w", err)
+		return result, errors.Errorf("prepare cue shell readiness: %w", err)
 	}
 	f, err := os.CreateTemp(dir, "ready-*")
 	if err != nil {
-		return result, fmt.Errorf("prepare cue shell readiness: %w", err)
+		return result, errors.Errorf("prepare cue shell readiness: %w", err)
 	}
 	result.file = f.Name()
 	result.env["AO_CUE_READY_FILE"] = result.file
@@ -73,11 +83,22 @@ func prepareCueShellReadiness(dataDir string, argv []string, env map[string]stri
 		// a one-shot prompt event without replacing their prompt or startup files.
 		script := "function _ao_cue_ready --on-event fish_prompt; " +
 			"printf ready > \"$AO_CUE_READY_FILE\"; functions --erase _ao_cue_ready; end"
+		if commandFile != "" {
+			// A job started from a fish event cannot take the terminal, so run it from the init command itself.
+			script = "set -g fish_greeting; printf ready > \"$AO_CUE_READY_FILE\"; " +
+				"test -f " + fishSingleQuote(commandFile) + "; and source " + fishSingleQuote(commandFile)
+			result.autorun = true
+		}
 		result.argv = append(result.argv, "--init-command", script)
 	case "bash", "bash.exe":
 		// Bash runs PROMPT_COMMAND immediately before rendering the first prompt.
 		// A profile that replaces it will cause a safe timeout.
-		hook := "if [ -z \"$AO_CUE_READY_SENT\" ]; then printf ready > " + shellSingleQuote(result.file) + "; AO_CUE_READY_SENT=1; fi"
+		run := ""
+		if commandFile != "" && runtime.GOOS != "windows" {
+			run = " if [ -f " + shellSingleQuote(commandFile) + " ]; then . " + shellSingleQuote(commandFile) + "; fi;"
+			result.autorun = true
+		}
+		hook := "if [ -z \"$AO_CUE_READY_SENT\" ]; then printf ready > " + shellSingleQuote(result.file) + "; AO_CUE_READY_SENT=1;" + run + " fi"
 		if previous := getenv("PROMPT_COMMAND"); previous != "" {
 			hook = previous + "; " + hook
 		}
@@ -108,19 +129,31 @@ func prepareCueShellReadiness(dataDir string, argv []string, env map[string]stri
 		if original == "" {
 			original = getenv("HOME")
 		}
+		// ZDOTDIR may hold AO's login-shell wrappers, which run the user's own
+		// files and keep AO's ao first. The shell still ends on the user's own:
+		// the one the wrappers saw last, since a ~/.zshenv may set it.
+		handBack := "ZDOTDIR=\"$AO_USER_ZDOTDIR\"\n"
+		if _, wrapped := env["AO_USER_ZDOTDIR"]; !wrapped {
+			if user := getenv("ZDOTDIR"); user == "" {
+				handBack = "unset ZDOTDIR\n"
+			} else {
+				handBack = "export ZDOTDIR=" + shellSingleQuote(user) + "\n"
+			}
+		}
 		for _, file := range []string{".zshenv", ".zshrc"} {
 			content := "if [[ -f " + shellSingleQuote(filepath.Join(original, file)) + " ]]; then source " + shellSingleQuote(filepath.Join(original, file)) + "; fi\n"
 			if file == ".zshenv" {
 				content += "export ZDOTDIR=" + shellSingleQuote(wrapper) + "\n"
 			}
 			if file == ".zshrc" {
-				content += "function _ao_cue_ready { print -rn -- ready > " + shellSingleQuote(result.file) + "; precmd_functions=(${precmd_functions:#_ao_cue_ready}); }\n"
-				content += "precmd_functions+=(_ao_cue_ready)\n"
-				if getenv("ZDOTDIR") == "" {
-					content += "unset ZDOTDIR\n"
-				} else {
-					content += "export ZDOTDIR=" + shellSingleQuote(getenv("ZDOTDIR")) + "\n"
+				run := ""
+				if commandFile != "" {
+					run = " [[ -f " + shellSingleQuote(commandFile) + " ]] && . " + shellSingleQuote(commandFile) + ";"
+					result.autorun = true
 				}
+				content += "function _ao_cue_ready { print -rn -- ready > " + shellSingleQuote(result.file) + "; precmd_functions=(${precmd_functions:#_ao_cue_ready});" + run + " }\n"
+				content += "precmd_functions+=(_ao_cue_ready)\n"
+				content += handBack
 			}
 			if err := os.WriteFile(filepath.Join(wrapper, file), []byte(content), 0o600); err != nil {
 				_ = os.RemoveAll(wrapper)

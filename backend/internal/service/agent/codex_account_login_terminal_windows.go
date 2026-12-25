@@ -4,8 +4,9 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )

@@ -7,7 +7,8 @@ export const SETTINGS_FOCUS_HIGHLIGHT_MS = 2_000;
 const FOCUS_CLASS = "settings-focus-target";
 
 function normalize(text: string | null | undefined): string {
-	return (text ?? "").replace(/\s+/g, " ").trim().toLocaleLowerCase();
+	// Hyphens count as spaces, so a link's `#keep-awake` or `#built-in` names its label.
+	return (text ?? "").replace(/[\s-]+/g, " ").trim().toLocaleLowerCase();
 }
 
 /**

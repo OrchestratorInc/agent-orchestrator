@@ -1,9 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import {
 	checkAndDownload,
+	CHECK_STALE_MS,
 	describeUpdateRow,
-	MIN_BACKGROUND_MS,
-	onForeground,
+	importantNumber,
+	latestTime,
+	manifestConfig,
+	mayRestartQuietly,
+	QUIET_RESTART_AWAY_MS,
+	shouldCheck,
+	shouldOfferUpdate,
 	type UpdatesApi,
 } from "./updates";
 
@@ -16,18 +22,59 @@ function api(over: Partial<UpdatesApi> = {}): UpdatesApi {
 	};
 }
 
-describe("onForeground", () => {
-	const away = 1_000_000;
+describe("shouldCheck", () => {
+	const t0 = 1_000_000_000;
 
-	it("does nothing until the app has been away long enough", () => {
-		expect(onForeground(false, null, away)).toBe("none");
-		expect(onForeground(true, null, away)).toBe("none");
-		expect(onForeground(true, away, away + MIN_BACKGROUND_MS - 1)).toBe("none");
+	it("checks again once the last check is stale", () => {
+		expect(shouldCheck(t0, t0 + CHECK_STALE_MS - 1)).toBe(false);
+		expect(shouldCheck(t0, t0 + CHECK_STALE_MS)).toBe(true);
 	});
 
-	it("applies a pending update after a long absence, otherwise checks", () => {
-		expect(onForeground(true, away, away + MIN_BACKGROUND_MS)).toBe("reload");
-		expect(onForeground(false, away, away + MIN_BACKGROUND_MS)).toBe("check");
+	it("checks when nothing has checked yet this run", () => {
+		expect(shouldCheck(null, t0)).toBe(true);
+	});
+});
+
+describe("mayRestartQuietly", () => {
+	const back = { pending: true, awayMs: QUIET_RESTART_AWAY_MS, pathname: "/" };
+
+	it("restarts on the board's tabs after a while away", () => {
+		expect(mayRestartQuietly(back)).toBe(true);
+		expect(mayRestartQuietly({ ...back, pathname: "/projects" })).toBe(true);
+	});
+
+	it("never restarts without a downloaded update, or after a short or unknown absence", () => {
+		expect(mayRestartQuietly({ ...back, pending: false })).toBe(false);
+		expect(mayRestartQuietly({ ...back, awayMs: QUIET_RESTART_AWAY_MS - 1 })).toBe(false);
+		expect(mayRestartQuietly({ ...back, awayMs: null })).toBe(false);
+	});
+
+	it.each(["/session/abc", "/spawn", "/settings", "/prs", "/notifications", "/project/p1", "/onboarding", "/pair", "/share"])(
+		"never restarts on %s",
+		(pathname) => expect(mayRestartQuietly({ ...back, pathname })).toBe(false),
+	);
+});
+
+describe("importantNumber", () => {
+	it("reads the number out of an update's manifest", () => {
+		expect(importantNumber(manifestConfig({ id: "u1", extra: { expoClient: { extra: { importantUpdate: 7 } } } }))).toBe(7);
+	});
+
+	it("is 0 for updates published before the number existed, and for rollbacks", () => {
+		expect(importantNumber(manifestConfig({ id: "u1", extra: { expoClient: { extra: {} } } }))).toBe(0);
+		expect(importantNumber(manifestConfig({ id: "u1", assets: [] }))).toBe(0);
+		expect(importantNumber(manifestConfig(undefined))).toBe(0);
+		expect(importantNumber({ extra: { importantUpdate: "7" } })).toBe(0);
+		expect(importantNumber(null)).toBe(0);
+	});
+});
+
+describe("latestTime", () => {
+	it("picks the later known time", () => {
+		expect(latestTime(1, 2)).toBe(2);
+		expect(latestTime(3, null)).toBe(3);
+		expect(latestTime(undefined, 4)).toBe(4);
+		expect(latestTime(null, undefined)).toBeNull();
 	});
 });
 
@@ -130,5 +177,40 @@ describe("describeUpdateRow", () => {
 			action: "check",
 		});
 		expect(describeUpdateRow(idle)).toEqual({ value: "Check now", tone: "default", busy: false, action: "check" });
+	});
+});
+
+describe("shouldOfferUpdate", () => {
+	const base = { pending: true, downloaded: 1, running: 1, lastOffered: 0, pathname: "/" };
+
+	it("stays quiet for an ordinary update", () => {
+		expect(shouldOfferUpdate(base)).toBe(false);
+		expect(shouldOfferUpdate({ ...base, downloaded: 0, running: 0 })).toBe(false);
+	});
+
+	it("offers an important update once it has downloaded", () => {
+		expect(shouldOfferUpdate({ ...base, downloaded: 2 })).toBe(true);
+		expect(shouldOfferUpdate({ ...base, downloaded: 2, pending: false })).toBe(false);
+	});
+
+	it("offers an ordinary update to a phone that never ran the important one before it", () => {
+		// The important update raised 1 to 2; the ordinary one after it carries 2.
+		expect(shouldOfferUpdate({ ...base, downloaded: 2, running: 1 })).toBe(true);
+		expect(shouldOfferUpdate({ ...base, downloaded: 2, running: 2 })).toBe(false);
+	});
+
+	it("offers each important update once", () => {
+		expect(shouldOfferUpdate({ ...base, downloaded: 2, lastOffered: 2 })).toBe(false);
+		expect(shouldOfferUpdate({ ...base, downloaded: 3, lastOffered: 2 })).toBe(true);
+	});
+
+	it("stays quiet when going back to an older update", () => {
+		expect(shouldOfferUpdate({ ...base, downloaded: 1, running: 2 })).toBe(false);
+	});
+
+	it("waits while the user is onboarding or pairing", () => {
+		expect(shouldOfferUpdate({ ...base, downloaded: 2, pathname: "/onboarding" })).toBe(false);
+		expect(shouldOfferUpdate({ ...base, downloaded: 2, pathname: "/pair" })).toBe(false);
+		expect(shouldOfferUpdate({ ...base, downloaded: 2, pathname: "/session/abc" })).toBe(true);
 	});
 });

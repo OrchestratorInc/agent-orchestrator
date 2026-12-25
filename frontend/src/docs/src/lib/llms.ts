@@ -1,5 +1,6 @@
 import { DEFAULT_LOCALE } from "@/i18n/locales";
 import { COMPANY } from "./constants";
+import { expandComponents } from "./markdown-components";
 import { source } from "./source";
 import { articlePath } from "./translations";
 
@@ -8,7 +9,29 @@ type Node = ReturnType<typeof source.getPageTree>["children"][number];
 
 /** A short summary of the product, at the top of llms.txt. */
 export const PRODUCT_SUMMARY =
-  "Orchestrator, also known as Agent Orchestrator or AO, is a desktop app for supervising AI coding agents. It gives each worker an isolated workspace, keeps its conversation or terminal available, and connects Git work to pull requests, CI, reviews, and merge conflicts.";
+  "Orchestrator, also known as Agent Orchestrator or AO, runs and supervises AI coding agents in parallel, from a desktop app or the `ao` CLI. It gives each worker an isolated Git worktree, keeps its conversation or terminal available, and connects the work to pull requests, CI, reviews, and merge conflicts.";
+
+/** The guide `ao skills install` writes, published by scripts/skill-files.mjs. */
+export const SKILL_PATH = "/skills/using-ao/SKILL.md";
+
+/** The generated page listing every ao command and flag. */
+export const COMMANDS_SLUGS = ["cli", "commands"];
+
+/** The commands an agent needs before it reads anything else. */
+const AGENT_QUICKSTART = [
+  "```bash",
+  "curl -fsSL https://orchestrator.inc/cli/install.sh | sh      # macOS/Linux: installs ao under ~/.ao/host, writes ~/.local/bin/ao",
+  'export PATH="$HOME/.local/bin:$PATH"                         # when ~/.local/bin is not on PATH yet; the installer only prints this line',
+  "ao setup --path /absolute/path/to/repo --json                # daemon, agent, GitHub, project; keep project.id; exit 10 = a person must run next_actions",
+  'ao task start "<brief>" --project <project-id> --wait --json # hand the task to the project orchestrator; keep taskId',
+  "ao task wait <task-id> --until done --json                   # Chat orchestrator: wait for the result; reply holds the final answer (Terminal UI: poll ao task status)",
+  "```",
+  "",
+  "Exit codes shared by the commands: 0 done, 1 failed, 2 usage error, 3 a person must act, 4 still going when the wait ended (do not start it again), 5 refused by the token limit or an invalid token, 10 (ao setup) a person must act first, 65 a newer Orchestrator already migrated the database, 75 another Orchestrator process holds the data directory. With --json (refused by ao mcp, ao update, ao triage, ao completion and ao help, and by ao task, ao service and ao artifact without a subcommand), a failure prints {\"error\": {...}} on stderr; follow its hint before retrying. A worker's PR is in `ao session get <id> --json` under session.prs[].url. `ao <command> --help` is authoritative for the installed version.",
+];
+
+/** The page coding agents follow to install and drive Orchestrator; linked near the top of llms.txt. */
+export const AGENT_SETUP_SLUG = "agent-setup";
 
 /** The Markdown copy of an English article, e.g. `/quickstart.md`. The home page is `/index.md`. */
 export function markdownPath(slugs: string[]): string {
@@ -24,7 +47,7 @@ export function sourceUrl(page: Page): string {
 export async function pageMarkdown(page: Page): Promise<string> {
   const header = [`# ${page.data.title}`, "", `URL: ${COMPANY.DOCS_URL}${articlePath(page.slugs)}`];
   if (page.data.description) header.push("", `> ${page.data.description}`);
-  const body = (await page.data.getText("processed")).trim();
+  const body = expandComponents((await page.data.getText("processed")).trim());
   return `${header.join("\n")}\n\n${body}\n`;
 }
 
@@ -72,6 +95,14 @@ export function llmsIndex(): string {
   const out = ["# Orchestrator.inc Docs", "", `> ${PRODUCT_SUMMARY}`, ""];
   out.push(
     `Each link below is the Markdown version of a page. ${link("llms-full.txt", `${COMPANY.DOCS_URL}/llms-full.txt`)} has every page in one file.`,
+    "",
+    "## For coding agents",
+    "",
+    `- ${link("Use Orchestrator from your coding agent", `${COMPANY.DOCS_URL}${markdownPath([AGENT_SETUP_SLUG])}`)}: install, set up, hand off a task, read results.`,
+    `- ${link("using-ao skill", `${COMPANY.DOCS_URL}${SKILL_PATH}`)}: the agent guide to every ao command, the same text \`ao skills install\` writes. Its links lead to one page per command.`,
+    `- ${link("Command reference", `${COMPANY.DOCS_URL}${markdownPath(COMMANDS_SLUGS)}`)}: every ao command and flag, generated from the CLI.`,
+    "",
+    ...AGENT_QUICKSTART,
   );
   for (const section of sections()) {
     if (!section.pages.length) continue;

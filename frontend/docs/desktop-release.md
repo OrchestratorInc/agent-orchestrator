@@ -34,9 +34,10 @@ is never bypassed by publishing directly from this repository.
 ## Public unsigned build boundary
 
 `.github/workflows/build-artifacts.yml` remains intentionally dispatchable. It
-accepts an explicit public ref/SHA and version, builds the four supported
-desktop targets, and uploads unsigned workflow artifacts plus their SHA-256
-digests. It has read-only repository permissions, does not use release signing
+accepts an explicit public ref/SHA and version, builds the five supported
+desktop targets plus the headless Linux arm64 host package
+(`ao-host-linux-arm64.tar.gz`, from `linux-arm64-host.yml`), and uploads
+unsigned workflow artifacts plus their SHA-256 digests. It has read-only repository permissions, does not use release signing
 secrets, and does not create, edit, or publish GitHub Releases.
 
 The private conductor pins the immutable source SHA before dispatch and treats
@@ -47,6 +48,16 @@ Windows installers follow the same boundary (#4502): the NSIS maker
 (`frontend/makers/maker-nsis.ts`) activates electron-builder code signing only
 when signing credentials are present in the environment, so the public build
 stays unsigned while the conductor signs with its own credentials downstream.
+
+### Windows ARM64
+
+Windows ARM64 builds are native ARM64 for Electron, the Go daemon and the
+Node-based tooling. `agent-browser` has no native Windows ARM64 binary (0.45.0
+ships only `win32-x64`), so the ARM64 installer bundles the same verified x64
+executable and Windows 11 ARM64 runs it under x64 emulation. The prepare script
+logs this explicitly, and it is **not** native ARM64 support: browser
+automation on ARM64 must be verified on real hardware before it is treated as
+supported.
 
 ## Channels
 
@@ -111,7 +122,7 @@ long quoted strings, and the home directory is shown as `~`. Prompts and termina
 output are never written. Nothing is uploaded.
 
 On Linux, `AO_DAEMON_SCOPE=systemd` (experimental) starts the daemon in its own
-transient user scope in `app-ao.slice`, so the daemon, tmux and agents leave the
+transient user scope in `app-ao.slice`, so the daemon and agents leave the
 desktop app's scope. `AO_DAEMON_MEMORY_HIGH` / `AO_DAEMON_MEMORY_MAX` (systemd
 values such as `12G` or `80%`) limit that scope. Without a reachable systemd user
 manager (Flatpak, containers, non-systemd distros) it raises the daemon's

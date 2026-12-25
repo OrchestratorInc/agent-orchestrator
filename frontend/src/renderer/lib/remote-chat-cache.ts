@@ -1,4 +1,5 @@
 import type { InfiniteData, QueryClient, QueryKey } from "@tanstack/react-query";
+import { useSyncExternalStore } from "react";
 import type { ConversationSnapshot } from "../types/conversation";
 
 // What a remote host showed last: its project and session lists and the live page
@@ -14,6 +15,63 @@ const WRITE_DELAY_MS = 1_000;
 
 type Entry = { key: string; hostId: string; queryKey: QueryKey; savedAt: number; data: unknown };
 
+// When each host last answered a read of its project or session list. Local writes to those lists (an optimistic
+// change or its rollback) also move a query's dataUpdatedAt, so it cannot say when the host answered.
+const ANSWERED_KEY = "ao.remoteHostAnsweredAt";
+const answeredAt = readAnsweredAt();
+const answerListeners = new Set<() => void>();
+let answeredWrite: ReturnType<typeof setTimeout> | undefined;
+
+function answerStorage(): Storage | undefined {
+	try {
+		return typeof localStorage === "undefined" ? undefined : localStorage;
+	} catch {
+		return undefined;
+	}
+}
+
+function readAnsweredAt(): Map<string, number> {
+	try {
+		const saved: unknown = JSON.parse(answerStorage()?.getItem(ANSWERED_KEY) ?? "{}");
+		return new Map(Object.entries(saved as Record<string, unknown>).filter((entry): entry is [string, number] => typeof entry[1] === "number"));
+	} catch {
+		return new Map();
+	}
+}
+
+function answersChanged(): void {
+	for (const listener of answerListeners) listener();
+	const storage = answerStorage();
+	if (!storage || answeredWrite) return;
+	answeredWrite = setTimeout(() => {
+		answeredWrite = undefined;
+		try {
+			storage.setItem(ANSWERED_KEY, JSON.stringify(Object.fromEntries(answeredAt)));
+		} catch {
+			// A time that cannot be saved shows again after the host's next answer.
+		}
+	}, WRITE_DELAY_MS);
+}
+
+export function noteRemoteHostAnswered(hostId: string, at = Date.now()): void {
+	if ((answeredAt.get(hostId) ?? 0) >= at) return;
+	answeredAt.set(hostId, at);
+	answersChanged();
+}
+
+function forgetRemoteHostAnswer(hostId: string): void {
+	if (answeredAt.delete(hostId)) answersChanged();
+}
+
+function subscribeAnswers(listener: () => void): () => void {
+	answerListeners.add(listener);
+	return () => answerListeners.delete(listener);
+}
+
+export function useRemoteHostAnsweredAt(hostId: string): number | undefined {
+	return useSyncExternalStore(subscribeAnswers, () => answeredAt.get(hostId));
+}
+
 let database: Promise<IDBDatabase> | undefined;
 
 function openDatabase(): Promise<IDBDatabase> {
@@ -26,7 +84,7 @@ function openDatabase(): Promise<IDBDatabase> {
 	return database;
 }
 
-function done<T>(request: IDBRequest<T>): Promise<T> {
+export function done<T>(request: IDBRequest<T>): Promise<T> {
 	return new Promise((resolve, reject) => {
 		request.onsuccess = () => resolve(request.result);
 		request.onerror = () => reject(request.error);
@@ -54,6 +112,7 @@ let loaded = false;
  */
 export async function syncRemoteCache(queryClient: QueryClient, hostIds: string[]): Promise<void> {
 	const hosts = new Set(hostIds);
+	for (const hostId of [...answeredAt.keys()]) if (!hosts.has(hostId)) forgetRemoteHostAnswer(hostId);
 	for (const query of queryClient.getQueryCache().findAll()) {
 		const host = cachedHost(query.queryKey);
 		if (host && !hosts.has(host)) queryClient.removeQueries({ queryKey: query.queryKey, exact: true });
@@ -87,6 +146,7 @@ export async function syncRemoteCache(queryClient: QueryClient, hostIds: string[
 
 /** Drops everything kept for a host, for one that refused this device's password. */
 export async function forgetRemoteHost(queryClient: QueryClient, hostId: string): Promise<void> {
+	forgetRemoteHostAnswer(hostId);
 	queryClient.removeQueries({ queryKey: ["remote-conversation", hostId] });
 	queryClient.removeQueries({ queryKey: ["remote-workspaces", hostId] });
 	if (typeof indexedDB === "undefined") return;

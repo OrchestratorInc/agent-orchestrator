@@ -15,7 +15,8 @@ vi.mock("../lib/cloud-session", () => ({ useCloudSession: () => ({ status: accou
 vi.mock("./useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: "" } }) }));
 
 import { baseUrlForHost, connectedHosts } from "../lib/host-clients";
-import { requestRemoteHostCheck, requestRemoteHostsRefresh, retryDelayMs, useRemoteHosts } from "./useRemoteHosts";
+import { keepUnchangedHosts, requestRemoteHostCheck, requestRemoteHostsRefresh, retryDelayMs, useRemoteHosts, type RemoteHost } from "./useRemoteHosts";
+import { savedRemoteHosts } from "../lib/saved-remote-hosts";
 
 beforeEach(() => {
 	account.status = "authenticated";
@@ -68,6 +69,12 @@ it("connects both saved boxes and exposes their stable IDs", async () => {
 		{ hostId: "box-a", label: "Box A", url: "http://box-a:3001", status: "connected" },
 		{ hostId: "box-b", label: "Box B", url: "http://box-b:3001", status: "connected" },
 	]));
+	// Search across machines reads the saved machines from here, without
+	// connecting to them a second time.
+	await waitFor(() => expect(savedRemoteHosts()).toEqual([
+		{ hostId: "box-a", label: "Box A", status: "connected" },
+		{ hostId: "box-b", label: "Box B", status: "connected" },
+	]));
 });
 
 it("disconnects the prior proxy when a connected host becomes unreachable", async () => {
@@ -91,6 +98,28 @@ it("shows password rejected when a connected host rejects its saved credential",
 	await act(async () => result.current.refresh());
 	expect(result.current.hosts[0]).toMatchObject({ status: "offline", failureReason: "unauthorized" });
 	expect(connectedHosts()).not.toContain("box-a");
+	// Search across machines names the reason too, rather than "offline".
+	await waitFor(() => expect(savedRemoteHosts()).toEqual([
+		{ hostId: "box-a", label: "Box A", status: "offline", failureReason: "unauthorized" },
+	]));
+});
+
+// The account sync re-checks every saved machine each 30 s. A machine already
+// known to be down stays shown as down, with its reason, while it is checked,
+// rather than flickering to "connecting"; a refresh someone asks for shows it.
+it("keeps an offline host offline during a quiet re-check, and shows connecting on a requested one", async () => {
+	remotes.list.mockResolvedValue([{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }]);
+	remotes.connect.mockRejectedValueOnce(new Error("host http://box-a:3001 is unauthorized"));
+	useUiStore.setState({ remoteHosts: true });
+	const { result } = renderHook(() => useRemoteHosts());
+	await waitFor(() => expect(result.current.hosts[0]).toMatchObject({ status: "offline", failureReason: "unauthorized" }));
+	remotes.connect.mockImplementation(() => new Promise(() => {}));
+	act(() => { void result.current.refresh({ quiet: true }); });
+	await waitFor(() => expect(remotes.connect).toHaveBeenCalledTimes(2));
+	expect(result.current.hosts[0]).toMatchObject({ status: "offline", failureReason: "unauthorized" });
+	act(() => { void result.current.refresh(); });
+	await waitFor(() => expect(result.current.hosts[0]?.status).toBe("connecting"));
+	expect(result.current.hosts[0]).not.toHaveProperty("failureReason");
 });
 
 it("turns a connected host offline when a remote request asks for a connection recheck", async () => {
@@ -149,10 +178,39 @@ it("keeps healthy hosts visible while rechecking a failed one", async () => {
 	expect(result.current.hosts.find((host) => host.hostId === "box-b")?.status).toBe("connected");
 	await act(async () => {
 		finishB({ hostId: "box-b", label: "Box B", url: "http://box-b:3001", base: "http://127.0.0.1:4000" });
-		failA(new Error("host http://box-a:3001 is offline"));
+		failA(new Error("host http://box-a:3001 is unauthorized"));
 		await refresh;
 	});
 	expect(result.current.hosts.map((host) => [host.hostId, host.status])).toEqual([["box-a", "offline"], ["box-b", "connected"]]);
+});
+
+it("keeps a connected host through unanswered checks, and drops it only after 20 s of them", async () => {
+	vi.useFakeTimers();
+	remotes.list.mockResolvedValue([{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }]);
+	const connect = remotes.connect.getMockImplementation()!;
+	let answering = true;
+	remotes.connect.mockImplementation((url: string, hostId: string) => answering ? connect(url, hostId) : Promise.reject(new Error(`host ${url} is offline`)));
+	useUiStore.setState({ remoteHosts: true });
+	const { result } = renderHook(() => useRemoteHosts());
+	await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+	expect(result.current.hosts[0]?.status).toBe("connected");
+	answering = false;
+	await act(async () => { requestRemoteHostCheck("box-a"); await vi.advanceTimersByTimeAsync(0); });
+	expect(result.current.hosts[0]).toMatchObject({ status: "connected", missedCheck: true });
+	answering = true;
+	await act(async () => { await vi.advanceTimersByTimeAsync(3_500); });
+	expect(remotes.connect).toHaveBeenCalledTimes(3);
+	expect(result.current.hosts[0]).not.toHaveProperty("missedCheck");
+	expect(remotes.disconnect).not.toHaveBeenCalled();
+	answering = false;
+	await act(async () => { requestRemoteHostCheck("box-a"); await vi.advanceTimersByTimeAsync(19_000); });
+	expect(result.current.hosts[0]?.status).toBe("connected");
+	expect(connectedHosts()).toContain("box-a");
+	await act(async () => { await vi.advanceTimersByTimeAsync(3_500); });
+	expect(result.current.hosts[0]).toMatchObject({ status: "offline", unreachable: true });
+	expect(result.current.hosts[0]).not.toHaveProperty("missedCheck");
+	expect(remotes.disconnect).toHaveBeenCalledWith("http://box-a:3001");
+	expect(connectedHosts()).not.toContain("box-a");
 });
 
 it("keeps B connected when A's corrupted saved address points at B", async () => {
@@ -290,10 +348,22 @@ it("rereads the saved hosts when the saved list changes", async () => {
 	await waitFor(() => expect(result.current.hosts.map(({ hostId, status }) => [hostId, status])).toEqual([["box-a", "connected"], ["box-b", "connected"]]));
 });
 
-it("backs off reconnect attempts from 1 s to 10 s", () => {
-	expect([0, 1, 2, 3, 4, 9].map((attempt) => retryDelayMs(attempt, 1))).toEqual([1_000, 2_000, 4_000, 8_000, 10_000, 10_000]);
+it("keeps the host list when a retry leaves every host as it was", () => {
+	const offline: RemoteHost = { hostId: "box-a", label: "Box A", url: "http://a", status: "offline" };
+	const connected: RemoteHost = { hostId: "box-b", label: "Box B", url: "http://b", status: "connected" };
+	const previous = [offline, connected];
+	expect(keepUnchangedHosts(previous, [{ ...offline }, { ...connected }])).toBe(previous);
+	const next = keepUnchangedHosts(previous, [{ ...offline, status: "connected" }, { ...connected }]);
+	expect(next).not.toBe(previous);
+	expect(next[0]).toEqual({ ...offline, status: "connected" });
+	expect(next[1]).toBe(connected);
+	expect(keepUnchangedHosts(previous, [{ ...offline }])).toEqual([offline]);
+});
+
+it("backs off reconnect attempts from 1 s to 30 s", () => {
+	expect([0, 1, 2, 3, 4, 9].map((attempt) => retryDelayMs(attempt, 1))).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000]);
 	expect(retryDelayMs(0, 0)).toBe(500);
-	expect(retryDelayMs(9, 0)).toBe(5_000);
+	expect(retryDelayMs(9, 0)).toBe(15_000);
 });
 
 it("checks only the host whose read failed, and leaves an offline host to its backoff", async () => {

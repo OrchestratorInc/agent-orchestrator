@@ -34,6 +34,7 @@ export function SettingsOptionMenu<T extends string>({
 	menuClassName,
 	menuItemClassName,
 	menuAlign = "end",
+	menuHeader,
 	searchable = false,
 	searchPlaceholder,
 	action,
@@ -41,6 +42,8 @@ export function SettingsOptionMenu<T extends string>({
 	triggerRef,
 	onCloseAutoFocus: onMenuCloseAutoFocus,
 	"aria-label": ariaLabel,
+	"aria-invalid": ariaInvalid,
+	"aria-describedby": ariaDescribedBy,
 }: {
 	value: T;
 	options: SettingsOption<T>[];
@@ -57,6 +60,7 @@ export function SettingsOptionMenu<T extends string>({
 	menuClassName?: string;
 	menuItemClassName?: string;
 	menuAlign?: "start" | "center" | "end";
+	menuHeader?: ReactNode;
 	searchable?: boolean;
 	searchPlaceholder?: string;
 	/** An extra row under the options, such as "Manage…". */
@@ -65,6 +69,9 @@ export function SettingsOptionMenu<T extends string>({
 	triggerRef?: Ref<HTMLButtonElement>;
 	onCloseAutoFocus?: (event: Event) => void;
 	"aria-label": string;
+	/** For a required form field: marks the trigger invalid and links its error. */
+	"aria-invalid"?: boolean;
+	"aria-describedby"?: string;
 }) {
 	const { t } = useTranslation();
 	const [search, setSearch] = useState("");
@@ -96,7 +103,7 @@ export function SettingsOptionMenu<T extends string>({
 			}}
 		>
 			<DropdownMenuTrigger asChild disabled={disabled}>
-				<SettingsMenuTrigger variant={triggerVariant} ref={triggerRef} className={triggerClassName} showCaret={showCaret} aria-label={ariaLabel}>
+				<SettingsMenuTrigger variant={triggerVariant} ref={triggerRef} className={triggerClassName} showCaret={showCaret} aria-label={ariaLabel} aria-invalid={ariaInvalid || undefined} aria-describedby={ariaDescribedBy}>
 					{renderTrigger ? (
 						renderTrigger(selected, placeholder)
 					) : (
@@ -118,6 +125,7 @@ export function SettingsOptionMenu<T extends string>({
 				}}
 				className={cn(SETTINGS_MENU_SURFACE, "overflow-hidden!", menuClassName)}
 			>
+				{menuHeader}
 				{searchable && (
 					<div className="shrink-0 p-1" onKeyDown={(event) => event.stopPropagation()}>
 						<input

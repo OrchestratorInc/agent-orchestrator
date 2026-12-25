@@ -31,15 +31,15 @@ export function ReportProblemContent({ active }: { active: boolean }) {
 	return (
 		<div className="flex flex-col items-start gap-3">
 			<p className="text-sm text-muted-foreground">{t("report.description")}</p>
-			<Button disabled={!active || opening} onClick={() => void report()}>
-				{t(opening ? "report.opening" : "report.action")}
+			<Button loading={opening} loadingLabel={t("report.opening")} disabled={!active} onClick={() => void report()}>
+				{t("report.action")}
 			</Button>
 			{error ? <p role="alert" className="text-sm text-error">{error}</p> : null}
 			<div className="flex flex-wrap gap-4 text-sm">
 				{([
 					["report.github", githubUrl, "github"],
 					["report.discord", "https://discord.gg/WjKNa7EbB8", "discord"],
-					["report.email", "mailto:prasad@untrivial.ai?cc=prateek@untrivial.ai", "email"],
+					["report.email", "mailto:prasad@untrivial.ai?cc=prateek@orchestrator.inc", "email"],
 				] as const).map(([label, href, destination]) => (
 					<a key={label} href={href} className="text-muted-foreground underline-offset-2 hover:underline"
 						onClick={(event) => {

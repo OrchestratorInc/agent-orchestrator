@@ -102,6 +102,9 @@ type AgentTranscriptLocator interface {
 // the provider recorded it in.
 type ImportedSessionRelocation struct {
 	NativeSessionID string
+	// SessionID is the AO session the import is prepared for, so a private copy
+	// is never shared with an earlier import of the same conversation.
+	SessionID string
 	// ConfigDir is the provider state root that holds the imported session.
 	ConfigDir string
 	// TranscriptPath is the provider file the import read, when known.
@@ -161,3 +164,21 @@ type AgentImportedSessionRelocator interface {
 type AgentImportedSessionPreparer interface {
 	PrepareImportedSession(context.Context, ImportedSessionRelocation) (NativeSessionRef, error)
 }
+
+// AgentImportVersionChecker is an OPTIONAL capability for preparers pinned to
+// verified native CLI versions (one version, or a checked range). Import calls
+// it before registering a conversation, so an unsupported installed version
+// fails on that row with a message naming what is supported instead of at
+// first open. Prepared
+// private copies remain reopenable after updates; this gates new imports only.
+type AgentImportVersionChecker interface {
+	CheckImportVersion(context.Context) error
+}
+
+// ImportRefusedError reports that an imported conversation cannot be prepared
+// for a reason the user can fix, such as an agent CLI version that changed
+// between import and first open. Message is fixed adapter text: never a path,
+// configured value or command output, so it may be shown to the user.
+type ImportRefusedError struct{ Message string }
+
+func (e *ImportRefusedError) Error() string { return e.Message }

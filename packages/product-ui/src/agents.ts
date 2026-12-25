@@ -4,8 +4,8 @@ export const AGENT_OPTIONS = [
 	"claude-code",
 	"codex",
 	"aider",
-	"opencode",
 	"opencode-v2",
+	"opencode",
 	"grok",
 	"droid",
 	"amp",
@@ -38,10 +38,15 @@ export const AGENT_OPTIONS = [
 	"deepseek-harness",
 	"openhands",
 	"command-code",
+	"mastra-code",
+	"open-interpreter",
 	"docker-agent",
+	"tau",
 	"memcode",
 	"hermes",
 	"stakpak",
+	"perplexity",
+	"freebuff",
 ] as const;
 
 export type AgentId = (typeof AGENT_OPTIONS)[number];
@@ -57,7 +62,7 @@ export const AGENT_LABELS: Record<AgentId, string> = {
 	codex: "Codex",
 	aider: "Aider",
 	opencode: "OpenCode",
-	"opencode-v2": "OpenCode 2",
+	"opencode-v2": "OpenCode",
 	grok: "Grok",
 	droid: "Droid",
 	amp: "Amp",
@@ -90,10 +95,15 @@ export const AGENT_LABELS: Record<AgentId, string> = {
 	"deepseek-harness": "DeepSeek",
 	openhands: "OpenHands",
 	"command-code": "Command Code",
+	"mastra-code": "Mastra Code",
+	"open-interpreter": "Open Interpreter",
 	"docker-agent": "Docker Agent",
+	tau: "Tau",
 	memcode: "memcode",
 	"hermes": "Hermes Agent",
 	stakpak: "Stakpak",
+	perplexity: "Perplexity",
+	freebuff: "Freebuff",
 };
 
 export const AGENT_IDENTITIES: ReadonlyMap<AgentId, AgentIdentity> = new Map(
@@ -131,6 +141,10 @@ export function getAgentIdentity(provider: string): AgentIdentity {
 
 export function agentLabel(provider: string): string {
 	return provider in AGENT_LABELS ? AGENT_LABELS[provider as AgentId] : provider;
+}
+
+export function otherOpenCode(id: string): AgentId | undefined {
+	return id === "opencode" ? "opencode-v2" : id === "opencode-v2" ? "opencode" : undefined;
 }
 
 function findAgentIdentity(provider: string): AgentIdentity | undefined {
