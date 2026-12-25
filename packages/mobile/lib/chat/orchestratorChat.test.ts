@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isBareOrchestratorTurn, isDaemonLead, orchestratorEraSeams, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat } from "./orchestratorChat";
+import { isBareOrchestratorTurn, isDaemonLead, onlyGreetingNote, orchestratorEraSeams, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat, startedWorkerOf } from "./orchestratorChat";
 import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationTurn } from "./types";
 
 let sequence = 0;
@@ -15,6 +15,14 @@ const tell = (turnId: string, text: string, more?: string) =>
 	activity("system", { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text, ...(more ? { detail: more } : {}) } }, turnId, text);
 const turn = (id: string, extra: Partial<ConversationTurn> = {}): ConversationTurn => ({ id, state: "completed", requestedAt: "", ...extra });
 const ids = (items: ConversationItem[]) => items.map((item) => item.id);
+
+describe("onlyGreetingNote", () => {
+	it("ends once the greeting turn asks something, which only the chat can answer", () => {
+		const step = activity("command", {}, "t");
+		expect(onlyGreetingNote([step])).toBe(true);
+		expect(onlyGreetingNote([step, { ...activity("user_input", { inputMode: "form" }, "t"), status: "pending" }])).toBe(false);
+	});
+});
 
 describe("orchestratorMessageOf", () => {
 	it("reads a tell with its detail", () => {
@@ -188,6 +196,14 @@ describe("saidInOrchestratorChat", () => {
 			compacted, { ...compacted, id: "running", status: "running" },
 		];
 		expect(ids(items.filter(saidInOrchestratorChat))).toEqual(ids([items[0]!, reply, steer, spawned, error, waiting, question, compacted]));
+	});
+});
+
+describe("startedWorkerOf", () => {
+	it("names the worker a spawn started, and none for a subagent, a routine's hidden worker or a failed spawn", () => {
+		const spawn = (extra: object, status: ConversationActivity["status"] = "completed") => ({ ...activity("ao_action", { action: "session.spawned", targetSessionId: "w-1", displayName: "Fix login", harness: "codex", ...extra }, "t"), status });
+		expect(startedWorkerOf(spawn({}))).toEqual({ sessionId: "w-1", name: "Fix login", harness: "codex" });
+		for (const item of [spawn({ subagent: true }), spawn({ routine: true }), spawn({ targetSessionId: "" }), spawn({ action: "session.renamed" }), spawn({}, "failed")]) expect(startedWorkerOf(item)).toBeUndefined();
 	});
 });
 

@@ -219,6 +219,15 @@ describe("CloudProvider", () => {
 		expect(latest).toMatchObject({ projectsError: null, error: null, projects: [{ id: "a-p" }] });
 	});
 
+	it("keeps why the connections did not load until they do, whatever else is read since", async () => {
+		fixtures.client.listProviderConnections.mockRejectedValueOnce(new Error("offline"));
+		await mount();
+		await act(async () => { await latest!.refreshSessions(); await flush(); });
+		expect(latest).toMatchObject({ error: null, connectionsLoaded: false, connectionsError: expect.any(String) });
+		await act(async () => { await latest!.refresh(); await flush(); });
+		expect(latest).toMatchObject({ connectionsLoaded: true, connectionsError: null });
+	});
+
 	it("reads the projects again when a polled session names one it hasn't read, once per project", async () => {
 		await mount();
 		const reads = () => fixtures.client.listProjects.mock.calls.length;

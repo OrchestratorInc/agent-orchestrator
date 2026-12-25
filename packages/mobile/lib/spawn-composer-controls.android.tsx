@@ -77,8 +77,6 @@ export function SpawnComposerControls({
 	onSpawn,
 	busy,
 	disabled,
-	sendLabel,
-	hideRunSettings,
 }: SpawnComposerControlsProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
@@ -161,8 +159,6 @@ export function SpawnComposerControls({
 					onSpawn={onSpawn}
 					busy={busy}
 					disabled={disabled}
-					sendLabel={sendLabel}
-					hideSettings={hideRunSettings}
 					settings={
 						<ComposerControlsRow
 							// Who runs the task: the harness's mark and the model it runs. A

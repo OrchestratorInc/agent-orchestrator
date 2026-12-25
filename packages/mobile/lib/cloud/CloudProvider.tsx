@@ -49,6 +49,8 @@ export type CloudState = {
 	sessionsError: string | null;
 	connections: CloudProviderConnection[];
 	connectionsLoaded: boolean;
+	/** Why the last connection read failed. */
+	connectionsError: string | null;
 	notificationsUnread: number;
 	/**
 	 * Projects and sessions people in other organizations shared with this
@@ -142,6 +144,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	const [sessionsError, setSessionsError] = useState<string | null>(null);
 	const [connections, setConnections] = useState<CloudProviderConnection[]>([]);
 	const [connectionsLoaded, setConnectionsLoaded] = useState(false);
+	const [connectionsError, setConnectionsError] = useState<string | null>(null);
 	const [notificationsUnread, setNotificationsUnread] = useState(0);
 	const [shared, setShared] = useState<SharedRead | null>(null);
 	const [sharedError, setSharedError] = useState<string | null>(null);
@@ -238,6 +241,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		setSessionsError(null);
 		setConnections([]);
 		setConnectionsLoaded(false);
+		setConnectionsError(null);
 		setNotificationsUnread(0);
 		sharedRef.current = null;
 		sharedReadAt.current = 0;
@@ -339,7 +343,11 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			if (own !== generation.current) return;
 			setConnections(providerConnections ?? []);
 			setConnectionsLoaded(true);
-		} catch (cause) { fail(cause, own); }
+			setConnectionsError(null);
+		} catch (cause) {
+			if (own === generation.current) setConnectionsError(cloudErrorMessage(cause));
+			fail(cause, own);
+		}
 	}, [client, fail]);
 
 	const refreshNotifications = useCallback(async () => {
@@ -631,10 +639,10 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 
 	const value = useMemo<CloudState>(() => ({
 		status, account, me, org, error, client,
-		projects, projectsLoaded, projectsError, sessions, sessionsLoaded, sessionsError, connections, connectionsLoaded, notificationsUnread,
+		projects, projectsLoaded, projectsError, sessions, sessionsLoaded, sessionsError, connections, connectionsLoaded, connectionsError, notificationsUnread,
 		shared: shared?.projects ?? NO_SHARED_PROJECTS, sharedLoaded: shared !== null, sharedError, sharedAccess: shared?.access ?? NO_SHARED_ACCESS,
 		chatHarnesses: me?.chatHarnesses ?? NO_CHAT_HARNESSES,
 		signIn, signOut, refresh, refreshProjects, refreshSessions, refreshConnections, refreshNotifications, refreshShared, upsertSession, upsertProject, scoped, watch,
-	}), [account, client, connections, connectionsLoaded, error, me, notificationsUnread, org, projects, projectsError, projectsLoaded, refresh, refreshConnections, refreshNotifications, refreshProjects, refreshSessions, refreshShared, scoped, sessions, sessionsError, sessionsLoaded, shared, sharedError, signIn, signOut, status, upsertProject, upsertSession, watch]);
+	}), [account, client, connections, connectionsError, connectionsLoaded, error, me, notificationsUnread, org, projects, projectsError, projectsLoaded, refresh, refreshConnections, refreshNotifications, refreshProjects, refreshSessions, refreshShared, scoped, sessions, sessionsError, sessionsLoaded, shared, sharedError, signIn, signOut, status, upsertProject, upsertSession, watch]);
 	return <CloudContext.Provider value={value}>{children}</CloudContext.Provider>;
 }
