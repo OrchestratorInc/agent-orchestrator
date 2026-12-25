@@ -166,6 +166,21 @@ type DeviceStreamTuner interface {
 	SetStreamQuality(ctx context.Context, device DeviceInfo, quality DeviceStreamQuality) error
 }
 
+// DeviceABILister is implemented by a provider that can tell which processors
+// a device runs native code for ("arm64-v8a"), best first.
+type DeviceABILister interface {
+	ABIs(ctx context.Context, device DeviceInfo) ([]string, error)
+}
+
+// DeviceDevServer is implemented by a provider that can point an installed
+// debug app at a dev server on this machine. SetDevServer stops the app if it
+// runs, as the address is read when it starts. ClearDevServer undoes it, and
+// succeeds for an app that is gone.
+type DeviceDevServer interface {
+	SetDevServer(ctx context.Context, device DeviceInfo, appID string, port int) error
+	ClearDevServer(ctx context.Context, device DeviceInfo, appID string, port int) error
+}
+
 // DeviceWirelessPairer is implemented by a provider that can pair an Android
 // phone for Wireless debugging the way Android Studio does: the phone scans a
 // QR code naming a pairing service and its code, then offers that service on

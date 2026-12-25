@@ -983,6 +983,7 @@ func (c chatLauncher) QueueChatPrompt(ctx context.Context, id domain.SessionID, 
 		SenderDisplayName:  sender.AutomationName,
 		ClientMessageID:    string(sender.AutomationRunID),
 		SpawnOpeningPrompt: true,
+		AuthoredByUser:     sender.UserTask,
 		// The opening prompt is the user's own task brief, whatever carries it.
 		Origin: domain.MessageOriginHuman,
 	})

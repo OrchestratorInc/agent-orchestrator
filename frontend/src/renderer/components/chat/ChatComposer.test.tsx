@@ -1176,7 +1176,7 @@ describe("send keys", () => {
 		expect(screen.queryByRole("button", { name: "Retry message safely" })).not.toBeInTheDocument();
 	});
 
-	it("queues instead of steering when excerpts are attached", async () => {
+	it("queues instead of steering when excerpts are attached and the steer cannot carry them", async () => {
 		const sessionId = "composer-excerpt-no-steer";
 		const excerpts = [{ id: "keep", conversationId: "conversation-1", messageId: "source-1", revision: 1, text: "keep me", role: "assistant" as const }];
 		writeChatExcerptReferences(sessionId, excerpts);
@@ -1189,6 +1189,39 @@ describe("send keys", () => {
 		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
 		expect(onSteer).not.toHaveBeenCalled();
 		expect(onSend.mock.calls[0]?.[4]).toEqual(excerpts.map(upgradeExcerpt));
+	});
+
+	it("steers a reply with its excerpt where the steer carries excerpts", async () => {
+		const sessionId = "composer-reply-steers";
+		const excerpts = [{ id: "bot-reply:assistant:1", conversationId: "conversation-1", messageId: "source-1", revision: 1, text: "use the cache", role: "assistant" as const }];
+		writeChatExcerptReferences(sessionId, excerpts);
+		const onSend = vi.fn();
+		const onSteer = vi.fn().mockResolvedValue({ status: "accepted" });
+		render(<ChatComposer onSend={onSend} onSteer={onSteer} steerTakesExcerpts canSteer willQueue draftSessionId={sessionId} />);
+		const field = screen.getByLabelText("Message the agent");
+		await typeInComposer(field, "not that one");
+		fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+		await waitFor(() => expect(onSteer).toHaveBeenCalledOnce());
+		expect(onSend).not.toHaveBeenCalled();
+		expect(onSteer.mock.calls[0]?.[0]).toBe("not that one");
+		expect(onSteer.mock.calls[0]?.[5]).toEqual(excerpts.map(upgradeExcerpt));
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.excerpts ?? []).toEqual([]));
+	});
+
+	it("keeps a reply's excerpt in the draft when its steer is refused", async () => {
+		const sessionId = "composer-reply-steer-refused";
+		const excerpts = [{ id: "bot-reply:assistant:1", conversationId: "conversation-1", messageId: "source-1", revision: 1, text: "use the cache", role: "assistant" as const }];
+		writeChatExcerptReferences(sessionId, excerpts);
+		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "source message changed; reselect it", code: "CHAT_EXCERPT_STALE" });
+		render(<ChatComposer onSend={vi.fn()} onSteer={onSteer} steerTakesExcerpts canSteer willQueue draftSessionId={sessionId} />);
+		const field = screen.getByLabelText("Message the agent");
+		await typeInComposer(field, "not that one");
+		fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+		await waitFor(() => expect(screen.getByText("source message changed; reselect it")).toBeInTheDocument());
+		const draft = readChatSessionDraft(sessionId).composer;
+		expect(draft.delivery).toBeUndefined();
+		expect(draft.excerpts).toEqual(excerpts.map(upgradeExcerpt));
+		expect(field.textContent).toBe("not that one");
 	});
 
 	it.each(["/goal pause", "/GOAL pause"])("sends the Orchestrator command %s instead of steering it into the running turn", async (command) => {
