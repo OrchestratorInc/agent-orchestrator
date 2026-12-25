@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
-import { createControlPlaneUrlResolver, sameControlPlaneUrl } from "./cloud-control-plane-url";
+import { createControlPlaneUrlResolver, noControlPlaneMessage, sameControlPlaneUrl } from "./cloud-control-plane-url";
 
 const settings = (cloudControlPlaneUrl: unknown, status = 200) => new Response(JSON.stringify({ cloudControlPlaneUrl }), { status });
 
@@ -18,20 +18,27 @@ describe("createControlPlaneUrlResolver", () => {
 		fetchImpl.mockResolvedValueOnce(settings("https://api.aoagents.dev"));
 		await expect(resolve()).resolves.toBe("https://api.aoagents.dev");
 		daemon = null;
-		await expect(resolve()).resolves.toBeNull();
+		await expect(resolve()).resolves.toBeUndefined();
 	});
 
-	it("answers null for a failed read, a missing value, or no daemon, and asks again after a failure", async () => {
+	it("tells a failed read from a daemon that names none, and asks again after a failure", async () => {
 		const fetchImpl = vi.fn()
 			.mockRejectedValueOnce(new Error("connection refused"))
 			.mockResolvedValueOnce(settings("", 200))
 			.mockResolvedValueOnce(settings("https://api.aoagents.dev", 500));
 		const keys = ["a", "a", "b", "c"];
 		const resolve = createControlPlaneUrlResolver(() => ({ baseUrl: "http://127.0.0.1:3001", key: keys.shift() ?? "c" }), fetchImpl as unknown as typeof fetch);
+		await expect(resolve()).resolves.toBeUndefined();
 		await expect(resolve()).resolves.toBeNull();
-		await expect(resolve()).resolves.toBeNull();
-		await expect(resolve()).resolves.toBeNull();
+		await expect(resolve()).resolves.toBeUndefined();
 		expect(fetchImpl).toHaveBeenCalledTimes(3);
+	});
+});
+
+describe("noControlPlaneMessage", () => {
+	it("says none is configured only when the daemon said so", () => {
+		expect(noControlPlaneMessage(null)).toMatch(/No Orchestrator Cloud control plane is configured/);
+		expect(noControlPlaneMessage(undefined)).toMatch(/daemon isn't answering.*Try again/);
 	});
 });
 

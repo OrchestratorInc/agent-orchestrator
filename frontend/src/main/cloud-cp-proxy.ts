@@ -18,7 +18,7 @@ import { getCloudAccessToken, getCloudCredential, signOutDeletedCloudAccount } f
 import { ExpectedIpcError } from "./main-error-capture";
 import { withAppOrigin } from "./fetch-origin";
 import { chromiumFetchError, isUnreachableFetchError } from "./network-unreachable";
-import { sameControlPlaneUrl, type ControlPlaneUrlResolver } from "./cloud-control-plane-url";
+import { noControlPlaneMessage, sameControlPlaneUrl, type ControlPlaneUrlResolver } from "./cloud-control-plane-url";
 import {
 	CLOUD_CP_BINARY_ACCOUNT_CHANGED,
 	CLOUD_CP_BINARY_TIMEOUT,
@@ -383,6 +383,7 @@ export async function pinnedTargetUrl(
 	controlPlaneUrl: ControlPlaneUrlResolver,
 ): Promise<string> {
 	const configured = await controlPlaneUrl();
+	if (configured === undefined) throw new ExpectedIpcError(noControlPlaneMessage(configured));
 	if (!configured) throw new ExpectedIpcError(invalid("no Orchestrator Cloud control plane is configured.").message);
 	parseCloudBaseUrl(configured);
 	if (!sameControlPlaneUrl(init.baseUrl, configured)) {

@@ -33,7 +33,7 @@ import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ControlPlaneUrlResolver } from "./cloud-control-plane-url";
+import { noControlPlaneMessage, type ControlPlaneUrlResolver } from "./cloud-control-plane-url";
 import { parseCloudBaseUrl } from "./cloud-cp-proxy";
 
 export const CLOUD_PUSH_FOLDER_CHANNEL = "cloud:pushFolderToRepository";
@@ -1032,7 +1032,7 @@ export async function pushFolderToRepository(input: unknown, deps: PushFolderDep
 			throw new PushFolderError("invalid_request", "Not a folder to upload.");
 		}
 		const controlPlane = await deps.controlPlaneUrl();
-		if (!controlPlane) throw new PushFolderError("invalid_request", "No Orchestrator Cloud control plane is configured.");
+		if (!controlPlane) throw new PushFolderError("invalid_request", noControlPlaneMessage(controlPlane));
 		const remoteUrl = resolvePushUrl(pushPath, controlPlane).toString();
 
 		// The same checks the preview made, again: the folder may have changed since.

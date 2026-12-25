@@ -182,6 +182,8 @@ describe("cloud control-plane URL pinning", () => {
 		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl: async () => null, fetchImpl: fetchImpl as unknown as typeof fetch });
 		await expect(proxy.request({ ...base, method: "GET" })).rejects.toThrow(/no Orchestrator Cloud control plane/);
 		await expect(proxy.requestBinary(base)).rejects.toThrow(/no Orchestrator Cloud control plane/);
+		const waiting = createCloudCpProxy(() => "/data", { controlPlaneUrl: async () => undefined, fetchImpl: fetchImpl as unknown as typeof fetch });
+		await expect(waiting.request({ ...base, method: "GET" })).rejects.toThrow(/daemon isn't answering/);
 		expect(fetchImpl).not.toHaveBeenCalled();
 	});
 
