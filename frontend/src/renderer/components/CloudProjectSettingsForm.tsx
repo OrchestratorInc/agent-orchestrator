@@ -79,7 +79,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 	const usesCoder = offering.hasCoder && projectSandboxProvider(project.config, offering) === CODER_PROVIDER;
 	const offersApprovals = offering.features.includes(PULL_REQUEST_APPROVAL_FEATURE);
 	// A role not known yet leaves the decision to the server.
-	const mayAllowApprovals = offering.org?.id !== project.orgId || offering.org.role === undefined || offering.canManageBilling;
+	const mayAllowApprovals = offering.role === undefined || offering.role === "owner" || offering.role === "admin";
 	const standalone = isStandaloneCloudProject(project);
 	const additionalRepos = projectAdditionalRepos(project.config);
 	// A workspace lists its repositories as equals, the way a local workspace lists its own.
@@ -109,18 +109,20 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 			updated = (await client.updateProjectSettings(project.orgId, project.id, patch)).project;
 		} catch (error) {
 			// A control plane from before the co-author setting or the intake label
-			// rejects it. Save the rest and put the setting back, so later saves do
-			// not keep failing on it.
-			const unsupported = patch.config?.coAuthorCommits !== undefined && coAuthorCommitsUnsupported(error) ? "coAuthorCommits" as const
+			// rejects it, and any refuses approvals to someone no longer an admin.
+			// Save the rest and put the setting back, so later saves do not keep
+			// failing on it.
+			const rejected = patch.config?.allowPullRequestApproval !== undefined && error instanceof CloudCpError && error.status === 403 && error.code === "forbidden" ? "allowPullRequestApproval" as const
+				: patch.config?.coAuthorCommits !== undefined && coAuthorCommitsUnsupported(error) ? "coAuthorCommits" as const
 				: patch.config?.trackerIntake?.label !== undefined && configKeyUnsupported(error, "trackerIntake.label") ? "trackerIntake" as const
 				: undefined;
-			if (!unsupported || !patch.config) throw error;
-			const { [unsupported]: _unsupported, ...config } = patch.config;
+			if (!rejected || !patch.config) throw error;
+			const { [rejected]: _rejected, ...config } = patch.config;
 			const rest: CloudCpProjectSettingsRequest = { ...patch };
 			if (Object.keys(config).length > 0) rest.config = config;
 			else delete rest.config;
 			if (Object.keys(rest).length > 0) updated = (await client.updateProjectSettings(project.orgId, project.id, rest)).project;
-			showGlobalToast(t(unsupported === "coAuthorCommits" ? "settings.cloudProject.coAuthorCommitsUnsupported" : "settings.cloudProject.intakeLabelUnsupported"), undefined, "error");
+			showGlobalToast(t(REJECTED_SETTING_MESSAGES[rejected]), undefined, "error");
 		}
 		if (updated) {
 			saved.current = cloudProjectSettingsDraft(updated);
@@ -172,6 +174,12 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		intakeDescription={t("settings.cloudProject.intakeDescription")} renderAgent={(props) => <CloudAgentPicker {...props} />}
 		save={save} onSaveState={onSaveState} />;
 }
+
+const REJECTED_SETTING_MESSAGES = {
+	allowPullRequestApproval: "settings.cloudProject.pullRequestApprovalForbidden",
+	coAuthorCommits: "settings.cloudProject.coAuthorCommitsUnsupported",
+	trackerIntake: "settings.cloudProject.intakeLabelUnsupported",
+} as const;
 
 /**
  * A control plane that predates the co-author setting rejects it as an unknown

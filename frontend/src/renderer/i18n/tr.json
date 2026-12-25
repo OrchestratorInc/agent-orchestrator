@@ -2950,6 +2950,7 @@
 	"settings.project.autoReviewToggle": "PR'leri otomatik incele",
 	"settings.project.pullRequestApproval": "Aracıların pull request onaylamasına izin ver",
 	"settings.project.pullRequestApprovalDescription": "Kapalıyken aracılar yorum yapabilir ve değişiklik isteyebilir, ancak onay veremez veya bir incelemeyi geçersiz kılamaz. Bunu yalnızca kuruluş sahibi veya yöneticisi değiştirebilir.",
+	"settings.cloudProject.pullRequestApprovalForbidden": "Aracıların pull request onaylamasına yalnızca kuruluş sahibi veya yöneticisi izin verebilir. Bu nedenle bu ayar değiştirilmedi.",
 	"settings.project.workersRequestReviewDescription": "Açıldığında, yeni çalışanlar kendi PR'ları hazır olduğunda ve her düzeltmeden sonra bir Orchestrator incelemesi başlatır. Kapatıldığında, incelemeyi başlatmadan önce sorarlar.",
 	"settings.project.workersRequestReviewToggle": "Çalışanlar yerleşik inceleme istesin",
 	"settings.project.browser": "Tarayıcı",

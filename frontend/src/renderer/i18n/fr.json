@@ -4577,6 +4577,7 @@
 	"settings.project.autoReviewToggle": "Auto review PRs",
 	"settings.project.pullRequestApproval": "Autoriser les agents à approuver les pull requests",
 	"settings.project.pullRequestApprovalDescription": "Si désactivé, les agents peuvent commenter et demander des modifications, mais pas approuver ni rejeter une revue. Seul un propriétaire ou un administrateur de l'organisation peut modifier ce réglage.",
+	"settings.cloudProject.pullRequestApprovalForbidden": "Seul un propriétaire ou un administrateur de l'organisation peut autoriser les agents à approuver les pull requests, ce réglage n'a donc pas été modifié.",
 	"settings.project.workersRequestReviewDescription": "When enabled, new workers start an Orchestrator review of their own PR once it is ready, and again after each fix. When disabled, workers ask before starting one.",
 	"settings.project.workersRequestReviewToggle": "Workers request a built-in review",
 	"settings.project.browser": "Navigateur",
