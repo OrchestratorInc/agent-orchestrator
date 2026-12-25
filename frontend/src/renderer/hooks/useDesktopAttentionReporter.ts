@@ -7,10 +7,13 @@ import type { HostId } from "../lib/hosts";
 import {
 	isSourceAllowed,
 	remoteNotificationSource,
+	withRevampKinds,
 	type NotificationPreferences,
 	type NotificationSource,
 } from "../lib/notification-preferences";
+import { notificationsRevampEnabled } from "../lib/notifications-revamp";
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
+import { useUiStore } from "../stores/ui-store";
 
 const path = "/api/v1/attention/{clientId}" as const;
 
@@ -19,28 +22,37 @@ type AttentionClient = Pick<typeof apiClient, "PUT" | "DELETE">;
 /**
  * What this desktop shows of one daemon's notifications, from Settings ›
  * Notifications: nothing while notifications are off or that machine is muted,
- * otherwise all but the muted kinds. Until the settings have loaded it claims
- * nothing, so a phone push is never held back for a notification muted here.
+ * otherwise all but the muted kinds, and the revamp's kinds while it is off.
+ * Until the settings have loaded it claims nothing, so a phone push is never
+ * held back for a notification muted here.
  */
 export function attentionNotifications(
 	preferences: NotificationPreferences & { loaded: boolean },
 	source: NotificationSource,
+	revamp: boolean,
 ): AttentionNotifications {
 	if (!preferences.loaded || !isSourceAllowed(preferences, source)) return { enabled: false, mutedKinds: [] };
-	return { enabled: true, mutedKinds: [...preferences.filters.mutedKinds] };
+	return { enabled: true, mutedKinds: [...withRevampKinds(preferences, revamp).filters.mutedKinds] };
 }
 
 function subscribeNotificationPreferences(listener: () => void): () => void {
-	return useNotificationPreferencesStore.subscribe((state, previous) => {
+	const offPreferences = useNotificationPreferencesStore.subscribe((state, previous) => {
 		if (state.loaded !== previous.loaded || state.enabled !== previous.enabled || state.filters !== previous.filters) listener();
 	});
+	const offRevamp = useUiStore.subscribe((state, previous) => {
+		if (notificationsRevampEnabled(state) !== notificationsRevampEnabled(previous)) listener();
+	});
+	return () => {
+		offPreferences();
+		offRevamp();
+	};
 }
 
 function targetFor(clientId: string, key: string, source: NotificationSource, client: () => AttentionClient): AttentionTarget {
 	const params = { path: { clientId } };
 	return {
 		key,
-		notifications: () => attentionNotifications(useNotificationPreferencesStore.getState(), source),
+		notifications: () => attentionNotifications(useNotificationPreferencesStore.getState(), source, notificationsRevampEnabled(useUiStore.getState())),
 		report: async (body) => (await withAttentionDeadline((signal) => client().PUT(path, { params, body, signal }))).response.status,
 		forget: () => withAttentionDeadline((signal) => client().DELETE(path, { params, signal })),
 	};
