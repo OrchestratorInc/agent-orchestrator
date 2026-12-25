@@ -116,8 +116,29 @@ func (h *harness) counted(paths ...string) map[string]string {
 // files reads every file in the artifact directory, saved versions included.
 func (h *harness) files() map[string]string {
 	h.t.Helper()
+	return readFiles(h.t, h.dir)
+}
+
+// trashFiles reads the files the trash still holds, by their path in the
+// folder they were moved from.
+func (h *harness) trashFiles() map[string]string {
+	h.t.Helper()
+	trash := filepath.Join(h.dataDir(), trashDir)
+	entries, err := os.ReadDir(trash)
+	if err != nil && !os.IsNotExist(err) {
+		h.t.Fatal(err)
+	}
 	files := make(map[string]string)
-	err := filepath.WalkDir(h.dir, func(path string, entry fs.DirEntry, err error) error {
+	for _, entry := range entries {
+		maps.Copy(files, readFiles(h.t, filepath.Join(trash, entry.Name())))
+	}
+	return files
+}
+
+func readFiles(t *testing.T, root string) map[string]string {
+	t.Helper()
+	files := make(map[string]string)
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}
@@ -125,12 +146,12 @@ func (h *harness) files() map[string]string {
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(h.dir, path)
+		rel, err := filepath.Rel(root, path)
 		files[filepath.ToSlash(rel)] = string(data)
 		return err
 	})
 	if err != nil {
-		h.t.Fatal(err)
+		t.Fatal(err)
 	}
 	return files
 }
@@ -142,9 +163,13 @@ func TestDeleteFilesDeletesTheCountedFilesAndKeepsTheRest(t *testing.T) {
 	h.write("copy.html", "<h1>v1</h1>")
 	h.write("Brand.icon/icon.json", "{}")
 	h.write("Brand.icon/Assets/logo.png", "png")
+	h.write("Brand.icon/.DS_Store", "finder")
 	h.write("start.sh", "echo start")
 	h.write("notes/draft.md", "# draft")
 	h.write("node_modules/tool/index.js", "module.exports = 1")
+	if err := os.Symlink("../start.sh", filepath.Join(h.dir, "Brand.icon", "start")); err != nil && runtime.GOOS != "windows" {
+		t.Fatal(err)
+	}
 	h.tick()
 	h.tick()
 	h.write("report.html", "<h1>v2</h1>")
@@ -314,7 +339,7 @@ func TestDeleteFilesNeverPutsAFileBackOverOneWrittenSince(t *testing.T) {
 	h.tick()
 	writeAgain := func() { h.write("a.html", "written since") }
 
-	if err := New(failingArtifactDeletes{Store: h.store, before: writeAgain}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, h.counted("a.html")); err == nil {
+	if err := New(hookedArtifactDeletes{Store: h.store, before: writeAgain, err: errDatabaseLocked}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, h.counted("a.html")); err == nil {
 		t.Fatal("DeleteFiles succeeded, want the database error")
 	}
 
@@ -360,16 +385,84 @@ func TestDeleteFilesPutsEverythingBackWhenAMoveFails(t *testing.T) {
 	}
 }
 
-type failingArtifactDeletes struct {
+type hookedArtifactDeletes struct {
 	*sqlite.Store
 	before func()
+	err    error
 }
 
-func (s failingArtifactDeletes) DeleteSessionArtifactsWithVersions(context.Context, domain.SessionID, []string) ([]string, error) {
+var errDatabaseLocked = errors.New("database is locked")
+
+func (s hookedArtifactDeletes) DeleteSessionArtifactsWithVersions(ctx context.Context, id domain.SessionID, paths []string) ([]string, error) {
 	if s.before != nil {
 		s.before()
 	}
-	return nil, errors.New("database is locked")
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.Store.DeleteSessionArtifactsWithVersions(ctx, id, paths)
+}
+
+func TestDeleteFilesKeepsWhatAWriterChangesInAMovedBundle(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change      func(h *harness, bundle *os.Root) error
+		kept, trash map[string]string
+	}{
+		"new file": {
+			change: func(_ *harness, bundle *os.Root) error {
+				return bundle.WriteFile("Contents/new.sql", []byte("backup"), 0o600)
+			},
+			kept: map[string]string{"App.app/Contents/new.sql": "backup"},
+		},
+		"swapped file": {
+			change: func(_ *harness, bundle *os.Root) error {
+				return errors.Join(bundle.Rename("Contents/app.bin", "Contents/old.bin"), bundle.WriteFile("Contents/app.bin", []byte("written since"), 0o600))
+			},
+			kept: map[string]string{"App.app/Contents/old.bin": "counted", "App.app/Contents/app.bin": "written since"},
+		},
+		"new file where the bundle was made again": {
+			change: func(h *harness, bundle *os.Root) error {
+				h.write("App.app/Contents/app.bin", "made again")
+				return bundle.WriteFile("Contents/new.sql", []byte("backup"), 0o600)
+			},
+			kept:  map[string]string{"App.app/Contents/app.bin": "made again"},
+			trash: map[string]string{"App.app/Contents/new.sql": "backup"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.needsFileIdentity()
+			h.write("App.app/Contents/app.bin", "counted")
+			h.tick()
+			h.tick()
+			bundle, err := os.OpenRoot(filepath.Join(h.dir, "App.app"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = bundle.Close() })
+			writer := func() {
+				if err := tc.change(h, bundle); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if err := New(hookedArtifactDeletes{Store: h.store, before: writer}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, h.counted("App.app/Contents/app.bin")); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.cap.DeleteSession(h.ctx, "other-1"); err != nil {
+				t.Fatal(err)
+			}
+
+			kept := h.files()
+			maps.DeleteFunc(kept, func(path, _ string) bool { return !strings.HasPrefix(path, "App.app/") })
+			if !maps.Equal(kept, tc.kept) {
+				t.Errorf("App.app holds %v, want %v", kept, tc.kept)
+			}
+			if got := h.trashFiles(); !maps.Equal(got, tc.trash) {
+				t.Errorf("trash holds %v, want %v", got, tc.trash)
+			}
+		})
+	}
 }
 
 func TestDeleteFilesPutsEverythingBackWhenTheDatabaseFails(t *testing.T) {
@@ -382,7 +475,7 @@ func TestDeleteFilesPutsEverythingBackWhenTheDatabaseFails(t *testing.T) {
 	h.register("a.html")
 	h.register("b.html")
 
-	if err := New(failingArtifactDeletes{Store: h.store}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, h.counted("a.html", "b.html")); err == nil {
+	if err := New(hookedArtifactDeletes{Store: h.store, err: errDatabaseLocked}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, h.counted("a.html", "b.html")); err == nil {
 		t.Fatal("DeleteFiles succeeded, want the database error")
 	}
 
@@ -409,7 +502,7 @@ func TestDeleteFilesKeepsFilesItCannotPutBackFromLaterDeletes(t *testing.T) {
 	lock := func() { _ = os.Chmod(h.dir, 0o500) }
 	t.Cleanup(func() { _ = os.Chmod(h.dir, 0o700) })
 
-	if err := New(failingArtifactDeletes{Store: h.store, before: lock}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, h.counted("a.html")); err == nil {
+	if err := New(hookedArtifactDeletes{Store: h.store, before: lock, err: errDatabaseLocked}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, h.counted("a.html")); err == nil {
 		t.Fatal("DeleteFiles succeeded, want the database error")
 	}
 	if err := os.Chmod(h.dir, 0o700); err != nil {

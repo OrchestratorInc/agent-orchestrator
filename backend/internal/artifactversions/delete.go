@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
@@ -24,8 +25,8 @@ import (
 const trashDir = "artifacts-trash"
 
 // pendingSuffix marks a trash entry whose delete has not finished. emptyTrash
-// leaves it, so the files of a delete that failed and could not be put back
-// are never removed by a later delete.
+// leaves it, so files a delete could not put back are never removed by a
+// later delete.
 const pendingSuffix = ".pending"
 
 // DeleteSession deletes a session's artifact files, version history included,
@@ -86,16 +87,22 @@ func (c *Capturer) DeleteSession(ctx context.Context, id domain.SessionID) error
 // holds now.
 //
 // Another writer can still change the folder after that check, so the counted
-// entries are moved into the trash and checked again there, out of its way:
-// each file must be the one its artifact row saw, by file identity, and a
-// bundle must hold no other file List would show, however many it holds.
-// Where the file system reports no file identity, nothing is deleted.
+// entries are moved into the trash and checked again there: each file must be
+// the one its artifact row saw, by file identity, and a bundle must hold no
+// other file List would show, however many it holds. Where the file system
+// reports no file identity, nothing is deleted.
+//
+// A writer that holds a moved directory open can change it even there. So
+// once the rows are deleted, each entry the check saw is deleted only after it
+// is moved to a name of its own and found there to be that same entry, a
+// directory only once it is empty, and whatever else is left goes back where
+// it was.
 //
 // It holds the capture and track locks, so no capture or read sees a folder
-// half deleted. After a failed check, move or database write it tries to put
-// the files back, never over a file written at their path since; a file it
-// cannot put back stays in the trash under a .pending entry, which no later
-// delete removes.
+// half deleted. Whenever it puts files back, after a failed check, move or
+// database write or after the delete, it never puts one over a file written at
+// its path since; a file it cannot put back stays in the trash under a
+// .pending entry, which no later delete removes.
 func (c *Capturer) DeleteFiles(ctx context.Context, sess domain.SessionRecord, ids map[string]string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -119,13 +126,13 @@ func (c *Capturer) DeleteFiles(ctx context.Context, sess domain.SessionRecord, i
 	dir := cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID))
 	trash := filepath.Join(c.dataDir, trashDir)
 	c.emptyTrash(trash)
-	moved := filepath.Join(trash, fmt.Sprintf("%s-%d", sess.ID, c.now().UnixNano()))
-	staged := moved + pendingSuffix
+	staged := filepath.Join(trash, fmt.Sprintf("%s-%d%s", sess.ID, c.now().UnixNano(), pendingSuffix))
 	movedEntries, err := moveEntries(dir, staged, entries)
 	if err != nil {
 		return errors.Errorf("delete artifacts %s: %w", sess.ID, err)
 	}
-	if err := sameFiles(ctx, staged, identities); err != nil {
+	checked, err := checkMoved(ctx, staged, identities)
+	if err != nil {
 		return errors.Join(errors.Errorf("delete artifacts %s: %w", sess.ID, err), putBack(dir, staged, movedEntries))
 	}
 	sums, err := c.forgetEntries(ctx, sess.ID, entries)
@@ -135,9 +142,8 @@ func (c *Capturer) DeleteFiles(ctx context.Context, sess domain.SessionRecord, i
 	if err := c.removeBlobs(ctx, sess.ID, dir, sums); err != nil {
 		c.logger.Warn("delete artifacts: unused versions not removed", "session", sess.ID, "err", err)
 	}
-	if err := os.RemoveAll(staged); err != nil {
-		_ = os.Rename(staged, moved)
-		c.logger.Warn("delete artifacts: trash cleanup failed; retried on the next delete", "session", sess.ID, "path", moved, "err", err)
+	if err := removeChecked(dir, staged, movedEntries, checked); err != nil {
+		c.logger.Warn("delete artifacts: some moved files were not deleted; what could not go back stays in the trash", "session", sess.ID, "path", staged, "err", err)
 	}
 	return nil
 }
@@ -168,27 +174,87 @@ func countedEntries(files []domain.SessionArtifactFile, rows []domain.SessionArt
 	return slices.Sorted(maps.Keys(entries)), identities, nil
 }
 
-// sameFiles reports why the files moved into trash are not the counted files,
-// each the file its artifact row saw, alone among the files List would show
-// there, if they are not. It reads every moved file, past List's limits.
-func sameFiles(ctx context.Context, trash string, identities map[string]domain.FileIdentity) error {
-	moved, err := sessionartifacts.ListAll(ctx, trash)
+// checkMoved reads everything moved into trash, past List's limits, and
+// returns the identity of each entry that is not a directory, or why the move
+// must not be deleted: a counted file that is not the file its artifact row
+// saw or is no longer there, or another file List would show.
+func checkMoved(ctx context.Context, trash string, identities map[string]domain.FileIdentity) (map[string]domain.FileIdentity, error) {
+	checked := make(map[string]domain.FileIdentity)
+	err := filepath.WalkDir(trash, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(trash, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		identity, counted := identities[rel]
+		found := sessionartifacts.Identity(path)
+		if counted && !found.SameFile(identity) {
+			return errors.Errorf("%q is not the file that was counted", rel)
+		}
+		if !counted && entry.Type().IsRegular() && !sessionartifacts.Skips(rel) {
+			return errors.Errorf("%q was not counted", rel)
+		}
+		checked[rel] = found
+		return nil
+	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, file := range moved {
-		identity, counted := identities[file.Path]
-		if !counted {
-			return errors.Errorf("%q was not counted", file.Path)
-		}
-		if found, err := sessionartifacts.Registrable(trash, file.Path); err != nil || !found.File.SameFile(identity) {
-			return errors.Errorf("%q is not the file that was counted", file.Path)
+	for rel := range identities {
+		if _, there := checked[rel]; !there {
+			return nil, errors.New("a counted file is no longer there")
 		}
 	}
-	if len(moved) < len(identities) {
-		return errors.New("a counted file is no longer there")
+	return checked, nil
+}
+
+// removeChecked deletes each entry checked names from trash, and then each
+// directory left empty there, and puts back whatever else is left.
+func removeChecked(dir, trash string, moved []string, checked map[string]domain.FileIdentity) error {
+	held, err := os.MkdirTemp(trash, ".delete-")
+	if err != nil {
+		return errors.Join(err, putBack(dir, trash, moved))
 	}
-	return nil
+	for rel, identity := range checked {
+		deleteIfSame(filepath.Join(trash, filepath.FromSlash(rel)), filepath.Join(held, filepath.FromSlash(rel)), identity)
+	}
+	removeEmptyDirs(trash)
+	return putBack(dir, trash, moved)
+}
+
+// deleteIfSame moves the entry at path to held, a path nothing else writes,
+// and deletes it there if it is the entry identity names, or else moves it
+// back.
+func deleteIfSame(path, held string, identity domain.FileIdentity) {
+	if os.MkdirAll(filepath.Dir(held), 0o700) != nil || fspath.RenameNoReplace(path, held) != nil {
+		return
+	}
+	if sessionartifacts.Identity(held).SameFile(identity) {
+		_ = os.Remove(held)
+		return
+	}
+	_ = fspath.RenameNoReplace(held, path)
+}
+
+// removeEmptyDirs removes each directory under root, root included, that is
+// empty once the ones inside it are gone, and nothing else.
+func removeEmptyDirs(root string) {
+	var dirs []string
+	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.IsDir() {
+			dirs = append(dirs, path)
+		}
+		return nil
+	})
+	for _, dir := range slices.Backward(dirs) {
+		_ = syscall.Rmdir(dir) // os.Remove would unlink a file put where the directory was.
+	}
 }
 
 // moveEntries moves each entry, a path inside dir, to the same path inside
@@ -210,17 +276,23 @@ func moveEntries(dir, trash string, entries []string) ([]string, error) {
 	return moved, nil
 }
 
-// putBack moves the moved entries from trash back into dir, never over a file
-// written at their path since, and removes trash once all of them are back.
+// putBack moves the moved entries still in trash back into dir, never over a
+// file written at their path since, and removes trash once it is empty. It
+// reports what stays there.
 func putBack(dir, trash string, moved []string) error {
 	var errs []error
 	for _, entry := range moved {
-		if err := fspath.RenameNoReplace(filepath.Join(trash, filepath.FromSlash(entry)), filepath.Join(dir, filepath.FromSlash(entry))); err != nil {
+		from := filepath.Join(trash, filepath.FromSlash(entry))
+		if _, err := os.Lstat(from); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err := fspath.RenameNoReplace(from, filepath.Join(dir, filepath.FromSlash(entry))); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	if len(errs) == 0 {
-		_ = os.RemoveAll(trash)
+	removeEmptyDirs(trash)
+	if _, err := os.Lstat(trash); err == nil && len(errs) == 0 {
+		errs = append(errs, errors.New("files are left in the trash"))
 	}
 	return errors.Join(errs...)
 }
