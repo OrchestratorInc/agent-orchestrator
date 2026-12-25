@@ -88,6 +88,7 @@ import { dragStyle } from "../PageTopbar";
 import { HarnessAuthTerminalPanel } from "../settings/harness/HarnessAuthTerminalPanel";
 import { Button, type ButtonProps } from "../ui/button";
 import { Pressable } from "../ui/pressable";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { landAfterSetup } from "./FirstTaskFunnel";
 import { agentRowState, closeLoginWorkflow, InstallDocsLink, InstallProblem, InstallProgress, useAgentInstalls, useGhInstall, useLoginLifetime, useOnboardingLogin, useVerifyWhileSigningIn, verifyAgentSignIn, type AgentRowState } from "./ToolInstalls";
 import { PreviewStage, type PreviewCard, type ScenePage } from "./OnboardingPreviews";
@@ -1433,17 +1434,21 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 						hint={t("firstRun.agentsBodyNone")}
 						action={
 							// Checks every tool and harness again (one installed outside AO, say).
-							<Button
-								type="button"
-								variant="quiet"
-								size="icon-sm"
-								aria-label={t("firstRun.checkAgain")}
-								title={t("firstRun.checkAgain")}
-								onClick={() => void checkAgain()}
-								loading={checking}
-							>
-								<RefreshCw className="size-icon-sm" aria-hidden="true" />
-							</Button>
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Button
+										type="button"
+										variant="quiet"
+										size="icon-sm"
+										aria-label={t("firstRun.checkAgain")}
+										onClick={() => void checkAgain()}
+										loading={checking}
+									>
+										<RefreshCw className="size-icon-sm" aria-hidden="true" />
+									</Button>
+								</TooltipTrigger>
+								<TooltipContent>{t("firstRun.checkAgain")}</TooltipContent>
+							</Tooltip>
 						}
 					>
 						<ul className={ROW_LIST}>
