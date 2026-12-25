@@ -492,7 +492,7 @@ export function KeyboardShortcutsContent({
 						size="panel"
 						title={t("shortcut.noModified")}
 					/>
-				) : <div className="shortcut-empty"><Search className="size-icon-display" aria-hidden="true" /><p>{t("shortcut.noMatching")}</p><span>{t("shortcut.noMatchingHelp")}</span><Button type="button" variant="secondary" onClick={() => { setQuery(""); setModifiedOnly(false); searchRef.current?.focus(); }}>{t("shortcut.showAll")}</Button></div> : null}
+				) : <div className="shortcut-empty"><Search className="size-icon-display" aria-hidden="true" /><p>{t("shortcut.noMatching")}</p><span>{t("shortcut.noMatchingHelp")}</span><Button type="button" variant="primary" size="sm" onClick={() => { setQuery(""); setModifiedOnly(false); searchRef.current?.focus(); }}>{t("shortcut.showAll")}</Button></div> : null}
 						</div>
 					</div>
 				</SettingsSection>
