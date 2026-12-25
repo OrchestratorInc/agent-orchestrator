@@ -1,7 +1,10 @@
 package agentauth
 
-import "errors"
+import (
+	"context"
+	"errors"
+)
 
-func captureBrowser(string, func(string)) (command string, stop func(), err error) {
+func captureBrowser(context.Context, string, func(string)) (command string, stop func(), err error) {
 	return "", nil, errors.ErrUnsupported
 }

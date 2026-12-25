@@ -4,6 +4,7 @@ package agentauth
 
 import (
 	"bufio"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +21,10 @@ for link; do :; done
 // captureBrowser returns a BROWSER command that hands the link it is given to
 // publish through a pipe, so the link never reaches the disk, and a function
 // that ends the capture.
-func captureBrowser(workspace string, publish func(string)) (command string, stop func(), err error) {
+func captureBrowser(ctx context.Context, workspace string, publish func(string)) (command string, stop func(), err error) {
+	if err := ctx.Err(); err != nil {
+		return "", nil, err
+	}
 	dir, err := os.MkdirTemp(workspace, "browser-")
 	if err != nil {
 		return "", nil, err
