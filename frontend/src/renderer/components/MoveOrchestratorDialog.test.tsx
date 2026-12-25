@@ -104,9 +104,14 @@ describe("moving an orchestrator to Cloud", () => {
 		expect(tick("w2")).not.toBeChecked();
 		expect(tick("w3")).toBeDisabled();
 		expect(screen.getAllByText("Stays here: your Cloud plan has no room for it now.")).toHaveLength(2);
-		// Room freed by unticking one goes to the next.
+		// The room that unticking one leaves is offered to the others, never taken.
 		await userEvent.click(tick("w1"));
-		expect(tick("w2")).toBeChecked();
+		for (const id of ["w1", "w2", "w3"]) {
+			expect(tick(id)).not.toBeChecked();
+			expect(tick(id)).toBeEnabled();
+		}
+		await userEvent.click(tick("w2"));
+		expect(tick("w1")).toBeDisabled();
 		await userEvent.click(screen.getByRole("button", { name: "Move to Cloud" }));
 		await waitFor(() => expect(goTo).toHaveBeenCalled());
 		expect(started.map(({ id }) => id)).toEqual(["o1", "w2"]);

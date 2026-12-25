@@ -171,7 +171,7 @@ export function MoveOrchestratorToCloud({ session, onClose }: { session: Workspa
 					<ul className="settings-thin-scrollbar flex max-h-56 flex-col divide-y divide-border overflow-y-auto">
 						{workers.map((worker) => {
 							const ticked = coming.has(worker.id);
-							const noRoom = !ticked && !unticked.has(worker.id);
+							const noRoom = !ticked && coming.size >= forWorkers;
 							const choosing = step === undefined && !busy;
 							return (
 								<BatchMoveRow
@@ -183,12 +183,8 @@ export function MoveOrchestratorToCloud({ session, onClose }: { session: Workspa
 											checked={ticked}
 											disabled={!choosing || noRoom}
 											aria-label={t("orchestratorMove.bring", { title: worker.title })}
-											onCheckedChange={(next) => setUnticked((current) => {
-												const after = new Set(current);
-												if (next === true) after.delete(worker.id);
-												else after.add(worker.id);
-												return after;
-											})}
+											// The room one leaves is offered to the others, and none of them ticks itself.
+											onCheckedChange={(next) => setUnticked(new Set(workers.filter((other) => other === worker ? next !== true : !coming.has(other.id)).map((other) => other.id)))}
 										/>
 									) : undefined}
 									note={ticked ? undefined : t(noRoom ? "orchestratorMove.noRoom" : "orchestratorMove.stays")}

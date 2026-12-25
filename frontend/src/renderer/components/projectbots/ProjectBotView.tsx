@@ -166,8 +166,9 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 		<BotNotice alert action={retry}>{apiErrorMessage(ensure.error, t("projectBots.chat.failed"))}</BotNotice>
 	) : ensure.data?.state === "failed" ? (
 		<BotNotice alert action={retry}>{ensure.data.reason || t("projectBots.chat.failed")}</BotNotice>
-	) : ensure.data?.state === "elsewhere" ? (
+	) : ensure.data?.state === "elsewhere" && !ensure.isFetching ? (
 		// It moved to Cloud, whose projects are not listed here: signed out, or another account.
+		// The answer kept from before it came back is asked again first.
 		<BotNotice action={<Button size="sm" variant="primary" loading={signIn.waiting} loadingLabel={t("cloudSuggest.signingInShort")} disabled={signIn.disabled} onClick={signIn.start}>{t("move.signInShort")}</Button>}>{t("projectBots.chat.elsewhere", { name: bot.name })}</BotNotice>
 	) : ensure.data?.state === "waiting" ? (
 		<BotNotice>{t("projectBots.chat.waiting")}</BotNotice>

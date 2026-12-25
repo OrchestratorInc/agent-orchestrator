@@ -7,7 +7,7 @@ const { state, navigate, setBot, refetch, ensureEnabled } = vi.hoisted(() => ({
 	ensureEnabled: vi.fn(),
 	state: {
 		workspace: undefined as object | undefined,
-		ensure: { data: undefined as object | undefined, error: null as object | null },
+		ensure: { data: undefined as object | undefined, error: null as object | null, isFetching: false },
 		agents: [] as string[],
 		hosts: [] as object[],
 		cloudLoading: false,
@@ -72,7 +72,7 @@ describe("ProjectBotView", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [], identity: bot };
-		state.ensure = { data: undefined, error: null };
+		state.ensure = { data: undefined, error: null, isFetching: false };
 		state.hosts = [];
 		state.cloudLoading = false;
 		state.home = undefined;
@@ -129,6 +129,15 @@ describe("ProjectBotView", () => {
 		expect(screen.queryByRole("status")).toBeNull();
 	});
 
+	it("says it runs in Cloud only once that is asked again, as it may just have come back", () => {
+		state.ensure = { data: { state: "elsewhere" }, error: null, isFetching: true };
+		const { rerender } = show();
+		expect(screen.queryByText(/runs in Cloud/)).toBeNull();
+		state.ensure.isFetching = false;
+		rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
+		expect(screen.getByText("Ops runs in Cloud. Sign in to Orchestrator Cloud to open it.")).toBeInTheDocument();
+	});
+
 	it("shows why the switch failed with a retry, never a terminal", async () => {
 		state.ensure.data = { state: "failed", reasonCode: "CHAT_AUTH_REQUIRED", reason: "Sign in to Claude Code on this computer." };
 		show();
@@ -177,7 +186,7 @@ describe("ProjectBotView after ready", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		state.hosts = [];
-		state.ensure = { data: { state: "ready", session: { id: "ao-1" } }, error: null };
+		state.ensure = { data: { state: "ready", session: { id: "ao-1" } }, error: null, isFetching: false };
 	});
 
 	it("asks again when another window ends the orchestrator it shows", () => {
@@ -196,7 +205,7 @@ describe("ProjectBotView for a guest of a project shared from another organizati
 
 	beforeEach(() => {
 		vi.clearAllMocks();
-		state.ensure = { data: undefined, error: null };
+		state.ensure = { data: undefined, error: null, isFetching: false };
 	});
 
 	it("joins the running orchestrator without starting it or asking to set it up", () => {
