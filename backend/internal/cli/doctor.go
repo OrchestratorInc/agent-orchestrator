@@ -125,7 +125,7 @@ var harnessProbeSpecs = map[string]harnessProbeSpec{
 	"mastra-code":  {BinaryName: "mastracode"},
 	"freebuff":     {BinaryName: "freebuff", VersionArg: "--version"},
 	"command-code": {BinaryName: "command-code", VersionArg: "--version"},
-	"neovate":      {BinaryName: "neovate"},
+	"neovate":      {BinaryName: "neovate", VersionArg: "--version", ExpectedVersionPrefix: "0.28.5"},
 	"hermes":       {BinaryName: "hermes", VersionArg: "--version"},
 	"stakpak":      {BinaryName: "stakpak", VersionArg: "--version"},
 	// MiniMax Code's CLI is `mcode`, not its harness ID.
