@@ -428,11 +428,18 @@ func TestDeleteFilesPutsEverythingBackWhenAMoveFails(t *testing.T) {
 
 type hookedArtifactDeletes struct {
 	*sqlite.Store
-	before func()
-	err    error
+	before, beforeList func()
+	err                error
 }
 
 var errDatabaseLocked = errors.New("database is locked")
+
+func (s hookedArtifactDeletes) ListSessionArtifacts(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactRecord, error) {
+	if s.beforeList != nil {
+		s.beforeList()
+	}
+	return s.Store.ListSessionArtifacts(ctx, id)
+}
 
 func (s hookedArtifactDeletes) DeleteSessionArtifactsWithVersions(ctx context.Context, id domain.SessionID, paths []string) ([]string, error) {
 	if s.before != nil {
@@ -520,6 +527,42 @@ func TestDeleteFilesKeepsWhatAWriterChangesInAMovedBundle(t *testing.T) {
 				t.Errorf("trash holds %v, want %v", got, tc.trash)
 			}
 		})
+	}
+}
+
+func TestDeleteFilesKeepsARegistrationMadeDuringTheDelete(t *testing.T) {
+	const app, added = "App.app/Contents/app.bin", "App.app/new.md"
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write(app, "counted")
+	h.tick()
+	h.tick()
+	counted := h.counted(app)
+	registered := false
+	register := func() {
+		if registered || h.exists("App.app") {
+			return
+		}
+		registered = true
+		h.write(added, "# notes")
+		registration, err := sessionartifacts.Registrable(h.dir, added)
+		if err == nil {
+			_, _, err = h.store.AddSessionArtifacts(h.ctx, h.sess.ID, []domain.SessionArtifactRegistration{registration}, time.Now())
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := New(hookedArtifactDeletes{Store: h.store, before: register, beforeList: register}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, counted); err != nil {
+		t.Fatal(err)
+	}
+
+	if h.exists(app) || h.row(app).ID != "" {
+		t.Error("the counted file or its artifact is still there")
+	}
+	if !registered || !h.exists(added) || h.row(added).RegisteredAt == nil {
+		t.Errorf("registered during the delete = %v, %s kept = %v with row %+v; want the file and its registration kept", registered, added, h.exists(added), h.row(added))
 	}
 }
 

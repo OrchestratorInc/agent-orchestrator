@@ -134,7 +134,7 @@ func (c *Capturer) DeleteFiles(ctx context.Context, sess domain.SessionRecord, i
 	if err != nil {
 		return errors.Join(errors.Errorf("delete artifacts %s: %w", sess.ID, err), putBack(dir, staged, movedEntries))
 	}
-	sums, err := c.forgetEntries(ctx, sess.ID, entries)
+	sums, err := c.forgetEntries(ctx, sess.ID, rows, entries)
 	if err != nil {
 		return errors.Join(err, unclaim(staged, held, claimed), putBack(dir, staged, movedEntries))
 	}
@@ -318,15 +318,13 @@ func putBack(dir, trash string, moved []string) error {
 	return errors.Join(errs...)
 }
 
-// forgetEntries deletes the rows and versions at the entries and inside them,
-// in one transaction, and returns the hashes of the deleted versions.
-func (c *Capturer) forgetEntries(ctx context.Context, id domain.SessionID, entries []string) ([]string, error) {
+// forgetEntries deletes each row in rows at the entries or inside them, with
+// its versions, in one transaction, and returns the hashes of the deleted
+// versions. rows is the listing from before the entries were moved, so a row
+// registered since stays.
+func (c *Capturer) forgetEntries(ctx context.Context, id domain.SessionID, rows []domain.SessionArtifactRecord, entries []string) ([]string, error) {
 	inEntries := func(path string) bool {
 		return slices.ContainsFunc(entries, func(entry string) bool { return path == entry || strings.HasPrefix(path, entry+"/") })
-	}
-	rows, err := c.store.ListSessionArtifacts(ctx, id)
-	if err != nil {
-		return nil, err
 	}
 	var paths []string
 	for _, row := range rows {
