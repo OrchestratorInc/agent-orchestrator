@@ -60,7 +60,7 @@ Version needs section '.gnu.version_r' contains 2 entries:
 
 	it("reports violations when a binary exceeds the GLIBC or GLIBCXX ceiling", () => {
 		const dir = makeTempDir();
-		const okBin = path.join(dir, "tmux");
+		const okBin = path.join(dir, "ao");
 		const highGlibc = path.join(dir, "sub", "ao");
 		const highGlibcxx = path.join(dir, "sub", "better_sqlite3.node");
 		const nonElf = path.join(dir, "README.txt");
@@ -69,7 +69,7 @@ Version needs section '.gnu.version_r' contains 2 entries:
 			writeFileSync(file, Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01]));
 		}
 		writeFileSync(nonElf, "not an elf");
-		symlinkSync(okBin, path.join(dir, "tmux-link"));
+		symlinkSync(okBin, path.join(dir, "ao-link"));
 
 		const fixtures = new Map([
 			[okBin, { glibc: ["2.34"], glibcxx: [], maxGlibc: "2.34", maxGlibcxx: null }],

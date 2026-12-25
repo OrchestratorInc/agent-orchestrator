@@ -32,7 +32,7 @@ export const ONBOARDING_ACTION_OUTCOMES = ["succeeded", "failed", "cancelled", "
 export type OnboardingActionOutcome = (typeof ONBOARDING_ACTION_OUTCOMES)[number];
 
 /** What a page found missing: tools, and whether any agent is installed or signed in. */
-export const ONBOARDING_MISSING = ["git", "tmux", "gh", "gh_auth", "agent", "agent_auth"] as const;
+export const ONBOARDING_MISSING = ["git", "gh", "gh_auth", "agent", "agent_auth"] as const;
 export type OnboardingMissing = (typeof ONBOARDING_MISSING)[number];
 
 /** How the tour's project step was met: a clone, a local folder, a project that was already there, or anything else (a cloud project). */
@@ -95,7 +95,7 @@ export function countBucket(count: number): string {
 	return "21_plus";
 }
 
-/** Registry agent ids and install targets (claude-code, codex, gh, tmux). */
+/** Registry agent ids and install targets (claude-code, codex, gh). */
 const TARGET_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
 /** An API error code, never its message. */
 const ERROR_CODE_PATTERN = /^[A-Za-z0-9_]{1,64}$/;

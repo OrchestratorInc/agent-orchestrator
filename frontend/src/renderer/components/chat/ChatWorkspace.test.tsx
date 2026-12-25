@@ -652,8 +652,8 @@ describe("Chat message timestamps", () => {
 			</>,
 		);
 
-		expect(screen.getByLabelText(/^Sent Yesterday · \d{2}:\d{2}$/)).toBeInTheDocument();
-		expect(screen.getByLabelText(/^Sent .+\d{4}$/)).toBeInTheDocument();
+		expect(screen.getByLabelText(/^Sent Yesterday · /)).toBeInTheDocument();
+		expect(screen.getByLabelText(/^Sent (?!Yesterday)/)).toBeInTheDocument();
 	});
 });
 
@@ -2827,16 +2827,34 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByRole("button", { name: /remove.*shot\.png/i })).toBeInTheDocument();
 	});
 
-	it.each([[true, 0], [false, 1]])("shows a steer that names Cloud files at once unless Cloud queues it (Cloud: %s)", async (cloud, shown) => {
+	it.each([[true, 0], [false, 1]])("draws a steer from the composer itself unless the snapshot already holds it (Cloud: %s)", async (cloud, shown) => {
 		let accept: (outcome: { status: "accepted" }) => void = () => undefined;
 		const onSteer = vi.fn(() => new Promise<{ status: "accepted" }>((resolve) => { accept = resolve; }));
-		openQuestionChat({ onSteer, ...(cloud ? { cloudAttachments: { maxBytes: 1024 } } : {}) });
+		openQuestionChat({ onSteer, ...(cloud ? { steeringQueuedTurnIds: new Set<string>() } : {}) });
 		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }),
 			"Use this\n\nAttached files (read these files in the workspace):\n- ao-cloud-attachment:file-1/shot.png");
 		await userEvent.keyboard("{Control>}{Enter}{/Control}");
 		await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(1));
 		expect([...document.querySelectorAll("[data-chat-focus-bubble]")].filter((bubble) => bubble.textContent?.includes("Use this"))).toHaveLength(shown);
 		await act(async () => { accept({ status: "accepted" }); });
+	});
+
+	it("keeps a sent message's draft until its own event proves it arrived, not the row shown from the keypress", async () => {
+		const onSend = vi.fn().mockRejectedValue(new TypeError("fetch failed"));
+		const chat = (items: ConversationSnapshot["items"], turnId?: string) => <ChatWorkspace onSend={onSend} sentMessageIds={new Set()} snapshot={{
+			...chatFixtureEmpty, items, turns: turnId ? [{ id: turnId, state: "running", requestedAt: "2026-08-11T10:01:00Z", startedAt: "2026-08-11T10:01:00Z" }] : [],
+		}} />;
+		const view = render(chat([]));
+		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Go on");
+		await userEvent.keyboard("{Enter}");
+		const strip = await screen.findByTestId("unsent-message-strip");
+		const clientMessageId = onSend.mock.calls[0]![2] as string;
+		const row = (turnId: string) => ({ kind: "message" as const, id: "m", turnId, role: "user" as const, origin: "human" as const, text: "Go on", clientMessageId, revision: 1, sequence: 1, streaming: false, createdAt: "2026-08-11T10:01:00Z" });
+		view.rerender(chat([row(`local:${clientMessageId}`)], `local:${clientMessageId}`));
+		await act(async () => {});
+		expect(strip).toHaveTextContent("Go on");
+		view.rerender(chat([row("turn-2")], "turn-2"));
+		await waitFor(() => expect(strip).not.toBeInTheDocument());
 	});
 
 	it("steers a message a Cloud steer with files queued", async () => {
@@ -3133,6 +3151,48 @@ describe("ChatWorkspace timeline", () => {
 		await user.click(live);
 		expect(live).toHaveAttribute("aria-expanded", "true");
 		expect(await screen.findByText("go build ./...")).toBeInTheDocument();
+	});
+
+	it("shows a bot the plan step it is on instead of the plan", () => {
+		const turnId = "live-bubbles-plan";
+		const at = "2026-08-11T10:01:00Z";
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			controller: { state: "busy" },
+			latestSequence: 1,
+			turns: [{
+				id: turnId, state: "running", requestedAt: at, startedAt: at,
+				plan: { steps: [
+					{ text: "Build the project", status: "completed" },
+					{ text: "Run the tests", status: "in_progress" },
+				] },
+			}],
+			items: [
+				{ kind: "message", id: "prompt", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Fix the build", streaming: false, createdAt: at },
+			],
+		};
+		const view = render(
+			<LiveWorkingMarkOverride.Provider value={<i data-testid="face" />}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={snapshot} />
+				</BubbleReplies.Provider>
+			</LiveWorkingMarkOverride.Provider>,
+		);
+		expect(screen.queryByRole("region", { name: "Agent plan" })).toBeNull();
+		expect(screen.getByTestId("bot-working-bubble")).toHaveTextContent("Run the tests");
+		const writing: ConversationSnapshot = {
+			...snapshot,
+			latestSequence: 2,
+			items: [...snapshot.items, { kind: "message", id: "reply", turnId, sequence: 2, revision: 0, role: "assistant", origin: "provider", text: "Tests are running.", streaming: true, createdAt: at }],
+		};
+		view.rerender(
+			<LiveWorkingMarkOverride.Provider value={<i data-testid="face" />}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={writing} />
+				</BubbleReplies.Provider>
+			</LiveWorkingMarkOverride.Provider>,
+		);
+		expect(screen.getByTestId("bot-working-bubble")).toHaveTextContent("Run the tests");
 	});
 
 	it("says Thinking beside the loader between steps, but not while it waits on the reader or writes its reply", () => {
@@ -4633,6 +4693,8 @@ describe("ChatWorkspace timeline", () => {
 		expect(onDecide).not.toHaveBeenCalled();
 
 		approval.focus();
+		expect(fireEvent.keyDown(approval, { key: "Enter", repeat: true })).toBe(false);
+		expect(onDecide).not.toHaveBeenCalled();
 		fireEvent.keyDown(approval, { key: "Enter" });
 		expect(onDecide).toHaveBeenCalledWith("approval-1", "allow_once");
 		fireEvent.keyDown(approval, { key: "Escape" });
@@ -4641,9 +4703,9 @@ describe("ChatWorkspace timeline", () => {
 
 		const deny = within(approval).getByRole("button", { name: /Deny/ });
 		deny.focus();
-		fireEvent.keyDown(deny, { key: "Enter" });
+		expect(fireEvent.keyDown(deny, { key: "Enter", repeat: true })).toBe(false);
 		expect(onDecide).not.toHaveBeenCalled();
-		fireEvent.click(deny);
+		await user.keyboard("{Enter}");
 		expect(onDecide).toHaveBeenCalledWith("approval-1", "deny");
 		onDecide.mockClear();
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
 func (f *flow) healthLoop(mode domain.OrchestratorMode) *HealthLoop {
@@ -38,6 +39,43 @@ func TestHealthLoopFiresDueTimersInV2Only(t *testing.T) {
 	f.tick(f.healthLoop(domain.OrchestratorModeV2))
 	if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "fu_t is due: check CI") {
 		t.Fatalf("submissions = %+v", f.delivery.sent)
+	}
+	got, _, err := f.store.GetOrchestratorFollowUp(f.ctx, timer.ID)
+	if err != nil || got.Status != domain.FollowUpFired {
+		t.Fatalf("timer = %+v, %v", got, err)
+	}
+}
+
+func TestACancelDuringTheWakeThatFiresTheTimerComesTooLate(t *testing.T) {
+	f := newFlow(t)
+	orchestrator := f.orchestratorID()
+	svc := f.followUps()
+	svc.SetSerialize(f.coordinator.Exclusive)
+	timer, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: orchestrator, Delay: 10 * time.Minute, Instruction: "check CI"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(11 * time.Minute)
+	canceled := make(chan error, 1)
+	f.delivery.during = func() {
+		f.delivery.during = nil
+		go func() {
+			_, err := svc.Cancel(f.ctx, orchestrator, timer.ID)
+			canceled <- err
+		}()
+		select {
+		case err := <-canceled:
+			canceled <- err
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	f.tick(f.healthLoop(domain.OrchestratorModeV2))
+	if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, timer.ID+" is due") {
+		t.Fatalf("submissions = %+v", f.delivery.sent)
+	}
+	var apiErr *apierr.Error
+	if err := <-canceled; !errors.As(err, &apiErr) || apiErr.Code != "FOLLOW_UP_NOT_OPEN" {
+		t.Fatalf("cancel after the wake took the timer = %v", err)
 	}
 	got, _, err := f.store.GetOrchestratorFollowUp(f.ctx, timer.ID)
 	if err != nil || got.Status != domain.FollowUpFired {

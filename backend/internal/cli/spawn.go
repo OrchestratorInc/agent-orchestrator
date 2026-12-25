@@ -21,27 +21,28 @@ import (
 const maxDisplayNameLen = 100
 
 type spawnOptions struct {
-	project         string
-	standalone      bool
-	harness         string
-	kind            string
-	mode            string
-	branch          string
-	baseBranch      string
-	prompt          string
-	issue           string
-	name            string
-	model           string
-	output          string
-	effort          string
-	permission      string
-	account         string
-	claimPR         string
-	noTakeover      bool
-	review          bool
-	skipAgentCheck  bool
-	json            bool
-	trackerProvider string
+	project          string
+	standalone       bool
+	harness          string
+	kind             string
+	mode             string
+	branch           string
+	baseBranch       string
+	prompt           string
+	issue            string
+	name             string
+	model            string
+	output           string
+	effort           string
+	permission       string
+	account          string
+	claimPR          string
+	noTakeover       bool
+	review           bool
+	skipAgentCheck   bool
+	temporaryBrowser bool
+	json             bool
+	trackerProvider  string
 	// removedRepo catches the removed --repo flag, so using it is a clear
 	// usage error rather than an unknown flag.
 	removedRepo []string
@@ -68,6 +69,7 @@ type spawnRequest struct {
 	DisplayName         string `json:"displayName"`
 	DisplayNameExplicit bool   `json:"displayNameExplicit,omitempty"`
 	TerminateOnPRMerge  *bool  `json:"terminateOnPrMerge,omitempty"`
+	BrowserTemporary    bool   `json:"browserTemporary,omitempty"`
 	// Async publishes a Chat session as starting, with its prompt queued, before
 	// the worktree and agent are up, as the desktop's new task does. The CLI
 	// then waits for the start to settle so failures still reach the caller.
@@ -210,6 +212,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				RequestedOutput:     opts.output,
 				DisplayName:         name,
 				DisplayNameExplicit: true,
+				BrowserTemporary:    opts.temporaryBrowser,
 				Async:               !opts.standalone,
 			}
 			var res spawnResult
@@ -292,7 +295,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringArrayVar(&opts.removedRepo, "repo", nil, "Removed: a worker gets every one of its project's repos")
 	_ = f.MarkHidden("repo")
 	f.BoolVar(&opts.standalone, "standalone", false, "Spawn a projectless worker in an Orchestrator-managed plain directory (requires --agent)")
-	f.StringVar(&opts.harness, "harness", "", "Agent harness / --agent: claude-code, codex, aider, opencode, opencode-v2, grok, droid, amp, agy, crush, cursor, qwen, gemini, copilot, goose, auggie, continue, devin, cline, kimi, muse, kiro, kilocode, vibe, pi, kimchi, prime-agent, autohand, omp, fx, unreal-agent, codewhale, mimo-code, deepseek-harness, openhands, command-code, mastra-code, docker-agent, minimax-code, memcode, hermes, stakpak, open-interpreter, tau, perplexity (default: project worker.agent; orchestrator spawns default to project orchestrator.agent; when the project has none, the daemon selects a default agent)")
+	f.StringVar(&opts.harness, "harness", "", "Agent harness / --agent: claude-code, codex, aider, opencode, opencode-v2, grok, droid, amp, agy, crush, cursor, qwen, gemini, copilot, goose, auggie, continue, devin, cline, kimi, muse, kiro, kilocode, vibe, pi, kimchi, prime-agent, autohand, omp, fx, unreal-agent, codewhale, mimo-code, deepseek-harness, openhands, command-code, mastra-code, docker-agent, minimax-code, memcode, hermes, stakpak, open-interpreter, tau, perplexity, freebuff (default: project worker.agent; orchestrator spawns default to project orchestrator.agent; when the project has none, the daemon selects a default agent)")
 	f.StringVar(&opts.kind, "kind", "", "Session role: worker or orchestrator (default: worker)")
 	f.StringVar(&opts.mode, "mode", "", "Initial session interface: chat (structured agent connection) or tui (the agent's native terminal). Omitted uses the daemon default; compatible sessions can switch later.")
 	f.StringVar(&opts.branch, "branch", "", "Branch for git project sessions (default: orchestrator/<session-id>/root; unsupported for standalone or Scratch sessions)")
@@ -309,6 +312,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.claimPR, "claim-pr", "", "Claim PR ownership metadata only for the spawned session; does not check out the PR branch")
 	f.BoolVar(&opts.noTakeover, "no-takeover", false, "Refuse if another active session owns the claimed PR (requires --claim-pr)")
 	f.BoolVar(&opts.review, "review", false, "Claim the PR to review it, not work on it: start with automatic CI and review-comment fixing and native auto-review off; implies --no-takeover (requires --claim-pr)")
+	f.BoolVar(&opts.temporaryBrowser, "temporary-browser", false, "Start the session's browser signed out and separate from every other session; its data is cleared when the session ends")
 	f.BoolVar(&opts.skipAgentCheck, "skip-agent-check", false, "Skip CLI readiness warnings (the daemon still validates launch readiness)")
 	ctx.bindJSON(cmd, &opts.json)
 	return cmd

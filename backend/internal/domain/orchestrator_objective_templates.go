@@ -32,10 +32,11 @@ const dailyProgressName = orchestratorv2.DailyProgressRoutineName
 // A nil brief leaves the current choice alone unless the objective changed.
 func (cfg *ProjectConfig) UpdateObjectiveRoutines(changed bool, brief *bool, now time.Time) {
 	if changed {
+		hadManaged := slices.ContainsFunc(cfg.Routines, func(r OrchestratorRoutine) bool { return r.ObjectiveManaged })
 		cfg.Routines = slices.DeleteFunc(cfg.Routines, func(r OrchestratorRoutine) bool { return r.ObjectiveManaged })
-	}
-	if changed && cfg.Identity != nil && cfg.Identity.SetUp {
-		cfg.SeedObjectiveRoutines(cfg.Identity.ObjectiveTemplate, now)
+		if cfg.Identity != nil && cfg.Identity.SetUp && (hadManaged || len(cfg.Routines) == 0) {
+			cfg.addObjectiveRoutine(cfg.Identity.ObjectiveTemplate, now)
+		}
 	}
 	if brief == nil {
 		return
@@ -61,7 +62,13 @@ func (cfg *ProjectConfig) UpdateObjectiveRoutines(changed bool, brief *bool, now
 // SeedObjectiveRoutines applies defaults once at creation, or when the objective changes. Respect supplied schedules.
 // Without an objective there is nothing to check on, so it adds nothing.
 func (cfg *ProjectConfig) SeedObjectiveRoutines(template string, now time.Time) {
-	if len(cfg.Routines) != 0 || cfg.Identity == nil || strings.TrimSpace(cfg.Identity.Objective) == "" {
+	if len(cfg.Routines) == 0 {
+		cfg.addObjectiveRoutine(template, now)
+	}
+}
+
+func (cfg *ProjectConfig) addObjectiveRoutine(template string, now time.Time) {
+	if cfg.Identity == nil || strings.TrimSpace(cfg.Identity.Objective) == "" {
 		return
 	}
 	if brief, ok := orchestratorv2.TemplateBrief(template); ok {

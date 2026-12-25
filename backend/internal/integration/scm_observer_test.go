@@ -171,7 +171,7 @@ type lifecycleMarkTerminator struct {
 
 func (lifecycleMarkTerminator) HoldsArchive(context.Context, domain.SessionID) bool { return false }
 
-func (t lifecycleMarkTerminator) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
+func (t lifecycleMarkTerminator) KillMerged(ctx context.Context, id domain.SessionID, _ domain.SessionControllerOwner) (bool, error) {
 	return true, t.lcm.MarkTerminated(ctx, id)
 }
 
@@ -183,7 +183,7 @@ type failOnceTerminator struct {
 
 func (*failOnceTerminator) HoldsArchive(context.Context, domain.SessionID) bool { return false }
 
-func (t *failOnceTerminator) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
+func (t *failOnceTerminator) KillMerged(ctx context.Context, id domain.SessionID, _ domain.SessionControllerOwner) (bool, error) {
 	t.mu.Lock()
 	t.calls++
 	calls := t.calls
