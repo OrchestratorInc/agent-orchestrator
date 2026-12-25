@@ -16,6 +16,9 @@ let modelSeeded = false;
 let announced = false;
 let invoked = false;
 
+// Subagents call the same prompt hooks with agent- IDs. A new top-level ID means /clear or /resume.
+const isTopLevel = sessionId => !sessionId.startsWith('agent-');
+
 function readEntries(transcript) {
   try {
     return fs.readFileSync(transcript, 'utf8').split('\n').filter(x => x.trim()).map(x => JSON.parse(x));
@@ -119,16 +122,16 @@ export default {
     announceWhenInputIsLive();
   },
   systemPrompt(defaults, {sessionId}) {
-    if (path.resolve(this.cwd) !== config.workspace) return defaults;
-    if (!mainID) mainID = sessionId;
-    return sessionId === mainID && config.prompt ? defaults + '\n\n' + config.prompt : defaults;
+    if (path.resolve(this.cwd) !== config.workspace || !isTopLevel(sessionId)) return defaults;
+    mainID = sessionId;
+    return config.prompt ? defaults + '\n\n' + config.prompt : defaults;
   },
   userPrompt(prompt, {sessionId}) {
     if (path.resolve(this.cwd) !== config.workspace) return prompt;
     invoked = true;
     protectRequestLogs(this);
-    if (!mainID) mainID = sessionId;
-    if (sessionId !== mainID) return prompt;
+    if (!isTopLevel(sessionId)) return prompt;
+    mainID = sessionId;
     checkRestore(this, !initialAccepted);
     const transcript = this.paths.getSessionLogPath(sessionId);
     const entries = readEntries(transcript);

@@ -387,3 +387,21 @@ func TestRestoreWithoutANativeSessionStartsFresh(t *testing.T) {
 		t.Fatalf("restore = %q, %v, %v; AO needs a plain no to relaunch the saved prompt", cmd, ok, err)
 	}
 }
+
+func TestPluginKeepsInstructionsAfterClearButNotForSubagents(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("needs node and a file path import")
+	}
+	workspace := t.TempDir()
+	if err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: workspace, SessionID: "ao-session", SystemPrompt: "AO_RULES"}); err != nil {
+		t.Fatal(err)
+	}
+	script := `const {default: plugin} = await import(process.argv[1]);
+const context = {cwd: process.argv[2]};
+for (const sessionId of ['a1b2c3d4', 'agent-e4853dd9', '00128ea3']) console.log(plugin.systemPrompt.call(context, 'base', {sessionId}).includes('AO_RULES'));`
+	out, err := exec.Command(node, "--input-type=module", "-e", script, pluginPath(workspace, "ao-session"), workspace).CombinedOutput()
+	if err != nil || string(out) != "true\nfalse\ntrue\n" {
+		t.Fatalf("instructions for first, subagent, cleared = %q, %v", out, err)
+	}
+}
