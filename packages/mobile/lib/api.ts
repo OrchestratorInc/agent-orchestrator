@@ -2323,9 +2323,21 @@ export async function setOrchestratorAgent(cfg: ServerConfig, projectId: string,
 	});
 }
 
-/** Changes any of an orchestrator's name, look and objective. */
-export async function setOrchestratorIdentity(cfg: ServerConfig, projectId: string, body: { name?: string; color?: string; objective?: string; setUp?: boolean }): Promise<void> {
-	await req(cfg, `${API}/projects/${encodeURIComponent(projectId)}/identity`, { method: "PATCH", body: JSON.stringify(body) });
+/** Changes any of an orchestrator's name, look, objective, its template and rules. */
+/** Saves the identity; resolves to the identity the machine stored, or undefined when its answer names none. */
+export async function setOrchestratorIdentity(cfg: ServerConfig, projectId: string, body: { name?: string; color?: string; objective?: string; objectiveTemplate?: string; objectiveRules?: string; setUp?: boolean }): Promise<OrchestratorIdentity | undefined> {
+	const path = `${API}/projects/${encodeURIComponent(projectId)}/identity`;
+	let res: Response;
+	try {
+		res = await req(cfg, path, { method: "PATCH", body: JSON.stringify(body) });
+	} catch (cause) {
+		// A daemon from before objectiveTemplate refuses the field; the objective still saves without it.
+		if (body.objectiveTemplate === undefined || !(cause instanceof ApiError) || cause.code !== "INVALID_JSON") throw cause;
+		const { objectiveTemplate: _template, ...rest } = body;
+		res = await req(cfg, path, { method: "PATCH", body: JSON.stringify(rest) });
+	}
+	const answer = await res.json().catch(() => undefined) as { project?: { identity?: unknown } } | undefined;
+	return parseOrchestratorIdentity(answer?.project?.identity);
 }
 
 const MAX_REPO_NAME_ATTEMPTS = 50;
