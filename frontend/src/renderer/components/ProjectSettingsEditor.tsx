@@ -166,14 +166,15 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const upstreamKey = JSON.stringify(initialValues);
 	useEffect(() => {
 		const previous = upstream.current;
-		upstream.current = initialValues;
-		const changed = refreshGroups(initialValues).filter((fields) => fields.some((field) => previous[field] !== initialValues[field]));
+		const next = JSON.parse(upstreamKey) as ProjectSettingsDraft;
+		upstream.current = next;
+		const changed = refreshGroups(next).filter((fields) => fields.some((field) => previous[field] !== next[field]));
 		if (changed.length === 0) return;
-		upstreamOrchestrator.current = { agent: initialValues.orchestratorAgent, model: initialValues.orchestratorModel };
-		if (previous.orchestratorAgent !== initialValues.orchestratorAgent || previous.orchestratorModel !== initialValues.orchestratorModel) orchestratorRefreshVersion.current += 1;
+		upstreamOrchestrator.current = { agent: next.orchestratorAgent, model: next.orchestratorModel };
+		if (previous.orchestratorAgent !== next.orchestratorAgent || previous.orchestratorModel !== next.orchestratorModel) orchestratorRefreshVersion.current += 1;
 		const before = JSON.parse(saved.current) as ProjectSettingsDraft;
-		saved.current = JSON.stringify(withFields(before, initialValues, changed.flat()));
-		setDraft((current) => withFields(current, initialValues, changed.filter((fields) => fields.every((field) => current[field] === before[field])).flat()));
+		saved.current = JSON.stringify(withFields(before, next, changed.flat()));
+		setDraft((current) => withFields(current, next, changed.filter((fields) => fields.every((field) => current[field] === before[field])).flat()));
 	}, [upstreamKey]);
 	const failedKey = useRef<{ draft: string; validity?: string; section?: SettingsSection; field?: ValidationField } | undefined>(undefined);
 	const [error, setError] = useState<string>();
