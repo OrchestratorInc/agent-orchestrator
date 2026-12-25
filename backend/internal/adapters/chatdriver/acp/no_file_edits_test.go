@@ -614,12 +614,39 @@ func TestACPNoFileEditsUsesExecuteCwd(t *testing.T) {
 			t.Fatalf("MkdirAll(%q): %v", dir, err)
 		}
 	}
-	if err := os.Symlink(otherSubdir, filepath.Join(artifacts, "link")); err != nil {
-		t.Fatalf("Symlink: %v", err)
-	}
 	options := []acpsdk.PermissionOption{
 		{OptionId: "allow-once", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce},
 		{OptionId: "reject-once", Name: "Reject", Kind: acpsdk.PermissionOptionKindRejectOnce},
+	}
+	check := func(t *testing.T, input map[string]any, want acpsdk.PermissionOptionId) {
+		t.Helper()
+		conv := &conversation{
+			noFileEdits:    true,
+			permissionMode: ports.PermissionModeBypassPermissions,
+			writableDir:    artifacts,
+			workDir:        workDir,
+			events:         make(chan ports.ChatEvent, 1),
+		}
+		response, err := conv.RequestPermission(t.Context(), acpsdk.RequestPermissionRequest{
+			ToolCall: acpsdk.ToolCallUpdate{
+				ToolCallId: "call-1",
+				Kind:       acpsdk.Ptr(acpsdk.ToolKindExecute),
+				RawInput:   input,
+			},
+			Options: options,
+		})
+		if err != nil {
+			t.Fatalf("RequestPermission: %v", err)
+		}
+		if response.Outcome.Selected == nil || response.Outcome.Selected.OptionId != want {
+			t.Fatalf("response = %#v, want %s", response, want)
+		}
+		if want == "reject-once" {
+			reason, _ := response.Meta[denyReasonMeta].(string)
+			if reason == "" || strings.Contains(reason, "the command could not be read") {
+				t.Fatalf("deny reason = %q, want policy refusal", reason)
+			}
+		}
 	}
 	for _, tc := range []struct {
 		name  string
@@ -630,38 +657,19 @@ func TestACPNoFileEditsUsesExecuteCwd(t *testing.T) {
 		{"artifact write via cwd", map[string]any{"command": "echo x > report.md", "cwd": artifacts}, "allow-once"},
 		{"other repo write via Cwd", map[string]any{"CommandLine": "rm ../main.go", "Cwd": otherSubdir}, "reject-once"},
 		{"other repo write via relative Cwd", map[string]any{"CommandLine": "rm ../main.go", "Cwd": filepath.Join("..", "other-repo", "backend")}, "reject-once"},
-		{"other repo write via symlink parent Cwd", map[string]any{"CommandLine": "echo x > main.go", "Cwd": strings.Join([]string{"..", "artifacts", "ao-1", "link", ".."}, string(filepath.Separator))}, "reject-once"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			conv := &conversation{
-				noFileEdits:    true,
-				permissionMode: ports.PermissionModeBypassPermissions,
-				writableDir:    artifacts,
-				workDir:        workDir,
-				events:         make(chan ports.ChatEvent, 1),
-			}
-			response, err := conv.RequestPermission(t.Context(), acpsdk.RequestPermissionRequest{
-				ToolCall: acpsdk.ToolCallUpdate{
-					ToolCallId: "call-1",
-					Kind:       acpsdk.Ptr(acpsdk.ToolKindExecute),
-					RawInput:   tc.input,
-				},
-				Options: options,
-			})
-			if err != nil {
-				t.Fatalf("RequestPermission: %v", err)
-			}
-			if response.Outcome.Selected == nil || response.Outcome.Selected.OptionId != tc.want {
-				t.Fatalf("response = %#v, want %s", response, tc.want)
-			}
-			if tc.want == "reject-once" {
-				reason, _ := response.Meta[denyReasonMeta].(string)
-				if reason == "" || strings.Contains(reason, "the command could not be read") {
-					t.Fatalf("deny reason = %q, want policy refusal", reason)
-				}
-			}
+			check(t, tc.input, tc.want)
 		})
 	}
+	t.Run("other repo write via symlink parent Cwd", func(t *testing.T) {
+		if err := os.Symlink(otherSubdir, filepath.Join(artifacts, "link")); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		symlinkParentCwd := strings.Join([]string{"..", "artifacts", "ao-1", "link", ".."}, string(filepath.Separator))
+		check(t, map[string]any{"CommandLine": "echo x > main.go", "Cwd": symlinkParentCwd}, "reject-once")
+		check(t, map[string]any{"CommandLine": "cd .; echo x > main.go", "Cwd": symlinkParentCwd}, "reject-once")
+	})
 }
 
 func TestACPNoFileEditsAOMCPDoesNotUseAutoExecuteShortcut(t *testing.T) {
