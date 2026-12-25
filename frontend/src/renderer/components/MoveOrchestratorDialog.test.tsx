@@ -172,6 +172,13 @@ describe("moving an orchestrator to this computer", () => {
 		expect(onClose).toHaveBeenCalled();
 	});
 
+	it("waits for one that is not ready in Cloud yet, and says so", () => {
+		move({ loading: true, ready: false, starting: true });
+		renderWithApp(<MoveOrchestratorHere session={cloudOrchestrator} orgId="org" onClose={onClose} />);
+		expect(screen.getByText("Waiting for this session to be ready in Cloud.")).toBeVisible();
+		expect(screen.getByRole("button", { name: "Move here" })).toBeDisabled();
+	});
+
 	it("says when Cloud kept its copy", async () => {
 		move({ start: vi.fn(async () => ({ projectId: "ops", sessionId: "o2", warnings: [], keptInCloud: true, copyInUse: true }) as unknown as MoveHereResult) });
 		renderWithApp(<MoveOrchestratorHere session={cloudOrchestrator} orgId="org" onClose={onClose} />);

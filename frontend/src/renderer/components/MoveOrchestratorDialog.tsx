@@ -60,12 +60,12 @@ function MoveProblem({ error, notes }: { error?: Error; notes: Parameters<typeof
 	);
 }
 
-function Checking() {
+function Checking({ starting = false }: { starting?: boolean }) {
 	const { t } = useTranslation();
 	return (
 		<p role="status" className="flex items-center gap-2 text-settings-muted">
 			<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
-			{t("move.loading")}
+			{t(starting ? "moveHere.starting" : "move.loading")}
 		</p>
 	);
 }
@@ -248,7 +248,7 @@ export function MoveOrchestratorHere({ session, orgId, onClose }: { session: Wor
 					artifactsProgress={move.artifactsProgress}
 					label={(candidate) => t(`orchestratorMove.toHere.${candidate as Exclude<MoveStep, "project">}`)}
 				/>
-			) : loading ? <Checking /> : unavailable ? <p className="text-settings-muted">{unavailable}</p> : null}
+			) : loading ? <Checking starting={move.starting} /> : unavailable ? <p className="text-settings-muted">{unavailable}</p> : null}
 			{workers > 0 && !result ? <p className="text-settings-muted">{t("orchestratorMove.cloudWorkersStay", { count: workers })}</p> : null}
 			<MoveProblem error={error} notes={{ unknown: t("move.failedUnknown"), notRolledBack: t("moveHere.failedNotRestarted"), resumed: t("orchestratorMove.unchangedCloud"), rolledBack: t("orchestratorMove.unchangedCloud") }} />
 			{result?.deleteError ? <p role="alert" className="text-settings-label">{t("orchestratorMove.cloudCopyLeft")}</p> : null}

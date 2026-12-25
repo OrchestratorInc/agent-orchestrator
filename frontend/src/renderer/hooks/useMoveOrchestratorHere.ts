@@ -5,6 +5,7 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { projectAdditionalRepos } from "../lib/cloud-project-repos";
 import { CloudCpError } from "../lib/cloud-cp";
 import { withMoveStateText } from "../lib/cloud-move-state";
+import { cloudWorkerStartingDelay, isCloudWorkerNotReady } from "../lib/cloud-worker-starting";
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 import { artifactDownloader } from "../lib/move-artifacts";
@@ -58,7 +59,9 @@ export function useMoveOrchestratorHere(session: WorkspaceSession, orgId: string
 		queryFn: () => cloud.previewSessionMove(orgId, session.id).catch((failure: unknown) => {
 			throw withMoveStateText(failure);
 		}),
-		retry: false,
+		// One that is not ready yet is asked again until it can answer.
+		retry: (_failures, failure) => isCloudWorkerNotReady(failure),
+		retryDelay: (_failures, failure) => cloudWorkerStartingDelay(1, failure),
 		gcTime: 0,
 	});
 	const repositoryUrl = cloudProject?.repositoryUrl ?? "";
@@ -155,7 +158,7 @@ export function useMoveOrchestratorHere(session: WorkspaceSession, orgId: string
 	};
 
 	return {
-		step, steps, result, error, moving, loading, unavailable, ready, artifactsProgress, name, start,
+		step, steps, result, error, moving, loading, starting: isCloudWorkerNotReady(preview.failureReason), unavailable, ready, artifactsProgress, name, start,
 		/** Its workers that keep running in Cloud. */
 		workers: cloudWorkspace?.sessions.filter((other) => !isOrchestratorSession(other) && sessionIsActive(other)).length ?? 0,
 	};

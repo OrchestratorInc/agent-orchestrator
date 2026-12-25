@@ -24,7 +24,7 @@ import { useNavigateToSession } from "../lib/navigate-to-session";
 import { gitHubFullName, gitHubRepositoryNameFromFolder } from "../lib/cloud-project-repos";
 import { repoKey } from "../lib/repo-key";
 import { moveErrorText, withMoveStateText } from "../lib/cloud-move-state";
-import { cloudWorkerStartingDelay, isCloudWorkerStarting, isCloudWorkerTimeout } from "../lib/cloud-worker-starting";
+import { cloudWorkerStartingDelay, isCloudWorkerNotReady } from "../lib/cloud-worker-starting";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 import { isOrchestratorSession, type WorkspaceSession } from "../types/workspace";
@@ -46,9 +46,6 @@ import { MoveCloudAccess, useMoveSignIn } from "./MoveCloudAccess";
 import { MoveIllustration } from "./MoveIllustration";
 import { MoveOrchestratorHere, MoveOrchestratorToCloud } from "./MoveOrchestratorDialog";
 import { keptInCloudNotes, moveFailureNote, MoveStepList } from "./MoveSteps";
-
-/** Its machine is still being made ready, or its worker has not connected yet. */
-const isStarting = (error: unknown) => isCloudWorkerStarting(error) && !isCloudWorkerTimeout(error);
 
 /** The session the Move to AO Cloud dialog is open for, mounted once in the shell. */
 export function MoveSessionDialog() {
@@ -420,7 +417,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 		}),
 		enabled: Boolean(cloudClient),
 		// A session that is not ready yet is asked again until it can answer.
-		retry: (_failures, error) => isStarting(error),
+		retry: (_failures, error) => isCloudWorkerNotReady(error),
 		retryDelay: (_failures, error) => cloudWorkerStartingDelay(1, error),
 		gcTime: 0,
 	});
@@ -604,7 +601,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 						loading ? (
 							<p role="status" className="flex items-center gap-2 text-sm text-settings-muted">
 								<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
-								{t(isStarting(preview.failureReason) ? "moveHere.starting" : "move.loading")}
+								{t(isCloudWorkerNotReady(preview.failureReason) ? "moveHere.starting" : "move.loading")}
 							</p>
 						) : (
 							<>
