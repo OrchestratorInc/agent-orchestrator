@@ -6,6 +6,7 @@ import { useCloudSessionPresence } from "../../hooks/useCloudSessionPresence";
 import { SESSION_HOLD_LIMIT_MS } from "../../hooks/useHeldSession";
 import { readsSessionChatHistory, useHistoryReadHold } from "../../hooks/useSwitchHistoryRead";
 import { useWorkspaceSession } from "../../hooks/useWorkspaceQuery";
+import { OpenSessionInPanel } from "../../lib/bot-navigation";
 import { useBotSetupRecord } from "../../lib/bot-setup";
 import { cloudStartupProblem } from "../../lib/cloud-lifecycle";
 import { useBotChatStyle } from "../../stores/ui-store";
@@ -76,8 +77,17 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	const homeSessionId = bot.homeSessionId ?? "";
 	const homeQuery = useWorkspaceSession(homeSessionId, hostId, Boolean(homeSessionId));
 	const home = homeQuery.data;
+	const [setupRecord, setSetupRecord] = useBotSetupRecord(bot.id);
+	const homeUnlisted = Boolean(homeSessionId) && !home && !homeQuery.isLoading;
+	const [homeWaitedOut, setHomeWaitedOut] = useState<string>();
+	const awaitingHomeListing = homeUnlisted && Boolean(setupRecord?.starting) && homeWaitedOut !== homeSessionId;
+	useEffect(() => {
+		if (!awaitingHomeListing) return;
+		const timer = window.setTimeout(() => setHomeWaitedOut(homeSessionId), STALLED_SETUP_MS);
+		return () => window.clearTimeout(timer);
+	}, [awaitingHomeListing, homeSessionId]);
 	// The home session's read is done and found nothing (it failed, or the session is gone).
-	const homeMissing = Boolean(homeSessionId) && !home && !homeQuery.isLoading;
+	const homeMissing = homeUnlisted && !awaitingHomeListing;
 	const lastMessage = useBotLastMessage(homeSessionId || undefined, hostId, home?.cloud?.orgId, home?.cloud?.orchestratorV2);
 	const chatStyle = useBotChatStyle(bot.id);
 	// The chat opens on its whole history: a cached copy that changed while the page
@@ -85,7 +95,6 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	// of drawing the old copy and filling in under the reader. A host's or Cloud
 	// bot's chat reads through its own path.
 	const historyHold = useHistoryReadHold(home && !hostId && readsSessionChatHistory(home) ? home.id : undefined, SESSION_HOLD_LIMIT_MS);
-	const [setupRecord, setSetupRecord] = useBotSetupRecord(bot.id);
 	// A bot with no messages and no repos is new: it is set up on its page. One
 	// with a setup record follows that record until its setup is done.
 	// Someone else's orchestrator is theirs to set up.
@@ -144,6 +153,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	const inspector = useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChange, setupActive, settledClosed, splitRef });
 
 	return (
+		<OpenSessionInPanel.Provider value={inspector.enabled ? inspector.openSessionInPanel : undefined}>
 		<div className="flex h-full min-h-0 flex-col" data-bot-id={bot.id}>
 			<div
 				ref={splitRef}
@@ -243,5 +253,6 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 				)}
 			</PageTopbarTrailingAction>
 		</div>
+		</OpenSessionInPanel.Provider>
 	);
 }

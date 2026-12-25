@@ -22,7 +22,7 @@ const SIGN_IN_WAIT_MS = 2 * 60_000;
 
 export function MoveCloudAccess({ access, repos }: {
 	access: MoveAccess;
-	/** The repositories (owner/name) the move needs GitHub access to; the first is named. */
+	/** The repositories (owner/name) the move needs GitHub access to. */
 	repos?: readonly string[];
 }) {
 	return access === "sign_in" ? <MoveSignIn /> : <MoveGitHubAccess repos={repos ?? []} />;
@@ -76,16 +76,16 @@ function MoveSignIn() {
 }
 
 function MoveGitHubAccess({ repos }: { repos: readonly string[] }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const { signIn } = useCloudSession();
 	const connection = useCloudGitHubAppConnection(signIn);
-	const repo = repos[0];
+	const repo = repos.length > 0 ? new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(repos) : undefined;
 	// GitHub is connected but the App does not reach this repository: install it there.
 	const appConnected = connection.appConnected;
 	const message = !repo
 		? t("move.githubNeededAny")
 		: appConnected
-			? t("move.githubAppNeeded", { repo })
+			? repos.length > 1 ? t("move.githubAppNeededSeveral", { repos: repo }) : t("move.githubAppNeeded", { repo })
 			: t("move.githubConnectNeeded", { repo });
 	return (
 		<div className="flex flex-col items-start gap-2" data-testid="move-github-access">
@@ -93,7 +93,7 @@ function MoveGitHubAccess({ repos }: { repos: readonly string[] }) {
 			<div className="flex items-center gap-2">
 				<Button type="button" size="sm" variant="primary" loading={connection.busy} loadingLabel={t("move.githubWaiting")} onClick={() => void connection.connect()}>
 					<GitHubIcon className="size-icon-sm" />
-					{appConnected && repo ? t("move.githubInstallApp", { repo }) : t("move.githubConnect")}
+					{appConnected && repo ? repos.length > 1 ? t("move.githubInstallAppSeveral") : t("move.githubInstallApp", { repo }) : t("move.githubConnect")}
 				</Button>
 				{!connection.busy && appConnected ? (
 					<Button type="button" size="sm" variant="quiet" disabled={connection.repositories.isFetching} onClick={() => void connection.repositories.refetch()}>

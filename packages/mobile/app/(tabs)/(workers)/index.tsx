@@ -31,6 +31,7 @@ import { latestEventAt } from "../../../lib/archive/archiveOrder";
 import { idleFleet } from "../../../lib/workers-idle-copy";
 import { WorkersIdleState } from "../../../lib/workers-idle-state";
 import { hostedProjectKey, type HostedProjectRow } from "../../../lib/hostedRows";
+import { sameJson } from "../../../lib/keepUnchanged";
 import { workerFilterMenu } from "../../../lib/worker-filter-menu";
 import { useWorkerSearch, WorkerSearchBackdrop, WorkerSearchField, WorkerSearchSpacer } from "../../../lib/worker-search-bar";
 import { classifyLink, EMPTY_LINK_TRACKER } from "../../../lib/linkHealth";
@@ -119,6 +120,7 @@ export default function FleetScreen() {
 					row.project.name === other.project.name &&
 					row.project.hostName === other.project.hostName &&
 					row.project.repo === other.project.repo &&
+					sameJson(row.project.identity, other.project.identity) &&
 					row.action === other.action &&
 					row.link?.id === other.link?.id &&
 					row.link?.status === other.link?.status &&

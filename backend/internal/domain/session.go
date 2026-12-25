@@ -171,15 +171,17 @@ type SessionArtifactFile struct {
 
 // FileIdentity names a file on disk independently of its path: a rename keeps
 // it, while a copy or a newly written file gets another. Birth is the file's
-// creation time in nanoseconds, zero where the platform does not report it; a
-// file without one is never taken for a renamed file, because an inode number
-// alone is reused once its file is deleted.
+// creation time in nanoseconds, zero where the platform does not report it or
+// a rename can change it; a file with neither it nor a Generation is never taken
+// for a renamed file, because an inode number alone is reused once its file is
+// deleted.
 //
 // Linux birth times come from a coarse clock, so a file written right after
 // another is deleted can get both its inode and its birth time. There
 // Generation, the inode's generation number, tells them apart; where the file
 // system has none, ModTime does instead, and a file renamed and then modified
-// before AO next looks counts as a new file.
+// before AO next looks counts as a new file. On Windows Ino is the NTFS file
+// index, and Generation the part of it that counts its reuse.
 type FileIdentity struct {
 	Dev        uint64
 	Ino        uint64
@@ -201,7 +203,7 @@ type SessionArtifactRegistration struct {
 // SameFile reports whether f and other name the same file, and both are
 // complete enough to tell.
 func (f FileIdentity) SameFile(other FileIdentity) bool {
-	return f.Ino != 0 && f.Birth != 0 && f == other
+	return f.Ino != 0 && (f.Birth != 0 || f.Generation != 0) && f == other
 }
 
 // SessionArtifactRecord is the stored identity of one tracked file or bundle
@@ -265,9 +267,11 @@ type SessionArtifactFileUpdate struct {
 }
 
 // SessionArtifactVersion is one immutable snapshot of a session artifact file.
+// It belongs to the artifact, whose path when it was read is Path.
 // Its content is the blob named by SHA256 in the session's version store;
 // ModTime is the file's observed modification time when it was captured.
 type SessionArtifactVersion struct {
+	ArtifactID  string
 	SessionID   SessionID
 	Path        string
 	Version     int64
@@ -489,8 +493,10 @@ type SessionRecord struct {
 	StartedByUser bool `json:"-"`
 	// CloudOrigin is the Cloud session that started this one on this computer.
 	CloudOrigin *CloudOrigin `json:"cloudOrigin,omitempty"`
-	OwnerID     string       `json:"-"`
-	OwnerName   string       `json:"ownerName,omitempty"`
+	// BrowserTemporary opens this session's browser signed out, with its own data.
+	BrowserTemporary bool   `json:"browserTemporary,omitempty"`
+	OwnerID          string `json:"-"`
+	OwnerName        string `json:"ownerName,omitempty"`
 	// WorkspaceLayout is the folder shape the session was created with.
 	WorkspaceLayout SessionWorkspaceLayout `json:"-"`
 	// IdentityRevisionTold is the identity revision this orchestrator was last told of.

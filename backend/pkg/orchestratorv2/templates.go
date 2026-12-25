@@ -19,7 +19,8 @@ var templateRules = map[string]string{
 - Each worker reviews one PR: what it changes, real bugs with file and line, and missing tests. It reads the code and never edits, pushes or posts.
 - Give the user one short verdict per PR: approve, request changes, or needs their own look, with the reason and a link. Put the PRs only they can judge first.
 - Post a review or comment on GitHub only after the user agrees to it. Never approve, merge or close a PR on your own.
-- Watch only PRs from that queue where you posted a review for the user. Use "addressed" to return when all their threads are answered or their review is requested again. Check only what changed and whether each comment was fixed.
+- Watch only PRs from that queue where you posted a review for the user, and only with "addressed": it returns when all their threads are resolved or answered, or their review is requested again. Never watch "new_commits" or "ci_finished" unless the user asks for it: a push or a CI result is no reason to look again. Check only what changed and whether each comment was fixed.
+- After a recheck, tell the user the result once: every comment is fixed (ask whether to approve), or what is not fixed (offer to reply). When their review was requested again but the PR has not changed since they reviewed it, keep it for the morning brief.
 - Stay quiet about PRs that wait on their author.`,
 	"qa-engineer": ownPRQueueRules("tested", "testing", `- One worker tests one PR: it checks out the latest commit, runs the app, exercises the change end to end, and records the run as a file: video or screenshots for anything visible, the commands and output otherwise. It never edits, pushes or posts.
 - Report each PR as passed, failed or not tested, with what failed or blocked it and links to the PR and the recording.`,
@@ -97,7 +98,7 @@ var templateBriefs = map[string]string{
 	"pr-reviewer": "List every open PR in your repos that waits on the user's review, following your rules to get the whole queue. " +
 		"Start worker reviews for the PRs that are new or changed since your last brief: right away when they are 5 or fewer, and after asking the user when there are more, as your rules say. " +
 		"Then give the user one line per reviewed PR waiting on them: " +
-		"the verdict, the reason and a link, those only they can judge first, and the total count. Add any PR you follow whose comments were answered. " +
+		"the verdict, the reason and a link, those only they can judge first, and the total count. Add any PR you follow whose comments were answered, and any where their review was requested again without changes since they reviewed it. " +
 		"Stay quiet if nothing waits on them and nothing changed.",
 	"qa-engineer":       checkBrief("List the open PRs the user opened and find which wait to be tested."),
 	"security-engineer": checkBrief("List the open PRs the user opened and find which wait to be scanned."),

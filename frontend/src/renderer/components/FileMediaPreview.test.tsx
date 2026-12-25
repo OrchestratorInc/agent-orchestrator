@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { getDocument } from "pdfjs-dist";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -187,7 +188,7 @@ describe("FileMediaPreview", () => {
 				</TooltipProvider>
 			);
 		}
-		render(<Harness />);
+		render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
 		expect(controller.hasTarget()).toBe(true);
 		act(() => { useArtifactCommentsStore.getState().setPicking(key); });
 		expect(controller.hasTarget()).toBe(false);

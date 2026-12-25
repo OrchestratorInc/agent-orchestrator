@@ -56,7 +56,6 @@ export interface AgentSwitchNudge {
 }
 
 export type Nudge = NearLimitNudge | UpgradeNudge | TryCloudNudge | AgentSwitchNudge;
-export type NudgeKind = Nudge["kind"];
 
 /** The plan the org pays for, or "free" (also while on the free first hour). */
 export function currentPlan(summary: CloudCpBillingSummary): string {

@@ -1,13 +1,15 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { getProjectLastOpenedAt } from "../lib/project-history";
-import { HomeRecents } from "./HomeRecents";
+import { sessionNavigateTarget } from "../lib/navigate-to-session";
+import { appShortcutBus } from "../test/app-shortcut-bus";
+import { HomeRecents, useOpenOrchestratorShortcut } from "./HomeRecents";
 
 const h = vi.hoisted(() => ({ navigate: vi.fn(), workspaces: [] as WorkspaceSummary[], mode: "v1" as "v1" | "v2" }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => h.navigate }));
-vi.mock("../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: h.workspaces }) }));
+vi.mock("../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: h.workspaces }), useRemoteWorkspaces: () => ({ data: [] }) }));
 vi.mock("../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => h.mode }));
 vi.mock("../hooks/useProjectAvatars", () => ({ useProjectAvatars: () => new Map(), projectAvatarKey: (p: { id: string }) => p.id }));
 vi.mock("./bots/BotMascot", () => ({ BotMascot: ({ color }: { color: string }) => <span data-testid="row-icon" data-kind="mascot" data-color={color} /> }));
@@ -114,5 +116,31 @@ describe("HomeRecents", () => {
 		expect(h.navigate).toHaveBeenLastCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "proj-0" }, search: {} });
 		// The shell records visits only on project routes, so the orchestrator view records its own.
 		expect(getProjectLastOpenedAt("proj-0")).toBeTruthy();
+	});
+});
+
+function OpenOrchestratorShortcut({ projectId }: { projectId: string }) {
+	useOpenOrchestratorShortcut(projectId);
+	return null;
+}
+
+describe("useOpenOrchestratorShortcut", () => {
+	it("⌘⇧O on the new session page opens the most recent orchestrator, or the picked project's, at once", () => {
+		h.mode = "v2";
+		h.workspaces = [
+			project("older", [session("older-orchestrator", "orchestrator", "2026-12-01T00:00:00Z")], { identity: { name: "Older", color: "blue" } } as Partial<WorkspaceSummary>),
+			project("newer", [session("newer-orchestrator", "orchestrator", "2026-12-10T00:00:00Z")], { identity: { name: "Newer", color: "blue" } } as Partial<WorkspaceSummary>),
+		];
+		const { rerender } = render(<OpenOrchestratorShortcut projectId={STANDALONE_WORKSPACE_ID} />);
+		act(() => appShortcutBus.emit({ id: "open-orchestrator" }));
+		expect(h.navigate).toHaveBeenLastCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "newer" }, search: {} });
+		rerender(<OpenOrchestratorShortcut projectId="older" />);
+		act(() => appShortcutBus.emit({ id: "open-orchestrator" }));
+		expect(h.navigate).toHaveBeenLastCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "older" }, search: {} });
+		h.mode = "v1";
+		rerender(<OpenOrchestratorShortcut projectId="newer" />);
+		act(() => appShortcutBus.emit({ id: "open-orchestrator" }));
+		expect(h.navigate).toHaveBeenLastCalledWith(sessionNavigateTarget("newer", "newer-orchestrator"));
+		expect(h.navigate).toHaveBeenCalledTimes(3);
 	});
 });

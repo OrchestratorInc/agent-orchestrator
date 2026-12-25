@@ -22,7 +22,7 @@ import { checkRepos, repoFailuresText } from "../../lib/repo-add";
 import { cn } from "../../lib/utils";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../types/workspace";
 import { cloneParentKey, clonePhaseKeys, joinCloneDestination, lastCloneParent, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
-import { BubbleReplies, formatMessageTimestamp } from "../chat/ChatTimelineItems";
+import { BubbleReplies, formatDayStamp } from "../chat/ChatTimelineItems";
 import { BotWorkingBubble } from "../chat/BotWorkingBubble";
 import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
 import { Button } from "../ui/button";
@@ -33,11 +33,10 @@ import { BotMascot } from "./BotMascot";
 import { useBotRepoAdding } from "./BotRepoAdder";
 import { type BotView, projectBotViewId, useBotOps } from "./bot-ops";
 import { type BotRepoSetUp, BotRepoSetupQueue, type BotRepoToSetUp } from "./BotRepoSetup";
-import { type CloudRepoSources, cloudRepoAccount, useCloudRepoSources } from "./CloudRepoSources";
+import { type CloudRepoSources, cloudReposProblem, useCloudRepoSources } from "./CloudRepoSources";
 import { RepoMultiPicker } from "./RepoMultiPicker";
 import { GitHubIcon } from "../GitHubIcon";
 import { RemoteDirectoryPicker } from "../RemoteDirectoryPicker";
-import { gitHubFullNameFromRemote, repositoryOwner } from "../../lib/cloud-folder-upload";
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
 /** A question, open or answered, as a card in the bot's message. */
@@ -360,18 +359,6 @@ function QuestionCard({ question, hint, color, choices, busy, error, picker, foo
 	);
 }
 
-/** When the bot was made, the first time in its chat: "Today 2:58 PM", "Yesterday 2:58 PM", then the date. */
-function createdLabel(iso: string, language: string): string {
-	const created = new Date(iso);
-	if (Number.isNaN(created.getTime())) return "";
-	const day = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-	const daysAgo = Math.round((day(new Date()) - day(created)) / 86_400_000);
-	if (daysAgo !== 0 && daysAgo !== 1) return formatMessageTimestamp(iso);
-	const relative = new Intl.RelativeTimeFormat(language, { numeric: "auto" }).format(daysAgo === 0 ? 0 : -1, "day");
-	// The time alone: the chat's timestamp for a message from the same day.
-	return `${relative.charAt(0).toLocaleUpperCase(language)}${relative.slice(1)} ${formatMessageTimestamp(iso, created)}`;
-}
-
 /** One thing the bot says in its setup: a bubble like its replies in a bubbles chat, otherwise its face and the words. */
 function BotLine({ bot, children, ...rest }: { bot: BotView; children: ReactNode; "data-setup-ready"?: string }) {
 	if (useContext(BubbleReplies)) {
@@ -401,7 +388,7 @@ export function BotSetupGreeting({ bot, plain }: { bot: BotView; plain?: boolean
 	const { t, i18n } = useTranslation();
 	return (
 		<>
-			<p className="self-center text-xs tabular-nums text-muted-foreground">{bot.createdAt ? createdLabel(bot.createdAt, i18n.language) : null}</p>
+			<p className="self-center text-xs tabular-nums text-muted-foreground">{bot.createdAt ? formatDayStamp(bot.createdAt, undefined, i18n.language) : null}</p>
 			<BotLine bot={bot}>{plain ? t("bots.setup.hello", { name: bot.name }) : t("bots.setup.intro", { name: bot.name })}</BotLine>
 		</>
 	);
@@ -599,13 +586,8 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 		setPicked((current) => (on ? [...current, path] : current.filter((item) => item !== path)));
 		if (on) checkPicked(path);
 	};
-	// Every repo of a cloud orchestrator comes through one GitHub account: the first picked one's.
-	const cloudAccount = cloud ? cloudRepoAccount(picked) : undefined;
-	const otherAccount = (path: string) => {
-		const fullName = gitHubFullNameFromRemote(path);
-		return Boolean(cloudAccount && fullName && repositoryOwner(fullName).toLowerCase() !== cloudAccount);
-	};
-	const blockedOf = (path: string) => blocked[path] ?? (otherAccount(path) ? t("projectBots.cloudRepos.otherAccountWarning", { account: cloudAccount }) : undefined);
+	const cloudProblem = cloud ? cloudReposProblem(t, picked) : undefined;
+	const blockedOf = (path: string) => blocked[path] ?? (cloudProblem && sameRepository(cloudProblem.url, path) ? cloudProblem.message : undefined);
 	const pickedBlocked = picked.some((path) => blockedOf(path));
 	const adding = useBotRepoAdding({ onAdd: addRepo, onAddFolders: addRepos, existingPaths: picked });
 	const cloning = useChatClone({ bot, onCloned: addRepo });
@@ -639,7 +621,6 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 					}
 					repos={sources.granted}
 					picked={picked}
-					account={cloudAccount}
 					onToggle={(url, on) => setPicked((current) => (on ? [...current, url] : current.filter((item) => !sameRepository(item, url))))}
 				/>
 			);

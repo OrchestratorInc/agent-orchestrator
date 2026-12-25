@@ -10,7 +10,6 @@ import { formatTimeCompact } from "../lib/format-time";
 import { getGitHubStatus } from "../lib/github-daemon";
 import { clientForSessionHost } from "../lib/host-clients";
 import { prCheckedOut, prDetailsStatus, prDetailsStatusMessage, prThreadDiffUrl } from "../lib/pr-display";
-import { usePRViewEnabled } from "../lib/pr-view";
 import { cn } from "../lib/utils";
 import { sanitizeWorkerMessagePart } from "../lib/worker-message";
 import type { WorkspaceSession } from "../types/workspace";
@@ -127,15 +126,29 @@ const isLong = (body: string) => body.length > 360 || body.split("\n").length > 
 const clampClass = "line-clamp-6 max-h-[6lh] overflow-hidden";
 const roomyTextClass = "text-sm leading-[1.6]";
 
-/** A reply's text: rendered markdown, clamped to six lines until opened. */
+function useCommentFold(body: string) {
+	const [expanded, setExpanded] = useState<boolean>();
+	const open = expanded ?? /<details[\s>]/i.test(body);
+	const long = isLong(body);
+	const id = useId();
+	return {
+		long, open, id, setOpen: setExpanded,
+		contentProps: {
+			id,
+			className: cn("min-w-0", long && !open && clampClass),
+			onClickCapture: (event: React.MouseEvent<HTMLDivElement>) => {
+				if (!open && event.target instanceof Element && event.target.closest("summary")) setExpanded(true);
+			},
+		},
+	};
+}
+
 export function PRCommentBody({ body, roomy }: { body: string; roomy?: boolean }) {
 	const { t } = useTranslation();
-	const [open, setOpen] = useState(false);
-	const id = useId();
-	const long = isLong(body);
+	const { long, open, id, setOpen, contentProps } = useCommentFold(body);
 	return (
 		<div className="flex min-w-0 flex-col gap-0.5">
-			<div className={cn("min-w-0", long && !open && clampClass)} id={id}>
+			<div {...contentProps}>
 				<PRMarkdown body={body} className={roomy ? roomyTextClass : undefined} />
 			</div>
 			{long ? (
@@ -198,17 +211,16 @@ export function PRCommentCard({ author, at, body, bot, children, foot, label, lo
 	status?: ReactNode;
 }) {
 	const { t } = useTranslation();
-	const [open, setOpen] = useState(false);
-	const id = useId();
-	const long = isLong(body);
+	const { long, open, id, setOpen, contentProps } = useCommentFold(body);
 	const menuItems = menu[0] === "separator" ? menu.slice(1) : menu;
 	return (
-		<article aria-label={label} className={cn("flex min-w-0 flex-col rounded-(--radius-control)", roomy ? "gap-2.5 px-4 py-3.5 text-sm" : "gap-2 px-3 py-2.5 text-xs", muted ? "bg-(--color-bg-settings-input)" : "bg-card")}>
-			<div className="flex min-w-0 items-center gap-2">
+		<article aria-label={label} className={cn("flex min-w-0 flex-col rounded-(--radius-control) border border-border", roomy ? "gap-3 px-4 pb-3 text-sm" : "gap-2.5 px-3 pb-2.5 text-control", muted ? "bg-(--color-bg-settings-input)" : "bg-background")}>
+			<div className={cn("flex min-w-0 items-center gap-2 rounded-t-(--radius-control) border-b border-border bg-card py-2", roomy ? "-mx-4 px-4" : "-mx-3 px-3")}>
 				<PRAvatar bot={bot} name={author} size={roomy ? "lg" : "md"} />
 				<span className="min-w-0 truncate font-medium text-foreground">{author}</span>
 				{bot ? <span className="shrink-0 rounded-sm border border-border px-1 text-caption font-medium text-muted-foreground">{t("pr.comments.bot")}</span> : null}
 				{status}
+				{at ? <span className={cn("shrink-0 text-muted-foreground", roomy ? "text-control" : "text-caption")} title={at}>{formatTimeCompact(at)}</span> : null}
 				<span className="ml-auto" />
 				{sent ? (
 					<span aria-label={t("pr.comments.sentToAgent")} className="inline-flex size-6 shrink-0 items-center justify-center text-success" role="status" title={t("pr.comments.sentToAgent")}>
@@ -229,7 +241,6 @@ export function PRCommentCard({ author, at, body, bot, children, foot, label, lo
 						</DropdownMenuContent>
 					</DropdownMenu>
 				) : null}
-				{at ? <span className={cn("shrink-0 text-muted-foreground", roomy ? "text-control" : "text-caption")} title={at}>{formatTimeCompact(at)}</span> : null}
 			</div>
 			{location ? (
 				<span className="inline-flex min-w-0 max-w-full items-center gap-1 self-start rounded-sm bg-muted/70 px-1.5 py-0.5 font-mono text-caption text-foreground" title={location}>
@@ -237,7 +248,7 @@ export function PRCommentCard({ author, at, body, bot, children, foot, label, lo
 					<span className="truncate">{location}</span>
 				</span>
 			) : null}
-			<div className={cn("min-w-0", long && !open && clampClass)} id={id}>
+			<div {...contentProps}>
 				<PRMarkdown body={body} className={roomy ? roomyTextClass : undefined} />
 			</div>
 			{children}
@@ -345,7 +356,6 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 	const { t } = useTranslation();
 	const detailsStatus = prDetailsStatus(pr, { failed: detailsFailed, unsupported: detailsUnsupported });
 	// Only the PR view's review draws threads on their lines; without it View in diff opens the file at the line.
-	const prView = usePRViewEnabled();
 	const [replying, setReplying] = useState<string | null>(null);
 	// Threads resolved from here, shown as resolved at once rather than after the next summary.
 	const [resolvedHere, setResolvedHere] = useState<ReadonlySet<string>>(() => new Set());
@@ -460,7 +470,7 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 	const viewInDiff = (thread: Thread, url?: string) => {
 		if (url && !prCheckedOut(pr, session.branchState)) window.open(prThreadDiffUrl(url), "_blank", "noopener,noreferrer");
 		// Only at the PR's own head can the session's diff draw the thread on its line.
-		else onViewInDiff?.({ path: thread.path ?? "", line: thread.line ?? undefined, threadId: prView && pr.provider === "github" && pr.headSha === session.branchState?.head && thread.line ? thread.id : undefined });
+		else onViewInDiff?.({ path: thread.path ?? "", line: thread.line ?? undefined, threadId: pr.provider === "github" && pr.headSha === session.branchState?.head && thread.line ? thread.id : undefined });
 	};
 	const linkActions = (url?: string): MenuAction[] => url ? [
 		"separator",
