@@ -26,7 +26,7 @@ import { artifactCount, groupArtifactsByProject, withKeptArtifacts } from "../li
 import { useKeptArtifacts } from "../hooks/useKeptArtifacts";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { newestActiveOrchestrator, openPRs, type WorkspaceSession, type WorkspaceSummary, sessionLastMessageTimestamp, sortedWorkerSessions, workerSessions, sessionIsActive, CLOUD_PROJECT_KIND, ownScratchpadWorkspaces, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../types/workspace";
-import { getSessionRowIndicator, isSessionRowWorkingIndicator } from "../lib/session-presentation";
+import { getSessionRowIndicator, getSessionRowMarker, isSessionRowWorkingIndicator } from "../lib/session-presentation";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
@@ -1906,11 +1906,12 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		? countUnreadAssistantMessages(lastMessage, readUntil, sessionUnread)
 		: { count: 0, capped: false };
 	const unreadBadgeText = unreadCount > 99 ? "99+" : unreadCapped ? `${unreadCount}+` : String(unreadCount);
-	const indicator = orchestrator ? getSessionRowIndicator(orchestrator) : null;
+	const rowIndicator = orchestrator ? getSessionRowIndicator(orchestrator) : null;
+	const indicator = orchestrator && isSessionRowWorkingIndicator(rowIndicator) && orchestrator.provisionState !== "provisioning" ? getSessionRowMarker(orchestrator) : rowIndicator;
 	const busy = action.isSpawning || action.isProvisioning || action.isProjectRestarting;
-	// With its chat open, the face thinks and rests with the face in the chat, which knows a turn before the session reports it.
+	// The face moves only while the one in its open chat types.
 	const sharedFace = useBotFace(orchestrator ? botFaceKey(project.hostId, orchestrator.id) : undefined);
-	const faceWorking = sharedFace ? sharedFace === "working" : busy || isSessionRowWorkingIndicator(indicator);
+	const faceWorking = sharedFace === "working";
 	const cloud = Boolean(orchestrator?.cloud) || project.kind === CLOUD_PROJECT_KIND;
 	const rowKey = sessionUiKey(project.id, project.hostId);
 	const previewAt = lastMessage?.at ? Date.parse(lastMessage.at) : 0;

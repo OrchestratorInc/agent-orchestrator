@@ -7093,6 +7093,7 @@
 	"bots.working.web": "İnternette arıyor",
 	"bots.working.waiting": "Çalışan bekleniyor",
 	"bots.working.working": "Üzerinde çalışıyor",
+	"bots.working.typing": "Yazıyor",
 	"chat.botYou": "Sen",
 	"chat.cancelReply": "Yanıtı iptal et",
 	"chat.botReply": "Yanıtla",

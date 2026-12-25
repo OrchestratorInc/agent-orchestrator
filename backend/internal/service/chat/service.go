@@ -1532,6 +1532,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	controller.telemetry = &s.telemetry
 	controller.onUsageLimitResetMissing = s.backfillUsageLimitReset
 	controller.onTurnFinished = s.notifyTurnFinished
+	if owner.Kind != domain.ConversationOwnerReview {
+		controller.userFirst = s.userFirstCheck(ctx, cfg)
+	}
 	// A live host kept the options it was launched with.
 	controller.nativeSuggestions = nativeSuggestions && !liveReconnect
 	if owner.Kind != domain.ConversationOwnerReview {
@@ -1972,7 +1975,7 @@ func (s *Service) Send(
 	}
 	orchestratorNote, heard := s.heardUser(ctx, record, msg)
 	var reports reportsvc.PreparedBatch
-	if s.reports != nil && msg.Origin != domain.MessageOriginAutomation {
+	if s.reports != nil && msg.Origin != domain.MessageOriginAutomation && !s.steersIntoRunningTurn(ctx, id) {
 		var err error
 		reports, err = s.reports.PreparePiggyback(ctx, id)
 		if err != nil {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
 
 // Steering: guidance delivered into a turn that is already running.
@@ -195,7 +196,11 @@ func (s *Service) RecoverSteer(ctx context.Context, id domain.SessionID, clientM
 		return SteerResult{}, errors.Errorf("%w: load receipt: %w", ErrSteerDeliveryUncertain, err)
 	}
 	if !found {
-		return SteerResult{}, ErrSteerDeliveryUncertain
+		turn, sent, err := sentMessageReceipt(ctx, s.store, conversation.ID, ports.ChatUserMessage{ClientMessageID: clientMessageID}, true)
+		if err != nil || !sent {
+			return SteerResult{}, ErrSteerDeliveryUncertain
+		}
+		return SteerResult{ProviderTurnID: turn.ProviderTurnID, Replayed: true}, nil
 	}
 	return replaySteerDelivery(delivery, delivery.RequestJSON)
 }
@@ -286,6 +291,10 @@ func (c *Controller) PromoteQueuedTurn(
 ) (PromoteQueuedTurnResult, error) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
+	return c.promoteQueuedTurnLocked(ctx, turnID, "")
+}
+
+func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID, note string) (PromoteQueuedTurnResult, error) {
 	if c.handoffActive() {
 		return PromoteQueuedTurnResult{}, ErrControllerHandoff
 	}
@@ -359,6 +368,7 @@ func (c *Controller) PromoteQueuedTurn(
 		SenderDisplayName: queued.SenderDisplayName,
 	}
 	providerMessage := c.withSharedSkillInstructions(ctx, msg)
+	providerMessage.Text = reportsvc.AppendNoteToUserMessage(providerMessage.Text, note)
 	ref, err := steerer.Steer(ctx, target, excerptDeliveryMessage(providerMessage))
 	if err != nil {
 		classified := classify(err)
@@ -515,7 +525,27 @@ func (c *Controller) rejectSteerBeforeDispatch(
 func (c *Controller) Steer(ctx context.Context, msg ports.ChatUserMessage) (SteerResult, error) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
+	if c.goesFirst(ctx, msg) {
+		result, err := c.steerUserFirstLocked(ctx, msg)
+		if result.Steered {
+			return result.Steer, err
+		}
+		return SteerResult{ProviderTurnID: result.Turn.ProviderTurnID, Replayed: result.Duplicate}, err
+	}
 	return c.steerLocked(ctx, msg)
+}
+
+func (c *Controller) steerUserFirstLocked(ctx context.Context, msg ports.ChatUserMessage) (SteerOrSendResult, error) {
+	if msg.ClientMessageID != "" {
+		if result, done, err := steerOrSendReceipt(ctx, c.store, c.conversation.ID, msg, false); done {
+			return result, err
+		}
+	}
+	turn, promoted, err := c.sendUserFirstLocked(ctx, msg)
+	return SteerOrSendResult{
+		Steered: promoted.ActivityID != "", Turn: turn,
+		Steer: SteerResult{ProviderTurnID: promoted.ProviderTurnID, ActivityID: promoted.ActivityID},
+	}, err
 }
 
 func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage) (SteerResult, error) {
@@ -582,6 +612,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	held := false
 	if !domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) {
 		held, err = c.queueHeld(ctx)
+		held = held || c.userWaits(ctx)
 	}
 	var batch []domain.QueuedTurn
 	if err == nil && !held {
@@ -729,10 +760,14 @@ func (c *Controller) SteerOrSend(
 		return result, err
 	}
 
+	if c.goesFirst(ctx, msg) {
+		return c.steerUserFirstLocked(ctx, msg)
+	}
+
 	if !domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) {
 		if held, err := c.queueHeld(ctx); err != nil {
 			return SteerOrSendResult{}, err
-		} else if held {
+		} else if held || c.userWaits(ctx) {
 			turn, err := c.sendLocked(ctx, msg, true, nil, nil, nil)
 			return SteerOrSendResult{Turn: turn}, err
 		}

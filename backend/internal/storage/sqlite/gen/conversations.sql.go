@@ -5834,13 +5834,14 @@ JOIN conversation_messages
     AND conversation_messages.role = 'user'
 WHERE conversation_turns.id = ?1
   AND conversation_turns.conversation_id = ?2
-  AND conversation_turns.state = 'failed'
+  AND conversation_turns.state = ?3
 LIMIT 1
 `
 
 type SelectRetryableConversationPromptParams struct {
 	ID             string
 	ConversationID string
+	State          domain.TurnState
 }
 
 type SelectRetryableConversationPromptRow struct {
@@ -5857,7 +5858,7 @@ type SelectRetryableConversationPromptRow struct {
 // loaded from AO's own rows, never from the caller, so the daemon owns what gets
 // sent again.
 func (q *Queries) SelectRetryableConversationPrompt(ctx context.Context, arg SelectRetryableConversationPromptParams) (SelectRetryableConversationPromptRow, error) {
-	row := q.db.QueryRowContext(ctx, selectRetryableConversationPrompt, arg.ID, arg.ConversationID)
+	row := q.db.QueryRowContext(ctx, selectRetryableConversationPrompt, arg.ID, arg.ConversationID, arg.State)
 	var i SelectRetryableConversationPromptRow
 	err := row.Scan(
 		&i.Text,
@@ -5998,6 +5999,58 @@ func (q *Queries) SelectSupersededArmedEventTurn(ctx context.Context, newerID st
 	var i SelectSupersededArmedEventTurnRow
 	err := row.Scan(&i.ID, &i.UsageLimitResetsAt)
 	return i, err
+}
+
+const selectTurnAssistantTextsAfter = `-- name: SelectTurnAssistantTextsAfter :many
+SELECT text FROM conversation_messages
+WHERE turn_id = ?1 AND role = 'assistant' AND text != '' AND sequence > ?2
+ORDER BY sequence
+`
+
+type SelectTurnAssistantTextsAfterParams struct {
+	TurnID        sql.NullString
+	AfterSequence int64
+}
+
+func (q *Queries) SelectTurnAssistantTextsAfter(ctx context.Context, arg SelectTurnAssistantTextsAfterParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, selectTurnAssistantTextsAfter, arg.TurnID, arg.AfterSequence)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return nil, err
+		}
+		items = append(items, text)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const selectTurnFirstUserSteerSequence = `-- name: SelectTurnFirstUserSteerSequence :one
+SELECT CAST(COALESCE(MIN(sequence), 0) AS INTEGER) FROM conversation_activities
+WHERE turn_id = ?1
+  AND kind = 'system'
+  AND json_extract(detail_json, '$.event') = 'steer'
+  AND (json_extract(detail_json, '$.authoredByUser') = 1
+       OR (json_extract(detail_json, '$.origin') = 'human'
+           AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''))
+`
+
+// Where the user's own message first joined a turn while it ran; 0 when none did.
+func (q *Queries) SelectTurnFirstUserSteerSequence(ctx context.Context, turnID sql.NullString) (int64, error) {
+	row := q.db.QueryRowContext(ctx, selectTurnFirstUserSteerSequence, turnID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const selectTurnLastAssistantText = `-- name: SelectTurnLastAssistantText :one

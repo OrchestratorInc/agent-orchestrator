@@ -28,7 +28,7 @@ import { AlertTriangle, Loader2 } from "@/components/app-icons";
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
-import { daemonTurnIds } from "./background-turns";
+import { daemonTurnIds, isHumanSteer } from "./background-turns";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { useSettings } from "../../hooks/useSettings";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
@@ -339,12 +339,15 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		acknowledgeAcceptedTurn,
 		acknowledgeLocalEcho,
 		localEchos = [],
+		pendingAcceptedRequestId,
 		pendingAcceptedTurnId,
 	} = commands;
 	const conversationWorkKnown = Boolean(snapshot);
 	const [sideWork, setSideWork] = useState(false);
 	const acceptedLocalTurnObserved = Boolean(
-		pendingAcceptedTurnId && snapshot?.turns.some((turn) => turn.id === pendingAcceptedTurnId),
+		pendingAcceptedTurnId && (snapshot?.turns.some((turn) => turn.id === pendingAcceptedTurnId) ||
+			// A message that joined the running turn has no turn of its own.
+			(pendingAcceptedRequestId && snapshot?.items.some((item) => isHumanSteer(item) && item.detail?.clientMessageId === pendingAcceptedRequestId))),
 	);
 	const acceptedLocalWorkPending = Boolean(pendingAcceptedTurnId && !acceptedLocalTurnObserved);
 	const controllerBusy =
@@ -593,12 +596,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			),
 		);
 		const queuedTurnIds = new Set(snapshot.turns.filter((turn) => turn.state === "queued").map((turn) => turn.id));
+		const steeredIds = new Set(snapshot.items.flatMap((item) => isHumanSteer(item) ? item.detail?.clientMessageId ?? [] : []));
 		for (const echo of localEchos) {
 			if (echo.opening && !isSeededConversationSnapshot(snapshot) && durableHumanTurnIds.size > 0) acknowledgeLocalEcho?.(undefined, echo.clientMessageId);
 			else if (
 				echo.turnId && durableHumanTurnIds.has(echo.turnId) &&
 				!(echo.backgroundWake && queuedTurnIds.has(echo.turnId))
 			) acknowledgeLocalEcho?.(echo.turnId);
+			else if (echo.turnId && steeredIds.has(echo.clientMessageId)) acknowledgeLocalEcho?.(echo.turnId);
 		}
 	}, [acknowledgeLocalEcho, localEchos, snapshot]);
 	useEffect(() => {

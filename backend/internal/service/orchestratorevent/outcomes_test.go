@@ -30,6 +30,7 @@ type outcomeRig struct {
 	notifyErr error
 	// replies is what the orchestrator ended each turn by saying, by turn id.
 	replies map[string]string
+	users   map[string][]string
 	// turnOver ends every turn the orchestrator was given; until then each wake's turn is running.
 	turnOver *bool
 	// turnState is how those turns ended; empty means completed.
@@ -43,6 +44,7 @@ type replyStore struct {
 	replies   map[string]string
 	turnOver  *bool
 	turnState *domain.TurnState
+	users     map[string][]string
 }
 
 func (s replyStore) WakeTurnReply(_ context.Context, turnID string) (domain.TurnState, string, error) {
@@ -55,14 +57,19 @@ func (s replyStore) WakeTurnReply(_ context.Context, turnID string) (domain.Turn
 	return domain.TurnStateCompleted, s.replies[turnID], nil
 }
 
+func (s replyStore) WakeTurnUser(_ context.Context, turnID string) (string, bool, []string, error) {
+	said, joined := s.users[turnID]
+	return turnID, joined, said, nil
+}
+
 func newOutcomeRig(t *testing.T) *outcomeRig {
 	t.Helper()
-	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}, turnOver: new(bool), turnState: new(domain.TurnState), wants: domain.DefaultOrchestratorNotifications()}
+	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}, users: map[string][]string{}, turnOver: new(bool), turnState: new(domain.TurnState), wants: domain.DefaultOrchestratorNotifications()}
 	// The digest tests run with the user's digest on; digest_off_test.go covers it off.
 	r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = true })
 	r.o = NewOutcomes(OutcomeDeps{
 		ArtifactDir: func(id domain.SessionID) string { return filepath.Join(r.artifacts, string(id)) },
-		Store:       replyStore{OutcomeStore: r.store, replies: r.replies, turnOver: r.turnOver, turnState: r.turnState}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
+		Store:       replyStore{OutcomeStore: r.store, replies: r.replies, turnOver: r.turnOver, turnState: r.turnState, users: r.users}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
 		Record: func(_ context.Context, _ domain.SessionID, msg domain.OrchestratorMessage) error {
 			if err := r.recordErr; err != nil {
 				r.recordErr = nil
@@ -1176,5 +1183,38 @@ func TestAReportReroutedFromAnExitedParentIsATrackedWake(t *testing.T) {
 	}
 	if !r.o.OpenWakeReports()[report.ID] {
 		t.Fatalf("open wakes = %+v, want the rerouted report", r.o.OpenWakeReports())
+	}
+}
+
+// The chat already shows what a wake said once the user's message joined it, so only what it hides is told.
+func TestWakeTheUserJoinedTellsOnlyWhatTheChatHides(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reply string
+		said  []string
+		told  string
+	}{
+		"answered":                 {"All green.", []string{"All green."}, ""},
+		"answered, wake digested":  {"[digest] Merged #12.", []string{"All green.", "[digest] Merged #12."}, ""},
+		"answer marked for digest": {"[digest] All green.", []string{"[digest] All green."}, "All green."},
+		"question marked digest":   {"[digest] Merge #12?", []string{"All green.", "[digest] Merge #12?"}, "Merge #12?"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newOutcomeRig(t)
+			worker := r.session(domain.KindWorker)
+			r.report(worker, domain.ReportBlocked, "Which region should I deploy to?")
+			r.afterGather()
+			if len(r.delivery.sent) != 1 {
+				t.Fatalf("submissions = %+v", r.delivery.sent)
+			}
+			r.users["turn-1"] = tc.said
+			r.endWakeTurn(tc.reply)
+			told := ""
+			for _, note := range r.notes {
+				told += note.Text
+			}
+			if told != tc.told || len(r.o.open) != 0 {
+				t.Fatalf("told %q, open %+v; want %q and the wake ended", told, r.o.open, tc.told)
+			}
+		})
 	}
 }

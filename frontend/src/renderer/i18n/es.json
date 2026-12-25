@@ -6548,6 +6548,7 @@
 	"bots.working.web": "Buscándolo en línea",
 	"bots.working.waiting": "Esperando al worker",
 	"bots.working.working": "Trabajando en ello",
+	"bots.working.typing": "Escribiendo",
 	"chat.botYou": "Tú",
 	"chat.cancelReply": "Cancelar respuesta",
 	"chat.botReply": "Responder",

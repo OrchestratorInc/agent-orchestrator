@@ -258,7 +258,7 @@ import {
 import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motion";
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
-import { accountFailure, daemonTurnIds, replacedBotNotices, shownWakeItems, turnOwnPlan, turnStanding, turnUpdates } from "./background-turns";
+import { accountFailure, daemonTurnIds, isHumanSteer, replacedBotNotices, shownWakeItems, turnOwnPlan, turnStanding, turnUpdates } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { markdownFilePreviewSource } from "../../lib/markdown-file-preview";
 import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
@@ -1408,6 +1408,8 @@ function ChatWorkspaceContent({
 			startupState,
 		],
 	);
+	// Orchestrator V2 works out of sight: the chat shows only what it types.
+	const quietWork = sessionRole === "orchestrator" && orchestratorV2;
 	const hasPendingInteraction = snapshot.items.some(
 		(item) =>
 			item.kind === "activity" &&
@@ -1610,14 +1612,18 @@ function ChatWorkspaceContent({
 		[backgroundWakeQueuedTurnIds, localEchos, snapshot.items, snapshot.latestSequence],
 	);
 	const steerInQueue = steeringQueuedTurnIds !== undefined;
+	// The daemon sends the user's message ahead of background work, so it waits in the chat, not the
+	// dock, unless a turn of the user's own that failed holds the queue.
+	const queuedInline = quietWork && !session?.cloud && !(sendResumesQueue &&
+		!(wakeTurnIds ?? daemonTurnIds(snapshot.items)).has(latestSettledTurn?.id ?? ""));
 	const visibleQueuedMessages = useMemo(
-		() => [
+		() => queuedInline ? [] : [
 			...queuedMessages.filter(
 				(message) => !backgroundWakeQueuedTurnIds.has(message.turnId) && (steerInQueue || !steerStartedAt.has(message.turnId)),
 			),
 			...pendingQueuedMessages,
 		],
-		[backgroundWakeQueuedTurnIds, pendingQueuedMessages, queuedMessages, steerInQueue, steerStartedAt],
+		[backgroundWakeQueuedTurnIds, pendingQueuedMessages, queuedInline, queuedMessages, steerInQueue, steerStartedAt],
 	);
 	// A steer sent from the composer shows in its turn at once, as a send's echo does.
 	// The daemon places its row when the agent accepts the steer, so until then the echo
@@ -3255,7 +3261,8 @@ function ChatWorkspaceContent({
 									findRequest={findRequest}
 									onFindRequestHandled={onFindRequestHandled}
 									workerUpdates={sessionRole === "orchestrator"}
-									hideWakeTurns={sessionRole === "orchestrator" && orchestratorV2}
+									hideWakeTurns={quietWork}
+									queuedInline={queuedInline}
 									wakeTurnIds={wakeTurnIds}
 									annotationNavigationRef={annotationNavigationRef}
 									composerReserveRef={composerReserveRef}
@@ -3458,8 +3465,10 @@ function ChatWorkspaceContent({
 										onQueuedAttachmentsChange={changeQueuedStagedAttachments}
 										onQueuedRetainedAttachmentsChange={changeQueuedRetainedAttachments}
 										// A bot's chat has no Stop: a message sent while it works steers it instead.
-										onInterrupt={turn && !bubbleChat && !queueWaiting && !newWorkDisabled && !openingStarting && !accountMoveQueues ? stableInterrupt : undefined}
+										// One that works out of sight keeps it, as the only way to stop that work.
+										onInterrupt={turn && (!bubbleChat || quietWork) && !queueWaiting && !newWorkDisabled && !openingStarting && !accountMoveQueues ? stableInterrupt : undefined}
 										stopping={stoppingTurn}
+										quietWork={quietWork}
 										onContinue={canContinue && !queueEdit && !openingStarting ? stableContinueTurn : undefined}
 										commandError={queueDraftError ?? (queueEdit && !queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId) ? "chat.draft.queueMissing" : commandError)}
 										commandErrorDetail={queueDraftError != null || (queueEdit && !queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId)) ? undefined : commandErrorDetail}
@@ -3474,7 +3483,7 @@ function ChatWorkspaceContent({
 												? t("chat.startup.queuePlaceholder", { agent: agentLabel(snapshot.harness) })
 												: undefined
 										}
-										starting={orchestratorStarting || arrivingInChat || cloudStarting || composerStarting || restoring}
+										starting={(quietWork ? startupState === "provisioning" : orchestratorStarting) || arrivingInChat || cloudStarting || composerStarting || restoring}
 										restoring={restoring}
 										disabled={composerDisabled}
 										sendBlockedReason={sendBlockedReason}
@@ -3536,7 +3545,7 @@ function ChatWorkspaceContent({
 										// has not reached the provider, so there is nothing to steer.
 										onSteer={newWorkDisabled ? undefined : steer}
 										showSteerButton={showSteerButton}
-										canSteer={Boolean(onSteer) && turn?.state === "running" && !stoppingTurn}
+										canSteer={Boolean(onSteer) && !(quietWork && !session?.cloud) && turn?.state === "running" && !stoppingTurn}
 										sendPending={sendPending || agentResuming}
 										steerPending={steerPending}
 										steerRefusal={steerRefusalSent ? undefined : steerRefusal}
@@ -4585,6 +4594,7 @@ export function Timeline({
 	arriving = false,
 	workerUpdates = false,
 	hideWakeTurns = false,
+	queuedInline = false,
 	wakeTurnIds,
 	openingStartedAt,
 	openingStartupLabel,
@@ -4667,6 +4677,8 @@ export function Timeline({
 	workerUpdates?: boolean;
 	/** Orchestrator V2: leave out turns AO opened (reports, wakes) and worker rows; the chat shows only the user's turns. */
 	hideWakeTurns?: boolean;
+	/** The user's waiting messages show here instead of in the queue dock. */
+	queuedInline?: boolean;
 	/** The turns AO opened; read from the snapshot when not given. */
 	wakeTurnIds?: ReadonlySet<string>;
 	/** When the brief that started this chat was sent; see ChatWorkspaceProps. */
@@ -5744,14 +5756,8 @@ export function Timeline({
 			.filter(
 				(echo) =>
 					// A send made behind a running turn lives in the queue dock, not the chat.
-					!echo.queued &&
-					!items.some(
-						(item) =>
-							item.kind === "message" &&
-							item.role === "user" &&
-							item.origin === "human" &&
-							echoMatchesItem(echo, item, backgroundQueuedTurnIds),
-					),
+					(!echo.queued || queuedInline) &&
+					!items.some((item) => echoMatchesItem(echo, item, backgroundQueuedTurnIds)),
 			)
 			.flatMap((echo, index) => withLocalSwitchMarker(echo, items, {
 				kind: "message",
@@ -5769,7 +5775,7 @@ export function Timeline({
 				delivery: echo.delivery ?? (echo.backgroundWake || echo.turnId ? "accepted" : "sending"),
 				createdAt: echo.createdAt,
 			}));
-	}, [items, localEchos, snapshot.latestSequence, snapshot.turns]);
+	}, [items, localEchos, queuedInline, snapshot.latestSequence, snapshot.turns]);
 	const backgroundQueuedTurnIds = useMemo(
 		() => new Set(
 			localEchos
@@ -5891,11 +5897,13 @@ export function Timeline({
 	const grouped = useMemo(() => {
 		const hiddenTurns = hiddenTimelineTurnIds(snapshot);
 		if (openingTurnId) hiddenTurns.delete(openingTurnId);
+		if (queuedInline) for (const turn of snapshot.turns) if (turn.state === "queued") hiddenTurns.delete(turn.id);
 		const firstTurn = snapshot.turns[0];
 		if (openingPending && firstTurn) hiddenTurns.delete(firstTurn.id);
 		// An AO action outlives a rolled-back or hidden turn, so it stands on its own there.
 		const dropped = new Set([...hiddenTurns, ...snapshot.turns.filter((turn) => turn.rolledBack).map((turn) => turn.id)]);
-		const kept = dropped.size > 0 ? timelineItems.map((item) => outlivingAction(item, dropped)) : timelineItems;
+		const unqueued = queuedInline ? timelineItems.map((item) => item.kind === "message" && item.delivery === "queued" ? { ...item, delivery: undefined } : item) : timelineItems;
+		const kept = dropped.size > 0 ? unqueued.map((item) => outlivingAction(item, dropped)) : unqueued;
 		const carried = atCarrier(kept, snapshot.batchedDeliveries ?? [], batchedReports.moved);
 		const reports = workerUpdateIndex?.latest;
 		const items = withLaunchHarness(reports ? withSpawnedSessions(carried, reports, subagentSessions) : carried, find.gapBeforeSequence);
@@ -5908,11 +5916,11 @@ export function Timeline({
 			.map((group, index) => openingPending && !group.outcome && (firstTurn ? group.turnId === firstTurn.id : index === 0 && group.turnId?.startsWith("local:"))
 				? { ...group, live: true, liveStartedAt: openingStartedAt, liveStartupLabel: openingStartupLabel }
 				: group)
-			.map((group) => group.live && !group.liveStartupLabel && pendingTurnLabel && group.turnId && pendingTurns.has(group.turnId)
+			.map((group) => group.live && !hideWakeTurns && !group.liveStartupLabel && pendingTurnLabel && group.turnId && pendingTurns.has(group.turnId)
 				? { ...group, liveStartupLabel: pendingTurnLabel }
 				: group)
 			// A bot is working from the moment its message is sent, before the daemon has the turn or the agent is up.
-			.map((group) => collapseEmptyTurns && !group.live && !group.outcome && group.turnId?.startsWith("local:") && group.items.some(sentEcho)
+			.map((group) => collapseEmptyTurns && !hideWakeTurns && !group.live && !group.outcome && group.turnId?.startsWith("local:") && group.items.some(sentEcho)
 				? { ...group, live: true, liveStartedAt: group.items[0]!.createdAt }
 				: group));
 		// A bubbles chat draws no card for a routine's hidden worker, so the record of its
@@ -5959,7 +5967,7 @@ export function Timeline({
 		const folded = foldBackground(cleaned, workerUpdateIndex, endedSpawns, new Set(snapshot.turns.map((turn) => turn.id)), runKeys.current, batchedReports.under, find.gapBeforeSequence, queued);
 		runKeys.current = new Map(folded.flatMap((group) => group.folded ? group.folded.members.map((member) => [member.key, group.key] as const) : []));
 		return folded;
-	}, [batchedReports, collapseEmptyTurns, controllerStopped, endedSpawns, find.gapBeforeSequence, hideWakeTurns, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, snapshot, wakeTurnIds, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates]);
+	}, [batchedReports, collapseEmptyTurns, controllerStopped, endedSpawns, find.gapBeforeSequence, hideWakeTurns, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, queuedInline, snapshot, wakeTurnIds, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates]);
 	const { visibleGroups, tailBot } = useMemo(() => collapseEmptyModeSwitches(grouped), [grouped]);
 	const groups = useStableList(visibleGroups, groupKey, sameGroup);
 	// Read from every group, not the mounted ones: the timeline is virtualized, and the
@@ -7716,7 +7724,7 @@ export function Timeline({
 								<ForkableTurnContext.Provider value={forkableGroup(turn) ? (turn.turnId as string) : null}>
 								<TurnGroup
 									group={turn}
-									reserveWorkingRow={!durableTurn && !rowStartup && turn === groups.at(-1) && Boolean(turn.turnId?.startsWith("local:"))}
+									reserveWorkingRow={!hideWakeTurns && !durableTurn && !rowStartup && turn === groups.at(-1) && Boolean(turn.turnId?.startsWith("local:"))}
 									harness={snapshot.harness}
 									login={turn.turnId && turn.outcome?.state === "failed" && turn.outcome.failureCode === "auth_required"
 										? loginLines?.get(turn.turnId)
@@ -7767,7 +7775,7 @@ export function Timeline({
 									canRollback={Boolean(onRollback && turn.turnId && turn.rollbackable)}
 									rollbackDisabled={rollbackDisabled}
 									busy={turnShowsApproval(turn) ? busy : undefined}
-									queued={Boolean(turn.turnId && queued.has(turn.turnId))}
+									queued={Boolean(!queuedInline && turn.turnId && queued.has(turn.turnId))}
 								/>
 								</ForkableTurnContext.Provider>
 							);
@@ -7827,9 +7835,9 @@ export function Timeline({
 						>
 							{rowStartup.failed ? <SessionStartup {...rowStartup} /> : null}
 						</LiveResponseStatus>
-					) : turn?.state === "running" && !groups.some((group) => group.turnId === turn.id) ? (
+					) : !hideWakeTurns && turn?.state === "running" && !groups.some((group) => group.turnId === turn.id) ? (
 						<LiveResponseStatus startedAt={turn.startedAt ?? turn.requestedAt} startupLabel={turn.agentPending ? pendingTurnLabel : undefined} task="Thinking" />
-					) : openingPending && !groups.some((group) => group.live) ? (
+					) : openingPending && (!hideWakeTurns || openingStartupLabel) && !groups.some((group) => group.live) ? (
 						// Before the brief has a turn of its own (still being created).
 						<LiveResponseStatus startedAt={openingStartedAt} startupLabel={openingStartupLabel} />
 					) : null}
@@ -8558,7 +8566,10 @@ const TurnGroup = memo(function TurnGroup({
 	const tail = workedRuns.at(-1);
 	const tailIsReply = group.live && tail !== undefined && isReplyRun(tail);
 	const planStep = group.live ? group.plan?.steps.find((step) => step.status === "in_progress")?.text?.trim() || undefined : undefined;
-	const replyReplacesStatus = bubbleReplies && tailIsReply && !rendersNothing(tail) && !planStep &&
+	const tailItem = tail?.items[0];
+	const typing = Boolean(hideWakeTurns && tailIsReply && tailItem?.kind === "message" && tailItem.streaming && !rendersNothing(tail!));
+	const showsLiveRow = Boolean(group.live) && (!hideWakeTurns || typing || Boolean(group.liveStartupLabel || group.liveProviderFailure));
+	const replyReplacesStatus = !hideWakeTurns && bubbleReplies && tailIsReply && !rendersNothing(tail) && !planStep &&
 		!liveRowTaken && !liveCompaction && !group.blocked && !currentTask && (!liveStep || !stepInProgress(liveStep));
 	// The live row sits at the end of the turn, under what the agent has written so
 	// far, where the reader is already looking: orb, current step, timer. A provider
@@ -8566,23 +8577,24 @@ const TurnGroup = memo(function TurnGroup({
 	// from setup to work does not move anything.
 	const idleTask = group.responseSwitch ? t("status.working") : tailIsReply ? undefined : "Thinking";
 	const workingRow =
-		startup || group.live ? (
+		startup || showsLiveRow ? (
 			<LiveResponseStatus
 				entranceKey={`live:${group.key}`}
 				startedAt={group.liveStartedAt}
 				startupLabel={startup ? startupStatusLabel(startup, t) : group.liveStartupLabel}
 				failed={startup?.failed}
+				typing={typing}
 				// Between steps the agent is still working out what to do next, so the row
 				// says "Thinking" beside the loader rather than only a timer. A turn waiting
 				// on the reader's answer is not thinking, and one writing its reply is
 				// writing, so both keep the timer alone.
-				task={liveTask ? liveTaskLabel(liveTask) : group.live && !group.blocked ? idleTask : undefined}
-				step={liveStep}
-				call={botCall}
-				planStep={planStep}
+				task={hideWakeTurns ? undefined : liveTask ? liveTaskLabel(liveTask) : group.live && !group.blocked ? idleTask : undefined}
+				step={hideWakeTurns ? undefined : liveStep}
+				call={hideWakeTurns ? undefined : botCall}
+				planStep={hideWakeTurns ? undefined : planStep}
 				stepStartedAt={stepStartedAt}
 				blocked={group.live && group.blocked}
-				compaction={liveCompaction}
+				compaction={hideWakeTurns ? undefined : liveCompaction}
 				reconnect={group.liveProviderFailure ? reconnectCopy(group.liveProviderFailure) : undefined}
 				startupPeek={startup && !startup.failed && startup.steps.length > 0 ? <SessionStartup {...startup} /> : undefined}
 			>
@@ -8734,7 +8746,7 @@ const TurnGroup = memo(function TurnGroup({
 			    itself off and a file list that grows both change while the reader
 			    watches, and at the end of a turn neither pushes anything the reader is
 			    already looking at. */}
-			{group.plan && !bubbleReplies ? <TurnPlan plan={group.plan} live={group.live} stateKey={group.turnId} /> : null}
+			{group.plan && !bubbleReplies ? <TurnPlan plan={group.plan} live={group.live && !hideWakeTurns} stateKey={group.turnId} /> : null}
 			</TurnResults>
 			{group.live ? <TurnLiveStatus blocked={group.blocked} /> : null}
 			{/* No assistant prose to hang the undo on — still offer it so a tool-only
@@ -9189,6 +9201,7 @@ function echoMatchesItem(
 	item: ConversationItem,
 	backgroundQueuedTurnIds: ReadonlySet<string>,
 ): boolean {
+	if (isHumanSteer(item)) return Boolean(item.detail?.clientMessageId) && item.detail?.clientMessageId === echo.clientMessageId;
 	if (item.kind !== "message" || item.role !== "user" || item.origin !== "human") return false;
 	if (echo.opening) return true;
 	// A background wake keeps its echo in the timeline while the durable turn sits queued.
@@ -9197,12 +9210,6 @@ function echoMatchesItem(
 	// Rows from a sender that supplied no key fall back to the turn id, then to text and time.
 	if (echo.turnId) return item.turnId === echo.turnId;
 	return item.text === echo.text && item.createdAt >= echo.createdAt;
-}
-
-/** Guidance the user typed into a running turn, not a steer from another AO session. */
-function isHumanSteer(item: ConversationItem): item is ConversationActivity {
-	return item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId &&
-		(item.detail?.origin ?? "human") === "human";
 }
 
 /**
@@ -9230,7 +9237,7 @@ function sentMessageHistory(
 	const texts = [
 		...sent.map((item) => item.kind === "message" ? item.text : item.detail?.text ?? item.summary),
 		...localEchos
-			.filter((echo) => !echo.queued && !human.some((item) => echoMatchesItem(echo, item, backgroundQueuedTurnIds)))
+			.filter((echo) => !echo.queued && !snapshot.items.some((item) => echoMatchesItem(echo, item, backgroundQueuedTurnIds)))
 			.map((echo) => echo.text),
 	];
 	return texts.reduce<string[]>((history, text) => {

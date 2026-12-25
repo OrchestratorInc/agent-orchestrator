@@ -144,6 +144,9 @@ type Store interface {
 	ReorderQueuedTurns(ctx context.Context, conversationID string, turnIDs []string) error
 
 	RetryPrompt(ctx context.Context, conversationID, turnID string) (domain.RetryPrompt, error)
+	RunningTurnPrompt(ctx context.Context, conversationID, turnID string) (domain.RetryPrompt, error)
+	// UserSteeredTurn reports whether the user's own message joined the turn while it ran.
+	UserSteeredTurn(ctx context.Context, turnID string) (bool, error)
 	RetryTurnIDForSource(ctx context.Context, conversationID, sourceTurnID string) (string, bool, error)
 
 	TurnByID(ctx context.Context, turnID string) (domain.ConversationTurn, error)
@@ -295,6 +298,8 @@ type Controller struct {
 	bgCancel         context.CancelFunc
 	bgClosed         bool
 	bgWG             sync.WaitGroup
+	// userFirst reports a V2 orchestrator, whose user's messages never wait behind background turns.
+	userFirst func(context.Context) bool
 
 	// sendMu serializes command dispatch so only one operation mutates the
 	// provider conversation at a time.
@@ -1910,6 +1915,10 @@ func (c *Controller) Capabilities() ports.ChatCapabilities {
 func (c *Controller) Send(ctx context.Context, msg ports.ChatUserMessage) (domain.ConversationTurn, error) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
+	if c.goesFirst(ctx, msg) {
+		turn, _, err := c.sendUserFirstLocked(ctx, msg)
+		return turn, err
+	}
 	return c.sendLocked(ctx, msg, true, nil, nil, nil)
 }
 
@@ -2967,6 +2976,10 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 	// A message queued behind a long turn may no longer apply; drop those
 	// before anything is claimed for dispatch.
 	c.dropStaleQueuedAutomation(ctx)
+	userFirst := limit == 0 && c.putsUserFirst(ctx)
+	if userFirst {
+		c.orderUserFirst(ctx)
+	}
 
 	take := limit
 	var preview []domain.QueuedTurn
@@ -3003,6 +3016,9 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 		}
 		if limit == 0 {
 			preview = preview[:drainRun(preview)]
+			if userFirst {
+				preview = preview[:userRun(preview)]
+			}
 			take = len(preview)
 		}
 		if cancelled, err := c.cancelDisabledReviewTurnsInPreview(ctx, preview); err != nil {
@@ -5292,6 +5308,11 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		releaseQueue := settledTurnState(event) == domain.TurnStateCompleted ||
 			(stoppedByDaemon && settledTurnState(event) == domain.TurnStateInterrupted) ||
 			errors.Is(event.Err, ports.ErrChatPromptStalled)
+		if !releaseQueue && !reauthRequired && c.userWaits(ctx) {
+			if _, background := c.backgroundTurn(ctx, event.ProviderTurnID); background {
+				releaseQueue = releaseHeldQueue(ctx, c.store, c.conversation.ID) == nil
+			}
+		}
 		_ = c.drainLocked(ctx, releaseQueue) // drain logs failures.
 		if c.onTurnFinished != nil && c.reviewID == "" && !reauthRequired && event.ProviderTurnID != "" &&
 			settledTurnState(event) == domain.TurnStateCompleted {

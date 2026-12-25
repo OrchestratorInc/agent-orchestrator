@@ -133,12 +133,29 @@ export function daemonTurnIds(items: readonly ConversationItem[]): ReadonlySet<s
 	return daemon;
 }
 
+/** A message the user sent into a running turn, not another session's or a service's steer. */
+export const isHumanSteer = (item: ConversationItem): item is ConversationActivity =>
+	item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId && (item.detail?.origin ?? "human") === "human";
+
+const isSpoken = (item: ConversationItem) => item.kind === "message" && item.role === "assistant" && item.text.trim() !== "";
+
+/** A wake the user's message joined speaks to the user only from there; what it said before stays hidden, unless nothing followed. */
+function fromUserSteer(said: readonly ConversationItem[], items: readonly ConversationItem[], outcome: Outcome | undefined): readonly ConversationItem[] {
+	const steer = said.find(isHumanSteer);
+	if (!steer) return said;
+	const from = steer.sequence;
+	const answered = items.some((item) => item.sequence > from && (isSpoken(item) || isOrchestratorMessage(item)));
+	const kept = outcome && !answered ? said.findLast(isSpoken) : undefined;
+	return said.filter((item) => item === kept || item.sequence > from || !isSpoken(item));
+}
+
 /**
  * What Orchestrator V2 shows of a turn: all of the user's own turns, and of a
  * turn AO opened only the tell or digest its outcome sent the user. The
  * orchestrator's own reply text in a wake never shows: what reaches the user
  * passes through its outcome. An approval, a question or a turn that failed on
  * the user's account still shows whole, less what its tell repeats of its reply.
+ * One the user's message joined shows what it says from that message on.
  * A reply marked for the digest never shows, whoever opened its turn.
  */
 export function shownWakeItems(items: readonly ConversationItem[], outcome: Outcome | undefined, daemonTurns: ReadonlySet<string>): readonly ConversationItem[] {
@@ -146,8 +163,9 @@ export function shownWakeItems(items: readonly ConversationItem[], outcome: Outc
 	const turnId = items.find((item) => item.turnId)?.turnId;
 	if (!turnId || !daemonTurns.has(turnId)) return said;
 	if (!said.some(isYours) && !(outcome && accountFailure(outcome))) return items.filter(isOrchestratorMessage);
-	const replies = said.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [oneSpaced(item.text)] : []));
-	const shown = said.flatMap((item) => tellBeyondReplies(item, replies) ?? []);
+	const answer = fromUserSteer(said, items, outcome);
+	const replies = answer.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [oneSpaced(item.text)] : []));
+	const shown = answer.flatMap((item) => tellBeyondReplies(item, replies) ?? []);
 	return shown.length === items.length && shown.every((item, index) => item === items[index]) ? items : shown;
 }
 

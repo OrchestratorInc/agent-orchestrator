@@ -3229,6 +3229,8 @@ type harness struct {
 	rendersDir      string
 	// skillSharingOff switches the skill sharing setting off; it is on.
 	skillSharingOff atomic.Bool
+	// v2 makes the session a V2 orchestrator.
+	v2 atomic.Bool
 	// workspace is the directory the controller was started in.
 	workspace string
 	// reconciled lists the sessions whose output type a save asked to update;
@@ -3251,6 +3253,9 @@ func (h *harness) advance(d time.Duration) {
 func (h *harness) now() time.Time {
 	h.clockMu.Lock()
 	defer h.clockMu.Unlock()
+	if h.v2.Load() {
+		h.clock = h.clock.Add(time.Millisecond)
+	}
 	return h.clock
 }
 
@@ -3366,6 +3371,7 @@ func newHarnessInWorkspace(
 		Renders:             h.renders,
 		DataDir:             h.rendersDir,
 		SkillSharingEnabled: func(context.Context) bool { return !h.skillSharingOff.Load() },
+		V2Orchestrator:      func(context.Context, domain.SessionRecord) bool { return h.v2.Load() },
 		ReconcileOutputType: func(_ context.Context, id domain.SessionID) error {
 			h.reconciled = append(h.reconciled, id)
 			return h.reconcileErr

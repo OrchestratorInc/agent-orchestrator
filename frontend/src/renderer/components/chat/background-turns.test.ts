@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ConversationMessage } from "../../types/conversation";
+import type { ConversationActivity, ConversationMessage } from "../../types/conversation";
 import { daemonTurnIds, opensWithDigestMarker, shownWakeItems } from "./background-turns";
 
 const lead = (turnId: string, extra: Partial<ConversationMessage> = {}): ConversationMessage => ({
@@ -41,5 +41,30 @@ describe("replies marked for the digest", () => {
 		expect(shownWakeItems(items, undefined, daemon).map((item) => item.id)).toEqual(["review-lead", "r3"]);
 		const plain = [items[0]!, items[3]!];
 		expect(shownWakeItems(plain, undefined, daemon)).toBe(plain);
+	});
+});
+
+describe("a wake the user's message joined", () => {
+	const say = (id: string, sequence: number, text: string): ConversationMessage => ({
+		kind: "message", id, turnId: "wake", sequence, revision: 0, role: "assistant", origin: "provider", streaming: false, createdAt: "2026-12-20T00:00:01Z", text,
+	});
+	const steer: ConversationActivity = {
+		kind: "activity", id: "ask", turnId: "wake", sequence: 3, revision: 0, activityKind: "system", status: "completed",
+		summary: "Status?", createdAt: "2026-12-20T00:00:02Z", detail: { event: "steer", origin: "human", text: "Status?" },
+	};
+	const shown = (items: Parameters<typeof shownWakeItems>[0], state?: string) =>
+		shownWakeItems(items, state ? { state } : undefined, new Set(["wake"])).map((item) => item.id);
+
+	it("shows what it says from that message on, and falls back to its last words when nothing followed", () => {
+		const before = [lead("wake"), say("private", 2, "Noted the merge."), steer];
+		expect(shown([...before, say("answer", 4, "All green.")])).toEqual(["wake-lead", "ask", "answer"]);
+		expect(shown(before)).toEqual(["wake-lead", "ask"]);
+		expect(shown(before, "completed")).toEqual(["wake-lead", "private", "ask"]);
+		expect(shown([...before, say("held", 4, "[digest] Merged.")], "completed")).toEqual(["wake-lead", "ask"]);
+	});
+
+	it("keeps the wake hidden when an agent's message joined it", () => {
+		const agent = { ...steer, detail: { ...steer.detail, senderSessionId: "proj-7" } };
+		expect(shown([lead("wake"), agent, say("answer", 4, "Noted.")], "completed")).toEqual([]);
 	});
 });

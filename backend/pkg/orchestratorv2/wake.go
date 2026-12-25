@@ -17,3 +17,9 @@ const SubagentNote = "The user doesn't see this message or your subagents. If ot
 
 // UserStartedLead heads the reports of tasks the user started themselves: context for the orchestrator only.
 const UserStartedLead = "Context only: tasks the user started themselves. The user already knows about these; do not tell them about these tasks or reply about them unless they ask."
+
+// UserSteerNote goes with a message the user sent while the orchestrator was doing background work.
+const UserSteerNote = "The user sent this while you were doing background work they cannot see. Answer them first, now, before any other command that is not needed for the answer: write it as plain text, which they see in the chat, without " + DigestMarker + ". Then finish the background work, and do not repeat the answer when you end it."
+
+// RedeliveredNote ends a wake sent again because the user's message stopped it.
+const RedeliveredNote = "This is being sent again: a message from the user stopped you while you were working on it, and that message has been answered. Check what you already did, do not repeat it, and finish the rest."

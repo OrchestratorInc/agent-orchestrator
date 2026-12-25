@@ -2398,7 +2398,7 @@ JOIN conversation_messages
     AND conversation_messages.role = 'user'
 WHERE conversation_turns.id = sqlc.arg(id)
   AND conversation_turns.conversation_id = sqlc.arg(conversation_id)
-  AND conversation_turns.state = 'failed'
+  AND conversation_turns.state = sqlc.arg(state)
 LIMIT 1;
 
 -- Content blocks for every message absorbed by a failed provider turn.
@@ -2789,6 +2789,21 @@ WHERE message.turn_id = sqlc.arg(turn_id)
       AND activity.kind IN ('command', 'file_change', 'mcp_tool', 'ao_action', 'approval', 'user_input')
   ), 0)
 ORDER BY message.sequence ASC;
+
+-- Where the user's own message first joined a turn while it ran; 0 when none did.
+-- name: SelectTurnFirstUserSteerSequence :one
+SELECT CAST(COALESCE(MIN(sequence), 0) AS INTEGER) FROM conversation_activities
+WHERE turn_id = sqlc.arg(turn_id)
+  AND kind = 'system'
+  AND json_extract(detail_json, '$.event') = 'steer'
+  AND (json_extract(detail_json, '$.authoredByUser') = 1
+       OR (json_extract(detail_json, '$.origin') = 'human'
+           AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''));
+
+-- name: SelectTurnAssistantTextsAfter :many
+SELECT text FROM conversation_messages
+WHERE turn_id = sqlc.arg(turn_id) AND role = 'assistant' AND text != '' AND sequence > sqlc.arg(after_sequence)
+ORDER BY sequence;
 
 -- The message that started a turn: its first user message, and whether it is
 -- the conversation's first user message (a spawned session's task).

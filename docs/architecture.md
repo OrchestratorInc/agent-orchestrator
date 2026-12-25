@@ -789,6 +789,15 @@ row shows Steer. Cmd/Ctrl+Enter in an empty composer steers the next message,
 as Cmd/Ctrl+Enter steers a typed draft. A plain Enter in an empty composer does
 nothing.
 
+An Orchestrator V2 orchestrator's user never waits behind its background turns
+(wakes, reports, automations). The daemon records their message, then steers it
+into the running turn ahead of anything queued. When the agent cannot take it, the
+daemon queues the background turn's input again, stops that turn, and runs the
+user's message next; the stopped work runs after it. A steer whose outcome is
+unknown is never sent again, and a turn the user started is never stopped. The
+desktop shows the message in the conversation, not the dock, and shows what a wake
+says from the message that joined it on.
+
 ---
 
 ## Persistence and CDC

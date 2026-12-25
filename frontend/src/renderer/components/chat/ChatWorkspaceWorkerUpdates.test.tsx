@@ -8,13 +8,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { daemonTurnIds } from "./background-turns";
 import { botChatItems } from "../../lib/bot-chat";
 import { ChatLinkProvider, useChatLinkWorkspaces } from "./ChatMarkdown";
-import { BotEraLook, BubbleReplies, ChatBotIdentity, formatMessageTimestamp, formatTime } from "./ChatTimelineItems";
+import { BotEraLook, BubbleReplies, ChatBotIdentity, formatMessageTimestamp, formatTime, LiveWorkingMarkOverride } from "./ChatTimelineItems";
 import type { SubagentPanelHost } from "./SubagentPanel";
 import { usePlainReferences } from "./WorkerUpdates";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
@@ -1970,6 +1970,82 @@ describe("Orchestrator V2 chat", () => {
 		);
 		expect(screen.getByText("Green preview is ready. Add more colors?")).toBeInTheDocument();
 		expect(screen.queryByText(/ready to compare with the current blue/)).not.toBeInTheDocument();
+	});
+
+	describe("while it works", () => {
+		const running = (turnId: string, list: ConversationItem[], queued: string[] = []): ConversationSnapshot => {
+			const value = snapshot(list);
+			return {
+				...value,
+				controller: { ...value.controller, state: "busy" },
+				turns: value.turns.map((turn) => turn.id === turnId ? { ...turn, state: "running", completedAt: undefined } : queued.includes(turn.id) ? { ...turn, state: "queued", completedAt: undefined } : turn),
+			};
+		};
+		const show = (value: ConversationSnapshot, props: Partial<ComponentProps<typeof ChatWorkspace>> = {}, bubbles = true) => {
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			queryClient.setQueryData(workspaceQueryKey, []);
+			return render(
+				<QueryClientProvider client={queryClient}>
+					<TooltipProvider>
+						<LiveWorkingMarkOverride.Provider value={bubbles ? <i data-testid="bot-face" /> : undefined}>
+							<BubbleReplies.Provider value={bubbles}>
+								<ChatWorkspace snapshot={value} sessionRole="orchestrator" orchestratorV2 {...props} />
+							</BubbleReplies.Provider>
+						</LiveWorkingMarkOverride.Provider>
+					</TooltipProvider>
+				</QueryClientProvider>,
+			);
+		};
+		const wake = automation("t3", 3, "Your follow-up fu_1 is due: check CI");
+		const busy: ConversationActivity = { ...command("t3", 3, "gh pr checks"), status: "running" };
+		const typed = (turnId: string, text: string): ConversationMessage => ({ ...reply(turnId, 4, text), id: `${turnId}-typing`, streaming: true });
+		const workingRows = () => [...screen.queryAllByTestId("bot-working-bubble"), ...screen.queryAllByTestId("live-working-label")];
+
+		it.each([["bubbles", true], ["plain", false]])("says nothing until it types a reply that shows (%s)", (_name, bubbles) => {
+			for (const items of [[wake, busy], [wake, typed("t3", "CI is green.")], [human("t3", 3, "Check CI")], [human("t3", 3, "Check CI"), busy], [human("t3", 3, "Check CI"), typed("t3", "[digest] CI")]]) {
+				const view = show(running("t3", items), {}, bubbles);
+				expect(workingRows()).toHaveLength(0);
+				view.unmount();
+			}
+			show(running("t3", [human("t3", 3, "Check CI"), typed("t3", "CI is green.")]), {}, bubbles);
+			expect(workingRows()).toHaveLength(1);
+			expect(workingRows()[0]).toHaveTextContent("Typing");
+		});
+
+		it("still says a worker chat is working", () => {
+			show(running("t3", [human("t3", 3, "Check CI"), busy]), { sessionRole: "worker", orchestratorV2: false }, false);
+			expect(workingRows()).toHaveLength(1);
+		});
+
+		it("offers Stop with no loader", () => {
+			show(running("t3", [wake, busy]), { onInterrupt: vi.fn(), onSend: vi.fn(), stoppingTurn: true });
+			expect(screen.getByRole("button", { name: "Stopping turn" }).querySelector(".animate-spin")).toBeNull();
+		});
+
+		it("shows a message sent during background work in the chat, not the queue, and its answer once it joins", () => {
+			const ask = { ...human("t4", 4, "What is the status?"), clientMessageId: "ask-1", delivery: "queued" as const };
+			const waiting = show(running("t3", [wake, busy, ask], ["t4"]));
+			expect(screen.getByText("What is the status?").closest("[data-chat-turn]")).not.toBeNull();
+			expect(screen.queryByText(/Queued/)).not.toBeInTheDocument();
+			waiting.unmount();
+
+			const steer: ConversationActivity = {
+				kind: "activity", id: "steer-1", turnId: "t3", sequence: 50, revision: 0, activityKind: "system", status: "completed",
+				summary: "What is the status?", createdAt: at(5), detail: { event: "steer", origin: "human", text: "What is the status?", clientMessageId: "ask-1" },
+			};
+			const echo = { clientMessageId: "ask-1", text: "What is the status?", createdAt: at(4), queued: true, turnId: "t4" };
+			show(running("t3", [wake, busy, reply("t3", 3, "Noted privately."), steer, { ...typed("t3", "All green."), sequence: 60 }]), { localEchos: [echo] });
+			expect(screen.getAllByText("What is the status?")).toHaveLength(1);
+			expect(screen.getByText("All green.")).toBeInTheDocument();
+			expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
+		});
+
+		it("keeps the queue dock for a message a failed turn of the user's own holds", () => {
+			const value = snapshot([human("t3", 3, "Check CI"), { ...human("t4", 4, "What is the status?"), delivery: "queued" }]);
+			value.turns = value.turns.map((turn) => turn.id === "t3" ? { ...turn, state: "failed", error: "boom" } : { ...turn, state: "queued", completedAt: undefined });
+			show(value);
+			expect(screen.getByText("What is the status?").closest("[data-chat-turn]")).toBeNull();
+		});
 	});
 
 	it("keeps today's view in V1", async () => {

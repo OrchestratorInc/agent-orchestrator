@@ -5734,8 +5734,26 @@ type retryProviderInputItem struct {
 // re-dispatching it as a new turn. The content is loaded from AO's own rows
 // rather than from a client request that could be stale or substituted.
 func (s *Store) RetryPrompt(ctx context.Context, conversationID, turnID string) (domain.RetryPrompt, error) {
+	return s.turnPrompt(ctx, conversationID, turnID, domain.TurnStateFailed)
+}
+
+// RunningTurnPrompt is RetryPrompt for a turn still running.
+func (s *Store) RunningTurnPrompt(ctx context.Context, conversationID, turnID string) (domain.RetryPrompt, error) {
+	return s.turnPrompt(ctx, conversationID, turnID, domain.TurnStateRunning)
+}
+
+// UserSteeredTurn reports whether the user's own message joined the turn while it ran.
+func (s *Store) UserSteeredTurn(ctx context.Context, turnID string) (bool, error) {
+	sequence, err := s.qr.SelectTurnFirstUserSteerSequence(ctx, nullableString(turnID))
+	if err != nil {
+		return false, errors.Errorf("read user steer of turn %s: %w", turnID, err)
+	}
+	return sequence > 0, nil
+}
+
+func (s *Store) turnPrompt(ctx context.Context, conversationID, turnID string, state domain.TurnState) (domain.RetryPrompt, error) {
 	row, err := s.qr.SelectRetryableConversationPrompt(ctx, gen.SelectRetryableConversationPromptParams{
-		ID: turnID, ConversationID: conversationID,
+		ID: turnID, ConversationID: conversationID, State: state,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.RetryPrompt{}, errors.Errorf("%w: %s", domain.ErrNoConversationTurn, turnID)

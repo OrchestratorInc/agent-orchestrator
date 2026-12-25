@@ -52,6 +52,7 @@ type OutcomeStore interface {
 	MarkOrchestratorDigestItemsDelivered(ctx context.Context, ids []string, deliveredIn string, at time.Time) (int, error)
 	ListWorkspaceRepos(ctx context.Context, projectID string) ([]domain.WorkspaceRepoRecord, error)
 	WakeTurnReply(ctx context.Context, turnID string) (domain.TurnState, string, error)
+	WakeTurnUser(ctx context.Context, turnID string) (endedIn string, joined bool, said []string, err error)
 	PutOrchestratorOpenWake(ctx context.Context, key string, session domain.SessionID, data string, openedAt time.Time) error
 	DeleteOrchestratorOpenWake(ctx context.Context, key string) error
 	ListOrchestratorOpenWakes(ctx context.Context) ([]string, error)
@@ -129,6 +130,10 @@ type openWake struct {
 	Routines []string
 	// NeedsUser marks a tell of plain facts about workers that need the user.
 	NeedsUser bool
+	// userJoined marks a wake the user's message joined: the chat shows what it says from then on.
+	userJoined bool
+	// answeredUser marks one that then wrote the user a reply.
+	answeredUser bool
 }
 
 type heldTell struct {
@@ -1215,6 +1220,10 @@ func (o *Outcomes) endWakes(ctx context.Context, only domain.SessionID, sessions
 			// The orchestrator never got to decide, so a worker that needs the user is told as plain facts.
 			reply, reason = strings.Join(w.Facts, " "), "turn gave no answer"
 			w.NeedsUser = true
+		} else if err := o.readUser(ctx, &w); err != nil {
+			o.reopen(taken)
+			errs = append(errs, err)
+			continue
 		}
 		if _, err := o.endWake(ctx, w, reply, reason); err != nil {
 			if now.Sub(w.StartedAt) >= WakeAbandonAfter {
@@ -1230,6 +1239,28 @@ func (o *Outcomes) endWakes(ctx context.Context, only domain.SessionID, sessions
 		o.forget(ctx, w.Key)
 	}
 	return errors.Join(errs...)
+}
+
+// readUser finds the turn a wake really ended in and whether the user's message joined it.
+func (o *Outcomes) readUser(ctx context.Context, w *openWake) error {
+	if w.TurnID == "" {
+		return nil
+	}
+	endedIn, joined, said, err := o.d.Store.WakeTurnUser(ctx, w.TurnID)
+	if err != nil {
+		return err
+	}
+	o.mu.Lock()
+	w.TurnID = endedIn
+	o.wakeTurns[endedIn] = w.StartedAt
+	delete(o.unclaimed, endedIn)
+	o.mu.Unlock()
+	w.userJoined = joined
+	w.answeredUser = slices.ContainsFunc(said, func(text string) bool {
+		_, digest := digestLine(text)
+		return !digest
+	})
+	return nil
 }
 
 // wakeEnded reports whether a wake's turn is over, whether the orchestrator answered it, and what it ended the
@@ -1263,9 +1294,13 @@ func (o *Outcomes) endWake(ctx context.Context, w openWake, reply, reason string
 		o.log(w, res)
 		return res, nil
 	}
+	hidden := digest
 	if digest && domain.MentionsQuestion(line) {
 		// A question always reaches the chat, wherever it stands and whatever it is marked as.
 		reply, digest = line, false
+	}
+	if w.userJoined && reply != "" && (!digest || (!w.answeredUser && line != "")) {
+		return o.endUserWake(ctx, w, cmp.Or(line, reply), hidden)
 	}
 	if digest {
 		if line != "" {
@@ -1278,6 +1313,19 @@ func (o *Outcomes) endWake(ctx context.Context, w openWake, reply, reason string
 	} else if reply != "" {
 		res = wakeResult{Outcome: domain.WakeOutcomeTell, Reason: reason, Message: reply, DowngradedBy: domain.WakeDowngradeNone}
 		if err := o.tell(ctx, w, reply, &res); err != nil {
+			return res, err
+		}
+	}
+	o.log(w, res)
+	return res, nil
+}
+
+// endUserWake ends a wake the user's message joined: the chat already shows its reply, so only what it cannot show is told,
+// and at once, since the user is waiting for it.
+func (o *Outcomes) endUserWake(ctx context.Context, w openWake, reply string, hidden bool) (wakeResult, error) {
+	res := wakeResult{Outcome: domain.WakeOutcomeReply, Reason: "the user's message joined it", Message: reply, DowngradedBy: domain.WakeDowngradeNone}
+	if hidden || !w.answeredUser || len(w.RoutineResults) > 0 {
+		if err := o.sendTell(ctx, w, reply); err != nil {
 			return res, err
 		}
 	}
