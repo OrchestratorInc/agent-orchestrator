@@ -583,6 +583,7 @@ func (s *Service) signInClient(rec *record) *http.Client {
 	own, _ := url.Parse(rec.URL)
 	direct := &http.Transport{
 		DisableKeepAlives:   true,
+		ForceAttemptHTTP2:   true,
 		TLSHandshakeTimeout: 10 * time.Second,
 		DialContext: (&net.Dialer{Timeout: 10 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
 			daemon, _ := url.Parse(s.base())
