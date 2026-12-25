@@ -10122,7 +10122,10 @@ describe("SessionInspector modular sidebar", () => {
     useUiStore.getState().setInspectorOpen(key, true);
     useUiStore.getState().setInspectorView(key, "browser");
 
+    let setActivity!: (activity: BrowserViewProp["agentBrowserActivity"]) => void;
     function Controlled() {
+      const [activity, setActivityState] = useState<BrowserViewProp["agentBrowserActivity"]>(null);
+      setActivity = setActivityState;
       const view = useUiStore((state) => state.inspectorSessions[key]?.view ?? "summary");
       const [browserTabs, setBrowserTabs] = useState(initialTabs);
       const [activeId, setActiveId] = useState("t1");
@@ -10148,7 +10151,7 @@ describe("SessionInspector modular sidebar", () => {
       return (
         <SessionInspector
           browserAnnotationQueue={annotationQueue}
-          browserView={makeBrowserView(browserTabs, activeId)}
+          browserView={{ ...makeBrowserView(browserTabs, activeId), agentBrowserActivity: activity }}
           isInspectorVisible
           onViewChange={(next) => useUiStore.getState().setInspectorView(key, next)}
           session={session([], { outputType: "pr" })}
@@ -10199,6 +10202,18 @@ describe("SessionInspector modular sidebar", () => {
       "Sign in - Google",
       "Docs",
     ]);
+
+    // The agent's tab is ringed: turning while a command runs, steady between commands, gone after the turn.
+    const rings = () => [...document.querySelectorAll(".browser-panel__tab-agent-ring")].map((ring) => [
+      ring.closest("[data-testid]")?.getAttribute("data-testid"),
+      ring.classList.contains("browser-panel__tab-agent-ring--steady"),
+    ]);
+    act(() => setActivity({ startObserved: true, viewId: "view-1", active: true, action: "run", tabId: "t2", turnTabId: "t1" }));
+    expect(rings()).toEqual([["inspector-tab-browser:t2", false]]);
+    act(() => setActivity({ startObserved: true, viewId: "view-1", active: false, action: "run", turnTabId: "t2" }));
+    expect(rings()).toEqual([["inspector-tab-browser:t2", true]]);
+    act(() => setActivity({ startObserved: true, viewId: "view-1", active: false, action: "turn" }));
+    expect(rings()).toEqual([]);
 
     // Switching away to Summary and back to a browser tab does not steal focus back to the URL input.
     await userEvent.click(screen.getByRole("tab", { name: "Summary" }));

@@ -923,7 +923,10 @@ export const SessionInspector = memo(function SessionInspector({
 		const muted = tab.muted === true;
 		const showMute = tab.remote === undefined && (muted || tab.audible === true);
 		const muteLabel = muted ? t("browser.unmuteTab") : t("browser.muteTab");
+		const activity = browserView?.agentBrowserActivity;
+		const agentTabId = activity?.active ? activity.tabId : activity?.turnTabId;
 		return {
+			agentRing: agentTabId === tab.id ? (activity?.active ? "working" : "waiting") : undefined,
 			badge: browserUnseen && isActiveBrowserTab,
 			closable: true,
 			displayLabel: label.title,
