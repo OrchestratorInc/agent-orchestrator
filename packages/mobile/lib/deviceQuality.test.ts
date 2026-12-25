@@ -1,3 +1,5 @@
+import { createElement } from "react";
+import { act, create } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("expo-network", () => ({
@@ -7,7 +9,10 @@ vi.mock("expo-network", () => ({
 }));
 vi.mock("./api", () => ({ setSessionDeviceQuality: vi.fn() }));
 
-import { deviceQualityCeiling, initialQualityState, nextQuality, withCeiling, type DeviceStreamStats, type QualityState } from "./deviceQuality";
+import { NetworkStateType, addNetworkStateListener, getNetworkStateAsync } from "expo-network";
+import { setSessionDeviceQuality } from "./api";
+import type { ServerConfig } from "./config";
+import { deviceQualityCeiling, initialQualityState, nextQuality, useDeviceQuality, withCeiling, type DeviceStreamStats, type QualityState } from "./deviceQuality";
 
 const busyMjpeg: DeviceStreamStats = { mode: "mjpeg", kbps: 9000, frames: 12, busy: 0.95 };
 const easyMjpeg: DeviceStreamStats = { mode: "mjpeg", kbps: 20000, frames: 40, busy: 0.2 };
@@ -118,5 +123,29 @@ describe("withCeiling", () => {
 		expect(withCeiling(low, "balanced").quality).toBe("balanced");
 		expect(withCeiling(withCeiling(low, "balanced"), "high").quality).toBe("high");
 		expect(withCeiling(low, "high")).toBe(low);
+	});
+});
+
+describe("useDeviceQuality", () => {
+	it("returns the device to high only when the viewer leaves, not when platform routing is discovered", async () => {
+		(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+		vi.mocked(getNetworkStateAsync).mockResolvedValue({ type: NetworkStateType.CELLULAR });
+		vi.mocked(addNetworkStateListener).mockReturnValue({ remove: vi.fn() });
+		const send = vi.mocked(setSessionDeviceQuality).mockReset().mockResolvedValue(undefined);
+		const sent = () => send.mock.calls.map(([, , quality, platform]) => [quality, platform]);
+		const config = { host: "h", httpPort: "1", muxPort: "1", password: "" } as ServerConfig;
+		const Viewer = ({ platform }: { platform?: "ios" | "android" }) => { useDeviceQuality(config, "ao-1", platform); return null; };
+
+		let viewer!: ReturnType<typeof create>;
+		await act(async () => { viewer = create(createElement(Viewer, {})); });
+		expect(sent().at(-1)).toEqual(["balanced", undefined]);
+		send.mockClear();
+
+		await act(async () => { viewer.update(createElement(Viewer, { platform: "android" })); });
+		expect(sent()).toEqual([["balanced", "android"]]);
+		send.mockClear();
+
+		await act(async () => { viewer.unmount(); });
+		expect(sent()).toEqual([["high", "android"]]);
 	});
 });
