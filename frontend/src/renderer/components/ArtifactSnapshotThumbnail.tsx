@@ -15,6 +15,7 @@ import {
 	subscribeToSnapshotTheme,
 } from "../lib/artifact-preview";
 import { aoBridge } from "../lib/bridge";
+import { isMermaidPath } from "../lib/image-files";
 import type { ArtifactRow } from "../lib/artifacts";
 import { LOCAL_HOST } from "../lib/hosts";
 import { artifactFileIcon } from "./artifact-file-icon";
@@ -104,9 +105,11 @@ export function ArtifactSnapshotThumbnail({ row, previewLive = true, size, panel
 	const [drawn, setDrawn] = useState<{ url: string; state: ArtifactPreviewState }>();
 	const onPreviewState = useCallback((state: ArtifactPreviewState) => setDrawn({ url, state }), [url]);
 	const state = status === "missing" && drawn?.url === url ? drawn.state : "loading";
-	// The earlier picture goes once the new content is drawn, or has failed. A page's frame reports
-	// content before it has painted, and one past the live limit reports unavailable.
-	const replaced = page ? live && previewLive && (state === "error" || state === "unavailable") : state !== "loading";
+	// The earlier picture goes once the new content is drawn, or has failed. A page, a PDF and a diagram
+	// report content before they have painted, and a card past the live limit reports unavailable
+	// although its snapshot is on the way.
+	const paintsLater = page || /\.pdf$/i.test(row.path) || isMermaidPath(row.path);
+	const replaced = state === "content" ? !paintsLater : state !== "loading" && previewLive && (!page || live);
 	const earlier = lastShownSnapshot(job);
 	const earlierPicture = earlier && earlier !== src && earlier !== brokenSrc && status !== "ready" && failedUrl !== url && !replaced
 		? <img alt="" className="absolute inset-0 size-full object-cover object-top" data-earlier-picture="" draggable={false} onError={() => setBrokenSrc(earlier)} src={earlier} />

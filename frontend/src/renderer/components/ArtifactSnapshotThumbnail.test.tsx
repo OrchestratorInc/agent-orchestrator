@@ -356,6 +356,24 @@ describe("an edited file's card", () => {
 		expect(earlier(container)).toBeNull();
 	});
 
+	it.each([
+		["kept.pdf", "content", true],
+		["kept.mmd", "content", true],
+		["waiting.pdf", "unavailable", false],
+		["waiting.mp4", "unavailable", false],
+	])("keeps %s's earlier picture while its preview is %s (live: %s), and drops it on an error", (path, state, previewLive) => {
+		const file = (updatedAt: string) => row({ path, kind: "file", updatedAt });
+		const { container, rerender } = render(<ArtifactSnapshotThumbnail row={file("2026-11-10T10:00:00Z")} />);
+		fireEvent.load(container.querySelector("img")!);
+		mocks.state = state;
+		rerender(<ArtifactSnapshotThumbnail previewLive={previewLive} row={file("2026-11-10T11:00:00Z")} />);
+		fireEvent.error(container.querySelector("img:not([data-earlier-picture])")!);
+		expect(earlier(container)).not.toBeNull();
+		mocks.state = "error";
+		rerender(<ArtifactSnapshotThumbnail row={file("2026-11-10T11:00:00Z")} />);
+		expect(earlier(container)).toBeNull();
+	});
+
 	it("never shows a deleted file's picture for a new file at its path", () => {
 		const { container, rerender } = render(<ArtifactSnapshotThumbnail row={page("2026-11-10T10:00:00Z")} />);
 		fireEvent.load(container.querySelector("img")!);
@@ -405,11 +423,29 @@ describe("useSnapshotsAhead", () => {
 		expect(paths).not.toContain(gone[0]);
 	});
 
-	it("leaves out a file that may load a picture from the internet", async () => {
+	it("asks for nothing when a file is edited or removed while its text is read", async () => {
+		const reads: Array<() => void> = [];
+		vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => reads.push(() => resolve(new Response("# Plan"))))));
+		const { rerender } = renderHook(({ files }) => useSnapshotsAhead([workspace(files)]), {
+			initialProps: { files: [["edited.md", 10], ["removed.md", 10]] as Array<[string, number]> },
+		});
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		expect(reads).toHaveLength(2);
+		rerender({ files: [["edited.md", 11]] });
+		await act(async () => reads.forEach((read) => read()));
+		expect(asked()).toEqual([]);
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		await act(async () => reads.at(-1)!());
+		expect(asked()).toEqual([["edited.md", "11", true]]);
+	});
+
+	it("leaves out a long file, and one that may load a picture from the internet", async () => {
 		const texts: Record<string, string> = {
 			"plain.md": "# Plan\n\nSee https://example.com",
 			"local.md": "![Chart](./chart.png)",
 			"remote.md": "![x][pixel]\n\n[pixel]: HTTPS://example.com/pixel.png",
+			"relative.md": "![x](//example.com/pixel.png)",
+			"long.md": "a".repeat(256 * 1024 + 1),
 			"encoded.md": "![x](&#104;ttps://example.com/pixel.png)",
 			"diagram.md": "```mermaid\nflowchart TD\n A@{ img: \"//example.com/pixel.png\" }\n```",
 			"flow.mmd": "flowchart TD\n A --> B",

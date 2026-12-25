@@ -7,6 +7,7 @@ import { aoBridge } from "../lib/bridge";
 import { isMermaidPath } from "../lib/image-files";
 import { isMarkdownPreviewPath } from "../lib/markdown-frontmatter";
 import type { WorkspaceSummary } from "../types/workspace";
+import { MAX_ARTIFACT_TEXT_BYTES, readBoundedResponseBytes } from "./useSessionWorkspaceFiles";
 
 /** A file still being written changes again within this long. */
 const SETTLED_MS = 2_000;
@@ -15,19 +16,20 @@ const NEWEST_FILES = 50;
 /**
  * An image in Markdown or a diagram may load from the internet, which only opening its page should do.
  * Such a file is drawn once its card is on screen. An address can be written in many ways inside a
- * diagram, so every diagram counts.
+ * diagram, so every diagram counts, and so does a file too long to read here.
  */
 async function mayLoadFromInternet(row: ArtifactRow): Promise<boolean> {
 	if (isMermaidPath(row.path)) return true;
 	if (row.kind !== "markdown" && !isMarkdownPreviewPath(row.path)) return false;
 	const response = await fetch(artifactContentUrl(row.sessionId, row.path, row.rawUrl) ?? "");
 	if (!response.ok) return true;
-	const text = await response.text();
-	return /mermaid|&#/i.test(text) || (text.includes("![") && /https/i.test(text));
+	const { bytes, truncated } = await readBoundedResponseBytes(response, MAX_ARTIFACT_TEXT_BYTES);
+	const text = new TextDecoder().decode(bytes);
+	return truncated || /mermaid|&#/i.test(text) || (text.includes("![") && /http|\/\//i.test(text));
 }
 
-async function renderAhead(row: ArtifactRow): Promise<void> {
-	if (await mayLoadFromInternet(row).catch(() => true)) return;
+async function renderAhead(row: ArtifactRow, isCurrent: () => boolean): Promise<void> {
+	if (await mayLoadFromInternet(row).catch(() => true) || !isCurrent()) return;
 	const job = artifactSnapshotJob(row, snapshotThemeKey(), undefined);
 	const url = artifactSnapshotUrl(job);
 	void aoBridge.artifactSnapshot.request(job, true).then((ok) => {
@@ -53,12 +55,11 @@ export function useSnapshotsAhead(workspaces: readonly WorkspaceSummary[] | unde
 		const newest = new Set(rows.filter((row) => row.kind !== "html" && hasArtifactPreview(row)).slice(-NEWEST_FILES));
 		const present = new Set(rows.map(artifactKey));
 		const cancel = (key: string) => {
-			if (!timers.current.has(key)) return;
 			clearTimeout(timers.current.get(key));
 			timers.current.delete(key);
 			asked.current.delete(key);
 		};
-		for (const key of [...timers.current.keys()]) if (!present.has(key)) cancel(key);
+		for (const key of [...asked.current.keys()]) if (!present.has(key)) cancel(key);
 		// Oldest first: main makes the last one asked for first.
 		for (const row of rows) {
 			const key = artifactKey(row);
@@ -72,7 +73,7 @@ export function useSnapshotsAhead(workspaces: readonly WorkspaceSummary[] | unde
 			asked.current.set(key, row.updatedAt);
 			timers.current.set(key, setTimeout(() => {
 				timers.current.delete(key);
-				void renderAhead(row);
+				void renderAhead(row, () => asked.current.get(key) === row.updatedAt);
 			}, SETTLED_MS));
 		}
 	}, [rows]);
