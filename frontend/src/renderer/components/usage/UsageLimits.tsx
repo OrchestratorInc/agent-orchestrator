@@ -13,6 +13,8 @@ import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Pressable } from "../ui/pressable";
 
+export const LIMIT_ROWS_GRID = "grid grid-cols-[minmax(7rem,auto)_5.5rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3";
+
 export function usedTone(used: number): string | null {
 	return used >= 100 ? "bg-error" : used >= 75 ? "bg-warning" : null;
 }
@@ -46,7 +48,7 @@ export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount
 							<span className="ms-auto text-xs text-muted-foreground">{t("usage.limits.checked", { value: formatRelativeTime(entry.checkedAt, now, i18n.language) })}</span>
 						) : null}
 					</div>
-					<div className="grid grid-cols-[minmax(7rem,auto)_5.5rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3">
+					<div className={LIMIT_ROWS_GRID}>
 						{entry.accounts.map((account, index) => (
 							<AccountLimitRows key={account.id} account={account} peers={entry.accounts} harness={agentAccountProviderHarness[entry.provider]} first={index === 0} now={now} />
 						))}
@@ -93,7 +95,7 @@ function AccountLimitRows({ account, peers, harness, first, now }: { account: Ag
 	);
 }
 
-export function LimitWindowBar({ label, percent, used, usedAtReset, harness }: {
+function LimitWindowBar({ label, percent, used, usedAtReset, harness }: {
 	label: string;
 	percent: string;
 	used: number;
@@ -120,7 +122,7 @@ export function LimitWindowBar({ label, percent, used, usedAtReset, harness }: {
 	);
 }
 
-export function LimitWindowPace({ pace, usedAtReset, now }: { pace: LimitPace; usedAtReset: number | null; now: Date }) {
+function LimitWindowPace({ pace, usedAtReset, now }: { pace: LimitPace; usedAtReset: number | null; now: Date }) {
 	const { t, i18n } = useTranslation();
 	const runsOutIn = pace.runsOutAt ? formatCountdown(pace.runsOutAt.toISOString(), now) : null;
 	return (
@@ -133,7 +135,13 @@ export function LimitWindowPace({ pace, usedAtReset, now }: { pace: LimitPace; u
 	);
 }
 
-function LimitWindowRow({ window, fetchedAt, harness, now }: { window: AgentAccountLimitWindow; fetchedAt?: string; harness: string; now: Date }) {
+export function LimitWindowRow({ window, fetchedAt, harness, now, resetNote }: {
+	window: Pick<AgentAccountLimitWindow, "label" | "usedPercent" | "resetsAt" | "durationMinutes">;
+	fetchedAt?: string;
+	harness: string;
+	now: Date;
+	resetNote?: string;
+}) {
 	const { t, i18n } = useTranslation();
 	const used = Math.round(usedPercent(window.usedPercent));
 	const pace = fetchedAt ? limitWindowPace(window, fetchedAt) : null;
@@ -149,7 +157,7 @@ function LimitWindowRow({ window, fetchedAt, harness, now }: { window: AgentAcco
 			</span>
 			<LimitWindowBar label={window.label} percent={percent} used={used} usedAtReset={usedAtReset} harness={harness} />
 			<span className="whitespace-nowrap text-end text-xs tabular-nums text-muted-foreground">
-				{countdown ? t("usage.limits.resetsIn", { value: countdown }) : ""}
+				{countdown ? t("usage.limits.resetsIn", { value: countdown }) : resetNote}
 			</span>
 			{pace ? <LimitWindowPace pace={pace} usedAtReset={usedAtReset} now={now} /> : null}
 		</>

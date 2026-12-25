@@ -3,11 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cloudAgentAccountName, isCloudSubscriptionAccount, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../../hooks/useCloudAgentAccounts";
 import type { CloudCpAgentAccount, CloudCpAgentAccountLimits } from "../../../lib/cloud-cp";
-import { CLOUD_LIMIT_GRID, CloudLimitWindowRow, CloudReadingStatusLine, isCloudLimitAgent } from "../../usage/CloudUsageLimits";
+import { cloudLimitWindows, CloudReadingStatusLine, isCloudLimitAgent } from "../../usage/CloudUsageLimits";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
-import { formatPlanName } from "../AgentAccountsSection";
+import { formatPlanName, LimitMeters } from "../AgentAccountsSection";
 import { AccountEditDialog } from "../AccountEditDialog";
 import { takenAccountColors } from "../AccountColorPicker";
 import { AccountBadge } from "../../AccountBadge";
@@ -15,7 +15,6 @@ import { accountLetters, type AccountColor } from "../../../lib/account-identity
 import { CloudHarnessLoginPanel, type CloudHarness } from "../CloudHarnessLoginPanel";
 import { useCloudOrg } from "../../../hooks/useCloudOrg";
 import { useNow } from "../../../hooks/useNow";
-import { cn } from "../../../lib/utils";
 import { CloudEndpointSavedRow } from "./CloudHarnessEndpoint";
 import { HarnessDetailGroup } from "./harness-ui";
 
@@ -176,9 +175,7 @@ function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, 
 		{invalid && account.invalidReason ? <p className="mt-2 text-xs text-warning">{account.invalidReason}</p> : null}
 		{!invalid && reading ? <>
 			<CloudReadingStatusLine reading={reading} now={now} className="mt-2" />
-			{reading.windows.length > 0 ? <div className={cn(CLOUD_LIMIT_GRID, "mt-2 gap-y-2")}>
-				{reading.windows.map((window) => <CloudLimitWindowRow key={window.id} window={window} harness={account.agent} now={now} />)}
-			</div> : null}
+			<LimitMeters windows={cloudLimitWindows(reading, now)} />
 		</> : null}
 	</div>;
 }
