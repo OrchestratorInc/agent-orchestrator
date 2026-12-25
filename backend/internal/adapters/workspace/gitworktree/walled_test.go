@@ -36,20 +36,21 @@ func TestDaemonGitRunsNothingFromARemovedCloudSandboxWorktree(t *testing.T) {
 	info := ports.WorkspaceInfo{Path: path, Branch: branch, SessionID: "proj-1", ProjectID: "proj", RepoPath: project}
 
 	outside := filepath.Join(tmp, "outside")
-	writeFile(t, tmp, "outside", "keep\n")
 	link := filepath.Join(private, ".git", "packed-refs")
 	saved, err := os.ReadFile(link)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(link); err != nil {
+	if err := os.Rename(link, outside); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outside, link); err != nil {
 		t.Fatal(err)
 	}
-	_, _ = ws.run(ctx, git, "-C", private, "pack-refs", "--all")
-	if got, err := os.ReadFile(outside); err != nil || string(got) != "keep\n" {
+	if _, err := ws.run(ctx, git, "-C", private, "pack-refs", "--all"); err == nil {
+		t.Fatal("pack-refs wrote through the agent's link")
+	}
+	if got, err := os.ReadFile(outside); err != nil || string(got) != string(saved) {
 		t.Fatalf("git followed the agent's link out of the sandbox: %q %v", got, err)
 	}
 	if err := os.Remove(link); err != nil {
