@@ -223,6 +223,10 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				BrowserTemporary:    opts.temporaryBrowser,
 				Async:               !opts.standalone,
 			}
+			// A session id names a session on this machine only.
+			if ctx.host != "" {
+				req.SenderSessionID = ""
+			}
 			var res spawnResult
 			if err := ctx.postSetupJSON(cmd.Context(), "sessions", req, &res); err != nil {
 				return err
