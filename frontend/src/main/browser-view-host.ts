@@ -2942,6 +2942,7 @@ export function createBrowserViewHost(
     } catch (err) {
       clearPending();
       syncTabsIfCurrent();
+      if (!entry.view.webContents) return entry.state;
       if ((err as { errorCode?: number })?.errorCode === -3)
         return announce(readNavState(entry));
       entry.view.setVisible?.(false);
