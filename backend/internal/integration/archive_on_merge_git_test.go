@@ -197,7 +197,9 @@ func TestKillKeepsSubmoduleWorkHiddenByGitSettings(t *testing.T) {
 			if freed, err := s.manager.Kill(context.Background(), rec.ID); err != nil || freed != (work == "") {
 				t.Fatalf("Kill = freed %v, err %v; want freed %v", freed, err, work == "")
 			}
-			if _, err := os.Stat(changed); work != "" && err != nil {
+			if work == "" {
+				requireGone(t, worktree)
+			} else if _, err := os.Stat(changed); err != nil {
 				t.Fatalf("submodule work after Kill: %v, want it kept", err)
 			}
 		})

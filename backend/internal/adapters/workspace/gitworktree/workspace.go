@@ -968,22 +968,11 @@ func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (port
 			}
 		}
 	}
-	// Checked before the move, which breaks a submodule's links to its git directory.
-	submodulesKnown := true
-	if _, err := os.Lstat(filepath.Join(path, ".gitmodules")); err == nil {
-		err := w.checkSubmodules(ctx, path)
-		if errors.Is(err, ports.ErrTransferSubmodule) {
-			return reclaim, errors.Errorf("gitworktree: refusing to remove %q: %w (%w)", path, ports.ErrWorkspaceDirty, err)
-		}
-		submodulesKnown = err == nil
-	}
 	// Move the directory aside rather than waiting out `git worktree remove`'s
 	// walk of an ignored-file mountain; falls through to the git-driven path
 	// below whenever the move is not clearly safe.
-	if submodulesKnown {
-		if handled, err := w.discardWorktree(ctx, repo, path); handled {
-			return reclaim, err
-		}
+	if handled, err := w.discardWorktree(ctx, repo, path); handled {
+		return reclaim, err
 	}
 	_, removeErr := w.run(ctx, w.binary, worktreeRemoveArgs(repo, path)...)
 	// The lift reads the registration's lock from porcelain output, which git

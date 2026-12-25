@@ -173,6 +173,14 @@ func (w *Workspace) worktreeDirty(ctx context.Context, path string) (dirty, conc
 // first, because a refused teardown must leave the worktree exactly as it was.
 func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (bool, error) {
 	registered, locked, conclusive := w.worktreeRegistration(ctx, repo, path)
+	if registered && !locked {
+		// The move breaks a submodule's links to its git directory, so these are checked first.
+		err := w.checkSubmodules(ctx, path)
+		if errors.Is(err, ports.ErrTransferSubmodule) {
+			return true, errors.Errorf("gitworktree: refusing to remove %q: %w (%w)", path, ports.ErrWorkspaceDirty, err)
+		}
+		conclusive = err == nil
+	}
 	if !conclusive || locked {
 		return false, nil
 	}
