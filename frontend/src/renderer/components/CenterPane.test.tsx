@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import { CenterPane } from "./CenterPane";
 import { TabSplitMenuContext } from "./TabContextMenu";
@@ -289,7 +290,7 @@ describe("CenterPane toolbar session label", () => {
 		expect(avatar?.classList.contains("size-icon-sm!")).toBe(true);
 	});
 
-	it("closes only the selected auxiliary terminal from the application shortcut", () => {
+	it("closes the selected auxiliary terminal by shortcut only when Settings is closed", () => {
 		const [shell] = makeShells(1);
 		const onCloseShellTerminal = vi.fn();
 		renderCenterPane({
@@ -303,6 +304,14 @@ describe("CenterPane toolbar session label", () => {
 			},
 			onCloseShellTerminal,
 		});
+
+		act(() => useUiStore.getState().openGlobalSettings());
+		try {
+			act(() => shortcutMocks.closeListener?.());
+			expect(onCloseShellTerminal).not.toHaveBeenCalled();
+		} finally {
+			act(() => useUiStore.getState().closeSettings());
+		}
 
 		act(() => shortcutMocks.closeListener?.());
 		expect(onCloseShellTerminal).toHaveBeenCalledWith(shell.handleId);
