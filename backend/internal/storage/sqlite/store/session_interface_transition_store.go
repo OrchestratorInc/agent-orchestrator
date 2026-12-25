@@ -456,6 +456,33 @@ func (s *Store) ReplaceUnpersistedChatProvider(
 	})
 }
 
+// MoveSessionHarness hands expected to target and renames its provider
+// conversation from to to. A changed owner changes nothing.
+func (s *Store) MoveSessionHarness(ctx context.Context, expected domain.SessionRecord, target domain.AgentHarness, from, to string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "move "+string(expected.ID)+" to "+string(target), func(q *gen.Queries) error {
+		provider := expected.Metadata.ProviderConversationID
+		if provider == from {
+			provider = to
+		}
+		moved, err := q.MoveSessionHarness(ctx, gen.MoveSessionHarnessParams{
+			Harness: target, ProviderConversationID: provider, ID: expected.ID,
+			ExpectedHarness: expected.Harness, ExpectedAgentSessionID: expected.Metadata.AgentSessionID,
+			ExpectedProviderConversationID: expected.Metadata.ProviderConversationID,
+		})
+		if err != nil {
+			return err
+		}
+		if moved != 1 {
+			return errors.New("session owner changed")
+		}
+		return q.ReplaceConversationBranchProvider(ctx, gen.ReplaceConversationBranchProviderParams{
+			ProviderConversationID: to, ExpectedProviderConversationID: from, SessionID: &expected.ID,
+		})
+	})
+}
+
 // EnqueueSessionInterfaceTransitionMessage queues a user message while an interface transition is active.
 func (s *Store) EnqueueSessionInterfaceTransitionMessage(
 	ctx context.Context,

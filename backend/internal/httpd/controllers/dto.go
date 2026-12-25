@@ -146,6 +146,8 @@ type FollowUpResponse struct {
 	CreatedAt       time.Time  `json:"createdAt"`
 	ClosedAt        *time.Time `json:"closedAt,omitempty"`
 	FiredReportID   string     `json:"firedReportId,omitempty"`
+	CreatedTurnID   string     `json:"createdTurnId,omitempty" description:"The orchestrator chat turn whose reply set it up. Empty when it was set outside a turn or before the daemon recorded it."`
+	FiredTurnID     string     `json:"firedTurnId,omitempty" description:"The orchestrator chat turn its last firing was delivered into, so that reply can say what woke it."`
 }
 
 // ListFollowUpsResponse is a project's follow-ups, oldest first.
@@ -843,9 +845,9 @@ type SpawnSessionRequest struct {
 	// Isolation is where a subagent works: its parent's folder (shared, the
 	// default) or its own worktree at the parent's commit.
 	Isolation string `json:"isolation,omitempty" enum:"shared,worktree"`
-	// SenderSessionID is the session whose agent starts a subagent. The result
-	// is sent to the parent only when it is the parent; any other caller reads
-	// it from subagent-result.
+	// SenderSessionID is the session whose agent starts this one, and wrote its
+	// prompt. A subagent's result is sent to the parent only when it is the
+	// parent; any other caller reads it from subagent-result.
 	SenderSessionID domain.SessionID `json:"senderSessionId,omitempty"`
 	// AwaitResult says the sender reads the subagent's result itself, so it
 	// need not be able to receive it.
@@ -4091,6 +4093,33 @@ type RegisterPushDeviceRequest struct {
 	DeviceName string `json:"deviceName,omitempty" description:"Human-friendly device label."`
 	HostName   string `json:"hostName,omitempty" description:"This phone's label for the host; shown in OS push notifications."`
 	OnlyHost   bool   `json:"onlyHost,omitempty" description:"This phone is paired with no other host, so its push notifications leave the host's name out."`
+	// Optional so a tokenless identity announce, and builds without the phone's
+	// notification settings, leave the stored choice alone.
+	Notifications *PushDeviceNotifications `json:"notifications,omitempty" description:"Which of this daemon's notifications the phone wants pushed, from the phone's own settings. Omitted: the choice the phone last sent stands (every notification for a phone that never sent one). The choice is kept with the installId: a registration without one is matched only by its token, so after the token rotates it starts again from every notification."`
+}
+
+// PushDeviceNotifications is which of a daemon's notifications a phone wants pushed.
+type PushDeviceNotifications struct {
+	Enabled    bool     `json:"enabled" description:"False when the phone has muted this machine: none of its notifications are pushed."`
+	MutedKinds []string `json:"mutedKinds,omitempty" maxItems:"32" itemMinLength:"1" itemMaxLength:"64" description:"Notification kinds the phone does not want pushed, such as pr_merged or other. Unknown kinds are ignored. At most 32, each at most 64 characters."`
+
+	enabledPresent bool
+}
+
+// UnmarshalJSON tells an omitted or null enabled from an explicit false, which
+// stops every push from this machine.
+func (n *PushDeviceNotifications) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		Enabled    *bool    `json:"enabled"`
+		MutedKinds []string `json:"mutedKinds"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	n.Enabled = wire.Enabled != nil && *wire.Enabled
+	n.enabledPresent = wire.Enabled != nil
+	n.MutedKinds = wire.MutedKinds
+	return nil
 }
 
 // PushDeviceResponse is the stored view of a registered push device.
@@ -4354,6 +4383,8 @@ type SteerConversationRequest struct {
 	SenderName      string `json:"senderName,omitempty" maxLength:"60"`
 	// Attachments are native image prompt blocks delivered with the correction.
 	Attachments []ConversationImageContentRequest `json:"attachments,omitempty"`
+	// Excerpts are chat selections the correction replies to, verified as on a send.
+	Excerpts []ConversationExcerptReferenceRequest `json:"excerpts,omitempty"`
 	// ClientMessageID makes a retry idempotent at AO's durable daemon boundary. The
 	// provider does not promise to honor this handle, so AO reserves it before I/O
 	// and replays only a known result on every later request.
@@ -4838,9 +4869,11 @@ type ConversationActivityResponse struct {
 type ConversationSnapshotResponse struct {
 	ContinueTurnID string `json:"continueTurnId"`
 	// SupportsExcerpts advertises daemon-owned source verification separately from
-	// provider capabilities. Older daemons silently ignore the excerpts input.
+	// provider capabilities. Older daemons silently ignore the excerpts input,
+	// so SupportsSteerExcerpts says a steer may carry them too.
 	SupportsExcerpts           bool   `json:"supportsExcerpts,omitempty"`
 	SupportsFileReferences     bool   `json:"supportsFileReferences,omitempty"`
+	SupportsSteerExcerpts      bool   `json:"supportsSteerExcerpts,omitempty"`
 	ConversationID             string `json:"conversationId"`
 	ActiveBranchID             string `json:"activeBranchId,omitempty"`
 	BranchedFromEarlierMessage bool   `json:"branchedFromEarlierMessage"`
@@ -6297,7 +6330,7 @@ type DeviceLease struct {
 
 // DeviceStatusResponse is the body of GET /api/v1/devices.
 type DeviceStatusResponse struct {
-	Available bool                   `json:"available" description:"Whether devices are available: the desktop app's Developer mode is on. While false, only status, a session's lease and releasing a device are served."`
+	Available bool                   `json:"available" description:"Always true. Phone apps released before devices left Developer mode show them only when it is."`
 	Enabled   bool                   `json:"enabled" description:"Whether the user turned device support on."`
 	State     string                 `json:"state" enum:"off,installing,ready,error"`
 	Error     string                 `json:"error,omitempty"`
@@ -6311,15 +6344,34 @@ type DeviceStatusQuery struct {
 	Summary bool `query:"summary,omitempty" description:"When true, skip platform availability and the device list (both empty), which take the device tools most of a second to answer: enough to tell whether device support is on."`
 }
 
-// DeviceAvailabilityRequest turns devices on or off; the desktop app sends its
-// Developer mode.
-type DeviceAvailabilityRequest struct {
-	Enabled *bool `json:"enabled"`
+// StorageItem is one thing on this computer's disk its user can delete.
+type StorageItem struct {
+	Kind         string     `json:"kind" enum:"simulator,emulator,session" description:"session is the installed packages and app builds in a session's folder."`
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	Detail       string     `json:"detail,omitempty" description:"A device's OS version, or the id of a session's project."`
+	Bytes        *int64     `json:"bytes,omitempty" description:"What deleting it frees. Absent until measured."`
+	UsedAt       *time.Time `json:"usedAt,omitempty"`
+	State        string     `json:"state" enum:"free,in_use,running" description:"Only a free item can be deleted."`
+	SessionID    string     `json:"sessionId,omitempty" description:"The session that holds the device, else the one it was made for."`
+	SessionTitle string     `json:"sessionTitle,omitempty"`
+	Ended        bool       `json:"ended,omitempty" description:"The files of a session that ended."`
+	DeletesAt    *time.Time `json:"deletesAt,omitempty" description:"When Orchestrator deletes a device it made for a session that ended."`
 }
 
-// DeviceAvailabilityResponse is whether devices are now available.
-type DeviceAvailabilityResponse struct {
-	Enabled bool `json:"enabled"`
+// StorageResponse is the body of GET /api/v1/storage.
+type StorageResponse struct {
+	FreeBytes  int64             `json:"freeBytes" description:"0 when it cannot be read."`
+	TotalBytes int64             `json:"totalBytes"`
+	Measuring  bool              `json:"measuring" description:"Session folders are still being measured: read again shortly."`
+	Items      []StorageItem     `json:"items"`
+	Errors     map[string]string `json:"errors" description:"Why the items of a kind could not be read, by kind."`
+}
+
+// StorageDeleteRequest names the item to delete.
+type StorageDeleteRequest struct {
+	Kind string `json:"kind" enum:"simulator,emulator,session"`
+	ID   string `json:"id"`
 }
 
 // SessionDeviceResponse carries a session's lease, null when it has none.
@@ -6328,6 +6380,23 @@ type SessionDeviceResponse struct {
 	// Leases is every device the session holds, at most one per platform,
 	// oldest first. Set by GET; actions answer with the lease they acted on.
 	Leases []DeviceLease `json:"leases,omitempty" description:"Every device the session holds (at most one per platform), oldest first. Set when reading the session's device."`
+	// Build and DevServer are what an install or launch did with them.
+	Build     *DeviceBuild     `json:"build,omitempty" description:"The build an install used. Set when installing."`
+	DevServer *DeviceDevServer `json:"devServer,omitempty" description:"The dev server a launch pointed the app at. Set when launching with devServerPort."`
+}
+
+// DeviceBuild is what an install did with a build saved for other sessions.
+type DeviceBuild struct {
+	Reused    bool       `json:"reused" description:"The app was one saved from an earlier install."`
+	SavedAt   *time.Time `json:"savedAt,omitempty" description:"When the reused app was saved."`
+	Shared    bool       `json:"shared" description:"The app was saved for the project's other sessions."`
+	NotShared string     `json:"notShared,omitempty" description:"Why an app that could have been saved was not."`
+}
+
+// DeviceDevServer is the dev server an app was pointed at.
+type DeviceDevServer struct {
+	Port      int  `json:"port"`
+	Answering bool `json:"answering" description:"Something listens on the port."`
 }
 
 // DevicePlatformQuery names which of a session's devices a read means. Omitted,
@@ -6347,16 +6416,23 @@ type OpenSessionDeviceRequest struct {
 	Model    string `json:"model,omitempty" description:"Like own, for one of this model, such as iPhone 17 Pro or Pixel 9."`
 }
 
-// InstallSessionDeviceRequest installs a built app on the session's device.
+// InstallSessionDeviceRequest installs a built app on the session's device, or
+// with no path one the project saved from an earlier install.
 type InstallSessionDeviceRequest struct {
 	Platform string `json:"platform,omitempty" enum:"ios,android" description:"Which of the session's devices; required when it holds one of each."`
-	Path     string `json:"path" minLength:"1" description:"Absolute path to a .app bundle (iOS) or .apk (Android)."`
+	Path     string `json:"path,omitempty" description:"Absolute path to a .app bundle (iOS) or .apk (Android). Without it, the build saved for this fingerprint is installed."`
+	// Fingerprint and Toolchain say which saved build fits.
+	Fingerprint string `json:"fingerprint,omitempty" description:"Expo fingerprint of the app's native code for the device's platform. Required without a path."`
+	Toolchain   string `json:"toolchain,omitempty" description:"Xcode build version that makes the session's iOS apps, such as 27C47."`
+	Private     bool   `json:"private,omitempty" description:"Do not save this build for the project's other sessions."`
 }
 
 // LaunchSessionDeviceRequest starts an installed app.
 type LaunchSessionDeviceRequest struct {
 	Platform string `json:"platform,omitempty" enum:"ios,android" description:"Which of the session's devices; required when it holds one of each."`
 	AppID    string `json:"appId" minLength:"1" description:"Bundle identifier (iOS) or package name (Android)."`
+	// DevServerPort is on this machine; the address is cleared when the device is released.
+	DevServerPort int `json:"devServerPort,omitempty" minimum:"1" maximum:"65535" description:"Port of the app's dev server on this machine, for a debug app."`
 }
 
 // SetSessionDeviceQualityRequest sets how much the session's device stream costs the link.

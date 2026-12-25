@@ -131,6 +131,22 @@ var (
 	ErrChatPromptStalled = errors.New("chat provider stopped responding")
 )
 
+// ErrOnlyOpenCode2 means OpenCode 1 was asked for and only OpenCode 2 is installed.
+var ErrOnlyOpenCode2 = errors.New("only OpenCode 2 is installed")
+
+// OpenCodeHistoryError means an OpenCode 1 session still runs on OpenCode 1.
+// Its text is shown to people.
+type OpenCodeHistoryError string
+
+func (e OpenCodeHistoryError) Error() string { return string(e) }
+
+const (
+	// ErrOpenCodeHistoryNotMoved can be retried.
+	ErrOpenCodeHistoryNotMoved OpenCodeHistoryError = "Orchestrator could not bring this OpenCode 1 chat over to OpenCode 2. The chat was not changed. Try again, or install OpenCode 1 to open it there"
+	// ErrOpenCodeHistoryGone means the OpenCode 1 store no longer holds the session.
+	ErrOpenCodeHistoryGone OpenCodeHistoryError = "This chat's OpenCode 1 history is no longer on this computer, so OpenCode 2 cannot open it. The chat was not changed"
+)
+
 // ErrChatLaunchChanged accompanies ErrChatHostNotRunning when AO stopped the
 // provider itself because the launch it needs changed (an Orchestrator V2
 // orchestrator's fixed permissions): the session should start again rather than
@@ -607,6 +623,8 @@ type PromptSender struct {
 	SessionID       domain.SessionID
 	AutomationRunID domain.AutomationRunID
 	AutomationName  string
+	// UserTask keeps a brief SessionID wrote delivered and queued as the user's task.
+	UserTask bool
 }
 
 // MessageDeliveryOptions describes facts about the message independent of the

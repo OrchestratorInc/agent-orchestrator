@@ -536,6 +536,7 @@ export const ChatComposer = memo(function ChatComposer({
 	cloudAttachments,
 	nativeImages,
 	onSteer,
+	steerTakesExcerpts = false,
 	showSteerButton,
 	onInterrupt,
 	stopping,
@@ -727,7 +728,9 @@ export const ChatComposer = memo(function ChatComposer({
 	 * Deliver this text into the turn already running. Absent means the harness
 	 * cannot steer and the choice is never offered.
 	 */
-	onSteer?: (text: string, attachments?: FileAttachmentPayload[], clientMessageId?: string, recoverOnly?: boolean, mentions?: ComposerMention[]) => Promise<ChatSteerOutcome | void>;
+	onSteer?: (text: string, attachments?: FileAttachmentPayload[], clientMessageId?: string, recoverOnly?: boolean, mentions?: ComposerMention[], excerpts?: ChatDraftExcerptReference[]) => Promise<ChatSteerOutcome | void>;
+	/** onSteer delivers chat excerpts (a reply or quote), so a draft holding them steers instead of queueing. */
+	steerTakesExcerpts?: boolean;
 	/** Expose steering as a separate action while a Cloud turn is running. */
 	showSteerButton?: boolean;
 	/** Stop the turn already running when there is no draft to send. */
@@ -1143,6 +1146,7 @@ export const ChatComposer = memo(function ChatComposer({
 		? readChatSessionDraft(draftScope).composer.excerpts ?? []
 		: [];
  const fileReferences = draftScope ? readChatSessionDraft(draftScope).composer.fileReferences ?? [] : [];
+	const steerableReferences = fileReferences.length === 0 && (chatReferences.length === 0 || steerTakesExcerpts);
  const contextReferences = chatDraftAnnotations({ revision: 0, text: "", attachments: [], excerpts: chatReferences, fileReferences }).map(annotation => annotation.kind === "chat"
   ? annotation.reference
   : { kind: "file" as const, id: annotation.reference.id, text: annotation.reference.path, order: annotation.reference.order, fileReference: annotation.reference });
@@ -1895,10 +1899,10 @@ export const ChatComposer = memo(function ChatComposer({
 	// turn; the send button only shows it while the modifier is held. When Enter
 	// inserts newlines, Cmd/Ctrl+Enter is the send key, so the modifier delivers
 	// through the ordinary send/queue path instead of steering.
-	// Steering has no excerpt payload, so attached excerpts would be cleared with
-	// the accepted draft without reaching the agent. Queue those drafts instead.
+	// A steer carries chat excerpts only where onSteer delivers them, and file
+	// annotations never; a draft with what it cannot carry queues instead.
 	const canSteerDraft =
-		Boolean(canSteer && onSteer) && !resetContext && !savingQueuedEdit && contextReferences.length === 0 && !draftMentionsBot;
+		Boolean(canSteer && onSteer) && !resetContext && !savingQueuedEdit && steerableReferences && !draftMentionsBot;
 	const sendsDirectly = useContext(SendsDirectly);
 	const defaultSteers = (sendsDirectly || chatFollowUpMode === "steer") && canSteerDraft;
 	// A chat that sends directly has no other way to send: the modifier does not turn a steer into a queue.
@@ -3341,7 +3345,7 @@ export const ChatComposer = memo(function ChatComposer({
 			const all = [...native, ...heldPayloads];
 			return all.length > 0 ? all : undefined;
 		};
-		const shouldSteer = Boolean(forceSteer && !sendResetContext && !savingQueuedEdit && contextReferences.length === 0 && !handledCommand &&
+		const shouldSteer = Boolean(forceSteer && !sendResetContext && !savingQueuedEdit && steerableReferences && !handledCommand &&
 			!sendMentions?.some((mention) => mention.kind === "bot"));
 		// The bytes are still here: leave them for the sent message's tiles, which would
 		// otherwise draw empty until they read each file back from the daemon.
@@ -3580,7 +3584,9 @@ export const ChatComposer = memo(function ChatComposer({
 				const steerAttachments = prepared.recovered || nativePayloads.length === 0 ? undefined : nativePayloads;
 				// The chips go as tokens, each person or team once.
 				const sentMentions = delivery.mentions?.length ? uniqueMentions(delivery.mentions) : undefined;
-				const outcome = sentMentions
+				const outcome = delivery.excerpts?.length
+					? await onSteer(delivery.requestText, steerAttachments, delivery.clientMessageId, prepared.recovered, sentMentions, delivery.excerpts)
+					: sentMentions
 					? await onSteer(delivery.requestText, steerAttachments, delivery.clientMessageId, prepared.recovered, sentMentions)
 					: await onSteer(delivery.requestText, steerAttachments, delivery.clientMessageId, prepared.recovered);
 				if (outcome?.status === "accepted" && outcome.pending) {
