@@ -75,6 +75,7 @@ import { useUiStore } from "../stores/ui-store";
 import {
 	buildRankedAgentOptions,
 	DEFAULT_AGENT_PRIORITY_RANK,
+	defaultReadyAgent,
 	isReadyAgent,
 } from "../lib/agent-select-options";
 import {
@@ -1389,7 +1390,7 @@ function AutomationFormDialog({
 	// Prefer an explicit choice, then the project's resolved worker, then the
 	// first ready harness so Model isn't stuck on "Select agent" before a
 	// project is picked.
-	const selectedHarness = harness || projectDefaultWorker || agentChoices[0]?.id || "";
+	const selectedHarness = harness || projectDefaultWorker || defaultReadyAgent(harnesses);
 	const queryClient = useQueryClient();
 	// Another agent, alone or with one of its models, is taken at once, as on the new chat page.
 	const switchAgent = (next: PendingAgentSwitch | undefined) => {
