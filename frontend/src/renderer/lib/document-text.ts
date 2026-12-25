@@ -26,11 +26,33 @@ class TextSink {
 	private length = 0;
 	private newlines = 2;
 	more = false;
-	constructor(readonly limit: number) {}
+	private inline = false;
+	private started = false;
+	private gap = false;
+	constructor(private readonly limit: number) {}
 	add(text: string) {
 		if (!text || this.more) return;
-		this.push(text);
+		if (this.inline) {
+			const words = text.replace(/\s+/g, " ");
+			const body = words.trim();
+			if (words.startsWith(" ")) this.gap = true;
+			if (!body) return;
+			this.push(this.gap && this.started ? ` ${body}` : body);
+			this.started = true;
+			this.gap = words.endsWith(" ");
+		} else {
+			this.push(text);
+		}
 		this.newlines = 0;
+	}
+	/** Keeps what `write` adds on one line, with single spaces between words. */
+	oneLine(write: () => void) {
+		const nested = this.inline;
+		if (!nested) this.started = false;
+		this.inline = true;
+		write();
+		this.inline = nested;
+		this.gap = false;
 	}
 	private push(text: string) {
 		const room = this.limit - this.length;
@@ -41,6 +63,7 @@ class TextSink {
 	}
 	/** Ends the line, leaving at most `blank` empty lines after it. */
 	line(blank = 0) {
+		if (this.inline) return this.hardLine();
 		while (this.newlines <= blank && !this.more) {
 			this.hardLine();
 		}
@@ -48,6 +71,10 @@ class TextSink {
 	/** Ends the line even when it is empty. */
 	hardLine() {
 		if (this.more) return;
+		if (this.inline) {
+			this.gap = true;
+			return;
+		}
 		this.push("\n");
 		this.newlines += 1;
 	}
@@ -106,12 +133,16 @@ function writeOdt(node: Node, sink: TextSink) {
 				break;
 			case "note":
 				sink.add(" [");
-				sink.add(childrenNamed(child, "note-body").map((body) => odtLine(body, sink)).join(" "));
+				for (const body of childrenNamed(child, "note-body")) sink.oneLine(() => writeOdt(body, sink));
 				sink.add("]");
 				break;
 			case "table-row":
 				sink.line();
-				sink.add(childrenNamed(child, "table-cell").map((cell) => odtLine(cell, sink)).join("\t"));
+				for (const [index, cell] of childrenNamed(child, "table-cell").entries()) {
+					if (sink.more) return;
+					if (index > 0) sink.add("\t");
+					sink.oneLine(() => writeOdt(cell, sink));
+				}
 				sink.hardLine();
 				break;
 			case "p":
@@ -123,12 +154,6 @@ function writeOdt(node: Node, sink: TextSink) {
 				writeOdt(child, sink);
 		}
 	}
-}
-
-function odtLine(node: Node, sink: TextSink): string {
-	const inner = new TextSink(sink.limit);
-	writeOdt(node, inner);
-	return inner.result().text.replace(/\s+/g, " ").trim();
 }
 
 const childrenNamed = (element: Element, name: string) => Array.from(element.children).filter((child) => child.localName === name);

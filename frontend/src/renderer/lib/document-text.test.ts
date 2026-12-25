@@ -58,6 +58,14 @@ describe("ODT", () => {
 		expect(await readDocumentText(await odt(`<text:p>${"x".repeat(50)}</text:p>`), "odt", 10)).toEqual({ text: "x".repeat(10), more: true });
 	});
 
+	it("reads notes and nested tables on one line, and says when a table is cut", async () => {
+		const row = (...cells: string[]) => `<table:table><table:table-row>${cells.map((cell) => `<table:table-cell>${cell}</table:table-cell>`).join("")}</table:table-row></table:table>`;
+		const note = "<text:note><text:note-citation>1</text:note-citation><text:note-body><text:p>see</text:p><text:p>here</text:p></text:note-body></text:note>";
+		const file = await odt(`<text:p>a${note}b</text:p>${row(`<text:p>c${note}</text:p>`, row("<text:p>d</text:p>", "<text:p>e</text:p>"), `<text:p>f<text:s text:c="200"/>tail</text:p>`)}`);
+		expect(await readDocumentText(file, "odt", LIMIT)).toEqual({ text: "a [see here]b\nc [see here]\td e\tf tail", more: false });
+		expect(await readDocumentText(file, "odt", 36)).toEqual({ text: "a [see here]b\nc [see here]\td e\tf tai", more: true });
+	});
+
 	it("refuses password-protected, entity-declaring and damaged files", async () => {
 		await expect(readDocumentText(await odt("", "<manifest><m:encryption-data/></manifest>"), "odt", LIMIT)).rejects.toThrow(DocumentUnreadableError);
 		await expect(readDocumentText(await zip({ "content.xml": '<!DOCTYPE a [<!ENTITY b "c">]><a>&b;</a>' }), "odt", LIMIT)).rejects.toThrow(DocumentUnreadableError);
