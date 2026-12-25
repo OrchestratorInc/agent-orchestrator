@@ -1785,20 +1785,21 @@ function OrchestratorPlaceGroup({ place, host, detailed, children }: {
 	const retry = useHostRetry(host);
 	const label = place.kind === "local" ? t("remote.thisComputer") : place.kind === "cloud" ? t("shell.cloudProjectBadge") : (place.label ?? "");
 	const remote = place.kind === "host";
-	const reconnecting = remote && (retry.retrying || hostReconnecting(host, listSettled));
-	const offline = remote && !reconnecting && host?.status !== "connected";
+	const away = remote && host?.status !== "connected";
+	const attempting = away && (retry.retrying || host?.status === "connecting" || (!host && !listSettled));
+	const reconnecting = away && (retry.retrying || hostReconnecting(host, listSettled));
 	return (
 		<div aria-label={label} className="flex flex-col" data-orchestrator-place={place.kind} role="group">
 			<div className="flex h-7 shrink-0 items-center gap-1.5 pl-2.5 pr-1 pt-1 text-caption text-passive" data-orchestrator-place-label="">
 				<span className="min-w-0 flex-1 truncate">{label}</span>
-				{reconnecting ? <span className="shrink-0 text-muted-foreground" role="status">{t("remote.reconnectingUnnamed")}</span> : null}
-				{offline ? (
+				{attempting ? <span className="shrink-0 text-muted-foreground" role="status">{t("remote.reconnectingUnnamed")}</span> : null}
+				{away && !attempting ? (
 					<>
 						<Tooltip>
 							<TooltipTrigger asChild>
-								<span className="inline-flex shrink-0 items-center gap-1 text-warning" role="status" tabIndex={0}>
-									<WifiOff aria-hidden="true" className="size-icon-xs" />
-									{t("remote.offline")}
+								<span className={cn("inline-flex shrink-0 items-center gap-1", reconnecting ? "text-muted-foreground" : "text-warning")} role="status" tabIndex={0}>
+									{reconnecting ? null : <WifiOff aria-hidden="true" className="size-icon-xs" />}
+									{reconnecting ? t("remote.reconnectingUnnamed") : t("remote.offline")}
 								</span>
 							</TooltipTrigger>
 							<TooltipContent className="max-w-72">{offlineReason(host, t)}</TooltipContent>
@@ -1822,7 +1823,7 @@ function OrchestratorPlaceGroup({ place, host, detailed, children }: {
 					</>
 				) : null}
 			</div>
-			<div className={cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5", offline && "opacity-75")}>{children}</div>
+			<div className={cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5", away && !attempting && "opacity-75")}>{children}</div>
 		</div>
 	);
 }
