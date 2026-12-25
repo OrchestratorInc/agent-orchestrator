@@ -16,7 +16,7 @@ import { defaultReviewerHarness } from "../lib/reviewer-harnesses";
 import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, credentialModelScope } from "../lib/cloud-agents";
 import { agentLabel } from "../lib/agent-options";
 import { coderWorkspaceNamePrefixFor, isValidCoderWorkspaceNamePrefix } from "../lib/coder-workspace-name";
-import { CODER_PROVIDER, ORCHESTRATOR_OBJECTIVES_FEATURE, ORCHESTRATOR_ON_CODER_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
+import { CODER_PROVIDER, ORCHESTRATOR_OBJECTIVES_FEATURE, ORCHESTRATOR_ON_CODER_FEATURE, PULL_REQUEST_APPROVAL_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
 import { isCloudWorkspaceProject, isStandaloneCloudProject, projectAdditionalRepos, projectConfigText, projectRepositoryUrls, repoDirName } from "../lib/cloud-project-repos";
 import { CloudCpError, type CloudCpOrchestratorSandboxProvider, type CloudCpProject, type CloudCpProjectCoderConfig, type CloudCpProjectSettingsRequest } from "../lib/cloud-cp";
 import { cloudProjectSettingsDraft, cloudProjectSettingsPatch, type CloudProjectRoleDraft, type CloudProjectSettingsDraft } from "../lib/cloud-project-settings";
@@ -77,6 +77,9 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 	// The project's organization, which settings can open without it being the active one.
 	const offering = useCloudOffering(true, project.orgId);
 	const usesCoder = offering.hasCoder && projectSandboxProvider(project.config, offering) === CODER_PROVIDER;
+	const offersApprovals = offering.features.includes(PULL_REQUEST_APPROVAL_FEATURE);
+	// A role not known yet leaves the decision to the server.
+	const mayAllowApprovals = offering.org?.id !== project.orgId || offering.org.role === undefined || offering.canManageBilling;
 	const standalone = isStandaloneCloudProject(project);
 	const additionalRepos = projectAdditionalRepos(project.config);
 	// A workspace lists its repositories as equals, the way a local workspace lists its own.
@@ -133,7 +136,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 	const hasRepository = !standalone || (asOrchestrator && additionalRepos.length > 0);
 	return <ProjectSettingsEditor initialValues={editorDraft(cloudProjectSettingsDraft(project))} section={section}
 		// A standalone project has no repository, so no branches or pull requests to configure.
-		capabilities={{ workflow: hasRepository, sessionPrefix: true, intake: intakeVisible, reviewer: true, requiredAgents: true, workersRequestReview: hasRepository, coAuthorCommits: hasRepository, orchestrator: asOrchestrator, nameLimit: 120, requiredBranch: true, runtimeDefaults: true, orchestratorBypasses: project.orchestratorMode === "v2" }}
+		capabilities={{ workflow: hasRepository, sessionPrefix: true, intake: intakeVisible, reviewer: true, requiredAgents: true, workersRequestReview: hasRepository, allowPullRequestApproval: hasRepository && offersApprovals && (mayAllowApprovals || "locked"), coAuthorCommits: hasRepository, orchestrator: asOrchestrator, nameLimit: 120, requiredBranch: true, runtimeDefaults: true, orchestratorBypasses: project.orchestratorMode === "v2" }}
 		repository={standalone ? undefined : project.repositoryUrl}
 		details={[
 			{ label: t("settings.project.id"), value: project.id },
@@ -523,7 +526,7 @@ function CloudAgentPicker({ role, draft, value, disabled, onChange }: ProjectAge
 function toEditorDraft(values: CloudProjectSettingsDraft): ProjectSettingsDraft {
 	return {
 		displayName: values.displayName, defaultBranch: values.defaultBranch, autoReview: values.autoReview,
-		sessionPrefix: values.sessionPrefix, workersRequestReview: values.workersRequestReview, coAuthorCommits: values.coAuthorCommits, digestEnabled: values.digestEnabled,
+		sessionPrefix: values.sessionPrefix, workersRequestReview: values.workersRequestReview, allowPullRequestApproval: values.allowPullRequestApproval, coAuthorCommits: values.coAuthorCommits, digestEnabled: values.digestEnabled,
 		intakeEnabled: values.intake.enabled, intakeRepo: values.intake.repo, intakeAssignee: values.intake.assignee, intakeLabel: values.intake.label,
 		workerAgent: values.worker.agent, orchestratorAgent: values.orchestrator.agent, reviewerHarness: values.reviewer.agent,
 		workerModel: values.worker.agentConfig.model, orchestratorModel: values.orchestrator.agentConfig.model, reviewerModel: values.reviewer.agentConfig.model,
@@ -550,6 +553,7 @@ function toCloudDraft(values: ProjectSettingsDraft): CloudProjectSettingsDraft {
 	return {
 		displayName: values.displayName, defaultBranch: values.defaultBranch, sessionPrefix: values.sessionPrefix, autoReview: values.autoReview,
 		workersRequestReview: values.workersRequestReview ?? false,
+		allowPullRequestApproval: values.allowPullRequestApproval ?? false,
 		coAuthorCommits: values.coAuthorCommits ?? true,
 		digestEnabled: values.digestEnabled ?? false,
 		intake: { enabled: values.intakeEnabled, repo: values.intakeRepo, assignee: values.intakeAssignee, label: values.intakeLabel ?? "" },

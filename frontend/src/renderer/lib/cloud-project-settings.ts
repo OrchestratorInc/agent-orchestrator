@@ -15,6 +15,8 @@ export type CloudProjectSettingsDraft = {
 	reviewer: CloudProjectRoleDraft;
 	autoReview: boolean;
 	workersRequestReview: boolean;
+	/** Agents may approve pull requests; off unless an admin turns it on. */
+	allowPullRequestApproval: boolean;
 	/** Agent commits name the AO GitHub App as a co-author; on unless turned off. */
 	coAuthorCommits: boolean;
 	/** Orchestrator V2: the chat shows a "While you were away" summary. */
@@ -55,6 +57,7 @@ export function cloudProjectSettingsDraft(project: CloudCpProject): CloudProject
 		// Like local projects, automatic review is off until the project enables it.
 		autoReview: config.autoReview ?? false,
 		workersRequestReview: config.workersRequestReview ?? false,
+		allowPullRequestApproval: config.allowPullRequestApproval ?? false,
 		coAuthorCommits: config.coAuthorCommits ?? true,
 		digestEnabled: config.digest?.enabled ?? false,
 		intake: { enabled: intake.enabled ?? false, repo: intake.repo ?? "", assignee: intake.assignee ?? "", label: intake.label ?? "" },
@@ -78,6 +81,7 @@ export function cloudProjectSettingsPatch(before: CloudProjectSettingsDraft, aft
 	}
 	if (before.autoReview !== after.autoReview) config.autoReview = after.autoReview;
 	if (before.workersRequestReview !== after.workersRequestReview) config.workersRequestReview = after.workersRequestReview;
+	if (before.allowPullRequestApproval !== after.allowPullRequestApproval) config.allowPullRequestApproval = after.allowPullRequestApproval;
 	if (before.coAuthorCommits !== after.coAuthorCommits) config.coAuthorCommits = after.coAuthorCommits;
 	if (before.digestEnabled !== after.digestEnabled) config.digest = { enabled: after.digestEnabled };
 	const intake: NonNullable<typeof config.trackerIntake> = {};

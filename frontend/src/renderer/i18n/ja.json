@@ -4448,6 +4448,8 @@
 	"inspector.workersNeedYou_one": "{{count}} 件が対応待ち",
 	"inspector.workersNeedYou_other": "{{count}} 件が対応待ち",
 	"settings.project.autoReviewToggle": "Auto review PRs",
+	"settings.project.pullRequestApproval": "エージェントによるプルリクエストの承認を許可",
+	"settings.project.pullRequestApprovalDescription": "オフの場合、エージェントはコメントと変更のリクエストはできますが、承認やレビューの却下はできません。変更できるのは組織のオーナーまたは管理者だけです。",
 	"settings.project.workersRequestReviewDescription": "When enabled, new workers start an Orchestrator review of their own PR once it is ready, and again after each fix. When disabled, workers ask before starting one.",
 	"settings.project.workersRequestReviewToggle": "Workers request a built-in review",
 	"settings.project.browser": "ブラウザー",

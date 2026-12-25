@@ -2948,6 +2948,8 @@
 	"settings.orchestrator.stateUnavailable": "Çalışan orkestratör okunamadı. Aracısını veya modelini değiştirmeden önce Orkestratör ayarlarını yenileyin.",
 	"settings.project.orchestratorSettingsUnavailable": "Düzenleyici ayarları okunamadı",
 	"settings.project.autoReviewToggle": "PR'leri otomatik incele",
+	"settings.project.pullRequestApproval": "Aracıların pull request onaylamasına izin ver",
+	"settings.project.pullRequestApprovalDescription": "Kapalıyken aracılar yorum yapabilir ve değişiklik isteyebilir, ancak onay veremez veya bir incelemeyi geçersiz kılamaz. Bunu yalnızca kuruluş sahibi veya yöneticisi değiştirebilir.",
 	"settings.project.workersRequestReviewDescription": "Açıldığında, yeni çalışanlar kendi PR'ları hazır olduğunda ve her düzeltmeden sonra bir Orchestrator incelemesi başlatır. Kapatıldığında, incelemeyi başlatmadan önce sorarlar.",
 	"settings.project.workersRequestReviewToggle": "Çalışanlar yerleşik inceleme istesin",
 	"settings.project.browser": "Tarayıcı",

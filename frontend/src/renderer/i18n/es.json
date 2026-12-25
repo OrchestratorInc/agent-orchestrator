@@ -4575,6 +4575,8 @@
 	"inspector.workersNeedYou_many": "{{count}} te necesitan",
 	"inspector.workersNeedYou_other": "{{count}} te necesitan",
 	"settings.project.autoReviewToggle": "Auto review PRs",
+	"settings.project.pullRequestApproval": "Permitir que los agentes aprueben pull requests",
+	"settings.project.pullRequestApprovalDescription": "Si está desactivado, los agentes pueden comentar y solicitar cambios, pero no aprobar ni descartar una revisión. Solo un propietario o administrador de la organización puede cambiarlo.",
 	"settings.project.workersRequestReviewDescription": "When enabled, new workers start an Orchestrator review of their own PR once it is ready, and again after each fix. When disabled, workers ask before starting one.",
 	"settings.project.workersRequestReviewToggle": "Workers request a built-in review",
 	"settings.project.browser": "Navegador",

@@ -337,6 +337,11 @@ export function ProjectBrowserStartSelect({ temporary, onChange }: { temporary: 
 	);
 }
 
+export function ProjectPullRequestApprovalToggle({ checked, disabled, onCheckedChange }: { checked: boolean; disabled?: boolean; onCheckedChange: (checked: boolean) => void }) {
+	const { t } = useTranslation();
+	return <ProjectToggleRow id="project-pull-request-approval" label={t("settings.project.pullRequestApproval")} description={t("settings.project.pullRequestApprovalDescription")} checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />;
+}
+
 export function ProjectCoAuthorCommitsToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
 	const { t } = useTranslation();
 	return <ProjectToggleRow id="project-co-author-commits" label={t("settings.project.coAuthorCommitsToggle")} description={t("settings.project.coAuthorCommitsDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
@@ -351,12 +356,13 @@ export function ProjectAttributionToggles({ commitTrailer, prFooter, onChange }:
 	</>;
 }
 
-function ProjectToggleRow({ id, label, description, checked, onCheckedChange }: { id: string; label: string; description: string; checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+function ProjectToggleRow({ id, label, description, checked, disabled, onCheckedChange }: { id: string; label: string; description: string; checked: boolean; disabled?: boolean; onCheckedChange: (checked: boolean) => void }) {
 	return (
 		<SettingsRow label={label} description={description}>
 			<Switch
 				aria-label={label}
 				checked={checked}
+				disabled={disabled}
 				id={id}
 				onCheckedChange={onCheckedChange}
 			/>

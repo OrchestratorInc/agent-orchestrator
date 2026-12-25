@@ -2987,6 +2987,8 @@
 	"settings.orchestrator.stateUnavailable": "Не удалось прочитать данные работающего оркестратора. Обновите настройки оркестратора перед изменением его агента или модели.",
 	"settings.project.orchestratorSettingsUnavailable": "Не удалось прочитать настройки оркестратора",
 	"settings.project.autoReviewToggle": "Автоматически проверять PR",
+	"settings.project.pullRequestApproval": "Разрешить агентам одобрять pull request",
+	"settings.project.pullRequestApprovalDescription": "Если выключено, агенты могут комментировать и запрашивать изменения, но не одобрять pull request и не отклонять ревью. Изменить это может только владелец или администратор организации.",
 	"settings.project.workersRequestReviewDescription": "Если включено, новые воркеры запускают ревью своего PR в Orchestrator, когда он готов, и после каждого исправления. Если выключено, воркеры запрашивают разрешение перед запуском ревью.",
 	"settings.project.workersRequestReviewToggle": "Воркеры запрашивают встроенное ревью",
 	"settings.project.browser": "Браузер",

@@ -548,6 +548,37 @@ describe("Cloud project settings", () => {
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { workersRequestReview: true } }));
 	});
 
+	describe("letting agents approve pull requests", () => {
+		const label = "Allow agents to approve pull requests";
+		const serve = (role: string, features: string[]) => mocks.me.mockResolvedValue({ organizations: [{ id: "org", name: "Org", role }], offering: { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features } });
+
+		it("is not shown while the control plane does not offer it", async () => {
+			serve("owner", []);
+			mount("general");
+			await screen.findByRole("switch", { name: "Add Orchestrator as a commit co-author" });
+			await waitFor(() => expect(mocks.me).toHaveBeenCalled());
+			expect(screen.queryByRole("switch", { name: label })).not.toBeInTheDocument();
+		});
+
+		it("is off until an owner or admin turns it on, and can be turned off again", async () => {
+			serve("admin", ["project.pullRequestApproval"]);
+			mount("general");
+			const toggle = await screen.findByRole("switch", { name: label });
+			expect(toggle).not.toBeChecked();
+			await userEvent.click(toggle);
+			await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { allowPullRequestApproval: true } }));
+			await userEvent.click(toggle);
+			await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { allowPullRequestApproval: false } }));
+		});
+
+		it("is locked for a member", async () => {
+			serve("member", ["project.pullRequestApproval"]);
+			mount("general");
+			await waitFor(() => expect(screen.getByRole("switch", { name: label })).toBeDisabled());
+			expect(screen.getByRole("switch", { name: "Add Orchestrator as a commit co-author" })).toBeEnabled();
+		});
+	});
+
 	it("puts issue intake back when the control plane does not support the label yet", async () => {
 		project.config = { ...project.config, trackerIntake: { enabled: true, assignee: "octo" } };
 		mocks.patch.mockRejectedValueOnce(new CloudCpError("unsupported or null trackerIntake.label", { status: 422, code: "validation_error" }));
