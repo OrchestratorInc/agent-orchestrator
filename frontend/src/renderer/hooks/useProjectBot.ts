@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
@@ -148,6 +148,17 @@ function ensureChatRetryDelay(attempt: number, error: unknown): number {
  * that names no orchestrator agent starts one on the agent cloud
  * orchestrators prefer.
  */
+const ensureChatQueryKey = (target: OrchestratorTarget, projectId: string) => ["ensure-chat", orchestratorTargetKey(target), projectId];
+
+/** Forgets the answers of places the orchestrator left, which name the one that ended there: coming back would show it first. */
+export function useForgetEnsuredChats(left: readonly { projectId: string; target: OrchestratorTarget }[]) {
+	const queryClient = useQueryClient();
+	const keys = JSON.stringify(left.map(({ target, projectId }) => ensureChatQueryKey(target, projectId)));
+	useEffect(() => {
+		for (const queryKey of JSON.parse(keys) as string[][]) queryClient.removeQueries({ queryKey, exact: true });
+	}, [keys, queryClient]);
+}
+
 export function useEnsureChatOrchestrator(projectId: string, target: OrchestratorTarget = {}, enabled = true, switchToV2 = false) {
 	const queryClient = useQueryClient();
 	const { client } = useCloudCp(Boolean(target.cloudOrgId));
@@ -155,7 +166,7 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 	// Once per opening: this query asks again every few seconds while it waits.
 	const switched = useRef("");
 	return useQuery({
-		queryKey: ["ensure-chat", orchestratorTargetKey(target), projectId],
+		queryKey: ensureChatQueryKey(target, projectId),
 		queryFn: async (): Promise<EnsureChatResult> => {
 			if (target.cloudOrgId) {
 				// Its creator opening it in V2 is the switch for everyone in it, made

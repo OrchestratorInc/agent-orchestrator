@@ -2,7 +2,6 @@ package session
 
 import (
 	"bytes"
-	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -629,13 +628,11 @@ func (s *Service) importOrchestrator(ctx context.Context, in MoveImportInput) (M
 	if saved := project.Config.Orchestrator.Harness; saved != "" && saved != m.Harness {
 		s.saveOrchestratorAgent(ctx, project, m.Harness)
 	}
-	prompt := nativetransfer.FillCloudHomeText(in.HandoffNote)
-	if prompt == "" {
-		prompt = "This orchestrator moved here from " + cmp.Or(m.SourceLabel, "AO Cloud") + ". Reply with one line saying you are ready, then wait for the user."
-	}
+	// No prompt: without a conversation it starts like a new one, since the
+	// handoff note as its first message would read as the user's.
 	return s.startMoved(ctx, in, ports.SpawnConfig{
 		ProjectID: in.ProjectID, ClientRequestID: in.MoveID, ClientRequestHash: hash,
-		Kind: domain.KindOrchestrator, Harness: m.Harness, Prompt: prompt, MovedHere: true,
+		Kind: domain.KindOrchestrator, Harness: m.Harness, MovedHere: true,
 		AgentConfig:    domain.AgentConfig{Model: m.Model, Effort: m.Effort, Permissions: m.Permissions},
 		EffortOverride: m.Effort != "",
 		RequestedMode:  m.Mode,

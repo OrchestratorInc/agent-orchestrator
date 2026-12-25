@@ -61,11 +61,11 @@ describe("useOrchestratorHome", () => {
 		state.projects = [ended, unread];
 		state.sessionsLoading = true;
 		const { result, rerender } = open();
-		expect(result.current).toMatchObject({ home: unread, settling: true, key: "here" });
+		expect(result.current).toMatchObject({ home: unread, settling: true, key: "here", left: undefined });
 		state.projects = [ended, there];
 		state.sessionsLoading = false;
 		rerender();
-		expect(result.current).toMatchObject({ home: there, settling: false, key: "here" });
+		expect(result.current).toMatchObject({ home: there, settling: false, key: "here", left: [ended] });
 	});
 
 	it("doesn't make an orchestrator with one place wait for Cloud", () => {

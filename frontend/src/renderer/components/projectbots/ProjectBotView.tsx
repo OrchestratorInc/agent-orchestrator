@@ -5,7 +5,7 @@ import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { useOrchestratorHome } from "../../hooks/useOrchestratorPlaces";
 import { useRunsOn } from "../../hooks/useRunsOn";
-import { type OrchestratorTarget, orchestratorTargetKey, useEnsureChatOrchestrator, useProjectRepos, useSetOrchestratorIdentity, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
+import { type OrchestratorTarget, orchestratorTargetKey, useEnsureChatOrchestrator, useForgetEnsuredChats, useProjectRepos, useSetOrchestratorIdentity, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
 import { useProviderConnections } from "../../hooks/useProviderConnections";
 import { useRemoteHosts } from "../../hooks/useRemoteHosts";
 import { useCloudWorkspacesLoading, useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
@@ -91,13 +91,14 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	// A guest can't start the orchestrator, only join the one that is running.
 	const guest = Boolean(workspace?.shared);
 	// The orchestrator may run in another of its places: this page then goes there, and never starts a second one here.
-	const { home, sessions, settling } = useOrchestratorHome(workspace);
+	const { home, sessions, left, settling } = useOrchestratorHome(workspace);
 	// By id: each reader of the projects has its own copy of the Cloud ones.
 	const elsewhere = home && (home.id !== workspace?.id || home.hostId !== workspace.hostId) ? home : undefined;
 	useEffect(() => {
 		if (elsewhere) void navigate({ ...projectBotTarget(elsewhere), replace: true });
 	}, [elsewhere, navigate]);
 	const ensure = useEnsureChatOrchestrator(projectId, target, Boolean(bot) && !offline && !guest && !elsewhere && !settling, mode === "v2" && workspace?.cloudOrchestratorMode === "v1");
+	useForgetEnsuredChats(left?.map((place) => ({ projectId: place.id, target: orchestratorTargetOf(place, place.hostId) })) ?? []);
 	useMarkOrchestratorSetUp(offline || guest || elsewhere || settling ? undefined : bot, projectId, target);
 	const guestHomeId = guest ? newestActiveOrchestrator(workspace?.sessions.filter((session) => session.mode === "chat") ?? [])?.id ?? "" : "";
 	// Until ensure-chat answers, the orchestrator it would answer with: the newest live one, already in Chat.

@@ -278,7 +278,7 @@ func TestAnOrchestratorArrivesOnce(t *testing.T) {
 		}
 	}
 	cfg := fc.spawnedCfg
-	if fc.spawnCalls != 1 || cfg.Kind != domain.KindOrchestrator || cfg.Branch != "" || cfg.Harness != domain.HarnessCodex || cfg.Prompt != "NOTE" ||
+	if fc.spawnCalls != 1 || cfg.Kind != domain.KindOrchestrator || cfg.Branch != "" || cfg.Harness != domain.HarnessCodex || cfg.Prompt != "" ||
 		cfg.RequestedMode != domain.SessionModeChat || cfg.DisplayName != "Weber" || cfg.AgentConfig.Model != "m" {
 		t.Errorf("%d starts, the last with %+v", fc.spawnCalls, cfg)
 	}

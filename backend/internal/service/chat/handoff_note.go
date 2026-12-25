@@ -254,10 +254,16 @@ func (s *Service) ForkHandoffNote(ctx context.Context, source domain.SessionReco
 //
 // wipCommit is the commit the move made of the uncommitted work, or "" when
 // there was none; the note names it, so the agent does not take it for its own.
+//
+// An orchestrator nobody has talked to yet has no note: it would run there as
+// the user's first message.
 func (s *Service) MoveNote(ctx context.Context, record domain.SessionRecord, movedFrom, wipCommit string, artifactsCopied bool, maxBytes int) (string, error) {
 	input, err := s.handoffNoteInput(ctx, record, record.Harness, "", time.Time{})
 	if err != nil {
 		return "", err
+	}
+	if record.Kind == domain.KindOrchestrator && !input.Terminal && len(input.Turns) == 0 {
+		return "", nil
 	}
 	input.ChangedFiles = handoffChangedFiles(ctx, record.Metadata.WorkspacePath, record.Metadata.DiffBaseSHA)
 	if files, err := sessionartifacts.ListAll(ctx, input.ArtifactDir); err == nil {

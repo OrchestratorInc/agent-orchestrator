@@ -585,7 +585,8 @@ export async function moveSession(
 	// Cloud resumes a conversation only in the agent that wrote it.
 	const carried = state.current || !sameAgent ? undefined : await carryTranscript(deps, path, state.key ?? moveId, target.harness);
 	const transcriptImportId = carried?.importId;
-	warnings = carried?.warnings ?? [];
+	// An orchestrator nobody has talked to yet has no note, and no conversation to miss.
+	warnings = input.orchestrator && !transcriptImportId && !exported.data.handoffNote ? [] : carried?.warnings ?? [];
 	// The session keeps its interface: a session in Chat stays in Chat when
 	// Cloud runs its agent there, and otherwise continues in the terminal.
 	const inChat = m.mode === "chat";

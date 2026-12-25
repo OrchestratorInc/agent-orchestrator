@@ -69,16 +69,18 @@ describe("moving an orchestrator to Cloud", () => {
 
 	it("arrives quietly with its conversation, and starts from the note only without one", async () => {
 		const transcript = "GET /api/v1/sessions/{sessionId}/move/transcript";
-		const start = async (reply: Reply) => {
+		const start = async (reply: Reply, note = "note") => {
 			const cp = cloud();
-			await moveSession(input, { source: daemon({ ...replies, [transcript]: reply }, []) as unknown as MoveDeps["source"], cloud: cp, wait, uploadTranscript: async () => undefined });
-			return cp.createSession.mock.calls[0][1];
+			const moved = await moveSession(input, { source: daemon({ ...replies, [EXPORT]: ok({ ...exported, handoffNote: note }), [transcript]: reply }, []) as unknown as MoveDeps["source"], cloud: cp, wait, uploadTranscript: async () => undefined });
+			return { ...cp.createSession.mock.calls[0][1], warnings: moved.warnings };
 		};
 		const withIt = await start(ok({ agentSessionId: "aid-1", transcriptGzip: btoa("gz") }));
 		expect(withIt).toMatchObject({ transcriptImportId: "m-1" });
 		// Cloud would run it as something the person wrote.
 		expect(withIt).toMatchObject({ prompt: "" });
-		expect(await start(refuse("MOVE_NO_TRANSCRIPT", 404))).toMatchObject({ prompt: "note" });
+		expect(await start(refuse("MOVE_NO_TRANSCRIPT", 404))).toMatchObject({ prompt: "note", warnings: [{ kind: "transcript" }] });
+		// Nothing was said yet, so nothing is missing.
+		expect(await start(refuse("MOVE_NO_TRANSCRIPT", 404), "")).toMatchObject({ prompt: "", warnings: [] });
 	});
 
 	it("waits for the Cloud orchestrator to count as running", async () => {

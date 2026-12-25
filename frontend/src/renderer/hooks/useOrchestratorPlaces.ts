@@ -90,10 +90,10 @@ const NO_PROJECTS: readonly WorkspaceSummary[] = [];
 /**
  * Where the orchestrator of a project runs now, its sessions in every place,
  * and the one key it has in all of them, for the page of one orchestrator.
- * `settling` while Cloud's sessions are still being read: until then a place in
+ * `left` are its places that don't run it. `settling` while Cloud's sessions are still being read: until then a place in
  * Cloud looks as if nothing runs there.
  */
-export function useOrchestratorHome(project: WorkspaceSummary | undefined): { home?: WorkspaceSummary; sessions?: readonly WorkspaceSession[]; key?: string; settling?: boolean } {
+export function useOrchestratorHome(project: WorkspaceSummary | undefined): { home?: WorkspaceSummary; sessions?: readonly WorkspaceSession[]; key?: string; left?: readonly WorkspaceSummary[]; settling?: boolean } {
 	const enabled = useProjectComputers();
 	const local = useWorkspaceQuery({ enabled, subscribed: enabled }).data ?? NO_PROJECTS;
 	// From the cache only: the sidebar reads the hosts, and a second reader would poll them twice.
@@ -106,6 +106,7 @@ export function useOrchestratorHome(project: WorkspaceSummary | undefined): { ho
 		const settling = loading && all.length > 1;
 		return {
 			home: settling ? project : places.homeOf(project),
+			left: settling ? undefined : all.slice(1),
 			settling,
 			key: places.rowKey(sessionUiKey(project.id, project.hostId)),
 			sessions: all.length > 1

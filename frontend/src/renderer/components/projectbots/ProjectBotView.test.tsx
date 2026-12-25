@@ -41,6 +41,7 @@ vi.mock("../../hooks/useProjectBot", async (importOriginal) => ({
 		ensureEnabled(enabled);
 		return { ...state.ensure, refetch };
 	},
+	useForgetEnsuredChats: () => undefined,
 	useSetOrchestratorIdentity: () => ({ mutate: setBot, isPending: false, error: null }),
 	useProjectRepos: () => ({ data: [] }),
 }));
