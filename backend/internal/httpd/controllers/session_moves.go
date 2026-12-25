@@ -19,6 +19,7 @@ type SessionMover interface {
 	PreviewMove(ctx context.Context, id domain.SessionID, repositories bool) (sessionsvc.MovePreview, error)
 	ExportMove(ctx context.Context, id domain.SessionID, in sessionsvc.MoveExportInput) (sessionsvc.MoveExport, error)
 	MoveTranscript(ctx context.Context, id domain.SessionID) (sessionsvc.MoveTranscript, error)
+	MoveArtifacts(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactFile, error)
 	ImportMove(ctx context.Context, in sessionsvc.MoveImportInput) (sessionsvc.MoveImportOutcome, error)
 	MoveTargets(ctx context.Context, repoKeys []string, branch string) ([]sessionsvc.MoveTarget, error)
 	CompleteMove(ctx context.Context, id domain.SessionID, in sessionsvc.MoveCompleteInput) (domain.Session, error)
@@ -44,6 +45,7 @@ func (c *SessionMovesController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/move/preview", c.preview)
 	r.Post("/sessions/{sessionId}/move/export", c.export)
 	r.Get("/sessions/{sessionId}/move/transcript", c.transcript)
+	r.Get("/sessions/{sessionId}/move/artifacts", c.artifacts)
 	r.Get("/sessions/move/targets", c.targets)
 	r.Post("/sessions/move/import", c.importMove)
 	r.Post("/sessions/{sessionId}/move/complete", c.complete)
@@ -94,6 +96,23 @@ func (c *SessionMovesController) transcript(w http.ResponseWriter, r *http.Reque
 	envelope.WriteJSON(w, http.StatusOK, MoveTranscriptResponse{AgentSessionID: out.AgentSessionID, TranscriptGzip: out.Gzip, SidecarGzip: out.SidecarGzip, SidecarOmitted: out.SidecarOmitted})
 }
 
+func (c *SessionMovesController) artifacts(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/move/artifacts")
+		return
+	}
+	files, err := c.Svc.MoveArtifacts(r.Context(), sessionID(r))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	out := MoveArtifactsResponse{Files: make([]MoveArtifactFile, 0, len(files))}
+	for _, file := range files {
+		out.Files = append(out.Files, MoveArtifactFile{Path: file.Path, Size: file.Size, ModifiedAt: file.UpdatedAt, Registered: file.Registered})
+	}
+	envelope.WriteJSON(w, http.StatusOK, out)
+}
+
 // moveChangeStatus names git's diff status letter.
 func moveChangeStatus(status byte) string {
 	switch status {
@@ -118,7 +137,7 @@ func (c *SessionMovesController) export(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	out, err := c.Svc.ExportMove(r.Context(), sessionID(r), sessionsvc.MoveExportInput{
-		MoveID: in.MoveID, SourceLabel: in.SourceLabel, Repositories: in.Repositories,
+		MoveID: in.MoveID, SourceLabel: in.SourceLabel, ArtifactsCopied: in.ArtifactsCopied, Repositories: in.Repositories,
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -172,12 +191,15 @@ func (c *SessionMovesController) importMove(w http.ResponseWriter, r *http.Reque
 	if t := in.Transcript; t != nil {
 		input.Transcript = &sessionsvc.MoveImportTranscript{AgentSessionID: t.AgentSessionID, ProjectDir: t.ProjectDir, Gzip: t.TranscriptGzip, SidecarGzip: t.SidecarGzip}
 	}
+	for _, file := range in.Artifacts {
+		input.Artifacts = append(input.Artifacts, sessionsvc.MoveImportArtifact{Path: file.Path, Registered: file.Registered})
+	}
 	out, err := c.Svc.ImportMove(r.Context(), input)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, MoveImportResponse{Session: sessionView(r, c.HostID, out.Session), Warnings: out.Warnings, ConversationIncomplete: out.ConversationIncomplete})
+	envelope.WriteJSON(w, http.StatusOK, MoveImportResponse{Session: sessionView(r, c.HostID, out.Session), Warnings: out.Warnings, ConversationIncomplete: out.ConversationIncomplete, ArtifactsMissing: out.ArtifactsMissing})
 }
 
 func (c *SessionMovesController) complete(w http.ResponseWriter, r *http.Request) {

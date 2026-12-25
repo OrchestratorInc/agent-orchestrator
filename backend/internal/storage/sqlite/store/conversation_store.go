@@ -1843,6 +1843,21 @@ func (s *Store) MarkTurnDispatching(ctx context.Context, turnID string) error {
 	return nil
 }
 
+// SetTurnDispatchedSettings records the model and effort a turn was dispatched with.
+func (s *Store) SetTurnDispatchedSettings(ctx context.Context, conversationID, turnID, model, reasoningEffort string) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	if err := q.SetConversationTurnDispatchedSettings(ctx, gen.SetConversationTurnDispatchedSettingsParams{
+		Model:           model,
+		ReasoningEffort: reasoningEffort,
+		ID:              turnID,
+		ConversationID:  conversationID,
+	}); err != nil {
+		return errors.Errorf("record turn %s dispatched settings: %w", turnID, err)
+	}
+	return nil
+}
+
 // RecordProviderInput saves the exact combined text for native replay. A normal
 // send records it before provider I/O; an accepted steer records it afterward.
 func (s *Store) RecordProviderInput(ctx context.Context, turnID, text string) error {
@@ -3066,6 +3081,7 @@ func (s *Store) NextQueuedTurn(ctx context.Context, conversationID string) (doma
 		SenderSessionID:     row.SenderSessionID,
 		SenderProjectID:     row.SenderProjectID,
 		SenderDisplayName:   row.SenderDisplayName,
+		AuthoredByUser:      row.AuthoredByUser != 0,
 		ProviderSwitchJSON:  row.ProviderSwitchJson,
 	}, nil
 }
@@ -5553,6 +5569,8 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 		BranchID:           row.BranchID,
 		HandledBySessionID: row.HandledBySessionID,
 		ProviderTurnID:     row.ProviderTurnID,
+		Model:              row.Model,
+		ReasoningEffort:    row.ReasoningEffort,
 		ProviderInputText:  row.ProviderInputText,
 		State:              row.State,
 		ErrorMessage:       row.ErrorMessage,
@@ -6292,4 +6310,18 @@ func batchedDelivery(row gen.ListConversationBatchedTurnsInRangeRow) domain.Conv
 		DeliveredWithTurnID: row.PromotedToTurnID.String,
 		SteerActivityID:     row.BatchDeliverySteerID,
 	}
+}
+
+// GetSwitchContinueOutcome returns an empty string for an unseen switch key.
+func (s *Store) GetSwitchContinueOutcome(ctx context.Context, conversationID, key string) (string, error) {
+	result, err := s.qr.GetSwitchContinueOutcome(ctx, gen.GetSwitchContinueOutcomeParams{ConversationID: conversationID, IdempotencyKey: key})
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return result, err
+}
+
+// SaveSwitchContinueOutcome records a switch that produced no continuation message.
+func (s *Store) SaveSwitchContinueOutcome(ctx context.Context, conversationID, key, result string) error {
+	return s.qw.SaveSwitchContinueOutcome(ctx, gen.SaveSwitchContinueOutcomeParams{ConversationID: conversationID, IdempotencyKey: key, ResultJson: result})
 }

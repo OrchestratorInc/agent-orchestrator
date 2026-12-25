@@ -125,6 +125,16 @@ func (i *OrchestratorIdentity) SetObjective(objective string) {
 	i.ObjectiveTemplate, i.ObjectiveRules, i.PRWatch, i.PRWatchLimit = "", "", false, 0
 }
 
+// SetObjectiveTemplate makes the objective a ready one: its template's rules and PR watch replace the current ones.
+// An unknown template, or one with no objective, leaves the identity as it is.
+func (i *OrchestratorIdentity) SetObjectiveTemplate(template string) {
+	rules, ok := OrchestratorObjectiveTemplateRules(template)
+	if !ok || i.Objective == "" {
+		return
+	}
+	i.ObjectiveTemplate, i.ObjectiveRules, i.PRWatch = template, rules, OrchestratorObjectiveTemplateNeedsPRWatch(template)
+}
+
 // PRWatchMax is how many different PRs the orchestrator may watch at once.
 func (i OrchestratorIdentity) PRWatchMax() int {
 	if i.PRWatchLimit <= 0 {

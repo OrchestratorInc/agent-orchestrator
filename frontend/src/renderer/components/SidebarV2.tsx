@@ -102,6 +102,7 @@ import { OrchestratorIcon } from "./icons";
 import { Badge } from "./ui/badge";
 import { cn } from "../lib/utils";
 import { sessionPRLine } from "../lib/session-pr-line";
+import { sessionBranchPresentation } from "../lib/session-branch";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { FooterDevicesMenu } from "./FooterDevicesMenu";
 import { SidebarToastSlot } from "./SidebarToastSlot";
@@ -115,6 +116,7 @@ import { useUiStore } from "../stores/ui-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useBotLastMessage } from "../hooks/useBotLastMessage";
 import { countUnreadAssistantMessages } from "../lib/bot-message-preview";
+import { botFaceKey, useBotFace } from "../stores/bot-face-store";
 import { sessionReadKey, useMarkBotChatRead, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { orchestratorActivityTime, useSidebarViewStore, type SidebarDensity, type SidebarOrchestratorSort } from "../stores/sidebar-view-store";
 import { isUrgentMarker } from "../hooks/useSidebarGroup";
@@ -127,7 +129,8 @@ import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } fr
 import { ResizeHandle } from "./ResizeHandle";
 import { SidebarSectionsSplit } from "./SidebarSectionsSplit";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
-import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
+import { SessionActivityGlyph } from "./SessionMarkerGlyph";
+import { SessionMessageAge, SessionStatusDot } from "./SessionRowStatus";
 import { BotMascot } from "./bots/BotMascot";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
 import { type BotWorkspace, isProjectBotWorkspace, ProjectOrchestratorsRail, sidebarOrchestrators, sidebarWorkerOwners, useOpenProjectBotView, useProjectBotViewActive } from "./projectbots/ProjectBotsSidebar";
@@ -549,59 +552,6 @@ function useSelection() {
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
 const centerPanelEdge = () => document.querySelector(".center-panel-surface");
 
-// A row flags only what the user has something to do about, a spinner while
-// its agent works (ahead of any marker), and otherwise a quiet dot. A marker that appears after the row is on screen pops in once; one already
-// there on mount does not.
-function SessionStatusDot({ session, indicator }: {
-	session: WorkspaceSession;
-	indicator: ReturnType<typeof getSessionRowIndicator>;
-}) {
-	// A working agent shows the spinner even when its PR has a state to flag:
-	// the agent may be on another PR, and the hover card has the PR detail.
-	// The marker returns once the agent stops.
-	const working = isSessionRowWorkingIndicator(indicator);
-	const marker = isSessionRowWorkingIndicator(indicator) ? null : indicator;
-	// Filled until the user has opened the session since it last changed.
-	const unread = useSessionUnread(session);
-	const previous = useRef(marker);
-	const [popped, setPopped] = useState(false);
-	useEffect(() => {
-		if (previous.current !== marker && marker) setPopped(true);
-		previous.current = marker;
-	}, [marker]);
-	// Rows with nothing to flag still get a quiet dot, so every title starts on
-	// the same column: filled while unread, hollow once the user has read it.
-	const stopped =
-		session.activity?.state === "exited" || session.status === "exited" || session.status === "no_signal";
-	return (
-		<span
-			aria-hidden="true"
-			className="relative z-[1] inline-flex shrink-0 items-center justify-center px-1.5"
-		>
-			{marker ? (
-				<SessionMarkerIcon
-					data-session-status={session.status}
-					marker={marker}
-					onPopEnd={() => setPopped(false)}
-					popped={popped}
-				/>
-			) : working ? (
-				<SessionActivityGlyph
-					data-session-spinner=""
-					data-session-status={session.status}
-					state={indicator === "fixing_ci" ? "fixing_ci" : "working"}
-				/>
-			) : (
-				<SessionActivityGlyph
-					data-session-idle={stopped ? "stopped" : "idle"}
-					data-session-status={session.status}
-					state={unread ? "unread" : "read"}
-				/>
-			)}
-		</span>
-	);
-}
-
 // Built on shadcn's sidebar primitives (components/ui/sidebar): the provider in
 // _shell owns the persistent open state. Collapsed sidebars move fully off-canvas.
 // Memoized: the shell re-renders several times per route change, and each
@@ -901,6 +851,11 @@ export const SidebarV2 = memo(function SidebarV2({
 		if (entry.hostId) void remoteNavigate(sessionNavigateTarget(entry.routeProjectId, entry.session.id, entry.hostId));
 		else selection.goSession(entry.routeProjectId, entry.session.id);
 	});
+	const removeOrchestratorProject = useLatestCallback((project: BotWorkspace) => project.hostId
+		? onRemoveRemoteProject(project.hostId, project.id)
+		: onRemoveProject(project.id, project.kind === CLOUD_PROJECT_KIND));
+	const openOrchestratorSettings = useLatestCallback((projectId: string, cloudOrgId?: string, hostId?: string) =>
+		hostId ? onConfigureRemoteProject(hostId, projectId) : selection.goSettings(projectId, cloudOrgId));
 	const handleListEntryKilled = useLatestCallback((killed: WorkspaceSession) => {
 		const index = listEntries.findIndex((entry) => entry.session.id === killed.id && entry.session.hostId === killed.hostId);
 		if (index === -1 || listEntries[index]!.key !== activeListKey) return;
@@ -1180,12 +1135,9 @@ export const SidebarV2 = memo(function SidebarV2({
 								toggleWorkers={toggleWorkers}
 								workersByProject={workersByProject}
 								onOpenEntry={openListEntry}
-								onRemoveProject={(project) => project.hostId
-									? onRemoveRemoteProject(project.hostId, project.id)
-									: onRemoveProject(project.id, project.kind === CLOUD_PROJECT_KIND)}
+								onRemoveProject={removeOrchestratorProject}
 								activeSessionId={selection.activeSessionId}
-								onOpenSettings={(projectId, cloudOrgId, hostId) =>
-									hostId ? onConfigureRemoteProject(hostId, projectId) : selection.goSettings(projectId, cloudOrgId)}
+								onOpenSettings={openOrchestratorSettings}
 								listed={listedBots}
 								remoteProjects={remoteProjects}
 								selection={selection}
@@ -1771,19 +1723,20 @@ const SECTION_HEADER_BUTTON_CLASS = `size-6! text-muted-foreground hover:text-fo
 
 function SidebarSectionHeader({ label, disclosure, children, ...props }: { label: string; disclosure?: { open: boolean; toggle: () => void }; children?: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
 	return (
-		<div className="flex h-9 shrink-0 items-center gap-0.5 pl-1.5 pr-1 text-sm font-medium text-foreground" {...props}>
+		<div className={cn("flex h-9 shrink-0 items-center gap-0.5 pr-1 text-sm font-medium text-foreground", disclosure ? cn(NAV_ROW_HIGHLIGHT_HOST_CLASS, "isolate") : "pl-1.5")} {...props}>
+			{disclosure ? <NavRowHighlight /> : null}
 			{disclosure ? (
 				<Pressable
 					aria-expanded={disclosure.open}
-					className="flex h-full min-w-0 flex-1 items-center gap-1 rounded-sm focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+					className="relative z-[1] flex h-full min-w-0 flex-1 items-center gap-1 rounded-lg pl-1.5 focus-visible:ring-2 focus-visible:ring-sidebar-ring"
 					onClick={disclosure.toggle}
 					type="button"
 				>
 					<span className="truncate">{label}</span>
-					<ChevronDown aria-hidden="true" className={cn("size-icon-xs shrink-0 text-muted-foreground", !disclosure.open && "-rotate-90")} />
+					<ChevronDown aria-hidden="true" className={cn("size-icon-xs shrink-0 text-muted-foreground group-hover/nav-row:text-foreground", !disclosure.open && "-rotate-90")} />
 				</Pressable>
 			) : <span className="min-w-0 flex-1 truncate">{label}</span>}
-			{children}
+			<div className="relative z-[1] flex shrink-0 items-center gap-0.5">{children}</div>
 		</div>
 	);
 }
@@ -1912,8 +1865,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	reorder?: SessionReorder;
 }) {
 	const { t } = useTranslation();
-	const { projectOf } = useContext(SessionRowDisplayContext);
-	const workerDisplay = useMemo(() => ({ detailed, projectOf }), [detailed, projectOf]);
+	const workerDisplay = useMemo((): SessionRowDisplay => ({ detailed, nested: true }), [detailed]);
 	const orchestrator = newestActiveOrchestrator(project.sessions);
 	const lastMessage = useBotLastMessage(orchestrator?.id, project.hostId, orchestrator?.cloud?.orgId, orchestrator?.cloud?.orchestratorV2).data;
 	const action = useProjectOrchestratorAction({
@@ -1956,6 +1908,9 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const unreadBadgeText = unreadCount > 99 ? "99+" : unreadCapped ? `${unreadCount}+` : String(unreadCount);
 	const indicator = orchestrator ? getSessionRowIndicator(orchestrator) : null;
 	const busy = action.isSpawning || action.isProvisioning || action.isProjectRestarting;
+	// With its chat open, the face thinks and rests with the face in the chat, which knows a turn before the session reports it.
+	const sharedFace = useBotFace(orchestrator ? botFaceKey(project.hostId, orchestrator.id) : undefined);
+	const faceWorking = sharedFace ? sharedFace === "working" : busy || isSessionRowWorkingIndicator(indicator);
 	const cloud = Boolean(orchestrator?.cloud) || project.kind === CLOUD_PROJECT_KIND;
 	const rowKey = sessionUiKey(project.id, project.hostId);
 	const previewAt = lastMessage?.at ? Date.parse(lastMessage.at) : 0;
@@ -2077,7 +2032,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								ref={reorder?.setActivatorNodeRef}
 								type="button"
 							>
-								<BotMascot sidebar working={busy || isSessionRowWorkingIndicator(indicator)} color={bot.color} size="md" className="relative z-[1] shrink-0" />
+								<BotMascot sidebar working={faceWorking} color={bot.color} size="md" className="relative z-[1] shrink-0" />
 								<span className="z-[1] flex min-w-0 flex-col">
 									<span className={cn("flex min-w-0 items-center gap-1.5", detailed && "pb-4")}>
 										<span className={cn("truncate", unreadCount > 0 && "font-medium")}>{bot.name}</span>
@@ -2185,7 +2140,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 							hostLabel={hostLabel}
 							orchestrator={orchestrator}
 							project={project}
-							working={busy || isSessionRowWorkingIndicator(indicator)}
+							working={faceWorking}
 						/>
 					</HoverCardContent>
 				) : null}
@@ -2331,6 +2286,8 @@ type SessionRowDisplay = {
 	detailed: boolean;
 	/** The row's project. */
 	projectOf?: (session: WorkspaceSession) => SessionRowProject | undefined;
+	/** Listed under its orchestrator, so the second line leads with the latest message instead of the branch. */
+	nested?: boolean;
 };
 const SessionRowDisplayContext = createContext<SessionRowDisplay>({ detailed: false });
 
@@ -2651,14 +2608,16 @@ const ListSessionRow = memo(function ListSessionRow({
 });
 
 /**
- * A Detailed row's second line: the session's PRs (else the project, or the branch), then where the
+ * A Detailed row's second line: the session's PRs (else the project, or the branch; a worker under
+ * its orchestrator shows its latest message before the branch), then where the
  * session runs when that is not this computer (the cloud, or a remote machine
  * by name), and the agent's logo at the right end.
  */
-function SessionRowDetail({ session, project, cloud, hostLabel }: {
+function SessionRowDetail({ session, project, cloud, hostLabel, nested = false }: {
 	session: WorkspaceSession;
 	project?: SessionRowProject;
 	cloud: boolean;
+	nested?: boolean;
 	/** Listed under its group label, which already says where it belongs. */
 	hostLabel?: string;
 }) {
@@ -2669,7 +2628,8 @@ function SessionRowDetail({ session, project, cloud, hostLabel }: {
 	else if (prLine) {
 		const line = t(prLine.key, { number: prLine.number });
 		label = prLine.total > 1 ? t("shell.prLine.withCount", { line, total: prLine.total }) : line;
-	} else label = project?.name ?? session.branch ?? session.latestMessage ?? t("remote.standalone");
+	} else if (nested) label = session.latestMessage || sessionBranchPresentation(session).branch || "";
+	else label = project?.name ?? session.branch ?? session.latestMessage ?? t("remote.standalone");
 	return (
 		<span className="flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-session-detail="">
 			{project?.botColor ? (
@@ -2817,6 +2777,8 @@ const SessionRow = memo(function SessionRow({
 	useGrabbingCursor(Boolean(reorder?.isDragging));
 	const display = useContext(SessionRowDisplayContext);
 	const detailed = display.detailed;
+	const detailedRowClass = tree ? "h-12 p-1.5" : "h-12 py-0 pl-1.5 pr-2";
+	const titleLineClass = cn("flex min-w-0 items-center gap-1.5", tree ? "h-4.5 leading-4.5" : "h-5");
 	const project = display.projectOf?.(session);
 	// The open row keeps a full-contrast title, so it gets the spinner without
 	// the shimmer.
@@ -2988,9 +2950,8 @@ const SessionRow = memo(function SessionRow({
 			<SidebarMenuSubItem className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5", detailed && "my-0.5")}>
 				<div
 					className={cn(
-						"group/nav-row relative flex w-full items-center gap-1.5 rounded-lg py-0",
-						detailed ? "h-12 pr-2" : "h-8 pr-1",
-						tree ? "pl-0.5" : detailed ? "pl-1.5" : "pl-1",
+						"group/nav-row relative flex w-full items-center gap-1.5 rounded-lg",
+						detailed ? detailedRowClass : cn("h-8 py-0 pr-1", tree ? "pl-0.5" : "pl-1"),
 						active && "text-foreground",
 					)}
 					data-session-row=""
@@ -2998,10 +2959,10 @@ const SessionRow = memo(function SessionRow({
 					<NavRowHighlight active={active} />
 					{detailed ? (
 						<span className="relative z-1 flex min-w-0 flex-1 flex-col gap-0.5">
-							<span className="flex h-5 min-w-0 items-center gap-1.5">
+							<span className={titleLineClass}>
 								{input}
 							</span>
-							<SessionRowDetail cloud={cloud} hostLabel={hostLabel} project={project} session={session} />
+							<SessionRowDetail cloud={cloud} hostLabel={hostLabel} nested={display.nested} project={project} session={session} />
 						</span>
 					) : (
 						<>
@@ -3071,14 +3032,16 @@ const SessionRow = memo(function SessionRow({
 								"flex min-w-0 flex-1 gap-1.5 rounded-lg text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
 								// Detailed rows stack the title over a second line, centred: the
 								// second line's box fits its smaller type, so both lines get even room.
-								detailed ? "h-12 items-center py-0" : "h-8 items-center py-0",
+								"items-center",
+								detailed ? detailedRowClass : "h-8 py-0",
+								tree && TREE_ROW_HIT_CLASS,
 								SESSION_BUTTON_REACH_CLASS,
 								// In the tree the pill starts after the arm, so the dot keeps the
 								// reference's 8px inset from the pill's edge.
 								// The compact mark's own box pads it 6px; 4px more keeps it off the
 								// highlight's edge, about as far as the row's buttons sit from the other.
-								tree ? cn("pl-0.5", TREE_ROW_HIT_CLASS) : detailed ? "pl-1.5" : "pl-1",
-								detailed ? "pr-2" : (session.isPinned || (session.lastInteractionAt ?? session.lastUserMessageAt)) ? "pr-[36px]" : "pr-2.5",
+								!detailed && (tree ? "pl-0.5" : "pl-1"),
+								!detailed && ((session.isPinned || (session.lastInteractionAt ?? session.lastUserMessageAt)) ? "pr-[36px]" : "pr-2.5"),
 								// Hovered, the title box narrows to end before the archive and
 								// pin/unpin buttons, so they never sit on the text. A shared row
 								// shows neither and keeps its padding.
@@ -3138,7 +3101,7 @@ const SessionRow = memo(function SessionRow({
 								<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 									<span
 										className={cn(
-											"flex h-5 min-w-0 items-center gap-1.5",
+											titleLineClass,
 											// The row menu keeps the buttons up after the pointer has left
 											// the row for it, so the title keeps their room until it closes.
 											// Otherwise a pinned row's pin sits over this end of the line.
@@ -3149,7 +3112,7 @@ const SessionRow = memo(function SessionRow({
 										{titleLine}
 										{actionsMenuOpen || (session.isPinned && !indicator) ? null : <SessionActivityLabel pinned={session.isPinned === true} session={session} />}
 									</span>
-									<SessionRowDetail cloud={cloud} hostLabel={hostLabel} project={project} session={session} />
+									<SessionRowDetail cloud={cloud} hostLabel={hostLabel} nested={display.nested} project={project} session={session} />
 								</span>
 							) : (
 								<>
@@ -3210,26 +3173,6 @@ const SessionRow = memo(function SessionRow({
 				</ContextMenuContent>
 			) : null}
 		</ContextMenu>
-	);
-});
-
-const SessionMessageAge = memo(function SessionMessageAge({ session, inline = false }: { session: WorkspaceSession; inline?: boolean }) {
-	const { t } = useTranslation();
-	const at = session.lastInteractionAt ?? session.lastUserMessageAt;
-	if (!at) return null;
-
-	return (
-		<time
-			className={cn(
-				"flex min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-caption tabular-nums text-muted-foreground",
-				!inline && "absolute inset-y-0 right-2 z-[1] opacity-100 focus-visible-in-session-row:opacity-0",
-			)}
-			data-session-message-age=""
-			dateTime={at}
-			title={t("shell.lastMessageAt", { time: formatTimeCompact(at) })}
-		>
-			{formatTimeTerse(at)}
-		</time>
 	);
 });
 

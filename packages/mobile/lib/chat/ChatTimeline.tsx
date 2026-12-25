@@ -46,7 +46,7 @@ import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
 import { SettingUpOrchestrator } from "../orchestrator/SettingUpOrchestrator";
 import { OrchestratorWorkingRow } from "./OrchestratorWorkingRow";
 import { ReplyBubble, ReplyBubbles } from "./ReplyBubbles";
-import { accountFailure, isBareOrchestratorTurn, isSettingUp, orchestratorEraMarker, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat } from "./orchestratorChat";
+import { accountFailure, isBareOrchestratorTurn, isSettingUp, orchestratorEraMarker, orchestratorEraSeams, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat } from "./orchestratorChat";
 import { RenderFrame } from "./RenderFrame";
 import { useCloudChat } from "./cloudRenderSource";
 import { notifyRenderViewport, readArtifactRef, readRenderRef } from "./renderFrameModel";
@@ -139,8 +139,10 @@ import {
 	activityNodesRunning,
 	compactionLine,
 	canRollbackTurn,
+	carriedTurns,
 	conversationTimelineRenderPlan,
 	editableHumanTurns,
+	groupIndexOfTurn,
 	newestLiveGroupIndex,
 	nextPageSeams,
 	sameEditableTurns,
@@ -210,9 +212,9 @@ function useStableGroups(groups: ConversationGroup[]): ConversationGroup[] {
 }
 
 /** The item ids older pages joined above (see nextPageSeams), for this list's life. */
-function usePageSeams(items: readonly ConversationItem[]): ReadonlySet<string> {
+function usePageSeams(items: readonly ConversationItem[], snapshot: ConversationSnapshot): ReadonlySet<string> {
 	const seams = useRef<PageSeams>({ seams: new Set() });
-	seams.current = nextPageSeams(seams.current, items);
+	seams.current = nextPageSeams(seams.current, items, carriedTurns(snapshot));
 	return seams.current.seams;
 }
 
@@ -612,17 +614,14 @@ function Timeline({
 	const settingUp = useLinger(Boolean(startup?.visible) || isSettingUp(snapshot.controller.state, snapshot.turns), GREETING_GAP_MS);
 	const items = useMemo(() => {
 		const all = readableConversationItems(snapshot, sentTurnId);
-		const readable = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns) : all;
+		const readable = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns) : orchestrator.hadOrchestrator ? orchestratorV2Items(all, snapshot.turns, false) : all;
 		if (!anchor?.text || snapshot.items.some((item) => matchesSend(item, anchor))) return readable;
 		const optimistic = optimisticSentItem(anchor, newestSequence(snapshot.items));
 		return optimistic ? [...readable, optimistic] : readable;
-	}, [anchor, orchestrator.v2, sentTurnId, snapshot]);
+	}, [anchor, orchestrator.v2, orchestrator.hadOrchestrator, sentTurnId, snapshot]);
 	// What its chat held before it became an orchestrator keeps the look it had.
-	const beforeOrchestrator = useMemo(() => {
-		if (!orchestrator.face) return undefined;
-		const eras = orchestratorEras(items, true);
-		return new Set(items.filter((_, index) => !eras[index]).map((item) => item.id));
-	}, [items, orchestrator.face]);
+	const eras = useMemo(() => orchestrator.face || orchestrator.hadOrchestrator ? orchestratorEras(items, Boolean(orchestrator.face)) : undefined, [items, orchestrator.face, orchestrator.hadOrchestrator]);
+	const beforeOrchestrator = useMemo(() => eras && new Set(items.filter((_, index) => !eras[index]).map((item) => item.id)), [eras, items]);
 	// Each worker's newest report, read once per item list and kept as the same set
 	// until some worker reports again, so settled rows stay idle while a reply streams.
 	const latestKeys = useMemo(() => latestWorkerUpdateKeys(items), [items]);
@@ -630,7 +629,12 @@ function Timeline({
 	// Keyed on the signature, not the set: a new set with the same keys keeps the old one.
 	const latestUpdates = useMemo(() => latestKeys, [latestSignature]);
 	// Where older pages joined, so their rows go in above the ones being read.
-	const seams = usePageSeams(items);
+	const pageSeams = usePageSeams(items, snapshot);
+	// A turn that ran across a V1/V2 switch splits there, so each side draws in its own version.
+	const seams = useMemo(() => {
+		const crossings = eras ? orchestratorEraSeams(items, eras) : undefined;
+		return crossings?.size ? new Set([...pageSeams, ...crossings]) : pageSeams;
+	}, [eras, items, pageSeams]);
 	const plan = useMemo(() => conversationTimelineRenderPlan(snapshot, items, seams), [items, seams, snapshot.turns]);
 	// An empty conversation draws no list: native code lets go of the one it
 	// had, and a list drawn again is handed over on its first layout.
@@ -934,7 +938,7 @@ function Timeline({
 	const editingTurnId = editDraft?.turnId;
 	const revealEdit = useCallback(() => {
 		if (!editingTurnId) return;
-		const index = groups.findIndex((group) => group.turnId === editingTurnId);
+		const index = groupIndexOfTurn(groups, editingTurnId);
 		if (index < 0) return;
 		// A row is the whole turn, so pin its top (the prompt) to the top of the
 		// viewport.
@@ -2092,7 +2096,7 @@ const ActivityRun = memo(function ActivityRun({ activities }: { activities: Conv
 	if (activities.length === 1 && hierarchy[0]?.children.length === 0) return <ActivityRow activity={activities[0]} />;
 	const nodes = new Map(hierarchy.map((node) => [node.activity.id, node]));
 	const roots = hierarchy.map((node) => node.activity);
-	const subgroups = groupSimilarActivities(roots);
+	const subgroups = open ? groupSimilarActivities(roots) : [];
 	const running = activities.some(stepInProgress);
 	const exited = activities.filter((activity) => nonzeroExit(activity) !== undefined).length;
 	const failed = activities.filter(isFailedCall).length;
