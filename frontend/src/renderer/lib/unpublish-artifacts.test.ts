@@ -317,4 +317,21 @@ describe("an archive that keeps the session's other files", () => {
 		await (await prepareArchiveUnpublish(BASE, archived, fake)).unpublish();
 		expect(fake.inspect).toHaveBeenCalledTimes(1);
 	});
+
+	it("unpublishes a deleted file's link though a kept file was published since at the path it moved from", async () => {
+		const links: Record<string, string> = { "id-stays": "share-stays" };
+		const { fake, unpublished } = bridge(links);
+		let finish!: () => void;
+		trackPublish(BASE, { sessionId: "ao-1", path: "outline.md", projectId: "ao", artifactId: "id-moved" }, new Promise<void>((resolve) => { finish = resolve; }));
+		trackPublish(BASE, { sessionId: "ao-1", path: "outline.md", projectId: "ao", artifactId: "id-stays" }, Promise.resolve());
+		const archived = session([{ ...artifact("summary.md", undefined, "id-moved"), registered: true }, artifact("outline.md", undefined, "id-stays")], { artifactDeleteKeepsOtherFiles: true });
+
+		const preparing = prepareArchiveUnpublish(BASE, archived, fake);
+		links["id-moved"] = "share-moved";
+		finish();
+
+		await expect((await preparing).unpublish()).resolves.toBe(0);
+		expect(fake.inspect).toHaveBeenCalledTimes(1);
+		expect(unpublished).toEqual(["share-moved"]);
+	});
 });

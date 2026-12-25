@@ -45,17 +45,19 @@ const listeners = new Set<() => void>();
 
 /**
  * Publishes made here, running or done, by control plane, host, session and
- * path, with the file each publishes. A done one is kept until a delete covers
- * its file: the file shows its link only once its artifact list is read again,
- * which can come after the delete, or not at all if that read fails.
+ * artifact ID, or path for a file without one, with the file each publishes. A
+ * done one is kept until a delete covers its file: the file shows its link only
+ * once its artifact list is read again, which can come after the delete, or not
+ * at all if that read fails.
  */
 const publishes = new Map<string, { baseUrl: string; target: UnpublishTarget; done: Promise<unknown> }>();
 
 /** How many publishes are kept; past it, the oldest go first. */
 const MAX_TRACKED_PUBLISHES = 200;
 
-function publishKey(baseUrl: string, target: Pick<UnpublishTarget, "hostId" | "sessionId" | "path">): string {
-	return JSON.stringify([baseUrl, target.hostId ?? null, target.sessionId, target.path]);
+function publishKey(baseUrl: string, target: Pick<UnpublishTarget, "hostId" | "sessionId" | "path" | "artifactId">): string {
+	const file = target.artifactId ? ["", target.artifactId] : [target.path];
+	return JSON.stringify([baseUrl, target.hostId ?? null, target.sessionId, ...file]);
 }
 
 /**
