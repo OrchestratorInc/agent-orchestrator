@@ -1918,8 +1918,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<ArchiveOnMergeNotice />
 				<FirstTaskFunnel />
 				<ArchiveModalHost />
-				<GlobalToast />
 				<CloudAccessPrompt />
+				<GlobalToast />
 				{onboardingCoversShell ? null : <RestartToUpdateDialog />}
 				<SessionImportDialog />
 				<MoveSessionDialog />
