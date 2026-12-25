@@ -33,6 +33,7 @@ import {
 import {
 	CloudShareError,
 	HOST_SHARE_TIMEOUTS,
+	configuredControlPlane,
 	type CloudShareApi,
 	cloudSessionArtifactVersion,
 	type CloudSessionArtifact,
@@ -1157,6 +1158,12 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 		// is refused rather than racing this one.
 		const controller = new AbortController();
 		inFlight.set(sender.id, controller);
+		try {
+			await configuredControlPlane(deps, file.baseUrl);
+		} catch (error) {
+			inFlight.delete(sender.id);
+			return refusal(error);
+		}
 		if (isCloudFile(file)) {
 			try {
 				return await publishCloudFile(file);
