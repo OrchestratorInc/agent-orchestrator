@@ -2,7 +2,7 @@ import { hashKey, notifyManager, type QueryCacheNotifyEvent, type QueryClient, t
 import { aoBridge } from "./bridge";
 import { eventStreamBaseUrl, getApiBaseUrl, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
 import { getEventsConnectionState, setEventsConnectionState } from "./events-connection";
-import { computeSseRetryDelayMs } from "./sse-backoff";
+import { computeSseRetryDelayMs, REMOTE_POLL_MAX_MS, REMOTE_POLL_MS } from "./sse-backoff";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
@@ -170,7 +170,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			type RemoteConnection = {
 				base: string;
 				close?: () => void;
-				pollTimer?: ReturnType<typeof setInterval>;
+				pollTimer?: ReturnType<typeof setTimeout>;
 				lastRefreshAt: number;
 				lastEventFlushAt: number;
 				idOnlyTimer?: ReturnType<typeof setTimeout>;
@@ -342,6 +342,18 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				invalidate(["reviewer-conversation", hostId]);
 				refreshOpenRemoteChats(hostId);
 			};
+			const remoteReadsFailing = (hostId: string) => {
+				const queries = queryClient.getQueryCache().findAll({ queryKey: ["remote-workspaces", hostId] });
+				return queries.length > 0 && queries.every((query) => query.state.errorUpdatedAt > query.state.dataUpdatedAt);
+			};
+			// A host whose reads fail is polled less often, up to REMOTE_POLL_MAX_MS.
+			const scheduleRemotePoll = (hostId: string, connection: RemoteConnection, delay = REMOTE_POLL_MS) => {
+				connection.pollTimer = setTimeout(() => {
+					if (disposed || remoteSources.get(hostId) !== connection) return;
+					pollRemote(hostId);
+					scheduleRemotePoll(hostId, connection, remoteReadsFailing(hostId) ? Math.min(delay * 2, REMOTE_POLL_MAX_MS) : REMOTE_POLL_MS);
+				}, delay);
+			};
 			// An id-only session update refreshes the host's lists at most once per
 			// ID_ONLY_WORKSPACE_REFRESH_MS, as it does for the local daemon.
 			const refreshRemoteForIdOnlyUpdate = (hostId: string, connection: RemoteConnection) => {
@@ -363,7 +375,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				const connection: RemoteConnection = { base, lastRefreshAt: Number.NEGATIVE_INFINITY, lastEventFlushAt: Number.NEGATIVE_INFINITY, failures: 0 };
 				remoteSources.set(hostId, connection);
 				refreshRemote(hostId, true);
-				connection.pollTimer = setInterval(() => pollRemote(hostId), 2_000);
+				scheduleRemotePoll(hostId, connection);
 				const openStream = () => { connection.close = probeRemoteSse(
 					`${base.replace(/\/+$/, "")}/api/v1/events?after=latest`,
 					CDC_EVENT_TYPES,
@@ -415,7 +427,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					() => {
 						if (remoteSources.get(hostId) !== connection) return;
 						connection.failures = 0;
-						if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
+						if (connection.pollTimer !== undefined) clearTimeout(connection.pollTimer);
 						connection.pollTimer = undefined;
 						refreshRemote(hostId, true);
 						// Only a live-page read clears a failed read's alert, and an idle chat
@@ -424,7 +436,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					},
 					() => {
 						if (remoteSources.get(hostId) !== connection) return;
-						if (connection.pollTimer === undefined) connection.pollTimer = setInterval(() => pollRemote(hostId), 2_000);
+						if (connection.pollTimer === undefined) scheduleRemotePoll(hostId, connection);
 						refreshRemote(hostId);
 						// A host that stays connected never rebuilds its stream, so without a
 						// reopen one dropped link would leave it on the 2 s poll for good.
@@ -442,7 +454,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				for (const [hostId, connection] of remoteSources) {
 					if (active.has(hostId) && connection.base === baseUrlForHost(hostId)) continue;
 					connection.close?.();
-					if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
+					if (connection.pollTimer !== undefined) clearTimeout(connection.pollTimer);
 					if (connection.idOnlyTimer !== undefined) clearTimeout(connection.idOnlyTimer);
 					if (connection.flushTimer !== undefined) clearTimeout(connection.flushTimer);
 					if (connection.reopenTimer !== undefined) clearTimeout(connection.reopenTimer);
@@ -1016,7 +1028,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				source?.close();
 				for (const connection of remoteSources.values()) {
 					connection.close?.();
-					if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
+					if (connection.pollTimer !== undefined) clearTimeout(connection.pollTimer);
 					if (connection.idOnlyTimer !== undefined) clearTimeout(connection.idOnlyTimer);
 					if (connection.flushTimer !== undefined) clearTimeout(connection.flushTimer);
 					if (connection.reopenTimer !== undefined) clearTimeout(connection.reopenTimer);

@@ -3,6 +3,7 @@ import { useQueries, type QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { baseUrlForHost, clientForHost, connectedHosts, labelForHost, subscribeConnectedHosts } from "../lib/host-clients";
 import { probeRemoteSse } from "../lib/remote-sse-probe";
+import { REMOTE_POLL_MAX_MS, REMOTE_POLL_MS } from "../lib/sse-backoff";
 import { useConnectedHosts } from "./useHostConnection";
 import { NOTIFICATION_PAGE_SIZE, type NotificationListStatus, type NotificationsPage } from "../lib/notifications";
 
@@ -100,7 +101,7 @@ export function useRemoteNotificationHosts(status: NotificationListStatus, enabl
 			queryFn: () => fetchRemoteNotificationsPage(hostId, status),
 			enabled,
 			retry: 1,
-			refetchInterval: streaming.includes(hostId) ? false : 2_000,
+			refetchInterval: streaming.includes(hostId) ? false : (query: { state: { errorUpdatedAt: number; dataUpdatedAt: number } }) => (query.state.errorUpdatedAt > query.state.dataUpdatedAt ? REMOTE_POLL_MAX_MS : REMOTE_POLL_MS),
 		})),
 	});
 	return {

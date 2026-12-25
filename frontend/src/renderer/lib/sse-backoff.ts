@@ -16,6 +16,9 @@
 export const SSE_BACKOFF_INIT_MS = 5_000;
 /** Ceiling for the grown delay. Jitter still applies below it. */
 export const SSE_BACKOFF_MAX_MS = 60_000;
+/** Poll interval for a remote host while its stream is down, and the ceiling while its reads fail. */
+export const REMOTE_POLL_MS = 2_000;
+export const REMOTE_POLL_MAX_MS = 30_000;
 
 // 2^31 * 5s is already far past the ceiling; clamping keeps the exponent
 // finite so a long-dead stream cannot reach Infinity or NaN.
