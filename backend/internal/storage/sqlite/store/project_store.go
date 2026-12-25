@@ -26,7 +26,7 @@ func (s *Store) UpsertProject(ctx context.Context, r domain.ProjectRecord) error
 		if err := upsertProject(ctx, q, r, config); err != nil {
 			return err
 		}
-		return saveDefaultColors(ctx, q)
+		return saveDefaultColorsWith(ctx, q, r)
 	})
 }
 
@@ -36,6 +36,16 @@ func (s *Store) SaveProjectDefaultColors(ctx context.Context) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "save project default colors", func(q *gen.Queries) error { return saveDefaultColors(ctx, q) })
+}
+
+// saveDefaultColorsWith keeps the default color r brings, as an imported project does, then saves the missing ones.
+func saveDefaultColorsWith(ctx context.Context, q *gen.Queries, r domain.ProjectRecord) error {
+	if r.DefaultColor != "" {
+		if err := q.SetProjectDefaultColorIfUnset(ctx, gen.SetProjectDefaultColorIfUnsetParams{DefaultColor: r.DefaultColor, ID: domain.ProjectID(r.ID)}); err != nil {
+			return err
+		}
+	}
+	return saveDefaultColors(ctx, q)
 }
 
 func saveDefaultColors(ctx context.Context, q *gen.Queries) error {
@@ -112,7 +122,7 @@ func (s *Store) writeWorkspaceProject(ctx context.Context, label string, r domai
 		if err := bumpIdentityRevisionIfReposChanged(ctx, q, id, before); err != nil {
 			return err
 		}
-		return saveDefaultColors(ctx, q)
+		return saveDefaultColorsWith(ctx, q, r)
 	})
 }
 
