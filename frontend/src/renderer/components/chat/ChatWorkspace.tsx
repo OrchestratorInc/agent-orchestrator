@@ -8455,7 +8455,7 @@ const TurnGroup = memo(function TurnGroup({
 			newHumanMessageIds={newHumanMessageIds}
 			showCopy={!endsWithOutcome && run.items[0]?.id === copyableMessageId}
 			live={group.live}
-			turnOutcome={group.outcome?.state}
+			turnOutcome={group.owningTurnOutcome ?? group.outcome?.state}
 			onRollback={
 				canRollback && !endsWithOutcome && run.items[0]?.id === copyableMessageId
 					? handleTurnRollback
@@ -8852,7 +8852,7 @@ const TimelineItem = memo(function TimelineItem({
 	/** This is the final assistant response of a turn that has finished. */
 	showCopy?: boolean;
 	live?: boolean;
-	turnOutcome?: NonNullable<TimelineGroup["outcome"]>["state"];
+	turnOutcome?: TimelineGroup["owningTurnOutcome"];
 	/** Undo this finished turn from the answer that owns its copy action. */
 	onRollback?: () => void;
 	/** Keep the action row mounted while another turn is running. */
@@ -9252,6 +9252,7 @@ function sameGroup(a: TimelineGroup, b: TimelineGroup): boolean {
 		sameContent(a.responseSwitch, b.responseSwitch) &&
 		a.liveStartupLabel === b.liveStartupLabel &&
 		a.rollbackable === b.rollbackable &&
+		a.owningTurnOutcome === b.owningTurnOutcome &&
 		sameContent(a.outcome, b.outcome) &&
 		sameContent(a.diff, b.diff) &&
 		sameContent(a.plan, b.plan) &&
@@ -9564,6 +9565,7 @@ type SettleAnchor = {
 const LOGIN_RETRY_WINDOW_MS = 60_000;
 
 type TimelineGroup = {
+	owningTurnOutcome?: NonNullable<TimelineGroup["outcome"]>["state"];
 	key: string;
 	turnId?: string;
 	/** Where this group sits in the timeline: the lowest sequence it contains. */
@@ -10649,6 +10651,7 @@ function splitTurn(group: TimelineGroup, beside: readonly TimelineGroup[]): Time
 			turnId: group.turnId,
 			anchor,
 			items,
+			owningTurnOutcome: group.outcome?.state,
 			outcome: {
 				state: "completed" as const,
 				durationMs:

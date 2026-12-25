@@ -5251,7 +5251,7 @@ function RestoreSteerText({ text }: { text: string }) {
 	const { t } = useTranslation();
 	const addToChat = useAddTextToChat(useContext(ChatDraftSessionId));
 	const [failed, setFailed] = useState(false);
-	if (!addToChat || failed) return <CopyButton compact size="icon-xs" text={text} label={t("chat.unsent.copy")} />;
+	if (!addToChat || failed) return <CopyButton compact size="icon-xs" text={text} label={t("chat.unsent.copy")} copiedLabel={t("scriptRun.copied")} />;
 	return (
 		<Button type="button" variant="quiet" size="sm" onClick={() => setFailed(!addToChat(text))}>
 			{t("chat.steer.restoreText")}
