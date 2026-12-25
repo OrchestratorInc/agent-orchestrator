@@ -74,7 +74,7 @@ function useOfferAgents(hostId: string | undefined, enabled: boolean): boolean {
 	const windows = isWindowsPlatform();
 	switch (preference.kind) {
 		case "auto":
-			return !catalog.isPending && shellStartsAgents(catalog.data?.default.path, windows);
+			return !catalog.isPending && shellStartsAgents(catalog.data?.default?.path, windows);
 		case "custom":
 			return shellStartsAgents(preference.path, windows);
 		case "wsl":
