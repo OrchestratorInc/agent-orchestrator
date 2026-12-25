@@ -94,7 +94,7 @@ ao project set-config <project-id> \
 
 ## Track spend per project
 
-Vercel reports spend for each API key, so create one key per project. For Claude Code with a saved custom base URL, set only `ANTHROPIC_AUTH_TOKEN` in the project: its sessions keep the saved address and use the project's key. For Codex, use the [one-project setup](#codex).
+Vercel reports spend for each API key, so create one key per project. For Claude Code with a saved custom base URL, set only `ANTHROPIC_AUTH_TOKEN` in the project: its sessions keep the saved address and use the project's key. For Codex, remove any saved custom base URL first, because it overrides a project's key, then use the [one-project setup](#codex) in each project.
 
 You can also give each key a [budget](https://vercel.com/docs/ai-gateway/observability-and-spend/budgets). Once a key is over it, the gateway refuses requests and the agent reports an error.
 
