@@ -1,111 +1,125 @@
 ---
 title: Use Vercel AI Gateway
-description: Route Claude Code and Codex sessions through Vercel AI Gateway with a project's environment variables.
+description: Send Claude Code and Codex requests through Vercel AI Gateway, for every session or for one project.
 ---
 
-[Vercel AI Gateway](https://vercel.com/docs/ai-gateway) gives you one API key, spend tracking and request traces across model providers. Orchestrator doesn't proxy model calls: each agent talks to its provider directly. To send an agent's requests through the gateway, give that agent the gateway's address and key in the project's environment variables.
+[Vercel AI Gateway](https://vercel.com/docs/ai-gateway) puts many model providers behind one API key, with request logs and spend in one place. Orchestrator does not proxy model calls: each agent talks to its provider directly. To use the gateway, give Claude Code or Codex the gateway's address and a gateway key.
+
+| Where it applies | Where to set it |
+| --- | --- |
+| Every session of an agent | **Settings → Agents**, as a [custom base URL](#every-session) |
+| One project, or a separate key per project | The project's [**Environment**](#one-project) |
+
+This guide covers projects that run on your computer. Requests are billed to your AI Gateway credits, not to your Claude or ChatGPT subscription. See [Vercel's pricing](https://vercel.com/docs/ai-gateway/pricing).
 
 ## Before you start
 
-- Orchestrator installed, with the project added. See [Installation](/installation).
-- An AI Gateway API key: in the Vercel dashboard, open **AI Gateway**, then **API keys**, and create a key.
-- Claude Code or Codex set up as the project's worker or orchestrator agent. See [Per-role agents](/guides/per-role-agents).
+- Create a key on the **API Keys** page under **AI Gateway** in the Vercel dashboard. Copy it then: Vercel does not show it again.
+- Install the agent you want to use. See [Installation](/installation).
 
-## Claude Code
+## Every session
 
-<Steps>
-<Step>
+1. Open **Settings → Agents** and select **Claude Code** or **Codex**.
+2. On the **Account** tab, choose **Add account** (the **+** button), then **Custom base URL**.
+3. Enter the **Base URL** for that agent and your gateway key as the **API key**, then choose **Save**.
 
-### Add the variables to the project
+   | Agent | Base URL |
+   | --- | --- |
+   | Claude Code | `https://ai-gateway.vercel.sh/claude-code` |
+   | Codex | `https://ai-gateway.vercel.sh/codex/v1` |
 
-Open the project's settings and go to **Environment**. Add these three variables:
+4. Set the model on the **Models** tab. Claude Code starts on the first model the gateway lists; choose **Make default** on another to change it. For Codex, Orchestrator cannot read the gateway's model list, so add a model ID from [Vercel's model list](https://vercel.com/ai-gateway/models), such as `openai/gpt-6.3-astra`. The first one you add becomes the default.
+5. Start a new session. Running sessions keep the provider they started with.
+
+Only the Claude Code address leaves out `/v1`, because Claude Code adds it. If the gateway refuses the key, **Save** reports that the endpoint rejected it.
+
+While the endpoint is saved, every session of that agent uses it instead of your signed-in accounts. To go back, choose **Edit** on the **Custom base URL** row, then **Remove**.
+
+## One project
+
+Open the project's row menu, choose **Project settings → Environment**, and add the variables for your agent. **Paste .env** takes them all at once. They reach new sessions, reviewers, terminals, and previews in that project; running sessions keep their old values.
+
+### Claude Code
 
 ```bash
-ANTHROPIC_BASE_URL=https://ai-gateway.vercel.sh/coding-agent
-ANTHROPIC_AUTH_TOKEN=<your AI Gateway API key>
+ANTHROPIC_BASE_URL=https://ai-gateway.vercel.sh/claude-code
+ANTHROPIC_AUTH_TOKEN=<your AI Gateway key>
 ANTHROPIC_API_KEY=
 ```
 
-Keep `ANTHROPIC_API_KEY` in the list with an empty value. If it holds an Anthropic key, Claude Code sends that key to the gateway as well, in an `x-api-key` header. The `/coding-agent` address has no `/v1`, because Claude Code adds `/v1/messages` itself.
+Keep the empty `ANTHROPIC_API_KEY`. Without it, an Anthropic key set in your shell is sent to the gateway along with the gateway key.
 
-From the CLI, `ao project set-config <id> --env KEY=VALUE` sets the same variables. `--env` replaces the whole list, so repeat any variables the project already has.
+### Codex
 
-</Step>
-<Step>
+Codex reads its provider from `config.toml`, so give the project its own Codex folder.
 
-### Start a new session
-
-The variables reach every new session in the project: worker and orchestrator sessions, Chat and Terminal interfaces, reviewers, terminals and setup commands. Sessions that are already running keep their old environment, so start a new one or restart the agent.
-
-</Step>
-</Steps>
-
-## Codex
-
-Codex reads its model provider from a `config.toml` file, and `model_provider` in that file applies to every Codex session that reads it. Choose where the gateway applies.
-
-### One project only
-
-Give the project its own Codex settings folder, so only its sessions use the gateway:
-
-1. Create a folder, for example `/Users/you/.codex-vercel`, and in it a `config.toml` with:
+1. Sign in to Codex on this computer if you have not. Orchestrator checks that sign-in before it starts a Codex session, even though the requests use the gateway key.
+2. Create a folder, for example `/Users/you/.codex-vercel`, with this `config.toml`:
 
    ```toml
    model_provider = "vercel"
-   model = "openai/gpt-6-astra"
+   model = "openai/gpt-6.3-astra"
 
    [model_providers.vercel]
    name = "Vercel AI Gateway"
    base_url = "https://ai-gateway.vercel.sh/codex/v1"
+   model_catalog_url = "https://ai-gateway.vercel.sh/codex/v1/models?catalog=full"
    env_key = "AI_GATEWAY_API_KEY"
    wire_api = "responses"
    ```
 
-2. In the project's **Environment**, add both variables. Use the folder's full path; `~` isn't expanded here.
+   `model_catalog_url` needs Codex 0.166.0 or later. Leave that line out on older versions.
+
+3. Add both variables to the project's **Environment**. Use the full path, because `~` is not expanded:
 
    ```bash
    CODEX_HOME=/Users/you/.codex-vercel
-   AI_GATEWAY_API_KEY=<your AI Gateway API key>
+   AI_GATEWAY_API_KEY=<your AI Gateway key>
    ```
 
-3. Copy over anything from your usual Codex setup that these sessions still need. The new folder starts empty, so it doesn't have your `~/.codex/config.toml` settings (MCP servers, sandbox and approval settings, profiles) or your global instructions in `~/.codex/AGENTS.md`. Copy those sections into the new `config.toml`, below the `model_provider` and `model` lines, and copy `AGENTS.md` into the folder.
-4. Start a new Codex session in the project.
+The new folder starts without your MCP servers, approval settings, or global instructions. Copy what you need from `~/.codex`: put top-level settings such as `approval_policy` and `sandbox_mode` above `[model_providers.vercel]`, sections such as `[mcp_servers.<name>]` below it, and `AGENTS.md` beside `config.toml`.
 
-Codex sessions in other projects and your own terminals keep `~/.codex` and your usual sign-in. The new folder has no Codex sign-in of its own, which is fine: the gateway key authenticates. This setup doesn't apply to sessions on a separate Codex account, because the account's own settings folder takes the place of `CODEX_HOME`; use **Every Codex session** for those.
+This setup is ignored in two cases: when Codex has a saved **Custom base URL**, and when the session runs on a Codex account you added to Orchestrator, because that account has its own Codex folder.
 
-### Every Codex session
+### From the CLI
 
-1. Edit `~/.codex/config.toml`. Set `model_provider = "vercel"` and the `model` line at the top of the file, above the first `[section]` header: change them if the file already has them, since a key can appear only once and a line below a header belongs to that section. Then add the `[model_providers.vercel]` block from above at the end of the file.
-2. Export the key from your shell profile, so every Codex session has it, in Orchestrator and in your own terminals:
+```bash
+ao project set-config <project-id> \
+  --env ANTHROPIC_BASE_URL=https://ai-gateway.vercel.sh/claude-code \
+  --env "ANTHROPIC_AUTH_TOKEN=<your AI Gateway key>" \
+  --env ANTHROPIC_API_KEY=
+```
 
-   ```bash
-   export AI_GATEWAY_API_KEY="<your AI Gateway API key>"
-   ```
+`--env` replaces the project's whole list, so repeat the variables you want to keep. `ao project get <project-id> --json` shows them.
 
-3. Restart the desktop app so it reads the new shell environment, then start a new Codex session.
+## Track spend per project
 
-If the key is set only in one project's **Environment**, Codex sessions elsewhere still use the gateway provider but have no key, and fail to authenticate.
+Vercel reports spend for each API key, so create one key per project. For Claude Code with a saved custom base URL, set only `ANTHROPIC_AUTH_TOKEN` in the project: its sessions keep the saved address and use the project's key. For Codex, use the [one-project setup](#codex).
 
-This setup also covers sessions on a separate Codex account: each account's settings folder links to your `~/.codex/config.toml`, so it uses the same provider, and the key from your environment reaches it.
-
-
-For other agents, set the variables from Vercel's page for that agent in the same **Environment** list. Vercel lists them under [coding agents](https://vercel.com/docs/ai-gateway/coding-agents).
+You can also give each key a [budget](https://vercel.com/docs/ai-gateway/observability-and-spend/budgets). Once a key is over it, the gateway refuses requests and the agent reports an error.
 
 ## Check that it works
 
-Start a session and send it a prompt. The requests appear in the Vercel dashboard under **AI Gateway**, with traces under **Observability**. If you get an authentication error instead, check the key and that the session started after you saved the variables.
+Send a prompt in a new session, then open **Logs** under **AI Gateway** in the Vercel dashboard. The request should be there with the model you chose.
 
-## Split spend between projects
+- **Nothing in the logs:** the session started before you saved the settings, or runs in another project. Start a new one.
+- **Authentication error:** check the key, and that the base URL matches the agent.
+- **"Add or sign in to a Codex account":** the one-project Codex setup needs Codex signed in on this computer.
 
-Each project has its own environment, so give each project its own AI Gateway key. The gateway then reports spend and usage per key, which is per project in Orchestrator, even when many agents run at once.
+<Callout type="warn">
+	Project **Environment** values are stored without encryption, and agents in the project can read them. A custom base URL key is saved in a file only your user account can read, and sessions of that agent receive it. Use a gateway key you can revoke.
+</Callout>
 
-## Things to know
+<details>
+<summary>Verification scope</summary>
 
-- **Values are stored unencrypted** in the local project settings. Anyone who can use the project's sessions, and the agents themselves, can read them. Use a gateway key you can rotate.
-- **Variables set in your shell also work.** The desktop app reads your login shell's environment when it starts, so `export` lines in `~/.zshrc` reach the agents after you restart the app. The project's **Environment** is easier to change and applies to one project only.
-- **Separate agent accounts.** A session that runs on a separate Claude Code account, rather than your computer's own login, clears `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` when they come from your shell. Set them in the project's **Environment** instead. A session on a separate Codex account uses that account's own settings folder instead of `CODEX_HOME`. That folder shares your `~/.codex/config.toml`, so **Every Codex session** applies to it, but **One project only** doesn't.
+Checked on 26 December 2026 against the desktop source, Vercel's documentation, and real Claude Code 2.1.358 and Codex 0.177.4 sessions sent to a local stand-in for the gateway. No request was made with a real AI Gateway key, so billing, budgets, and the Vercel dashboard steps come from Vercel's documentation.
 
-## Related
+</details>
 
-- [Projects](/configuration/projects#configuration-fields): the `env` field and other project settings
-- [Claude Code with AI Gateway](https://vercel.com/docs/ai-gateway/coding-agents/claude-code) and [Codex with AI Gateway](https://vercel.com/docs/ai-gateway/coding-agents/openai-codex) on Vercel's site
+<Cards>
+	<Card title="Per-role agents" href="/guides/per-role-agents" description="Choose the agent and model for each role." />
+	<Card title="Projects" href="/configuration/projects" description="Environment variables and other project settings." />
+	<Card title="Claude Code on AI Gateway" href="https://vercel.com/docs/ai-gateway/coding-agents/claude-code" description="Vercel's setup page for Claude Code." />
+	<Card title="Codex on AI Gateway" href="https://vercel.com/docs/ai-gateway/coding-agents/openai-codex" description="Vercel's setup page for Codex." />
+</Cards>
