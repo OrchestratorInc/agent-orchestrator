@@ -199,6 +199,7 @@ terminal.
 cd frontend
 npm run web:capture -- --route /projects/ao-demo --out /tmp/board.png   # Headless screenshot (default for UI captures)
 npm run web:capture -- --route /projects/ao-demo --gif /tmp/flow.gif --click 'text=Resolve reviewer feedback' --pause 800
+npm run web:capture -- --sample v2 --out /tmp/bot.png   # Orchestrator V2 bot chat at /orchestrators/web-app
 npm run web:preview    # Interactive web preview on a free port (Rosé Pine dark + sample bridge)
 npm run web:preview -- --stop   # Stop this worktree's preview server and captures
 npm run dev:web        # Bare Vite renderer dev server (no preview bridge)
@@ -219,6 +220,15 @@ Node `fetch`) get through, and they reach that daemon's data, so use a dev or
 isolated daemon. To test Electron main/preload/IPC, native window chrome,
 `WebContentsView` browser composition, live PTY terminals, or mutating
 daemon flows, launch the desktop app (see `.agents/skills/ao-desktop-dev/SKILL.md`).
+
+`--sample v2` (for `web:capture` or `web:preview`) switches the sample data to
+Orchestrator V2: two bots, Atlas (`/orchestrators/web-app`) and Nova
+(`/orchestrators/docs-site`), with one Atlas worker in each worker-card state,
+unread and time rows, and a bot chat with a live working turn. The workspaces
+live in `frontend/src/renderer/lib/mock-data.ts` (`mockV2Workspaces`) and the
+chats in `frontend/scripts/web-preview-bridge.mjs`. It cannot be combined with
+`--daemon` or `--url`; to capture against a running V2 preview, start
+`web:preview -- --sample v2` and pass `--route` with `--url`.
 
 ### Build
 
