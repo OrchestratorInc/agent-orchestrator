@@ -98,6 +98,7 @@ export function isDaemonLead(item: ConversationItem | undefined): boolean {
 }
 
 const SUBAGENT_NOTE = "The user doesn't see this message or your subagents.";
+const WORK_STEPS: ReadonlySet<string> = new Set(["command", "file_change", "mcp_tool", "ao_action", "approval", "user_input"]);
 
 /** AO's message bringing an orchestrator its subagents' results (the daemon's SubagentNote). No wake owns its turn, so nothing tells its reply. */
 function isSubagentResults(item: ConversationItem): boolean {
@@ -161,6 +162,8 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 	const unread = new Set<string>();
 	const replies = new Map<string, string[]>();
 	const results = new Set<string>();
+	const lastStep = new Map<string, number>();
+	const lastReply = new Map<string, number>();
 	for (const item of items) {
 		if (!item.turnId) continue;
 		if (!seen.has(item.turnId)) {
@@ -177,9 +180,13 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 		}
 		if (isYours(item)) yourTurns.add(item.turnId);
 		if (item.kind === "message" && item.role === "assistant" && !isDigestReply(item)) replies.set(item.turnId, [...(replies.get(item.turnId) ?? []), squash(item.text)]);
+		if (item.kind === "activity" && WORK_STEPS.has(item.activityKind)) lastStep.set(item.turnId, Math.max(item.sequence, lastStep.get(item.turnId) ?? -1));
+		if (item.kind === "message" && item.role === "assistant" && !isDigestReply(item) && item.text.trim()) lastReply.set(item.turnId, Math.max(item.sequence, lastReply.get(item.turnId) ?? -1));
 	}
-	// A subagent result's answer shows as the user's own turns do: nothing else tells it.
-	for (const turnId of results) if (replies.get(turnId)?.some(Boolean)) daemonTurns.delete(turnId);
+	// A completed subagent result that ends with an answer after its last step shows as the user's own turns do: nothing else tells it.
+	for (const turnId of results) {
+		if (turnById.get(turnId)?.state === "completed" && (lastReply.get(turnId) ?? -1) > (lastStep.get(turnId) ?? -1)) daemonTurns.delete(turnId);
+	}
 	// A wake shown whole shows its replies, and its tell is usually the last of them again.
 	const repeatsReply = (item: ConversationItem) => {
 		const told = orchestratorMessageOf(item);

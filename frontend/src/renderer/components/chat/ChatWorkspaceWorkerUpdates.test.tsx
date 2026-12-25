@@ -1939,7 +1939,7 @@ describe("Orchestrator V2 chat", () => {
 		const { container } = render(
 			<QueryClientProvider client={queryClient}>
 				<TooltipProvider>
-					<ChatWorkspace snapshot={snapshot(botChatItems(all))} wakeTurnIds={daemonTurnIds(all)} sessionRole="orchestrator" orchestratorV2 />
+					<ChatWorkspace snapshot={snapshot(botChatItems(all))} wakeTurnIds={daemonTurnIds({ items: all, turns: [] })} sessionRole="orchestrator" orchestratorV2 />
 				</TooltipProvider>
 			</QueryClientProvider>,
 		);
@@ -1963,7 +1963,7 @@ describe("Orchestrator V2 chat", () => {
 			<QueryClientProvider client={queryClient}>
 				<TooltipProvider>
 					<BubbleReplies.Provider value>
-						<ChatWorkspace snapshot={snapshot(botChatItems(all))} wakeTurnIds={daemonTurnIds(all)} sessionRole="orchestrator" orchestratorV2 />
+						<ChatWorkspace snapshot={snapshot(botChatItems(all))} wakeTurnIds={daemonTurnIds({ items: all, turns: [] })} sessionRole="orchestrator" orchestratorV2 />
 					</BubbleReplies.Provider>
 				</TooltipProvider>
 			</QueryClientProvider>,
