@@ -596,10 +596,10 @@ it("leaves remote access that was already on running when linking fails", async 
 	Object.assign(fake.daemon, { enabled: true, password: "pw-phone", tunnelHost: fake.TUNNEL });
 	fake.cloud.failPut = true;
 	renderAccess();
-	flip(await readyAccess());
+	fireEvent.click(within(await readyAccess()).getByRole("radio", VIEW));
 
 	expect(await screen.findByRole("alert")).toBeVisible();
-	expect(fake.daemon).toMatchObject({ enabled: true, noPublicTunnel: false, password: "pw-phone", tunnelHost: fake.TUNNEL });
+	expect(fake.daemon).toMatchObject({ enabled: true, noPublicTunnel: false, password: "pw-phone", tunnelHost: fake.TUNNEL, viewOnly: false });
 });
 
 it("shortens a long computer name to fit the account", async () => {
