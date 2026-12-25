@@ -903,10 +903,8 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 		if firstNote.System {
 			continue
 		}
-		// A reply turns AO's review summary into a thread; it asks for no change.
-		if _, key, ok := firstNote.reviewMarker(self); ok && key == "" {
-			continue
-		}
+		_, rootKey, ok := firstNote.reviewMarker(self)
+		onSummary := ok && rootKey == ""
 
 		resolved := true
 		allBot := true
@@ -918,7 +916,8 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 			if n.System {
 				continue
 			}
-			isBot := isBotAuthor(n.Author.Username)
+			// Replies to AO's summary are feedback, the summary itself is not.
+			isBot := isBotAuthor(n.Author.Username) || (onSummary && j == 0)
 			if !isBot {
 				allBot = false
 			}
@@ -934,8 +933,11 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 			}
 			if j < reviewCommentLimitPerThread {
 				body, reviewID := n.Body, ""
-				if runID, _, ok := n.reviewMarker(self); ok {
-					body, reviewID = reviewMarkerPattern.ReplaceAllString(body, ""), reviewIDByRun[runID]
+				if runID, key, ok := n.reviewMarker(self); ok {
+					body = reviewMarkerPattern.ReplaceAllString(body, "")
+					if key != "" {
+						reviewID = reviewIDByRun[runID]
+					}
 				}
 				comments = append(comments, ports.SCMReviewCommentObservation{
 					ID:        strconv.Itoa(n.ID),

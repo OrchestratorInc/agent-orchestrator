@@ -14,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 )
 
 // fakeMergeRequest keeps the notes posted to one merge request, as GitLab does.
@@ -156,9 +157,22 @@ func TestPublishReviewPlacesCommentsOnTheReviewedVersion(t *testing.T) {
 		t.Errorf("comment = %+v, want the bare finding linked to review %s", c, result.ID)
 	}
 
-	mr.discussions[5]["individual_note"] = false
-	if review, err = p.FetchReviewThreads(ctx(), request.PR); err != nil || len(review.Threads) != 5 {
-		t.Errorf("a reply to the summary made it a thread to fix: %d threads, err %v", len(review.Threads), err)
+	summary := mr.discussions[5]
+	summary["individual_note"] = false
+	summary["notes"] = append(summary["notes"].([]any), noteBy("maya", 201, "Fixed"), noteBy("omar", 202, "Also rename it"))
+	if review, err = p.FetchReviewThreads(ctx(), request.PR); err != nil || len(review.Threads) != 6 || len(review.Reviews) != 1 {
+		t.Fatalf("observed %+v, err %v, want the replies to the summary as a sixth thread", review, err)
+	}
+	// The summary stays as the root, so the worker's reply still reads as a reply.
+	replied := review.Threads[5]
+	var actionable []string
+	for _, c := range replied.Comments {
+		if contract.IsActionableReviewComment(replied.Resolved, c.IsBot, replied.Path, replied.Line) {
+			actionable = append(actionable, c.ID)
+		}
+	}
+	if len(replied.Comments) != 3 || replied.Comments[0].ID != result.ID || replied.Comments[0].ReviewID != "" || !slices.Equal(actionable, []string{"201", "202"}) {
+		t.Errorf("thread = %+v, actionable %v, want the summary as a silent root and both replies", replied, actionable)
 	}
 }
 
