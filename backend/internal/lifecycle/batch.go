@@ -28,6 +28,12 @@ import (
 // a starting agent is tried again. The submit hook usually flushes it first.
 const draftRetryDelay = 10 * time.Second
 
+// Once out of tries, feedback waits for a new PR change or a manual resume.
+const (
+	agentWakeRetryDelay = time.Minute
+	maxAgentWakes       = 3
+)
+
 // conflictFirst opens a batch that carries a merge conflict with other items.
 const conflictFirst = "Resolve the merge conflict first and push the fix, then address the items below."
 
@@ -42,10 +48,14 @@ type chatQueue interface {
 type batchState struct {
 	mu       sync.Mutex
 	sessions map[domain.SessionID]*sessionBatch
+	// reviewSeen outlives exit cleanup so held or replayed reviews do not re-arm a wake.
+	reviewSeen map[domain.SessionID]map[string]string
 	// window is how long a session's flush waits after a PR check, so PRs
 	// checked in the same pass go together. Zero flushes inline (tests).
 	window time.Duration
 	chat   chatQueue
+	// wakeAgent restarts an exited Chat agent. Nil never restarts one.
+	wakeAgent func(context.Context, domain.SessionID) error
 }
 
 type sessionBatch struct {
@@ -56,11 +66,28 @@ type sessionBatch struct {
 	// user's draft or a question held it, or the release failed. conflict
 	// keeps a parked merge conflict's right to go to a waiting agent.
 	parked, conflict bool
+	// mayWake: feedback arrived after the exit, not held from before it.
+	mayWake   bool
+	wakeGen   uint64
+	wakes     int
+	wakeAfter time.Time
 }
 
 type prBatch struct {
 	url, ident string
 	nudges     []pendingNudge
+	mayWake    bool
+}
+
+func anyPRMayWake(prs []prBatch) bool {
+	return slices.ContainsFunc(prs, func(p prBatch) bool { return p.mayWake })
+}
+
+func clearWakeEligibility(sb *sessionBatch) {
+	sb.mayWake = false
+	for i := range sb.prs {
+		sb.prs[i].mayWake = false
+	}
 }
 
 // SetChatQueue wires the Chat queue PR feedback parks in.
@@ -68,6 +95,13 @@ func (m *Manager) SetChatQueue(q chatQueue) {
 	m.batch.mu.Lock()
 	defer m.batch.mu.Unlock()
 	m.batch.chat = q
+}
+
+// SetAgentWaker wires the restart of an exited Chat agent for review feedback.
+func (m *Manager) SetAgentWaker(wake func(context.Context, domain.SessionID) error) {
+	m.batch.mu.Lock()
+	defer m.batch.mu.Unlock()
+	m.batch.wakeAgent = wake
 }
 
 // SetBatchWindow sets how long a session's PR feedback waits after a PR check
@@ -79,9 +113,9 @@ func (m *Manager) SetBatchWindow(d time.Duration) {
 }
 
 // queueFeedback replaces prURL's items in id's batch with nudges (none removes
-// the PR) and schedules the session's flush. Inline, the flush's error is the
-// caller's.
-func (m *Manager) queueFeedback(ctx context.Context, id domain.SessionID, prURL, ident string, nudges []pendingNudge) error {
+// the PR), updates review-seen state and wake eligibility atomically, and
+// schedules the session's flush. Inline, the flush's error is the caller's.
+func (m *Manager) queueFeedback(ctx context.Context, id domain.SessionID, prURL, ident string, nudges []pendingNudge, allowWake, pruneComments bool) error {
 	m.batch.mu.Lock()
 	if m.batch.sessions == nil {
 		m.batch.sessions = map[domain.SessionID]*sessionBatch{}
@@ -95,10 +129,20 @@ func (m *Manager) queueFeedback(ctx context.Context, id domain.SessionID, prURL,
 	switch {
 	case len(nudges) == 0 && i >= 0:
 		sb.prs = slices.Delete(sb.prs, i, i+1)
+		i = -1
+		if !anyPRMayWake(sb.prs) {
+			sb.mayWake = false
+		}
 	case len(nudges) > 0 && i >= 0:
 		sb.prs[i].nudges, sb.prs[i].ident = nudges, ident
 	case len(nudges) > 0:
 		sb.prs = append(sb.prs, prBatch{url: prURL, ident: ident, nudges: nudges})
+		i = len(sb.prs) - 1
+	}
+	if m.recordReviewFeedbackLocked(id, prURL, nudges, pruneComments) && allowWake && i >= 0 {
+		sb.prs[i].mayWake = true
+		sb.mayWake, sb.wakes, sb.wakeAfter = true, 0, time.Time{}
+		sb.wakeGen++
 	}
 	window := m.batch.window
 	m.batch.mu.Unlock()
@@ -132,7 +176,7 @@ func (m *Manager) scheduleFlush(id domain.SessionID, delay time.Duration) {
 			current.due = time.Time{}
 		}
 		m.batch.mu.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), ports.ChatStartLimit+time.Minute)
 		defer cancel()
 		if err := m.flushFeedback(ctx, id); err != nil {
 			slog.Default().WarnContext(ctx, "lifecycle: PR feedback not delivered", "session", id, "err", err)
@@ -161,6 +205,9 @@ func (m *Manager) flushFeedback(ctx context.Context, id domain.SessionID) error 
 	// One flush per session at a time, from snapshot to release, so an older
 	// flush cannot overwrite what a newer one parked.
 	defer m.react.lockKey("flush:" + string(id))()
+	if hold, err := m.wakeForReview(ctx, id); hold || err != nil {
+		return err
+	}
 	m.batch.mu.Lock()
 	sb := m.batch.sessions[id]
 	var prs []prBatch
@@ -185,9 +232,24 @@ func (m *Manager) flushFeedback(ctx context.Context, id domain.SessionID) error 
 	if err != nil {
 		return err
 	}
-	if !found || rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
+	if !found || rec.IsTerminated {
 		m.batch.mu.Lock()
+		if sb := m.batch.sessions[id]; sb != nil && sb.timer != nil {
+			sb.timer.Stop()
+		}
 		delete(m.batch.sessions, id)
+		delete(m.batch.reviewSeen, id)
+		m.batch.mu.Unlock()
+		return nil
+	}
+	if rec.Activity.State == domain.ActivityExited {
+		m.batch.mu.Lock()
+		if sb := m.batch.sessions[id]; sb != nil && !sb.mayWake {
+			if sb.timer != nil {
+				sb.timer.Stop()
+			}
+			delete(m.batch.sessions, id)
+		}
 		m.batch.mu.Unlock()
 		return nil
 	}
@@ -195,6 +257,279 @@ func (m *Manager) flushFeedback(ctx context.Context, id domain.SessionID) error 
 		return m.flushChat(ctx, rec, prs, parked || len(prs) > 0, parkedConflict, chat)
 	}
 	return m.flushTerminal(ctx, rec, prs)
+}
+
+// reviewMayWake reports whether review feedback may restart rec's exited agent.
+func (m *Manager) reviewMayWake(rec domain.SessionRecord) bool {
+	m.batch.mu.Lock()
+	defer m.batch.mu.Unlock()
+	return m.batch.wakeAgent != nil && rec.AutoInjectReview &&
+		domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat
+}
+
+func commentFeedbackForPR(key, prURL string) bool {
+	return prURL != "" && strings.HasPrefix(key, "comment:"+prURL+":")
+}
+
+func reviewFeedbackForPR(key, prURL string) bool {
+	return prURL != "" && (strings.HasPrefix(key, "comment:"+prURL+":") || strings.HasPrefix(key, "review:"+prURL+":"))
+}
+
+func (m *Manager) dropPRFeedback(id domain.SessionID, prURL string) {
+	m.batch.mu.Lock()
+	defer m.batch.mu.Unlock()
+	if seen := m.batch.reviewSeen[id]; seen != nil {
+		for k := range seen {
+			if reviewFeedbackForPR(k, prURL) {
+				delete(seen, k)
+			}
+		}
+		if len(seen) == 0 {
+			delete(m.batch.reviewSeen, id)
+		}
+	}
+	sb := m.batch.sessions[id]
+	if sb == nil {
+		return
+	}
+	if i := slices.IndexFunc(sb.prs, func(p prBatch) bool { return p.url == prURL }); i >= 0 {
+		sb.prs = slices.Delete(sb.prs, i, i+1)
+	}
+	if !anyPRMayWake(sb.prs) {
+		sb.mayWake = false
+	}
+	if len(sb.prs) == 0 && !sb.parked {
+		if sb.timer != nil {
+			sb.timer.Stop()
+		}
+		delete(m.batch.sessions, id)
+	}
+}
+
+func (m *Manager) forgetReviewSeen(id domain.SessionID, key, sig string) {
+	m.batch.mu.Lock()
+	defer m.batch.mu.Unlock()
+	if seen := m.batch.reviewSeen[id]; seen != nil && seen[key] == sig {
+		delete(seen, key)
+		if len(seen) == 0 {
+			delete(m.batch.reviewSeen, id)
+		}
+	}
+}
+
+// recordReviewFeedbackLocked records review feedback signatures under m.batch.mu
+// and reports whether any review feedback item is new or changed.
+func (m *Manager) recordReviewFeedbackLocked(id domain.SessionID, prURL string, nudges []pendingNudge, pruneComments bool) bool {
+	if m.batch.reviewSeen == nil {
+		m.batch.reviewSeen = map[domain.SessionID]map[string]string{}
+	}
+	seen := m.batch.reviewSeen[id]
+	var activeComments map[string]struct{}
+	if pruneComments && seen != nil {
+		activeComments = make(map[string]struct{}, len(nudges))
+	}
+	newReview := false
+	for _, n := range nudges {
+		if !isReviewFeedback(n.key) {
+			continue
+		}
+		if activeComments != nil && commentFeedbackForPR(n.key, prURL) {
+			activeComments[n.key] = struct{}{}
+		}
+		if seen == nil {
+			seen = map[string]string{}
+			m.batch.reviewSeen[id] = seen
+		}
+		if prev, ok := seen[n.key]; !ok || prev != n.sig {
+			seen[n.key] = n.sig
+			newReview = true
+		}
+	}
+	if activeComments != nil {
+		for k := range seen {
+			if commentFeedbackForPR(k, prURL) {
+				if _, ok := activeComments[k]; !ok {
+					delete(seen, k)
+				}
+			}
+		}
+		if len(seen) == 0 {
+			delete(m.batch.reviewSeen, id)
+		}
+	}
+	return newReview
+}
+
+func (m *Manager) rescheduleWakeRetry(id domain.SessionID) {
+	m.batch.mu.Lock()
+	sb, window := m.batch.sessions[id], m.batch.window
+	retry := window > 0 && sb != nil && sb.mayWake && sb.wakes < maxAgentWakes
+	m.batch.mu.Unlock()
+	if retry {
+		m.scheduleFlush(id, agentWakeRetryDelay)
+	}
+}
+
+// wakeForReview restarts id's exited agent for due review feedback; hold keeps the batch.
+func (m *Manager) wakeForReview(ctx context.Context, id domain.SessionID) (hold bool, err error) {
+	var (
+		sb         *sessionBatch
+		wake       func(context.Context, domain.SessionID) error
+		window     time.Duration
+		prs        []prBatch
+		gen        uint64
+		outOfTries bool
+		pause      time.Duration
+	)
+	for {
+		m.batch.mu.Lock()
+		preSB := m.batch.sessions[id]
+		var preGen uint64
+		if preSB != nil {
+			preGen = preSB.wakeGen
+		}
+		m.batch.mu.Unlock()
+
+		rec, found, err := m.store.GetSession(ctx, id)
+		if err != nil {
+			m.rescheduleWakeRetry(id)
+			return true, err
+		}
+		mayWake := m.reviewMayWake(rec)
+		m.batch.mu.Lock()
+		sb, wake, window = m.batch.sessions[id], m.batch.wakeAgent, m.batch.window
+		if !found || rec.IsTerminated || sb == nil {
+			m.batch.mu.Unlock()
+			return false, nil
+		}
+		if rec.Activity.State != domain.ActivityExited {
+			if sb == preSB && sb.wakeGen == preGen {
+				clearWakeEligibility(sb)
+				m.batch.mu.Unlock()
+				return false, nil
+			}
+			if sb.mayWake {
+				// A wake was armed after our session snapshot; re-read the session
+				// before deciding whether to clear mayWake or wake the agent.
+				m.batch.mu.Unlock()
+				if err := ctx.Err(); err != nil {
+					m.rescheduleWakeRetry(id)
+					return true, err
+				}
+				continue
+			}
+			m.batch.mu.Unlock()
+			return false, nil
+		}
+		if !mayWake {
+			m.batch.mu.Unlock()
+			return false, nil
+		}
+		if !sb.mayWake {
+			hold := len(sb.prs) > 0
+			m.batch.mu.Unlock()
+			return hold, nil
+		}
+		prs = make([]prBatch, 0, len(sb.prs))
+		for _, pr := range sb.prs {
+			pr.nudges = slices.Clone(pr.nudges)
+			prs = append(prs, pr)
+		}
+		gen = sb.wakeGen
+		outOfTries, pause = sb.wakes >= maxAgentWakes, sb.wakeAfter.Sub(m.clock())
+		m.batch.mu.Unlock()
+		break
+	}
+
+	if due, err := m.reviewFeedbackDue(ctx, id, prs); err != nil || !due {
+		if err != nil {
+			m.rescheduleWakeRetry(id)
+			return true, err
+		}
+		m.batch.mu.Lock()
+		cur := m.batch.sessions[id]
+		if cur == sb && sb.wakeGen == gen {
+			clearWakeEligibility(sb)
+		}
+		hold := cur != nil && cur.mayWake
+		m.batch.mu.Unlock()
+		return hold, nil
+	}
+	if outOfTries {
+		return true, nil
+	}
+	if pause > 0 {
+		if window > 0 {
+			m.scheduleFlush(id, pause)
+		}
+		return true, nil
+	}
+
+	wakeCtx, cancel := context.WithTimeout(ctx, ports.ChatStartLimit)
+	defer cancel()
+	err = wake(wakeCtx, id)
+	if err == nil {
+		var rec domain.SessionRecord
+		var found bool
+		rec, found, err = m.store.GetSession(ctx, id)
+		if err == nil && found && !rec.IsTerminated && rec.Activity.State == domain.ActivityExited {
+			err = errors.New("agent is still exited")
+		}
+	}
+	m.batch.mu.Lock()
+	if err == nil {
+		if m.batch.sessions[id] == sb && sb.wakeGen == gen {
+			clearWakeEligibility(sb)
+			sb.wakes, sb.wakeAfter = 0, time.Time{}
+		}
+		m.batch.mu.Unlock()
+		return false, nil
+	}
+	retry := false
+	if m.batch.sessions[id] == sb && sb.wakeGen == gen {
+		sb.wakes++
+		sb.wakeAfter = m.clock().Add(agentWakeRetryDelay)
+		retry = window > 0 && sb.mayWake && sb.wakes < maxAgentWakes
+	}
+	m.batch.mu.Unlock()
+	if retry {
+		m.scheduleFlush(id, agentWakeRetryDelay)
+	}
+	return true, errors.Errorf("restart exited agent for review feedback: %w", err)
+}
+
+func (m *Manager) reviewFeedbackDue(ctx context.Context, id domain.SessionID, prs []prBatch) (bool, error) {
+	for _, pr := range prs {
+		if !pr.mayWake {
+			continue
+		}
+		row, found, err := m.store.GetPR(ctx, pr.url)
+		if err != nil {
+			return false, err
+		}
+		if found && (row.Merged || row.Closed || (row.SessionID != "" && row.SessionID != id)) {
+			continue
+		}
+		for _, n := range pr.nudges {
+			if !isReviewFeedback(n.key) {
+				continue
+			}
+			if target, ok := parseNudgeKey(n.key); ok && target.prURL == pr.url {
+				stale, _, err := m.nudgeKeyStale(ctx, id, n.key)
+				if err != nil {
+					return false, err
+				}
+				if stale {
+					m.forgetReviewSeen(id, n.key, n.sig)
+					continue
+				}
+			}
+			if due, _, err := m.nudgeDue(ctx, pr.url, n.key, n.sig, n.maxAttempts); err != nil || due {
+				return due, err
+			}
+		}
+	}
+	return false, nil
 }
 
 // conflictsFirst orders a PR's items with its merge conflict first.
