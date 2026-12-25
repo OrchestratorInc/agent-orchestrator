@@ -1473,6 +1473,9 @@ export async function sanitizeRendererProperties(
 			if ((event === "ao.tasks.create_failed" || event === "ao.tasks.created") && properties?.scope === "standalone") {
 				safe.scope = "standalone";
 			}
+			if (event === "ao.renderer.settings_save_failed" && typeof properties?.error_code === "string" && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(properties.error_code)) {
+				safe.error_code = properties.error_code;
+			}
 			break;
 		}
 		case "ao.renderer.cloud_orchestrator_spawn_succeeded":
