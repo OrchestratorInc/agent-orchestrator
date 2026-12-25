@@ -170,14 +170,25 @@ export function registerRemotesIpc(
 			unsaved.delete(unsavedKey(account, typed.hostId));
 		}
 	};
-	// Keep edits and connects ordered so an update cannot leave a stale proxy.
-	// ponytail: one queue includes network probes; split by host if five-host setup is too slow.
+	// Edits wait for every host's connects, so an update cannot leave a stale proxy.
+	// A host's connect waits for earlier edits and its own connects, never another
+	// host's probes: one machine timing out must not hold every other one offline.
 	let pending: Promise<void> = Promise.resolve();
+	const hostTails = new Map<string, Promise<void>>();
+	const settled = (result: Promise<unknown>): Promise<void> => result.then(() => undefined, () => undefined);
 	const ordered = <T>(operation: () => Promise<T>): Promise<T> => {
-		const result = pending.then(operation, operation);
-		pending = result.then(() => undefined, () => undefined);
+		const result = Promise.all([pending, ...hostTails.values()]).then(operation);
+		pending = settled(result);
 		return result;
 	};
+	const orderedForHost = <T>(url: string, operation: () => Promise<T>): Promise<T> => {
+		const result = Promise.all([pending, hostTails.get(url)]).then(operation);
+		const tail = settled(result);
+		hostTails.set(url, tail);
+		void tail.then(() => { if (hostTails.get(url) === tail) hostTails.delete(url); });
+		return result;
+	};
+	const afterEdits = <T>(operation: () => Promise<T>): Promise<T> => pending.then(operation);
 	const accountID = async () => {
 		await requireAccount();
 		const id = await getAccountId();
@@ -311,7 +322,7 @@ export function registerRemotesIpc(
 		}
 	};
 
-	ipcMain.handle("remotes:list", (_event, includeErrorCode?: true) => ordered(async () => {
+	ipcMain.handle("remotes:list", (_event, includeErrorCode?: true) => afterEdits(async () => {
 		try {
 			await accountID();
 			const localHostId = await localIdentity();
@@ -394,7 +405,7 @@ export function registerRemotesIpc(
 		await removeSavedRemote(file, url, disconnect);
 		await hostsChanged();
 	}));
-	ipcMain.handle("remotes:connect", async (_event, url: string, hostId?: string) => ordered(async () => {
+	ipcMain.handle("remotes:connect", async (_event, url: string, hostId?: string) => orderedForHost(url, async () => {
 		const account = await accountID();
 		if (!(await owned()).some((entry) => entry.url === url && (!hostId || entry.hostId === hostId))) throw new ExpectedIpcError("Host does not belong to this account.");
 		const entry = await findRemote(file, url, hostId);
@@ -584,7 +595,7 @@ export function registerRemotesIpc(
 	ipcMain.handle("remotes:logHarnessSync", async (_event, line: unknown) => {
 		if (typeof line === "string") console.log(line.slice(0, 500));
 	});
-	ipcMain.handle("remotes:disconnect", async (_event, url: string) => ordered(() => disconnect(url)));
+	ipcMain.handle("remotes:disconnect", async (_event, url: string) => orderedForHost(url, () => disconnect(url)));
 	ipcMain.handle("remotes:computerName", () => computerName());
 	ipcMain.handle("remotes:previewUrl", async (_event, hostId: string, sessionId: string, sourceUrl: string) => {
 		const account = await accountID();

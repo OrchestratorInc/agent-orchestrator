@@ -492,6 +492,12 @@ function toRemoteWorkspaces(
 	return applyOptimisticSessionKills(kept) ?? kept;
 }
 
+function cachedRemoteWorkspaces(queryClient: QueryClient, hostId: string): WorkspaceSummary[] | undefined {
+	const projects = queryClient.getQueryData<Awaited<ReturnType<typeof fetchRemoteProjects>>>(remoteProjectsQueryKey(hostId));
+	const sessions = queryClient.getQueryData<Awaited<ReturnType<typeof fetchRemoteSessions>>>(remoteSessionsQueryKey(hostId));
+	return projects && sessions ? toRemoteWorkspaces(hostId, projects, sessions) : undefined;
+}
+
 async function fetchRemoteWorkspaces(hostId: string): Promise<WorkspaceSummary[]> {
 	// Checked once both reads are in: a rename that starts and lands while the
 	// project list is still loading must not lose to the session list read first.
@@ -1324,12 +1330,15 @@ export function useCachedProjectListed(projectId?: string, hostId?: string): boo
 /** Every project on one remote host, from the same cache as the board's
  * project query. The archive modal reads it, only while it is open. */
 export function useRemoteHostWorkspacesQuery(hostId: string, options: WorkspaceSubscriptionOptions = {}) {
+	const queryClient = useQueryClient();
 	return useQuery({
 		queryKey: remoteWorkspaceQueryKey(hostId),
 		queryFn: () => fetchRemoteWorkspaces(hostId),
 		enabled: Boolean(hostId) && options.enabled !== false,
 		subscribed: options.subscribed,
 		retry: 1,
+		initialData: () => cachedRemoteWorkspaces(queryClient, hostId),
+		initialDataUpdatedAt: () => queryClient.getQueryState(remoteSessionsQueryKey(hostId))?.dataUpdatedAt,
 	});
 }
 
@@ -1522,11 +1531,7 @@ export function useWorkspaceSession(sessionId: string, hostId?: string, localLoo
 		enabled: Boolean(hostId && sessionId),
 		// The sidebar's lists (read, or kept from the last visit) show the session at
 		// once, also while the host is offline; the read then replaces them.
-		initialData: () => {
-			const projects = queryClient.getQueryData<Awaited<ReturnType<typeof fetchRemoteProjects>>>(remoteProjectsQueryKey(hostId ?? ""));
-			const sessions = queryClient.getQueryData<Awaited<ReturnType<typeof fetchRemoteSessions>>>(remoteSessionsQueryKey(hostId ?? ""));
-			return hostId && projects && sessions ? toRemoteWorkspaces(hostId, projects, sessions) : undefined;
-		},
+		initialData: () => hostId ? cachedRemoteWorkspaces(queryClient, hostId) : undefined,
 		initialDataUpdatedAt: () => queryClient.getQueryState(remoteSessionsQueryKey(hostId ?? ""))?.dataUpdatedAt,
 	});
 	const selectLocalSession = useMemo(
