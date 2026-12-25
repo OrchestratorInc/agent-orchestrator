@@ -19,7 +19,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Archive, CalendarClock, ChevronDown, Copy, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Plus, Search, Settings, Trash2, User, ArrowLeft, MessagesSquare, MoreHorizontal } from "@/components/app-icons";
+import { Archive, CalendarClock, ChevronDown, Copy, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Plus, RotateCw, Search, Settings, Trash2, User, ArrowLeft, MessagesSquare, MoreHorizontal, WifiOff } from "@/components/app-icons";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, memo, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { artifactCount, groupArtifactsByProject, withKeptArtifacts } from "../lib/artifacts";
@@ -49,6 +49,7 @@ import { useLatestCallback } from "../hooks/useStable";
 import { useCloudLocalAuth } from "../hooks/useCloudLocalAuth";
 import { useLocalSignInDialogStore } from "../stores/local-signin-dialog-store";
 import { useShellMaybe } from "../lib/shell-context";
+import { offlineReason } from "../lib/remote-host-offline";
 import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { MAX_SESSION_DISPLAY_NAME_LEN, useSessionRename } from "../hooks/useSessionRename";
 import { useSessionPreviewHover } from "../hooks/useSessionPreviewHover";
@@ -100,6 +101,7 @@ import { ProjectIcon } from "./ProjectIcon";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { OrchestratorIcon } from "./icons";
 import { Badge } from "./ui/badge";
+import { hostReconnecting, useHostRetry } from "./HostOfflineStatus";
 import { cn } from "../lib/utils";
 import { sessionPRLine } from "../lib/session-pr-line";
 import { sessionBranchPresentation } from "../lib/session-branch";
@@ -731,10 +733,12 @@ export const SidebarV2 = memo(function SidebarV2({
 	const pinnedOrchestratorIds = useSidebarViewStore((state) => state.pinnedOrchestratorIds);
 	const workerOwners = useMemo(() => sidebarWorkerOwners([...workspaces, ...remoteWorkspaces]), [workspaces, remoteWorkspaces]);
 	const cloudUserId = useCloudMeUserId();
-	const listedBots = useMemo(
+	const sortedBots = useMemo(
 		() => sidebarOrchestrators(projectWorkspaces, remoteWorkspaces, { orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds, cloudUserId }, workerOwners),
 		[projectWorkspaces, remoteWorkspaces, orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds, cloudUserId, workerOwners],
 	);
+	const orchestratorPlaces = useMemo(() => groupOrchestratorsByPlace(sortedBots, remoteHosts), [sortedBots, remoteHosts]);
+	const listedBots = useMemo(() => orchestratorPlaces?.flatMap((place) => place.projects) ?? sortedBots, [orchestratorPlaces, sortedBots]);
 	const projectAvatars = useProjectAvatars(projectWorkspaces);
 	const { mutate: pinSessionMutate } = usePinSession();
 	const { mutate: unpinSessionMutate } = useUnpinSession();
@@ -1139,6 +1143,8 @@ export const SidebarV2 = memo(function SidebarV2({
 								activeSessionId={selection.activeSessionId}
 								onOpenSettings={openOrchestratorSettings}
 								listed={listedBots}
+								places={orchestratorPlaces}
+								remoteHosts={remoteHosts}
 								remoteProjects={remoteProjects}
 								selection={selection}
 							/>
@@ -1534,6 +1540,8 @@ function OrchestratorsSection({
 	onOpenEntry,
 	onRemoveProject,
 	listed,
+	places,
+	remoteHosts,
 	remoteProjects,
 	selection,
 	activeSessionId,
@@ -1545,6 +1553,8 @@ function OrchestratorsSection({
 	onOpenEntry: (entry: SidebarListEntry) => void;
 	onRemoveProject: (project: BotWorkspace) => void;
 	listed: readonly BotWorkspace[];
+	places?: readonly OrchestratorPlace[];
+	remoteHosts: readonly RemoteHost[];
 	/** Self-hosted machines' projects, which V2 lists beside this computer's. */
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string }[];
 	selection: Pick<Selection, "activeRemoteHostId" | "activeRemoteSessionId">;
@@ -1564,6 +1574,10 @@ function OrchestratorsSection({
 	const pinnedIds = useSidebarViewStore((state) => state.pinnedOrchestratorIds);
 	const setOrchestratorPinned = useSidebarViewStore((state) => state.setOrchestratorPinned);
 	const listedIds = useMemo(() => listed.map((project) => sessionUiKey(project.id, project.hostId)), [listed]);
+	const placeOf = useMemo(
+		() => new Map(places?.flatMap((place) => place.projects.map((project) => [sessionUiKey(project.id, project.hostId), place.key] as const))),
+		[places],
+	);
 	const sensors = useReorderSensors();
 	const dragClickGuard = usePostDragClickGuard();
 	const [listDragging, setListDragging] = useState(false);
@@ -1607,8 +1621,8 @@ function OrchestratorsSection({
 		const activeId = String(active.id);
 		dragClickGuard.markDragEnded(activeId);
 		clearDropTransitionFrame();
-		// Pins keep their pin order, so a drop on or among them glides home.
-		if (!over || pinnedIds.includes(activeId) || pinnedIds.includes(String(over.id))) {
+		// Pins keep their pin order and each place its own orchestrators, so a drop on a pin or in another place glides home.
+		if (!over || pinnedIds.includes(activeId) || pinnedIds.includes(String(over.id)) || placeOf.get(activeId) !== placeOf.get(String(over.id))) {
 			setListDragging(false);
 			setDropTransitionDisabledId(null);
 			return;
@@ -1623,13 +1637,40 @@ function OrchestratorsSection({
 			dropTransitionFrameRef.current = null;
 			setDropTransitionDisabledId(null);
 		});
-	}, [clearDropTransitionFrame, dragClickGuard, listedIds, pinnedIds, setOrchestratorOrder]);
+	}, [clearDropTransitionFrame, dragClickGuard, listedIds, pinnedIds, placeOf, setOrchestratorOrder]);
 
 	const onDragCancel = useCallback(() => {
 		clearDropTransitionFrame();
 		setListDragging(false);
 		setDropTransitionDisabledId(null);
 	}, [clearDropTransitionFrame]);
+	const renderRow = (project: BotWorkspace) => {
+		const key = sessionUiKey(project.id, project.hostId);
+		return (
+			<SortableOrchestratorListRow
+				detailed={detailed}
+				expanded={expandedBots.get(key) === true}
+				toggleWorkers={toggleWorkers}
+				workers={workersByProject.get(key)}
+				onOpenEntry={onOpenEntry}
+				onRemoveProject={onRemoveProject}
+				activeSessionId={project.hostId ? (selection.activeRemoteHostId === project.hostId ? selection.activeRemoteSessionId : undefined) : activeSessionId}
+				consumeDragClick={dragClickGuard.consumeClick}
+				dropTransitionDisabled={dropTransitionDisabledId === key}
+				grouped={Boolean(places)}
+				hostLabel={project.hostId ? remoteProjects.find((item) => item.workspace === project)?.hostLabel : undefined}
+				key={JSON.stringify([key, project.kind, project.cloudOrgId])}
+				listIsDragging={listDragging}
+				onActivity={touchOrchestrator}
+				onOpenSettings={onOpenSettings}
+				onPinnedChange={setOrchestratorPinned}
+				optimisticActivityAt={orchestratorActivityAt[key]}
+				pinned={pinnedIds.includes(key)}
+				project={project}
+			/>
+		);
+	};
+	const listGapClass = detailed ? "gap-1.5" : "gap-0.5";
 	const sortLabel: Record<SidebarOrchestratorSort, string> = {
 		recent: t("shell.sortRecent"),
 		name: t("shell.sortName"),
@@ -1683,37 +1724,106 @@ function OrchestratorsSection({
 					onDragStart={() => setListDragging(true)}
 					sensors={sensors}
 				>
-					<SortableContext items={listedIds} strategy={verticalListSortingStrategy}>
-						<div className={cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5")} ref={listRef}>
-							{listed.map((project) => {
-								const key = sessionUiKey(project.id, project.hostId);
-								return (
-									<SortableOrchestratorListRow
-										detailed={detailed}
-										expanded={expandedBots.get(key) === true}
-										toggleWorkers={toggleWorkers}
-										workers={workersByProject.get(key)}
-										onOpenEntry={onOpenEntry}
-										onRemoveProject={onRemoveProject}
-										activeSessionId={project.hostId ? (selection.activeRemoteHostId === project.hostId ? selection.activeRemoteSessionId : undefined) : activeSessionId}
-										consumeDragClick={dragClickGuard.consumeClick}
-										dropTransitionDisabled={dropTransitionDisabledId === key}
-										hostLabel={project.hostId ? remoteProjects.find((item) => item.workspace === project)?.hostLabel : undefined}
-										key={JSON.stringify([key, project.kind, project.cloudOrgId])}
-										listIsDragging={listDragging}
-										onActivity={touchOrchestrator}
-										onOpenSettings={onOpenSettings}
-										onPinnedChange={setOrchestratorPinned}
-										optimisticActivityAt={orchestratorActivityAt[key]}
-										pinned={pinnedIds.includes(key)}
-										project={project}
-									/>
-								);
-							})}
-						</div>
-					</SortableContext>
+					<div className={cn("flex flex-col", listGapClass)} ref={listRef}>
+						{places ? places.map((place) => (
+							<OrchestratorPlaceGroup
+								host={place.hostId ? remoteHosts.find((host) => host.hostId === place.hostId) : undefined}
+								key={place.key}
+								listClassName={listGapClass}
+								place={place}
+							>
+								<SortableContext items={place.projects.map((project) => sessionUiKey(project.id, project.hostId))} strategy={verticalListSortingStrategy}>
+									{place.projects.map(renderRow)}
+								</SortableContext>
+							</OrchestratorPlaceGroup>
+						)) : (
+							<SortableContext items={listedIds} strategy={verticalListSortingStrategy}>
+								{listed.map(renderRow)}
+							</SortableContext>
+						)}
+					</div>
 				</DndContext>
 			</SidebarSectionScroller>
+		</div>
+	);
+}
+
+type OrchestratorPlace = { key: string; kind: "local" | "cloud" | "host"; hostId?: string; label?: string; projects: BotWorkspace[] };
+
+function groupOrchestratorsByPlace(listed: readonly BotWorkspace[], remoteHosts: readonly RemoteHost[]): OrchestratorPlace[] | undefined {
+	const local: BotWorkspace[] = [];
+	const cloud: BotWorkspace[] = [];
+	const hosts = new Map<string, BotWorkspace[]>();
+	for (const project of listed) {
+		if (project.hostId) hosts.set(project.hostId, [...(hosts.get(project.hostId) ?? []), project]);
+		else if (project.kind === CLOUD_PROJECT_KIND || newestActiveOrchestrator(project.sessions)?.cloud) cloud.push(project);
+		else local.push(project);
+	}
+	if (hosts.size === 0 && (local.length === 0 || cloud.length === 0)) return undefined;
+	const hostOrder = new Map(remoteHosts.map((host, index) => [host.hostId, index]));
+	const remote = [...hosts].sort(([a], [b]) => (hostOrder.get(a) ?? hostOrder.size) - (hostOrder.get(b) ?? hostOrder.size));
+	return [
+		...(local.length ? [{ key: "local", kind: "local" as const, projects: local }] : []),
+		...(cloud.length ? [{ key: "cloud", kind: "cloud" as const, projects: cloud }] : []),
+		...remote.map(([hostId, projects]) => ({
+			key: `host:${hostId}`,
+			kind: "host" as const,
+			hostId,
+			label: remoteHosts.find((host) => host.hostId === hostId)?.label || hostId,
+			projects,
+		})),
+	];
+}
+
+function OrchestratorPlaceGroup({ place, host, listClassName, children }: {
+	place: OrchestratorPlace;
+	host?: RemoteHost;
+	listClassName: string;
+	children: ReactNode;
+}) {
+	const { t } = useTranslation();
+	const listSettled = useShellMaybe()?.remoteHostsSettled === true;
+	const retry = useHostRetry(host);
+	const label = place.kind === "local" ? t("remote.thisComputer") : place.kind === "cloud" ? t("shell.cloudProjectBadge") : (place.label ?? "");
+	const remote = place.kind === "host";
+	const reconnecting = remote && (retry.retrying || hostReconnecting(host, listSettled));
+	const offline = remote && !reconnecting && host?.status !== "connected";
+	return (
+		<div aria-label={label} className="flex flex-col" data-orchestrator-place={place.kind} role="group">
+			<div className="flex h-7 shrink-0 items-center gap-1.5 pl-2.5 pr-1 pt-1 text-caption text-passive" data-orchestrator-place-label="">
+				<span className="min-w-0 flex-1 truncate">{label}</span>
+				{reconnecting ? <span className="shrink-0 text-muted-foreground" role="status">{t("remote.reconnectingUnnamed")}</span> : null}
+				{offline ? (
+					<>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<span className="inline-flex shrink-0 items-center gap-1 text-warning" role="status" tabIndex={0}>
+									<WifiOff aria-hidden="true" className="size-icon-xs" />
+									{t("remote.offline")}
+								</span>
+							</TooltipTrigger>
+							<TooltipContent className="max-w-72">{offlineReason(host, t)}</TooltipContent>
+						</Tooltip>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button
+									aria-label={t("remote.retryHost", { label })}
+									className={`size-5 text-muted-foreground hover:text-foreground ${ROW_ACTION_BUTTON_CLASS}`}
+									disabled={!retry.canRetry}
+									onClick={() => void retry.retry()}
+									size="none"
+									type="button"
+									variant="quiet"
+								>
+									<RotateCw aria-hidden="true" />
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent>{t("remote.retry")}</TooltipContent>
+						</Tooltip>
+					</>
+				) : null}
+			</div>
+			<div className={cn("flex flex-col", listClassName, offline && "opacity-75")}>{children}</div>
 		</div>
 	);
 }
@@ -1844,10 +1954,12 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	listIsDragging = false,
 	reorder,
 	hostLabel,
+	grouped = false,
 }: {
 	project: BotWorkspace;
 	/** The self-hosted machine it runs on, when not this computer. */
 	hostLabel?: string;
+	grouped?: boolean;
 	detailed: boolean;
 	activeSessionId?: string;
 	optimisticActivityAt?: number;
@@ -2036,8 +2148,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								<span className="z-[1] flex min-w-0 flex-col">
 									<span className={cn("flex min-w-0 items-center gap-1.5", detailed && "pb-4")}>
 										<span className={cn("truncate", unreadCount > 0 && "font-medium")}>{bot.name}</span>
-										{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
-										{cloud ? <CloudMark /> : null}
+										{cloud && !grouped ? <CloudMark /> : null}
 									</span>
 									{detailed ? (
 										<span className={cn("absolute bottom-1.5 left-13 right-10 truncate text-caption", unreadCount > 0 ? "text-foreground" : "text-passive")} data-orchestrator-detail="">
