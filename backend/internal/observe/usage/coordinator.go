@@ -379,7 +379,33 @@ func (c *Coordinator) run(ctx context.Context) {
 
 	events := c.watcher.Events()
 	watcherErrors := c.watcher.Errors()
+	// A burst of missing sources asks for one reconcile and watch rebuild once
+	// the queue drains, not one per source (#12847).
+	reconcilePending, syncWatchPending := false, false
+	var reconcileAskedAt time.Time
 	for {
+		// Steady ingestion can keep the queue from draining; a reconcile waits
+		// at most pendingReconcileWait for it.
+		if reconcilePending && c.now().Sub(reconcileAskedAt) >= pendingReconcileWait {
+			reconcilePending, syncWatchPending = false, false
+			refreshInventory(true)
+		}
+		if len(ready) == 0 && running == 0 {
+			if reconcilePending {
+				reconcilePending, syncWatchPending = false, false
+				refreshInventory(true)
+			} else if syncWatchPending {
+				syncWatchPending = false
+				sourcePaths := make([]string, 0, len(paths))
+				for path := range paths {
+					sourcePaths = append(sourcePaths, path)
+				}
+				if err := c.watcher.Rebuild(ctx, sourcePaths); err != nil && ctx.Err() == nil {
+					c.logger.Warn("restore usage transcript watch failed", "err", err)
+					scheduleRetry(refreshRetryID, c.now().UTC().Add(c.retryDelay))
+				}
+			}
+		}
 		if len(waiters) > 0 && len(ready) == 0 && running == 0 {
 			for _, done := range waiters {
 				close(done)
@@ -423,14 +449,7 @@ func (c *Coordinator) run(ctx context.Context) {
 				scheduleRetry(completed.sourceID, c.now().UTC().Add(c.retryDelay))
 			}
 			if completed.result.SyncWatch {
-				sourcePaths := make([]string, 0, len(paths))
-				for path := range paths {
-					sourcePaths = append(sourcePaths, path)
-				}
-				if err := c.watcher.Rebuild(ctx, sourcePaths); err != nil && ctx.Err() == nil {
-					c.logger.Warn("restore usage transcript watch failed", "err", err)
-					scheduleRetry(refreshRetryID, c.now().UTC().Add(c.retryDelay))
-				}
+				syncWatchPending = true
 			}
 			if completed.result.ReconcilePath != "" && c.reconcilePath != nil {
 				if err := c.reconcilePath(ctx, completed.result.ReconcilePath); err != nil && ctx.Err() == nil {
@@ -440,7 +459,10 @@ func (c *Coordinator) run(ctx context.Context) {
 				}
 			}
 			if completed.result.Reconcile {
-				refreshInventory(true)
+				if !reconcilePending {
+					reconcileAskedAt = c.now()
+				}
+				reconcilePending = true
 			} else if completed.result.Refresh {
 				refreshInventory(false)
 			}
@@ -509,6 +531,10 @@ func (c *Coordinator) run(ctx context.Context) {
 		}
 	}
 }
+
+// pendingReconcileWait bounds how long a coalesced reconcile waits for the
+// ingestion queue to drain.
+const pendingReconcileWait = 30 * time.Second
 
 func canonicalTranscriptPath(path string) string {
 	path = filepath.Clean(strings.TrimSpace(path))
