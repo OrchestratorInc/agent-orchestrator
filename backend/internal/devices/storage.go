@@ -113,15 +113,16 @@ func (s *Service) sweepStorageLoop(ctx context.Context) {
 	}
 }
 
-// sweepStorage deletes stale build outputs and DerivedData. It runs only
-// while device support is on.
+// sweepStorage deletes stale build outputs and DerivedData while device
+// support is on. What an earlier delete left goes either way.
 func (s *Service) sweepStorage(ctx context.Context) StorageSweep {
 	var swept StorageSweep
+	s.filesMu.Lock()
+	defer s.filesMu.Unlock()
+	s.emptySweptDirs()
 	if s.cfg.Workspaces == nil || !Enabled(s.cfg.DataDir) {
 		return swept
 	}
-	s.filesMu.Lock()
-	defer s.filesMu.Unlock()
 	roots := managedRoots(filepath.Join(s.cfg.DataDir, "worktrees"))
 	if len(roots) == 0 {
 		return swept
@@ -131,7 +132,6 @@ func (s *Service) sweepStorage(ctx context.Context) StorageSweep {
 		s.log.Warn("device storage sweep: list sessions", "err", err)
 		return swept
 	}
-	s.emptySweptDir()
 	// A folder written lately is in use, whatever its session says: a build
 	// running now, or someone building by hand in a quiet session's worktree.
 	recent := s.cfg.Now().Add(-staleBuildsAfter)
@@ -140,7 +140,7 @@ func (s *Service) sweepStorage(ctx context.Context) StorageSweep {
 			if ctx.Err() != nil {
 				return swept
 			}
-			if !removable(worktree, dir) || holdsWork(ctx, worktree, dir) || writtenSince(ctx, dir, recent) {
+			if !deletable(ctx, worktree, dir) || writtenSince(ctx, dir, recent) {
 				continue
 			}
 			if !s.stillSweepable(ctx, roots, func(t sweepTargets) bool { return slices.Contains(t.trees, worktree) }) {
@@ -295,11 +295,22 @@ var renameDir = os.Rename
 // sweptDir is where the sweep moves a folder before deleting it.
 func (s *Service) sweptDir() string { return filepath.Join(s.cfg.DataDir, "devices", "swept") }
 
-// emptySweptDir deletes what an earlier sweep moved aside but failed to
-// delete.
-func (s *Service) emptySweptDir() {
-	if err := os.RemoveAll(s.sweptDir()); err != nil {
-		s.log.Warn("device storage sweep: empty swept folder", "err", err)
+// sweptDirs are sweptDir and one beside the worktrees, for when those are on
+// another volume.
+func (s *Service) sweptDirs() []string {
+	dirs := []string{s.sweptDir()}
+	if root, err := filepath.EvalSymlinks(filepath.Join(s.cfg.DataDir, "worktrees")); err == nil {
+		dirs = append(dirs, filepath.Join(root, ".swept"))
+	}
+	return dirs
+}
+
+// emptySweptDirs deletes what was moved aside earlier but not deleted.
+func (s *Service) emptySweptDirs() {
+	for _, dir := range s.sweptDirs() {
+		if err := os.RemoveAll(dir); err != nil {
+			s.log.Warn("device storage sweep: empty swept folder", "err", err)
+		}
 	}
 }
 
@@ -407,7 +418,7 @@ func isPlatformProject(dir, platform string) bool {
 // removable reports whether a build folder is a real folder of the worktree's
 // own repository: no symlink on the way to it (one may point anywhere, even
 // at tracked files elsewhere in the worktree that git would not see through
-// the alias), and no nested repository or submodule in it or above it, whose
+// the alias), and not in or itself a nested repository or submodule, whose
 // files the worktree's git does not list.
 func removable(worktree, dir string) bool {
 	info, err := os.Lstat(dir)
@@ -428,6 +439,46 @@ func removable(worktree, dir string) bool {
 	}
 	for d := dir; strictlyInside(worktree, d); d = filepath.Dir(d) {
 		if _, err := os.Lstat(filepath.Join(d, ".git")); !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+	}
+	return true
+}
+
+// deletable reports whether a folder in the worktree holds only what an
+// install or a build makes again.
+func deletable(ctx context.Context, worktree, dir string) bool {
+	return removable(worktree, dir) && !holdsWork(ctx, worktree, dir) && !holdsRepository(ctx, dir)
+}
+
+// holdsRepository reports whether a git repository, bare or not, sits anywhere
+// below dir: an ignored one may hold commits that exist nowhere else. Those
+// Xcode clones into an iOS build for Swift packages do not count. What cannot
+// be read may hide one.
+func holdsRepository(ctx context.Context, dir string) bool {
+	cloned := ""
+	if filepath.Base(dir) == "build" && filepath.Base(filepath.Dir(dir)) == "ios" {
+		cloned = filepath.Join(dir, "SourcePackages")
+	}
+	found := false
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || ctx.Err() != nil || d.Name() == ".git" || (d.Name() == "HEAD" && isGitDir(filepath.Dir(path))) {
+			found = true
+			return fs.SkipAll
+		}
+		if path == cloned && d.IsDir() {
+			return fs.SkipDir
+		}
+		return nil
+	})
+	return found
+}
+
+// isGitDir reports whether a folder holding a HEAD is a repository's own
+// folder, which a bare repository has under any name.
+func isGitDir(dir string) bool {
+	for _, name := range []string{"objects", "refs"} {
+		if info, err := os.Stat(filepath.Join(dir, name)); err != nil || !info.IsDir() {
 			return false
 		}
 	}

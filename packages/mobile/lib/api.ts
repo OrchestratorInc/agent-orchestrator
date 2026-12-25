@@ -508,9 +508,9 @@ const DISCONNECT_REQUEST_TIMEOUT_MS = 2000;
 // The daemon gives attachment uploads 10 minutes; allow time for its response.
 export const ATTACHMENT_REQUEST_TIMEOUT_MS = 11 * 60_000;
 // Opening a device can boot it after shutting idle ones down to make room:
-// outlast the daemon's 4 min cap on a boot, so a slow cold boot is not read
-// as a failure.
-export const DEVICE_OPEN_TIMEOUT_MS = 5 * 60_000;
+// outlast the daemon's caps, up to 4 min to make a new one and 4 min to boot
+// it, so a slow one is not read as a failure.
+export const DEVICE_OPEN_TIMEOUT_MS = 10 * 60_000;
 export const SESSION_SWITCH_TIMEOUT_MS = 45_000;
 // A spawn, an orchestrator start, a restore and a resume run the project's
 // Setup inside the request, and the daemon bounds them by Setup's own step
@@ -991,8 +991,9 @@ export type DeviceStatus = {
 	enabled: boolean;
 	state: "off" | "installing" | "ready" | "error";
 	error?: string;
-	platforms: { platform: "ios" | "android"; available: boolean; reason?: string; phones?: boolean }[];
-	devices: DeviceSummary[];
+	platforms: { platform: "ios" | "android"; available: boolean; reason?: string; phones?: boolean; canCreate?: boolean }[];
+	/** `madeFor` is the session a device was made for. */
+	devices: (DeviceSummary & { madeFor?: string })[];
 	leases: { sessionId: string; device: { id: string } }[];
 };
 
@@ -1027,8 +1028,8 @@ export async function getSessionDevices(cfg: ServerConfig, id: string, init?: Pi
 	return { lease, leases };
 }
 
-/** Leases (and boots, when it is off) a device for the session. */
-export async function openSessionDevice(cfg: ServerConfig, id: string, device: { deviceId: string; platform: "ios" | "android" }): Promise<SessionDeviceLease | null> {
+/** Leases (and boots, when it is off) a device for the session: a listed one, or one made for it (see `creatableDevices`). */
+export async function openSessionDevice(cfg: ServerConfig, id: string, device: { deviceId: string; platform: "ios" | "android" } | { own: true; platform: "ios" | "android" }): Promise<SessionDeviceLease | null> {
 	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/open`, { method: "POST", body: JSON.stringify(device) }, DEVICE_OPEN_TIMEOUT_MS, { priority: "long" });
 	const data = await res.json();
 	return (data?.lease ?? null) as SessionDeviceLease | null;
@@ -1418,6 +1419,10 @@ export type AOSettings = {
 	orchestratorMode?: OrchestratorMode;
 	/** What an orchestrator notifies about, on this machine. Undefined before V2. */
 	orchestratorNotifications?: OrchestratorNotifications;
+	/** The agent, model and effort Settings names as the machine's default; undefined where none is set. */
+	standaloneDefault?: { agent: string; model?: string; effort?: string };
+	/** Each agent's default permission mode from Settings, where one is set. */
+	harnessPermissions?: Record<string, string>;
 };
 
 export type OrchestratorNotifications = { needsYou: boolean; routines: boolean };
@@ -1430,7 +1435,21 @@ export async function getSettings(cfg: ServerConfig): Promise<AOSettings> {
 		chatHarnesses: Array.isArray(data?.chatHarnesses) ? data.chatHarnesses.filter((value: unknown): value is string => typeof value === "string") : [],
 		orchestratorMode: parseOrchestratorMode(data?.orchestratorMode),
 		orchestratorNotifications: parseOrchestratorNotifications(data?.orchestratorNotifications),
+		standaloneDefault: parseStandaloneDefault(data?.standaloneDefault),
+		harnessPermissions: parseHarnessPermissions(data?.harnessDefaults),
 	};
+}
+
+function parseHarnessPermissions(value: unknown): Record<string, string> | undefined {
+	if (!value || typeof value !== "object") return undefined;
+	const entries = Object.entries(value as Record<string, { permissions?: unknown } | null>).flatMap(([agent, entry]) => (typeof entry?.permissions === "string" && entry.permissions ? [[agent, entry.permissions] as const] : []));
+	return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
+function parseStandaloneDefault(value: unknown): AOSettings["standaloneDefault"] {
+	const raw = value as { agent?: unknown; model?: unknown; effort?: unknown } | null | undefined;
+	if (typeof raw?.agent !== "string" || !raw.agent) return undefined;
+	return { agent: raw.agent, ...(typeof raw.model === "string" && raw.model ? { model: raw.model } : {}), ...(typeof raw.effort === "string" && raw.effort ? { effort: raw.effort } : {}) };
 }
 
 function parseOrchestratorNotifications(value: unknown): OrchestratorNotifications | undefined {
@@ -2251,7 +2270,7 @@ export async function launchOrchestrator(
 		projectId: o.projectId ?? projectId,
 		projectName: o.projectName ?? projectId,
 		// Legacy mobile presentation field: here this means "the orchestrator is
-		// active", not that a Chat session owns a tmux runtime handle.
+		// active", not that a Chat session owns a terminal.
 		hasRuntime: true,
 		isTerminal: false,
 		// The daemon's reply names no mode; the next board refresh carries the one it chose.
@@ -2265,8 +2284,8 @@ export async function ensureOrchestratorChat(cfg: ServerConfig, projectId: strin
 	return parseEnsureChat(await res.json());
 }
 
-/** What a new orchestrator is made with: its name, look token ("violet.listener") and objective. */
-export type NewOrchestratorInput = { name: string; color: string; objective?: string; objectiveTemplate?: string };
+/** What a new orchestrator is made with: its name, look token ("violet.listener"), objective and the agent it runs. */
+export type NewOrchestratorInput = { name: string; color: string; objective?: string; objectiveTemplate?: string; agent?: { id: string; model?: string; mode?: string; effort?: string } };
 
 /**
  * Creates a V2 orchestrator on a machine: a project in a folder Orchestrator
@@ -2275,13 +2294,14 @@ export type NewOrchestratorInput = { name: string; color: string; objective?: st
 export async function createOrchestratorProject(cfg: ServerConfig, input: NewOrchestratorInput): Promise<string> {
 	const name = input.name.trim();
 	const objective = input.objective?.trim();
+	const orchestrator = input.agent ? orchestratorRole(input.agent) : undefined;
 	const res = await setupReq(cfg, `${API}/projects`, {
 		method: "POST",
 		body: JSON.stringify({
 			path: "",
 			name,
 			repos: [],
-			config: { identity: { name, color: input.color, setUp: true, ...(objective ? { objective, ...(input.objectiveTemplate ? { objectiveTemplate: input.objectiveTemplate } : {}) } : {}) } },
+			config: { identity: { name, color: input.color, setUp: true, ...(objective ? { objective, ...(input.objectiveTemplate ? { objectiveTemplate: input.objectiveTemplate } : {}) } : {}) }, ...(orchestrator ? { orchestrator } : {}) },
 		}),
 	});
 	const data = (await res.json()) as { project?: { id?: unknown } };
@@ -2289,9 +2309,36 @@ export async function createOrchestratorProject(cfg: ServerConfig, input: NewOrc
 	return data.project.id;
 }
 
-/** Changes any of an orchestrator's name, look and objective. */
-export async function setOrchestratorIdentity(cfg: ServerConfig, projectId: string, body: { name?: string; color?: string; objective?: string; setUp?: boolean }): Promise<void> {
-	await req(cfg, `${API}/projects/${encodeURIComponent(projectId)}/identity`, { method: "PATCH", body: JSON.stringify(body) });
+function orchestratorRole(agent: NonNullable<NewOrchestratorInput["agent"]>) {
+	return { agent: agent.id, agentConfig: { ...(agent.model ? { model: agent.model } : {}), ...(agent.mode ? { mode: agent.mode } : {}), ...(agent.effort ? { effort: agent.effort } : {}) } };
+}
+
+/** Sets the agent an orchestrator runs, or its machine's default when none. */
+export async function setOrchestratorAgent(cfg: ServerConfig, projectId: string, agent: NewOrchestratorInput["agent"]): Promise<void> {
+	const path = `${API}/projects/${encodeURIComponent(projectId)}`;
+	const { project } = (await (await req(cfg, path)).json()) as { project?: { config?: Record<string, unknown>; configRevision?: string } };
+	const { orchestrator: _previous, ...config } = project?.config ?? {};
+	await req(cfg, `${path}/config`, {
+		method: "PUT",
+		body: JSON.stringify({ config: agent ? { ...config, orchestrator: orchestratorRole(agent) } : config, ...(project?.configRevision ? { baseRevision: project.configRevision } : {}) }),
+	});
+}
+
+/** Changes any of an orchestrator's name, look, objective, its template and rules. */
+/** Saves the identity; resolves to the identity the machine stored, or undefined when its answer names none. */
+export async function setOrchestratorIdentity(cfg: ServerConfig, projectId: string, body: { name?: string; color?: string; objective?: string; objectiveTemplate?: string; objectiveRules?: string; setUp?: boolean }): Promise<OrchestratorIdentity | undefined> {
+	const path = `${API}/projects/${encodeURIComponent(projectId)}/identity`;
+	let res: Response;
+	try {
+		res = await req(cfg, path, { method: "PATCH", body: JSON.stringify(body) });
+	} catch (cause) {
+		// A daemon from before objectiveTemplate refuses the field; the objective still saves without it.
+		if (body.objectiveTemplate === undefined || !(cause instanceof ApiError) || cause.code !== "INVALID_JSON") throw cause;
+		const { objectiveTemplate: _template, ...rest } = body;
+		res = await req(cfg, path, { method: "PATCH", body: JSON.stringify(rest) });
+	}
+	const answer = await res.json().catch(() => undefined) as { project?: { identity?: unknown } } | undefined;
+	return parseOrchestratorIdentity(answer?.project?.identity);
 }
 
 const MAX_REPO_NAME_ATTEMPTS = 50;

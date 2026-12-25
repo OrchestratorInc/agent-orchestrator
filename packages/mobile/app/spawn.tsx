@@ -12,7 +12,7 @@ import { AppState, Keyboard, Pressable, StyleSheet, Text, View } from "react-nat
 import Animated from "react-native-reanimated";
 import { agentErrorCopy } from "../lib/agentError";
 import { AppSymbol } from "../lib/AppSymbol";
-import { defaultAgent, rankAgents } from "../lib/agentPicker";
+import { defaultAgent, offeredAgentId, rankAgents } from "../lib/agentPicker";
 import { ApiError, getAgentModels, getAgents, getProject, getSettings, type AgentCatalog, type AgentModelCatalog, type AgentModelInfo, type ProjectDetail, type SessionMode } from "../lib/api";
 import type { ServerConfig } from "../lib/config";
 import { userFacingError } from "../lib/connectionError";
@@ -21,7 +21,7 @@ import { haptics } from "../lib/haptics";
 import { autoSpawnHostId, connectedSpawnHosts, selectSpawnHost, spawnHostNeedsRetry, spawnHostRequestIsCurrent } from "../lib/hostRoute";
 import { rememberLastProject, useLastProject } from "../lib/lastProject";
 import { ALL_PROJECTS, STANDALONE_PROJECT, resolveSpawnProject } from "../lib/projectFilter";
-import { availableSpawnModel, claudeAliasModel, defaultEffortModel, defaultRowModelToSend, menuModelName, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelLabel, spawnModelSourceChanged, variantEffortModel } from "../lib/spawnModel";
+import { availableSpawnModel, claudeAliasModel, defaultEffortModel, defaultRowModelToSend, menuModelName, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelLabel, spawnModelSourceChanged, variantEffortModel, wholeMenuModels } from "../lib/spawnModel";
 import { appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
 import { handOnShare, onShareHanded, takeHandedShare, type IncomingShare } from "../lib/incomingShare";
 import { holdNewTaskPage } from "../lib/shareLink";
@@ -576,7 +576,7 @@ function SpawnPage() {
 	// copy of it — see app/sheets/agent.tsx.
 	const allAgents = useMemo(() => rankAgents(catalog), [catalog]);
 	const agents = useMemo(() => mode === "chat" ? allAgents.filter((agent) => chatHarnesses.includes(agent.id)) : allAgents, [allAgents, chatHarnesses, mode]);
-	const projectWorkerAgent = projectDetail?.config?.worker?.agent ?? projectDetail?.agent ?? "";
+	const projectWorkerAgent = offeredAgentId(projectDetail?.config?.worker?.agent ?? projectDetail?.agent ?? "", allAgents);
 	const projectWorkerModel = projectDetail?.config?.worker?.agentConfig?.model ?? projectDetail?.config?.agentConfig?.model ?? "";
 	const resolvedModel = availableSpawnModel(resolveSpawnModel({ selectedAgent: harness, projectWorkerAgent, projectWorkerModel }), currentModels);
 	// The mode the project pins for the agent (a mode-list agent such as Amp), which the daemon applies.
@@ -666,7 +666,7 @@ function SpawnPage() {
 	const agentMenuModels = useMemo(() => Object.fromEntries(agents.filter((agent) => agent.selectable).map((agent) => [
 		agent.id,
 		{
-			...menuModels(agent.id === harness ? currentModels : agentModelLists[agent.id] ?? [], agent.id === harness ? modelSelection : "__auto__", Number.POSITIVE_INFINITY, agent.id),
+			...wholeMenuModels(agent.id === harness ? currentModels : agentModelLists[agent.id] ?? [], agent.id === harness ? modelSelection : "__auto__", agent.id),
 			...(agent.id === harness && harnessTakesCustom ? { allowCustom: true } : {}),
 		},
 	])), [agentModelLists, agents, currentModels, harness, harnessTakesCustom, modelSelection]);
@@ -751,12 +751,12 @@ function SpawnPage() {
 		if (agentTouched || loading || !catalog) return;
 		if (projectId && projectId !== STANDALONE_PROJECT && projectDetailLoadedFor !== projectId) return;
 		const nextHarness = resolveSpawnAgent({
-			projectWorkerAgent: projectDetail?.config?.worker?.agent,
-			projectAgent: projectDetail?.agent,
+			projectWorkerAgent: offeredAgentId(projectDetail?.config?.worker?.agent ?? "", allAgents),
+			projectAgent: offeredAgentId(projectDetail?.agent ?? "", allAgents),
 			availableAgents: agents.filter((agent) => agent.selectable).map((agent) => agent.id),
 		});
 		setHarness((current) => current === nextHarness ? current : nextHarness);
-	}, [agentTouched, agents, catalog, loading, projectDetail, projectDetailLoadedFor, projectId]);
+	}, [agentTouched, agents, allAgents, catalog, loading, projectDetail, projectDetailLoadedFor, projectId]);
 
 	// Each agent's machine-wide models, for the agent menu's lists. Failures
 	// leave that agent's list empty; the picked agent's own load reports errors.

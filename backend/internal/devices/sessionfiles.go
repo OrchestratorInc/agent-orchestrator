@@ -236,7 +236,7 @@ func (s *Service) measure(ctx context.Context, folders []sessionFolder) {
 func (s *Service) measureFolder(ctx context.Context, tree string, dirs []string) {
 	var size folderSize
 	for _, dir := range dirs {
-		if !removable(tree, dir) || holdsWork(ctx, tree, dir) {
+		if !deletable(ctx, tree, dir) {
 			continue
 		}
 		bytes, err := diskusage.Dir(ctx, dir)
@@ -299,8 +299,9 @@ func (s *Service) usedByProcess(commands string, folder sessionFolder, dirs []st
 }
 
 // deleteSessionFiles deletes the packages and builds in the session's folder
-// that git ignores entirely. It moves each folder aside before deleting it, so
-// none is left half deleted, and stops when one cannot be moved.
+// that git ignores entirely and that hold no repository. It moves each folder
+// aside before deleting it, so none is left half deleted, and stops when one
+// cannot be moved.
 func (s *Service) deleteSessionFiles(ctx context.Context, id domain.SessionID) error {
 	s.filesMu.Lock()
 	defer s.filesMu.Unlock()
@@ -308,8 +309,7 @@ func (s *Service) deleteSessionFiles(ctx context.Context, id domain.SessionID) e
 	if err != nil {
 		return err
 	}
-	deletable := func(dir string) bool { return removable(folder.Path, dir) && !holdsWork(ctx, folder.Path, dir) }
-	dirs := slices.DeleteFunc(installedDirs(ctx, folder.Path), func(dir string) bool { return !deletable(dir) })
+	dirs := slices.DeleteFunc(installedDirs(ctx, folder.Path), func(dir string) bool { return !deletable(ctx, folder.Path, dir) })
 	// An install or a build may write deep inside without its folder changing.
 	recent := s.cfg.Now().Add(-writingFor)
 	quiet := func(dir string) error {
@@ -328,13 +328,13 @@ func (s *Service) deleteSessionFiles(ctx context.Context, id domain.SessionID) e
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	s.emptySweptDir()
+	s.emptySweptDirs()
 	var moved []string
 	for _, dir := range dirs {
 		if _, err = s.freeFolder(ctx, id, dirs); err != nil {
 			break
 		}
-		if !deletable(dir) {
+		if !deletable(ctx, folder.Path, dir) {
 			if err = ctx.Err(); err != nil {
 				break
 			}
@@ -355,7 +355,9 @@ func (s *Service) deleteSessionFiles(ctx context.Context, id domain.SessionID) e
 			err = apierr.Unavailable(codeStorageFailed, "Some packages or builds could not be deleted: "+stays.Error())
 		}
 	}
-	_ = os.Remove(s.sweptDir())
+	for _, dir := range s.sweptDirs() {
+		_ = os.Remove(dir)
+	}
 	s.sizes.mu.Lock()
 	defer s.sizes.mu.Unlock()
 	if err == nil {
@@ -392,19 +394,28 @@ func (s *Service) freeFolder(ctx context.Context, id domain.SessionID, dirs []st
 	return folders[i], nil
 }
 
-// moveAside moves a folder into a new one in sweptDir in one step, and returns
-// that.
-func (s *Service) moveAside(dir string) (string, error) {
-	if err := os.MkdirAll(s.sweptDir(), 0o700); err != nil {
+// moveAside moves a folder into a new one in one of sweptDirs in one step, and
+// returns that.
+func (s *Service) moveAside(dir string) (aside string, err error) {
+	for _, swept := range s.sweptDirs() {
+		if aside, err = moveInto(swept, dir); err == nil {
+			return aside, nil
+		}
+	}
+	return "", errors.Errorf("move %s: %w", filepath.Base(dir), err)
+}
+
+func moveInto(swept, dir string) (string, error) {
+	if err := os.MkdirAll(swept, 0o700); err != nil {
 		return "", err
 	}
-	aside, err := os.MkdirTemp(s.sweptDir(), "folder-")
+	aside, err := os.MkdirTemp(swept, "folder-")
 	if err != nil {
 		return "", err
 	}
 	if err := renameDir(dir, filepath.Join(aside, "x")); err != nil {
 		_ = os.Remove(aside)
-		return "", errors.Errorf("move %s: %w", filepath.Base(dir), err)
+		return "", err
 	}
 	return aside, nil
 }
