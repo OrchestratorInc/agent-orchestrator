@@ -451,3 +451,37 @@ func TestSessionSwitchToOwnAgentWithoutPicksDoesNotRestore(t *testing.T) {
 		t.Fatalf("switches = %v restores = %v, want the daemon's switch only", calls.switches, calls.restores)
 	}
 }
+
+func TestSessionSwitchSelfIsOnlyTheCallingSession(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, calls := switchCommandServer(t, 0, "")
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	t.Setenv(caller.ShellTerminalEnv, "")
+	t.Setenv("AO_SESSION_ID", "")
+	if _, _, err := executeCLI(t, deps, "session", "switch", "self", "--model", "opus"); err == nil || !strings.Contains(err.Error(), "self is the session running the command") {
+		t.Fatalf("self outside a session = %v", err)
+	}
+	t.Setenv("AO_SESSION_ID", "demo-7")
+	if _, _, err := executeCLI(t, deps, "session", "switch", "self", "--model", "opus", "--effort", "high"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(calls.switched, []string{"demo-7"}) || calls.switches[0]["model"] != "opus" || calls.switches[0]["effort"] != "high" || calls.switches[0]["targetHarness"] != "claude-code" {
+		t.Fatalf("switched %v with %v", calls.switched, calls.switches)
+	}
+}
+
+func TestSessionSwitchSelfIsNotToldToForceWhileBusy(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, _ := switchCommandServer(t, http.StatusConflict, "PROVIDER_SWITCH_busy")
+	writeRunFileFor(t, cfg, srv)
+	t.Setenv(caller.ShellTerminalEnv, "")
+	t.Setenv("AO_SESSION_ID", "demo-7")
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	if _, _, err := executeCLI(t, deps, "session", "switch", "self", "--model", "opus"); err == nil || strings.Contains(err.Error(), "rerun with --force") || !strings.Contains(err.Error(), "ask the user") {
+		t.Fatalf("busy self = %v", err)
+	}
+	if _, _, err := executeCLI(t, deps, "session", "switch", "demo-8", "--model", "opus"); err == nil || !strings.Contains(err.Error(), "rerun with --force") {
+		t.Fatalf("busy other = %v", err)
+	}
+}
