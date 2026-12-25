@@ -14,6 +14,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 // maxDisplayNameLen caps the sidebar label set by `--name`. Mirrored by the
@@ -166,6 +168,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				opts.project = project.ID
 			}
 
+			namedHarness := strings.TrimSpace(opts.harness)
 			opts.harness = resolveSpawnHarness(opts.harness, opts.kind, project)
 
 			if isScratchProject(project) {
@@ -184,6 +187,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				if err := ctx.preflightSpawnAgentAuth(cmd.Context(), cmd, opts.harness); err != nil {
 					return err
 				}
+			}
+			if namedHarness == "" && domain.OtherOpenCode(domain.AgentHarness(opts.harness)) != "" {
+				opts.harness = ""
 			}
 			claimRef := ""
 			if opts.claimPR != "" {

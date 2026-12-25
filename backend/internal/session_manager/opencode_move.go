@@ -52,7 +52,11 @@ func (m *Manager) moveToOpenCode2(ctx context.Context, operation string, rec dom
 	moved, err := m.moveHistoryToOpenCode2(ctx, source, rec, project, cwd)
 	if err != nil {
 		release()
-		return rec, stay, relaunchFailed("OpenCode 2 history", errors.Errorf("%s %s: %w: %w", operation, rec.ID, ports.ErrOpenCodeHistoryNotMoved, err))
+		reason := ports.ErrOpenCodeHistoryNotMoved
+		if errors.Is(err, opencode.ErrV1SessionGone) {
+			reason = ports.ErrOpenCodeHistoryGone
+		}
+		return rec, stay, relaunchFailed("OpenCode 2 history", errors.Errorf("%s %s: %w: %w", operation, rec.ID, reason, err))
 	}
 	return moved, release, nil
 }

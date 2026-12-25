@@ -48,8 +48,6 @@ var (
 	// resumed. Callers must surface a recovery choice, never silently start a
 	// new provider conversation.
 	ErrChatResumeFailed = errors.New("chat conversation resume failed")
-	// ErrOpenCodeHistoryNotMoved means an OpenCode 1 session still runs on OpenCode 1.
-	ErrOpenCodeHistoryNotMoved = errors.New("Orchestrator could not bring this OpenCode 1 chat over to OpenCode 2. The chat was not changed. Try again, or install OpenCode 1 to open it there")
 	// ErrSessionOpenElsewhere means another writer owns the native conversation.
 	ErrSessionOpenElsewhere = errors.New("this is open elsewhere; close it there to continue here")
 	// ErrChatUsageLimited means a usage limit refused resuming the conversation.
@@ -131,6 +129,19 @@ var (
 	// did not answer with an error, so the failure says nothing about whether
 	// the next prompt would fail too.
 	ErrChatPromptStalled = errors.New("chat provider stopped responding")
+)
+
+// OpenCodeHistoryError means an OpenCode 1 session still runs on OpenCode 1.
+// Its text is shown to people.
+type OpenCodeHistoryError string
+
+func (e OpenCodeHistoryError) Error() string { return string(e) }
+
+const (
+	// ErrOpenCodeHistoryNotMoved can be retried.
+	ErrOpenCodeHistoryNotMoved OpenCodeHistoryError = "Orchestrator could not bring this OpenCode 1 chat over to OpenCode 2. The chat was not changed. Try again, or install OpenCode 1 to open it there"
+	// ErrOpenCodeHistoryGone means the OpenCode 1 store no longer holds the session.
+	ErrOpenCodeHistoryGone OpenCodeHistoryError = "This chat's OpenCode 1 history is no longer on this computer, so OpenCode 2 cannot open it. The chat was not changed"
 )
 
 // ErrChatLaunchChanged accompanies ErrChatHostNotRunning when AO stopped the

@@ -442,17 +442,20 @@ func V2SessionSnapshot(ctx context.Context, home, database, id string) (string, 
 	return stageSnapshot(home, id, func(destination string) error { return snapshotSQLiteDatabase(ctx, source, destination) })
 }
 
+// ErrV1SessionGone means the readable OpenCode 1 store does not hold the session.
+var ErrV1SessionGone = errors.New("opencode: OpenCode 1 session not found")
+
 // V1SessionSnapshot stages an OpenCode 1 store that holds only session id:
 // OpenCode 2 converts a whole store before it can use any session in it.
 func V1SessionSnapshot(ctx context.Context, home, store, database, id string) (string, error) {
 	source := v2SourceDatabase(store, database)
 	if source == "" {
-		return "", errors.Errorf("opencode: no OpenCode 1 store in %s", store)
+		return "", errors.Errorf("%w: no store in %s", ErrV1SessionGone, store)
 	}
 	if exists, err := storeHasSession(ctx, source, "session", id); err != nil {
 		return "", err
 	} else if !exists {
-		return "", errors.Errorf("opencode: session %s is not in %s", id, source)
+		return "", errors.Errorf("%w: %s is not in %s", ErrV1SessionGone, id, source)
 	}
 	return stageSnapshot(home, id, func(destination string) error { return copyV1Session(ctx, source, destination, id) })
 }
