@@ -219,7 +219,9 @@ describe("FileMediaPreview", () => {
 			getAnnotations: async () => index === 0 ? [
 				{ id: "web", subtype: "Link", rect: [100, 700, 260, 720], url: "https://example.com/docs" },
 				{ id: "bad", subtype: "Link", rect: [100, 650, 260, 670], url: "javascript:alert(1)" },
+				{ id: "broken", subtype: "Link", rect: [100, 625, 260, 640], dest: "broken-dest" },
 				{ id: "toc", subtype: "Link", rect: [50, 600, 200, 620], dest: "chapter-2" },
+				{ id: "fit", subtype: "Link", rect: [50, 560, 200, 580], dest: [1, { name: "Fit" }] },
 			] : [],
 			render: () => ({ promise: Promise.resolve(), cancel: () => {} }),
 			streamTextContent: () => null,
@@ -229,7 +231,10 @@ describe("FileMediaPreview", () => {
 			promise: Promise.resolve({
 				numPages: 2,
 				getPage: async (number: number) => page(number - 1),
-				getDestination: async (name: string) => name === "chapter-2" ? [pageTwoRef] : null,
+				getDestination: async (name: string) => {
+					if (name === "broken-dest") throw new Error("malformed destination");
+					return name === "chapter-2" ? [pageTwoRef] : null;
+				},
 				getPageIndex: async (ref: unknown) => ref === pageTwoRef ? 1 : 0,
 			}),
 			destroy: async () => {},
@@ -243,7 +248,8 @@ describe("FileMediaPreview", () => {
 		);
 
 		const webLink = await screen.findByRole("link", { name: "https://example.com/docs" });
-		const internalLink = await screen.findByRole("button", { name: "Page 2" });
+		const internalLinks = await screen.findAllByRole("button", { name: "Page 2" });
+		expect(internalLinks).toHaveLength(2);
 		expect(screen.queryByRole("link", { name: /javascript:/i })).not.toBeInTheDocument();
 		expect(webLink).toHaveStyle({ left: "100px", top: "80px", width: "160px", height: "20px" });
 
@@ -254,8 +260,9 @@ describe("FileMediaPreview", () => {
 		const pageTwo = document.querySelector<HTMLDivElement>('[data-page-number="2"]')!;
 		vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue({ top: 100 } as DOMRect);
 		vi.spyOn(pageTwo, "getBoundingClientRect").mockReturnValue({ top: 912 } as DOMRect);
-		fireEvent.click(internalLink);
+		fireEvent.click(internalLinks[0]);
 		expect(scroller.scrollTop).toBe(812);
+		expect(pageTwo).toHaveFocus();
 
 		act(() => { controller.setZoom(2); });
 		await waitFor(() => expect(webLink).toHaveStyle({ left: "200px", top: "160px", width: "320px", height: "40px" }));
