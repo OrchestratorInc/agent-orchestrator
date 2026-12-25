@@ -1893,6 +1893,21 @@ describe("Orchestrator V2 chat", () => {
 		expect(screen.queryByText(/ready to compare with the current blue/)).not.toBeInTheDocument();
 	});
 
+	it("keeps identical messages from separate turns, each once", () => {
+		const told = (turnId: string, minute: number): ConversationActivity => ({
+			kind: "activity", id: `${turnId}-told`, turnId, sequence: minute * 10 + 3, revision: 0, activityKind: "system",
+			status: "completed", summary: "All tests pass.", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "All tests pass." } }, createdAt: at(minute),
+		});
+		renderInMode("v2", [
+			human("t1", 1, "Status?"), reply("t1", 1, "Nothing changed."),
+			human("t2", 2, "Status?"), reply("t2", 2, "Nothing changed."),
+			automation("t3", 3, "Why you woke: CI"), reply("t3", 3, "All tests pass."), told("t3", 3),
+			automation("t4", 4, "Why you woke: CI"), reply("t4", 4, "All tests pass."), told("t4", 4),
+		], true);
+		expect(screen.getAllByText("Nothing changed.")).toHaveLength(2);
+		expect(screen.getAllByText("All tests pass.")).toHaveLength(2);
+	});
+
 	it("keeps today's view in V1", async () => {
 		const user = userEvent.setup();
 		renderInMode("v1");

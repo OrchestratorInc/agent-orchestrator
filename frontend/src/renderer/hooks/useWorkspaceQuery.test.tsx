@@ -501,6 +501,23 @@ describe("useWorkspaceQuery", () => {
 		});
 	});
 
+	it.each([
+		["v2", "orchestrator", true],
+		["v1", "orchestrator", undefined],
+		["v2", "worker", undefined],
+	] as const)("reads one %s Cloud %s with the project's Orchestrator mode, as the list does", async (orchestratorMode, kind, expected) => {
+		cloudState.ready = true;
+		cloudState.org = { id: "org-1" };
+		respondWith({});
+		listProjectsMock.mockResolvedValue({ items: [{ id: "proj-1", displayName: "Bot", orchestratorMode }], page: { hasMore: false } });
+		listSessionsMock.mockResolvedValue({ items: [{ id: "cloud-1", projectId: "proj-1", kind, harness: "codex" }], page: { hasMore: false } });
+
+		const { result } = renderHook(() => useWorkspaceSession("cloud-1", undefined, false), { wrapper });
+
+		await waitFor(() => expect(result.current.data?.id).toBe("cloud-1"));
+		expect(result.current.data?.cloud?.orchestratorV2).toBe(expected);
+	});
+
 	it("groups projectless sessions in Scratchpad after projects", async () => {
 		respondWith({
 			projects: { data: { projects: [{ id: "proj-1", name: "my-app", path: "/p" }] }, error: undefined },
