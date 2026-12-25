@@ -8234,9 +8234,10 @@ const TurnGroup = memo(function TurnGroup({
 	// so does anything the user said mid-turn: folding a steer away would leave the
 	// reply under the Worked row answering a message the reader can no longer see.
 	// So does a subagent team, which says who did the work and opens each of them.
+	const keepMidTurnReplies = bubbleReplies || Boolean(group.splitBySteer);
 	const noticeRuns = group.outcome
 		// A bubbles chat has no "Worked for" to unfold, so what the agent said mid-turn stays out of the fold too.
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || (bubbleReplies && ((isReplyRun(run) && !rendersNothing(run)) || isPendingQuestionRun(run))))
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || (keepMidTurnReplies && isReplyRun(run) && !rendersNothing(run)) || (bubbleReplies && isPendingQuestionRun(run)))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
@@ -9422,6 +9423,7 @@ type TimelineGroup = {
 	turnCompactions?: TurnCompactions;
 	folded?: { kind: "background" | "waiting" | "failed" | "replaced"; members: TimelineGroup[] };
 	leadless?: boolean;
+	splitBySteer?: boolean;
 };
 
 type GroupSubagents = {
@@ -10440,11 +10442,13 @@ function splitTurn(group: TimelineGroup, beside: readonly TimelineGroup[]): Time
 			};
 		}
 		const endedAt = segmentStarts[index + 1]!;
+		const splitBySteer = cuts[index]?.key.startsWith("steer:") ?? false;
 		return {
 			key,
 			turnId: group.turnId,
 			anchor,
 			items,
+			...(splitBySteer ? { splitBySteer: true } : {}),
 			outcome: {
 				state: "completed" as const,
 				durationMs:
