@@ -10,7 +10,7 @@ import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
 import { useMediaGalleryItem } from "../MediaViewer";
 import { Pressable } from "../ui/pressable";
 import { AttachmentLightbox } from "./AttachmentLightbox";
-import { isBinaryPlist, readTextPrefix, TEXT_PREVIEW_BYTES } from "./AttachmentFilePreview";
+import { isBinaryPlist, isPlistPath, readTextPrefix, TEXT_PREVIEW_BYTES } from "./AttachmentFilePreview";
 import { attachmentPreviewKind, attachmentTypeLabel, formatAttachmentSize } from "./messageAttachments";
 
 const PdfPreview = lazy(() => import("../PdfPreview").then((module) => ({ default: module.PdfPreview })));
@@ -116,7 +116,7 @@ export function ComposerAttachmentTile({
 	return (
 		<FileCard name={name} bytes={bytes}>
 			{previewKind === "pdf" && src ? <PdfThumbnail key={src} src={src} name={name} /> : null}
-			{previewKind === "text" ? <TextThumbnail file={file} url={mediaUrl} /> : null}
+			{previewKind === "text" ? <TextThumbnail name={name} file={file} url={mediaUrl} /> : null}
 			{remove}
 		</FileCard>
 	);
@@ -299,27 +299,28 @@ function PdfThumbnail({ src, name }: { src: string; name: string }) {
 }
 
 /** The start of a text file, as a tiny page of monospace lines. */
-function TextThumbnail({ file, url }: { file?: File; url?: string }) {
+function TextThumbnail({ name, file, url }: { name: string; file?: File; url?: string }) {
 	const [text, setText] = useState<string>();
 	useEffect(() => {
 		setText(undefined);
 		const controller = new AbortController();
+		const checkBinaryPlist = isPlistPath(name);
 		const read = file
 			? file.slice(0, TEXT_PREVIEW_BYTES).arrayBuffer().then((buffer) => {
 				const bytes = new Uint8Array(buffer);
-				return isBinaryPlist(bytes) ? undefined : new TextDecoder().decode(bytes);
+				return checkBinaryPlist && isBinaryPlist(bytes) ? undefined : new TextDecoder().decode(bytes);
 			})
 			: url
 				? fetch(`${url}${url.includes("?") ? "&" : "?"}raw=true`, {
 					signal: controller.signal,
 					headers: { Range: `bytes=0-${TEXT_PREVIEW_BYTES - 1}` },
-				}).then((response) => (response.ok ? readTextPrefix(response) : undefined))
+				}).then((response) => (response.ok ? readTextPrefix(response, checkBinaryPlist) : undefined))
 				: undefined;
 		void read?.then((value) => {
 			if (!controller.signal.aborted) setText(value);
 		}).catch(() => undefined);
 		return () => controller.abort();
-	}, [file, url]);
+	}, [name, file, url]);
 	if (!text?.trim()) return null;
 	return (
 		<ThumbnailPage>
