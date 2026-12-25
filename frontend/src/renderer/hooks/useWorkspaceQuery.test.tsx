@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider, focusManager, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver, focusManager, useQueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { appI18n } from "../i18n";
@@ -1346,15 +1346,20 @@ describe("seedCreatedFreestyleSession", () => {
 		expect(queryClient.getQueryData(lookupKey)).toMatchObject({ id: "s-new" });
 	});
 
-	it("adds the session to a loaded list once and keeps a lookup already read", () => {
+	it("adds the session once to the list on screen, not to that of someone who signed out, and keeps a lookup already read", () => {
 		const queryClient = new QueryClient();
 		const other = { id: "s-old", projectId: "p1" } as unknown as CloudCpSession;
 		const read = { ...created("boat"), displayName: "read" } as CloudCpSession;
+		const signedOutKey = [...cloudSessionsQueryKey, "https://cp", "org-1", "user-0"];
+		queryClient.setQueryData(signedOutKey, [other]);
 		queryClient.setQueryData(listKey, [other]);
+		const unsubscribe = new QueryObserver(queryClient, { queryKey: listKey, queryFn: async () => [other], staleTime: Infinity }).subscribe(() => {});
 		queryClient.setQueryData(lookupKey, read);
 		seedCreatedFreestyleSession(queryClient, "https://cp", "org-1", created("boat"));
 		seedCreatedFreestyleSession(queryClient, "https://cp", "org-1", created("boat"));
 		expect((queryClient.getQueryData(listKey) as CloudCpSession[]).map((s) => s.id)).toEqual(["s-old", "s-new"]);
+		expect(queryClient.getQueryData(signedOutKey)).toEqual([other]);
+		unsubscribe();
 		expect(queryClient.getQueryData(lookupKey)).toBe(read);
 	});
 

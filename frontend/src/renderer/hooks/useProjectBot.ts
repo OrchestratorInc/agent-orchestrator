@@ -196,7 +196,8 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 		// Only while the person waits for the project's chat to be ready.
 		refetchInterval: (query) => {
 			const state = query.state.data?.state;
-			return cloudPoll(query, state === "switching" || state === "waiting" ? ENSURE_CHAT_POLL_MS : false, { userDriven: true });
+			const every = state === "switching" || state === "waiting" ? ENSURE_CHAT_POLL_MS : false;
+			return target.cloudOrgId ? cloudPoll(query, every, { userDriven: true }) : every;
 		},
 	});
 }

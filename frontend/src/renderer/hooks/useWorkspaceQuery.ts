@@ -736,8 +736,8 @@ export function forgetLinkedCloudProjects(): void {
 
 export function seedCreatedFreestyleSession(queryClient: QueryClient, baseUrl: string, orgId: string, session: CloudCpSession): void {
 	if (!startsInPlace(session.sandboxProvider)) return;
-	// The list is kept per person: this reaches the one that is loaded.
-	queryClient.setQueriesData<CloudCpSession[]>({ queryKey: [...cloudSessionsQueryKey, baseUrl, orgId] }, (current) =>
+	// The list is kept per person: this reaches the one on screen, never that of someone who signed out.
+	queryClient.setQueriesData<CloudCpSession[]>({ queryKey: [...cloudSessionsQueryKey, baseUrl, orgId], type: "active" }, (current) =>
 		current === undefined || current.some((candidate) => candidate.id === session.id) ? current : [...current, session]);
 	// An unloaded list stays unloaded; the view's own lookup of this session starts in place.
 	queryClient.setQueryData<CloudCpSession | undefined>(["cloud-session", baseUrl, orgId, session.id], (current) => current ?? session);
@@ -1045,13 +1045,15 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 		retry: 1,
 		// While the stream delivers the cached list is current, so a view that mounts reads nothing.
 		staleTime: () => (orgId !== undefined && orgSessionsStreamOpen({ baseUrl, orgId, userId }) ? Infinity : CLOUD_SESSION_LIST_STALE_MS),
-		queryFn: async (): Promise<CloudCpSession[]> => {
+		// A cancelled read (a pin does that) ends here: noting it as shown would leave its changes unread.
+		queryFn: async ({ signal }): Promise<CloudCpSession[]> => {
 			if (orgId === undefined) return [];
 			const readStartedAt = renameReadStarted();
 			const token = beginOrgSessionsRead();
 			const pageKey = `${baseUrl}|${userId}|${orgId}`;
 			const stored = cloudSessionPages.get(pageKey);
-			const response = await client.listSessionsIfChanged(orgId, { limit: 100 }, { etag: stored?.etag });
+			const response = await client.listSessionsIfChanged(orgId, { limit: 100 }, { etag: stored?.etag, signal });
+			signal.throwIfAborted();
 			let items: CloudCpSession[];
 			if (!response.notModified) {
 				items = response.page.items;

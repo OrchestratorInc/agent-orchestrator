@@ -381,6 +381,28 @@ describe("a notification stream the control plane refuses", () => {
 		hook.unmount();
 	});
 
+	it("drops a read still under way when the stream opens again, which delivers its events", async () => {
+		const listMyNotifications = vi.fn(async () => listPage(7));
+		const event = created(8);
+		let answer: (page: object) => void = () => {};
+		const listMyNotificationEvents = vi.fn((_after?: number, _options?: { signal?: AbortSignal }) => new Promise((resolve) => { answer = resolve; }));
+		const heard = vi.fn();
+		const stop = subscribeLiveCloudNotificationEvents(heard);
+		const { at, impl } = refuseFirst(meCalls, refused(120_000));
+		subscribeMyNotificationsMock.mockImplementation(impl);
+		const hook = render({ listMyNotifications, listMyNotificationEvents });
+		await until(() => subscribeMyNotificationsMock.mock.calls.length === 1);
+		await advanceTo(at.refused + 132_000 + 1);
+		expect(subscribeMyNotificationsMock).toHaveBeenCalledTimes(2);
+		expect(listMyNotificationEvents).toHaveBeenCalledOnce();
+		expect(listMyNotificationEvents.mock.calls[0][1]?.signal?.aborted).toBe(true);
+		answer({ items: [event], hasMore: false });
+		await vi.advanceTimersByTimeAsync(1);
+		expect(heard).not.toHaveBeenCalled();
+		stop();
+		hook.unmount();
+	});
+
 	it("goes on reading the events every 2 minutes while nobody can see the app, so alerts still come, and waits out the Retry-After", async () => {
 		const event = created(8);
 		const listMyNotificationEvents = vi.fn(async (_after?: number) => (listMyNotificationEvents.mock.calls.length === 1 ? { items: [event], hasMore: false } : noEvents));

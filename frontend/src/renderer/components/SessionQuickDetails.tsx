@@ -164,20 +164,26 @@ type SessionDiffStats = {
 const CHANGES_AGE_SHOWN_MS = 60_000;
 
 /** How long ago a kept Cloud summary was read ("2 min. ago"), once it is a minute old; otherwise null. */
-function keptChangesAge(readAt: number | undefined, locale: string, now = Date.now()): string | null {
+function keptChangesAge(readAt: number | undefined, locale: string, now: number): string | null {
 	if (readAt === undefined || now - readAt < CHANGES_AGE_SHOWN_MS) return null;
 	return formatRelativeTime(new Date(readAt).toISOString(), new Date(now), locale, "short");
 }
 
-/** Draws again as a kept summary's age reaches each next minute: no answer may come to do it. */
-function useKeptAgeTick(readAt: number | undefined): void {
-	const [tick, setTick] = useState(0);
+/** The time, read again as a kept summary's age reaches each next minute: no answer may come to do it. */
+function useKeptAgeNow(readAt: number | undefined): number {
+	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
 		if (readAt === undefined) return;
-		const age = Math.max(0, Date.now() - readAt);
-		const timer = setTimeout(() => setTick((count) => count + 1), CHANGES_AGE_SHOWN_MS - (age % CHANGES_AGE_SHOWN_MS));
+		let timer: ReturnType<typeof setTimeout>;
+		const tick = () => {
+			const at = Date.now();
+			setNow(at);
+			timer = setTimeout(tick, CHANGES_AGE_SHOWN_MS - (Math.max(0, at - readAt) % CHANGES_AGE_SHOWN_MS));
+		};
+		tick();
 		return () => clearTimeout(timer);
-	}, [readAt, tick]);
+	}, [readAt]);
+	return now;
 }
 
 /**
@@ -287,8 +293,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	// Every PR merged or closed: what the branch holds has shipped or been dropped.
 	const shipped = prs.length > 0 && prs.every((p) => p.state === "merged" || p.state === "closed");
 	const diff = useSessionDiffStats(session, orchestrator, shipped, hostId);
-	useKeptAgeTick(diff.readAt);
-	const changesAge = keptChangesAge(diff.readAt, i18n.language);
+	const changesAge = keptChangesAge(diff.readAt, i18n.language, useKeptAgeNow(diff.readAt));
 	const limitedPrs = limitBoardPullRequests(prs);
 	const visiblePrs = prsExpanded || limitedPrs.hiddenCount === 0 ? prs : limitedPrs.visible;
 	// The session's PR summary has each PR's title and lists its checks, so a row

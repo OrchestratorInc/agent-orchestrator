@@ -347,6 +347,9 @@ interface RefusalReads {
 async function waitOutRefusal(ms: number, signal: AbortSignal, reads: RefusalReads): Promise<boolean> {
 	let listOnly = false;
 	let reading = false;
+	// A read still under way when the wait ends is dropped: the stream delivers those events again.
+	const waiting = new AbortController();
+	const during = AbortSignal.any([signal, waiting.signal]);
 	const read = async () => {
 		const after = listOnly ? undefined : reads.cursor();
 		if (after === undefined) {
@@ -354,17 +357,17 @@ async function waitOutRefusal(ms: number, signal: AbortSignal, reads: RefusalRea
 			return;
 		}
 		try {
-			const page = await reads.readEvents(after, signal);
-			if (!signal.aborted && page.items.length > 0) reads.onEvents(page.items);
+			const page = await reads.readEvents(after, during);
+			if (!during.aborted && page.items.length > 0) reads.onEvents(page.items);
 		} catch (error) {
-			if (signal.aborted || !cloudInboxUnavailable(error)) return;
+			if (during.aborted || !cloudInboxUnavailable(error)) return;
 			listOnly = true;
 			reads.readList();
 		}
 	};
 	const stop = subscribeCloudTicker(reads.key, REFUSED_EVENTS_READ_MS, () => {
 		// A read still under way is not started again.
-		if (reading || signal.aborted) return;
+		if (reading || during.aborted) return;
 		reading = true;
 		void read().finally(() => { reading = false; });
 	}, { whileAway: true });
@@ -372,6 +375,7 @@ async function waitOutRefusal(ms: number, signal: AbortSignal, reads: RefusalRea
 		await pause(ms, signal);
 	} finally {
 		stop();
+		waiting.abort();
 	}
 	return listOnly;
 }
