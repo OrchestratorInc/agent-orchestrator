@@ -462,12 +462,13 @@ func (s *Service) OpenShellTerminal(ctx context.Context, in OpenShellTerminalInp
 	if agentBinary == "" {
 		return s.openTerminal(ctx, cfg)
 	}
-	readiness, err := prepareCueShellReadiness(s.dataDir, argv, env)
+	readiness, delivery, err := s.prepareAgentStart(argv, env, agentLaunchCommand(agentBinary, argv))
 	if err != nil {
 		return ShellTerminal{}, err
 	}
 	if readiness.file == "" || !startsAgents(argv) {
 		readiness.cleanup()
+		delivery.cleanup()
 		shellName := shellDisplayName(argv[0])
 		if !startsAgents(argv) {
 			shellName = "WSL"
@@ -481,9 +482,10 @@ func (s *Service) OpenShellTerminal(ctx context.Context, in OpenShellTerminalInp
 	terminal, err := s.openTerminal(ctx, cfg)
 	if err != nil {
 		readiness.cleanup()
+		delivery.cleanup()
 		return ShellTerminal{}, err
 	}
-	go s.deliverAgentCommand(context.WithoutCancel(ctx), terminal.HandleID, argv, readiness, agentLaunchCommand(agentBinary, argv))
+	go s.deliverAgentCommand(context.WithoutCancel(ctx), terminal.HandleID, readiness, delivery)
 	return terminal, nil
 }
 
