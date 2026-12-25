@@ -166,8 +166,9 @@ func (w *Workspace) settleLeftover(leftover, dirName string) {
 	// The session's agent can write the leftover's own files, so git's path only
 	// confirms the one AO recorded.
 	path := w.recordedOrigin(leftover)
+	physical, _ := w.validateManagedPath(path)
 	_, statErr := os.Lstat(filepath.Join(path, ".git"))
-	if registered != path || !errors.Is(statErr, os.ErrNotExist) {
+	if registered != path || physical != path || !errors.Is(statErr, os.ErrNotExist) {
 		w.logf("gitworktree: kept worktree %q from an interrupted removal: it may hold uncommitted changes and cannot be put back safely", leftover)
 		return
 	}
@@ -194,7 +195,7 @@ func (w *Workspace) recordedOrigin(leftover string) string {
 // leftoverOrigin returns the path git has the leftover registered at, or "" when
 // git no longer tracks it. known is false when that could not be read.
 func leftoverOrigin(leftover string) (origin string, known bool) {
-	data, err := readRegularFile(filepath.Join(leftover, ".git"))
+	data, err := readGitLink(filepath.Join(leftover, ".git"))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", true
 	}
@@ -205,7 +206,7 @@ func leftoverOrigin(leftover string) (origin string, known bool) {
 	if admin == "" {
 		return "", false
 	}
-	data, err = readRegularFile(filepath.Join(admin, "gitdir"))
+	data, err = readGitLink(filepath.Join(admin, "gitdir"))
 	if errors.Is(err, os.ErrNotExist) {
 		// Only a repository that is there can have dropped the worktree.
 		_, repoErr := os.Stat(filepath.Dir(filepath.Dir(admin)))
@@ -221,13 +222,13 @@ func leftoverOrigin(leftover string) (origin string, known bool) {
 	return filepath.Dir(gitFile), true
 }
 
-func readRegularFile(path string) ([]byte, error) {
+func readGitLink(path string) ([]byte, error) {
 	fi, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
 	}
-	if !fi.Mode().IsRegular() {
-		return nil, errors.Errorf("%q is not a regular file", path)
+	if !fi.Mode().IsRegular() || fi.Size() > 64<<10 {
+		return nil, errors.Errorf("%q is not a git link", path)
 	}
 	return os.ReadFile(path)
 }
