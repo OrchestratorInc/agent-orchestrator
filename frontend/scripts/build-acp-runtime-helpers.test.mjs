@@ -1072,6 +1072,12 @@ describe("bundled Node runtime pin", () => {
 		]);
 		expect(runtimeScript).toContain("verifyNodeArchive(archiveName, archive, NODE_ARCHIVE_SHA256)");
 		expect(runtimeScript).not.toContain("SHASUMS256");
+
+		const bootstrapScript = readFileSync(join(import.meta.dirname, "..", "..", "scripts", "bootstrap-self-hosted.sh"), "utf8");
+		const bootstrapChecksums = [...bootstrapScript.matchAll(/^\s*(node-v[^)\s]+)\) node_sha256=[0-9a-f]{64} ;;$/gm)].map(([, dist]) => dist);
+		expect(bootstrapChecksums.sort()).toEqual([`node-v${version}-linux-arm64`, `node-v${version}-linux-x64`]);
+		expect(bootstrapScript).toContain('printf \'%s  %s\\n\' "$node_sha256" "$stage/node.tar.xz" | sha256sum -c -');
+		expect(bootstrapScript).not.toContain("SHASUMS256");
 	});
 
 	it("rejects a Node archive that does not match the committed checksum", () => {
