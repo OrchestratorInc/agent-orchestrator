@@ -251,6 +251,12 @@ func TestPromptFileAndContext(t *testing.T) {
 	}
 }
 
+func TestExitedAgentRunsUnderSupervisor(t *testing.T) {
+	if got := New().ExitDetectionMode(); got != ports.AgentExitDetectionSupervisor {
+		t.Fatalf("exit detection = %q, want supervisor so later messages cannot reach a shell", got)
+	}
+}
+
 func TestConfigSpecAndManifest(t *testing.T) {
 	p := New()
 	spec, err := p.GetConfigSpec(context.Background())

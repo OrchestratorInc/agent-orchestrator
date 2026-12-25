@@ -33,9 +33,15 @@ type Plugin struct {
 var _ ports.Agent = (*Plugin)(nil)
 var _ ports.AgentBinaryResolver = (*Plugin)(nil)
 var _ ports.AgentBinaryResolutionInvalidator = (*Plugin)(nil)
+var _ ports.AgentExitDetector = (*Plugin)(nil)
 
 // New constructs the Strands adapter.
 func New() *Plugin { return &Plugin{} }
+
+// ExitDetectionMode uses AO's process supervisor: Strands plugins get no session-end callback.
+func (*Plugin) ExitDetectionMode() ports.AgentExitDetectionMode {
+	return ports.AgentExitDetectionSupervisor
+}
 
 // Manifest describes the terminal interface.
 func (p *Plugin) Manifest() adapters.Manifest {
