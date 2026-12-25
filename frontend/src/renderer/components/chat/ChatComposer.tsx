@@ -577,6 +577,7 @@ export const ChatComposer = memo(function ChatComposer({
 	handoffSessionId,
 	assetBaseUrl,
 	remoteHost = false,
+	canvasAvailable,
 	assetSessionId,
 	acceptedClientMessageIds,
 	emptyPlaceholder,
@@ -819,6 +820,8 @@ export const ChatComposer = memo(function ChatComposer({
 	assetBaseUrl?: string;
 	/** The session belongs to a remote host, even if its proxy is disconnected. */
 	remoteHost?: boolean;
+	/** Whether the design canvas is available for this session (local non-Cloud sessions only). Defaults to `!remoteHost`. */
+	canvasAvailable?: boolean;
 	/** Daemon wire session ID when draft storage uses a host-scoped identity. */
 	assetSessionId?: string;
 	/** Client ids already present in daemon-authoritative conversation history. */
@@ -851,7 +854,8 @@ export const ChatComposer = memo(function ChatComposer({
 	// Comments pinned on the design canvas wait here as tiles until a message
 	// takes them to the agent. Only a local session's own composer offers them.
 	const canvasSessionId = assetSessionId ?? draftSessionId;
-	const { query: canvasQuery, client: queryClient } = useComposerCanvas(canvasSessionId, !remoteHost && !queuedDraftScope && !editingQueuedTurnId);
+	const canvasEnabled = canvasAvailable ?? !remoteHost;
+	const { query: canvasQuery, client: queryClient } = useComposerCanvas(canvasSessionId, canvasEnabled && !queuedDraftScope && !editingQueuedTurnId);
 	const heldCanvasIds = useHeldCanvasComments(canvasSessionId);
 	const pendingCanvasComments = useMemo(() => {
 		const unsent = (canvasQuery.data?.comments ?? []).filter((comment) => !comment.sent && !heldCanvasIds.has(comment.id));
@@ -1555,7 +1559,6 @@ export const ChatComposer = memo(function ChatComposer({
 		useCallback((onChange: () => void) => queryClient.getQueryCache().subscribe(onChange), [queryClient]),
 		() => queryClient.getQueryData<{ computerUse?: boolean }>(["settings"])?.computerUse === true,
 	);
-	const canvasEnabled = !remoteHost;
 	const features = useMemo(
 		() => composerFeatures(t, { canvas: canvasEnabled, computerUse: computerUseOn }),
 		[canvasEnabled, computerUseOn, t],
