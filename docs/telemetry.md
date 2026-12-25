@@ -1009,6 +1009,7 @@ AO Cloud and send none of these.
   `daily`, `model` (a limit on one model, such as Opus), `credits` (out of
   usage credits, extra usage or prepaid balance), `plan` (the seat or the
   admin does not allow usage), or `usage` (a limit the refusal does not name).
+  A Codex plan limit is `usage`, even when its text offers more credits.
 - `model` is the session's chosen model when the refusal arrives, as a
   family alias or `custom`, and absent when no model was chosen (the
   provider's default). A model changed while the refused turn was still
