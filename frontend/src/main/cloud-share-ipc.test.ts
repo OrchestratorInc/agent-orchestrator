@@ -62,6 +62,7 @@ function setup(options: { token?: string | null; finalizeStatus?: number; finali
 	const hostRequests: string[] = [];
 	// The CDNs a page's libraries are downloaded from.
 	const libraryRequests: string[] = [];
+	const getToken = vi.fn(async () => (options.token === undefined ? "token-1" : options.token));
 	registerCloudShareIpc({
 		fetchLibrary: vi.fn(async (url: string) => {
 			libraryRequests.push(url);
@@ -71,7 +72,7 @@ function setup(options: { token?: string | null; finalizeStatus?: number; finali
 		ipcMain: { handle: vi.fn((channel: string, handler: (event: unknown, ...args: unknown[]) => unknown) => handlers.set(channel, handler)) },
 		daemonDataDir: () => dataDir,
 		snapshotDir: () => path.join(dataDir, "snapshots"),
-		getToken: async () => (options.token === undefined ? "token-1" : options.token),
+		getToken,
 		controlPlaneUrl: async () => "https://cp.test",
 		records,
 		hostApiBase: (hostId) => (hostId === HOST_ID ? HOST_PROXY : undefined),
@@ -204,7 +205,7 @@ function setup(options: { token?: string | null; finalizeStatus?: number; finali
 		return invoke("cloudShare:publish", { ...target, fingerprint });
 	};
 	const hostFile = { source: "host", hostId: HOST_ID, baseUrl: "https://cp.test", sessionId: "sess-1", path: "docs/deck.html", projectId: "proj-9", artifactId: "art-7" };
-	return { invoke, publish, file, cloudFile, hostFile, hostFiles, hostRequests, libraryRequests, requests, bodies, posted, records, sent, stored, uploaded, handlers, sender, authorizations };
+	return { invoke, publish, file, cloudFile, hostFile, hostFiles, hostRequests, libraryRequests, requests, bodies, posted, records, sent, stored, uploaded, handlers, sender, authorizations, getToken };
 }
 
 async function snapshots(): Promise<string[]> {
@@ -530,10 +531,11 @@ describe("cloudShare IPC", () => {
 	});
 
 	it("refuses to publish anywhere but the configured control plane before it reads the sign-in", async () => {
-		const { invoke, file, cloudFile, hostFile, requests, hostRequests } = setup({ token: null });
+		const { invoke, file, cloudFile, hostFile, requests, hostRequests, getToken } = setup({ token: null });
 		for (const target of [file, { ...cloudFile, fingerprint: "a".repeat(64) }, hostFile]) {
 			await expect(invoke("cloudShare:publish", { ...target, baseUrl: "https://other.test" })).resolves.toEqual({ status: "error", message: "Not the configured Orchestrator Cloud control plane." });
 		}
+		expect(getToken).not.toHaveBeenCalled();
 		await expect(invoke("cloudShare:publish", file)).resolves.toEqual({ status: "signed_out" });
 		expect(requests).toEqual([]);
 		expect(hostRequests).toEqual([]);

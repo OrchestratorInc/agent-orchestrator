@@ -341,7 +341,7 @@ import {
 	toastSilent,
 } from "./main/notification-signals";
 import { buildLinuxAppMenuTemplate, buildMacAppMenuTemplate, buildWindowsAppMenuTemplate, coerceAppMenuAvailability, type AppMenuCommands } from "./main/menu";
-import { ancestorRepositorySetupWarning, resolveCheckedOutBranch, scanImportFolder } from "./main/import-folder-scan";
+import { ancestorRepositorySetupWarning, checkGitRepository, resolveCheckedOutBranch, scanImportFolder } from "./main/import-folder-scan";
 import { parseOpenFolderPathArg } from "./main/open-folder-arg";
 import { computerName, registerRemotesIpc, remotesFilePath } from "./main/remotes-main";
 import { startLentLinks } from "./main/lent-links";
@@ -4627,15 +4627,7 @@ ipcMain.handle("app:chooseZipFile", async (_event, title?: string) => {
 });
 ipcMain.handle("app:checkGitRepository", async (_event, remoteUrl: string) => {
 	await ensureShellEnv();
-	try {
-		await execFileAsync("git", ["ls-remote", "--quiet", "--", remoteUrl, "HEAD"], {
-			env: daemonEnv(),
-			timeout: 8000,
-		});
-		return true;
-	} catch {
-		return false;
-	}
+	return checkGitRepository(remoteUrl, { env: daemonEnv() });
 });
 ipcMain.handle("app:scanImportFolder", async (_event, input: { path: string; mode: "project" | "workspace" }) => {
 	await ensureShellEnv();

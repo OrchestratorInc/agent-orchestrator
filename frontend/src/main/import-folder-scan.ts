@@ -120,6 +120,16 @@ async function resolveDefaultBranch(repoPath: string, options: ScanOptions = {})
 	return "auto";
 }
 
+/** Whether git can read a repository at remoteUrl. */
+export async function checkGitRepository(remoteUrl: string, options: Pick<ScanOptions, "env"> = {}): Promise<boolean> {
+	try {
+		await execFileAsync("git", ["ls-remote", "--quiet", "--", remoteUrl, "HEAD"], { env: options.env, timeout: 8000 });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export async function resolveCheckedOutBranch(repoPath: string, options: ScanOptions = {}): Promise<string | undefined> {
 	try {
 		// Git walks up to an ancestor repository for plain nested folders. AO
