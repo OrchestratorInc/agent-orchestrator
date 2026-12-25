@@ -2548,7 +2548,13 @@ func (c *Controller) dispatch(
 	c.reportActivity(ctx, domain.ActivityActive, "chat.turn.dispatching", c.now())
 	started := false
 	defer func() {
-		if !started {
+		if started {
+			return
+		}
+		c.mu.Lock()
+		stopped := c.state == ports.ChatControllerStopped
+		c.mu.Unlock()
+		if !stopped {
 			c.reportActivity(context.WithoutCancel(ctx), domain.ActivityIdle, "chat.turn.dispatch_failed", c.now())
 		}
 	}()
@@ -5387,6 +5393,12 @@ func (c *Controller) reportProviderState(ctx context.Context, state *ports.ChatT
 		if pending, err := c.store.HasPendingConversationInteractions(ctx, c.conversation.ID); err != nil || pending {
 			return
 		}
+		c.mu.Lock()
+		turnInFlight = c.pendingTurnID != "" || c.dispatchingTurnID != "" || c.preparingTurnID != "" || c.compactionPending
+		c.mu.Unlock()
+		if turnInFlight {
+			return
+		}
 		c.reportActivity(ctx, domain.ActivityIdle, "chat.provider.idle", now)
 		if c.needsEndpointRefresh() {
 			c.tryTriggerEndpointRefresh()
@@ -5397,7 +5409,7 @@ func (c *Controller) reportProviderState(ctx context.Context, state *ports.ChatT
 func (c *Controller) reportInteractionResolved(ctx context.Context, event string, now time.Time) {
 	c.mu.Lock()
 	stopped := c.state == ports.ChatControllerStopped
-	working := c.pendingTurnID != "" || c.dispatchingTurnID != "" || c.compactionPending || c.providerCycle ||
+	working := c.pendingTurnID != "" || c.dispatchingTurnID != "" || c.preparingTurnID != "" || c.compactionPending || c.providerCycle ||
 		c.threadState.Status == domain.ThreadStatusActive
 	c.mu.Unlock()
 	if stopped {
