@@ -1051,7 +1051,7 @@ function NewChatProjectPicker({ orchestrators, projectId, hostId, disabled, onCh
 			)}
 			disabled={disabled}
 			menuAlign="start"
-			menuClassName={showFilter ? "menu-keeps-icons w-72 max-h-72" : "menu-keeps-icons w-48 max-h-72"}
+			menuClassName={cn("menu-keeps-icons max-h-72", showFilter ? "w-72" : "w-48")}
 			triggerVariant="ghost"
 			triggerClassName={cn(TRIGGER_CLASS, "w-fit shrink-0")}
 			showCaret={false}
@@ -1079,7 +1079,11 @@ function NewChatProjectPicker({ orchestrators, projectId, hostId, disabled, onCh
 						{projectIcon(option.id, option.project, "size-icon-md")}
 						<span className="min-w-0 truncate">{option.label}</span>
 						{option.project?.kind === CLOUD_PROJECT_KIND ? <CloudMark className="ml-auto" /> : null}
-						{showFilter && option.host ? <DropdownMenuShortcut className="max-w-1/2 truncate">{machineName(option.host)}</DropdownMenuShortcut> : null}
+						{showFilter && option.host ? (
+							<DropdownMenuShortcut className="max-w-1/2">
+								<span className="block truncate">{machineName(option.host)}</span>
+							</DropdownMenuShortcut>
+						) : null}
 					</>
 				);
 			}}
