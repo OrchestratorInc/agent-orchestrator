@@ -205,7 +205,7 @@ func newRepoRequestCommand(ctx *commandContext) *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			var res repoRequest
-			if err := ctx.postJSON(cmd.Context(), base+"/repo-requests", map[string]string{"repository": args[0], "action": action}, &res); err != nil {
+			if err := ctx.postSetupJSON(cmd.Context(), base+"/repo-requests", map[string]string{"repository": args[0], "action": action}, &res); err != nil {
 				return err
 			}
 			if res.Status == "pending" && wait {
