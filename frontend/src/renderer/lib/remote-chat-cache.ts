@@ -13,21 +13,54 @@ const STORE = "pages";
 const MAX_CHATS = 50;
 const WRITE_DELAY_MS = 1_000;
 
-type Entry = { key: string; hostId: string; queryKey: QueryKey; savedAt: number; answeredAt?: number; data: unknown };
+type Entry = { key: string; hostId: string; queryKey: QueryKey; savedAt: number; data: unknown };
 
 // When each host last answered a read of its project or session list. Local writes to those lists (an optimistic
 // change or its rollback) also move a query's dataUpdatedAt, so it cannot say when the host answered.
-const answeredAt = new Map<string, number>();
+const ANSWERED_KEY = "ao.remoteHostAnsweredAt";
+const answeredAt = readAnsweredAt();
 const answerListeners = new Set<() => void>();
+let answeredWrite: ReturnType<typeof setTimeout> | undefined;
+
+function answerStorage(): Storage | undefined {
+	try {
+		return typeof localStorage === "undefined" ? undefined : localStorage;
+	} catch {
+		return undefined;
+	}
+}
+
+function readAnsweredAt(): Map<string, number> {
+	try {
+		const saved: unknown = JSON.parse(answerStorage()?.getItem(ANSWERED_KEY) ?? "{}");
+		return new Map(Object.entries(saved as Record<string, unknown>).filter((entry): entry is [string, number] => typeof entry[1] === "number"));
+	} catch {
+		return new Map();
+	}
+}
+
+function answersChanged(): void {
+	for (const listener of answerListeners) listener();
+	const storage = answerStorage();
+	if (!storage || answeredWrite) return;
+	answeredWrite = setTimeout(() => {
+		answeredWrite = undefined;
+		try {
+			storage.setItem(ANSWERED_KEY, JSON.stringify(Object.fromEntries(answeredAt)));
+		} catch {
+			// A time that cannot be saved shows again after the host's next answer.
+		}
+	}, WRITE_DELAY_MS);
+}
 
 export function noteRemoteHostAnswered(hostId: string, at = Date.now()): void {
 	if ((answeredAt.get(hostId) ?? 0) >= at) return;
 	answeredAt.set(hostId, at);
-	for (const listener of answerListeners) listener();
+	answersChanged();
 }
 
 function forgetRemoteHostAnswer(hostId: string): void {
-	if (answeredAt.delete(hostId)) for (const listener of answerListeners) listener();
+	if (answeredAt.delete(hostId)) answersChanged();
 }
 
 function subscribeAnswers(listener: () => void): () => void {
@@ -101,7 +134,6 @@ export async function syncRemoteCache(queryClient: QueryClient, hostIds: string[
 				store.delete(entry.key);
 				continue;
 			}
-			if (!isChat(entry.queryKey)) noteRemoteHostAnswered(entry.hostId, entry.answeredAt ?? entry.savedAt);
 			if (queryClient.getQueryData(entry.queryKey) !== undefined) continue;
 			saved.add(entry.data as object);
 			const data = isChat(entry.queryKey) ? { pages: [entry.data], pageParams: [undefined] } : entry.data;
@@ -145,7 +177,7 @@ export function persistRemoteCache(queryClient: QueryClient): () => void {
 			const data = isChat(queryKey) ? (state as InfiniteData<ConversationSnapshot> | undefined)?.pages[0] : state;
 			if (!data || saved.has(data as object)) return;
 			saved.add(data as object);
-			const entry: Entry = { key, hostId, queryKey, savedAt: Date.now(), answeredAt: isChat(queryKey) ? undefined : answeredAt.get(hostId), data };
+			const entry: Entry = { key, hostId, queryKey, savedAt: Date.now(), data };
 			void openDatabase()
 				.then((db) => done(db.transaction(STORE, "readwrite").objectStore(STORE).put(entry)))
 				.catch(() => saved.delete(data as object));

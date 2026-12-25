@@ -7,7 +7,7 @@ const { state, navigate, setBot, refetch, ensureEnabled } = vi.hoisted(() => ({
 	ensureEnabled: vi.fn(),
 	state: {
 		workspace: undefined as object | undefined,
-		ensure: { data: undefined as object | undefined, error: null as object | null },
+		ensure: { data: undefined as object | undefined, error: null as object | null, errorUpdateCount: 0 },
 		agents: [] as string[],
 		hosts: [] as object[],
 		hostsSettled: false,
@@ -73,7 +73,7 @@ describe("ProjectBotView", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [], identity: bot };
-		state.ensure = { data: undefined, error: null };
+		state.ensure = { data: undefined, error: null, errorUpdateCount: 0 };
 		state.hosts = [];
 		state.hostsSettled = false;
 		state.cloudLoading = false;
@@ -171,12 +171,19 @@ describe("ProjectBotView", () => {
 		expect(screen.queryByRole("alert")).toBeNull();
 		expect(ensureEnabled).not.toHaveBeenCalledWith(true);
 		unmount();
-		state.ensure = { data: undefined, error: new Error("socket hang up") };
+		state.ensure = { data: undefined, error: new Error("socket hang up"), errorUpdateCount: 1 };
 		const failedBefore = show("h1");
 		expect(screen.getByText("chat ao-1")).toBeInTheDocument();
 		expect(screen.queryByRole("alert")).toBeNull();
+		state.hosts = [{ hostId: "h1", label: "Studio", status: "connected" }];
+		failedBefore.rerender(<ProjectBotView projectId="ao" hostId="h1" panelOpen={false} onPanelOpenChange={() => undefined} />);
+		expect(screen.getByText("chat ao-1")).toBeInTheDocument();
+		state.ensure = { data: undefined, error: new Error("socket hang up"), errorUpdateCount: 2 };
+		failedBefore.rerender(<ProjectBotView projectId="ao" hostId="h1" panelOpen={false} onPanelOpenChange={() => undefined} />);
+		expect(screen.getByRole("alert")).toHaveTextContent("socket hang up");
 		failedBefore.unmount();
-		state.ensure = { data: undefined, error: null };
+		state.hosts = [{ hostId: "h1", label: "Studio", status: "offline", unreachable: true }];
+		state.ensure = { data: undefined, error: null, errorUpdateCount: 0 };
 		state.workspace = undefined;
 		const second = show("h1");
 		expect(screen.getByRole("heading", { name: "Reconnecting to Studio…" })).toBeVisible();
@@ -194,7 +201,7 @@ describe("ProjectBotView after ready", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		state.hosts = [];
-		state.ensure = { data: { state: "ready", session: { id: "ao-1" } }, error: null };
+		state.ensure = { data: { state: "ready", session: { id: "ao-1" } }, error: null, errorUpdateCount: 0 };
 	});
 
 	it("asks again when another window ends the orchestrator it shows", () => {
@@ -213,7 +220,7 @@ describe("ProjectBotView for a guest of a project shared from another organizati
 
 	beforeEach(() => {
 		vi.clearAllMocks();
-		state.ensure = { data: undefined, error: null };
+		state.ensure = { data: undefined, error: null, errorUpdateCount: 0 };
 	});
 
 	it("joins the running orchestrator without starting it or asking to set it up", () => {
