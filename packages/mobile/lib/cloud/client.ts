@@ -71,6 +71,7 @@ import type {
 type Query = Record<string, string | number | boolean | readonly string[] | undefined>;
 
 type SendOptions = {
+	token?: string;
 	query?: Query;
 	body?: unknown;
 	idempotencyKey?: string;
@@ -233,7 +234,7 @@ export function createCloudClient(options: CloudClientOptions) {
 
 	// Bounded by lib/request.ts, reading the answer included when `read` reads it.
 	async function send<T = Response>(method: string, path: string, init: SendOptions = {}, read?: (response: Response) => Promise<T>): Promise<T> {
-		const token = await bearer();
+		const token = init.token ?? await bearer();
 		const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: "application/json" };
 		if (init.body !== undefined) headers["Content-Type"] = "application/json";
 		if (init.idempotencyKey !== undefined) headers["Idempotency-Key"] = init.idempotencyKey;
@@ -691,8 +692,10 @@ export function createCloudClient(options: CloudClientOptions) {
 		listProviderConnections: () =>
 			json<{ providerConnections: CloudProviderConnection[] }>("GET", "/me/providers"),
 		putProviderConnection: async (agent: string, credentialType: string, secret: string, account?: ClaudeLoginAccount) => {
+			// Both attempts save as the account that started, even if another signs in between them.
+			const token = await bearer();
 			const put = (body: object) =>
-				json<{ providerConnection: CloudProviderConnection }>("PUT", `/me/providers/${seg(agent)}`, { body, timeoutMs: 30_000 });
+				json<{ providerConnection: CloudProviderConnection }>("PUT", `/me/providers/${seg(agent)}`, { body, token, timeoutMs: 30_000 });
 			if (!account) return put({ credentialType, secret });
 			try {
 				return await put({ credentialType, secret, account });

@@ -27,6 +27,27 @@ function harness(respond: (call: Call) => Response | Promise<Response>, token: s
 const ok = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 describe("cloud client", () => {
+	it("retries a refused Claude account without it, as the Cloud account that started", async () => {
+		const tokens = ["first", "second"];
+		const calls: { authorization: string; body: unknown }[] = [];
+		const client = createCloudClient({
+			baseUrl: "https://api.example.test/",
+			getToken: async () => tokens.shift() ?? null,
+			newKey: () => "key",
+			fetch: (async (_url: string, init: RequestInit) => {
+				calls.push({ authorization: (init.headers as Record<string, string>).Authorization, body: JSON.parse(String(init.body)) });
+				return calls.length === 1 ? ok({ code: "invalid_request" }, 400) : ok({ providerConnection: {} });
+			}) as unknown as typeof fetch,
+		});
+		const login = { credentialType: "oauth_token", secret: "sk-ant-oat01-x" };
+		const account = { accountUuid: "11111111-1111-4111-8111-111111111111" };
+		await client.putProviderConnection("claude-code", login.credentialType, login.secret, account);
+		expect(calls).toEqual([
+			{ authorization: "Bearer first", body: { ...login, account } },
+			{ authorization: "Bearer first", body: login },
+		]);
+	});
+
 	it("reads the Retry-After of a worker that is still starting", async () => {
 		const { client } = harness(() => new Response(JSON.stringify({ error: "Conflict", code: "WORKER_STARTING", message: "The session is still starting. Try again shortly.", requestId: "r" }), {
 			status: 409, headers: { "Content-Type": "application/json", "Retry-After": "5" },
