@@ -54,7 +54,7 @@ import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../../ui/button";
 import { Pressable } from "../../ui/pressable";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/tabs";
-import { describeHarness, reportsPerplexityNotConnected, supportsUpdate, type AgentAuthState, type AgentOperation, type HarnessDetails, type OperationAttempt } from "./describe-harness";
+import { describeHarness, reportsAuthDiagnostic, supportsUpdate, type AgentAuthState, type AgentOperation, type HarnessDetails, type OperationAttempt } from "./describe-harness";
 import { HarnessAccountTab } from "./HarnessAccountTab";
 import { HarnessAbilitiesTab } from "./HarnessAbilitiesTab";
 import { HarnessPluginsTab } from "./HarnessPluginsTab";
@@ -510,10 +510,12 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		setPendingAgentIds(new Set(pendingActions.current));
 	};
 
+	const authWorkflowBlocks = (agentId: AgentId) => authWorkflowRef.current?.agentId === agentId && authWorkflowRef.current.phase !== "finished";
+
 	const startAgentOperation = async (agentId: AgentId, method: string, operation: AgentOperation): Promise<boolean> => {
 		if (isActiveInstallJob(queryClient.getQueryData<InstallJob[]>(jobsKey)?.find((job) => job.target === agentId))
 			|| uiLoginAgentRef.current === agentId || isAgentLoginPending(agentId, hostId)
-			|| authWorkflowRef.current?.agentId === agentId || authStartPendingRef.current) return false;
+			|| authWorkflowBlocks(agentId) || authStartPendingRef.current) return false;
 		if (operation === "update" && (!installed.has(agentId)
 			|| operationMethodId(agentId) !== method
 			|| !supportsUpdate(plans.get(agentId)?.methods.find((candidate) => candidate.id === method)))) return false;
@@ -565,7 +567,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const requestUpdate = (agentId: AgentId) => {
 		if (!installed.has(agentId) || pendingActions.current.has(agentId) || isActiveInstallJob(jobMap.get(agentId))
 			|| uiLoginAgentRef.current === agentId || isAgentLoginPending(agentId, hostId)
-			|| authWorkflowRef.current?.agentId === agentId || authStartPendingRef.current) return;
+			|| authWorkflowBlocks(agentId) || authStartPendingRef.current) return;
 		const methods = plans.get(agentId)?.methods ?? [];
 		const method = operationMethodId(agentId);
 		if (!method || !supportsUpdate(methods.find((candidate) => candidate.id === method))) return;
@@ -732,7 +734,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return;
 				const checked = await checkAuth(workflow.agentId, { fresh: true });
 				const readiness = queryClient.getQueryData<AgentReadiness>(readinessKey);
-				connected = checked?.agent?.authStatus === "authorized" && !reportsPerplexityNotConnected(readiness?.agents.find((agent) => agent.id === workflow.agentId));
+				connected = checked?.agent?.authStatus === "authorized" && reportsAuthDiagnostic(readiness?.agents.find((agent) => agent.id === workflow.agentId), "perplexity_connected");
 			}
 			setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? {
 				...current, phase: "finished", reason: t(connected ? "settings.harness.perplexityConnectDone" : "settings.harness.perplexityConnectUnconfirmed"),

@@ -129,7 +129,7 @@ export function describeHarness(input: HarnessDescribeInput) {
 	// (rejected, or the provider was unreachable). It stays signed in, with
 	// a caveat instead of a plain "Connected".
 	const loginUnconfirmed = authStatus === "authorized" && Boolean(readinessAgent?.authentication.diagnostics?.some((step) => step.code === "account_unconfirmed"));
-	const perplexityNotConnected = authStatus === "authorized" && reportsPerplexityNotConnected(readinessAgent);
+	const perplexityNotConnected = authStatus === "authorized" && reportsAuthDiagnostic(readinessAgent, "perplexity_not_connected");
 	const canConnect = perplexityNotConnected && Boolean(authPlan?.available && authPlan.connectCommand);
 	// One sign-in tone for the Account and Health tabs: green only for a fresh,
 	// successful check. An expired login token the harness renews by itself is
@@ -183,8 +183,8 @@ export function describeHarness(input: HarnessDescribeInput) {
 	};
 }
 
-export function reportsPerplexityNotConnected(agent: { authentication: { diagnostics?: { code: string }[] } } | undefined): boolean {
-	return Boolean(agent?.authentication.diagnostics?.some((step) => step.code === "perplexity_not_connected"));
+export function reportsAuthDiagnostic(agent: { authentication: { diagnostics?: { code: string }[] } } | undefined, code: string): boolean {
+	return Boolean(agent?.authentication.diagnostics?.some((step) => step.code === code));
 }
 
 export type HarnessDetails = ReturnType<typeof describeHarness>;

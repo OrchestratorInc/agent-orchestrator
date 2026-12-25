@@ -39,6 +39,9 @@ func runFakePerplexity(dir string, args []string) int {
 			return 3
 		}
 		fmt.Println(`{"signed_in":true,"email":"dev@example.test","capabilities":{"plan":{"tier":"pro"}}}`)
+	case call == "device status --json":
+		state, _ := os.ReadFile(filepath.Join(dir, "device-state")) //nolint:gosec // test-only path
+		fmt.Print(string(state))
 	case len(args) > 3 && args[1] == "session":
 		if args[3] != string(known) {
 			fmt.Printf(`{"error":"session %s: this account has no such session","code":"invalid_arguments"}`+"\n", args[3])
