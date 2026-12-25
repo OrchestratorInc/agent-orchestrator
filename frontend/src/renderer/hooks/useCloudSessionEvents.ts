@@ -50,7 +50,7 @@ export function useCloudSessionEventListener({ baseUrl, orgId, sessionId, enable
 }
 
 function useCloudSessionEventsSnapshot<T>(
-	{ baseUrl, orgId, sessionId, enabled, onEvent, resumeAfter, live = false }: CloudSessionEventsOptions & { live?: boolean },
+	{ baseUrl, orgId, sessionId, enabled, onEvent, types, resumeAfter, live = false }: CloudSessionEventsOptions & { live?: boolean },
 	pick: (state: CloudSessionEventsState) => T,
 ): T {
 	const onEventRef = useLatest(onEvent);
@@ -62,10 +62,11 @@ function useCloudSessionEventsSnapshot<T>(
 		return subscribeCloudSessionEvents({ baseUrl, orgId: orgId!, sessionId: sessionId! }, {
 			live,
 			onEvent: listens ? (event) => onEventRef.current?.(event) : undefined,
+			types,
 			resumeAfter: () => resumeRef.current?.(),
 			onStateChange: notify,
 		});
-	}, [active, baseUrl, listens, live, onEventRef, orgId, resumeRef, sessionId]);
+	}, [active, baseUrl, listens, live, onEventRef, orgId, resumeRef, sessionId, types]);
 	const snapshot = useCallback(
 		() => pick(active ? cloudSessionEventsState({ baseUrl, orgId: orgId!, sessionId: sessionId! }) : cloudSessionEventsState({ baseUrl: "", orgId: "", sessionId: "" })),
 		[active, baseUrl, orgId, pick, sessionId],
