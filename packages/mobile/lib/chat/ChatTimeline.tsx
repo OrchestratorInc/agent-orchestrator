@@ -781,6 +781,17 @@ function Timeline({
 	useLayoutEffect(() => {
 		if (!following) afterOpening();
 	}, [afterOpening, following]);
+	// Nothing resumes the follow while the height is held, and letting go of it may report no scroll.
+	const wasHeld = useRef(false);
+	useLayoutEffect(() => {
+		const letGo = wasHeld.current && floor === undefined;
+		wasHeld.current = floor !== undefined;
+		if (!letGo || followsTail.current || dragging.current) return;
+		if (committedEnd() - scrollOffset.current >= RESUME_SLOP) return setShowJump(true);
+		setFollowsTail(true);
+		setShowJump(false);
+		requestAnimationFrame(() => latestFollowTail.current());
+	}, [floor, setFollowsTail]);
 	// The ScrollView's own end, not FlatList's: FlatList measures to the last row
 	// and footer and leaves out the content's bottom padding, so it stopped short
 	// of the newest message by the composer's height.
