@@ -308,6 +308,11 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersConversationBranchMaterializationResponse": "ConversationBranchMaterializationResponse",
 	"ControllersResolveConversationApprovalRequest":        "ResolveConversationApprovalRequest",
 	"ControllersResolveConversationInputRequest":           "ResolveConversationInputRequest",
+	"ControllersAskConversationQuestionsRequest":           "AskConversationQuestionsRequest",
+	"ControllersAskConversationQuestion":                   "AskConversationQuestion",
+	"ControllersAskConversationQuestionOption":             "AskConversationQuestionOption",
+	"ControllersAskConversationQuestionsResponse":          "AskConversationQuestionsResponse",
+	"ControllersAskConversationQuestionAnswer":             "AskConversationQuestionAnswer",
 	"ControllersConversationModelsResponse":                "ConversationModelsResponse",
 	"ControllersConversationModelResponse":                 "ConversationModelResponse",
 	"ControllersConversationConfigOptionsResponse":         "ConversationConfigOptionsResponse",
@@ -450,10 +455,11 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersDeviceAgentControl":                       "DeviceAgentControl",
 	"ControllersDeviceLease":                              "DeviceLease",
 	"ControllersDeviceStatusResponse":                     "DeviceStatusResponse",
-	"ControllersDeviceAvailabilityRequest":                "DeviceAvailabilityRequest",
+	"ControllersStorageItem":                              "StorageItem",
+	"ControllersStorageResponse":                          "StorageResponse",
+	"ControllersStorageDeleteRequest":                     "StorageDeleteRequest",
 	"ControllersWirelessPairingView":                      "WirelessPairing",
 	"ControllersWirelessPairingResponse":                  "WirelessPairingResponse",
-	"ControllersDeviceAvailabilityResponse":               "DeviceAvailabilityResponse",
 	"ControllersSessionDeviceResponse":                    "SessionDeviceResponse",
 	"ControllersOpenSessionDeviceRequest":                 "OpenSessionDeviceRequest",
 	"ControllersInstallSessionDeviceRequest":              "InstallSessionDeviceRequest",
@@ -501,6 +507,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainSessionMovedTo":                                "SessionMovedTo",
 	"ControllersMovePreviewResponse":                      "MovePreviewResponse",
 	"ControllersMoveChange":                               "MoveChange",
+	"ControllersMovePreviewRepo":                          "MovePreviewRepository",
 	"ControllersMoveExportRequest":                        "MoveExportRequest",
 	"ControllersMoveExportResponse":                       "MoveExportResponse",
 	"ControllersMoveImportRequest":                        "MoveImportRequest",
@@ -510,6 +517,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersMoveCompleteRequest":                      "MoveCompleteRequest",
 	"ControllersMoveCompleteResponse":                     "MoveCompleteResponse",
 	"SessionMoveManifest":                                 "MoveManifest",
+	"SessionMoveRepository":                               "MoveRepository",
 	"DomainSessionMove":                                   "SessionMove",
 	"ControllersResumeAgentResponse":                      "ResumeAgentResponse",
 	"ControllersStartSessionInterfaceTransitionRequest":   "StartSessionInterfaceTransitionRequest",
@@ -956,6 +964,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersRegisterPushDeviceRequest":    "RegisterPushDeviceRequest",
 	"ControllersReportAttentionRequest":       "ReportAttentionRequest",
 	"ControllersAttentionNotifications":       "AttentionNotifications",
+	"ControllersPushDeviceNotifications":      "PushDeviceNotifications",
 	"ControllersPushDeviceEnvelope":           "PushDeviceEnvelope",
 	"ControllersPushDeviceResponse":           "PushDeviceResponse",
 	"ControllersUnregisterPushDeviceResponse": "UnregisterPushDeviceResponse",
@@ -1162,6 +1171,7 @@ func operations() []operation {
 	ops = append(ops, mobileDeviceOperations()...)
 	ops = append(ops, browserOperations()...)
 	ops = append(ops, deviceOperations()...)
+	ops = append(ops, storageOperations()...)
 	ops = append(ops, paneOperations()...)
 	ops = append(ops, cloudSuggestionOperations()...)
 	ops = append(ops, shellTerminalOperations()...)
@@ -1454,6 +1464,16 @@ func followUpOperations() []operation {
 		summary:    "Cancel an open follow-up (V2)",
 		pathParams: []any{controllers.SessionIDParam{}, controllers.FollowUpIDParam{}},
 		resps:      append([]respUnit{{http.StatusOK, controllers.FollowUpResponse{}}, {http.StatusConflict, envelope.APIError{}}}, errs...),
+	}, {
+		method: http.MethodGet, path: "/api/v1/projects/{id}/follow-ups", id: "listProjectFollowUps", tag: "projects",
+		summary:    "List a project's open orchestrator follow-ups and those that fired into its chat in the last 30 days (V2)",
+		pathParams: []any{controllers.ProjectIDParam{}},
+		resps:      append([]respUnit{{http.StatusOK, controllers.ListFollowUpsResponse{}}}, errs...),
+	}, {
+		method: http.MethodPost, path: "/api/v1/projects/{id}/follow-ups/{followUpId}/cancel", id: "cancelProjectFollowUp", tag: "projects",
+		summary:    "Cancel one of a project's open orchestrator follow-ups for the user (V2)",
+		pathParams: []any{controllers.ProjectIDParam{}, controllers.FollowUpIDParam{}},
+		resps:      append([]respUnit{{http.StatusOK, controllers.FollowUpResponse{}}, {http.StatusConflict, envelope.APIError{}}}, errs...),
 	}}
 }
 
@@ -1464,7 +1484,7 @@ func systemOperations() []operation {
 	return []operation{
 		{
 			method: http.MethodGet, path: "/api/v1/system/requirements", id: "getSystemRequirements", tag: "system",
-			summary: "Check local machine readiness (git, tmux, agent harness, gh)",
+			summary: "Check local machine readiness (git, agent harness, gh)",
 			resps: []respUnit{
 				{http.StatusOK, controllers.SystemRequirementsResponse{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
@@ -1851,6 +1871,29 @@ func cloudSuggestionOperations() []operation {
 	}
 }
 
+func storageOperations() []operation {
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/storage", id: "getStorage", tag: "storage",
+			summary: "List what simulators, emulators and session packages take on this computer's disk",
+			resps:   []respUnit{{http.StatusOK, controllers.StorageResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/storage/delete", id: "deleteStorageItem", tag: "storage",
+			summary: "Delete one simulator, emulator, or session's installed packages and app builds",
+			reqBody: controllers.StorageDeleteRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
+			},
+		},
+	}
+}
+
 func deviceOperations() []operation {
 	sessionErrors := []respUnit{
 		{http.StatusBadRequest, envelope.APIError{}},
@@ -1867,16 +1910,6 @@ func deviceOperations() []operation {
 			summary:    "Report device support: opt-in, platform availability, simulators and emulators, and leases",
 			pathParams: []any{controllers.DeviceStatusQuery{}},
 			resps:      []respUnit{{http.StatusOK, controllers.DeviceStatusResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
-		},
-		{
-			method: http.MethodPut, path: "/api/v1/devices/availability", id: "setDeviceAvailability", tag: "devices",
-			summary: "Turn devices on or off for every client; the desktop app sends its Developer mode, and devices start off on every daemon boot",
-			reqBody: controllers.DeviceAvailabilityRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.DeviceAvailabilityResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/devices/setup", id: "setupDevices", tag: "devices",
@@ -2711,6 +2744,20 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/questions", id: "askSessionConversationQuestions", tag: "conversations",
+			summary:    "Ask the user questions in a chat session's question card and wait for the answers",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.AskConversationQuestionsRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.AskConversationQuestionsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/compact", id: "compactSessionConversation", tag: "conversations",
 			summary:    "Summarize earlier history to reclaim context in a chat session",
 			pathParams: []any{controllers.SessionIDParam{}},
@@ -2911,6 +2958,21 @@ func shellTerminalOperations() []operation {
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/switch-and-continue", id: "switchAndContinueSessionConversation", tag: "conversations",
+			summary:    "Switch model, settings, or agent mid-turn and continue the interrupted task",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.SwitchAndContinueConversationRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SwitchAndContinueConversationResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
@@ -5399,6 +5461,12 @@ func sessionOperations() []operation {
 			resps:   []respUnit{{http.StatusOK, controllers.ShareLinksResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/share-links", id: "listSessionShareLinkRecords", tag: "sessions",
+			summary:    "List which share link each of one session's artifact files was published to",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps:      []respUnit{{http.StatusOK, controllers.ShareLinksResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
 			method: http.MethodPut, path: "/api/v1/share-links", id: "setShareLinkRecord", tag: "sessions",
 			summary: "Record the share link one artifact file was published to",
 			reqBody: controllers.SetShareLinkRequest{},
@@ -6209,7 +6277,7 @@ func sessionOperations() []operation {
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/move/preview", id: "previewSessionMove", tag: "sessions",
 			summary:    "List what a move to AO Cloud would push, or why it cannot move",
-			pathParams: []any{controllers.SessionIDParam{}},
+			pathParams: []any{controllers.SessionIDParam{}, controllers.MovePreviewQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.MovePreviewResponse{}},
 				{http.StatusNotFound, envelope.APIError{}},
@@ -6238,6 +6306,17 @@ func sessionOperations() []operation {
 				{http.StatusOK, controllers.MoveTranscriptResponse{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/move/artifacts", id: "listSessionMoveArtifacts", tag: "sessions",
+			summary:    "List every artifact file of a session, for the app to copy them where the session moves",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.MoveArtifactsResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},

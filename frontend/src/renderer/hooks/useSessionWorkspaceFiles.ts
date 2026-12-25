@@ -30,7 +30,6 @@ export type WorkspaceFileSummary = Omit<components["schemas"]["WorkspaceFileSumm
 	previousPath?: string;
 	fileFingerprint?: string;
 };
-export type WorkspaceFileSections = components["schemas"]["WorkspaceFileSections"];
 export type WorkspaceCommitSummary = components["schemas"]["WorkspaceCommitSummary"];
 export type WorkspaceViewInfo = components["schemas"]["WorkspaceViewResponse"];
 export type WorkspaceHistoryResponse = Omit<components["schemas"]["WorkspaceHistoryResponse"], "view"> & {

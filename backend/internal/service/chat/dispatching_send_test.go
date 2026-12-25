@@ -215,4 +215,7 @@ func TestDispatchingMarkerIsClearedWhenDispatchFails(t *testing.T) {
 	if got := h.ctrl.DispatchingTurnIDs()[0]; got != "" {
 		t.Fatalf("marker after a failed dispatch = %q, want it cleared", got)
 	}
+	if delivered, found, err := h.svc.DeliveredTurnID(context.Background(), testSession, "c1"); err != nil || found {
+		t.Fatalf("failed turn counted as delivered: %q, %v, %v", delivered, found, err)
+	}
 }

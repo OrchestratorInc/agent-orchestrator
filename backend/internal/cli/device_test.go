@@ -259,12 +259,11 @@ func TestDeviceStatus_FailsWhenTheDevicesCannotBeListed(t *testing.T) {
 	}
 }
 
-func TestDeviceStatusSaysWhenDeveloperModeIsOff(t *testing.T) {
+func TestDeviceStatusSaysHowToTurnSupportOn(t *testing.T) {
 	for _, tc := range []struct {
 		status deviceStatusDTO
 		want   string
 	}{
-		{deviceStatusDTO{Available: false, Enabled: true, State: "ready"}, "Developer mode"},
 		{deviceStatusDTO{Available: true, Enabled: false, State: "off"}, "ao device setup"},
 		{deviceStatusDTO{Available: true, Enabled: true, State: "ready"}, "Device support: ready"},
 	} {

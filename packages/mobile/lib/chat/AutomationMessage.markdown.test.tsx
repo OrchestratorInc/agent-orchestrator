@@ -29,6 +29,8 @@ vi.mock("../store", () => ({
 	useApp: () => fixtures.app,
 	useAppSelector: <T,>(selector: (state: typeof fixtures.app) => T) => selector(fixtures.app),
 }));
+vi.mock("../orchestrator/useWorkerOwners", () => ({ useOrchestratorSessions: () => () => undefined }));
+vi.mock("./OrchestratorBubble", () => ({ OrchestratorBubble: "OrchestratorBubble" }));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), select: vi.fn(), success: vi.fn() } }));
 vi.mock("../icons", () => ({ Feather: "Feather" }));
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));

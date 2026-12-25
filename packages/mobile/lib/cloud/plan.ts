@@ -1,3 +1,4 @@
+import { usageWindowApplies } from "../../../shared/cloud/plan-limits";
 import type { CloudBillingSummary, CloudCredits, CloudFreeHour, CloudOffering, CloudPlanLimits } from "./types";
 
 // What the phone shows of the organization's AO Cloud plan: the same numbers
@@ -71,7 +72,6 @@ export type CloudPlanView =
 		tone: "default" | "bad";
 		meters: PlanMeter[];
 		running?: { value: string; full: boolean };
-		total?: { value: string; full: boolean };
 	};
 
 /** Plans apply only to a self-serve organization on a deployment with Stripe. */
@@ -104,14 +104,14 @@ export function cloudPlanView(summary: CloudBillingSummary, now = Date.now()): C
 	};
 	if (!usage || !limits) return view;
 	view.meters = [
-		meter("window", windowLabel(usage.windowHours || limits.windowHours), usage.windowUsedMinutes, usage.windowLimitMinutes, resetIn(usage.windowResetsAt, now)),
+		...(usageWindowApplies(usage.windowLimitMinutes, usage.weeklyLimitMinutes)
+			? [meter("window", windowLabel(usage.windowHours || limits.windowHours), usage.windowUsedMinutes, usage.windowLimitMinutes, resetIn(usage.windowResetsAt, now))]
+			: []),
 		meter("week", "This week", usage.weeklyUsedMinutes, usage.weeklyLimitMinutes, resetOn(usage.weeklyResetsAt, now)),
 	];
 	const slots = runningSlots(limits);
 	const running = usage.runningOrchestrators + usage.runningWorkers;
 	view.running = { value: `${running} of ${slots}`, full: running >= slots };
-	const active = usage.activeOrchestrators + usage.activeWorkers;
-	view.total = { value: `${active} of ${limits.maxActiveSandboxes}`, full: active >= limits.maxActiveSandboxes };
 	return view;
 }
 
@@ -196,7 +196,7 @@ export function planLimitReached(summary: CloudBillingSummary | undefined, now =
 	if (!summary || !plansApply(summary)) return undefined;
 	const usage = summary.usage;
 	if (!usage) return undefined;
-	if (spent(usage.windowUsedMinutes, usage.windowLimitMinutes, usage.windowResetsAt, now)) return "window";
+	if (usageWindowApplies(usage.windowLimitMinutes, usage.weeklyLimitMinutes) && spent(usage.windowUsedMinutes, usage.windowLimitMinutes, usage.windowResetsAt, now)) return "window";
 	if (spent(usage.weeklyUsedMinutes, usage.weeklyLimitMinutes, usage.weeklyResetsAt, now)) return "week";
 	return undefined;
 }
