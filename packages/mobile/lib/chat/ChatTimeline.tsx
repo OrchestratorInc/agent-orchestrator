@@ -668,7 +668,7 @@ function Timeline({
 	// list inside the composer's height hid a last activity row under the dock.
 	// The keyboard takes back a little of the gap (see `keyboardOffset`).
 	const endPad = bottomInset ? bottomInset + CONVERSATION_END_GAP : space.xxxl;
-	const { floor, settling, onContentHeight } = useContentFloor(following);
+	const { floor, holding, settling, onContentHeight } = useContentFloor(following);
 	const contentStyle = useMemo(() => {
 		const padded = headerPad || topInset || bottomInset
 			? [styles.content, { paddingTop: space.md + headerPad + topInset, paddingBottom: endPad }]
@@ -784,8 +784,8 @@ function Timeline({
 	// Nothing resumes the follow while the height is held, and letting go of it may report no scroll.
 	const wasHeld = useRef(false);
 	useLayoutEffect(() => {
-		const letGo = wasHeld.current && floor === undefined;
-		wasHeld.current = floor !== undefined;
+		const letGo = wasHeld.current && !holding;
+		wasHeld.current = holding;
 		if (!letGo || followsTail.current || dragging.current) return;
 		// Android drops the last scroll event of a burst, so where the content is drawn has to agree.
 		const { frame, content } = drawnRects();
@@ -794,7 +794,7 @@ function Timeline({
 		setFollowsTail(true);
 		setShowJump(false);
 		requestAnimationFrame(() => latestFollowTail.current());
-	}, [floor, setFollowsTail]);
+	}, [holding, setFollowsTail]);
 	// The ScrollView's own end, not FlatList's: FlatList measures to the last row
 	// and footer and leaves out the content's bottom padding, so it stopped short
 	// of the newest message by the composer's height.

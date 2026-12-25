@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Platform } from "react-native";
 
 /** Outlasts the list's own corrections, which take a frame or two. */
 export const CONTENT_FLOOR_MS = 600;
@@ -7,7 +8,7 @@ export const CONTENT_FLOOR_MS = 600;
 export const TALL_GROWTH = 500;
 
 /** Holds the content's height after a row closes or a lot is added: the spacer above shrinks next, and a scroll clamped to the shorter end first loses the reader's place. */
-export function useContentFloor(following: boolean): { floor: number | undefined; settling(): boolean; onContentHeight(height: number): void } {
+export function useContentFloor(following: boolean): { floor: number | undefined; holding: boolean; settling(): boolean; onContentHeight(height: number): void } {
 	const [floor, setFloor] = useState<number | undefined>(undefined);
 	const last = useRef(0);
 	const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -33,5 +34,7 @@ export function useContentFloor(following: boolean): { floor: number | undefined
 	}, []);
 	const settling = useCallback(() => timer.current !== undefined, []);
 	// Following scrolls to the content's end, which the floor would put too low.
-	return { floor: following ? undefined : floor, settling, onContentHeight };
+	const holding = !following && floor !== undefined;
+	// Android's list patch keeps the place, and a held height hides from it how much room is left.
+	return { floor: holding && Platform.OS !== "android" ? floor : undefined, holding, settling, onContentHeight };
 }

@@ -313,7 +313,7 @@ describe("jump to latest", () => {
 	// Closing a tool call shortened the spacer above the screen a frame later, and
 	// the scroll was clamped to the shorter content before moving by as much again.
 	it("holds the content's height while a closed row's spacer settles", () => {
-		expect(source).toContain("const { floor, settling, onContentHeight } = useContentFloor(following);");
+		expect(source).toContain("const { floor, holding, settling, onContentHeight } = useContentFloor(following);");
 		expect(source).toContain("return floor === undefined ? padded : [padded, { minHeight: floor }];");
 		expect(source).toContain("contentHeight.current = height;\n\t\t\t\t\t\t\t\tonContentHeight(height);");
 	});

@@ -1,6 +1,9 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
+
+import { Platform } from "react-native";
 import { CONTENT_FLOOR_MS, useContentFloor } from "./contentFloor";
 
 let renderer: ReactTestRenderer | undefined;
@@ -99,4 +102,17 @@ it("forgets the floor once following resumes", () => {
 	height(21_000);
 	show(false);
 	expect(held.floor).toBeUndefined();
+});
+
+it("waits on Android too, without holding the height the list needs to see", () => {
+	Platform.OS = "android";
+	show(false);
+	height(24_000);
+	height(21_000);
+	const { floor, holding } = held;
+	pass(CONTENT_FLOOR_MS);
+	Platform.OS = "ios";
+	expect(floor).toBeUndefined();
+	expect(holding).toBe(true);
+	expect(held.holding).toBe(false);
 });
