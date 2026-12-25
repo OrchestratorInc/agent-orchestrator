@@ -261,7 +261,7 @@ export type WorkspaceSession = {
 	/** The outside bot that drives this session through its Cloud key. */
 	ownerName?: string;
 	/** The Cloud session that started this one on this computer. */
-	cloudOrigin?: { sessionId: string; name: string; projectName: string; walled: boolean };
+	cloudOrigin?: { sessionId: string; name: string; projectName: string };
 	/** The session that started this one, if any. */
 	parentSessionId?: string;
 	/** ISO timestamp from the daemon — used for relative time in the inspector. */

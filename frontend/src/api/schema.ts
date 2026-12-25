@@ -1566,6 +1566,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cloud-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check that the owner let a Cloud session use this computer, and ask them if not */
+        post: operations["checkCloudAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cloud-access-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the Cloud sessions waiting for the owner's answer */
+        get: operations["listCloudAccessRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cloud-access-requests/{cloudSessionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let a Cloud session use this computer, or not */
+        post: operations["answerCloudAccessRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cloud-spawns": {
         parameters: {
             query?: never;
@@ -8553,6 +8604,10 @@ export interface components {
             /** @description Sessions that run this harness or own a reviewer that does. */
             sessionIds?: string[];
         };
+        AnswerCloudAccessRequest: {
+            allow: boolean;
+            outsideFeedback: string;
+        };
         AppMemoryResponse: {
             /** @description False when there was no earlier sample to measure against: cpuPercent is unknown, not zero. */
             cpuMeasured: boolean;
@@ -9160,6 +9215,10 @@ export interface components {
             /** @description Asked agents whose Chat readiness check failed, with the reason. An agent with no Chat driver is left out of both lists. */
             unavailable?: components["schemas"]["UnavailableChatAgent"][];
         };
+        CheckCloudAccessRequest: {
+            origin: components["schemas"]["CloudSpawnOrigin"];
+            request: string;
+        };
         CheckProviderKeyRequest: {
             secret?: string;
         };
@@ -9241,6 +9300,19 @@ export interface components {
             /** @description Also power the simulator or emulator off. */
             shutdown?: boolean;
         };
+        CloudAccessRequest: {
+            /** Format: date-time */
+            askedAt: string;
+            name: string;
+            orgId: string;
+            outsideFeedback: string;
+            projectName: string;
+            request: string;
+            sessionId: string;
+        };
+        CloudAccessRequestsResponse: {
+            requests: components["schemas"]["CloudAccessRequest"][];
+        };
         CloudAdviceResponse: {
             /** @description The desktop app reported this computer's state recently. */
             available: boolean;
@@ -9264,6 +9336,8 @@ export interface components {
         };
         CloudSpawnOrigin: {
             name: string;
+            orgId?: string;
+            outsideFeedback?: string;
             projectName: string;
             sessionId: string;
         };
@@ -21300,6 +21374,136 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    checkCloudAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckCloudAccessRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listCloudAccessRequests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudAccessRequestsResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    answerCloudAccessRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description AO Cloud session identifier. */
+                cloudSessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerCloudAccessRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

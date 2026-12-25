@@ -17,12 +17,6 @@ const ACCEPTED = [
     node: 'node_modules/electron-updater/node_modules/semver',
     reason: "electron-updater pins semver ~7.7.3; it parses only versions from Orchestrator's own release feed",
   },
-  {
-    dir: 'frontend/acp-runtime',
-    id: 'GHSA-mrhx-c7xc-m3w5',
-    node: 'node_modules/@anthropic-ai/sandbox-runtime/node_modules/zod',
-    reason: 'sandbox-runtime pins zod ^3.25; Orchestrator writes the sandbox config it validates',
-  },
 ];
 
 export const SHIPPED = [

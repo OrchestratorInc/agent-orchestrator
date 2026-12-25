@@ -294,6 +294,17 @@ type ChatAttachmentLease struct {
 	Accepting      int64
 }
 
+type CloudSessionAccess struct {
+	CloudSessionID  string
+	OrgID           string
+	Name            string
+	ProjectName     string
+	Request         string
+	OutsideFeedback string
+	State           string
+	AskedAt         time.Time
+}
+
 type CodexAccountSwitch struct {
 	ID                     string
 	SourceAccountID        string

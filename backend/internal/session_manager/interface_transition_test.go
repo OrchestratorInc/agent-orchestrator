@@ -1003,6 +1003,17 @@ func TestInterfaceTransitionRejectsNativeIdentityNotConfirmedByCurrentTUILaunch(
 	}
 }
 
+func TestInterfaceTransitionRefusesASessionFromTheRemovedCloudSandbox(t *testing.T) {
+	manager, store, _, _, _ := newTransitionManager(t, domain.SessionModeChat)
+	rec := store.sessions["session-1"]
+	rec.Metadata.WorkspacePath = "/m/.orchestrator-sandbox/p/session-1"
+	store.sessions["session-1"] = rec
+	if _, err := manager.StartInterfaceTransition(
+		context.Background(), "session-1", domain.SessionModeTUI, domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict); !errors.Is(err, ports.ErrCloudSandboxRemoved) {
+		t.Fatalf("switch to Terminal = %v, want it refused", err)
+	}
+}
+
 func TestInterfaceTransitionChatIdentityDoesNotDependOnTUIHookReceipt(t *testing.T) {
 	manager, store, _, _, _ := newTransitionManager(t, domain.SessionModeChat)
 	rec := store.sessions["session-1"]

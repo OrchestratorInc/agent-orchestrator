@@ -78,6 +78,7 @@ type APIDeps struct {
 	LatestMessages     controllers.SessionLatestMessageReader // chat rows' latest transcript line; optional
 	SessionReads       controllers.SessionReadStateStore      // reply and read positions; optional
 	Notify             func(context.Context, ports.NotificationIntent) error
+	CloudAccess        controllers.CloudAccessStore
 	PRs                prsvc.ActionManager
 	Reviews            reviewsvc.Manager
 	AutoReview         controllers.AutoReviewInspector
@@ -233,6 +234,7 @@ type API struct {
 	agentAccounts *controllers.AgentAccountsController
 	projects      *controllers.ProjectsController
 	sessions      *controllers.SessionsController
+	cloudAccess   *controllers.CloudAccessController
 	sessionForks  *controllers.SessionForksController
 	automations   *controllers.AutomationsController
 	desktop       *controllers.DesktopWorkspaceController
@@ -320,7 +322,9 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			LatestMessages:           deps.LatestMessages,
 			ReadStates:               deps.SessionReads,
 			Notify:                   deps.Notify,
+			CloudAccess:              deps.CloudAccess,
 		},
+		cloudAccess:   &controllers.CloudAccessController{Store: deps.CloudAccess},
 		automations:   &controllers.AutomationsController{Svc: deps.Automations, Webhook: deps.Webhook},
 		desktop:       &controllers.DesktopWorkspaceController{Svc: deps.DesktopWorkspaces},
 		usage:         &controllers.UsageController{Svc: deps.UsageSummary, Log: loggerOrDefault(log), Memory: deps.SessionMemory, Steps: deps.SessionSteps, Pressure: memoryPressure(deps.SessionMemory), Report: deps.UsageReport, LimitHistory: deps.UsageLimitHistory, LimitHistorySetting: deps.UsageLimitSetting, Prices: deps.UsagePrices},
@@ -594,6 +598,7 @@ func (a *API) Register(root chi.Router) {
 			a.agentAccounts.Register(r)
 			a.projects.Register(r)
 			a.sessions.Register(r)
+			a.cloudAccess.Register(r)
 			a.sessionForks.Register(r)
 			a.automations.Register(r)
 			a.desktop.Register(r)

@@ -261,6 +261,8 @@ type SessionsController struct {
 	ReadStates SessionReadStateStore
 	// Notify tells the user a Cloud agent started a session here; nil sends nothing.
 	Notify func(context.Context, ports.NotificationIntent) error
+	// CloudAccess asks the owner before a Cloud session starts a session here.
+	CloudAccess CloudAccessStore
 }
 
 // SessionReadStateStore reads and moves sessions' read positions.
@@ -466,20 +468,15 @@ func (c *SessionsController) cloudSpawn(w http.ResponseWriter, r *http.Request) 
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	origin := domain.CloudOrigin{SessionID: strings.TrimSpace(in.Origin.SessionID), Name: strings.TrimSpace(in.Origin.Name),
-		ProjectName: strings.TrimSpace(in.Origin.ProjectName), Walled: in.Walled}
-	if in.ProjectID == "" || origin.SessionID == "" || in.Kind == domain.KindSubagent {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CLOUD_SPAWN_INVALID", "A Cloud start needs a project and the Cloud session that asked for it", nil)
+	if in.ProjectID == "" || in.Kind == domain.KindSubagent {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CLOUD_SPAWN_INVALID", "A Cloud start needs a project and can't start a subagent", nil)
 		return
 	}
-	if utf8.RuneCountInString(origin.SessionID) > 128 || utf8.RuneCountInString(origin.Name) > 200 || utf8.RuneCountInString(origin.ProjectName) > 200 {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CLOUD_SPAWN_INVALID", "origin.sessionId must be 128 characters or fewer, and origin.name and origin.projectName 200 or fewer", nil)
+	origin, ok := cloudOrigin(w, r, in.Origin)
+	if !ok || in.Walled && !cloudAccessAllowed(w, r, c.CloudAccess, origin, in.Origin, in.Prompt) {
 		return
 	}
-	if in.Walled && in.Kind != "" && in.Kind != domain.KindWorker {
-		envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "validation", "WALLED_UNSUPPORTED", ports.ErrWalledUnsupported.Error(), nil)
-		return
-	}
+	origin.Walled = in.Walled
 	c.startSession(w, r, SpawnSessionRequest{ProjectID: in.ProjectID, Kind: in.Kind, Harness: in.Harness, Prompt: in.Prompt, Mode: in.Mode,
 		DisplayName: in.DisplayName, DisplayNameExplicit: strings.TrimSpace(in.DisplayName) != "", Model: in.Model, Effort: in.Effort,
 		Branch: in.Branch, ClientRequestID: in.ClientRequestID}, &origin)
@@ -553,15 +550,7 @@ func (c *SessionsController) startSession(w http.ResponseWriter, r *http.Request
 	}
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow, IsolateSubagent: in.Isolation == "worktree", SenderSessionID: in.SenderSessionID, AwaitSubagent: in.AwaitResult, Walled: origin != nil && origin.Walled, CloudOrigin: origin, BrowserTemporary: in.BrowserTemporary})
-	if errors.Is(err, ports.ErrWalledUnsupported) {
-		envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "validation", "WALLED_UNSUPPORTED", ports.ErrWalledUnsupported.Error(), nil)
-		return
-	}
-	if errors.Is(err, ports.ErrWalledHarness) {
-		envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "validation", "WALLED_HARNESS_UNSUPPORTED", "Walled sessions run only Claude for now. The computer's owner can pick Full access in Settings › Remote hosts.", nil)
-		return
-	}
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow, IsolateSubagent: in.Isolation == "worktree", SenderSessionID: in.SenderSessionID, AwaitSubagent: in.AwaitResult, CloudOrigin: origin, BrowserTemporary: in.BrowserTemporary})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -569,7 +558,7 @@ func (c *SessionsController) startSession(w http.ResponseWriter, r *http.Request
 	if origin != nil && sess.CloudOrigin != nil && c.Notify != nil {
 		name := cmp.Or(sess.DisplayName, string(sess.ID))
 		_ = c.Notify(r.Context(), ports.NotificationIntent{Type: domain.NotificationOrchestratorMessage, SessionID: sess.ID, ProjectID: sess.ProjectID,
-			SourceKey: "cloud_spawn:" + string(sess.ID), SessionDisplayName: name, Title: fmt.Sprintf("A Cloud agent started %s in %s", name, cmp.Or(origin.ProjectName, "Cloud"))})
+			SourceKey: "cloud_spawn:" + string(sess.ID), SessionDisplayName: name, Title: fmt.Sprintf("%s started %s from Cloud", origin.Name, name)})
 	}
 	envelope.WriteJSON(w, http.StatusCreated, SpawnSessionResponse{Session: sessionView(r, c.HostID, sess), PromptBytes: promptBytes, SystemPromptBytes: systemPromptBytes})
 }

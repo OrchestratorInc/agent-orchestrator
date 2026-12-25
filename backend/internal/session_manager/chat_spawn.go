@@ -729,6 +729,9 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 		return RestoreResult{}, errors.Errorf("%s %s: %w: chat mode is not available in this build",
 			operation, rec.ID, ports.ErrChatUnsupported)
 	}
+	if ports.InRemovedCloudSandbox(ws.Path) {
+		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ports.ErrCloudSandboxRemoved)
+	}
 	if !reconnectOnly {
 		moved, releaseMove, err := m.moveToOpenCode2(ctx, operation, rec, project, ws.Path)
 		if err != nil {

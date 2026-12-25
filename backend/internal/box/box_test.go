@@ -1,7 +1,6 @@
 package box
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,12 +24,6 @@ func TestOnlyWalledCallsChange(t *testing.T) {
 	}
 	if name, got := Git("node", []string{walled}); name != "node" || !slices.Equal(got, []string{walled}) {
 		t.Fatalf("non-git command changed: %q %q", name, got)
-	}
-
-	argv := []string{"/runtime/node", "/runtime/entry.js"}
-	got, err := Wrap(context.Background(), plain, argv)
-	if err != nil || !slices.Equal(got, argv) {
-		t.Fatalf("Wrap(plain) = %q, %v; want the argv unchanged", got, err)
 	}
 
 	if _, got := Git("git", []string{"-C", walled, "status"}); !slices.Contains(got, "core.hooksPath="+os.DevNull) {

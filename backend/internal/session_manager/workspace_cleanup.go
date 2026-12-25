@@ -95,9 +95,10 @@ func ReplacementCleanupBudget(project domain.ProjectRecord) time.Duration {
 
 // runPreRemoveContext runs cleanup for the project as the session knows it:
 // a session made before its project changed shape cleans up the way it was
-// made (see loadSessionProject and sessionSetupView).
+// made (see loadSessionProject and sessionSetupView). In a removed-sandbox
+// worktree they would run the sandboxed agent's files, so none run.
 func (m *Manager) runPreRemoveContext(ctx context.Context, rec domain.SessionRecord, workspacePath string) error {
-	if workspacePath == "" {
+	if workspacePath == "" || ports.InRemovedCloudSandbox(workspacePath) {
 		return nil
 	}
 	projectID := rec.ProjectID
@@ -232,13 +233,6 @@ var runCleanupStep = runWorkspaceStep
 // cancellation; it does not impose a time limit on the running command.
 func runWorkspaceStep(ctx context.Context, workspacePath, command string, env map[string]string, output io.Writer) error {
 	cmd := workspaceStepCommand(ctx, command)
-	if box.Root(workspacePath) != "" {
-		argv, err := box.Wrap(ctx, workspacePath, cmd.Args)
-		if err != nil {
-			return err
-		}
-		cmd = aoprocess.CommandContext(ctx, argv[0], argv[1:]...)
-	}
 	aoprocess.ConfigureTreeCancellation(cmd)
 	cmd.Dir = workspacePath
 	cmd.Env = os.Environ()
