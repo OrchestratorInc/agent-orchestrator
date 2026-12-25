@@ -13,6 +13,7 @@ import type { CloudCpSharedArtifact } from "../lib/cloud-cp";
 import { newChatDraftScope, readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
 import { TooltipProvider } from "./ui/tooltip";
 import { aoBridge } from "../lib/bridge";
+import { trackPublish } from "../lib/unpublish-artifacts";
 
 // The signed-in person's control-plane user ID: only a cloud session's creator shares its files.
 vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => "me-1" }));
@@ -700,7 +701,7 @@ describe("ArtifactsView", () => {
 		expect(Object.values(useArtifactCommentsStore.getState().pending).map((entry) => entry.path)).toEqual(["pricing.md"]);
 	});
 
-	it.each(["selection", "card menu"] as const)("keeps notes by a path an unlisted file was renamed from when the file now there is deleted from its %s", async (from) => {
+	it.each(["selection", "card menu"] as const)("keeps notes by a path an unlisted file was renamed from, and that file's link, when the file now there is deleted from its %s", async (from) => {
 		const user = userEvent.setup();
 		const moved = session("ao-moved", "Move notes", [{ name: "a.md", updatedAt: "2026-10-11T10:00:00Z" }, { name: "hidden/a.md", updatedAt: "2026-10-11T10:00:00Z" }]);
 		// Only the file now at a.md is listed; the one moved from there is not.
@@ -711,6 +712,18 @@ describe("ArtifactsView", () => {
 		const key = artifactCommentsKey("ao-moved", "a.md");
 		useArtifactCommentsStore.getState().add(key, { sessionId: "ao-moved", path: "a.md", name: "a.md" }, { place: { kind: "file" }, feedback: "Whose?" });
 		onTestFinished(() => useArtifactCommentsStore.setState({ pending: {}, sending: [], pickingFor: null, shown: null }));
+		// Both were published at a.md, the moved one before it moved.
+		const links: Record<string, string> = { "art-a": "share-kept", "art-b": "share-deleted" };
+		const inspect = vi.spyOn(aoBridge.cloudShare, "inspect").mockImplementation(async (file) => {
+			const shareId = file.artifactId ? links[file.artifactId] : undefined;
+			return { name: file.path, unsupported: false, fingerprint: "f", ...(shareId ? { shareId } : {}) };
+		});
+		const unpublish = vi.spyOn(aoBridge.cloudShare, "unpublish").mockResolvedValue(undefined);
+		onTestFinished(() => {
+			inspect.mockRestore();
+			unpublish.mockRestore();
+		});
+		for (const artifactId of ["art-a", "art-b"]) trackPublish("https://cp.test", { sessionId: "ao-moved", path: "a.md", projectId: "ws", artifactId }, Promise.resolve());
 		renderView();
 
 		if (from === "selection") {
@@ -726,6 +739,8 @@ describe("ArtifactsView", () => {
 		await waitFor(() => expect(mocks.del).toHaveBeenCalledTimes(1));
 		// Either file's, so neither's to delete.
 		expect(useArtifactCommentsStore.getState().pending[key]?.comments).toHaveLength(1);
+		await waitFor(() => expect(unpublish).toHaveBeenCalled());
+		expect(unpublish.mock.calls.map(([, shareId]) => shareId)).toEqual(["share-deleted"]);
 	});
 
 	it("does not let another member's cloud artifacts be selected", async () => {
