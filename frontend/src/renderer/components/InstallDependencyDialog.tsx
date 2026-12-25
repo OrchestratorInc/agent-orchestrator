@@ -116,10 +116,18 @@ export function useInstallRunner(onSucceeded: () => void, telemetry?: () => Inst
 			pollRef.current = null;
 		}
 	};
-	useEffect(() => stopPolling, []);
+	const mountedRef = useRef(false);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			stopPolling();
+		};
+	}, []);
 
 	const poll = (polledTarget: InstallTarget) => {
 		stopPolling();
+		if (!mountedRef.current) return;
 		const generation = generationRef.current;
 		pollRef.current = window.setInterval(() => {
 			void (async () => {
