@@ -1,0 +1,92 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Alert } from "react-native";
+import { agentAccountLabel, moveSessionAgentAccount, oneRowPerLogin, useAgentAccounts } from "../agentAccounts";
+import type { ServerConfig } from "../config";
+import { haptics } from "../haptics";
+import { wheelAccounts } from "../model-wheel-accounts";
+import { userFacingError } from "../connectionError";
+import { agentName } from "./useChatModelWheel";
+
+type AccountMove = { id: string; targetAccountId?: string };
+
+/** The account a chat's agent runs on, and the move to another one. */
+export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move, moving, turnActive, turnWaiting, refresh }: {
+	cfg: ServerConfig | null;
+	sessionId: string;
+	harness: string;
+	terminated: boolean;
+	/** The session's latest account move, settled or not. */
+	move?: AccountMove;
+	moving: boolean;
+	turnActive: boolean;
+	turnWaiting: boolean;
+	refresh: () => Promise<unknown>;
+}) {
+	// Reread the binding once a move settles: it commits at the end of the move.
+	const { accounts, current: bound, reload } = useAgentAccounts(cfg, terminated ? undefined : harness, sessionId, moving ? undefined : move?.id);
+	const [asked, setAsked] = useState<{ sessionId: string; accountId: string }>();
+	const starting = asked?.sessionId === sessionId ? asked.accountId : undefined;
+	const target = moving ? move?.targetAccountId : starting;
+	const current = target ?? bound;
+	const peers = useMemo(() => oneRowPerLogin(accounts, current), [accounts, current]);
+	const nameOf = useCallback((id: string | undefined) => {
+		const account = accounts.find((candidate) => candidate.id === id);
+		return account ? agentAccountLabel(account, peers) : undefined;
+	}, [accounts, peers]);
+	const switching = target ? nameOf(target) ?? "another account" : undefined;
+
+	const start = async (accountId: string, stopTurn: boolean) => {
+		if (!cfg) return;
+		setAsked({ sessionId, accountId });
+		try {
+			await moveSessionAgentAccount(cfg, sessionId, accountId, stopTurn);
+			await refresh();
+		} catch (cause) {
+			Alert.alert("Couldn't switch account", userFacingError(cause));
+		} finally {
+			setAsked((latest) => latest?.sessionId === sessionId && latest.accountId === accountId ? undefined : latest);
+		}
+	};
+	const pick = (accountId: string) => {
+		if (target || accountId === bound) return;
+		if (!turnActive) {
+			void start(accountId, false);
+			return;
+		}
+		haptics.warning();
+		const agent = agentName(harness);
+		const account = nameOf(accountId) ?? "that account";
+		Alert.alert(
+			turnWaiting ? `${agent} is waiting for you` : `${agent} is still working`,
+			turnWaiting
+				? `Switching to ${account} after this turn waits for your answer. Stopping cancels the turn.`
+				: `Switch this chat to ${account}?`,
+			[
+				{ text: "Cancel", style: "cancel" },
+				{ text: "Switch after this turn", onPress: () => void start(accountId, false) },
+				{ text: "Stop and switch now", style: "destructive", onPress: () => void start(accountId, true) },
+			],
+		);
+	};
+	const latestPick = useRef(pick);
+	useEffect(() => { latestPick.current = pick; });
+	const choose = useCallback((accountId: string) => latestPick.current(accountId), []);
+	const readAgain = useCallback(() => void reload().catch(() => undefined), [reload]);
+	const wheel = useMemo(
+		() => wheelAccounts({ agent: harness, accounts, selected: current, onPick: choose, onOpen: readAgain }),
+		[accounts, choose, current, harness, readAgain],
+	);
+
+	return {
+		accounts,
+		current,
+		reload,
+		choose,
+		wheel,
+		/** The account being switched to, by name, from the tap until the move settles. */
+		switching,
+		name: nameOf(current),
+		nameOf,
+		canMove: peers.some((account) => account.signedIn && account.id !== current),
+	};
+}

@@ -13,6 +13,7 @@ import { trackFeature } from "../telemetry/runtime";
 
 export {
 	interfaceSwitchAlert,
+	mobileAccountMoveQueues,
 	mobileInterfaceTransitionIsActive,
 	mobileInterfaceTransitionIsBusy,
 	mobileInterfaceTransitionIsCancellable,

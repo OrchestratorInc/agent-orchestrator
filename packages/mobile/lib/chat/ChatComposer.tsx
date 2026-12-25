@@ -57,6 +57,7 @@ import { ComposerField } from "../composer-field";
 import { EffortSliderHost } from "../effort-slider-host";
 import { effortGaugeToggles } from "../effort-gauge";
 import { ModelWheelHost } from "../model-wheel";
+import type { WheelAccounts } from "../model-wheel-accounts";
 import { PermissionPickerHost } from "../permission-picker";
 import { PullRequestPickerOverlay } from "../pull-request-picker";
 import type { SessionPullRequests } from "../sessionPullRequests";
@@ -177,6 +178,8 @@ function Composer({
 	disabled: disabledProp,
 	lockedPlaceholder,
 	settingsLocked,
+	accounts,
+	switchingAccount,
 	notice,
 	presence,
 	onDraftChange,
@@ -267,6 +270,10 @@ function Composer({
 	 * session): they show, read-only, as the desktop's settingsLocked does.
 	 */
 	settingsLocked?: boolean;
+	/** The running agent's accounts, for the model picker. */
+	accounts?: WheelAccounts;
+	/** The account the chat is switching to, by name: the model button says so until it is done. */
+	switchingAccount?: string;
 	/** Drawn above the field, attached to the composer: a shared session's who-is-writing strip. */
 	notice?: ReactNode;
 	/**
@@ -1523,7 +1530,7 @@ function Composer({
 					<View style={styles.settingsSlot}>
 						{/* With no agent or model to roll, the wheels have nothing to show:
 						    the capsule keeps its menu, so the provider's settings stay reachable. */}
-						<ChatTurnSettingsControl {...settingsProps} otherAgents={otherAgents} effort={{ choices: effort.choices, slider: effort.slider, toggles: effortToggles }} permissions={{ choices: permissions.choices, slider: permissions.slider }} modelWheel={modelWheel.listsRunning ? { slider: modelWheel.slider } : undefined} />
+						<ChatTurnSettingsControl {...settingsProps} otherAgents={otherAgents} effort={{ choices: effort.choices, slider: effort.slider, toggles: effortToggles }} permissions={{ choices: permissions.choices, slider: permissions.slider }} modelWheel={modelWheel.listsRunning ? { slider: modelWheel.slider } : undefined} switchingAccount={switchingAccount} />
 					</View>
 					{steerAction}
 				</Animated.View>
@@ -1559,6 +1566,7 @@ function Composer({
 					agentsLocked={modelWheel.agentsLocked}
 					choose={modelWheel.choose}
 					toggleSetting={modelWheel.toggleSetting}
+					accounts={accounts}
 				/>
 			</>}
 		</Animated.View>

@@ -36,14 +36,14 @@ vi.mock("../composeMenu.android", async (importOriginal) => {
 	const h = React.createElement;
 	// The shared row and capsule, drawn by their contract: composeMenu's own
 	// test covers how they lay out.
-	type Capsule = { expanded: boolean; onDismiss(): void; children?: React.ReactNode; harness?: string; title: string; onClick(): void; enabled: boolean; testTag: string; contentDescription: string };
+	type Capsule = { expanded: boolean; onDismiss(): void; children?: React.ReactNode; harness?: string; busy?: boolean; title: string; onClick(): void; enabled: boolean; testTag: string; contentDescription: string };
 	return {
 		ComposerControlsRow: ({ capsule, effort, end }: { capsule: React.ReactNode; effort?: React.ReactElement | null; end?: React.ReactNode }) =>
 			h("ComposeHost", null, h("Row", null, capsule, effort ? h("RNHostView", null, effort) : null, end)),
-		ModelCapsuleMenu: ({ expanded, onDismiss, children, harness, title, onClick, enabled, testTag, contentDescription }: Capsule) =>
+		ModelCapsuleMenu: ({ expanded, onDismiss, children, harness, title, busy, onClick, enabled, testTag, contentDescription }: Capsule) =>
 			h("DropdownMenu", { expanded, onDismissRequest: onDismiss },
 				h("DropdownMenuTrigger", null, h("Button", { onClick, enabled, modifiers: [{ modifier: "testID", args: [testTag] }, { modifier: "semantics", args: [{ contentDescription }] }] },
-					harness ? h("HarnessMark", { harness }) : null, h("ComposeText", null, title))),
+					busy ? h("Spinner") : harness ? h("HarnessMark", { harness }) : null, h("ComposeText", null, title))),
 				h("DropdownMenuItems", null, children)),
 		KEEP_KEYBOARD: { focusable: false },
 		SUBMENU: { focusable: false, dismissOnClickOutside: false },
@@ -127,7 +127,7 @@ const modes: PermissionChoice[] = [
 
 type OtherAgents = NonNullable<Parameters<typeof ChatTurnSettingsControl>[0]["otherAgents"]>;
 
-function render(over: { snapshot?: ConversationSnapshot; models?: ChatModel[]; options?: ChatConfigOption[]; disabled?: boolean; effort?: { choices: typeof levels; slider: EffortSliderSwitch; toggles?: { fast?: boolean; ultracode?: boolean } } | null; permissions?: { choices: PermissionChoice[]; slider: EffortSliderSwitch } | null; otherAgents?: OtherAgents } = {}) {
+function render(over: { snapshot?: ConversationSnapshot; models?: ChatModel[]; options?: ChatConfigOption[]; disabled?: boolean; effort?: { choices: typeof levels; slider: EffortSliderSwitch; toggles?: { fast?: boolean; ultracode?: boolean } } | null; permissions?: { choices: PermissionChoice[]; slider: EffortSliderSwitch } | null; otherAgents?: OtherAgents; switchingAccount?: string } = {}) {
 	const handlers = {
 		onSettings: vi.fn(() => Promise.resolve()),
 		onOption: vi.fn(() => Promise.resolve([] as ChatConfigOption[])),
@@ -137,7 +137,7 @@ function render(over: { snapshot?: ConversationSnapshot; models?: ChatModel[]; o
 	const effort = over.effort === null ? undefined : over.effort ?? { choices: levels, slider: handlers.slider };
 	const permissions = over.permissions === null ? undefined : over.permissions ?? handlers.permissions;
 	act(() => {
-		renderer = create(<ChatTurnSettingsControl snapshot={over.snapshot ?? snapshot()} models={over.models ?? models} options={over.options ?? [fast]} disabled={over.disabled} onSettings={handlers.onSettings} onOption={handlers.onOption} effort={effort} permissions={permissions} otherAgents={over.otherAgents} />);
+		renderer = create(<ChatTurnSettingsControl snapshot={over.snapshot ?? snapshot()} models={over.models ?? models} options={over.options ?? [fast]} disabled={over.disabled} onSettings={handlers.onSettings} onOption={handlers.onOption} effort={effort} permissions={permissions} otherAgents={over.otherAgents} switchingAccount={over.switchingAccount} />);
 	});
 	return handlers;
 }
@@ -165,6 +165,13 @@ describe("Android chat controls row", () => {
 	});
 
 	// The speedometer lit to the level, which opens the composer's slider.
+	it("names the account the chat is switching to in the model's place, with a spinner", () => {
+		render({ switchingAccount: "work@example.com", disabled: true });
+		expect(trigger("chat-model").findByType("ComposeText" as never).props.children).toBe("Switching to work@example.com");
+		expect(trigger("chat-model").findAllByType("Spinner" as never)).toHaveLength(1);
+		expect(trigger("chat-model").props.modifiers).toContainEqual({ modifier: "semantics", args: [{ contentDescription: "Switching to work@example.com" }] });
+	});
+
 	it("draws the effort's speedometer, which opens the composer's slider", () => {
 		const { slider } = render();
 		expect(gauge().props.disabled).toBe(false);

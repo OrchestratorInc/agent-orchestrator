@@ -16,6 +16,7 @@ import { mobileDaemonVersion } from "../sentry";
 import { useAppSelector, useAppSnapshot } from "../store";
 import { useRefreshActions } from "../useRefreshActions";
 import {
+	mobileAccountMoveQueues,
 	mobileInterfaceTransitionIsActive,
 	mobileInterfaceTransitionIsBusy,
 	mobileInterfaceTransitionIsCancellable,
@@ -100,7 +101,8 @@ import { space } from "../tokens";
 import { Button, EmptyState } from "../ui";
 import { backOr } from "../backNavigation";
 import { userFacingError, NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY } from "../connectionError";
-import { agentAccountLabel, agentAccountOptions, moveSessionAgentAccount, oneRowPerLogin, useAgentAccounts } from "../agentAccounts";
+import { agentAccountOptions } from "../agentAccounts";
+import { useChatAccountSwitch } from "./useChatAccountSwitch";
 import { useValueFeed } from "../useValueFeed";
 import { useStillHere } from "../useStillHere";
 import { ARCHIVE_SESSION_CONFIRM } from "../worker-action-model";
@@ -378,6 +380,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// stopped controller.
 	const handoff = useInterfaceHandoff(interfaceSwitch.transition, "chat");
 	const switchingToTerminal = interfaceTransitionActive || handoff.pending;
+	const accountMove = interfaceSwitch.transition?.targetAccountId ? interfaceSwitch.transition : undefined;
+	const accountMoving = mobileInterfaceTransitionIsActive(accountMove);
 
 	// Agent switching, from the model menu's "Other agents" (the new task's
 	// menu). As on desktop, a pick only records the agent the next message goes
@@ -544,7 +548,9 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// The card covers the conversation only once the Chat controller starts
 	// stopping. Until then (`draining` lasts as long as the agent's turn) the
 	// conversation stays readable behind a banner, dismissed requests included.
-	const switchCardShown = mobileInterfaceTransitionStoppingSource(interfaceSwitch.transition) || handoff.pending;
+	// An account move comes back to this same chat, so the conversation stays up through it.
+	const switchCardShown = (mobileInterfaceTransitionStoppingSource(interfaceSwitch.transition) &&
+		(!accountMove || Boolean(mobileInterfaceTransitionRecoveryMessage(accountMove)))) || handoff.pending;
 	// Opening the session is timed until its messages are drawn and not covered by the switch card.
 	useSessionContentShown(Boolean(conversation.snapshot) && !holdArrivingSnapshot && timelineMounted && !conversation.unavailable && !switchCardShown);
 	// The usage sheet follows the conversation while it is up: the numbers move
@@ -913,6 +919,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// so the composer does not re-render with every word (see composerSnapshot).
 	const sentTurnId = startupView?.openingTurnId ?? wakingTurnId(conversation.snapshot, wakingId);
 	const composerSnapshot = useComposerSnapshot(conversation.snapshot, sentTurnId);
+	const composerView = useMemo(() => composerSnapshot && accountMoving ? restartingAgentView(composerSnapshot) : composerSnapshot, [accountMoving, composerSnapshot]);
 	const composerChanges = useMemo(
 		() => changeSummary?.files ? { ...changeSummary, onOpen: filesNavigation.openChanges } : undefined,
 		[changeSummary, filesNavigation.openChanges],
@@ -1018,18 +1025,26 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// Offered only where the agent can carry the conversation on in Terminal UI.
 	const menuCanSwitch = Boolean(interfaceSwitch.status?.supported);
 	const menuSwitching = interfaceSwitch.starting || switchingToTerminal;
-	const accountMove = interfaceSwitch.transition?.targetAccountId ? interfaceSwitch.transition : undefined;
-	const accountMoving = mobileInterfaceTransitionIsActive(accountMove);
-	// Reread the binding once a move settles: it commits at the end of the move.
-	const agentAccounts = useAgentAccounts(config, terminated ? undefined : headerHarness, session.id, accountMoving ? undefined : accountMove?.id);
+	const accountSwitch = useChatAccountSwitch({
+		cfg: config,
+		sessionId: session.id,
+		harness: headerHarness,
+		terminated,
+		move: accountMove,
+		moving: accountMoving,
+		turnActive,
+		turnWaiting,
+		refresh: interfaceSwitch.refresh,
+	});
 	const stillHere = useStillHere(`${currentHostId ?? ""}|${session.id}|${config ? JSON.stringify(config) : ""}`, () => navigation.isFocused?.() !== false);
-	const currentAccount = agentAccounts.accounts.find((account) => account.id === agentAccounts.current);
-	// The CLI's login and the saved account signed in as it are one login: name each against the list the picker shows.
-	const accountPeers = useMemo(() => oneRowPerLogin(agentAccounts.accounts, agentAccounts.current), [agentAccounts.accounts, agentAccounts.current]);
-	const menuAccountName = currentAccount ? agentAccountLabel(currentAccount, accountPeers) : undefined;
-	const menuAccountCanMove = accountPeers.some((account) => account.signedIn && account.id !== agentAccounts.current);
+	const accountNameOf = accountSwitch.nameOf;
+	const menuAccountName = accountSwitch.name;
+	const menuAccountCanMove = accountSwitch.canMove;
+	const accountSwitching = Boolean(accountSwitch.switching);
+	// Another agent picked for the next message cannot be switched to until this move is done.
+	const accountMoveQueues = mobileAccountMoveQueues(accountMove) && !pendingSwitch;
 	// The account sheet follows the accounts while it is up (see `AccountPickerEntry`).
-	const accountPicker = useMemo(() => ({ options: agentAccountOptions(agentAccounts.accounts, agentAccounts.current), selected: agentAccounts.current ?? "" }), [agentAccounts.accounts, agentAccounts.current]);
+	const accountPicker = useMemo(() => ({ options: agentAccountOptions(accountSwitch.accounts, accountSwitch.current), selected: accountSwitch.current ?? "" }), [accountSwitch.accounts, accountSwitch.current]);
 	const subscribeAccountPicker = useValueFeed(accountPicker);
 	const limitedTurnId = useMemo(() => conversation.snapshot ? usageLimitedTurn(conversation.snapshot)?.id : undefined, [conversation.snapshot]);
 	const { retryTurn, setTurnAutoResume, acknowledgeSend, retrySend, pendingSends } = conversation;
@@ -1114,11 +1129,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		limitedTurnId,
 		resume: resumeTurn,
 		setAutoResume: setTurnAutoResume,
-		accountLabel: (accountId) => {
-			const account = agentAccounts.accounts.find((candidate) => candidate.id === accountId);
-			return account ? agentAccountLabel(account, accountPeers) : undefined;
-		},
-	}), [accountPeers, agentAccounts.accounts, limitedTurnId, resumeTurn, setTurnAutoResume]);
+		accountLabel: accountNameOf,
+	}), [accountNameOf, limitedTurnId, resumeTurn, setTurnAutoResume]);
 	const menuGroups = useMemo(() => menuReady ? conversationMenuGroups({
 		previewReady,
 		deviceName: menuDeviceName,
@@ -1135,8 +1147,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		compacting: menuCompacting,
 		turnInFlight: turnActive,
 		contextPercent: menuContextPercent,
-		account: menuAccountName ? { name: menuAccountName, moving: accountMoving, canMove: menuAccountCanMove } : undefined,
-	}) : undefined, [accountMoving, menuAccountCanMove, menuAccountName, isOrchestrator, menuArtifactCount, menuCanCompact, menuCanSwitch, menuCompacting, menuContextPercent, menuDeviceName, menuHasPullRequest, menuPinned, menuReady, menuSwitching, openingShell, previewReady, turnActive]);
+		account: menuAccountName ? { name: menuAccountName, moving: accountSwitching, canMove: menuAccountCanMove } : undefined,
+	}) : undefined, [accountSwitching, menuAccountCanMove, menuAccountName, isOrchestrator, menuArtifactCount, menuCanCompact, menuCanSwitch, menuCompacting, menuContextPercent, menuDeviceName, menuHasPullRequest, menuPinned, menuReady, menuSwitching, openingShell, previewReady, turnActive]);
 	// The actions sheet follows what it shows while it is up (see `ConversationActionsEntry`).
 	const latestMenuGroups = useRef(menuGroups);
 	const menuGroupListeners = useRef(new Set<(groups: readonly ConversationMenuGroup[]) => void>());
@@ -1171,11 +1183,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		compact: () => void conversation.compact().catch(() => {}),
 		account: async () => {
 			if (!config) return;
-			const move = (accountId: string, stop: boolean) => void moveSessionAgentAccount(config, session.id, accountId, stop)
-				.then(() => interfaceSwitch.refresh())
-				.catch((cause) => Alert.alert("Couldn't switch account", userFacingError(cause)));
 			const here = stillHere();
-			const { accounts, current } = await agentAccounts.reload().catch(() => undefined) ?? agentAccounts;
+			const { accounts, current } = await accountSwitch.reload().catch(() => undefined) ?? accountSwitch;
 			if (!here()) return;
 			void presentSheet({
 				kind: "account-picker",
@@ -1183,19 +1192,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 				options: agentAccountOptions(accounts, current),
 				selected: current ?? "",
 				subscribe: subscribeAccountPicker,
-				onSelect: (accountId) => {
-					if (!turnActive) return move(accountId, false);
-					const target = accounts.find((account) => account.id === accountId);
-					haptics.warning();
-					Alert.alert(
-						"Stop the turn and move?",
-						`The agent is still working. Orchestrator stops it now and resumes the conversation on ${target ? agentAccountLabel(target, oneRowPerLogin(accounts, current)) : "that account"}.`,
-						[
-							{ text: "Cancel", style: "cancel" },
-							{ text: "Stop and move", style: "destructive", onPress: () => move(accountId, true) },
-						],
-					);
-				},
+				onSelect: accountSwitch.choose,
 			});
 		},
 		switch_tui: requestInterfaceSwitch,
@@ -1363,9 +1360,11 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// out unseen without a push, so it stays.
 	// A failed send the composer still holds has no banner; its Discard is in the composer.
 	const heldFailedSend = conversation.pendingSends.find((item) => item.state === "failed" && !failedSendBanner(item));
+	// The model button names an account move under way; the banner is for one there is something to do about.
+	const transitionBannerShown = !accountMove || interfaceSwitch.fetchFailed || (accountMove.phase === "draining" && turnActive);
 	const statusBanners = switchCardShown ? null : (
 		<>
-			{interfaceTransitionActive ? (
+			{interfaceTransitionActive && transitionBannerShown ? (
 				<InlineBanner
 					tone="warning"
 					icon="busy"
@@ -1396,7 +1395,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 				/>
 			) : null}
 			<ConversationBanners
-				snapshot={snapshot}
+				snapshot={accountMoving ? restartingAgentView(snapshot) : snapshot}
 				// The checklist reports setup, and a failed start with its Retry, in place.
 				startFailure={startupShown ? undefined : failedStart}
 				starting={startupShown || (wakesOnSend && resuming)}
@@ -1571,7 +1570,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					bots={bots}
 					onReferences={isCloudHost(currentHostId) ? undefined : composerReferences}
 					onRetryMachine={() => void retryMachine()}
-					snapshot={composerSnapshot ?? snapshot}
+					snapshot={composerView ?? snapshot}
 					changes={composerChanges}
 					device={menuDeviceName ? { name: menuDeviceName, onOpen: openDevice } : undefined}
 					onOpenUsage={openUsage}
@@ -1592,8 +1591,11 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					configOptions={conversation.configOptions}
 					models={conversation.models}
 					steerUnavailable={steerUnsupported}
-					disabled={switchingToTerminal || Boolean(failedStart)}
-					pending={mobileInterfaceTransitionIsBusy(interfaceSwitch.transition) || conversation.pendingSends.some((item) => item.state === "sending")}
+					disabled={(!accountMoveQueues && (switchingToTerminal || accountSwitching)) || Boolean(failedStart)}
+					accounts={accountSwitch.wheel}
+					switchingAccount={accountSwitch.switching}
+					settingsLocked={accountSwitching}
+					pending={(!accountMoveQueues && mobileInterfaceTransitionIsBusy(interfaceSwitch.transition)) || conversation.pendingSends.some((item) => item.state === "sending")}
 					interrupting={conversation.pendingActions.includes("interrupt")}
 					onSend={send}
 					onAcknowledgeSend={conversation.acknowledgeSend}
@@ -1629,6 +1631,14 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		</OrchestratorChatContext.Provider>
 		</ScreenActiveContext.Provider>
 	);
+}
+
+/** The chat during an account move: the agent stopping and starting again is the move, not something to resume. */
+function restartingAgentView(snapshot: ConversationSnapshot): ConversationSnapshot {
+	const { state } = snapshot.controller;
+	return state === "stopped" || state === "connecting" || state === "recovering"
+		? { ...snapshot, controller: { ...snapshot.controller, state: "ready" } }
+		: snapshot;
 }
 
 const MemoChatComposer = memo(ChatComposer);

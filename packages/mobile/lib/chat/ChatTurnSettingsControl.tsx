@@ -30,7 +30,7 @@ const MENU_WIDTH = 240;
  * then the provider's other settings, such as Fast mode or its agent, as iOS's
  * does: an on/off setting ticked while on, any other opening onto its choices.
  */
-export function ChatTurnSettingsControl({ snapshot, models, options, disabled, onSettings, onOption, effort, permissions, modelWheel, otherAgents }: ChatTurnSettingsControlProps) {
+export function ChatTurnSettingsControl({ snapshot, models, options, disabled, onSettings, onOption, effort, permissions, modelWheel, switchingAccount, otherAgents }: ChatTurnSettingsControlProps) {
 	const t = useTheme();
 	const [openMenu, setOpenMenu] = useState<OpenMenu | null>(null);
 	const close = () => setOpenMenu(null);
@@ -87,7 +87,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 		choose(row, value);
 	};
 	const capsuleHarness = pending?.harness ?? snapshot.harness;
-	const capsuleTitle = pending?.modelLabel ?? (parts.model || "Model");
+	const capsuleTitle = switchingAccount ? `Switching to ${switchingAccount}` : pending?.modelLabel ?? (parts.model || "Model");
 
 	return (
 		<ComposerControlsRow
@@ -101,6 +101,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 					onDismiss={triggers.onDismiss("model", close)}
 					harness={capsuleHarness || undefined}
 					title={capsuleTitle}
+					busy={Boolean(switchingAccount)}
 					onClick={() => {
 						if (!modelWheel) { triggers.onTrigger("model", modelMenuOpen, () => setOpenMenu("model"), close)(); return; }
 						haptics.tap();
@@ -111,7 +112,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 					enabled={!off && Boolean(modelRow || otherRows.length || otherAgents?.agents.length)}
 					testTag="chat-model"
 					// The capsule shows the model alone; TalkBack hears what it is a choice of.
-					contentDescription={pending ? `Next message switches to ${otherAgents?.agents.find((agent) => agent.id === pending.harness)?.label ?? pending.harness}, ${pending.modelLabel}` : parts.model ? `Model, ${parts.model}` : "Model"}
+					contentDescription={switchingAccount ? capsuleTitle : pending ? `Next message switches to ${otherAgents?.agents.find((agent) => agent.id === pending.harness)?.label ?? pending.harness}, ${pending.modelLabel}` : parts.model ? `Model, ${parts.model}` : "Model"}
 				>
 					{modelChoices.latest.map((choice) => (
 						<MenuRow key={choice.value} label={choice.label} unavailableReason={choice.unavailableReason} selected={!pending && choice.selected} width={MENU_WIDTH} onClick={() => chooseCurrent(modelRow!, choice.value)} />

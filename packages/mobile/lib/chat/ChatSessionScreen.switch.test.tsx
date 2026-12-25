@@ -62,6 +62,8 @@ const fixtures = vi.hoisted(() => {
 		link: { unreachable: false, health: "ok" },
 		agentSwitchMenu: vi.fn((_args: { enabled: boolean }) => undefined as unknown),
 		navigation: { setOptions: vi.fn(), addListener: vi.fn(() => () => {}) },
+		agentAccounts: { accounts: [] as unknown[], current: undefined as string | undefined, reload: vi.fn(async () => undefined) },
+		moveAccount: vi.fn(async (..._args: unknown[]) => {}),
 		router: { push: vi.fn(), back: vi.fn(), replace: vi.fn(), canGoBack: () => true },
 	};
 });
@@ -90,6 +92,14 @@ vi.mock("react-native-reanimated", () => ({ useSharedValue: <T,>(value: T) => ({
 vi.mock("react-native-worklets", () => ({ scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }));
 vi.mock("react-native-keyboard-controller", async () => ({ KeyboardAvoidingView: await host("KeyboardAvoidingView"), KeyboardGestureArea: await host("KeyboardGestureArea"), useKeyboardHandler: () => {}, useReanimatedFocusedInput: () => ({ input: { value: null } }) }));
 vi.mock("../api", () => ({ ensureOrchestratorChat: fixtures.ensureChat, ApiError: class ApiError extends Error {}, apiRequest: vi.fn(() => new Promise(() => {})), mobileReachablePreviewURL: () => undefined, restoreSession: vi.fn(), resumeSessionAgent: vi.fn(), getChatPermissionModes: vi.fn(async () => new Map()) }));
+vi.mock("../agentAccounts", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../agentAccounts")>()),
+	useAgentAccounts: () => fixtures.agentAccounts,
+	moveSessionAgentAccount: fixtures.moveAccount,
+}));
+vi.mock("../AccountUsageAvatar", () => ({ AccountUsageAvatar: "AccountUsageAvatar" }));
+vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
+vi.mock("react-native-gesture-handler", async () => ({ Pressable: await host("Pressable") }));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("../InlineBanner", async () => ({ InlineBanner: await host("InlineBanner") }));
@@ -214,6 +224,7 @@ vi.mock("./UsageLimitNotice", async () => ({ TurnRecoveryContext: { Provider: aw
 vi.mock("./automationMessages", () => ({ sessionLink: () => undefined }));
 vi.mock("./sessionLookup", () => ({ readSession: vi.fn(async () => undefined) }));
 
+import { Alert } from "react-native";
 import { ChatSessionScreen, UNANSWERED_LOAD_RETRY_MS } from "./ChatSessionScreen";
 import { resumeSessionAgent } from "../api";
 import { INTERFACE_HANDOFF_WAIT_MS } from "../session/useInterfaceHandoff";
@@ -233,6 +244,8 @@ beforeEach(() => {
 	fixtures.ensureChat.mockClear();
 	fixtures.setWorkerRead.mockReset().mockResolvedValue(undefined);
 	fixtures.refreshHost.mockReset().mockResolvedValue(undefined);
+	fixtures.agentAccounts = { accounts: [], current: undefined, reload: vi.fn(async () => undefined) };
+	fixtures.moveAccount.mockReset().mockResolvedValue(undefined);
 	fixtures.agentSwitchMenu.mockReset().mockReturnValue(undefined);
 	const error = console.error;
 	vi.spyOn(console, "error").mockImplementation((...args) => {
@@ -889,5 +902,102 @@ describe("Reading the chat", () => {
 		await mount();
 		await answerRead();
 		expect(fixtures.setWorkerRead).not.toHaveBeenCalled();
+	});
+});
+
+describe("Chat while it switches account", () => {
+	const accounts = [
+		{ id: "a", provider: "claude", email: "alex@example.com", signedIn: true, default: true },
+		{ id: "w", provider: "claude", email: "work@example.com", signedIn: true, default: false },
+	];
+	const move = (phase: string) => ({ id: "t-1", phase, targetMode: "chat", sourceAccountId: "a", targetAccountId: "w" });
+	const pick = (id: string) => act(async () => composer().props.accounts.onPick(id));
+	const question = () => vi.mocked(Alert.alert).mock.lastCall as [string, string, { text: string; onPress?: () => void }[]];
+	const answer = (text: string) => act(async () => question()[2].find((button) => button.text === text)!.onPress?.());
+	const working = () => { fixtures.conversation.snapshot.turns = [{ id: "turn-1", state: "running" }]; };
+
+	beforeEach(() => {
+		vi.mocked(Alert.alert).mockClear();
+		fixtures.agentAccounts = { ...fixtures.agentAccounts, accounts, current: "a" };
+	});
+
+	it("offers the composer the agent's accounts, and none with a single login", async () => {
+		await mount();
+		expect(composer().props.accounts).toMatchObject({ agent: "claude-code", current: { id: "a" } });
+		fixtures.agentAccounts = { ...fixtures.agentAccounts, accounts: accounts.slice(0, 1) };
+		await rerender();
+		expect(composer().props.accounts).toBeUndefined();
+	});
+
+	it("moves an idle chat at once and names the account from the tap on", async () => {
+		let settle = () => {};
+		fixtures.moveAccount.mockImplementation(() => new Promise<void>((resolve) => { settle = resolve; }));
+		await mount();
+		await pick("w");
+		expect(Alert.alert).not.toHaveBeenCalled();
+		expect(fixtures.moveAccount).toHaveBeenCalledExactlyOnceWith(expect.anything(), "worker-1", "w", false);
+		expect(composer().props).toMatchObject({ switchingAccount: "work@example.com", settingsLocked: true, disabled: true });
+		await pick("w");
+		expect(fixtures.moveAccount).toHaveBeenCalledOnce();
+		await act(async () => settle());
+		expect(fixtures.interfaceSwitch.refresh).toHaveBeenCalledOnce();
+		expect(composer().props).toMatchObject({ switchingAccount: undefined, settingsLocked: false, disabled: false });
+	});
+
+	it("asks a working chat whether to wait for the turn or stop it", async () => {
+		working();
+		await mount();
+		await pick("w");
+		expect(fixtures.moveAccount).not.toHaveBeenCalled();
+		expect(question()[2].map((button) => button.text)).toEqual(["Cancel", "Switch after this turn", "Stop and switch now"]);
+		await answer("Switch after this turn");
+		expect(fixtures.moveAccount).toHaveBeenLastCalledWith(expect.anything(), "worker-1", "w", false);
+		await pick("w");
+		await answer("Stop and switch now");
+		expect(fixtures.moveAccount).toHaveBeenLastCalledWith(expect.anything(), "worker-1", "w", true);
+	});
+
+	it("says a refused move, and lets the chat go on", async () => {
+		fixtures.moveAccount.mockRejectedValue(new Error("Sign in to this account first"));
+		await mount();
+		await pick("w");
+		expect(question()[0]).toBe("Couldn't switch account");
+		expect(composer().props).toMatchObject({ switchingAccount: undefined, disabled: false });
+	});
+
+	it("offers Cancel while the move waits for the turn", async () => {
+		working();
+		fixtures.interfaceSwitch.transition = move("draining");
+		await mount();
+		expect(find("InlineBanner")[0].props).toMatchObject({ title: "Switching account · finishing current work", action: "Cancel" });
+		expect(composer().props).toMatchObject({ disabled: true, switchingAccount: "work@example.com" });
+	});
+
+	it("keeps the conversation on screen while the agent restarts, and takes messages once the old one has stopped", async () => {
+		fixtures.interfaceSwitch.transition = move("source_stopping");
+		fixtures.conversation.snapshot.controller = { state: "stopped" };
+		await mount();
+		expect(card()).toBeUndefined();
+		expect(bannerTitles()).toEqual([]);
+		expect(composer().props).toMatchObject({ disabled: true, settingsLocked: true });
+		expect(composer().props.snapshot.controller.state).toBe("ready");
+		fixtures.interfaceSwitch.transition = move("target_starting");
+		await rerender();
+		expect(composer().props).toMatchObject({ disabled: false, pending: false, settingsLocked: true });
+		expect(composer().props.accounts.current.id).toBe("w");
+	});
+
+	it("still covers the chat when the move needs Orchestrator restarted", async () => {
+		fixtures.interfaceSwitch.transition = { ...move("target_starting"), errorCode: "TARGET_STOP_UNCONFIRMED" };
+		await mount();
+		expect(card().props).toMatchObject({ blocked: true });
+		expect(composer().props.disabled).toBe(true);
+	});
+
+	it("shows an agent that stopped once the move is over", async () => {
+		fixtures.interfaceSwitch.transition = move("completed");
+		fixtures.conversation.snapshot.controller = { state: "stopped" };
+		await mount();
+		expect(composer().props.snapshot.controller.state).toBe("stopped");
 	});
 });

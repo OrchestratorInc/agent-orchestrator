@@ -34,6 +34,8 @@ export type ChatTurnSettingsControlProps = {
 	 * menu.
 	 */
 	modelWheel?: { slider: EffortSliderSwitch };
+	/** The account the chat is switching to: the capsule says so in the model's place. */
+	switchingAccount?: string;
 	/**
 	 * The capsule's "Other agents", as the new task's menu lists them: each
 	 * agent opens onto its models. Choosing one only records it (`pending`);
