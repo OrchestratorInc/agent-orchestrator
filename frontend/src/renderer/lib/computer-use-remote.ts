@@ -3,7 +3,6 @@ import { apiClient } from "./api-client";
 import { apiErrorException } from "./api-error-exception";
 
 export type ComputerUseRemoteSettings = components["schemas"]["ComputerUseRemoteSettings"];
-export type ComputerUseRemoteActivity = components["schemas"]["ComputerUseRemoteActivity"];
 
 /** Both remote computer-use settings and who is using this computer now, from the local daemon. */
 export const computerUseRemoteQueryKey = ["computer-use", "remote"] as const;

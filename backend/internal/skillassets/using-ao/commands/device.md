@@ -4,11 +4,7 @@ Open an iOS Simulator or Android Emulator for this AO session, put the app you
 built on it, and drive it. The user watches and taps the same device in the
 desktop Device tab and in the AO phone app.
 
-Devices are a Developer mode preview. If an `ao device` command answers
-`DEVICES_UNAVAILABLE`, tell the user it needs Developer mode in Orchestrator's
-Settings > General; do not try to work around it.
-
-Device support is also opt-in. If `ao device open` answers `DEVICES_DISABLED`,
+Device support is opt-in. If `ao device open` answers `DEVICES_DISABLED`,
 ask the user to turn it on in the Device tab or to run `ao device setup`; do
 not run setup yourself unless the user asked for device support.
 
@@ -26,7 +22,9 @@ not run setup yourself unless the user asked for device support.
    ```
 
    Reopening returns this session's existing device. Other sessions' devices
-   are never handed out. When none is free, AO makes one. See "A device of
+   are never handed out. You can open a connected Android phone only
+   after the user picked it for this session: ask them to pick it in the Device
+   tab, then run `ao device open --platform android`. When none is free, AO makes one. See "A device of
    your own" for `--own` and `--model`. To test on both platforms, open the other one too;
    see "Two devices" below.
 

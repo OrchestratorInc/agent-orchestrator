@@ -76,8 +76,6 @@ export function SpawnComposerControls({
 	onSpawn,
 	busy,
 	disabled,
-	sendLabel,
-	hideRunSettings,
 }: SpawnComposerControlsProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
@@ -157,8 +155,6 @@ export function SpawnComposerControls({
 					onSpawn={onSpawn}
 					busy={busy}
 					disabled={disabled}
-					sendLabel={sendLabel}
-					hideSettings={hideRunSettings}
 					settings={
 						// The chat's controls row (see model-controls): who runs the task
 						// and its effort at the start beside attach, how freely at the

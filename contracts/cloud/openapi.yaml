@@ -3480,6 +3480,53 @@ paths:
                 $ref: "#/components/schemas/ProjectRoutineList"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/follow-ups:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listProjectFollowUps
+      tags: [Projects]
+      description: >-
+        The reminders and watches the project's Orchestrator V2 orchestrator
+        set up: every open one, and those that fired into its chat in the last
+        30 days, oldest first. The orchestrator sets them itself when asked.
+        Only on a control plane whose offering lists orchestrator.follow-ups.
+      responses:
+        "200":
+          description: The project's follow-ups.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectFollowUpList"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/follow-ups/{followUpId}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+      - name: followUpId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: cancelProjectFollowUp
+      tags: [Projects]
+      description: >-
+        Remove one open reminder or watch, so it never wakes the orchestrator.
+        404 not_found when the project has no open one with that id: it
+        already fired or was removed.
+      responses:
+        "200":
+          description: The project's follow-ups after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectFollowUpList"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/repos:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -4720,6 +4767,43 @@ paths:
                     description: Whether the worker started a checkout or agent start.
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/start:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: getSessionStart
+      tags: [Sessions]
+      description: >-
+        Whether the session's repositories are in place in its sandbox. A
+        client moving a session here with CreateSessionInput.repositories
+        keeps its own copy until this answers placed. Served when /me
+        offering.features lists session.repositories.
+      responses:
+        "200":
+          description: How far the session's start has got.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state]
+                properties:
+                  state:
+                    type: string
+                    enum: [starting, placed, failed]
+                    description: >-
+                      placed once every repository is on its commit, and it
+                      stays so. failed when the start stopped before that;
+                      error says why. The agent has not started then, and
+                      the session's Retry goes on from there.
+                  error:
+                    type: object
+                    required: [code, message]
+                    properties:
+                      code: { type: string }
+                      message: { type: string }
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/move/preview:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -4730,6 +4814,26 @@ paths:
       description: >-
         What move/export would push now: the branch, the uncommitted paths it
         would commit and the conversation it would carry. Changes nothing.
+      parameters:
+        - name: repositories
+          in: query
+          required: false
+          description: >-
+            true when the caller carries every repository of the session
+            (repositories in the answer). Without it a session of several
+            repositories is refused with 409 MOVE_MULTI_REPOSITORY, so a caller that predates them
+            never moves only one. A session of one repository answers the
+            same either way. Send it only when /me offering.features lists
+            session.repositories.
+          schema: { type: boolean }
+        - name: looseFiles
+          in: query
+          required: false
+          description: >-
+            true when the caller shows looseFiles to the person before they
+            confirm the move. Without it a session that has any is refused
+            with 409 MOVE_LOOSE_FILES, so they are never deleted unseen.
+          schema: { type: boolean }
       responses:
         "200":
           description: The move as it stands.
@@ -4753,6 +4857,48 @@ paths:
                           description: >-
                             An added file git did not track in the sandbox, which
                             the user may not expect the move to commit and push.
+                        repository:
+                          type: string
+                          description: >-
+                            The directory of the repository the path is in, as
+                            repositories lists it; absent for a session of one
+                            repository.
+                  repositories:
+                    type: array
+                    description: >-
+                      Every repository the move carries, the main one first,
+                      for a session of several.
+                    items:
+                      type: object
+                      required: [repoKey, url, directory]
+                      properties:
+                        repoKey: { type: string, description: Lower-case github.com/<owner>/<name>. }
+                        url: { type: string }
+                        directory: { type: string, description: The folder the session has it in. }
+                        main: { type: boolean }
+                        changed:
+                          type: boolean
+                          description: >-
+                            The move pushes its branch. One with nothing its
+                            origin lacks goes by its commit alone.
+                  looseFiles:
+                    type: object
+                    description: >-
+                      Files and folders of the session that are in none of its
+                      repositories. The move leaves them behind, and they are
+                      deleted with the session. Absent when there are none.
+                    required: [id, total, paths]
+                    properties:
+                      id:
+                        type: string
+                        description: >-
+                          Stands for exactly these files; pass it to
+                          move/export as looseFilesId.
+                      total: { type: integer }
+                      paths:
+                        type: array
+                        description: The first 100. A folder ends in a slash.
+                        items: { type: string }
                   transcript:
                     type: object
                     description: >-
@@ -4781,6 +4927,12 @@ paths:
             MOVE_WORKER_TOO_OLD: the session's worker is too old to move it;
             restarting the session updates it. Refused before the worker is
             asked, so nothing stopped, committed or pushed.
+            MOVE_LOCAL_ONLY_WORK: the move would lose work only the session's
+            machine has, such as a stash, commits on another branch, a linked
+            worktree or a changed submodule; the message names the repository
+            and the work. MOVE_LOOSE_FILES: the session has files outside its
+            repositories that the caller did not say it shows;
+            details.looseFiles lists them, as move/preview does.
           content:
             application/json:
               schema:
@@ -4823,6 +4975,26 @@ paths:
             artifacts, as before they could move, and the files stay with the
             session.
           schema: { type: boolean }
+        - name: repositories
+          in: query
+          required: false
+          description: >-
+            true when the caller carries every repository of the session
+            (SessionMoveExport.manifest.repositories). Without it a session
+            of several repositories is refused with 409 MOVE_MULTI_REPOSITORY, so a caller that predates them
+            never moves only one. A session of one repository answers the
+            same either way. Send it only when /me offering.features lists
+            session.repositories.
+          schema: { type: boolean }
+        - name: looseFilesId
+          in: query
+          required: false
+          description: >-
+            looseFiles.id of the move/preview whose files the person agreed to
+            leave behind. Without it, or once those files are not the same, a
+            session that has any is refused with 409 MOVE_LOOSE_FILES. Ignored
+            with a moveId, or while a move holds the session.
+          schema: { type: string }
       responses:
         "200":
           description: The pushed branch, in the shape an AO daemon's move/import takes.
@@ -4861,6 +5033,13 @@ paths:
             MOVE_WORKER_TOO_OLD: the session's worker is too old to move it;
             restarting the session updates it. Refused before the worker is
             asked, so nothing stopped, committed or pushed.
+            MOVE_LOCAL_ONLY_WORK: the move would lose work only the session's
+            machine has, such as a stash, commits on another branch, a linked
+            worktree or a changed submodule; the message names the repository
+            and the work. MOVE_LOOSE_FILES: the session has files outside its
+            repositories that the caller did not say the person saw;
+            details.looseFiles lists them, as move/preview does. Both
+            are refused before anything is committed or pushed.
             MOVE_AGENT_STILL_RUNNING: some of the agent's processes could not
             be confirmed stopped, so nothing was committed or pushed; trying
             again is safe (it ends them first). MOVE_TURNS_QUEUED: messages
@@ -4868,8 +5047,13 @@ paths:
             remove them, then move. INTERFACE_TRANSITION_IN_PROGRESS: an
             interface or agent switch is in progress for the session; try
             again once it finishes. These two are refused before the worker is
-            asked, so nothing stopped, committed or pushed. Other refusals of
-            the move
+            asked, so nothing stopped, committed or pushed.
+            MOVE_MULTI_REPOSITORY: the session has several repositories and
+            the request did not say it carries them.
+            MOVE_REPOSITORY_NOT_PUSHABLE: one of several repositories has
+            work that cannot be pushed to its origin; the message names it.
+            Every repository is checked before any is committed or pushed.
+            Other refusals of the move
             (such as MOVE_WRONG_BRANCH or MOVE_DEFAULT_BRANCH) answer 409 too,
             with their code.
           content:
@@ -4915,6 +5099,17 @@ paths:
             (SessionMoveExport.artifacts). Without it the answer has no
             artifacts, as before they could move, and the files stay with the
             session.
+          schema: { type: boolean }
+        - name: repositories
+          in: query
+          required: false
+          description: >-
+            true when the caller carries every repository of the session
+            (SessionMoveExport.manifest.repositories). Without it a session
+            of several repositories is refused with 409 MOVE_MULTI_REPOSITORY, so a caller that predates them
+            never moves only one. A session of one repository answers the
+            same either way. Send it only when /me offering.features lists
+            session.repositories.
           schema: { type: boolean }
       responses:
         "200":
@@ -7158,6 +7353,42 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ComposerLeaseAnswer"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/background-tasks/{taskId}/stop:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - name: taskId
+        in: path
+        required: true
+        description: The id of a task in SessionLiveState.backgroundTasks.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+    post:
+      operationId: sessionStopBackgroundTask
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: >-
+        Stop one background task the session's agent left running. Allowed to
+        whoever may stop the session's turn; anyone else gets 403. It never
+        wakes a paused session: a task that already ended, that the agent
+        cannot stop, or whose session has no running worker answers 409
+        BACKGROUND_TASK_NOT_STOPPABLE. The stopped task leaves
+        SessionLiveState.backgroundTasks on the live stream.
+      responses:
+        "200":
+          description: The agent stopped the task.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok:
+                    type: boolean
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-settings:
@@ -11751,6 +11982,14 @@ components:
               description: >-
                 URLs of the session's open pull requests (its own or claimed
                 by it; not merged or closed); absent when it has none.
+            repositories:
+              type: array
+              description: >-
+                Every repository of a session of several, the main one first,
+                whose commit is also tip. Absent for a session of one. The
+                caller deletes the session only once it has all of them.
+              items:
+                $ref: "#/components/schemas/SessionMoveRepository"
         handoffNote: { type: string }
         artifacts:
           type: object
@@ -11803,6 +12042,23 @@ components:
               type: string
               format: byte
               description: The sidecar folder (subagent transcripts, saved tool output) as a gzipped tar, when there is one.
+    SessionMoveRepository:
+      type: object
+      description: Where a moved session left one of its repositories.
+      required: [repoKey, url, directory]
+      properties:
+        repoKey: { type: string, description: Lower-case github.com/<owner>/<name>. }
+        url: { type: string }
+        directory: { type: string, description: The folder the session had it in. }
+        main: { type: boolean }
+        tip:
+          type: string
+          description: >-
+            The commit its checkout is on, which its origin has. Absent when
+            the session never had it checked out.
+        wip:
+          type: boolean
+          description: The tip is the commit of its uncommitted work.
     SessionMoveExportRunning:
       type: object
       description: >-
@@ -12111,13 +12367,21 @@ components:
           type: string
         maxActiveSandboxes:
           type: integer
-          description: Sessions with a sandbox, running or paused, orchestrators included.
+          deprecated: true
+          description: >-
+            Not a limit to show. No plan limits how many sessions exist. Older
+            apps read it as the plan's total sessions, so it is a number no
+            organization reaches; an older control plane enforces it.
         maxRunningSandboxes:
           type: integer
-          description: How many of them may run at once.
+          description: How many sessions may run at once, orchestrators and workers together.
         orchestratorSlots:
           type: integer
-          description: Running slots reserved for orchestrators.
+          deprecated: true
+          description: >-
+            Not a limit to show. Orchestrators take the same running slots as
+            workers. Older apps read it as slots reserved for orchestrators;
+            an older control plane enforces it.
         windowHours:
           type: integer
           description: Length of the rolling usage window.
@@ -13512,7 +13776,11 @@ components:
             and the Cloud VM, and the organization may run Coder as its own
             (customCoder), session.branch, session.transcriptImport and
             session.artifactImport for sessions moving here from another
-            machine, session.nameFromPrompt
+            machine, session.repositories when a session of several
+            repositories can move both ways
+            (CreateSessionInput.repositories, getSessionStart, and
+            repositories=true on move/preview and move/export),
+            session.nameFromPrompt
             when createSession takes nameFromPrompt and titles such a session
             from its prompt, turn-continue when a message can continue the
             turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this
@@ -13555,7 +13823,11 @@ components:
             no Fork. orchestrator.objectives when createOrchestrator takes
             objectiveTemplate and setOrchestratorIdentity takes objectiveRules,
             prWatch, prWatchLimit and morningBrief; without it a client sends
-            none of them.
+            none of them. orchestrator.objective-template when
+            setOrchestratorIdentity also takes objectiveTemplate; without it a
+            client sends none. orchestrator.follow-ups when
+            listProjectFollowUps and cancelProjectFollowUp answer; without it a
+            client lists no reminders or watches.
             cloud-desktop when the control plane serves Cloud
             Desktop, each session's isolated virtual Linux desktop (its
             desktop routes are outside this contract); without it those
@@ -16103,6 +16375,9 @@ components:
           type: string
         objective:
           type: string
+        objectiveTemplate:
+          type: string
+          description: The ready objective it was made from, empty for one the user wrote.
         objectiveRules:
           type: string
           description: How the orchestrator works toward its objective, separate from the user's orchestratorRules, which win over these.
@@ -16265,6 +16540,67 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ProjectRoutine"
+    ProjectFollowUp:
+      type: object
+      required: [id, kind, target, instruction, status, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum: [timer, event_watch]
+          description: A timer fires at dueAt; a watch fires on an event.
+        target:
+          type: string
+          enum: [worker, user, pr]
+          description: What it is about, a worker, the user, or a GitHub pull request.
+        workerSessionId:
+          type: string
+          format: uuid
+          description: The worker it is about.
+        match:
+          type: string
+          description: >-
+            The event a watch waits for: a worker report state, a user event
+            (user_replied, question_answered, user_returned) or a PR event
+            (addressed, review_requested, new_commits, ci_finished, closed).
+            For a timer on the user, the event that makes it not fire.
+        pr:
+          type: string
+          description: The pull request of a PR watch, as owner/repo#12.
+        instruction:
+          type: string
+          description: What the orchestrator does when it fires.
+        status:
+          type: string
+          enum: [open, fired, canceled, timed_out, satisfied]
+        dueAt:
+          type: string
+          format: date-time
+          description: When a timer fires next, or when a watch times out.
+        createdAt:
+          type: string
+          format: date-time
+        closedAt:
+          type: string
+          format: date-time
+        createdTurnId:
+          type: string
+          format: uuid
+          description: The orchestrator chat turn whose reply set it up. Absent when it was set outside a turn.
+        firedTurnId:
+          type: string
+          format: uuid
+          description: The orchestrator chat turn its last firing woke, so that reply can say what woke it.
+    ProjectFollowUpList:
+      type: object
+      required: [followUps]
+      properties:
+        followUps:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectFollowUp"
     PauseProjectRoutineInput:
       type: object
       additionalProperties: false
@@ -16292,13 +16628,20 @@ components:
         a prWatchLimit or morningBrief true without one are refused with 422
         validation_error. An empty objectiveRules clears them. prWatchLimit is
         1 to 50 (50 is "all"). morningBrief true adds the objective-managed
-        daily 9 am brief and false removes it.
+        daily 9 am brief and false removes it. objectiveTemplate, sent only
+        with an objective and only to a control plane whose offering lists
+        orchestrator.objective-template, makes that objective the ready one it
+        names: the orchestrator takes the template's objectiveRules, prWatch
+        and objective-managed routines. An unknown template, or an empty
+        objective, ignores it.
       properties:
         name:
           type: [string, "null"]
         color:
           type: [string, "null"]
         objective:
+          type: [string, "null"]
+        objectiveTemplate:
           type: [string, "null"]
         objectiveRules:
           type: [string, "null"]
@@ -19499,6 +19842,15 @@ components:
             Reasoning effort the session's turns run with now: its owner's Chat
             pick, else the effort it launched with. Omitted when that is the
             model's default.
+        currentApprovalMode:
+          type: string
+          enum: [default, accept-edits, auto, bypass-permissions]
+          description: >-
+            Approval mode a Chat turn sent without one runs with: the session
+            owner's Chat pick, else the one its project's settings chose for its
+            role when it started. Omitted when the project chose none; the
+            session's mode then decides. An orchestrator in Orchestrator V2
+            always runs without approvals, whatever this says.
         customModel:
           description: >-
             The custom model connection the session's agent runs on now; null
@@ -21658,6 +22010,26 @@ components:
             that expired or was used, is 422 artifact_import_not_found. A
             create uses it up; one that fails leaves it for another try. Send
             it only when /me offering.features lists session.artifactImport.
+        repositories:
+          type: array
+          minItems: 2
+          maxItems: 11
+          description: >-
+            Where each repository of a project of several starts, for a
+            session moving here: every one the project has, each at a commit
+            its origin has. Needs branch, which every one of them is put on.
+            The agent does not start until all of them are placed
+            (getSessionStart). A list that is not exactly the project's
+            repositories is 422 session_repositories_mismatch. Send it only
+            when /me offering.features lists session.repositories: an older
+            control plane rejects the whole create.
+          items:
+            type: object
+            additionalProperties: false
+            required: [url, commit]
+            properties:
+              url: { type: string, maxLength: 2048 }
+              commit: { type: string, pattern: "^([0-9a-f]{40}|[0-9a-f]{64})$" }
     CreateStandaloneAgentInput:
       type: object
       additionalProperties: false
@@ -22865,6 +23237,44 @@ components:
             $ref: "#/components/schemas/SessionViewer"
         composer:
           $ref: "#/components/schemas/ComposerLeaseState"
+        backgroundTasks:
+          type: array
+          description: >-
+            Work the session's agent left running in the background, plus tasks
+            that failed moments ago, oldest first. Absent while there is none,
+            while the session is paused, and from a control plane or worker
+            that does not report it.
+          items:
+            $ref: "#/components/schemas/SessionBackgroundTask"
+    SessionBackgroundTask:
+      type: object
+      additionalProperties: false
+      description: One background task of a session's agent.
+      required: [id, kind, description, state, stoppable]
+      properties:
+        id:
+          type: string
+        runId:
+          type: string
+          description: Tells apart two runs under the same task id, when the agent reports it.
+        kind:
+          type: string
+          enum: [shell, agent, other]
+        description:
+          type: string
+          description: One line, at most 240 characters, with obvious credentials redacted before it left the sandbox.
+        state:
+          type: string
+          enum: [running, paused, completed, failed, stopped]
+        startedAt:
+          type: string
+          format: date-time
+        endedAt:
+          type: string
+          format: date-time
+        stoppable:
+          type: boolean
+          description: Whether the person reading this stream may stop the task now (sessionStopBackgroundTask).
     MergeRequest:
       type: object
       additionalProperties: false

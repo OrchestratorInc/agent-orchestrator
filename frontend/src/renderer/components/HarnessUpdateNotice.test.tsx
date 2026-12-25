@@ -891,7 +891,7 @@ describe("harness updates while sessions run", () => {
 		expect(installs).toHaveLength(0);
 		other.resolve();
 		await pending;
-		act(() => client.setQueryData(installJobsQueryKey, [{ target: "tmux", status: "succeeded" }]));
+		act(() => client.setQueryData(installJobsQueryKey, [{ target: "gh", status: "succeeded" }]));
 		await waitFor(() => expect(installs).toHaveLength(1));
 	});
 

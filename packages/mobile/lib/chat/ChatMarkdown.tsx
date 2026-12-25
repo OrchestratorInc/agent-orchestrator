@@ -57,6 +57,11 @@ const SessionNameOf = createContext<SessionNames | null>(null);
  * that happens to contain a URL, which is both intermittent and invisible to
  * tsc. A default that still keeps the user inside the app is the safer contract.
  */
+/** Opens a link as this chat's own links do. */
+export function useOpenChatLink(): (url: string) => void {
+	return useContext(OpenChatLink) ?? defaultOpenChatLink;
+}
+
 function defaultOpenChatLink(url: string): void {
 	void openGitHub(url);
 }

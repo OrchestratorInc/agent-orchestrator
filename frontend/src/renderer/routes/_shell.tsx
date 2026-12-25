@@ -72,9 +72,11 @@ import { agentModelsQueryOptions } from "../hooks/useAgentModelsQuery";
 import { useDaemonStatus } from "../hooks/useDaemonStatus";
 import { useOpenShellTerminal } from "../hooks/useShellTerminals";
 import { useDocumentFlag } from "../hooks/useElementFlag";
+import { useIsMobile } from "../hooks/use-mobile";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
 import { retainLinkedCloudProject, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { CloudCpError } from "../lib/cloud-cp/errors";
@@ -442,6 +444,7 @@ function ShellLayout() {
 	});
 	const queryClient = useQueryClient();
 	const { client: cloudClient, ready: cloudReady, baseUrl: cloudBaseUrl, userId: cloudUserId } = useCloudCp();
+	const cloudMeUserId = useCloudMeUserId();
 	const { org: cloudOrg, isLoading: cloudOrgLoading } = useCloudOrg();
 	const cloudScopeKey = `${cloudReady ? "1" : "0"}\0${cloudBaseUrl}\0${cloudUserId}\0${cloudOrg?.id ?? ""}`;
 	const prevCloudScopeKey = useRef(cloudScopeKey);
@@ -535,10 +538,9 @@ function ShellLayout() {
 	const onboardingCoversShell = useUiStore((state) => state.firstRunOnboardingOpen && state.settingsModal?.scope !== "global");
 	// One chain per daemon setting Developer Mode drives: each request waits for
 	// its own previous one, so an older enable cannot finish after a disable.
-	const developerModeSyncRef = useRef<Record<"chatHibernation" | "limitHistory" | "devices", Promise<void>>>({
+	const developerModeSyncRef = useRef<Record<"chatHibernation" | "limitHistory", Promise<void>>>({
 		chatHibernation: Promise.resolve(),
 		limitHistory: Promise.resolve(),
-		devices: Promise.resolve(),
 	});
 	const toggleSidebar = useUiStore((state) => state.toggleSidebar);
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
@@ -549,6 +551,8 @@ function ShellLayout() {
 	const setActiveShellTerminal = useUiStore((state) => state.setActiveShellTerminal);
 	// Single subscription for sidebar clearance + drag strip (macOS no-ops inside the hook).
 	const isFullScreen = useWindowFullScreen();
+	const isMobile = useIsMobile();
+	const inlineSidebarToggle = sidebarV2 && isFullScreen && !isMobile;
 	// Body-level popout portals sit outside #root; they read the platform here.
 	useDocumentFlag("data-shell-windows", isWindows);
 	useDocumentFlag("data-shell-linux", isLinux);
@@ -1317,10 +1321,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	}, [themeStyle]);
 
 	// The renderer owns Developer Mode; the daemon must know its value before
-	// either the view-close path or the idle sweep can hibernate a provider,
-	// and devices (a Developer mode preview) stay off in the daemon until it does.
+	// either the view-close path or the idle sweep can hibernate a provider.
 	// Each setting syncs and retries on its own: one failing request must not
-	// leave another, such as devices, stuck at its old value.
+	// leave another stuck at its old value.
 	useEffect(() => {
 		if (usesPreviewWorkspaceData || daemonStatus.state !== "ready" || !daemonStatus.port) return;
 		let cancelled = false;
@@ -1342,7 +1345,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		};
 		sync("chatHibernation", () => apiClient.PATCH("/api/v1/settings/chat-hibernation", { body: { enabled: developerMode } }));
 		sync("limitHistory", () => apiClient.PUT("/api/v1/usage/limit-history", { body: { enabled: developerMode } }));
-		sync("devices", () => apiClient.PUT("/api/v1/devices/availability", { body: { enabled: developerMode } }));
 		return () => {
 			cancelled = true;
 			for (const retry of retries) clearTimeout(retry);
@@ -1466,7 +1468,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		if (sidebarV2) {
 			const { projectOrder, pinnedProjectIds } = useSidebarOrderStore.getState();
 			const projects = orderedSidebarProjects(workspacesRef.current, projectOrder, pinnedProjectIds);
-			const bot = sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], useSidebarViewStore.getState())[index];
+			const bot = sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], { ...useSidebarViewStore.getState(), cloudUserId: cloudMeUserId })[index];
 			if (bot) void navigate(projectBotTarget(bot));
 			return;
 		}
@@ -1821,6 +1823,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			openRemoteProjectSettings: stableOpenRemoteProjectSettings,
 			openProject,
 			remoteHosts,
+			remoteHostsSettled,
 			removeProject: stableRemoveProject,
 			retryRemoteHosts: stableRetryRemoteHosts,
 			validateImport: stableValidateImport,
@@ -1829,6 +1832,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			daemonStatus,
 			openProject,
 			remoteHosts,
+			remoteHostsSettled,
 			stableCloneProject,
 			stableCreateProject,
 			stableInitializeProjectRepository,
@@ -1964,6 +1968,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					onOpenChange={handleSidebarOpenChange}
 					sidebar={
 						<LeftSidebar
+							inlineSidebarToggle={inlineSidebarToggle}
 							underTopbar={isMac || isWindows || isLinux}
 							topbarOffset={isWindows ? "titlebar" : trafficLightBand ? "trafficLights" : "toolbar"}
 							onCloneProject={cloneProject}
@@ -2013,6 +2018,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					}
 					titlebarNav={
 						<TitlebarNav
+							inlineSidebarToggle={inlineSidebarToggle}
 							sidebarV2={sidebarV2}
 							onBack={settingsPage?.close}
 							historyLocked={isHomeRoute}

@@ -301,7 +301,7 @@ export function prStatusRows(pr: SessionPRSummary): PRStatusRow[] {
  * The detailed three-row presentation remains available for dense reports,
  * but cards should not repeat the same blocker under Merge and Review.
  * `noChecks` (see prHasNoChecks) stops a PR that nothing checks from
- * waiting on checks; the classic card leaves it unset.
+ * waiting on checks.
  */
 /**
  * The card's status: its rows, what decides the merge, and, beside the
@@ -511,9 +511,6 @@ export const prCheckState: Record<PRCheck["status"], PRCheckState> = {
 	passed: "passed",
 	skipped: "skipped",
 };
-
-/** Check states from worst to best: the order of the checks row's counts and of its groups. */
-export const prCheckStates: PRCheckState[] = ["failed", "running", "pending", "passed", "skipped"];
 
 /**
  * How many of a PR's checks stand at each state, worst first, with the counts
