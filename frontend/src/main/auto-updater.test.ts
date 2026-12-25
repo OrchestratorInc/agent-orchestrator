@@ -889,7 +889,7 @@ describe("startAutoUpdates", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     try {
-      const { module, autoUpdater, statusMessages } = await importAutoUpdater({
+      const { module, autoUpdater, statusMessages, net } = await importAutoUpdater({
         enabled: true,
         channel: "nightly",
         nightlyAck: true,
@@ -907,6 +907,20 @@ describe("startAutoUpdates", () => {
         state: "available",
         version: "1.0.1-nightly.202608231517",
       });
+
+      vi.useFakeTimers();
+      net.isOnline.mockReturnValue(false);
+      autoUpdater.checkForUpdates.mockRejectedValue(new Error("net::ERR_INTERNET_DISCONNECTED"));
+      autoUpdater.checkForUpdates.mockClear();
+      fetchMock.mockImplementation(async () => new Response(JSON.stringify([
+        { tag_name: "v1.0.1-nightly.202608241517", draft: false, prerelease: true, assets: [{ name: platformManifest }] },
+      ]), { status: 200 }));
+      await module.checkForUpdatesNow(stateDir);
+      await module.startAutoUpdates(stateDir);
+      expect(module.getUpdateStatus()).toMatchObject({ state: "available", version: "1.0.1-nightly.202608241517", offline: true });
+      net.isOnline.mockReturnValue(true);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(3);
     } finally {
       if (originalResourcesPath) {
         Object.defineProperty(process, "resourcesPath", originalResourcesPath);

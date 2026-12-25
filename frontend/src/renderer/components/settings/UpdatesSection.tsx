@@ -593,7 +593,8 @@ function UpdateActions({
 								</span>
 							))}
 						</p>
-					) : checkedAt ? (
+					) : null}
+					{checkedAt && (detailParts.length === 0 || (status.offline && !downloading)) ? (
 						<p className="mt-0.5 truncate text-control leading-4 text-settings-muted tabular-nums" data-testid="update-checked-at">
 							<span title={checkedAt}>{checkFailed ? t("settings.updates.lastSuccessfulCheck", { time: checkedAt }) : now - status.checkedAt! < 60_000 ? t("settings.updates.checkedJustNow", { defaultValue: "Checked just now" }) : t("settings.updates.checkedMinutesAgo", { defaultValue: "Checked {{count}} minutes ago", count: Math.floor((now - status.checkedAt!) / 60_000) })}</span>
 						</p>

@@ -1642,12 +1642,12 @@ async function checkForUpdatesWithDeadline(
 // A check that found a build. While the disk preflight refuses staging the
 // build is not downloaded, so report the reason with the version still named
 // rather than hiding that something newer exists (#6607).
-function broadcastAvailable(version: string | undefined): void {
+function broadcastAvailable(version: string | undefined, checkSucceeded = true): void {
   broadcastCompletedCheck(
     stagingDiskShortfall
       ? { state: "error", message: stagingDiskShortfall.error.message, version }
       : { state: "available", version },
-    true,
+    checkSucceeded,
   );
 }
 
@@ -1699,7 +1699,8 @@ function broadcastDiscoveredAvailable(): void {
   offeredReleaseNotes = discovered.notes ?? offeredReleaseNotes;
   // Goes through broadcastAvailable so a disk refusal still names the build
   // instead of offering a Download the preflight would refuse (#6607).
-  broadcastAvailable(discovered.version);
+  // Discovery does not confirm the manifest, so it must not end offline recovery.
+  broadcastAvailable(discovered.version, !lastCheckOffline);
 }
 
 // stagedDownloadedStatus rebuilds the enriched downloaded status from module
