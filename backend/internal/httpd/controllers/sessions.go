@@ -466,7 +466,7 @@ func (c *SessionsController) cloudSpawn(w http.ResponseWriter, r *http.Request) 
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	origin := domain.CloudOrigin{SessionID: strings.TrimSpace(in.Origin.SessionID), Name: cmp.Or(strings.TrimSpace(in.Origin.Name), "Cloud agent"),
+	origin := domain.CloudOrigin{SessionID: strings.TrimSpace(in.Origin.SessionID), Name: strings.TrimSpace(in.Origin.Name),
 		ProjectName: strings.TrimSpace(in.Origin.ProjectName), Walled: in.Walled}
 	if in.ProjectID == "" || origin.SessionID == "" || in.Kind == domain.KindSubagent {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CLOUD_SPAWN_INVALID", "A Cloud start needs a project and the Cloud session that asked for it", nil)
