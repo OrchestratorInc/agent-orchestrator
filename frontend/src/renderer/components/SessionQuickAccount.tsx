@@ -118,6 +118,7 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 								data-testid="quick-details-account-option"
 								disabled={option.disabled || (choice.disabled && option.id !== choice.value)}
 								key={option.id}
+								selection="fill"
 								textValue={option.name || option.label}
 								value={option.id}
 							>
