@@ -55,6 +55,20 @@ func TestDeriveTurnStall(t *testing.T) {
 		}
 	})
 
+	t.Run("terminal agent whose hooks omit commands stays working", func(t *testing.T) {
+		for _, harness := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessGoose, domain.HarnessPi} {
+			rec := base
+			rec.Harness = harness
+			if stalled, _ := deriveTurnStall(rec, domain.ConversationLiveness{}, false, now); !stalled {
+				t.Errorf("silent %s Chat worker not flagged", harness)
+			}
+			rec.Mode = domain.SessionModeTUI
+			if stalled, _ := deriveTurnStall(rec, domain.ConversationLiveness{}, false, now); stalled {
+				t.Errorf("%s terminal worker flagged as stalled", harness)
+			}
+		}
+	})
+
 	t.Run("recent conversation write keeps worker working", func(t *testing.T) {
 		stalled, silentMs := deriveTurnStall(base, domain.ConversationLiveness{LastLifeAt: recent}, false, now)
 		if stalled || silentMs != 0 {

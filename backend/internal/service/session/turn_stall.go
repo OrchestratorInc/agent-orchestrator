@@ -24,19 +24,8 @@ type turnActivityFacts struct {
 }
 
 func hookFactLiveness(rec domain.SessionRecord) (newest time.Time, hasRunningChild bool) {
-	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI {
-		return time.Time{}, false
-	}
-	var blob string
-	switch rec.Harness {
-	case domain.HarnessClaudeCode:
-		blob = rec.Metadata.ClaudeActivityFacts
-	case domain.HarnessCodex:
-		blob = rec.Metadata.CodexActivityFacts
-	default:
-		return time.Time{}, false
-	}
-	if blob == "" {
+	blob := rec.Metadata.ClaudeActivityFacts
+	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI || blob == "" {
 		return time.Time{}, false
 	}
 	var facts turnActivityFacts
@@ -82,7 +71,12 @@ func deriveTurnStall(
 	if rec.IsTerminated || rec.Activity.State != domain.ActivityActive || rec.Activity.LastActivityAt.IsZero() {
 		return false, 0
 	}
+	terminal := domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI
 	if hasRunningToolOrSubagent || convLife.HasRunningTool {
+		return false, 0
+	}
+	// Most other agents' terminal hooks do not report each command, so a busy worker looks silent.
+	if terminal && rec.Harness != domain.HarnessClaudeCode {
 		return false, 0
 	}
 	newest := rec.Activity.LastActivityAt
@@ -95,7 +89,7 @@ func deriveTurnStall(
 			newest = candidate
 		}
 	}
-	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI && rec.Metadata.NativeIdentityObservedAt.After(newest) {
+	if terminal && rec.Metadata.NativeIdentityObservedAt.After(newest) {
 		newest = rec.Metadata.NativeIdentityObservedAt
 	}
 	hookAt, hasRunningChild := hookFactLiveness(rec)
