@@ -328,6 +328,8 @@ type Controller struct {
 	// Eager providers can emit turn/started before SendTurn returns with the
 	// provider id; that event must bind this row instead of adopting a duplicate.
 	dispatchingTurnID string
+	// preparingTurnID holds a dispatched turn's snapshot work, before dispatchingTurnID.
+	preparingTurnID string
 	// sendingTurnID is the last turn Send decided to dispatch rather than queue. Its
 	// row is written queued before dispatch moves it on, so a snapshot read in that
 	// gap would show an idle agent's message as waiting in the queue. It is kept after
@@ -2540,6 +2542,9 @@ func (c *Controller) dispatch(
 
 	// The file snapshot and artifact baseline can hold the provider start for
 	// seconds under load; the turn is already AO's work, so it reads as working.
+	c.mu.Lock()
+	c.preparingTurnID = turnID
+	c.mu.Unlock()
 	c.reportActivity(ctx, domain.ActivityActive, "chat.turn.dispatching", c.now())
 	started := false
 	defer func() {
@@ -2573,6 +2578,7 @@ func (c *Controller) dispatch(
 	}
 	c.mu.Lock()
 	c.dispatchingTurnID = turnID
+	c.preparingTurnID = ""
 	c.activeTurnModel, c.activeTurnEffort = preModel, preEffort
 	if c.approvalRev == 0 {
 		c.approvalRev = 1
@@ -2642,6 +2648,7 @@ func (c *Controller) dispatch(
 	c.mu.Unlock()
 	if !hasDeferredStart {
 		providerAccepted = true
+		started = true
 		c.reportDispatched(clientIDs...)
 		if err := c.store.MarkQueuedBatchStarted(context.WithoutCancel(ctx), c.conversation.ID, followers, c.now()); err != nil {
 			c.log.Error("failed to record queued batch acceptance", "error", err)
@@ -5367,7 +5374,7 @@ func (c *Controller) reportProviderState(ctx context.Context, state *ports.ChatT
 	}
 	c.mu.Lock()
 	c.providerCycle = state.Status == domain.ThreadStatusActive
-	turnInFlight := c.pendingTurnID != "" || c.dispatchingTurnID != "" || c.compactionPending
+	turnInFlight := c.pendingTurnID != "" || c.dispatchingTurnID != "" || c.preparingTurnID != "" || c.compactionPending
 	c.mu.Unlock()
 	if turnInFlight {
 		return
