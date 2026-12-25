@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
 import * as Clipboard from "expo-clipboard";
 import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import Animated, { Easing, interpolate, useAnimatedStyle, useSharedValue, withSpring, withTiming, ZoomIn } from "react-native-reanimated";
+import Animated, { Easing, interpolate, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { AppSymbol } from "../AppSymbol";
@@ -9,7 +9,7 @@ import { haptics } from "../haptics";
 import type { AppSymbolName } from "../symbols";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { fontScaleCap, iconSize, radius, space, spring, touchTarget, type } from "../tokens";
+import { duration, easingCurve, fontScaleCap, iconSize, radius, space, touchTarget, type } from "../tokens";
 import { useReducedMotion } from "../useReducedMotion";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { MessageActionsContext } from "./messageActions";
@@ -90,7 +90,7 @@ function MessageMenu({ menu, onClosed, onSelectText }: { menu: OpenMenu; onClose
 	const leaving = useRef(false);
 	const shown = () => {
 		menu.setLifted(true);
-		progress.value = reduceMotion ? withTiming(1, { duration: CLOSE_MS }) : withSpring(1, spring.snappy);
+		progress.value = withTiming(1, reduceMotion ? { duration: CLOSE_MS } : { duration: duration.slow, easing: Easing.bezier(...easingCurve.standard) });
 	};
 	const finish = (then?: () => void) => {
 		menu.setLifted(false);
@@ -122,25 +122,24 @@ function MessageMenu({ menu, onClosed, onSelectText }: { menu: OpenMenu; onClose
 			</Animated.View>
 			{reacts ? (
 				<Animated.View accessibilityRole="toolbar" style={[styles.rail, { left: beside(railWidth), width: railWidth, height: railHeight, transformOrigin: own ? "bottom right" : "bottom left" }, rail]} testID="message-reactions">
-					{REACTIONS.map((emoji, index) => {
+					{REACTIONS.map((emoji) => {
 						const chosen = reaction?.emoji === emoji;
 						return (
-							<Animated.View key={emoji} entering={reduceMotion ? undefined : ZoomIn.delay(30 + index * 18).springify().damping(14).stiffness(280)}>
-								<Pressable
-									accessibilityRole="button"
-									accessibilityLabel={chosen ? `Remove ${EMOJI_NAMES[emoji]} reaction` : `React with ${EMOJI_NAMES[emoji]}`}
-									accessibilityState={{ selected: chosen }}
-									onPress={() => {
-										haptics.select();
-										if (chosen) actions?.unreact(reaction.id);
-										else if (target) actions?.react?.(target, emoji);
-										close();
-									}}
-									style={({ pressed }) => [styles.emoji, { width: cell, height: cell }, chosen && styles.chosen, pressed && styles.pressedEmoji]}
-								>
-									<Text allowFontScaling={false} style={styles.emojiText}>{emoji}</Text>
-								</Pressable>
-							</Animated.View>
+							<Pressable
+								key={emoji}
+								accessibilityRole="button"
+								accessibilityLabel={chosen ? `Remove ${EMOJI_NAMES[emoji]} reaction` : `React with ${EMOJI_NAMES[emoji]}`}
+								accessibilityState={{ selected: chosen }}
+								onPress={() => {
+									haptics.select();
+									if (chosen) actions?.unreact(reaction.id);
+									else if (target) actions?.react?.(target, emoji);
+									close();
+								}}
+								style={({ pressed }) => [styles.emoji, { width: cell, height: cell }, (chosen || pressed) && styles.chosen]}
+							>
+								<Text allowFontScaling={false} style={styles.emojiText}>{emoji}</Text>
+							</Pressable>
 						);
 					})}
 				</Animated.View>
@@ -194,7 +193,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	rail: { position: "absolute", top: 0, flexDirection: "row", padding: RAIL_PAD, borderRadius: radius.pill, backgroundColor: t.bgElevated, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault, boxShadow: "0 8px 24px rgba(0,0,0,0.28)" },
 	emoji: { alignItems: "center", justifyContent: "center", borderRadius: radius.pill },
 	chosen: { backgroundColor: t.bgElevatedHover },
-	pressedEmoji: { transform: [{ scale: 1.25 }] },
 	emojiText: { fontSize: 26, lineHeight: 34 },
 	list: { position: "absolute", top: 0, width: MENU_WIDTH, borderRadius: radius.lg, borderCurve: "continuous", overflow: "hidden", backgroundColor: t.bgElevated, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault },
 	row: { height: touchTarget, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.lg },

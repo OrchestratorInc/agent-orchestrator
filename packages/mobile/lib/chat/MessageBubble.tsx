@@ -1,7 +1,7 @@
 import { useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { Keyboard, Pressable, StyleSheet, Text, View, type StyleProp, type ViewInstance, type ViewStyle } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, { interpolate, useAnimatedStyle, useSharedValue, withSpring, ZoomIn, ZoomOut } from "react-native-reanimated";
+import Animated, { interpolate, LayoutAnimationConfig, useAnimatedStyle, useSharedValue, withSpring, ZoomIn, ZoomOut } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { AppSymbol } from "../AppSymbol";
 import { haptics } from "../haptics";
@@ -116,13 +116,15 @@ export function MessageBubble({ target, copyText, own = false, swipes = true, si
 					<View ref={box} collapsable={false} style={bubble} testID={testID}>
 						<BubbleTextContext.Provider value={text}>{children}</BubbleTextContext.Provider>
 					</View>
-					{reaction ? (
-						<Animated.View key={reaction.id} entering={reduceMotion ? undefined : ZoomIn.springify().damping(14).stiffness(260)} exiting={reduceMotion ? undefined : ZoomOut.duration(duration.fast)} style={[styles.badgePlace, own ? styles.badgeOwn : styles.badgeTheirs]}>
-							<Pressable accessibilityRole="button" accessibilityLabel={`Remove ${reaction.emoji} reaction`} hitSlop={space.sm} onPress={() => { haptics.tap(); actions?.unreact(reaction.id); }} style={styles.badge}>
-								<Text allowFontScaling={false} style={styles.badgeText}>{reaction.emoji}</Text>
-							</Pressable>
-						</Animated.View>
-					) : null}
+					<LayoutAnimationConfig skipEntering>
+						{reaction ? (
+							<Animated.View key={reaction.id} entering={reduceMotion ? undefined : ZoomIn.duration(duration.base)} exiting={reduceMotion ? undefined : ZoomOut.duration(duration.fast)} style={[styles.badgePlace, own ? styles.badgeOwn : styles.badgeTheirs]}>
+								<Pressable accessibilityRole="button" accessibilityLabel={`Remove ${reaction.emoji} reaction`} hitSlop={space.sm} onPress={() => { haptics.tap(); actions?.unreact(reaction.id); }} style={styles.badge}>
+									<Text allowFontScaling={false} style={styles.badgeText}>{reaction.emoji}</Text>
+								</Pressable>
+							</Animated.View>
+						) : null}
+					</LayoutAnimationConfig>
 				</Animated.View>
 			</GestureDetector>
 		</View>
