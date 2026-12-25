@@ -114,9 +114,16 @@ function withFields(target: ProjectSettingsDraft, source: ProjectSettingsDraft, 
 	return { ...target, ...Object.fromEntries(fields.map((field) => [field, source[field]])) };
 }
 
-/** Takes what changed from before to next into every group that values had not edited. */
-function rebased(values: ProjectSettingsDraft, before: ProjectSettingsDraft, next: ProjectSettingsDraft): ProjectSettingsDraft {
-	return withFields(values, next, refreshGroups(next).filter((fields) => fields.every((field) => values[field] === before[field])).flat());
+/** Takes what changed from before to next into values, except over the user's edits. seen is what the page last read, which a save's answer can leave out of before. */
+export function rebased(values: ProjectSettingsDraft, before: ProjectSettingsDraft, next: ProjectSettingsDraft, seen = before): ProjectSettingsDraft {
+	const unedited = (field: DraftField) => values[field] === before[field] || (values[field] === seen[field] && next[field] !== before[field]);
+	const taken = new Set((Object.keys(next) as DraftField[]).filter(unedited));
+	for (const { agent, model, mode, effort, permissions } of roles.map((role) => roleFields[role])) {
+		if (!unedited(agent) || !unedited(model)) for (const field of [agent, model, mode, effort]) taken.delete(field);
+		// An edited mode, effort or approval was chosen for the agent that is gone.
+		else if (next[agent] !== before[agent]) for (const field of [mode, effort, permissions]) taken.add(field);
+	}
+	return withFields(values, next, [...taken]);
 }
 
 // Both persistence adapters render this page. Drafts, validation, autosave and
@@ -183,12 +190,12 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		const baseline = withFields(before, next, changed.flat());
 		saved.current = JSON.stringify(baseline);
 		const failed = failedKey.current;
-		if (failed) failed.draft = JSON.stringify(rebased(JSON.parse(failed.draft) as ProjectSettingsDraft, before, baseline));
+		if (failed) failed.draft = JSON.stringify(rebased(JSON.parse(failed.draft) as ProjectSettingsDraft, before, baseline, previous));
 		if (failed?.draft === saved.current && failed.validity === undefined && !failed.live) {
 			failedKey.current = undefined;
 			setError(undefined);
 		}
-		setDraft((current) => rebased(current, before, baseline));
+		setDraft((current) => rebased(current, before, baseline, previous));
 	}, [upstreamKey]);
 	const [replacementError, setReplacementError] = useState<string>();
 	const [didSave, setDidSave] = useState(false);
@@ -221,8 +228,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		onError: (cause, values, startedAt) => {
 			const before = JSON.parse(startedAt?.baseline ?? saved.current) as ProjectSettingsDraft;
 			const attempted = JSON.stringify(rebased(values, before, JSON.parse(saved.current) as ProjectSettingsDraft));
-			const { agent, model, mode, effort } = roleFields.orchestrator;
-			const live = refreshOrchestratorDefaults && [agent, model, mode, effort].some((field) => values[field] !== before[field]);
+			const live = refreshOrchestratorDefaults && (values.orchestratorAgent !== before.orchestratorAgent || values.orchestratorModel !== before.orchestratorModel);
 			if (!live && startedAt?.baseline !== saved.current && saved.current === attempted) return;
 			failedKey.current = { draft: attempted, live };
 			setError(cause instanceof Error ? cause.message : t("settings.project.saveFailed"));

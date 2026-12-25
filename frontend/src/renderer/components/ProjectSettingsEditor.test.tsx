@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { ProjectSettingsEditor, type ProjectSettingsDraft } from "./ProjectSettingsEditor";
+import { ProjectSettingsEditor, rebased, type ProjectSettingsDraft } from "./ProjectSettingsEditor";
 import { TooltipProvider } from "./ui/tooltip";
 
 const initialValues: ProjectSettingsDraft = {
@@ -392,6 +392,17 @@ describe("orchestrator defaults refreshed from Chat", () => {
 		await act(async () => new Promise((resolve) => setTimeout(resolve, 700)));
 		expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed", error: "switch failed", dirty }));
 		expect(save).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([
+		["an effort edit keeps the outside model", { workerEffort: "high" }, { workerModel: "outside" }, {}, { workerModel: "outside", workerEffort: "high" }],
+		["an approval edit goes with its agent", { workerPermissions: "bypass-permissions" }, { workerAgent: "goose" }, {}, { workerAgent: "goose" }],
+		["a model edit keeps its effort", { workerModel: "mine" }, { workerModel: "outside", workerEffort: "high", workerPermissions: "default" }, {}, { workerModel: "mine", workerPermissions: "default" }],
+		["a value read during a save is not an edit", { workerModel: "outside" }, { workerModel: "newer" }, { workerModel: "outside" }, { workerModel: "newer" }],
+		["a value the save overwrote stays to be saved again", { workerModel: "outside" }, {}, { workerModel: "outside" }, { workerModel: "outside" }],
+	])("rebases a draft: %s", (_name, edits, outside, seen, want) => {
+		const at = (values: Partial<ProjectSettingsDraft>) => ({ ...initialValues, ...values });
+		expect(rebased(at(edits), initialValues, at(outside), at(seen))).toEqual(at(want));
 	});
 
 	it("saves an outside change again when the page's own save may have overwritten it", async () => {
