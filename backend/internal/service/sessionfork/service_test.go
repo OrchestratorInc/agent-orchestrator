@@ -199,7 +199,9 @@ func TestForkDisplayName(t *testing.T) {
 }
 
 func TestForkCopiesAgentSettings(t *testing.T) {
-	s, sp, ln := newService(source())
+	original := source()
+	original.BrowserTemporary = true
+	s, sp, ln := newService(original)
 	rec, err := s.Fork(context.Background(), "p-1", "req-1")
 	if err != nil {
 		t.Fatal(err)
@@ -210,6 +212,9 @@ func TestForkCopiesAgentSettings(t *testing.T) {
 	}
 	if cfg.AgentConfig.Model != "gpt-6.1" || cfg.AgentConfig.Effort != "high" || cfg.AgentConfig.Permissions != "ask" {
 		t.Fatalf("agent config=%+v", cfg.AgentConfig)
+	}
+	if !cfg.BrowserTemporary {
+		t.Fatal("the fork opens the signed-in browser")
 	}
 	if cfg.DisplayName != "Fork of Retry failed webhook deliveries" || !cfg.KeepDisplayName || cfg.NameFromPrompt {
 		t.Fatalf("naming=%q keep=%v fromPrompt=%v", cfg.DisplayName, cfg.KeepDisplayName, cfg.NameFromPrompt)

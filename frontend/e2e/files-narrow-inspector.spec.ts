@@ -83,13 +83,9 @@ async function expectNarrowLayout(page: Page) {
 	expect(await filterOverlapsATab(page)).toBe(false);
 	await expect(inspector.getByRole("button", { name: "Edit file" })).toBeHidden();
 	await expect(inspector.getByRole("button", { name: "More actions" })).toBeVisible();
- await expect(inspector.getByRole("button", {name:"Open full file"})).toBeVisible();
- await expect(inspector.getByRole("button", {name:"Open diff in center"})).toBeVisible();
- const rail=await inspector.boundingBox();
- for(const label of ["Open full file","Open diff in center"]) {
-  const action=await inspector.getByRole("button",{name:label}).boundingBox();
-  expect(action).not.toBeNull();expect(action!.x+action!.width).toBeLessThanOrEqual(rail!.x+rail!.width+1);
- }
+	const rail = await inspector.boundingBox();
+	const action = await inspector.getByRole("button", { name: "More actions" }).boundingBox();
+	expect(action!.x + action!.width).toBeLessThanOrEqual(rail!.x + rail!.width + 1);
 	await expectFileNameUntruncated(page);
 }
 
@@ -102,12 +98,11 @@ test("@P0 files filter and review rows stay clear of each other in a narrow insp
 	await inspector.getByRole("button", { name: "Filter files" }).click();
 	await expect(page.getByRole("button", { name: `Collapse ${filePath}` })).toBeVisible();
 
-	// Wide: every row action is inline.
 	expect((await inspector.boundingBox())!.width).toBeGreaterThan(440);
 	await expect.poll(() => filterOverlapsATab(page)).toBe(false);
 	expect(await filterIsBelowTabs(page)).toBe(true);
-	await expect(inspector.getByRole("button", { name: "Edit file" })).toBeVisible();
-	await expect(inspector.getByRole("button", { name: "More actions" })).toBeHidden();
+	await expect(inspector.getByRole("button", { name: "Edit file" })).toBeHidden();
+	await expect(inspector.getByRole("button", { name: "More actions" })).toBeVisible();
 	await expectFileNameUntruncated(page);
 
 	// Narrow (zoom or a small window), both between the floor and the 440px
@@ -149,22 +144,30 @@ test("@P0 collapsed files keep feedback usable and toggle the all-files icon", a
 	await page.goto(`/#/projects/ao-demo/sessions/${sessionId}`);
 	const inspector = await openInspector(page);
 	await openInspectorPanel(page, "files");
-	const collapseAll = page.getByRole("button", { name: "Collapse all files", exact: true });
+	const options = inspector.getByRole("button", { name: "View options" });
+	await options.click();
+	const collapseAll = page.getByRole("menuitem", { name: "Collapse all files", exact: true });
 	await expect(collapseAll.locator("svg")).toHaveClass(/icon-list-chevrons-down-up/);
-	await page.getByRole("button", { name: `Collapse ${filePath}`, exact: true }).click();
-	const expandAll = page.getByRole("button", { name: "Expand all files", exact: true });
+	await collapseAll.click();
+	await options.click();
+	const expandAll = page.getByRole("menuitem", { name: "Expand all files", exact: true });
 	await expect(expandAll.locator("svg")).toHaveClass(/icon-list-chevrons-up-down/);
-	await inspector.getByRole("button", { name: "Add feedback", exact: true }).click();
+	await page.keyboard.press("Escape");
+	await inspector.getByRole("button", { name: "More actions", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Add feedback", exact: true }).click();
 	const feedback = page.getByRole("textbox", { name: new RegExp(`Feedback for ${filePath}`) });
 	await expect(feedback).toBeVisible();
 	await feedback.fill("Keep this draft while changing file visibility");
+	await options.click();
 	await expandAll.click();
 	await expect(feedback).toBeVisible();
 	await expect(feedback).toHaveValue("Keep this draft while changing file visibility");
+	await options.click();
 	await expect(collapseAll.locator("svg")).toHaveClass(/icon-list-chevrons-down-up/);
 	await collapseAll.click();
 	await expect(feedback).toBeVisible();
 	await expect(feedback).toHaveValue("Keep this draft while changing file visibility");
+	await options.click();
 	await expect(expandAll.locator("svg")).toHaveClass(/icon-list-chevrons-up-down/);
 });
 

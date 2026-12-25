@@ -2077,6 +2077,7 @@ export const ComposerEditor = memo(forwardRef<
 	savedMentionsRef.current = savedMentions;
 	const readSavedMentions = useCallback(() => savedMentionsRef.current?.() ?? [], []);
 	const flushPendingSnapshotRef = useRef<() => void>(() => {});
+	const compositionEndedAtRef = useRef(0);
 
 	const restingHeight = compact ? "min-h-9" : "min-h-14";
 	const composerText = cn("px-[7px] text-body! leading-6", compact ? "py-1" : "pb-1");
@@ -2123,7 +2124,10 @@ export const ComposerEditor = memo(forwardRef<
 							}
 							aria-autocomplete={suggestion ? "both" : "list"}
 							onCompositionStart={() => onCompositionChange(true)}
-							onCompositionEnd={() => onCompositionChange(false)}
+							onCompositionEnd={(event) => {
+								compositionEndedAtRef.current = event.nativeEvent.timeStamp;
+								onCompositionChange(false);
+							}}
 							onBlur={() => {
 								flushPendingSnapshotRef.current();
 								onBlur?.();
@@ -2133,6 +2137,11 @@ export const ComposerEditor = memo(forwardRef<
 								if (FLUSH_BEFORE_KEYS.has(event.key)) flushPendingSnapshotRef.current();
 							}}
 							onKeyDown={(event) => {
+								// IBus Hangul ends the composition first, then delivers the Escape that ended it as a plain key.
+								if (event.key === "Escape" && (event.nativeEvent.isComposing || event.keyCode === 229 || event.nativeEvent.timeStamp <= compositionEndedAtRef.current)) {
+									event.stopPropagation();
+									return;
+								}
 								if (!event.metaKey && !event.ctrlKey && !event.altKey && (event.key.length === 1 || event.key === "Backspace" || event.key === "Delete")) {
 									markComposerTyping();
 								}

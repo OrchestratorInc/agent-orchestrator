@@ -1,4 +1,5 @@
 import { SESSION_UNAVAILABLE_AGENTS, canStartSessions } from "../../../../packages/shared/session/session-unavailable-agents";
+import { agentLabel, otherOpenCode } from "./agent-options";
 import { defaultReviewerHarness } from "./reviewer-harnesses";
 
 export type AgentInfo = {
@@ -7,6 +8,7 @@ export type AgentInfo = {
 		freshness: "fresh" | "stale" | "checking";
 	};
 	effectiveReadiness: "ready" | "not_ready" | "unknown";
+	builtIn?: boolean;
 	id: string;
 	installation: {
 		state: "installed" | "not_installed" | "unknown";
@@ -17,7 +19,7 @@ export type AgentInfo = {
 	usageCount: number;
 };
 
-export const DEFAULT_AGENT_PRIORITY = ["claude-code", "codex", "cursor", "opencode", "opencode-v2", "aider"] as const;
+export const DEFAULT_AGENT_PRIORITY = ["claude-code", "codex", "cursor", "opencode-v2", "opencode", "aider"] as const;
 export const DEFAULT_AGENT_PRIORITY_RANK = new Map<string, number>(
 	DEFAULT_AGENT_PRIORITY.map((agent, index) => [agent, index]),
 );
@@ -48,6 +50,21 @@ export function unknownAgentReadiness(id: string, label: string): AgentInfo {
 		usageCount: 0,
 		lastUsedAt: null,
 	};
+}
+
+export function withOneOpenCode<T extends AgentInfo>(agents: readonly T[]): T[] {
+	const rank = (id: string) => ["not_installed", "unknown", "installed"].indexOf(agents.find((agent) => agent.id === id)?.installation.state ?? "");
+	const hidden = rank("opencode") > rank("opencode-v2") ? "opencode-v2" : "opencode";
+	return agents.filter((agent) => agent.id !== hidden)
+		.map((agent) => otherOpenCode(agent.id) ? { ...agent, label: agentLabel(agent.id) } : agent);
+}
+
+export function listedAgentId(id: string, agents: readonly AgentInfo[] | undefined): string {
+	const other = otherOpenCode(id);
+	if (!agents || !other) return id;
+	const state = (agentId: string) => agents.find((agent) => agent.id === agentId)?.installation.state ?? "not_installed";
+	const moves = state(id) === "not_installed" || (id === "opencode" && state(other) === "installed");
+	return moves && withOneOpenCode(agents).some((agent) => agent.id === other) ? other : id;
 }
 
 export function agentLabelCompare(a: AgentInfo, b: AgentInfo): number {
@@ -172,6 +189,16 @@ export function isReadyAgent(agent: AgentInfo): boolean {
 		(agent.authentication.state === "authorized" || agent.authentication.state === "not_applicable");
 }
 
+/** Compiled into Orchestrator, so the user never installed it. */
+export function isBuiltInAgent(agent: Pick<AgentInfo, "builtIn"> | undefined): boolean {
+	return agent?.builtIn === true;
+}
+
+/** A built-in agent the user has not given a provider: present, but nothing they set up. */
+export function isUnusedBuiltInAgent(agent: Pick<AgentInfo, "builtIn" | "authentication"> | undefined): boolean {
+	return isBuiltInAgent(agent) && agent?.authentication.state === "unauthorized";
+}
+
 /** Unknown readiness is not a rejection; only definite failures block launch. */
 export function isLaunchableAgent(agent: AgentInfo): boolean {
 	return canStartSessions(agent.id) && agent.installation.state !== "not_installed" && agent.authentication.state !== "unauthorized";
@@ -197,7 +224,7 @@ export function buildRankedAgentOptions({
 	fallbackAgents: AgentInfo[];
 	filter?: (agent: AgentInfo) => boolean;
 }): RankedAgentOption[] {
-	return (agents ?? fallbackAgents)
+	return withOneOpenCode(agents ?? fallbackAgents)
 		.filter((agent) => (filter ? filter(agent) : true))
 		.map((agent) => {
 			const isInstallationUnknown = agent.installation.state === "unknown";
@@ -245,15 +272,14 @@ export function startsLocally(agent: AgentInfo): boolean {
 export type ComposerAgentChoice = { id: string; label: string; unavailable?: string };
 
 /**
- * The agents the composer's picker offers, ranked as in New Task. Locally only installed agents whose
- * sign-in is known to be usable; a remote host's readiness can be unknown without anything being wrong,
- * so there only definite failures are left out. The chat agents, and any installed agent that is not
- * signed in, are still offered dimmed with the reason, so the picker opens their setup.
+ * The agents the composer's picker offers, ranked as in New Task. Chat agents and installed agents
+ * that are signed out are still offered dimmed with the reason, so the picker opens their setup.
  */
-export function composerAgentChoices({ agents, cloud, hostId, chatAgents, fallbackAgents, reasons }: {
+export function composerAgentChoices({ agents, cloud, hostId, launchableLocalDefault, chatAgents, fallbackAgents, reasons }: {
 	agents: readonly AgentInfo[] | undefined;
 	cloud: boolean;
 	hostId?: string;
+	launchableLocalDefault?: string;
 	chatAgents: readonly string[];
 	fallbackAgents: readonly AgentInfo[];
 	reasons: { notInstalled: string; notSignedIn: string; needsSetup: string };
@@ -263,7 +289,7 @@ export function composerAgentChoices({ agents, cloud, hostId, chatAgents, fallba
 	const runs = hostId ? isLaunchableAgent : startsLocally;
 	const offeredForSetup = (agent: AgentInfo) => !cloud && (chatAgents.includes(agent.id) || agent.authentication.state === "unauthorized");
 	return ranked.flatMap((agent) => {
-		if (runs(agent)) return [{ id: agent.id, label: agent.label }];
+		if (agent.id === launchableLocalDefault || runs(agent)) return [{ id: agent.id, label: agent.label }];
 		if (!offeredForSetup(agent)) return [];
 		const unavailable = agent.installation.state === "not_installed" ? reasons.notInstalled
 			: agent.authentication.state === "unauthorized" ? reasons.notSignedIn

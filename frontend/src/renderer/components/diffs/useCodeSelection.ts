@@ -1,3 +1,4 @@
+import { scrollParent } from "../../lib/scroll-parent";
 import { normalizeCodeRowText } from "../../../shared/file-annotations";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { FileCodeReference } from "../../../shared/file-annotations";
@@ -260,13 +261,6 @@ export function readCodeSelection(host: HTMLElement, dragging = false): CodeSele
 			rows: snapshotRows,
 		},
 	};
-}
-
-function scrollParent(element: Element): Element {
-	for (let node = element.parentElement; node; node = node.parentElement) {
-		if (/(auto|scroll)/.test(getComputedStyle(node).overflowY)) return node;
-	}
-	return document.documentElement;
 }
 
 // One selection can sit at two DOM ranges across a rebuild: the restored
