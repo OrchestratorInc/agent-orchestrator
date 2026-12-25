@@ -268,8 +268,11 @@ describe("subscribeCloudSessionEvents", () => {
 		const bridge = fakeBridge();
 		let holds: number | "loading" = "loading";
 		subscribe(bridge, { live: true });
+		subscribe(bridge, { onEvent: vi.fn() });
 		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => holds });
 		await vi.advanceTimersByTimeAsync(10_000);
+		subscribe(bridge, { onEvent: vi.fn() });
+		await vi.advanceTimersByTimeAsync(1_000);
 		expect(bridge.paths()).toEqual([`${EVENTS_PATH}?live=1&types=session.live`]);
 		holds = 900;
 		await vi.advanceTimersByTimeAsync(300);
