@@ -3516,7 +3516,7 @@ describe("attachments", () => {
 		expect(screen.getByText("notes.txt")).toBeInTheDocument();
 	});
 
-	describe("reading an attached text file", () => {
+	describe("reading an attached file", () => {
 		const createObjectURL = URL.createObjectURL;
 		const revokeObjectURL = URL.revokeObjectURL;
 		const blobs = new Map<string, Blob>();
@@ -3593,7 +3593,22 @@ describe("attachments", () => {
 			await waitFor(() => expect(field).toHaveFocus());
 		});
 
-		it("removes a file without opening it, and offers no reader for a file that isn't text", async () => {
+		it("opens audio in a player, and says when a Word file can't be read", async () => {
+			const { field } = renderComposer({ draftSessionId: "reader-kinds", holdAttachments: true });
+			fireEvent.paste(field, { clipboardData: clipboardData([
+				new File(["audio"], "memo.mp3", { type: "audio/mpeg" }),
+				new File(["not a zip"], "report.docx", { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }),
+			]) });
+			await screen.findByRole("button", { name: "Remove report.docx" });
+			await userEvent.click(screen.getByRole("button", { name: "Open memo.mp3" }));
+			expect(within(await screen.findByRole("dialog", { name: "memo.mp3" })).getByLabelText("memo.mp3")).toHaveAttribute("src", expect.stringMatching(/^blob:/));
+			await userEvent.keyboard("{Escape}");
+			await userEvent.click(await screen.findByRole("button", { name: "Open report.docx" }));
+			const reader = await screen.findByRole("dialog", { name: "report.docx" });
+			expect(await within(reader).findByRole("alert", {}, { timeout: 10_000 })).toHaveTextContent("damaged or password protected");
+		}, 20_000);
+
+		it("removes a file without opening it, and offers no reader for a type the app can't show", async () => {
 			const { field } = renderComposer({ draftSessionId: "reader-remove", onStageAttachments: vi.fn(async (files: unknown[]) => files.map((_, index) => `.ao/attachments/attachment-${index}`)) });
 			fireEvent.paste(field, { clipboardData: clipboardData([textFile(), new File(["zip"], "code.zip", { type: "application/zip" })]) });
 			await userEvent.click(await screen.findByRole("button", { name: "Remove notes.txt" }));

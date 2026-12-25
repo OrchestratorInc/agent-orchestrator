@@ -7,6 +7,7 @@ import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { useMediaGalleryItem } from "../MediaViewer";
 import { Button } from "../ui/button";
+import { LazyChunkBoundary } from "../LazyChunkBoundary";
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 import { Pressable } from "../ui/pressable";
 import { AttachmentLightbox } from "./AttachmentLightbox";
@@ -24,6 +25,7 @@ import {
 // Loaded on first use: the PDF viewer pulls in the diff library, which registers
 // custom elements, and the composer and every chat import this file.
 const PdfPreview = lazy(() => import("../PdfPreview").then((module) => ({ default: module.PdfPreview })));
+const OfficePreview = lazy(() => import("../office/OfficePreview").then((module) => ({ default: module.OfficePreview })));
 
 /** Enough of a text file to fill a tile. */
 export const TEXT_PREVIEW_BYTES = 2048;
@@ -90,7 +92,7 @@ async function saveFile(src: string, name: string) {
 	if (!local) setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-export function TextViewer({ src, name, start, onOpenChange }: {
+function TextViewer({ src, name, start, onOpenChange }: {
 	src: string;
 	name: string;
 	start?: string;
@@ -168,10 +170,67 @@ export function TextViewer({ src, name, start, onOpenChange }: {
 	);
 }
 
+/** Opens an attached file in the app's own viewer for its type. */
+export function AttachmentReader({ kind, src, name, start, onOpenChange, onError }: {
+	kind: AttachmentPreviewKind;
+	src: string;
+	name: string;
+	/** What is already read of a text file. */
+	start?: string;
+	onOpenChange: (open: boolean) => void;
+	onError?: () => void;
+}) {
+	if (kind === "video") return <AttachmentLightbox open onOpenChange={onOpenChange} kind="video" src={src} name={name} details={attachmentTypeLabel(name)} onError={onError} />;
+	if (kind === "text") return <TextViewer src={src} name={name} start={start} onOpenChange={onOpenChange} />;
+	return <DocumentViewer kind={kind} src={src} name={name} onOpenChange={onOpenChange} onError={onError} />;
+}
+
+function DocumentViewer({ kind, src, name, onOpenChange, onError }: {
+	kind: Exclude<AttachmentPreviewKind, "video" | "text">;
+	src: string;
+	name: string;
+	onOpenChange: (open: boolean) => void;
+	onError?: () => void;
+}) {
+	const { t } = useTranslation();
+	const [failedSrc, setFailedSrc] = useState<string>();
+	const restoreFocusOnClose = useRestoreFocusOnClose(true);
+	const unreadable = <p role="alert" className="m-auto p-6 text-center text-xs text-muted-foreground">{t("chat.attachment.unreadable")}</p>;
+	const fail = () => {
+		setFailedSrc(src);
+		onError?.();
+	};
+	return (
+		<Dialog open onOpenChange={onOpenChange}>
+			<DialogContent aria-describedby={undefined} onCloseAutoFocus={restoreFocusOnClose} className={cn("flex max-w-4xl flex-col gap-2 p-3", kind !== "audio" && "h-[85vh]")}>
+				<div className="mr-8 min-w-0">
+					<DialogTitle className="truncate text-sm">{name}</DialogTitle>
+				</div>
+				<div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+					{failedSrc === src ? unreadable : kind === "audio" ? (
+						<audio controls crossOrigin={mediaCrossOrigin(src)} aria-label={name} className="mx-auto w-full max-w-lg" onError={fail} preload="metadata" src={src} />
+					) : (
+						<LazyChunkBoundary>
+							<Suspense fallback={<p className="m-auto text-xs text-muted-foreground">{t("common.loading")}</p>}>
+								{kind === "pdf" ? (
+									<PdfPreview onError={fail} path={name} src={src} />
+								) : (
+									<OfficePreview fallback={unreadable} kind={kind} local={false} path={name} sessionId="" size={0} source={{ kind: "url", url: src }} version="" />
+								)}
+							</Suspense>
+						</LazyChunkBoundary>
+					)}
+				</div>
+			</DialogContent>
+		</Dialog>
+	);
+}
+
 /**
  * A preview laid over a file tile: a video's first frame, a PDF's first page, or
  * the start of a text file, with its type as a chip. It loads only near the
  * viewport, and the name card under it shows until it paints or if it fails.
+ * Audio and Office files keep the name card, which opens them.
  */
 export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }: {
 	kind: AttachmentPreviewKind;
@@ -245,14 +304,14 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 			? <video crossOrigin={mediaCrossOrigin(src)} muted onError={onError} playsInline preload="metadata" src={src} tabIndex={-1} className="size-full object-cover" />
 			: kind === "pdf"
 				? <PdfPreview cover onError={onError} path={name} src={src} />
-				: text
+				: kind === "text" && text
 					? <pre className={cn("m-0 size-full overflow-hidden whitespace-pre-wrap break-words p-2 font-mono text-caption leading-tight text-foreground", ATTACHMENT_TILE_SOLID_FILL_CLASS)}>{text}</pre>
 					: null;
 
 	return (
 		<>
 			<span ref={sentinel} aria-hidden="true" className="pointer-events-none absolute inset-0" />
-			{src && (preview || kind === "text") ? (
+			{src && (preview || (kind !== "video" && kind !== "pdf")) ? (
 				<>
 					<Pressable
 						onClick={() => {
@@ -271,21 +330,8 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 					{preview && type ? <span className={cn(ATTACHMENT_TILE_PILL_CLASS, ATTACHMENT_TILE_OVERLAY_PILL_CLASS)}>{type}</span> : null}
 				</>
 			) : null}
-			{open && src && kind === "video" && !openInGallery ? (
-				<AttachmentLightbox open onOpenChange={setOpen} kind="video" src={src} name={name} details={type} onError={onError} />
-			) : open && src && kind === "text" ? (
-				<TextViewer src={src} name={name} start={text} onOpenChange={setOpen} />
-			) : open && src ? (
-				<Dialog open onOpenChange={setOpen}>
-					<DialogContent aria-describedby={undefined} className="flex h-[85vh] max-w-4xl flex-col gap-2 p-3">
-						<DialogTitle className="truncate text-sm">{name}</DialogTitle>
-						<div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-							<Suspense fallback={null}>
-								<PdfPreview onError={onError} path={name} src={src} />
-							</Suspense>
-						</div>
-					</DialogContent>
-				</Dialog>
+			{open && src && !(kind === "video" && openInGallery) ? (
+				<AttachmentReader kind={kind} src={src} name={name} start={text} onOpenChange={setOpen} onError={onError} />
 			) : null}
 		</>
 	);

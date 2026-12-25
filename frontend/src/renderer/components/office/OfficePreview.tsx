@@ -79,7 +79,8 @@ export function OfficePreview({ fallback, kind, local, path, sessionId, size, so
 	sessionId: string;
 	/** The file's size, when its listing said. */
 	size: number;
-	source: Extract<FilesSource, { kind: "artifact" }>;
+	/** An artifact, or any file at a URL read as it is, such as a chat attachment. */
+	source: Extract<FilesSource, { kind: "artifact" }> | { kind: "url"; url: string };
 	version: number | string;
 }) {
 	const { t } = useTranslation();
@@ -87,13 +88,14 @@ export function OfficePreview({ fallback, kind, local, path, sessionId, size, so
 	const [state, setState] = useState<State>({ status: "loading" });
 	const [shown, setShown] = useState(false);
 	const [attempt, setAttempt] = useState(0);
-	const cloud = source.cloud === true;
-	const rawUrl = artifactContentUrl(sessionId, path, source.rawUrl, source.savedVersion);
+	const artifact = source.kind === "artifact" ? source : undefined;
+	const cloud = artifact?.cloud === true;
+	const rawUrl = artifact && artifactContentUrl(sessionId, path, artifact.rawUrl, artifact.savedVersion);
 	// A cloud file's URL already carries its version.
-	const src = rawUrl && !cloud ? `${rawUrl}${rawUrl.includes("?") ? "&" : "?"}v=${encodeURIComponent(version)}` : rawUrl;
+	const src = source.kind === "url" ? source.url : rawUrl && !cloud ? `${rawUrl}${rawUrl.includes("?") ? "&" : "?"}v=${encodeURIComponent(version)}` : rawUrl;
 	// A cloud link may have expired: a fresh one is taken once, which changes src.
-	const refreshLink = useRef(source.onAccessRefused);
-	refreshLink.current = source.onAccessRefused;
+	const refreshLink = useRef(artifact?.onAccessRefused);
+	refreshLink.current = artifact?.onAccessRefused;
 	const refreshedFor = useRef<string | null>(null);
 
 	const onShown = useCallback(() => setShown(true), []);

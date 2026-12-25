@@ -260,6 +260,7 @@
 	"chat.attachment.readFailed": "Dosyanın tamamı yüklenemedi",
 	"chat.attachment.viewerTruncated": "İlk {{size}} gösteriliyor",
 	"chat.attachment.saveWhole": "Dosyanın tamamını kaydet",
+	"chat.attachment.unreadable": "Bu dosya gösterilemiyor. Hasarlı veya parola korumalı olabilir.",
 	"chat.annotationReferences": "Başvurulan sohbet açıklama notları",
 	"chat.annotation.commentPlaceholder": "Yorum ekleyin",
 	"chat.annotation.commentLabel": "Seçili metne yorum yapın",

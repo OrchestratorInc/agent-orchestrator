@@ -305,6 +305,7 @@
 	"chat.attachment.readFailed": "Impossible de charger le fichier complet",
 	"chat.attachment.viewerTruncated": "Affichage des premiers {{size}}",
 	"chat.attachment.saveWhole": "Enregistrer le fichier complet",
+	"chat.attachment.unreadable": "Impossible d’afficher ce fichier. Il est peut-être endommagé ou protégé par un mot de passe.",
 	"chat.annotationReferences": "Referenced chat annotations",
 	"chat.annotation.commentPlaceholder": "Ajouter un commentaire",
 	"chat.annotation.commentLabel": "Commentaire sur le texte sélectionné",
