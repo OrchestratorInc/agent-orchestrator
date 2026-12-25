@@ -5280,7 +5280,7 @@ describe("useTaskLaunch on the new chat page", () => {
 			canSubmit: ref.task?.canSubmit,
 			error: ref.task?.remoteLoadError,
 		}).toEqual({ agent: agent.id, model: "opencode/big-pickle", canSubmit: true, error: undefined }));
-		expect(ref.task?.agentChoices).toEqual([{ id: agent.id, label: "OpenCode 2" }]);
+		expect(ref.task?.agentChoices).toEqual([{ id: agent.id, label: "OpenCode" }]);
 		await act(async () => {
 			await expect(ref.task?.launch("Say hello", { interfaceMode: "chat" })).resolves.toBe("standalone-1");
 		});
