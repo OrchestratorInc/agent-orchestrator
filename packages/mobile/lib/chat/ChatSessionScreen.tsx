@@ -1,3 +1,4 @@
+import { AoError } from "../../../shared/telemetry/ao-error";
 import { deliverableArtifacts } from "../../../shared/artifacts/deliverables";
 import { Stack, useIsFocused, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
@@ -470,8 +471,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], resume?: { turnId?: string; id: string }, typed?: string) => {
 			const plain = !attachments?.length && !resources?.length && !excerpts?.length;
 			const mentions = mentionedBots(text, bots);
-			if (mentions.length && pendingSwitch) throw new Error(BOT_MENTION_SWITCH_COPY);
-			if (mentions.length && tooOldToMention(mobileDaemonVersion(currentHostId))) throw new Error(BOT_MENTION_UPDATE_COPY);
+			if (mentions.length && pendingSwitch) throw new AoError("BOT_MENTION_DURING_SWITCH", BOT_MENTION_SWITCH_COPY);
+			if (mentions.length && tooOldToMention(mobileDaemonVersion(currentHostId))) throw new AoError("BOT_MENTION_UNSUPPORTED", BOT_MENTION_UPDATE_COPY);
 			const anchor = anchorSend("send", plain && !agentBusy ? text : undefined, resume?.id);
 			const wakes = wakesOnSend && latestSnapshot.current?.controller.state === "stopped";
 			if (wakes) {
@@ -481,7 +482,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 			}
 			try {
 				if (wakes) {
-					if (!config) throw new Error(RECONNECTING_ACTION_COPY);
+					if (!config) throw new AoError("MACHINE_RECONNECTING", RECONNECTING_ACTION_COPY);
 					await resumeSessionAgent(config, session.id);
 				}
 				const id = await sendConversation(

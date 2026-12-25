@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AoError } from "../../../shared/telemetry/ao-error";
 import { isAppActive } from "../appStatePoll";
 import { machineIdentity, type ServerConfig } from "../config";
 import { sessionUpdateRefreshesChat } from "../../../shared/chat/conversation-refresh";
@@ -941,7 +942,7 @@ export function useMobileConversation(
 					// A record that cannot be cleared keeps the banner instead: it would block the next send.
 					if (via && status === "missing" && await clearPendingSend(pendingKey, pending.id).then(() => true, () => false)) {
 						setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== pending.id));
-						throw new Error(message);
+						throw new AoError("BOT_MENTION_REFUSED", message);
 					}
 				}
 				setPendingSendsFor(pendingKey, (old) => upsertPending(old, { ...pending, state: "failed", error: message }));
