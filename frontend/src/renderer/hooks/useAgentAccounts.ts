@@ -159,7 +159,12 @@ export function useAgentAccountLabel(enabled = true, hostId?: HostId) {
 	const accounts = useAgentAccounts(enabled, hostId);
 	return (id: string | undefined) => {
 		const account = accounts.data?.find((candidate) => candidate.id === id);
-		return account ? agentAccountName(account, t) : t("settings.agentAccounts.removedAccount");
+		if (!account) return t("settings.agentAccounts.removedAccount");
+		const peers = oneRowPerLogin(
+			(accounts.data ?? []).filter((candidate) => candidate.provider === account.provider),
+			account.id,
+		);
+		return agentAccountLabel(account, peers, t);
 	};
 }
 
