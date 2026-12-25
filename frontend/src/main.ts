@@ -4658,7 +4658,7 @@ ipcMain.handle("app:chooseZipFile", async (_event, title?: string) => {
 ipcMain.handle("app:checkGitRepository", async (_event, remoteUrl: string) => {
 	await ensureShellEnv();
 	try {
-		await execFileAsync("git", ["ls-remote", "--quiet", remoteUrl, "HEAD"], {
+		await execFileAsync("git", ["ls-remote", "--quiet", "--", remoteUrl, "HEAD"], {
 			env: daemonEnv(),
 			timeout: 8000,
 		});
@@ -4894,6 +4894,7 @@ registerCloudShareIpc({
 	daemonDataDir: resolvedDaemonDataDir,
 	snapshotDir: () => shareSnapshotDir,
 	getToken: () => getCloudAccessToken(cloudDataDir()),
+	controlPlaneUrl: () => cloudControlPlaneUrl(),
 	fetch: (url, init) => net.fetch(url, init),
 	records: new DaemonShareLinkRecords(requestDaemonJson),
 	// A remote host's file is read through its loopback proxy, which adds the
@@ -5379,7 +5380,7 @@ installCloudIPC(cloudDataDir, notifyRenderersOfCloudSession, async () => {
 		console.warn("AO: could not delete the cached Cloud artifact previews", error);
 	});
 	await telemetryIdentity.signOut();
-});
+}, cloudControlPlaneUrl);
 
 // Dev-only local (email/password) sign-in against a loopback Docker control
 // plane running AO_CLOUD_LOCAL_AUTH. Gated to unpackaged/dev builds + loopback
