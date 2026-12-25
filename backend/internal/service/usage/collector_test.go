@@ -2155,7 +2155,7 @@ func TestDiscoverClaudePathRejectsGlobMetadata(t *testing.T) {
 	writeUsageFixture(t, filepath.Join(root, "project", "native-session.jsonl"), "{}\n")
 	collector := NewCollector(collectorTestStore(t), SourceRoots{ClaudeProjects: root}, nil)
 
-	path, err := collector.discoverPath(context.Background(), domain.HarnessClaudeCode, "*", "", "", false)
+	path, err := collector.discoverPath(context.Background(), domain.HarnessClaudeCode, "*", "", "", false, true)
 	mustNoError(t, err)
 	if path != "" {
 		t.Fatalf("invalid Claude native ID discovered %q", path)
@@ -2174,7 +2174,7 @@ func TestDiscoverClaudePathReadsTheWorkspaceProjectDirectory(t *testing.T) {
 	mustNoError(t, os.Chtimes(other, later, later))
 	collector := NewCollector(collectorTestStore(t), SourceRoots{ClaudeProjects: root}, nil)
 
-	path, err := collector.discoverPath(context.Background(), domain.HarnessClaudeCode, "native-session", "", workspace, false)
+	path, err := collector.discoverPath(context.Background(), domain.HarnessClaudeCode, "native-session", "", workspace, false, true)
 	mustNoError(t, err)
 	if path != want {
 		t.Fatalf("discoverPath = %q, want %q", path, want)
@@ -2187,12 +2187,12 @@ func TestDiscoverClaudePathDirectSkipsOtherProjectDirectories(t *testing.T) {
 	writeUsageFixture(t, other, "{}\n")
 	collector := NewCollector(collectorTestStore(t), SourceRoots{ClaudeProjects: root}, nil)
 
-	path, err := collector.discoverPath(context.Background(), domain.HarnessClaudeCode, "native-session", "", workspace, true)
+	path, err := collector.discoverPath(context.Background(), domain.HarnessClaudeCode, "native-session", "", workspace, true, true)
 	mustNoError(t, err)
 	if path != "" {
 		t.Fatalf("direct discovery searched other project directories: %q", path)
 	}
-	path, err = collector.discoverPath(context.Background(), domain.HarnessClaudeCode, "native-session", "", workspace, false)
+	path, err = collector.discoverPath(context.Background(), domain.HarnessClaudeCode, "native-session", "", workspace, false, true)
 	mustNoError(t, err)
 	if path != other {
 		t.Fatalf("discoverPath = %q, want %q", path, other)

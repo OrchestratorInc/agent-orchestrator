@@ -14,6 +14,9 @@ func TestCronNextCrossesDSTGapsWithoutStalling(t *testing.T) {
 		{"America/New_York", "30 2 * * *", "2026-03-07T10:00:00", "2026-03-09T02:30:00"},
 		{"America/Havana", "0 9 * * *", "2026-03-07T10:00:00", "2026-03-08T09:00:00"},
 		{"America/Havana", "0 0 * * *", "2026-03-07T10:00:00", "2026-03-09T00:00:00"},
+		{"America/New_York", "0 3 * * *", "2026-03-08T01:30:00", "2026-03-08T03:00:00"},
+		{"America/Havana", "0 9 * * *", "2026-03-07T23:30:00", "2026-03-08T09:00:00"},
+		{"Australia/Lord_Howe", "45 2 * * *", "2026-10-04T01:50:00", "2026-10-04T02:45:00"},
 	}
 	for _, tc := range cases {
 		loc, err := time.LoadLocation(tc.zone)

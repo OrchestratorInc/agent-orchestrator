@@ -479,7 +479,7 @@ func TestSessionSpawnMirrorsTheCLIRequest(t *testing.T) {
 		"GET /api/v1/sessions/ao-1":              fixed(200, `{"session":{"id":"ao-1","projectId":"proj"}}`),
 		"POST /api/v1/sessions":                  fixed(200, `{"session":{"id":"ao-9","url":"https://orchestrator.inc/open/session/proj/ao-9?host=h_1","status":"working","provisionState":"provisioning","prs":[]}}`),
 	})
-	text, isError := callTool(t, "session_spawn", map[string]any{"prompt": "fix the flaky test", "displayName": "Flaky test", "requestId": "req-1"})
+	text, isError := callTool(t, "session_spawn", map[string]any{"prompt": "fix the flaky test", "displayName": "Flaky test", "requestId": "req-1", "browserTemporary": true})
 	if isError {
 		t.Fatalf("session_spawn failed: %s", text)
 	}
@@ -489,7 +489,7 @@ func TestSessionSpawnMirrorsTheCLIRequest(t *testing.T) {
 	}
 	want := map[string]any{
 		"prompt": "fix the flaky test", "projectId": "proj", "parentSessionId": "ao-1", "async": true,
-		"displayName": "Flaky test", "displayNameExplicit": true, "clientRequestId": "req-1",
+		"displayName": "Flaky test", "displayNameExplicit": true, "clientRequestId": "req-1", "browserTemporary": true,
 	}
 	for key, value := range want {
 		if body[key] != value {

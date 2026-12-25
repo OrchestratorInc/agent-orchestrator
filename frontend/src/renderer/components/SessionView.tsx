@@ -10,7 +10,7 @@ import { baseUrlForHost } from "../lib/host-clients";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
 import { useTransferState } from "../hooks/useSessionMovedTo";
 import { isCancelledError, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, PanelRight, Plus, SquareTerminal } from "@/components/app-icons";
+import { Loader2, PanelRight, SquareTerminal } from "@/components/app-icons";
 import { useBlocker } from "@tanstack/react-router";
 import { motion } from "motion/react";
 import {
@@ -111,6 +111,8 @@ import { sessionPreviewUnavailable, warmSessionArtifactPreviews } from "../lib/a
 import { nextArtifactRequestKey } from "../lib/artifact-requests";
 import { SessionBrowserPopOut } from "./SessionBrowserPopOut";
 import { inspectorPanelDef, InspectorPanelVisibleContext, SessionInspector } from "./SessionInspector";
+import { sessionTabId, sessionTabView } from "../lib/session-panel";
+import { CenterNewTabMenu } from "./CenterNewTabMenu";
 import {
 	QUICK_DETAILS_DOCK_MIN_WIDTH_PX,
 	QUICK_DETAILS_INSET_PX,
@@ -125,10 +127,10 @@ import { useLatestCallback } from "../hooks/useStable";
 import { useNavigate } from "@tanstack/react-router";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { PRTabChip, PRTabPane } from "./PRTabPane";
-import { activatePRTab, closePRTab, deactivatePRTab, movePRTabToCenter, movePRTabToSidebar, prTabKey, prTabUrl, usePRTabs } from "../lib/pr-tabs";
+import { activatePRTab, closePRTab, deactivatePRTab, movePRTabToCenter, movePRTabToSidebar, openPRTab, prTabKey, prTabUrl, usePRTabs } from "../lib/pr-tabs";
 import { createDockDropTarget, registerDockMover } from "../lib/tab-dock";
-import { closeSidebarTab, DOCKABLE_PANELS, panelTabId, panelTabView } from "../lib/dock-panels";
-import { DockedPanelChip, DockedPanelHost } from "./DockedPanel";
+import { closeSidebarTab, isDockableView, panelTabId, panelTabView } from "../lib/dock-panels";
+import { DockedPanelChip, DockedPanelHost, DockedSessionChip } from "./DockedPanel";
 import { samePRUrl, sessionPRDisplaySummaries } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
 import type { ArtifactOpenRequest } from "./SessionArtifactsView";
@@ -147,6 +149,7 @@ import { AppBrowserLinkContext } from "./AppLink";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import {
 	adoptedShellHandle,
+	shellTabIdentity,
 	useCloseShellTerminal,
 	useOpenShellTerminal,
 	useRenameShellTerminal,
@@ -923,7 +926,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const toggleQuickDetails = useUiStore((state) => state.toggleQuickDetails);
 	const setInspectorViewForSession = useUiStore((state) => state.setInspectorView);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const { showTab: showSideChatTab, onSideChatsChange } = useSideChatTab(uiSessionId, sideChatsAvailable);
+	const { showTab: showSideChatTab, sideChatTabs, onSideChatTabsChange, onSideChatsChange } = useSideChatTab(uiSessionId, sideChatsAvailable);
 	const setFilesChangedOnly = useUiStore((state) => state.setFilesChangedOnly);
 	const resetFilesSelection = useUiStore((state) => state.resetFilesSelection);
 	const workspaceFileOpenRequest = useUiStore((state) => state.workspaceFileOpenRequest);
@@ -1524,9 +1527,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// Scoped to the session on screen so the daemon roots the shell in that
 	// session's worktree (the project id is only the fallback when the session's
 	// workspace can no longer be resolved).
-	const addShellTerminal = useCallback(() => {
-		const shell = openShellTerminal.open({ projectId: session?.workspaceId, sessionId, cloud: session?.cloud });
+	const openShellTab = useCallback((agent?: string) => {
+		const shell = openShellTerminal.open({ projectId: session?.workspaceId, sessionId, cloud: session?.cloud, agent });
 		if (!shell) return;
+		deactivatePRTab(uiSessionId);
 		setFileTabsBySession((current) => ({
 			...current,
 			[uiSessionId]: activateSessionFile(current[uiSessionId] ?? EMPTY_SESSION_FILE_TABS, null),
@@ -1547,6 +1551,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		setActiveShellTerminal,
 		uiSessionId,
 	]);
+	const addShellTerminal = useCallback(() => openShellTab(), [openShellTab]);
 
 	const activateAuxiliaryTab = useCallback(
 		(key?: string) => {
@@ -1936,7 +1941,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// that isn't shown here.
 	useEffect(() => {
 		setTerminalTarget((current) =>
-			current.kind === "shell" && !shellTerminals.some((s) => s.handleId === current.handleId)
+			current.kind === "shell" &&
+				!shellTerminals.some((s) => s.handleId === (adoptedShellHandle(current.handleId) ?? current.handleId))
 				? { kind: "worker" }
 				: current,
 		);
@@ -2067,27 +2073,26 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	);
 
 	const newTerminalError = openShellTerminal.error ? apiErrorMessage(openShellTerminal.error) : undefined;
+	const openSessionInCenter = useCallback((picked: WorkspaceSession) => {
+		const view = sessionTabView(picked.id);
+		if (useUiStore.getState().inspectorSessions[uiSessionId]?.openTabs?.includes(view) && !closeSidebarTab(uiSessionId, view)) {
+			useUiStore.getState().closeInspectorTab(uiSessionId, view);
+		}
+		openPRTab(uiSessionId, panelTabId(view));
+	}, [uiSessionId]);
 	const newShellTerminalAction = useMemo(() =>
 		session && !isOrchestrator ? (
-			<Tooltip>
-				<TooltipTrigger asChild>
-					<Button size="icon-sm"
-						data-telemetry-id="tab.new"
-						aria-label={t("shortcut.new-shell-terminal")}
-						data-terminal-focus-handoff="true"
-						onClick={addShellTerminal}
-						type="button"
-						variant="quiet"
-					>
-						<Plus aria-hidden="true" className="size-icon-sm" />
-					</Button>
-				</TooltipTrigger>
-				<TooltipContent shortcut={newTerminalError ? undefined : "new-shell-terminal"} side="bottom">
-					{newTerminalError ?? t("terminal.new")}
-				</TooltipContent>
-			</Tooltip>
+			<CenterNewTabMenu
+				hostId={hostId}
+				offerAgents={!session.cloud}
+				onNewTerminal={addShellTerminal}
+				onOpenAgent={openShellTab}
+				onOpenSession={openSessionInCenter}
+				sessionId={session.id}
+				terminalError={newTerminalError}
+			/>
 		) : null,
-		[addShellTerminal, isOrchestrator, newTerminalError, session, t],
+		[addShellTerminal, hostId, isOrchestrator, newTerminalError, openSessionInCenter, openShellTab, session],
 	);
 	const sendCloudFileAnnotation = useCallback(async (message: string) => {
 		const orgId = session?.cloud?.orgId;
@@ -2139,7 +2144,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		() => [
 			...prTabs.open.map((url) => ({
 				key: prTabKey(url),
-				content: panelTabView(url) ? (
+				content: sessionTabId(panelTabView(url)) ? (
+					<DockedSessionChip
+						active={activePRUrl === url}
+						onActivate={() => activateAuxiliaryTab(prTabKey(url))}
+						onClose={() => closeCenterPR(url)}
+						sessionId={sessionTabId(panelTabView(url))!}
+					/>
+				) : panelTabView(url) ? (
 					<DockedPanelChip
 						active={activePRUrl === url}
 						icon={inspectorPanelDef(panelTabView(url)!)?.icon}
@@ -2395,7 +2407,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		// they are `pr:<url>` and the panel's own view.
 		const removeMover = registerDockMover({
 			canMove: (tabId, from) => from === "sidebar"
-				? Boolean(prTabUrl(tabId)) || DOCKABLE_PANELS.has(tabId)
+				? Boolean(prTabUrl(tabId)) || isDockableView(tabId)
 				: Boolean(prTabUrl(tabId)),
 			move: ({ tabId, from, to, before }) => {
 				const state = dockStateRef.current;
@@ -3984,6 +3996,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								<CloudSessionChatSurface
 									sideChatContainer={sideChatContainer}
 									onSideChatsChange={onSideChatsChange}
+									onSideChatTabsChange={onSideChatTabsChange}
 									controllerTransitioning={interfaceUi.controllerTransitioning}
 									headerActions={sessionHeaderActions}
 									newWorkDisabled={interfaceUi.newWorkDisabled}
@@ -4039,6 +4052,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									itemFilter={isOrchestrator ? orchestratorChatItems : undefined}
 									sideChatContainer={sideChatContainer}
 									onSideChatsChange={onSideChatsChange}
+									onSideChatTabsChange={onSideChatTabsChange}
 									connectorsContainer={isQuickDetailsVisible || quickDetailsCardVisible ? connectorsContainer : null}
 									subagentContainer={subagentContainer}
 									onRevealSubagents={revealSubagentsPanel}
@@ -4143,7 +4157,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 											<div
 												className="min-h-0 min-w-0 overflow-hidden bg-background"
 												data-split-pane={key}
-												key={key}
+												key={shellTabIdentity(key)}
 												style={paneStyle(key)}
 											>
 												{target ? (
@@ -4364,6 +4378,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							cloudDesktopOffered={cloudDesktopAvailable}
 							// Keyed per session: a kept, hidden chat still portals into the container it
 							// last had, so each chat needs its own or its panel shows over the next chat's.
+							sideChatTabs={sideChatTabs}
 							sideChatView={showSideChatTab ? <div key={uiSessionId} ref={setSideChatContainer} className="h-full min-h-0 flex-1" /> : undefined}
 							subagentsView={subagentsAvailable ? <div key={uiSessionId} ref={setSubagentContainer} className="h-full min-h-0 flex-1" /> : undefined}
 							hostId={hostId}
@@ -4596,7 +4611,6 @@ function terminalTabKey(target: TerminalTarget): string {
 }
 
 const EMPTY_TAB_GROUPS: TabGroup[] = [];
-/** The PR tabs while the PR view is off: none. */
 const PENDING_SHELL_KEY_PREFIX = "pending-shell:";
 const FULL_PANE_STYLE: CSSProperties = { position: "absolute", left: 0, top: 0, width: "100%", height: "100%" };
 
@@ -4607,10 +4621,12 @@ function showPanelInSidebar(sessionKey: string, view: InspectorView, before: str
 	if (before !== view) {
 		// An entry the sidebar still holds for the panel moves too: in front of
 		// `before`, or last for a drop on the sidebar's body.
-		const tabs = (useUiStore.getState().inspectorSessions[sessionKey]?.openTabs ?? []).filter((tab) => tab !== view);
+		const open = useUiStore.getState().inspectorSessions[sessionKey]?.openTabs ?? [];
+		const group = view === "sideChat" ? open.filter(tab => tab.startsWith("sideChat:")) : [];
+		const tabs = open.filter(tab => tab !== view && !group.includes(tab));
 		const at = before === null ? tabs.length : tabs.indexOf(before as InspectorView);
 		if (at !== -1) {
-			tabs.splice(at, 0, view);
+			tabs.splice(at, 0, ...group, view);
 			ui.reorderInspectorTabs(sessionKey, tabs);
 		}
 	}

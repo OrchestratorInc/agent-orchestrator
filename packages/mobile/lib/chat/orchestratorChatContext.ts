@@ -14,6 +14,8 @@ export type OrchestratorChat = {
 	 * steps, and every message going straight in.
 	 */
 	face?: { name: string; look: string; character: BotCharacter };
+	/** Shown as V1, the project has an orchestrator identity: its chat's V2 stretches keep their V2 look. */
+	hadOrchestrator?: boolean;
 };
 
 export const OrchestratorChatContext = createContext<OrchestratorChat>({ on: false, v2: false });

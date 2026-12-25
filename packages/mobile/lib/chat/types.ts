@@ -241,6 +241,7 @@ export type ActivityDetail = {
 	senderDisplayName?: string;
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
+	providerInputSourceTurnIds?: string[];
 	/** steer: files it brought to an AO Cloud agent. */
 	attachedFiles?: MessageFile[];
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
@@ -322,6 +323,8 @@ export type ConversationThreadState = {
 };
 export type McpServer = { name: string; status: string; error?: string; failureReason?: string };
 
+export type BatchedDelivery = { turnId: string; deliveredWithTurnId: string; steerActivityId?: string };
+
 export type ConversationSnapshot = {
 	/** Daemon-owned source verification; absent on older hosts. */
 	supportsExcerpts?: boolean;
@@ -335,6 +338,8 @@ export type ConversationSnapshot = {
 	hasMoreBefore: boolean;
 	turns: ConversationTurn[];
 	items: ConversationItem[];
+	/** Absent on older hosts. */
+	batchedDeliveries?: BatchedDelivery[];
 	settings: TurnSettings;
 	title?: string;
 	usage?: ConversationUsage;
