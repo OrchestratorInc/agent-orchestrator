@@ -94,6 +94,12 @@ type SpawnConfig struct {
 	// TerminateOnPRMerge explicitly sets whether this session auto-terminates
 	// when its PR is merged. Nil falls back to project/global defaults.
 	TerminateOnPRMerge *bool
+	// AutoReview and the AutoInject settings override the project's for this
+	// session. Nil keeps the project's.
+	AutoReview          *bool
+	AutoInjectReview    *bool
+	AutoInjectCI        *bool
+	AutoInjectConflicts *bool
 
 	// RequestedMode is the caller's explicit session mode, or empty to let the
 	// daemon resolve its default. It is validated and persisted before any

@@ -8574,10 +8574,10 @@ func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectCo
 		RequestedOutput:     cfg.RequestedOutput,
 		OutputType:          domain.SessionOutputNone,
 		TerminateOnPRMerge:  resolveTerminateOnPRMerge(cfg, projectConfig, defaultPolicy),
-		AutoReviewEnabled:   projectConfig.AutoReview,
-		AutoInjectReview:    boolOrTrue(projectConfig.AutoInjectReview),
-		AutoInjectCI:        boolOrTrue(projectConfig.AutoInjectCI),
-		AutoInjectConflicts: boolOrTrue(cmp.Or(projectConfig.AutoInjectConflicts, projectConfig.AutoInjectCI)),
+		AutoReviewEnabled:   *cmp.Or(cfg.AutoReview, &projectConfig.AutoReview),
+		AutoInjectReview:    boolOrTrue(cmp.Or(cfg.AutoInjectReview, projectConfig.AutoInjectReview)),
+		AutoInjectCI:        boolOrTrue(cmp.Or(cfg.AutoInjectCI, projectConfig.AutoInjectCI)),
+		AutoInjectConflicts: boolOrTrue(cmp.Or(cfg.AutoInjectConflicts, projectConfig.AutoInjectConflicts, projectConfig.AutoInjectCI)),
 	}
 }
 
