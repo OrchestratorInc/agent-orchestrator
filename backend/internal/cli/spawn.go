@@ -113,6 +113,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if opts.review && opts.claimPR == "" {
 				return usageError{fmt.Errorf("--review requires --claim-pr")}
 			}
+			if opts.review && ctx.host != "" {
+				return usageError{fmt.Errorf("--host doesn't take --review")}
+			}
 			name := strings.TrimSpace(opts.name)
 			if name == "" {
 				return usageError{fmt.Errorf("--name is required")}
@@ -185,7 +188,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				}
 			}
 
-			if !opts.skipAgentCheck && opts.harness != "" {
+			if !opts.skipAgentCheck && !ctx.dryRun && opts.harness != "" {
 				if err := ctx.preflightSpawnAgentAuth(cmd.Context(), cmd, opts.harness); err != nil {
 					return err
 				}
@@ -386,6 +389,9 @@ func (c *commandContext) resolveSpawnProject(ctx context.Context, explicit strin
 			return projectDetails{}, err
 		}
 		return project, nil
+	}
+	if c.host != "" {
+		return projectDetails{}, usageError{fmt.Errorf("--host needs --project: this folder names no project on that machine")}
 	}
 	project, ok, err := c.resolveProjectFromCWD(ctx)
 	if err != nil {
