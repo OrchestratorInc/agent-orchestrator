@@ -79,4 +79,16 @@ describe("reloadIntoUpdate", () => {
 		expect(pages.size).toBe(0);
 		expect(kv.size).toBe(0);
 	});
+
+	it("does not reopen the saved page over a new link that opened the app", async () => {
+		const { markOpenedByNewLink } = await launch();
+		const { takeResumeRoute } = await import("./updateResumeStore");
+		setCurrentPage("/projects");
+		await reloadIntoUpdate();
+		expect(await takeResumeRoute()).toBe("/projects");
+		await reloadIntoUpdate();
+		markOpenedByNewLink();
+		expect(await takeResumeRoute()).toBeNull();
+		expect(pages.size).toBe(0);
+	});
 });

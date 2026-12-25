@@ -3,7 +3,7 @@ import * as Linking from "expo-linking";
 import * as Updates from "expo-updates";
 
 import { decodeResumeRoute, encodeResumeRoute, RESUME_ROUTE_KEY } from "./updateResume";
-import { clearUpdateRestart, markUpdateRestart } from "./updateRestartMark";
+import { clearUpdateRestart, markUpdateRestart, openedByNewLink } from "./updateRestartMark";
 
 // Storage side of updateResume.ts. A page path is not a secret, so AsyncStorage.
 
@@ -63,7 +63,7 @@ export async function takeResumeRoute(): Promise<string | null> {
 	try {
 		const raw = await AsyncStorage.getItem(RESUME_ROUTE_KEY);
 		if (raw !== null) await AsyncStorage.removeItem(RESUME_ROUTE_KEY);
-		return decodeResumeRoute(raw, Date.now());
+		return openedByNewLink() ? null : decodeResumeRoute(raw, Date.now());
 	} catch {
 		return null;
 	}

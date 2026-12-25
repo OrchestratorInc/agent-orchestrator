@@ -1,5 +1,6 @@
 import { contentHash } from "./contentHash";
 import { getSyncItem, removeSyncItem, setSyncItem } from "./syncStorage";
+import { RESUME_MAX_AGE_MS } from "./updateResume";
 
 // A restart into an update runs the app from the top in a process that is
 // already on screen, which a cold start never is. Two things differ, and both
@@ -13,8 +14,8 @@ import { getSyncItem, removeSyncItem, setSyncItem } from "./syncStorage";
 
 const KEY = "ao.updateRestart";
 
-/** The reload takes seconds. An older mark is from one that never came back. */
-export const RESTART_MARK_MAX_AGE_MS = 30 * 1000;
+/** As long as the saved page, so a launch that could restore it also knows of the restart. */
+export const RESTART_MARK_MAX_AGE_MS = RESUME_MAX_AGE_MS;
 
 /** `links`: hashes of what the system reported as the link that opened the app. A pairing or sign-in link carries a code. */
 export type UpdateRestart = { background: string | null; links: string[] };
@@ -56,4 +57,15 @@ export function updateRestart(): UpdateRestart | null {
 		launch = parseUpdateRestart(raw, Date.now());
 	}
 	return launch;
+}
+
+let newLink = false;
+
+/** A link of its own opened this launch, so the restart never came back and its saved page must not replace the link. */
+export function markOpenedByNewLink(): void {
+	newLink = true;
+}
+
+export function openedByNewLink(): boolean {
+	return newLink;
 }

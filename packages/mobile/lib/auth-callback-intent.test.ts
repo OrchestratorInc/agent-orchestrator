@@ -4,7 +4,8 @@ const openedBy = vi.hoisted(() => vi.fn());
 const completeSignIn = vi.hoisted(() => vi.fn(async () => null));
 vi.mock("./account", () => ({ completeSignInFromCallback: completeSignIn }));
 const restarted = vi.hoisted(() => vi.fn((): { background: null; links: string[] } | null => null));
-vi.mock("./updateRestartMark", () => ({ updateRestart: restarted }));
+const newLink = vi.hoisted(() => vi.fn());
+vi.mock("./updateRestartMark", () => ({ updateRestart: restarted, markOpenedByNewLink: newLink }));
 vi.mock("./telemetry/uiUsageRegistry", async (importOriginal) => ({ ...(await importOriginal<object>()), reportOpenedBy: openedBy }));
 
 import { contentHash } from "./contentHash";
@@ -33,9 +34,15 @@ describe("redirectSystemPath", () => {
 		restarted.mockReturnValueOnce({ background: null, links: [contentHash("aomobile://session/abc")] });
 		expect(redirectSystemPath({ path: "aomobile://session/abc", initial: true })).toBe("/");
 		expect(openedBy).not.toHaveBeenCalled();
+		expect(newLink).not.toHaveBeenCalled();
+		// No link at all: the saved page is still reopened.
+		restarted.mockReturnValueOnce({ background: null, links: [] });
+		redirectSystemPath({ path: "aomobile:///", initial: true });
+		expect(newLink).not.toHaveBeenCalled();
 		// Not another link, opened when the restart never came back.
 		restarted.mockReturnValueOnce({ background: null, links: [contentHash("aomobile://session/abc")] });
 		expect(redirectSystemPath({ path: "aomobile://session/new", initial: true })).toBe("aomobile://session/new");
+		expect(newLink).toHaveBeenCalledTimes(1);
 		// Not a link that arrives while it runs.
 		restarted.mockClear();
 		expect(redirectSystemPath({ path: "aomobile://session/abc", initial: false })).toBe("aomobile://session/abc");
