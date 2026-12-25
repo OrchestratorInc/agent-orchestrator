@@ -407,7 +407,11 @@ func TestDefaultClientFetchesPublicAddressesOnly(t *testing.T) {
 	}))
 	defer local.Close()
 
-	p, err := New(nil).Preview(context.Background(), local.URL)
+	svc := New(nil)
+	if transport, ok := svc.client.Transport.(*http.Transport); !ok || transport.Proxy != nil {
+		t.Error("the default client must connect directly, not through a proxy")
+	}
+	p, err := svc.Preview(context.Background(), local.URL)
 	if !errors.Is(err, ErrFetchFailed) {
 		t.Errorf("preview of a local address = %+v, err = %v, want ErrFetchFailed", p, err)
 	}
@@ -437,6 +441,11 @@ func TestDefaultClientFetchesPublicAddressesOnly(t *testing.T) {
 		"[::7f00:1]:80":             false,
 		"[2002:a00:1::1]:80":        false,
 		"[fec0::1]:80":              false,
+		"[fec0::1%eth0]:80":         false,
+		"[2001:db8::1]:80":          false,
+		"192.0.2.1:80":              false,
+		"198.51.100.1:80":           false,
+		"203.0.113.1:80":            false,
 		"[64:ff9b:1::a00:1]:80":     false,
 		"[64:ff9b::a00:1]:80":       false,
 		"[64:ff9b::a9fe:a9fe]:80":   false,
