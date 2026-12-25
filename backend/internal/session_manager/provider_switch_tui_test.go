@@ -284,6 +284,15 @@ func TestTUISwitchToTheRunningAgentWithNewSettingsResumesItsOwnThread(t *testing
 	if agent.restoreCalls != 1 || agent.lastRestore.Config.Model != "opus" || agent.lastRestore.Config.Effort != "high" || agent.launchCalls != 0 {
 		t.Fatalf("restores = %d launches = %d config = %+v, want one resume on the new settings", agent.restoreCalls, agent.launchCalls, agent.lastRestore.Config)
 	}
+	asking := st.sessions[rec.ID]
+	asking.Metadata.Permissions = domain.PermissionModeAsk
+	st.sessions[rec.ID] = asking
+	if err := m.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, Model: "opus", Effort: "low"}); err != nil {
+		t.Fatal(err)
+	}
+	if kept := st.sessions[rec.ID].Metadata.Permissions; kept != domain.PermissionModeAsk || agent.lastRestore.Permissions != domain.PermissionModeDefault {
+		t.Fatalf("a session in ask mode kept %q and launched Claude with %q, want ask and default", kept, agent.lastRestore.Permissions)
+	}
 	if !store.options.FastMode {
 		t.Fatal("the restart dropped the session's launch options")
 	}
@@ -293,7 +302,7 @@ func TestTUISwitchToTheRunningAgentWithNewSettingsResumesItsOwnThread(t *testing
 	st.sessions[rec.ID] = fresh
 	var refusal *domain.ProviderSwitchError
 	err := m.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, Model: "haiku"})
-	if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalUnsupported || agent.restoreCalls != 1 {
+	if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalUnsupported || agent.restoreCalls != 2 {
 		t.Fatalf("restart with no thread to resume = %v, restores = %d; want a refusal before anything stops", err, agent.restoreCalls)
 	}
 }

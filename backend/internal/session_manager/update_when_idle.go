@@ -136,7 +136,7 @@ func (m *Manager) terminalResumesNatively(ctx context.Context, rec domain.Sessio
 		WorkspacePath: rec.Metadata.WorkspacePath,
 		Metadata:      map[string]string{ports.MetadataKeyAgentSessionID: rec.Metadata.AgentSessionID},
 	}
-	agentConfig := restoredAgentConfig(rec, project.Config)
+	agentConfig := terminalAgentConfig(rec, project.Config)
 	// Adapters that look the conversation up through the CLI need the
 	// session's environment: a project-level credential or profile reaches the
 	// session, not the daemon. No browser capability is issued for a probe.
