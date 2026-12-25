@@ -79,12 +79,31 @@ func newRegistryRoot(t *testing.T, name string) registry.Key {
 func overrideRegistryRoot(t *testing.T, root, replacement registry.Key) {
 	t.Helper()
 	proc := windows.NewLazySystemDLL("advapi32.dll").NewProc("RegOverridePredefKey")
-	if code, _, _ := proc.Call(uintptr(root), uintptr(replacement)); code != 0 {
+	// Win64 defines the predefined handles sign-extended, and this call rejects any other form.
+	handle := uintptr(int32(root)) //nolint:gosec // the truncation is what sign-extends the handle
+	if code, _, _ := proc.Call(handle, uintptr(replacement)); code != 0 {
 		t.Fatalf("redirect registry root: %v", windows.Errno(code))
 	}
 	t.Cleanup(func() {
-		if code, _, _ := proc.Call(uintptr(root), 0); code != 0 {
+		if code, _, _ := proc.Call(handle, 0); code != 0 {
 			t.Errorf("restore registry root: %v", windows.Errno(code))
 		}
 	})
+	marker, _, err := registry.CreateKey(replacement, windowsInstallRegistryKey, registry.SET_VALUE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = marker.SetStringValue("redirected", "yes")
+	_ = marker.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := registry.OpenKey(root, windowsInstallRegistryKey, registry.QUERY_VALUE)
+	if err != nil {
+		t.Fatalf("registry root is not redirected: %v", err)
+	}
+	defer func() { _ = k.Close() }()
+	if _, _, err := k.GetStringValue("redirected"); err != nil {
+		t.Fatalf("registry root is not redirected: %v", err)
+	}
 }
