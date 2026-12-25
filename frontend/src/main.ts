@@ -352,9 +352,11 @@ import { RemoteRegistry } from "./main/remote-registry";
 import { startRemoteProxy } from "./main/remote-proxy";
 import { createLoopbackTunnels } from "./main/loopback-tunnel";
 import { captureMainError, reportDaemonFailure, ExpectedIpcError, installIpcErrorCapture, setMainErrorSink } from "./main/main-error-capture";
+import { installIpcSenderCheck } from "./main/ipc-sender-check";
 
 // Every ipcMain.handle registered from here on reports unexpected throws.
 installIpcErrorCapture(ipcMain);
+installIpcSenderCheck(ipcMain, (contents) => trustedShellWebContents.get(contents.id) === contents || artifactSnapshotRenderer.owns(contents));
 
 setDefaultResultOrder("ipv4first");
 
