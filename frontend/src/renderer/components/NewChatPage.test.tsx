@@ -352,7 +352,7 @@ describe("NewChatPage", () => {
 		expect(screen.getAllByRole("menuitem", { name: /Atlas/ })).toHaveLength(2);
 		expect(screen.getByRole("menuitem", { name: /Nova/ })).toBeInTheDocument();
 		await user.click(screen.getByRole("menuitem", { name: /Machine/ }));
-		await user.click(await screen.findByRole("menuitemradio", { name: "studio" }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: "studio" }));
 		expect(screen.queryByRole("menuitem", { name: /Nova/ })).toBeNull();
 		expect(h.navigate).not.toHaveBeenCalled();
 		await user.click(screen.getByRole("menuitem", { name: /Atlas/ }));
