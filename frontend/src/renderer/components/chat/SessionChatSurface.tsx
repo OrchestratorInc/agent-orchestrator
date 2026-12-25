@@ -63,6 +63,7 @@ import { subscribeSessionSearchReveal, takeSessionSearchReveal, type SessionSear
 import { sessionUiKey } from "../../lib/hosts";
 import { useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { readChatLastModel, rememberChatLastModel } from "../../lib/chat-last-model";
+import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { clientForSessionHost } from "../../lib/host-clients";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
@@ -105,6 +106,17 @@ export interface ConversationWorkState {
 	controllerBusy: boolean;
 	hasRunningTurn: boolean;
 	queuedTurnCount: number;
+}
+
+function wireExcerpts(excerpts: readonly ChatDraftExcerptReference[] | undefined) {
+	return excerpts?.map((excerpt) => ({
+		id: excerpt.id, order: excerpt.order, snapshot: excerpt.snapshot,
+		conversationId: excerpt.conversationId,
+		messageId: excerpt.messageId,
+		revision: excerpt.revision,
+		text: excerpt.text,
+		comment: excerpt.comment,
+	}));
 }
 
 /**
@@ -680,7 +692,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		if (session.kind !== "worker" || !snapshot?.harness || !skillsSettled) return;
 		rememberChatSkills(snapshot.harness, hostId, skills, session.workspaceId);
 	}, [hostId, session.kind, session.workspaceId, skills, skillsSettled, snapshot?.harness]);
-	const { paths, truncated, isLoading: filePathsLoading } = useWorkspaceFilePaths(session.id, Boolean(snapshot) && !session.needsResume, hostId);
+	const { paths, truncated, isLoading: filePathsLoading } = useWorkspaceFilePaths(session.id, Boolean(snapshot) && !session.needsResume && session.provisionState !== "provisioning", hostId);
 	const composerReferences = useComposerReferences(session, hostId, Boolean(snapshot) && !session.needsResume && !session.cloud);
 	const composerBots = useComposerBots(session.workspaceId, Boolean(snapshot) && !hostId && !session.cloud && !session.needsResume && isOrchestratorSession(session) && orchestratorMode === "v2");
 	// Files picked into a draft are leased to it, so a removed chip or a
@@ -1480,14 +1492,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						...(botMentions.length ? { botMentions } : {}),
 						clientMessageId,
 						fileReferences,
-						excerpts: excerpts?.map((excerpt) => ({
-							id: excerpt.id, order: excerpt.order, snapshot: excerpt.snapshot,
-							conversationId: excerpt.conversationId,
-							messageId: excerpt.messageId,
-							revision: excerpt.revision,
-							text: excerpt.text,
-							comment: excerpt.comment,
-						})),
+						excerpts: wireExcerpts(excerpts),
 					};
 					// A new message replaces an earlier switch's failure.
 					clearSwitchError();
@@ -1581,7 +1586,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				// covers the window before the controller reports, and it is the last word
 				// afterwards, since the capability is a property of the driver.
 				// A message for another agent is not guidance for the running turn, so it queues.
-				onSteer={can(renderSnapshot, "steer") && !commands.steerUnsupported && !startupHold && !pendingSwitch ? commands.steer : undefined}
+				onSteer={can(renderSnapshot, "steer") && !commands.steerUnsupported && !startupHold && !pendingSwitch
+					? (text, attachments, clientMessageId, recoverOnly, _mentions, excerpts) => excerpts?.length
+						? commands.steer(text, attachments, clientMessageId, recoverOnly, wireExcerpts(excerpts))
+						: commands.steer(text, attachments, clientMessageId, recoverOnly)
+					: undefined}
 				sendPending={commands.sendPending}
 				steerPending={commands.steerPending}
 				steerRefusal={commands.steerRefusal}
