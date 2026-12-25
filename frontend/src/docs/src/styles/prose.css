@@ -1,137 +1,398 @@
-.prose {
-  --tw-prose-body: rgb(255 255 255 / 0.7);
-  --tw-prose-headings: rgb(255 255 255);
-  --tw-prose-links: rgb(96 165 250);
-  --tw-prose-bold: rgb(255 255 255);
-  --tw-prose-counters: rgb(255 255 255 / 0.5);
-  --tw-prose-bullets: rgb(255 255 255 / 0.4);
-  --tw-prose-hr: rgb(255 255 255 / 0.1);
-  --tw-prose-quotes: rgb(255 255 255 / 0.6);
-  --tw-prose-quote-borders: rgb(255 255 255 / 0.2);
-  --tw-prose-code: rgb(255 255 255 / 0.9);
-  --tw-prose-pre-bg: rgb(255 255 255 / 0.03);
-  --tw-prose-pre-code: rgb(255 255 255 / 0.8);
+/* Article typography: 16px body on 26px lines in body strength, titles in
+   full strength at medium weight with tight tracking, links and inline code
+   in the brand blue (the app's Markdown colours), code and tables in 12px
+   panels. Unlayered, so it wins over fumadocs' typography plugin. */
+
+.docs-prose {
+  --tw-prose-body: var(--body);
+  --tw-prose-headings: var(--foreground);
+  --tw-prose-links: var(--link);
+  --tw-prose-bold: var(--foreground);
+  --tw-prose-counters: var(--muted-foreground);
+  --tw-prose-bullets: var(--passive);
+  --tw-prose-hr: var(--border-subtle);
+  --tw-prose-quotes: var(--body);
+  --tw-prose-quote-borders: var(--border-strong);
+  --tw-prose-captions: var(--muted-foreground);
+  --tw-prose-code: var(--link);
+  --tw-prose-th-borders: var(--border);
+  --tw-prose-td-borders: var(--border);
+  max-width: none;
+  margin-top: 16px;
+  color: var(--body);
+  font-size: 16px;
+  line-height: 26px;
+  text-wrap: pretty;
+  overflow-wrap: break-word;
 }
 
-.prose h1 {
-  font-size: 2rem;
-  font-weight: 700;
-  margin-top: 3rem;
-  margin-bottom: 1.25rem;
-  scroll-margin-top: 6rem;
+.docs-page[data-full] .docs-prose {
+  margin-top: 0;
 }
 
-.prose h2 {
-  font-size: 1.5rem;
+.docs-prose > :first-child {
+  margin-top: 0;
+}
+
+.docs-prose p:not(.not-prose, .not-prose *) {
+  margin-block: 16px;
+}
+
+.docs-prose :is(h2, h3, h4):not(.not-prose, .not-prose *) {
+  color: var(--foreground);
+  scroll-margin-top: calc(var(--header-height) + 24px);
+  text-wrap: balance;
+}
+
+.docs-prose h2:not(.not-prose, .not-prose *) {
+  margin-top: 56px;
+  margin-bottom: 16px;
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.docs-prose h3:not(.not-prose, .not-prose *) {
+  margin-top: 40px;
+  margin-bottom: 12px;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+}
+
+.docs-prose h4:not(.not-prose, .not-prose *) {
+  margin-top: 28px;
+  margin-bottom: 8px;
+  font-size: 16px;
   font-weight: 600;
-  margin-top: 2.5rem;
-  margin-bottom: 1rem;
-  scroll-margin-top: 6rem;
 }
 
-.prose h3 {
-  font-size: 1.25rem;
+/* What follows a heading sits at the heading's own distance, whatever it is:
+   16px under an h2, 12px under an h3, 8px under an h4. */
+.docs-prose :is(h2, h3, h4):not(.not-prose, .not-prose *) + :is(*, figure.shiki),
+.docs-prose :is(h2, h3, h4):not(.not-prose, .not-prose *) + span:empty + :is(*, figure.shiki) {
+  margin-top: 0;
+}
+
+/* A step or accordion opens on its heading, with no extra room above it. */
+.docs-prose :is(.docs-callout-body, .docs-flow) > :is(h2, h3, h4, p, figure.shiki):first-child {
+  margin-top: 0;
+}
+
+/* A table's scroll wrapper carries the table's 24px. */
+.docs-prose div:has(> table) {
+  margin-block: 24px;
+}
+
+.docs-prose :is(h2, h3, h4) a:not(.not-prose, .not-prose *) {
+  color: inherit;
+  text-decoration: none;
+}
+
+.docs-prose strong:not(.not-prose, .not-prose *) {
+  color: var(--foreground);
   font-weight: 600;
-  margin-top: 2rem;
-  margin-bottom: 0.75rem;
-  scroll-margin-top: 6rem;
 }
 
-.prose p {
-  margin-top: 1.25rem;
-  margin-bottom: 1.25rem;
-  line-height: 1.75;
+.docs-prose :is(ul, ol):not(.not-prose, .not-prose *) {
+  margin-block: 16px;
+  padding-inline-start: 22px;
 }
 
-.prose ul,
-.prose ol {
-  margin-top: 1.25rem;
-  margin-bottom: 1.25rem;
-  padding-left: 1.5rem;
+.docs-prose li:not(.not-prose, .not-prose *) {
+  margin-block: 6px;
+  padding-inline-start: 4px;
 }
 
-.prose li {
-  margin-top: 0.5rem;
-  margin-bottom: 0.5rem;
+.docs-prose li > p:not(.not-prose, .not-prose *) {
+  margin-block: 6px;
 }
 
-.prose a {
+.docs-prose ul > li:not(.not-prose, .not-prose *)::marker {
+  color: var(--passive);
+}
+
+.docs-prose ol > li:not(.not-prose, .not-prose *)::marker {
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.docs-prose a:not(.not-prose a, .no-underline, .docs-button, .docs-pill) {
+  color: var(--link);
+  font-weight: inherit;
   text-decoration: underline;
-  text-decoration-color: rgb(255 255 255 / 0.3);
-  text-underline-offset: 2px;
-  transition: text-decoration-color 0.15s;
+  text-decoration-color: color-mix(in oklab, var(--link) 40%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition: color var(--duration-fast) var(--ease-out), text-decoration-color var(--duration-fast) var(--ease-out);
 }
 
-.prose a:hover {
-  text-decoration-color: rgb(255 255 255 / 0.6);
+.docs-prose a:not(.not-prose a, .no-underline, .docs-button, .docs-pill):hover {
+  color: var(--link-hover);
+  text-decoration-color: currentColor;
 }
 
-.prose code:not(pre code) {
-  background: rgb(255 255 255 / 0.05);
-  padding: 0.2em 0.4em;
-  border-radius: 0.25rem;
-  font-size: 0.875em;
-  color: rgb(255 255 255 / 0.9);
+.docs-prose code:not(pre code):not(.not-prose, .not-prose *) {
+  padding: 0.12em 0.36em;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: var(--code-inline);
+  color: var(--link);
   font-family: var(--font-mono);
+  font-size: 0.84em;
+  font-weight: 400;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+  box-decoration-break: clone;
 }
 
-.prose code::before,
-.prose code::after {
+.docs-prose code::before,
+.docs-prose code::after {
   content: none;
 }
 
-.prose pre {
-  background: rgb(255 255 255 / 0.05);
-  border: 1px solid rgb(255 255 255 / 0.1);
-  border-radius: 0.5rem;
-  padding: 1rem;
-  overflow-x: auto;
-  color: rgb(255 255 255 / 0.85);
-  font-family: var(--font-mono);
-  font-size: 0.875rem;
-  line-height: 1.7;
+.docs-prose hr {
+  margin-block: 48px;
+  border-color: var(--border-subtle);
 }
 
-.prose pre code {
-  background: transparent;
-  padding: 0;
-  border-radius: 0;
-  font-size: inherit;
-  color: inherit;
-  font-family: inherit;
-}
-
-.prose table {
-  width: 100%;
-  margin-top: 1.5rem;
-  margin-bottom: 1.5rem;
-  border-collapse: collapse;
-  font-size: 0.875rem;
-  line-height: 1.5;
-}
-
-.prose thead {
-  border-bottom: 1px solid rgb(255 255 255 / 0.15);
-}
-
-.prose th {
-  padding: 0.5rem 0.75rem;
-  text-align: left;
-  font-weight: 600;
-  color: rgb(255 255 255);
-}
-
-.prose td {
-  padding: 0.5rem 0.75rem;
-  color: rgb(255 255 255 / 0.7);
-  border-top: 1px solid rgb(255 255 255 / 0.08);
-}
-
-.prose tbody tr:first-child td {
-  border-top: none;
-}
-
-.prose blockquote {
+.docs-prose blockquote {
+  margin-block: 20px;
+  padding-inline-start: 16px;
+  border-inline-start: 2px solid var(--border-strong);
+  color: var(--muted-foreground);
   font-style: normal;
-  border-left-color: rgb(255 255 255 / 0.2);
+}
+
+.docs-prose blockquote p::before,
+.docs-prose blockquote p::after {
+  content: none;
+}
+
+.docs-prose img:not(.not-prose, .not-prose *) {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+
+/* ── Code ─────────────────────────────────────────────────────────────────
+ * A 12px panel with a hairline edge; a title bar for named blocks, the copy
+ * button in the corner, shown on hover. */
+
+.docs-prose figure.shiki,
+figure.shiki {
+  margin-block: 24px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--inset);
+  box-shadow: none;
+}
+
+/* The header bar: the language's icon and label (a command reads as
+   Terminal), with the copy button at its end. */
+figure.shiki > div:first-child:has(> figcaption, > [class*="truncate"]) {
+  height: 38px;
+  gap: 8px;
+  padding-inline: 14px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--card);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+figure.shiki > div:first-child:has(> figcaption, > [class*="truncate"]) > svg {
+  width: 14px;
+  height: 14px;
+  color: var(--passive);
+}
+
+figure.shiki pre {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 22px;
+  letter-spacing: 0;
+}
+
+figure.shiki pre code {
+  padding: 0;
+  background: transparent;
+  font-size: inherit;
+}
+
+figure.shiki [role="region"] {
+  padding-block: 14px;
+  background: transparent !important;
+  border: 0 !important;
+  outline: none !important;
+}
+
+figure.shiki .line {
+  padding-inline: 18px;
+}
+
+figure.shiki > div:has(> button[aria-label]):not(:has(> figcaption, > [class*="truncate"])) {
+  backdrop-filter: none;
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+figure.shiki:is(:hover, :focus-within) > div:has(> button[aria-label]) {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  figure.shiki > div:has(> button[aria-label]) {
+    opacity: 1;
+  }
+}
+
+figure.shiki button[aria-label] {
+  border-radius: var(--radius-control);
+  background: transparent;
+  backdrop-filter: none;
+  color: var(--muted-foreground);
+}
+
+figure.shiki button[aria-label]:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+
+/* ── Tables ───────────────────────────────────────────────────────────────
+ * One 12px panel: a quiet header row and hairline rows, no zebra. */
+
+.docs-prose table {
+  display: table;
+  width: 100%;
+  margin-block: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-collapse: separate;
+  border-spacing: 0;
+  border-radius: var(--radius-card);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.docs-prose thead th {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: start;
+  vertical-align: bottom;
+}
+
+.docs-prose td,
+.docs-prose tbody th {
+  padding: 12px 16px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--body);
+  vertical-align: top;
+}
+
+.docs-prose tbody tr:first-child :is(td, th) {
+  border-top: 0;
+}
+
+.docs-prose td:first-child,
+.docs-prose tbody th {
+  color: var(--foreground);
+}
+
+/* A command or flag in the key column stays whole; the wrapper scrolls instead. */
+.docs-prose td:first-child code {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+/* ── Callouts, accordions, steps ─────────────────────────────────────── */
+
+:is(.docs-callout-body, .docs-flow) > :first-child {
+  margin-top: 0;
+}
+
+:is(.docs-callout-body, .docs-flow) > :last-child {
+  margin-bottom: 0;
+}
+
+.docs-callout-body p {
+  margin-block: 6px;
+}
+
+.docs-callout-body a {
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--link) 40%, transparent);
+  text-underline-offset: 3px;
+}
+
+.docs-callout-body a:hover {
+  text-decoration-color: currentColor;
+}
+
+.docs-callout-body code:not(pre code) {
+  padding: 0.1em 0.32em;
+  border-radius: var(--radius-xs);
+  background: var(--code-inline);
+  color: var(--link);
+  font-family: var(--font-mono);
+  font-size: 0.84em;
+  letter-spacing: 0;
+}
+
+.docs-steps {
+  counter-reset: docs-step;
+  margin-block: 32px;
+  margin-inline-start: 12px;
+  padding-inline-start: 30px;
+  border-inline-start: 1px solid var(--border-subtle);
+}
+
+.docs-steps > * {
+  position: relative;
+  margin-bottom: 32px;
+}
+
+.docs-steps > *:last-child {
+  margin-bottom: 0;
+}
+
+.docs-steps > *::before {
+  position: absolute;
+  top: 0;
+  left: -43px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9999px;
+  background: var(--background);
+  color: var(--foreground);
+  content: counter(docs-step);
+  counter-increment: docs-step;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Prompts are prose to paste: they wrap instead of scrolling. */
+figure.shiki[data-wrap] pre {
+  width: auto;
+}
+
+figure.shiki[data-wrap] :is(pre, code, .line) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

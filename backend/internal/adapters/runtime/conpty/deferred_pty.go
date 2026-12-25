@@ -1,11 +1,11 @@
 package conpty
 
 import (
-	"errors"
-	"fmt"
 	"io"
 	"math"
 	"sync"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // maxDeferredInput bounds input buffered before a deferred process starts.
@@ -91,7 +91,7 @@ func (d *deferredPTY) Resize(cols, rows int) error {
 		return nil
 	}
 	if cols <= 0 || rows <= 0 || cols > math.MaxUint16 || rows > math.MaxUint16 {
-		return fmt.Errorf("deferred pty: invalid size %dx%d", cols, rows)
+		return errors.Errorf("deferred pty: invalid size %dx%d", cols, rows)
 	}
 	conn, err := d.start(uint16(cols), uint16(rows))
 	if err != nil {

@@ -1,4 +1,5 @@
 import type { ServerConfig } from "./config";
+import { holdLane } from "./requestLanes";
 
 export const DEVICE_TOKEN_PREFIX = "aod_";
 
@@ -36,6 +37,8 @@ export async function pairDevice(
 ): Promise<PairDeviceResult> {
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), PAIR_DEVICE_TIMEOUT_MS);
+	// Part of a connect: out at once, counted in the host's lane (requestLanes.ts).
+	const release = holdLane(base(config));
 	try {
 		const response = await fetchImpl(`${base(config)}/api/v1/remote-host/devices`, {
 			method: "POST",
@@ -55,6 +58,7 @@ export async function pairDevice(
 	} catch {
 		return { kind: "offline" };
 	} finally {
+		release();
 		clearTimeout(timeout);
 	}
 }

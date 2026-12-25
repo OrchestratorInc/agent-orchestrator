@@ -25,14 +25,14 @@ import { registerForPush } from "../lib/push";
 import { isLegacyPairingCode, parsePairingCode } from "../lib/pairingCode";
 import { findHost, saveHost, setActiveHost, type Host } from "../lib/hosts";
 import { loadAccount } from "../lib/account";
-import { syncAccountHosts, unignoreAccountHost } from "../lib/accountHosts";
+import { shareHostName, unignoreAccountHost } from "../lib/accountHosts";
 import { probeEndpoint } from "../lib/connectRuntime";
 import { raceEndpoints } from "../lib/race";
 import { createScanGate } from "../lib/scanGate";
 import { mayAwaitLocalNetwork, raceAwaitingLocalNetwork } from "../lib/localNetworkWait";
 import { loadLocalNetworkConfirmed, setLocalNetworkConfirmed } from "../lib/localNetworkStore";
 import { connectRoute, machineNameSheetRoute } from "../lib/sheetResult";
-import { useApp } from "../lib/store";
+import { useAppSelector } from "../lib/store";
 import { Button, EmptyState, NumberedStep } from "../lib/ui";
 import { Spinner } from "../lib/Spinner";
 import { useTheme, useThemedStyles } from "../lib/ThemeProvider";
@@ -49,7 +49,7 @@ export default function PairScreen() {
 	const insets = useSafeAreaInsets();
 	const { from, repairHostId } = useLocalSearchParams<{ from?: string; repairHostId?: string }>();
 	const fromOnboarding = from === "onboarding";
-	const { reloadConfig } = useApp();
+	const reloadConfig = useAppSelector((state) => state.reloadConfig);
 	const [permission, requestPermission] = useCameraPermissions();
 	const [failure, setFailure] = useState<ConnectionErrorCopy | null>(null);
 	const [busy, setBusy] = useState(false);
@@ -217,6 +217,7 @@ export default function PairScreen() {
 		setBusy(true);
 		setFailure(null);
 
+		const accountId = (await loadAccount().catch(() => null))?.id;
 		const localNetworkConfirmed = await loadLocalNetworkConfirmed();
 		promptAnsweredAt.current = null;
 		let awaitedLocalNetwork = false;
@@ -244,7 +245,7 @@ export default function PairScreen() {
 			findHost,
 			saveHost,
 			setActiveHost,
-		}, { repairHost: repairHost ?? undefined });
+		}, { repairHost: repairHost ?? undefined, accountId });
 
 		setAwaitingLocalNetwork(false);
 		if (!result.ok) {
@@ -303,10 +304,11 @@ export default function PairScreen() {
 		void loadAccount().then(async (account) => {
 			if (account) {
 				await unignoreAccountHost(account.id, result.host.id);
-				await syncAccountHosts(account);
+				await shareHostName();
 			}
 		}).catch(() => {});
 		mobileTelemetry()?.capture(MOBILE_EVENTS.paired, { method: "qr", from_onboarding: fromOnboarding });
+		// The manual connection page reports its own (app/connect.tsx).
 		if (fromOnboarding) mobileTelemetry()?.capture(MOBILE_EVENTS.onboardingCompleted);
 		haptics.success();
 		await finish(pairedNotice(result));
@@ -433,7 +435,7 @@ export default function PairScreen() {
 					variant="secondary"
 					icon={{ ios: "keyboard", android: "keyboard" }}
 					title="Enter details manually"
-					onPress={() => router.push(connectRoute(() => void finish(), repairHost?.id))}
+					onPress={() => router.push(connectRoute(() => void finish(), repairHost?.id, fromOnboarding))}
 				/>
 			</View>
 		</View>

@@ -1,10 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, renderHook, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import type { WorkspaceSession } from "../types/workspace";
 import { SessionAccountSummary, useSessionAccountSwitch } from "./SessionAccountSummary";
+import { QuickAccountRow } from "./SessionQuickAccount";
 
 const { getMock, putMock, hostsAsked } = vi.hoisted(() => ({ getMock: vi.fn(), putMock: vi.fn(), hostsAsked: [] as Array<string | undefined> }));
+
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+	...await importOriginal<typeof import("@tanstack/react-router")>(),
+	useNavigate: () => vi.fn(),
+}));
 
 vi.mock("../lib/preview-mode", () => ({ usesPreviewWorkspaceData: false }));
 
@@ -118,5 +125,168 @@ it("keeps a rejected move's reason so the composer can show it", async () => {
 	await waitFor(() => expect(queryClient.isFetching()).toBe(0));
 	unmount();
 	queryClient.clear();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+});
+
+it("shows the chosen account's badge in the session account picker", async () => {
+	getMock.mockImplementation((path: string) => Promise.resolve({ data:
+		path === "/api/v1/agents/accounts" ? { accounts: [
+			{ id: "acct-a", provider: "claude", name: "Cristian Account", email: "a@example.com", color: "blue", signedIn: true, default: true },
+			{ id: "acct-b", provider: "claude", name: "Company Account", email: "b@example.com", signedIn: true },
+		] }
+		: path === "/api/v1/agents/accounts/sessions/{sessionId}" ? { claude: "acct-a" }
+		: {} }));
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const { findByRole, unmount } = render(<QueryClientProvider client={queryClient}>
+		<SessionAccountSummary session={session("s-badge")} />
+	</QueryClientProvider>);
+
+	const badge = await findByRole("img", { name: "Cristian Account" });
+	expect(badge).toHaveTextContent("CA");
+	expect(badge.querySelector(".bg-\\(--account-color-blue\\)")).not.toBeNull();
+
+	await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+	unmount();
+	queryClient.clear();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+});
+
+it("finds an account by its name when typing on the picker, past the badge letters", async () => {
+	putMock.mockReset();
+	putMock.mockResolvedValue({ data: {} });
+	getMock.mockImplementation((path: string) => Promise.resolve({ data:
+		path === "/api/v1/agents/accounts" ? { accounts: [
+			{ id: "acct-a", provider: "claude", name: "Cristian Account", email: "a@example.com", color: "blue", signedIn: true, default: true },
+			{ id: "acct-b", provider: "claude", name: "Company Account", email: "b@example.com", signedIn: true },
+			{ id: "acct-c", provider: "claude", name: "Cab Team", email: "c@example.com", signedIn: true },
+		] }
+		: path === "/api/v1/agents/accounts/sessions/{sessionId}" ? { claude: "acct-a" }
+		: {} }));
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const { findByRole, unmount } = render(<QueryClientProvider client={queryClient}>
+		<SessionAccountSummary session={session("s-type")} />
+	</QueryClientProvider>);
+
+	const trigger = await findByRole("combobox");
+	await findByRole("img", { name: "Cristian Account" });
+	trigger.focus();
+	// Matched on "CA" + name, "ca" would hit the current "CA·Cristian" row and
+	// "cab" nothing, so the move would stop at "Company Account".
+	for (const key of "cab") fireEvent.keyDown(trigger, { key });
+
+	await waitFor(() => expect(putMock).toHaveBeenLastCalledWith("/api/v1/agents/accounts/sessions/{sessionId}", expect.objectContaining({ body: expect.objectContaining({ accountId: "acct-c" }) })));
+
+	await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+	unmount();
+	queryClient.clear();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+});
+
+it("follows the binding once it is read again after a move, whatever the host's clock says", async () => {
+	// The move's time is the daemon's clock; a remote host's can run ahead of this machine's.
+	const ahead = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+	getMock.mockImplementation((path: string) => Promise.resolve({ data:
+		path === "/api/v1/agents/accounts" ? { accounts: [
+			{ id: "acct-a", provider: "claude", email: "a@example.com", signedIn: true },
+			{ id: "acct-b", provider: "claude", email: "b@example.com", signedIn: true },
+		] }
+		// The session was moved to acct-b, then back to acct-a some other way.
+		: path === "/api/v1/agents/accounts/sessions/{sessionId}" ? { claude: "acct-a" }
+		: path === "/api/v1/sessions/{sessionId}/interface-transition" ? { supported: true, targetMode: "chat", transition: {
+			id: "move-1", sessionId: "s-clock", phase: "completed", sourceAccountId: "acct-a", targetAccountId: "acct-b", updatedAt: ahead,
+		} }
+		: {} }));
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const { result, unmount } = renderHook(() => useSessionAccountSwitch(session("s-clock")), {
+		wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+	});
+
+	await waitFor(() => expect(getMock.mock.calls.filter(([path, options]) =>
+		path === "/api/v1/agents/accounts/sessions/{sessionId}" && sessionIdOf(options) === "s-clock").length).toBeGreaterThanOrEqual(2));
+	await waitFor(() => expect(result.current.choice?.value).toBe("acct-a"));
+
+	await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+	unmount();
+	queryClient.clear();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+});
+
+it("keeps the card's account row for a bound account that is no longer listed, and moves the session off it", async () => {
+	getMock.mockImplementation((path: string) => Promise.resolve({ data:
+		path === "/api/v1/agents/accounts" ? { accounts: [
+			{ id: "acct-b", provider: "claude", email: "b@example.com", signedIn: true },
+		] }
+		: path === "/api/v1/agents/accounts/sessions/{sessionId}" ? { claude: "acct-removed" }
+		: {} }));
+	putMock.mockReset();
+	putMock.mockResolvedValue({ data: { ok: true, sessionId: "s-gone" } });
+	const user = userEvent.setup();
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const { unmount } = render(<QueryClientProvider client={queryClient}>
+		<QuickAccountRow session={session("s-gone")} />
+	</QueryClientProvider>);
+
+	const row = await screen.findByTestId("quick-details-account-row");
+	expect(row.textContent).toContain("Account unavailable");
+	expect(row.getAttribute("aria-label")).toBe("Account: Account unavailable");
+	await user.click(row);
+	const [option] = await screen.findAllByTestId("quick-details-account-option");
+	expect(option?.getAttribute("aria-checked")).toBe("false");
+	expect(option?.hasAttribute("data-disabled")).toBe(false);
+	await user.click(option!);
+	await waitFor(() => expect(putMock).toHaveBeenCalledWith("/api/v1/agents/accounts/sessions/{sessionId}", expect.objectContaining({ body: { accountId: "acct-b" } })));
+
+	await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+	unmount();
+	queryClient.clear();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+});
+
+it("disambiguates same-email org moves and hides moved status when source and target labels match", async () => {
+	const updatedAt = new Date().toISOString();
+	getMock.mockImplementation((path: string) => Promise.resolve({ data:
+		path === "/api/v1/agents/accounts" ? { accounts: [
+			{ id: "device-claude", provider: "claude", device: true, email: "a@example.com", orgId: "org-1", orgName: "Acme", signedIn: true, sameLoginAs: "acct-a" },
+			{ id: "acct-a", provider: "claude", email: "a@example.com", orgId: "org-1", orgName: "Acme", signedIn: true },
+			{ id: "acct-b", provider: "claude", email: "a@example.com", orgId: "org-2", orgName: "Personal", signedIn: true },
+		] }
+		: path === "/api/v1/agents/accounts/sessions/{sessionId}" ? { claude: "acct-b" }
+		: path === "/api/v1/sessions/{sessionId}/interface-transition" ? { supported: true, targetMode: "chat", transition: {
+			id: "move-org", sessionId: "s-orgs", phase: "completed", sourceAccountId: "acct-a", targetAccountId: "acct-b", updatedAt,
+		} }
+		: {} }));
+	const orgClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const first = renderHook(() => useSessionAccountSwitch(session("s-orgs")), {
+		wrapper: ({ children }) => <QueryClientProvider client={orgClient}>{children}</QueryClientProvider>,
+	});
+	await waitFor(() => expect(first.result.current.status).toBe("Moved from a@example.com · Acme to a@example.com · Personal"));
+	await waitFor(() => expect(orgClient.isFetching()).toBe(0));
+	first.unmount();
+	orgClient.clear();
+
+	getMock.mockClear();
+	getMock.mockImplementation((path: string) => Promise.resolve({ data:
+		path === "/api/v1/agents/accounts" ? { accounts: [
+			{ id: "device-claude", provider: "claude", device: true, email: "a@example.com", orgId: "org-1", signedIn: true, sameLoginAs: "acct-a" },
+			{ id: "acct-a", provider: "claude", email: "a@example.com", orgId: "org-1", signedIn: true },
+		] }
+		: path === "/api/v1/agents/accounts/sessions/{sessionId}" ? { claude: "acct-a" }
+		: path === "/api/v1/sessions/{sessionId}/interface-transition" ? { supported: true, targetMode: "chat", transition: {
+			id: "move-same", sessionId: "s-same", phase: "completed", sourceAccountId: "device-claude", targetAccountId: "acct-a", updatedAt,
+		} }
+		: {} }));
+	const sameClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const second = renderHook(() => useSessionAccountSwitch(session("s-same")), {
+		wrapper: ({ children }) => <QueryClientProvider client={sameClient}>{children}</QueryClientProvider>,
+	});
+	await waitFor(() => {
+		expect(getMock.mock.calls.some(([path, options]) =>
+			path === "/api/v1/sessions/{sessionId}/interface-transition" && sessionIdOf(options) === "s-same")).toBe(true);
+		expect(sameClient.isFetching()).toBe(0);
+	});
+	expect(second.result.current.choice?.value).toBe("acct-a");
+	expect(second.result.current.status).toBe("");
+	second.unmount();
+	sameClient.clear();
 	await new Promise((resolve) => setTimeout(resolve, 0));
 });

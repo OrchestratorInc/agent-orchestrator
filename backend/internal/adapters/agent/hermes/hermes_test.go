@@ -13,6 +13,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -238,8 +239,8 @@ func TestNativeChromeCannotBeForgedInTranscript(t *testing.T) {
 
 func TestNativeVersionRequiresSupportedFirstLine(t *testing.T) {
 	// Source installs append a date, channel, or commit; Homebrew and desktop
-	// bundles report the release. The qualified v0.21, v0.22 and v0.23 lines
-	// are accepted.
+	// bundles report the release. The qualified v0.21, v0.22, v0.23 and v1.0
+	// lines are accepted.
 	for _, line := range []string{
 		"Hermes Agent v0.21.6",
 		"Hermes Agent v0.21.6 (2026.9.24) · upstream 818c13be",
@@ -249,6 +250,7 @@ func TestNativeVersionRequiresSupportedFirstLine(t *testing.T) {
 		"Hermes Agent v0.22.2 · stable · d923a5e",
 		"Hermes Agent v0.22.0+3.gabc1234 (2026.9.24)",
 		"Hermes Agent v0.23.1+1037.gcd187a0 (2026.9.24) · upstream cd187a03",
+		"Hermes Agent v1.0.0 (2026.9.24) · stable · local 2e0157dd9307",
 	} {
 		if !supportedNativeVersion(line) {
 			t.Fatalf("rejected supported native banner %q", line)
@@ -256,7 +258,7 @@ func TestNativeVersionRequiresSupportedFirstLine(t *testing.T) {
 	}
 
 	// Release lines whose chrome AO has not qualified stay unverified.
-	for _, output := range []string{"Hermes Agent v0.20.9", "Hermes Agent v0.24.0", "Hermes Agent v1.0.0", "Hermes Agent v0.21.6-malicious", "wrapper\nHermes Agent v0.21.6", "Not Hermes Agent v0.21.6", "Hermes Agent vX"} {
+	for _, output := range []string{"Hermes Agent v0.20.9", "Hermes Agent v0.24.0", "Hermes Agent v1.1.0", "Hermes Agent v0.21.6-malicious", "wrapper\nHermes Agent v0.21.6", "Not Hermes Agent v0.21.6", "Hermes Agent vX"} {
 		first, _, _ := strings.Cut(output, "\n")
 		if supportedNativeVersion(first) {
 			t.Fatalf("accepted version %q", output)
@@ -666,7 +668,7 @@ func TestRestoreResumesTitledConversationWithoutCreating(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
-	if want := []string{binary, "chat", "--cli", "--in", "/workspace", "--continue", "ao-ao-1-abc", "--yolo"}; !slices.Equal(cmd, want) {
+	if want := []string{binary, "chat", "--cli", "--in", "/workspace", "--continue", "20261020_native", "--yolo"}; !slices.Equal(cmd, want) {
 		t.Fatalf("restore = %v, want %v", cmd, want)
 	}
 	id, found, err := New().ResolveNativeSessionID(t.Context(), ports.NativeSessionResolveConfig{DataDir: data, SessionID: "ao-1"})
@@ -2017,4 +2019,9 @@ func TestNativeHomeWithParentComponentIsRefused(t *testing.T) {
 	if err := hooks(env); err != nil || env["HERMES_HOME"] != filepath.Join(base, "home") {
 		t.Errorf("symlinked home: %q, %v", env["HERMES_HOME"], err)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := validate(ports.LaunchConfig{AllowedTools: []string{"Read"}})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/hermes")
 }

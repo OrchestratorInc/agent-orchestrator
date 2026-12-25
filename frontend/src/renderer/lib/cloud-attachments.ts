@@ -64,7 +64,7 @@ function isAbort(error: unknown): boolean {
  * cannot outlive its time. Errors read as a person would: the IPC wrapper's
  * prefix is dropped, and an unreachable control plane says so.
  */
-async function binaryRequest(
+export async function binaryRequest(
 	init: Omit<CloudCpProxyBinaryRequestInit, "requestId" | "timeoutMs">,
 	options: CloudAttachmentRequestOptions = {},
 ): Promise<CloudCpProxyBinaryResponse> {
@@ -98,7 +98,7 @@ function base64Bytes(data: string): Uint8Array {
 	return bytes;
 }
 
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
 	const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
 	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -127,6 +127,41 @@ export async function uploadCloudAttachment(
 	if (response.status !== 201) throw new AoError("CLOUD_ATTACHMENT_UPLOAD_FAILED", errorMessage(response.body, response.status));
 	const parsed = JSON.parse(new TextDecoder().decode(response.body)) as { attachment: CloudAttachment };
 	return parsed.attachment;
+}
+
+/**
+ * Upload a moving session's conversation, gzipped, for the Cloud session
+ * createSession then starts from it (transcriptImportId = importId).
+ */
+export async function uploadCloudTranscript(
+	baseUrl: string,
+	orgId: string,
+	importId: string,
+	harness: string,
+	agentSessionId: string,
+	gzip: Uint8Array,
+): Promise<void> {
+	const query = new URLSearchParams({ harness, agentSessionId });
+	const response = await binaryRequest({
+		baseUrl,
+		path: `/api/cloud/v1/orgs/${encodeURIComponent(orgId)}/transcript-imports/${encodeURIComponent(importId)}?${query}`,
+		method: "PUT",
+		headers: { "Content-Type": "application/gzip" },
+		body: gzip,
+	}, { timeoutMs: uploadTimeoutMs(gzip.byteLength) });
+	if (response.status !== 204) throw new AoError("CLOUD_TRANSCRIPT_UPLOAD_FAILED", errorMessage(response.body, response.status));
+}
+
+/** Upload a moving conversation's sidecar folder, a gzipped tar, to its import. */
+export async function uploadCloudTranscriptSidecar(baseUrl: string, orgId: string, importId: string, gzip: Uint8Array): Promise<void> {
+	const response = await binaryRequest({
+		baseUrl,
+		path: `/api/cloud/v1/orgs/${encodeURIComponent(orgId)}/transcript-imports/${encodeURIComponent(importId)}/sidecar`,
+		method: "PUT",
+		headers: { "Content-Type": "application/gzip" },
+		body: gzip,
+	}, { timeoutMs: uploadTimeoutMs(gzip.byteLength) });
+	if (response.status !== 204) throw new AoError("CLOUD_TRANSCRIPT_SIDECAR_UPLOAD_FAILED", errorMessage(response.body, response.status));
 }
 
 /** Read an attachment's bytes as a Blob of its content type. */

@@ -1,20 +1,27 @@
+import { useWorkerLabels } from "./WorkerLabelContext";
 import { useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Archive, Code2, Copy, ExternalLink, GitBranch, GitFork, Pencil, Pin, PinOff, Play } from "@/components/app-icons";
+import { Archive, ArrowRightLeft, Cloud, Code2, Copy, ExternalLink, GitBranch, GitFork, Laptop, Link, LogOut, Pencil, Pin, PinOff, Play } from "@/components/app-icons";
 import type { OpenTarget } from "../../shared/editor-handoff";
 import { resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
+import { useCanMoveSessionHere } from "../hooks/useCanMoveSessionHere";
+import { useCloudGate } from "../hooks/useCloudGate";
 import { conversationQueryKey } from "../hooks/useConversation";
 import { editorHandoffErrorMessage, useEditorHandoffState, useOpenSessionTarget } from "../hooks/useEditorHandoff";
+import { useMoveSession, useMoveTargets } from "../hooks/useMoveSession";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
+import { moveKey, useMoveStore } from "../lib/move-runner";
+import { canMoveToCloud } from "../lib/cloud-suggestions/hooks";
+import { useLeaveShareSupported } from "../lib/leave-share";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { useUiStore } from "../stores/ui-store";
-import { isOrchestratorSession, primaryPR, type WorkspaceSession } from "../types/workspace";
+import { isOrchestratorSession, primaryPR, sessionIsActive, STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../types/workspace";
 import { MenuEntries, type MenuEntry } from "./menu-model";
 import { OpenTargetIcon } from "./OpenTargetIcon";
-import { useForkSessionFromMenu, useSessionForkOptions } from "./SessionForkControls";
+import { useForkSessionFromMenu, useSessionForkOptions, useSessionForkSupported } from "./SessionForkControls";
 
 /** Copy from a menu, which has no inline place to confirm the copy. */
 export function useCopyToClipboard() {
@@ -32,6 +39,7 @@ export function useCopyToClipboard() {
 }
 
 export type SessionMenuOptions = {
+	workerLabels?: boolean;
 	/** Absent where the session cannot be archived from here. */
 	onArchive?: () => void;
 	/** Absent where the title is not editable here; the row shows disabled. */
@@ -46,13 +54,21 @@ export type SessionMenuOptions = {
  * Radix mounts only while open, so the lookups run on demand rather than once
  * per sidebar row. An absent session yields no entries.
  */
-export function useSessionMenuEntries(session: WorkspaceSession | undefined, { onArchive, onRename, renameShortcut }: SessionMenuOptions = {}): MenuEntry[] {
+export function useSessionMenuEntries(session: WorkspaceSession | undefined, { onArchive, onRename, renameShortcut, workerLabels: override }: SessionMenuOptions = {}): MenuEntry[] {
 	const { t } = useTranslation();
+	const contextLabels = useWorkerLabels(session);
+	const workerLabels = override ?? contextLabels;
 	const queryClient = useQueryClient();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const copyToClipboard = useCopyToClipboard();
 	const { mutate: pinSession } = usePinSession();
 	const { mutate: unpinSession } = useUnpinSession();
+	const developerMode = useUiStore((state) => state.developerMode);
+	const canMoveToHost = developerMode && session && sessionIsActive(session) && !session.cloud && !session.movedTo && !session.moveStarted &&
+		!isOrchestratorSession(session) && session.workspaceId && session.workspaceId !== STANDALONE_WORKSPACE_ID;
+	const { targets: moveTargets } = useMoveTargets(canMoveToHost ? session : undefined, { cachedOnly: true });
+	const move = useMoveSession(canMoveToHost ? session : undefined);
+	const movePhase = useMoveStore((state) => (session ? state.moves[moveKey(session.hostId, session.id)]?.phase : undefined));
 	// A local worker whose agent exited and that is not switching interfaces;
 	// orchestrators and remote sessions resume elsewhere, so they skip the check.
 	const canResume = useCanResumeAgent(!session || session.hostId || isOrchestratorSession(session) ? undefined : session);
@@ -60,10 +76,17 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const hasLocalWorkspace = Boolean(session && !session.hostId && !session.cloud);
 	const workspaceEntries = useSessionWorkspaceEntries(hasLocalWorkspace ? session : undefined);
 	const forkSession = useForkSessionFromMenu();
-	// Cloud sessions can't be forked here; for the rest the daemon says
-	// whether this one can, and why not.
-	const forkable = Boolean(session && !session.cloud);
+	// A daemon, or a Cloud control plane that offers forks, says whether this
+	// session can be forked, and why not.
+	const forkable = useSessionForkSupported(session);
 	const forkOptions = useSessionForkOptions(session, forkable);
+	const openMoveSession = useUiStore((state) => state.openMoveSession);
+	// A remote session reads this computer's Cloud setting from cache, never fetching it.
+	const { cloudEnabled } = useCloudGate(Boolean(session && !session.hostId));
+	// Only the person who started a Cloud session may move it, and only once
+	// its organization's Cloud can push a session's branch.
+	const canMoveHere = useCanMoveSessionHere(session);
+	const leaveSupported = useLeaveShareSupported();
 	if (!session) return [];
 
 	const branch = sessionBranchPresentation(session).branch;
@@ -101,13 +124,15 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 				label: t("shell.rename"),
 				onSelect: onRename,
 				shortcut: renameShortcut,
+				accelerator: "r",
 			},
 			{
 				kind: "item",
 				id: "session-pin",
 				icon: session.isPinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />,
-				label: session.isPinned ? t("shell.unpinSession") : t("shell.pinSession"),
+				label: session.isPinned ? t(workerLabels ? "worker.unpin" : "shell.unpinSession") : t(workerLabels ? "worker.pin" : "shell.pinSession"),
 				onSelect: () => (session.isPinned ? unpinSession(session) : pinSession(session)),
+				accelerator: "p",
 			},
 		);
 	}
@@ -116,17 +141,58 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	}
 	// Forks at the latest finished turn; terminal sessions have no turn rows,
 	// so this is their way to fork. A session that can't be forked shows the
-	// item disabled, with the reason under it.
+	// item disabled, with the reason as its tooltip: a line under it would
+	// widen the fixed-width menu.
 	if (forkable) {
 		const refused = forkOptions.data && !forkOptions.data.allowed ? forkOptions.data : undefined;
 		entries.push({
 			kind: "item",
 			id: "session-fork",
 			icon: <GitFork aria-hidden="true" />,
-			label: t("sessionFork.forkSession"),
+			label: t(workerLabels ? "sessionFork.fork" : "sessionFork.forkSession"),
 			disabled: Boolean(refused),
-			description: refused?.refusal?.message,
+			title: refused?.refusal?.message,
 			onSelect: () => forkSession(session),
+			accelerator: "f",
+		});
+	}
+	const destinations: MenuEntry[] = [];
+	const running = movePhase === "waiting" || movePhase === "moving";
+	if (cloudEnabled && canMoveToCloud(session)) {
+		destinations.push({
+			kind: "item", id: "session-move-to-cloud", icon: <Cloud aria-hidden="true" />,
+			label: developerMode ? t("remote.aoCloud") : t("move.menuItem"), disabled: running, onSelect: () => openMoveSession(session),
+		});
+	}
+	if (canMoveHere) {
+		destinations.push({
+			kind: "item", id: "session-move-here", icon: <Laptop aria-hidden="true" />,
+			label: developerMode ? t("remote.thisComputer") : t("moveHere.menuItem"), onSelect: () => openMoveSession(session),
+		});
+	}
+	if (move && moveTargets.length) {
+		if (destinations.length) destinations.push({ kind: "separator", id: "session-move-hosts-sep" });
+		for (const target of moveTargets) {
+			destinations.push({
+				kind: "item",
+				id: `session-move-${target.hostId}-${target.projectId}`,
+				icon: <Laptop aria-hidden="true" />,
+				label: target.label,
+				description: target.projectName,
+				disabled: running,
+				onSelect: () => move.choose(target),
+			});
+		}
+	}
+	if (!developerMode) {
+		entries.push(...destinations);
+	} else if (destinations.length) {
+		entries.push({
+			kind: "submenu",
+			id: "session-move",
+			icon: <ArrowRightLeft aria-hidden="true" />,
+			label: t("moveSession.menu"),
+			items: destinations,
 		});
 	}
 	entries.push({ kind: "separator", id: "session-links-sep" });
@@ -138,6 +204,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 				icon: <ExternalLink aria-hidden="true" />,
 				label: t("command.openPr", { number: pr.number }),
 				onSelect: () => openPullRequest(pr.url, t("command.openPr", { number: pr.number })),
+				accelerator: "o",
 			},
 			{
 				kind: "item",
@@ -149,12 +216,37 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 		);
 	}
 	if (showBranch && branch) {
-		entries.push({ kind: "item", id: "session-copy-branch", icon: <GitBranch aria-hidden="true" />, label: t("command.copyBranch"), onSelect: () => copyToClipboard(branch) });
+		entries.push({ kind: "item", id: "session-copy-branch", icon: <GitBranch aria-hidden="true" />, label: t("command.copyBranch"), onSelect: () => copyToClipboard(branch), accelerator: "b" });
+	}
+	const webLink = session?.url;
+	if (webLink) {
+		entries.push({ kind: "item", id: "session-copy-link", icon: <Link aria-hidden="true" />, label: t(workerLabels ? "link.copy" : "command.copySessionLink"), onSelect: () => copyToClipboard(webLink) });
 	}
 	if (onArchive) {
 		entries.push(
 			{ kind: "separator", id: "session-archive-sep" },
-			{ kind: "item", id: "session-archive", icon: <Archive aria-hidden="true" />, label: t("shell.archiveSession"), onSelect: onArchive },
+			{ kind: "item", id: "session-archive", icon: <Archive aria-hidden="true" />, label: t(workerLabels ? "worker.archive" : "shell.archiveSession"), onSelect: onArchive, accelerator: "a" },
+		);
+	}
+	// Like removing a project, leaving takes no menu letter.
+	const leaveOrg = session.cloud?.shared ? session.cloud.orgId : undefined;
+	if (leaveOrg && leaveSupported) {
+		entries.push(
+			{ kind: "separator", id: "session-leave-sep" },
+			{
+				kind: "item",
+				id: "session-leave",
+				icon: <LogOut aria-hidden="true" />,
+				label: t(workerLabels ? "share.leaveConfirm" : "share.leaveSession"),
+				destructive: true,
+				onSelect: () => useUiStore.getState().openLeaveShare({
+					kind: "session",
+					orgId: leaveOrg,
+					projectId: session.workspaceId,
+					sessionId: session.id,
+					name: session.title,
+				}),
+			},
 		);
 	}
 	return entries;
@@ -166,9 +258,9 @@ export function SessionContextMenuItems({ session, ...options }: SessionMenuOpti
 }
 
 /** Open in the default editor, or any other detected target from its submenu,
- *  and copy the worktree path: the same Electron handoff as the session topbar's
- *  editor button. The editor row holds its place while the lookup runs so the
- *  menu does not jump when it resolves. No session, no lookup and no entries. */
+ *  and copy the worktree path via Electron's editor handoff. The editor row
+ *  holds its place while the lookup runs so the menu does not jump when it
+ *  resolves. No session, no lookup and no entries. */
 function useSessionWorkspaceEntries(session: WorkspaceSession | undefined): MenuEntry[] {
 	const { t } = useTranslation();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
@@ -229,7 +321,7 @@ function useSessionWorkspaceEntries(session: WorkspaceSession | undefined): Menu
 		});
 	}
 	if (state?.workspaceAvailable !== false) {
-		entries.push({ kind: "item", id: "copy-workspace-path", icon: <Copy aria-hidden="true" />, label: t("editor.copyPath"), onSelect: copyPath });
+		entries.push({ kind: "item", id: "copy-workspace-path", icon: <Copy aria-hidden="true" />, label: t("editor.copyPath"), onSelect: copyPath, accelerator: "c" });
 	}
 	return entries;
 }

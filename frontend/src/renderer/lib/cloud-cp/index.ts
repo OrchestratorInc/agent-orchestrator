@@ -5,13 +5,14 @@ export { createCloudCpClient } from "./client";
 export type {
 	CloudCpClient,
 	CloudCpClientOptions,
+	CloudCpArtifactCommentsListOptions,
 	CloudCpMutationOptions,
 	CloudCpRequestOptions,
 	CloudCpWorkspaceRequestOptions,
 	CloudCpSessionEventsOptions,
 	CloudCpNotificationEventsOptions,
 } from "./client";
-export { CloudCpAuthError, CloudCpError } from "./errors";
+export { CloudCpAuthError, CloudCpError, isCoderGatewayRefusal } from "./errors";
 export { joinWorkspaceRepositoryPath, splitWorkspaceRepositoryPath, withWorkspaceRepository, workspaceRepositoryOf } from "./workspace-repository";
 export type { CloudCpErrorOptions } from "./errors";
 export type { CloudCpSseFrame } from "./sse";

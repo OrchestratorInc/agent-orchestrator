@@ -7,8 +7,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"net/url"
 	"os"
@@ -17,6 +15,9 @@ import (
 
 	"github.com/google/uuid"
 	_ "modernc.org/sqlite" // Register the native SQLite reader.
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/fspath"
 )
 
 const (
@@ -474,8 +475,8 @@ func copyIn(ctx context.Context, layout Layout, root, source, launchCWD, expecte
 	if err := checkFingerprint(ctx, root, actual, expected); err != nil {
 		return "", err
 	}
-	if err := publishDirectory(stage, filepath.Dir(target)); err != nil {
-		return "", fmt.Errorf("publish cursor target: %w", err)
+	if err := fspath.RenameNoReplace(stage, filepath.Dir(target)); err != nil {
+		return "", errors.Errorf("publish cursor target: %w", err)
 	}
 	return target, nil
 }

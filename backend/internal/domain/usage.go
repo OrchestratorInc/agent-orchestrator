@@ -1,9 +1,10 @@
 package domain
 
 import (
-	"errors"
 	"slices"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // UsageSourceKind identifies the native artifact shape that produced usage
@@ -304,6 +305,7 @@ type LegacyUsageEvent struct {
 // made from the same fenced pricing snapshot.
 type LegacyUsageRepair struct {
 	Candidate               LegacyUsageEvent
+	RepairedModelID         string
 	ExpectedFileIdentity    string
 	ExpectedByteOffset      int64
 	ExpectedParserStateJSON string

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -458,7 +459,7 @@ func TestGetAgentHooksCtxCancelled(t *testing.T) {
 func TestResolveDevinBinaryFallback(t *testing.T) {
 	// When the binary is not on PATH or any well-known location, the resolver
 	// MUST surface ports.ErrAgentBinaryNotFound rather than a silent string
-	// fallback that lets a missing CLI launch into an empty tmux pane.
+	// fallback that lets a missing CLI launch into an empty pane.
 	bin, err := ResolveDevinBinary(context.Background())
 	if err != nil {
 		if !errors.Is(err, ports.ErrAgentBinaryNotFound) {
@@ -490,4 +491,17 @@ func readJSONMap(t *testing.T, path string) map[string]any {
 		t.Fatalf("parse %s: %v", path, err)
 	}
 	return m
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := ensureDevinWorkspaceTrusted(path, t.TempDir())
+	var syntax *json.SyntaxError
+	if !errors.As(err, &syntax) {
+		t.Fatalf("JSON cause lost: %v", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/agent/devin")
 }

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -30,11 +31,11 @@ func versionProbe(ctx context.Context, bin string) error {
 	}
 	output, err := aoprocess.CommandContext(ctx, bin, "--version").CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("read Cursor Agent version: %w", err)
+		return errors.Errorf("read Cursor Agent version: %w", err)
 	}
 	installed, ok := parseCursorVersion(string(output))
 	if !ok {
-		return fmt.Errorf("unrecognized Cursor Agent version %q (Orchestrator requires %s or newer)",
+		return errors.Errorf("unrecognized Cursor Agent version %q (Orchestrator requires %s or newer)",
 			strings.TrimSpace(string(output)), minimumCursorVersion)
 	}
 	return requireMinimumCursorVersion(installed)
@@ -45,7 +46,7 @@ func requireMinimumCursorVersion(installed cursorVersion) error {
 	if !installed.less(minimum) {
 		return nil
 	}
-	return fmt.Errorf("cursor-agent %s is older than Orchestrator's tested minimum %s",
+	return errors.Errorf("cursor-agent %s is older than Orchestrator's tested minimum %s",
 		installed, minimumCursorVersion)
 }
 

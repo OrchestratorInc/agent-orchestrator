@@ -3,13 +3,13 @@ package session
 import (
 	"cmp"
 	"context"
-	"errors"
-	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
@@ -27,9 +27,12 @@ type ArtifactRegistration struct {
 
 // RegisterArtifacts registers the files or bundle directories at references as
 // the session's deliverables. Each is an absolute path in the session's
-// artifact directory or a path relative to it. Nothing is registered unless
-// every reference is valid. Registering a path again changes nothing.
-func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, references []string) (ArtifactRegistration, error) {
+// artifact directory or a path relative to it. workingDir, when set, is the
+// folder the agent's shell ran ao artifact add in: a relative reference is
+// read from there when that folder is inside the artifact directory (see
+// sessionartifacts.FromWorkingDir). Nothing is registered unless every
+// reference is valid. Registering a path again changes nothing.
+func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, workingDir string, references []string) (ArtifactRegistration, error) {
 	rec, err := s.GetRecord(ctx, id)
 	if err != nil {
 		return ArtifactRegistration{}, err
@@ -37,14 +40,18 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, re
 	dir := cmp.Or(rec.Metadata.ArtifactDir, sessionartifacts.Dir(s.dataDir, id))
 	source := domain.ArtifactSource(rec.Kind, rec.RequestedOutput)
 	paths := make([]string, 0, len(references))
+	bundles := map[string]bool{}
 	registrations := make([]domain.SessionArtifactRegistration, 0, len(references))
 	for _, reference := range references {
-		registration, err := sessionartifacts.Registrable(dir, reference)
+		registration, err := sessionartifacts.Registrable(dir, sessionartifacts.FromWorkingDir(dir, workingDir, reference))
 		if err != nil {
 			s.emitArtifactRegisterFailed(source, artifactRegisterFailure(err))
-			return ArtifactRegistration{}, registrationError(reference, err)
+			return ArtifactRegistration{}, registrationError(dir, reference, err)
 		}
 		paths = append(paths, registration.Path)
+		if registration.Bundle {
+			bundles[registration.Path] = true
+		}
 		registrations = append(registrations, registration)
 	}
 	known, knownOK := s.registeredArtifactPaths(ctx, id)
@@ -61,10 +68,10 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, re
 	files, err := sessionartifacts.ListRegistered(ctx, dir, registered)
 	// Sent before a failed listing returns: the registration itself went through.
 	if knownOK {
-		s.emitArtifactsRegistered(source, paths, known, files)
+		s.emitArtifactsRegistered(source, paths, bundles, known, files)
 	}
 	if err != nil {
-		return ArtifactRegistration{}, fmt.Errorf("list artifacts of %s: %w", id, err)
+		return ArtifactRegistration{}, errors.Errorf("list artifacts of %s: %w", id, err)
 	}
 	result := ArtifactRegistration{Registered: paths, OtherRootFiles: []string{}}
 	for _, file := range files {
@@ -101,10 +108,12 @@ func (s *Service) registeredArtifactPaths(ctx context.Context, id domain.Session
 
 // emitArtifactsRegistered sends one ao.artifacts.registered per content
 // category and size band among the newly registered paths, with how many
-// there were and where they came from. A path's size is read from files, the
-// listing this registration already made; the band is left out when the
-// listing does not have it. Never a path, name or session.
-func (s *Service) emitArtifactsRegistered(source string, paths []string, known map[string]bool, files []domain.SessionArtifactFile) {
+// there were and where they came from. bundles holds the paths registration
+// found to be bundle directories, so an empty one, or one the listing missed,
+// still counts as a bundle. A path's size is read from files, the listing this
+// registration already made; the band is left out when the listing does not
+// have it. Never a path, name or session.
+func (s *Service) emitArtifactsRegistered(source string, paths []string, bundles, known map[string]bool, files []domain.SessionArtifactFile) {
 	type group struct{ category, size string }
 	counts := map[group]int{}
 	for _, path := range paths {
@@ -114,6 +123,9 @@ func (s *Service) emitArtifactsRegistered(source string, paths []string, known m
 		known[path] = true
 		size, listed := registeredSize(path, files)
 		g := group{category: domain.ArtifactContentCategory(path)}
+		if bundles[path] {
+			g.category = domain.ArtifactBundleCategory
+		}
 		if listed {
 			g.size = domain.ArtifactSizeBucket(size)
 		}
@@ -139,9 +151,7 @@ func (s *Service) emitArtifactsRegistered(source string, paths []string, known m
 
 // registeredSize is the size of the file at path, or of every file in the
 // bundle directory at path, as files lists them, and whether any was listed.
-func registeredSize(path string, files []domain.SessionArtifactFile) (int64, bool) {
-	var size int64
-	listed := false
+func registeredSize(path string, files []domain.SessionArtifactFile) (size int64, listed bool) {
 	for _, file := range files {
 		if file.Path == path || strings.HasPrefix(file.Path, path+"/") {
 			size += file.Size
@@ -185,12 +195,20 @@ func (s *Service) UnregisterArtifact(ctx context.Context, id domain.SessionID, p
 	return s.store.RemoveSessionArtifact(ctx, id, path)
 }
 
-func registrationError(reference string, err error) error {
+// registrationError tells the agent why reference was refused and names the
+// artifact directory, so its next try can put the file there or point at it.
+func registrationError(dir, reference string, err error) error {
+	where := "the session's artifact directory, " + filepath.ToSlash(dir)
 	switch {
 	case errors.Is(err, sessionartifacts.ErrOutsideDir):
-		return apierr.Invalid("ARTIFACT_PATH_OUTSIDE_DIR", reference+" is not in the session's artifact directory.", nil)
+		message := reference + " is not in " + where + ". Copy or move the file there, then run ao artifact add again."
+		if sessionartifacts.SplitAtSpace(dir, reference) {
+			message += " The path looks cut off at a space: put quotes around a path that contains spaces."
+		}
+		return apierr.Invalid("ARTIFACT_PATH_OUTSIDE_DIR", message, nil)
 	case errors.Is(err, sessionartifacts.ErrNotFound):
-		return apierr.NotFound("ARTIFACT_FILE_NOT_FOUND", reference+" does not exist in the session's artifact directory.")
+		return apierr.NotFound("ARTIFACT_FILE_NOT_FOUND", reference+" does not exist in "+where+
+			". A relative path is read from that directory, or from the current folder when that folder is inside it.")
 	case errors.Is(err, sessionartifacts.ErrNotRegistrable):
 		return apierr.Invalid("ARTIFACT_NOT_REGISTRABLE", reference+" is not a file or a bundle directory.", nil)
 	}

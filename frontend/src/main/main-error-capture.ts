@@ -29,13 +29,15 @@ export type MainErrorCapture = {
 	reason: MainErrorReason;
 	// The transport extracts the error type and a scrubbed message.
 	error?: unknown;
-	// A short fixed detail such as "signal:SIGKILL" or "code:1".
+	// A short fixed detail such as "signal:SIGKILL" or "code:1". Exit codes allow
+	// ten digits for Windows NTSTATUS codes such as 3221225477 (0xC0000005).
 	detail?: string;
+	callSite?: string;
 };
 
 const CATEGORIES = new Set<string>(MAIN_ERROR_CATEGORIES);
 const REASONS = new Set<string>(MAIN_ERROR_REASONS);
-const SAFE_DETAIL = /^(?:signal:SIG[A-Z0-9]{1,10}|code:-?\d{1,5}(?::[a-z_]{1,32})?|channel:[a-z][A-Za-z0-9:_-]{0,63}|kind:[a-z-]{1,24})$/;
+const SAFE_DETAIL = /^(?:signal:SIG[A-Z0-9]{1,10}|code:-?\d{1,10}(?::[a-z_]{1,32})?|channel:[a-z][A-Za-z0-9:_-]{0,63}|kind:[a-z-]{1,24})$/;
 const PENDING_LIMIT = 20;
 
 type Sink = (capture: MainErrorCapture) => void;
@@ -64,6 +66,7 @@ export function sanitizeMainErrorCapture(capture: MainErrorCapture): MainErrorCa
 		reason: capture.reason,
 		...(capture.error === undefined ? {} : { error: capture.error }),
 		...(isSafeMainErrorDetail(capture.detail) ? { detail: capture.detail } : {}),
+		...(typeof capture.callSite === "string" ? { callSite: capture.callSite } : {}),
 	};
 }
 
@@ -81,7 +84,9 @@ export function setMainErrorSink(next: Sink | null): void {
 }
 
 export function captureMainError(capture: MainErrorCapture): void {
-	const safe = sanitizeMainErrorCapture(capture);
+	const site: { stack?: string } = {};
+	if (!(capture.error instanceof Error && capture.error.stack)) Error.captureStackTrace(site);
+	const safe = sanitizeMainErrorCapture(site.stack ? { ...capture, callSite: site.stack } : capture);
 	if (!safe) return;
 	if (safe.error instanceof ExpectedIpcError) return;
 	if (safe.error && typeof safe.error === "object") {

@@ -12,6 +12,7 @@ import {
 	uptimeBucket,
 } from "./performance-telemetry-properties";
 import { sessionIsActive, type WorkspaceSummary } from "../types/workspace";
+import { isUiSurface, surfaceOf, type UiSurface } from "./ui-surfaces";
 
 /**
  * ao.usage.ui_performance: one numeric summary per 45 to 60 minutes of use,
@@ -19,8 +20,9 @@ import { sessionIsActive, type WorkspaceSummary } from "../types/workspace";
  * open time, and memory and CPU. Measurements count only while the window is
  * visible. See docs/telemetry.md, "UI responsiveness".
  *
- * The window schedule copies session-management-telemetry.ts. The slowest
- * interaction's surface is added once the shared UI surface list lands.
+ * The window schedule copies session-management-telemetry.ts. Each slow
+ * interaction is attributed to its UI surface, its input kind and where its
+ * time went, because the packaged app's long frames list no scripts.
  */
 
 const EVENT = "ao.usage.ui_performance";
@@ -62,6 +64,13 @@ type Summary = {
 	interactions: number;
 	slowInteractions: number;
 	verySlowInteractions: number;
+	/** Slow interactions by UI surface, input kind, and where their time went. */
+	slowBySurface: Partial<Record<UiSurface, number>>;
+	slowKeyboard: number;
+	slowPointer: number;
+	slowDelayMs: number;
+	slowProcessingMs: number;
+	slowPresentationMs: number;
 	/** The longest interactions in the window; id is 0 for ones from an earlier page. */
 	longest: Array<{ id: number; ms: number }>;
 	longFrames: number;
@@ -71,6 +80,12 @@ type Summary = {
 	longFrameMaxMs: number;
 	/** Long frames the browser listed no script for. */
 	longFrameNoScript: number;
+	/**
+	 * Long frames no one could notice, left out of the counts above: nothing
+	 * was drawn and no input waited on them, or the user was not active.
+	 */
+	longFrameUnnoticed: number;
+	longFrameUnnoticedMs: number;
 	causes: Partial<Record<Cause, number>>;
 	/** Listed script time by entry point name, such as Window.requestAnimationFrame. */
 	invokers: Record<string, number>;
@@ -82,10 +97,11 @@ type Summary = {
 
 type PersistedState = {
 	/**
-	 * 3 since frames split into phases ("other" became "unlisted") and kept
-	 * entry points and bundles; an earlier window is dropped.
+	 * 4 since only long frames someone could notice are counted; 3 since frames
+	 * split into phases ("other" became "unlisted") and kept entry points and
+	 * bundles. An earlier window is dropped.
 	 */
-	version: 3;
+	version: 4;
 	windowStartedAt: number;
 	windowFlushAt: number;
 	/** When this state was last saved, so a later launch knows how long the app was closed. */
@@ -96,6 +112,15 @@ type PersistedState = {
 };
 
 export type ResourceReader = () => Promise<{ rendererPeakMb: number; appPeakMb: number; cpuAvgPct: number } | null>;
+
+/** Where a slow interaction happened and where its time went. */
+export type InteractionDetail = {
+	surface?: UiSurface;
+	kind?: "keyboard" | "pointer";
+	delayMs: number;
+	processingMs: number;
+	presentationMs: number;
+};
 
 export type OpenTiming = {
 	/** A session-to-session switch, as opposed to opening a session from another page. */
@@ -118,12 +143,20 @@ const zeroSummary = (): Summary => ({
 	interactions: 0,
 	slowInteractions: 0,
 	verySlowInteractions: 0,
+	slowBySurface: {},
+	slowKeyboard: 0,
+	slowPointer: 0,
+	slowDelayMs: 0,
+	slowProcessingMs: 0,
+	slowPresentationMs: 0,
 	longest: [],
 	longFrames: 0,
 	longFrameBlockingMs: 0,
 	longFrameMs: 0,
 	longFrameMaxMs: 0,
 	longFrameNoScript: 0,
+	longFrameUnnoticed: 0,
+	longFrameUnnoticedMs: 0,
 	causes: {},
 	invokers: {},
 	bundles: {},
@@ -132,7 +165,7 @@ const zeroSummary = (): Summary => ({
 });
 
 function freshState(now: number): PersistedState {
-	return { version: 3, windowStartedAt: now, windowFlushAt: now + FLUSH_MIN_MS + Math.random() * FLUSH_JITTER_MS, closedMs: 0, summary: zeroSummary() };
+	return { version: 4, windowStartedAt: now, windowFlushAt: now + FLUSH_MIN_MS + Math.random() * FLUSH_JITTER_MS, closedMs: 0, summary: zeroSummary() };
 }
 
 const isCount = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
@@ -148,7 +181,7 @@ function loadState(storage: Storage, now: number): PersistedState {
 		const parsed = JSON.parse(storage.getItem(STORAGE_KEY) ?? "null") as Partial<PersistedState> | null;
 		const summary = parsed?.summary as Partial<Summary> | undefined;
 		if (
-			parsed?.version === 3 && isCount(parsed.windowStartedAt) && isCount(parsed.windowFlushAt) && summary &&
+			parsed?.version === 4 && isCount(parsed.windowStartedAt) && isCount(parsed.windowFlushAt) && summary &&
 			isBuckets(summary.switchCached) && isBuckets(summary.switchUncached) &&
 			isCountList(summary.switchVisibleMs, SAMPLES_KEPT) && isCountList(summary.chatOpenMs, SAMPLES_KEPT) &&
 			Array.isArray(summary.longest) && summary.longest.length <= LONGEST_KEPT &&
@@ -157,11 +190,24 @@ function loadState(storage: Storage, now: number): PersistedState {
 			Object.entries(summary.causes).every(([cause, ms]) => (LONG_FRAME_CAUSES as readonly string[]).includes(cause) && isCount(ms)) &&
 			isNameTotals(summary.invokers, (name) => invokerName(name) === name) &&
 			isNameTotals(summary.bundles, (name) => bundleName(`app://renderer/assets/${name}-00000000.js`) === name) &&
-			(["activeMs", "switchVisibleSeen", "switchDropped", "interactions", "slowInteractions", "verySlowInteractions", "longFrames", "longFrameBlockingMs", "longFrameMs", "longFrameMaxMs", "longFrameNoScript", "chatOpenSeen"] as const)
+			(["activeMs", "switchVisibleSeen", "switchDropped", "interactions", "slowInteractions", "verySlowInteractions", "longFrames", "longFrameBlockingMs", "longFrameMs", "longFrameMaxMs", "longFrameNoScript", "longFrameUnnoticed", "longFrameUnnoticedMs", "chatOpenSeen"] as const)
 				.every((key) => isCount(summary[key]))
 		) {
 			// Interaction ids restart with each page, so kept ones cannot be matched again.
-			const restored = summary as Summary;
+			// A window saved before slow interactions were attributed starts them at zero.
+			const bySurface = summary.slowBySurface;
+			const restored: Summary = {
+				...(summary as Summary),
+				slowBySurface: typeof bySurface === "object" && bySurface !== null && !Array.isArray(bySurface) &&
+					Object.entries(bySurface).every(([surface, count]) => isUiSurface(surface) && isCount(count))
+					? bySurface
+					: {},
+				slowKeyboard: isCount(summary.slowKeyboard) ? summary.slowKeyboard : 0,
+				slowPointer: isCount(summary.slowPointer) ? summary.slowPointer : 0,
+				slowDelayMs: isCount(summary.slowDelayMs) ? summary.slowDelayMs : 0,
+				slowProcessingMs: isCount(summary.slowProcessingMs) ? summary.slowProcessingMs : 0,
+				slowPresentationMs: isCount(summary.slowPresentationMs) ? summary.slowPresentationMs : 0,
+			};
 			// The gap since the last save is time the app was closed (or reloading).
 			const closedMs = (isCount(parsed.closedMs) ? parsed.closedMs : 0) + (isCount(parsed.savedAt) ? Math.max(0, now - parsed.savedAt) : 0);
 			return {
@@ -255,13 +301,30 @@ export class PerformanceAccumulator {
 		if (count > 0) this.state.summary.interactions += count;
 	}
 
-	recordInteraction(id: number, ms: number): void {
+	/**
+	 * Counts an interaction's longest event. The first time one passes the slow
+	 * limit, the event that took it there names its surface, input kind and
+	 * phases: input delay (waiting for the main thread before any handler ran),
+	 * processing (the handlers) and presentation (from the handlers to the next
+	 * frame on screen).
+	 */
+	recordInteraction(id: number, ms: number, detail?: InteractionDetail): void {
 		const summary = this.state.summary;
 		const prior = this.recentInteractions.get(id) ?? 0;
 		if (ms <= prior) return;
 		this.recentInteractions.set(id, ms);
 		if (this.recentInteractions.size > 50) this.recentInteractions.delete(this.recentInteractions.keys().next().value!);
-		if (prior <= SLOW_INTERACTION_MS && ms > SLOW_INTERACTION_MS) summary.slowInteractions += 1;
+		if (prior <= SLOW_INTERACTION_MS && ms > SLOW_INTERACTION_MS) {
+			summary.slowInteractions += 1;
+			if (detail) {
+				if (detail.surface) summary.slowBySurface[detail.surface] = (summary.slowBySurface[detail.surface] ?? 0) + 1;
+				if (detail.kind === "keyboard") summary.slowKeyboard += 1;
+				else if (detail.kind === "pointer") summary.slowPointer += 1;
+				summary.slowDelayMs += Math.max(0, detail.delayMs);
+				summary.slowProcessingMs += Math.max(0, detail.processingMs);
+				summary.slowPresentationMs += Math.max(0, detail.presentationMs);
+			}
+		}
 		if (prior <= VERY_SLOW_INTERACTION_MS && ms > VERY_SLOW_INTERACTION_MS) summary.verySlowInteractions += 1;
 		const existing = summary.longest.find((entry) => entry.id === id && id > 0);
 		if (existing) {
@@ -283,8 +346,14 @@ export class PerformanceAccumulator {
 	 * way and the rest under "frame-callbacks". Style, layout and paint:
 	 * "rendering", less listed scripts that ran inside it (such as
 	 * ResizeObserver callbacks). The browser lists only scripts over 5 ms.
+	 *
+	 * Only a frame someone could notice is counted: one an input arrived
+	 * during, or one that drew while the user was active (startedAt, in epoch
+	 * ms, at most IDLE_MS after their last input). A frame that drew nothing
+	 * held up nothing on screen, and one while the user was away froze nothing
+	 * they saw; those go to long_frame_unnoticed_*.
 	 */
-	recordLongFrame(frame: LongFrame): void {
+	recordLongFrame(frame: LongFrame, startedAt: number = this.now()): void {
 		const summary = this.state.summary;
 		const add = (cause: Cause, ms: number) => {
 			if (ms > 0) summary.causes[cause] = (summary.causes[cause] ?? 0) + ms;
@@ -298,6 +367,13 @@ export class PerformanceAccumulator {
 		const end = frame.startTime + duration;
 		const renderStart = frame.renderStart ?? 0;
 		const rendered = renderStart > 0;
+		const inputWaited = (frame.firstUIEventTimestamp ?? 0) > 0;
+		const userActive = this.activeSince !== null && startedAt <= this.lastActivityAt + IDLE_MS;
+		if (!inputWaited && !(rendered && userActive)) {
+			summary.longFrameUnnoticed += 1;
+			summary.longFrameUnnoticedMs += duration;
+			return;
+		}
 		const tasksEnd = rendered ? Math.min(end, renderStart) : end;
 		const styleStart = rendered && (frame.styleAndLayoutStart ?? 0) > 0 ? Math.min(end, frame.styleAndLayoutStart!) : end;
 		const scripts = frame.scripts ?? [];
@@ -373,12 +449,13 @@ export class PerformanceAccumulator {
 		// The web-vitals INP method: skip one of the longest per 50 interactions.
 		const p98 = longest.length ? longest[Math.min(longest.length - 1, Math.floor(summary.interactions / 50))]!.ms : 0;
 		const topCause = topName(summary.causes);
+		const topSlowSurface = topName(summary.slowBySurface);
 		const topInvoker = topName(summary.invokers);
 		const topBundle = topName(summary.bundles);
 		const resources = await this.readResources().catch(() => null);
 		const openSessions = this.countOpenSessions();
 		const properties: Record<string, unknown> = {
-			measurement_schema_version: 3,
+			measurement_schema_version: 4,
 			flush_reason: reason,
 			// Never shorter than the active time, even after the clock was set back.
 			window_seconds: Math.round(Math.max(summary.activeMs, now - windowStartedAt - closedMs) / 1000),
@@ -388,12 +465,21 @@ export class PerformanceAccumulator {
 			interaction_count: summary.interactions,
 			slow_interaction_count: summary.slowInteractions,
 			very_slow_interaction_count: summary.verySlowInteractions,
+			slow_interaction_keyboard_count: summary.slowKeyboard,
+			slow_interaction_pointer_count: summary.slowPointer,
+			slow_interaction_delay_ms: Math.round(summary.slowDelayMs),
+			slow_interaction_processing_ms: Math.round(summary.slowProcessingMs),
+			slow_interaction_presentation_ms: Math.round(summary.slowPresentationMs),
+			// Left out, not undefined, when no slow interaction had a surface.
+			...(topSlowSurface ? { slow_interaction_top_surface: topSlowSurface } : {}),
 			interaction_p98_ms: Math.round(p98),
 			long_frame_count: summary.longFrames,
 			long_frame_blocking_ms: Math.round(summary.longFrameBlockingMs),
 			long_frame_ms: Math.round(summary.longFrameMs),
 			long_frame_max_ms: Math.round(summary.longFrameMaxMs),
 			long_frame_no_script_count: summary.longFrameNoScript,
+			long_frame_unnoticed_count: summary.longFrameUnnoticed,
+			long_frame_unnoticed_ms: Math.round(summary.longFrameUnnoticedMs),
 			long_frame_top_cause: topCause,
 			// Left out, not undefined, when no long frame named one.
 			...(topInvoker ? { long_frame_top_invoker: topInvoker } : {}),
@@ -433,7 +519,37 @@ export class PerformanceAccumulator {
 
 // --- Runtime: observers, input tracking and session open timing ---
 
-type EventTimingEntry = PerformanceEntry & { interactionId?: number };
+type EventTimingEntry = PerformanceEntry & {
+	interactionId?: number;
+	processingStart?: number;
+	processingEnd?: number;
+	target?: EventTarget | null;
+};
+
+/** The input kind behind an Event Timing entry's event type. */
+function interactionKind(name: string): InteractionDetail["kind"] {
+	// Chromium gives an `input` event an interaction id only during IME composition.
+	if (name.startsWith("key") || name === "input") return "keyboard";
+	if (name.startsWith("pointer") || name.startsWith("mouse") || name.startsWith("touch") || name === "click" || name === "contextmenu") return "pointer";
+	return undefined;
+}
+
+/**
+ * The detail of a slow interaction's event. The browser drops the target once
+ * the element leaves the page (a clicked row that re-rendered), so the surface
+ * falls back to the one the input landed on, matched by its timestamp.
+ */
+export function interactionDetail(entry: EventTimingEntry, inputSurface: (timeStamp: number) => UiSurface | undefined): InteractionDetail {
+	const processingStart = entry.processingStart ?? entry.startTime;
+	const processingEnd = Math.max(processingStart, entry.processingEnd ?? processingStart);
+	return {
+		surface: surfaceOf(entry.target ?? null) ?? inputSurface(entry.startTime),
+		kind: interactionKind(entry.name),
+		delayMs: Math.max(0, processingStart - entry.startTime),
+		processingMs: processingEnd - processingStart,
+		presentationMs: Math.max(0, entry.startTime + entry.duration - processingEnd),
+	};
+}
 /** The fields of a Long Animation Frame entry and its scripts that the summary reads. */
 export type LongFrame = {
 	startTime: number;
@@ -443,6 +559,8 @@ export type LongFrame = {
 	renderStart?: number;
 	/** When style and layout began; 0 for a frame that did not reach them. */
 	styleAndLayoutStart?: number;
+	/** When the first input queued during the frame arrived; 0 when none did. */
+	firstUIEventTimestamp?: number;
 	scripts?: ReadonlyArray<{
 		invokerType?: string;
 		/** The entry point, such as "BUTTON#send.onclick"; reduced to "BUTTON.onclick" before it is kept. */
@@ -651,8 +769,14 @@ function startRuntime(): void {
 		countedInteractions = count;
 	};
 
+	// The surface each recent input landed on, by its timestamp, for slow
+	// interactions whose target has left the page. A DOM walk, never a layout read.
+	const inputSurfaces = new Map<number, UiSurface | undefined>();
+	const inputSurface = (timeStamp: number) => inputSurfaces.get(timeStamp);
 	const onInput = (event: Event) => {
 		lastInputAt = event.timeStamp;
+		inputSurfaces.set(event.timeStamp, surfaceOf(event.target));
+		if (inputSurfaces.size > 32) inputSurfaces.delete(inputSurfaces.keys().next().value!);
 		if (visible()) accumulator.activity();
 	};
 	const onVisibility = () => {
@@ -678,14 +802,16 @@ function startRuntime(): void {
 	const eventObserver = observe("event", (entries) => {
 		if (!visible()) return;
 		for (const entry of entries as EventTimingEntry[]) {
-			if (entry.interactionId) accumulator.recordInteraction(entry.interactionId, entry.duration);
+			if (!entry.interactionId) continue;
+			// Only a slow event needs its detail; the rest skip the DOM walk.
+			accumulator.recordInteraction(entry.interactionId, entry.duration, entry.duration > SLOW_INTERACTION_MS ? interactionDetail(entry, inputSurface) : undefined);
 		}
 	}, { durationThreshold: 40 });
 	// A restart after an opt-out skips the buffered frames: ones from before or
 	// during the opt-out belong to no window.
 	const frameObserver = observe("long-animation-frame", (entries) => {
 		if (!visible()) return;
-		for (const entry of entries as unknown as LongFrame[]) accumulator.recordLongFrame(entry);
+		for (const entry of entries as unknown as LongFrame[]) accumulator.recordLongFrame(entry, performance.timeOrigin + entry.startTime);
 	}, { buffered: !restarted });
 
 	const checkpoint = window.setInterval(() => {

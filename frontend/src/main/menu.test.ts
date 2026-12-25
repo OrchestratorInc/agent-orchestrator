@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import {
 	buildLinuxAppMenuTemplate,
@@ -120,6 +121,12 @@ describe("buildMacAppMenuTemplate", () => {
 		);
 	});
 
+	it("binds Shift+Command+V to Paste and Match Style without showing a second item", () => {
+		expect(buildMacAppMenuTemplate(() => undefined, quit).find((item) => item.role === "fileMenu")?.submenu).toContainEqual(
+			{ role: "pasteAndMatchStyle", accelerator: "Shift+Command+V", visible: false },
+		);
+	});
+
 	it("routes Command+Q through a plain Quit item that reports whether the shortcut fired it", () => {
 		const onQuit = vi.fn();
 		const appMenu = buildMacAppMenuTemplate(() => undefined, { appName: "Agent Orchestrator", onQuit }).find(
@@ -201,7 +208,8 @@ describe("macOS top bar commands", () => {
 
 	it("keeps Windows and Linux menus free of the commands", () => {
 		for (const template of [buildWindowsAppMenuTemplate(), buildLinuxAppMenuTemplate()]) {
-			expect(template.some((item) => item.label === "Go" || item.label === "File")).toBe(false);
+			const items = template.flatMap((item) => (Array.isArray(item.submenu) ? item.submenu : []));
+			expect(items.some((item) => item.id !== undefined)).toBe(false);
 		}
 	});
 
