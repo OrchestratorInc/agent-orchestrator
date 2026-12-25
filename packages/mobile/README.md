@@ -378,10 +378,12 @@ crash.
 
 **The resume path.** Native checks only on a cold start, and Android keeps the process
 alive between uses far longer than iOS, so every return to the app also checks once the
-last check (native or ours) is 10 minutes old, however short the absence. An update the
-user put off with Not now is offered again at most once a day. `onForeground` and the
-`AppState` wiring in `UpdatesManager` are unit tested; the resume check was verified on
-the Android emulator against a local update server.
+last check (native or ours) is 10 minutes old, however short the absence. After Not now
+the update applies quietly like any other, with no second offer. The rules in
+`lib/updates.ts` and the `AppState` wiring in `UpdatesManager` are unit tested; the resume
+check, the important screen and the quiet restart were verified on the iOS simulator and
+the Android emulator against a local update server. Returning by tapping a notification is
+unit tested only.
 
 ## Store updates
 
