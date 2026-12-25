@@ -616,7 +616,7 @@ func TestKanbanFactsCarryHumanPromptAndSettleTimes(t *testing.T) {
 		{name: "only a session message is not a human prompt", md: domain.SessionMetadata{LatestInteractionAt: message}, want: time.Time{}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := toContractKanbanSessionFacts(domain.SessionRecord{Metadata: tt.md}, false, true).HumanPromptAt
+			got := toContractKanbanSessionFacts(domain.SessionRecord{Metadata: tt.md}, false, false, true).HumanPromptAt
 			if !got.Equal(tt.want) {
 				t.Fatalf("HumanPromptAt = %v, want %v", got, tt.want)
 			}
@@ -661,7 +661,7 @@ func TestSessionKanbanNeedsEveryConfiguredReviewersApproval(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			rec := domain.SessionRecord{Kind: domain.KindWorker, AutoReviewEnabled: tt.autoReview, Activity: domain.Activity{State: domain.ActivityIdle}}
-			got := deriveKanbanPresentation(rec, prs, tt.runs, reviewers, false, time.Now(), true)
+			got := deriveKanbanPresentation(rec, prs, tt.runs, reviewers, false, false, time.Now(), true)
 			if got.Column != tt.want {
 				t.Fatalf("column = %q (%s), want %q", got.Column, got.DisplayStatus, tt.want)
 			}

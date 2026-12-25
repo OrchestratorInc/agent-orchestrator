@@ -8,7 +8,7 @@ const url = "https://github.com/org/repo/pull/7";
 describe("openPR", () => {
 	beforeEach(() => {
 		resetPRTabs();
-		useUiStore.setState({ developerMode: false, prView: false, inspectorSessions: {} });
+		useUiStore.setState({ developerMode: false, inspectorSessions: {} });
 	});
 
 	it("keeps a sidebar PR opened before the session is first entered in front", () => {
@@ -58,7 +58,7 @@ describe("openPR", () => {
 describe("moving a PR's tab between the center pane and the sidebar", () => {
 	beforeEach(() => {
 		resetPRTabs();
-		useUiStore.setState({ developerMode: true, prView: false, inspectorSessions: {} });
+		useUiStore.setState({ developerMode: true, inspectorSessions: {} });
 	});
 
 	it("takes a center tab to the sidebar in front of the tab it was dropped before, and opens the sidebar", () => {

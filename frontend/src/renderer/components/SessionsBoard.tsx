@@ -120,7 +120,8 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	const boardLabel = t("shell.board");
 	const liveSessions = workspaces.flatMap((workspace) => workerSessions(workspace.sessions)).filter((session) => !session.needsResume || isArchivedSession(session));
 	const demoWorkspaceId = projectId ?? workspaces[0]?.id;
-	const sessions = !hostId && usesPreviewWorkspaceData && demoWorkspaceId && liveSessions.length === 0
+	const isDaemonSnapshot = typeof window !== "undefined" && Boolean((window as { __aoDaemonSnapshot?: boolean }).__aoDaemonSnapshot);
+	const sessions = !hostId && usesPreviewWorkspaceData && !isDaemonSnapshot && demoWorkspaceId && liveSessions.length === 0
 		? demoBoardSessions(demoWorkspaceId)
 		: liveSessions;
 	const orchestrator = projectId ? newestActiveOrchestrator(workspaces[0]?.sessions ?? []) : undefined;
@@ -348,7 +349,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	) : hostOffline ? (
 		<>
 			{search}
-			<HostOfflineStatus host={savedHost} label={hostLabel ?? ""} updatedAt={workspace ? remoteProjectQuery.dataUpdatedAt : undefined} />
+			<HostOfflineStatus host={savedHost} hostId={hostId} label={savedHost?.label ?? ""} updatedAt={workspace ? remoteProjectQuery.dataUpdatedAt : undefined} />
 		</>
 	) : (
 		<>

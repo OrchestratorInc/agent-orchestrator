@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"maps"
 	"math"
 	"net/url"
@@ -79,8 +80,16 @@ func (c *conversation) RequestPermission(
 		// to workers is refused with the reason, and the rest runs.
 		if reason := c.blockedForOrchestrator(params.ToolCall, localshell.Policy{WorkDir: workDir, Artifacts: writableDir}); reason != "" {
 			if c.log != nil {
-				c.log.Info("orchestrator tool call blocked", "tool", pointerValue(params.ToolCall.Kind), "reason", reason)
+				// Only the call's shape is logged: its input and a free-text title can carry credentials.
+				title := pointerValue(params.ToolCall.Title)
+				titleAttr := slog.Int("titleLength", len(title))
+				if toolTitle.MatchString(title) {
+					titleAttr = slog.String("title", title)
+				}
+				c.log.Info("orchestrator tool call blocked", "tool", pointerValue(params.ToolCall.Kind), "reason", reason,
+					titleAttr, "inputKeys", inputKeys(params.ToolCall.RawInput))
 			}
+			c.noteBlocked(params.ToolCall.ToolCallId, reason)
 			return refuseWithReason(params, reason), nil
 		}
 		kind := pointerValue(params.ToolCall.Kind)
@@ -151,7 +160,13 @@ func executeCommand(raw any) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	switch command := input["command"].(type) {
+	var value any
+	for _, key := range []string{"command", "cmd", "CommandLine"} {
+		if value = input[key]; value != nil {
+			break
+		}
+	}
+	switch command := value.(type) {
 	case string:
 		return command, strings.TrimSpace(command) != ""
 	case []any:
@@ -206,6 +221,54 @@ func mergePermissionToolCall(stored *toolState, call acpsdk.ToolCallUpdate) acps
 	return call
 }
 
+// aoMCPToolCall reports a call to one of AO's own ao MCP tools, which the ao
+// server gates itself. The agent sets the title, so it only excuses a call that
+// carries no command. Agents name them mcp(ao/<tool>), ao/<tool> or mcp__ao__<tool>;
+// agy calls them through call_mcp_tool with ServerName and ToolName.
+func aoMCPToolCall(call acpsdk.ToolCallUpdate) bool {
+	if input, ok := call.RawInput.(map[string]any); ok {
+		if server, named := input["ServerName"]; named {
+			tool, _ := input["ToolName"].(string)
+			return server == "ao" && aoMCPToolName.MatchString(tool)
+		}
+	}
+	if call.Title == nil {
+		return false
+	}
+	title := strings.TrimSpace(*call.Title)
+	if inner, ok := strings.CutPrefix(title, "mcp("); ok {
+		title, ok = strings.CutSuffix(inner, ")")
+		if !ok {
+			return false
+		}
+	}
+	tool, ok := strings.CutPrefix(title, "ao/")
+	if !ok {
+		tool, ok = strings.CutPrefix(title, "mcp__ao__")
+	}
+	return ok && aoMCPToolName.MatchString(tool)
+}
+
+var aoMCPToolName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+var toolTitle = regexp.MustCompile(`^(mcp\()?[A-Za-z0-9_-]{1,64}(/|__)[A-Za-z0-9_-]{1,64}\)?$`)
+
+func inputKeys(raw any) []string {
+	input, ok := raw.(map[string]any)
+	if !ok {
+		return nil
+	}
+	keys := make([]string, 0, len(input))
+	for key := range input {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	if len(keys) > 20 {
+		keys = keys[:20]
+	}
+	return keys
+}
+
 // denyReasonMeta carries why AO refused a call. The Claude adapter gives it to
 // the agent (patchClaudeDenyReason); others say the user refused.
 const denyReasonMeta = "orchestrator.inc/denyReason"
@@ -220,6 +283,22 @@ func refuseWithReason(params acpsdk.RequestPermissionRequest, reason string) acp
 		}
 	}
 	return acpsdk.RequestPermissionResponse{Meta: meta, Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}
+}
+
+// noteBlocked tells the user in the chat, since agents such as agy report AO's
+// refusal to the model as the user's own denial.
+func (c *conversation) noteBlocked(callID acpsdk.ToolCallId, reason string) {
+	c.mu.Lock()
+	turnID := c.activeTurn
+	c.mu.Unlock()
+	summary := "Blocked by Orchestrator, not by you: " + reason + "."
+	detail, _ := json.Marshal(map[string]string{"text": summary})
+	c.emit(ports.ChatEvent{
+		Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turnID,
+		ProviderItemID: c.providerItemID("blocked:" + string(callID)),
+		ActivityKind:   domain.ActivityKindSystem, ActivityStatus: domain.ActivityStatusCompleted,
+		Summary: summary, Detail: detail,
+	})
 }
 
 func acceptsEdits(mode ports.PermissionMode) bool {
@@ -241,6 +320,7 @@ func editTargetPaths(call acpsdk.ToolCallUpdate) []string {
 			"old_path", "oldPath", "new_path", "newPath",
 			"source_path", "sourcePath", "destination_path", "destinationPath",
 			"target_path", "targetPath", "source", "destination",
+			"TargetFile", "AbsolutePath", "FilePath", "Path", "SourcePath", "DestinationPath", "TargetPath",
 		}
 		switch pointerValue(call.Kind) {
 		case acpsdk.ToolKindMove:
@@ -281,7 +361,7 @@ func (c *conversation) blockedForOrchestrator(call acpsdk.ToolCallUpdate, policy
 		if ok {
 			return policy.Command(command, "")
 		}
-		if kind == acpsdk.ToolKindExecute {
+		if kind == acpsdk.ToolKindExecute && !aoMCPToolCall(call) {
 			return "the command could not be read"
 		}
 	}
@@ -821,6 +901,9 @@ func (c *conversation) discardPermission(requestID string) {
 }
 
 func (c *conversation) SessionUpdate(_ context.Context, params acpsdk.SessionNotification) error {
+	if c.observeProbeConfigUpdate(params) {
+		return nil
+	}
 	// A subagent's own session is filed under its launch, never as the parent's.
 	if c.routeChildUpdate(params) {
 		return nil

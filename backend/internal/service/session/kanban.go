@@ -14,11 +14,12 @@ func deriveKanbanPresentation(
 	runs []domain.CurrentHeadReviewRun,
 	reviewers []domain.ReviewerHarness,
 	interrupted bool,
+	onlySubagentsActive bool,
 	now time.Time,
 	signalCapable bool,
 ) contract.KanbanPresentation {
 	return contract.DeriveKanbanPresentation(
-		toContractKanbanSessionFacts(rec, interrupted, signalCapable),
+		toContractKanbanSessionFacts(rec, interrupted, onlySubagentsActive, signalCapable),
 		toContractKanbanPRFacts(prs, runs, reviewers),
 		now,
 		noSignalGrace,
@@ -29,14 +30,15 @@ func deriveKanbanPresentation(
 // lifecycle.Manager.ReconcileSessionOutputType maintains, as the source of
 // truth for artifact-output placement rather than re-scanning the artifact
 // directory on every Kanban derivation.
-func toContractKanbanSessionFacts(rec domain.SessionRecord, interrupted, signalCapable bool) contract.KanbanSessionFacts {
+func toContractKanbanSessionFacts(rec domain.SessionRecord, interrupted, onlySubagentsActive, signalCapable bool) contract.KanbanSessionFacts {
 	return contract.KanbanSessionFacts{
-		SessionFacts:      toContractSessionFacts(rec, signalCapable),
-		Interrupted:       interrupted,
-		HasArtifactOutput: rec.OutputType.HasArtifact(),
-		AutoReview:        rec.AutoReviewEnabled,
-		AutoInjectReview:  rec.AutoInjectReview,
-		AutoInjectCI:      rec.AutoInjectCI,
+		SessionFacts:        toContractSessionFacts(rec, signalCapable),
+		Interrupted:         interrupted,
+		OnlySubagentsActive: onlySubagentsActive,
+		HasArtifactOutput:   rec.OutputType.HasArtifact(),
+		AutoReview:          rec.AutoReviewEnabled,
+		AutoInjectReview:    rec.AutoInjectReview,
+		AutoInjectCI:        rec.AutoInjectCI,
 		// Only a person's prompt resumes a done session. LatestInteractionAt
 		// also counts messages from other sessions, such as an orchestrator's
 		// note after the merge, which must leave the session done.
