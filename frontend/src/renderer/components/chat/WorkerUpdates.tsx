@@ -1186,7 +1186,7 @@ export function SpawnedAgentsBubble({ spawns }: { spawns: readonly SpawnedWorker
 // Shaped like a reply bubble: its fill, padding and text, so a worker reads as part of what the bot said.
 const AGENT_CARD_CLASS = "chat-agent-card flex w-fit max-w-[min(78%,400px)] min-w-0 items-center gap-2.5 px-3 py-2.5 text-sm leading-body-md text-foreground no-underline";
 
-type CardGlyph = "working" | "fixing" | "input" | "attention" | "review" | "ready" | "merged" | "pr" | "idle";
+type CardGlyph = "working" | "fixing" | "quiet" | "input" | "attention" | "review" | "ready" | "merged" | "pr" | "idle";
 type CardState = { glyph: CardGlyph; label: string };
 
 function attentionLabelKey(displayStatus: string | undefined) {
@@ -1206,6 +1206,8 @@ function workerCardState(session: WorkspaceSession | undefined, report: WorkerUp
 			? { glyph: "merged", label: t("shell.activityMerged") }
 			: { glyph: "idle", label: t("inspector.workersState.ended") };
 	}
+	const quiet = formatQuietActivityLabel(session.activity, t);
+	if (quiet) return { glyph: "quiet", label: quiet };
 	if (session.activity?.state === "active" || session.status === "working") {
 		return session.displayStatus === "Fixing CI failures"
 			? { glyph: "fixing", label: t("shell.activityFixingCi") }
