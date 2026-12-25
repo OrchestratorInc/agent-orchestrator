@@ -508,9 +508,9 @@ const DISCONNECT_REQUEST_TIMEOUT_MS = 2000;
 // The daemon gives attachment uploads 10 minutes; allow time for its response.
 export const ATTACHMENT_REQUEST_TIMEOUT_MS = 11 * 60_000;
 // Opening a device can boot it after shutting idle ones down to make room:
-// outlast the daemon's 4 min cap on a boot, so a slow cold boot is not read
-// as a failure.
-export const DEVICE_OPEN_TIMEOUT_MS = 5 * 60_000;
+// outlast the daemon's caps, up to 4 min to make a new one and 4 min to boot
+// it, so a slow one is not read as a failure.
+export const DEVICE_OPEN_TIMEOUT_MS = 10 * 60_000;
 export const SESSION_SWITCH_TIMEOUT_MS = 45_000;
 // A spawn, an orchestrator start, a restore and a resume run the project's
 // Setup inside the request, and the daemon bounds them by Setup's own step
@@ -991,8 +991,9 @@ export type DeviceStatus = {
 	enabled: boolean;
 	state: "off" | "installing" | "ready" | "error";
 	error?: string;
-	platforms: { platform: "ios" | "android"; available: boolean; reason?: string; phones?: boolean }[];
-	devices: DeviceSummary[];
+	platforms: { platform: "ios" | "android"; available: boolean; reason?: string; phones?: boolean; canCreate?: boolean }[];
+	/** `madeFor` is the session a device was made for. */
+	devices: (DeviceSummary & { madeFor?: string })[];
 	leases: { sessionId: string; device: { id: string } }[];
 };
 
@@ -1027,8 +1028,8 @@ export async function getSessionDevices(cfg: ServerConfig, id: string, init?: Pi
 	return { lease, leases };
 }
 
-/** Leases (and boots, when it is off) a device for the session. */
-export async function openSessionDevice(cfg: ServerConfig, id: string, device: { deviceId: string; platform: "ios" | "android" }): Promise<SessionDeviceLease | null> {
+/** Leases (and boots, when it is off) a device for the session: a listed one, or one made for it (see `creatableDevices`). */
+export async function openSessionDevice(cfg: ServerConfig, id: string, device: { deviceId: string; platform: "ios" | "android" } | { own: true; platform: "ios" | "android" }): Promise<SessionDeviceLease | null> {
 	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/open`, { method: "POST", body: JSON.stringify(device) }, DEVICE_OPEN_TIMEOUT_MS, { priority: "long" });
 	const data = await res.json();
 	return (data?.lease ?? null) as SessionDeviceLease | null;
