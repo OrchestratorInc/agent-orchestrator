@@ -848,6 +848,15 @@ export function buildPreviewInitScript({
 			}
 			localStorage.removeItem("ao.legacySidebar");
 		} catch {}
+		const loadedAt = String(Date.now());
+		const nativeFetch = window.fetch.bind(window);
+		window.fetch = (input, init) => {
+			const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			if (!href.includes("/api/v1/")) return nativeFetch(input, init);
+			const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+			headers.set("x-ao-preview-loaded-at", loadedAt);
+			return nativeFetch(input, { ...init, headers });
+		};
 	}
 
 	if (cfg.workspaces && !window.__aoFakeAgent) {
@@ -896,6 +905,11 @@ export function buildPreviewInitScript({
 })();`;
 }
 
+function previewPageLoadedAt(req) {
+	const loadedAt = Number(req.headers?.["x-ao-preview-loaded-at"]);
+	return Number.isFinite(loadedAt) && loadedAt > 0 ? new Date(loadedAt) : new Date();
+}
+
 export function createPreviewVitePlugin({
 	port,
 	theme = "dark",
@@ -918,13 +932,10 @@ export function createPreviewVitePlugin({
 		sample,
 	});
 
-	let pageLoadedAt = new Date();
-
 	return {
 		name: "ao-web-preview-bridge",
 		enforce: "pre",
 		transformIndexHtml() {
-			pageLoadedAt = new Date();
 			return [
 				{
 					tag: "script",
@@ -941,7 +952,7 @@ export function createPreviewVitePlugin({
 				const reply = answerApiFixture(req, apiFixtures, {
 					isDaemonSnapshot: Array.isArray(workspaces),
 					sample,
-					now: pageLoadedAt,
+					now: previewPageLoadedAt(req),
 				});
 				res.writeHead(reply.status, { "Content-Type": "application/json; charset=utf-8" });
 				res.end(JSON.stringify(reply.body));
