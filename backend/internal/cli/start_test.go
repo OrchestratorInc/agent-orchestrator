@@ -338,8 +338,13 @@ func TestFetchAppDarwin_KeepsOnlyABuildSignedByTheReleaseTeam(t *testing.T) {
 			appPath := filepath.Join(staging, appBundleName)
 			unverified := filepath.Join(stateDir, "staging-unverified")
 			unverifiedApp := filepath.Join(unverified, appBundleName)
+			earlier := filepath.Join(staging, "earlier-download")
+			if err := os.MkdirAll(earlier, 0o750); err != nil {
+				t.Fatal(err)
+			}
 			var codesign []string
-			c := &commandContext{deps: Deps{
+			var c *commandContext
+			c = &commandContext{deps: Deps{
 				HTTPClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("zip"))}, nil
 				})},
@@ -351,9 +356,18 @@ func TestFetchAppDarwin_KeepsOnlyABuildSignedByTheReleaseTeam(t *testing.T) {
 						}
 						return nil, os.WriteFile(unverifiedApp, nil, 0o600)
 					case "/usr/bin/codesign":
+						if codesign != nil {
+							return nil, nil
+						}
 						codesign = args
 						if _, err := os.Stat(appPath); !os.IsNotExist(err) {
 							t.Errorf("the app is in place before it is checked: %v", err)
+						}
+						if _, err := c.fetchAppDarwin(context.Background(), io.Discard); err == nil || !strings.Contains(err.Error(), "already downloading") {
+							t.Errorf("a second download during the check = %v, want it refused", err)
+						}
+						if !isUsableBundle(unverifiedApp) {
+							t.Error("a second download removed the app being checked")
 						}
 						return []byte("code failed to satisfy specified code requirement(s)"), tc.codesignErr
 					}
@@ -375,15 +389,21 @@ func TestFetchAppDarwin_KeepsOnlyABuildSignedByTheReleaseTeam(t *testing.T) {
 				if err != nil || got != appPath || !isUsableBundle(appPath) {
 					t.Fatalf("fetchAppDarwin = %q, %v; want the staged app", got, err)
 				}
+				if _, statErr := os.Stat(earlier); !os.IsNotExist(statErr) {
+					t.Fatalf("the earlier download is still in %s: %v", staging, statErr)
+				}
 				return
 			}
 			if err == nil || got != "" || !strings.Contains(err.Error(), "failed to satisfy") {
 				t.Fatalf("fetchAppDarwin = %q, %v; want the signature failure", got, err)
 			}
-			for _, dir := range []string{staging, unverified} {
-				if _, statErr := os.Stat(dir); !os.IsNotExist(statErr) {
-					t.Fatalf("the refused download is still in %s: %v", dir, statErr)
+			for _, path := range []string{appPath, unverified} {
+				if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+					t.Fatalf("the refused download is still at %s: %v", path, statErr)
 				}
+			}
+			if _, statErr := os.Stat(earlier); statErr != nil {
+				t.Fatalf("a refused download removed the earlier one: %v", statErr)
 			}
 		})
 	}

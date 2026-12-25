@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 )
 
 // releaseRepo is the GitHub "owner/repo" that `ao start` fetches the desktop app
@@ -602,6 +603,15 @@ func (c *commandContext) fetchAppDarwin(ctx context.Context, w io.Writer) (strin
 	if err != nil {
 		return "", err
 	}
+	lock, err := datadirlock.AcquireNamed(ctx, stateDir, "start-download.lock", 0)
+	switch {
+	case errors.Is(err, datadirlock.ErrLocked):
+		return "", fmt.Errorf("another `ao start` is already downloading the app; try again when it finishes")
+	case err != nil && !errors.Is(err, datadirlock.ErrUnsupported):
+		return "", err
+	}
+	defer func() { _ = lock.Release() }()
+
 	staging := filepath.Join(stateDir, "staging")
 	// An interrupted run must not leave an unchecked app where a later start finds it.
 	unverified := filepath.Join(stateDir, "staging-unverified")
