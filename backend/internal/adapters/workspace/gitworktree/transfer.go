@@ -76,6 +76,10 @@ func (w *Workspace) checkSubmodules(ctx context.Context, path string) error {
 		staged, _, _ := strings.Cut(link, " ")
 		dir := filepath.Join(path, filepath.FromSlash(name))
 		if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
+			// Without its git link, git reports nothing about the files in it.
+			if files, err := os.ReadDir(dir); len(files) > 0 || (err != nil && !errors.Is(err, os.ErrNotExist)) {
+				return errors.Errorf("%w: %s", ports.ErrTransferSubmodule, name)
+			}
 			continue // Not checked out.
 		}
 		status, err := w.run(ctx, w.binary, "-C", dir, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")

@@ -155,7 +155,7 @@ func TestKillKeepsUntrackedFilesHiddenByGitConfig(t *testing.T) {
 }
 
 func TestKillKeepsSubmoduleWorkHiddenByGitSettings(t *testing.T) {
-	for _, work := range []string{"", "new file", "nested edit", "unpushed commit"} {
+	for _, work := range []string{"", "new file", "nested edit", "missing git link", "unpushed commit"} {
 		t.Run("work="+work, func(t *testing.T) {
 			s := newGitStack(t)
 			globalConfig := filepath.Join(t.TempDir(), "gitconfig")
@@ -186,6 +186,11 @@ func TestKillKeepsSubmoduleWorkHiddenByGitSettings(t *testing.T) {
 			}
 			if work != "" {
 				writeFile(t, changed, "package changed\n")
+			}
+			if work == "missing git link" {
+				if err := os.Remove(filepath.Join(worktree, "lib", ".git")); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if work == "unpushed commit" {
 				runGit(t, s.git, filepath.Dir(changed), "add", ".")
