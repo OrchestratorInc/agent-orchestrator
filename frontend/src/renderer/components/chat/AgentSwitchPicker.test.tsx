@@ -9,7 +9,7 @@ import type { AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { forgetLastModels, rememberLastEffort, rememberLastModel } from "../../lib/last-models";
 import { useUiStore } from "../../stores/ui-store";
 import { agentReadiness, type AgentReadinessSnapshot } from "../../test/agent-readiness-fixtures";
-import { AgentModelPicker, autoCompactKind, hasPendingEffortDiff, type AccountChoice, type PendingAgentSwitch, type PickerSource } from "./AgentSwitchPicker";
+import { AgentModelPicker, PendingModelSwitchNotice, autoCompactKind, hasPendingEffortDiff, type AccountChoice, type PendingAgentSwitch, type PickerSource } from "./AgentSwitchPicker";
 
 const unavailableGet = vi.hoisted(() => vi.fn());
 const readiness = vi.hoisted(() => ({ agents: [] as unknown[] }));
@@ -1367,5 +1367,43 @@ describe("AgentModelPicker", () => {
 		expect(hasPendingEffortDiff("", "high")).toBe(true);
 		expect(hasPendingEffortDiff("high", "")).toBe(true);
 		expect(hasPendingEffortDiff("low", "high")).toBe(true);
+	});
+});
+
+describe("PendingModelSwitchNotice", () => {
+	it("keeps its place after it goes away, so the queue cannot slide under a second click", () => {
+		vi.useFakeTimers();
+		onTestFinished(() => { vi.useRealTimers(); });
+		const bar = (shown: boolean) => (
+			<PendingModelSwitchNotice shown={shown} activeLabel="GPT-5.3" pendingLabel="GPT-5.4" queuedCount={2} onSwitchAndContinue={() => {}} onCancelPending={() => {}} />
+		);
+		const view = render(bar(true));
+		const root = view.container.firstElementChild as HTMLElement;
+		expect(screen.getByRole("button", { name: "Switch & continue" })).toBeInTheDocument();
+
+		view.rerender(bar(false));
+		expect(screen.queryByRole("button")).toBeNull();
+		expect(view.container.firstElementChild).toBe(root);
+		expect(root).toHaveAttribute("data-pending-model-switch-hold");
+		expect(root).toHaveAttribute("aria-hidden", "true");
+
+		vi.spyOn(root, "matches").mockImplementation((selector) => selector === ":hover");
+		act(() => { vi.advanceTimersByTime(5_000); });
+		expect(view.container.firstElementChild).toBe(root);
+		fireEvent.mouseLeave(root);
+		expect(view.container).toBeEmptyDOMElement();
+
+		view.rerender(bar(true));
+		view.rerender(bar(false));
+		act(() => { vi.advanceTimersByTime(499); });
+		expect(view.container.firstElementChild).toHaveAttribute("data-pending-model-switch-hold");
+		act(() => { vi.advanceTimersByTime(1); });
+		expect(view.container).toBeEmptyDOMElement();
+
+		view.rerender(bar(true));
+		view.rerender(bar(false));
+		view.rerender(bar(true));
+		act(() => { vi.advanceTimersByTime(5_000); });
+		expect(screen.getByRole("button", { name: "Switch & continue" })).toBeEnabled();
 	});
 });

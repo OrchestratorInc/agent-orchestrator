@@ -1237,17 +1237,16 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			<>
 				<SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} />
 				<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} hostId={hostId} readOnly={newWorkDisabled || savedCopy} />
-				{showPendingModelSwitchBar ? (
-					<PendingModelSwitchNotice
-						activeLabel={activeModelLabel ?? (currentHarness ? agentLabel(currentHarness) : "")}
-						pendingLabel={pendingModelLabel ?? (pendingSwitch ? agentLabel(pendingSwitch.harness) : "")}
-						queuedCount={queuedTurnCount}
-						pending={commands.switchAndContinuePending}
-						blockedReason={pendingInteractionBlocked ? t("agentSwitch.pendingInteractionBlocked") : undefined}
-						onSwitchAndContinue={handleSwitchAndContinue}
-						onCancelPending={handleCancelPendingSwitch}
-					/>
-				) : null}
+				<PendingModelSwitchNotice
+					shown={showPendingModelSwitchBar}
+					activeLabel={activeModelLabel ?? (currentHarness ? agentLabel(currentHarness) : "")}
+					pendingLabel={pendingModelLabel ?? (pendingSwitch ? agentLabel(pendingSwitch.harness) : "")}
+					queuedCount={queuedTurnCount}
+					pending={commands.switchAndContinuePending}
+					blockedReason={pendingInteractionBlocked ? t("agentSwitch.pendingInteractionBlocked") : undefined}
+					onSwitchAndContinue={handleSwitchAndContinue}
+					onCancelPending={handleCancelPendingSwitch}
+				/>
 				{interfaceSwitch?.errorNotice ?? (commands.switchAndContinueError ? (
 					<ComposerErrorNotice
 						title={t("agentSwitch.couldNotSwitch")}
