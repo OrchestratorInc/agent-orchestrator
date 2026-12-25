@@ -353,6 +353,8 @@ export function statusVisual(t: Theme, status?: string | null): StatusVisual {
 			return { color: t.textSecondary, label: "Starting" };
 		case "working":
 			return { color: t.orange, label: "Working", breathing: true };
+		case "quiet":
+			return { color: t.amber, label: "Quiet" };
 		case "detecting":
 			return { color: t.orange, label: "Detecting", breathing: true };
 		case "needs_input":

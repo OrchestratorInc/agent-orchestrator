@@ -60,10 +60,15 @@ describe("BotSessionList", () => {
 	});
 
 	it("shows each session the bot started with its derived status, and opens one", async () => {
-		show([session({}), session({ id: "w2", title: "Bump deps", displayStatus: "Mergeable", status: "mergeable" })]);
+		show([
+			session({}),
+			session({ id: "w2", title: "Bump deps", displayStatus: "Mergeable", status: "mergeable" }),
+			session({ id: "w3", title: "Stuck", activity: { state: "active", lastActivityAt: "2026-12-09T00:00:00Z", turnStalled: true, turnSilentForMs: 14 * 60_000 } }),
+		]);
 		expect(screen.getByText("Fix login")).toBeInTheDocument();
 		expect(screen.getByText("Working")).toBeInTheDocument();
 		expect(screen.getByText("Mergeable")).toBeInTheDocument();
+		expect(screen.getByText("Quiet for 14m")).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: /^Bump deps/ }));
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "w2" } }));
 	});

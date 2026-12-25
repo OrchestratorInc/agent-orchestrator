@@ -9,7 +9,7 @@ import {
 } from "../../hooks/useSessionWorkspaceFiles";
 import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { sessionLink } from "../../lib/session-links";
-import { getSessionStatusView } from "../../lib/session-presentation";
+import { formatQuietActivityLabel, getSessionStatusView } from "../../lib/session-presentation";
 import {
 	isOrchestratorSession,
 	newestActiveOrchestrator,
@@ -49,7 +49,7 @@ function projectReferences(projects: WorkspaceSummary[], session: Pick<Workspace
 		href: sessionLink(session.workspaceId, other.id),
 		title: title(other),
 		provider: other.provider,
-		detail: other === orchestrator ? t("mention.thisProject") : other.displayStatus || getSessionStatusView(other.status, t).label,
+		detail: other === orchestrator ? t("mention.thisProject") : formatQuietActivityLabel(other.activity, t) || other.displayStatus || getSessionStatusView(other.status, t).label,
 	}));
 
 	const pullRequests: ComposerPullRequestCandidate[] = [];

@@ -20,6 +20,7 @@ import { aoBridge } from "../lib/bridge";
 import { formatEstimatedCost } from "../lib/format-cost";
 import { formatTimeTerse } from "../lib/format-time";
 import { formatTokenCount } from "../lib/format-token-count";
+import { formatQuietActivityLabel } from "../lib/session-presentation";
 import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import {
 	formatCPU,
@@ -747,7 +748,7 @@ export function formatDuration(ms: number): string {
 function statusText(current: SessionStepReading | undefined, session: WorkspaceSession, working: boolean, t: TFunction): string {
 	if (isOrchestratorSession(session) && !current) return t("shell.memoryRowOrchestrator");
 	if (current) return `${current.tool} · ${formatDuration(Date.now() - Date.parse(current.startedAt))}`;
-	if (working) return t("shell.memoryRowWorking");
+	if (working) return formatQuietActivityLabel(session.activity, t) ?? t("shell.memoryRowWorking");
 	const since = formatTimeTerse(session.activity?.lastActivityAt);
 	return since === "now" ? t("shell.memoryRowIdle") : t("shell.memoryRowIdleFor", { time: since });
 }
@@ -783,7 +784,7 @@ export function sessionReport(
 	// The daemon's lane ("Awaiting review") and what the agent is doing right now
 	// ("Bash · 38s") are different facts, but on an idle session they collapse
 	// to the same word; print it once.
-	const lane = session.displayStatus ?? session.status;
+	const lane = formatQuietActivityLabel(session.activity, t) ?? session.displayStatus ?? session.status;
 	const doing = statusText(reading.activity?.current, session, working, t);
 	lines.push(`Status   ${doing.toLowerCase().startsWith(lane.toLowerCase()) ? doing : `${lane} · ${doing}`}`);
 	if (session.branch) lines.push(`Branch   ${session.branch}`);

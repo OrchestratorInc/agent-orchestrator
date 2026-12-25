@@ -110,6 +110,7 @@ function moreToneOf(counts: Map<PRLifecycle, number>): Tone | null {
 
 const INDICATOR_WORDS: Record<Exclude<WorkerRowIndicator, null | "attention">, string> = {
 	working: "Working",
+	quiet: "Quiet",
 	review: "Review next",
 	ready: "Ready to merge",
 	merged: "Merged",

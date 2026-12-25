@@ -9,11 +9,12 @@ import { kanbanColumnOf } from "./agentsView";
  *
  *  - "attention", red alert: needs you now (input, blocked, CI failing, merge
  *    conflicts, changes requested)
+ *  - "quiet", amber clock: its turn has shown no sign of life for a while
  *  - "review", orange alert: a person's review is next
  *  - "ready", green pull request: ready to merge
  *  - "merged", dimmed purple merge: landed, nothing left to do
  */
-export type WorkerRowMarker = "attention" | "ready" | "review" | "merged";
+export type WorkerRowMarker = "attention" | "quiet" | "ready" | "review" | "merged";
 export type WorkerRowIndicator = "working" | WorkerRowMarker | null;
 
 type MarkerSession = DashboardSession;
@@ -32,7 +33,7 @@ export function workerNeedsInput(session: MarkerSession): boolean {
 
 /** Working wins over any PR state: the agent may already be on its next PR. */
 export function workerRowWorking(session: MarkerSession): boolean {
-	if (session.displayStatus === "Terminated" || session.isTerminated) return false;
+	if (session.displayStatus === "Terminated" || session.isTerminated || session.turnStalled) return false;
 	if (session.provisionState === "provisioning" || session.activity === "active") return true;
 	// An older daemon sends no activity; its status says the same thing.
 	return !session.activity && WORKING_STATUSES.has(session.status ?? "");
@@ -44,6 +45,7 @@ export function workerRowMarker(session: MarkerSession): WorkerRowMarker | null 
 	if (display === "Terminated" || status === "terminated" || display === "Closed without merge") return null;
 
 	if (workerNeedsInput(session)) return "attention";
+	if (session.turnStalled) return "quiet";
 	if (display === "CI failing" || display === "Merge conflicts" || display === "Changes requested") return "attention";
 	if (!display && (status === "ci_failed" || status === "changes_requested")) return "attention";
 

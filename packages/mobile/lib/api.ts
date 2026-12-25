@@ -92,6 +92,7 @@ export type DashboardSession = {
 	displayStatus?: string | null;
 	attentionLevel?: AttentionLevel | string | null;
 	activity?: string | null;
+	turnStalled?: boolean;
 	// Which agent CLI drives this session (claude-code, codex, …). Parsed off the
 	// wire but discarded until the orchestrator tab needed it for brand marks.
 	harness?: string | null;
@@ -324,6 +325,7 @@ type WireSession = {
 	mode?: SessionMode;
 	displayName?: string;
 	activity?: unknown;
+	turnStalled?: boolean;
 	isTerminated?: boolean;
 	workspacePublished?: boolean;
 	needsResume?: boolean;
@@ -428,6 +430,7 @@ function mapSession(s: WireSession): DashboardSession {
 		kanbanColumn: isKanbanColumn(s.kanbanColumn) ? s.kanbanColumn : null,
 		displayStatus: s.displayStatus?.trim() || null,
 		activity: activityString(s.activity),
+		...(s.turnStalled ? { turnStalled: true } : {}),
 		harness: s.harness ?? null,
 		reviewerHarness: s.reviewerHarness ?? null,
 		reviewerConfig: s.reviewerConfig,

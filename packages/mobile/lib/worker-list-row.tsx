@@ -529,8 +529,9 @@ function WorkerRowContents({
  * person's review next, a green pull request is ready to merge, and a merged
  * one sits a step below, dimmed.
  */
-const MARKER_ICONS: Record<WorkerRowMarker, { name: "alert-circle" | "git-pull-request" | "git-merge"; tone: (t: Theme) => string; opacity: number }> = {
+const MARKER_ICONS: Record<WorkerRowMarker, { name: "alert-circle" | "clock" | "git-pull-request" | "git-merge"; tone: (t: Theme) => string; opacity: number }> = {
 	attention: { name: "alert-circle", tone: (t) => t.red, opacity: 1 },
+	quiet: { name: "clock", tone: (t) => t.amber, opacity: 1 },
 	review: { name: "alert-circle", tone: (t) => t.orange, opacity: 1 },
 	ready: { name: "git-pull-request", tone: (t) => t.green, opacity: 1 },
 	merged: { name: "git-merge", tone: (t) => t.purple, opacity: 0.7 },

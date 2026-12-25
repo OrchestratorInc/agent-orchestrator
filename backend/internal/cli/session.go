@@ -108,7 +108,9 @@ type sessionDTO struct {
 	// LastTurnError is the error of the latest Chat turn when it failed, for
 	// example a model the agent's account cannot use. The session then reads
 	// idle although its request was never answered.
-	LastTurnError string `json:"lastTurnError,omitempty"`
+	LastTurnError   string `json:"lastTurnError,omitempty"`
+	TurnStalled     bool   `json:"turnStalled,omitempty"`
+	TurnSilentForMs int64  `json:"turnSilentForMs,omitempty"`
 }
 
 type sessionArtifactDTO struct {
@@ -270,6 +272,7 @@ type sessionListEntry struct {
 	ProvisionState string `json:"provisionState,omitempty"`
 	ProvisionError string `json:"provisionError,omitempty"`
 	LastTurnError  string `json:"lastTurnError,omitempty"`
+	TurnStalled    bool   `json:"turnStalled,omitempty"`
 }
 
 type sessionListPR struct {
@@ -1468,6 +1471,7 @@ func sessionListEntries(sessions []sessionDTO, summaries map[string][]sessionPRS
 			ProvisionState: sess.ProvisionState,
 			ProvisionError: sess.ProvisionError,
 			LastTurnError:  sess.LastTurnError,
+			TurnStalled:    sess.TurnStalled,
 		})
 	}
 	return entries
@@ -1630,6 +1634,13 @@ func sessionActivityLabel(sess sessionDTO) string {
 	if sess.LastTurnError != "" && sess.Activity.State == "idle" {
 		return "turn failed"
 	}
+	return sessionActivityState(sess)
+}
+
+func sessionActivityState(sess sessionDTO) string {
+	if sess.TurnStalled {
+		return "quiet"
+	}
 	return emptyDash(sess.Activity.State)
 }
 
@@ -1687,6 +1698,10 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO, report *sessionRep
 			startFailure = "unknown error"
 		}
 	}
+	quietFor := ""
+	if sess.TurnStalled {
+		quietFor = formatSessionAge(time.Duration(sess.TurnSilentForMs) * time.Millisecond)
+	}
 	fields := [][2]string{
 		{"id", sess.ID},
 		{"project", sess.ProjectID},
@@ -1694,6 +1709,7 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO, report *sessionRep
 		{"role", sessionRole(sess)},
 		{"status", sess.Status},
 		{"activity", sess.Activity.State},
+		{"quiet for", quietFor},
 		{"start failed", startFailure},
 		{"last turn failed", readableTurnError(sess.LastTurnError)},
 		{"harness", sess.Harness},
