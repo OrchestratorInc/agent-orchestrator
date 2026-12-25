@@ -19,6 +19,8 @@ type FollowUpService interface {
 	Create(ctx context.Context, in orchestratorevent.CreateFollowUpInput) (domain.OrchestratorFollowUp, error)
 	List(ctx context.Context, sessionID domain.SessionID, all bool) ([]domain.OrchestratorFollowUp, error)
 	Cancel(ctx context.Context, sessionID domain.SessionID, id string) (domain.OrchestratorFollowUp, error)
+	ListProject(ctx context.Context, projectID domain.ProjectID) ([]domain.OrchestratorFollowUp, error)
+	CancelProject(ctx context.Context, projectID domain.ProjectID, id string) (domain.OrchestratorFollowUp, error)
 }
 
 // FollowUpsController owns an orchestrator session's /follow-ups routes.
@@ -29,6 +31,42 @@ func (c *FollowUpsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/follow-ups", c.list)
 	r.Post("/sessions/{sessionId}/follow-ups", c.create)
 	r.Post("/sessions/{sessionId}/follow-ups/{followUpId}/cancel", c.cancel)
+	r.Get("/projects/{id}/follow-ups", c.listProject)
+	r.Post("/projects/{id}/follow-ups/{followUpId}/cancel", c.cancelProject)
+}
+
+func (c *FollowUpsController) listProject(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/projects/{id}/follow-ups")
+		return
+	}
+	followUps, err := c.Svc.ListProject(r.Context(), domain.ProjectID(chi.URLParam(r, "id")))
+	if err != nil {
+		envelope.WriteErrorWithCode(w, r, err, "FOLLOW_UP_LIST_FAILED", "Unable to list follow-ups")
+		return
+	}
+	writeFollowUps(w, followUps)
+}
+
+func (c *FollowUpsController) cancelProject(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/projects/{id}/follow-ups/{followUpId}/cancel")
+		return
+	}
+	f, err := c.Svc.CancelProject(r.Context(), domain.ProjectID(chi.URLParam(r, "id")), chi.URLParam(r, "followUpId"))
+	if err != nil {
+		envelope.WriteErrorWithCode(w, r, err, "FOLLOW_UP_CANCEL_FAILED", "Unable to cancel the follow-up")
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, followUpResponse(f))
+}
+
+func writeFollowUps(w http.ResponseWriter, followUps []domain.OrchestratorFollowUp) {
+	response := ListFollowUpsResponse{FollowUps: make([]FollowUpResponse, len(followUps))}
+	for i, f := range followUps {
+		response.FollowUps[i] = followUpResponse(f)
+	}
+	envelope.WriteJSON(w, http.StatusOK, response)
 }
 
 func (c *FollowUpsController) list(w http.ResponseWriter, r *http.Request) {
@@ -42,11 +80,7 @@ func (c *FollowUpsController) list(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteErrorWithCode(w, r, err, "FOLLOW_UP_LIST_FAILED", "Unable to list follow-ups")
 		return
 	}
-	response := ListFollowUpsResponse{FollowUps: make([]FollowUpResponse, len(followUps))}
-	for i, f := range followUps {
-		response.FollowUps[i] = followUpResponse(f)
-	}
-	envelope.WriteJSON(w, http.StatusOK, response)
+	writeFollowUps(w, followUps)
 }
 
 func (c *FollowUpsController) create(w http.ResponseWriter, r *http.Request) {
@@ -98,6 +132,7 @@ func followUpResponse(f domain.OrchestratorFollowUp) FollowUpResponse {
 		State: f.MatchState, Instruction: f.Instruction, CreatedAt: f.CreatedAt, FiredReportID: f.FiredReportID,
 		TargetKind: string(f.TargetKind), Event: string(f.MatchEvent), FireMode: string(f.FireMode), RelatedRef: f.RelatedRef,
 		Attempts: f.Attempts, MaxAttempts: f.MaxAttempts, Outcome: f.Outcome,
+		CreatedTurnID: f.CreatedTurnID, FiredTurnID: f.FiredTurnID,
 	}
 	if !f.DueAt.IsZero() {
 		due := f.DueAt

@@ -74,10 +74,22 @@ func (q *Queries) CountOrchestratorFollowUpAttempt(ctx context.Context, id strin
 const createOrchestratorFollowUp = `-- name: CreateOrchestratorFollowUp :one
 INSERT INTO orchestrator_follow_ups (
     id, project_id, kind, target_session_id, due_at, match_state, instruction,
-    created_by_session_id, created_at, target_kind, match_event, fire_mode, related_ref, max_attempts, pr_seen
+    created_by_session_id, created_at, target_kind, match_event, fire_mode, related_ref, max_attempts, pr_seen,
+    created_turn_id
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome
+VALUES (
+    ?1, ?2, ?3, ?4, ?5,
+    ?6, ?7, ?8, ?9,
+    ?10, ?11, ?12, ?13, ?14,
+    ?15,
+    COALESCE((
+        SELECT t.id FROM conversation_turns AS t
+        WHERE t.handled_by_session_id = ?8 AND t.state = 'running'
+        ORDER BY t.started_at DESC, t.requested_at DESC
+        LIMIT 1
+    ), '')
+)
+RETURNING id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome, created_turn_id, fired_turn_id
 `
 
 type CreateOrchestratorFollowUpParams struct {
@@ -138,6 +150,8 @@ func (q *Queries) CreateOrchestratorFollowUp(ctx context.Context, arg CreateOrch
 		&i.MaxAttempts,
 		&i.PRSeen,
 		&i.Outcome,
+		&i.CreatedTurnID,
+		&i.FiredTurnID,
 	)
 	return i, err
 }
@@ -157,7 +171,7 @@ func (q *Queries) GetNextOrchestratorFollowUpDue(ctx context.Context) (sql.NullT
 }
 
 const getOrchestratorFollowUp = `-- name: GetOrchestratorFollowUp :one
-SELECT id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome FROM orchestrator_follow_ups WHERE id = ?
+SELECT id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome, created_turn_id, fired_turn_id FROM orchestrator_follow_ups WHERE id = ?
 `
 
 func (q *Queries) GetOrchestratorFollowUp(ctx context.Context, id string) (OrchestratorFollowUp, error) {
@@ -184,12 +198,14 @@ func (q *Queries) GetOrchestratorFollowUp(ctx context.Context, id string) (Orche
 		&i.MaxAttempts,
 		&i.PRSeen,
 		&i.Outcome,
+		&i.CreatedTurnID,
+		&i.FiredTurnID,
 	)
 	return i, err
 }
 
 const listAllOpenOrchestratorPRWatches = `-- name: ListAllOpenOrchestratorPRWatches :many
-SELECT id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome FROM orchestrator_follow_ups
+SELECT id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome, created_turn_id, fired_turn_id FROM orchestrator_follow_ups
 WHERE status = 'open' AND target_kind = 'pr'
 ORDER BY created_at, id
 `
@@ -225,6 +241,8 @@ func (q *Queries) ListAllOpenOrchestratorPRWatches(ctx context.Context) ([]Orche
 			&i.MaxAttempts,
 			&i.PRSeen,
 			&i.Outcome,
+			&i.CreatedTurnID,
+			&i.FiredTurnID,
 		); err != nil {
 			return nil, err
 		}
@@ -240,7 +258,7 @@ func (q *Queries) ListAllOpenOrchestratorPRWatches(ctx context.Context) ([]Orche
 }
 
 const listDueOrchestratorTimers = `-- name: ListDueOrchestratorTimers :many
-SELECT id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome FROM orchestrator_follow_ups
+SELECT id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome, created_turn_id, fired_turn_id FROM orchestrator_follow_ups
 WHERE status = 'open' AND kind = 'timer' AND due_at <= ?
 ORDER BY due_at, created_at, id
 `
@@ -275,6 +293,8 @@ func (q *Queries) ListDueOrchestratorTimers(ctx context.Context, dueAt sql.NullT
 			&i.MaxAttempts,
 			&i.PRSeen,
 			&i.Outcome,
+			&i.CreatedTurnID,
+			&i.FiredTurnID,
 		); err != nil {
 			return nil, err
 		}
@@ -290,7 +310,7 @@ func (q *Queries) ListDueOrchestratorTimers(ctx context.Context, dueAt sql.NullT
 }
 
 const listFiredOrchestratorFollowUpsByReports = `-- name: ListFiredOrchestratorFollowUpsByReports :many
-SELECT id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome FROM orchestrator_follow_ups
+SELECT id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome, created_turn_id, fired_turn_id FROM orchestrator_follow_ups
 WHERE status = 'fired' AND fired_report_id IN (/*SLICE:report_ids*/?)
 ORDER BY created_at, id
 `
@@ -335,6 +355,8 @@ func (q *Queries) ListFiredOrchestratorFollowUpsByReports(ctx context.Context, r
 			&i.MaxAttempts,
 			&i.PRSeen,
 			&i.Outcome,
+			&i.CreatedTurnID,
+			&i.FiredTurnID,
 		); err != nil {
 			return nil, err
 		}
@@ -350,7 +372,7 @@ func (q *Queries) ListFiredOrchestratorFollowUpsByReports(ctx context.Context, r
 }
 
 const listOpenOrchestratorPRWatches = `-- name: ListOpenOrchestratorPRWatches :many
-SELECT f.id, f.project_id, f.kind, f.target_session_id, f.due_at, f.match_state, f.instruction, f.status, f.created_by_session_id, f.created_at, f.closed_at, f.fired_report_id, f.target_kind, f.match_event, f.fire_mode, f.related_ref, f.attempts, f.max_attempts, f.pr_seen, f.outcome FROM orchestrator_follow_ups AS f
+SELECT f.id, f.project_id, f.kind, f.target_session_id, f.due_at, f.match_state, f.instruction, f.status, f.created_by_session_id, f.created_at, f.closed_at, f.fired_report_id, f.target_kind, f.match_event, f.fire_mode, f.related_ref, f.attempts, f.max_attempts, f.pr_seen, f.outcome, f.created_turn_id, f.fired_turn_id FROM orchestrator_follow_ups AS f
 JOIN projects AS p ON p.id = f.project_id
 WHERE f.status = 'open' AND f.target_kind = 'pr' AND f.due_at IS NULL AND p.archived_at IS NULL
   AND json_extract(NULLIF(p.config, ''), '$.identity.prWatch') = 1
@@ -388,6 +410,8 @@ func (q *Queries) ListOpenOrchestratorPRWatches(ctx context.Context) ([]Orchestr
 			&i.MaxAttempts,
 			&i.PRSeen,
 			&i.Outcome,
+			&i.CreatedTurnID,
+			&i.FiredTurnID,
 		); err != nil {
 			return nil, err
 		}
@@ -403,7 +427,7 @@ func (q *Queries) ListOpenOrchestratorPRWatches(ctx context.Context) ([]Orchestr
 }
 
 const listOpenOrchestratorTimersBySession = `-- name: ListOpenOrchestratorTimersBySession :many
-SELECT id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome FROM orchestrator_follow_ups
+SELECT id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome, created_turn_id, fired_turn_id FROM orchestrator_follow_ups
 WHERE status = 'open' AND kind = 'timer' AND target_kind = 'worker' AND target_session_id = ?
 ORDER BY created_at, id
 `
@@ -438,6 +462,8 @@ func (q *Queries) ListOpenOrchestratorTimersBySession(ctx context.Context, targe
 			&i.MaxAttempts,
 			&i.PRSeen,
 			&i.Outcome,
+			&i.CreatedTurnID,
+			&i.FiredTurnID,
 		); err != nil {
 			return nil, err
 		}
@@ -453,7 +479,7 @@ func (q *Queries) ListOpenOrchestratorTimersBySession(ctx context.Context, targe
 }
 
 const listOpenOrchestratorWatchesBySession = `-- name: ListOpenOrchestratorWatchesBySession :many
-SELECT id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome FROM orchestrator_follow_ups
+SELECT id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome, created_turn_id, fired_turn_id FROM orchestrator_follow_ups
 WHERE status = 'open' AND kind = 'event_watch' AND target_session_id = ?
 ORDER BY created_at, id
 `
@@ -488,6 +514,8 @@ func (q *Queries) ListOpenOrchestratorWatchesBySession(ctx context.Context, targ
 			&i.MaxAttempts,
 			&i.PRSeen,
 			&i.Outcome,
+			&i.CreatedTurnID,
+			&i.FiredTurnID,
 		); err != nil {
 			return nil, err
 		}
@@ -503,7 +531,7 @@ func (q *Queries) ListOpenOrchestratorWatchesBySession(ctx context.Context, targ
 }
 
 const listOpenUserFollowUps = `-- name: ListOpenUserFollowUps :many
-SELECT id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome FROM orchestrator_follow_ups
+SELECT id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome, created_turn_id, fired_turn_id FROM orchestrator_follow_ups
 WHERE status = 'open' AND target_kind = 'user'
 ORDER BY created_at, id
 `
@@ -538,6 +566,8 @@ func (q *Queries) ListOpenUserFollowUps(ctx context.Context) ([]OrchestratorFoll
 			&i.MaxAttempts,
 			&i.PRSeen,
 			&i.Outcome,
+			&i.CreatedTurnID,
+			&i.FiredTurnID,
 		); err != nil {
 			return nil, err
 		}
@@ -553,41 +583,52 @@ func (q *Queries) ListOpenUserFollowUps(ctx context.Context) ([]OrchestratorFoll
 }
 
 const listOrchestratorFollowUpsByProject = `-- name: ListOrchestratorFollowUpsByProject :many
-SELECT id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome FROM orchestrator_follow_ups
-WHERE project_id = ?
-ORDER BY created_at, id
+SELECT f.id, f.project_id, f.kind, f.target_session_id, f.due_at, f.match_state, f.instruction, f.status, f.created_by_session_id, f.created_at, f.closed_at, f.fired_report_id, f.target_kind, f.match_event, f.fire_mode, f.related_ref, f.attempts, f.max_attempts, f.pr_seen, f.outcome, f.created_turn_id, f.fired_turn_id, CAST(COALESCE(t.promoted_to_turn_id, f.fired_turn_id) AS TEXT) AS reply_turn_id
+FROM orchestrator_follow_ups AS f
+LEFT JOIN conversation_turns AS t ON t.id = f.fired_turn_id
+WHERE f.project_id = ?
+ORDER BY f.created_at, f.id
 `
 
-func (q *Queries) ListOrchestratorFollowUpsByProject(ctx context.Context, projectID string) ([]OrchestratorFollowUp, error) {
+type ListOrchestratorFollowUpsByProjectRow struct {
+	OrchestratorFollowUp OrchestratorFollowUp
+	ReplyTurnID          string
+}
+
+// A queued wake can join another turn, whose reply then answers it.
+func (q *Queries) ListOrchestratorFollowUpsByProject(ctx context.Context, projectID string) ([]ListOrchestratorFollowUpsByProjectRow, error) {
 	rows, err := q.db.QueryContext(ctx, listOrchestratorFollowUpsByProject, projectID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []OrchestratorFollowUp{}
+	items := []ListOrchestratorFollowUpsByProjectRow{}
 	for rows.Next() {
-		var i OrchestratorFollowUp
+		var i ListOrchestratorFollowUpsByProjectRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.ProjectID,
-			&i.Kind,
-			&i.TargetSessionID,
-			&i.DueAt,
-			&i.MatchState,
-			&i.Instruction,
-			&i.Status,
-			&i.CreatedBySessionID,
-			&i.CreatedAt,
-			&i.ClosedAt,
-			&i.FiredReportID,
-			&i.TargetKind,
-			&i.MatchEvent,
-			&i.FireMode,
-			&i.RelatedRef,
-			&i.Attempts,
-			&i.MaxAttempts,
-			&i.PRSeen,
-			&i.Outcome,
+			&i.OrchestratorFollowUp.ID,
+			&i.OrchestratorFollowUp.ProjectID,
+			&i.OrchestratorFollowUp.Kind,
+			&i.OrchestratorFollowUp.TargetSessionID,
+			&i.OrchestratorFollowUp.DueAt,
+			&i.OrchestratorFollowUp.MatchState,
+			&i.OrchestratorFollowUp.Instruction,
+			&i.OrchestratorFollowUp.Status,
+			&i.OrchestratorFollowUp.CreatedBySessionID,
+			&i.OrchestratorFollowUp.CreatedAt,
+			&i.OrchestratorFollowUp.ClosedAt,
+			&i.OrchestratorFollowUp.FiredReportID,
+			&i.OrchestratorFollowUp.TargetKind,
+			&i.OrchestratorFollowUp.MatchEvent,
+			&i.OrchestratorFollowUp.FireMode,
+			&i.OrchestratorFollowUp.RelatedRef,
+			&i.OrchestratorFollowUp.Attempts,
+			&i.OrchestratorFollowUp.MaxAttempts,
+			&i.OrchestratorFollowUp.PRSeen,
+			&i.OrchestratorFollowUp.Outcome,
+			&i.OrchestratorFollowUp.CreatedTurnID,
+			&i.OrchestratorFollowUp.FiredTurnID,
+			&i.ReplyTurnID,
 		); err != nil {
 			return nil, err
 		}
@@ -603,7 +644,7 @@ func (q *Queries) ListOrchestratorFollowUpsByProject(ctx context.Context, projec
 }
 
 const listTimedOutOrchestratorWatches = `-- name: ListTimedOutOrchestratorWatches :many
-SELECT id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome FROM orchestrator_follow_ups
+SELECT id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome, created_turn_id, fired_turn_id FROM orchestrator_follow_ups
 WHERE status = 'open' AND kind = 'event_watch' AND due_at IS NOT NULL AND due_at <= ?
 ORDER BY due_at, created_at, id
 `
@@ -638,6 +679,8 @@ func (q *Queries) ListTimedOutOrchestratorWatches(ctx context.Context, dueAt sql
 			&i.MaxAttempts,
 			&i.PRSeen,
 			&i.Outcome,
+			&i.CreatedTurnID,
+			&i.FiredTurnID,
 		); err != nil {
 			return nil, err
 		}
@@ -697,6 +740,22 @@ func (q *Queries) RearmOrchestratorFollowUp(ctx context.Context, arg RearmOrches
 	return result.RowsAffected()
 }
 
+const setOrchestratorFollowUpFiredTurn = `-- name: SetOrchestratorFollowUpFiredTurn :exec
+UPDATE orchestrator_follow_ups
+SET fired_turn_id = ?1
+WHERE id = ?2
+`
+
+type SetOrchestratorFollowUpFiredTurnParams struct {
+	FiredTurnID string
+	ID          string
+}
+
+func (q *Queries) SetOrchestratorFollowUpFiredTurn(ctx context.Context, arg SetOrchestratorFollowUpFiredTurnParams) error {
+	_, err := q.db.ExecContext(ctx, setOrchestratorFollowUpFiredTurn, arg.FiredTurnID, arg.ID)
+	return err
+}
+
 const setOrchestratorPRWatchSeen = `-- name: SetOrchestratorPRWatchSeen :exec
 UPDATE orchestrator_follow_ups
 SET pr_seen = ?1
@@ -710,5 +769,32 @@ type SetOrchestratorPRWatchSeenParams struct {
 
 func (q *Queries) SetOrchestratorPRWatchSeen(ctx context.Context, arg SetOrchestratorPRWatchSeenParams) error {
 	_, err := q.db.ExecContext(ctx, setOrchestratorPRWatchSeen, arg.PRSeen, arg.ID)
+	return err
+}
+
+const setReportWatchesFiredTurn = `-- name: SetReportWatchesFiredTurn :exec
+UPDATE orchestrator_follow_ups
+SET fired_turn_id = ?1
+WHERE kind = 'event_watch' AND fired_report_id IN (/*SLICE:report_ids*/?)
+`
+
+type SetReportWatchesFiredTurnParams struct {
+	FiredTurnID string
+	ReportIds   []string
+}
+
+func (q *Queries) SetReportWatchesFiredTurn(ctx context.Context, arg SetReportWatchesFiredTurnParams) error {
+	query := setReportWatchesFiredTurn
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.FiredTurnID)
+	if len(arg.ReportIds) > 0 {
+		for _, v := range arg.ReportIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:report_ids*/?", strings.Repeat(",?", len(arg.ReportIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:report_ids*/?", "NULL", 1)
+	}
+	_, err := q.db.ExecContext(ctx, query, queryParams...)
 	return err
 }

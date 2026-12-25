@@ -22,6 +22,8 @@ vi.mock("react-native", () => ({
 	useWindowDimensions: () => ({ width: 400, height: 800 }),
 }));
 vi.mock("expo-image", () => ({ Image: "ExpoImage" }));
+vi.mock("./orchestrator/useWorkerOwners", () => ({ useOrchestratorSessions: () => () => undefined }));
+vi.mock("./chat/OrchestratorBubble", () => ({ OrchestratorBubble: "OrchestratorBubble" }));
 vi.mock("./ImageViewer", () => ({ ImageGallery: "ImageGallery" }));
 vi.mock("./useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("@bsky.app/react-native-uitextview", () => ({ UITextView: "UITextView" }));

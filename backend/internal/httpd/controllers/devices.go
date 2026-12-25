@@ -26,7 +26,6 @@ type DeviceService interface {
 	// Support is Status without platforms or devices, answered without
 	// listing anything.
 	Support(ctx context.Context) devices.Status
-	SetAvailable(available bool)
 	Setup(ctx context.Context) (devices.Status, error)
 	Open(ctx context.Context, id domain.SessionID, req devices.OpenRequest) (devices.Lease, error)
 	// A session holds at most one device per platform. An empty platform means
@@ -79,7 +78,6 @@ type DevicesController struct {
 // Register adds the device routes.
 func (c *DevicesController) Register(r chi.Router) {
 	r.Get("/devices", c.status)
-	r.Put("/devices/availability", c.setAvailability)
 	r.Post("/devices/setup", c.setup)
 	c.registerPairing(r)
 	r.Get("/sessions/{sessionId}/device", c.get)
@@ -103,26 +101,6 @@ func (c *DevicesController) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, deviceStatusView(c.Svc.Status(r.Context())))
-}
-
-// setAvailability is how the desktop app's Developer mode turns devices on and
-// off. The daemon keeps it in memory, so devices are off after every restart
-// until the desktop connects again.
-func (c *DevicesController) setAvailability(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil {
-		apispec.NotImplemented(w, r, http.MethodPut, "/api/v1/devices/availability")
-		return
-	}
-	var req DeviceAvailabilityRequest
-	if !decodeConversationBody(w, r, &req) {
-		return
-	}
-	if req.Enabled == nil {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "DEVICE_AVAILABILITY_INVALID", "enabled must be true or false", nil)
-		return
-	}
-	c.Svc.SetAvailable(*req.Enabled)
-	envelope.WriteJSON(w, http.StatusOK, DeviceAvailabilityResponse{Enabled: *req.Enabled})
 }
 
 func (c *DevicesController) setup(w http.ResponseWriter, r *http.Request) {
@@ -559,7 +537,7 @@ func writeLease(w http.ResponseWriter, r *http.Request, lease devices.Lease, err
 
 func deviceStatusView(s devices.Status) DeviceStatusResponse {
 	out := DeviceStatusResponse{
-		Available: s.Available,
+		Available: true,
 		Enabled:   s.Enabled,
 		State:     string(s.State),
 		Error:     s.Error,

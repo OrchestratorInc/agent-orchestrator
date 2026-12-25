@@ -4,7 +4,6 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { clearQuickDetailsEntry, quickDetailsEntryPending } from "../lib/quick-details-entry";
 import { DeviceRevealWatcher } from "./DeviceRevealWatcher";
 import { CloudDesktopRevealWatcher } from "./CloudDesktopRevealWatcher";
-import { useDevicesEnabled } from "../lib/devices-enabled";
 import { getApiBaseUrl } from "../lib/api-client";
 import { baseUrlForHost } from "../lib/host-clients";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
@@ -926,7 +925,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const toggleQuickDetails = useUiStore((state) => state.toggleQuickDetails);
 	const setInspectorViewForSession = useUiStore((state) => state.setInspectorView);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const { showTab: showSideChatTab, onSideChatsChange } = useSideChatTab(uiSessionId, sideChatsAvailable);
+	const { showTab: showSideChatTab, sideChatTabs, onSideChatTabsChange, onSideChatsChange } = useSideChatTab(uiSessionId, sideChatsAvailable);
 	const setFilesChangedOnly = useUiStore((state) => state.setFilesChangedOnly);
 	const resetFilesSelection = useUiStore((state) => state.resetFilesSelection);
 	const workspaceFileOpenRequest = useUiStore((state) => state.workspaceFileOpenRequest);
@@ -1417,8 +1416,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// Split panes are a Developer mode preview; off, no split is shown and
 	// turning it off mid-split puts every tab back in the strip.
 	const splitPanes = useSplitPanesEnabled();
-	// Devices are a Developer mode preview: off, no Device tab opens on its own.
-	const devicesEnabled = useDevicesEnabled();
 	// Tabs can be shown together: they merge into one group tab in the strip and
 	// the screen splits into one pane per member, where any pane can split
 	// again. Every view stays mounted where it is and is only placed into its
@@ -2212,7 +2209,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// An agent's `ao device open` reveals the Device tab, as `ao preview` reveals
 	// Browser: a lease opened while this session is on screen opens the tab once;
 	// entering a session that already holds one does not.
-	const deviceAvailable = devicesEnabled && Boolean(session) && !session?.cloud && !hostId && !isOrchestrator;
+	const deviceAvailable = Boolean(session) && !session?.cloud && !hostId && !isOrchestrator;
 	// A maximized Files or Browser would cover the revealed tab, so both go back
 	// to the inspector first, as opening an artifact does.
 	const revealDevice = useCallback(() => {
@@ -3996,6 +3993,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								<CloudSessionChatSurface
 									sideChatContainer={sideChatContainer}
 									onSideChatsChange={onSideChatsChange}
+									onSideChatTabsChange={onSideChatTabsChange}
 									controllerTransitioning={interfaceUi.controllerTransitioning}
 									headerActions={sessionHeaderActions}
 									newWorkDisabled={interfaceUi.newWorkDisabled}
@@ -4051,6 +4049,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									itemFilter={isOrchestrator ? orchestratorChatItems : undefined}
 									sideChatContainer={sideChatContainer}
 									onSideChatsChange={onSideChatsChange}
+									onSideChatTabsChange={onSideChatTabsChange}
 									connectorsContainer={isQuickDetailsVisible || quickDetailsCardVisible ? connectorsContainer : null}
 									subagentContainer={subagentContainer}
 									onRevealSubagents={revealSubagentsPanel}
@@ -4376,6 +4375,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							cloudDesktopOffered={cloudDesktopAvailable}
 							// Keyed per session: a kept, hidden chat still portals into the container it
 							// last had, so each chat needs its own or its panel shows over the next chat's.
+							sideChatTabs={sideChatTabs}
 							sideChatView={showSideChatTab ? <div key={uiSessionId} ref={setSideChatContainer} className="h-full min-h-0 flex-1" /> : undefined}
 							subagentsView={subagentsAvailable ? <div key={uiSessionId} ref={setSubagentContainer} className="h-full min-h-0 flex-1" /> : undefined}
 							hostId={hostId}
@@ -4618,10 +4618,12 @@ function showPanelInSidebar(sessionKey: string, view: InspectorView, before: str
 	if (before !== view) {
 		// An entry the sidebar still holds for the panel moves too: in front of
 		// `before`, or last for a drop on the sidebar's body.
-		const tabs = (useUiStore.getState().inspectorSessions[sessionKey]?.openTabs ?? []).filter((tab) => tab !== view);
+		const open = useUiStore.getState().inspectorSessions[sessionKey]?.openTabs ?? [];
+		const group = view === "sideChat" ? open.filter(tab => tab.startsWith("sideChat:")) : [];
+		const tabs = open.filter(tab => tab !== view && !group.includes(tab));
 		const at = before === null ? tabs.length : tabs.indexOf(before as InspectorView);
 		if (at !== -1) {
-			tabs.splice(at, 0, view);
+			tabs.splice(at, 0, ...group, view);
 			ui.reorderInspectorTabs(sessionKey, tabs);
 		}
 	}

@@ -19,6 +19,9 @@ import {
 	type NativeSyntheticEvent,
 	type ScrollViewProps,
 	type ViewInstance,
+	type StyleProp,
+	type TextStyle,
+	type ViewStyle,
 } from "react-native";
 import { KeyboardEvents, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { FadeIn, FadeOut, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
@@ -45,8 +48,11 @@ import { OrchestratorTurnContext, useOrchestratorChat } from "./orchestratorChat
 import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
 import { SettingUpOrchestrator } from "../orchestrator/SettingUpOrchestrator";
 import { OrchestratorWorkingRow } from "./OrchestratorWorkingRow";
+import { botReplyOf } from "./botMentions";
+import { BotReplyRow } from "./BotReplyRow";
 import { ReplyBubble, ReplyBubbles } from "./ReplyBubbles";
-import { accountFailure, isBareOrchestratorTurn, isSettingUp, orchestratorEraMarker, orchestratorEraSeams, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat } from "./orchestratorChat";
+import { accountFailure, isBareOrchestratorTurn, orchestratorEraMarker, orchestratorEraSeams, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat, startedWorkerOf } from "./orchestratorChat";
+import { StartedWorkers } from "./StartedWorkers";
 import { RenderFrame } from "./RenderFrame";
 import { useCloudChat } from "./cloudRenderSource";
 import { notifyRenderViewport, readArtifactRef, readRenderRef } from "./renderFrameModel";
@@ -86,9 +92,11 @@ import { InlineMessageEditor, type MessageEditDraft } from "./InlineMessageEdito
 import { useFlagValue, type Flag } from "./flag";
 import { JumpToLatest } from "./JumpToLatest";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
-import { atTail, beforeOlderRowsMounted, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, OLDER_LANDING_STALE_MS, type OlderLanding, personSettles, releaseAfterLanding, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
+import { atTail, awaitsTurn, beforeOlderRowsMounted, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, OLDER_LANDING_STALE_MS, type OlderLanding, personSettles, releaseAfterLanding, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
 import { createNativeFollow, watchedRef } from "./nativeFollow";
 import { ChatScroll } from "../../modules/chat-scroll";
+import { OrchestratorQuestionCard, OrchestratorQuestionContext, OrchestratorQuestionRecord } from "./OrchestratorQuestionCard";
+import { questionInChat, questionSuperseded } from "./orchestratorQuestion";
 import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
 import { ReplyPacingContext, usePacedReply, type ReplyPacing } from "./usePacedReply";
 import { LiveRepliesContext, useLiveReplyText, type LiveReplies } from "./liveReplies";
@@ -139,8 +147,10 @@ import {
 	activityNodesRunning,
 	compactionLine,
 	canRollbackTurn,
+	carriedTurns,
 	conversationTimelineRenderPlan,
 	editableHumanTurns,
+	groupIndexOfTurn,
 	newestLiveGroupIndex,
 	nextPageSeams,
 	sameEditableTurns,
@@ -159,6 +169,7 @@ import { stepOutcome } from "./stepOutcome";
 import { fontScaleCap, iconSize, radius, type, space, touchTarget } from "../tokens";
 import { useFilesNavigation } from "../files/navigation";
 import { userFacingError } from "../connectionError";
+import { SentText } from "./SentText";
 import { SentResponseQuotes } from "./SentResponseQuotes";
 import { forkableTurn, latestForkableTurnId } from "./forkTurns";
 import { TurnForkButton } from "./TurnForkButton";
@@ -169,8 +180,8 @@ import { AccountHandoffRow, UsageLimitNotice } from "./UsageLimitNotice";
 import { accountHandoffNote } from "./usageLimit";
 import { TurnArtifacts, useTurnArtifactSource } from "./TurnArtifacts";
 import { turnResults } from "./turnArtifactsModel";
-import { ConversationHarness, LatestWorkerUpdates, OriginMessageView, PullRequestEvent, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
-import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, stripSenderPrefix, type PullRequestRef } from "./automationMessages";
+import { ConversationHarness, LatestWorkerUpdates, OpeningBrief, OriginMessageView, PullRequestEvent, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
+import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, sharedFrom, stripSenderPrefix, type PullRequestRef } from "./automationMessages";
 import { samePullRequest } from "../../../shared/chat/pull-request-automation";
 import { isAutomationSteer, SteerNote } from "./SteerMessage";
 import { SessionStartupStatus } from "./SessionStartup";
@@ -210,9 +221,9 @@ function useStableGroups(groups: ConversationGroup[]): ConversationGroup[] {
 }
 
 /** The item ids older pages joined above (see nextPageSeams), for this list's life. */
-function usePageSeams(items: readonly ConversationItem[]): ReadonlySet<string> {
+function usePageSeams(items: readonly ConversationItem[], snapshot: ConversationSnapshot): ReadonlySet<string> {
 	const seams = useRef<PageSeams>({ seams: new Set() });
-	seams.current = nextPageSeams(seams.current, items);
+	seams.current = nextPageSeams(seams.current, items, carriedTurns(snapshot));
 	return seams.current.seams;
 }
 
@@ -283,7 +294,8 @@ function Timeline({
 	startup?: TimelineStartup;
 	/**
 	 * A queued message that reads as sent: the one the agent takes next, which no
-	 * one has taken yet (an AO Cloud worker's next message). It shows here, not
+	 * one has taken yet (an AO Cloud worker's next message, or the one that woke a
+	 * stopped orchestrator, which greets first). It shows here, not
 	 * in the queue beside the composer, and is not working until its turn starts.
 	 */
 	nextTurnId?: string;
@@ -609,17 +621,20 @@ function Timeline({
 	// A message just sent shows at once, drawn from the send until the conversation has it.
 	// Matched against every item: a send the daemon queued sits in the queue, not the list.
 	const orchestrator = useOrchestratorChat();
-	const settingUp = useLinger(Boolean(startup?.visible) || isSettingUp(snapshot.controller.state, snapshot.turns), GREETING_GAP_MS);
 	const items = useMemo(() => {
-		const all = readableConversationItems(snapshot, sentTurnId);
+		const all = readableConversationItems(snapshot, sentTurnId, orchestrator.on);
 		const readable = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns) : orchestrator.hadOrchestrator ? orchestratorV2Items(all, snapshot.turns, false) : all;
 		if (!anchor?.text || snapshot.items.some((item) => matchesSend(item, anchor))) return readable;
 		const optimistic = optimisticSentItem(anchor, newestSequence(snapshot.items));
 		return optimistic ? [...readable, optimistic] : readable;
-	}, [anchor, orchestrator.v2, orchestrator.hadOrchestrator, sentTurnId, snapshot]);
+	}, [anchor, orchestrator.on, orchestrator.v2, orchestrator.hadOrchestrator, sentTurnId, snapshot]);
 	// What its chat held before it became an orchestrator keeps the look it had.
 	const eras = useMemo(() => orchestrator.face || orchestrator.hadOrchestrator ? orchestratorEras(items, Boolean(orchestrator.face)) : undefined, [items, orchestrator.face, orchestrator.hadOrchestrator]);
 	const beforeOrchestrator = useMemo(() => eras && new Set(items.filter((_, index) => !eras[index]).map((item) => item.id)), [eras, items]);
+	const asked = questionInChat(snapshot, Boolean(orchestrator.face));
+	const askedId = asked?.id;
+	const superseded = useMemo(() => askedId !== undefined && questionSuperseded(snapshot.items, askedId), [askedId, snapshot.items]);
+	const openQuestion = useMemo(() => askedId === undefined ? undefined : { id: askedId, harness: snapshot.harness, superseded, onResolve: onResolveInput }, [askedId, onResolveInput, snapshot.harness, superseded]);
 	// Each worker's newest report, read once per item list and kept as the same set
 	// until some worker reports again, so settled rows stay idle while a reply streams.
 	const latestKeys = useMemo(() => latestWorkerUpdateKeys(items), [items]);
@@ -627,7 +642,7 @@ function Timeline({
 	// Keyed on the signature, not the set: a new set with the same keys keeps the old one.
 	const latestUpdates = useMemo(() => latestKeys, [latestSignature]);
 	// Where older pages joined, so their rows go in above the ones being read.
-	const pageSeams = usePageSeams(items);
+	const pageSeams = usePageSeams(items, snapshot);
 	// A turn that ran across a V1/V2 switch splits there, so each side draws in its own version.
 	const seams = useMemo(() => {
 		const crossings = eras ? orchestratorEraSeams(items, eras) : undefined;
@@ -674,6 +689,7 @@ function Timeline({
 		return fallback;
 	}, [anchor, groups]);
 	const anchorFound = sent ? anchor : undefined;
+	const awaitingKey = sent && awaitsTurn(snapshot, sent.item, nextTurnId) ? groups[sent.index].key : undefined;
 	// The keyboard the message is laid out above, taken once per send in an
 	// effect (a shared value is not read while rendering): none for a send that
 	// closes it (the send button) or while it is closing. Read from the keyboard
@@ -700,7 +716,7 @@ function Timeline({
 	// The message's row is measured from its first frame (so it is not redrawn
 	// once the room comes); the room follows once the keyboard is known.
 	// PR feedback queued behind the running turn draws below it, and below its room.
-	const roomKey = sent && sent.index === newestLiveGroupIndex(groups) ? groups[sent.index].key : undefined;
+	const roomKey = sent && sent.index === newestLiveGroupIndex(groups, nextTurnId) ? groups[sent.index].key : undefined;
 	const roomItem = roomKey ? sent?.item.id : undefined;
 	const room = roomKey && listHeight && roomKeyboard?.at === sentAt
 		? sentTurnRoom({ listHeight, keyboard: roomKeyboard?.keyboard ?? 0, topClear: underHeader + topInset + space.md, endPad, share: SENT_ROOM_SHARE })
@@ -936,7 +952,7 @@ function Timeline({
 	const editingTurnId = editDraft?.turnId;
 	const revealEdit = useCallback(() => {
 		if (!editingTurnId) return;
-		const index = groups.findIndex((group) => group.turnId === editingTurnId);
+		const index = groupIndexOfTurn(groups, editingTurnId);
 		if (index < 0) return;
 		// A row is the whole turn, so pin its top (the prompt) to the top of the
 		// viewport.
@@ -1010,8 +1026,9 @@ function Timeline({
 		}));
 	}, [bottomInset, fieldReveals, setFollowsTail, topInset, underHeader]);
 
-	if (plan.kind === "empty") openedAt.current = undefined;
-	if (plan.kind === "empty" && orchestrator.face && !startup?.view.failed && settingUp) {
+	const settingUp = Boolean(orchestrator.face && orchestrator.settingUp);
+	if (plan.kind === "empty" || settingUp) openedAt.current = undefined;
+	if (orchestrator.face && settingUp) {
 		return (
 			<View style={styles.timelineWrap}>
 				<View style={[styles.emptySurface, { paddingTop: underHeader + topInset }]}>
@@ -1113,6 +1130,7 @@ function Timeline({
 				<ReplyPacingContext.Provider value={pacing}>
 				<LiveRepliesContext.Provider value={liveReplies ?? null}>
 					<Animated.View style={[styles.timelineWrap, growthLift]}>
+						<OrchestratorQuestionContext.Provider value={openQuestion}>
 						<RevealFocusedField.Provider value={revealField}>
 						<FlatList<ConversationGroup>
 							ref={listRef}
@@ -1220,6 +1238,9 @@ function Timeline({
 								workedOpen={openWorked.has(group.key)}
 								onToggleWorked={rowHandlers.toggleWorked}
 								bubbles={Boolean(beforeOrchestrator && !beforeOrchestrator.has(group.items[0]?.id ?? ""))}
+								awaitsTurn={group.key === awaitingKey}
+								answersNext={awaitingKey !== undefined && group.key !== awaitingKey && group.turn?.state === "running"}
+								waitsOnAgents={Boolean(orchestrator.waitsOnAgents) && group === groups[groups.length - 1]}
 								startup={placement === "turn" && group.turnId === openingTurnId && !group.continuesTurn ? startup : undefined}
 								room={group.key === roomKey ? room : undefined}
 								roomItem={group.key === roomKey ? roomItem : undefined}
@@ -1230,6 +1251,7 @@ function Timeline({
 							/>}
 						/>
 						</RevealFocusedField.Provider>
+						</OrchestratorQuestionContext.Provider>
 						{/* An unresolved edit whose prompt left the conversation keeps its Retry and
 						    Abandon controls here, apart from the list, as the desktop does. */}
 						{detached && editDraft ? <View style={styles.detachedEditor}>
@@ -1253,7 +1275,7 @@ function Timeline({
  * useStableGroups) and its handlers stable, so a streamed word re-renders the
  * turn it lands in and leaves every other turn on screen alone.
  */
-const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessionId, conversationId, canRollBack, approvalPending, inputPending, onDecide, onResolveInput, onRollback, onFork, editableTurns, onEditMessage, editDraft, onCancelEdit, onSubmitEdit, onEditFocus, answeredBelow, workedOpen, onToggleWorked, bubbles, startup, room, roomItem, roomSend, onRoomPlaced, onRoomBlank }: {
+const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessionId, conversationId, canRollBack, approvalPending, inputPending, onDecide, onResolveInput, onRollback, onFork, editableTurns, onEditMessage, editDraft, onCancelEdit, onSubmitEdit, onEditFocus, answeredBelow, workedOpen, onToggleWorked, bubbles, awaitsTurn: awaiting, answersNext, waitsOnAgents, startup, room, roomItem, roomSend, onRoomPlaced, onRoomBlank }: {
 	group: ConversationGroup;
 	sessionId: string;
 	conversationId: string;
@@ -1276,6 +1298,12 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 	onToggleWorked(key: string): void;
 	/** The turn is a V2 orchestrator's: what is said, in bubbles, and its face while it works. */
 	bubbles: boolean;
+	/** The message was just sent, and its turn has not started yet. */
+	awaitsTurn: boolean;
+	/** It runs while the message just sent waits below it, which shows the face instead. */
+	answersNext: boolean;
+	/** The chat ends here while agents the orchestrator started are at work. */
+	waitsOnAgents: boolean;
 	startup?: TimelineStartup;
 	/** The room a just-sent message's turn holds open below it (see `sentTurnRoom`). */
 	room?: number;
@@ -1363,26 +1391,32 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 			{roomEnd(roomStyle)}
 		</View>;
 	}
+	const waiting = !bubbles ? null
+		: awaiting ? <OrchestratorWorkingRow text="Thinking" />
+		: waitsOnAgents ? <OrchestratorWorkingRow text="Waiting for its agents" /> : null;
 	// An orchestrator's wake shows only what it told the user, and a failure on their account: no status row, no actions.
 	if (orchestratorOn && isBareOrchestratorTurn(items)) {
 		const roomStyle = roomStyleFor(true);
-		return <View style={roomStyle}>{renderRows(items)}{group.turn && group.endsTurn !== false && accountFailure(group.turn) ? <TurnSummary turn={group.turn} /> : null}{roomEnd(roomStyle)}</View>;
+		return <View style={roomStyle}>{renderRows(items)}{group.turn && group.endsTurn !== false && accountFailure(group.turn) ? <TurnSummary turn={group.turn} /> : null}{waiting}{roomEnd(roomStyle)}</View>;
 	}
 	const partition = partitionTurnItems(items, group.turn);
 	if (bubbles) {
-		const said = items.filter(saidInOrchestratorChat);
+		const said = items.filter((item) => saidInOrchestratorChat(item) && !startedWorkerOf(item));
+		const workers = items.flatMap((item) => startedWorkerOf(item) ?? []);
 		const ended = Boolean(partition?.settled) && group.endsTurn !== false;
 		const reply = [...said].reverse().find((item): item is ConversationMessage => item.kind === "message" && item.role === "assistant");
 		const tail = items[items.length - 1];
 		const roomStyle = roomStyleFor(drawsRoomItem([said]));
-		const working = liveTurn ? orchestratorWorkingWords(items, { step: live.step, blocked, writing: tail?.kind === "message" && tail.role === "assistant" }) : undefined;
+		const working = liveTurn && !answersNext ? orchestratorWorkingWords(items, { step: live.step, blocked, writing: tail?.kind === "message" && tail.role === "assistant" }) : undefined;
 		return <OrchestratorTurnContext.Provider value>
 			<View style={roomStyle}>
 				{renderRows(said)}
+				{workers.length ? <StartedWorkers workers={workers} /> : null}
 				{ended && group.turn?.state === "failed" && !group.turn.errorMessage && !group.turn.usageLimit ? <View style={styles.assistantRow}><ReplyBubble><Text style={styles.bubbleText}>I ran into a problem and could not finish.</Text></ReplyBubble></View> : null}
 				{working ? <OrchestratorWorkingRow {...working} /> : null}
 				{ended && group.turn && reply ? <TurnActions turn={group.turn} reply={reply} /> : null}
 				{group.turn && group.endsTurn !== false ? <TurnSummary turn={group.turn} plan={group.plan} replyText={reply?.text} /> : null}
+				{waiting}
 				{roomEnd(roomStyle)}
 			</View>
 		</OrchestratorTurnContext.Provider>;
@@ -1510,9 +1544,12 @@ const TimelineItem = memo(function TimelineItem({
 	const rowEstimate = windowWidth - 2 * space.xl;
 	const userRow = useMenuRowWidth(rowEstimate);
 	const bubbleWidth = Math.floor((userRow.width ?? rowEstimate) * 0.88);
-	// In a V2 orchestrator's chat the person's bubbles take its colour, under white text.
-	const { on: orchestratorOn, tint } = useOrchestratorChat();
+	// In a V2 orchestrator's turns the person's bubbles take its colour, under white text.
+	const { on: orchestratorOn, tint: orchestratorTint } = useOrchestratorChat();
 	const inOrchestratorTurn = useContext(OrchestratorTurnContext);
+	const tint = inOrchestratorTurn ? orchestratorTint : undefined;
+	const question = useContext(OrchestratorQuestionContext);
+	const harness = useContext(ConversationHarness);
 	const tintedBubble = tint ? { backgroundColor: tint } : undefined;
 	const tintedText = tint ? TINTED_TEXT : undefined;
 	if (item.kind === "message") {
@@ -1525,7 +1562,7 @@ const TimelineItem = memo(function TimelineItem({
 			const { body, attachments } = stagedAttachmentParts(humanVisibleText(item.text));
 			// Long-press opens Edit and Copy, so the text is not selectable: a
 			// selection would take the same gesture.
-			return (
+			const own = (
 				<>
 				{reports.length > 0 ? <WorkerUpdateRows updates={reports} /> : null}
 				<View ref={userRow.ref} style={styles.userRow} onLayout={userRow.onLayout}>
@@ -1537,7 +1574,7 @@ const TimelineItem = memo(function TimelineItem({
 					}}>
 						<View style={[styles.userBubble, tintedBubble, { maxWidth: bubbleWidth }, item.content?.some((content) => content.type === "excerpt" && content.text) && { width: bubbleWidth }]}>
 							<SentResponseQuotes content={item.content} />
-							{body ? <Text style={[styles.userText, tintedText]}>{body}</Text> : null}
+							{body ? <SentText style={[styles.userText, tintedText]} text={body} /> : null}
 							{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}
 							{item.files?.length ? <MessageFiles files={item.files} spaced={Boolean(body) || attachments.length > 0} /> : null}
 							{delivery ? <Text style={styles.delivery}>{delivery}</Text> : null}
@@ -1546,9 +1583,13 @@ const TimelineItem = memo(function TimelineItem({
 				</View>
 				</>
 			);
+			const wordsOnly = attachments.length === 0 && !item.content?.length && !item.files?.length;
+			return item.senderSessionId && wordsOnly ? <OpeningBrief message={item} text={body} note={delivery}>{own}</OpeningBrief> : own;
 		}
 		// The note that asks a new orchestrator to open its chat is for the agent only (as on desktop).
 		if (item.role === "user" && item.origin !== "human" && item.clientMessageId?.startsWith("orchestrator-greeting:")) return null;
+		const shared = orchestratorOn ? sharedFrom(item) : null;
+		if (shared) return <SharedMessage {...shared} bubble={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]} text={[styles.userText, tintedText]} />;
 		if (item.role === "user") {
 			return <OriginMessageView message={item} fallback={<OriginMessage label={item.senderLabel || (item.origin === "automation" ? "Automation" : "Orchestrator")} text={item.text} />} />;
 		}
@@ -1563,6 +1604,9 @@ const TimelineItem = memo(function TimelineItem({
 		return <ApprovalCard activity={item} busy={approvalPending} onDecide={onDecide} handledBelow={item.sequence === answeredBelow} />;
 	}
 	if (item.activityKind === "user_input") {
+		if (question?.id === item.id) return <View style={styles.assistantRow}><OrchestratorQuestionCard key={item.id} activity={item} harness={question.harness} superseded={question.superseded} onResolve={question.onResolve} /></View>;
+		if (question && item.status === "pending") return null;
+		if (inOrchestratorTurn && item.status !== "pending") return <View style={styles.assistantRow}><OrchestratorQuestionRecord activity={item} harness={harness} /></View>;
 		return <UserInputCard activity={item} busy={inputPending} onResolve={onResolveInput} handledBelow={item.sequence === answeredBelow} />;
 	}
 	if (item.activityKind === "system" && item.detail?.event === "compaction") {
@@ -1572,6 +1616,8 @@ const TimelineItem = memo(function TimelineItem({
 		return <ProviderSwitchMarker activity={item} />;
 	}
 	if (orchestratorOn && orchestratorMessageOf(item)) return <OrchestratorMessageRow activity={item} />;
+	const botReply = orchestratorOn ? botReplyOf(item) : undefined;
+	if (botReply) return <BotReplyRow reply={botReply} createdAt={item.createdAt} />;
 	const era = orchestratorOn ? orchestratorEraMarker(item) : undefined;
 	if (era) return <OrchestratorEraMarker era={era} />;
 	if (item.activityKind === "system" && item.detail?.event === "steer") {
@@ -1580,6 +1626,8 @@ const TimelineItem = memo(function TimelineItem({
 		const files = (spaced: boolean) => detail.attachedFiles ? <MessageFiles files={detail.attachedFiles} spaced={spaced} /> : null;
 		// Another agent's message that arrived mid-turn names its sender, as one
 		// between turns does, and is marked steered as the person's own steer is.
+		const shared = orchestratorOn ? sharedFrom(item) : null;
+		if (shared) return <SharedMessage {...shared} bubble={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]} text={[styles.userText, tintedText]} />;
 		if (isAutomationSteer(detail)) {
 			const sender = detail.senderSessionId?.trim();
 			// AO Cloud's pull request feedback, queued then steered: its event, as it read while queued.
@@ -1593,7 +1641,7 @@ const TimelineItem = memo(function TimelineItem({
 		// This row never measures, so it sizes from the current estimate rather
 		// than a width inherited on mount, and follows the window when it turns.
 		return <View style={styles.userRow}>
-			<View style={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]}>{body ? <Text selectable style={[styles.userText, tintedText]}>{body}</Text> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}{files(Boolean(body) || attachments.length > 0)}</View>
+			<View style={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]}>{body ? <SentText selectable style={[styles.userText, tintedText]} text={body} /> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}{files(Boolean(body) || attachments.length > 0)}</View>
 			{/* Every message goes straight to an orchestrator, so "Steered" marks nothing there. */}
 			{inOrchestratorTurn ? null : <SteerNote detail={detail} />}
 		</View>;
@@ -1785,6 +1833,15 @@ function deliveryCopy(state?: string): string | undefined {
 		case "failed": return "Not sent";
 		default: return undefined;
 	}
+}
+
+/** The user's own message, brought from their chat with another orchestrator. */
+function SharedMessage({ name, body, bubble, text }: { name: string; body: string; bubble: StyleProp<ViewStyle>; text: StyleProp<TextStyle> }) {
+	const styles = useThemedStyles(makeStyles);
+	return <View style={styles.userRow}>
+		<Text numberOfLines={1} style={styles.author}>{`via ${name}`}</Text>
+		<View style={bubble}><Text selectable style={text}>{body}</Text></View>
+	</View>;
 }
 
 function OriginMessage({ label, text }: { label: string; text: string }) {
@@ -2094,7 +2151,7 @@ const ActivityRun = memo(function ActivityRun({ activities }: { activities: Conv
 	if (activities.length === 1 && hierarchy[0]?.children.length === 0) return <ActivityRow activity={activities[0]} />;
 	const nodes = new Map(hierarchy.map((node) => [node.activity.id, node]));
 	const roots = hierarchy.map((node) => node.activity);
-	const subgroups = groupSimilarActivities(roots);
+	const subgroups = open ? groupSimilarActivities(roots) : [];
 	const running = activities.some(stepInProgress);
 	const exited = activities.filter((activity) => nonzeroExit(activity) !== undefined).length;
 	const failed = activities.filter(isFailedCall).length;
@@ -2662,21 +2719,6 @@ function ErrorActivity({ activity }: { activity: ConversationActivity }) {
 	// turn printed one failure twice inside this card. Same rule as the renderer.
 	const { headline, detail } = providerErrorCopy(activity);
 	return <View style={[styles.errorCard, { borderColor: t.tintRed }]}><Feather name="alert-triangle" size={iconSize.sm} color={t.red} /><View style={{ flex: 1 }}><Text style={styles.errorTitle}>{headline}</Text>{detail ? <Text selectable style={styles.errorCopy}>{detail}</Text> : null}</View></View>;
-}
-
-/** A new orchestrator's agent is ready a moment before its hello starts. */
-const GREETING_GAP_MS = 4_000;
-
-/** `on`, and for `ms` after it stops. */
-function useLinger(on: boolean, ms: number): boolean {
-	const [held, setHeld] = useState(on);
-	if (on && !held) setHeld(true);
-	useEffect(() => {
-		if (on || !held) return;
-		const timer = setTimeout(() => setHeld(false), ms);
-		return () => clearTimeout(timer);
-	}, [on, held, ms]);
-	return on || held;
 }
 
 function EmptyConversation({ controller, heading }: { controller: string; heading?: string }) {
