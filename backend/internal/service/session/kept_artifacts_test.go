@@ -3,13 +3,16 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/artifactversions"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	sqlitestore "github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
@@ -32,22 +35,16 @@ func (c *storeDeletingCommander) DeleteSession(ctx context.Context, id domain.Se
 	return nil
 }
 
-// dirEmptier deletes a session's artifact files and leaves the directory, as
-// the production deleter does.
-type dirEmptier struct{ dataDir string }
-
-func (d dirEmptier) DeleteSession(_ context.Context, id domain.SessionID) error {
-	dir := sessionartifacts.Dir(d.dataDir, id)
-	entries, err := os.ReadDir(dir)
+func (c *storeDeletingCommander) DeleteSessionKeepingArtifacts(ctx context.Context, kept domain.KeptArtifactSession, _ bool, save func(context.Context) (domain.KeptArtifactFiles, error)) error {
+	files, err := save(ctx)
 	if err != nil {
 		return err
 	}
-	for _, entry := range entries {
-		if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
-			return err
-		}
+	deleted, err := c.store.DeleteTerminatedSessionKeepingArtifacts(ctx, kept, files)
+	if err == nil && !deleted {
+		return errors.New("session not deleted")
 	}
-	return nil
+	return err
 }
 
 type keptFixture struct {
@@ -67,7 +64,7 @@ func newKeptFixture(t *testing.T) keptFixture {
 	}
 	svc := NewWithDeps(Deps{
 		Manager: &storeDeletingCommander{fakeCommander: &fakeCommander{}, store: store}, Store: store, DataDir: dataDir,
-		ArtifactDeleter: dirEmptier{dataDir: dataDir}, Clock: func() time.Time { return now },
+		ArtifactDeleter: artifactversions.New(store, dataDir, nil), Clock: func() time.Time { return now },
 	})
 	return keptFixture{svc: svc, store: store, dataDir: dataDir, now: now}
 }
@@ -107,8 +104,8 @@ func (f keptFixture) archivedSession(t *testing.T, name string, files ...string)
 }
 
 // Deleting a session and keeping its artifacts leaves its files, view only,
-// listed under its project and served from the same directory, while its
-// version history goes with it. Deleting the last file takes the rest.
+// listed under its project and served from the same directory, each with its
+// final version. Deleting the last file takes the rest.
 func TestDeleteKeepingArtifactsKeepsTheFilesUntilEachIsDeleted(t *testing.T) {
 	ctx := context.Background()
 	f := newKeptFixture(t)
@@ -124,8 +121,11 @@ func TestDeleteKeepingArtifactsKeepsTheFilesUntilEachIsDeleted(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "report.html")); err != nil {
 		t.Fatalf("kept file gone: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, sessionartifacts.VersionsDir)); !os.IsNotExist(err) {
-		t.Fatalf("version history kept: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, sessionartifacts.VersionsDir, "blobs", "ab", "abc")); !os.IsNotExist(err) {
+		t.Fatalf("unused version content kept: %v", err)
+	}
+	if versions, err := f.store.ListSessionArtifactVersions(ctx, id, "report.html"); err != nil || len(versions) != 1 {
+		t.Fatalf("versions of the kept report = %+v, %v; want its final one", versions, err)
 	}
 
 	sets, err := f.svc.ListKeptArtifacts(ctx)
@@ -173,6 +173,9 @@ func TestDeleteKeepingArtifactsKeepsTheFilesUntilEachIsDeleted(t *testing.T) {
 	if sets, err := f.svc.ListKeptArtifacts(ctx); err != nil || len(sets) != 0 {
 		t.Fatalf("kept sets after the last delete = %+v, %v", sets, err)
 	}
+	if rows, err := f.store.ListSessionArtifacts(ctx, id); err != nil || len(rows) != 0 {
+		t.Fatalf("artifact rows after the last delete = %+v, %v", rows, err)
+	}
 	if _, _, err := f.svc.ArtifactRecord(ctx, id); !isNotFound(err) {
 		t.Fatalf("ArtifactRecord after the last delete err = %v, want not found", err)
 	}
@@ -182,7 +185,7 @@ func TestDeleteKeepingArtifactsKeepsTheFilesUntilEachIsDeleted(t *testing.T) {
 }
 
 // A session without artifact files is simply deleted, and a plain delete takes
-// the files and forgets a kept record an earlier, failed keeping delete left.
+// the files.
 func TestDeleteWithoutKeepingLeavesNothingKept(t *testing.T) {
 	ctx := context.Background()
 	f := newKeptFixture(t)
@@ -191,9 +194,6 @@ func TestDeleteWithoutKeepingLeavesNothingKept(t *testing.T) {
 		t.Fatalf("DeleteKeepingArtifacts: %v", err)
 	}
 	withFiles := f.archivedSession(t, "Report", "report.md")
-	if err := f.store.KeepSessionArtifacts(ctx, domain.KeptArtifactSession{SessionID: withFiles, ProjectID: "mer", KeptAt: f.now}); err != nil {
-		t.Fatal(err)
-	}
 	if err := f.svc.Delete(ctx, withFiles, false); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
@@ -206,6 +206,35 @@ func TestDeleteWithoutKeepingLeavesNothingKept(t *testing.T) {
 	if sets, err := f.svc.ListKeptArtifacts(ctx); err != nil || len(sets) != 0 {
 		t.Fatalf("kept sets = %+v, %v", sets, err)
 	}
+}
+
+// Artifacts that keep changing during the delete leave the session as it is, for
+// the person to try again and for retention to retry without an error.
+func TestDeleteKeepingArtifactsRefusesWhileTheArtifactsAreChanging(t *testing.T) {
+	ctx := context.Background()
+	f := newKeptFixture(t)
+	id := f.archivedSession(t, "Report", "report.md")
+	f.svc.artifactDeleter = changingKeeper{}
+	f.svc.clock = func() time.Time { return time.Now().AddDate(0, 0, 60) }
+	var apiErr *apierr.Error
+	if err := f.svc.DeleteKeepingArtifacts(ctx, id, false); !errors.As(err, &apiErr) || apiErr.Kind != apierr.KindConflict {
+		t.Fatalf("err = %v, want a conflict", err)
+	}
+	if err := f.svc.DeleteExpired(ctx, 30); err != nil {
+		t.Fatalf("DeleteExpired: %v", err)
+	}
+	if _, found, err := f.store.GetSession(ctx, id); err != nil || !found {
+		t.Fatalf("session after a refused delete: found = %v, %v", found, err)
+	}
+	if _, found, err := f.store.GetKeptArtifactSession(ctx, id); err != nil || found {
+		t.Fatalf("kept record after a refused delete: found = %v, %v", found, err)
+	}
+}
+
+type changingKeeper struct{ *artifactversions.Capturer }
+
+func (changingKeeper) SaveForKeeping(context.Context, domain.SessionRecord) (domain.KeptArtifactFiles, error) {
+	return domain.KeptArtifactFiles{}, fmt.Errorf("scan: %w", domain.ErrSessionArtifactsChanged)
 }
 
 // Retention deletes expired sessions and keeps the artifacts of those that

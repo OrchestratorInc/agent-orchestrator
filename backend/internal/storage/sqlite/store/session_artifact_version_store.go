@@ -54,7 +54,7 @@ func (s *Store) AppendSessionArtifactVersion(ctx context.Context, v domain.Sessi
 	)
 	err := s.inTx(ctx, "append artifact version", func(q *gen.Queries) error {
 		if err := q.InsertSessionArtifact(ctx, gen.InsertSessionArtifactParams{
-			ID: uuid.NewString(), SessionID: v.SessionID, Path: v.Path, CreatedAt: v.CreatedAt,
+			ID: uuid.NewString(), SessionID: &v.SessionID, Folder: v.SessionID, Path: v.Path, CreatedAt: v.CreatedAt,
 		}); err != nil {
 			return err
 		}

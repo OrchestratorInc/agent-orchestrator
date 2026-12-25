@@ -13,42 +13,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-const clearKeptArtifacts = `-- name: ClearKeptArtifacts :exec
-DELETE FROM kept_artifacts WHERE session_id = ?1
-`
-
-func (q *Queries) ClearKeptArtifacts(ctx context.Context, sessionID string) error {
-	_, err := q.db.ExecContext(ctx, clearKeptArtifacts, sessionID)
-	return err
-}
-
-const copySessionArtifactsToKept = `-- name: CopySessionArtifactsToKept :exec
-INSERT INTO kept_artifacts (id, session_id, path, registered_at, previous_paths, created_at)
-SELECT a.id, a.session_id, a.path, a.registered_at, a.previous_paths, a.created_at
-FROM session_artifacts AS a
-WHERE a.session_id = ?1
-`
-
-func (q *Queries) CopySessionArtifactsToKept(ctx context.Context, sessionID domain.SessionID) error {
-	_, err := q.db.ExecContext(ctx, copySessionArtifactsToKept, sessionID)
-	return err
-}
-
-const deleteKeptArtifact = `-- name: DeleteKeptArtifact :exec
-DELETE FROM kept_artifacts
-WHERE session_id = ?1 AND path = ?2
-`
-
-type DeleteKeptArtifactParams struct {
-	SessionID string
-	Path      string
-}
-
-func (q *Queries) DeleteKeptArtifact(ctx context.Context, arg DeleteKeptArtifactParams) error {
-	_, err := q.db.ExecContext(ctx, deleteKeptArtifact, arg.SessionID, arg.Path)
-	return err
-}
-
 const deleteKeptArtifactSession = `-- name: DeleteKeptArtifactSession :exec
 DELETE FROM kept_artifact_sessions WHERE session_id = ?1
 `
@@ -116,43 +80,6 @@ func (q *Queries) ListKeptArtifactSessions(ctx context.Context) ([]ListKeptArtif
 			&i.ProjectID,
 			&i.Title,
 			&i.KeptAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listKeptArtifacts = `-- name: ListKeptArtifacts :many
-SELECT id, session_id, path, registered_at, previous_paths, created_at
-FROM kept_artifacts
-WHERE session_id = ?1
-ORDER BY path
-`
-
-func (q *Queries) ListKeptArtifacts(ctx context.Context, sessionID string) ([]KeptArtifact, error) {
-	rows, err := q.db.QueryContext(ctx, listKeptArtifacts, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []KeptArtifact{}
-	for rows.Next() {
-		var i KeptArtifact
-		if err := rows.Scan(
-			&i.ID,
-			&i.SessionID,
-			&i.Path,
-			&i.RegisteredAt,
-			&i.PreviousPaths,
-			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

@@ -20,17 +20,17 @@ func databaseCopyPath(dataDir string) string {
 	return filepath.Join(dataDir, "backups", "ao-before-update.db")
 }
 
-// copyBeforeArtifactVersionsMove saves a copy of ao.db while its artifact
-// versions are still keyed by path, before any migration or repair runs, so the
+// copyBeforeArtifactVersionsMove saves a copy of ao.db before an update that
+// rebuilds its artifact versions, before any migration or repair runs, so the
 // copy is one the build that wrote it can open. Without the copy the database
 // is not updated.
 func copyBeforeArtifactVersionsMove(ctx context.Context, db *sql.DB, dataDir string) error {
-	var byPath bool
-	if err := db.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM pragma_table_info('session_artifact_versions') WHERE name = 'session_id')`).Scan(&byPath); err != nil {
+	var rebuilds bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('session_artifact_versions'))
+		AND NOT EXISTS (SELECT 1 FROM pragma_table_info('session_artifacts') WHERE name = 'folder')`).Scan(&rebuilds); err != nil {
 		return errors.Errorf("inspect artifact versions: %w", err)
 	}
-	if !byPath {
+	if !rebuilds {
 		return nil
 	}
 	var hasVersions bool

@@ -14,3 +14,12 @@ type KeptArtifactSession struct {
 	Title  string
 	KeptAt time.Time
 }
+
+// KeptArtifactFiles says, by artifact ID, what the disk held just before a
+// session is deleted with its artifacts kept. Saved are the artifacts whose
+// newest version is their file, and Gone the ones without a file. Any other
+// artifact is kept as its file, without versions.
+type KeptArtifactFiles struct {
+	Saved []string
+	Gone  []string
+}

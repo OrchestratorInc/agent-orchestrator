@@ -252,18 +252,21 @@ func (c *SessionsController) deleteArtifactFile(w http.ResponseWriter, r *http.R
 		envelope.WriteError(w, r, errors.Errorf("delete artifact file: %w", err))
 		return
 	}
-	if kept {
-		c.forgetKeptArtifact(w, r, sess, clean)
-		return
-	}
 	if c.ArtifactVersions != nil {
 		if err := c.ArtifactVersions.DeleteArtifact(r.Context(), sess.SessionRecord, clean); err != nil {
 			envelope.WriteError(w, r, errors.Errorf("delete artifact: %w", err))
 			return
 		}
-	} else if err := c.Svc.UnregisterArtifact(r.Context(), sess.ID, clean); err != nil {
-		envelope.WriteError(w, r, errors.Errorf("unregister artifact: %w", err))
+	}
+	if kept {
+		c.forgetKeptArtifact(w, r, sess, clean)
 		return
+	}
+	if c.ArtifactVersions == nil {
+		if err := c.Svc.UnregisterArtifact(r.Context(), sess.ID, clean); err != nil {
+			envelope.WriteError(w, r, errors.Errorf("unregister artifact: %w", err))
+			return
+		}
 	}
 	updated, err := c.Svc.Get(r.Context(), sessionID(r))
 	if err != nil {

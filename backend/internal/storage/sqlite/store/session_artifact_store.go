@@ -29,7 +29,7 @@ func (s *Store) AddSessionArtifacts(ctx context.Context, id domain.SessionID, re
 		for _, registration := range registrations {
 			path := registration.Path
 			if err := q.InsertSessionArtifact(ctx, gen.InsertSessionArtifactParams{
-				ID: uuid.NewString(), SessionID: id, Path: path, CreatedAt: registeredAt,
+				ID: uuid.NewString(), SessionID: &id, Folder: id, Path: path, CreatedAt: registeredAt,
 			}); err != nil {
 				return err
 			}
@@ -50,7 +50,8 @@ func (s *Store) AddSessionArtifacts(ctx context.Context, id domain.SessionID, re
 }
 
 // ListSessionArtifacts returns the session's artifact rows, by path, with
-// HasVersions set for a scan to plan from.
+// HasVersions set for a scan to plan from. For a session deleted with its
+// artifacts kept, it returns the rows kept.
 func (s *Store) ListSessionArtifacts(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactRecord, error) {
 	rows, err := s.qr.ListSessionArtifacts(ctx, id)
 	if err != nil {
@@ -152,7 +153,7 @@ func (s *Store) ApplySessionArtifactChanges(ctx context.Context, id domain.Sessi
 		}
 		for _, row := range changes.Insert {
 			if err := q.InsertSessionArtifact(ctx, gen.InsertSessionArtifactParams{
-				ID: row.ID, SessionID: id, Path: row.Path, CreatedAt: row.CreatedAt,
+				ID: row.ID, SessionID: &id, Folder: id, Path: row.Path, CreatedAt: row.CreatedAt,
 				FileDev: int64(row.File.Dev), FileIno: int64(row.File.Ino), FileBirth: row.File.Birth, FileGeneration: int64(row.File.Generation), FileMtime: row.File.ModTime, //nolint:gosec // see above
 			}); err != nil {
 				return err
@@ -199,7 +200,7 @@ func moveSessionArtifact(ctx context.Context, q *gen.Queries, id, from, to strin
 func sessionArtifactRecord(row gen.SessionArtifact) domain.SessionArtifactRecord {
 	record := domain.SessionArtifactRecord{
 		ID:        row.ID,
-		SessionID: row.SessionID,
+		SessionID: row.Folder,
 		Path:      row.Path,
 		File:      domain.FileIdentity{Dev: uint64(row.FileDev), Ino: uint64(row.FileIno), Birth: row.FileBirth, Generation: uint64(row.FileGeneration), ModTime: row.FileMtime}, //nolint:gosec // written from these uint64 values
 		CreatedAt: row.CreatedAt,

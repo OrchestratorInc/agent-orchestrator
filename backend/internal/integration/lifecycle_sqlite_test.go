@@ -593,6 +593,16 @@ func TestDeletingAForkKeepsItsArtifactsUnlessAskedToDeleteThem(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			failed := errors.New("save failed")
+			if err := mgr.DeleteSessionKeepingArtifacts(ctx, domain.KeptArtifactSession{SessionID: fork.ID}, true, func(context.Context) (domain.KeptArtifactFiles, error) {
+				return domain.KeptArtifactFiles{}, failed
+			}); !errors.Is(err, failed) {
+				t.Fatalf("delete after a failed save err = %v", err)
+			}
+			if _, found, err := store.GetSession(ctx, fork.ID); err != nil || !found {
+				t.Fatalf("session after a failed save: found = %v, %v", found, err)
+			}
+
 			if err := tc.delete(ctx, svc, fork.ID); err != nil {
 				t.Fatal(err)
 			}
@@ -617,6 +627,9 @@ func TestDeletingAForkKeepsItsArtifactsUnlessAskedToDeleteThem(t *testing.T) {
 			}
 			if len(sets) != 1 || sets[0].SessionID != fork.ID || len(sets[0].Files) != 1 {
 				t.Fatalf("kept sets = %+v, want the fork's report", sets)
+			}
+			if versions, err := store.ListSessionArtifactVersions(ctx, fork.ID, "report.md"); err != nil || len(versions) != 1 || versions[0].ArtifactID != sets[0].Files[0].ID {
+				t.Fatalf("versions of the kept report = %+v, %v; want its final one", versions, err)
 			}
 		})
 	}

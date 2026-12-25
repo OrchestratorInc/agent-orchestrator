@@ -17,12 +17,17 @@ import (
 
 func artifactVersionsByIDMigration(t *testing.T) int64 {
 	t.Helper()
+	return migrationNamed(t, "_artifact_versions_by_artifact_id.sql")
+}
+
+func migrationNamed(t *testing.T, suffix string) int64 {
+	t.Helper()
 	for version, name := range shippedMigrations {
-		if strings.HasSuffix(name, "_artifact_versions_by_artifact_id.sql") {
+		if strings.HasSuffix(name, suffix) {
 			return version
 		}
 	}
-	t.Fatal("migration not found")
+	t.Fatalf("migration %s not found", suffix)
 	return 0
 }
 
@@ -311,6 +316,120 @@ func TestOpenMakesNoCopyWithoutArtifactVersions(t *testing.T) {
 				t.Fatalf("a copy was made: %v", err)
 			}
 		})
+	}
+}
+
+const (
+	artifactsWithoutSession = `SELECT id, folder, path, CAST(registered_at AS TEXT), previous_paths, CAST(created_at AS TEXT)
+		FROM session_artifacts WHERE session_id IS NULL ORDER BY 1`
+	keptArtifacts = `SELECT id, session_id, path, CAST(registered_at AS TEXT), previous_paths, CAST(created_at AS TEXT)
+		FROM kept_artifacts WHERE session_id NOT IN (SELECT id FROM sessions) ORDER BY 1`
+	keptArtifactSessions = `SELECT session_id, project_id, title, CAST(kept_at AS TEXT) FROM kept_artifact_sessions ORDER BY 1`
+)
+
+func seedKeptArtifacts(t *testing.T, db *sql.DB) {
+	t.Helper()
+	mustExec(t, db, `INSERT INTO kept_artifact_sessions (session_id, project_id, title, kept_at) VALUES
+		('web-0', 'web', 'Old report', '2026-12-06 10:00:00+00:00'), ('web-2', 'web', 'Delete failed', '2026-12-06 10:00:00+00:00')`)
+	mustExec(t, db, `INSERT INTO kept_artifacts (id, session_id, path, registered_at, previous_paths, created_at) VALUES
+		('id-kept', 'web-0', 'kept.md', '2026-12-01 10:00:00+00:00', '["old.md"]', '2026-12-01 09:00:00+00:00'),
+		('id-other', 'web-2', 'report.html', NULL, '[]', '2026-12-01 09:00:00+00:00')`)
+}
+
+func TestArtifactsMoveOutOfTheirSessionsAndBack(t *testing.T) {
+	version := migrationNamed(t, "_artifacts_without_session.sql")
+	db := openMigratedDatabaseCopy(t, artifactVersionsByIDMigration(t)-1)
+	seedArtifactVersionsByPath(t, db)
+	upTo(t, db, version-1)
+	seedKeptArtifacts(t, db)
+	versions, artifacts := queryLines(t, db, versionsByArtifact), queryLines(t, db, allArtifacts)
+	kept, folders := queryLines(t, db, keptArtifacts), queryLines(t, db, keptArtifactSessions)
+	if len(kept) != 1 {
+		t.Fatalf("seeded kept rows = %v", kept)
+	}
+
+	// Taking an index's name fails one of the last statements, after every row moved.
+	mustExec(t, db, `CREATE TABLE blocker (x TEXT)`)
+	mustExec(t, db, `CREATE INDEX idx_session_artifacts_session ON blocker (x)`)
+	gooseMu.Lock()
+	err := goose.UpTo(db, "migrations", version)
+	gooseMu.Unlock()
+	if err == nil {
+		t.Fatal("the update went through despite the taken index name")
+	}
+	same := func(when string) {
+		t.Helper()
+		if !slices.Equal(queryLines(t, db, versionsByArtifact), versions) || !slices.Equal(queryLines(t, db, allArtifacts), artifacts) ||
+			!slices.Equal(queryLines(t, db, keptArtifacts), kept) || !slices.Equal(queryLines(t, db, keptArtifactSessions), folders) {
+			t.Fatalf("%s: the artifacts differ from before the update", when)
+		}
+		requireSoundDatabase(t, db)
+	}
+	same("after a failed update")
+	mustExec(t, db, `DROP TABLE blocker`)
+
+	upTo(t, db, version)
+	if got := queryLines(t, db, versionsByArtifact); !slices.Equal(got, versions) {
+		t.Fatalf("versions = %v, want %v", got, versions)
+	}
+	if got := queryLines(t, db, artifactsWithoutSession); !slices.Equal(got, kept) {
+		t.Fatalf("artifacts without a session = %v, want %v", got, kept)
+	}
+	after := queryLines(t, db, allArtifacts)
+	for _, artifact := range artifacts {
+		if !slices.Contains(after, artifact) {
+			t.Fatalf("artifact %s changed: %v", artifact, after)
+		}
+	}
+	if len(after) != len(artifacts)+len(kept) {
+		t.Fatalf("artifacts = %v", after)
+	}
+	if got := queryLines(t, db, `SELECT id FROM session_artifacts WHERE session_id <> folder
+		OR (session_id IS NULL AND folder NOT IN (SELECT session_id FROM kept_artifact_sessions))`); len(got) != 0 {
+		t.Fatalf("artifacts in no known folder = %v", got)
+	}
+	requireSoundDatabase(t, db)
+
+	downTo(t, db, version-1)
+	same("after going back")
+}
+
+func TestOpenCopiesTheDatabaseBeforeArtifactsLeaveTheirSessions(t *testing.T) {
+	version := migrationNamed(t, "_artifacts_without_session.sql")
+	dataDir := t.TempDir()
+	db := openMigratedDatabaseCopyAt(t, dataDir, artifactVersionsByIDMigration(t)-1, pragmas)
+	seedArtifactVersionsByPath(t, db)
+	upTo(t, db, version-1)
+	versions := queryLines(t, db, versionsByArtifact)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	saved := openRawDatabase(t, filepath.Join(dataDir, "ao.db"))
+	if got := queryLines(t, saved, versionsByArtifact); !slices.Equal(got, versions) {
+		t.Fatalf("versions = %v, want %v", got, versions)
+	}
+	restored := t.TempDir()
+	body, err := os.ReadFile(databaseCopyPath(dataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restored, "ao.db"), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := openRawDatabase(t, filepath.Join(restored, "ao.db"))
+	var applied int64
+	if err := old.QueryRow(`SELECT MAX(version_id) FROM goose_db_version`).Scan(&applied); err != nil || applied >= version {
+		t.Fatalf("the copy has migration %d applied, %v", applied, err)
+	}
+	if got := queryLines(t, old, versionsByArtifact); !slices.Equal(got, versions) {
+		t.Fatalf("versions in the copy = %v, want %v", got, versions)
 	}
 }
 

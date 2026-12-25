@@ -1,0 +1,97 @@
+package artifactversions
+
+import (
+	"cmp"
+	"context"
+	"io/fs"
+	"os"
+	"path/filepath"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
+)
+
+// maxFinalSaves bounds how often saveFinal reads a file that keeps changing.
+const maxFinalSaves = 3
+
+// SaveForKeeping saves every artifact file of sess as it is now, just before
+// the session is deleted with its artifacts kept.
+func (c *Capturer) SaveForKeeping(ctx context.Context, sess domain.SessionRecord) (domain.KeptArtifactFiles, error) {
+	files, err := c.scanAll(ctx, sess)
+	if err != nil {
+		return domain.KeptArtifactFiles{}, err
+	}
+	saved := make(map[string]bool, len(files))
+	for _, f := range files {
+		if saved[f.Path], err = c.saveFinal(ctx, sess, f.Path); err != nil {
+			return domain.KeptArtifactFiles{}, errors.Errorf("save artifact %s of %s: %w", f.Path, sess.ID, err)
+		}
+	}
+	rows, err := c.store.ListSessionArtifacts(ctx, sess.ID)
+	if err != nil {
+		return domain.KeptArtifactFiles{}, err
+	}
+	dir := cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID))
+	var out domain.KeptArtifactFiles
+	for _, row := range rows {
+		if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(row.Path))); errors.Is(err, fs.ErrNotExist) {
+			out.Gone = append(out.Gone, row.ID)
+		} else if saved[row.Path] {
+			out.Saved = append(out.Saved, row.ID)
+		}
+	}
+	return out, nil
+}
+
+// saveFinal reports whether the newest version of the file at relPath is now
+// its content. A file too large to version, or deleted since the scan, has none.
+func (c *Capturer) saveFinal(ctx context.Context, sess domain.SessionRecord, relPath string) (bool, error) {
+	var err error
+	for range maxFinalSaves {
+		if _, err = c.snapshotScanned(ctx, sess, relPath); !errors.Is(err, ErrUnsettled) {
+			break
+		}
+	}
+	if errors.Is(err, ErrTooLarge) || errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// RemoveUnusedVersions deletes the stored content that no version of a deleted
+// session's kept artifacts refers to, and what its turns kept.
+func (c *Capturer) RemoveUnusedVersions(ctx context.Context, id domain.SessionID) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.observed, id)
+	delete(c.swept, id)
+	versions, err := c.store.ListLatestSessionArtifactVersions(ctx, id)
+	if err != nil {
+		return err
+	}
+	used := make(map[string]bool, len(versions))
+	for _, v := range versions {
+		used[blobPath(v.SHA256)] = true
+	}
+	root, err := os.OpenRoot(sessionartifacts.Dir(c.dataDir, id))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	if len(used) == 0 {
+		return root.RemoveAll(sessionartifacts.VersionsDir)
+	}
+	var failed []error
+	err = fs.WalkDir(root.FS(), sessionartifacts.VersionsDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if name := filepath.FromSlash(path); !d.IsDir() && !used[name] {
+			failed = append(failed, root.Remove(name))
+		}
+		return nil
+	})
+	return errors.Join(append(failed, err)...)
+}
