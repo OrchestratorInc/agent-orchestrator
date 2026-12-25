@@ -469,6 +469,11 @@ describe("native WorkOS authentication", () => {
     for (const baseUrl of ["https://other.example", "https://cloud.example.other.example", "https://cloud.example:8443", "https://cloud.example/elsewhere"]) {
       await expect(handler({}, { baseUrl, provider: "codex" }), baseUrl).rejects.toThrow("not the configured Orchestrator Cloud control plane");
     }
+    installCloudIPC(() => dataDir, mocks.notifyRenderers, undefined, async () => null);
+    const unconfigured = mocks.ipcHandle.mock.calls.findLast(
+      ([channel]) => channel === "cloud:connectProviderAuth",
+    )?.[1] as typeof handler;
+    await expect(unconfigured({}, { baseUrl: "https://cloud.example", provider: "codex" })).rejects.toThrow("No Orchestrator Cloud control plane is configured.");
     expect(mocks.providerAuthenticate).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
   });

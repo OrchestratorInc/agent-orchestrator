@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { resolveCheckedOutBranch, scanImportFolder } from "./import-folder-scan";
+import { checkGitRepository, resolveCheckedOutBranch, scanImportFolder } from "./import-folder-scan";
 
 const execFileAsync = promisify(execFile);
 
@@ -45,6 +45,21 @@ beforeEach(() => {
 
 afterEach(async () => {
 	await Promise.all(tempRoots.map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+describe("checkGitRepository", () => {
+	it("tells whether git can read the repository at an address", async () => {
+		const root = await tempDir();
+		await committedRepo(path.join(root, "repo"));
+		await expect(checkGitRepository(path.join(root, "repo"))).resolves.toBe(true);
+		await expect(checkGitRepository(path.join(root, "missing"))).resolves.toBe(false);
+	});
+
+	it.skipIf(process.platform === "win32")("hands git the address as an address, never as an option", async () => {
+		const bin = await tempDir();
+		await writeFile(path.join(bin, "git"), '#!/bin/sh\nwhile [ "$1" != "--" ]; do shift || exit 1; done\n[ "$2" = "--heads" ]\n', { mode: 0o755 });
+		await expect(checkGitRepository("--heads", { env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } })).resolves.toBe(true);
+	});
 });
 
 describe("scanImportFolder", () => {
