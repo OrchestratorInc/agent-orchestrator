@@ -2,7 +2,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseOpenFolderPathArg } from "./open-folder-arg";
 
 const tempRoots: string[] = [];
@@ -41,10 +41,15 @@ describe("parseOpenFolderPathArg", () => {
 
 	it("never takes a link for a folder, even one whose text resolves to a real directory", async () => {
 		const dir = await tempDir();
-		const resolvesToDir = `x/../${path.relative(process.cwd(), dir)}`;
-		expect(path.resolve(`ao:${resolvesToDir}`)).toBe(path.resolve(dir));
-		for (const scheme of ["ao", "ao-app", "AO", "https", "file"]) {
-			expect(parseOpenFolderPathArg(["electron.exe", `${scheme}:${resolvesToDir}`])).toBeUndefined();
+		const cwd = vi.spyOn(process, "cwd").mockReturnValue(path.dirname(dir));
+		try {
+			const resolvesToDir = `x/../${path.basename(dir)}`;
+			expect(path.resolve(`ao:${resolvesToDir}`)).toBe(path.resolve(dir));
+			for (const scheme of ["ao", "ao-app", "AO", "https", "file"]) {
+				expect(parseOpenFolderPathArg(["electron.exe", `${scheme}:${resolvesToDir}`])).toBeUndefined();
+			}
+		} finally {
+			cwd.mockRestore();
 		}
 	});
 
