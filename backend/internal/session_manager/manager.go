@@ -3776,6 +3776,13 @@ func restoredAgentConfig(rec domain.SessionRecord, cfg domain.ProjectConfig) por
 	return merged
 }
 
+// terminalAgentConfig is restoredAgentConfig with the mode the agent's CLI takes. The session keeps its own.
+func terminalAgentConfig(rec domain.SessionRecord, cfg domain.ProjectConfig) ports.AgentConfig {
+	merged := restoredAgentConfig(rec, cfg)
+	merged.Permissions = domain.AgentPermissionMode(rec.Harness, merged.Permissions)
+	return merged
+}
+
 // EffectiveSpawnAgentConfig merges project, role, and per-start tuning for
 // admission bookkeeping without running model discovery or changing settings.
 func EffectiveSpawnAgentConfig(cfg ports.SpawnConfig, project domain.ProjectConfig) ports.AgentConfig {
@@ -5451,7 +5458,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		}
 		m.augmentAgentRuntimeEnv(agent, env)
 		m.applyImportedConfigEnv(ctx, rec, env)
-		pinRuntimePermissionEnv(env, restoredAgentConfig(rec, project.Config).Permissions)
+		pinRuntimePermissionEnv(env, terminalAgentConfig(rec, project.Config).Permissions)
 	}
 	rec, launchPath, err := m.importLaunch(ctx, operation, rec, ws.Path, env, preparedImportEnv)
 	if err != nil {
@@ -5475,7 +5482,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		return RestoreResult{}, relaunchFailed("system prompt file", errors.Errorf("%s %s: system prompt file: %w", operation, rec.ID, err))
 	}
 
-	agentConfig := restoredAgentConfig(rec, project.Config)
+	agentConfig := terminalAgentConfig(rec, project.Config)
 	agentConfig.Launch = m.sessionLaunchOptions(ctx, rec.ID)
 	// Only a provider switch passes its own prompt; it rolls back a failed start itself.
 	switching := promptOverride != nil

@@ -718,9 +718,7 @@ func clampPermission(harness domain.AgentHarness, requested, preferred, ceiling 
 		}
 		return requested, nil
 	}
-	if preferred == ports.PermissionModeAsk && harness != domain.HarnessCodex {
-		preferred = ports.PermissionModeDefault
-	}
+	preferred = domain.AgentPermissionMode(harness, preferred)
 	if len(supported) == 0 {
 		supported = ports.PermissionModesStrictestFirst
 		if harness == domain.HarnessCodex {

@@ -1308,7 +1308,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			PrepareEnv:             prepareEnv,
 			Model:                  cfg.Model,
 			Effort:                 cfg.Effort,
-			Permissions:            cfg.Permissions,
+			Permissions:            domain.AgentPermissionMode(cfg.Harness, cfg.Permissions),
 			ReadOnly:               cfg.ReadOnly,
 			NoFileEdits:            cfg.NoFileEdits,
 			SystemPrompt:           providerSystemPrompt,
@@ -1329,7 +1329,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			PrepareEnv:            prepareEnv,
 			Model:                 cfg.Model,
 			Effort:                cfg.Effort,
-			Permissions:           cfg.Permissions,
+			Permissions:           domain.AgentPermissionMode(cfg.Harness, cfg.Permissions),
 			ReadOnly:              cfg.ReadOnly,
 			NoFileEdits:           cfg.NoFileEdits,
 			SystemPrompt:          providerSystemPrompt,
@@ -3134,6 +3134,7 @@ func (s *Service) PermissionModes(ctx context.Context, harness domain.AgentHarne
 // chatAdmissionError keeps preflight and controller admission on the same
 // transport floor and provider-native permission contract.
 func chatAdmissionError(driver ports.ChatDriver, harness domain.AgentHarness, caps ports.ChatCapabilities, permissions ports.PermissionMode) error {
+	permissions = domain.AgentPermissionMode(harness, permissions)
 	if err := capabilityAdmissionError(harness, caps, permissions); err != nil {
 		return err
 	}

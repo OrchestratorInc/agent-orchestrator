@@ -180,6 +180,14 @@ func PortablePermissionMode(harness AgentHarness, mode PermissionMode) Permissio
 	return mode
 }
 
+// AgentPermissionMode is mode as harness takes it: only Codex knows ask, and other agents ask in their default.
+func AgentPermissionMode(harness AgentHarness, mode PermissionMode) PermissionMode {
+	if mode == PermissionModeAsk && harness != HarnessCodex {
+		return PermissionModeDefault
+	}
+	return mode
+}
+
 // Validate rejects values outside the typed vocabulary so a bad config is
 // refused when it is set (CLI/API) rather than silently dropped at spawn.
 func (c AgentConfig) Validate() error {
