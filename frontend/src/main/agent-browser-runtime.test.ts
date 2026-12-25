@@ -34,6 +34,9 @@ describe("agent-browser command policy", () => {
 			["snapshot", "--cdp", "9222"],
 			["snapshot", "--profile", "Default"],
 			["get", "cdp-url"],
+			["get", "--json", "cdp-url"],
+			["get", "--annotate", "CDP-URL"],
+			["get", "--timeout", "5000", "cdp-url", "--json"],
 			["open", "file:///tmp/secret"],
 			["network", "route", "*", "--abort"],
 		]) {
@@ -513,6 +516,35 @@ describe("agent-browser runtime lifecycle", () => {
 			await expect(stat(target)).rejects.toMatchObject({ code: "ENOENT" });
 			await expect(stat(written)).rejects.toMatchObject({ code: "ENOENT" });
 			expect(result).toEqual({ output: `Screenshot saved to ${target}`, files: { [target]: Buffer.from("png-bytes").toString("base64") } });
+		} finally {
+			await runtime.dispose();
+			await cleanup(dataDir);
+		}
+	});
+
+	it("keeps the session's private endpoint out of what a command returns", async () => {
+		const endpoint = "ws://127.0.0.1:1/fixture-token";
+		const { dataDir, runtime } = await fixture({
+			start: async () => endpoint,
+			processRunner: async (...args) => {
+				const command = args[1] as string[];
+				if (command[0] === "stream") return { stdout: "", stderr: "", exitCode: 0 };
+				if (command[0] === "click") return { stdout: "", stderr: `cannot reach ${endpoint}`, exitCode: 1 };
+				return {
+					stdout: JSON.stringify({ success: true, data: { url: "http://example.test/", lifecycle: { requested: endpoint } } }),
+					stderr: `connected to ${endpoint}`,
+					exitCode: 0,
+				};
+			},
+		});
+		try {
+			const result = await runtime.run("session-1", ["get", "url", "--json"], provider);
+			expect(result.stdout).toContain("http://example.test/");
+			expect(result.stdout + result.stderr).not.toContain("fixture-token");
+			expect((await runtime.runRaw("session-1", ["get", "url", "--json"], provider)).output).not.toContain("fixture-token");
+			const failure = await runtime.run("session-1", ["click", "@e1"], provider).catch((error: Error) => error);
+			expect(failure).toMatchObject({ code: "AGENT_BROWSER_COMMAND_FAILED" });
+			expect((failure as Error).message).not.toContain("fixture-token");
 		} finally {
 			await runtime.dispose();
 			await cleanup(dataDir);

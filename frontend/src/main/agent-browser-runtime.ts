@@ -39,6 +39,8 @@ const NATIVE_ENV_ALLOWLIST = new Set([
 	"force_color",
 ]);
 
+const PRIVATE_ENDPOINT_TOKEN = "[private]";
+
 const ALLOWED_COMMANDS = new Set([
 	"open",
 	"snapshot",
@@ -234,11 +236,9 @@ export class AgentBrowserRuntime {
 		// default, so reassert the input-surface policy immediately before every
 		// command. agent-browser reports "already disabled" as a non-zero result;
 		// that state is the policy we need, while every other failure remains fatal.
-		const disabled = await this.processRunner(
-			this.options.binaryPath,
-			["stream", "disable"],
-			environment,
-			signal,
+		const disabled = withoutPrivateEndpoint(
+			await this.processRunner(this.options.binaryPath, ["stream", "disable"], environment, signal),
+			environment.AGENT_BROWSER_CDP,
 		);
 		if (disabled.exitCode !== 0 && !streamAlreadyDisabled(disabled)) {
 			throw runtimeError(
@@ -246,7 +246,10 @@ export class AgentBrowserRuntime {
 				disabled.stderr.trim() || "Unable to disable agent-browser streaming",
 			);
 		}
-		const result = await this.processRunner(this.options.binaryPath, args, environment, signal, timeoutMs);
+		const result = withoutPrivateEndpoint(
+			await this.processRunner(this.options.binaryPath, args, environment, signal, timeoutMs),
+			environment.AGENT_BROWSER_CDP,
+		);
 		if (result.exitCode !== 0) {
 			// A failed --json command exits 1 with its envelope on stdout. Classify
 			// it like any other envelope so a stale ref reaches act's retry and a
@@ -1096,9 +1099,19 @@ export function validateAgentBrowserArguments(args: string[]): void {
 	if (command === "diff" && args[1]?.toLowerCase() !== "snapshot") {
 		throw runtimeError("AGENT_BROWSER_COMMAND_BLOCKED", "Only snapshot diff is enabled in Orchestrator");
 	}
-	if (command === "get" && args[1]?.toLowerCase() === "cdp-url") {
+	if (command === "get" && args.some((arg) => arg.toLowerCase() === "cdp-url")) {
 		throw runtimeError("AGENT_BROWSER_COMMAND_BLOCKED", "The private Orchestrator CDP endpoint cannot be displayed");
 	}
+}
+
+function withoutPrivateEndpoint(result: NativeProcessResult, endpoint: string | undefined): NativeProcessResult {
+	const token = endpoint?.slice(endpoint.lastIndexOf("/") + 1);
+	if (!token) return result;
+	return {
+		...result,
+		stdout: result.stdout.replaceAll(token, PRIVATE_ENDPOINT_TOKEN),
+		stderr: result.stderr.replaceAll(token, PRIVATE_ENDPOINT_TOKEN),
+	};
 }
 
 async function runNativeProcess(
