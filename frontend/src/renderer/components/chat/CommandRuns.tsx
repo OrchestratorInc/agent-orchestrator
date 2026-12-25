@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { focusManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, LoaderCircle, Play, SquareTerminal, X } from "@/components/app-icons";
@@ -50,13 +50,21 @@ export function useCommandRuns({ orgId, sessionId, enabled, sendToAgent }: {
 	const meUserId = useCloudMeUserId(enabled);
 	const queryClient = useQueryClient();
 	const queryKey = useMemo(() => ["cloud-command-runs", baseUrl, userId, orgId, sessionId], [baseUrl, orgId, sessionId, userId]);
+	const listed = enabled && ready && Boolean(orgId);
 	const { data } = useQuery<CloudCpCommandRunList>({
 		queryKey,
-		enabled: enabled && ready && Boolean(orgId),
+		enabled: listed,
 		retry: 1,
-		refetchInterval: RUNS_REFRESH_MS,
 		queryFn: ({ signal }) => client.listCommandRuns(orgId!, sessionId, { signal }),
 	});
+	// Not refetchInterval: every put below would start its wait again.
+	useEffect(() => {
+		if (!listed) return;
+		const timer = setInterval(() => {
+			if (focusManager.isFocused()) void queryClient.invalidateQueries({ queryKey, exact: true });
+		}, RUNS_REFRESH_MS);
+		return () => clearInterval(timer);
+	}, [listed, queryClient, queryKey]);
 	const put = useCallback((run: CloudCpCommandRun) => queryClient.setQueryData<CloudCpCommandRunList>(queryKey, (current) =>
 		current && { ...current, runs: [run, ...current.runs.filter((other) => other.id !== run.id)] }), [queryClient, queryKey]);
 	const active = data?.runs.filter(isActive).map((run) => run.id) ?? [];
