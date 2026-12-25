@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Clock, Eye } from "@/components/app-icons";
@@ -118,11 +118,14 @@ export function TurnFollowUpLines({ followUps, hinted }: { followUps: Orchestrat
 	const { t } = useTranslation();
 	const value = useContext(TurnFollowUps);
 	if (!value || followUps.length === 0) return null;
-	const undoFailed = followUps.some((f) => f.id === value.ops.cancelFailedId);
 	return (
 		<div className="flex flex-col gap-1" data-follow-up-lines="">
-			{followUps.map((f, index) => <FollowUpQuietLine key={f.id} followUp={f} value={value} hinted={hinted && index === followUps.length - 1} />)}
-			{undoFailed ? <p role="alert" className="text-caption text-error wrap-anywhere">{apiErrorMessage(value.ops.cancelError, t("followUps.panel.removeFailed"))}</p> : null}
+			{followUps.map((f, index) => (
+				<Fragment key={f.id}>
+					<FollowUpQuietLine followUp={f} value={value} hinted={hinted && index === followUps.length - 1} />
+					{value.ops.cancelErrors.has(f.id) ? <p role="alert" className="text-caption text-error wrap-anywhere">{apiErrorMessage(value.ops.cancelErrors.get(f.id), t("followUps.panel.removeFailed"))}</p> : null}
+				</Fragment>
+			))}
 		</div>
 	);
 }

@@ -86,8 +86,8 @@ export type OrchestratorFollowUps = {
 	cancel?: (id: string) => void;
 	/** The ones whose removal is being saved. */
 	canceling: readonly string[];
-	cancelError: unknown;
-	cancelFailedId?: string;
+	/** Why a removal failed, by the id it was for. */
+	cancelErrors: ReadonlyMap<string, unknown>;
 };
 
 /**
@@ -120,7 +120,8 @@ export function useOrchestratorFollowUps(projectId: string, target: Orchestrator
 		enabled: active,
 	});
 	const [canceling, setCanceling] = useState<readonly string[]>([]);
-	const cancel = useMutation({
+	const [cancelErrors, setCancelErrors] = useState<ReadonlyMap<string, unknown>>(new Map());
+	const { mutate } = useMutation({
 		mutationFn: async (id: string) => {
 			if (cloudOrgId) {
 				await cloudClient.cancelProjectFollowUp(cloudOrgId, projectId, id);
@@ -129,7 +130,11 @@ export function useOrchestratorFollowUps(projectId: string, target: Orchestrator
 			const { error } = await clientForSessionHost(target.hostId).POST("/api/v1/projects/{id}/follow-ups/{followUpId}/cancel", { params: { path: { id: projectId, followUpId: id } } });
 			if (error) throw error;
 		},
-		onMutate: (id) => setCanceling((ids) => [...ids, id]),
+		onMutate: (id) => {
+			setCanceling((ids) => [...ids, id]);
+			setCancelErrors((errors) => new Map([...errors].filter(([other]) => other !== id)));
+		},
+		onError: (error, id) => setCancelErrors((errors) => new Map(errors).set(id, error)),
 		onSuccess: (_data, id) => queryClient.setQueryData<OrchestratorFollowUp[]>(key, (list) => list?.filter((f) => f.id !== id)),
 		onSettled: (_data, _error, id) => {
 			setCanceling((ids) => ids.filter((other) => other !== id));
@@ -137,7 +142,6 @@ export function useOrchestratorFollowUps(projectId: string, target: Orchestrator
 		},
 	});
 	const { data, isError, refetch } = query;
-	const { mutate, error: cancelError, variables: canceledId } = cancel;
 	return useMemo(() => ({
 		data: active ? data : undefined,
 		available: offered,
@@ -145,7 +149,6 @@ export function useOrchestratorFollowUps(projectId: string, target: Orchestrator
 		refetch: active ? refetch : noRefetch,
 		...(active ? { cancel: (id: string) => mutate(id) } : {}),
 		canceling,
-		cancelError,
-		cancelFailedId: cancelError ? canceledId : undefined,
-	}), [active, canceledId, cancelError, canceling, data, isError, mutate, offered, refetch]);
+		cancelErrors,
+	}), [active, cancelErrors, canceling, data, isError, mutate, offered, refetch]);
 }

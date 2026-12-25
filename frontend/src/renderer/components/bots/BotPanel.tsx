@@ -268,6 +268,7 @@ function FollowUpsSection() {
 								<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 									<span className="truncate text-sm font-medium text-foreground">{name}</span>
 									<span className="truncate text-xs text-muted-foreground">{detail}</span>
+									{followUps.cancelErrors.has(f.id) ? <span role="alert" className="text-xs text-error wrap-anywhere">{apiErrorMessage(followUps.cancelErrors.get(f.id), t("followUps.panel.removeFailed"))}</span> : null}
 								</span>
 								{followUps.cancel ? (
 									<Button
@@ -288,7 +289,6 @@ function FollowUpsSection() {
 					{open.length > BOT_PANEL_LIST_LIMIT ? <ShowMoreRow expanded={expanded} onToggle={() => setExpanded((shown) => !shown)} /> : null}
 				</ul>
 			)}
-			<ErrorText error={followUps.cancelError ? apiErrorMessage(followUps.cancelError, t("followUps.panel.removeFailed")) : undefined} />
 		</Section>
 	);
 }
