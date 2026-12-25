@@ -23,8 +23,36 @@ func (s *Store) UpsertProject(ctx context.Context, r domain.ProjectRecord) error
 		if err != nil {
 			return err
 		}
-		return upsertProject(ctx, q, r, config)
+		if err := upsertProject(ctx, q, r, config); err != nil {
+			return err
+		}
+		return saveDefaultColors(ctx, q)
 	})
+}
+
+// SaveProjectDefaultColors saves a default color for every active project that has neither a chosen nor a saved one,
+// so projects from before default colors were saved keep the color they showed.
+func (s *Store) SaveProjectDefaultColors(ctx context.Context) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "save project default colors", func(q *gen.Queries) error { return saveDefaultColors(ctx, q) })
+}
+
+func saveDefaultColors(ctx context.Context, q *gen.Queries) error {
+	rows, err := q.ListProjects(ctx)
+	if err != nil {
+		return err
+	}
+	projects := make([]domain.ProjectRecord, 0, len(rows))
+	for _, row := range rows {
+		projects = append(projects, projectRowFromGen(row))
+	}
+	for id, color := range domain.NewOrchestratorDefaultColors(projects) {
+		if err := q.SetProjectDefaultColorIfUnset(ctx, gen.SetProjectDefaultColorIfUnsetParams{DefaultColor: color, ID: domain.ProjectID(id)}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // configForUpsert encodes r's config for its row: over the stored one when the
@@ -81,7 +109,10 @@ func (s *Store) writeWorkspaceProject(ctx context.Context, label string, r domai
 				return err
 			}
 		}
-		return bumpIdentityRevisionIfReposChanged(ctx, q, id, before)
+		if err := bumpIdentityRevisionIfReposChanged(ctx, q, id, before); err != nil {
+			return err
+		}
+		return saveDefaultColors(ctx, q)
 	})
 }
 
@@ -374,6 +405,7 @@ func projectRowFromGen(p gen.Project) domain.ProjectRecord {
 		RootManaged:      p.RootManaged != 0,
 		OrchestratorID:   p.OrchestratorID,
 		IdentityRevision: p.IdentityRevision,
+		DefaultColor:     p.DefaultColor,
 		Config:           unmarshalProjectConfig(p.Config),
 		ConfigRevision:   projectConfigRevision(p.Config),
 	}

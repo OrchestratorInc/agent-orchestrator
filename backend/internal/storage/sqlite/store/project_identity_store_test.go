@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -259,5 +260,99 @@ func TestReplaceProjectConfigAtRefusesAStaleRevision(t *testing.T) {
 	}
 	if _, err := s.ReplaceProjectConfigAt(ctx, "web", fresh.ConfigRevision, domain.ProjectConfig{Paused: true, AgentRules: "fresh"}); err != nil {
 		t.Fatalf("write at the current revision: %v", err)
+	}
+}
+
+func defaultColors(ctx context.Context, t *testing.T, s interface {
+	GetProject(context.Context, string) (domain.ProjectRecord, bool, error)
+}, ids ...string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, id := range ids {
+		row, ok, err := s.GetProject(ctx, id)
+		if err != nil || !ok {
+			t.Fatalf("get project %s: ok=%v err=%v", id, ok, err)
+		}
+		out[id] = row.DefaultColor
+	}
+	return out
+}
+
+func TestProjectDefaultColorsStayPutWhenOthersAreRemovedOrRecolored(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for i, id := range []string{"web", "api", "docs"} {
+		if err := s.UpsertProject(ctx, domain.ProjectRecord{ID: id, Path: "/tmp/" + id, RegisteredAt: at.Add(time.Duration(i) * time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.UpsertWorkspaceProject(ctx, domain.ProjectRecord{ID: "ops", Path: "/tmp/ops", RegisteredAt: at.Add(time.Hour)}, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"web": "blue", "api": "green", "docs": "violet", "ops": "amber"}
+	if got := defaultColors(ctx, t, s, "web", "api", "docs", "ops"); !maps.Equal(got, want) {
+		t.Fatalf("default colors on create = %v, want %v", got, want)
+	}
+
+	if _, err := s.ArchiveProject(ctx, "web", at.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetProjectIdentity(ctx, "api", domain.OrchestratorIdentity{Color: "violet.drummer"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	delete(want, "web")
+	if got := defaultColors(ctx, t, s, "api", "docs", "ops"); !maps.Equal(got, want) {
+		t.Fatalf("default colors after a removal and a recolor = %v, want %v", got, want)
+	}
+	if err := s.UpsertProject(ctx, domain.ProjectRecord{ID: "new", Path: "/tmp/new", RegisteredAt: at.Add(3 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := defaultColors(ctx, t, s, "new")["new"]; got != "blue" {
+		t.Fatalf("new project's default color = %q, want the unused blue", got)
+	}
+}
+
+func TestSaveProjectDefaultColorsKeepsTheColorsShownBeforeUpgrade(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s := sqlitetest.MustOpenAt(t, dir)
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for i, id := range []string{"web", "api", "docs", "ops"} {
+		if err := s.UpsertProject(ctx, domain.ProjectRecord{ID: id, Path: "/tmp/" + id, RegisteredAt: at.Add(time.Duration(i) * time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw := openRawDB(t, dir)
+	if _, err := raw.ExecContext(ctx, `UPDATE projects SET default_color = ''`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx, `UPDATE projects SET config = ? WHERE id = 'api'`, `{"identity":{"color":"blue.drummer","setUp":true}}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveProjectDefaultColors(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"web": "green", "api": "", "docs": "violet", "ops": "amber"}
+	if got := defaultColors(ctx, t, s, "web", "api", "docs", "ops"); !maps.Equal(got, want) {
+		t.Fatalf("backfilled default colors = %v, want the order shown before: %v", got, want)
+	}
+	for _, id := range []string{"web", "docs", "ops"} {
+		if row, _, _ := s.GetProject(ctx, id); row.Config.Identity != nil {
+			t.Fatalf("%s identity = %+v after the backfill, want none", id, row.Config.Identity)
+		}
+	}
+	if row, _, _ := s.GetProject(ctx, "api"); row.Config.Identity == nil || row.Config.Identity.Color != "blue.drummer" || !row.Config.Identity.SetUp {
+		t.Fatalf("api identity = %+v, want its chosen color and set-up state kept", row.Config.Identity)
+	}
+
+	if _, err := s.SetProjectIdentity(ctx, "api", domain.OrchestratorIdentity{Color: "teal"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveProjectDefaultColors(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := defaultColors(ctx, t, s, "web", "api", "docs", "ops"); !maps.Equal(got, want) {
+		t.Fatalf("default colors after a recolor and a second backfill = %v, want %v", got, want)
 	}
 }
