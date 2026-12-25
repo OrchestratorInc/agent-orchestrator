@@ -1272,8 +1272,8 @@ func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env 
 			config += ";profile=" + stakpakProfile(env)
 		}
 		if agentID == "qwen" {
-			if _, selected := qwenSelectedModel(workingDir, env); selected != "" {
-				config += ";model=" + selected
+			if provider, selected := qwenSelectedModel(workingDir, env); selected != "" {
+				config += ";model=" + provider + "/" + selected
 			}
 		}
 		return "config=" + config
