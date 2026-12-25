@@ -114,6 +114,24 @@ describe("running a command from chat", () => {
 		expect(screen.queryByText(/Me/)).not.toBeInTheDocument();
 	});
 
+	it("keeps looking for other people's runs while one is still going", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			const theirs = run({ id: "run-2", output: "deploying", createdAt: "2026-12-23T10:01:00Z", startedBy: { userId: "user-2", name: "Sam" } });
+			cloud.listCommandRuns.mockResolvedValueOnce({ runs: [run({ output: "serving" })], canRun: true });
+			cloud.getCommandRun.mockImplementation(async (_org, _session, id) => id === theirs.id ? theirs : run({ output: `serving ${cloud.getCommandRun.mock.calls.length}` }));
+			mount();
+			await screen.findByText(/^serving/);
+			cloud.listCommandRuns.mockResolvedValue({ runs: [theirs, run({ output: "serving" })], canRun: true });
+			await act(() => vi.advanceTimersByTimeAsync(61_000));
+			expect(cloud.getCommandRun.mock.calls.length).toBeGreaterThan(10);
+			expect(cloud.listCommandRuns).toHaveBeenCalledTimes(2);
+			expect(screen.getByText("deploying")).toBeInTheDocument();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("shows the end of a new run after the reader scrolled up in the last one", () => {
 		const show = (current: CloudCpCommandRun) => (
 			<TooltipProvider><CommandRunsContext.Provider value={{ ...idle, runs: [current] }}><CommandRunOutput command={COMMAND} sourceId="m1:11" /></CommandRunsContext.Provider></TooltipProvider>
