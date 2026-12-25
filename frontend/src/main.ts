@@ -214,6 +214,7 @@ import {
 	resolveCloudAuthDir,
 	showCloudSignInFailure,
 	protectedStorageAvailable,
+	selectLinuxKeyring,
 	isSavedSignInHidden,
 	readAuthStore,
 	recheckSavedSignIn,
@@ -386,6 +387,8 @@ app.setName(app.isPackaged ? APP_DISPLAY_NAME : `${APP_DISPLAY_NAME} (dev)`);
 if (!app.isPackaged && process.platform === "darwin") {
 	app.commandLine.appendSwitch("use-mock-keychain");
 }
+
+selectLinuxKeyring(process.env);
 
 // Windows shows native toasts only when the app declares an AppUserModelID that
 // matches its installer shortcut (the NSIS maker's appId). Without it,
