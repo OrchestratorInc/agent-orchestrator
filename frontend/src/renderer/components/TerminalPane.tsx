@@ -51,6 +51,7 @@ import { useCloudOffering } from "../hooks/useCloudOffering";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
 import { terminalResetNonce, terminalStallNonce, useTerminalResetStore } from "../stores/terminal-reset-store";
 import { useSessionContentExpired } from "../stores/content-expired-sessions-store";
+import { cloudPaneRequestId } from "../lib/cloud-pane";
 import { createCloudTerminalMux } from "../lib/cloud-terminal-mux";
 import { LazyChunkBoundary } from "./LazyChunkBoundary";
 
@@ -439,7 +440,6 @@ export function TerminalCacheProvider({
 			if (cached) return cached;
 			const sessionId = paneSession.id;
 			const orgId = cloud.orgId;
-			const reviewerTerminalID = terminalTarget?.kind === "reviewer" ? terminalTarget.handleId : undefined;
 			// One replay cursor per pane, shared across every mux the hook rebuilds
 			// on reconnect (the factory closure captures it and is itself cached
 			// per factoryKey). A rebuilt mux resumes from the last sequence it
@@ -447,11 +447,14 @@ export function TerminalCacheProvider({
 			// terminal settles instead of flickering. A different pane gets a
 			// different factory and therefore its own cursor starting at 0.
 			const cursor = { value: 0 };
-			const factory = () =>
-				createCloudTerminalMux({
+			const factory = () => {
+				const ticketTerminalId = terminalTarget?.kind === "reviewer"
+					? terminalTarget.handleId
+					: terminalTarget?.kind === "shell" ? cloudPaneRequestId(terminalTarget.handleId) : undefined;
+				return createCloudTerminalMux({
 					wsBaseUrl: `${cloudCpRef.current.baseUrl.replace(/^http/i, "ws").replace(/\/+$/, "")}/api/cloud/v1`,
 					kind,
-					terminalId: reviewerTerminalID,
+					terminalId: ticketTerminalId,
 					cursor,
 					// Both kinds open their socket directly; the CP's find-or-create
 					// OpenTerminal + starting/ready messages drive readiness. There is
@@ -462,11 +465,12 @@ export function TerminalCacheProvider({
 					mintTicket: async (ticketKind) => {
 						const response = await cloudCpRef.current.client.createTerminalTicket(orgId, sessionId, {
 							kind: ticketKind,
-							...(reviewerTerminalID ? { terminalId: reviewerTerminalID } : {}),
+							...(ticketTerminalId ? { terminalId: ticketTerminalId } : {}),
 						});
 						return response.ticket;
 					},
 				});
+			};
 			cloudMuxFactoriesRef.current.set(factoryKey, factory);
 			return factory;
 		},

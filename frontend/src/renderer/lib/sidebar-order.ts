@@ -40,6 +40,10 @@ export function pinnedFirst<T>(items: readonly T[], idOf: (item: T) => string, p
 	return [...items.filter((item) => pinned.has(idOf(item))), ...items.filter((item) => !pinned.has(idOf(item)))];
 }
 
+export function orderedSidebarProjects(workspaces: readonly WorkspaceSummary[], projectOrder: readonly string[], pinnedProjectIds: readonly string[]) {
+	return pinnedFirst(applyOrder(workspaces, (item) => item.id, projectOrder, "start"), (item) => item.id, pinnedProjectIds);
+}
+
 /** A worker the user pinned. Pins live in the session's own sidebar group. */
 export function isPinnedWorker(session: WorkspaceSession): boolean {
 	return session.isPinned === true && !isOrchestratorSession(session);
@@ -136,7 +140,7 @@ function listedSessions(
  * them: Sessions (the projectless agents), then projects (pinned first) in the
  * user's order, then remote hosts. Each group lists its own pinned sessions
  * first. A session is listed once, keyed by host. Keyboard navigation and the
- * ⌘1–9 jump both walk this list so they always agree with what is on screen.
+ * V1 ⌘1–9 jump both walk this list so they always agree with what is on screen.
  */
 export function buildSidebarSessionOrder({
 	workspaces,
@@ -171,7 +175,7 @@ export function buildSidebarSessionOrder({
 	};
 	for (const session of listedSessions(scratchpad, sessionOrders)) add(session, scratchpadOf.get(session.id) ?? scratchpad);
 	const projects = workspaces.filter((workspace) => !scratchpads.includes(workspace));
-	const orderedProjects = pinnedFirst(applyOrder(projects, (item) => item.id, projectOrder, "start"), (item) => item.id, pinnedProjectIds);
+	const orderedProjects = orderedSidebarProjects(projects, projectOrder, pinnedProjectIds);
 	for (const workspace of orderedProjects) {
 		for (const session of listedSessions(workspace, sessionOrders)) add(session, workspace);
 	}

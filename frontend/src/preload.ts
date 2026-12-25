@@ -323,6 +323,7 @@ const api = {
 	app: {
 		getVersion: () => ipcRenderer.invoke("app:getVersion") as Promise<string>,
 		chooseDirectory: (input?: string | { title?: string; defaultPath?: string }) => ipcRenderer.invoke("app:chooseDirectory", input) as Promise<string | null>,
+		chooseDirectories: (title: string) => ipcRenderer.invoke("app:chooseDirectories", title) as Promise<string[]>,
 		chooseZipFile: (title: string) => ipcRenderer.invoke("app:chooseZipFile", title) as Promise<string | null>,
 		checkGitRepository: (remoteUrl: string) => ipcRenderer.invoke("app:checkGitRepository", remoteUrl) as Promise<boolean>,
 		openExternal: (url: string) => ipcRenderer.invoke("app:openExternal", url) as Promise<void>,
@@ -1232,6 +1233,10 @@ const api = {
 	},
 	cloud: {
 		getSession: () => ipcRenderer.invoke("cloud:getSession") as Promise<CloudAccount | null>,
+		claimPaneSplit: (sessionId: string, requestId: string) =>
+			ipcRenderer.invoke("cloud:claimPaneSplit", sessionId, requestId) as Promise<boolean>,
+		finishPaneSplit: (sessionId: string, requestId: string, opened: boolean) =>
+			ipcRenderer.invoke("cloud:finishPaneSplit", sessionId, requestId, opened) as Promise<void>,
 		signIn: () => ipcRenderer.invoke("cloud:signIn") as Promise<void>,
 		signOut: () => ipcRenderer.invoke("cloud:signOut") as Promise<void>,
 		providerAuthAvailable: (provider: string) => ipcRenderer.invoke("cloud:providerAuthAvailable", provider) as Promise<boolean>,

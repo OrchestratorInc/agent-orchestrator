@@ -27,8 +27,7 @@ export type ArtifactCommentThen = "note" | "chat" | "send";
 /** What a comment box was opened on, in the words the agent gets. */
 function artifactCommentPlace(target: FileAnnotationTarget): ArtifactCommentPlace {
 	if (target.quote != null) return { kind: "selection", quote: target.quote };
-	// A picked element with no text is told by what it is, not found again by its text.
-	if (target.element != null) return { kind: "described", where: target.element };
+	if (target.element != null) return { kind: "described", where: target.element, ...(target.elementPath ? { path: target.elementPath } : {}), ...(target.elementSignature ? { signature: target.elementSignature } : {}) };
 	if (target.side !== "file" || target.line != null) {
 		const line = target.newLine ?? target.line;
 		if (line != null) {

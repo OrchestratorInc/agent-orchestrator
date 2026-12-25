@@ -1,5 +1,5 @@
 import type { WebContents } from "electron";
-import { isSessionDeepLink } from "../../shared/deep-links";
+import { isProjectDeepLink, isSessionDeepLink } from "../../shared/deep-links";
 import {
   type BrowserEntry,
   type BrowserPopupOptions,
@@ -125,7 +125,7 @@ export function hardenWebContents(
     if (!isAllowedBrowserURL(url, options.rendererOrigin)) {
       event.preventDefault();
       if (!isCurrent()) return;
-      if (isSessionDeepLink(url)) {
+      if (isSessionDeepLink(url) || isProjectDeepLink(url)) {
         openSessionLink(url);
         return;
       }

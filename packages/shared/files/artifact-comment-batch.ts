@@ -23,13 +23,15 @@ const MAX_FEEDBACK_LENGTH = 1800;
  * What a comment is on: text selected in the rendered file, one line of it,
  * a point or box of an image, a moment (and maybe a box) of a video, or the
  * whole file. A message read back describes an image's or video's place in
- * words only ("described"), as the agent got it.
+ * words only ("described"), as the agent got it; `path` is where a described
+ * page element was picked (`body>main:1>canvas:1`), as a published link names it,
+ * and `signature` is what the page finds it again by.
  */
 export type ArtifactCommentPlace =
 	| { kind: "selection"; quote: string }
 	| { kind: "line"; line: number; endLine?: number; code?: string }
 	| { kind: "media"; anchor: ArtifactCommentAnchor }
-	| { kind: "described"; where: string }
+	| { kind: "described"; where: string; path?: string; signature?: string }
 	| { kind: "file" };
 
 export type ArtifactBatchComment = { place: ArtifactCommentPlace; feedback: string };

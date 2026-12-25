@@ -114,6 +114,14 @@ describe("artifact comments store", () => {
 		expect(state.pending[key]?.comments.map((comment) => comment.id)).toEqual(["r1", "r2"]);
 	});
 
+	it("reads a saved picked element with or without its path and signature", async () => {
+		const key = artifactCommentsKey("session-1", "page.html");
+		const places = [{ kind: "described", where: "the picked canvas" }, { kind: "described", where: "the picked canvas", path: "body>canvas:1" }, { kind: "described", where: "the picked canvas", path: "body>canvas:1", signature: "canvas#orders" }, { kind: "described", where: "the picked canvas", path: 1 }, { kind: "described", where: "the picked canvas", signature: 1 }];
+		window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 3, artifacts: { [key]: { sessionId: "session-1", path: "page.html", name: "page.html", comments: [], threads: places.map((place, index) => ({ id: `t${index}`, place, createdAt: "2026-12-01T00:00:00Z", comments: [{ id: `c${index}`, body: "Label the axis.", createdAt: "2026-12-01T00:00:00Z" }] })) } } }));
+		const state = await restart();
+		expect(state.pending[key]?.threads?.map((thread) => thread.place)).toEqual(places.slice(0, 3));
+	});
+
 	it("gives each note an earlier version saved its own thread on the file, still in the chat box, once", async () => {
 		window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 2, artifacts: { [key]: { ...notes, comments: [
 			{ id: "n1", place: { kind: "selection", quote: "Intro" }, feedback: "Shorter.", createdAt: "2026-12-01T00:00:00Z" },

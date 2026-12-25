@@ -195,6 +195,10 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	if err := git.CheckTransfer(ctx, workspaceInfo(rec)); err != nil {
 		return domain.SessionTransfer{}, errors.Errorf("transfer %s: %w", id, err)
 	}
+	renames, err := m.store.ListRepositoryRenames(ctx)
+	if err != nil {
+		return domain.SessionTransfer{}, errors.Errorf("transfer %s: repository renames: %w", id, err)
+	}
 	if !stopTurn && (rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked) {
 		return domain.SessionTransfer{}, ErrTransferAgentBusy
 	}
@@ -274,10 +278,12 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	if rec.Kind == domain.KindOrchestrator {
 		branch = ""
 	}
+	repoKey := domain.TransferRepoKey(project.RepoOriginURL)
 	t := domain.SessionTransfer{
 		TransferID:      transferID,
 		Source:          domain.SessionTransferSource{SessionID: id},
-		RepoKey:         domain.TransferRepoKey(project.RepoOriginURL),
+		RepoKey:         repoKey,
+		CurrentRepoKey:  domain.CurrentRepoKey(repoKey, renames),
 		Branch:          branch,
 		HeadSHA:         head,
 		PreservedRef:    remoteRef,
@@ -835,7 +841,9 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 	if project.Kind.WithDefault() != domain.ProjectKindSingleRepo {
 		return domain.SessionRecord{}, errors.Errorf("%w: only single-repository projects can receive a session", ErrTransferUnsupported)
 	}
-	if key := domain.TransferRepoKey(project.RepoOriginURL); key == "" || key != t.RepoKey {
+	renames, _ := m.store.ListRepositoryRenames(ctx)
+	key := domain.TransferRepoKey(project.RepoOriginURL)
+	if !domain.RepoKeysMatch([]string{key, domain.CurrentRepoKey(key, renames)}, []string{t.RepoKey, t.CurrentRepoKey, domain.CurrentRepoKey(t.RepoKey, renames)}) {
 		return domain.SessionRecord{}, ErrTransferRepoMismatch
 	}
 	if t.Archive == nil && (t.Bundle || t.Native != nil) {

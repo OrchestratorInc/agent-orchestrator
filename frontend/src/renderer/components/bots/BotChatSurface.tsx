@@ -135,6 +135,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 									bot={bot}
 									hostId={hostId}
 									home={home}
+									assistantMessageTimes={lastMessage.data?.assistantMessageTimes}
 									hideStartup={hideStartup}
 									setupActive={setupActive}
 									{...(inspector.enabled ? inspector.chat : {})}

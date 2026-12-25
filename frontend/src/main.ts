@@ -148,7 +148,7 @@ import {
 	type AppShortcutId,
 	type KeybindingOverrides,
 } from "./shared/shortcuts";
-import { OPEN_SESSION_DEEP_LINK_CHANNEL, normalizeSessionDeepLink } from "./shared/deep-links";
+import { OPEN_SESSION_DEEP_LINK_CHANNEL, normalizeProjectDeepLink, normalizeSessionDeepLink } from "./shared/deep-links";
 import { createTrayController, type TrayController } from "./main/tray";
 import { createTrayLifecycle, isTrayEnabled } from "./main/tray-lifecycle";
 import { createDesktopQuitController, hideWindowsForQuit } from "./main/desktop-quit";
@@ -4520,6 +4520,13 @@ async function chooseDirectory(title: string, defaultPath?: string): Promise<str
 	return chosen;
 }
 
+async function chooseDirectories(title: string): Promise<string[]> {
+	const result = await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory", "multiSelections"], title });
+	if (result.canceled) return [];
+	for (const folder of result.filePaths) rememberChosenFolder(folder);
+	return result.filePaths;
+}
+
 const remoteRegistry = new RemoteRegistry((entry) => {
 	// Node reports "null" for the custom app:// origin; only Vite's HTTP URL
 	// needs parsing. Never reflect an arbitrary request Origin here.
@@ -4635,6 +4642,8 @@ ipcMain.handle("app:chooseDirectory", async (_event, input?: string | { title?: 
 		: "";
 	return chooseDirectory(title?.trim() || "Choose a git repository", defaultPath === "~/ao/projects" ? path.join(os.homedir(), "ao", "projects") : undefined);
 });
+ipcMain.handle("app:chooseDirectories", async (_event, title?: string) =>
+	chooseDirectories((typeof title === "string" && title.trim()) || "Choose git repositories"));
 ipcMain.handle("app:chooseZipFile", async (_event, title?: string) => {
 	const result = await dialog.showOpenDialog({
 		title: typeof title === "string" && title.trim() ? title.trim() : "Choose a .zip file",
@@ -5575,7 +5584,7 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 	// the scheme and strips query/hash/trailing slashes the ao:// parser would
 	// reject. Queue it while the renderer is still mounting (cold start) —
 	// flushed on renderer ready, same handshake as pendingFolderPath below.
-	const normalized = normalizeSessionDeepLink(url);
+	const normalized = normalizeSessionDeepLink(url) ?? normalizeProjectDeepLink(url);
 	if (normalized) {
 		const contents = getShellWebContents()?.isDestroyed() ? null : getShellWebContents();
 		// The newest link wins: one queued for the readiness handshake is stale

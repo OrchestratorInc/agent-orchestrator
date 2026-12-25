@@ -5,23 +5,21 @@ beforeEach(() => {
 	vi.resetModules();
 });
 
-it("defaults to one ungrouped list of detailed rows, and compact orchestrators by recency", async () => {
+it("defaults to one ungrouped list of detailed rows and sorts orchestrators by recency", async () => {
 	const { useSidebarViewStore } = await import("./sidebar-view-store");
-	expect(useSidebarViewStore.getState()).toMatchObject({ groupBy: "none", density: "detailed", orchestratorDensity: "compact", orchestratorSort: "recent" });
+	expect(useSidebarViewStore.getState()).toMatchObject({ groupBy: "none", density: "detailed", orchestratorSort: "recent" });
 });
 
 it("restores the view choices after a renderer restart", async () => {
 	const { useSidebarViewStore } = await import("./sidebar-view-store");
 	useSidebarViewStore.getState().setGroupBy("projects");
 	useSidebarViewStore.getState().setDensity("compact");
-	useSidebarViewStore.getState().setOrchestratorDensity("detailed");
 	useSidebarViewStore.getState().setOrchestratorSort("name");
 
 	vi.resetModules();
 	const restarted = (await import("./sidebar-view-store")).useSidebarViewStore.getState();
 	expect(restarted.groupBy).toBe("projects");
 	expect(restarted.density).toBe("compact");
-	expect(restarted.orchestratorDensity).toBe("detailed");
 	expect(restarted.orchestratorSort).toBe("name");
 });
 

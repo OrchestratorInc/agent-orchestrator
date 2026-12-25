@@ -73,6 +73,7 @@ type Config struct {
 	// ValidateInitialize optionally admits only the ACP agent and version the
 	// handshake identifies. See acpdriver.Config.ValidateInitialize.
 	ValidateInitialize func(acpsdk.InitializeResponse) error
+	AfterInitialize    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.InitializeResponse, acpdriver.LaunchConfig) error
 	// SessionMeta carries provider-defined extensions on session/new, load, and
 	// resume. See acpdriver.Config.SessionMeta.
 	SessionMeta func(acpdriver.LaunchConfig) map[string]any
@@ -228,6 +229,7 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		RequireAdvertisedOptions:     cfg.RequireAdvertisedOptions,
 		CloseSessionBeforeReload:     cfg.CloseSessionBeforeReload,
 		ValidateInitialize:           cfg.ValidateInitialize,
+		AfterInitialize:              cfg.AfterInitialize,
 		SessionMeta:                  cfg.SessionMeta,
 		SessionPreamble:              cfg.SessionPreamble,
 		ResetsConversation:           cfg.ResetsConversation,

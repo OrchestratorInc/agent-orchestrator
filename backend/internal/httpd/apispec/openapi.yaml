@@ -34381,6 +34381,8 @@ components:
           items:
             $ref: '#/components/schemas/AutoSpawnPause'
           type: array
+        currentRepoKey:
+          type: string
         folderMissing:
           type: boolean
         id:
@@ -37475,6 +37477,8 @@ components:
           type: string
         bundle:
           type: boolean
+        currentRepoKey:
+          type: string
         displayName:
           type: string
         effort:

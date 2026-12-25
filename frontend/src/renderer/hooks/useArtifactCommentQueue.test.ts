@@ -21,6 +21,16 @@ describe("useArtifactCommentQueue", () => {
 		expect(artifact()?.comments).toEqual([]);
 	});
 
+	it("keeps where a picked element with no text is, when the page told", () => {
+		const { result } = renderHook(() => useArtifactCommentQueue({ path: "page.html", name: "page.html", sessionId: "s1" }));
+		act(() => {
+			result.current.add({ path: "page.html", side: "file", element: "the picked canvas", elementPath: "body>canvas:1", elementSignature: "canvas#orders" }, "Label the axis.");
+			result.current.add({ path: "page.html", side: "file", element: "the picked image" }, "Crop it.");
+		});
+		const saved = result.current.threads.map((thread) => thread.place);
+		expect(saved).toEqual([{ kind: "described", where: "the picked canvas", path: "body>canvas:1", signature: "canvas#orders" }, { kind: "described", where: "the picked image" }]);
+	});
+
 	it("sends a comment in chat at once, alone, and keeps its thread on the file", async () => {
 		const sendMessage = vi.fn().mockResolvedValue(undefined);
 		const { result } = renderHook(() => useArtifactCommentQueue({ name: "plan.md", path: "plan.md", sendMessage, sessionId: "sess-q" }));

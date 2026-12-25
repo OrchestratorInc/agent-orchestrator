@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CloudCpStreamEvent } from "../../../main/cloud-cp-proxy";
 import type { CloudCpStreamBridge } from "./stream-bridge";
-import { cloudSessionEventsState, subscribeCloudSessionEvents, type CloudSessionEventsSubscriber } from "./session-events-hub";
+import { cloudSessionEventsState, STREAM_STALL_MS, subscribeCloudSessionEvents, type CloudSessionEventsSubscriber } from "./session-events-hub";
 import type { CloudCpClientEvent, CloudCpSessionLive } from "./types";
 
 const TARGET = { baseUrl: "https://cp.test/", orgId: "org-1", sessionId: "session-1" };
@@ -96,6 +96,39 @@ describe("subscribeCloudSessionEvents", () => {
 		await vi.advanceTimersByTimeAsync(15_000);
 		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=7`);
 		expect(states.at(-1)).toBe(true);
+	});
+
+	it("reconnects a stream that went silent, keepalives included, from the last event it delivered", async () => {
+		vi.useFakeTimers();
+		const bridge = fakeBridge();
+		const states: boolean[] = [];
+		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => 7, onStateChange: (state) => states.push(state.open) });
+		await vi.advanceTimersByTimeAsync(0);
+		bridge.emit("stream-1", eventFrame(8));
+		for (let elapsed = 0; elapsed < STREAM_STALL_MS * 2; elapsed += 15_000) {
+			bridge.emit("stream-1", { type: "chunk", data: ": keepalive\n\n" });
+			await vi.advanceTimersByTimeAsync(15_000);
+		}
+		expect(bridge.openStream).toHaveBeenCalledTimes(1);
+
+		await vi.advanceTimersByTimeAsync(STREAM_STALL_MS + 5_000);
+		expect(bridge.closeStream).toHaveBeenCalledWith("stream-1");
+		expect(states).toContain(false);
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=8`);
+		expect(states.at(-1)).toBe(true);
+	});
+
+	it("connects again when a connect hangs before the control plane answers", async () => {
+		vi.useFakeTimers();
+		const bridge = fakeBridge();
+		bridge.openStream.mockImplementationOnce(() => new Promise(() => {}));
+		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => 7 });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(bridge.openStream).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(STREAM_STALL_MS + 10_000);
+		expect(bridge.openStream).toHaveBeenCalledTimes(2);
+		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=7`);
 	});
 
 	it("carries live state on the same stream", async () => {

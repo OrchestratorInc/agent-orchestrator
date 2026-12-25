@@ -148,7 +148,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 	const intakeVisible = !isScratchProject && !!settings?.trackerIntakeEnabled;
 	const workspace = hostId ? remoteProjectQuery.data : workspaceQuery.data?.find((item) => item.id === projectId);
 	const developerMode = useUiStore((state) => state.developerMode);
-	const otherIntake = useOtherIntakeHosts(developerMode && intakeVisible ? workspace?.repoKey : undefined, { hostId, projectId });
+	const otherIntake = useOtherIntakeHosts(developerMode && intakeVisible ? workspace : undefined, { hostId, projectId });
 	const openProjectImport = useSessionImportStore((state) => state.openProjectImport);
 	const intake: TrackerIntakeConfig = config.trackerIntake ?? {};
 	const initialValues: ProjectSettingsDraft = {

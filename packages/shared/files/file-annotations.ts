@@ -23,6 +23,10 @@ export type FileAnnotationTarget = {
 	quote?: string;
 	/** An element of a rendered view picked in comment mode that has no text (an image, a chart), in words: the comment's subject. */
 	element?: string;
+	/** Where `element` is on the page: `body>main:1>canvas:1`. */
+	elementPath?: string;
+	/** What the page finds `element` again by, when it can tell it from every other. */
+	elementSignature?: string;
 	scope?: string;
 	workspaceVersion?: string;
 	fileFingerprint?: string;

@@ -741,22 +741,6 @@ describe("open orchestrator on project click", () => {
 	});
 });
 
-describe("left sidebar v2 switch", () => {
-	it("still switches when localStorage.setItem throws", () => {
-		useUiStore.setState({ leftSidebarV2: false });
-		const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-			throw new DOMException("QuotaExceededError");
-		});
-		try {
-			expect(() => useUiStore.getState().setLeftSidebarV2(true)).not.toThrow();
-			expect(useUiStore.getState().leftSidebarV2).toBe(true);
-		} finally {
-			setItemSpy.mockRestore();
-			useUiStore.setState({ leftSidebarV2: false });
-		}
-	});
-});
-
 describe("folder drop request", () => {
 	it("marks a taken drop as handled and leaves the next one pending", () => {
 		useUiStore.setState({ folderDropRequest: null, folderDropHandledNonce: 0 });

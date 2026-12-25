@@ -11,6 +11,7 @@ import { selectionToolbarClass } from "../../lib/selection-toolbar";
 import { useArtifactCommentsStore, type LocalArtifactThread, type PendingArtifactComment } from "../../stores/artifact-comments-store";
 import { ArtifactCommentChatContext, ThreadView, type ArtifactCommentChat, type ArtifactThreadActions, type Viewer } from "./ArtifactCommentsPanel";
 import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
 import { ArtifactCommentsCountButton } from "./ArtifactCommentsCountButton";
 import { placeBeside, useArtifactOverlay } from "./artifact-overlay";
 
@@ -425,15 +426,15 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 }
 
 /** A note with no place on the page, opened from the chat box or the thread list: its box floats at the bottom of the view. */
-export function LocalUnplacedNote({ mediaDrawn = false, queue }: { mediaDrawn?: boolean; queue: ArtifactCommentQueue }) {
+export function LocalUnplacedNote({ elementsDrawn = false, mediaDrawn = false, queue }: { elementsDrawn?: boolean; mediaDrawn?: boolean; queue: ArtifactCommentQueue }) {
 	const { comments, key } = queue;
 	const shownId = useArtifactCommentsStore((state) => (state.shown?.key === key ? state.shown.id : null));
-	const shown = shownId ? comments.find((comment) => comment.id === shownId && (comment.place.kind === "file" || comment.place.kind === "line" || comment.place.kind === "described" || (comment.place.kind === "media" && !mediaDrawn))) : undefined;
+	const shown = shownId ? comments.find((comment) => comment.id === shownId && (comment.place.kind === "file" || comment.place.kind === "line" || (comment.place.kind === "described" && !(elementsDrawn && comment.place.path)) || (comment.place.kind === "media" && !mediaDrawn))) : undefined;
 	return shown ? <UnplacedNoteBox comment={shown} key={shown.id} queue={queue} /> : null;
 }
 
-/** An open note's box at the bottom of the view, for a note with no place to show beside. */
-export function UnplacedNoteBox({ comment, queue }: { comment: PendingArtifactComment; queue: ArtifactCommentQueue }) {
+/** An open note's box at the bottom of the view, for a note with no place to show beside. `waiting`: the page has not yet said where the comment is; a loader holds its place. */
+export function UnplacedNoteBox({ comment, queue, waiting = false }: { comment: PendingArtifactComment; queue: ArtifactCommentQueue; waiting?: boolean }) {
 	const boxRef = useRef<HTMLDivElement>(null);
 	useDismissShown(boxRef, true);
 	const { available: zoomable } = useArtifactZoomState(useArtifactZoomController());
@@ -443,7 +444,7 @@ export function UnplacedNoteBox({ comment, queue }: { comment: PendingArtifactCo
 		<div className={cn("pointer-events-none absolute inset-x-0 top-4 z-10 flex items-end justify-center px-3", zoomable || footer ? "bottom-14" : "bottom-4")} data-artifact-comment-ui="">
 			{/* As wide as chat's box, or the view where a narrow panel holds less; no taller than the view. */}
 			<div className="pointer-events-auto flex max-h-full w-full max-w-80 flex-col" ref={boxRef}>
-				<ShownLocalNote className="w-full" comment={comment} queue={queue} />
+				{waiting ? <PlaceLoader /> : <ShownLocalNote className="w-full" comment={comment} queue={queue} />}
 			</div>
 		</div>
 	);
@@ -465,5 +466,22 @@ export function LocalArtifactCommentsButton({ queueKey }: { queueKey: string }) 
 			pressed={picking}
 			tooltip={label}
 		/>
+	);
+}
+
+/** Shown after 200ms, so a place found at once does not flicker. */
+function PlaceLoader() {
+	const { t } = useTranslation();
+	const [shown, setShown] = useState(false);
+	useEffect(() => {
+		const timer = setTimeout(() => setShown(true), 200);
+		return () => clearTimeout(timer);
+	}, []);
+	if (!shown) return null;
+	return (
+		<div className={cn(selectionToolbarClass, "w-full items-center gap-2 rounded-(--radius-overlay) p-3 text-xs text-muted-foreground")} data-artifact-comment-ui="" role="status">
+			<Spinner className="size-icon-xs" />
+			{t("common.loading")}
+		</div>
 	);
 }
