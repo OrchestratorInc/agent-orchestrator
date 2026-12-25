@@ -9,9 +9,13 @@ inside the session worktree. Qualified against 2026.12.23 on Linux x86_64.
 
 AO's installer runs Perplexity's own script: `https://releases.perplexity.ai/install.sh`
 on macOS and Linux, `install.ps1` on Windows. Update uses `perplexity update`.
-AO resolves `perplexity` from `PATH`, `/usr/local/bin`, `/opt/homebrew/bin` and
-`~/.local/bin`, and accepts a candidate only when `perplexity --version` prints
-`perplexity <version>`.
+AO resolves `perplexity` from `PATH` first, then the official installer's own
+locations — `~/.local/bin` and `~/.local/share/perplexity/cli/current/perplexity`
+on macOS and Linux, `%LOCALAPPDATA%\perplexity\cli\current\perplexity.exe` and
+`~\.local\bin\perplexity.exe` on Windows (the installer links `~/.local/bin`
+only when that directory is trusted, and never edits PATH under `CI`, which AO
+sets, so the `current` entry is often the only one present) — and accepts a
+candidate only when `perplexity --version` prints `perplexity <version>`.
 
 Settings → Agents → Log in runs `perplexity login`. AO reads the result from
 `perplexity account status --json`, which asks Perplexity's service, and shows
