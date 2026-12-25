@@ -1404,6 +1404,9 @@ func (c *conversation) StartDeferredTurn(providerTurnID string) error {
 	c.providerFailure = nil
 	c.mu.Unlock()
 
+	if c.legacyWire != nil {
+		c.legacyWire.writer.expectPrompt()
+	}
 	// The ended cycle settles in runTurn: its settle can wait on an update
 	// still being emitted, and this caller may be the one that drains events.
 	go c.runTurn(turnCtx, sessionID, turn)
@@ -2561,6 +2564,9 @@ func (c *conversation) closeProvider(terminate, closeSession bool) error {
 		c.mu.Unlock()
 		stopPendingQuestion(staleQuestion)
 		if persistent && !terminate {
+			if c.legacyWire != nil {
+				c.legacyWire.writer.waitPrompt(time.Second)
+			}
 			closeErr = c.proc.stop()
 			return
 		}

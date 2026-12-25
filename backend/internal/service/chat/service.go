@@ -1785,8 +1785,14 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if owner.Kind == domain.ConversationOwnerSession {
 		// A live reconnect can bring back tasks that kept running.
 		s.publishBackgroundTasksChanged(cfg.SessionID)
-		if liveReconnect && !controller.busy() && controller.needsEndpointRefresh() {
-			controller.tryTriggerEndpointRefresh()
+		if liveReconnect && !controller.busy() {
+			if slices.ContainsFunc(liveRows.Turns, func(turn domain.ConversationTurn) bool {
+				return turn.State == domain.TurnStateQueued && turn.RolledBackAt == nil
+			}) {
+				go s.continueQueue(cfg.SessionID, controller)
+			} else if controller.needsEndpointRefresh() {
+				controller.tryTriggerEndpointRefresh()
+			}
 		}
 	}
 
@@ -1810,6 +1816,25 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	}()
 
 	return controller, nil
+}
+
+// continueQueue sends the messages that the last daemon stop left in the queue.
+func (s *Service) continueQueue(id domain.SessionID, controller *Controller) {
+	record, err := s.requireChatSession(context.Background(), id)
+	if err != nil {
+		return
+	}
+	if held, err := queueHeldByFailedTurn(context.Background(), s.store, controller.conversation.ID); err != nil || held {
+		return
+	}
+	restarting, err := s.checkOtherWriter(context.Background(), record)
+	if err != nil {
+		s.log.Info("queued messages wait for the next message", "session", id, "reason", err)
+	} else if restarting {
+		s.startBackgroundWake(id)
+	} else {
+		controller.triggerDrain()
+	}
 }
 
 // cleanupUnpublishedConversation rolls back a provider opened before its AO

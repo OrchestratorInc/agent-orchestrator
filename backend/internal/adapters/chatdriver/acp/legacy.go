@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
@@ -46,6 +47,29 @@ type lockedWriteCloser struct {
 	// reaches the agent, so no reply to it can come back.
 	broken    chan struct{}
 	breakOnce sync.Once
+	// promptSent closes once the prompt of the last started turn is written.
+	promptSent chan struct{}
+}
+
+func (w *lockedWriteCloser) expectPrompt() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.promptSent = make(chan struct{})
+}
+
+// waitPrompt returns when a started turn's prompt is written.
+func (w *lockedWriteCloser) waitPrompt(limit time.Duration) {
+	w.mu.Lock()
+	sent := w.promptSent
+	w.mu.Unlock()
+	if sent == nil {
+		return
+	}
+	select {
+	case <-sent:
+	case <-w.broken:
+	case <-time.After(limit):
+	}
 }
 
 func newLockedWriteCloser(inner io.WriteCloser) *lockedWriteCloser {
@@ -58,6 +82,10 @@ func (w *lockedWriteCloser) Write(data []byte) (int, error) {
 	n, err := w.inner.Write(data)
 	if err != nil {
 		w.breakOnce.Do(func() { close(w.broken) })
+	}
+	if w.promptSent != nil && bytes.Contains(data, []byte(`"method":"session/prompt"`)) {
+		close(w.promptSent)
+		w.promptSent = nil
 	}
 	return n, err
 }
