@@ -3480,6 +3480,53 @@ paths:
                 $ref: "#/components/schemas/ProjectRoutineList"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/follow-ups:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listProjectFollowUps
+      tags: [Projects]
+      description: >-
+        The reminders and watches the project's Orchestrator V2 orchestrator
+        set up: every open one, and those that fired into its chat in the last
+        30 days, oldest first. The orchestrator sets them itself when asked.
+        Only on a control plane whose offering lists orchestrator.follow-ups.
+      responses:
+        "200":
+          description: The project's follow-ups.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectFollowUpList"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/follow-ups/{followUpId}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+      - name: followUpId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: cancelProjectFollowUp
+      tags: [Projects]
+      description: >-
+        Remove one open reminder or watch, so it never wakes the orchestrator.
+        404 not_found when the project has no open one with that id: it
+        already fired or was removed.
+      responses:
+        "200":
+          description: The project's follow-ups after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectFollowUpList"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/repos:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -13778,7 +13825,9 @@ components:
             prWatch, prWatchLimit and morningBrief; without it a client sends
             none of them. orchestrator.objective-template when
             setOrchestratorIdentity also takes objectiveTemplate; without it a
-            client sends none.
+            client sends none. orchestrator.follow-ups when
+            listProjectFollowUps and cancelProjectFollowUp answer; without it a
+            client lists no reminders or watches.
             cloud-desktop when the control plane serves Cloud
             Desktop, each session's isolated virtual Linux desktop (its
             desktop routes are outside this contract); without it those
@@ -16491,6 +16540,67 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ProjectRoutine"
+    ProjectFollowUp:
+      type: object
+      required: [id, kind, target, instruction, status, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum: [timer, event_watch]
+          description: A timer fires at dueAt; a watch fires on an event.
+        target:
+          type: string
+          enum: [worker, user, pr]
+          description: What it is about, a worker, the user, or a GitHub pull request.
+        workerSessionId:
+          type: string
+          format: uuid
+          description: The worker it is about.
+        match:
+          type: string
+          description: >-
+            The event a watch waits for: a worker report state, a user event
+            (user_replied, question_answered, user_returned) or a PR event
+            (addressed, review_requested, new_commits, ci_finished, closed).
+            For a timer on the user, the event that makes it not fire.
+        pr:
+          type: string
+          description: The pull request of a PR watch, as owner/repo#12.
+        instruction:
+          type: string
+          description: What the orchestrator does when it fires.
+        status:
+          type: string
+          enum: [open, fired, canceled, timed_out, satisfied]
+        dueAt:
+          type: string
+          format: date-time
+          description: When a timer fires next, or when a watch times out.
+        createdAt:
+          type: string
+          format: date-time
+        closedAt:
+          type: string
+          format: date-time
+        createdTurnId:
+          type: string
+          format: uuid
+          description: The orchestrator chat turn whose reply set it up. Absent when it was set outside a turn.
+        firedTurnId:
+          type: string
+          format: uuid
+          description: The orchestrator chat turn its last firing woke, so that reply can say what woke it.
+    ProjectFollowUpList:
+      type: object
+      required: [followUps]
+      properties:
+        followUps:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectFollowUp"
     PauseProjectRoutineInput:
       type: object
       additionalProperties: false
