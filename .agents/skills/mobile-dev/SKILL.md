@@ -5,20 +5,27 @@ description: Use when a task changes, fixes, tests, records or opens a pull requ
 
 # Mobile development
 
-Build it locally, prove it on iOS and Android with demo data, show the person, and open the pull request only after they say yes.
+If a person could see or feel the difference: build it locally, prove it on iOS and Android with demo data, show them, and open the pull request only after they say yes.
 
-Scripts are in this folder. Run them with `bash`, from anywhere in the checkout; each prints its usage with `help`. Set `S=.agents/skills/mobile-dev/scripts`.
+Scripts are in this folder. Run them with `bash`, from anywhere in the checkout; each prints its usage with `help`. Set `S=.agents/skills/mobile-dev/scripts`, and `R` to the git remote for `OrchestratorInc/agent-orchestrator` (`git remote -v`; it may still show the older `Untrivial-ai` name).
+
+## First: can anyone see or feel it?
+
+- **Yes, or not sure:** follow the whole flow below. This includes timing, scrolling, haptics, errors and wording.
+- **No**, such as a refactor with the same output or a test: skip devices, captures and the stop. Prove the output is the same with tests, then open the pull request with `No user-visible change`.
+- **No, but it could break something at runtime**, such as startup, networking, storage or a dependency: run the affected flows on both platforms, without captures or the stop.
 
 ## The flow
 
-1. **Agree on the change.** For a bug, reproduce it and find the root cause first. For UI, read `DESIGN.md` and nearby screens; each platform should feel native.
+1. **Agree on the change.** For a bug, reproduce it and find the root cause first. For UI, read `DESIGN.md`, `packages/mobile/lib/tokens.ts` and nearby screens; each platform should feel native. If the request conflicts with `DESIGN.md` or an existing rule in the code, tell the person before building.
 2. **Pick devices** (next section).
 3. **Start the demo lab:** `bash $S/lab.sh start`. Pair the app with **Connect manually**, using what it prints. Add chats with `lab.sh chat`.
-4. **Capture "before"** from the merge base, before or beside your edits.
+4. **Capture "before"** from the merge base.
 5. **Build the change and test it.** Go through the feature, then the cases that fit from [edge-cases.md](references/edge-cases.md). Run `npm run typecheck` and `npm test` in `packages/mobile`.
 6. **Capture "after"** with the same chat, screen and theme.
 7. **Stop and show it.** See "The stop" below.
-8. **Open the pull request** after the yes, then clean up: `lab.sh stop`, `ao device close --shutdown`, test apps off phones.
+8. **Open the pull request** after the yes.
+9. **Clean up:** `lab.sh stop`, and `ao device close --shutdown` for each platform.
 
 ## Pick devices
 
@@ -27,12 +34,14 @@ Run `ao device status`. Test one iOS and one Android device, taking the first th
 | | iOS | Android |
 | --- | --- | --- |
 | 1 | Simulator: `ao device open --platform ios --own` | Emulator: `ao device open --platform android --own` |
-| 2 | A connected phone that `ao device status` lists: ask the person to pick it in the Device tab | Same |
+| 2 | A connected phone that `ao device status` lists | Same |
 | 3 | A connected phone that isn't listed: the person tests by hand | Same |
 
 - Nothing installed for a platform: ask the person to connect their phone by cable, with the steps in [connected-phones.md](references/connected-phones.md). Offer installing a simulator or emulator as the other choice; it is many GB, so wait for their answer.
 - `ao` missing, or devices turned off: tell the person how to turn them on (`ao device setup`, or the Device tab). Without Orchestrator, use the same scripts with a simulator or emulator the person starts.
-- No device at all for a platform: carry on with the other one and write "Not tested on <platform>" in the pull request. iOS builds need a Mac.
+- Nothing for one platform: carry on with the other and write "Not tested on <platform>" in the pull request. iOS builds need a Mac.
+- Nothing for either: keep working on the code and tests, tell the person you can't show them the change, and wait. Open a pull request without captures only if they choose that after being told.
+- While you wait for a device, carry on with the code. Reproduce the bug and capture "before" once one is ready.
 - A person's own phone is theirs: install, open or record on it only after they say so for this task.
 
 ## Proof for each kind of change
@@ -41,11 +50,10 @@ Run `ao device status`. Test one iOS and one Android device, taking the first th
 | --- | --- |
 | Look or text | Screenshots |
 | Flow, gesture, animation, keyboard, timing | Video |
-| Nothing visible | No media. Test output, and `No user-visible change` in the pull request |
 
 ```bash
 bash $S/swap-build.sh native ios                                # once per native version, about 10 min
-bash $S/swap-build.sh js ios "$(git merge-base HEAD <remote>/main)" /tmp/before.app
+bash $S/swap-build.sh js ios "$(git merge-base HEAD $R/main)" /tmp/before.app
 bash $S/swap-build.sh js ios . /tmp/after.app
 ao device install /tmp/before.app --platform ios
 bash $S/record.sh start ios <device id> /tmp/before-ios.mp4     # tap through the flow, then stop
@@ -55,7 +63,7 @@ bash $S/pr-media.sh pair /tmp/before-ios.mp4 /tmp/after-ios.mp4 /tmp/ios.mp4
 
 Android is the same with `android` and `.apk`. Use a debug build with Metro while editing, and these release builds for recording: debug builds stutter. Installing "after" over "before" keeps the pairing. If the native code changed, build each side natively.
 
-Watch every recording yourself before showing it. Look at frames, not only the final screen.
+Watch every recording yourself before showing it. Look at frames, not only the final screen. For an animation under half a second, also show a slowed copy: `pr-media.sh slow <in> <out>`.
 
 ## The stop
 
@@ -67,9 +75,7 @@ When the captures are ready, post them in the chat (`ao media <file>`, or the fi
 - **Try it yourself:** the device is ready in the Device tab. Offer to put it on their phone, with a short checklist.
 - **The question:** "Does this look right, or should anything change?"
 
-Nothing is pushed, uploaded or opened, drafts included, until they answer about these captures. A request such as "take it all the way to a PR" sets the goal; it isn't an answer about a look they haven't seen yet. If they ask for a change, make it, capture it again and stop again.
-
-A change with nothing visible has no captures, so it doesn't need this stop.
+Local commits are fine. Nothing is pushed, uploaded or opened, drafts included, until they answer about these captures. A request such as "take it all the way to a PR" sets the goal; it isn't an answer about a look they haven't seen yet. If they ask for a change, make it, capture it again and stop again.
 
 ## The pull request
 

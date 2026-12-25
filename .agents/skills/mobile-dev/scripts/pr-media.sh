@@ -6,6 +6,7 @@ usage() {
 Turn recordings into pull request media.
 
   pr-media.sh pair LEFT.mp4 RIGHT.mp4 OUT.mp4   side by side: before and after, or iOS and Android
+  pr-media.sh slow IN.mp4 OUT.mp4 [TIMES]       slowed copy for short animations (default 4 times)
   pr-media.sh gif IN.mp4 OUT.gif [WIDTH]        small GIF for the Before / After table (default 320)
   pr-media.sh still IN.png|IN.mp4 OUT.jpg [SEC] 540 px wide JPEG, from a screenshot or a moment in a video
   pr-media.sh publish --approved NAME FILES...  upload to your fork and print the links
@@ -23,6 +24,11 @@ pair() {
 }
 
 longest() { for f in "$@"; do ffprobe -v error -show_entries format=duration -of csv=p=0 "$f"; done | sort -rn | head -1; }
+
+slow() {
+	ffmpeg -v error -y -i "$1" -vf "setpts=${3:-4}*PTS" -r 30 -c:v libx264 -crf 20 -pix_fmt yuv420p -movflags +faststart -an "$2"
+	echo "$2"
+}
 
 gif() {
 	ffmpeg -v error -y -i "$1" -vf "fps=10,scale=${3:-320}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96[p];[b][p]paletteuse=dither=bayer:bayer_scale=4" "$2"
@@ -56,7 +62,7 @@ command=${1:-}
 [ $# -gt 0 ] && shift
 case $command in
 	pair) [ $# -eq 3 ] || { usage >&2; exit 2; }; pair "$@" ;;
-	gif | still) [ $# -ge 2 ] || { usage >&2; exit 2; }; "$command" "$@" ;;
+	slow | gif | still) [ $# -ge 2 ] || { usage >&2; exit 2; }; "$command" "$@" ;;
 	publish) [ $# -ge 3 ] || { usage >&2; exit 2; }; publish "$@" ;;
 	*) usage; [ "$command" = help ] || exit 2 ;;
 esac

@@ -14,6 +14,9 @@ Before and after for a pull request:
   swap-build.sh js ios "$(git merge-base HEAD <upstream>/main)" before.app
   swap-build.sh js ios . after.app
 
+The iOS build is for simulators. The Android build is a separate app, "AO Test" (aoagents.dev.test),
+so it also installs beside the real app on a phone.
+
 Native code must match on both sides. If the change touches it, build each side natively instead.
 U
 }
@@ -56,6 +59,11 @@ native() {
 			perl -0pi -e 's/(expo\.modules\.updates\.ENABLED"\s+android:value=")true/$1false/' android/app/src/main/AndroidManifest.xml
 			grep -q 'updates.ENABLED" android:value="false"' android/app/src/main/AndroidManifest.xml ||
 				{ echo "Could not turn updates off in the Android build" >&2; exit 1; }
+			perl -pi -e "s/applicationId '[^']+'/applicationId 'aoagents.dev.test'/" android/app/build.gradle
+			perl -pi -e 's/(name="app_name">)[^<]*/$1AO Test/' android/app/src/main/res/values/strings.xml
+			if [ -f android/app/google-services.json ]; then
+				perl -pi -e 's/("package_name":\s*")aoagents\.dev"/$1aoagents.dev.test"/' android/app/google-services.json
+			fi
 			(cd android && ./gradlew :app:assembleRelease -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease \
 				-PreactNativeArchitectures="$([ "$(uname -m)" = arm64 ] && echo arm64-v8a || echo x86_64)" \
 				-Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=1536m" --max-workers=4 -q >&2)

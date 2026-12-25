@@ -13,7 +13,7 @@ npx vitest run lib/<file>.test.ts
 npm test
 ```
 
-CI runs the last two whole-package commands on Node 20.
+CI runs the last two whole-package commands on Node 24.
 
 ## Rules
 

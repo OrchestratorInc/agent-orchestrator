@@ -24,17 +24,19 @@ Give the person only the steps for their phone, then wait for them to say it's c
 
 Run `ao device status` again.
 
-- **The phone is listed:** ask the person to pick it in this session's Device tab. After that, `ao device open` returns its agent-device command and you test it like an emulator. `PHONE_NOT_PICKED` means they haven't picked it yet. This applies to iPhones as soon as Orchestrator lists them.
+- **The phone is listed:** ask to use it. After a yes, open it with `ao device open --device "<id>"` and test it like an emulator. If that answers `PHONE_NOT_PICKED`, ask them to pick the phone in this session's Device tab, then run it again. This applies to iPhones as soon as Orchestrator lists them.
 - **It isn't listed:** you build and install, they test. Give a numbered checklist of five to ten steps, each with what they should see.
 
 ## Install a separate test app
 
-The person may already have Orchestrator installed. A test build under the same id replaces it or fails to install, so change the id and name in the generated `ios/` or `android/` folder (both are gitignored):
+The person may already have Orchestrator installed, so the test app needs its own id.
 
-- **iPhone:** set the bundle id to `<their id>.mobile.test` and the display name to `AO Test`, pick their team under Signing, and remove the push and app group entitlements a free team can't sign. Then `npx expo run:ios --device "<phone name>" --configuration Release`.
-- **Android:** set `applicationId` to `aoagents.dev.test` and the app name to `AO Test`, then build a release APK and install it with `ao device install`, or `adb -s <serial> install`.
+- **iPhone:** set the bundle id to `<their id>.mobile.test` and the display name to `AO Test`, pick their team under Signing, and remove the push and app group entitlements a free team can't sign. Make these changes in the generated `ios/` folder, which is gitignored. Then run `npx expo run:ios --device "<phone name>" --configuration Release`. For "before", do this on the merge base first and record it; the second build is much quicker.
+- **Android:** `swap-build.sh` already makes a separate app, "AO Test". Use it for before and after as on an emulator, and install with `ao device install`, or `adb -s <serial> install -r`.
 
 Pair it with the lab using the "Phone, same Wi-Fi" address from `lab.sh pair`. On iPhone, allow Local Network when asked. If the app is already signed in to Orchestrator Cloud, their real machines appear: sign out in the test app before recording.
+
+For large text, dark mode or Reduce Motion on their phone, ask the person to change the setting and to change it back.
 
 ## Record it
 
