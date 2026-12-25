@@ -9,6 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
@@ -27,6 +28,12 @@ func New() *Plugin { return &Plugin{} }
 
 var _ adapters.Adapter = (*Plugin)(nil)
 var _ ports.AgentExitDetector = (*Plugin)(nil)
+var _ ports.AgentRuntimeLaunchEnv = (*Plugin)(nil)
+
+// AugmentRuntimeLaunchEnv stops Neovate from upgrading itself past the pinned release.
+func (p *Plugin) AugmentRuntimeLaunchEnv(env map[string]string, _ string, _ domain.SessionID, _ string) {
+	env["NEOVATE_SELF_UPDATE"] = "none"
+}
 var _ ports.StartupInputReadinessSignaler = (*Plugin)(nil)
 
 // FirstSignalProvesInputReady is true because the plugin reports session-start once Neovate is reading input.
