@@ -5302,6 +5302,7 @@
 	"settings.dataRetention.confirmDescription_other": "Oluşturulmasının üzerinden {{period}} geçmiş {{count}} oturumunuzun içeriği (konuşma dökümleri, istemler ve çıktılar) kaldırılacak. Bu işlem geri alınamaz.",
 	"settings.dataRetention.confirmAction": "İçeriği kaldır",
 	"settings.agentAccounts.cliLoginOf": "{{provider}} CLI oturumu",
+	"settings.agentAccounts.cliSignedOut": "Bu bilgisayarın {{provider}} oturumu kapalı",
 	"settings.agentAccounts.oauthToken": "OAuth belirteci",
 	"settings.agentAccounts.removedAccount": "kaldırılmış bir hesap",
 	"settings.agentAccounts.default": "Yeni görevler için varsayılan",

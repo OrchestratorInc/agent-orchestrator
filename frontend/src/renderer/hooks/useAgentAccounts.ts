@@ -109,15 +109,17 @@ export function agentAccountChoiceOption(account: AgentAccount, peers: readonly 
 	};
 }
 
-export function withoutSameLogins<T extends Pick<AgentAccount, "id" | "sameLoginAs">>(accounts: T[], keepId?: string): T[] {
+/** The accounts a list shows: each login once, and no signed-out computer login
+ * the daemon marks unlisted. `keepId`, the account shown as chosen, always stays. */
+export function listedAccounts<T extends Pick<AgentAccount, "id" | "sameLoginAs" | "unlisted">>(accounts: T[], keepId?: string): T[] {
 	const ids = new Set(accounts.map((account) => account.id));
 	const twinOf = (account: T) => account.sameLoginAs && ids.has(account.sameLoginAs) ? account.sameLoginAs : undefined;
-	return accounts.filter((account) => account.id === keepId || !twinOf(account));
+	return accounts.filter((account) => account.id === keepId || !(account.unlisted || twinOf(account)));
 }
 
-export function oneRowPerLogin<T extends Pick<AgentAccount, "id" | "sameLoginAs">>(accounts: T[], keepId?: string): T[] {
+export function oneRowPerLogin<T extends Pick<AgentAccount, "id" | "sameLoginAs" | "unlisted">>(accounts: T[], keepId?: string): T[] {
 	const keptTwin = accounts.find((account) => account.id === keepId)?.sameLoginAs;
-	return withoutSameLogins(accounts, keepId).filter((account) => account.id !== keptTwin);
+	return listedAccounts(accounts, keepId).filter((account) => account.id !== keptTwin);
 }
 
 export function agentAccountLabel(account: Pick<AgentAccount, "id" | "email" | "provider" | "device" | "orgId" | "orgName"> & { signedIn?: boolean; kind?: AgentAccount["kind"]; name?: string }, peers: readonly Pick<AgentAccount, "id" | "email" | "orgId" | "orgName">[], t: AccountNameT): string {

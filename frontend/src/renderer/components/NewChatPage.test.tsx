@@ -10,6 +10,7 @@ import { rememberChatSettingsTemplate } from "../lib/chat-settings-template";
 import type { AgentSwitchProps, PickerSource } from "./chat/AgentSwitchPicker";
 import type { ChatWorkspaceProps } from "./chat/ChatWorkspace";
 import { NewChatPage } from "./NewChatPage";
+import { agentAccountsQueryKey } from "../hooks/useAgentAccounts";
 import { useUiStore } from "../stores/ui-store";
 import { rememberStandaloneAgent } from "../lib/cloud-standalone-agents";
 import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID } from "../types/workspace";
@@ -41,6 +42,7 @@ const h = vi.hoisted(() => ({
 	workspaces: [] as Array<Record<string, unknown>>,
 	remoteWorkspaces: [] as Array<Record<string, unknown>>,
 	preparedSessionId: "",
+	account: undefined as { provider: "claude"; value?: string; choose: (id?: string) => void } | undefined,
 	autoCompact: undefined as { value?: "200k" | "1m" | "off"; beforeStart?: boolean; onChange: (value?: "200k" | "1m" | "off") => void } | undefined,
 }));
 
@@ -96,6 +98,7 @@ vi.mock("./TaskComposer", () => ({
 		chooseTurnSettings: h.chooseTurnSettings,
 		switchAgent: h.switchAgent,
 		autoCompact: h.autoCompact,
+		account: h.account,
 		agent: { value: h.harness },
 		model: {},
 		effort: {},
@@ -131,6 +134,7 @@ beforeEach(() => {
 	window.localStorage.removeItem("ao.newTask.pendingLaunch.v1");
 	h.navigate.mockReset();
 	h.launch.mockReset();
+	h.account = undefined;
 	h.launchFallback.mockReset();
 	h.chooseTurnSettings.mockReset();
 	h.switchAgent.mockReset();
@@ -1140,6 +1144,22 @@ describe("New Chat model menu", () => {
 		expect(modelPicker.autoCompact?.title).not.toContain("restarts the agent");
 		modelPicker.autoCompact?.onChange("200k");
 		expect(onChange).toHaveBeenCalledWith("200k");
+	});
+
+	it("leaves an unlisted computer login out of a new task's accounts", async () => {
+		h.harness = "claude-code";
+		h.account = { provider: "claude", choose: vi.fn() };
+		const queryClient = renderPage();
+		await act(async () => {
+			queryClient.setQueryData(agentAccountsQueryKey, [
+				{ id: "device-claude", provider: "claude", device: true, kind: "subscription", default: false, signedIn: false, loggedIn: false, unlisted: true },
+				{ id: "acct-a", provider: "claude", device: false, kind: "subscription", default: true, signedIn: true, loggedIn: true, email: "a@example.com" },
+				{ id: "acct-b", provider: "claude", device: false, kind: "subscription", default: false, signedIn: false, loggedIn: false, email: "b@example.com" },
+			]);
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+		render(<QueryClientProvider client={queryClient}>{h.workspace?.draftSettings}</QueryClientProvider>);
+		expect(modelPicker.agentSwitch?.account?.options.map((option) => option.id)).toEqual(["acct-a", "acct-b"]);
 	});
 
 	it("keeps the model this computer's agent defaults to in a local task's menu", () => {

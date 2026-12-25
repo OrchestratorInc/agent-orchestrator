@@ -115,6 +115,9 @@ type AgentAccountStore interface {
 	BindSessionAgentAccount(ctx context.Context, sessionID domain.SessionID, provider domain.AgentAccountProvider, accountID string, at time.Time) error
 	GetSessionAgentAccount(ctx context.Context, sessionID domain.SessionID, provider domain.AgentAccountProvider) (string, bool, error)
 	RunningAgentAccounts(ctx context.Context) (map[string]bool, error)
+	// OpenSessionAgentAccounts returns the accounts that sessions not yet ended
+	// are bound to, whether or not their agent runs now.
+	OpenSessionAgentAccounts(ctx context.Context) (map[string]bool, error)
 	// AgentAccountUsageSince sums each account's model usage since the time,
 	// attributing every usage event to the account its session used then.
 	AgentAccountUsageSince(ctx context.Context, since time.Time) ([]domain.AgentAccountUsage, error)

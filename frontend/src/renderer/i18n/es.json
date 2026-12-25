@@ -5523,6 +5523,7 @@
 	"settings.dataRetention.confirmDescription_other": "Se eliminará el contenido de {{count}} de tus sesiones con más de {{period}}: sus transcripciones, instrucciones y resultados. Esta acción no se puede deshacer.",
 	"settings.dataRetention.confirmAction": "Eliminar contenido",
 	"settings.agentAccounts.cliLoginOf": "Inicio de sesión de la CLI de {{provider}}",
+	"settings.agentAccounts.cliSignedOut": "El inicio de sesión de {{provider}} de este equipo está cerrado",
 	"settings.agentAccounts.oauthToken": "Token de OAuth",
 	"settings.agentAccounts.removedAccount": "una cuenta eliminada",
 	"settings.agentAccounts.default": "Predeterminada para tareas nuevas",

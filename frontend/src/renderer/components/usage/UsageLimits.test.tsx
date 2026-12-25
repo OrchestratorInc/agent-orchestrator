@@ -99,4 +99,18 @@ describe("UsageLimits", () => {
 		expect(screen.getByText("Logged in without a subscription")).toBeInTheDocument();
 		expect(screen.queryByText("Signed out")).not.toBeInTheDocument();
 	});
+
+	it("leaves an unlisted computer login out of the rows and the account count", () => {
+		const base = { provider: "claude", kind: "subscription", device: false, default: false, signedIn: true, loggedIn: true } as const;
+		const accounts: AgentAccount[] = [
+			{ ...base, id: "device-claude", device: true, signedIn: false, loggedIn: false, unlisted: true },
+			{ ...base, id: "acct-a", default: true, email: "a@example.com" },
+			{ ...base, id: "acct-b", signedIn: false, loggedIn: false, email: "b@example.com" },
+		];
+		render(<TooltipProvider><UsageLimits accounts={accounts} now={new Date("2026-11-30T12:00:00Z")} /></TooltipProvider>);
+		expect(screen.getByText("2 accounts")).toBeInTheDocument();
+		expect(screen.queryByText("Claude Code CLI login")).not.toBeInTheDocument();
+		expect(screen.getByText("b@example.com")).toBeInTheDocument();
+		expect(screen.getByText("Signed out")).toBeInTheDocument();
+	});
 });

@@ -5523,6 +5523,7 @@
 	"settings.dataRetention.confirmDescription_other": "O conteúdo de {{count}} das suas sessões com mais de {{period}} será excluído: as transcrições, as instruções e os resultados. Isso não pode ser desfeito.",
 	"settings.dataRetention.confirmAction": "Excluir conteúdo",
 	"settings.agentAccounts.cliLoginOf": "Login da CLI do {{provider}}",
+	"settings.agentAccounts.cliSignedOut": "O login do {{provider}} deste computador está desconectado",
 	"settings.agentAccounts.oauthToken": "Token OAuth",
 	"settings.agentAccounts.removedAccount": "uma conta removida",
 	"settings.agentAccounts.default": "Padrão para novas tarefas",

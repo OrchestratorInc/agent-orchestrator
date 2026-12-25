@@ -5359,6 +5359,7 @@
 	"settings.dataRetention.confirmDescription_other": "{{period}}보다 오래된 내 세션 {{count}}개의 내용(트랜스크립트, 프롬프트, 출력)이 삭제됩니다. 이 작업은 되돌릴 수 없습니다.",
 	"settings.dataRetention.confirmAction": "내용 삭제",
 	"settings.agentAccounts.cliLoginOf": "{{provider}} CLI 로그인",
+	"settings.agentAccounts.cliSignedOut": "이 컴퓨터의 {{provider}} 로그인이 로그아웃되었습니다",
 	"settings.agentAccounts.oauthToken": "OAuth 토큰",
 	"settings.agentAccounts.removedAccount": "삭제된 계정",
 	"settings.agentAccounts.default": "새 작업의 기본값",

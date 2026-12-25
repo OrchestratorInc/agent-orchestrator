@@ -8237,6 +8237,7 @@ export interface components {
             refreshing?: boolean;
             sameLoginAs?: string;
             signedIn: boolean;
+            unlisted?: boolean;
         };
         AgentAccountUsageByModel: {
             /** Format: int64 */
