@@ -271,14 +271,25 @@ const orchestratorKeyboardCoordinates: KeyboardCoordinateGetter = (event, args) 
 };
 const ORCHESTRATOR_KEYBOARD_SENSOR_OPTIONS = { ...KEYBOARD_SENSOR_OPTIONS, coordinateGetter: orchestratorKeyboardCoordinates };
 
+// The keyboard moves the dragged row onto its target's top or bottom edge, and rows with workers differ in height.
+const closestEdge: CollisionDetection = ({ collisionRect, droppableContainers, droppableRects }) =>
+	droppableContainers
+		.flatMap((container) => {
+			const rect = droppableRects.get(container.id);
+			const value = rect ? Math.min(Math.abs(rect.top - collisionRect.top), Math.abs(rect.bottom - collisionRect.bottom)) : null;
+			return value === null ? [] : [{ id: container.id, data: { droppableContainer: container, value } }];
+		})
+		.sort((a, b) => a.data.value - b.data.value);
+
 // Rows with workers are tall, so the target is the row under the pointer, or the nearest one to it.
 const orchestratorCollisions: CollisionDetection = (args) => {
 	const pinned = isPinnedOrchestrator(args.active);
 	const scoped = { ...args, droppableContainers: args.droppableContainers.filter((container) => isPinnedOrchestrator(container) === pinned) };
+	const pointer = args.pointerCoordinates;
+	if (!pointer) return closestEdge(scoped);
 	const pointed = pointerWithin(scoped);
 	if (pointed.length) return pointed;
-	const pointer = args.pointerCoordinates;
-	return closestCenter(pointer ? { ...scoped, collisionRect: { top: pointer.y, bottom: pointer.y, left: pointer.x, right: pointer.x, width: 0, height: 0 } } : scoped);
+	return closestCenter({ ...scoped, collisionRect: { top: pointer.y, bottom: pointer.y, left: pointer.x, right: pointer.x, width: 0, height: 0 } });
 };
 
 // Browsers dispatch a click after pointerup even when dnd-kit has just completed
