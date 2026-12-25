@@ -469,15 +469,19 @@ func (c *commandContext) submitReview(cmd *cobra.Command, args []string, opts re
 // publishOutcome adds Orchestrator's GitHub post to a recorded-review line. A
 // refused post is an error, so the reviewer corrects its comments and resubmits.
 func publishOutcome(recorded string, run reviewRun) (string, error) {
+	provider := "GitHub"
+	if strings.Contains(run.PRURL, "/-/merge_requests/") {
+		provider = "GitLab"
+	}
 	switch run.PublishState {
 	case "published":
-		return recorded + "; posted GitHub review " + run.GithubReviewID, nil
+		return recorded + "; posted " + provider + " review " + run.GithubReviewID, nil
 	case "uncertain":
-		return recorded + "; the GitHub post may or may not have gone through, so do not submit again: " + run.PublishError, nil
+		return recorded + "; the " + provider + " post may or may not have gone through, so do not submit again: " + run.PublishError, nil
 	case "pending", "publishing":
-		return "", fmt.Errorf("%s, but its GitHub post is still in progress. Wait a few seconds and run the same command again", recorded)
+		return "", fmt.Errorf("%s, but its %s post is still in progress. Wait a few seconds and run the same command again", recorded, provider)
 	case "failed":
-		return "", fmt.Errorf("%s, but GitHub refused the review: %s. If it names an inline comment, fix that comment (its line must be in the PR diff) and run the same command again", recorded, run.PublishError)
+		return "", fmt.Errorf("%s, but %s refused the review: %s. If it names an inline comment, fix that comment (its line must be in the PR diff) and run the same command again", recorded, provider, run.PublishError)
 	}
 	return recorded, nil
 }

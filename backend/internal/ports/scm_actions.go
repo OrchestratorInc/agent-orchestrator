@@ -185,13 +185,16 @@ var ErrSCMOutcomeUnknown = errors.New("scm: mutation outcome unknown")
 
 // SCMReviewPostRequest is one pull-request review AO posts for its reviewer.
 type SCMReviewPostRequest struct {
-	PR       SCMPRRef
+	PR SCMPRRef
+	// RunID identifies the review run, so a provider that posts a review in
+	// several calls can find what an earlier attempt already posted.
+	RunID    string
 	CommitID string
 	Body     string
 	Findings []domain.ReviewFinding
 }
 
-// SCMReviewPostResult identifies a posted review.
+// SCMReviewPostResult identifies a posted review: on GitLab, its summary note.
 type SCMReviewPostResult struct {
 	ID  string
 	URL string

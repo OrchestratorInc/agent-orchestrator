@@ -889,6 +889,7 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 	}
 
 	var threads []ports.SCMReviewThreadObservation
+	aoReviews, reviewIDByRun := publishedReviews(discussions, ref)
 	for _, d := range discussions {
 		if d.IndividualNote {
 			continue
@@ -900,11 +901,15 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 		if firstNote.System {
 			continue
 		}
+		// A reply turns AO's review summary into a thread; it asks for no change.
+		if _, key, ok := parseReviewMarker(firstNote.Body); ok && key == "" {
+			continue
+		}
 
 		resolved := true
 		allBot := true
 		var comments []ports.SCMReviewCommentObservation
-		filePath := ""
+		filePath, side := "", ""
 		line := 0
 
 		for j, n := range d.Notes {
@@ -921,12 +926,20 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 			if j == 0 && n.Position != nil {
 				filePath = n.Position.NewPath
 				line = n.Position.NewLine
+				if line == 0 && n.Position.OldLine > 0 {
+					filePath, line, side = n.Position.OldPath, n.Position.OldLine, "LEFT"
+				}
 			}
 			if j < reviewCommentLimitPerThread {
+				body, reviewID := n.Body, ""
+				if runID, _, ok := parseReviewMarker(body); ok {
+					body, reviewID = reviewMarkerPattern.ReplaceAllString(body, ""), reviewIDByRun[runID]
+				}
 				comments = append(comments, ports.SCMReviewCommentObservation{
 					ID:        strconv.Itoa(n.ID),
+					ReviewID:  reviewID,
 					Author:    n.Author.Username,
-					Body:      n.Body,
+					Body:      body,
 					URL:       n.noteURL(ref),
 					IsBot:     isBot,
 					CreatedAt: safeTime(n.CreatedAt),
@@ -938,6 +951,7 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 			ID:       d.ID,
 			Path:     filePath,
 			Line:     line,
+			Side:     side,
 			Resolved: resolved,
 			IsBot:    allBot,
 			Comments: comments,
@@ -970,7 +984,7 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 
 	// Build review summaries with stable, unique IDs so multiple approvers
 	// don't overwrite each other in persistence
-	var reviews []ports.SCMReviewSummaryObservation
+	reviews := aoReviews
 	for _, ab := range approvals.ApprovedBy {
 		username := ab.User.Username
 		reviews = append(reviews, ports.SCMReviewSummaryObservation{
@@ -988,6 +1002,34 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 		Threads:  threads,
 		Partial:  truncated,
 	}, nil
+}
+
+// publishedReviews lists the reviews PublishReview posted, each known by its
+// summary note, and maps their run ids to that note's id. The body keeps its
+// marker: it is what stops the lifecycle from relaying the summary as feedback.
+func publishedReviews(discussions []restDiscussion, ref ports.SCMPRRef) ([]ports.SCMReviewSummaryObservation, map[string]string) {
+	var reviews []ports.SCMReviewSummaryObservation
+	idByRun := map[string]string{}
+	for _, d := range discussions {
+		for _, n := range d.Notes {
+			runID, key, ok := parseReviewMarker(n.Body)
+			if !ok || key != "" || n.System {
+				continue
+			}
+			id := strconv.Itoa(n.ID)
+			idByRun[runID] = id
+			reviews = append(reviews, ports.SCMReviewSummaryObservation{
+				ID:          id,
+				Author:      n.Author.Username,
+				State:       string(domain.ReviewNone),
+				URL:         n.noteURL(ref),
+				Body:        n.Body,
+				IsBot:       isBotAuthor(n.Author.Username),
+				SubmittedAt: safeTime(n.CreatedAt),
+			})
+		}
+	}
+	return reviews, idByRun
 }
 
 type restDiscussion struct {
@@ -1010,6 +1052,8 @@ type restNote struct {
 }
 
 type restNotePosition struct {
+	OldPath string `json:"old_path"`
+	OldLine int    `json:"old_line"`
 	NewPath string `json:"new_path"`
 	NewLine int    `json:"new_line"`
 }
