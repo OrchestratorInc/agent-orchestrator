@@ -1511,17 +1511,17 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					return;
 				}
 				const targetProject = isNewChatRoute
-					? (newChatProject ?? STANDALONE_WORKSPACE_ID)
-					: (scopedProjectId ?? lastProjectId(workspaces) ?? STANDALONE_WORKSPACE_ID);
+					? newChatProject
+					: scopedProjectId ?? (routeParams.sessionId ? undefined : lastProjectId(workspaces));
 				openNewTask({
-					projectId: targetProject,
+					projectId: targetProject ?? STANDALONE_WORKSPACE_ID,
 					isNewChatRoute,
 					localWorkspaces: queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey),
 					navigate,
 					requestNewTask,
 				});
 			}),
-		[isNewChatRoute, navigate, newChatHost, newChatProject, queryClient, routeParams.hostId, routeParams.projectId, scopedProjectId, requestNewTask, workspaces],
+		[isNewChatRoute, navigate, newChatHost, newChatProject, queryClient, routeParams.hostId, routeParams.projectId, routeParams.sessionId, scopedProjectId, requestNewTask, workspaces],
 	);
 
 	// ⌘/ toggles: a second press closes the sheet.

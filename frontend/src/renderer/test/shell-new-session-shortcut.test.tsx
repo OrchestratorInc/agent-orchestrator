@@ -1435,6 +1435,21 @@ describe("shell new-session shortcut subscription", () => {
 		});
 	});
 
+	it("keeps Cmd+N in Scratchpad before the standalone session appears in the workspace list", async () => {
+		window.localStorage.setItem("ao.newTask.lastProject", "proj-1");
+		shellMocks.state.routeParams = { sessionId: "standalone-1" };
+		shellMocks.state.matchRouteTarget = "/sessions/standalone-1";
+		await renderShell();
+
+		emitShortcut();
+
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: undefined, host: undefined, report: undefined },
+			replace: false,
+		});
+	});
+
 	it("opens the standalone new-task page directly when no project is in scope", async () => {
 		await renderShell();
 
