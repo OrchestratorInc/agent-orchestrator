@@ -108,7 +108,7 @@ export function normalizedTerminalShortcut(event: KeyboardEvent): string | null 
 }
 
 export function terminalKeySequence(event: KeyboardEvent): string | null {
-	if (event.key === "Enter" && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) return "\x1b\r";
+	if (event.key === "Enter" && (event.shiftKey || event.altKey) && !event.ctrlKey && !event.metaKey) return "\x1b\r";
 	const shortcut = normalizedTerminalShortcut(event);
 	if (shortcut !== null) return shortcut;
 	if (event.metaKey) return null;
