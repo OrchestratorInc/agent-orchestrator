@@ -3,6 +3,7 @@ import { attentionZone as presentationAttentionZone } from "../lib/session-prese
 import {
 	AGENT_OPTIONS,
 	agentLabel,
+	otherOpenCode,
 	toKanbanColumn,
 	toSessionActivity,
 	toSessionStatus,
@@ -796,7 +797,7 @@ export function orchestratorAgentSettingChanged(
 ): boolean {
 	const configured = workspace.orchestratorAgent;
 	if (!orchestrator?.roleAgent || !configured) return false;
-	return orchestrator.roleAgent !== configured && orchestrator.provider !== configured;
+	return orchestrator.roleAgent !== configured && orchestrator.provider !== configured && otherOpenCode(orchestrator.provider) !== configured;
 }
 
 export type OrchestratorHealth =

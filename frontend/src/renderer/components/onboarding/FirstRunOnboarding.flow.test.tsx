@@ -269,7 +269,7 @@ describe("FirstRunOnboarding flow", () => {
 		focus.mockReturnValue(true);
 		fireEvent.focus(window);
 		fireEvent.focus(window);
-		await waitFor(() => expect(picker()).toHaveTextContent("OpenCode 2"));
+		await waitFor(() => expect(picker()).toHaveTextContent(/^OpenCode$/));
 		expect(ensure).toHaveBeenCalledExactlyOnceWith("/api/v1/agents/readiness/ensure", {
 			body: { agentIds: ["opencode-v2"], purpose: "display" },
 		});

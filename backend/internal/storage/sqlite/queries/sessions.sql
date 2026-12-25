@@ -185,6 +185,15 @@ WHERE id = sqlc.arg(id)
   AND session_mode = 'chat'
   AND provider_conversation_id = sqlc.arg(expected_provider_conversation_id);
 
+-- name: MoveSessionHarness :execrows
+UPDATE sessions SET
+    harness = sqlc.arg(harness),
+    provider_conversation_id = sqlc.arg(provider_conversation_id)
+WHERE id = sqlc.arg(id)
+  AND harness = sqlc.arg(expected_harness)
+  AND agent_session_id = sqlc.arg(expected_agent_session_id)
+  AND provider_conversation_id = sqlc.arg(expected_provider_conversation_id);
+
 -- name: RecordSessionLatestUserPrompt :execrows
 UPDATE sessions SET
     latest_user_prompt = sqlc.arg(latest_user_prompt),

@@ -6267,7 +6267,7 @@ func TestACPDriverMapsAdvertisedSteeringOntoAO(t *testing.T) {
 	conv.mu.Unlock()
 
 	ref, err := conv.Steer(context.Background(), "turn-1", ports.ChatUserMessage{
-		Text: "focus on the API",
+		Text: "focus on the API", Origin: domain.MessageOriginHuman,
 		Content: []ports.ChatContent{{
 			Type: "image", Data: "aGVsbG8=", MIMEType: "image/png",
 		}},
@@ -6288,8 +6288,20 @@ func TestACPDriverMapsAdvertisedSteeringOntoAO(t *testing.T) {
 		t.Fatalf("steer prompt = %#v, want text and image", prompt)
 	}
 	steering, _ := meta["steering"].(map[string]any)
-	if steering["idleBehavior"] != "promptRequired" {
+	if steering["idleBehavior"] != "promptRequired" || meta["orchestrator.inc/interrupt"] != true {
 		t.Fatalf("steering meta = %#v", meta)
+	}
+
+	if _, err := conv.Steer(context.Background(), "turn-1", ports.ChatUserMessage{
+		Text: "CI finished", Origin: domain.MessageOriginAutomation,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	agent.mu.Lock()
+	_, interrupt := agent.steerMeta["orchestrator.inc/interrupt"]
+	agent.mu.Unlock()
+	if interrupt {
+		t.Fatal("automation interrupted Claude Code after a human steer")
 	}
 
 	agent.mu.Lock()
