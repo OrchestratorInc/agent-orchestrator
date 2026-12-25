@@ -20,8 +20,8 @@ func TestDeriveTurnStall(t *testing.T) {
 		Activity: domain.Activity{State: domain.ActivityActive, LastActivityAt: activeSince},
 	}
 
-	t.Run("active silent past threshold is flagged", func(t *testing.T) {
-		stalled, silentMs := deriveTurnStall(base, domain.ConversationLiveness{}, false, now)
+	t.Run("active silent past threshold is flagged in whole minutes", func(t *testing.T) {
+		stalled, silentMs := deriveTurnStall(base, domain.ConversationLiveness{}, false, now.Add(40*time.Second))
 		if !stalled || silentMs != (15*time.Minute).Milliseconds() {
 			t.Fatalf("got (%v, %d), want (true, %d)", stalled, silentMs, (15 * time.Minute).Milliseconds())
 		}

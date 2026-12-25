@@ -134,23 +134,21 @@ session_conversation AS (
         LIMIT 1
     ) AS conversation_id
     FROM wanted_session
-),
-conversation_life AS (
-    SELECT m.conversation_id, m.updated_at
-    FROM conversation_messages AS m
-    WHERE m.conversation_id IN (
-        SELECT conversation_id FROM session_conversation WHERE conversation_id IS NOT NULL
-    )
-    UNION ALL
-    SELECT a.conversation_id, a.updated_at
-    FROM conversation_activities AS a
-    WHERE a.conversation_id IN (
-        SELECT conversation_id FROM session_conversation WHERE conversation_id IS NOT NULL
-    )
-      AND NOT (json_valid(a.detail_json) AND COALESCE(json_extract(a.detail_json, '$.event'), '') = 'provider.failure')
 )
 SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
-       MAX(conversation_life.updated_at) AS last_life_at,
+       MAX(
+           COALESCE((
+               SELECT m.updated_at FROM conversation_messages AS m
+               WHERE m.conversation_id = session_conversation.conversation_id
+               ORDER BY m.updated_at DESC LIMIT 1
+           ), ''),
+           COALESCE((
+               SELECT a.updated_at FROM conversation_activities AS a
+               WHERE a.conversation_id = session_conversation.conversation_id
+                 AND NOT (json_valid(a.detail_json) AND COALESCE(json_extract(a.detail_json, '$.event'), '') = 'provider.failure')
+               ORDER BY a.updated_at DESC LIMIT 1
+           ), '')
+       ) AS last_life_at,
        CAST(EXISTS (
            SELECT 1 FROM conversation_activities AS running_act
            JOIN conversations AS conv ON conv.id = running_act.conversation_id
@@ -166,9 +164,7 @@ SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
              )
        ) AS INTEGER) AS has_running_tool
 FROM session_conversation
-LEFT JOIN conversation_life ON conversation_life.conversation_id = session_conversation.conversation_id
-WHERE session_conversation.conversation_id IS NOT NULL
-GROUP BY session_conversation.session_id;
+WHERE session_conversation.conversation_id IS NOT NULL;
 
 -- The session-scoped rows a session is bound to besides the given conversation:
 -- where an orchestrator's provisioning-time prompts wait for its project row.

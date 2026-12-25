@@ -109,5 +109,5 @@ func deriveTurnStall(
 	if silent < DefaultTurnStallAfter {
 		return false, 0
 	}
-	return true, silent.Milliseconds()
+	return true, silent.Truncate(time.Minute).Milliseconds()
 }
