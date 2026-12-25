@@ -37,7 +37,7 @@ const (
 // Keys lists the properties each event may export.
 var Keys = map[string][]string{
 	ChatTurnFailed:         {"harness", "operation", "reason", "error_code"},
-	ACPFailed:              {"harness", "stage", "error_code", "rpc_code"},
+	ACPFailed:              {"harness", "stage", "error_code", "rpc_code", "had_messages", "transcript"},
 	LoginFailed:            {"harness", "method", "outcome", "account"},
 	CheckFailed:            {"harness", "check", "error_code"},
 	ModelsFailed:           {"harness", "error_code", "stale_fallback", "explicit_refresh"},
@@ -62,6 +62,8 @@ var (
 	checks             = set("install", "auth")
 	checkCodes         = set(domain.AgentReadinessReasonInstallCheckTimeout, domain.AgentReadinessReasonInstallCheckFailed,
 		domain.AgentReadinessReasonAuthCheckTimeout, domain.AgentReadinessReasonAuthCheckFailed, "native_login_rejected")
+	transcripts = set(string(ports.ChatTranscriptVisible), string(ports.ChatTranscriptOtherFolder),
+		string(ports.ChatTranscriptAbsent), string(ports.ChatTranscriptUnknown))
 	modelCodes     = set(ports.ModelCatalogWarningAuthExpired, ports.ModelCatalogWarningAuthRequired)
 	accountReasons = set("signed_out", "another_login")
 )
@@ -117,6 +119,19 @@ func ACP(harness domain.AgentHarness, stage string, rpcCode int, err error) {
 	if errors.Is(err, context.Canceled) {
 		return
 	}
+	emit(context.Background(), ACPFailed, acpPayload(harness, stage, rpcCode, err))
+}
+
+// ACPSessionMissing records a saved session the agent no longer finds and AO
+// could not replace: whether the chat had messages, and where its transcript is.
+func ACPSessionMissing(harness domain.AgentHarness, stage string, rpcCode int, err error, hadMessages bool, transcript ports.ChatTranscriptLocation) {
+	payload := acpPayload(harness, stage, rpcCode, err)
+	payload["had_messages"] = hadMessages
+	payload["transcript"] = oneOf(transcripts, string(transcript))
+	emit(context.Background(), ACPFailed, payload)
+}
+
+func acpPayload(harness domain.AgentHarness, stage string, rpcCode int, err error) map[string]any {
 	payload := map[string]any{
 		"harness":    harnessValue(harness),
 		"stage":      oneOf(acpStages, stage),
@@ -125,7 +140,7 @@ func ACP(harness domain.AgentHarness, stage string, rpcCode int, err error) {
 	if rpcCode != 0 {
 		payload["rpc_code"] = rpcCode
 	}
-	emit(context.Background(), ACPFailed, payload)
+	return payload
 }
 
 // ACPStop records a prompt the agent ended without an error but with a stop

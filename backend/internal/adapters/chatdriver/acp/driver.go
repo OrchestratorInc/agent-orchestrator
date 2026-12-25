@@ -143,6 +143,10 @@ type Config struct {
 	// LoadLosesContext marks an agent whose session/load accepts the id but not the conversation, so restoring a
 	// session that is no longer running fails with ErrChatResumeFailed instead of continuing without its context.
 	LoadLosesContext bool
+	// LocateTranscript says where the agent's saved conversation is, given the
+	// environment it was launched with. It is asked only when the agent reports
+	// the conversation missing, to tell a deleted one from one it cannot see.
+	LocateTranscript func(ctx context.Context, env map[string]string, conversationID string) ports.ChatTranscriptLocation
 	// ImplicitWorkspaceDirectories declares that this agent's filesystem reach
 	// is the whole workspace root through its own process (a shell-executing
 	// agent bound to the session cwd), so multi-repo workspaces' child
@@ -1016,6 +1020,32 @@ func (d *Driver) logStartStage(sessionID domain.SessionID, stage string, started
 			recordACPFailure(d.cfg.Harness, stage, err)
 		}
 	}
+	d.logStage(sessionID, stage, started, outcome)
+}
+
+// logRestoreStage logs a session/load or session/resume and reports whether AO
+// recovers by starting fresh. Only a failure it does not recover from is counted.
+func (d *Driver) logRestoreStage(
+	ctx context.Context, conv *conversation, cfg ports.ChatResumeConfig, stage string, started time.Time, err error,
+) (startFresh bool) {
+	if !isACPResourceNotFound(err) {
+		d.logStartStage(cfg.SessionID, stage, started, err)
+		return false
+	}
+	if cfg.FreshIfMissing && !cfg.ReconnectOnly {
+		d.logStage(cfg.SessionID, stage, started, "missing")
+		return true
+	}
+	d.logStage(cfg.SessionID, stage, started, "error")
+	transcript := ports.ChatTranscriptUnknown
+	if d.cfg.LocateTranscript != nil {
+		transcript = d.cfg.LocateTranscript(ctx, conv.proc.env, cfg.ProviderConversationID)
+	}
+	failuretelemetry.ACPSessionMissing(d.cfg.Harness, stage, acpResourceNotFound, err, cfg.HasPriorTurns, transcript)
+	return false
+}
+
+func (d *Driver) logStage(sessionID domain.SessionID, stage string, started time.Time, outcome string) {
 	d.log.Info("chat: ACP start stage",
 		"sessionID", sessionID,
 		"harness", d.cfg.Harness,
@@ -1260,9 +1290,9 @@ func (d *Driver) resumeSession(
 		loadStarted := time.Now()
 		resp, err := historyConversation.loadHistory(resumeCtx)
 		end := conv.endOf(resumeCtx)
-		d.logStartStage(launchCfg.SessionID, "session_load", loadStarted, err)
+		startFresh := d.logRestoreStage(ctx, conv, cfg, "session_load", loadStarted, err)
 		if err != nil {
-			if cfg.FreshIfMissing && !cfg.ReconnectOnly && isACPResourceNotFound(err) {
+			if startFresh {
 				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers)
 			}
 			conv.discard()
@@ -1280,9 +1310,9 @@ func (d *Driver) resumeSession(
 			McpServers:            mcpServers,
 		})
 		end := conv.endOf(resumeCtx)
-		d.logStartStage(launchCfg.SessionID, "session_resume", resumeStarted, err)
+		startFresh := d.logRestoreStage(ctx, conv, cfg, "session_resume", resumeStarted, err)
 		if err != nil {
-			if cfg.FreshIfMissing && !cfg.ReconnectOnly && isACPResourceNotFound(err) {
+			if startFresh {
 				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers)
 			}
 			conv.discard()
@@ -1695,6 +1725,7 @@ func (d *Driver) connectProcess(
 		shared: transport.SharedClaude, reconnected: transport.Reconnected,
 		browserCapability: browserCapability,
 		initialLaunch:     initialLaunch,
+		env:               cfg.Env,
 		acpState:          transport.ACPState,
 	}
 	proc.stop = persistentStop(gate, transport.Stdin)

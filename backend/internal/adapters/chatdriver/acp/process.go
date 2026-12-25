@@ -25,6 +25,7 @@ type process struct {
 	// closing, so a persistent host signals it without the stdin grace.
 	quickStop         atomic.Bool
 	initialLaunch     *Launch
+	env               map[string]string
 	shared            bool
 	reconnected       bool
 	browserCapability string

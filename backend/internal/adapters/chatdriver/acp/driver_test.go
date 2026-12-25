@@ -25,6 +25,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/failuretelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -8731,6 +8732,8 @@ func TestACPDriverResumeStartsFreshOnlyForMissingSessionWhenAllowed(t *testing.T
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			sink := &acpFailureSink{}
+			t.Cleanup(failuretelemetry.Install(sink, nil))
 			agent := &fakeAgent{
 				capabilities: &acpsdk.AgentCapabilities{LoadSession: true},
 				failLoadFrom: 1,
@@ -8759,7 +8762,14 @@ func TestACPDriverResumeStartsFreshOnlyForMissingSessionWhenAllowed(t *testing.T
 				if newCwd != "" {
 					t.Fatal("a reload failure without proof started a fresh provider session")
 				}
+				if len(sink.events) != 1 || sink.events[0].Name != failuretelemetry.ACPFailed ||
+					sink.events[0].Payload["stage"] != "session_load" {
+					t.Fatalf("events = %#v, want one session_load failure", sink.events)
+				}
 				return
+			}
+			if len(sink.events) != 0 {
+				t.Fatalf("a recovered reload was reported as a failure: %#v", sink.events)
 			}
 			if err != nil {
 				t.Fatalf("Resume: %v", err)
