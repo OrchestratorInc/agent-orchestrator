@@ -115,7 +115,7 @@ import { Badge } from "./ui/badge";
 import { hostReconnecting, useHostRetry } from "./HostOfflineStatus";
 import { cn } from "../lib/utils";
 import { sessionPRLine } from "../lib/session-pr-line";
-import { sessionBranchPresentation } from "../lib/session-branch";
+import { isSessionTitleNaming, sessionBranchPresentation } from "../lib/session-branch";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { FooterDevicesMenu } from "./FooterDevicesMenu";
 import { SidebarToastSlot } from "./SidebarToastSlot";
@@ -2979,10 +2979,15 @@ const SessionRow = memo(function SessionRow({
 	const detailedRowClass = tree ? "h-12 p-1.5" : "h-12 py-0 pl-1.5 pr-2";
 	const titleLineClass = cn("flex min-w-0 items-center gap-1.5", tree ? "h-4.5 leading-4.5" : "h-5");
 	const project = display.projectOf?.(session);
-	// The open row keeps a full-contrast title, so it gets the spinner without
-	// the shimmer.
 	const indicator = getSessionRowIndicator(session);
-	const working = isSessionRowWorkingIndicator(indicator);
+	const naming = isSessionTitleNaming(session);
+	const wasNamingRef = useRef(naming);
+	const [titleRevealed, setTitleRevealed] = useState(false);
+	useEffect(() => {
+		if (wasNamingRef.current && !naming) setTitleRevealed(true);
+		else if (naming) setTitleRevealed(false);
+		wasNamingRef.current = naming;
+	}, [naming]);
 	// Having the session open reads it, including anything that lands while it is open.
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
@@ -2990,7 +2995,6 @@ const SessionRow = memo(function SessionRow({
 		const updated = Date.parse(session.updatedAt);
 		if (Number.isFinite(updated)) markRead(sessionReadKey(session), updated);
 	}, [active, markRead, session]);
-	const shimmer = working && !active;
 	const marker = isSessionRowWorkingIndicator(indicator) ? null : indicator;
 	const queryClient = useQueryClient();
 	const refreshWorkspaces = useCallback(
@@ -3092,10 +3096,12 @@ const SessionRow = memo(function SessionRow({
 					"session-title min-w-0 flex-1",
 					// Only a session that needs you reads at full brightness; the
 					// rest sit back, so the list has a clear lead.
-					active || isUrgentMarker(marker)
-						? "text-foreground"
-						: "text-muted-foreground group-hover/session-row:text-foreground",
-					shimmer && "relative",
+					naming
+						? "text-muted-foreground"
+						: active || isUrgentMarker(marker)
+							? "text-foreground"
+							: "text-muted-foreground group-hover/session-row:text-foreground",
+					naming && "relative",
 				)}
 				data-session-name=""
 				ref={titleRef}
@@ -3109,8 +3115,16 @@ const SessionRow = memo(function SessionRow({
 					lastTouchAtRef.current = now;
 				}}
 			>
-				<span className="session-title-track" ref={titleTrackRef}>{session.title}</span>
-				{shimmer ? <span aria-hidden="true" className={cn("sidebar-working-shimmer", indicator === "fixing_ci" && "sidebar-working-shimmer--validating")}><span><span><span className="session-title-track">{session.title}</span></span></span></span> : null}
+				<span
+					className={cn("session-title-track", titleRevealed && "sidebar-title-reveal")}
+					onAnimationEnd={titleRevealed ? (event) => {
+						if (event.animationName === "sidebar-title-reveal") setTitleRevealed(false);
+					} : undefined}
+					ref={titleTrackRef}
+				>
+					{session.title}
+				</span>
+				{naming ? <span aria-hidden="true" className="sidebar-title-shimmer"><span><span><span className="session-title-track">{session.title}</span></span></span></span> : null}
 			</span>
 			{hostLabel && !detailed ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 			{session.cloudOrigin ? <Badge variant="outline" className="h-4 shrink-0 px-1.5 text-caption">{t("session.cloudOrigin.badge")}</Badge> : null}

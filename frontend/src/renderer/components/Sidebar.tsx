@@ -87,6 +87,7 @@ import {
 	isSessionRowWorkingIndicator,
 	sessionNeedsInput,
 } from "../lib/session-presentation";
+import { isSessionTitleNaming } from "../lib/session-branch";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
@@ -2756,10 +2757,10 @@ const RemoteProjectItem = memo(function RemoteProjectItem({
 	return a.goHome === b.goHome && scoped(a) === scoped(b);
 });
 
-/** Masked title shimmer for working sidebar rows, animated on the compositor. */
-const SidebarWorkingShimmer = memo(function SidebarWorkingShimmer({ title, validating = false }: { title: string; validating?: boolean }) {
+/** Masked title shimmer while a sidebar row's title is being generated, animated on the compositor. */
+const SidebarTitleShimmer = memo(function SidebarTitleShimmer({ title }: { title: string }) {
 	return (
-		<span aria-hidden="true" className={cn("sidebar-working-shimmer", validating && "sidebar-working-shimmer--validating")}>
+		<span aria-hidden="true" className="sidebar-title-shimmer">
 			<span>
 				<span>
 					<span className="session-title-track">{title}</span>
@@ -3272,10 +3273,15 @@ const SessionRow = memo(function SessionRow({
 		{ row: "pl-10.5", rename: "pl-12", elbow: "left-9.25" },
 	][Math.min(stack?.depth ?? 0, 3)];
 	const isDragging = Boolean(dragHandle?.isDragging);
-	// The open row keeps a full-contrast title, so it gets the spinner without
-	// the shimmer.
 	const indicator = getSessionRowIndicator(session);
-	const working = isSessionRowWorkingIndicator(indicator);
+	const naming = isSessionTitleNaming(session);
+	const wasNamingRef = useRef(naming);
+	const [titleRevealed, setTitleRevealed] = useState(false);
+	useEffect(() => {
+		if (wasNamingRef.current && !naming) setTitleRevealed(true);
+		else if (naming) setTitleRevealed(false);
+		wasNamingRef.current = naming;
+	}, [naming]);
 	// Having the session open reads it, including anything that lands while it is open.
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
@@ -3283,7 +3289,6 @@ const SessionRow = memo(function SessionRow({
 		const updated = Date.parse(session.updatedAt);
 		if (Number.isFinite(updated)) markRead(sessionReadKey(session), updated);
 	}, [active, markRead, session]);
-	const shimmer = working && !active;
 	const marker = isSessionRowWorkingIndicator(indicator) ? null : indicator;
 	const queryClient = useQueryClient();
 	const refreshWorkspaces = useCallback(
@@ -3523,10 +3528,12 @@ const SessionRow = memo(function SessionRow({
 								"session-title min-w-0 flex-1",
 								// Only a session that needs you reads at full brightness; the
 								// rest sit back, so the list has a clear lead.
-								active || isUrgentMarker(marker)
-									? "text-foreground"
-									: "text-muted-foreground group-hover/session-row:text-foreground",
-								shimmer && "relative",
+								naming
+									? "text-muted-foreground"
+									: active || isUrgentMarker(marker)
+										? "text-foreground"
+										: "text-muted-foreground group-hover/session-row:text-foreground",
+								naming && "relative",
 							)}
 							data-session-name=""
 							ref={titleRef}
@@ -3540,8 +3547,16 @@ const SessionRow = memo(function SessionRow({
 								lastTouchAtRef.current = now;
 							}}
 						>
-							<span className="session-title-track" ref={titleTrackRef}>{session.title}</span>
-							{shimmer ? <SidebarWorkingShimmer title={session.title} validating={indicator === "fixing_ci"} /> : null}
+							<span
+								className={cn("session-title-track", titleRevealed && "sidebar-title-reveal")}
+								onAnimationEnd={titleRevealed ? (event) => {
+									if (event.animationName === "sidebar-title-reveal") setTitleRevealed(false);
+								} : undefined}
+								ref={titleTrackRef}
+							>
+								{session.title}
+							</span>
+							{naming ? <SidebarTitleShimmer title={session.title} /> : null}
 						</span>
 						{stack?.base ? <span className="flex shrink-0 text-muted-foreground" title={t("shell.stackBase")}><Layers aria-hidden="true" className="size-icon-xs" /></span> : null}
 						{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
