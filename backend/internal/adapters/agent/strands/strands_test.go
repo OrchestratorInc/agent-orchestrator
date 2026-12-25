@@ -93,8 +93,9 @@ func TestPermissionModesFailClosed(t *testing.T) {
 	}
 	for _, config := range []string{`{"permissions":{"mode":"bypassPermissions"}}`, `{"permissions":{"allow":["shell"]}}`, `{"agentProject":"./agent.ts"}`} {
 		p, cfg := setup(t, config)
-		if _, err := p.GetLaunchCommand(context.Background(), cfg); err == nil {
-			t.Fatalf("unsafe config accepted: %s", config)
+		var refused *ports.AgentConfigRefusedError
+		if _, err := p.GetLaunchCommand(context.Background(), cfg); !errors.As(err, &refused) {
+			t.Fatalf("config %s: err = %v, want a refusal the user can act on", config, err)
 		}
 	}
 }
@@ -334,8 +335,9 @@ func TestUnsupportedCustomShellSetup(t *testing.T) {
 		`{"profile":{"builtinTools":{"shell":{"description":"custom"}}}}`,
 	} {
 		p, cfg := setup(t, config)
-		if _, err := p.GetLaunchCommand(context.Background(), cfg); err == nil {
-			t.Fatal("unsupported custom shell setup accepted")
+		var refused *ports.AgentConfigRefusedError
+		if _, err := p.GetLaunchCommand(context.Background(), cfg); !errors.As(err, &refused) {
+			t.Fatalf("config %s: err = %v, want a refusal the user can act on", config, err)
 		}
 	}
 	for _, config := range []string{`{"profile":{"builtinTools":{"shell":false}}}`, `{"profile":{"builtinTools":["read"]}}`} {

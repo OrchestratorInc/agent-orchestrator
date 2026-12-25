@@ -2490,6 +2490,7 @@ func withAPICause(mapped, cause error) error {
 func mapSessionError(err error) error {
 	var relaunchErr *sessionmanager.RelaunchError
 	var importRefusedErr *ports.ImportRefusedError
+	var configRefusedErr *ports.AgentConfigRefusedError
 	var cleanupRefused *sessionmanager.CleanupRefusedError
 	var tooOldErr *ports.ChatAgentVersionError
 	switch {
@@ -2706,6 +2707,8 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("AGENT_AUTH_REQUIRED", "The agent is installed but the project credential was rejected", nil)
 	case errors.Is(err, ports.ErrAgentSetupRequired):
 		return apierr.Conflict("AGENT_SETUP_REQUIRED", "Finish the agent's setup first: open Settings, Agents, choose the agent and select Set up.", nil)
+	case errors.As(err, &configRefusedErr):
+		return apierr.Conflict("AGENT_CONFIG_REFUSED", configRefusedErr.Message, nil)
 	case errors.Is(err, ports.ErrUnsupportedEffort):
 		return apierr.Invalid("UNSUPPORTED_EFFORT", err.Error(), nil)
 	case errors.Is(err, ports.ErrStandingInstructionsUnsupported):

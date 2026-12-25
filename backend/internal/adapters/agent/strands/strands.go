@@ -424,27 +424,29 @@ func hasNativeEntries(raw json.RawMessage) bool {
 	}
 }
 
+func refuseConfig(message string) error { return &ports.AgentConfigRefusedError{Message: message} }
+
 func (cfg nativeConfig) validate(mode ports.PermissionMode, model string) error {
 	if len(cfg.Profile.AgentConfig) > 0 && string(cfg.Profile.AgentConfig) != "null" && string(cfg.Profile.AgentConfig) != "{}" || len(cfg.Profile.AgentConfigModules) > 0 && string(cfg.Profile.AgentConfigModules) != "null" && string(cfg.Profile.AgentConfigModules) != "[]" && string(cfg.Profile.AgentConfigModules) != "{}" {
-		return errors.New("strands: custom agent configuration is unsupported by AO instructions and native identity")
+		return refuseConfig("Strands' own settings hold a custom agent configuration, which Orchestrator does not support. Remove it from the Strands profile, then try again.")
 	}
 	if len(cfg.Profile.MCPServers) > 0 || len(cfg.Profile.Plugins) > 0 || len(cfg.Profile.Tools) > 0 || len(cfg.Profile.Subagents) > 0 || len(cfg.Profile.Sandbox) > 0 && string(cfg.Profile.Sandbox) != "null" {
-		return errors.New("strands: custom MCP servers, plugins, tools, subagents and sandboxes are unsupported by AO cancellation")
+		return refuseConfig("Strands' own settings hold custom MCP servers, plugins, tools, subagents or a sandbox. Orchestrator cannot stop those safely. Remove them from the Strands profile, then try again.")
 	}
 	if hasNativeEntries(cfg.Profile.Interventions) || hasNativeEntries(cfg.Profile.InterventionModules) {
-		return errors.New("strands: custom interventions are unsupported by AO cancellation")
+		return refuseConfig("Strands' own settings hold custom interventions. Orchestrator cannot stop those safely. Remove them from the Strands profile, then try again.")
 	}
 	var builtins map[string]json.RawMessage
 	if json.Unmarshal(cfg.Profile.BuiltinTools, &builtins) == nil {
 		if shell := builtins["shell"]; len(shell) > 0 && string(shell) != "true" && string(shell) != "false" {
-			return errors.New("strands: custom built-in shell options are unsupported by AO cancellation")
+			return refuseConfig("Strands' own settings change the built-in shell tool. Orchestrator cannot stop that safely. Remove the shell options from the Strands profile, then try again.")
 		}
 	}
 	if cfg.AgentProject != "" {
-		return errors.New("strands: authored agent projects are not supported by the terminal adapter")
+		return refuseConfig("Strands is set to run an agent project, which Orchestrator does not support. Clear the agent project in Strands' own settings, then try again.")
 	}
 	if strings.TrimSpace(model) != "" && len(cfg.Profile.ModelModule) > 0 && string(cfg.Profile.ModelModule) != "null" {
-		return errors.New("strands: configured model module takes precedence over --model; leave model override empty")
+		return refuseConfig("Strands' own settings use a model module, which overrides any model chosen here. Leave the model empty, then try again.")
 	}
 	switch mode {
 	// Strands' native CLI exposes only two permission policies: Ask (its default,
@@ -455,15 +457,18 @@ func (cfg nativeConfig) validate(mode ports.PermissionMode, model string) error 
 	// here (instead of rejecting) lets Strands spawn under AO's default launch
 	// modes, including the standalone composer's Auto.
 	case "", ports.PermissionModeDefault, ports.PermissionModeAuto, ports.PermissionModeAcceptEdits:
-		if cfg.Permissions.Mode != "" && cfg.Permissions.Mode != "default" || len(cfg.Permissions.Allow) > 0 {
-			return errors.New("strands: Ask Permissions requires native default mode with no always-allowed tools")
+		if len(cfg.Permissions.Allow) > 0 {
+			return refuseConfig("Strands has always-allowed tools saved for every session, so it would not ask before using them. Run strands in a terminal, remove the saved tools in /permissions, then try again.")
+		}
+		if cfg.Permissions.Mode != "" && cfg.Permissions.Mode != "default" {
+			return refuseConfig("Strands is not in its default permission mode, so it may not ask before using tools. Run strands in a terminal, choose the default mode in /permissions, then try again, or start the session with Bypass permissions.")
 		}
 	case ports.PermissionModeBypassPermissions:
 		if cfg.Permissions.Mode != "bypassPermissions" {
-			return errors.New("strands: bypass requires explicit native bypassPermissions configuration; AO does not modify it")
+			return refuseConfig("Strands does not allow bypassing permissions yet. Run strands in a terminal, choose bypass in /permissions, then try again, or start the session with another permission mode.")
 		}
 	default:
-		return errors.New("strands: this permission mode has no native per-launch equivalent")
+		return refuseConfig("Strands does not support this permission mode. Choose another permission mode, then try again.")
 	}
 	return nil
 }
