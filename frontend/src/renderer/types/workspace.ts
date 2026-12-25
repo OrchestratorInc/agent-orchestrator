@@ -736,7 +736,7 @@ export function isScratchpadWorkspace(workspace: Pick<WorkspaceSummary, "kind" |
  * UI, a standalone agent and a project shared from another organization stay
  * as they are.
  */
-export function isProjectBotWorkspace(workspace: WorkspaceSummary): boolean {
+export function isProjectBotWorkspace(workspace: Pick<WorkspaceSummary, "identity" | "kind" | "standaloneAgent" | "shared" | "cloudOrchestratorMode">): boolean {
 	return Boolean(workspace.identity) && workspace.identity?.chatUnsupported !== true && !isScratchpadWorkspace(workspace) && !workspace.standaloneAgent
 		&& (!workspace.shared || isGuestOrchestrator(workspace));
 }

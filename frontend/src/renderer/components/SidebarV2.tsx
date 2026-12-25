@@ -901,6 +901,11 @@ export const SidebarV2 = memo(function SidebarV2({
 		if (entry.hostId) void remoteNavigate(sessionNavigateTarget(entry.routeProjectId, entry.session.id, entry.hostId));
 		else selection.goSession(entry.routeProjectId, entry.session.id);
 	});
+	const removeOrchestratorProject = useLatestCallback((project: BotWorkspace) => project.hostId
+		? onRemoveRemoteProject(project.hostId, project.id)
+		: onRemoveProject(project.id, project.kind === CLOUD_PROJECT_KIND));
+	const openOrchestratorSettings = useLatestCallback((projectId: string, cloudOrgId?: string, hostId?: string) =>
+		hostId ? onConfigureRemoteProject(hostId, projectId) : selection.goSettings(projectId, cloudOrgId));
 	const handleListEntryKilled = useLatestCallback((killed: WorkspaceSession) => {
 		const index = listEntries.findIndex((entry) => entry.session.id === killed.id && entry.session.hostId === killed.hostId);
 		if (index === -1 || listEntries[index]!.key !== activeListKey) return;
@@ -1180,12 +1185,9 @@ export const SidebarV2 = memo(function SidebarV2({
 								toggleWorkers={toggleWorkers}
 								workersByProject={workersByProject}
 								onOpenEntry={openListEntry}
-								onRemoveProject={(project) => project.hostId
-									? onRemoveRemoteProject(project.hostId, project.id)
-									: onRemoveProject(project.id, project.kind === CLOUD_PROJECT_KIND)}
+								onRemoveProject={removeOrchestratorProject}
 								activeSessionId={selection.activeSessionId}
-								onOpenSettings={(projectId, cloudOrgId, hostId) =>
-									hostId ? onConfigureRemoteProject(hostId, projectId) : selection.goSettings(projectId, cloudOrgId)}
+								onOpenSettings={openOrchestratorSettings}
 								listed={listedBots}
 								remoteProjects={remoteProjects}
 								selection={selection}
