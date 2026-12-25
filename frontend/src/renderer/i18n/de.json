@@ -722,6 +722,7 @@
 	"cloud.lifecycle.pausedByCoder": "Von Coder pausiert",
 	"cloud.lifecycle.paused": "Pausiert",
 	"cloud.lifecycle.waitingOnProvider": "Warten auf den Sandbox-Anbieter",
+	"cloud.lifecycle.cloudVmsSlow": "Cloud-VMs starten derzeit langsam",
 	"cloud.planLimit.title": "Tariflimit erreicht",
 	"cloud.planLimit.contactAdmin": "Wende dich an den Administrator deiner Organisation, um es zu erhöhen.",
 	"cloud.planLimit.stopOrContactAdmin": "Beende eine Sitzung oder bitte den Administrator deiner Organisation, den Tarif zu upgraden.",

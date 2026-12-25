@@ -734,6 +734,7 @@
 	"cloud.lifecycle.pausedByCoder": "Pausado por Coder",
 	"cloud.lifecycle.paused": "En pausa",
 	"cloud.lifecycle.waitingOnProvider": "Esperando al proveedor del sandbox",
+	"cloud.lifecycle.cloudVmsSlow": "Las VM de Cloud tardan en iniciarse en este momento",
 	"cloud.planLimit.title": "Límite del plan alcanzado",
 	"cloud.planLimit.contactAdmin": "Contacta con el administrador de tu organización para ampliarlo.",
 	"cloud.planLimit.stopOrContactAdmin": "Detén una sesión o pide al administrador de tu organización que mejore el plan.",

@@ -3007,6 +3007,25 @@ describe("SessionView", () => {
 		expect(document.querySelector("[data-cloud-lifecycle-stage=waiting_on_provider]")).not.toBeInTheDocument();
 	});
 
+	it("badges a waking Chat session on a Cloud VM as waiting for slow Cloud VMs", () => {
+		const session = workerSession("sess-2");
+		session.mode = "chat";
+		session.runtimeConnected = false;
+		session.cloud = {
+			orgId: "cloud-org",
+			sandboxProvider: "freestyle",
+			compute: { kind: "ao_cloud", provider: "freestyle" },
+			desiredState: "running",
+			observedState: "stopped",
+			runtimeState: "stopped",
+			startupError: { code: "provider_unavailable", message: "Cloud VMs are slow to start right now; AO will keep trying.", at: "2026-11-28T13:00:00Z" },
+		};
+
+		render(<SessionView sessionId="sess-2" />);
+		expect(screen.queryByTestId("cloud-session-loader-screen")).not.toBeInTheDocument();
+		expect(screen.getByRole("status")).toHaveTextContent("Cloud VMs are slow to start right now");
+	});
+
 	it("keeps a restored Coder Chat session's loader while its workspace comes back", () => {
 		const session = workerSession("sess-2");
 		session.mode = "chat";
@@ -3237,13 +3256,14 @@ describe("SessionView", () => {
 			expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
 		});
 
-		it("says that Cloud VMs are slow when the session runs on one", () => {
-			failedCloudSession({ runtimeState: "restoring", observedState: "restoring", compute: { kind: "ao_cloud", provider: "ao_cloud" },
-				startupError: { code: "provider_unavailable", message: "Cloud VMs are slow to start right now; AO will keep trying.", at: "2026-11-28T13:00:00Z" } });
+		it.each([
+			["freestyle", "Cloud VMs are slow to start right now. Orchestrator is still retrying."],
+			["coder", "Waiting on the sandbox provider. Orchestrator is still retrying."],
+		])("names what a %s session on AO's compute waits for", (provider, note) => {
+			failedCloudSession({ sandboxProvider: provider, runtimeState: "restoring", observedState: "restoring", compute: { kind: "ao_cloud", provider },
+				startupError: { code: "provider_unavailable", message: "Waiting.", at: "2026-11-28T13:00:00Z" } });
 			render(<SessionView sessionId="sess-2" />);
-			expect(screen.getByTestId("cloud-session-startup-note")).toHaveTextContent(
-				"Cloud VMs are slow to start right now. Orchestrator is still retrying.",
-			);
+			expect(screen.getByTestId("cloud-session-startup-note")).toHaveTextContent(note);
 		});
 
 		it("names the provider when AO stopped waiting on it", () => {

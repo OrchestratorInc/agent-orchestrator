@@ -722,6 +722,7 @@
 	"cloud.lifecycle.pausedByCoder": "Coder에 의해 일시 중지됨",
 	"cloud.lifecycle.paused": "일시 중지됨",
 	"cloud.lifecycle.waitingOnProvider": "샌드박스 제공자를 기다리는 중",
+	"cloud.lifecycle.cloudVmsSlow": "현재 Cloud VM 시작이 느립니다",
 	"cloud.planLimit.title": "플랜 한도에 도달했습니다",
 	"cloud.planLimit.contactAdmin": "한도를 늘리려면 조직 관리자에게 문의하세요.",
 	"cloud.planLimit.stopOrContactAdmin": "세션을 중지하거나 조직 관리자에게 플랜 업그레이드를 요청하세요.",

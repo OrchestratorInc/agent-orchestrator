@@ -722,6 +722,7 @@
 	"cloud.lifecycle.pausedByCoder": "Coder により一時停止",
 	"cloud.lifecycle.paused": "一時停止中",
 	"cloud.lifecycle.waitingOnProvider": "サンドボックスプロバイダーを待っています",
+	"cloud.lifecycle.cloudVmsSlow": "現在、Cloud VM の起動に時間がかかっています",
 	"cloud.planLimit.title": "プランの上限に達しました",
 	"cloud.planLimit.contactAdmin": "上限を引き上げるには、組織の管理者に連絡してください。",
 	"cloud.planLimit.stopOrContactAdmin": "セッションを停止するか、組織の管理者にプランのアップグレードを依頼してください。",
