@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask, TextLayer } from "pdfjs-dist";
 import { useArtifactZoomTarget } from "../lib/artifact-zoom";
@@ -84,7 +84,7 @@ function loadPdfjs(): Promise<Pdfjs> {
  * A cloud file is cross-origin to the renderer, so its bytes are read through
  * the main process.
  */
-export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false, load, onError, path, src }: {
+export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false, load, onError, onCapturedScrollTop, path, pendingScrollTop, src }: {
 	cloud?: boolean;
 	/** A tiny tile: the first page fills the box edge to edge and is cropped, with no padding, backdrop or loading text. */
 	cover?: boolean;
@@ -94,6 +94,10 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 	onError: () => void;
 	path: string;
 	src: string;
+	/** Vertical offset captured from the previous document, retained across load failures and retries. */
+	pendingScrollTop?: number | null;
+	/** Persists a captured offset to the file preview owner so it survives unmounting on failure. */
+	onCapturedScrollTop?: (offset: number | null) => void;
 }) {
 	const { t } = useTranslation();
 	const [loaded, setLoaded] = useState<{ pdf: PDFDocumentProxy; pdfjs: Pdfjs; sizes: PageSize[]; src: string } | null>(null);
@@ -102,13 +106,13 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 	const [tooLarge, setTooLarge] = useState<number | null>(null);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const previousSrc = useRef(src);
-	const pendingScrollTop = useRef<number | null>(null);
 	const onErrorRef = useRef(onError);
 	onErrorRef.current = onError;
 	const loadRef = useRef(load);
 	loadRef.current = load;
 	const { controller: zoomController, zoom } = useArtifactZoomTarget(!firstPageOnly);
 	const zoomRef = useRef(zoom);
+	const onCapture = useCallback((offset: number | null) => { onCapturedScrollTop?.(offset); }, [onCapturedScrollTop]);
 	usePdfArtifactFind(loaded?.pdf, scrollRef, !cover && !firstPageOnly && !cloud);
 
 	// Keeps the point under the pinch (or the pane's center) in place as the pages resize.
@@ -135,16 +139,16 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 		if (cover || firstPageOnly) return;
 		const element = scrollRef.current;
 		if (!element || previousSrc.current === src) return;
-		if (pendingScrollTop.current === null && loaded?.src === previousSrc.current) pendingScrollTop.current = Math.max(0, element.scrollTop);
+		onCapture(loaded?.src === previousSrc.current ? Math.max(0, element.scrollTop) : null);
 		previousSrc.current = src;
-	}, [cover, firstPageOnly, loaded, src]);
+	}, [cover, firstPageOnly, loaded, src, onCapture]);
 
 	useLayoutEffect(() => {
 		const element = scrollRef.current;
-		if (cover || firstPageOnly || !element || pendingScrollTop.current === null || loaded?.src !== src || width <= 0) return;
-		element.scrollTop = boundedScrollTop(pendingScrollTop.current, element.scrollHeight, element.clientHeight);
-		pendingScrollTop.current = null;
-	}, [cover, firstPageOnly, loaded, src, width]);
+		if (cover || firstPageOnly || !element || pendingScrollTop == null || loaded?.src !== src || width <= 0) return;
+		element.scrollTop = boundedScrollTop(pendingScrollTop, element.scrollHeight, element.clientHeight);
+		onCapture(null);
+	}, [cover, firstPageOnly, loaded, src, width, pendingScrollTop, onCapture]);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -199,7 +203,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 			if (timer !== null) window.clearTimeout(timer);
 			observer.disconnect();
 		};
-	}, []);
+	}, [scrollRef.current]);
 
 	if (cover) {
 		if (tooLarge !== null) return null;

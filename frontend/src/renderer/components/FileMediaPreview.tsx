@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { snapshotBlobUrl, type FilesSource } from "../hooks/useSessionWorkspaceFiles";
@@ -47,6 +47,15 @@ export function FileMediaPreview({ active = true, commitSha, hostId, kind, media
 	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 	// The file version a fresh cloud link was already taken for.
 	const [refreshedFor, setRefreshedFor] = useState<string | null>(null);
+	// A captured PDF scroll offset survives a failed rewrite/retry because FileMediaPreview stays mounted.
+	const [pendingScrollTop, setPendingScrollTop] = useState<number | null>(null);
+	const identity = pdfIdentity(path, commitSha, sessionId, hostId, source);
+	useEffect(() => {
+		setPendingScrollTop(null);
+	}, [identity]);
+	const onCapturedScrollTop = useCallback((offset: number | null) => {
+		setPendingScrollTop(offset);
+	}, []);
 	const base = hostId ? remoteBaseUrl : getApiBaseUrl();
 	// Use the streamed preview route: the image-diff blob route buffers whole
 	// revisions and caps them at 16 MiB, which is too small for recordings.
@@ -90,7 +99,7 @@ export function FileMediaPreview({ active = true, commitSha, hostId, kind, media
 			refreshLink();
 		}
 	};
-	if (kind === "pdf") return <PdfPreview cloud={source.kind === "artifact" && source.cloud} key={pdfIdentity(path, commitSha, sessionId, hostId, source)} onError={onError} path={path} src={src} />;
+	if (kind === "pdf") return <PdfPreview cloud={source.kind === "artifact" && source.cloud} key={identity} onCapturedScrollTop={onCapturedScrollTop} onError={onError} pendingScrollTop={pendingScrollTop} path={path} src={src} />;
 	if (commentQueue && takesComments && (kind === "image" || kind === "video")) {
 		return (
 			// A video's player keeps its own inset, so the line above its controls runs edge to edge.
