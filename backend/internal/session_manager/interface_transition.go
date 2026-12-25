@@ -1814,7 +1814,7 @@ func (m *Manager) deliverTransitionMessages(
 		if first, err := resumesFirst(ctx, store, transition.SessionID); err != nil || first {
 			return err
 		}
-		if err := m.send(ctx, transition.SessionID, message.Message, message.ClientMessageID, ports.MessageDeliveryOptions{AuthoredByUser: message.AuthoredByUser, SenderSessionID: message.SenderSessionID, SenderName: message.SenderName, SenderHost: message.SenderHost, InteractionAt: message.CreatedAt}); err != nil {
+		if err := m.send(ctx, transition.SessionID, message.Message, message.ClientMessageID, ports.MessageDeliveryOptions{AuthoredByUser: message.AuthoredByUser, SenderSessionID: message.SenderSessionID, SenderName: message.SenderName, SenderHost: message.SenderHost, InteractionAt: message.CreatedAt}); err != nil && !errors.Is(err, ErrDeliveryUnconfirmed) {
 			return errors.Errorf("deliver transition %s message %d: %w", transition.ID, message.ID, err)
 		}
 		if err := store.MarkSessionInterfaceTransitionMessageDelivered(ctx, message.ID, m.clock()); err != nil {
