@@ -6,9 +6,9 @@ import (
 	_ "embed"
 	"encoding/json"
 	"io"
-	"os/exec"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -17,11 +17,13 @@ import (
 //go:embed assets/ao-auth.mjs
 var nativeAuthenticationProbe string
 
+var nodeSpec = binaryutil.BinarySpec{Label: "node", Names: []string{"node"}, WinNames: []string{"node.exe"}, UnixHomePaths: binaryutil.NodeManagedUnixHomePaths("node"), NodeManaged: true}
+
 // probeNativeAuthentication uses the same read-only authenticated catalog
 // discovery as native setup, without loading an agent or generating a response.
 // Inconclusive and unsupported providers never count as authorized.
 func probeNativeAuthentication(ctx context.Context, binary string) (ports.AgentAuthStatus, error) {
-	node, err := exec.LookPath("node")
+	node, err := binaryutil.ResolveBinary(ctx, nodeSpec)
 	if err != nil {
 		return ports.AgentAuthStatusUnknown, err
 	}

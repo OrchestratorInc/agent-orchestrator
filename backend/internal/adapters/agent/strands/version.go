@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -14,7 +15,9 @@ import (
 func checkVersion(ctx context.Context, binary string) error {
 	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	output, err := aoprocess.CommandContext(probe, binary, "--version").Output()
+	cmd := aoprocess.CommandContext(probe, binary, "--version")
+	cmd.Env = agentlaunch.ProcessEnvForLaunchBinary(probe, binary)
+	output, err := cmd.Output()
 	if err != nil {
 		return errors.Errorf("strands: check CLI version: %w", err)
 	}
