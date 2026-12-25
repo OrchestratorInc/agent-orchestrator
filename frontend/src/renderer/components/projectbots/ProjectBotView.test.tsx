@@ -20,6 +20,7 @@ const { state, navigate, setBot, refetch, ensureEnabled } = vi.hoisted(() => ({
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("../../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => "v2" }));
 vi.mock("../../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ isSuccess: true, data: state.agents.map((provider) => ({ id: provider, provider, label: "default", validationState: "valid" })) }) }));
+vi.mock("../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ selfServeBilling: true, canManageBilling: true }) }));
 vi.mock("../../hooks/useRemoteHosts", () => ({ useRemoteHosts: () => ({ hosts: state.hosts }) }));
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useCloudWorkspacesLoading: () => state.cloudLoading,
@@ -102,6 +103,19 @@ describe("ProjectBotView", () => {
 		state.ensure.data = { state: "failed", reasonCode: "CHAT_AUTH_REQUIRED", reason: "Sign in to Claude Code on this computer." };
 		show();
 		expect(screen.getByRole("alert")).toHaveTextContent("Sign in to Claude Code on this computer.");
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(refetch).toHaveBeenCalled();
+	});
+
+	it("has the bot say its plan's limit is reached when Cloud refuses to start it", async () => {
+		state.workspace = { id: "ao", name: "ao", path: "", kind: "cloud", cloudOrgId: "org-1", cloudOrchestratorMode: "v2", sessions: [], identity: bot };
+		state.agents = ["codex"];
+		state.ensure.data = { state: "failed", reasonCode: "WORKER_SLOTS_FULL", reason: "All your plan's running sessions are in use. Pause or archive one, or upgrade your plan." };
+		show();
+		const notice = screen.getByTestId("bot-limit-notice");
+		expect(notice).toHaveTextContent("I can't start: your plan's limit is reached.");
+		expect(notice).toHaveTextContent("All your plan's running sessions are in use.");
+		expect(screen.getByRole("button", { name: "Upgrade plan" })).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 		expect(refetch).toHaveBeenCalled();
 	});

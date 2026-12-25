@@ -499,6 +499,7 @@ function useDockEntrance(shown: string | null): boolean {
 const DISCARDED_DRAFT_MIN_CHARS = 10;
 
 const HELD_STEER_UNKNOWN_MS = 90_000;
+const HELD_STEER_RETRY_MS = 1_000;
 
 export const ChatComposer = memo(function ChatComposer({
 	focusRef,
@@ -891,7 +892,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const [resetContext, setResetContext] = useState(() => Boolean(draftScope && readChatSessionDraft(draftScope).composer.resetContext));
 	const [trigger, setTrigger] = useState<ComposerTrigger>();
 	/**
-	 * The trigger position the user dismissed with Escape. Held so the menu stays
+	 * The trigger position the user dismissed with Escape or an outside press. Held so the menu stays
 	 * shut for the completion they rejected, while a new `/` or `@` still opens one.
 	 */
 	const [dismissedKey, setDismissedKey] = useState<string | null>(null);
@@ -1742,6 +1743,21 @@ export const ChatComposer = memo(function ChatComposer({
 	const skillsNote = (skillsLoading || skillsFailed) && trigger?.kind === "skill" && trigger.key !== dismissedKey;
 	const filesNote = filePathsLoading && trigger?.kind === "file" && trigger.key !== dismissedKey;
 	const menuShown = menuOpen || skillsNote || filesNote;
+	const dismissTrigger = useCallback((key: string | null) => {
+		dismissedKeyRef.current = key;
+		setDismissedKey(key);
+	}, []);
+	const shownTriggerKey = menuShown ? trigger?.key : undefined;
+	useEffect(() => {
+		if (shownTriggerKey === undefined) return;
+		const onPointerDown = (event: PointerEvent) => {
+			if (event.target instanceof Node && formRef.current?.contains(event.target)) return;
+			editor.current?.flushPendingSnapshot();
+			dismissTrigger(triggerRef.current?.key ?? shownTriggerKey);
+		};
+		document.addEventListener("pointerdown", onPointerDown, true);
+		return () => document.removeEventListener("pointerdown", onPointerDown, true);
+	}, [dismissTrigger, shownTriggerKey]);
 	const markSlashPick = useTelemetrySurface("slash_menu", Boolean(menuShown && trigger?.kind === "skill"), { choice: true });
 	const markMentionPick = useTelemetrySurface("mention_menu", Boolean(menuShown && trigger?.kind === "file"), { choice: true });
 	useTelemetrySurface("composer");
@@ -2215,15 +2231,17 @@ export const ChatComposer = memo(function ChatComposer({
 	);
 
 	const [heldSteerChecks, setHeldSteerChecks] = useState(0);
-	const { restoreAttachments } = fileAttachments;
-	const takeBackSteer = useCallback((clientMessageId: string, reason: string) => {
+	const { hasPendingWork, restoreAttachments } = fileAttachments;
+	const takeBackSteer = useCallback((clientMessageId: string, reason: string, unsentReserved = false) => {
 		if (!draftScope) return false;
 		flushPendingDraftPersist();
 		flushPendingDraftsForScope(draftScopeKey);
 		if (unsavedText.current) return false;
-		const result = returnSteeredChatComposerDelivery(draftScope, clientMessageId, crypto.randomUUID());
+		const attachmentsPending = hasPendingWork() || pendingArtifactReads.current.size > 0;
+		const result = returnSteeredChatComposerDelivery(draftScope, clientMessageId, crypto.randomUUID(), { attachmentsPending, unsentReserved });
 		if (!result.ok) {
-			if (result.draft.unsent) setSteerOutcomeNotice("chat.draft.steerWaiting");
+			const held = result.draft.composer.delivery;
+			if (unsentReserved || result.draft.unsent || (held && held.clientMessageId !== clientMessageId)) setSteerOutcomeNotice("chat.draft.steerWaiting");
 			else setTextDraftPersistenceError("chat.draft.saveFailed");
 			return false;
 		}
@@ -2246,7 +2264,7 @@ export const ChatComposer = memo(function ChatComposer({
 		if (draftScopeKey) writeDraftMentions(draftScopeKey, result.delivery.mentions ?? []);
 		restoreAttachments(result.draft.composer.attachments.map(({ path, ...attachment }) => ({ ...attachment, stagedPath: path })));
 		return true;
-	}, [draftScope, draftScopeKey, flushPendingDraftPersist, holdCanvasComments, restoreAttachments]);
+	}, [draftScope, draftScopeKey, flushPendingDraftPersist, hasPendingWork, holdCanvasComments, restoreAttachments]);
 
 	const abandonUncertainSteer = useCallback(() => {
 		if (!draftScope || !durableDelivery || durableDelivery.kind !== "steer") return;
@@ -2400,8 +2418,12 @@ export const ChatComposer = memo(function ChatComposer({
 
 	useEffect(() => {
 		if (!draftScope || !steerOutcomes || submitting || composerMutation.pending || composerMutation.accepted) return;
+		const checkAgainIn = (wait: number) => {
+			const timer = window.setTimeout(() => setHeldSteerChecks((count) => count + 1), wait);
+			return () => window.clearTimeout(timer);
+		};
 		const loaded = loadChatSessionDraft(draftScope);
-		if (!loaded.ok) return;
+		if (!loaded.ok) return checkAgainIn(HELD_STEER_RETRY_MS);
 		const delivery = loaded.draft.composer.delivery;
 		const recorded = delivery?.kind === "steer" && delivery.state === "dispatching" ? steerOutcomes.get(delivery.clientMessageId) : undefined;
 		if (delivery && recorded && recorded.state !== "failed") {
@@ -2422,23 +2444,26 @@ export const ChatComposer = memo(function ChatComposer({
 		}
 		const unknown = steerHistoryRead ? steering.filter((steer) => !steerOutcomes.has(steer.clientMessageId)) : [];
 		const waits: number[] = [];
+		const takeBack = (clientMessageId: string, reason: string) => {
+			if (!takeBackSteer(clientMessageId, reason, Boolean(discardedUnsent))) waits.push(HELD_STEER_RETRY_MS);
+		};
 		for (const { clientMessageId, sentAt } of unknown) {
 			const wait = Date.parse(sentAt) + HELD_STEER_UNKNOWN_MS - Date.now();
 			if (wait > 0) waits.push(wait);
-			else takeBackSteer(clientMessageId, "chat.draft.steerUnknown");
+			else takeBack(clientMessageId, "chat.draft.steerUnknown");
 		}
 		for (const { clientMessageId } of [...(delivery && recorded ? [delivery] : []), ...steering]) {
 			const outcome = steerOutcomes.get(clientMessageId);
-			if (outcome?.state === "failed") takeBackSteer(clientMessageId, outcome.reason ?? "chat.draft.steerRefused");
+			if (outcome?.state === "failed") takeBack(clientMessageId, outcome.reason ?? "chat.draft.steerRefused");
 		}
 		if (waits.length === 0) return;
-		const timer = window.setTimeout(() => setHeldSteerChecks((count) => count + 1), Math.min(...waits) + 250);
-		return () => window.clearTimeout(timer);
+		return checkAgainIn(Math.min(...waits) + 250);
 	}, [
 		acceptAndClearDurableDelivery,
 		composerMutation.accepted,
 		composerMutation.pending,
 		confirmCanvasComments,
+		discardedUnsent,
 		draftScope,
 		durableDelivery,
 		hasText,
@@ -2826,7 +2851,7 @@ export const ChatComposer = memo(function ChatComposer({
 			previousTrigger.current = next;
 			setTrigger(next);
 		}
-		if (dismissedKeyRef.current && next?.key !== dismissedKeyRef.current) {
+		if (dismissedKeyRef.current && next?.key !== dismissedKeyRef.current && (next || snapshot.text !== previousText)) {
 			dismissedKeyRef.current = null;
 			setDismissedKey(null);
 		}
@@ -3521,6 +3546,7 @@ export const ChatComposer = memo(function ChatComposer({
 			return;
 		}
 		const delivery = prepared.mutation;
+		const dropPreview = preparedSend.current?.drop;
 		preparedSend.current = undefined;
 		setPreparingSend(false);
 		setResetContext(Boolean(prepared.draft.composer.resetContext));
@@ -3584,6 +3610,7 @@ export const ChatComposer = memo(function ChatComposer({
 					return;
 				}
 				if (outcome?.status === "not-accepted") {
+					dropPreview?.();
 					settleCanvasComments(false);
 					if (delivery.draft) {
 						if (!takeBackSteer(delivery.clientMessageId, outcome.reason)) setDeliveryUncertain(true);
@@ -3817,8 +3844,7 @@ export const ChatComposer = memo(function ChatComposer({
 			if (event.key === "Escape") {
 				event.preventDefault();
 				event.stopPropagation();
-				dismissedKeyRef.current = liveTrigger?.key ?? null;
-				setDismissedKey(dismissedKeyRef.current);
+				dismissTrigger(liveTrigger?.key ?? null);
 				return;
 			}
 		}
@@ -3826,8 +3852,7 @@ export const ChatComposer = memo(function ChatComposer({
 		if (event.key === "Escape" && liveTrigger && (((skillsLoading || skillsFailed) && liveTrigger.kind === "skill") || (filePathsLoading && liveTrigger.kind === "file")) && liveTrigger.key !== dismissedKeyRef.current) {
 			event.preventDefault();
 			event.stopPropagation();
-			dismissedKeyRef.current = liveTrigger.key;
-			setDismissedKey(dismissedKeyRef.current);
+			dismissTrigger(liveTrigger.key);
 			return;
 		}
 

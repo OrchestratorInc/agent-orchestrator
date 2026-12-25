@@ -598,12 +598,12 @@ export function AccountLimits({ account }: { account: AgentAccount }) {
 }
 
 /** The limit meters, for a local account's limits or a Cloud account's reading. */
-export function LimitMeters({ windows, extra }: { windows: readonly LimitWindow[]; extra?: NonNullable<AgentAccount["limits"]>["extraUsage"] }) {
+export function LimitMeters({ windows, extra, className }: { windows: readonly LimitWindow[]; extra?: NonNullable<AgentAccount["limits"]>["extraUsage"]; className?: string }) {
 	const { t, i18n } = useTranslation();
 	if (windows.length === 0 && !extra?.enabled) return null;
 	// One grid for every row, so bars and figures line up. The label keeps its
 	// width; the reset time gives way first, and the bar stays short.
-	return <div className="mt-3 space-y-2 text-xs">
+	return <div className={cn("mt-3 space-y-2 text-xs", className)}>
 		{windows.length ? <div className="grid grid-cols-[auto_minmax(0,1fr)_3rem_auto] items-center gap-x-2 gap-y-2">
 			{windows.map((window) => <LimitRow key={window.id} window={window} locale={i18n.language} />)}
 		</div> : null}
