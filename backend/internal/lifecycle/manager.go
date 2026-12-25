@@ -1026,10 +1026,6 @@ retryProjection:
 		m.mu.Unlock()
 		return nil
 	}
-	if owner := m.teardownAdmitted[id]; owner != nil && *owner == rec.ControllerOwner() && s.Valid && s.State == domain.ActivityActive {
-		m.mu.Unlock()
-		return nil
-	}
 	s, subagentFacts, parentEnd, err := reduceSubagentActivity(rec, s, now)
 	if err != nil {
 		m.mu.Unlock()
@@ -1400,15 +1396,9 @@ func (m *Manager) mergeTeardownReady(ctx context.Context, id domain.SessionID, o
 	if !ok || rec.ControllerOwner() != owner || rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) {
 		return false, false, nil
 	}
-	// Some agents report a finished turn as waiting_input; an unanswered prompt tells the two apart.
-	midTurn := rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked ||
-		(rec.Activity.State == domain.ActivityWaitingInput &&
-			rec.Metadata.ConversationCheckpointState == domain.ConversationCheckpointPrompt && !rec.Metadata.ConversationCheckpointUnsettled)
-	if rec.IsPinned || midTurn {
+	if rec.IsPinned || rec.MidTurnForMergeArchive() {
 		return false, false, nil
 	}
-	// The setting is read here, not again before Kill: admission drops active
-	// signals until teardown ends, so an admitted teardown must not be skipped.
 	if m.archiveOnMerge != nil && !m.archiveOnMerge(ctx) {
 		return false, false, nil
 	}

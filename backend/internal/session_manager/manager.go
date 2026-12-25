@@ -4009,13 +4009,13 @@ func (m *Manager) terminateWithPreservedWorkspace(ctx context.Context, rec domai
 	if cause != nil && !expectedWorkspaceRefusal(cause) {
 		m.logger.Warn("kill: workspace teardown failed; worktree preserved", "sessionID", rec.ID, "error", cause)
 	}
-	if err := m.recordTermination(ctx, rec.ID, dropRestoreMarker); err != nil {
+	if err := m.recordKillTermination(ctx, rec.ID, dropRestoreMarker, &result); err != nil {
 		return result, err
 	}
 	if err := m.recordWorkspaceCleanupResult(ctx, rec, refusal, false); err != nil {
 		m.logger.Warn("record preserved workspace", "sessionID", rec.ID, "error", err)
 	}
-	return KillResult{terminated: true}, nil
+	return result, nil
 }
 
 // killTeardownBudget bounds each detached teardown phase around cleanup scripts.
@@ -4040,6 +4040,10 @@ const terminalIntentBudget = 15 * time.Second
 // terminated. Deliberately detached from the teardown budget — see
 // terminalIntentBudget.
 func (m *Manager) recordTermination(ctx context.Context, id domain.SessionID, dropRestoreMarker bool) error {
+	return m.recordKillTermination(ctx, id, dropRestoreMarker, &KillResult{})
+}
+
+func (m *Manager) recordKillTermination(ctx context.Context, id domain.SessionID, dropRestoreMarker bool, result *KillResult) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalIntentBudget)
 	defer cancel()
 	var markerErr error
@@ -4049,6 +4053,7 @@ func (m *Manager) recordTermination(ctx context.Context, id domain.SessionID, dr
 	if err := m.lcm.MarkTerminated(ctx, id); err != nil {
 		return errors.Errorf("kill %s: %w", id, errors.Join(err, markerErr))
 	}
+	result.terminated = true
 	m.forgetSerializedInput(id)
 	m.cleanupSystemPromptDir(id)
 	if markerErr != nil {
@@ -4159,7 +4164,7 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	if err != nil {
 		return KillResult{}, errors.Errorf("kill %s: %w", id, err)
 	}
-	if !ok || (expectedOwner != nil && (rec.ControllerOwner() != *expectedOwner || m.chatStartPending(rec))) {
+	if !ok || (expectedOwner != nil && (rec.ControllerOwner() != *expectedOwner || rec.IsPinned || rec.MidTurnForMergeArchive() || m.chatStartPending(rec))) {
 		return KillResult{}, nil
 	}
 	if err := m.EndSubagents(ctx, id); err != nil {
@@ -4225,10 +4230,9 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	if ws.Path != "" {
 		// Persist terminal intent before user commands can wait indefinitely.
 		// Workspace-project rows remain inventory for a later cleanup retry.
-		if err := m.recordTermination(ctx, id, !workspaceProject); err != nil {
-			return KillResult{}, err
+		if err := m.recordKillTermination(ctx, id, !workspaceProject, &result); err != nil {
+			return result, err
 		}
-		result.terminated = true
 		if cleanup == keepWorkspace {
 			m.recordSettledWorkspaceCleanup(ctx, rec, domain.DispositionNotApplicable)
 			return result, nil
@@ -4302,7 +4306,7 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	// happen after teardown reads the rows; dirty-preserved rows return above
 	// and are left as non-restorable inventory.
 	if ws.Path == "" || workspaceProject {
-		if err := m.recordTermination(ctx, id, true); err != nil {
+		if err := m.recordKillTermination(ctx, id, true, &result); err != nil {
 			return result, err
 		}
 	}
@@ -4313,7 +4317,8 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	} else if ws.Path == "" {
 		m.recordSettledWorkspaceCleanup(ctx, rec, domain.DispositionNotApplicable)
 	}
-	return KillResult{Freed: freed, terminated: true}, nil
+	result.Freed = freed
+	return result, nil
 }
 
 // RetireForReplacement terminates a live orchestrator and releases its branch

@@ -4446,15 +4446,11 @@ func TestArchiveMergedWorkers_ArchivesOnlyIdleWorkersWithEveryPRMerged(t *testin
 	}
 
 	m.ArchiveMergedWorkers(ctx, sessions)
-	// Admitted while Kill runs, so a prompt arriving then cannot start a turn
-	// that the kill would cut off.
 	if len(terminator.admitted) != 1 || !terminator.admitted[0] {
 		t.Fatalf("kills = %v, want one admitted kill (merged-idle only)", terminator.admitted)
 	}
 }
 
-// An admitted teardown has been dropping activity signals; skipping it when the
-// setting turns off afterwards would leave a running worker recorded as idle.
 func TestDeferredMergeTeardown_AdmittedTeardownIsNotSkipped(t *testing.T) {
 	m, st, _ := newManager()
 	terminator := &fakeCompletionTerminator{}

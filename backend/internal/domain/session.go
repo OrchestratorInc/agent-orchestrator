@@ -779,6 +779,13 @@ func (s SessionRecord) RuntimeReleased() bool {
 	return s.Activity.State == ActivityExited && launch != "" && s.Metadata.RuntimeReleasedLaunchID == launch
 }
 
+// MidTurnForMergeArchive distinguishes a finished turn from an unanswered prompt.
+func (r SessionRecord) MidTurnForMergeArchive() bool {
+	return r.Activity.State == ActivityActive || r.Activity.State == ActivityBlocked ||
+		(r.Activity.State == ActivityWaitingInput &&
+			r.Metadata.ConversationCheckpointState == ConversationCheckpointPrompt && !r.Metadata.ConversationCheckpointUnsettled)
+}
+
 // SessionControllerOwner is the durable identity of the process/controller
 // currently allowed to act for a session. Narrow lifecycle writes compare this
 // snapshot before updating so stale launch work cannot mutate a replacement.

@@ -70,6 +70,7 @@ func TestSeedRecordAutoInjectFollowsProjectDefaults(t *testing.T) {
 }
 
 type fakeStore struct {
+	deleteWorktreesErr                 error
 	cleanupMu                          sync.Mutex
 	cleanupFacts                       map[domain.SessionID]domain.SessionCleanupRecord
 	sessions                           map[domain.SessionID]domain.SessionRecord
@@ -577,6 +578,9 @@ func (f *fakeStore) ListSessionWorktrees(_ context.Context, id domain.SessionID)
 func (f *fakeStore) DeleteSessionWorktrees(_ context.Context, id domain.SessionID) error {
 	if f.sharedLog != nil {
 		*f.sharedLog = append(*f.sharedLog, "DeleteSessionWorktrees:"+string(id))
+	}
+	if f.deleteWorktreesErr != nil {
+		return f.deleteWorktreesErr
 	}
 	delete(f.worktrees, id)
 	return nil
@@ -4731,11 +4735,24 @@ func TestSpawn_WorkspaceProjectRollsBackWhenWorktreeRowsFail(t *testing.T) {
 	}
 }
 
+func TestKillMergedReportsTerminationDespiteMarkerFailure(t *testing.T) {
+	m, st, _, _ := newManager()
+	rec := mkLive("mer-1")
+	rec.Activity.State = domain.ActivityIdle
+	st.sessions[rec.ID] = rec
+	st.deleteWorktreesErr = errors.New("marker cleanup failed")
+	terminated, err := m.KillMerged(ctx, rec.ID, rec.ControllerOwner())
+	if !terminated || !st.sessions[rec.ID].IsTerminated || !errors.Is(err, st.deleteWorktreesErr) {
+		t.Fatalf("terminated=%v err=%v", terminated, err)
+	}
+}
+
 func TestKillMergedPreservesReplacementAndStartingWorkers(t *testing.T) {
-	for _, scenario := range []string{"replacement terminal", "replacement chat", "chat still starting"} {
+	for _, scenario := range []string{"replacement terminal", "replacement chat", "chat still starting", "new turn"} {
 		t.Run(scenario, func(t *testing.T) {
 			m, st, rt, ws := newManager()
 			rec := mkLive("mer-1")
+			rec.Activity.State = domain.ActivityIdle
 			if scenario != "replacement terminal" {
 				rec.Mode = domain.SessionModeChat
 				rec.Metadata.ControllerGeneration = "original"
@@ -4746,6 +4763,8 @@ func TestKillMergedPreservesReplacementAndStartingWorkers(t *testing.T) {
 				rec.Metadata.RuntimeLaunchID = "replacement"
 			case "replacement chat":
 				rec.Metadata.ControllerGeneration = "replacement"
+			case "new turn":
+				rec.Activity.State = domain.ActivityActive
 			case "chat still starting":
 				m.asyncChatSpawns[rec.ID] = &asyncChatSpawnRun{}
 			}
