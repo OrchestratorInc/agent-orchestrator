@@ -3,8 +3,10 @@ package gitworktree
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -31,7 +33,7 @@ import (
 const discardedDirName = ".discarded"
 
 // checkingDirName holds a worktree from the move until git reports it clean.
-// Nothing in it is ever deleted.
+// Nothing in it is ever deleted, so one that cannot be put back stays there.
 const checkingDirName = ".checking"
 
 // discardedRoot is where discarded worktrees wait to be unlinked. It lives
@@ -52,11 +54,20 @@ func (w *Workspace) discard(path, dirName string) (string, bool) {
 		return "", false
 	}
 	base := filepath.Base(path)
+	name := base
+	if dirName == checkingDirName {
+		rel, err := filepath.Rel(w.managedRoot, path)
+		if err != nil {
+			return "", false
+		}
+		name = url.PathEscape(rel) // read back by recordedOrigin
+	}
 	for i := range 100 {
-		candidate := filepath.Join(root, fmt.Sprintf("%s-%d-%d", base, time.Now().UnixNano(), i))
+		stamped := fmt.Sprintf("%s-%d-%d", name, time.Now().UnixNano(), i)
+		candidate := filepath.Join(root, stamped)
 		if box.Root(path) != "" {
 			// Still in the wall, for the git status that runs after the move.
-			parent := filepath.Join(w.managedRoot, box.Dir, fmt.Sprintf("%s-%d-%d", dirName, time.Now().UnixNano(), i))
+			parent := filepath.Join(w.managedRoot, box.Dir, dirName+"-"+stamped)
 			if err := os.MkdirAll(parent, 0o750); err != nil {
 				return "", false
 			}
@@ -119,7 +130,7 @@ func (w *Workspace) removeInBackground(path string) {
 // sweepDiscarded settles what a previous run left behind. A daemon that exits
 // (or is killed) mid-removal would otherwise leak the directory forever: nothing
 // else ever looks at this path again. A worktree git still has registered may
-// hold uncommitted work, so it goes back where it was instead.
+// hold uncommitted work, so it is put back or kept instead.
 func (w *Workspace) sweepDiscarded() {
 	for _, dirName := range []string{checkingDirName, discardedDirName} {
 		roots, _ := filepath.Glob(filepath.Join(w.managedRoot, box.Dir, dirName+"-*"))
@@ -141,31 +152,43 @@ func (w *Workspace) sweepDiscarded() {
 }
 
 func (w *Workspace) settleLeftover(leftover, dirName string) {
-	origin, known := leftoverOrigin(leftover)
-	if known && origin == "" && dirName == discardedDirName {
-		w.removeInBackground(leftover)
-		return
-	}
+	registered, known := leftoverOrigin(leftover)
 	if dirName == discardedDirName {
-		// Out of the folder whose contents get deleted, in case the restore fails.
+		if known && registered == "" {
+			w.removeInBackground(leftover)
+			return
+		}
 		if moved, ok := w.discard(leftover, checkingDirName); ok {
 			removeWalledTrash(leftover)
 			leftover = moved
 		}
 	}
-	path, err := w.validateManagedPath(origin)
-	if err == nil {
-		if _, statErr := os.Lstat(filepath.Join(path, ".git")); !errors.Is(statErr, os.ErrNotExist) {
-			err = errors.Errorf("gitworktree: %q holds another worktree", path)
-		}
-	}
-	if err != nil || (box.Root(path) == "") != (box.Root(leftover) == "") {
-		w.logf("gitworktree: kept worktree %q from an interrupted removal: it may hold uncommitted changes and cannot go back to its original path %q", leftover, origin)
+	// The session's agent can write the leftover's own files, so git's path only
+	// confirms the one AO recorded.
+	path := w.recordedOrigin(leftover)
+	_, statErr := os.Lstat(filepath.Join(path, ".git"))
+	if registered != path || !errors.Is(statErr, os.ErrNotExist) {
+		w.logf("gitworktree: kept worktree %q from an interrupted removal: it may hold uncommitted changes and cannot be put back safely", leftover)
 		return
 	}
 	if err := w.undiscard(leftover, path); err == nil {
 		w.logf("gitworktree: restored worktree %q after an interrupted removal", path)
 	}
+}
+
+var discardStamp = regexp.MustCompile(`-\d+-\d+$`)
+
+// recordedOrigin returns the path that discard moved a checking leftover from.
+func (w *Workspace) recordedOrigin(leftover string) string {
+	name := filepath.Base(leftover)
+	if box.Root(leftover) != "" {
+		name = strings.TrimPrefix(filepath.Base(filepath.Dir(leftover)), checkingDirName+"-")
+	}
+	rel, err := url.PathUnescape(discardStamp.ReplaceAllString(name, ""))
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(w.managedRoot, rel)
 }
 
 // leftoverOrigin returns the path git has the leftover registered at, or "" when

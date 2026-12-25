@@ -186,18 +186,29 @@ func TestInterruptedRemovalKeepsUncommittedWork(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		interrupt func(t *testing.T, ws *Workspace, info ports.WorkspaceInfo)
+		aside     bool
 	}{
-		{"daemon died before the dirty check finished", func(t *testing.T, ws *Workspace, info ports.WorkspaceInfo) {
+		{name: "daemon died before the dirty check finished", interrupt: func(t *testing.T, ws *Workspace, info ports.WorkspaceInfo) {
 			if _, moved := ws.discard(info.Path, checkingDirName); !moved {
 				t.Fatal("worktree was not moved")
 			}
 		}},
-		{"older daemon died before the dirty check finished", func(t *testing.T, ws *Workspace, info ports.WorkspaceInfo) {
+		{name: "older daemon died before the dirty check finished", aside: true, interrupt: func(t *testing.T, ws *Workspace, info ports.WorkspaceInfo) {
 			if _, moved := ws.discard(info.Path, discardedDirName); !moved {
 				t.Fatal("worktree was not moved")
 			}
 		}},
-		{"a dev server recreated the path during the check", func(t *testing.T, ws *Workspace, info ports.WorkspaceInfo) {
+		{name: "worktree claims another session's path", aside: true, interrupt: func(t *testing.T, ws *Workspace, info ports.WorkspaceInfo) {
+			writeFile(t, info.Path, ".git", "gitdir: fake\n")
+			if err := os.MkdirAll(filepath.Join(info.Path, "fake"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(info.Path, "fake"), "gitdir", filepath.Join(ws.managedRoot, "other", ".git"))
+			if _, moved := ws.discard(info.Path, checkingDirName); !moved {
+				t.Fatal("worktree was not moved")
+			}
+		}},
+		{name: "a dev server recreated the path during the check", interrupt: func(t *testing.T, ws *Workspace, info ports.WorkspaceInfo) {
 			inner := ws.run
 			ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
 				if strings.Contains(strings.Join(args, " "), "status --porcelain") {
@@ -232,6 +243,12 @@ func TestInterruptedRemovalKeepsUncommittedWork(t *testing.T) {
 				t.Fatal(err)
 			}
 			restarted.waitForDiscards()
+			if tc.aside {
+				if kept, _ := filepath.Glob(filepath.Join(ws.managedRoot, checkingDirName, "*", "in-progress.txt")); len(kept) != 1 {
+					t.Fatalf("uncommitted work kept in %s = %q, want one copy", checkingDirName, kept)
+				}
+				return
+			}
 			if got, err := os.ReadFile(filepath.Join(info.Path, "in-progress.txt")); err != nil || string(got) != "agent work" {
 				t.Fatalf("uncommitted work after the restart = %q, %v", got, err)
 			}
