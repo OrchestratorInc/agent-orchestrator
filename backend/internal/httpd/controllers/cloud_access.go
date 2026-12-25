@@ -17,10 +17,6 @@ import (
 // maxCloudBodyBytes fits a 100 KiB request with every character escaped.
 const maxCloudBodyBytes = 1 << 20
 
-func limitCloudBody(next http.Handler) http.Handler {
-	return http.MaxBytesHandler(next, maxCloudBodyBytes)
-}
-
 // CloudAccessStore keeps which Cloud sessions the owner let use this computer.
 type CloudAccessStore interface {
 	AskCloudAccess(ctx context.Context, ask domain.CloudAccessRequest) (domain.CloudAccessState, error)
@@ -33,7 +29,7 @@ type CloudAccessController struct{ Store CloudAccessStore }
 
 // Register mounts the routes. The LAN listener blocks /cloud-access-requests, so only this computer answers.
 func (c *CloudAccessController) Register(r chi.Router) {
-	r.With(limitCloudBody).Post("/cloud-access", c.check)
+	r.Post("/cloud-access", c.check)
 	r.Get("/cloud-access-requests", c.list)
 	r.Post("/cloud-access-requests/{cloudSessionId}", c.answer)
 }
@@ -43,6 +39,7 @@ func (c *CloudAccessController) check(w http.ResponseWriter, r *http.Request) {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/cloud-access")
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxCloudBodyBytes)
 	var in CheckCloudAccessRequest
 	if err := decodeJSON(r, &in); err != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
@@ -96,8 +93,8 @@ func (c *CloudAccessController) answer(w http.ResponseWriter, r *http.Request) {
 
 func cloudOrigin(w http.ResponseWriter, r *http.Request, in CloudSpawnOrigin) (domain.CloudOrigin, bool) {
 	origin := domain.CloudOrigin{SessionID: strings.TrimSpace(in.SessionID), Name: strings.TrimSpace(in.Name), ProjectName: strings.TrimSpace(in.ProjectName)}
-	if origin.SessionID == "" || utf8.RuneCountInString(origin.SessionID) > 128 || utf8.RuneCountInString(origin.Name) > 200 || utf8.RuneCountInString(origin.ProjectName) > 200 {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CLOUD_ORIGIN_INVALID", "origin.sessionId is required, 128 characters or fewer; origin.name and origin.projectName are 200 or fewer", nil)
+	if origin.SessionID == "" || utf8.RuneCountInString(origin.SessionID) > 128 || utf8.RuneCountInString(in.OrgID) > 128 || utf8.RuneCountInString(in.OutsideFeedback) > 128 || utf8.RuneCountInString(origin.Name) > 200 || utf8.RuneCountInString(origin.ProjectName) > 200 {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CLOUD_ORIGIN_INVALID", "origin.sessionId is required; it, origin.orgId and origin.outsideFeedback are 128 characters or fewer; origin.name and origin.projectName are 200 or fewer", nil)
 		return domain.CloudOrigin{}, false
 	}
 	origin.Name = domain.CapSingleLine(domain.SanitizeShownText(origin.Name), 200)

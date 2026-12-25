@@ -97,7 +97,7 @@ export function CloudAccessPrompt() {
 			data-state="open"
 			aria-label={t("cloudAccess.title", { name: current.name || current.projectName })}
 			// oxlint-disable-next-line shadcn/no-arbitrary-values -- the toasts' layer, above dialogs
-			className="animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate fixed bottom-3 left-3 z-[calc(var(--z-overlay)+1)] flex w-96 flex-col gap-3 rounded-panel border border-border-strong bg-surface p-3 text-sm shadow-lg"
+			className="animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate fixed bottom-3 left-3 z-[calc(var(--z-overlay)+1)] flex w-96 flex-col gap-3 rounded-panel border border-border-strong bg-settings-menu p-3 text-sm shadow-lg"
 		>
 			<div role="status" className="flex items-start gap-2.5">
 				<CloudMark />

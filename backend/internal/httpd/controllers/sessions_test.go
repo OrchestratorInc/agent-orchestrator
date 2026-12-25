@@ -2203,9 +2203,13 @@ func TestSessionsAPI_CloudSpawnAsksTheOwnerOncePerCloudSession(t *testing.T) {
 		t.Fatalf("the owner is shown control characters: %+q", last)
 	}
 	for _, path := range []string{"/api/v1/cloud-access", "/api/v1/cloud-spawns"} {
-		body, status, _ := doRequest(t, srv, "POST", path, fmt.Sprintf(`{"projectId":"ao","walled":true,"origin":{"sessionId":"c6","orgId":%q}}`, strings.Repeat("o", 1<<20)))
-		assertErrorCode(t, body, status, http.StatusBadRequest, "INVALID_JSON")
+		for _, field := range []string{"orgId", "outsideFeedback"} {
+			body, status, _ := doRequest(t, srv, "POST", path, fmt.Sprintf(`{"projectId":"ao","walled":true,"origin":{"sessionId":"c6",%q:%q}}`, field, strings.Repeat("o", 129)))
+			assertErrorCode(t, body, status, http.StatusBadRequest, "CLOUD_ORIGIN_INVALID")
+		}
 	}
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-access", fmt.Sprintf(`{"origin":{"sessionId":"c6"},"request":%q}`, strings.Repeat("o", 1<<20)))
+	assertErrorCode(t, body, status, http.StatusBadRequest, "INVALID_JSON")
 	if body, status, started := spawn("c4", false); status != http.StatusCreated || !started {
 		t.Fatalf("Always allow start = %d: %s", status, body)
 	}
