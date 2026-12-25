@@ -12,7 +12,7 @@ import { Chat, CheckWaves, Folder, Frame, List, Monitor, MousePointerClick, Pack
 import { CloudDesktopPanel } from "./CloudDesktopPanel";
 import { useCloudDesktopStats } from "./CloudDesktopRevealWatcher";
 import { SessionCanvasView } from "./SessionCanvasView";
-import { type CanvasFrame, useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
+import { type CanvasFrame, useSessionCanvas } from "../hooks/useSessionCanvas";
 import { useCanvasDrawing } from "../hooks/usePendingCanvasDraws";
 import { ComputerUsePanel } from "./ComputerUsePanel";
 import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
@@ -334,8 +334,7 @@ export const SessionInspector = memo(function SessionInspector({
 		uiSessionId ? Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen) : false,
 	);
 	// The design canvas is served by this computer's daemon, so only local sessions have one.
-	const canvasEnabled = useCanvasEnabled(!hostId);
-	const canvasAvailable = canvasEnabled && session !== undefined && !session.cloud && !hostId;
+	const canvasAvailable = session !== undefined && !session.cloud && !hostId;
 	const canvasQuery = useSessionCanvas(session?.id, canvasAvailable);
 	const canvas = canvasAvailable ? canvasQuery.data : undefined;
 	const canvasFrameCount = canvas?.frames.length ?? 0;

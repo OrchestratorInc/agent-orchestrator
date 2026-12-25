@@ -2516,11 +2516,17 @@ describe("slash commands", () => {
 		expect(field.textContent).toBe("/");
 	});
 
-	it("leaves canvas and computer use out of the tree unless they are turned on", async () => {
+	it("offers canvas on local sessions and leaves computer use out unless turned on", async () => {
 		const { field } = renderComposer({ skills: SKILLS });
 		await typeInComposer(field, "/");
-		expect(screen.queryByRole("option", { name: /^Canvas/ })).toBeNull();
+		expect(screen.getByRole("option", { name: /^Canvas/ })).toBeInTheDocument();
 		expect(screen.queryByRole("option", { name: /^Computer use/ })).toBeNull();
+	});
+
+	it("leaves canvas out of the tree on remote sessions", async () => {
+		const { field } = renderComposer({ skills: SKILLS, remoteHost: true });
+		await typeInComposer(field, "/");
+		expect(screen.queryByRole("option", { name: /^Canvas/ })).toBeNull();
 	});
 
 	it("labels no row with where it came from", async () => {

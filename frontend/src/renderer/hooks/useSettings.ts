@@ -57,8 +57,6 @@ export interface Settings {
 	skillSharing?: boolean;
 	/** A worker session is archived once all its pull requests merge. */
 	archiveOnMerge?: boolean;
-	/** Developer mode: the design canvas. New chat sessions get its tools and the app shows the Canvas tab. */
-	canvas?: boolean;
 	/** The daemon's copy of the Notifications revamp switch. Absent on a daemon that predates it. */
 	notificationsRevamp?: boolean;
 	/** Which interface the app shows: V1 (projects) or V2 (bots). Absent on a daemon that predates V2. */
@@ -122,8 +120,6 @@ export function settingsQueryOptions(hostId?: string) {
 				skillSharing: data?.skillSharing,
 				// Absent on a daemon that predates the setting, which hides the row.
 				archiveOnMerge: data?.archiveOnMerge,
-				// Absent on a daemon that predates the setting, which hides the row.
-				canvas: data?.canvas,
 				// Absent on a daemon that predates it, which has nothing to sync.
 				notificationsRevamp: data?.notificationsRevamp,
 				// Absent on a daemon that predates V2, which keeps the switch hidden.
@@ -362,28 +358,6 @@ export function useUpdateArchiveOnMerge(source: ArchiveOnMergeChangeSource) {
 
 	return {
 		update: (enabled: boolean, options?: { onSuccess?: () => void }) => mutation.mutate(enabled, options),
-		saving: mutation.isPending,
-		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
-	};
-}
-
-/** Switches the design canvas (Developer mode). Sessions already running keep the tools they started with. */
-export function useUpdateCanvas() {
-	const queryClient = useQueryClient();
-	const mutation = useMutation({
-		mutationFn: async (enabled: boolean) => {
-			const { data, error } = await apiClient.PATCH("/api/v1/settings/canvas", {
-				body: { enabled },
-			});
-			if (error) throw error;
-			return data;
-		},
-		// The daemon is the source of truth: refetch instead of assuming the write.
-		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
-	});
-
-	return {
-		update: (enabled: boolean) => mutation.mutate(enabled),
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};

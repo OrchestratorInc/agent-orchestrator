@@ -37,7 +37,6 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		ClaudeInChrome:            row.ClaudeInChrome,
 		CommitAttribution:         row.CommitAttribution,
 		SkillSharing:              row.SkillSharing,
-		Canvas:                    row.Canvas,
 		NotificationsRevamp:       row.NotificationsRevamp,
 		OrchestratorMode:          row.OrchestratorMode,
 		OrchestratorNotifications: row.OrchestratorNotifications,
@@ -79,10 +78,6 @@ func (s settingsStore) SetArchiveOnMerge(ctx context.Context, enabled bool, now 
 
 func (s settingsStore) SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error {
 	return s.store.SetSkillSharing(ctx, enabled, now)
-}
-
-func (s settingsStore) SetCanvas(ctx context.Context, enabled bool, now time.Time) error {
-	return s.store.SetCanvas(ctx, enabled, now)
 }
 
 func (s settingsStore) SetNotificationsRevamp(ctx context.Context, enabled bool, now time.Time) error {

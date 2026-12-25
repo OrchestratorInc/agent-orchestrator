@@ -1549,19 +1549,13 @@ export const ChatComposer = memo(function ChatComposer({
 	const changedPaths = references?.changedPaths;
 	const changedAtOpen = useRef<{ key: string; paths: ReadonlySet<string> | undefined } | undefined>(undefined);
 	// Orchestrator's features in the `/` menu, each offered only where it works.
-	// Read from the settings cache like the canvas above: an observer here would
-	// hand the shared settings query its own fetch function.
-	const featureSettings = useSyncExternalStore(
+	// Read from the settings cache: an observer here would hand the shared
+	// settings query its own fetch function.
+	const computerUseOn = useSyncExternalStore(
 		useCallback((onChange: () => void) => queryClient.getQueryCache().subscribe(onChange), [queryClient]),
-		() => {
-			const cached = queryClient.getQueryData<{ canvas?: boolean; computerUse?: boolean }>(["settings"]);
-			return `${cached?.canvas === true}:${cached?.computerUse === true}`;
-		},
+		() => queryClient.getQueryData<{ computerUse?: boolean }>(["settings"])?.computerUse === true,
 	);
-	const developerModeOn = useUiStore((state) => state.developerMode);
-	// Canvas is this computer's Dev Mode setting: a session on another host never offers it.
-	const canvasEnabled = developerModeOn && !remoteHost && featureSettings.startsWith("true:");
-	const computerUseOn = featureSettings.endsWith(":true");
+	const canvasEnabled = !remoteHost;
 	const features = useMemo(
 		() => composerFeatures(t, { canvas: canvasEnabled, computerUse: computerUseOn }),
 		[canvasEnabled, computerUseOn, t],
