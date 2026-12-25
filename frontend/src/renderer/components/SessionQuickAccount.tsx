@@ -21,6 +21,7 @@ import {
 	DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import { Pressable } from "./ui/pressable";
+import { cloudLimitWindows } from "./usage/CloudUsageLimits";
 
 type AccountOption = AccountChoice["options"][number];
 type LimitWindow = { id: string; label: string; usedPercent: number; resetsAt?: string | null };
@@ -66,9 +67,9 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 	if (!accountSwitch.shown || !choice || (!current && !choice.value)) return null;
 
 	const resetSince = (window: LimitWindow) => window.resetsAt && Date.parse(window.resetsAt) <= Date.now() ? { ...window, usedPercent: 0 } : window;
-	const windowsFor = (accountId: string): LimitWindow[] => (session.cloud
-		? (cloudLimits.data?.find((reading) => reading.accountId === accountId)?.windows ?? [])
-		: (localAccounts.data?.find((account) => account.id === accountId)?.limits?.windows ?? [])).map(resetSince);
+	const windowsFor = (accountId: string): LimitWindow[] => session.cloud
+		? cloudLimitWindows(cloudLimits.data?.find((reading) => reading.accountId === accountId), new Date())
+		: (localAccounts.data?.find((account) => account.id === accountId)?.limits?.windows ?? []).map(resetSince);
 	const remoteHost = Boolean(sessionHostId && sessionHostId !== LOCAL_HOST);
 	const usageTitle = (limits: readonly LimitWindow[]) => limits.map((window) => {
 		const reset = resetText(window.resetsAt, i18n.language);
