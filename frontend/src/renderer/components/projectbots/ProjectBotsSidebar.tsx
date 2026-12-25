@@ -6,6 +6,7 @@ import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { sessionUiKey } from "../../lib/hosts";
 import { isArchivedSession } from "../../lib/standalone-archive";
 import { applyOrder } from "../../lib/sidebar-order";
+import { botFaceKey, botFaceOf, useBotFaceStore } from "../../stores/bot-face-store";
 import { orchestratorActivityTime, type useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { isSessionRowWorking } from "../../lib/session-presentation";
@@ -126,6 +127,7 @@ type OrchestratorsRailProps = {
 function OrchestratorFaces({ renderOrchestrator, workspaces, remoteWorkspaces = [] }: OrchestratorsRailProps) {
 	const navigate = useNavigate();
 	const hosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
+	const faces = useBotFaceStore((store) => store.faces);
 	// The orchestrator whose view is showing, keyed "host:id" (the host empty on this machine).
 	const showing = useRouterState({
 		select: (state) => {
@@ -141,8 +143,9 @@ function OrchestratorFaces({ renderOrchestrator, workspaces, remoteWorkspaces = 
 				const key = `${workspace.hostId ?? ""}:${workspace.id}`;
 				const session = newestActiveOrchestrator(workspace.sessions);
 				const hostLabel = hosts.find((host) => host.hostId === workspace.hostId)?.label;
+				const shared = session ? botFaceOf(faces, botFaceKey(workspace.hostId, session.id)) : undefined;
 				return renderOrchestrator({
-					working: !!session && isSessionRowWorking(session),
+					working: shared ? shared === "working" : !!session && isSessionRowWorking(session),
 					orchestrator: { id: key, name: [workspace.identity?.name ?? workspace.name, hostLabel].filter(Boolean).join(" · "), color: workspace.identity?.color ?? "" },
 					active: key === showing,
 					open: () => void navigate(projectBotTarget(workspace)),

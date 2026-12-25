@@ -463,11 +463,17 @@ func Registrable(dir, reference string) (domain.SessionArtifactRegistration, err
 // brand.html: a registered path the walk did not reach is added here, which is
 // why the result can pass MaxFiles. A path that names nothing is ignored.
 func ListRegistered(ctx context.Context, dir string, registered []string) ([]domain.SessionArtifactFile, error) {
-	return listRegistered(ctx, dir, registered, nil)
+	return listRegistered(ctx, dir, registered, nil, MaxFiles, MaxVisited, false)
 }
 
-func listRegistered(ctx context.Context, dir string, registered []string, quick map[string]domain.FileIdentity) ([]domain.SessionArtifactFile, error) {
-	files, err := list(ctx, dir, quick, MaxFiles, MaxVisited, false)
+// ListAllRegistered is ListAll with the registrations marked, for a move, which
+// carries every file.
+func ListAllRegistered(ctx context.Context, dir string, registered []string) ([]domain.SessionArtifactFile, error) {
+	return listRegistered(ctx, dir, registered, nil, math.MaxInt, math.MaxInt, true)
+}
+
+func listRegistered(ctx context.Context, dir string, registered []string, quick map[string]domain.FileIdentity, maxFiles, maxVisited int, unreadable bool) ([]domain.SessionArtifactFile, error) {
+	files, err := list(ctx, dir, quick, maxFiles, maxVisited, unreadable)
 	if err != nil || len(registered) == 0 {
 		return files, err
 	}

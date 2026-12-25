@@ -475,7 +475,7 @@ lib/
   pairFlow.ts        applies a scanned code — race endpoints, verify, store the host
   store.tsx          app state + connection polling
   theme.ts, ui.tsx   design primitives
-scripts/             ao-phone-proxy.js — superseded by Connect Mobile, kept for reference
+scripts/             ao-phone-proxy.js — superseded by Connect Mobile, kept for reference; current daemons refuse it
 ```
 
 ## Verify

@@ -1558,9 +1558,9 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		previewSessionMove: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/preview`, { query: { repositories: o?.repositories ? "true" : undefined }, signal: o?.signal }),
 		exportSessionMove: (orgId, sessionId, o) =>
-			moveExportResult(send("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export`, { query: { moveId: o?.moveId, repositories: o?.repositories ? "true" : undefined }, signal: o?.signal })),
+			moveExportResult(send("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export`, { query: { moveId: o?.moveId, repositories: o?.repositories ? "true" : undefined, copyArtifacts: "true" }, signal: o?.signal })),
 		getSessionMoveExport: (orgId, sessionId, moveId, o) =>
-			moveExportResult(send("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export/${seg(moveId)}`, { query: { repositories: o?.repositories ? "true" : undefined }, signal: o?.signal })),
+			moveExportResult(send("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export/${seg(moveId)}`, { query: { repositories: o?.repositories ? "true" : undefined, copyArtifacts: "true" }, signal: o?.signal })),
 		getSessionStart: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/start`, { signal: o?.signal }),
 		searchChats: (orgId, query, o) =>

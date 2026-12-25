@@ -293,7 +293,7 @@ func (s *Service) exportWorkspaceMove(ctx context.Context, rec domain.SessionRec
 	}
 	if s.moveNotes != nil {
 		section := moveRepositoriesNote(out.Manifest, folders)
-		note, err := s.moveNotes.MoveNote(ctx, rec, label, "", CloudPromptMaxBytes-len(section)-2)
+		note, err := s.moveNotes.MoveNote(ctx, rec, label, "", in.ArtifactsCopied, CloudPromptMaxBytes-len(section)-2)
 		if err != nil {
 			return MoveExport{}, err
 		}

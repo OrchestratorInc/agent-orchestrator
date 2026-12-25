@@ -59,8 +59,7 @@ const (
 	// or about to be reaped.
 	SuppressedTerminated
 	// SuppressedExited means the managed pane remains available but its agent
-	// process exited. The pane may now contain an interactive shell, so writing
-	// an agent prompt would execute it as shell input.
+	// process exited, so nothing would read an agent prompt.
 	SuppressedExited
 	// SuppressedAwaitingUser means the session awaits the human — blocked on a
 	// permission decision (Deliver and Nudge), or waiting at the prompt for

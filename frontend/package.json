@@ -14,7 +14,6 @@
 	},
 	"scripts": {
 		"build:acp-runtime": "node ./scripts/build-acp-runtime.mjs",
-		"build:tmux": "node ./scripts/build-tmux.mjs",
 		"browser-runtime:prepare": "node ./scripts/prepare-agent-browser.mjs",
 		"cloudflared:prepare": "node ./scripts/prepare-cloudflared.mjs",
 		"build:daemon": "node ./scripts/build-daemon.mjs",
@@ -133,7 +132,7 @@
 		"clsx": "^2.1.1",
 		"cmdk": "^1.1.1",
 		"docx-preview": "0.4.1",
-		"dompurify": "3.4.17",
+		"dompurify": "3.5.1",
 		"echarts": "6.1.0",
 		"electron-updater": "^6.8.9",
 		"exceljs": "4.4.0",
@@ -176,5 +175,11 @@
 	"optionalDependencies": {
 		"electron-installer-debian": "^3.2.0",
 		"electron-installer-redhat": "^3.4.0"
+	},
+	"overrides": {
+		"exceljs": {
+			"unzipper": "0.12.5",
+			"uuid": "11.1.1"
+		}
 	}
 }

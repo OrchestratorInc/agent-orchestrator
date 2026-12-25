@@ -74,7 +74,7 @@ behavior that changed:
 - **No user-visible change:** write `No user-visible change` and one line saying why,
   such as an internal refactor or a test-only change.
 
-Capture both sides with the same screen, viewport, theme, and data so they compare directly. Take the before capture from the PR's base branch. For renderer UI changes, use `npm run web:capture` in `frontend/` by default (auto-picks a free port, applies the Rosé Pine dark theme at `1440x900`, and supports PNG screenshots and CDP-screencast GIFs without launching Electron). Fall back to the `ao-desktop-dev` skill only when the change needs real Electron, native OS chrome, `WebContentsView`, live PTY/tmux, or live daemon mutations.
+Capture both sides with the same screen, viewport, theme, and data so they compare directly. Take the before capture from the PR's base branch. For renderer UI changes, use `npm run web:capture` in `frontend/` by default (auto-picks a free port, applies the Rosé Pine dark theme at `1440x900`, and supports PNG screenshots and CDP-screencast GIFs without launching Electron). Fall back to the `ao-desktop-dev` skill only when the change needs real Electron, native OS chrome, `WebContentsView`, a live PTY, or live daemon mutations.
 
 Screenshots and GIFs go in the table. GitHub renders a video player only for a
 bare attachment URL on its own line, so put MP4 or MOV recordings on their own

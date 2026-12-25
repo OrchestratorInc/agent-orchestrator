@@ -1701,6 +1701,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			}
 		}
 	}
+	if pauseDrainOnStart(ctx) {
+		controller.beginSwitchContinuePause()
+	}
 	commit, err := notifyControllerReady(
 		cfg, controller, providerBoundary, commitProviderHistory,
 	)
@@ -3467,6 +3470,17 @@ func (s *Service) SetConfigOption(
 	}
 	defer release()
 	defer controller.settingsGate.unlock()
+	return s.setConfigOptionLocked(ctx, record, controller, configID, value)
+}
+
+func (s *Service) setConfigOptionLocked(
+	ctx context.Context,
+	record domain.SessionRecord,
+	controller *Controller,
+	configID string,
+	value ports.ChatConfigOptionValue,
+) ([]ports.ChatConfigOption, error) {
+	id := record.ID
 	configurer, ok := controller.conv.(ports.ChatConfigOptionController)
 	if !ok {
 		return nil, ErrConfigOptionsUnsupported

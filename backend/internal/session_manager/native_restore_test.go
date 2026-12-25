@@ -150,7 +150,7 @@ func TestMemcodeNativeLaunchUsesProcessSupervisor(t *testing.T) {
 	if !reflect.DeepEqual(argv, want) {
 		t.Fatalf("Memcode runtime argv = %#v, want %#v", argv, want)
 	}
-	if env[EnvSupervisedProcess] != "1" || env[EnvRuntimeLaunchID] != "launch-1" || env["AO_MEMCODE_GENERATION"] != "launch-1" {
+	if env[EnvRuntimeLaunchID] != "launch-1" || env["AO_MEMCODE_GENERATION"] != "launch-1" {
 		t.Fatalf("Memcode supervised launch env = %#v", env)
 	}
 }
@@ -322,7 +322,7 @@ func TestInteractiveCrashReconcileRefusesUnverifiedBootstrap(t *testing.T) {
 	rec.Metadata.RuntimeLaunchID = "launch-old"
 	rec.Activity.State = domain.ActivityActive
 	st.sessions[rec.ID] = rec
-	rt.aliveByHandle = map[string]bool{"tmux-mer-1": true}
+	rt.aliveByHandle = map[string]bool{"pane-mer-1": true}
 	if err := m.reconcileLive(ctx, rec); err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +337,7 @@ func TestInteractiveActualStartupHealthRefusesUnverifiedBootstrap(t *testing.T) 
 	rec.Metadata.AgentSessionIDLaunchID = "previous"
 	rec.Activity.State = domain.ActivityActive
 	st.sessions[rec.ID] = rec
-	rt.aliveByHandle = map[string]bool{"tmux-mer-1": true}
+	rt.aliveByHandle = map[string]bool{"pane-mer-1": true}
 	if err := m.checkSessionHealth(ctx, rec); err != nil {
 		t.Fatal(err)
 	}

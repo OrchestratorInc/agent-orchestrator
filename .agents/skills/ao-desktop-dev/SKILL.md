@@ -16,7 +16,7 @@ Fall back to this skill (the full Electron app) **only** when the change needs:
 - **Electron main/preload/IPC:** `src/main.ts`, `src/main/*`, `src/preload.ts`, Forge config, or auto-updater flows.
 - **Native window & OS chrome:** macOS window translucency/vibrancy, traffic lights, titlebar drag regions, fullscreen/zoom, native app menus, tray/dock badges, or OS notifications/sounds.
 - **Native Browser panel:** `WebContentsView` composition, profile menus, page annotations, downloads, or DevTools docking.
-- **Live PTY/tmux & agents:** real terminal streaming (`/mux`), shell terminal spawning, or running actual coding agents.
+- **Live terminals & agents:** real terminal streaming (`/mux`), shell terminal spawning, or running actual coding agents.
 - **Live daemon & filesystem integration:** mutating REST calls, SQLite migrations/state, SSE event delivery, backend Go API changes, OS file pickers (`chooseDirectory`), editor handoff, `localFile`, `cloudShare`, or `vault`.
 - **Desktop-only auth/hardware:** WorkOS/OAuth Cloud sign-in, native dictation audio/models, or remote host SSH/Tailscale connections.
 

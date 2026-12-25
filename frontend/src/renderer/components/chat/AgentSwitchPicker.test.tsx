@@ -9,7 +9,7 @@ import type { AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { forgetLastModels, rememberLastEffort, rememberLastModel } from "../../lib/last-models";
 import { useUiStore } from "../../stores/ui-store";
 import { agentReadiness, type AgentReadinessSnapshot } from "../../test/agent-readiness-fixtures";
-import { AgentModelPicker, autoCompactKind, type AccountChoice, type PendingAgentSwitch, type PickerSource } from "./AgentSwitchPicker";
+import { AgentModelPicker, autoCompactKind, hasPendingEffortDiff, type AccountChoice, type PendingAgentSwitch, type PickerSource } from "./AgentSwitchPicker";
 
 const unavailableGet = vi.hoisted(() => vi.fn());
 const readiness = vi.hoisted(() => ({ agents: [] as unknown[] }));
@@ -1321,5 +1321,51 @@ describe("AgentModelPicker", () => {
 		expect(switcher).toHaveAttribute("title", "Work · me@work");
 		fireEvent.click(home);
 		expect(two.onPick).toHaveBeenCalledWith("b");
+	});
+
+	it("contrasts active running model and pending next model during active execution", async () => {
+		const user = userEvent.setup();
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<AgentModelPicker
+					currentHarness="claude-code"
+					current={{
+						models: [
+							{ id: "sonnet", label: "Sonnet" },
+							{ id: "opus", label: "Opus" },
+						],
+						modelId: "opus",
+						modelLabel: "Opus",
+						onPickModel: vi.fn(),
+						efforts: [],
+						onPickEffort: vi.fn(),
+					}}
+					agentSwitch={{
+						projectId: "",
+						activeTurn: { harness: "claude-code", modelId: "sonnet", modelLabel: "Sonnet" },
+						onPendingChange: vi.fn(),
+					}}
+				/>
+			</QueryClientProvider>,
+		);
+		const trigger = screen.getByRole("button", { name: "Running on Sonnet · Next: Opus" });
+		expect(trigger).toHaveTextContent("Sonnet");
+		expect(trigger).toHaveTextContent("Opus");
+		expect(trigger).toHaveTextContent("Next");
+
+		await user.click(trigger);
+		const sonnetRow = await screen.findByRole("menuitemradio", { name: /Sonnet/ });
+		const opusRow = await screen.findByRole("menuitemradio", { name: /Opus/ });
+		expect(sonnetRow).toHaveTextContent("Running");
+		expect(opusRow).toHaveTextContent("Next");
+	});
+
+	it("detects effort changes from an unset active effort without confusing unknown with default", () => {
+		expect(hasPendingEffortDiff(undefined, "high")).toBe(false);
+		expect(hasPendingEffortDiff("", "default")).toBe(false);
+		expect(hasPendingEffortDiff("", undefined)).toBe(false);
+		expect(hasPendingEffortDiff("", "high")).toBe(true);
+		expect(hasPendingEffortDiff("high", "")).toBe(true);
+		expect(hasPendingEffortDiff("low", "high")).toBe(true);
 	});
 });

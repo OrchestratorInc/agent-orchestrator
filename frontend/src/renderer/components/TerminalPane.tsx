@@ -43,7 +43,7 @@ import { useRestoreSession } from "../hooks/useRestoreSession";
 import { usePendingMove, useSessionMovedTo } from "../hooks/useSessionMovedTo";
 import { LOCAL_HOST } from "../lib/hosts";
 import { moveKey, useMoveStore } from "../lib/move-runner";
-import { useShellTerminals } from "../hooks/useShellTerminals";
+import { adoptedShellHandle, isPendingShellHandle, shellTabIdentity, useShellTerminals } from "../hooks/useShellTerminals";
 import { placeCloudAttachment, uploadCloudAttachment } from "../lib/cloud-attachments";
 import { cloudLifecycleStage, isCloudPausedStage } from "../lib/cloud-lifecycle";
 import { useCloudCp } from "../hooks/useCloudCp";
@@ -204,12 +204,16 @@ function cacheDescriptor(
 ): TerminalCacheDescriptor | null {
 	if (terminalTarget?.kind === "shell") {
 		if (!terminalTargetBelongsToSession(terminalTarget, session?.id)) return null;
-		const ownerKey = `shell:${session?.id ?? "standalone"}:${terminalTarget.handleId}`;
+		// One xterm from a pending tab to its shell keeps what was typed meanwhile.
+		const tabIdentity = shellTabIdentity(terminalTarget.handleId);
+		const ownerKey = `shell:${session?.id ?? "standalone"}:${tabIdentity}`;
 		// Keyed on the shell's own handle: a write-stall rebuild replaces the
 		// wedged shell, and only it. A standalone shell has no session, and the
 		// session's agent terminal is not implicated by a stalled shell.
 		return {
-			cacheKey: `${ownerKey}|handle:${terminalTarget.handleId}|generation:${terminalTarget.generation}|stall:${stallNonce}`,
+			cacheKey: isPendingShellHandle(tabIdentity)
+				? `${ownerKey}|stall:${stallNonce}`
+				: `${ownerKey}|handle:${terminalTarget.handleId}|generation:${terminalTarget.generation}|stall:${stallNonce}`,
 			generation: terminalTarget.generation,
 			handleId: terminalTarget.handleId,
 			kind: "shell",
@@ -718,7 +722,12 @@ export function TerminalCacheProvider({
 		);
 		for (const entry of entriesRef.current.values()) {
 			if (entry.kind !== "shell") continue;
-			const shell = shells.get(entry.handleId);
+			const adopted = isPendingShellHandle(entry.handleId) ? adoptedShellHandle(entry.handleId) : undefined;
+			const shell = shells.get(adopted ?? entry.handleId);
+			if (adopted && shell) {
+				entry.handleId = adopted;
+				entry.generation = shell.createdAt;
+			}
 			if (
 				!shell ||
 				shell.endedAt ||
@@ -796,7 +805,7 @@ function CachedTerminalSlot({
 		if (!cache || !slot) return;
 		cache.activate(descriptor, props, slot);
 		return () => cache.deactivate(descriptor.cacheKey, slot);
-	}, [cache, descriptor.cacheKey, descriptor.handleId, descriptor.kind, descriptor.ownerKey, descriptor.sessionId]);
+	}, [cache, descriptor.cacheKey, descriptor.kind, descriptor.ownerKey, descriptor.sessionId]);
 
 	useLayoutEffect(() => {
 		cache?.update(descriptor.cacheKey, props);
@@ -853,14 +862,12 @@ export function TerminalPane({
 	onInputRequestResult,
 	createMux,
 }: TerminalPaneProps) {
-	const { t } = useTranslation();
 	const terminalTarget =
 		requestedTerminalTarget &&
 		terminalTargetBelongsToSession(requestedTerminalTarget, session?.id)
 			? requestedTerminalTarget
 			: ({ kind: "worker" } satisfies TerminalTarget);
-	const isOptimisticShell =
-		terminalTarget.kind === "shell" && terminalTarget.handleId.startsWith("pending-shell:");
+	const isOptimisticShell = terminalTarget.kind === "shell" && isPendingShellHandle(terminalTarget.handleId);
 	const shellHostId = session?.hostId as HostId | undefined;
 	const shellTerminalsQuery = useShellTerminals(shellHostId);
 	const endedShell =
@@ -890,7 +897,7 @@ export function TerminalPane({
 	const stallNonce = useTerminalResetStore((state) => state.stallNonces[terminalHandleId] ?? 0);
 	const terminalKey =
 		terminalTarget.kind === "reviewer" || terminalTarget.kind === "shell"
-			? `${terminalTarget.handleId}:${stallNonce}`
+			? `${terminalTarget.kind === "shell" ? shellTabIdentity(terminalTarget.handleId) : terminalTarget.handleId}:${stallNonce}`
 			: `${session?.terminalHandleId ?? "empty"}:${session?.terminalGeneration ?? ""}:${stallNonce}`;
 
 	if (endedShell) {
@@ -946,21 +953,8 @@ export function TerminalPane({
 			</pre>
 		);
 	}
-	// The tab is intentionally selected before the daemon allocates its handle.
-	// Keep that short bridge visually indistinguishable from an empty terminal,
-	// rather than surfacing a separate loading state or attaching xterm to a
-	// handle that cannot exist yet.
-	if (isOptimisticShell) {
-		// Its create request failed: say why, rather than an empty surface.
-		if (failedShell) return <FailedShellTerminal hostId={shellHostId} shell={failedShell} />;
-		return (
-			<div
-				aria-label={t("terminal.shellAria")}
-				className="terminal-surface h-full"
-				data-testid="optimistic-terminal"
-			/>
-		);
-	}
+	// Its create request failed: say why, rather than an empty surface.
+	if (failedShell) return <FailedShellTerminal hostId={shellHostId} shell={failedShell} />;
 
 	const props = {
 		session,
@@ -1140,7 +1134,7 @@ function reviewerPreviewLines(session: WorkspaceSession | undefined): string[] {
 // PageUp/PageDown for these (see XtermTerminal's paneScrollsByKeyboard).
 // kilocode and MiMo Code share opencode's TUI lineage; grok also uses a
 // full-screen keyboard-scroll TUI, so all scroll the same way. Muse Code uses
-// the normal terminal buffer instead and must keep the SGR -> tmux scroll path.
+// the normal terminal buffer instead and must keep the SGR scroll path.
 const KEYBOARD_SCROLL_PROVIDERS = new Set(["opencode", "opencode-v2", "kilocode", "grok", "mimo-code"]);
 
 // Whether the given provider's TUI is one of the keyboard-scroll agents above.
@@ -1251,8 +1245,10 @@ function AttachedTerminal({
 	const restoreSessionById = useRestoreSession();
 	// A shell pane has no session, so it hands the hook its handle directly
 	// instead of reading one off `attachSession`.
-	const shellTerminalHandleId = terminalTarget?.kind === "shell" ? terminalTarget.handleId : undefined;
-	const { attach, state, error, replaySettled, hasAttached, syncVisibleSize } = useTerminalSession(attachSession, {
+	// Selected before the daemon allocates its handle: focus and queue input, do not connect.
+	const awaitingShellHandle = terminalTarget?.kind === "shell" && isPendingShellHandle(terminalTarget.handleId);
+	const shellTerminalHandleId = terminalTarget?.kind === "shell" && !awaitingShellHandle ? terminalTarget.handleId : undefined;
+	const { attach, captureInput, state, error, replaySettled, hasAttached, syncVisibleSize } = useTerminalSession(attachSession, {
 		coverInitialReplay: terminalTarget?.kind !== "reviewer",
 		// Cloud workers can acknowledge a terminal before the coding agent emits
 		// its first screen. Keep the loading surface visible through that gap.
@@ -1268,6 +1264,7 @@ function AttachedTerminal({
 		inputDisabled,
 		isVisible,
 		shellTerminalHandleId,
+		awaitingHandle: awaitingShellHandle,
 	});
 	useEffect(() => {
 		onTerminalStateChange?.(state);
@@ -1439,6 +1436,7 @@ function AttachedTerminal({
 			if (!current) return;
 			detach = attach(terminal);
 		};
+		captureInput(terminal);
 		void terminal.prepareForActivation().then(attachNow, (error) => {
 			console.warn("Terminal activation preparation failed", error);
 			attachNow();
@@ -1447,7 +1445,7 @@ function AttachedTerminal({
 			current = false;
 			detach?.();
 		};
-	}, [terminal, handleId, attach, attachSession?.id]);
+	}, [terminal, handleId, attach, attachSession?.id, captureInput]);
 
 	// A cloud pane that hit the connect-failure breaker (ticket minted but the
 	// WebSocket kept failing) shows a dedicated retryable overlay instead of the
@@ -1470,7 +1468,7 @@ function AttachedTerminal({
 				: undefined,
 			error,
 		);
-	const showEmptyState = !handleId;
+	const showEmptyState = !handleId && !awaitingShellHandle;
 	// Cover xterm while the attachment buffers the initial replay, so the pane
 	// appears already drawn at the tail instead of visibly scrolling down to it.
 	// Deliberately NOT the empty state above: that renders a centered "Starting

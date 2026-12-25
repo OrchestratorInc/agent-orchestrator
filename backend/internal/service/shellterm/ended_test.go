@@ -173,7 +173,7 @@ func TestRuntimeLossStillForgetsAuthAndSessionlessShells(t *testing.T) {
 }
 
 func TestInconclusiveProbeDoesNotEndShell(t *testing.T) {
-	for _, probeErr := range []error{ports.ErrRuntimeProbeInconclusive, ports.ErrRuntimeUnavailable, errors.New("status failed")} {
+	for _, probeErr := range []error{ports.ErrRuntimeProbeInconclusive, errors.New("status failed")} {
 		rt := newFakeShellRuntime()
 		rt.childProbeErr = probeErr
 		rec := sessionShell("shellterm-a")

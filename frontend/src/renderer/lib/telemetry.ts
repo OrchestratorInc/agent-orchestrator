@@ -1443,7 +1443,7 @@ export async function sanitizeRendererProperties(
 			if (properties?.reason === "none_installed") safe.reason = properties.reason;
 			break;
 		case "ao.setup.checked":
-			for (const key of ["git", "tmux", "gh", "gh_signed_in"] as const) {
+			for (const key of ["git", "gh", "gh_signed_in"] as const) {
 				if (typeof properties?.[key] === "boolean") safe[key] = properties[key];
 			}
 			for (const key of ["agents_installed", "agents_signed_in"] as const) {

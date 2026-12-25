@@ -7,6 +7,7 @@ import type { MuxConnectionState, TerminalMux, TerminalOpenedInfo } from "../lib
 import { STALL_REBUILD_COOLDOWN_MS, useTerminalResetStore } from "../stores/terminal-reset-store";
 import type { WorkspaceSession } from "../types/workspace";
 import {
+	EARLY_INPUT_MAX_BYTES,
 	REPLAY_MAX_BYTES,
 	REPLAY_WRITE_BATCH_BYTES,
 	REPLAY_WRITE_DEADLINE_MS,
@@ -204,6 +205,16 @@ type SetupOptions = {
 	inputDisabled?: boolean;
 	hasMeasuredGrid?: boolean;
 	shellTerminalHandleId?: string;
+	awaitingHandle?: boolean;
+	attachOnSetup?: boolean;
+};
+
+type SetupProps = {
+	daemonReady: boolean;
+	isVisible?: boolean;
+	inputDisabled?: boolean;
+	shellTerminalHandleId?: string;
+	awaitingHandle?: boolean;
 };
 
 function setup({
@@ -216,6 +227,8 @@ function setup({
 	inputDisabled = false,
 	hasMeasuredGrid = true,
 	shellTerminalHandleId,
+	awaitingHandle,
+	attachOnSetup = true,
 }: SetupOptions = {}) {
 	const muxes: FakeMux[] = [];
 	const createMux = () => {
@@ -228,13 +241,15 @@ function setup({
 	const wrapper = ({ children }: { children: ReactNode }) => (
 		<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
 	);
-	const initialProps: { daemonReady: boolean; isVisible?: boolean; inputDisabled?: boolean } = {
-		daemonReady,
-		isVisible,
-		inputDisabled,
-	};
+	const initialProps: SetupProps = { daemonReady, isVisible, inputDisabled };
 	const view = renderHook(
-		({ daemonReady: ready, isVisible: visible = true, inputDisabled: blocked = false }: { daemonReady: boolean; isVisible?: boolean; inputDisabled?: boolean }) =>
+		({
+			daemonReady: ready,
+			isVisible: visible = true,
+			inputDisabled: blocked = false,
+			shellTerminalHandleId: shellHandle = shellTerminalHandleId,
+			awaitingHandle: awaiting = awaitingHandle,
+		}: SetupProps) =>
 			useTerminalSession(attachedSession, {
 				coverInitialReplay,
 				waitForInitialOutput,
@@ -243,16 +258,19 @@ function setup({
 				createMux,
 				inputDisabled: blocked,
 				isVisible: visible,
-				shellTerminalHandleId,
+				shellTerminalHandleId: shellHandle,
+				awaitingHandle: awaiting,
 			}),
 		{ initialProps, wrapper },
 	);
 	const terminal = createFakeTerminal();
 	terminal.hasMeasuredGrid = hasMeasuredGrid;
 	let detach: () => void = () => undefined;
-	act(() => {
-		detach = view.result.current.attach(terminal);
-	});
+	if (attachOnSetup) {
+		act(() => {
+			detach = view.result.current.attach(terminal);
+		});
+	}
 	return { view, terminal, muxes, invalidateSpy, detach: () => detach() };
 }
 
@@ -547,13 +565,151 @@ describe("useTerminalSession", () => {
 		expect(muxes[0].resizes.slice(initialResizes)).toEqual([["handle-1", 120, 40]]);
 	});
 
-	it("does not forward input until the server opens the current attachment", () => {
-		const { terminal, muxes } = setup();
-		terminal.typeKeys("too early");
-		expect(muxes[0].inputs).toEqual([]);
-		act(() => muxes[0].emitOpened("handle-1"));
-		terminal.typeKeys("ready\r");
-		expect(muxes[0].inputs).toEqual([["handle-1", "ready\r"]]);
+	describe("input typed before the PTY accepts writes", () => {
+		it("holds it until the attachment opens, then sends it in order in one write", () => {
+			const { terminal, muxes } = setup();
+			vi.mocked(recordDirectWorkerInteraction).mockClear();
+			terminal.typeKeys("ec");
+			terminal.paste("ho ");
+			terminal.compose("é");
+			terminal.shortcut("\x1b[D");
+			terminal.protocol("\x1b[?997;1n");
+			expect(muxes[0].inputs).toEqual([]);
+
+			act(() => muxes[0].emitOpened("handle-1"));
+			expect(muxes[0].inputs).toEqual([["handle-1", "\x1b[?997;1necho é\x1b[D"]]);
+			expect(recordDirectWorkerInteraction).toHaveBeenCalledTimes(1);
+
+			terminal.typeKeys("\r");
+			expect(muxes[0].inputs).toEqual([
+				["handle-1", "\x1b[?997;1necho é\x1b[D"],
+				["handle-1", "\r"],
+			]);
+		});
+
+		it("refuses what would pass the cap and keeps what fits, in order", () => {
+			const { terminal, muxes } = setup();
+			expect(terminal.sendUserInput("a".repeat(EARLY_INPUT_MAX_BYTES - 2), "keyboard")).toBe(true);
+			expect(terminal.sendUserInput("ééé", "paste")).toBe(false);
+			expect(terminal.sendUserInput("é", "keyboard")).toBe(true);
+			expect(terminal.sendUserInput("b", "keyboard")).toBe(false);
+
+			act(() => muxes[0].emitOpened("handle-1"));
+			expect(muxes[0].inputs).toEqual([["handle-1", `${"a".repeat(EARLY_INPUT_MAX_BYTES - 2)}é`]]);
+		});
+
+		it("does not hold pointer reports for a screen the user has not seen", () => {
+			const { terminal, muxes } = setup();
+			expect(terminal.sendUserInput("\x1b[<64;1;1M", "wheel")).toBe(false);
+			expect(terminal.sendUserInput("\x1b[<35;2;2M", "hover")).toBe(false);
+			act(() => muxes[0].emitOpened("handle-1"));
+			expect(muxes[0].inputs).toEqual([]);
+		});
+
+		it("drops it when typing is disabled, hidden, or disabled by the time the pane opens", () => {
+			const blocked = setup({ inputDisabled: true });
+			expect(blocked.terminal.sendUserInput("rm", "keyboard")).toBe(false);
+			act(() => blocked.muxes[0].emitOpened("handle-1"));
+			expect(blocked.muxes[0].inputs).toEqual([]);
+
+			const hidden = setup({ isVisible: false });
+			expect(hidden.terminal.sendUserInput("rm", "keyboard")).toBe(false);
+
+			const handedOff = setup();
+			handedOff.terminal.typeKeys("rm -rf build\r");
+			handedOff.view.rerender({ daemonReady: true, isVisible: true, inputDisabled: true });
+			handedOff.view.rerender({ daemonReady: true, isVisible: true, inputDisabled: false });
+			act(() => handedOff.muxes[0].emitOpened("handle-1"));
+			expect(handedOff.muxes[0].inputs).toEqual([]);
+
+			const parked = setup();
+			parked.terminal.typeKeys("ls\r");
+			parked.view.rerender({ daemonReady: true, isVisible: false, inputDisabled: false });
+			parked.view.rerender({ daemonReady: true, isVisible: true, inputDisabled: false });
+			act(() => parked.muxes[0].emitOpened("handle-1"));
+			expect(parked.muxes[0].inputs).toEqual([]);
+		});
+
+		it("holds keys typed after the terminal mounts but before it attaches", () => {
+			const { view, terminal, muxes } = setup({ attachOnSetup: false });
+			act(() => view.result.current.captureInput(terminal));
+			terminal.typeKeys("ls");
+			expect(muxes).toHaveLength(0);
+
+			act(() => void view.result.current.attach(terminal));
+			act(() => muxes[0].emitOpened("handle-1"));
+			expect(muxes[0].inputs).toEqual([["handle-1", "ls"]]);
+		});
+
+		it("holds input across a socket drop and sends it once, to the new attachment", () => {
+			const { terminal, muxes } = setup();
+			act(() => muxes[0].emitOpened("handle-1"));
+			act(() => muxes[0].emitConnection("closed"));
+			terminal.typeKeys("ls\r");
+			act(() => void vi.advanceTimersByTime(500));
+			expect(muxes).toHaveLength(2);
+
+			act(() => muxes[0].emitOpened("handle-1"));
+			expect(muxes[0].inputs).toEqual([]);
+			expect(muxes[1].inputs).toEqual([]);
+
+			act(() => muxes[1].emitOpened("handle-1"));
+			act(() => muxes[1].emitOpened("handle-1"));
+			expect(muxes[0].inputs).toEqual([]);
+			expect(muxes[1].inputs).toEqual([["handle-1", "ls\r"]]);
+		});
+
+		it("keeps the reattach replay covered until its boundary, with the held input already sent", () => {
+			const { view, terminal, muxes } = setup();
+			terminal.typeKeys("x");
+			act(() => muxes[0].emitOpened("handle-1", { replayBoundary: true }));
+			expect(muxes[0].inputs).toEqual([["handle-1", "x"]]);
+			act(() => muxes[0].emitData("handle-1", "history\r\n"));
+			expect(view.result.current.replaySettled).toBe(false);
+			expect(terminal.lines).toEqual([]);
+
+			act(() => muxes[0].emitReplayEnd("handle-1"));
+			act(() => muxes[0].emitData("handle-1", "x"));
+			expect(terminal.lines).toEqual(["history\r\n", "x"]);
+			expect(view.result.current.replaySettled).toBe(true);
+		});
+
+		it("discards it when the pane fails or exits instead of sending it later", () => {
+			const failed = setup();
+			failed.terminal.typeKeys("a");
+			act(() => failed.muxes[0].emitError("handle-1", "no such pane"));
+			expect(failed.terminal.sendUserInput("b", "keyboard")).toBe(false);
+			expect(failed.muxes[0].inputs).toEqual([]);
+
+			const exited = setup();
+			exited.terminal.typeKeys("a");
+			act(() => exited.muxes[0].emitExit("handle-1"));
+			expect(exited.terminal.sendUserInput("b", "keyboard")).toBe(false);
+			expect(exited.muxes[0].inputs).toEqual([]);
+		});
+
+		it("holds input for a shell whose handle is still being created and sends it to that shell", () => {
+			const pending = { attachedSession: { ...session, terminalHandleId: undefined }, awaitingHandle: true };
+			const { view, terminal, muxes, detach } = setup(pending);
+			expect(muxes).toHaveLength(0);
+			expect(view.result.current.state).toBe("idle");
+			expect(terminal.sendUserInput("pwd\r", "keyboard")).toBe(true);
+
+			act(() => detach());
+			view.rerender({ daemonReady: true, isVisible: true, inputDisabled: false, shellTerminalHandleId: "shell-1", awaitingHandle: false });
+			terminal.typeKeys("ls\r");
+			act(() => void view.result.current.attach(terminal));
+			expect(muxes).toHaveLength(1);
+			expect(muxes[0].opens).toEqual([["shell-1", 80, 24]]);
+
+			act(() => muxes[0].emitOpened("shell-1"));
+			expect(muxes[0].inputs).toEqual([["shell-1", "pwd\rls\r"]]);
+		});
+
+		it("refuses input for a pane with no handle on the way", () => {
+			const { terminal } = setup({ attachedSession: { ...session, terminalHandleId: undefined } });
+			expect(terminal.sendUserInput("a", "keyboard")).toBe(false);
+		});
 	});
 
 	it("forwards each distinct settled grid once", () => {

@@ -1,7 +1,7 @@
 name: Host packages
 
 # The headless host package (daemon `ao`, ao-chat-host, ao-mcp, the Node ACP
-# runtime and tmux) for macOS arm64/x64 and Linux x64. scripts/install.sh
+# runtime) for macOS arm64/x64 and Linux x64. scripts/install.sh
 # installs it, so a coding agent can set Orchestrator up with one command and
 # no desktop app. Linux arm64 has its own workflow (linux-arm64-host.yml).
 #
@@ -26,11 +26,9 @@ on:
       - "frontend/scripts/build-acp-runtime*.mjs"
       - "frontend/scripts/build-daemon.mjs"
       - "frontend/scripts/build-host-bundle.mjs"
-      - "frontend/scripts/build-tmux.mjs"
       - "frontend/scripts/check-linux-abi.mjs"
       - "frontend/scripts/go-version.mjs"
       - "frontend/scripts/prepare-package.mjs"
-      - "frontend/scripts/tmux-version.mjs"
       - "scripts/install.sh"
       - "scripts/install.test.sh"
 
@@ -55,8 +53,7 @@ jobs:
           - os: macos-15-intel
             target: darwin-x64
             file: "Mach-O 64-bit executable x86_64"
-          # Native, not cross-built: tmux compiles from source and Node is
-          # per-arch. Runs on ubuntu-24.04 and builds inside a pinned
+          # Native, not cross-built: Node is per-arch. Runs on ubuntu-24.04 and builds inside a pinned
           # ubuntu:22.04 container to hold the glibc 2.34 baseline.
           - os: ubuntu-24.04
             target: linux-x64
@@ -72,31 +69,16 @@ jobs:
         working-directory: frontend
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.ref }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - name: Check bundled tmux cache support
-        id: tmux-cache-support
-        run: |
-          if grep -q 'cachedLicenses' scripts/build-tmux.mjs 2>/dev/null; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Cache bundled tmux
-        if: steps.tmux-cache-support.outputs.enabled == 'true'
-        uses: actions/cache@v4
-        with:
-          path: |
-            .cache/bundled-tmux/*/tmux
-            .cache/bundled-tmux/*/complete.json
-            .cache/bundled-tmux/*/licenses
-          key: bundled-tmux-v1-${{ matrix.os }}-${{ matrix.target }}-${{ hashFiles('frontend/scripts/build-tmux.mjs', 'frontend/scripts/tmux-version.mjs') }}
       - name: Verify WorkOS build configuration
         if: inputs.version != ''
         run: |
@@ -179,7 +161,7 @@ jobs:
       # From this workflow's own commit: inputs.ref may predate the checker.
       - name: Check out ABI checker
         if: matrix.target == 'linux-x64'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.workflow_sha }}
           path: abi-tools
@@ -208,7 +190,6 @@ jobs:
             exit 1
           fi
           "$resources/acp-runtime/node/bin/node" --version
-          "$resources/tmux/bin/tmux" -V
           if [ "$TARGET" = "linux-x64" ]; then
             node ../abi-tools/frontend/scripts/check-linux-abi.mjs "$resources"
           fi
@@ -233,7 +214,7 @@ jobs:
           jq -n --arg f "$name" --arg h "$hash" '{($f): $h}' > "dist-artifact/$TARGET-host.digest.json"
           echo "$TARGET-host: $name sha256=$hash" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.target }}-host
           path: frontend/dist-artifact/ao-host-${{ matrix.target }}.tar.gz
@@ -241,7 +222,7 @@ jobs:
           retention-days: ${{ inputs.version != '' && 1 || 7 }}
           if-no-files-found: error
       - name: Upload digest
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           # build-artifacts.yml's digests job merges every digest-* artifact.
           name: digest-${{ matrix.target }}-host

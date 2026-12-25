@@ -124,6 +124,7 @@ type fakeConversation struct {
 	turnSeq            int
 	sendErr            error
 	inputErr           error
+	onInterrupt        func(string)
 	onSend             func(providerTurnID string)
 	onClose            func()
 	closeStarted       chan struct{}
@@ -358,7 +359,12 @@ func (f *fakeConversation) sendCallCount() int {
 	return f.sendCalls
 }
 
-func (f *fakeConversation) Interrupt(context.Context, string) error { return nil }
+func (f *fakeConversation) Interrupt(_ context.Context, id string) error {
+	if f.onInterrupt != nil {
+		f.onInterrupt(id)
+	}
+	return nil
+}
 
 func (f *fakeConversation) ResolveRequest(_ context.Context, id string, d ports.ChatDecision) error {
 	f.mu.Lock()

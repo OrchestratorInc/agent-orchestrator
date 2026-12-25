@@ -1013,7 +1013,7 @@ retryProjection:
 		}
 	}
 	// An explicit prompt submission or authoritative liveness probe is proof
-	// that an agent remains alive in the preserved shell. Other same-generation
+	// that an agent remains alive. Other same-generation
 	// callbacks may have been delayed behind the process-exit report and cannot
 	// resurrect an exited workload.
 	if rec.Activity.State == domain.ActivityExited && (s.Valid || s.SubagentID != "") && s.State != domain.ActivityExited &&
@@ -1235,7 +1235,7 @@ retryProjection:
 		next.FirstSignalAt = timeOr(s.Timestamp, now)
 	}
 	if s.State == domain.ActivityExited {
-		// The agent process can exit while the managed tmux session remains
+		// The agent process can exit while its terminal remains
 		// alive and inspectable. Do not infer session termination from this
 		// hook; a runtime observation or explicit lifecycle action owns that
 		// fact. No tool/permission correlation survives an agent process exit.

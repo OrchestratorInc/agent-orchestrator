@@ -373,7 +373,7 @@ func (r *Reaper) probeOne(ctx context.Context, sess domain.SessionRecord, now ti
 	switch {
 	case probeErr != nil:
 		// Failed probe must NOT be collapsed to alive — that would let a
-		// transient tmux outage hide a really-dead session, and a
+		// transient probe failure hide a really-dead session, and a
 		// transient adapter bug terminate a really-alive one. Report failed
 		// and let the LCM arbitrate.
 		facts.Runtime = ports.ProbeFailed
