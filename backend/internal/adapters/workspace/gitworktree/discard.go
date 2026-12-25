@@ -194,15 +194,10 @@ func (w *Workspace) recordedOrigin(leftover string) string {
 // leftoverOrigin returns the path git has the leftover registered at, or "" when
 // git no longer tracks it. known is false when that could not be read.
 func leftoverOrigin(leftover string) (origin string, known bool) {
-	gitFile := filepath.Join(leftover, ".git")
-	fi, err := os.Lstat(gitFile)
+	data, err := readRegularFile(filepath.Join(leftover, ".git"))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", true
 	}
-	if err != nil || !fi.Mode().IsRegular() {
-		return "", false
-	}
-	data, err := os.ReadFile(gitFile)
 	if err != nil {
 		return "", false
 	}
@@ -210,7 +205,7 @@ func leftoverOrigin(leftover string) (origin string, known bool) {
 	if admin == "" {
 		return "", false
 	}
-	data, err = os.ReadFile(filepath.Join(admin, "gitdir"))
+	data, err = readRegularFile(filepath.Join(admin, "gitdir"))
 	if errors.Is(err, os.ErrNotExist) {
 		// Only a repository that is there can have dropped the worktree.
 		_, repoErr := os.Stat(filepath.Dir(filepath.Dir(admin)))
@@ -219,11 +214,22 @@ func leftoverOrigin(leftover string) (origin string, known bool) {
 	if err != nil {
 		return "", false
 	}
-	gitFile = strings.TrimSpace(string(data))
+	gitFile := strings.TrimSpace(string(data))
 	if !filepath.IsAbs(gitFile) {
 		gitFile = filepath.Join(admin, gitFile)
 	}
 	return filepath.Dir(gitFile), true
+}
+
+func readRegularFile(path string) ([]byte, error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, errors.Errorf("%q is not a regular file", path)
+	}
+	return os.ReadFile(path)
 }
 
 // waitForDiscards blocks until every scheduled background removal has finished.
