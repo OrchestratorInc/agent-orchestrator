@@ -96,7 +96,8 @@ export function CloudAccessPrompt() {
 			data-browser-native-overlay="true"
 			data-state="open"
 			aria-label={t("cloudAccess.title", { name: current.name || current.projectName })}
-			className="animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate fixed bottom-3 left-3 z-[calc(var(--z-overlay)+1)] flex w-[min(380px,calc(100vw-24px))] flex-col gap-3 rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface p-3 text-sm shadow-lg"
+			// oxlint-disable-next-line shadcn/no-arbitrary-values -- the toasts' layer, above dialogs
+			className="animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate fixed bottom-3 left-3 z-[calc(var(--z-overlay)+1)] flex w-96 flex-col gap-3 rounded-panel border border-border-strong bg-surface p-3 text-sm shadow-lg"
 		>
 			<div role="status" className="flex items-start gap-2.5">
 				<CloudMark />
@@ -106,7 +107,7 @@ export function CloudAccessPrompt() {
 				</div>
 			</div>
 			{current.request ? (
-				<div key={askKey(current)} ref={fadeRequest} className="edge-fade harness-list-scrollbar max-h-[min(20rem,50vh)] overflow-y-auto overscroll-contain pr-2 [--edge-fade-size:32px]">
+				<div key={askKey(current)} ref={fadeRequest} className="edge-fade harness-list-scrollbar max-h-80 overflow-y-auto overscroll-contain pr-2">
 					<Folded watch={current.request}><p className="whitespace-pre-wrap break-words text-foreground">{current.request}</p></Folded>
 				</div>
 			) : null}

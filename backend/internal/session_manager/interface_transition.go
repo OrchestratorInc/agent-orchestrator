@@ -205,6 +205,9 @@ func (m *Manager) StartInterfaceTransition(
 	if rec.Kind == domain.KindSubagent {
 		return domain.SessionInterfaceTransition{}, errors.Errorf("%w: a subagent runs in Chat only", ErrSubagentInvalid)
 	}
+	if ports.InRemovedCloudSandbox(rec.Metadata.WorkspacePath) {
+		return domain.SessionInterfaceTransition{}, ports.ErrCloudSandboxRemoved
+	}
 	store, ok := m.store.(interfaceTransitionStore)
 	if !ok {
 		return domain.SessionInterfaceTransition{}, ErrInterfaceHandoffUnsupported

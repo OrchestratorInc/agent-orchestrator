@@ -4,12 +4,19 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
+
+// InRemovedCloudSandbox reports whether the removed Cloud sandbox made the worktree at path.
+func InRemovedCloudSandbox(path string) bool {
+	return strings.Contains(filepath.ToSlash(path), "/.orchestrator-sandbox/")
+}
 
 // PRWriter records the PR facts a PR observation carries. The pr table's own DB
 // triggers emit the CDC; this just writes the rows.
@@ -561,6 +568,8 @@ var (
 	// ErrWorkspaceBranchInvalid reports the requested branch name is not a valid
 	// git ref (rejected by `git check-ref-format`).
 	ErrWorkspaceBranchInvalid = errors.New("workspace: invalid branch name")
+	// ErrCloudSandboxRemoved refuses to continue a session outside the removed Cloud sandbox it ran in.
+	ErrCloudSandboxRemoved = errors.New("this session ran in a sandbox that Orchestrator no longer has, so it can't continue; start a new session")
 	// ErrWorkspaceDirty reports Destroy refused to remove a workspace because
 	// it holds uncommitted changes or untracked files. Teardown is never
 	// forced; callers treat the workspace as intentionally preserved.

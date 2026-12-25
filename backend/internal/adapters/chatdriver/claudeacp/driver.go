@@ -143,8 +143,8 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 			return nil
 		},
 		Launch: func(ctx context.Context, cfg acpdriver.LaunchConfig) (acpdriver.Launch, error) {
-			if strings.Contains(filepath.ToSlash(cfg.WorkspacePath), "/.orchestrator-sandbox/") {
-				return acpdriver.Launch{}, errors.New("this session ran in a sandbox that Orchestrator no longer has, so it can't continue; start a new session")
+			if ports.InRemovedCloudSandbox(cfg.WorkspacePath) {
+				return acpdriver.Launch{}, ports.ErrCloudSandboxRemoved
 			}
 			runtimeLaunch, err := resolveRuntime(ctx)
 			if err != nil {
