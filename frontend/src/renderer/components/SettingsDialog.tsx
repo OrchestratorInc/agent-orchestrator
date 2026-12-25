@@ -362,10 +362,11 @@ function useSettingsLayer(
 		// Warm Mobile as soon as global Settings opens: its pairing state and Keep
 		// awake are known before the page is first drawn, so nothing pops in or
 		// flips after it opens.
-		void queryClient.prefetchQuery({ queryKey: mobileStatusQueryKey, queryFn: fetchMobileStatus });
+		void queryClient.prefetchQuery({ queryKey: mobileStatusQueryKey, queryFn: fetchMobileStatus }).then(() => {
+			if (queryClient.getQueryData<{ enabled?: boolean }>(mobileStatusQueryKey)?.enabled !== true) return;
+			return queryClient.prefetchQuery({ queryKey: mobilePairingCodeQueryKey, queryFn: fetchPairingCode, staleTime: PAIRING_CODE_REFRESH_MS });
+		});
 		void queryClient.prefetchQuery({ queryKey: mobileDevicesQueryKey, queryFn: fetchDevices });
-		// Fails quietly while Connect Mobile is off; the page fetches it once on.
-		void queryClient.prefetchQuery({ queryKey: mobilePairingCodeQueryKey, queryFn: fetchPairingCode, staleTime: PAIRING_CODE_REFRESH_MS });
 	}, [queryClient, settingsModal?.scope]);
 
 	const selectProjectSection = (id: ProjectSettingsSection, navigate = () => projectHistory.visit(id)) => {
