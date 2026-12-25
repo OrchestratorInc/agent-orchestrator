@@ -89,6 +89,10 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 	const rulesTooLong = rulesChanged && objectiveRulesTooLong(rules);
 	const objectiveDirty = objectiveChanged || rulesChanged;
 	const saveObjective = async () => {
+		if (objectiveText === "" && savedObjective !== "") {
+			clearObjective();
+			return;
+		}
 		const body: Parameters<typeof setOrchestratorIdentity>[2] = {};
 		if (objectiveChanged) body.objective = objectiveText;
 		if (rulesChanged) body.objectiveRules = rules.trim();

@@ -89,7 +89,14 @@ describe("OrchestratorDetails", () => {
 		expect(tree.root.findAllByProps({ testID: "details-routine-rt_1" })).not.toHaveLength(0);
 		api.listProjectRoutines.mockResolvedValue([]);
 
-		await act(async () => tree.root.findByProps({ title: "Clear objective" }).props.onPress());
+		act(() => tree.root.findByProps({ testID: "details-objective" }).props.onChangeText("   "));
+		const calls = api.setOrchestratorIdentity.mock.calls.length;
+		await act(async () => tree.root.findByProps({ title: "Save objective" }).props.onPress());
+		expect(api.setOrchestratorIdentity).toHaveBeenCalledTimes(calls);
+		const cancel = alert.mock.calls.at(-1)?.[2]?.find((button: { text: string }) => button.text === "Cancel");
+		act(() => cancel.onPress?.());
+		expect(api.setOrchestratorIdentity).toHaveBeenCalledTimes(calls);
+		expect(tree.root.findAllByProps({ testID: "details-routine-rt_1" })).not.toHaveLength(0);
 		const clear = alert.mock.calls.at(-1)?.[2]?.find((button: { text: string }) => button.text === "Clear objective");
 		await act(async () => clear.onPress());
 		expect(api.setOrchestratorIdentity).toHaveBeenLastCalledWith({}, "release", { objective: "" });

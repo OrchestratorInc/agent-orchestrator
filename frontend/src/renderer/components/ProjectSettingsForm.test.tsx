@@ -470,7 +470,19 @@ describe("ProjectSettingsForm", () => {
 		expect(putMock).not.toHaveBeenCalled();
 
 		patchMock.mockResolvedValue({ data: { project: { identity: { name: "Release Bot", color: "violet", setUp: true, nameSet: true } } }, error: undefined });
-		await userEvent.click(screen.getByRole("button", { name: "Clear objective" }));
+		await userEvent.click(screen.getByRole("button", { name: "Edit objective" }));
+		await userEvent.clear(screen.getByLabelText("Objective"));
+		await userEvent.type(screen.getByLabelText("Objective"), "   ");
+		await userEvent.click(screen.getByRole("button", { name: "Save objective" }));
+		await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(patchMock).toHaveBeenCalledTimes(1);
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(screen.getByText("Keep CI green.")).toBeInTheDocument();
+
+		await userEvent.click(screen.getByRole("button", { name: "Edit objective" }));
+		await userEvent.clear(screen.getByLabelText("Objective"));
+		await userEvent.click(screen.getByRole("button", { name: "Save objective" }));
 		await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear objective" }));
 		await waitFor(() => expect(patchMock).toHaveBeenLastCalledWith("/api/v1/projects/{id}/identity", { params: { path: { id: "shop" } }, body: { objective: "" } }));
 		expect(await screen.findByRole("button", { name: "Set objective" })).toBeInTheDocument();

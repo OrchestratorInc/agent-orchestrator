@@ -81,6 +81,11 @@ export function OrchestratorObjectiveSettings({ projectId, target, identity, edi
 	};
 	const save = () => {
 		if (!dirty || objectiveInvalid || rulesInvalid || write.isPending) return;
+		if (objectiveText === "" && saved.objective !== "") {
+			setError(undefined);
+			setConfirmClear(true);
+			return;
+		}
 		const body: IdentityInput = {};
 		if (objectiveChanged) body.objective = objectiveText;
 		if (rulesChanged) body.objectiveRules = rules.trim();
@@ -92,6 +97,19 @@ export function OrchestratorObjectiveSettings({ projectId, target, identity, edi
 
 	const objectiveHint = <p>{t("settings.orchestrator.objectiveHint")}</p>;
 	const rulesHint = <p>{t("settings.orchestrator.objectiveRulesHint")}</p>;
+
+	const clearDialog = <ConfirmDialog
+		open={confirmClear}
+		title={t("settings.orchestrator.objectiveClearTitle")}
+		description={t("settings.orchestrator.objectiveClearDescription")}
+		confirmLabel={t("settings.orchestrator.objectiveClear")}
+		destructive
+		busy={write.isPending}
+		busyLabel={t("settings.project.saving")}
+		error={confirmClear ? error : undefined}
+		onConfirm={() => void clear()}
+		onOpenChange={setConfirmClear}
+	/>;
 
 	if (!editing) {
 		return <>
@@ -116,18 +134,7 @@ export function OrchestratorObjectiveSettings({ projectId, target, identity, edi
 				</div>
 			</InstructionsField> : null}
 			{error && !confirmClear ? <p role="alert" className="px-(--settings-row-inset) text-xs text-error">{error}</p> : null}
-			<ConfirmDialog
-				open={confirmClear}
-				title={t("settings.orchestrator.objectiveClearTitle")}
-				description={t("settings.orchestrator.objectiveClearDescription")}
-				confirmLabel={t("settings.orchestrator.objectiveClear")}
-				destructive
-				busy={write.isPending}
-				busyLabel={t("settings.project.saving")}
-				error={confirmClear ? error : undefined}
-				onConfirm={() => void clear()}
-				onOpenChange={setConfirmClear}
-			/>
+			{clearDialog}
 		</>;
 	}
 
@@ -161,7 +168,8 @@ export function OrchestratorObjectiveSettings({ projectId, target, identity, edi
 		</InstructionsField> : null}
 		{objectiveChanged && !rulesChanged && saved.objective !== "" ? <p className="px-(--settings-row-inset) text-xs text-muted-foreground">{t("settings.orchestrator.objectiveRulesReset")}</p> : null}
 		{rulesInvalid ? <p role="alert" className="px-(--settings-row-inset) text-xs text-error">{t("settings.orchestrator.objectiveRulesTooLong")}</p> : null}
-		{error ? <p role="alert" className="px-(--settings-row-inset) text-xs text-error">{error}</p> : null}
+		{error && !confirmClear ? <p role="alert" className="px-(--settings-row-inset) text-xs text-error">{error}</p> : null}
+		{clearDialog}
 		<div className="flex justify-end gap-2 px-(--settings-row-inset)">
 			<Button type="button" size="sm" variant="secondary" disabled={write.isPending} onClick={() => { setEditing(false); setError(undefined); }}>{t("confirm.cancel")}</Button>
 			<Button type="button" size="sm" variant="primary" loading={write.isPending} loadingLabel={t("settings.project.saving")} disabled={!dirty || objectiveInvalid || rulesInvalid} onClick={save}>
