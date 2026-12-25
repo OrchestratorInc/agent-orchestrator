@@ -36,6 +36,9 @@ type SpawnTrace struct {
 	mode       domain.SessionMode
 	async      bool
 	harness    domain.AgentHarness
+	parentKind domain.SessionKind
+	requested  string
+	limit      string
 }
 
 type spawnTraceKey struct{}
@@ -104,6 +107,41 @@ func NoteSpawnHarness(ctx context.Context, harness domain.AgentHarness) {
 	trace.harness = harness
 }
 
+// NoteSpawnParent records what kind of session started this one.
+func NoteSpawnParent(ctx context.Context, kind domain.SessionKind) {
+	trace := spawnTraceFrom(ctx)
+	if trace == nil {
+		return
+	}
+	trace.mu.Lock()
+	defer trace.mu.Unlock()
+	trace.parentKind = kind
+}
+
+// NoteSpawnPermissions records the permission a spawn from a session asked for
+// and the loosest one it may have. The last limit checked wins.
+func NoteSpawnPermissions(ctx context.Context, requested, limit domain.PermissionMode) {
+	trace := spawnTraceFrom(ctx)
+	if trace == nil {
+		return
+	}
+	trace.mu.Lock()
+	defer trace.mu.Unlock()
+	trace.requested, trace.limit = TelemetryPermission(requested), TelemetryPermission(limit)
+}
+
+// TelemetryPermission is a permission mode as telemetry may send it.
+func TelemetryPermission(mode domain.PermissionMode) string {
+	switch {
+	case mode == "":
+		return "unset"
+	case mode == domain.PermissionModeAsk || mode.Valid():
+		return string(mode)
+	default:
+		return "other"
+	}
+}
+
 // customSpawnModel buckets all concrete model IDs, whether typed or discovered.
 // Gateway and custom-provider catalogs can list private org-internal names.
 const customSpawnModel = "custom"
@@ -143,6 +181,10 @@ type SpawnTraceFacts struct {
 	Mode       domain.SessionMode
 	Async      bool
 	Harness    domain.AgentHarness
+	// ParentKind and the permissions are set only when a session started this one.
+	ParentKind          domain.SessionKind
+	PermissionRequested string
+	PermissionLimit     string
 }
 
 // Facts snapshots the trace. A nil trace reports nothing.
@@ -156,7 +198,8 @@ func (t *SpawnTrace) Facts() SpawnTraceFacts {
 	for step, ms := range t.steps {
 		steps[step+"_ms"] = ms
 	}
-	return SpawnTraceFacts{StepMs: steps, FailedStep: t.failedStep, Model: t.model, Mode: t.mode, Async: t.async, Harness: t.harness}
+	return SpawnTraceFacts{StepMs: steps, FailedStep: t.failedStep, Model: t.model, Mode: t.mode, Async: t.async, Harness: t.harness,
+		ParentKind: t.parentKind, PermissionRequested: t.requested, PermissionLimit: t.limit}
 }
 
 // SpawnTraceFrom returns the trace ctx carries, or nil.

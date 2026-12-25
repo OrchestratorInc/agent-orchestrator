@@ -638,6 +638,12 @@ func TestGetLaunchCommandMapsApprovalModes(t *testing.T) {
 			notExpected: "--dangerously-bypass-approvals-and-sandbox",
 		},
 		{
+			name:        "ask",
+			permission:  ports.PermissionModeAsk,
+			want:        []string{"--sandbox", "read-only", "--ask-for-approval", "on-request"},
+			notExpected: "--dangerously-bypass-approvals-and-sandbox",
+		},
+		{
 			name:       "bypass-permissions",
 			permission: ports.PermissionModeBypassPermissions,
 			want:       []string{"--dangerously-bypass-approvals-and-sandbox"},

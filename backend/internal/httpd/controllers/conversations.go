@@ -958,7 +958,7 @@ func (c *ConversationsController) setSettings(w http.ResponseWriter, r *http.Req
 	// downgrading a permission choice is the one direction that must never happen
 	// by accident.
 	approval := domain.PermissionMode(req.ApprovalMode)
-	if req.ApprovalMode != "" && !approval.Valid() {
+	if approval != domain.PermissionModeAsk && !approval.Valid() {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			"CHAT_APPROVAL_MODE_INVALID",
 			fmt.Sprintf("unknown approval mode %q", req.ApprovalMode), nil)
@@ -1645,6 +1645,8 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	switch {
 	case errors.Is(err, chatsvc.ErrFileReferenceInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_FILE_REFERENCE_INVALID", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrAskModeNotCurrent):
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_APPROVAL_MODE_INVALID", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrOrchestratorPermissionsFixed):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_ORCHESTRATOR_PERMISSIONS_FIXED", err.Error(), nil)
 	case errors.Is(err, ports.ErrSessionNotFound):

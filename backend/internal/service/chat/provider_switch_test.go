@@ -2407,6 +2407,37 @@ func TestProviderSwitchStartsATargetThatRunsOnlyBypassedWithPermissionsBypassed(
 	}
 }
 
+func TestAskModeSurvivesAContextResetAndCannotBePicked(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{ApprovalMode: domain.PermissionModeAsk}); !errors.Is(err, chatsvc.ErrAskModeNotCurrent) {
+		t.Fatalf("picking ask mode: %v, want refusal", err)
+	}
+	controller, err := h.svc.Controller(testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.SetSettings(ctx, domain.ConversationSettings{ApprovalMode: domain.PermissionModeAsk}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{Model: "gpt", ApprovalMode: domain.PermissionModeAsk})
+	if err != nil || got.ApprovalMode != domain.PermissionModeAsk {
+		t.Fatalf("changing the model in ask mode = %+v, %v; want ask kept", got, err)
+	}
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, ResetContext: true, IdempotencyKey: "fresh:ask"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := lastStart(driver).Permissions; got != ports.PermissionModeAsk {
+		t.Fatalf("Codex permissions after a reset = %q, want ask", got)
+	}
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode}); err != nil {
+		t.Fatal(err)
+	}
+	if got := lastStart(driver).Permissions; got != ports.PermissionModeDefault {
+		t.Fatalf("Claude permissions after Codex's ask mode = %q, want default", got)
+	}
+}
+
 func TestResumeStartsAnUnansweredSwitchBranchFresh(t *testing.T) {
 	h, _, _ := newEditHarness(t, false)
 	ctx := context.Background()

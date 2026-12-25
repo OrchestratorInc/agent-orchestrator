@@ -422,6 +422,9 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"async":             {},
 		"model":             {},
 		"harness_defaulted": {},
+		"parent_kind":       {},
+		"permission_wanted": {},
+		"permission_limit":  {},
 	},
 	// A start cancelled on purpose; same props as spawn_failed.
 	"ao.sessions.spawn_cancelled": {
@@ -447,6 +450,9 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"async":             {},
 		"model":             {},
 		"harness_defaulted": {},
+		"parent_kind":       {},
+		"permission_wanted": {},
+		"permission_limit":  {},
 	},
 	"ao.session.relaunch_failed": {
 		"cause_type":  {},
@@ -501,6 +507,10 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"mode":              {},
 		"async":             {},
 		"model":             {},
+		"parent_kind":       {},
+		"permission_wanted": {},
+		"permission_limit":  {},
+		"permission_mode":   {},
 	},
 	// Whether a session delivered: outcome is pr_opened, completed, killed,
 	// failed or abandoned (internal/deliverytelemetry).

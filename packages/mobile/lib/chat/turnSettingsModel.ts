@@ -272,17 +272,18 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 	}
 
 	if (!providerControls || !providerMode) {
+		const readOnly = Boolean(snapshot.settings.readOnly && !snapshot.settings.approvalMode);
 		const approval = snapshot.settings.approvalMode ?? "default";
 		rows.push({
 			id: "approvals",
 			label: "Approvals",
-			value: approvalLabel(approval, snapshot.harness),
+			value: readOnly ? "Read only" : approvalLabel(approval, snapshot.harness),
 			kind: "select",
 			choices: approvalOrder(snapshot.harness, approval).map((mode) => ({
 				value: mode,
 				label: approvalLabel(mode, snapshot.harness),
 				description: approvalChoiceCopy(snapshot.harness, mode).description,
-				selected: mode === approval,
+				selected: !readOnly && mode === approval,
 				permissionMode: mode,
 			})),
 			target: { kind: "settings", key: "approvalMode" },
