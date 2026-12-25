@@ -895,6 +895,7 @@ describe("AssistantMessage streaming", () => {
 		const shown = (date: Date) => formatMessageTimestamp(date.toISOString(), now);
 
 		expect(shown(at(2026, 11, 2))).toBe(expected(at(2026, 11, 2), {}));
+		expect(formatMessageTimestamp(at(2026, 11, 1).toISOString(), now, "de")).toMatch(/^Gestern · /);
 		expect(shown(at(2026, 10, 28))).toBe(expected(at(2026, 10, 28), { month: "short", day: "numeric" }));
 		expect(shown(at(2025, 10, 28))).toBe(expected(at(2025, 10, 28), { year: "numeric", month: "short", day: "numeric" }));
 	});

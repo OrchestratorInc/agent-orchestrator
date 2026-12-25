@@ -149,6 +149,11 @@ async function openFilesTab(page: Page, id: string, project: string, selectedPat
 	return inspector;
 }
 
+async function openReviewFile(inspector: Locator, mode: "file" | "diff") {
+	await inspector.getByRole("button", { name: "More actions", exact: true }).click();
+	await inspector.page().getByRole("menuitem", { name: mode === "file" ? "Open full file" : "Open diff in center" }).click();
+}
+
 const REVIEW = "#inspector";
 const CENTER = '[data-testid="session-file-workspace"]';
 
@@ -213,7 +218,7 @@ test.describe("Add to chat from highlighted code", () => {
 			await page.mouse.move(box.x + 180, box.y + 10, { steps: 12 });
 			await page.mouse.up();
 		} else {
-			await inspector.getByRole("button", { name: mode === "file" ? "Open full file" : "Open diff in center" }).click();
+			await openReviewFile(inspector, mode);
 			await selectText(page, row(page, CENTER, 3), row(page, CENTER, 6));
 			await page.getByTestId("session-file-scroll").focus();
 		}
@@ -392,7 +397,7 @@ test.describe("Add to chat from highlighted code", () => {
 
 	test("a tall file selection stays actionable while scrolling without recapturing rows", async ({ page }) => {
 		const { inspector, composer, sentToChat } = await openChatSession(page);
-		await inspector.getByRole("button", { name: "Open full file" }).click();
+		await openReviewFile(inspector, "file");
 		await expect(row(page, CENTER, 80)).toBeAttached();
 		await row(page, CENTER, 80).evaluate((element) => {
 			const root = element.getRootNode() as ShadowRoot & { getSelection(): Selection };
@@ -439,7 +444,8 @@ test.describe("Add to chat from highlighted code", () => {
 
 	test("in a split diff, old-side lines keep their old numbers", async ({ page }) => {
 		const { inspector } = await openChatSession(page);
-		await inspector.getByRole("button", { name: "Split diff view" }).click();
+		await inspector.getByRole("button", { name: "View options" }).click();
+		await page.getByRole("menuitemradio", { name: "Split" }).click();
 		const oldRow = (line: number) => page.locator(`${REVIEW} diffs-container [data-deletions] [data-line="${line}"]`).first();
 		await selectText(page, oldRow(6), oldRow(7));
 		await askButton(page).getByRole("button", { name: "Add to chat" }).click();
@@ -448,7 +454,7 @@ test.describe("Add to chat from highlighted code", () => {
 
 	test("the full file in the centre: asking brings Chat forward with the file's lines", async ({ page }) => {
 		const { inspector, composer, sentToChat } = await openChatSession(page);
-		await inspector.getByRole("button", { name: "Open full file" }).click();
+		await openReviewFile(inspector, "file");
 		await selectText(page, row(page, CENTER, 3), row(page, CENTER, 6));
 		await expectButtonInView(page);
 		await askButton(page).getByRole("button", { name: "Add to chat" }).click();
@@ -461,7 +467,7 @@ test.describe("Add to chat from highlighted code", () => {
 
 	test("the diff in the centre: asking about a range across a change", async ({ page }) => {
 		const { inspector } = await openChatSession(page);
-		await inspector.getByRole("button", { name: "Open diff in center" }).click();
+		await openReviewFile(inspector, "diff");
 		await selectText(page, row(page, CENTER, 4), row(page, CENTER, 7, "change-addition"));
 		await askButton(page).getByRole("button", { name: "Add to chat" }).click();
 		await expect(page.getByRole("button", { name: "1 annotation" })).toBeVisible();
@@ -469,7 +475,7 @@ test.describe("Add to chat from highlighted code", () => {
 
 	for (const mode of ["file", "diff"] as const) test(mode + ": Ctrl+L adds the highlighted code from the focused center viewport", async ({ page }) => {
 		const { inspector, composer, sentToChat } = await openChatSession(page);
-		await inspector.getByRole("button", { name: mode === "file" ? "Open full file" : "Open diff in center" }).click();
+		await openReviewFile(inspector, mode);
 		const viewport = page.getByTestId("session-file-scroll");
 		await expect(viewport).toBeFocused();
 		await selectText(page, row(page, CENTER, 3), row(page, CENTER, 6));
@@ -498,7 +504,7 @@ test.describe("Add to chat from highlighted code", () => {
 			await route.fallback();
 		});
 		try {
-			await inspector.getByRole("button", { name: "Open full file" }).click();
+			await openReviewFile(inspector, "file");
 			const viewport = page.getByTestId("session-file-scroll");
 			await expect(viewport.locator("[data-selection-toolbar-scope]")).toHaveCSS("overflow-y", "auto");
 			await selectText(page, row(page, CENTER, 3), row(page, CENTER, 6));
@@ -515,7 +521,7 @@ test.describe("Add to chat from highlighted code", () => {
 
 	for (const mode of ["file", "diff"] as const) test(mode + ": selection survives idle, focus and background cache completion", async ({ page }) => {
 		const { inspector } = await openChatSession(page);
-		await inspector.getByRole("button", { name: mode === "file" ? "Open full file" : "Open diff in center" }).click();
+		await openReviewFile(inspector, mode);
 		const first = row(page, CENTER, 3);
 		await selectText(page, first, row(page, CENTER, 6));
 		await expect(askButton(page)).toBeVisible();
@@ -544,7 +550,7 @@ test.describe("Add to chat from highlighted code", () => {
 		await page.keyboard.press("Escape");
 		await expect(askButton(page)).toBeHidden();
 
-		await inspector.getByRole("button", { name: "Open full file" }).click();
+		await openReviewFile(inspector, "file");
 		await selectText(page, row(page, CENTER, 3), row(page, CENTER, 6));
 		await expect(askButton(page)).toBeVisible();
 		const scroll = (where: "past" | "top") => row(page, CENTER, 6).evaluate((element, to) => {
@@ -745,7 +751,7 @@ test("file annotations show captured code and open a verified selected range", a
   const ref=route.request().postDataJSON() as ChatFileReference;
   return route.fulfill({json:{state:"unchanged",path:ref.path,line:ref.line,endLine:ref.endLine,side:ref.side}});
  });
- await inspector.getByRole("button",{name:"Open full file"}).click();
+ await openReviewFile(inspector, "file");
  await selectText(page,row(page,CENTER,3),row(page,CENTER,4));
  await askButton(page).getByRole("button",{name:"Add to chat"}).click();
  await expect(composer).toBeVisible();
@@ -799,7 +805,7 @@ test("sent file annotations retain their captured preview after restoring conver
 
 test("shortens only the displayed file preview and sends every captured row", async ({ page }) => {
 	const { inspector, composer, sentToChat } = await openChatSession(page);
-	await inspector.getByRole("button", { name: "Open full file" }).click();
+	await openReviewFile(inspector, "file");
 	await selectText(page, row(page, CENTER, 3), row(page, CENTER, 11));
 	await askButton(page).getByRole("button", { name: "Add to chat" }).click();
 	await page.getByRole("button", { name: "1 annotation" }).click();
@@ -825,7 +831,7 @@ test("sends CRLF selections with blank and whitespace-only rows intact", async (
  lines.splice(0,5,"services:","","  web:"," \t","    image: example");
  const fullText = lines.join("\r\n");
  const {inspector,composer,sentToChat}=await openChatSession(page,fullText);
- await inspector.getByRole("button",{name:"Open full file"}).click();
+ await openReviewFile(inspector, "file");
  await selectText(page,row(page,CENTER,1),row(page,CENTER,5));
  await askButton(page).getByRole("button",{name:"Add to chat"}).click();
  await composer.focus();await page.keyboard.press("Enter");
@@ -863,7 +869,7 @@ test("opens and highlights a CRLF selection containing blank rows", async ({page
   if(captured.lines.some(row=>/[\r\n\0]/.test(row.text)))return route.fulfill({status:400,json:{code:"CHAT_FILE_REFERENCE_INVALID"}});
   return route.fulfill({json:{state:"unchanged",path:captured.path,line:captured.line,endLine:captured.endLine,side:captured.side}});
  });
- await inspector.getByRole("button",{name:"Open full file"}).click();
+ await openReviewFile(inspector, "file");
  await selectText(page,row(page,CENTER,13),row(page,CENTER,17));
  await askButton(page).getByRole("button",{name:"Add to chat"}).click();
  await page.getByRole("button",{name:"1 annotation"}).click();

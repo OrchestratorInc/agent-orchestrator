@@ -171,6 +171,9 @@ var ErrRepoOptionInvalid = errors.New("that option doesn't apply to this folder"
 // A folder that can never be one (inside another repo, holding repos, too
 // broad) is refused with an error instead of offered a fix.
 func (s *Service) CheckRepo(ctx context.Context, path string) (RepoCheck, error) {
+	if err := s.finishPending(ctx, path); err != nil {
+		return RepoCheck{}, err
+	}
 	check, _, err := s.git.checkRepo(ctx, path)
 	if err != nil || check.Ready {
 		return check, err
@@ -247,6 +250,11 @@ func (s *Service) ApplyRepoSetupWithProgress(ctx context.Context, in RepoSetupIn
 			onProgress(RepoSetupProgress{Step: step, State: "running"})
 		}
 	}
+	done, err := s.beginSetup(ctx, in.Path)
+	if err != nil {
+		return RepoSetupResult{}, err
+	}
+	defer done()
 	check, facts, err := s.git.checkRepo(ctx, in.Path)
 	if err != nil {
 		return RepoSetupResult{}, err
@@ -277,9 +285,11 @@ func (s *Service) ApplyRepoSetupWithProgress(ctx context.Context, in RepoSetupIn
 	// undoInit puts the folder back as it was when GitHub fails after this
 	// call made it a repo, so a retry starts from the same plan.
 	undoInit := func() {}
+	var index pendingIndex
 	if facts.Kind != FolderRepo {
 		kind, dir := facts.Kind, facts.Path
 		undoInit = func() {
+			index.discard()
 			if gitignore != "" {
 				_ = os.Remove(filepath.Join(dir, ".gitignore"))
 			}
@@ -289,7 +299,7 @@ func (s *Service) ApplyRepoSetupWithProgress(ctx context.Context, in RepoSetupIn
 			}
 			_ = os.RemoveAll(filepath.Join(dir, ".git"))
 		}
-		init := InitFolderInput{Path: facts.Path, Confirm: true, onStep: onStep}
+		init := InitFolderInput{Path: facts.Path, Confirm: true, onStep: onStep, index: &index}
 		if gitignore != "" {
 			init.Gitignore = &gitignore
 		}
@@ -302,10 +312,11 @@ func (s *Service) ApplyRepoSetupWithProgress(ctx context.Context, in RepoSetupIn
 		if gitignore != "" {
 			steps = append(steps, RepoSetupStep{ID: "gitignore"})
 		}
-		files, _ := gitOutput(ctx, facts.Path, "ls-files")
+		files, _ := gitOutput(ctx, facts.Path, "ls-tree", "-r", "--name-only", "HEAD")
 		steps = append(steps, RepoSetupStep{ID: "first_commit", Detail: fmt.Sprint(countLines(files))})
 		facts, err = s.git.inspectFolder(ctx, facts.Path)
 		if err != nil {
+			undoInit()
 			return RepoSetupResult{}, err
 		}
 	}
@@ -323,6 +334,14 @@ func (s *Service) ApplyRepoSetupWithProgress(ctx context.Context, in RepoSetupIn
 		steps = append(steps,
 			RepoSetupStep{ID: "github_created", Detail: visibility},
 			RepoSetupStep{ID: "pushed", Detail: branch})
+	}
+	if err := index.keep(ctx); errors.Is(err, ErrStagingChanged) {
+		if len(steps) > 0 && steps[len(steps)-1].ID == "pushed" {
+			return RepoSetupResult{Steps: steps}, errors.Errorf("%s was created and pushed, but %w", repository, err)
+		}
+		return RepoSetupResult{Steps: steps}, err
+	} else if err != nil {
+		return RepoSetupResult{Steps: steps}, errors.Errorf("%w: %w", errFolderInitGitFailure, err)
 	}
 	onStep("")
 	after, _, err := s.git.checkRepo(ctx, facts.Path)
@@ -434,24 +453,41 @@ func previewCommit(ctx context.Context, facts FolderFacts, gitignore string, pla
 		return err
 	}
 	list := func(extra ...string) ([]string, error) {
-		args := append([]string{"--git-dir=" + gitDir, "--work-tree=" + facts.Path, "ls-files", "-z", "--others", "--exclude-standard", "--exclude-from=" + excludes}, extra...)
+		args := append([]string{"--git-dir=" + gitDir, "--work-tree=" + facts.Path, "ls-files", "-z", "--exclude-standard", "--exclude-from=" + excludes}, extra...)
 		out, err := gitRaw(ctx, facts.Path, args...)
 		if err != nil {
 			return nil, errors.Errorf("preview the first commit: %w", err)
 		}
 		var paths []string
+		seen := map[string]bool{}
 		for _, p := range strings.Split(out, "\x00") {
-			if p != "" {
+			if p != "" && !seen[p] {
+				seen[p] = true
 				paths = append(paths, p)
 			}
 		}
 		return paths, nil
 	}
-	included, err := list()
+	untracked, err := list("--others")
 	if err != nil {
 		return err
 	}
-	ignored, err := list("--ignored", "--directory")
+	staged, err := list("--cached")
+	if err != nil {
+		return err
+	}
+	folder, err := os.OpenRoot(facts.Path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = folder.Close() }()
+	included := untracked
+	for _, rel := range staged {
+		if _, err := folder.Lstat(filepath.FromSlash(rel)); err == nil {
+			included = append(included, rel)
+		}
+	}
+	ignored, err := list("--others", "--ignored", "--directory")
 	if err != nil {
 		return err
 	}
@@ -470,7 +506,7 @@ func previewCommit(ctx context.Context, facts FolderFacts, gitignore string, pla
 		}
 		group.Files++
 		plan.IncludedFiles++
-		if info, err := os.Lstat(filepath.Join(facts.Path, filepath.FromSlash(rel))); err == nil {
+		if info, err := folder.Lstat(filepath.FromSlash(rel)); err == nil {
 			plan.IncludedBytes += info.Size()
 		}
 	}

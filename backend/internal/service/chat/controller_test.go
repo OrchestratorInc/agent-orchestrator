@@ -124,6 +124,7 @@ type fakeConversation struct {
 	turnSeq            int
 	sendErr            error
 	inputErr           error
+	onInterrupt        func(string)
 	onSend             func(providerTurnID string)
 	onClose            func()
 	closeStarted       chan struct{}
@@ -358,7 +359,12 @@ func (f *fakeConversation) sendCallCount() int {
 	return f.sendCalls
 }
 
-func (f *fakeConversation) Interrupt(context.Context, string) error { return nil }
+func (f *fakeConversation) Interrupt(_ context.Context, id string) error {
+	if f.onInterrupt != nil {
+		f.onInterrupt(id)
+	}
+	return nil
+}
 
 func (f *fakeConversation) ResolveRequest(_ context.Context, id string, d ports.ChatDecision) error {
 	f.mu.Lock()
@@ -6285,7 +6291,7 @@ func TestInitialPromptIsAttributedToTheUser(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 
-	if _, err := h.svc.StartChatTurn(ctx, testSession, "Explain the whole design system", ""); err != nil {
+	if _, err := h.svc.StartChatTurn(ctx, testSession, "Explain the whole design system", ports.PromptSender{}); err != nil {
 		t.Fatalf("StartChatTurn: %v", err)
 	}
 
@@ -6306,7 +6312,7 @@ func TestOrchestratorBriefNamesItsSenderAndStaysTheUsersTask(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 
-	if _, err := h.svc.StartChatTurn(ctx, testSession, "Fix the flaky login test", "orchestrator-1"); err != nil {
+	if _, err := h.svc.StartChatTurn(ctx, testSession, "Fix the flaky login test", ports.PromptSender{SessionID: "orchestrator-1"}); err != nil {
 		t.Fatalf("StartChatTurn: %v", err)
 	}
 
@@ -6319,6 +6325,19 @@ func TestOrchestratorBriefNamesItsSenderAndStaysTheUsersTask(t *testing.T) {
 	}
 	if !domain.UserSentMessage(first.Origin, first.SenderSessionID, first.AuthoredByUser) {
 		t.Fatal("an orchestrator's brief must still be delivered and queued as the user's task")
+	}
+}
+
+func TestAutomationBriefNamesItsAutomation(t *testing.T) {
+	h := newHarness(t)
+	sender := ports.PromptSender{AutomationRunID: "automation-run-1", AutomationName: "Nightly triage"}
+	if _, err := h.svc.StartChatTurn(context.Background(), testSession, "Review failed CI runs", sender); err != nil {
+		t.Fatalf("StartChatTurn: %v", err)
+	}
+
+	first := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) >= 1 }).Messages[0]
+	if first.Origin != domain.MessageOriginHuman || first.SenderDisplayName != "Nightly triage" || first.ClientMessageID != "automation-run-1" {
+		t.Fatalf("brief origin/sender/id = %q/%q/%q", first.Origin, first.SenderDisplayName, first.ClientMessageID)
 	}
 }
 
