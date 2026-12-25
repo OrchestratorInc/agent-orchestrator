@@ -41,7 +41,7 @@ import { warmChatMedia } from "../lib/chat-media-warm";
 import { toWireAttachments, type OutgoingAttachment } from "../lib/attachment-uploads";
 import { isMissingWorkspaceError, knownMissingWorkspace, recordWorkspaceResult, workspaceRecoveryEpoch } from "./useSessionWorkspaceFiles";
 import { markSessionArchived, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
-import { resumeAgentError, resumeOpenElsewhere } from "./useCanResumeAgent";
+import { resumeAgentOnOpen, resumeOpenElsewhere } from "./useCanResumeAgent";
 import { useRestoreSession } from "./useRestoreSession";
 import { useLatestCallback } from "./useStable";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
@@ -2809,15 +2809,8 @@ export function useConversationCommands(
 				await invalidateSession(sessionId as string).catch(() => {});
 				return undefined;
 			}
-			const { data, error, response } = await clientForSessionHost(hostId).POST(
-				"/api/v1/sessions/{sessionId}/resume-agent",
-				{
-					params: { path: { sessionId: sessionId as string } },
-				},
-			);
-			if (error)
-				throw resumeAgentError(error, response.status);
-			return data;
+			await resumeAgentOnOpen(sessionId as string, hostId);
+			return undefined;
 		},
 		onSuccess: () => {
 			invalidate();
