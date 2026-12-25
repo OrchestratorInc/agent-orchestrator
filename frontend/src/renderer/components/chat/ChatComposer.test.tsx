@@ -4586,7 +4586,7 @@ describe("sending a dictated message", () => {
 			view.unmount(); subscription.mockRestore(); start.mockRestore(); useUiStore.setState({ developerMode: previous, dictation: previousDictation });
 		}
 	});
-	it("takes back a finished dictation in one step", async () => {
+	it("keeps a finished dictation in the composer without an undo row", async () => {
 		const listeners = new Set<(event: DictationEvent) => void>();
 		const subscription = vi.spyOn(dictationClient, "onEvent").mockImplementation((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; });
 		const start = vi.spyOn(dictationClient, "start").mockResolvedValue();
@@ -4602,8 +4602,7 @@ describe("sending a dictated message", () => {
 			emit({ type: "text", text: "Hello" });
 			emit({ type: "end", text: "Hello." });
 			expect(composerWireText(field)).toBe("Hello.");
-			await userEvent.click(screen.getByRole("button", { name: "Undo" }));
-			expect(composerWireText(field)).toBe("");
+			expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
 		} finally {
 			view.unmount(); subscription.mockRestore(); start.mockRestore(); useUiStore.setState({ developerMode: previous, dictation: previousDictation });
 		}
