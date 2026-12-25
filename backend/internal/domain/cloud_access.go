@@ -19,8 +19,6 @@ type CloudAccessRequest struct {
 	ProjectName string    `json:"projectName"`
 	Request     string    `json:"request"`
 	AskedAt     time.Time `json:"askedAt"`
-	// AskedAgain means the owner allowed this session before someone else's feedback reached it.
-	AskedAgain bool `json:"askedAgain"`
-	// OutsideFeedback is AO Cloud's mark for the newest of that feedback. An allowed session asks again when it changes.
-	OutsideFeedback string `json:"-"`
+	// OutsideFeedback is AO Cloud's mark for the newest feedback someone else gave this session, or "". An allowed session asks again when it changes.
+	OutsideFeedback string `json:"outsideFeedback"`
 }

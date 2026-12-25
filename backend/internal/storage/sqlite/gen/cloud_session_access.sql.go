@@ -32,7 +32,8 @@ INSERT INTO cloud_session_access (cloud_session_id, name, project_name, request,
 VALUES (?, ?, ?, ?, ?, ?)
 ON CONFLICT (cloud_session_id) DO UPDATE
 SET name = excluded.name, project_name = excluded.project_name, request = excluded.request,
-    outside_feedback = excluded.outside_feedback, asked_again = asked_again OR state = 'allowed', state = 'waiting'
+    outside_feedback = excluded.outside_feedback, state = 'waiting',
+    asked_at = CASE state WHEN 'allowed' THEN excluded.asked_at ELSE asked_at END
 WHERE state = 'waiting' OR (state = 'allowed' AND excluded.outside_feedback NOT IN ('', outside_feedback))
 `
 
@@ -69,7 +70,7 @@ func (q *Queries) GetCloudSessionAccessState(ctx context.Context, cloudSessionID
 }
 
 const listWaitingCloudSessionAccess = `-- name: ListWaitingCloudSessionAccess :many
-SELECT cloud_session_id, name, project_name, request, outside_feedback, asked_again, state, asked_at FROM cloud_session_access WHERE state = 'waiting' ORDER BY asked_at
+SELECT cloud_session_id, name, project_name, request, outside_feedback, state, asked_at FROM cloud_session_access WHERE state = 'waiting' ORDER BY asked_at
 `
 
 func (q *Queries) ListWaitingCloudSessionAccess(ctx context.Context) ([]CloudSessionAccess, error) {
@@ -87,7 +88,6 @@ func (q *Queries) ListWaitingCloudSessionAccess(ctx context.Context) ([]CloudSes
 			&i.ProjectName,
 			&i.Request,
 			&i.OutsideFeedback,
-			&i.AskedAgain,
 			&i.State,
 			&i.AskedAt,
 		); err != nil {

@@ -4973,7 +4973,7 @@
 	"remote.cloudAgents.fullWarning": "Handelt in Ihrem Namen: Ein getäuschter Cloud-Agent könnte Ihre Dateien und Passwörter lesen.",
 	"remote.cloudAgentsFailed": "Es konnte nicht geändert werden, was Cloud-Agenten auf diesem Computer tun dürfen.",
 	"cloudAccess.title": "{{name}} möchte diesen Computer nutzen",
-	"cloudAccess.askedAgain": "Sie haben das schon erlaubt, aber seitdem hat jemand anderes den Pull Request kommentiert. Prüfen Sie, ob Sie das noch möchten.",
+	"cloudAccess.outsideFeedback": "Jemand anderes hat ihren Pull Request kommentiert. Prüfen Sie, ob Sie diese Anfrage wirklich möchten.",
 	"cloudAccess.scope": "Wenn Sie es erlauben, kann sie hier wie Ihre eigenen Sitzungen arbeiten: Dateien lesen, den Browser nutzen und den Bildschirm, wenn das an ist. „Immer erlauben“ fragt für keine Cloud-Sitzung mehr.",
 	"cloudAccess.deny": "Nicht erlauben",
 	"cloudAccess.always": "Immer erlauben",

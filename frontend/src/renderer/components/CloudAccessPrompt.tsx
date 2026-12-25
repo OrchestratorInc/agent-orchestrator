@@ -98,7 +98,7 @@ export function CloudAccessPrompt() {
 				</div>
 			</div>
 			{current.request ? <p className="line-clamp-4 whitespace-pre-wrap break-words text-foreground">{current.request}</p> : null}
-			{current.askedAgain ? <p className="text-xs leading-snug text-warning">{t("cloudAccess.askedAgain")}</p> : null}
+			{current.outsideFeedback ? <p className="text-xs leading-snug text-warning">{t("cloudAccess.outsideFeedback")}</p> : null}
 			<p className="text-xs leading-snug text-muted-foreground">{t("cloudAccess.scope")}</p>
 			{answer.error ? <p role="alert" className="text-xs leading-snug text-error">{answer.error.message}</p> : null}
 			<div className="flex flex-wrap justify-end gap-2">

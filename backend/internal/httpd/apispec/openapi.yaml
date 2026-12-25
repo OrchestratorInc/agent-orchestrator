@@ -27758,12 +27758,12 @@ components:
       type: object
     CloudAccessRequest:
       properties:
-        askedAgain:
-          type: boolean
         askedAt:
           format: date-time
           type: string
         name:
+          type: string
+        outsideFeedback:
           type: string
         projectName:
           type: string
@@ -27777,7 +27777,7 @@ components:
       - projectName
       - request
       - askedAt
-      - askedAgain
+      - outsideFeedback
       type: object
     CloudAccessRequestsResponse:
       properties:

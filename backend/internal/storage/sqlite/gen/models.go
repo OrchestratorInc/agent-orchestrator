@@ -300,7 +300,6 @@ type CloudSessionAccess struct {
 	ProjectName     string
 	Request         string
 	OutsideFeedback string
-	AskedAgain      bool
 	State           string
 	AskedAt         time.Time
 }

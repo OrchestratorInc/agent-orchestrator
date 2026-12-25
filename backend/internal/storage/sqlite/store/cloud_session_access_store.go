@@ -32,7 +32,7 @@ func (s *Store) WaitingCloudAccess(ctx context.Context) ([]domain.CloudAccessReq
 	}
 	asks := make([]domain.CloudAccessRequest, len(rows))
 	for i, row := range rows {
-		asks[i] = domain.CloudAccessRequest{SessionID: row.CloudSessionID, Name: row.Name, ProjectName: row.ProjectName, Request: row.Request, AskedAt: row.AskedAt, AskedAgain: row.AskedAgain}
+		asks[i] = domain.CloudAccessRequest{SessionID: row.CloudSessionID, Name: row.Name, ProjectName: row.ProjectName, Request: row.Request, AskedAt: row.AskedAt, OutsideFeedback: row.OutsideFeedback}
 	}
 	return asks, nil
 }

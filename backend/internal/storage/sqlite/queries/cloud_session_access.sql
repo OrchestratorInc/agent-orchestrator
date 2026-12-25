@@ -3,7 +3,8 @@ INSERT INTO cloud_session_access (cloud_session_id, name, project_name, request,
 VALUES (?, ?, ?, ?, ?, ?)
 ON CONFLICT (cloud_session_id) DO UPDATE
 SET name = excluded.name, project_name = excluded.project_name, request = excluded.request,
-    outside_feedback = excluded.outside_feedback, asked_again = asked_again OR state = 'allowed', state = 'waiting'
+    outside_feedback = excluded.outside_feedback, state = 'waiting',
+    asked_at = CASE state WHEN 'allowed' THEN excluded.asked_at ELSE asked_at END
 WHERE state = 'waiting' OR (state = 'allowed' AND excluded.outside_feedback NOT IN ('', outside_feedback));
 
 -- name: GetCloudSessionAccessState :one

@@ -4916,7 +4916,7 @@
 	"remote.cloudAgents.fullWarning": "Sizin yerinize davranır: kandırılmış bir bulut aracısı dosyalarınızı ve parolalarınızı okuyabilir.",
 	"remote.cloudAgentsFailed": "Bulut aracılarının bu bilgisayarda yapabilecekleri değiştirilemedi.",
 	"cloudAccess.title": "{{name}} bu bilgisayarı kullanmak istiyor",
-	"cloudAccess.askedAgain": "Buna daha önce izin verdiniz, ancak o zamandan beri başka biri pull request'e yorum yaptı. Bunu hâlâ istediğinizi kontrol edin.",
+	"cloudAccess.outsideFeedback": "Başka biri pull request'ine yorum yaptı. Bu isteğin istediğiniz şey olduğunu kontrol edin.",
 	"cloudAccess.scope": "İzin verirseniz burada kendi oturumlarınız gibi çalışabilir: dosyaları okur, tarayıcıyı ve açıksa ekranı kullanır. Her zaman izin ver, tüm bulut oturumları için sormayı bırakır.",
 	"cloudAccess.deny": "İzin verme",
 	"cloudAccess.always": "Her zaman izin ver",

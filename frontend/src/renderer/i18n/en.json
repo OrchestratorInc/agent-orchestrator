@@ -5046,7 +5046,7 @@
 	"remote.cloudAgents.fullWarning": "Acts as you: a tricked Cloud agent could read your files and passwords.",
 	"remote.cloudAgentsFailed": "Could not change what Cloud agents can do on this computer.",
 	"cloudAccess.title": "{{name}} wants to use this computer",
-	"cloudAccess.askedAgain": "You allowed this before, but someone else has commented on its pull request since. Check that you still want this.",
+	"cloudAccess.outsideFeedback": "Someone else has commented on its pull request. Check that this request is what you want.",
 	"cloudAccess.scope": "If you allow it, it can work here like your own sessions: read files, use the browser, and use the screen if that's on. Always allow stops asking for every Cloud session.",
 	"cloudAccess.deny": "Don't allow",
 	"cloudAccess.always": "Always allow",

@@ -849,7 +849,7 @@ type CloudSpawnOrigin struct {
 	SessionID   string `json:"sessionId" minLength:"1" maxLength:"128"`
 	Name        string `json:"name" maxLength:"200"`
 	ProjectName string `json:"projectName" maxLength:"200"`
-	// OutsideFeedback changes when feedback from someone other than the owner reaches the Cloud session, which must then ask again.
+	// OutsideFeedback marks the newest feedback someone other than the owner gave the Cloud session or its workers.
 	OutsideFeedback string `json:"outsideFeedback,omitempty"`
 }
 

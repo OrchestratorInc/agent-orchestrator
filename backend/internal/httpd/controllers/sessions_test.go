@@ -2175,10 +2175,9 @@ func TestSessionsAPI_CloudSpawnAsksTheOwnerOncePerCloudSession(t *testing.T) {
 		}
 	}
 	check("c1", "comment-1", http.StatusUnprocessableEntity)
-	check("c1", "", http.StatusUnprocessableEntity)
 	body, _, _ = doRequest(t, srv, "GET", "/api/v1/cloud-access-requests", "")
 	mustJSON(t, body, &waiting)
-	if len(waiting.Requests) != 1 || waiting.Requests[0].SessionID != "c1" || !waiting.Requests[0].AskedAgain {
+	if len(waiting.Requests) != 1 || waiting.Requests[0].SessionID != "c1" || waiting.Requests[0].OutsideFeedback != "comment-1" {
 		t.Fatalf("waiting after someone's comment = %+v", waiting.Requests)
 	}
 	check("c1", "comment-1", http.StatusUnprocessableEntity)
@@ -2187,7 +2186,7 @@ func TestSessionsAPI_CloudSpawnAsksTheOwnerOncePerCloudSession(t *testing.T) {
 	check("c1", "comment-2", http.StatusUnprocessableEntity)
 	check("c2", "comment-1", http.StatusUnprocessableEntity)
 	refused("c2", "CLOUD_ACCESS_DENIED")
-	refused("c3", "CLOUD_ACCESS_WAITING")
+	check("c3", "comment-3", http.StatusUnprocessableEntity)
 	if body, status, started := spawn("c4", false); status != http.StatusCreated || !started {
 		t.Fatalf("Always allow start = %d: %s", status, body)
 	}

@@ -9249,10 +9249,10 @@ export interface components {
             shutdown?: boolean;
         };
         CloudAccessRequest: {
-            askedAgain: boolean;
             /** Format: date-time */
             askedAt: string;
             name: string;
+            outsideFeedback: string;
             projectName: string;
             request: string;
             sessionId: string;
