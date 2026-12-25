@@ -498,6 +498,30 @@ function cachedRemoteWorkspaces(queryClient: QueryClient, hostId: string): Works
 	return projects && sessions ? toRemoteWorkspaces(hostId, projects, sessions) : undefined;
 }
 
+function cachedRemoteReadAt(queryClient: QueryClient, hostId: string): number | undefined {
+	const projectsAt = queryClient.getQueryState(remoteProjectsQueryKey(hostId))?.dataUpdatedAt;
+	const sessionsAt = queryClient.getQueryState(remoteSessionsQueryKey(hostId))?.dataUpdatedAt;
+	return projectsAt && sessionsAt ? Math.min(projectsAt, sessionsAt) : undefined;
+}
+
+// Kept lists restored from disk can land after the first render, when initialData has already run.
+function useSeedRemoteWorkspaces(queryClient: QueryClient, hostId: string | undefined) {
+	useEffect(() => {
+		if (!hostId) return;
+		const key = remoteWorkspaceQueryKey(hostId);
+		const seed = () => {
+			if (queryClient.getQueryData(key) !== undefined) return;
+			const data = cachedRemoteWorkspaces(queryClient, hostId);
+			if (data) queryClient.setQueryData(key, data, { updatedAt: cachedRemoteReadAt(queryClient, hostId) });
+		};
+		seed();
+		return queryClient.getQueryCache().subscribe((event) => {
+			const [scope, host] = event.query.queryKey;
+			if (event.type === "updated" && scope === key[0] && host === hostId && event.query.queryKey.length > key.length) seed();
+		});
+	}, [hostId, queryClient]);
+}
+
 async function fetchRemoteWorkspaces(hostId: string): Promise<WorkspaceSummary[]> {
 	// Checked once both reads are in: a rename that starts and lands while the
 	// project list is still loading must not lose to the session list read first.
@@ -1331,6 +1355,7 @@ export function useCachedProjectListed(projectId?: string, hostId?: string): boo
  * project query. The archive modal reads it, only while it is open. */
 export function useRemoteHostWorkspacesQuery(hostId: string, options: WorkspaceSubscriptionOptions = {}) {
 	const queryClient = useQueryClient();
+	useSeedRemoteWorkspaces(queryClient, hostId);
 	return useQuery({
 		queryKey: remoteWorkspaceQueryKey(hostId),
 		queryFn: () => fetchRemoteWorkspaces(hostId),
@@ -1338,7 +1363,7 @@ export function useRemoteHostWorkspacesQuery(hostId: string, options: WorkspaceS
 		subscribed: options.subscribed,
 		retry: 1,
 		initialData: () => cachedRemoteWorkspaces(queryClient, hostId),
-		initialDataUpdatedAt: () => queryClient.getQueryState(remoteSessionsQueryKey(hostId))?.dataUpdatedAt,
+		initialDataUpdatedAt: () => cachedRemoteReadAt(queryClient, hostId),
 	});
 }
 
@@ -1520,6 +1545,7 @@ export function directSessionQueryOptions(queryClient: QueryClient, sessionId: s
  */
 export function useWorkspaceSession(sessionId: string, hostId?: string, localLookupEnabled = true) {
 	const queryClient = useQueryClient();
+	useSeedRemoteWorkspaces(queryClient, hostId);
 	const selectRemoteSession = useMemo(
 		() => (workspaces: WorkspaceSummary[]) => workspaces.flatMap((workspace) => workspace.sessions).find((session) => session.id === sessionId),
 		[sessionId],
@@ -1532,7 +1558,7 @@ export function useWorkspaceSession(sessionId: string, hostId?: string, localLoo
 		// The sidebar's lists (read, or kept from the last visit) show the session at
 		// once, also while the host is offline; the read then replaces them.
 		initialData: () => hostId ? cachedRemoteWorkspaces(queryClient, hostId) : undefined,
-		initialDataUpdatedAt: () => queryClient.getQueryState(remoteSessionsQueryKey(hostId ?? ""))?.dataUpdatedAt,
+		initialDataUpdatedAt: () => hostId ? cachedRemoteReadAt(queryClient, hostId) : undefined,
 	});
 	const selectLocalSession = useMemo(
 		() => (workspaces: WorkspaceSummary[]) =>

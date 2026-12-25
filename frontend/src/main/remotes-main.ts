@@ -189,14 +189,11 @@ export function registerRemotesIpc(
 		return result;
 	};
 	const afterEdits = <T>(operation: () => Promise<T>): Promise<T> => pending.then(operation);
-	// An account sync is an edit that waits for no host's probe; a host it removes is
-	// disconnected after that host's earlier connect, so the connect leaves no proxy.
-	const syncEdit = <T>(operation: (disconnectAfterConnects: (url: string) => Promise<void>) => Promise<T>): Promise<T> => {
+	// An account sync is an edit that waits for no host's probe; before it moves or removes
+	// a host it waits for that host's earlier connect, so the connect can't replace its result.
+	const syncEdit = <T>(operation: (afterConnects: (url: string) => Promise<void>) => Promise<T>): Promise<T> => {
 		const earlier = new Map(hostTails);
-		const result = pending.then(() => operation(async (url) => {
-			await earlier.get(url);
-			await disconnect(url);
-		}));
+		const result = pending.then(() => operation(async (url) => { await earlier.get(url); }));
 		pending = settled(result);
 		return result;
 	};
@@ -479,9 +476,14 @@ export function registerRemotesIpc(
 		if (response.status >= 300) throw new ExpectedIpcError(`Orchestrator Cloud host sync failed (${response.status}).`);
 		return (response.body ? JSON.parse(response.body) : {}) as T;
 	};
-	const importAccountHost = async (account: string, host: AccountHost) => {
+	const importAccountHost = async (account: string, host: AccountHost, afterConnects: (url: string) => Promise<void>) => {
 		if (!host.hostId || !ACCOUNT_TOKEN.test(host.token ?? "")) throw new ExpectedIpcError("Invalid account host credential.");
-		const local = (await readRemotes(file)).find((entry) => entry.hostId === host.hostId);
+		const saved = async () => (await readRemotes(file)).find((entry) => entry.hostId === host.hostId);
+		let local = await saved();
+		if (local && local.url !== host.url) {
+			await afterConnects(local.url);
+			local = await saved();
+		}
 		// Keep the original password on the machine that performed pairing; a
 		// Cloud refresh must not replace it with the narrower account token. A
 		// password this launch cannot decrypt is kept the same way.
@@ -499,18 +501,18 @@ export function registerRemotesIpc(
 		if (await accountID() !== expectedAccountId) throw new ExpectedIpcError("Account changed during host sync.");
 		const sync = ++startedSyncs;
 		const { hosts = [] } = await accountHosts<{ hosts?: AccountHost[] }>("GET", "", { timeoutMs: accountDirectoryTimeoutMs });
-		await syncEdit(async (disconnectAfterConnects) => {
+		await syncEdit(async (afterConnects) => {
 			if (sync < appliedSync) return;
 			const account = await accountID();
 			if (account !== expectedAccountId) throw new ExpectedIpcError("Account changed during host sync.");
 			appliedSync = sync;
-			for (const host of hosts) await importAccountHost(account, host);
+			for (const host of hosts) await importAccountHost(account, host, afterConnects);
 			const current = new Set(hosts.map((host) => host.hostId));
 			for (const entry of await owned()) {
 				// Only account-imported credentials are directory-managed. A machine
 				// paired here with its original password remains a local pairing.
 				if (entry.hostId && !current.has(entry.hostId) && holdsAccountToken(entry)) {
-					await removeSavedRemote(file, entry.url, disconnectAfterConnects);
+					await removeSavedRemote(file, entry.url, async (url) => { await afterConnects(url); await disconnect(url); });
 				}
 			}
 			await hostsChanged();
