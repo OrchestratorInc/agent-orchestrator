@@ -248,15 +248,19 @@ type claudeTranscriptProbe interface {
 	NativeConversationExists(context.Context, ports.SessionRef, string, map[string]string) (bool, error)
 }
 
-// claudeTranscriptLocator looks in the folder the launch gave Claude, then in
-// the daemon's own and in ~/.claude.
+// claudeTranscriptLocator looks in the folder the launch gave Claude (a walled
+// session has its own), then in the daemon's own and in ~/.claude.
 func claudeTranscriptLocator(plugin claudePlugin) func(context.Context, acpdriver.LaunchConfig) ports.ChatTranscriptLocation {
 	return func(ctx context.Context, cfg acpdriver.LaunchConfig) ports.ChatTranscriptLocation {
 		probe, ok := plugin.(claudeTranscriptProbe)
 		if !ok {
 			return ports.ChatTranscriptUnknown
 		}
-		for i, env := range []map[string]string{cfg.Env, nil, {"CLAUDE_CONFIG_DIR": ""}} {
+		launched := cfg.Env
+		if root := box.Root(cfg.WorkspacePath); root != "" {
+			launched = map[string]string{"CLAUDE_CONFIG_DIR": filepath.Join(box.State(root), "home", ".claude")}
+		}
+		for i, env := range []map[string]string{launched, nil, {"CLAUDE_CONFIG_DIR": ""}} {
 			dir, err := probe.NativeSessionConfigDir(ctx, env)
 			if err != nil {
 				return ports.ChatTranscriptUnknown
