@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -6997,8 +6998,18 @@ func (m *Manager) destroyWorkspaceProjectRows(ctx context.Context, rows []ports.
 	touched := false
 	aggregate := ports.WorkspaceReclaimAlreadyAbsent
 	var firstErr error
+	var kept []string
 	for i := len(rows) - 1; i >= 0; i-- {
 		if rows[i].Path == "" {
+			continue
+		}
+		// The parent repo ignores its child repos, so it looks clean and would be removed with a kept child inside.
+		if slices.ContainsFunc(kept, func(child string) bool {
+			return strings.HasPrefix(child, rows[i].Path+string(filepath.Separator))
+		}) {
+			if stateErr := m.upsertWorkspaceProjectRowState(ctx, rows[i], "retry_remove"); stateErr != nil && firstErr == nil {
+				firstErr = stateErr
+			}
 			continue
 		}
 		info := workspaceInfoFromRepoInfo(rows[i])
@@ -7018,6 +7029,9 @@ func (m *Manager) destroyWorkspaceProjectRows(ctx context.Context, rows []ports.
 			}
 			if firstErr == nil {
 				firstErr = err
+			}
+			if !errors.Is(err, ports.ErrWorkspaceDeferred) {
+				kept = append(kept, rows[i].Path)
 			}
 			continue
 		}

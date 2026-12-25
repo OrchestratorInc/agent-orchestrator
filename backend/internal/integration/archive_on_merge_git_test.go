@@ -150,6 +150,41 @@ func TestKillKeepsTheSessionBranchAndItsUnpushedCommits(t *testing.T) {
 	}
 }
 
+// The root repo ignores its child repos, so a root worktree looks clean while a
+// child inside it still holds work. A child that cannot be removed keeps the root.
+func TestKillKeepsAWorkspaceProjectWhoseChildRepoMoved(t *testing.T) {
+	ctx := context.Background()
+	s := newGitStack(t)
+	api := filepath.Join(s.repo, "api")
+	runGit(t, s.git, s.repo, "clone", gitOutput(t, s.git, s.repo, "remote", "get-url", "origin"), api)
+	writeFile(t, filepath.Join(s.repo, ".gitignore"), "/api/\n")
+	runGit(t, s.git, s.repo, "add", ".gitignore")
+	runGit(t, s.git, s.repo, "commit", "-m", "ignore child repos")
+	project, _, err := s.store.GetProject(ctx, "mer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.Kind = domain.ProjectKindWorkspace
+	if err := s.store.UpsertWorkspaceProject(ctx, project, []domain.WorkspaceRepoRecord{
+		{ProjectID: "mer", Name: "api", RelativePath: "api", RegisteredAt: time.Now()},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec := s.spawnWorker(t, "")
+	work := filepath.Join(rec.Metadata.WorkspacePath, "api", "work.txt")
+	writeFile(t, work, "uncommitted\n")
+	if err := os.Rename(api, api+"-renamed"); err != nil {
+		t.Fatal(err)
+	}
+
+	if freed, err := s.manager.Kill(ctx, rec.ID); err != nil || freed {
+		t.Fatalf("kill = %v, %v, want the worktree kept", freed, err)
+	}
+	if _, err := os.Stat(work); err != nil {
+		t.Fatalf("uncommitted file after archive: %v", err)
+	}
+}
+
 // Archive on merge against real git: a clean worktree is removed with its
 // ignored files, a dirty one is kept and recorded as preserved, and both
 // session branches keep their commits.
