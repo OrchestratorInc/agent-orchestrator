@@ -303,3 +303,21 @@ func TestReviewMarkersFromOtherAccountsAreNotTrusted(t *testing.T) {
 		t.Errorf("posts = %d, want 7: a retry after switching accounts knows the new account's notes", mr.posts)
 	}
 }
+
+func TestInlineCommentWithARunMarkerStaysFeedback(t *testing.T) {
+	mr := &fakeMergeRequest{}
+	_, p := testServer(t, mr)
+	inline := noteBy("maya", 901, "Fix the null check "+domain.ReviewRunMarker("run-1"))
+	inline["position"] = map[string]any{"new_path": "new.go", "new_line": 2}
+	mr.add(false, inline)
+	review, err := p.FetchReviewThreads(ctx(), reviewPost().PR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(review.Reviews) != 0 || len(review.Threads) != 1 || review.Threads[0].Line != 2 || review.Threads[0].Resolved {
+		t.Fatalf("observed %+v, want one unresolved thread on line 2 and no review", review)
+	}
+	if _, err := p.PublishReview(ctx(), reviewPost()); err != nil || mr.posts != 1 {
+		t.Fatalf("posts = %d, err %v, want the summary posted", mr.posts, err)
+	}
+}

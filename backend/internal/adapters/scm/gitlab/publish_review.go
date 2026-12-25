@@ -357,12 +357,17 @@ func findingKey(finding domain.ReviewFinding) string {
 var reviewMarkerPattern = regexp.MustCompile(`\s*` + strings.Replace(regexp.QuoteMeta(domain.ReviewRunMarker("RUN")), "RUN", `([^\s>:]+)(?::([0-9a-f]+))?`, 1) + `\s*$`)
 
 // reviewMarker reads the marker of a note AO posted as author. Anyone who can
-// comment can copy a marker, so one from another account means nothing.
+// comment can copy a marker, so one from another account means nothing. The
+// summary is never an inline comment.
 func (n *restNote) reviewMarker(author string) (runID, key string, ok bool) {
 	if author == "" || n.System || !strings.EqualFold(n.Author.Username, author) {
 		return "", "", false
 	}
-	return parseReviewMarker(n.Body)
+	runID, key, ok = parseReviewMarker(n.Body)
+	if key == "" && n.Position != nil {
+		return "", "", false
+	}
+	return runID, key, ok
 }
 
 // parseReviewMarker reads the marker that ends a note; key is empty on the
