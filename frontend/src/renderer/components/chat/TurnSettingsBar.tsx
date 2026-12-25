@@ -294,12 +294,12 @@ export function TurnSettingsBar({
 	const approvalOrder = harness === "codex" ? CODEX_APPROVAL_ORDER : harness === "agy" ? AGY_APPROVAL_ORDER : APPROVAL_ORDER;
 	const readOnly = Boolean(settings.readOnly && !settings.approvalMode);
 	const activeApprovalMode = readOnly ? undefined : shownApprovalMode(harness, settings.approvalMode ?? "default");
-	const approvalLabel = activeApprovalMode ? approvalCopy[activeApprovalMode].label : "Read only";
+	const approvalLabel = activeApprovalMode ? approvalCopy[activeApprovalMode].label : t("chat.permissions.readOnly");
 	const approvalUnavailable = (mode: ApprovalMode) =>
 		approvalModeLimits?.unavailable.includes(mode) ? `Not available for ${approvalModeLimits.model}` : undefined;
 	const approvalNote = approvalModeLimits?.requested
 		? `${approvalCopy[approvalModeLimits.requested].label} isn't available for ${approvalModeLimits.model}; using ${approvalLabel}.`
-		: readOnly ? "Read only: asks before edits and other commands, like the session that started this one."
+		: readOnly ? t("chat.permissions.readOnlyNote")
 		: undefined;
 	// Every row of the approval menu reports its pick as one: a Cloud chat keeps
 	// its approval mode unless the change says it came from this menu.

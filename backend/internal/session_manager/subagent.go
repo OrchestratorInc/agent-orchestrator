@@ -86,6 +86,7 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	if cfg.Harness == "" {
 		cfg.Harness = parent.Harness
 	}
+	NoteSpawnHarness(ctx, cfg.Harness)
 	if cfg.Harness == parent.Harness {
 		if cfg.AgentConfig.Model == "" {
 			cfg.AgentConfig.Model = settings.Model
@@ -716,6 +717,9 @@ func clampPermission(harness domain.AgentHarness, requested, preferred, ceiling 
 			return "", permissionRefusal(harness, requested, ceiling)
 		}
 		return requested, nil
+	}
+	if preferred == ports.PermissionModeAsk && harness != domain.HarnessCodex {
+		preferred = ports.PermissionModeDefault
 	}
 	if len(supported) == 0 {
 		supported = ports.PermissionModesStrictestFirst
