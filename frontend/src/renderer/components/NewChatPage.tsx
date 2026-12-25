@@ -24,6 +24,10 @@ import { refreshAfterCreate } from "../lib/created-session";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
 import { useSessionShortcut } from "../hooks/useAppShortcut";
 import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, isScratchpadWorkspace, sessionLastMessageTimestamp, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
+import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
+import { useSidebarViewStore } from "../stores/sidebar-view-store";
+import { isOwnOrchestrator, sidebarOrchestrators } from "./projectbots/ProjectBotsSidebar";
+import { BotMascot } from "./bots/BotMascot";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { STANDALONE_AGENTS_FEATURE } from "../lib/cloud-offering";
 import { standaloneAgentProjectId } from "../lib/cloud-standalone-agents";
@@ -965,16 +969,21 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 	// this machine's Cloud workspace starts them.
 	const offering = useCloudOffering(!hostId);
 	const cloudStandalone = !hostId && offering.ready && Boolean(offering.org) && offering.features.includes(STANDALONE_AGENTS_FEATURE);
-	// Local and Cloud projects together, wherever the chat starts, most recently
-	// active first; projects with no activity keep their listed order at the end.
-	// Scratchpads, the local one and Cloud standalone agents' projects, are not projects to pick,
-	// nor a Cloud project shared from another organization: a new task launches only in
-	// the person's own Cloud projects (useTaskLaunch).
-	const projects = workspaces
-		.filter((workspace) => workspace.id !== STANDALONE_WORKSPACE_ID && !isScratchpadWorkspace(workspace) && !workspace.shared)
-		.map((workspace) => ({ workspace, at: projectActivityAt(workspace) }))
-		.sort((left, right) => right.at - left.at)
-		.map(({ workspace }) => workspace);
+	const cloudUserId = useCloudMeUserId(orchestrators && !hostId);
+	const orchestratorProjectIds = useSidebarViewStore((state) => state.orchestratorProjectIds);
+	const orchestratorOrder = useSidebarViewStore((state) => state.orchestratorOrder);
+	const orchestratorSort = useSidebarViewStore((state) => state.orchestratorSort);
+	const orchestratorActivityAt = useSidebarViewStore((state) => state.orchestratorActivityAt);
+	const pinnedOrchestratorIds = useSidebarViewStore((state) => state.pinnedOrchestratorIds);
+	const projects = workspaces.filter((workspace) => workspace.id !== STANDALONE_WORKSPACE_ID && !isScratchpadWorkspace(workspace) && !workspace.shared);
+	const choices = orchestrators
+		? sidebarOrchestrators(projects, [], { orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds, cloudUserId })
+			.filter((project) => isOwnOrchestrator(project, cloudUserId))
+			.map((project) => ({ value: project.id, label: project.identity.name }))
+		: projects
+			.map((workspace) => ({ workspace, at: projectActivityAt(workspace) }))
+			.sort((left, right) => right.at - left.at)
+			.map(({ workspace }) => ({ value: workspace.id, label: workspace.name }));
 	const cloudProjectIds = new Set([
 		CLOUD_STANDALONE_WORKSPACE_ID,
 		...projects.filter((project) => project.kind === CLOUD_PROJECT_KIND).map((project) => project.id),
@@ -984,20 +993,21 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 		...(cloudStandalone || projectId === CLOUD_STANDALONE_WORKSPACE_ID
 			? [{ value: CLOUD_STANDALONE_WORKSPACE_ID, label: t("standalone.cloudWorkspaceName") }]
 			: []),
-		...projects.map((project) => ({ value: project.id, label: project.name })),
+		...choices,
 	];
 	// A project that is not (or not yet) listed, such as one still loading or deleted,
 	// reads as unselected rather than as the scratchpad.
-	const selectedProjectName = projectId === STANDALONE_WORKSPACE_ID
-		? t("standalone.sessionOption")
-		: projectId === CLOUD_STANDALONE_WORKSPACE_ID
-			? t("standalone.cloudWorkspaceName")
-			: projects.find((project) => project.id === projectId)?.name ?? t(orchestrators ? "newTask.selectOrchestrator" : "newTask.selectProject");
+	const selectedProjectName = projectOptions.find((option) => option.value === projectId)?.label
+		?? projects.find((project) => project.id === projectId)?.name
+		?? t(orchestrators ? "newTask.selectOrchestrator" : "newTask.selectProject");
 	const hostLabel = hostId ? labelForHost(hostId) ?? hostId : undefined;
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
-	const projectAvatars = useProjectAvatars(projects);
+	const projectAvatars = useProjectAvatars(orchestrators ? [] : projects);
 	const projectIcon = (id: string, size: string, className?: string) => {
 		const project = projects.find((candidate) => candidate.id === id);
+		if (orchestrators && project?.identity && choices.some((choice) => choice.value === id)) {
+			return <BotMascot color={project.identity.color} size="xs" className={size} />;
+		}
 		return <NewChatProjectIcon project={project} projectId={id} avatarUrl={project ? projectAvatars.get(projectAvatarKey(project)) : undefined} size={size} className={className} />;
 	};
 	return (
