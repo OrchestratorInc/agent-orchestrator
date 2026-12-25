@@ -108,6 +108,70 @@ func TestOpenCodeCreatedWriteFiles(t *testing.T) {
 			if len(diff.Files) != want || diff.Files[want-1].Additions != 2 {
 				t.Fatalf("duplicate update changed counts: %+v", diff.Files)
 			}
+			if !mixed {
+				created := filepath.Join(repo, "notes.md")
+				notesCall := &acpsdk.SessionUpdateToolCall{
+					SessionUpdate: "tool_call",
+					ToolCallId:    "create-notes", Title: "write", Kind: acpsdk.ToolKindEdit, Status: acpsdk.ToolCallStatusPending,
+					RawInput: map[string]any{"path": "notes.md", "content": "one\ntwo\n"},
+				}
+				if err := c.processUpdate(acpsdk.SessionNotification{SessionId: acpsdk.SessionId(opened.ProviderConversationID()), Update: acpsdk.SessionUpdate{ToolCall: notesCall}}); err != nil {
+					t.Fatal(err)
+				}
+				_ = nextEvent(t, c.events)
+				notesDone := acpsdk.SessionNotification{SessionId: acpsdk.SessionId(opened.ProviderConversationID()), Update: acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
+					SessionUpdate: "tool_call_update",
+					ToolCallId:    "create-notes", Status: &status,
+					Content: []acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock("Created file successfully: notes.md"))},
+				}}}
+				if err := c.processUpdate(notesDone); err != nil {
+					t.Fatal(err)
+				}
+				_ = nextEvent(t, c.events)
+				select {
+				case event := <-c.events:
+					emit(event)
+				default:
+				}
+				editCall := &acpsdk.SessionUpdateToolCall{
+					SessionUpdate: "tool_call",
+					ToolCallId:    "edit-notes", Title: "edit", Kind: acpsdk.ToolKindEdit, Status: acpsdk.ToolCallStatusPending,
+					RawInput: map[string]any{"path": created},
+				}
+				if err := c.processUpdate(acpsdk.SessionNotification{SessionId: acpsdk.SessionId(opened.ProviderConversationID()), Update: acpsdk.SessionUpdate{ToolCall: editCall}}); err != nil {
+					t.Fatal(err)
+				}
+				_ = nextEvent(t, c.events)
+				editDone := acpsdk.SessionNotification{SessionId: acpsdk.SessionId(opened.ProviderConversationID()), Update: acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
+					SessionUpdate: "tool_call_update",
+					ToolCallId:    "edit-notes", Status: &status,
+					Content: []acpsdk.ToolCallContent{acpsdk.ToolDiffContent(created, "one\nthree\n", "one\ntwo\n")},
+				}}}
+				if err := c.processUpdate(editDone); err != nil {
+					t.Fatal(err)
+				}
+				_ = nextEvent(t, c.events)
+				select {
+				case event := <-c.events:
+					emit(event)
+				default:
+				}
+				if len(diff.Files) != 2 {
+					t.Fatalf("create then edit card = %+v, want the created file once plus the fixture file", diff.Files)
+				}
+				notes := 0
+				for _, file := range diff.Files {
+					if file.Path == created {
+						notes++
+						if file.Additions != 3 || file.Deletions != 1 {
+							t.Fatalf("created file entry = %+v, want +3 -1", file)
+						}
+					}
+				}
+				if notes != 1 {
+					t.Fatalf("created file rows = %d, want 1: %+v", notes, diff.Files)
+				}
+			}
 		})
 	}
 }

@@ -2473,6 +2473,9 @@ func (c *conversation) toolDiffContent(tool *toolState) []acpsdk.ToolCallContent
 				continue
 			}
 		}
+		if !filepath.IsAbs(path) && c.workDir != "" {
+			path = filepath.Join(c.workDir, path)
+		}
 		return []acpsdk.ToolCallContent{acpsdk.ToolDiffContent(path, text)}
 	}
 	return tool.content
