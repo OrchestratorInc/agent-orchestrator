@@ -8424,6 +8424,111 @@ paths:
       summary: Replace a project's per-project config
       tags:
       - projects
+  /api/v1/projects/{id}/follow-ups:
+    get:
+      operationId: listProjectFollowUps
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListFollowUpsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List a project's open orchestrator follow-ups and those that fired
+        into its chat in the last 30 days (V2)
+      tags:
+      - projects
+  /api/v1/projects/{id}/follow-ups/{followUpId}/cancel:
+    post:
+      operationId: cancelProjectFollowUp
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Follow-up identifier.
+        in: path
+        name: followUpId
+        required: true
+        schema:
+          description: Follow-up identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FollowUpResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Cancel one of a project's open orchestrator follow-ups for the user
+        (V2)
+      tags:
+      - projects
   /api/v1/projects/{id}/identity:
     patch:
       operationId: setOrchestratorIdentity
@@ -23831,6 +23936,72 @@ paths:
       summary: ""
       tags:
       - conversations
+  /api/v1/storage:
+    get:
+      operationId: getStorage
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StorageResponse'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List what simulators, emulators and session packages take on this computer's
+        disk
+      tags:
+      - storage
+  /api/v1/storage/delete:
+    post:
+      operationId: deleteStorageItem
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StorageDeleteRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Delete one simulator, emulator, or session's installed packages and
+        app builds
+      tags:
+      - storage
   /api/v1/system/github-auth:
     get:
       operationId: getGitHubAuthRequirement
@@ -33287,6 +33458,10 @@ components:
         createdAt:
           format: date-time
           type: string
+        createdTurnId:
+          description: The orchestrator chat turn whose reply set it up. Empty when
+            it was set outside a turn or before the daemon recorded it.
+          type: string
         dueAt:
           format: date-time
           type:
@@ -33310,6 +33485,10 @@ components:
           - unless_event_by
           type: string
         firedReportId:
+          type: string
+        firedTurnId:
+          description: The orchestrator chat turn its last firing was delivered into,
+            so that reply can say what woke it.
           type: string
         id:
           type: string
@@ -40926,6 +41105,106 @@ components:
       required:
       - outcome
       - duplicate
+      type: object
+    StorageDeleteRequest:
+      properties:
+        id:
+          type: string
+        kind:
+          enum:
+          - simulator
+          - emulator
+          - session
+          type: string
+      required:
+      - kind
+      - id
+      type: object
+    StorageItem:
+      properties:
+        bytes:
+          description: What deleting it frees. Absent until measured.
+          type:
+          - "null"
+          - integer
+        deletesAt:
+          description: When Orchestrator deletes a device it made for a session that
+            ended.
+          format: date-time
+          type:
+          - "null"
+          - string
+        detail:
+          description: A device's OS version, or the id of a session's project.
+          type: string
+        ended:
+          description: The files of a session that ended.
+          type: boolean
+        id:
+          type: string
+        kind:
+          description: session is the installed packages and app builds in a session's
+            folder.
+          enum:
+          - simulator
+          - emulator
+          - session
+          type: string
+        name:
+          type: string
+        sessionId:
+          description: The session that holds the device, else the one it was made
+            for.
+          type: string
+        sessionTitle:
+          type: string
+        state:
+          description: Only a free item can be deleted.
+          enum:
+          - free
+          - in_use
+          - running
+          type: string
+        usedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+      required:
+      - kind
+      - id
+      - name
+      - state
+      type: object
+    StorageResponse:
+      properties:
+        errors:
+          additionalProperties:
+            type: string
+          description: Why the items of a kind could not be read, by kind.
+          type:
+          - object
+          - "null"
+        freeBytes:
+          description: 0 when it cannot be read.
+          format: int64
+          type: integer
+        items:
+          items:
+            $ref: '#/components/schemas/StorageItem'
+          type: array
+        measuring:
+          description: 'Session folders are still being measured: read again shortly.'
+          type: boolean
+        totalBytes:
+          format: int64
+          type: integer
+      required:
+      - freeBytes
+      - totalBytes
+      - measuring
+      - items
+      - errors
       type: object
     SubagentResultResponse:
       properties:

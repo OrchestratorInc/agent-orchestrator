@@ -77,6 +77,11 @@ export const CODER_REQUEST_HEADERS_FEATURE = "coder-request-headers";
  */
 export const ORCHESTRATOR_OBJECTIVES_FEATURE = "orchestrator.objectives";
 /**
+ * Offering feature of a control plane that lists and removes the reminders and watches a project's orchestrator set
+ * up (listProjectFollowUps, cancelProjectFollowUp). Without it a client shows none of them.
+ */
+export const ORCHESTRATOR_FOLLOW_UPS_FEATURE = "orchestrator.follow-ups";
+/**
  * Offering feature the control plane sends while @mentions and comment threads
  * are on for its deployment: the @ menu's people and teams, comments
  * on messages and passages, "Also send to agent", the Threads view, and the
