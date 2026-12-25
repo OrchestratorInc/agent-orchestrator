@@ -83,18 +83,19 @@ type Service struct {
 	telemetry              chatTelemetry
 	// onModelChanged syncs ChatUI's model override (including clearing it) to
 	// session metadata before the next prompt routes or a later TUI rebuild.
-	onModelChanged   func(domain.SessionID, string)
-	onEffortChanged  func(domain.SessionID, string)
-	stopProviderHost func(context.Context, domain.SessionID) error
-	reports          *reportsvc.Coordinator
-	userMessage      OrchestratorUserMessage
-	renders          RenderFiles
-	media            MediaFiles
-	dataDir          string
-	skillSharing     func(context.Context) bool
-	reconcileOutput  func(context.Context, domain.SessionID) error
-	renderCheck      RenderCheck
-	renderMeasure    RenderMeasure
+	onModelChanged    func(domain.SessionID, string)
+	onEffortChanged   func(domain.SessionID, string)
+	stopProviderHost  func(context.Context, domain.SessionID) error
+	reports           *reportsvc.Coordinator
+	userMessage       OrchestratorUserMessage
+	orchestratorReply OrchestratorReply
+	renders           RenderFiles
+	media             MediaFiles
+	dataDir           string
+	skillSharing      func(context.Context) bool
+	reconcileOutput   func(context.Context, domain.SessionID) error
+	renderCheck       RenderCheck
+	renderMeasure     RenderMeasure
 	// renderMeasures tracks background measures, so tests can wait for them.
 	renderMeasures        sync.WaitGroup
 	sides                 *sideManager
@@ -283,6 +284,14 @@ type OrchestratorUserMessage func(ctx context.Context, orchestrator domain.Sessi
 // SetOrchestratorUserMessage installs the hook for messages the user sends an orchestrator.
 func (s *Service) SetOrchestratorUserMessage(hear OrchestratorUserMessage) {
 	s.userMessage = hear
+}
+
+// OrchestratorReply hears the final reply of a turn a V2 orchestrator completed; byUser marks a turn the user's own message led.
+type OrchestratorReply func(ctx context.Context, orchestrator domain.SessionRecord, turnID, reply string, byUser bool)
+
+// SetOrchestratorReply installs the hook for a V2 orchestrator's finished replies.
+func (s *Service) SetOrchestratorReply(hear OrchestratorReply) {
+	s.orchestratorReply = hear
 }
 
 // heardUser runs the user-message hook for a message the user wrote to an orchestrator; accepted is a no-op otherwise.
@@ -1691,6 +1700,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 				return nil, err
 			}
 		}
+	}
+	if pauseDrainOnStart(ctx) {
+		controller.beginSwitchContinuePause()
 	}
 	commit, err := notifyControllerReady(
 		cfg, controller, providerBoundary, commitProviderHistory,
@@ -3346,26 +3358,31 @@ func (s *Service) StartChat(ctx context.Context, cfg StartConfig) (StartResult, 
 // StartResult is the durable outcome of a launch.
 type StartResult = ports.ChatControllerStarted
 
-// StartChatTurn delivers the initial prompt as a normal turn.
+// StartChatTurn delivers the initial prompt as a normal turn. sender is the
+// session that wrote it (the orchestrator that spawned this one), or empty.
 //
 // It goes through the controller rather than the mode-gated Send, because the
 // session row is still being written when spawn calls this: reading the persisted
 // mode here would race the write that sets it.
-func (s *Service) StartChatTurn(ctx context.Context, id domain.SessionID, text string) (string, error) {
+func (s *Service) StartChatTurn(ctx context.Context, id domain.SessionID, text string, sender domain.SessionID) (string, error) {
 	controller, err := s.Controller(id)
 	if err != nil {
 		return "", err
 	}
-	turn, err := controller.Send(ctx, ports.ChatUserMessage{
+	turn, err := controller.Send(ctx, s.resolveSteerSender(ctx, ports.ChatUserMessage{
 		Text:               text,
+		SenderSessionID:    string(sender),
 		SpawnOpeningPrompt: true,
+		// A brief an orchestrator wrote is still the user's task: it is delivered and
+		// queued as theirs, and the sender only names who wrote it.
+		AuthoredByUser: sender != "",
 		// The initial prompt is the user's task brief. Origin records who AUTHORED
 		// a message, not who delivered it — the daemon carrying it to the provider
 		// no more makes it the daemon's message than the network makes it the
 		// network's. Attributing it to the daemon rendered the user's own request
 		// as a system notice.
 		Origin: domain.MessageOriginHuman,
-	})
+	}))
 	if err != nil {
 		return "", err
 	}
@@ -3453,6 +3470,17 @@ func (s *Service) SetConfigOption(
 	}
 	defer release()
 	defer controller.settingsGate.unlock()
+	return s.setConfigOptionLocked(ctx, record, controller, configID, value)
+}
+
+func (s *Service) setConfigOptionLocked(
+	ctx context.Context,
+	record domain.SessionRecord,
+	controller *Controller,
+	configID string,
+	value ports.ChatConfigOptionValue,
+) ([]ports.ChatConfigOption, error) {
+	id := record.ID
 	configurer, ok := controller.conv.(ports.ChatConfigOptionController)
 	if !ok {
 		return nil, ErrConfigOptionsUnsupported

@@ -1,4 +1,5 @@
 import type { WebContents } from "electron";
+import { parseSharedArtifactLink } from "../../../../packages/shared/artifacts/shared-artifact-link";
 import { isProjectDeepLink, isSessionDeepLink } from "../../shared/deep-links";
 import { classifySessionDeepLink } from "../session-deep-link";
 import {
@@ -112,6 +113,7 @@ export function hardenWebContents(
   entry: BrowserEntry,
   isCurrent: () => boolean,
   openSessionLink: (url: string) => void,
+  openArtifactLink: (url: string) => void,
   popupWebPreferences: Electron.WebPreferences,
   createPopup: (
     windowOptions: BrowserPopupOptions,
@@ -137,13 +139,17 @@ export function hardenWebContents(
       createWindow: (windowOptions) => createPopup(windowOptions, details),
     };
   });
-  const blockUnsafeNavigation = (event: Electron.Event, url: string) => {
+  const blockUnsafeNavigation = (event: Electron.Event, url: string, redirected: boolean) => {
     if (!isAllowedBrowserURL(url, options.rendererOrigin)) {
       event.preventDefault();
       if (!isCurrent()) return;
       const sessionLink = resolveBrowserSessionDeepLink(url);
       if (sessionLink) {
         openSessionLink(sessionLink);
+        return;
+      }
+      if (!redirected && parseSharedArtifactLink(url, options.artifactViewerOrigins)) {
+        openArtifactLink(url);
         return;
       }
       entry.state = { ...entry.state, error: "Unsupported browser URL" };
@@ -154,8 +160,8 @@ export function hardenWebContents(
       cancelAnnotation(options, entry, "navigation");
     }
   };
-  contents.on("will-navigate", blockUnsafeNavigation);
-  contents.on("will-redirect", blockUnsafeNavigation);
+  contents.on("will-navigate", (event, url) => blockUnsafeNavigation(event, url, false));
+  contents.on("will-redirect", (event, url) => blockUnsafeNavigation(event, url, true));
 }
 
 export function wireNavEvents(

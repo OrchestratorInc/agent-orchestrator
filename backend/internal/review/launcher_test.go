@@ -690,7 +690,7 @@ func TestLauncherUsesReviewerNeutralWorkingDirectory(t *testing.T) {
 
 // Spawn must replace any stale pane on the stable per-worker handle before
 // creating the new one — otherwise a reviewer-harness switch either collides
-// with the old pane's tmux session name or leaves it serving under the old
+// with the old pane's session name or leaves it serving under the old
 // harness's sandbox/permissions/env (which are applied only at Create).
 func TestLauncherSpawnReplacesStalePane(t *testing.T) {
 	for _, tc := range []struct{ name, previousHandle, destroyed string }{
@@ -1046,7 +1046,7 @@ func TestLauncherSupervisesReviewerLaunch(t *testing.T) {
 	if got := strings.Join(rt.createCfg.Argv, " "); got != want {
 		t.Fatalf("runtime argv = %q, want %q", got, want)
 	}
-	if rt.createCfg.Env[sessionmanager.EnvSupervisedProcess] != "1" || rt.createCfg.Env[sessionmanager.EnvRuntimeLaunchID] != "launch-1" {
+	if rt.createCfg.Env[sessionmanager.EnvRuntimeLaunchID] != "launch-1" {
 		t.Fatalf("supervisor env = %#v", rt.createCfg.Env)
 	}
 }

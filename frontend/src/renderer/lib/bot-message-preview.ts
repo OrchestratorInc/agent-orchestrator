@@ -10,7 +10,7 @@
  * line the way a messaging app previews a chat: no routing marker, no
  * Markdown, HTML or link targets, only its first sentence.
  */
-import { daemonTurnIds, isOrchestratorMessage, replacedBotNotices, shownWakeItems } from "../components/chat/background-turns";
+import { daemonTurnIds, isDigestReply, isOrchestratorMessage, replacedBotNotices, shownWakeItems } from "../components/chat/background-turns";
 import { stagedAttachmentParts } from "../components/chat/messageAttachments";
 import { orchestratorMessageText, type ConversationItem, type ConversationSnapshot } from "../types/conversation";
 import { findBlocks } from "./chat-find";
@@ -40,8 +40,8 @@ export type BotMessagePreview = {
  * A local chat's messages as its chat draws them: a tell, digest or mentioned
  * bot's answer reads as a reply, and with `hideWakes`
  * (an orchestrator in Orchestrator V2) a turn AO
- * opened keeps only those, as `shownWakeItems` does, so a reply the chat hides
- * is neither the preview nor unread.
+ * opened keeps only those, and no turn keeps a reply marked for the digest, as
+ * `shownWakeItems` does, so a reply the chat hides is neither the preview nor unread.
  */
 export function shownChatMessages(snapshot: Pick<ConversationSnapshot, "items" | "turns">, hideWakes: boolean): PreviewableMessage[] {
 	const daemonTurns = hideWakes ? daemonTurnIds(snapshot.items) : new Set<string>();
@@ -58,7 +58,7 @@ export function shownChatMessages(snapshot: Pick<ConversationSnapshot, "items" |
 	for (const recorded of snapshot.items) {
 		if (replaced.has(recorded.id)) continue;
 		const item = recorded.turnId && wakes.has(recorded.turnId) ? shownInWakes.get(recorded.id) : recorded;
-		if (!item) continue;
+		if (!item || (hideWakes && isDigestReply(item))) continue;
 		if (item.kind === "message") messages.push(item);
 		else if (isOrchestratorMessage(item)) {
 			const tell = item.detail?.orchestratorMessage;
