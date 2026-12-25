@@ -1537,22 +1537,28 @@ WHERE delivery_state = 'failed'
    OR (
        delivery_state IN ('pending', 'claimed')
        AND (
-           delivery_attempts >= ?1
-           OR available_at <= ?2
-           OR (delivery_attempts > 0 AND created_at <= ?3)
+           available_at <= ?1
+           OR (
+               -- A pending ride-along report waits on purpose; its attempts are from before the hold.
+               (delivery_state = 'claimed' OR filter_decision IS NOT 'ride_along')
+               AND (
+                   delivery_attempts >= ?2
+                   OR (delivery_attempts > 0 AND created_at <= ?3)
+               )
+           )
        )
    )
 ORDER BY created_at, id
 `
 
 type ListStuckReportCandidatesParams struct {
-	AttemptThreshold int64
 	OverdueCutoff    time.Time
+	AttemptThreshold int64
 	AgeCutoff        time.Time
 }
 
 func (q *Queries) ListStuckReportCandidates(ctx context.Context, arg ListStuckReportCandidatesParams) ([]Report, error) {
-	rows, err := q.db.QueryContext(ctx, listStuckReportCandidates, arg.AttemptThreshold, arg.OverdueCutoff, arg.AgeCutoff)
+	rows, err := q.db.QueryContext(ctx, listStuckReportCandidates, arg.OverdueCutoff, arg.AttemptThreshold, arg.AgeCutoff)
 	if err != nil {
 		return nil, err
 	}

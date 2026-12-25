@@ -586,13 +586,25 @@ func TestListStuckReportCandidatesAndSummary(t *testing.T) {
 	}
 	held := domain.ReportRecord{
 		ID: "rpt_held", SessionID: sess.ID, ProjectID: "ao", State: domain.ReportDone, Note: "paused",
-		CreatedAt: now.Add(-3 * time.Hour), DeliveryState: domain.ReportPending, AvailableAt: domain.ReportHeldUntil, SettlementDeadline: now.Add(-2 * time.Hour), RepeatCount: 1,
+		CreatedAt: now.Add(-3 * time.Hour), DeliveryState: domain.ReportPending, AvailableAt: now.Add(-3 * time.Hour), SettlementDeadline: now.Add(-2 * time.Hour), RepeatCount: 1,
 	}
 	failed := domain.ReportRecord{
 		ID: "rpt_failed", SessionID: sess.ID, ProjectID: "ao", State: domain.ReportBlocked, Note: "blocked",
 		CreatedAt: now.Add(-30 * time.Minute), DeliveryState: domain.ReportPending, AvailableAt: now.Add(-30 * time.Minute), RepeatCount: 1,
 	}
-	for _, rec := range []domain.ReportRecord{overdue, fresh, held, failed} {
+	if _, err := s.CreateReport(ctx, held); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.ClaimReport(ctx, "rpt_held", "tok-held", now.Add(-170*time.Minute)); err != nil || !ok {
+		t.Fatalf("claim held report: ok=%v err=%v", ok, err)
+	}
+	if _, err := s.DeferReportBatch(ctx, "ao", "tok-held", now.Add(-160*time.Minute), "orchestrator is busy"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.HoldPendingProjectReports(ctx, "ao"); err != nil || n != 1 {
+		t.Fatalf("hold reports: n=%d err=%v", n, err)
+	}
+	for _, rec := range []domain.ReportRecord{overdue, fresh, failed} {
 		if _, err := s.CreateReport(ctx, rec); err != nil {
 			t.Fatal(err)
 		}
@@ -619,5 +631,16 @@ func TestListStuckReportCandidatesAndSummary(t *testing.T) {
 	}
 	if summary.Total != 4 || summary.Pending != 3 || summary.Failed != 1 || summary.Acknowledged != 0 {
 		t.Fatalf("summary = %+v", summary)
+	}
+
+	if claimed, err := s.ClaimPendingReportBatch(ctx, domain.ReportLane{ProjectID: "ao"}, "tok-ride", now); err != nil || len(claimed) != 3 {
+		t.Fatalf("claim the queue = %+v, %v", claimed, err)
+	}
+	got, err = s.ListStuckReportCandidates(ctx, 10, cutoff, cutoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].ID != "rpt_held" {
+		t.Fatalf("stuck candidates = %+v, want the claimed rpt_held too", got)
 	}
 }

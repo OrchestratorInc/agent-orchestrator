@@ -269,9 +269,15 @@ WHERE delivery_state = 'failed'
    OR (
        delivery_state IN ('pending', 'claimed')
        AND (
-           delivery_attempts >= sqlc.arg(attempt_threshold)
-           OR available_at <= sqlc.arg(overdue_cutoff)
-           OR (delivery_attempts > 0 AND created_at <= sqlc.arg(age_cutoff))
+           available_at <= sqlc.arg(overdue_cutoff)
+           OR (
+               -- A pending ride-along report waits on purpose; its attempts are from before the hold.
+               (delivery_state = 'claimed' OR filter_decision IS NOT 'ride_along')
+               AND (
+                   delivery_attempts >= sqlc.arg(attempt_threshold)
+                   OR (delivery_attempts > 0 AND created_at <= sqlc.arg(age_cutoff))
+               )
+           )
        )
    )
 ORDER BY created_at, id;
