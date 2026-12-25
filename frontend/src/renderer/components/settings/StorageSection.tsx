@@ -72,7 +72,7 @@ export function StorageSection() {
 		return isPending ? (
 			<div className="settings-grouped-rows flex w-full flex-col" aria-busy="true">
 				{[0, 1, 2].map((row) => (
-					<div key={row} className="settings-row-bar"><Skeleton className="h-3 w-48 rounded-sm" /></div>
+					<div key={row} className="settings-row-bar"><Skeleton className="h-3 w-48" /></div>
 				))}
 			</div>
 		) : (
@@ -165,7 +165,7 @@ export function StorageSection() {
 						})}
 						{shown.length < rows.length ? (
 							<Pressable
-								className="settings-content-row pl-[calc(var(--settings-row-inset)+var(--spacing)*7)] text-control text-settings-muted hover:text-settings-label focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+								className="settings-content-row pl-11 text-control text-settings-muted hover:text-settings-label focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
 								onClick={() => setShowAll(true)}
 							>
 								{t("settings.storage.showMore", { count: rows.length - shown.length })}
@@ -175,7 +175,7 @@ export function StorageSection() {
 				);
 			})}
 			{selected.length > 0 ? (
-				<div className="sticky bottom-3 z-10 flex items-center justify-end gap-2 rounded-welcome-panel border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)] px-(--settings-row-inset) py-2.5 shadow-[var(--shadow-import-modal)]">
+				<div className="sticky bottom-3 z-10 flex items-center justify-end gap-2 rounded-welcome-panel border border-(--color-border-overlay) bg-(--color-bg-import-modal) px-(--settings-row-inset) py-2.5 shadow-(--shadow-import-modal)">
 					<span role="status" className="min-w-0 flex-1 text-control text-settings-label tabular-nums">
 						{t("settings.storage.selected", { count: selected.length })}
 						{total(selected) > 0 ? ` · ${unmeasured(selected) ? t("settings.storage.atLeast", { size: formatSize(total(selected), locale) }) : formatSize(total(selected), locale)}` : ""}
