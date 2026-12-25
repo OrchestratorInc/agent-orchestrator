@@ -7653,7 +7653,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List what simulators, emulators and session packages take on this computer's disk */
+        /** List what simulators, emulators, session packages and saved app builds take on this computer's disk */
         get: operations["getStorage"];
         put?: never;
         post?: never;
@@ -7672,7 +7672,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete one simulator, emulator, or session's installed packages and app builds */
+        /** Delete one simulator, emulator, saved app build, or session's installed packages and app builds */
         post: operations["deleteStorageItem"];
         delete?: never;
         options?: never;
@@ -14503,7 +14503,7 @@ export interface components {
         StorageDeleteRequest: {
             id: string;
             /** @enum {string} */
-            kind: "simulator" | "emulator" | "session";
+            kind: "simulator" | "emulator" | "session" | "build";
         };
         StorageItem: {
             /** @description What deleting it frees. Absent until measured. */
@@ -14513,16 +14513,16 @@ export interface components {
              * @description When Orchestrator deletes a device it made for a session that ended.
              */
             deletesAt?: null | string;
-            /** @description A device's OS version, or the id of a session's project. */
+            /** @description A device's OS version, or the id of a session's or build's project. */
             detail?: string;
             /** @description The files of a session that ended. */
             ended?: boolean;
             id: string;
             /**
-             * @description session is the installed packages and app builds in a session's folder.
+             * @description session is the installed packages and app builds in a session's folder. build is a debug app saved for a project's sessions, named by its platform.
              * @enum {string}
              */
-            kind: "simulator" | "emulator" | "session";
+            kind: "simulator" | "emulator" | "session" | "build";
             name: string;
             /** @description The session that holds the device, else the one it was made for. */
             sessionId?: string;

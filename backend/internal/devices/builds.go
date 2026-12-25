@@ -432,6 +432,44 @@ func (s *Service) savedBuildsLocked() []savedBuild {
 	return builds
 }
 
+// buildItems are the saved builds as the Storage page lists them.
+func (s *Service) buildItems() []StorageItem {
+	s.buildsMu.Lock()
+	defer s.buildsMu.Unlock()
+	builds := s.savedBuildsLocked()
+	items := make([]StorageItem, 0, len(builds))
+	for _, b := range builds {
+		item := StorageItem{Kind: StorageBuild, ID: filepath.Base(b.dir), Name: "iOS", Detail: string(b.Project), Bytes: b.Bytes, UsedAt: b.UsedAt, State: StorageFree}
+		if b.Platform == ports.DevicePlatformAndroid {
+			item.Name = "Android"
+		}
+		if s.buildsInUse[b.dir] > 0 {
+			item.State = StorageInUse
+		}
+		items = append(items, item)
+	}
+	return items
+}
+
+// deleteBuild deletes the saved build in the folder named id. One that is
+// already gone counts as deleted.
+func (s *Service) deleteBuild(id string) error {
+	s.buildsMu.Lock()
+	defer s.buildsMu.Unlock()
+	for _, b := range s.savedBuildsLocked() {
+		if filepath.Base(b.dir) != id {
+			continue
+		}
+		if s.buildsInUse[b.dir] > 0 {
+			return apierr.Conflict(codeStorageInUse, "A session is installing this app. Try again in a moment.", nil)
+		}
+		if err := os.RemoveAll(b.dir); err != nil {
+			return apierr.Unavailable(codeStorageFailed, "This app could not be deleted: "+err.Error())
+		}
+	}
+	return nil
+}
+
 // trimBuildsLocked deletes saved builds that a newer one replaced, that nobody
 // used for unusedBuildsAfter or whose project is gone (projects nil is
 // unknown), then the least recently used until the rest fit limit. The build
