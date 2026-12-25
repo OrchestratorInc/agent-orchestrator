@@ -66,6 +66,19 @@ it("ticking a group reveals its hidden rows", async () => {
 	expect(box("Select all: Session packages and builds")).toBePartiallyChecked();
 });
 
+it("keeps a ticked or failed row in sight when a new measurement moves it down", async () => {
+	const { daemon, client } = serve([1, 2, 3, 4, 5, 6, 7].map((n) => session(n, { bytes: undefined })), { refuse: { "s-5": "Session 5 is working." } });
+	await userEvent.click(await screen.findByRole("checkbox", { name: /Session 5/ }));
+	daemon.items = [session(6), session(7), ...[1, 2, 3, 4, 5].map((n) => session(n, { bytes: undefined }))];
+	await client.invalidateQueries();
+	expect(await screen.findByRole("checkbox", { name: /Session 7/ })).not.toBeChecked();
+	expect(box(/Session 5/)).toBeChecked();
+	expect(screen.getByRole("button", { name: "Show 1 more" })).toBeInTheDocument();
+	await (await deleteTicked()).confirm();
+	expect(await screen.findByText("Not deleted: Session 5 is working.")).toBeInTheDocument();
+	expect(box(/Session 5/)).not.toBeChecked();
+});
+
 it("asks once and names devices and sessions", async () => {
 	const { daemon } = serve([simulator("A"), simulator("B"), session(1), session(2, { bytes: undefined })]);
 	for (const name of [/^A/, /^B/, /Session 1/, /Session 2/]) await userEvent.click(await screen.findByRole("checkbox", { name }));

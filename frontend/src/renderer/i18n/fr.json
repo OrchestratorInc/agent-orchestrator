@@ -2671,7 +2671,7 @@
 	"settings.storage.inUse": "En cours d’utilisation",
 	"settings.storage.inUseBy": "Utilisé par {{session}}",
 	"settings.storage.madeFor": "Créé pour {{session}}",
-	"settings.storage.madeForDeletes": "Créé pour {{session}}, supprimé le {{date}}",
+	"settings.storage.madeForDeletes": "Créé pour {{session}}, sera supprimé le {{date}}",
 	"settings.storage.deleting": "Suppression…",
 	"settings.storage.notDeleted": "Non supprimé : {{reason}}",
 	"settings.storage.unreadable": "Lecture impossible : {{reason}}",

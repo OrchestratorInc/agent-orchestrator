@@ -119,7 +119,8 @@ export function StorageSection() {
 			{groups.map(({ kind, title, rows, unreadable }) => {
 				const choices = rows.filter(deletable);
 				const chosen = choices.filter((row) => ticked.has(storageKey(row))).length;
-				const shown = kind === "session" && !showAll ? rows.slice(0, SESSIONS_SHOWN) : rows;
+				const inPlay = (key: string) => ticked.has(key) || deleting.has(key) || failed.has(key);
+				const shown = kind === "session" && !showAll ? rows.filter((row, index) => index < SESSIONS_SHOWN || inPlay(storageKey(row))) : rows;
 				return (
 					<SettingsSection
 						key={kind}
