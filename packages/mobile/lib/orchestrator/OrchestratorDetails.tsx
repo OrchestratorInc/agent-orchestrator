@@ -2,7 +2,7 @@
 // look, its name, its objective, its routines, the workers it started and the
 // repos they work in. Each change saves to the machine at once.
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { botLookToken, parseBotLook, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
 import type { DashboardSession, ProjectInfo } from "../api";
@@ -17,8 +17,8 @@ import { Button } from "../ui";
 import type { OrchestratorBackend } from "./backend";
 import { LiveOrchestratorFace } from "./LiveOrchestratorFace";
 import { LookPicker } from "./LookPicker";
-import { CHARACTER_NAMES, COLOR_NAMES, objectiveTooLong } from "./objectives";
-import type { OrchestratorPresentation } from "./identity";
+import { CHARACTER_NAMES, COLOR_NAMES, objectiveRulesTooLong, objectiveTooLong } from "./objectives";
+import type { OrchestratorIdentity, OrchestratorPresentation } from "./identity";
 import { OrchestratorRepos } from "./OrchestratorRepos";
 import { OrchestratorRoutines } from "./OrchestratorRoutines";
 
@@ -52,21 +52,25 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 	const [savedName, setSavedName] = useState(presentation.name);
 	const [objective, setObjective] = useState(presentation.objective ?? "");
 	const [savedObjective, setSavedObjective] = useState(presentation.objective ?? "");
+	const [rules, setRules] = useState(presentation.objectiveRules ?? "");
+	const [savedRules, setSavedRules] = useState(presentation.objectiveRules ?? "");
 	const [error, setError] = useState<string>();
 	const [saving, setSaving] = useState(false);
+	const [routinesRevision, setRoutinesRevision] = useState(0);
 
-	const save = async (body: Parameters<OrchestratorBackend["saveIdentity"]>[1], undo: () => void) => {
+	// The identity the machine stored, or null for a save it did not take; undefined when its answer names none.
+	const save = async (body: Parameters<OrchestratorBackend["saveIdentity"]>[1], undo: () => void): Promise<OrchestratorIdentity | undefined | null> => {
 		setError(undefined);
 		setSaving(true);
 		try {
-			await backend.saveIdentity(projectId, body);
+			const stored = await backend.saveIdentity(projectId, body);
 			onSaved();
-			return true;
+			return stored;
 		} catch (cause) {
 			haptics.error();
 			undo();
 			setError(userFacingError(cause));
-			return false;
+			return null;
 		} finally {
 			setSaving(false);
 		}
@@ -82,14 +86,43 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 			setName(savedName);
 			return;
 		}
-		if (await save({ name: trimmed }, () => setName(savedName))) setSavedName(trimmed);
+		if ((await save({ name: trimmed }, () => setName(savedName))) !== null) setSavedName(trimmed);
 	};
+	const objectiveText = objective.trim();
+	const objectiveChanged = objectiveText !== savedObjective.trim();
+	const rulesChanged = objectiveText !== "" && rules.trim() !== savedRules.trim();
+	const tooLong = objectiveTooLong(objective);
+	const rulesTooLong = rulesChanged && objectiveRulesTooLong(rules);
+	const objectiveDirty = objectiveChanged || rulesChanged;
 	const saveObjective = async () => {
-		if (await save({ objective: objective.trim() }, () => {})) setSavedObjective(objective.trim());
+		if (objectiveText === "" && savedObjective !== "") {
+			clearObjective();
+			return;
+		}
+		const body: Parameters<OrchestratorBackend["saveIdentity"]>[1] = {};
+		if (objectiveChanged) body.objective = objectiveText;
+		if (rulesChanged) body.objectiveRules = rules.trim();
+		const stored = await save(body, () => {});
+		if (stored === null) return;
+		const newObjective = body.objective !== undefined && body.objective !== savedObjective;
+		const nextRules = stored ? stored.objectiveRules ?? "" : body.objectiveRules ?? (newObjective ? "" : savedRules);
+		setSavedObjective(stored ? stored.objective ?? "" : objectiveText);
+		setObjective(stored ? stored.objective ?? "" : objectiveText);
+		setRules(nextRules);
+		setSavedRules(nextRules);
+		setRoutinesRevision((n) => n + 1);
+	};
+	const clearObjective = () => {
+		Alert.alert("Clear the objective?", "The orchestrator stops working toward it. Its rules and the routines that came with it are removed.", [
+			{ text: "Cancel", style: "cancel" },
+			{ text: "Clear objective", style: "destructive", onPress: () => void save({ objective: "" }, () => {}).then((saved) => {
+				if (saved === null) return;
+				for (const set of [setObjective, setSavedObjective, setRules, setSavedRules]) set("");
+				setRoutinesRevision((n) => n + 1);
+			}) },
+		]);
 	};
 	const token = botLookToken(look.color, look.character);
-	const objectiveChanged = objective.trim() !== savedObjective.trim();
-	const tooLong = objectiveTooLong(objective);
 
 	return (
 		<KeyboardAwareScrollView bottomOffset={space.lg} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.page}>
@@ -130,16 +163,34 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 				value={objective}
 				onChangeText={setObjective}
 				multiline
-				editable={!readOnly}
+				editable={!saving && !readOnly}
 				placeholder="What should it work toward?"
 				placeholderTextColor={t.textFaint}
 				{...textSelectionColors(t)}
 				style={styles.objective}
 			/>
 			{tooLong ? <Text accessibilityRole="alert" style={styles.error}>This objective is too long. Shorten it to save.</Text> : null}
-			{objectiveChanged ? <Button title="Save objective" variant="secondary" loading={saving} disabled={tooLong} onPress={() => void saveObjective()} /> : null}
+			{objectiveText && backend.objectiveRules ? <>
+				<Text style={styles.section}>How it works toward it</Text>
+				<TextInput
+					testID="details-objective-rules"
+					accessibilityLabel="How it works toward it"
+					value={rules}
+					onChangeText={setRules}
+					editable={!saving && !readOnly}
+					multiline
+					placeholder="No rules yet. It writes its own once it starts on the objective."
+					placeholderTextColor={t.textFaint}
+					{...textSelectionColors(t)}
+					style={styles.objective}
+				/>
+				{objectiveChanged && !rulesChanged && savedObjective ? <Text style={styles.empty}>A new objective clears these rules, and it writes new ones.</Text> : null}
+				{rulesTooLong ? <Text accessibilityRole="alert" style={styles.error}>These rules are too long. Keep them under 8 KB to save.</Text> : null}
+			</> : null}
+			{objectiveDirty ? <Button title="Save objective" variant="secondary" loading={saving} disabled={tooLong || rulesTooLong} onPress={() => void saveObjective()} /> : null}
+			{savedObjective && !objectiveDirty && !readOnly ? <Button title="Clear objective" variant="danger" disabled={saving} onPress={clearObjective} /> : null}
 
-			<OrchestratorRoutines backend={backend} projectId={projectId} readOnly={readOnly} />
+			<OrchestratorRoutines backend={backend} projectId={projectId} revision={routinesRevision} readOnly={readOnly} />
 
 			<Text style={styles.section}>{workers.length ? `Workers · ${workers.length}` : "Workers"}</Text>
 			{workers.length === 0 ? <Text style={styles.empty}>None yet</Text> : null}

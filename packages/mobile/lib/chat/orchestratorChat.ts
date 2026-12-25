@@ -113,6 +113,19 @@ export function orchestratorEras(items: readonly ConversationItem[], tailV2: boo
 	});
 }
 
+/** The items where a turn crosses a V1/V2 line, so its rows on each side draw in their own version. */
+export function orchestratorEraSeams(items: readonly ConversationItem[], eras: readonly boolean[]): Set<string> {
+	const seams = new Set<string>();
+	const last = new Map<string, boolean>();
+	items.forEach((item, index) => {
+		if (!item.turnId) return;
+		const before = last.get(item.turnId);
+		if (before !== undefined && before !== eras[index]) seams.add(item.id);
+		last.set(item.turnId, eras[index]!);
+	});
+	return seams;
+}
+
 /** The turn failed on the user's account (a usage limit, a sign-in): the user has to see it. */
 export function accountFailure(turn: ConversationTurn | undefined): boolean {
 	return turn?.state === "failed" && Boolean(turn.usageLimit || turn.failureCode === "auth_required");

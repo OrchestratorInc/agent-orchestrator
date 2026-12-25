@@ -904,6 +904,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		v2: Boolean(orchestratorLink) && orchestratorV2,
 		tint: faceLook ? botBubbleHex(faceLook, scheme) : undefined,
 		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
+		hadOrchestrator: orchestratorOn && !orchestratorV2 && Boolean(orchestratorLink?.identity),
 		settingUp,
 		waitsOnAgents,
 		lookOf: (projectId: string) => bots?.find((bot) => bot.projectId === projectId)?.look,

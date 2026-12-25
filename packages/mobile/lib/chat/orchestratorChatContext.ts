@@ -20,6 +20,8 @@ export type OrchestratorChat = {
 	waitsOnAgents?: boolean;
 	/** The look of another orchestrator on its machine, for the answers it brings here. */
 	lookOf?(projectId: string): string | undefined;
+	/** Shown as V1, the project has an orchestrator identity: its chat's V2 stretches keep their V2 look. */
+	hadOrchestrator?: boolean;
 };
 
 export const OrchestratorChatContext = createContext<OrchestratorChat>({ on: false, v2: false });

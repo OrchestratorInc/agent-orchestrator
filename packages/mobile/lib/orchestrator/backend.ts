@@ -12,7 +12,7 @@ import { cloudProjectInfo, staysV1 } from "../cloud/mapping";
 import type { CloudProject, CloudProviderConnection } from "../cloud/types";
 import type { ServerConfig } from "../config";
 import { CLOUD_AGENT_NEEDED, CLOUD_AGENT_NEEDED_TEXT, parseEnsureChat, type EnsureChatAnswer } from "./ensureChat";
-import { parseOrchestratorIdentity } from "./identity";
+import { parseOrchestratorIdentity, type OrchestratorIdentity } from "./identity";
 
 /** The offering feature a control plane that makes orchestrators sends. */
 export const CLOUD_ORCHESTRATORS_FEATURE = "orchestrators";
@@ -24,11 +24,14 @@ export type OrchestratorRepo = { name: string; source?: string; detail?: string;
 export type OrchestratorBackend = {
 	/** Its repos are GitHub repositories, not a machine's folders. */
 	cloud: boolean;
+	/** Takes how it works toward its objective. */
+	objectiveRules: boolean;
 	create(input: NewOrchestratorInput): Promise<string>;
 	/** Whether a failed create surely made nothing; otherwise its answer was lost. */
 	refused(cause: unknown): boolean;
 	listProjects(): Promise<ProjectInfo[]>;
-	saveIdentity(projectId: string, body: { name?: string; color?: string; objective?: string }): Promise<void>;
+	/** Resolves to what was stored, when the answer says. */
+	saveIdentity(projectId: string, body: { name?: string; color?: string; objective?: string; objectiveRules?: string }): Promise<OrchestratorIdentity | undefined>;
 	/** Sets the agent it runs, or its machine's default when none; not offered for Cloud. */
 	setAgent?(projectId: string, agent: NewOrchestratorInput["agent"]): Promise<void>;
 	ensureChat(projectId: string): Promise<EnsureChatAnswer>;
@@ -46,6 +49,7 @@ const wasRefused = (status: number) => status >= 400 && status < 500 && status !
 export function machineOrchestrators(config: ServerConfig): OrchestratorBackend {
 	return {
 		cloud: false,
+		objectiveRules: true,
 		create: (input) => createOrchestratorProject(config, input),
 		refused: (cause) => cause instanceof ApiError && cause.status !== undefined && wasRefused(cause.status),
 		listProjects: () => getProjects(config),
@@ -87,6 +91,7 @@ export function cloudOrchestrators({ client, orgId, connections, connectionsLoad
 	};
 	return {
 		cloud: true,
+		objectiveRules: features.includes(CLOUD_OBJECTIVES_FEATURE),
 		create: async ({ name, color, objective, objectiveTemplate }) => {
 			const { upsertProject } = scoped();
 			const goal = objective?.trim();
@@ -105,7 +110,9 @@ export function cloudOrchestrators({ client, orgId, connections, connectionsLoad
 		listProjects: async () => (await collectPages((cursor) => client.listProjects(orgId, { cursor, standaloneAgents: "exclude" }))).map((project) => ({ ...cloudProjectInfo(project), ...(project.privateOrchestrator ? { rootManaged: true, identity: parseOrchestratorIdentity(project.identity) } : {}) })),
 		saveIdentity: async (projectId, body) => {
 			const { upsertProject } = scoped();
-			upsertProject((await client.setOrchestratorIdentity(orgId, projectId, body)).project);
+			const { project } = await client.setOrchestratorIdentity(orgId, projectId, body);
+			upsertProject(project);
+			return parseOrchestratorIdentity(project.identity);
 		},
 		ensureChat: async (projectId) => {
 			// Only a fallback: the control plane starts the agent the project names when it names one.

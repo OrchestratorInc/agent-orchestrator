@@ -51,7 +51,7 @@ import { OrchestratorWorkingRow } from "./OrchestratorWorkingRow";
 import { botReplyOf } from "./botMentions";
 import { BotReplyRow } from "./BotReplyRow";
 import { ReplyBubble, ReplyBubbles } from "./ReplyBubbles";
-import { accountFailure, isBareOrchestratorTurn, orchestratorEraMarker, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat, startedWorkerOf } from "./orchestratorChat";
+import { accountFailure, isBareOrchestratorTurn, orchestratorEraMarker, orchestratorEraSeams, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat, startedWorkerOf } from "./orchestratorChat";
 import { StartedWorkers } from "./StartedWorkers";
 import { RenderFrame } from "./RenderFrame";
 import { useCloudChat } from "./cloudRenderSource";
@@ -621,17 +621,14 @@ function Timeline({
 	const orchestrator = useOrchestratorChat();
 	const items = useMemo(() => {
 		const all = readableConversationItems(snapshot, sentTurnId, orchestrator.on);
-		const readable = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns) : all;
+		const readable = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns) : orchestrator.hadOrchestrator ? orchestratorV2Items(all, snapshot.turns, false) : all;
 		if (!anchor?.text || snapshot.items.some((item) => matchesSend(item, anchor))) return readable;
 		const optimistic = optimisticSentItem(anchor, newestSequence(snapshot.items));
 		return optimistic ? [...readable, optimistic] : readable;
-	}, [anchor, orchestrator.on, orchestrator.v2, sentTurnId, snapshot]);
+	}, [anchor, orchestrator.on, orchestrator.v2, orchestrator.hadOrchestrator, sentTurnId, snapshot]);
 	// What its chat held before it became an orchestrator keeps the look it had.
-	const beforeOrchestrator = useMemo(() => {
-		if (!orchestrator.face) return undefined;
-		const eras = orchestratorEras(items, true);
-		return new Set(items.filter((_, index) => !eras[index]).map((item) => item.id));
-	}, [items, orchestrator.face]);
+	const eras = useMemo(() => orchestrator.face || orchestrator.hadOrchestrator ? orchestratorEras(items, Boolean(orchestrator.face)) : undefined, [items, orchestrator.face, orchestrator.hadOrchestrator]);
+	const beforeOrchestrator = useMemo(() => eras && new Set(items.filter((_, index) => !eras[index]).map((item) => item.id)), [eras, items]);
 	const asked = questionInChat(snapshot, Boolean(orchestrator.face));
 	const askedId = asked?.id;
 	const superseded = useMemo(() => askedId !== undefined && questionSuperseded(snapshot.items, askedId), [askedId, snapshot.items]);
@@ -643,7 +640,12 @@ function Timeline({
 	// Keyed on the signature, not the set: a new set with the same keys keeps the old one.
 	const latestUpdates = useMemo(() => latestKeys, [latestSignature]);
 	// Where older pages joined, so their rows go in above the ones being read.
-	const seams = usePageSeams(items);
+	const pageSeams = usePageSeams(items);
+	// A turn that ran across a V1/V2 switch splits there, so each side draws in its own version.
+	const seams = useMemo(() => {
+		const crossings = eras ? orchestratorEraSeams(items, eras) : undefined;
+		return crossings?.size ? new Set([...pageSeams, ...crossings]) : pageSeams;
+	}, [eras, items, pageSeams]);
 	const plan = useMemo(() => conversationTimelineRenderPlan(snapshot, items, seams), [items, seams, snapshot.turns]);
 	// An empty conversation draws no list: native code lets go of the one it
 	// had, and a list drawn again is handed over on its first layout.

@@ -23,9 +23,13 @@ type fakeDelivery struct {
 	sent     []submission
 	failNext error
 	err      error
+	during   func()
 }
 
 func (d *fakeDelivery) Submit(_ context.Context, id domain.SessionID, message, key string) (string, error) {
+	if d.during != nil {
+		d.during()
+	}
 	if d.err != nil {
 		return "", d.err
 	}

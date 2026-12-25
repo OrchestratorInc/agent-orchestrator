@@ -1,7 +1,7 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const backend = vi.hoisted(() => ({ cloud: false, create: vi.fn(), refused: vi.fn(), listProjects: vi.fn(), ensureChat: vi.fn(), saveIdentity: vi.fn(), listRepos: vi.fn(), addRepo: vi.fn(), removeRepo: vi.fn(), listRoutines: vi.fn(), setRoutinePaused: vi.fn() }));
+const backend = vi.hoisted(() => ({ cloud: false, objectiveRules: true, create: vi.fn(), refused: vi.fn(), listProjects: vi.fn(), ensureChat: vi.fn(), saveIdentity: vi.fn(), listRepos: vi.fn(), addRepo: vi.fn(), removeRepo: vi.fn(), listRoutines: vi.fn(), setRoutinePaused: vi.fn() }));
 const cloneOntoMachine = vi.hoisted(() => vi.fn());
 const gitHub = vi.hoisted(() => ({ signedIn: true, loading: false, connected: true, awaiting: [], connecting: false, retry: vi.fn(), connect: vi.fn(), error: undefined, repos: [{ githubRepositoryId: "gh_1", fullName: "acme/api", name: "api", htmlUrl: "https://github.com/acme/api" }] }));
 const alert = vi.hoisted(() => vi.fn());
@@ -78,6 +78,71 @@ describe("OrchestratorDetails", () => {
 		await act(async () => tree.root.findByProps({ testID: "look-color-pink" }).props.onPress());
 		expect(tree.root.findByProps({ testID: "look-color-teal" }).props.accessibilityState.checked).toBe(true);
 		expect(texts(tree)).toContain("Offline");
+	});
+
+	it("edits the objective and its rules, offers no templates, and clears it", async () => {
+		backend.saveIdentity.mockResolvedValue(undefined);
+		const tree = await render(<OrchestratorDetails {...props({ presentation: { ...presentation, objectiveRules: "- Ship daily" } })} />);
+		expect(tree.root.findAll((node) => typeof node.props.testID === "string" && node.props.testID.startsWith("details-template-"))).toHaveLength(0);
+		expect(tree.root.findByProps({ testID: "details-objective-rules" }).props.value).toBe("- Ship daily");
+		act(() => tree.root.findByProps({ testID: "details-objective-rules" }).props.onChangeText("- Ship hourly"));
+		await act(async () => tree.root.findByProps({ title: "Save objective" }).props.onPress());
+		expect(backend.saveIdentity).toHaveBeenLastCalledWith("release", { objectiveRules: "- Ship hourly" });
+
+		act(() => tree.root.findByProps({ testID: "details-objective" }).props.onChangeText("Ship faster."));
+		expect(texts(tree)).toContain("A new objective clears these rules, and it writes new ones.");
+		backend.listRoutines.mockResolvedValue([{ id: "rt_1", name: "Daily progress check", scheduleText: "Every day at 9:00", paused: false }]);
+		await act(async () => tree.root.findByProps({ title: "Save objective" }).props.onPress());
+		expect(backend.saveIdentity).toHaveBeenLastCalledWith("release", { objective: "Ship faster." });
+		expect(tree.root.findByProps({ testID: "details-objective-rules" }).props.value).toBe("");
+		expect(tree.root.findAllByProps({ testID: "details-routine-rt_1" })).not.toHaveLength(0);
+		backend.listRoutines.mockResolvedValue([]);
+
+		act(() => tree.root.findByProps({ testID: "details-objective" }).props.onChangeText("   "));
+		const calls = backend.saveIdentity.mock.calls.length;
+		await act(async () => tree.root.findByProps({ title: "Save objective" }).props.onPress());
+		expect(backend.saveIdentity).toHaveBeenCalledTimes(calls);
+		const cancel = alert.mock.calls.at(-1)?.[2]?.find((button: { text: string }) => button.text === "Cancel");
+		act(() => cancel.onPress?.());
+		expect(backend.saveIdentity).toHaveBeenCalledTimes(calls);
+		expect(tree.root.findAllByProps({ testID: "details-routine-rt_1" })).not.toHaveLength(0);
+		const clear = alert.mock.calls.at(-1)?.[2]?.find((button: { text: string }) => button.text === "Clear objective");
+		await act(async () => clear.onPress());
+		expect(backend.saveIdentity).toHaveBeenLastCalledWith("release", { objective: "" });
+		expect(tree.root.findByProps({ testID: "details-objective" }).props.value).toBe("");
+		expect(tree.root.findAllByProps({ testID: "details-routine-rt_1" })).toHaveLength(0);
+	});
+
+	it("shows the objective and rules the machine stored", async () => {
+		const stored = { name: "Release Captain", nameSet: true, color: "orange.drummer", objective: "Ship from main.", objectiveRules: "- Ship from main", setUp: true, chatUnsupported: false };
+		backend.saveIdentity.mockResolvedValueOnce(stored);
+		const tree = await render(<OrchestratorDetails {...props()} />);
+		act(() => tree.root.findByProps({ testID: "details-objective" }).props.onChangeText("  Ship from main.  "));
+		await act(async () => tree.root.findByProps({ title: "Save objective" }).props.onPress());
+		expect(backend.saveIdentity).toHaveBeenLastCalledWith("release", { objective: "Ship from main." });
+		expect(tree.root.findByProps({ testID: "details-objective" }).props.value).toBe("Ship from main.");
+		expect(tree.root.findByProps({ testID: "details-objective-rules" }).props.value).toBe("- Ship from main");
+	});
+
+	it("takes no objective or rules edits while a save is on its way", async () => {
+		let finish!: () => void;
+		backend.saveIdentity.mockReturnValueOnce(new Promise<undefined>((resolve) => { finish = () => resolve(undefined); }));
+		const tree = await render(<OrchestratorDetails {...props({ presentation: { ...presentation, objectiveRules: "- Ship daily" } })} />);
+		act(() => tree.root.findByProps({ testID: "details-objective-rules" }).props.onChangeText("- Ship hourly"));
+		act(() => { void tree.root.findByProps({ title: "Save objective" }).props.onPress(); });
+		expect(tree.root.findByProps({ testID: "details-objective" }).props.editable).toBe(false);
+		expect(tree.root.findByProps({ testID: "details-objective-rules" }).props.editable).toBe(false);
+		await act(async () => finish());
+		expect(tree.root.findByProps({ testID: "details-objective-rules" }).props.editable).toBe(true);
+		expect(tree.root.findByProps({ testID: "details-objective-rules" }).props.value).toBe("- Ship hourly");
+	});
+
+	it("shows its rules only where they are kept, and changes nothing of someone else's", async () => {
+		const older = await render(<OrchestratorDetails {...props({ backend: { ...backend, objectiveRules: false } })} />);
+		expect(older.root.findAllByProps({ testID: "details-objective-rules" })).toHaveLength(0);
+		const theirs = await render(<OrchestratorDetails {...props({ readOnly: true })} />);
+		expect(theirs.root.findByProps({ testID: "details-objective-rules" }).props.editable).toBe(false);
+		expect(theirs.root.findAllByProps({ title: "Clear objective" })).toHaveLength(0);
 	});
 
 	it("renames on submit, and keeps the name when the field is cleared", async () => {

@@ -322,7 +322,7 @@ export function createCloudClient(options: CloudClientOptions) {
 		/** Offering orchestrators. A project with no repository yet, the caller's own, named and in its look. */
 		createOrchestrator: (orgId: string, input: { name: string; color: string; objective?: string; objectiveTemplate?: string }, idempotencyKey = options.newKey()) =>
 			json<{ project: CloudProject }>("POST", `${org(orgId)}/orchestrators`, { body: input, idempotencyKey }),
-		setOrchestratorIdentity: (orgId: string, projectId: string, input: { name?: string; color?: string; objective?: string }) =>
+		setOrchestratorIdentity: (orgId: string, projectId: string, input: { name?: string; color?: string; objective?: string; objectiveRules?: string }) =>
 			json<{ project: CloudProject }>("PATCH", `${org(orgId)}/projects/${seg(projectId)}/identity`, { body: input }),
 		/** Which orchestrator the project runs, for everyone in it. Its creator's to choose, or an organization owner's or admin's. */
 		setOrchestratorMode: (orgId: string, projectId: string, mode: "v1" | "v2") =>
