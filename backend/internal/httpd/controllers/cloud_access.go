@@ -44,7 +44,7 @@ func (c *CloudAccessController) check(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	origin, ok := cloudOrigin(w, r, in.Origin)
-	if !ok || !cloudAccessAllowed(w, r, c.Store, origin, in.Request) {
+	if !ok || !cloudAccessAllowed(w, r, c.Store, origin, in.Origin.OutsideFeedback, in.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -99,12 +99,13 @@ func cloudOrigin(w http.ResponseWriter, r *http.Request, in CloudSpawnOrigin) (d
 }
 
 // cloudAccessAllowed reports whether the owner let this Cloud session in. If not, it asks and writes the refusal.
-func cloudAccessAllowed(w http.ResponseWriter, r *http.Request, store CloudAccessStore, origin domain.CloudOrigin, request string) bool {
+func cloudAccessAllowed(w http.ResponseWriter, r *http.Request, store CloudAccessStore, origin domain.CloudOrigin, outsideFeedback, request string) bool {
 	if runes := []rune(strings.TrimSpace(request)); len(runes) > maxCloudAccessRequestRunes {
 		request = string(runes[:maxCloudAccessRequestRunes])
 	}
 	state, err := store.AskCloudAccess(r.Context(), domain.CloudAccessRequest{
-		SessionID: origin.SessionID, Name: origin.Name, ProjectName: origin.ProjectName, Request: request, AskedAt: time.Now().UTC(),
+		SessionID: origin.SessionID, Name: origin.Name, ProjectName: origin.ProjectName, Request: request,
+		OutsideFeedback: outsideFeedback, AskedAt: time.Now().UTC(),
 	})
 	switch {
 	case err != nil:

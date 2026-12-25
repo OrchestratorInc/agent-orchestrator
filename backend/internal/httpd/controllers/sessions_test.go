@@ -2168,6 +2168,24 @@ func TestSessionsAPI_CloudSpawnAsksTheOwnerOncePerCloudSession(t *testing.T) {
 	if body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-access", `{"origin":{"sessionId":"c1"},"request":"list"}`); status != http.StatusNoContent {
 		t.Fatalf("allowed check = %d: %s", status, body)
 	}
+	check := func(cloudSession, outsideFeedback string, want int) {
+		t.Helper()
+		if body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-access", fmt.Sprintf(`{"origin":{"sessionId":%q,"outsideFeedback":%q},"request":"list"}`, cloudSession, outsideFeedback)); status != want {
+			t.Fatalf("check %s after %q = %d, want %d: %s", cloudSession, outsideFeedback, status, want, body)
+		}
+	}
+	check("c1", "comment-1", http.StatusUnprocessableEntity)
+	check("c1", "", http.StatusUnprocessableEntity)
+	body, _, _ = doRequest(t, srv, "GET", "/api/v1/cloud-access-requests", "")
+	mustJSON(t, body, &waiting)
+	if len(waiting.Requests) != 1 || waiting.Requests[0].SessionID != "c1" || !waiting.Requests[0].AskedAgain {
+		t.Fatalf("waiting after someone's comment = %+v", waiting.Requests)
+	}
+	check("c1", "comment-1", http.StatusUnprocessableEntity)
+	answer("c1", true, http.StatusNoContent)
+	check("c1", "comment-1", http.StatusNoContent)
+	check("c1", "comment-2", http.StatusUnprocessableEntity)
+	check("c2", "comment-1", http.StatusUnprocessableEntity)
 	refused("c2", "CLOUD_ACCESS_DENIED")
 	refused("c3", "CLOUD_ACCESS_WAITING")
 	if body, status, started := spawn("c4", false); status != http.StatusCreated || !started {

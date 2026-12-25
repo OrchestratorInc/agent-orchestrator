@@ -94,3 +94,32 @@ func TestForceDestroyArgs(t *testing.T) {
 		t.Fatalf("worktreeForceRemoveArgs missing --force: %v", forced)
 	}
 }
+
+func TestSessionFromTheRemovedCloudSandboxKeepsItsWork(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	project := setupOriginClone(t, git, tmp)
+	managed := filepath.Join(tmp, "managed")
+	ws, err := New(Options{Binary: git, ManagedRoot: managed, RepoResolver: StaticRepoResolver{"proj": project}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	private := filepath.Join(managed, ".orchestrator-sandbox-state", "proj-1", "repo")
+	path := filepath.Join(managed, ".orchestrator-sandbox", "proj", "proj-1")
+	runGit(t, git, tmp, "clone", "--quiet", project, private)
+	runGit(t, git, private, "worktree", "add", "--quiet", "-b", "ao/proj-1/root", path)
+	writeFile(t, path, "unsaved.txt", "keep\n")
+
+	info := ports.WorkspaceInfo{Path: path, Branch: "ao/proj-1/root", SessionID: "proj-1", ProjectID: "proj", RepoPath: project}
+	if err := ws.Destroy(ctx, info); !errors.Is(err, ports.ErrWorkspaceDirty) {
+		t.Fatalf("Destroy with unsaved work = %v, want it refused", err)
+	}
+	restored, err := ws.Restore(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "proj-1", Branch: "ao/proj-1/root", BaseBranch: "main", Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := gitOutput(t, git, restored.Path, "status", "--porcelain"); got != "?? unsaved.txt" {
+		t.Fatalf("restored status = %q, want the unsaved file", got)
+	}
+}

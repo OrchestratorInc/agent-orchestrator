@@ -9,5 +9,6 @@ export function useAccountHosts(baseUrl: string, enabled: boolean) {
 		queryKey: accountHostsKey(baseUrl),
 		queryFn: async () => (await listAccountRemoteHosts(baseUrl)).map(({ hostId, label, cloudAccess }) => ({ hostId, label, cloudAccess })),
 		enabled,
+		refetchInterval: (query) => (query.state.status === "error" ? 30_000 : false),
 	});
 }

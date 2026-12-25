@@ -1498,6 +1498,10 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
+	source := repo
+	if private := sandboxRepo(path); private != "" {
+		repo = private
+	}
 	records, err := w.listRecords(ctx, repo)
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
@@ -1518,7 +1522,7 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 			if branch == "" {
 				branch = cfg.Branch
 			}
-			return ports.WorkspaceInfo{Path: path, Branch: branch, BaseRef: cfg.BaseRef, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RepoPath: repo}, nil
+			return ports.WorkspaceInfo{Path: path, Branch: branch, BaseRef: cfg.BaseRef, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RepoPath: source}, nil
 		}
 		// The registration outlived its directory (issue #2775: a session's git
 		// worktree registration and DB row survived a deletion that removed only
@@ -1561,7 +1565,7 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
-	return ports.WorkspaceInfo{Path: path, Branch: recreateBranch, BaseRef: baseRef, BaseSHA: next.BaseSHA, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RepoPath: repo}, nil
+	return ports.WorkspaceInfo{Path: path, Branch: recreateBranch, BaseRef: baseRef, BaseSHA: next.BaseSHA, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RepoPath: source}, nil
 }
 
 // startAfterMerge returns a new branch and the up-to-date base to start it from
@@ -2496,7 +2500,20 @@ func (w *Workspace) repoPath(project domain.ProjectID) (string, error) {
 	return abs, nil
 }
 
+// sandboxRepo is the private repository of a worktree the removed Cloud sandbox made, or "" for any other.
+func sandboxRepo(path string) string {
+	root, rest, found := strings.Cut(filepath.ToSlash(path), "/.orchestrator-sandbox/")
+	parts := strings.Split(rest, "/")
+	if !found || len(parts) < 2 {
+		return ""
+	}
+	return filepath.Join(filepath.FromSlash(root), ".orchestrator-sandbox-state", parts[1], "repo")
+}
+
 func (w *Workspace) repoPathForInfo(info ports.WorkspaceInfo) (string, error) {
+	if repo := sandboxRepo(info.Path); repo != "" {
+		return repo, nil
+	}
 	if info.RepoPath != "" {
 		repo, err := physicalAbs(info.RepoPath)
 		if err != nil {

@@ -10,6 +10,7 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { aoBridge } from "../lib/bridge";
 import { useUiStore } from "../stores/ui-store";
 import { CloudMark } from "./CloudMark";
+import { fetchMobileStatus, mobileStatusQueryKey } from "./settings/ConnectMobileContent";
 import { Button } from "./ui/button";
 
 const POLL_MS = 5_000;
@@ -31,21 +32,21 @@ export function CloudAccessPrompt() {
 	const { org } = useCloudOrg();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const hosts = useAccountHosts(baseUrl, ready);
-	const asks = ready && Boolean(hosts.data?.some((host) => host.cloudAccess === "start"));
+	const status = useQuery({ queryKey: mobileStatusQueryKey, queryFn: fetchMobileStatus, enabled: ready });
+	const level = ready ? hosts.data?.find((host) => host.hostId === status.data?.hostId)?.cloudAccess : undefined;
 	const requests = useQuery({
 		queryKey: requestsKey,
 		queryFn: fetchRequests,
-		enabled: asks,
-		refetchInterval: POLL_MS,
+		enabled: level === "start" || level === "full",
+		refetchInterval: level === "start" && POLL_MS,
 		refetchIntervalInBackground: true,
 	});
-	const waiting = asks ? requests.data : undefined;
+	const waiting = level === "start" ? requests.data : undefined;
 
 	const notified = useRef(new Set<string>());
 	useEffect(() => {
 		for (const { sessionId, name, projectName, request } of waiting ?? []) {
 			if (notified.current.has(sessionId)) continue;
-			notified.current.add(sessionId);
 			void aoBridge.notifications.show({
 				id: `cloud-access:${sessionId}`,
 				title: t("cloudAccess.title", { name: name || projectName }),
@@ -53,14 +54,14 @@ export function CloudAccessPrompt() {
 				type: "needs_input",
 			});
 		}
+		notified.current = new Set(waiting?.map((ask) => ask.sessionId));
 	}, [waiting, t]);
 
 	const answer = useMutation({
 		mutationFn: async ({ choice, sessionIds }: { choice: Answer; sessionIds: string[] }) => {
 			if (choice === "always") {
-				const { data, error } = await apiClient.GET("/api/v1/mobile/status");
-				if (error || !data?.hostId) throw apiErrorException(error);
-				await setAccountHostCloudAccess(baseUrl, data.hostId, "full");
+				await setAccountHostCloudAccess(baseUrl, status.data?.hostId ?? "", "full");
+				return;
 			}
 			const allow = choice !== "deny";
 			for (const cloudSessionId of sessionIds) {
@@ -76,9 +77,14 @@ export function CloudAccessPrompt() {
 		]),
 	});
 
+	const { mutate } = answer;
+	useEffect(() => {
+		if (level === "full" && requests.data?.length) mutate({ choice: "allow", sessionIds: requests.data.map((ask) => ask.sessionId) });
+	}, [level, requests.data, mutate]);
+
 	const current = waiting?.[0];
-	if (!waiting || !current) return null;
-	const reply = (choice: Answer) => answer.mutate({ choice, sessionIds: choice === "always" ? waiting.map((ask) => ask.sessionId) : [current.sessionId] });
+	if (!current) return null;
+	const reply = (choice: Answer) => mutate({ choice, sessionIds: [current.sessionId] });
 	return (
 		<section
 			aria-label={t("cloudAccess.title", { name: current.name || current.projectName })}
@@ -92,6 +98,7 @@ export function CloudAccessPrompt() {
 				</div>
 			</div>
 			{current.request ? <p className="line-clamp-4 whitespace-pre-wrap break-words text-foreground">{current.request}</p> : null}
+			{current.askedAgain ? <p className="text-xs leading-snug text-warning">{t("cloudAccess.askedAgain")}</p> : null}
 			<p className="text-xs leading-snug text-muted-foreground">{t("cloudAccess.scope")}</p>
 			{answer.error ? <p role="alert" className="text-xs leading-snug text-error">{answer.error.message}</p> : null}
 			<div className="flex flex-wrap justify-end gap-2">
