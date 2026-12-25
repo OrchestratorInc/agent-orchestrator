@@ -48,7 +48,7 @@ The same command runs Orchestrator's own rules (`frontend/oxlint-plugin-ao`). Ea
 
 Files not yet moved onto a rule are listed by name in `frontend/.oxlintrc.json` (direct icon imports, ALL CAPS labels). A follow-up fixes a file and removes it from the list; never add a file to it.
 
-CI runs it with `--warn-only` for now, while pull requests opened before the lint catch up: every finding shows as a warning on the PR's diff but does not fail the build. Treat a warning as a failure and fix it. Dropping the flag in `.github/workflows/frontend.yml` makes it blocking; that change also fixes any errors that merged in the meantime and runs `npm run lint:design -- --rebaseline` once, so the baseline starts from main as it is. `--update` only ever lowers counts.
+CI fails on any finding, and each one shows on its line of the PR's diff. `--update` only ever lowers counts. `--rebaseline` was run once, when the lint became blocking, to start the baseline from main as it was; it is not a way past a new finding.
 
 - Existing code is not precedent. Do not copy a class from a neighbouring component because it is there; take the size from the tables in sections 6 to 9.
 - If the guard fails, change the class. Do not add an exception to the guard, a new token, or a different spelling of the same literal (`h-[13px] w-[13px]`, an inline `style`) to get past it.
