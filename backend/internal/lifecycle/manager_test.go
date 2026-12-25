@@ -1986,14 +1986,23 @@ type fakeUsageFinalizer struct {
 	sessionRevision int64
 	err             error
 	onFinalize      func(domain.SessionID, string, int64) error
+	// blockUntilDone waits for the context, like a collector a reconcile holds.
+	blockUntilDone bool
+	deadline       time.Time
+	hasDeadline    bool
 }
 
 func (f *fakeUsageFinalizer) FinalizeSession(
-	_ context.Context,
+	ctx context.Context,
 	id domain.SessionID,
 	launchID string,
 	sessionRevision int64,
 ) error {
+	f.deadline, f.hasDeadline = ctx.Deadline()
+	if f.blockUntilDone {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	f.calls++
 	f.sawTerminated = f.store.sessions[id].IsTerminated
 	f.launchID = launchID
@@ -2102,6 +2111,32 @@ func TestMarkTerminatedFinalizesUsageBeforeLifecycleTransition(t *testing.T) {
 	}
 	if finalizer.calls != 1 {
 		t.Fatalf("already terminated session finalized %d times, want once", finalizer.calls)
+	}
+}
+
+// A busy usage collector must not spend the time a bounded kill has for its
+// terminated write; that failed archives with "momentarily unavailable".
+func TestMarkTerminatedKeepsTimeForTheWriteWhenFinalizationStalls(t *testing.T) {
+	m, st, _ := newManager()
+	st.sessions["mer-1"] = working("mer-1")
+	finalizer := &fakeUsageFinalizer{store: st, blockUntilDone: true}
+	m.SetUsageFinalizer(finalizer)
+	bounded, cancel := context.WithTimeout(ctx, usageFinalizeReserve+100*time.Millisecond)
+	defer cancel()
+	outer, _ := bounded.Deadline()
+
+	if err := m.MarkTerminated(bounded, "mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	if bounded.Err() != nil {
+		t.Fatal("termination waited out the caller's whole budget")
+	}
+	if !finalizer.hasDeadline || outer.Sub(finalizer.deadline) < usageFinalizeReserve {
+		t.Fatalf("finalization deadline = %v (set %v), want at least %v before %v",
+			finalizer.deadline, finalizer.hasDeadline, usageFinalizeReserve, outer)
+	}
+	if !st.sessions["mer-1"].IsTerminated {
+		t.Fatal("a stalled finalization prevented session termination")
 	}
 }
 

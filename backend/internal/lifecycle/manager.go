@@ -2247,7 +2247,9 @@ func (m *Manager) MarkTerminated(ctx context.Context, id domain.SessionID) error
 		m.mu.Lock()
 		finalizer := m.usageFinalizer
 		m.mu.Unlock()
-		finalizeSessionUsage(ctx, id, launchID, sessionRevision, finalizer)
+		finalizeCtx, cancelFinalize := usageFinalizeContext(ctx)
+		finalizeSessionUsage(finalizeCtx, id, launchID, sessionRevision, finalizer)
+		cancelFinalize()
 
 		const (
 			terminationChanged = iota
@@ -2337,6 +2339,24 @@ func (m *Manager) reapSessionContainers(ctx context.Context, id domain.SessionID
 	if removed > 0 {
 		slog.Default().Info("lifecycle: reaped session containers", "session", id, "removed", removed)
 	}
+}
+
+// usageFinalizeReserve is the part of a bounded termination's time that usage
+// finalization may not spend. Finalization waits for the usage collector, which
+// a reconcile pass can hold for seconds; given the whole budget it left the
+// terminated write an expired context, and an archive failed with
+// "momentarily unavailable" after the agent had already stopped.
+const usageFinalizeReserve = 5 * time.Second
+
+// usageFinalizeContext bounds usage finalization so a caller with a deadline
+// keeps usageFinalizeReserve for the terminated write. Finalization is best
+// effort, and a caller without a deadline waits as before.
+func usageFinalizeContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return ctx, func() {}
+	}
+	return context.WithDeadline(ctx, deadline.Add(-usageFinalizeReserve))
 }
 
 func finalizeSessionUsage(
