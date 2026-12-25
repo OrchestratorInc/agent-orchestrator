@@ -289,6 +289,7 @@ export type OpenShellTerminalInput = {
 	sessionId?: string;
 	shell?: string;
 	cloud?: { orgId: string };
+	agent?: string;
 };
 
 function nextCloudShellTitle(terminals: ShellTerminal[], sessionId: string): string {
@@ -366,6 +367,7 @@ export function useOpenShellTerminal(hostId?: HostId) {
 		cloud,
 		paneRequestId,
 		optimisticShell,
+		agent,
 	}: OpenShellTerminalMutationInput): Promise<ShellTerminal> => {
 		if (usePreviewData && !remote) {
 			previewShellSeq += 1;
@@ -417,6 +419,7 @@ export function useOpenShellTerminal(hostId?: HostId) {
 		if (optimisticShell) body.title = optimisticShell.title;
 		if (projectId) body.projectId = projectId;
 		if (sessionId) body.sessionId = sessionId;
+		if (agent) body.agent = agent;
 		if (remote && shell) body.shell = shell;
 		if (!remote) {
 			await useTerminalShellStore.getState().load();
@@ -555,8 +558,8 @@ export function useOpenShellTerminal(hostId?: HostId) {
 /** The part of an open request that is sent again on retry. */
 function retryableOpenInput(input: OpenShellTerminalMutationInput | undefined): OpenShellTerminalInput {
 	if (!input) return {};
-	const { projectId, sessionId, shell, cloud, paneRequestId } = input;
-	return { projectId, sessionId, shell, cloud, paneRequestId };
+	const { projectId, sessionId, shell, cloud, paneRequestId, agent } = input;
+	return { projectId, sessionId, shell, cloud, paneRequestId, agent };
 }
 
 /** Closes a shell and destroys its PTY. */

@@ -286,8 +286,8 @@ by install rather than by event:
 - Every desktop and daemon event carries a `plan` tag with the install's AO
   Cloud plan (the `cloud_plan` list in "Signing in to AO Cloud"). The desktop
   keeps it in memory and passes it to the daemon on the loopback-only
-  `/internal/telemetry/identity` route. An install on `starter`, `pro` or
-  `enterprise` sends non-fatal errors outside the sample; the daily caps below
+  `/internal/telemetry/identity` route. An install on `starter`, `pro`,
+  `scale` or `enterprise` sends non-fatal errors outside the sample; the daily caps below
   still apply.
 - A published nightly build uses separate `ao-electron` and
   `ao-daemon` client keys (`NIGHTLY_*_SENTRY_DSN` in
@@ -1795,7 +1795,7 @@ screenshot. There is no session replay.
   field), `cloud_new_project`, `new_orchestrator` (New orchestrator on an
   Orchestrator V2 machine), `orchestrator_details`, `orchestrator_intro`, `cloud_plan`,
   `conversation_usage`, `model_picker`, `agent_picker`, `account`,
-  `machine_name`, `onboarding`, `pair`, `connect`, `settings`,
+  `machine_name`, `machines`, `onboarding`, `pair`, `connect`, `settings`,
   `settings_theme`, `settings_experimental`, `settings_machine`,
   `settings_cloud`, `not_found` (a link
   to a route the app does not have), or `other` for a screen added later.
@@ -2564,7 +2564,7 @@ stops attributing new desktop events to you. Only the production WorkOS sign-in
 is identified.
 
 Desktop events also carry the AO Cloud plan as `cloud_plan` (one of `free`,
-`starter`, `pro`, `enterprise`, `none` when signed out or the org has no
+`starter`, `pro`, `scale`, `enterprise`, `none` when signed out or the org has no
 billing, or `unknown` before billing loads, for a contract org, or for any other
 value) and `cloud_paid` (`true` only for a self-serve org that is entitled, not
 exempt and not on Free) and `cloud_trial` (`true` for a paid plan still on its

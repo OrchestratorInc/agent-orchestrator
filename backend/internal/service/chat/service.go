@@ -129,6 +129,7 @@ type Service struct {
 	draftCleared       func(domain.SessionID)
 	wakeMu             sync.Mutex
 	waking             map[domain.SessionID]int
+	sendHolds          map[domain.SessionID]chan struct{}
 	wakeRuns           map[domain.SessionID]*wakeRun
 	backgroundWakes    map[domain.SessionID]*backgroundWake
 	autoResumeMu       sync.Mutex
@@ -474,6 +475,7 @@ func New(opts Options) *Service {
 		probeLocks:             make(map[domain.AgentHarness]*sync.Mutex),
 		probed:                 make(map[domain.AgentHarness]ports.ChatCapabilities),
 		waking:                 make(map[domain.SessionID]int),
+		sendHolds:              map[domain.SessionID]chan struct{}{},
 		wakeRuns:               make(map[domain.SessionID]*wakeRun),
 		backgroundWakes:        make(map[domain.SessionID]*backgroundWake),
 		promptSuggestionSlots:  make(chan struct{}, 2),
@@ -2324,8 +2326,8 @@ func (s *Service) ResolveInput(
 	if !errors.As(err, &asMessage) {
 		return err
 	}
-	_, err = s.Send(ctx, id, asMessage.UserMessage(requestID))
-	return err
+	turn, err := s.Send(ctx, id, asMessage.UserMessage(requestID))
+	return controller.finishInputSend(ctx, requestID, response, asMessage, turn, err)
 }
 
 // ResolveInputForOwner answers structured input for an owner-specific controller.
@@ -2339,8 +2341,8 @@ func (s *Service) ResolveInputForOwner(ctx context.Context, owner domain.Convers
 	if !errors.As(err, &asMessage) {
 		return err
 	}
-	_, err = s.SendForOwner(ctx, owner, asMessage.UserMessage(requestID))
-	return err
+	turn, err := s.SendForOwner(ctx, owner, asMessage.UserMessage(requestID))
+	return controller.finishInputSend(ctx, requestID, response, asMessage, turn, err)
 }
 
 // Interrupt cancels a session's in-flight turn.
