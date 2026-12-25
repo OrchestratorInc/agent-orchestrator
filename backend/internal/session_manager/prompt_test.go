@@ -181,6 +181,11 @@ func TestBuildSystemPrompt_WorkerHandlesTaskSourcesAndProviderPRRules(t *testing
 		"project_instructions_update",
 		`ao project set-config mer --agent-rules "<text>"`,
 		"## Git and PRs/MRs",
+		"push a batch of fixes once",
+		"Do not merge or rebase the base branch",
+		"requires PRs/MRs to be up to date before merging",
+		"`gh run rerun <run-id> --failed`",
+		"never push an empty commit to re-trigger CI",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("worker prompt missing %q:\n%s", want, got)
@@ -442,6 +447,7 @@ func TestBuildSystemPrompt_OrchestratorRoutesOwnedAndExternalReviews(t *testing.
 		"To review implementation owned by a worker, use Orchestrator's native reviewer",
 		"`ao review trigger <worker-session-id>`",
 		"`ao review ls <worker-session-id>`",
+		"or to retry the check if it is flaky and needs no code fix",
 		"When asked to review someone else's PR, spawn one normal worker session for that PR with `ao spawn --claim-pr <pr-ref> --no-takeover --review`",
 		"Route authorized follow-ups to the same worker. A request to run the app leaves PR automation unchanged.",
 		"Use one session per review, because those switches cover every PR the session owns",
@@ -493,7 +499,7 @@ func TestBuildSystemPrompt_WorkerNativeReviewFollowsProjectPolicy(t *testing.T) 
 	}
 
 	on := build(true, true)
-	for _, want := range append(common, "This project asks workers to request it", "run `ao review trigger` again for the new head", "findings arrive in this session as PR review comments", "one \"AO review done\" message with the verdict", "`ao review trigger --pr <url>`", "sends the requesting session") {
+	for _, want := range append(common, "This project asks workers to request it", "Address all of them, push once, and run `ao review trigger` again for the new head", "findings arrive in this session as PR review comments", "one \"AO review done\" message with the verdict", "`ao review trigger --pr <url>`", "sends the requesting session") {
 		if !strings.Contains(on, want) {
 			t.Fatalf("opted-in worker prompt missing %q:\n%s", want, on)
 		}
@@ -546,7 +552,7 @@ func TestBuildSystemPrompt_BackgroundWorkEndsWithTheReport(t *testing.T) {
 		"You may watch CI or a long job with a Monitor",
 		"Never end a turn promising future work",
 		"When CI passes and your task is complete, always send your final report (`ao report --done`)",
-		"If CI fails, fix it and push again instead.",
+		"If CI fails, fix it and push again instead, or retry the check if it is flaky and needs no code fix.",
 		"when the orchestrator asks, and on your own after your final report",
 	} {
 		if !strings.Contains(worker, want) {
