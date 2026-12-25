@@ -2516,8 +2516,7 @@ func (c *Controller) dispatch(
 		} else if settleErr := c.store.SettleTurnByID(context.WithoutCancel(ctx), turnID,
 			domain.TurnStateFailed, "provider input could not be recorded: "+err.Error(), c.now()); settleErr != nil {
 			c.log.Error("failed to settle unrecorded provider input", "error", settleErr)
-		}
-		if strings.HasPrefix(msg.ClientMessageID, ports.ChatInputAnswerPrefix) {
+		} else if strings.HasPrefix(msg.ClientMessageID, ports.ChatInputAnswerPrefix) {
 			return domain.ConversationTurn{}, errors.Errorf("%w: record provider input: %w", ports.ErrChatReplyUndelivered, err)
 		}
 		return domain.ConversationTurn{}, errors.Errorf("record provider input: %w", err)
@@ -3672,11 +3671,11 @@ func (c *Controller) finishInputSend(
 			err = ports.ErrChatReplyUnconfirmed
 		}
 	}
-	msg.FinishSend(err)
-	if err != nil {
-		return err
+	if err == nil {
+		err = c.recordInputResponse(context.WithoutCancel(ctx), requestID, response)
 	}
-	return c.recordInputResponse(context.WithoutCancel(ctx), requestID, response)
+	msg.FinishSend(err)
+	return err
 }
 
 // ErrCompactionUnsupported reports a driver whose provider cannot summarize
