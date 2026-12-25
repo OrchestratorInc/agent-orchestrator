@@ -656,6 +656,17 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	return conv, nil
 }
 
+// detachFromHost closes only the sending side, so what the host has already sent
+// is still read. The host does not send it again.
+func detachFromHost(stdin io.WriteCloser) error {
+	half, ok := stdin.(interface{ CloseWrite() error })
+	if !ok || half.CloseWrite() != nil {
+		return stdin.Close()
+	}
+	time.AfterFunc(time.Second, func() { _ = stdin.Close() })
+	return nil
+}
+
 // codexThreadMissing reports a thread/resume refused because Codex has no
 // saved thread under that id: none at all, or the empty rollout a thread that
 // never had a turn leaves behind ("rollout at … is empty").
@@ -889,7 +900,7 @@ func (d *Driver) connectSession(
 		activeTurn:        transport.ActiveTurn,
 		activeTurnThreads: slices.Clone(transport.ActiveTurnThreads),
 		hasDetachedReplay: transport.HasDetachedReplay,
-		stop:              transport.Stdin.Close,
+		stop:              func() error { return detachFromHost(transport.Stdin) },
 		terminate: func() error {
 			_ = transport.Stdin.Close()
 			// As for ACP hosts: the host's own shutdown can take about 6 s.
