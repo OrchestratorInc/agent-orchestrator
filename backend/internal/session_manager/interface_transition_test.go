@@ -3009,13 +3009,16 @@ func TestTransitionMessageIsNotRepeatedWhenItsDeliveryIsUnconfirmed(t *testing.T
 		Phase:  domain.SessionInterfaceTransitionCompleted, CreatedAt: now, UpdatedAt: now, CompletedAt: now,
 	}
 	store.transitions[transition.ID] = transition
-	if err := store.EnqueueSessionInterfaceTransitionMessage(ctx, transition.ID, "message-1", "/compact", now, ports.MessageDeliveryOptions{AuthoredByUser: true}); err != nil {
-		t.Fatal(err)
+	for _, message := range []string{"/compact", "/clear"} {
+		if err := store.EnqueueSessionInterfaceTransitionMessage(ctx, transition.ID, message, message, now, ports.MessageDeliveryOptions{AuthoredByUser: true}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	_ = manager.deliverAllTransitionMessages(ctx)
-	err := manager.deliverAllTransitionMessages(ctx)
-	if got := store.messenger.msgs; err != nil || len(got) != 1 {
-		t.Fatalf("terminal writes = %q, err = %v; want the message typed once", got, err)
+	for attempt, want := range []string{"[/compact]", "[/compact /clear]", "[/compact /clear]"} {
+		_ = manager.deliverAllTransitionMessages(ctx)
+		if got := fmt.Sprint(store.messenger.msgs); got != want {
+			t.Fatalf("terminal writes after attempt %d = %s, want %s", attempt+1, got, want)
+		}
 	}
 }
 
