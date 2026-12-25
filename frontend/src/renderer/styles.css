@@ -3084,6 +3084,12 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 	to { mask-position: 0% 0; }
 }
 
+/* A word joiner after a link's site icon: a line never breaks between the icon
+   and the link's first letter. Generated, so it is never copied or found. */
+[data-link-favicon]::after {
+	content: "\2060";
+}
+
 @media (prefers-reduced-motion: reduce) {
 	.link-favicon-shimmer {
 		animation: none;

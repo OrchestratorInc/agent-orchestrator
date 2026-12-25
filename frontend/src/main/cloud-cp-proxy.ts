@@ -70,6 +70,8 @@ export interface CloudCpProxyRequestInit {
 	method: string;
 	headers?: Record<string, string>;
 	body?: string;
+	/** As CloudCpProxyBinaryRequestInit.account: another account's sign-in answers 409, unsent. */
+	account?: string;
 }
 
 export interface CloudCpProxyResponse {
@@ -189,9 +191,14 @@ export function parseCloudBaseUrl(baseUrl: unknown): URL {
 }
 
 function validateInit(init: unknown): CloudCpProxyRequestInit {
-	const { body } = (typeof init === "object" && init !== null ? init : {}) as Record<string, unknown>;
+	const { body, account } = (typeof init === "object" && init !== null ? init : {}) as Record<string, unknown>;
 	if (body !== undefined && typeof body !== "string") throw invalid("body must be a string when present.");
-	return validateRequestTarget(init) as CloudCpProxyRequestInit;
+	return { ...(validateRequestTarget(init) as CloudCpProxyRequestInit), account: validateAccount(account) };
+}
+
+function validateAccount(account: unknown): string | undefined {
+	if (account !== undefined && (typeof account !== "string" || account === "" || account.length > 256)) throw invalid("account must be an account id.");
+	return account;
 }
 
 const REQUEST_ID = /^[\w-]{1,64}$/;
@@ -203,12 +210,11 @@ function validateBinaryInit(init: unknown): CloudCpProxyBinaryRequestInit {
 	if (timeoutMs !== undefined && (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0)) {
 		throw invalid("timeoutMs must be a positive number.");
 	}
-	if (account !== undefined && (typeof account !== "string" || account === "" || account.length > 256)) throw invalid("account must be an account id.");
 	return {
 		...(validateRequestTarget(init) as CloudCpProxyBinaryRequestInit),
 		requestId: requestId as string | undefined,
 		timeoutMs: timeoutMs as number | undefined,
-		account: account as string | undefined,
+		account: validateAccount(account),
 	};
 }
 
@@ -220,6 +226,8 @@ function binaryError(status: number, code: string, message: string): CloudCpProx
 		body: new TextEncoder().encode(JSON.stringify({ error: code, code, message })),
 	};
 }
+
+const ACCOUNT_CHANGED_MESSAGE = "You signed in to another Orchestrator Cloud account since this started, so it was not sent.";
 
 const MiB = 1024 * 1024;
 
@@ -410,6 +418,12 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		if (code === "account_deleted") void signOutDeletedCloudAccount(getDataDir(), token);
 	}
 
+	// Work started for one account is never sent with another's token: the
+	// token and the account it belongs to are read together.
+	async function credentialFor(account: string | undefined): Promise<{ token: string | null; userId?: string } | null> {
+		return account === undefined ? { token: await getCloudAccessToken(getDataDir()) } : getCloudCredential(getDataDir());
+	}
+
 	const streams = new Map<string, ActiveStream>();
 	const streamIdsBySender = new Map<number, Set<string>>();
 
@@ -474,10 +488,14 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		const redact = internal?.hostTokens !== true && isAccountHostsUrl(url);
 		// A public route is read signed out too, and never carries the token.
 		const publicRead = isPublicRead(url, valid.method);
-		const token = publicRead ? undefined : await getCloudAccessToken(getDataDir());
+		const credential = publicRead ? null : await credentialFor(valid.account);
+		const token = credential?.token;
 		// 401-shaped without touching the network, so the renderer client's
 		// standard auth-error path handles signed-out exactly like a server 401.
 		if (!publicRead && (token === null || token === undefined || token === "")) return unauthorizedResponse();
+		if (!publicRead && valid.account !== undefined && credential?.userId !== valid.account) {
+			return { status: 409, headers: { "content-type": "application/json" }, body: JSON.stringify({ error: CLOUD_CP_BINARY_ACCOUNT_CHANGED, code: CLOUD_CP_BINARY_ACCOUNT_CHANGED, message: ACCOUNT_CHANGED_MESSAGE }) };
+		}
 		const method = valid.method.toUpperCase();
 		const requestHeaders = buildHeaders(valid.headers, token ?? undefined);
 		const repeatable = method === "GET" || method === "HEAD" ||
@@ -542,18 +560,14 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			return binaryError(413, CLOUD_CP_BINARY_TOO_LARGE,
 				`The file is larger than ${MAX_CLOUD_CP_BINARY_BYTES / MiB} MiB, the most the app sends to Orchestrator Cloud at once.`);
 		}
-		// Work started for one account is never sent with another's token: the
-		// token and the account it belongs to are read together.
-		const credential = valid.account === undefined
-			? { token: await getCloudAccessToken(getDataDir()), userId: undefined }
-			: await getCloudCredential(getDataDir());
+		const credential = await credentialFor(valid.account);
 		const token = credential?.token ?? null;
 		if (token === null || token === "") {
 			const unauthorized = unauthorizedResponse();
 			return { ...unauthorized, body: new TextEncoder().encode(unauthorized.body) };
 		}
 		if (valid.account !== undefined && credential?.userId !== valid.account) {
-			return binaryError(409, CLOUD_CP_BINARY_ACCOUNT_CHANGED, "You signed in to another Orchestrator Cloud account since this started, so it was not sent.");
+			return binaryError(409, CLOUD_CP_BINARY_ACCOUNT_CHANGED, ACCOUNT_CHANGED_MESSAGE);
 		}
 		const timeoutMs = Math.min(valid.timeoutMs ?? DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS, MAX_CLOUD_CP_BINARY_TIMEOUT_MS);
 		const cancelled = new AbortController();
