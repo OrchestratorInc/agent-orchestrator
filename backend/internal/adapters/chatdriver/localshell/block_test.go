@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2/permissions"
 )
 
 // blockFixture is an orchestrator's workspace, a worker's repo and its artifacts.
@@ -208,5 +210,62 @@ func TestOrchestratorEdits(t *testing.T) {
 		if reason := policy.Edit(expand(path)); (reason == "") != allowed {
 			t.Errorf("Edit(%q) = %q, want allowed %v", path, reason, allowed)
 		}
+	}
+}
+
+// TestOrchestratorPermissionActions records what each shell check does today with
+// every V2 action. allowList is orchestratorshell's, whose git and gh rules AO Cloud shares.
+func TestOrchestratorPermissionActions(t *testing.T) {
+	policy, expand := blockFixture(t)
+	const runs, refused = true, false
+	recorded := map[permissions.Action]struct {
+		command          string
+		local, allowList bool
+	}{
+		permissions.WorkRead:         {"gh pr view 1", runs, runs},
+		permissions.DraftWrite:       {"echo hi > /ART/plan.md", runs, runs},
+		permissions.WorkerStart:      {"ao spawn --prompt x", runs, runs},
+		permissions.WorkerMessage:    {"ao send --session ao-1 --message x", runs, runs},
+		permissions.WorkerStop:       {"ao session kill ao-1", runs, runs},
+		permissions.HelperStart:      {"ao subagent start x", runs, runs},
+		permissions.ReminderSet:      {"ao follow-up in 1h x", runs, runs},
+		permissions.IssueCreate:      {"gh issue create -t x -b y", runs, refused},
+		permissions.IssueComment:     {"gh issue comment 1 -b x", runs, refused},
+		permissions.PRComment:        {"gh pr comment 1 -b x", runs, refused},
+		permissions.PRReview:         {"gh pr review 1 --approve", runs, refused},
+		permissions.PRMerge:          {"ao pr merge 1", runs, runs},
+		permissions.ReleasePublish:   {"gh release create v1", refused, refused},
+		permissions.PackagePublish:   {"npm publish", refused, refused},
+		permissions.WorkflowRun:      {"gh workflow run x", refused, refused},
+		permissions.ProjectRemove:    {"ao project rm p", runs, runs},
+		permissions.RepoDelete:       {"gh repo delete o/r", refused, refused},
+		permissions.SecretChange:     {"gh secret set X", refused, refused},
+		permissions.AccessGrant:      {"ao token create --name x", refused, refused},
+		permissions.CodeEdit:         {"echo x > /REPO/main.go", refused, refused},
+		permissions.CodeCommit:       {"git commit -am x", refused, refused},
+		permissions.CodePush:         {"git push", refused, refused},
+		permissions.PRCreate:         {"gh pr create --fill", refused, refused},
+		permissions.PermissionChange: {"ao project set-config p --permission bypass-permissions", runs, runs},
+	}
+	seen := map[permissions.Action]bool{}
+	for _, rule := range permissions.Rules() {
+		want, ok := recorded[rule.Action]
+		if !ok || seen[rule.Action] {
+			t.Errorf("%s: recorded %v, repeated %v; want one rule and one recorded command", rule.Action, ok, seen[rule.Action])
+			continue
+		}
+		seen[rule.Action] = true
+		local := policy.Command(expand(want.command), "") == ""
+		allowList, _ := Orchestrator.Allowed(want.command, "/ART")
+		if local != want.local || allowList != want.allowList {
+			t.Errorf("%s (%s): local runs %v, allow list runs %v; want %v, %v", rule.Action, want.command, local, allowList, want.local, want.allowList)
+		}
+		t.Logf("%-18s intended %-13s local runs %-5v allow list runs %v", rule.Action, rule.Answer, local, allowList)
+	}
+	if len(seen) != len(recorded) {
+		t.Errorf("%d actions are recorded, %d have rules", len(recorded), len(seen))
+	}
+	if got := permissions.Default("unlisted.action"); got != permissions.AskEachTime {
+		t.Errorf("an unlisted action answers %s", got)
 	}
 }
