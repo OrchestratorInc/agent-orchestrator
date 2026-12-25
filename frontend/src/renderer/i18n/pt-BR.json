@@ -3767,8 +3767,6 @@
 	"settings.legacySidebarSaveFailed": "Não foi possível salvar o layout da barra lateral. Ele pode ser redefinido ao reiniciar o aplicativo.",
 	"settings.pointerCursor": "Cursor de ponteiro",
 	"settings.pointerCursorHint": "Mostra uma mão sobre botões, abas e linhas em vez da seta da área de trabalho.",
-	"settings.prView": "Visualização de PR",
-	"settings.prViewHint": "Abra um pull request em uma aba própria, com descrição, comentários, verificações e pilha.",
 	"settings.notificationsRevamp": "Notificações renovadas",
 	"settings.notificationsRevampHint": "Experimental. Experimente as notificações renovadas: o sino no rodapé da barra lateral com linhas mais simples, pop-ups no app quando as notificações chegam e uma notificação marcada como lida ao abrir a sessão dela.",
 	"settings.projectInstructions": "Instruções do projeto",

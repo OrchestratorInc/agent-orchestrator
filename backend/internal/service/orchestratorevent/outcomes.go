@@ -3,6 +3,8 @@ package orchestratorevent
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -50,6 +52,9 @@ type OutcomeStore interface {
 	MarkOrchestratorDigestItemsDelivered(ctx context.Context, ids []string, deliveredIn string, at time.Time) (int, error)
 	ListWorkspaceRepos(ctx context.Context, projectID string) ([]domain.WorkspaceRepoRecord, error)
 	WakeTurnReply(ctx context.Context, turnID string) (domain.TurnState, string, error)
+	PutOrchestratorOpenWake(ctx context.Context, key string, session domain.SessionID, data string, openedAt time.Time) error
+	DeleteOrchestratorOpenWake(ctx context.Context, key string) error
+	ListOrchestratorOpenWakes(ctx context.Context) ([]string, error)
 }
 
 // OutcomeDeps configures Outcomes. Attended, Poke, Now, Logger and NewKey are optional.
@@ -92,6 +97,8 @@ type Outcomes struct {
 	wakeSkipped map[string]time.Time
 	// unclaimed holds, by turn, digest-marked replies TurnReplied could not end, tried again on the next health tick.
 	unclaimed map[string]unclaimedReply
+	// restored is set once the open wakes recorded before a restart are back in open.
+	restored bool
 }
 
 // unclaimedReply is a digest-marked reply of a turn no wake owned when it ended; byUser marks one the user's message led,
@@ -159,6 +166,10 @@ func (o *Outcomes) ComposeWake(ctx context.Context, in reportsvc.WakeInput) (rep
 		return reportsvc.Wake{}, false
 	}
 	key := o.d.NewKey()
+	if in.DeliveryID != "" {
+		sum := sha256.Sum256([]byte(in.DeliveryID))
+		key = "wk_" + hex.EncodeToString(sum[:8])
+	}
 	var b strings.Builder
 	if !in.UserTurn {
 		fmt.Fprintf(&b, "Why you woke: %s\nWake key: %s\n\n", o.why(in), key)
@@ -419,6 +430,7 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 	}
 	o.open[target] = append(o.open[target], wake)
 	o.mu.Unlock()
+	o.record(ctx, wake)
 	// A short turn can end before its wake is registered here, when its turn-end call found nothing to end:
 	// the health loop looks again now rather than at its next tick.
 	if wake.TurnID != "" && o.d.Poke != nil {
@@ -446,6 +458,61 @@ type wakeResult struct {
 	DigestItemID string
 	DowngradedBy domain.WakeDowngrade
 	Held         bool
+}
+
+// record keeps an open wake across a restart.
+func (o *Outcomes) record(ctx context.Context, w *openWake) {
+	data, err := json.Marshal(w)
+	if err == nil {
+		err = o.d.Store.PutOrchestratorOpenWake(ctx, w.Key, w.SessionID, string(data), w.StartedAt)
+	}
+	if err != nil {
+		o.d.Logger.Warn("orchestrator wake: record open wake", "wakeKey", w.Key, "error", err)
+	}
+}
+
+func (o *Outcomes) forget(ctx context.Context, key string) {
+	if err := o.d.Store.DeleteOrchestratorOpenWake(ctx, key); err != nil {
+		o.d.Logger.Warn("orchestrator wake: forget ended wake", "wakeKey", key, "error", err)
+	}
+}
+
+// restore puts back, once, the open wakes recorded before the daemon restarted.
+func (o *Outcomes) restore(ctx context.Context) {
+	o.mu.Lock()
+	done := o.restored
+	o.mu.Unlock()
+	if done {
+		return
+	}
+	rows, err := o.d.Store.ListOrchestratorOpenWakes(ctx)
+	if err != nil {
+		o.d.Logger.Warn("orchestrator wake: restore open wakes", "error", err)
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.restored {
+		return
+	}
+	o.restored = true
+	for _, row := range rows {
+		var w openWake
+		if err := json.Unmarshal([]byte(row), &w); err != nil || w.Key == "" {
+			continue
+		}
+		if slices.ContainsFunc(o.open[w.SessionID], func(open *openWake) bool { return open.Key == w.Key }) {
+			continue
+		}
+		if w.TurnID != "" {
+			o.wakeTurns[w.TurnID] = w.StartedAt
+		}
+		o.open[w.SessionID] = append(o.open[w.SessionID], &w)
+	}
+	for id, wakes := range o.open {
+		slices.SortStableFunc(wakes, func(a, b *openWake) int { return a.StartedAt.Compare(b.StartedAt) })
+		o.open[id] = wakes
+	}
 }
 
 func (o *Outcomes) reopen(w *openWake) {
@@ -1115,6 +1182,7 @@ func (o *Outcomes) endUnclaimedReply(ctx context.Context, r unclaimedReply) erro
 
 // endWakes ends the open wakes whose turn is over, of the one orchestrator only names or, with only empty, of all.
 func (o *Outcomes) endWakes(ctx context.Context, only domain.SessionID, sessions map[domain.SessionID]domain.SessionRecord, now time.Time) error {
+	o.restore(ctx)
 	var open []openWake
 	o.mu.Lock()
 	for id, wakes := range o.open {
@@ -1151,12 +1219,15 @@ func (o *Outcomes) endWakes(ctx context.Context, only domain.SessionID, sessions
 		if _, err := o.endWake(ctx, w, reply, reason); err != nil {
 			if now.Sub(w.StartedAt) >= WakeAbandonAfter {
 				o.d.Logger.Warn("orchestrator wake: gave up ending it", "wakeKey", w.Key, "error", err)
+				o.forget(ctx, w.Key)
 				continue
 			}
 			// Tried again on the next pass rather than lost.
 			o.reopen(&w)
 			errs = append(errs, err)
+			continue
 		}
+		o.forget(ctx, w.Key)
 	}
 	return errors.Join(errs...)
 }

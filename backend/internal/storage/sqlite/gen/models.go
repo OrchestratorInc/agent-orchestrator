@@ -622,6 +622,13 @@ type OrchestratorFollowUp struct {
 	Outcome            string
 }
 
+type OrchestratorOpenWake struct {
+	WakeKey   string
+	SessionID string
+	Data      string
+	OpenedAt  time.Time
+}
+
 type OrchestratorPromptLaunch struct {
 	SessionID            string
 	ControllerGeneration string
