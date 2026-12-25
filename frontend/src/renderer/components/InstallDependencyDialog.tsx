@@ -123,9 +123,10 @@ export function useInstallRunner(onSucceeded: () => void, telemetry?: () => Inst
 		const generation = generationRef.current;
 		pollRef.current = window.setInterval(() => {
 			void (async () => {
-				const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/system/install/{target}", {
+				// A host that disconnects mid-install throws here; polling resumes when it is back.
+				const { data, error } = await (async () => clientForSessionHost(hostId).GET("/api/v1/system/install/{target}", {
 					params: { path: { target: polledTarget } },
-				});
+				}))().catch((error: unknown) => ({ data: undefined, error }));
 				if (generation !== generationRef.current) return;
 				if (error || !data) return; // transient — try again next tick
 				setJob(data as InstallJobWithNotice);
