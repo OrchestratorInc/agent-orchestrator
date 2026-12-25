@@ -36,6 +36,8 @@ import { ChatImageSessionScope } from "./chat-image-source";
 import { activeTurn, hiddenTimelineTurnIds, type ChatModel, type TurnSettings } from "../../types/conversation";
 
 const NO_MODELS: ChatModel[] = [];
+const NO_SESSIONS: ReadonlyMap<string, SubagentSession> = new Map();
+
 /** A section lists this many children, newest first; the rest fold behind Show more. */
 const ROWS_COLLAPSED = 10;
 const NO_SETTINGS: TurnSettings = {};
@@ -326,7 +328,7 @@ function SubagentConversation({
 	useLayoutEffect(() => {
 		if (atEnd.current && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
 	}, [shown, openNested]);
-	const nestedSessions = source.useSessions(childItems?.some(isSubagentSpawn) ? childSession : undefined, hostId);
+	const nestedSessions = source.useSessions(childItems?.some(isSubagentSpawn) ? childSession : undefined, hostId) ?? NO_SESSIONS;
 	const nestedReports = useWorkerUpdateIndex(childItems)?.latest;
 	const running = childSnapshot !== undefined && activeTurn(childSnapshot) !== undefined;
 	const nested = useMemo(

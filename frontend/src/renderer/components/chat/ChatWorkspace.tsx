@@ -5891,7 +5891,8 @@ export function Timeline({
 	}, [snapshot.batchedDeliveries, snapshot.items, workerUpdates]);
 	const workerUpdateIndex = useWorkerUpdateIndex(snapshot.items);
 	const endedSpawns = useEndedSpawns(snapshot.items);
-	const [subagentSessions, setSubagentSessions] = useState(NO_SUBAGENT_SESSIONS);
+	const [readSubagentSessions, setSubagentSessions] = useState<ReadonlyMap<string, SubagentSession>>();
+	const subagentSessions = readSubagentSessions ?? NO_SUBAGENT_SESSIONS;
 	const hasSubagentSpawns = useMemo(() => snapshot.items.some(isSubagentSpawn), [snapshot.items]);
 	const runKeys = useRef<ReadonlyMap<string, string>>(new Map());
 	const collapseEmptyTurns = useContext(BubbleReplies);
@@ -6000,7 +6001,9 @@ export function Timeline({
 		() => (subagentPanelEnabled ? [...unloaded, ...conversationSubagents(subagentTurns)] : NO_SUBAGENTS),
 		[subagentPanelEnabled, subagentTurns, unloaded],
 	);
-	const entries = useStableValue(useMemo(() => subagentsInTabs ? subagentEntries(subagents, snapshot.harness) : undefined, [snapshot.harness, subagents, subagentsInTabs]));
+	const readsSubagentSessions = hasSubagentSpawns || (Boolean(hasOlder) && subagentPanelEnabled);
+	const entriesKnown = subagentsInTabs && (!readsSubagentSessions || readSubagentSessions !== undefined);
+	const entries = useStableValue(useMemo(() => entriesKnown ? subagentEntries(subagents, snapshot.harness) : undefined, [entriesKnown, snapshot.harness, subagents]));
 	const onSubagentEntries = subagentTabs?.onChange;
 	useEffect(() => {
 		onSubagentEntries?.(entries);
@@ -7644,7 +7647,7 @@ export function Timeline({
 	return (
 		<OpenSubagentContext.Provider value={openSubagent}>
 		<ChatSubagentLinks open={openSubagentSession}>
-		{hasSubagentSpawns || (hasOlder && subagentPanelEnabled) ? <SubagentSessionsSource sessionId={snapshot.sessionId} onSessions={setSubagentSessions} /> : null}
+		{readsSubagentSessions ? <SubagentSessionsSource sessionId={snapshot.sessionId} onSessions={setSubagentSessions} /> : null}
 		{subagentPanel?.container ? createPortal(
 			// A search match in a child's step opens the child here, so its folds read the
 			// revealed row the way the timeline's do.
@@ -9708,7 +9711,7 @@ const NO_SUBAGENT_SESSIONS: ReadonlyMap<string, SubagentSession> = new Map();
 const NO_REPORTS: ReadonlyMap<string, SessionReport> = new Map();
 
 /** Reads the chat's subagent sessions. Mounted only for a chat that has some, or history that may. */
-function SubagentSessionsSource({ sessionId, onSessions }: { sessionId: string; onSessions: (sessions: ReadonlyMap<string, SubagentSession>) => void }) {
+function SubagentSessionsSource({ sessionId, onSessions }: { sessionId: string; onSessions: (sessions: ReadonlyMap<string, SubagentSession> | undefined) => void }) {
 	const sessions = useContext(SubagentSourceContext).useSessions(sessionId, useContext(ChatHostId));
 	useEffect(() => onSessions(sessions), [onSessions, sessions]);
 	return null;

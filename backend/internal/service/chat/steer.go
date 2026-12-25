@@ -201,7 +201,7 @@ func (s *Service) RecoverSteer(ctx context.Context, id domain.SessionID, clientM
 		if err != nil || !sent || deliveryUnknown(turn) {
 			return SteerResult{}, ErrSteerDeliveryUncertain
 		}
-		return SteerResult{ProviderTurnID: turn.ProviderTurnID, Replayed: true}, nil
+		return replayPromotedSteer(ctx, s.store, turn)
 	}
 	return replaySteerDelivery(delivery, delivery.RequestJSON)
 }
@@ -539,9 +539,24 @@ func (c *Controller) Steer(ctx context.Context, msg ports.ChatUserMessage) (Stee
 		if err == nil && deliveryUnknown(result.Turn) {
 			return SteerResult{}, ErrSteerDeliveryUncertain
 		}
-		return SteerResult{ProviderTurnID: result.Turn.ProviderTurnID, Replayed: result.Duplicate}, err
+		if err == nil && result.Duplicate {
+			return replayPromotedSteer(ctx, c.store, result.Turn)
+		}
+		return SteerResult{ProviderTurnID: result.Turn.ProviderTurnID}, err
 	}
 	return c.steerLocked(ctx, msg)
+}
+
+// replayPromotedSteer answers a repeated steer whose message was first queued: the turn that took it, or its own.
+func replayPromotedSteer(ctx context.Context, st Store, turn domain.ConversationTurn) (SteerResult, error) {
+	providerTurnID, activityID, found, err := st.PromotedTurnSteer(ctx, turn.ConversationID, turn.ID)
+	if err != nil {
+		return SteerResult{}, errors.Errorf("%w: %w", ErrSteerDeliveryUncertain, err)
+	}
+	if !found {
+		providerTurnID = turn.ProviderTurnID
+	}
+	return SteerResult{ProviderTurnID: providerTurnID, ActivityID: activityID, Replayed: true}, nil
 }
 
 // deliveryUnknown reports a message that failed because the agent may or may not have received it.

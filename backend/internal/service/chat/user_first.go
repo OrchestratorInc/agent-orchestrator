@@ -20,6 +20,9 @@ const (
 
 const undeliveredReason = "The agent may not have received this message. If it does not answer, send it again."
 
+// errStopNotWanted reports a turn left running because the user's message no longer waits, or a question opened.
+var errStopNotWanted = errors.New("the running turn no longer keeps the user's message waiting")
+
 // userHoldLimit is long enough for most commands to end, and short enough that the user is not left waiting.
 const userHoldLimit = 10 * time.Second
 
@@ -107,8 +110,7 @@ func (c *Controller) sendUserFirstLocked(ctx context.Context, msg ports.ChatUser
 	}
 	hold, err := c.store.SteerHold(ctx, c.conversation.ID, lead.TurnID)
 	switch {
-	case background && err == nil && !hold.Asking:
-		c.preemptLocked(context.WithoutCancel(ctx), lead)
+	case background && err == nil && !hold.Asking && c.preemptLocked(context.WithoutCancel(ctx), lead, turn.ID, true):
 	case background || msg.QueuedProviderSwitch == "":
 		c.watchUserMessage(lead, turn.ID, since, background)
 	}
@@ -146,30 +148,38 @@ func (c *Controller) userWaits(ctx context.Context) bool {
 }
 
 // preemptLocked queues the running turn's input again before stopping it, so a crash in between loses nothing.
-// The user sees what comes of input that was theirs, or that they joined.
-func (c *Controller) preemptLocked(ctx context.Context, lead domain.TurnStart) {
-	fail := func(err error) {
+// The user sees what comes of input that was theirs, or that they joined. It reports false when it stops nothing, and
+// takes over the watch for the message otherwise.
+func (c *Controller) preemptLocked(ctx context.Context, lead domain.TurnStart, messageTurnID string, anyStep bool) bool {
+	fail := func(err error) bool {
 		c.log.Error("chat: turn not stopped for the user's message", "session", c.sessionID, "turn", lead.TurnID, "error", err)
+		return false
 	}
 	if _, stopping, err := c.store.RetryTurnIDForSource(ctx, c.conversation.ID, lead.TurnID); err != nil || stopping {
 		if err != nil {
 			fail(err)
 		}
-		return
+		return false
 	}
 	users, err := c.usersTurn(ctx, lead)
 	if err != nil {
-		fail(err)
-		return
+		return fail(err)
 	}
 	if err := c.store.HoldUntakenSteers(ctx, c.conversation.ID, lead.TurnID, c.now()); err != nil {
-		fail(err)
-		return
+		return fail(err)
+	}
+	wanted := func() bool {
+		hold, waiting := c.keepsUserWaiting(ctx, lead.TurnID, messageTurnID)
+		return waiting && !hold.Asking
+	}
+	if !wanted() {
+		c.undoStopLocked(ctx, lead)
+		return false
 	}
 	prompt, err := c.store.RunningTurnPrompt(ctx, c.conversation.ID, lead.TurnID)
 	if err != nil {
-		fail(err)
-		return
+		c.undoStopLocked(ctx, lead)
+		return fail(err)
 	}
 	turnID := c.newID()
 	text := strings.TrimSuffix(strings.TrimSuffix(cmp.Or(prompt.ProviderInputText, prompt.Text), redelivered), resumed)
@@ -186,15 +196,40 @@ func (c *Controller) preemptLocked(ctx context.Context, lead domain.TurnStart) {
 		again.Text, again.Origin, again.SenderSessionID, again.Continuation = text+resumed, domain.MessageOriginAutomation, "", true
 	}
 	if _, err := c.store.AppendRetryUserMessage(ctx, c.conversation.ID, c.sessionID, c.generation, again, turnID, lead.TurnID, c.now()); err != nil {
-		fail(err)
-		return
+		c.undoStopLocked(ctx, lead)
+		return fail(err)
 	}
 	c.bgWG.Go(func() {
-		err := c.interruptTurn(c.bgCtx, lead.TurnID, true)
-		if err != nil && !errors.Is(err, ErrNoActiveTurn) && !errors.Is(err, ErrTurnAlreadyStopped) {
+		err := c.interruptTurn(c.bgCtx, lead.TurnID, true, wanted)
+		if err == nil || c.bgCtx.Err() != nil {
+			return
+		}
+		if !errors.Is(err, ErrNoActiveTurn) && !errors.Is(err, ErrTurnAlreadyStopped) && !errors.Is(err, errStopNotWanted) {
 			c.log.Warn("chat: stop turn for the user's message", "session", c.sessionID, "turn", lead.TurnID, "error", err)
 		}
+		c.sendMu.Lock()
+		undone := c.undoStopLocked(c.bgCtx, lead)
+		c.sendMu.Unlock()
+		if undone {
+			c.watchUserMessage(lead, messageTurnID, time.Now(), anyStep)
+		}
 	})
+	return true
+}
+
+// undoStopLocked lets a turn that is still running go on as if it had never been asked to stop.
+func (c *Controller) undoStopLocked(ctx context.Context, lead domain.TurnStart) bool {
+	undone, err := c.store.UndoTurnStop(ctx, c.conversation.ID, lead.TurnID, c.now())
+	if err != nil {
+		c.log.Error("chat: undo the stop for the user's message", "session", c.sessionID, "turn", lead.TurnID, "error", err)
+		return false
+	}
+	if undone {
+		c.mu.Lock()
+		c.daemonStoppedTurn = ""
+		c.mu.Unlock()
+	}
+	return undone
 }
 
 // usersTurn reports a turn the user started, or one that took a message of theirs.
@@ -246,7 +281,8 @@ func (c *Controller) watchUserMessage(lead domain.TurnStart, messageTurnID strin
 			stop := waiting && !hold.Asking && (anyStep || shareTool(seen, hold.Tools))
 			if stop {
 				c.log.Info("chat: stopping work that holds the user's message", "session", c.sessionID, "turn", lead.TurnID)
-				c.preemptLocked(ctx, lead)
+				stop = c.preemptLocked(ctx, lead, messageTurnID, anyStep)
+				since = time.Now()
 			}
 			c.sendMu.Unlock()
 			if stop || !waiting {

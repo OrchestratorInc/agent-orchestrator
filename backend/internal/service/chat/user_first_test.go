@@ -479,6 +479,107 @@ func TestAnOpenApprovalIsNotStoppedForTheUsersMessage(t *testing.T) {
 	}
 }
 
+func TestAStopThatFailsIsTriedAgainAndNothingIsLostOrDoubled(t *testing.T) {
+	for name, steers := range map[string]bool{"steered": true, "queued": false} {
+		t.Run(name, func(t *testing.T) {
+			r := newUserFirstRig(t, steers)
+			r.provider.interruptErr = errors.New("connection reset")
+			r.hold(t, 100*time.Millisecond)
+			r.awaitTool(t, 1, domain.ActivityStatusRunning)
+
+			r.send(t, questionText, domain.MessageOriginHuman)
+
+			if sent := r.awaitSent(t, 2); sent[1] != questionText || len(r.interrupts()) != 1 {
+				t.Fatalf("provider got %q with interrupts %v, want the user's message after the second stop", sent, r.interrupts())
+			}
+			r.started(t, 2)
+			r.end(t, 2, domain.TurnStateCompleted)
+			sent := r.awaitSent(t, 3)
+			if strings.Count(sent[2], wakeText) != 1 || !strings.Contains(sent[2], reportText) || strings.Contains(sent[2], questionText) {
+				t.Fatalf("last turn = %q, want the stopped wake once, with the report", sent[2])
+			}
+			r.started(t, 3)
+			r.end(t, 3, domain.TurnStateCompleted)
+			r.quiet(t)
+			if sent := r.provider.sentTexts(); len(sent) != 3 {
+				t.Fatalf("provider got %q, want nothing sent twice", sent)
+			}
+		})
+	}
+}
+
+func TestAQuestionThatOpensAsTheTurnIsBeingStoppedIsLeftOpen(t *testing.T) {
+	r := newUserFirstRig(t, false)
+	r.hold(t, 100*time.Millisecond)
+	var once sync.Once
+	r.provider.onWithdraw = func() { once.Do(func() { r.asks(t) }) }
+
+	r.send(t, questionText, domain.MessageOriginHuman)
+	time.Sleep(400 * time.Millisecond)
+	if got := r.interrupts(); len(got) != 0 {
+		t.Fatalf("interrupted %v, want the question left open", got)
+	}
+
+	r.provider.emit(ports.ChatEvent{
+		Kind: ports.ChatEventApprovalResolved, ProviderTurnID: providerTurn(1), RequestID: "ask-1",
+		ActivityKind: domain.ActivityKindApproval, ActivityStatus: domain.ActivityStatusResolved, Summary: "Run git push?",
+	})
+	if sent := r.awaitSent(t, 2); sent[1] != questionText || len(r.interrupts()) != 1 {
+		t.Fatalf("provider got %q with interrupts %v, want the user's message once the question is answered", sent, r.interrupts())
+	}
+}
+
+func TestAMessageTheAgentTakesAsTheTurnIsBeingStoppedIsNotSentAgain(t *testing.T) {
+	r := newUserFirstRig(t, true)
+	r.hold(t, 100*time.Millisecond)
+	r.awaitTool(t, 1, domain.ActivityStatusRunning)
+	withdrawn := make(chan struct{})
+	var once sync.Once
+	r.provider.onWithdraw = func() {
+		once.Do(func() {
+			r.awaitTool(t, 1, domain.ActivityStatusCompleted)
+			close(withdrawn)
+		})
+	}
+
+	r.send(t, questionText, domain.MessageOriginHuman)
+	select {
+	case <-withdrawn:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the turn was never about to be stopped")
+	}
+	time.Sleep(300 * time.Millisecond)
+	if snapshot := r.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return true }); slices.ContainsFunc(snapshot.Activities, func(a domain.ConversationActivity) bool {
+		return strings.Contains(string(a.Detail), `"held"`)
+	}) {
+		t.Fatal("the message is still held, so it would be sent again if the turn fails later")
+	}
+	r.end(t, 1, domain.TurnStateCompleted)
+
+	if sent := r.awaitSent(t, 2); len(r.interrupts()) != 0 || sent[1] != reportText {
+		t.Fatalf("provider got %q with interrupts %v, want the wake to finish and only the report after it", sent, r.interrupts())
+	}
+}
+
+func TestARepeatedSteerNamesTheTurnThatTookIt(t *testing.T) {
+	r := newUserFirstRig(t, true)
+	msg := ports.ChatUserMessage{Text: questionText, ClientMessageID: "steer-1", Origin: domain.MessageOriginHuman}
+	first, err := r.svc.Steer(context.Background(), testSession, msg)
+	if err != nil || first.ProviderTurnID != providerTurn(1) || first.ActivityID == "" {
+		t.Fatalf("steer = %+v %v, want it in the running turn", first, err)
+	}
+	first.Replayed = true
+
+	again, err := r.svc.Steer(context.Background(), testSession, msg)
+	if err != nil || again != first {
+		t.Fatalf("repeated steer = %+v %v, want %+v", again, err, first)
+	}
+	recovered, err := r.svc.RecoverSteer(context.Background(), testSession, msg.ClientMessageID)
+	if err != nil || recovered != first || len(r.provider.steers()) != 1 {
+		t.Fatalf("recovered = %+v %v with %d steers, want %+v and one", recovered, err, len(r.provider.steers()), first)
+	}
+}
+
 func TestASteerThatMayNotHaveArrivedIsReportedAsUncertain(t *testing.T) {
 	r := newUserFirstRig(t, true)
 	r.provider.failWith(errors.New("connection reset"))

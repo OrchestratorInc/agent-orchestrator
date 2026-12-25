@@ -2800,6 +2800,16 @@ WHERE turn_id = sqlc.arg(turn_id)
        OR (json_extract(detail_json, '$.origin') = 'human'
            AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''));
 
+-- Where the user's own latest message joined a turn while it ran; 0 when none did.
+-- name: SelectTurnLastUserSteerSequence :one
+SELECT CAST(COALESCE(MAX(sequence), 0) AS INTEGER) FROM conversation_activities
+WHERE turn_id = sqlc.arg(turn_id)
+  AND kind = 'system'
+  AND json_extract(detail_json, '$.event') = 'steer'
+  AND (json_extract(detail_json, '$.authoredByUser') = 1
+       OR (json_extract(detail_json, '$.origin') = 'human'
+           AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''));
+
 -- A turn's tool calls, leaving out work it put in the background.
 -- name: SelectTurnToolTimes :many
 SELECT id, status, created_at, updated_at FROM conversation_activities
@@ -2841,6 +2851,38 @@ SET detail_json = json_set(detail_json, '$.held', 1),
     revision = revision + 1,
     updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id);
+
+-- name: ReleaseHeldConversationSteers :exec
+UPDATE conversation_activities
+SET detail_json = json_remove(detail_json, '$.held'),
+    revision = revision + 1,
+    updated_at = sqlc.arg(updated_at)
+WHERE conversation_id = sqlc.arg(conversation_id)
+  AND turn_id = sqlc.arg(turn_id)
+  AND kind = 'system'
+  AND json_extract(detail_json, '$.event') = 'steer'
+  AND json_extract(detail_json, '$.held') = 1;
+
+-- Unlinked as well as cancelled, so its source can be sent again later.
+-- name: DropQueuedConversationRetry :exec
+UPDATE conversation_turns
+SET state = 'cancelled', completed_at = sqlc.arg(completed_at), retry_of_turn_id = NULL
+WHERE conversation_id = sqlc.arg(conversation_id)
+  AND retry_of_turn_id = sqlc.arg(retry_of_turn_id)
+  AND state = 'queued'
+  AND promotion_started_at IS NULL;
+
+-- The turn a queued message was steered into, and the row that shows it there.
+-- name: SelectPromotedTurnSteer :one
+SELECT steer.id, turn.provider_turn_id
+FROM conversation_activities AS steer
+JOIN conversation_turns AS turn ON turn.id = steer.turn_id
+WHERE steer.conversation_id = sqlc.arg(conversation_id)
+  AND steer.kind = 'system'
+  AND json_extract(steer.detail_json, '$.event') = 'steer'
+  AND json_extract(steer.detail_json, '$.sourceTurnId') = CAST(sqlc.arg(source_turn_id) AS TEXT)
+ORDER BY steer.sequence DESC
+LIMIT 1;
 
 -- name: RequeuePromotedConversationTurn :execrows
 UPDATE conversation_turns

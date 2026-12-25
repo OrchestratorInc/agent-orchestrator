@@ -3539,6 +3539,50 @@ func (s *Store) HoldUntakenSteers(ctx context.Context, conversationID, turnID st
 	})
 }
 
+// UndoTurnStop drops a running turn's queued redelivery and releases the messages held for it, when the turn goes on
+// after all. It reports false once the turn has ended, which settles both.
+func (s *Store) UndoTurnStop(ctx context.Context, conversationID, turnID string, now time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	undone := false
+	err := s.inTx(ctx, "undo turn stop", func(q *gen.Queries) error {
+		turn, err := q.SelectConversationTurnByID(ctx, turnID)
+		if err != nil {
+			return errors.Errorf("read turn %s: %w", turnID, err)
+		}
+		if turn.State != domain.TurnStateRunning {
+			return nil
+		}
+		if err := q.DropQueuedConversationRetry(ctx, gen.DropQueuedConversationRetryParams{
+			CompletedAt: sql.NullTime{Time: now, Valid: true}, ConversationID: conversationID, RetryOfTurnID: nullableString(turnID),
+		}); err != nil {
+			return errors.Errorf("drop redelivery of turn %s: %w", turnID, err)
+		}
+		if err := q.ReleaseHeldConversationSteers(ctx, gen.ReleaseHeldConversationSteersParams{
+			UpdatedAt: now, ConversationID: conversationID, TurnID: nullableString(turnID),
+		}); err != nil {
+			return errors.Errorf("release steers held by turn %s: %w", turnID, err)
+		}
+		undone = true
+		return nil
+	})
+	return undone, err
+}
+
+// PromotedTurnSteer returns the provider turn a queued message was steered into and the steer's activity.
+func (s *Store) PromotedTurnSteer(ctx context.Context, conversationID, sourceTurnID string) (providerTurnID, activityID string, found bool, err error) {
+	row, err := s.qr.SelectPromotedTurnSteer(ctx, gen.SelectPromotedTurnSteerParams{
+		ConversationID: conversationID, SourceTurnID: sourceTurnID,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, errors.Errorf("read steer of turn %s: %w", sourceTurnID, err)
+	}
+	return row.ProviderTurnID, row.ID, true, nil
+}
+
 // ReturnHeldSteers queues again the user's messages that a stopped turn never took. The message and its
 // steer row change together, so a snapshot never shows both or neither.
 func (s *Store) ReturnHeldSteers(ctx context.Context, conversationID, turnID string, now time.Time) error {

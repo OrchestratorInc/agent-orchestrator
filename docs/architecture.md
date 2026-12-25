@@ -799,8 +799,9 @@ started or joined resumes before reports, as a continuation whose replies they
 see. The agent has taken a message once every tool call it was waiting on ended,
 or it ended one reply and began another; text alone does not count. The daemon
 never stops a turn with an open approval or question, or one that runs no tool
-call and can be steered or is the user's. A steer whose outcome is unknown is
-never sent again. The desktop shows the message in the conversation, not the
+call and can be steered or is the user's. A stop that fails, or that is no longer
+wanted by the time it would reach the agent, is undone and the wait starts again.
+A steer whose outcome is unknown is never sent again. The desktop shows the message in the conversation, not the
 dock, and shows what a wake says from the message that joined it on.
 
 ---

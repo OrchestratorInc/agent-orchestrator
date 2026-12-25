@@ -14,6 +14,8 @@ import { describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { BubbleReplies } from "./ChatTimelineItems";
+import type { SubagentSession } from "./subagent-team";
+import { SubagentSourceContext, type SubagentSource } from "../../hooks/subagent-source";
 import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import claudeCodeLogo from "../../assets/agents/claude-code.svg";
 import { chatFixtureEmpty } from "../../lib/chat-fixture";
@@ -545,6 +547,25 @@ describe("ChatWorkspace subagents", () => {
 		unmount();
 		expect(onChange).toHaveBeenLastCalledWith(undefined);
 		tabBody.remove();
+	});
+
+	it("keeps an open subagent tab undecided until the chat's subagents are read", async () => {
+		const onChange = vi.fn();
+		const tabs = { openId: "older", open: vi.fn(), onChange };
+		const panel = { container: null, reveal: vi.fn(), onAvailableChange: vi.fn(), tabs };
+		let read: ReadonlyMap<string, SubagentSession> | undefined;
+		const source = { useSessions: () => read } as unknown as SubagentSource;
+		const chat = () => (
+			<SubagentSourceContext.Provider value={{ ...source }}>
+				<ChatWorkspace snapshot={snapshot("completed")} sessionRole="orchestrator" orchestratorV2 hasOlder subagentPanel={panel} />
+			</SubagentSourceContext.Provider>
+		);
+		const { rerender } = render(chat());
+		expect(onChange.mock.calls.every(([entries]) => entries === undefined)).toBe(true);
+
+		read = new Map();
+		rerender(chat());
+		await waitFor(() => expect(onChange.mock.lastCall![0].map((entry: { id: string }) => entry.id)).toEqual(["pages", "tests"]));
 	});
 
 	it("opens a child in the Subagents panel and keeps it current as the child works", async () => {

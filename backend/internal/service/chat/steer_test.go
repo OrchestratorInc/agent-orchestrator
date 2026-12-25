@@ -43,6 +43,27 @@ type steerRecorder struct {
 	landed string
 	// onSteer runs while the agent takes the text, before the call returns.
 	onSteer func()
+	// onWithdraw runs when a stop aimed at a turn begins, before it reaches the provider.
+	onWithdraw   func()
+	interruptErr error
+}
+
+func (s *steerRecorder) WithdrawPendingSteersFor(string) func() {
+	if s.onWithdraw != nil {
+		s.onWithdraw()
+	}
+	return nil
+}
+
+func (s *steerRecorder) Interrupt(ctx context.Context, id string) error {
+	s.mu.Lock()
+	err := s.interruptErr
+	s.interruptErr = nil
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return s.fakeConversation.Interrupt(ctx, id)
 }
 
 type cancelAfterSteerRecorder struct {

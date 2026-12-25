@@ -727,6 +727,27 @@ func (q *Queries) DetachSessionConversation(ctx context.Context, arg DetachSessi
 	return err
 }
 
+const dropQueuedConversationRetry = `-- name: DropQueuedConversationRetry :exec
+UPDATE conversation_turns
+SET state = 'cancelled', completed_at = ?1, retry_of_turn_id = NULL
+WHERE conversation_id = ?2
+  AND retry_of_turn_id = ?3
+  AND state = 'queued'
+  AND promotion_started_at IS NULL
+`
+
+type DropQueuedConversationRetryParams struct {
+	CompletedAt    sql.NullTime
+	ConversationID string
+	RetryOfTurnID  sql.NullString
+}
+
+// Unlinked as well as cancelled, so its source can be sent again later.
+func (q *Queries) DropQueuedConversationRetry(ctx context.Context, arg DropQueuedConversationRetryParams) error {
+	_, err := q.db.ExecContext(ctx, dropQueuedConversationRetry, arg.CompletedAt, arg.ConversationID, arg.RetryOfTurnID)
+	return err
+}
+
 const dropQueuedConversationTurns = `-- name: DropQueuedConversationTurns :execrows
 UPDATE conversation_turns
 SET state = 'cancelled', completed_at = ?
@@ -2764,6 +2785,29 @@ type ReleaseConversationQueueHeldByTurnParams struct {
 
 func (q *Queries) ReleaseConversationQueueHeldByTurn(ctx context.Context, arg ReleaseConversationQueueHeldByTurnParams) error {
 	_, err := q.db.ExecContext(ctx, releaseConversationQueueHeldByTurn, arg.ConversationID, arg.TurnID)
+	return err
+}
+
+const releaseHeldConversationSteers = `-- name: ReleaseHeldConversationSteers :exec
+UPDATE conversation_activities
+SET detail_json = json_remove(detail_json, '$.held'),
+    revision = revision + 1,
+    updated_at = ?1
+WHERE conversation_id = ?2
+  AND turn_id = ?3
+  AND kind = 'system'
+  AND json_extract(detail_json, '$.event') = 'steer'
+  AND json_extract(detail_json, '$.held') = 1
+`
+
+type ReleaseHeldConversationSteersParams struct {
+	UpdatedAt      time.Time
+	ConversationID string
+	TurnID         sql.NullString
+}
+
+func (q *Queries) ReleaseHeldConversationSteers(ctx context.Context, arg ReleaseHeldConversationSteersParams) error {
+	_, err := q.db.ExecContext(ctx, releaseHeldConversationSteers, arg.UpdatedAt, arg.ConversationID, arg.TurnID)
 	return err
 }
 
@@ -5655,6 +5699,36 @@ func (q *Queries) SelectProjectConversation(ctx context.Context, projectID *doma
 	return i, err
 }
 
+const selectPromotedTurnSteer = `-- name: SelectPromotedTurnSteer :one
+SELECT steer.id, turn.provider_turn_id
+FROM conversation_activities AS steer
+JOIN conversation_turns AS turn ON turn.id = steer.turn_id
+WHERE steer.conversation_id = ?1
+  AND steer.kind = 'system'
+  AND json_extract(steer.detail_json, '$.event') = 'steer'
+  AND json_extract(steer.detail_json, '$.sourceTurnId') = CAST(?2 AS TEXT)
+ORDER BY steer.sequence DESC
+LIMIT 1
+`
+
+type SelectPromotedTurnSteerParams struct {
+	ConversationID string
+	SourceTurnID   string
+}
+
+type SelectPromotedTurnSteerRow struct {
+	ID             string
+	ProviderTurnID string
+}
+
+// The turn a queued message was steered into, and the row that shows it there.
+func (q *Queries) SelectPromotedTurnSteer(ctx context.Context, arg SelectPromotedTurnSteerParams) (SelectPromotedTurnSteerRow, error) {
+	row := q.db.QueryRowContext(ctx, selectPromotedTurnSteer, arg.ConversationID, arg.SourceTurnID)
+	var i SelectPromotedTurnSteerRow
+	err := row.Scan(&i.ID, &i.ProviderTurnID)
+	return i, err
+}
+
 const selectProvisioningConversationsForSession = `-- name: SelectProvisioningConversationsForSession :many
 SELECT id, latest_sequence FROM conversations
 WHERE current_session_id = ? AND scope = 'session' AND id <> ?
@@ -6171,6 +6245,24 @@ func (q *Queries) SelectTurnLastAssistantText(ctx context.Context, arg SelectTur
 	var text string
 	err := row.Scan(&text)
 	return text, err
+}
+
+const selectTurnLastUserSteerSequence = `-- name: SelectTurnLastUserSteerSequence :one
+SELECT CAST(COALESCE(MAX(sequence), 0) AS INTEGER) FROM conversation_activities
+WHERE turn_id = ?1
+  AND kind = 'system'
+  AND json_extract(detail_json, '$.event') = 'steer'
+  AND (json_extract(detail_json, '$.authoredByUser') = 1
+       OR (json_extract(detail_json, '$.origin') = 'human'
+           AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''))
+`
+
+// Where the user's own latest message joined a turn while it ran; 0 when none did.
+func (q *Queries) SelectTurnLastUserSteerSequence(ctx context.Context, turnID sql.NullString) (int64, error) {
+	row := q.db.QueryRowContext(ctx, selectTurnLastUserSteerSequence, turnID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const selectTurnLeadUserMessage = `-- name: SelectTurnLeadUserMessage :one

@@ -116,9 +116,17 @@ func TestWakeTurnUserFollowsTheRedeliveredWakeAndReadsWhatTheUserHeard(t *testin
 		Detail: []byte(`{"event":"steer","origin":"human","text":"Status?"}`),
 	}, histClock))
 	must(s.AppendAssistantDelta(ctx, conversation, "after", "provider-again", "All green.", "after", histClock))
-	must(s.SettleTurn(ctx, conversation, "provider-again", domain.TurnStateCompleted, "", histClock))
 	if endedIn, joined, said, err := s.WakeTurnUser(ctx, "wake"); err != nil || endedIn != "again" || !joined || !slices.Equal(said, []string{"All green."}) {
 		t.Fatalf("after the user = %q %v %v %v", endedIn, joined, said, err)
+	}
+	must(s.UpsertActivity(ctx, conversation, "provider-again", domain.ConversationActivity{
+		ID: "ask-2", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Summary: "And CI?", ProviderItemID: "ask-2",
+		Detail: []byte(`{"event":"steer","origin":"human","text":"And CI?"}`),
+	}, histClock))
+	must(s.AppendAssistantDelta(ctx, conversation, "digest", "provider-again", "[digest] CI is green.", "digest", histClock))
+	must(s.SettleTurn(ctx, conversation, "provider-again", domain.TurnStateCompleted, "", histClock))
+	if _, joined, said, err := s.WakeTurnUser(ctx, "wake"); err != nil || !joined || !slices.Equal(said, []string{"[digest] CI is green."}) {
+		t.Fatalf("after the user's second message = %v %v %v, want only what answers it", joined, said, err)
 	}
 }
 

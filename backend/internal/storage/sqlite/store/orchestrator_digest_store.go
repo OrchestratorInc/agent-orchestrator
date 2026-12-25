@@ -165,7 +165,7 @@ func (s *Store) WakeTurnReply(ctx context.Context, turnID string) (domain.TurnSt
 }
 
 // WakeTurnUser reports the turn a wake ended in, whether the user's own message joined it, and what the
-// orchestrator wrote after that, over every turn its input was sent again in.
+// orchestrator wrote after the latest one, over every turn its input was sent again in.
 func (s *Store) WakeTurnUser(ctx context.Context, turnID string) (endedIn string, joined bool, said []string, err error) {
 	turns, err := s.redeliveredTurns(ctx, turnID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -176,16 +176,15 @@ func (s *Store) WakeTurnUser(ctx context.Context, turnID string) (endedIn string
 	}
 	for _, turn := range turns {
 		endedIn = turn.ID
-		after := int64(0)
+		after, err := s.qr.SelectTurnLastUserSteerSequence(ctx, nullableString(turn.ID))
+		if err != nil {
+			return "", false, nil, errors.Errorf("read user steer of turn %s: %w", turn.ID, err)
+		}
+		if after > 0 {
+			joined, said = true, nil
+		}
 		if !joined {
-			after, err = s.qr.SelectTurnFirstUserSteerSequence(ctx, nullableString(turn.ID))
-			if err != nil {
-				return "", false, nil, errors.Errorf("read user steer of turn %s: %w", turn.ID, err)
-			}
-			if after == 0 {
-				continue
-			}
-			joined = true
+			continue
 		}
 		texts, err := s.qr.SelectTurnAssistantTextsAfter(ctx, gen.SelectTurnAssistantTextsAfterParams{
 			TurnID: nullableString(turn.ID), AfterSequence: after,
