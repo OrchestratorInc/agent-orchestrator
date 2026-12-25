@@ -401,6 +401,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	if worker.Metadata.WorkspacePath == "" {
 		return TriggerResult{}, errors.Errorf("%w: worker session %q has no workspace to review", ErrInvalid, workerID)
 	}
+	if ports.InRemovedCloudSandbox(worker.Metadata.WorkspacePath) {
+		return TriggerResult{}, errors.Errorf("%w: %w", ErrInvalid, ports.ErrCloudSandboxRemoved)
+	}
 
 	trackedPRs, err := e.prs.ListPRsBySession(ctx, workerID)
 	if err != nil {
