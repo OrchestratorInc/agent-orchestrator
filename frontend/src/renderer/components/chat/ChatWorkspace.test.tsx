@@ -7077,6 +7077,39 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
 	});
 
+	it("keeps the pressed minimap tick previewed when the press focuses the track", () => {
+		useUiStore.setState({ inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } } });
+		render(<ChatWorkspace snapshot={chatFixtureLongHistory(4)} />);
+		const log = screen.getByRole("log");
+		const scrollbar = screen.getByRole("scrollbar", { name: "Conversation scrollbar" });
+		stubGeometry(log, { scrollHeight: 2400, clientHeight: 600, scrollTop: 0 });
+		stubGeometry(scrollbar, { scrollHeight: 600, clientHeight: 600, scrollTop: 0 });
+		fireEvent.scroll(log);
+		const markers = Array.from(scrollbar.querySelectorAll<HTMLElement>("[data-chat-scroll-marker]"));
+		const active = () => markers.findIndex((marker) =>
+			marker.querySelector(".chat-scroll-marker")?.classList.contains("chat-scroll-marker-active"));
+		const thirdTop = Number.parseFloat(markers[2]!.style.top);
+
+		// The browser focuses the track after the press: the tick under the pointer keeps the preview.
+		fireEvent.pointerMove(scrollbar, { clientY: thirdTop });
+		fireEvent.pointerDown(scrollbar, { pointerId: 1, button: 0, clientY: thirdTop });
+		fireEvent.focus(scrollbar);
+		expect(active()).toBe(2);
+		expect(screen.getByRole("tooltip")).toHaveTextContent("Move the approval fan-out behind the port (round 3)");
+		fireEvent.pointerUp(scrollbar, { pointerId: 1, clientY: thirdTop });
+		expect(active()).toBe(2);
+		expect(screen.getByRole("tooltip")).toHaveTextContent("(round 3)");
+
+		// Keyboard focus with no press previews the tick being read.
+		fireEvent.blur(scrollbar);
+		fireEvent.pointerLeave(scrollbar);
+		const current = markers.findIndex((marker) =>
+			marker.querySelector(".chat-scroll-marker")?.classList.contains("chat-scroll-marker-current"));
+		expect(current).toBeGreaterThanOrEqual(0);
+		fireEvent.focus(scrollbar);
+		expect(active()).toBe(current);
+	});
+
 	it("limits conversation minimap navigation to human prompts", () => {
 		const snapshot = structuredClone(chatFixtureLongHistory(2));
 		snapshot.items.splice(1, 0, {
