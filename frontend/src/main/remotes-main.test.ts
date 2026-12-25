@@ -548,7 +548,7 @@ describe("registerRemotesIpc", () => {
 		let answer: (hostId: string) => void = () => undefined;
 		const identity = vi.fn(async () => "h_workbox").mockImplementationOnce(() => new Promise<string>((resolve) => { answer = resolve; }));
 		const close = vi.fn(async () => {});
-		const start = vi.fn(async (_entry: { password: string }) => ({ base: "http://127.0.0.1:5000/token", previewUrl: (_sessionId: string, sourceUrl: string) => sourceUrl, resolvePreviewUrl: (_sessionId: string, viewedUrl: string) => viewedUrl, agentBrowserUrl: async () => "", isAgentBrowserUrl: () => false, isRenderUrl: () => false, externalUrl: (value: string) => value, openLoopbackTunnel: async () => { throw new Error("no tunnel"); }, loopbackReach: async () => false, close }));
+		const start = vi.fn(async (_entry: { password: string }) => ({ base: "http://127.0.0.1:5000/token", previewUrl: (_sessionId: string, sourceUrl: string) => sourceUrl, resolvePreviewUrl: (_sessionId: string, viewedUrl: string) => viewedUrl, agentBrowserUrl: async () => "", isAgentBrowserUrl: () => false, isRenderUrl: () => false, isArtifactUrl: () => false, externalUrl: (value: string) => value, openLoopbackTunnel: async () => { throw new Error("no tunnel"); }, loopbackReach: async () => false, close }));
 		const ipc = fakeIpc();
 		registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(start), requireAccount: signedIn, identity, probe: async () => "online" });
 		const checking = ipc.invoke("remotes:connect", url, "h_workbox");

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { isAgentPageUrl, isCloudRenderPageUrl } from "../shared/agent-page-url";
-import { agentPageRequestAllowed, nearestAgentPage } from "./render-frame-network";
+import { agentPageRequestAllowed, nearestAgentPage, requestingAgentPage, type GuardedFrame } from "./render-frame-network";
 
 const render = "http://127.0.0.1:3042/api/v1/sessions/p-1/renders/r1";
 const artifact = "http://127.0.0.1:3042/api/v1/sessions/p-1/artifact-files/q3/report.html";
@@ -122,5 +122,18 @@ describe("a remote host's artifact page", () => {
 		expect(await allowed("http://ao-preview-0123.localhost:4000/q3/chart.png")).toBe(true);
 		for (const other of ["http://ao-preview-4567.localhost:4000/q3/chart.png", "http://127.0.0.1:4000/token/api/v1/sessions", "http://localhost:8080/", "http://192.168.1.1/"]) expect(await allowed(other), other).toBe(false);
 		expect(await allowed("http://router.lan/", "10.0.0.1")).toBe(false);
+	});
+
+	it("is framed by the app, and by another page only under that page's own rule", async () => {
+		const other = "http://ao-preview-4567.localhost:4000/a.html";
+		const isRemote = (url: string) => isRemoteArtifact(url) || url === other;
+		const app = { url: "app://renderer/index.html", parent: null };
+		const framedIn = (parent: GuardedFrame, url: string) => requestingAgentPage({ url, resourceType: "subFrame", frame: { url: remote, parent } }, () => false, isRemote);
+		expect(framedIn(app, other)).toBeUndefined();
+		const page = { url: remote, parent: app };
+		expect(framedIn(page, other)).toBe(remote);
+		expect(framedIn({ url: "https://docs.example/", parent: page }, other)).toBe(remote);
+		expect(await agentPageRequestAllowed(other, remote, undefined, isRemote)).toBe(false);
+		expect(await agentPageRequestAllowed("http://ao-preview-0123.localhost:4000/q3/appendix.html", remote, undefined, isRemote)).toBe(true);
 	});
 });

@@ -26,6 +26,20 @@ export function nearestAgentPage(frame: GuardedFrame | null | undefined, isRemot
 }
 
 /**
+ * The agent page a request is judged by, for the guard in main.ts. Loading a
+ * remote host's artifact into a frame is the request of the page around that
+ * frame: undefined when the app frames it, and that page's own rule otherwise.
+ */
+export function requestingAgentPage(
+	request: { url: string; resourceType: string; frame?: GuardedFrame | null },
+	isRemoteRender: (url: string) => boolean,
+	isRemoteArtifact: (url: string) => boolean,
+): string | undefined {
+	const from = request.resourceType === "subFrame" && isRemoteArtifact(request.url) ? request.frame?.parent : request.frame;
+	return nearestAgentPage(from, (url) => isRemoteRender(url) || isRemoteArtifact(url));
+}
+
+/**
  * Whether a request made from agent page `pageUrl` in the chat may go out. A
  * page may load public addresses and its own files on this computer; nothing
  * else here or on its network: not the daemon's API, not another session's
