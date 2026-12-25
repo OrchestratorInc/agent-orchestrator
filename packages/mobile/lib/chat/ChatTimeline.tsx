@@ -642,7 +642,7 @@ function Timeline({
 	const orchestrator = useOrchestratorChat();
 	const items = useMemo(() => {
 		const all = readableConversationItems(snapshot, sentTurnId, orchestrator.on);
-		const said = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns) : orchestrator.hadOrchestrator ? orchestratorV2Items(all, snapshot.turns, false) : all;
+		const said = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns, true, snapshot.items) : orchestrator.hadOrchestrator ? orchestratorV2Items(all, snapshot.turns, false, snapshot.items) : all;
 		// A reaction shows on its message's bubble; one that brought worker reports stays for those.
 		const readable = orchestrator.v2 || orchestrator.hadOrchestrator ? said.filter((item) => !reactionOf(item) || (item.kind === "message" && piggybackedUpdates(item).length > 0)) : said;
 		if (!anchor?.text || snapshot.items.some((item) => matchesSend(item, anchor))) return readable;

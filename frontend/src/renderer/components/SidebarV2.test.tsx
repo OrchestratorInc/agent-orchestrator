@@ -844,10 +844,13 @@ describe("Sessions and orchestrators", () => {
 		const names = () => Array.from(section.querySelectorAll("[data-orchestrator-open]"), (row) => row.textContent);
 		expect(names()[0]).toContain("Nova");
 		expect(names()[1]).toContain("Release");
-		// Dragging tells the two apart too: the remote row moves above this computer's.
+		// Each machine's orchestrators sit under its name, this computer's first, with no host pill on the row.
+		expect(Array.from(section.querySelectorAll("[data-orchestrator-place-label]"), (label) => label.textContent)).toEqual(["This computer", "Box B"]);
+		expect(within(release).queryByText("Box B")).toBeNull();
+		// A drop on another machine's orchestrator leaves each under its own machine.
 		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: sessionUiKey("proj-1", "box-b") }, over: { id: "proj-1" } }));
-		expect(names()[0]).toContain("Release");
-		expect(names()[1]).toContain("Nova");
+		expect(names()[0]).toContain("Nova");
+		expect(names()[1]).toContain("Release");
 	});
 
 	it("changes orchestrator density and order independently from the Orchestrators ⋯ menu", async () => {
@@ -906,6 +909,32 @@ describe("Sessions and orchestrators", () => {
 		expect(rows()).toEqual(["proj-2", "proj-1", "proj-0"]);
 	});
 
+	it("drags an orchestrator with its workers and reorders pins among themselves", () => {
+		const orch = (id: string): WorkspaceSession => ({ ...session, id: `${id}-orchestrator`, workspaceId: id, kind: "orchestrator", status: "idle" });
+		const bot = (id: string, name: string, workers: WorkspaceSession[] = []): WorkspaceSummary => ({ ...botProject(name), id, path: `/tmp/${id}`, sessions: [orch(id), ...workers] });
+		const worker: WorkspaceSession = { ...session, id: "proj-b-1", workspaceId: "proj-b", title: "Build release", parentSessionId: "proj-b-orchestrator" };
+		useSidebarViewStore.setState({ orchestratorProjectIds: null, orchestratorSort: "recent", pinnedOrchestratorIds: ["proj-a", "proj-b"], expandedBots: new Map([["proj-b", true]]) });
+		renderSidebar({ workspaces: [bot("proj-a", "Alpha"), bot("proj-b", "Bravo", [worker]), bot("proj-c", "Charlie"), adhoc] });
+		const rows = () => Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"));
+		const bravoWorkers = () => document.querySelector('[data-orchestrator-row="proj-b"]')?.closest("[data-orchestrator-group]")?.querySelector("[data-orchestrator-workers]");
+		expect(rows()).toEqual(["proj-a", "proj-b", "proj-c"]);
+
+		// The workers stay laid out in their orchestrator's group, which moves as one, instead of leaving blank space.
+		act(() => dragStarts.get("sidebar-orchestrators")?.({ active: { id: "proj-a" } }));
+		expect(bravoWorkers()).toBeInTheDocument();
+		expect(bravoWorkers()).not.toHaveClass("invisible");
+
+		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-a" }, over: { id: "proj-b" } }));
+		expect(rows()).toEqual(["proj-b", "proj-a", "proj-c"]);
+		expect(useSidebarViewStore.getState()).toMatchObject({ pinnedOrchestratorIds: ["proj-b", "proj-a"], orchestratorSort: "recent" });
+
+		// A drop across the pin boundary keeps both orders.
+		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-c" }, over: { id: "proj-b" } }));
+		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-a" }, over: { id: "proj-c" } }));
+		expect(rows()).toEqual(["proj-b", "proj-a", "proj-c"]);
+		expect(useSidebarViewStore.getState()).toMatchObject({ pinnedOrchestratorIds: ["proj-b", "proj-a"], orchestratorSort: "recent" });
+	});
+
 	it("pins orchestrators above the activity-ordered rest, newest pin first, from the row's ⋯ and context menus", async () => {
 		const user = userEvent.setup();
 		const orch = (id: string, at: string): WorkspaceSession => ({ ...session, id: `${id}-orchestrator`, workspaceId: id, kind: "orchestrator", status: "idle", updatedAt: at, lastInteractionAt: at, lastUserMessageAt: at });
@@ -929,10 +958,10 @@ describe("Sessions and orchestrators", () => {
 		await user.click(await screen.findByRole("menuitem", { name: "Pin to top" }));
 		expect(rows()).toEqual(["proj-b", "proj-c", "proj-a"]);
 
-		// Newer activity does not lift a row past the pins, and drags keep the pin order.
+		// Newer activity does not lift a row past the pins, and a drag across the pins changes nothing.
 		act(() => useSidebarViewStore.getState().touchOrchestrator("proj-a", Date.parse("2026-06-09T00:00:00Z")));
 		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-a" }, over: { id: "proj-b" } }));
-		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-c" }, over: { id: "proj-b" } }));
+		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-b" }, over: { id: "proj-a" } }));
 		expect(rows()).toEqual(["proj-b", "proj-c", "proj-a"]);
 		act(() => useSidebarViewStore.setState({ orchestratorSort: "name" }));
 		expect(rows()).toEqual(["proj-b", "proj-c", "proj-a"]);
@@ -959,9 +988,44 @@ describe("Sessions and orchestrators", () => {
 			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "connected" }],
 			remoteWorkspaces: [messaged("proj-mac", undefined, "box-b")],
 		});
-		expect(Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"))).toEqual(["cloud-mine", "cloud-old", "proj-a", "proj-mac", "proj-old"]);
+		expect(Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"))).toEqual(["proj-a", "proj-old", "cloud-mine", "cloud-old", "proj-mac"]);
 		act(() => useSidebarViewStore.getState().touchOrchestrator("cloud-mate", Date.now(), { ensureListed: true }));
-		expect(Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"))).toEqual(["cloud-mate", "cloud-mine", "cloud-old", "proj-a", "proj-mac", "proj-old"]);
+		expect(Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"))).toEqual(["proj-a", "proj-old", "cloud-mate", "cloud-mine", "cloud-old", "proj-mac"]);
+	});
+
+	it("labels where orchestrators run only once they run in more than one place, with Retry for an offline or unreachable machine", () => {
+		const mac: WorkspaceSummary = { ...botProject("Release"), id: "proj-mac", path: "/tmp/proj-mac", hostId: "box-b", sessions: [] };
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1", sessionUiKey("proj-mac", "box-b")] });
+		renderSidebar({ workspaces: [botProject("Project One"), adhoc] });
+		expect(document.querySelector("[data-orchestrator-place-label]")).toBeNull();
+		cleanup();
+		renderSidebar({
+			workspaces: [botProject("Project One"), adhoc],
+			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "offline" }],
+			remoteWorkspaces: [mac],
+		});
+		const box = screen.getByRole("group", { name: "Box B" });
+		expect(box.querySelector('[data-orchestrator-row="proj-mac"]')).not.toBeNull();
+		expect(within(box).getByText("Offline")).toBeInTheDocument();
+		expect(within(box).getByRole("button", { name: "Retry Box B" })).toBeInTheDocument();
+		cleanup();
+		renderSidebar({
+			workspaces: [botProject("Project One"), adhoc],
+			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "offline", unreachable: true }],
+			remoteWorkspaces: [mac],
+		});
+		const unreachable = screen.getByRole("group", { name: "Box B" });
+		expect(within(unreachable).getByText("Reconnecting…")).toBeInTheDocument();
+		expect(within(unreachable).getByRole("button", { name: "Retry Box B" })).toBeInTheDocument();
+		cleanup();
+		renderSidebar({
+			workspaces: [botProject("Project One"), adhoc],
+			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "connected", missedCheck: true }],
+			remoteWorkspaces: [mac],
+		});
+		const missed = screen.getByRole("group", { name: "Box B" });
+		expect(within(missed).getByText("Reconnecting…")).toBeInTheDocument();
+		expect(within(missed).queryByRole("button", { name: "Retry Box B" })).toBeNull();
 	});
 
 

@@ -107,6 +107,14 @@ export function isDaemonLead(item: ConversationItem | undefined): boolean {
 	return item.origin === "daemon" || item.origin === "automation";
 }
 
+const SUBAGENT_NOTE = "The user doesn't see this message or your subagents.";
+const WORK_STEPS: ReadonlySet<string> = new Set(["command", "file_change", "mcp_tool", "ao_action", "approval", "user_input"]);
+
+/** AO's message bringing an orchestrator its subagents' results (the daemon's SubagentNote). No wake owns its turn, so nothing tells its reply. */
+function isSubagentResults(item: ConversationItem): boolean {
+	return item.kind === "message" && item.role === "user" && item.origin === "automation" && item.text.includes(SUBAGENT_NOTE);
+}
+
 /**
  * Which items fall in an orchestrator's stretch: from a "v2" line to the next
  * "v1" line. Before the first line, a chat that goes on to switch back was the
@@ -154,7 +162,7 @@ function isYours(item: ConversationItem): boolean {
  * own turns (without the prompts AO delivered on their side) and, of each turn
  * AO opened, only its tell or digest. Elsewhere the chat is unchanged.
  */
-export function orchestratorV2Items(items: readonly ConversationItem[], turns: readonly ConversationTurn[], tailV2 = true): ConversationItem[] {
+export function orchestratorV2Items(items: readonly ConversationItem[], turns: readonly ConversationTurn[], tailV2 = true, steps: readonly ConversationItem[] = items): ConversationItem[] {
 	const eras = orchestratorEras(items, tailV2);
 	const turnById = new Map(turns.map((turn) => [turn.id, turn]));
 	// Read before anything is dropped: a hidden prompt would make a wake read as the user's.
@@ -163,6 +171,9 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 	const seen = new Set<string>();
 	const unread = new Set<string>();
 	const replies = new Map<string, string[]>();
+	const results = new Set<string>();
+	const lastStep = new Map<string, number>();
+	const lastReply = new Map<string, number>();
 	for (const item of items) {
 		if (!item.turnId) continue;
 		if (!seen.has(item.turnId)) {
@@ -170,13 +181,23 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 			// Its prompt can be on a page not loaded yet: the turn says who opened it.
 			const promptLoaded = item.kind === "message" && item.role === "user";
 			if (promptLoaded ? isDaemonLead(item) : turnById.get(item.turnId)?.hasEventPrompt) daemonTurns.add(item.turnId);
+			if (promptLoaded && isSubagentResults(item)) results.add(item.turnId);
 			if (!promptLoaded) unread.add(item.turnId);
 		} else if (unread.has(item.turnId) && item.kind === "message" && item.role === "user") {
 			unread.delete(item.turnId);
 			if (!isDaemonLead(item)) daemonTurns.delete(item.turnId);
+			if (isSubagentResults(item)) results.add(item.turnId);
 		}
 		if (isYours(item)) yourTurns.add(item.turnId);
 		if (item.kind === "message" && item.role === "assistant" && !isDigestReply(item)) replies.set(item.turnId, [...(replies.get(item.turnId) ?? []), squash(item.text)]);
+		if (item.kind === "message" && item.role === "assistant" && !isDigestReply(item) && item.text.trim()) lastReply.set(item.turnId, Math.max(item.sequence, lastReply.get(item.turnId) ?? -1));
+	}
+	for (const item of results.size ? steps : []) {
+		if (item.turnId && item.kind === "activity" && WORK_STEPS.has(item.activityKind)) lastStep.set(item.turnId, Math.max(item.sequence, lastStep.get(item.turnId) ?? -1));
+	}
+	// A completed subagent result that ends with an answer after its last step shows as the user's own turns do: nothing else tells it.
+	for (const turnId of results) {
+		if (turnById.get(turnId)?.state === "completed" && (lastReply.get(turnId) ?? -1) > (lastStep.get(turnId) ?? -1)) daemonTurns.delete(turnId);
 	}
 	// A wake shown whole shows its replies, and its tell is usually the last of them again.
 	const repeatsReply = (item: ConversationItem) => {
