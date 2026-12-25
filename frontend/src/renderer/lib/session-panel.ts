@@ -3,7 +3,7 @@ import type { InspectorView } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 
 export function opensInPanel(session: Pick<WorkspaceSession, "cloud" | "mode">): boolean {
-	return Boolean(session.cloud) || session.mode === "chat";
+	return session.cloud ? session.mode !== "tui" : session.mode === "chat";
 }
 
 export const sessionTabView = (sessionId: string): InspectorView => `session:${sessionId}`;
