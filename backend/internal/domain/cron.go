@@ -136,12 +136,13 @@ func (c CronSchedule) Next(after time.Time) time.Time {
 	return time.Time{}
 }
 
-// forward moves t on to next, or an hour of real time when next is a skipped local time that normalized back to t.
+// forward moves t on to next, or a minute of real time when next is a skipped local time that normalized back to t,
+// so no minute after the gap is passed over.
 func forward(t, next time.Time) time.Time {
 	if next.After(t) {
 		return next
 	}
-	return t.Add(time.Hour)
+	return t.Add(time.Minute)
 }
 
 // Latest returns the newest time after since and at or before now that the schedule names.

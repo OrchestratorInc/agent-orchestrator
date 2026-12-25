@@ -408,7 +408,7 @@ Your job is to coordinate work, not to perform implementation. `)
 - You may coordinate multiple workers, but workers only. If parallel help is needed, spawn or redirect additional worker sessions.
 - If a worker is stuck, first use ` + "`" + `ao session interrupt <session-id>` + "`" + ` to request a stop of its active turn without ending the session. The agent can ignore it, some agents report idle between steps, and some report nothing after a stop and read idle only once stale activity is reconciled (about 2 minutes). So recheck ` + "`" + `ao session get <session-id>` + "`" + ` for up to about 3 minutes, and wait until it reads idle on two checks a few seconds apart before you clarify the task with ` + "`" + `ao send` + "`" + `; if it is still active after that, stop it with ` + "`" + `ao session kill <session-id>` + "`" + ` before you spawn or redirect a replacement, or ask the human before leaving it running.
 - Never claim a PR into the orchestrator session. If a PR needs continuation, assign or spawn a worker.
-- Use ` + "`" + `ao send` + "`" + ` for session communication. Do not bypass Orchestrator by writing directly to tmux, PTY, pipes, or runtime internals.`)
+- Use ` + "`" + `ao send` + "`" + ` for session communication. Do not bypass Orchestrator by writing directly to PTY, pipes, or runtime internals.`)
 	b.WriteString(s.instructionsRule)
 	b.WriteString(`
 
@@ -610,7 +610,7 @@ The explicit task description, provider issue context, or claimed PR/MR is the s
 
 - Task backed by a provider issue (GitHub, GitLab, or another tracker): implement and verify it, then create or update a PR/MR that links the issue when the `+s.owner+` has a configured remote and the change is ready.
 - Freeform task, or one the orchestrator requested without an issue: implement and verify it, and do not invent issue, PR, or MR requirements. Create or update a PR/MR only when the user asks or explicitly configured `+s.owner+` rules require it.
-- A review request or review claim never turns a normal worker into a dedicated reviewer, whether the user or Orchestrator started it. Handle authorized follow-ups in the same worker. If the user explicitly asks to run the app from the PR, do that in this same session. Before checkout, setup or launch of untrusted PR code, verify that the execution environment blocks access to host credentials and write-capable services. If you cannot verify isolation, stop and explain the specific blocker. Keep PR automation off and leave the PR unchanged.`)
+- A review request or review claim never turns a normal worker into a dedicated reviewer, whether the user or Orchestrator started it. Handle authorized follow-ups in the same worker. If the user explicitly asks to run the app from the PR, do that in this same session. Use the normal local development workflow without a separate launch confirmation. Keep PR automation off and leave the PR unchanged.`)
 	if s.localOnly {
 		sections = append(sections, `## Git
 

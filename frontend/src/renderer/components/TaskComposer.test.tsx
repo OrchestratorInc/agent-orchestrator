@@ -1804,6 +1804,24 @@ describe("TaskComposer", () => {
 		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenLastCalledWith("org-1", expect.objectContaining({ reasoningEffort: "high" }), { idempotencyKey: expect.any(String) }));
 	});
 
+	it("gives the new chat page a cloud project's effort and approval, and starts the task on them", async () => {
+		const queryClient = cloudFixture("claude-code", { model: "opus", effort: "max", permissions: "accept-edits" });
+		h.cloudListUserAgentModels.mockResolvedValue(accountCatalog([
+			{ id: "opus", displayName: "Opus", default: true, efforts: ["low", "medium", "high", "max"], defaultEffort: "medium" },
+		]));
+		let composer!: ReturnType<typeof useTaskLaunch>;
+		const Capture = () => { composer = useTaskLaunch({ projectId: "cloud-1" }); return null; };
+		render(<Wrap queryClient={queryClient}><Capture /><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		await waitFor(() => expect(composer.turnSettings).toMatchObject({ reasoningEffort: "max", approvalMode: "accept-edits" }));
+		fireEvent.change(task(), { target: { value: "Do the work" } });
+		await waitForTaskReady();
+		fireEvent.click(startTask());
+		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalled());
+		const request = h.cloudCreateSession.mock.calls[0]?.[1];
+		expect([undefined, "max"]).toContain(request.reasoningEffort);
+		expect(request.approvalMode).toBeUndefined();
+	});
+
 	it("starts a cloud task in the terminal when that is the default", async () => {
 		h.cloudProjects.push({ id: "cloud-1", displayName: "Cloud", repositoryUrl: "https://example.com/repo", defaultBranch: "main", config: { worker: { agent: "claude-code" } } });
 		h.cloudCreateSession.mockResolvedValue({ session: { id: "session-1" } });
@@ -5237,6 +5255,38 @@ describe("useTaskLaunch on the new chat page", () => {
 		await waitFor(() => expect(ref.task?.agent.value).toBe("codex"));
 		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-b"));
 		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
+	});
+
+	it("starts a chat without a project on the saved OpenCode 2 default with no provider connections", async () => {
+		const agent = agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unknown" });
+		agent.authentication.reasonCode = "auth_no_connections";
+		h.agentCatalog = { agents: [agent] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") {
+				return { data: { defaultSessionMode: "chat", chatHarnesses: [agent.id],
+					standaloneDefault: { agent: agent.id, model: "opencode/big-pickle" } } };
+			}
+			if (path.includes("/models")) {
+				return { data: { agent: agent.id, selectionMode: "catalog", allowCustom: true, refreshRecommended: false,
+					models: [{ id: "opencode/big-pickle", label: "Big Pickle" }] } };
+			}
+			return { data: {} };
+		});
+		h.post.mockResolvedValue({ data: { session: { id: "standalone-1" } } });
+		const ref = launcher("__standalone__");
+		await waitFor(() => expect({
+			agent: ref.task?.agent.value,
+			model: ref.task?.turnSettings.model,
+			canSubmit: ref.task?.canSubmit,
+			error: ref.task?.remoteLoadError,
+		}).toEqual({ agent: agent.id, model: "opencode/big-pickle", canSubmit: true, error: undefined }));
+		expect(ref.task?.agentChoices).toEqual([{ id: agent.id, label: "OpenCode 2" }]);
+		await act(async () => {
+			await expect(ref.task?.launch("Say hello", { interfaceMode: "chat" })).resolves.toBe("standalone-1");
+		});
+		expect(h.post).toHaveBeenCalledWith("/api/v1/sessions", expect.objectContaining({
+			body: expect.objectContaining({ harness: agent.id, mode: "chat", prompt: "Say hello" }),
+		}));
 	});
 
 	it("falls back to the agent's own default when the Settings default model is not listed", async () => {

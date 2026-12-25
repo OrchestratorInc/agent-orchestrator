@@ -334,6 +334,8 @@ export type WorkspaceSession = {
 		agentUsageLimit?: CloudCpSessionAgentUsageLimit;
 		/** Maximum permission mode for Cloud turns in this session. */
 		permissionMode?: "read-only" | "standard" | "trusted";
+		/** The approval mode a turn sent without one runs with, from its project's settings; absent when permissionMode decides it. */
+		currentApprovalMode?: string;
 		sandboxProvider?: string;
 		desiredState?: string;
 		observedState?: string;
@@ -736,7 +738,7 @@ export function isScratchpadWorkspace(workspace: Pick<WorkspaceSummary, "kind" |
  * UI, a standalone agent and a project shared from another organization stay
  * as they are.
  */
-export function isProjectBotWorkspace(workspace: WorkspaceSummary): boolean {
+export function isProjectBotWorkspace(workspace: Pick<WorkspaceSummary, "identity" | "kind" | "standaloneAgent" | "shared" | "cloudOrchestratorMode">): boolean {
 	return Boolean(workspace.identity) && workspace.identity?.chatUnsupported !== true && !isScratchpadWorkspace(workspace) && !workspace.standaloneAgent
 		&& (!workspace.shared || isGuestOrchestrator(workspace));
 }
