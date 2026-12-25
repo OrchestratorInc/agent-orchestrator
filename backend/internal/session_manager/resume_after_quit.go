@@ -322,7 +322,7 @@ func (m *Manager) resumeAfterQuitSession(ctx context.Context, id domain.SessionI
 	}
 }
 
-// startCutOffChats begins again, once, each chat start the last stop cut off.
+// startCutOffChats begins again, once per launch, each chat start a stop cut off.
 // Its prompt is still queued, or its agent has it and the sweep asks it to
 // continue.
 func (m *Manager) startCutOffChats(ctx context.Context, recs []domain.SessionRecord) {
@@ -333,7 +333,9 @@ func (m *Manager) startCutOffChats(ctx context.Context, recs []domain.SessionRec
 		}
 		m.runInBackground(func() {
 			_, err := m.resumeAgentWithMode(ctx, rec.ID, true, nil)
-			if err != nil {
+			if err != nil && ctx.Err() != nil {
+				err = errors.Join(err, m.noteStartAfterRestart(rec.ID))
+			} else if err != nil {
 				// A start by hand holds this gate and records its own result.
 				if m.beginAgentResume(ctx, rec.ID) == nil {
 					current, stateErr := m.getRecord(ctx, rec.ID)

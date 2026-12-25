@@ -151,7 +151,8 @@ func (m *Manager) keepPrompts(ctx context.Context, prompts []domain.UnfinishedPr
 func (m *Manager) beginAgainAfterRestart(ctx context.Context, id domain.SessionID) error {
 	prompts := slices.DeleteFunc(m.unfinishedPrompts(ctx), func(prompt domain.UnfinishedPrompt) bool { return prompt.SessionID != id })
 	err := m.keepPrompts(ctx, prompts)
-	if store, ok := m.store.(unfinishedPromptStore); ok {
+	taken := slices.ContainsFunc(prompts, func(prompt domain.UnfinishedPrompt) bool { return m.promptTaken(ctx, prompt) })
+	if store, ok := m.store.(unfinishedPromptStore); ok && !taken {
 		err = errors.Join(err, store.ForgetUnusedProvider(ctx, id))
 	}
 	return errors.Join(err, m.noteStartAfterRestart(id))

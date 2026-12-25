@@ -47,21 +47,23 @@ type lockedWriteCloser struct {
 	// reaches the agent, so no reply to it can come back.
 	broken    chan struct{}
 	breakOnce sync.Once
-	// promptSent closes once the prompt of the last started turn is written.
+	// promptSent closes once the prompt of the last started turn is written. It
+	// has its own lock because a write to an agent that stopped reading blocks.
+	promptMu   sync.Mutex
 	promptSent chan struct{}
 }
 
 func (w *lockedWriteCloser) expectPrompt() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
+	w.promptMu.Lock()
+	defer w.promptMu.Unlock()
 	w.promptSent = make(chan struct{})
 }
 
 // waitPrompt returns when a started turn's prompt is written.
 func (w *lockedWriteCloser) waitPrompt(limit time.Duration) {
-	w.mu.Lock()
+	w.promptMu.Lock()
 	sent := w.promptSent
-	w.mu.Unlock()
+	w.promptMu.Unlock()
 	if sent == nil {
 		return
 	}
@@ -83,6 +85,8 @@ func (w *lockedWriteCloser) Write(data []byte) (int, error) {
 	if err != nil {
 		w.breakOnce.Do(func() { close(w.broken) })
 	}
+	w.promptMu.Lock()
+	defer w.promptMu.Unlock()
 	if w.promptSent != nil && bytes.Contains(data, []byte(`"method":"session/prompt"`)) {
 		close(w.promptSent)
 		w.promptSent = nil
