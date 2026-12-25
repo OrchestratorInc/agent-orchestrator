@@ -162,6 +162,8 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const saved = useRef(JSON.stringify(initialValues));
 	const upstreamOrchestrator = useRef({ agent: initialValues.orchestratorAgent, model: initialValues.orchestratorModel });
 	const orchestratorRefreshVersion = useRef(0);
+	const failedKey = useRef<{ draft: string; validity?: string; section?: SettingsSection; field?: ValidationField } | undefined>(undefined);
+	const [error, setError] = useState<string>();
 	const upstream = useRef(initialValues);
 	const upstreamKey = JSON.stringify(initialValues);
 	useEffect(() => {
@@ -174,19 +176,21 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		if (previous.orchestratorAgent !== next.orchestratorAgent || previous.orchestratorModel !== next.orchestratorModel) orchestratorRefreshVersion.current += 1;
 		const before = JSON.parse(saved.current) as ProjectSettingsDraft;
 		saved.current = JSON.stringify(withFields(before, next, changed.flat()));
+		if (failedKey.current?.draft === saved.current && failedKey.current.validity === undefined) {
+			failedKey.current = undefined;
+			setError(undefined);
+		}
 		setDraft((current) => withFields(current, next, changed.filter((fields) => fields.every((field) => current[field] === before[field])).flat()));
 	}, [upstreamKey]);
-	const failedKey = useRef<{ draft: string; validity?: string; section?: SettingsSection; field?: ValidationField } | undefined>(undefined);
-	const [error, setError] = useState<string>();
 	const [replacementError, setReplacementError] = useState<string>();
 	const [didSave, setDidSave] = useState(false);
 	const [showSaving, setShowSaving] = useState(false);
 	const [validity, setValidity] = useState({ worker: true, orchestrator: true, reviewer: true });
 	const mutation = useMutation({
 		mutationFn: (values: ProjectSettingsDraft) => save(values, JSON.parse(saved.current) as ProjectSettingsDraft),
-		onMutate: () => orchestratorRefreshVersion.current,
-		onSuccess: (result, values, startedAtVersion) => {
-			const newerRefresh = refreshOrchestratorDefaults && startedAtVersion !== undefined && startedAtVersion !== orchestratorRefreshVersion.current;
+		onMutate: () => ({ orchestratorVersion: orchestratorRefreshVersion.current, baseline: saved.current }),
+		onSuccess: (result, values, startedAt) => {
+			const newerRefresh = refreshOrchestratorDefaults && startedAt !== undefined && startedAt.orchestratorVersion !== orchestratorRefreshVersion.current;
 			const latest = upstreamOrchestrator.current;
 			const normalized = newerRefresh
 				? { ...(result.values ?? values), orchestratorAgent: latest.agent, orchestratorModel: latest.model }
@@ -206,7 +210,8 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 			setReplacementError(result.replacementError ?? undefined);
 			setDidSave(true);
 		},
-		onError: (cause, values) => {
+		onError: (cause, values, startedAt) => {
+			if (startedAt && startedAt.baseline !== saved.current && saved.current === JSON.stringify(values)) return;
 			failedKey.current = { draft: JSON.stringify(values) };
 			setError(cause instanceof Error ? cause.message : t("settings.project.saveFailed"));
 		},

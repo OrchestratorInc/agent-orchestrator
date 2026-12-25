@@ -355,6 +355,38 @@ describe("orchestrator defaults refreshed from Chat", () => {
 		await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ workerAgent: "goose", workerModel: "", workerEffort: "", orchestratorModel: "outside-model", autoReview: false }), expect.any(Object)));
 	});
 
+	it.each([true, false])("drops the error of a save the project turns out to hold, read before the failure: %s", async (readFirst) => {
+		let fail!: (error: Error) => void;
+		const save = vi.fn().mockReturnValue(new Promise<{}>((_resolve, reject) => { fail = reject; }));
+		const onSaveState = vi.fn();
+		const queryClient = new QueryClient();
+		const view = render(refreshedEditor(initialValues, save, onSaveState, queryClient));
+		fireEvent.change(screen.getByLabelText("worker choice"), { target: { value: "goose" } });
+		fireEvent.submit(document.getElementById("project-settings-form")!);
+		await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+		const confirm = () => view.rerender(refreshedEditor({ ...initialValues, workerAgent: "goose" }, save, onSaveState, queryClient));
+		if (readFirst) confirm();
+		await act(async () => fail(new Error("connection lost")));
+		if (!readFirst) {
+			await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed" })));
+			confirm();
+		}
+		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "idle", dirty: false, error: undefined })));
+	});
+
+	it("saves an outside change again when the page's own save may have overwritten it", async () => {
+		let finish!: (result: {}) => void;
+		const save = vi.fn().mockReturnValueOnce(new Promise<{}>((resolve) => { finish = resolve; })).mockResolvedValue({});
+		const queryClient = new QueryClient();
+		const view = render(refreshedEditor(initialValues, save, undefined, queryClient));
+		fireEvent.change(screen.getByLabelText("orchestrator choice"), { target: { value: "goose" } });
+		fireEvent.submit(document.getElementById("project-settings-form")!);
+		await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+		view.rerender(refreshedEditor({ ...initialValues, workerModel: "outside-model" }, save, undefined, queryClient));
+		await act(async () => finish({}));
+		await waitFor(() => expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ orchestratorAgent: "goose", workerModel: "outside-model" }), expect.any(Object)));
+	});
+
 	it("preserves an unsaved orchestrator choice when Chat defaults refresh", async () => {
 		const save = vi.fn().mockResolvedValue({});
 		const view = render(refreshedEditor(initialValues, save));

@@ -375,13 +375,14 @@ function OrchestratorSandboxProviderRow({ project }: { project: CloudCpProject }
 	const { t } = useTranslation();
 	const { client, baseUrl } = useCloudCp();
 	const queryClient = useQueryClient();
-	const [saved, setSaved] = useState(() => orchestratorSandboxProviderOf(project));
+	const saved = orchestratorSandboxProviderOf(project);
 	const save = useMutation({
 		mutationFn: (orchestratorSandboxProvider: CloudCpOrchestratorSandboxProvider) =>
 			client.updateProjectSettings(project.orgId, project.id, { config: { orchestratorSandboxProvider } }),
-		onSuccess: (response) => {
-			setSaved(orchestratorSandboxProviderOf(response.project));
-			queryClient.setQueryData(cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), response.project);
+		onSuccess: async (response) => {
+			const settingsKey = cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id);
+			await queryClient.cancelQueries({ queryKey: settingsKey });
+			queryClient.setQueryData(settingsKey, response.project);
 			void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
 		},
 	});
@@ -423,9 +424,11 @@ function CoderTemplateParametersSettings({ project, templateId }: { project: Clo
 	const save = useMutation({
 		mutationFn: (patch: Record<string, string>) =>
 			client.updateProjectSettings(project.orgId, project.id, { config: { coder: { parameters: patch } } }),
-		onSuccess: (response, patch) => {
+		onSuccess: async (response, patch) => {
 			saved.current = coderConfigOf(response.project)?.parameters ?? patch;
-			queryClient.setQueryData(cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), response.project);
+			const settingsKey = cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id);
+			await queryClient.cancelQueries({ queryKey: settingsKey });
+			queryClient.setQueryData(settingsKey, response.project);
 			void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
 		},
 	});
@@ -479,9 +482,11 @@ function CoderWorkspaceNamePrefixRow({ project }: { project: CloudCpProject }) {
 	const save = useMutation({
 		mutationFn: (workspaceNamePrefix: string) =>
 			client.updateProjectSettings(project.orgId, project.id, { config: { coder: { workspaceNamePrefix } } }),
-		onSuccess: (response, workspaceNamePrefix) => {
+		onSuccess: async (response, workspaceNamePrefix) => {
 			savedPrefix.current = coderConfigOf(response.project)?.workspaceNamePrefix?.trim() ?? workspaceNamePrefix;
-			queryClient.setQueryData(cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), response.project);
+			const settingsKey = cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id);
+			await queryClient.cancelQueries({ queryKey: settingsKey });
+			queryClient.setQueryData(settingsKey, response.project);
 			void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
 		},
 	});
