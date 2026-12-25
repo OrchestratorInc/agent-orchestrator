@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudCpError } from "./cloud-cp";
 import { ensureCloudTwin, permanentIdentity } from "./cloud-twin";
 
-const patch = vi.hoisted(() => vi.fn());
-vi.mock("./host-clients", () => ({ clientForSessionHost: () => ({ PATCH: patch }) }));
+const { patch, get } = vi.hoisted(() => ({ patch: vi.fn(), get: vi.fn() }));
+vi.mock("./host-clients", () => ({ clientForSessionHost: () => ({ PATCH: patch, GET: get }) }));
 
 const identity = { orchestratorId: "orc_1", name: "Ops", color: "blue" };
 const page = (items: unknown[], nextCursor?: string) => ({ items, page: { hasMore: Boolean(nextCursor), nextCursor } });
@@ -14,8 +14,9 @@ const cloud = {
 	listProjectRepositories: vi.fn(),
 	addProjectRepository: vi.fn(),
 	setOrchestratorMode: vi.fn(),
+	updateProjectSettings: vi.fn(),
 };
-const ensure = (repos: string[] = [], known?: Parameters<typeof ensureCloudTwin>[4]) => ensureCloudTwin(cloud as unknown as Parameters<typeof ensureCloudTwin>[0], "org", identity, repos, known);
+const ensure = (repos: string[] = [], known?: Parameters<typeof ensureCloudTwin>[5]) => ensureCloudTwin(cloud as unknown as Parameters<typeof ensureCloudTwin>[0], "org", "ops", identity, repos, known);
 const refuse = (code: string) => new CloudCpError(code, { status: 409, code });
 
 beforeEach(() => {
@@ -23,6 +24,8 @@ beforeEach(() => {
 	cloud.listProjects.mockResolvedValue(page([]));
 	cloud.listProjectRepositories.mockResolvedValue({ repositories: [] });
 	cloud.createOrchestrator.mockResolvedValue({ project: { id: "new" } });
+	cloud.updateProjectSettings.mockResolvedValue({});
+	get.mockReset().mockResolvedValue({ data: { project: { id: "ops" } } });
 });
 
 describe("ensureCloudTwin", () => {
@@ -52,6 +55,39 @@ describe("ensureCloudTwin", () => {
 		expect(cloud.setOrchestratorMode).not.toHaveBeenCalled();
 		await ensure([], { id: "known", orchestratorMode: "v1" });
 		expect(cloud.setOrchestratorMode).toHaveBeenCalledWith("org", "known", "v2");
+	});
+
+	it("gives a new one the agents and models chosen here, and never touches those of one that exists", async () => {
+		const chosen = (config: unknown, agent = "claude-code") => get.mockResolvedValueOnce({ data: { project: { id: "ops", agent, config } } });
+		chosen({ worker: { agentConfig: { model: "claude-haiku-5-5", effort: "high", permissions: "auto" } }, orchestrator: { agent: "opencode-v2" } });
+		await ensure();
+		expect(get).toHaveBeenCalledWith("/api/v1/projects/{id}", { params: { path: { id: "ops" } } });
+		expect(cloud.updateProjectSettings.mock.calls).toEqual([["org", "new", { config: {
+			worker: { agent: "claude-code", agentConfig: { model: "claude-haiku-5-5", effort: "high" } },
+			orchestrator: { agent: "opencode" },
+		} }]]);
+
+		cloud.updateProjectSettings.mockClear();
+		chosen({ agentConfig: { model: "gpt-5.6" }, worker: { agent: "goose" } }, "codex"); // goose runs on this computer only
+		await ensure();
+		expect(cloud.updateProjectSettings.mock.calls[0]?.[2]).toEqual({ config: { orchestrator: { agent: "codex", agentConfig: { model: "gpt-5.6" } } } });
+
+		cloud.updateProjectSettings.mockClear();
+		chosen({ worker: { agentConfig: { permissions: "auto" } } });
+		await ensure();
+		cloud.listProjects.mockResolvedValue(page([twin("mine")]));
+		await ensure();
+		await ensure([], { id: "known" });
+		expect(cloud.updateProjectSettings).not.toHaveBeenCalled();
+	});
+
+	it("goes on with Cloud's own agents when the choices cannot be read or are refused", async () => {
+		get.mockRejectedValueOnce(new Error("offline"));
+		expect(await ensure(["1"])).toBe("new");
+		get.mockResolvedValueOnce({ data: { project: { id: "ops", agent: "codex", config: { worker: { agentConfig: { effort: "max" } } } } } });
+		cloud.updateProjectSettings.mockRejectedValueOnce(refuse("invalid_request"));
+		expect(await ensure(["1"])).toBe("new");
+		expect(cloud.addProjectRepository).toHaveBeenCalledTimes(2);
 	});
 
 	it("looks nothing up for a known one", async () => {

@@ -63,8 +63,11 @@ type Deps struct {
 	// Deliver gives a session a message from an agent. Its error says whether
 	// the session got it: see ErrNotYet.
 	Deliver func(ctx context.Context, id domain.SessionID, text, messageID string) error
-	Now     func() time.Time
-	Logger  *slog.Logger
+	// AppStartsWorkers says that the desktop app starts workers in Cloud now. It
+	// also connects this computer, so the first one needs no connection yet.
+	AppStartsWorkers func() bool
+	Now              func() time.Time
+	Logger           *slog.Logger
 }
 
 // Service follows the links of this computer's projects.
@@ -121,8 +124,12 @@ func (s *Service) OnCards(fn func()) { s.onCards = fn }
 func (s *Service) Nudge() { signal(s.nudged) }
 
 // Offered says that projects of this computer can run in other places too: it is
-// connected to AO Cloud, which keeps their places in step.
+// connected to AO Cloud, which keeps their places in step, or the app is signed
+// in there and connects it with the first worker.
 func (s *Service) Offered(ctx context.Context) bool {
+	if s.d.AppStartsWorkers != nil && s.d.AppStartsWorkers() {
+		return true
+	}
 	if s.readyAccount() == "" {
 		return false
 	}

@@ -302,4 +302,9 @@ func TestProjectsRunElsewhereOnlyWhereAOCloudOffersIt(t *testing.T) {
 	}
 	a.cloud.off = true
 	offered("signed out", false)
+	app := true
+	a.d.AppStartsWorkers = func() bool { return app }
+	offered("with the app signed in, before this computer is connected", true)
+	app = false
+	offered("after the app closed", false)
 }

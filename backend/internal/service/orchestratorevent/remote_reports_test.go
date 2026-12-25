@@ -416,3 +416,41 @@ func TestAnUnlinkedProjectsWakesDoNotChange(t *testing.T) {
 		}
 	}
 }
+
+// As here: the user's own worker is on the list, its reports go along with a
+// turn, and nobody waits for a note that it went quiet.
+func TestAReportOfTheUsersOwnWorkerElsewhereOnlyGoesAlong(t *testing.T) {
+	r := newRemoteRig(t)
+	own, mine := r.worker(domain.PlaceCloud, "s1"), r.worker(domain.PlaceCloud, "s2")
+	own.Parent, own.StartedByUser, own.Status = nil, true, "idle"
+	r.sync(own, mine)
+	r.sync(r.reported(own, domain.ReportBlocked, "Which color?"))
+	r.wantWakes(0, "the user's own worker is blocked")
+	r.sync(r.reported(mine, domain.ReportBlocked, "Which region?"))
+	wake := r.wantWakes(1, "a worker of its own")
+	for _, want := range []string{"Which color?", "Which region?", `- "Task s1" (session s1, runs in Cloud, started by the user): idle; last report blocked`} {
+		if !strings.Contains(wake, want) {
+			t.Errorf("the wake lacks %q:\n%s", want, wake)
+		}
+	}
+	if strings.Contains(wake, `Why you woke: "Task s1"`) || strings.Contains(wake, "do not report to you") {
+		t.Errorf("wake:\n%s", wake)
+	}
+	r.sync(r.reported(own, domain.ReportSilent, "went quiet"))
+	r.sync(r.reported(mine, domain.ReportBlocked, "Which bucket?"))
+	if wake = r.wantWakes(2, "asked again"); strings.Contains(wake, "went quiet") || strings.Contains(wake, "Which color?") {
+		t.Errorf("wake:\n%s", wake)
+	}
+
+	// What this computer started on another looks like the user's own there.
+	studio := r.worker("h_studio", "web-3")
+	studio.Parent, studio.StartedByUser = nil, true
+	if err := r.places.StartedElsewhere(r.ctx, "proj", domain.SessionRef{Place: "h_studio", SessionID: "web-3"}); err != nil {
+		t.Fatal(err)
+	}
+	r.sync(studio)
+	r.sync(r.reported(studio, domain.ReportBlocked, "Which host?"))
+	if wake = r.wantWakes(3, "its worker on Studio"); !strings.Contains(wake, `Why you woke: "Task web-3" (on Studio) is blocked`) {
+		t.Errorf("wake:\n%s", wake)
+	}
+}

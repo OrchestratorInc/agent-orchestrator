@@ -56,24 +56,34 @@ export const useWantedLinks = create<{ wanted: readonly WantedLink[]; want: (lin
 	},
 }));
 
+const linking = new Map<string, Promise<void>>();
+
 /**
  * Joins a project of this computer to its Cloud project, so workers, messages
  * and reports reach each other: this computer gets a credential of the account
  * (remote access stays as it is, off included), Cloud lists the computer for
- * syncing only, and the two projects are linked. Every step can run again.
+ * syncing only, and the two projects are linked. Every step can run again. A
+ * second ask for a link that is being made waits for that one.
  */
-export async function linkProject(cloud: Pick<CloudCpClient, "linkProjectComputer">, cloudBaseUrl: string, link: WantedLink, signal?: AbortSignal): Promise<void> {
-	const connected = await apiClient.POST("/api/v1/linked-projects/connect", { body: { accountId: link.accountId }, signal });
+export function linkProject(cloud: Pick<CloudCpClient, "linkProjectComputer">, cloudBaseUrl: string, link: WantedLink): Promise<void> {
+	const key = wantedKey(link);
+	const running = linking.get(key);
+	if (running) return running;
+	const made = makeLink(cloud, cloudBaseUrl, link).finally(() => linking.delete(key));
+	linking.set(key, made);
+	return made;
+}
+
+async function makeLink(cloud: Pick<CloudCpClient, "linkProjectComputer">, cloudBaseUrl: string, link: WantedLink): Promise<void> {
+	const connected = await apiClient.POST("/api/v1/linked-projects/connect", { body: { accountId: link.accountId } });
 	if (connected.error || !connected.data) throw statusError(connected.error, connected.response?.status);
 	const { hostId, token, hostKey } = connected.data;
-	signal?.throwIfAborted();
 	// A computer the account already lists keeps its name and address there.
 	const listed = (await readAccountHostDirectory(cloudBaseUrl)).hosts.find((host) => host.hostId === hostId);
 	const label = fitLabel(listed?.label ?? "") || fitLabel(await aoBridge.remotes.computerName());
-	signal?.throwIfAborted();
 	await saveSyncOnlyHost(cloudBaseUrl, { hostId, label, token, hostKey });
-	await cloud.linkProjectComputer(link.orgId, link.cloudProjectId, hostId, { localProjectId: link.projectId, ownWorkers: true }, { signal });
-	if (link.host) await cloud.linkProjectComputer(link.orgId, link.cloudProjectId, link.host.hostId, { localProjectId: link.host.projectId, ownWorkers: true }, { signal });
+	await cloud.linkProjectComputer(link.orgId, link.cloudProjectId, hostId, { localProjectId: link.projectId, ownWorkers: true });
+	if (link.host) await cloud.linkProjectComputer(link.orgId, link.cloudProjectId, link.host.hostId, { localProjectId: link.host.projectId, ownWorkers: true });
 	await nudgeProjectSync();
 }
 

@@ -32,7 +32,7 @@ export function WorkerPlaceLabel({ session, cloud, hostLabel }: { session: Works
 					aria-hidden="true"
 					variant="outline"
 					className={cn(
-						"h-4 min-w-0 max-w-1/2 shrink cursor-pointer justify-start gap-1 px-1.5 text-caption hover:bg-interactive-hover hover:text-foreground",
+						"h-4 min-w-0 max-w-1/2 shrink justify-start gap-1 px-1.5 text-caption hover:bg-interactive-hover hover:text-foreground",
 						failed && "border-destructive/40 text-destructive hover:text-destructive",
 					)}
 					data-worker-place={cloud ? "cloud" : hostLabel ? "host" : "local"}

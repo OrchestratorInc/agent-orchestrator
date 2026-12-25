@@ -34728,8 +34728,9 @@ components:
     LinkedProjectsResponse:
       properties:
         available:
-          description: 'Projects of this computer can run in other places too: it
-            is connected to Orchestrator Cloud, which offers it.'
+          description: 'Projects of this computer can run in other places too: it,
+            or the desktop app on it, is connected to Orchestrator Cloud, which offers
+            it.'
           type: boolean
         hostId:
           description: This computer's place.
@@ -35801,6 +35802,10 @@ components:
           type: string
         sourceSessionId:
           type: string
+        startedByUser:
+          description: The user started this worker themselves, so it is not their
+            orchestrator's.
+          type: boolean
         terminateOnPrMerge:
           type: boolean
         tip:
@@ -37430,6 +37435,8 @@ components:
         reachable:
           type: boolean
         reportsHere:
+          type: boolean
+        startedByUser:
           type: boolean
         status:
           type: string

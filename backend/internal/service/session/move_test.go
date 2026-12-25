@@ -790,7 +790,7 @@ func TestExportMoveRecordsTheMoveBeforePushing(t *testing.T) {
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", RepoOriginURL: "https://github.com/acme/app"}
 	st.sessions["mer-2"] = domain.SessionRecord{
 		ID: "mer-2", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
-		Activity: domain.Activity{State: domain.ActivityExited}, Metadata: domain.SessionMetadata{WorkspacePath: wt},
+		Activity: domain.Activity{State: domain.ActivityExited}, Metadata: domain.SessionMetadata{WorkspacePath: wt}, StartedByUser: true,
 	}
 	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: st}})
 	if preview, err := svc.PreviewMove(context.Background(), "mer-2", false); err != nil || preview.DefaultBranch != "main" {
@@ -805,6 +805,9 @@ func TestExportMoveRecordsTheMoveBeforePushing(t *testing.T) {
 	}
 	if got := st.sessions["mer-2"].MoveStarted; got != "m-1" {
 		t.Fatalf("MoveStarted = %q, want m-1", got)
+	}
+	if !out.Manifest.StartedByUser {
+		t.Fatal("the manifest does not say that the user started the worker")
 	}
 }
 

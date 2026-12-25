@@ -41,7 +41,7 @@ type LinkedProjectsQuery struct {
 // LinkedProjectsResponse is the body of GET /api/v1/linked-projects.
 type LinkedProjectsResponse struct {
 	HostID    string                  `json:"hostId" description:"This computer's place."`
-	Available bool                    `json:"available,omitempty" description:"Projects of this computer can run in other places too: it is connected to Orchestrator Cloud, which offers it."`
+	Available bool                    `json:"available,omitempty" description:"Projects of this computer can run in other places too: it, or the desktop app on it, is connected to Orchestrator Cloud, which offers it."`
 	Projects  []linkedproject.Project `json:"projects"`
 }
 

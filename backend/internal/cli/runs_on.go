@@ -326,8 +326,9 @@ func (c *commandContext) startSignedIn(ctx context.Context, project projectDetai
 	if err != nil {
 		return "", err
 	}
-	body := map[string]string{
+	body := map[string]any{
 		"projectId": cloudProject, "kind": string(domain.KindWorker), "harness": harness, "displayName": w.name, "prompt": w.prompt,
+		"forOrchestrator": true, // reportsHere
 	}
 	for field, value := range map[string]string{"model": w.model, "reasoningEffort": w.effort, "approvalMode": w.permission, "requestedOutput": w.output} {
 		if value != "" {
@@ -494,6 +495,9 @@ func (c *commandContext) cloudPlace(ctx context.Context, project projectDetails,
 				return "", err
 			}
 			id = made
+		} else if choices := cloudAgentChoices(project); len(choices) > 0 {
+			// Without them it works too, with Cloud's own defaults.
+			_ = c.cloudCall(ctx, http.MethodPatch, "/projects/"+url.PathEscape(id)+"/settings", map[string]any{"config": choices}, "", nil)
 		}
 	}
 	if err := c.addCloudRepositories(ctx, id, wanted); err != nil {
@@ -510,6 +514,34 @@ func (c *commandContext) cloudPlace(ctx context.Context, project projectDetails,
 		c.nudgeLinkedProjects(ctx, "")
 	}
 	return id, nil
+}
+
+// cloudAgentChoices are the agents, models and efforts chosen for a project
+// here, as Cloud keeps them. Permissions stay out: each place has its own default.
+func cloudAgentChoices(project projectDetails) map[string]any {
+	if project.Config == nil {
+		return nil
+	}
+	choices := map[string]any{}
+	for role, own := range map[string]roleOverride{"worker": project.Config.Worker, "orchestrator": project.Config.Orchestrator} {
+		agent := cmp.Or(own.Agent, project.Agent)
+		if agent == string(domain.HarnessOpenCodeV2) {
+			agent = string(domain.HarnessOpenCode)
+		}
+		// The daemon gives every agent the project's own choice, and a role's over it.
+		config := map[string]string{}
+		if model := cmp.Or(own.AgentConfig.Model, project.Config.AgentConfig.Model); model != "" {
+			config["model"] = model
+		}
+		if effort := cmp.Or(own.AgentConfig.Effort, project.Config.AgentConfig.Effort); effort != "" {
+			config["effort"] = effort
+		}
+		if !slices.Contains(cloudHarnessPriority, agent) || own.Agent == "" && len(config) == 0 {
+			continue
+		}
+		choices[role] = map[string]any{"agent": agent, "agentConfig": config}
+	}
+	return choices
 }
 
 // sameOrchestratorInCloud is the Cloud project with this project's permanent

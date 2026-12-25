@@ -49,7 +49,7 @@ export function useEnsureCloudTwin() {
 		}
 		const identity = await permanentIdentity(project);
 		if (!identity) throw new AoError("CLOUD_PROJECT_UNSUPPORTED", "This project can't run in Cloud yet.");
-		const cloudProjectId = await ensureCloudTwin(client, org.id, identity, ids.filter((id): id is string => Boolean(id)), known && { id: known.id, orchestratorMode: known.cloudOrchestratorMode });
+		const cloudProjectId = await ensureCloudTwin(client, org.id, project.id, identity, ids.filter((id): id is string => Boolean(id)), known && { id: known.id, orchestratorMode: known.cloudOrchestratorMode });
 		want({ projectId: project.id, cloudProjectId, orgId: org.id, accountId: userId });
 		await queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
 		return cloudProjectId;

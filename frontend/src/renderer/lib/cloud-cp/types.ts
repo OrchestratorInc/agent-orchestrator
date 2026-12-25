@@ -961,6 +961,11 @@ export interface CloudCpCreateSessionRequest {
 	/** Artifact files uploaded to artifact-imports/{id}; only when offering.features lists session.artifactImport. */
 	artifactImportId?: string;
 	repositories?: { url: string; commit: string }[];
+	/**
+	 * The project's orchestrator on a linked computer asked for this worker, which reports to it.
+	 * Send it only when the offering lists project-computers.
+	 */
+	forOrchestrator?: boolean;
 }
 
 export interface CloudCpSessionStartResponse {

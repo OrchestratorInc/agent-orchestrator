@@ -827,7 +827,7 @@ export const SidebarV2 = memo(function SidebarV2({
 				if (isArchivedSession(session)) continue;
 				const hostId = session.hostId ?? workspace.hostId;
 				const key = sessionUiKey(session.id, hostId);
-				if (seen.has(key)) continue;
+				if (seen.has(key) || places.copies.has(key)) continue;
 				seen.add(key);
 				const project = workerOwners.get(key);
 				const owner = project && listedOwners.get(project);

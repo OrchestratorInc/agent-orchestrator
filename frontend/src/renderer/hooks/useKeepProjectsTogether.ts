@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { ensureCloudTwin, permanentIdentity } from "../lib/cloud-twin";
 import { type ProjectPlacesLink } from "../lib/orchestrator-places";
 import { linkProject, nudgeProjectSync, useWantedLinks, type WantedLink } from "../lib/project-links";
@@ -77,8 +78,8 @@ export function useKeepProjectsTogether(projects: readonly WorkspaceSummary[]): 
 			const linkedTo = links.find((other) => other.projectId === link.projectId)?.cloudProjectId;
 			if (linkedTo) return linkedTo;
 			const identity = project && await permanentIdentity(project);
-			if (!identity) throw new Error("The project is not listed yet");
-			return ensureCloudTwin(client, link.orgId, identity, []);
+			if (!identity) throw new AoError("PROJECT_NOT_LISTED", "The project is not listed yet");
+			return ensureCloudTwin(client, link.orgId, project.id, identity, []);
 		};
 		const run = async () => {
 			let again = 0;
@@ -94,10 +95,11 @@ export function useKeepProjectsTogether(projects: readonly WorkspaceSummary[]): 
 					continue;
 				}
 				try {
-					await linkProject(client, baseUrl, { ...link, cloudProjectId: link.cloudProjectId || await syncProjectOf(link) }, controller.signal);
+					await linkProject(client, baseUrl, { ...link, cloudProjectId: link.cloudProjectId || await syncProjectOf(link) });
 					tries.current.set(key, { made: true, count: 0 });
 					again = Math.max(again, SEEN_MS);
 					void queryClient.invalidateQueries({ queryKey: linkedProjectsQueryKey });
+					if (controller.signal.aborted) return;
 				} catch (error) {
 					if (controller.signal.aborted) return;
 					const refused = !isRetryableLinkError(error);

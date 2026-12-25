@@ -401,6 +401,7 @@ export function useSessionMove(session: WorkspaceSession) {
 					target: { ...target, projectId },
 					...(artifacts ? { artifacts } : {}),
 					...(several ? { repositories: true } : {}),
+					...(home.together ? { together: true } : {}),
 					...(orchestrator ? { orchestrator: { projectId: session.workspaceId, adoptWorkers: home.cloudWorkers } } : {}),
 					...(projectId || !newProject ? {} : { createProject: newProject }),
 					...(hostLabel ? { sourceLabel: hostLabel } : {}),

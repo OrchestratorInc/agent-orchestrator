@@ -6242,6 +6242,8 @@ export interface components {
             pullRequests?: components["schemas"]["SessionCardPullRequest"][];
             /** @description The session that started this one, in this place or another. */
             parent?: components["schemas"]["SessionRef"];
+            /** @description The person started this worker themselves, and no orchestrator is its parent. The project's orchestrator may show it and read its reports, but is not woken by them. Absent means false. */
+            startedByUser?: boolean;
             place: components["schemas"]["SessionPlace"];
             lastReport?: components["schemas"]["SessionCardReport"];
             /** Format: date-time */
@@ -10628,6 +10630,8 @@ export interface components {
              * @description A conversation uploaded to transcript-imports/{importId}. The session resumes it instead of starting from prompt, which it uses only if the conversation cannot be placed. The upload must be the caller's and for this harness, else 422 transcript_import_not_found; a create uses it up. Send it only when /me offering.features lists session.transcriptImport.
              */
             transcriptImportId?: string;
+            /** @description The project's orchestrator, which runs on a linked computer, asked for this worker, or it moved here from that orchestrator. It reports to the orchestrator as one started there would. Without it the worker is the caller's own: it answers them, and the orchestrator gets its reports along with other news. Send it only when /me offering.features lists project-computers. */
+            forOrchestrator?: boolean;
             /**
              * Format: uuid
              * @description Files uploaded to artifact-imports/{importId}. They are the session's artifacts from its creation, and its worker puts them in its artifact folder. Every declared file must have arrived, else 409 artifact_import_incomplete; one that is not the caller's, or that expired or was used, is 422 artifact_import_not_found. A create uses it up; one that fails leaves it for another try. Send it only when /me offering.features lists session.artifactImport.

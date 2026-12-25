@@ -26,10 +26,13 @@ type SessionCard struct {
 	Branch       string                   `json:"branch,omitempty"`
 	PullRequests []SessionCardPullRequest `json:"pullRequests,omitempty"`
 	Parent       *SessionRef              `json:"parent,omitempty"`
-	Place        string                   `json:"place"`
-	LastReport   *SessionCardReport       `json:"lastReport,omitempty"`
-	CreatedAt    time.Time                `json:"createdAt"`
-	UpdatedAt    time.Time                `json:"updatedAt"`
+	// StartedByUser marks a worker without a parent that the user started
+	// themselves: the project's orchestrator is not woken by its reports.
+	StartedByUser bool               `json:"startedByUser,omitempty"`
+	Place         string             `json:"place"`
+	LastReport    *SessionCardReport `json:"lastReport,omitempty"`
+	CreatedAt     time.Time          `json:"createdAt"`
+	UpdatedAt     time.Time          `json:"updatedAt"`
 }
 
 // SessionCardPullRequest is a pull request on a SessionCard.
@@ -76,6 +79,12 @@ func (r RemoteSession) Where() string {
 		return "in " + r.PlaceName
 	}
 	return "on " + r.PlaceName
+}
+
+// UsersOwn reports a worker the user started themselves in another place. One
+// that this computer started on another looks the same there, but not in Cloud.
+func (r RemoteSession) UsersOwn() bool {
+	return r.Kind == KindWorker && r.StartedByUser && (!r.ReportsHere || r.Place == PlaceCloud)
 }
 
 // Working reports a session that is known to be at work now.

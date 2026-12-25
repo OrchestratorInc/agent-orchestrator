@@ -124,6 +124,7 @@ type MoveManifest struct {
 	TerminateOnPRMerge bool                   `json:"terminateOnPrMerge"`
 	AutoInjectReview   bool                   `json:"autoInjectReview"`
 	AutoInjectCI       bool                   `json:"autoInjectCI"`
+	StartedByUser      bool                   `json:"startedByUser,omitempty" description:"The user started this worker themselves, so it is not their orchestrator's."`
 	Repositories       []MoveRepository       `json:"repositories,omitempty"`
 }
 
@@ -272,7 +273,7 @@ func moveManifest(rec domain.SessionRecord, label string, prs []string) MoveMani
 		Permissions: rec.Metadata.Permissions, Mode: rec.Mode, DisplayName: rec.DisplayName,
 		IssueID: rec.IssueID, RequestedOutput: rec.RequestedOutput, PullRequests: prs,
 		AutoReview: rec.AutoReviewEnabled, TerminateOnPRMerge: rec.TerminateOnPRMerge,
-		AutoInjectReview: rec.AutoInjectReview, AutoInjectCI: rec.AutoInjectCI,
+		AutoInjectReview: rec.AutoInjectReview, AutoInjectCI: rec.AutoInjectCI, StartedByUser: rec.StartedByUser,
 	}
 }
 

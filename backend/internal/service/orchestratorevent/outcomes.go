@@ -331,7 +331,8 @@ func (o *Outcomes) status(ctx context.Context, projectID domain.ProjectID) strin
 	return strings.Join(lines, "\n")
 }
 
-// remoteStatus is one line per worker of this orchestrator in another place, then how many sessions there are not its own.
+// remoteStatus is one line per worker in another place that is this orchestrator's or the user's own, then how many other
+// sessions there are.
 func (o *Outcomes) remoteStatus(ctx context.Context, projectID domain.ProjectID, now time.Time) []string {
 	if o.d.Linked == nil {
 		return nil
@@ -346,7 +347,7 @@ func (o *Outcomes) remoteStatus(ctx context.Context, projectID domain.ProjectID,
 		if s.Ended {
 			continue
 		}
-		if !s.ReportsHere {
+		if !s.ReportsHere && !s.UsersOwn() {
 			others++
 			continue
 		}
@@ -355,6 +356,9 @@ func (o *Outcomes) remoteStatus(ctx context.Context, projectID domain.ProjectID,
 			continue
 		}
 		line := fmt.Sprintf("- %q (session %s, runs %s): ", s.Title, s.ID, s.Where())
+		if s.UsersOwn() {
+			line = fmt.Sprintf("- %q (session %s, runs %s, started by the user): ", s.Title, s.ID, s.Where())
+		}
 		if s.Reachable {
 			line += strings.ReplaceAll(s.Status, "_", " ")
 		} else {

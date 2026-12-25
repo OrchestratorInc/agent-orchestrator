@@ -903,6 +903,7 @@ func TestCardNamesWhoTheSessionReportsTo(t *testing.T) {
 		if card.Parent != nil {
 			got[card.ID] = *card.Parent
 		}
+		requireEqual(t, card.ID+" is the user's own", card.StartedByUser, card.ID == mine)
 	}
 	requireEqual(t, "parents", got, want)
 	requireEqual(t, "first card", cards[0].ID, orchestrator)

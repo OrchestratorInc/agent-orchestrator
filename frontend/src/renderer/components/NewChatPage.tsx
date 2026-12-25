@@ -1,3 +1,4 @@
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -464,7 +465,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		const saved = readPendingLaunch(hostKey, draftScope, clientMessageId);
 		live.retry = Boolean(saved);
 		if (!saved && runsOnGate.current && !await runsOnGate.current.before()) {
-			throw Object.assign(new Error(t("runsOn.waiting")), { code: "TASK_CREATE_FAILED" });
+			throw new AoError("TASK_CREATE_FAILED", t("runsOn.waiting"));
 		}
 		const opening = openingAttachments(text, attachments);
 		const brief = { clientMessageId, text: opening.text, createdAt: new Date().toISOString() };

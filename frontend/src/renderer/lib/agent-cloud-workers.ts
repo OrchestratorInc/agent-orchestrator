@@ -87,6 +87,7 @@ export async function startAgentWorker(request: AgentWorkerRequest, deps: AgentW
 			displayName: (request.displayName?.trim() || "Worker").slice(0, 100),
 			prompt: request.prompt,
 			defaultInterfaceMode: deps.defaultInterfaceMode,
+			forOrchestrator: true,
 			...(request.model ? { model: request.model } : {}),
 			...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {}),
 			...(request.approvalMode && APPROVAL_MODES.has(request.approvalMode) ? { approvalMode: request.approvalMode as CloudCpCreateSessionRequest["approvalMode"] } : {}),

@@ -59,6 +59,19 @@ describe("moveSession", () => {
 		expect(completeBody).toEqual({ moveId: "m-2", orgId: "org-1", sessionId: "cloud-9" });
 	});
 
+	it("tells Cloud that a worker keeps its orchestrator, but not one the person started", async () => {
+		for (const [input, startedByUser, want] of [[{ together: true }, false, true], [{ together: true }, true, undefined], [{}, false, undefined]] as const) {
+			const cp = cloud();
+			const source = fakeDaemon({
+				"/api/v1/sessions/{sessionId}/exit-agent": ok(),
+				"/api/v1/sessions/{sessionId}/move/export": ok({ ...exported, manifest: { ...exported.manifest, ...(startedByUser ? { startedByUser } : {}) } }),
+				"/api/v1/sessions/{sessionId}/move/complete": ok(),
+			}, []);
+			await moveSession({ sessionId: "app-1", moveId: "m-2", target, ...input }, { source, cloud: cp });
+			expect(cp.createSession.mock.calls[0][1].forOrchestrator).toBe(want);
+		}
+	});
+
 	it("caps the carried-over name at 100 code units without splitting an emoji", async () => {
 		const moveNamed = async (displayName: string) => {
 			const source = fakeDaemon({

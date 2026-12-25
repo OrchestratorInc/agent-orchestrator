@@ -110,6 +110,18 @@ func (b *Broker) pruneLocked() {
 	})
 }
 
+// Listening says that the app reads requests now. It does while it is signed in
+// to Orchestrator Cloud, and Cloud offers workers of this computer's projects.
+func (b *Broker) Listening() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.listeningLocked()
+}
+
+func (b *Broker) listeningLocked() bool {
+	return !b.readAt.IsZero() && b.now().Sub(b.readAt) <= b.appFreshFor
+}
+
 // Start hands the worker to the app and waits for its answer. The same session
 // and ClientRequestID always mean the same worker: a second call joins the
 // first, or returns its answer.
@@ -150,7 +162,7 @@ func (b *Broker) join(sessionID string, worker Worker) (*entry, error) {
 			open++
 		}
 	}
-	if b.readAt.IsZero() || b.now().Sub(b.readAt) > b.appFreshFor {
+	if !b.listeningLocked() {
 		return nil, ErrNoApp
 	}
 	if open >= MaxWaiting {

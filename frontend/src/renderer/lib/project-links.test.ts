@@ -45,6 +45,13 @@ describe("linkProject", () => {
 		expect(cloud.linkProjectComputer.mock.calls.map((call: unknown[]) => call[2])).toEqual(["me-host", "far"]);
 	});
 
+	it("makes one link for two asks at the same time, and another for a later one", async () => {
+		await Promise.all([run(), run()]);
+		expect(cloud.linkProjectComputer).toHaveBeenCalledTimes(1);
+		await run();
+		expect(cloud.linkProjectComputer).toHaveBeenCalledTimes(2);
+	});
+
 	it("links nothing when this computer refuses, and keeps the status to tell a refusal from an outage", async () => {
 		post.mockResolvedValue({ error: { code: "HELD_BY_OTHER_ACCOUNT", message: "Another account" }, response: { status: 409 } });
 		await expect(run()).rejects.toMatchObject({ status: 409 });

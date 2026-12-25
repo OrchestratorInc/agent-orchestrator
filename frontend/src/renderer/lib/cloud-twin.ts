@@ -1,11 +1,13 @@
-import type { CloudCpClient, CloudCpProject } from "./cloud-cp";
+import { CLOUD_AGENT_PROVIDERS } from "./cloud-agents";
+import type { CloudCpClient, CloudCpProject, CloudCpProjectSettingsRequest } from "./cloud-cp";
 import { CloudCpError } from "./cloud-cp";
 import { clientForSessionHost } from "./host-clients";
+import { cloudHarness } from "./move-session";
 
 /** What a project's place in Cloud takes from the orchestrator it belongs to. */
 export type TwinIdentity = { orchestratorId?: string; name: string; color: string };
 
-type TwinClient = Pick<CloudCpClient, "createOrchestrator" | "listProjects" | "listProjectRepositories" | "addProjectRepository" | "setOrchestratorMode">;
+type TwinClient = Pick<CloudCpClient, "createOrchestrator" | "listProjects" | "listProjectRepositories" | "addProjectRepository" | "setOrchestratorMode" | "updateProjectSettings">;
 type TwinProject = Pick<CloudCpProject, "id" | "orchestratorMode">;
 
 /**
@@ -20,6 +22,30 @@ export async function permanentIdentity(project: { id: string; identity?: TwinId
 	return data.project.identity ?? project.identity;
 }
 
+type RoleSettings = NonNullable<NonNullable<CloudCpProjectSettingsRequest["config"]>["worker"]>;
+
+/**
+ * The agents, models and efforts chosen for a project of this computer, as
+ * Cloud keeps them. Permissions stay out: each place has its own default.
+ */
+async function agentChoices(projectId: string): Promise<CloudCpProjectSettingsRequest["config"]> {
+	const { data } = await clientForSessionHost(undefined).GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
+	const project = data?.project;
+	if (!project || !("config" in project) || !project.config) return undefined;
+	const { config } = project;
+	const role = (own: typeof config.worker): RoleSettings | undefined => {
+		const agent = cloudHarness(own?.agent || project.agent || "");
+		// The daemon gives every agent the project's own choice, and a role's over it.
+		const model = own?.agentConfig?.model || config.agentConfig?.model;
+		const effort = own?.agentConfig?.effort || config.agentConfig?.effort;
+		if (!(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(agent) || !(own?.agent || model || effort)) return undefined;
+		return { agent, ...(model || effort ? { agentConfig: { ...(model ? { model } : {}), ...(effort ? { effort } : {}) } } : {}) } as RoleSettings;
+	};
+	const worker = role(config.worker);
+	const orchestrator = role(config.orchestrator);
+	return worker || orchestrator ? { ...(worker ? { worker } : {}), ...(orchestrator ? { orchestrator } : {}) } : undefined;
+}
+
 const MAX_NAME_TRIES = 5;
 /** 100 projects a page. */
 const MAX_PAGES = 20;
@@ -29,16 +55,24 @@ const MAX_PAGES = 20;
  * when there is none: it carries the orchestrator's permanent id, so both are
  * one orchestrator wherever its work runs. The Cloud project starts no
  * orchestrator of its own. Safe to call again after a failure: the project is
- * looked up first, and only repositories it lacks are added.
+ * looked up first, and only repositories it lacks are added. A new one takes
+ * the agents and models chosen for the project here; later both places keep
+ * their own.
  */
 export async function ensureCloudTwin(
 	cloud: TwinClient,
 	orgId: string,
+	localProjectId: string,
 	identity: TwinIdentity,
 	githubRepositoryIds: readonly string[],
 	known?: TwinProject,
 ): Promise<string> {
-	const { id: projectId, orchestratorMode } = known ?? await findTwin(cloud, orgId, identity.orchestratorId) ?? await createTwin(cloud, orgId, identity);
+	const found = known ?? await findTwin(cloud, orgId, identity.orchestratorId);
+	const { id: projectId, orchestratorMode } = found ?? await createTwin(cloud, orgId, identity);
+	if (!found) {
+		// Without them it works too, with Cloud's own defaults.
+		await agentChoices(localProjectId).then((config) => config && cloud.updateProjectSettings(orgId, projectId, { config })).catch(() => undefined);
+	}
 	// It is one orchestrator, so it runs the same version in both places; a new Cloud project starts on V1.
 	if (orchestratorMode !== "v2") await cloud.setOrchestratorMode(orgId, projectId, "v2");
 	const { repositories } = await cloud.listProjectRepositories(orgId, projectId);

@@ -291,6 +291,8 @@ export async function moveSession(
 		/** The artifact files as the preview counted them, for a retry that does not export again. */
 		artifacts?: MoveArtifacts;
 		repositories?: boolean;
+		/** The Cloud project is a place of this session's orchestrator, which keeps its worker. */
+		together?: boolean;
 		/**
 		 * The session is its project's orchestrator: only its conversation moves,
 		 * with its rules, routines and reminders, and no branch. adoptWorkers are
@@ -582,6 +584,7 @@ export async function moveSession(
 		// The note runs as a message of the person: an orchestrator that has its conversation needs none, and arrives quietly.
 		prompt: input.orchestrator && transcriptImportId ? "" : exported.data.handoffNote,
 		...(input.orchestrator ? {} : { branch: m.branch }),
+		...(input.together && !input.orchestrator && !m.startedByUser ? { forOrchestrator: true } : {}),
 		interfaceMode: inChat && target.chat ? "chat" : "tui",
 		...(sameAgent && m.model ? { model: m.model } : {}),
 		...(effort ? { reasoningEffort: effort } : {}),

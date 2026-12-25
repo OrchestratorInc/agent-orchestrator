@@ -32,7 +32,7 @@ describe("startAgentWorker", () => {
 		await expect(startAgentWorker(request({ model: "opus", approvalMode: "auto", requestedOutput: "artifact" }), deps())).resolves.toEqual({ sessionId: "s1" });
 		expect(createSession).toHaveBeenCalledWith("org", {
 			projectId: "twin", kind: "worker", harness: "claude-code", displayName: "Tests", prompt: "Fix the tests",
-			defaultInterfaceMode: "chat", model: "opus", approvalMode: "auto", requestedOutput: "artifact",
+			defaultInterfaceMode: "chat", forOrchestrator: true, model: "opus", approvalMode: "auto", requestedOutput: "artifact",
 		}, { idempotencyKey: "key-1" });
 		expect(onStarted).toHaveBeenCalledWith({ id: "s1" });
 	});

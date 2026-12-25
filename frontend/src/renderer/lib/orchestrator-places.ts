@@ -34,9 +34,14 @@ export type OrchestratorPlaces = {
 	rowKey: (key: string) => string;
 	/** Pairs of projects of one orchestrator that both run it, so they stay apart until the person combines them. */
 	doubles: readonly (readonly [WorkspaceSummary, WorkspaceSummary])[];
+	/** Workers, by key, that a move has in two places for a moment: the list keeps one row for each. */
+	copies: ReadonlySet<string>;
 };
 
-export const SEPARATE_PLACES: OrchestratorPlaces = { homeOf: (project) => project, placesOf: (project) => [project], rowKey: (key) => key, doubles: [] };
+export const SEPARATE_PLACES: OrchestratorPlaces = { homeOf: (project) => project, placesOf: (project) => [project], rowKey: (key) => key, doubles: [], copies: new Set() };
+
+/** Sessions by key: those a move is taking to another place now, and those that already run in the other place. */
+export type SessionMoves = { moving: ReadonlySet<string>; moved: ReadonlySet<string> };
 
 /**
  * The other orchestrator of the same project that this one could be made one
@@ -76,15 +81,31 @@ function placeRank(project: WorkspaceSummary): number {
 	return project.hostId ? 2 : project.kind === CLOUD_PROJECT_KIND ? 1 : 0;
 }
 
+/** The sessions to leave out of a list of an orchestrator's workers while a move has one of them twice. */
+function copiesOf(group: readonly WorkspaceSummary[], { moving, moved }: SessionMoves): string[] {
+	if (!moving.size && !moved.size) return [];
+	const workers = group.flatMap((project) => project.sessions
+		.filter((session) => !isOrchestratorSession(session) && sessionIsActive(session))
+		.map((session) => ({ session, project, key: sessionUiKey(session.id, session.hostId ?? project.hostId) })));
+	return workers.flatMap((worker) => {
+		if (!moving.has(worker.key) && !moved.has(worker.key)) return [];
+		// A branch is one worker's in every place, and a copy that is being made has its name before its branch.
+		const others = workers.filter(({ session, project }) => project !== worker.project
+			&& (session.branch ? session.branch === worker.session.branch : session.title === worker.session.title));
+		return moved.has(worker.key) ? (others.length ? [worker.key] : []) : others.map(({ key }) => key);
+	});
+}
+
 /**
  * Joins the projects that are one orchestrator: those with the same permanent
  * orchestrator id, and those a link names. Never by repository or name.
  * `leaving` are orchestrator sessions a move is taking away, which count as
- * running only while no other place runs the orchestrator.
+ * running only while no other place runs the orchestrator, and `moves` are
+ * those of any session.
  */
 export function joinOrchestratorPlaces(
 	projects: readonly WorkspaceSummary[],
-	{ links = [], cloudUserId = "", leaving = new Set() }: { links?: readonly ProjectPlacesLink[]; cloudUserId?: string; leaving?: ReadonlySet<string> } = {},
+	{ links = [], cloudUserId = "", leaving = new Set(), moves }: { links?: readonly ProjectPlacesLink[]; cloudUserId?: string; leaving?: ReadonlySet<string>; moves?: SessionMoves } = {},
 ): OrchestratorPlaces {
 	const groups = new Map<string, WorkspaceSummary[]>();
 	const known = new Map<string, WorkspaceSummary>();
@@ -119,8 +140,10 @@ export function joinOrchestratorPlaces(
 	const rowKeys = new Map<string, string>();
 	const members = new Map<string, readonly WorkspaceSummary[]>();
 	const doubles: [WorkspaceSummary, WorkspaceSummary][] = [];
+	const copies = new Set<string>();
 	for (const group of new Set(groups.values())) {
 		if (group.length < 2) continue;
+		if (moves) for (const key of copiesOf(group, moves)) copies.add(key);
 		group.sort((a, b) => placeRank(a) - placeRank(b));
 		const running = group.filter((project) => newestActiveOrchestrator(project.sessions));
 		const staying = running.filter((project) => project.sessions.some((session) =>
@@ -151,5 +174,6 @@ export function joinOrchestratorPlaces(
 		placesOf: (project) => members.get(keyOf(homeOf(project))) ?? [project],
 		rowKey: (key) => rowKeys.get(key) ?? key,
 		doubles,
+		copies,
 	};
 }

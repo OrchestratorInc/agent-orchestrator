@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiClient } from "../lib/api-client";
+import { sessionUiKey } from "../lib/hosts";
 import { joinOrchestratorPlaces, type OrchestratorPlaces, PROJECT_COMPUTERS_FEATURE, type ProjectPlacesLink, SEPARATE_PLACES } from "../lib/orchestrator-places";
-import { useMovedHereStore, useUnsettledMoveHereStore } from "../lib/move-finish";
+import { useMovedHereStore, useUnfinishedMoveStore, useUnsettledMoveHereStore, useUnsettledMoveStore } from "../lib/move-finish";
 import { useWantedLinks } from "../lib/project-links";
 import { CLOUD_PROJECT_KIND, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { useCloudMeUserId } from "./useCloudMeUserId";
@@ -32,7 +34,7 @@ export function useLinkedProjects(enabled = true): readonly ProjectPlacesLink[] 
 		retry: false,
 		queryFn: async ({ signal }) => {
 			const { data, error } = await apiClient.GET("/api/v1/linked-projects", { signal });
-			if (error || !data) throw error ?? new Error("No linked projects");
+			if (error || !data) throw error ?? new AoError("LINKED_PROJECTS_MISSING", "No linked projects");
 			return data;
 		},
 		select: linksOf,
@@ -57,6 +59,8 @@ export function useOrchestratorPlaces(projects: readonly WorkspaceSummary[], rem
 	const wanted = useWantedLinks((state) => state.wanted);
 	const movedHere = useMovedHereStore((state) => state.moves);
 	const movingHere = useUnsettledMoveHereStore((state) => state.moves);
+	const movingAway = useUnsettledMoveStore((state) => state.moves);
+	const unfinished = useUnfinishedMoveStore((state) => state.moves);
 	return useMemo(() => {
 		if (!enabled) return SEPARATE_PLACES;
 		// A link asked for counts at once, so a worker that just moved stays in its orchestrator's list.
@@ -64,9 +68,16 @@ export function useOrchestratorPlaces(projects: readonly WorkspaceSummary[], rem
 			projectId, cloudProjectId, places: host ? [{ place: host.hostId, localProjectId: host.projectId }] : [],
 		}));
 		// Cloud's copy of what already runs here ends in a moment, and never counts as a second orchestrator.
-		const leaving = new Set([...Object.keys(movedHere), ...Object.keys(movingHere).filter((key) => movingHere[key].importUnsettled)].map((key) => key.slice(key.indexOf(":") + 1)));
-		return joinOrchestratorPlaces([...projects, ...remoteProjects], { links: [...links, ...asked], cloudUserId, leaving });
-	}, [cloudUserId, enabled, links, movedHere, movingHere, projects, remoteProjects, wanted]);
+		// The keys of a move are "org:session" for one from Cloud and "host:session" for one of a computer.
+		const cloudSession = (key: string) => key.slice(key.indexOf(":") + 1);
+		const ownSession = (key: string) => sessionUiKey(key.slice(key.lastIndexOf(":") + 1), key.slice(0, key.lastIndexOf(":")) || undefined);
+		const leaving = new Set([...Object.keys(movedHere), ...Object.keys(movingHere).filter((key) => movingHere[key].importUnsettled)].map(cloudSession));
+		const moves = {
+			moving: new Set([...Object.keys(movingHere).map(cloudSession), ...Object.keys(movingAway).map(ownSession)]),
+			moved: new Set([...Object.keys(movedHere).map(cloudSession), ...unfinished.flatMap((move) => (move.kind === "complete" ? [sessionUiKey(move.sessionId, move.host)] : []))]),
+		};
+		return joinOrchestratorPlaces([...projects, ...remoteProjects], { links: [...links, ...asked], cloudUserId, leaving, moves });
+	}, [cloudUserId, enabled, links, movedHere, movingAway, movingHere, projects, remoteProjects, unfinished, wanted]);
 }
 
 const NO_PROJECTS: readonly WorkspaceSummary[] = [];
@@ -84,7 +95,12 @@ export function useOrchestratorHome(project: WorkspaceSummary | undefined): { ho
 	return useMemo(() => {
 		if (!project) return {};
 		const all = places.placesOf(project);
-		return { home: places.homeOf(project), sessions: all.length > 1 ? all.flatMap((place) => place.sessions) : project.sessions };
+		return {
+			home: places.homeOf(project),
+			sessions: all.length > 1
+				? all.flatMap((place) => place.sessions.filter((session) => !places.copies.has(sessionUiKey(session.id, session.hostId ?? place.hostId))))
+				: project.sessions,
+		};
 	}, [places, project]);
 }
 

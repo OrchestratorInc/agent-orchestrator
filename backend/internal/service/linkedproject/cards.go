@@ -117,7 +117,7 @@ func (s *Service) card(ctx context.Context, sess domain.Session, orchestrator do
 		if err != nil {
 			return card, err
 		}
-		card.Parent = parent
+		card.Parent, card.StartedByUser = parent, parent == nil && sess.StartedByUser
 	}
 	latest := s.d.Store.LatestWorkerReport
 	if orchestratorAt(elsewhere, card.Parent) != nil {

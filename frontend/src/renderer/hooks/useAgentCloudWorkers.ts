@@ -4,13 +4,14 @@ import { type AgentWorkerRequest, startAgentWorker } from "../lib/agent-cloud-wo
 import { getApiBaseUrl, heldRequestBaseUrl } from "../lib/api-client";
 import { cloudDefaultInterfaceMode } from "../lib/cloud-session-create";
 import type { OrchestratorPlaces } from "../lib/orchestrator-places";
+import { linkProject } from "../lib/project-links";
 import { cloudFull } from "../lib/runs-on";
 import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
 import { useCloudBilling } from "./useCloudBilling";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOrg } from "./useCloudOrg";
 import { cloudPlaceOf, useEnsureCloudTwin } from "./useCloudTwin";
-import { useProjectComputers } from "./useOrchestratorPlaces";
+import { useLinkedProjects, useProjectComputers } from "./useOrchestratorPlaces";
 import { useProviderConnections } from "./useProviderConnections";
 import { useSettings } from "./useSettings";
 import { seedCreatedFreestyleSession } from "./useWorkspaceQuery";
@@ -33,7 +34,8 @@ const FAILED_MS = 30_000;
 export function useAgentCloudWorkers(projects: readonly WorkspaceSummary[], places: OrchestratorPlaces): void {
 	const enabled = useProjectComputers();
 	const queryClient = useQueryClient();
-	const { client, ready, baseUrl } = useCloudCp(enabled);
+	const { client, ready, baseUrl, userId } = useCloudCp(enabled);
+	const links = useLinkedProjects(enabled);
 	const { org } = useCloudOrg();
 	const billing = useCloudBilling();
 	const connections = useProviderConnections(enabled);
@@ -52,7 +54,14 @@ export function useAgentCloudWorkers(projects: readonly WorkspaceSummary[], plac
 			place: async () => {
 				if (!project) return undefined;
 				const known = cloudPlaceOf(places, project);
-				return known || request.asked ? ensureTwin(project, known) : undefined;
+				if (!known && !request.asked) return undefined;
+				const cloudProjectId = await ensureTwin(project, known);
+				// Linked first: Cloud then tells the worker from its start that it has an
+				// orchestrator here. useKeepProjectsTogether tries a failed link again.
+				if (userId && !links.some((link) => link.projectId === project.id && link.cloudProjectId === cloudProjectId)) {
+					await linkProject(client, baseUrl, { projectId: project.id, cloudProjectId, orgId, accountId: userId }).catch(() => undefined);
+				}
+				return cloudProjectId;
 			},
 			defaultInterfaceMode: cloudDefaultInterfaceMode(settings),
 			onStarted: (session) => seedCreatedFreestyleSession(queryClient, baseUrl, orgId, session),

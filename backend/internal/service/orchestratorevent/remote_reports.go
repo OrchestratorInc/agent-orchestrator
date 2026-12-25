@@ -116,18 +116,18 @@ func (r *RemoteReports) waiting(ctx context.Context, id domain.ProjectID, now ti
 	}
 	var out []remoteReport
 	for _, from := range sessions {
-		last := from.NewReport()
-		if !from.ReportsHere || last == nil {
+		last, usersOwn := from.NewReport(), v2 && from.UsersOwn()
+		if !(from.ReportsHere || usersOwn) || last == nil {
 			continue
 		}
-		if domain.ReportState(last.State) == domain.ReportSilent && !heedsSilent(v2, project, from) {
+		if domain.ReportState(last.State) == domain.ReportSilent && (usersOwn || !heedsSilent(v2, project, from)) {
 			if err := r.remote.ReportHandled(ctx, id, from); err != nil {
 				return nil, err
 			}
 			continue
 		}
 		wakes := !v2
-		if v2 {
+		if v2 && !usersOwn { // As here, those of the user's own only go along with a turn.
 			if wakes, err = r.wakes(ctx, project, from, sessions, now); err != nil {
 				return nil, err
 			}

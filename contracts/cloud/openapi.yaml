@@ -12919,6 +12919,12 @@ components:
           description: The session that started this one, in this place or another.
           allOf:
             - $ref: "#/components/schemas/SessionRef"
+        startedByUser:
+          type: boolean
+          description: >-
+            The person started this worker themselves, and no orchestrator is
+            its parent. The project's orchestrator may show it and read its
+            reports, but is not woken by them. Absent means false.
         place:
           $ref: "#/components/schemas/SessionPlace"
         lastReport:
@@ -22668,6 +22674,15 @@ components:
             caller's and for this harness, else 422
             transcript_import_not_found; a create uses it up. Send it only
             when /me offering.features lists session.transcriptImport.
+        forOrchestrator:
+          type: boolean
+          description: >-
+            The project's orchestrator, which runs on a linked computer, asked
+            for this worker, or it moved here from that orchestrator. It
+            reports to the orchestrator as one started there would. Without it
+            the worker is the caller's own: it answers them, and the
+            orchestrator gets its reports along with other news. Send it only
+            when /me offering.features lists project-computers.
         artifactImportId:
           type: string
           format: uuid

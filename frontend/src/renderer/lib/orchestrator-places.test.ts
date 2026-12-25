@@ -34,6 +34,28 @@ describe("joinOrchestratorPlaces", () => {
 		expect(after.rowKey("there")).toBe(before.rowKey("here"));
 	});
 
+	it("keeps one row for a worker while a move has it in two places", () => {
+		const worker = (id: string, title: string, branch: string, over: Partial<WorkspaceSession> = {}) => orchestrator(id, { kind: "worker", title, branch, ...over });
+		const copies = (here: WorkspaceSession[], there: WorkspaceSession[], moves: { moving?: string[]; moved?: string[] }) => [...joinOrchestratorPlaces(
+			[project("here", { sessions: here }), cloud("there", { sessions: there })],
+			{ cloudUserId: "me", moves: { moving: new Set(moves.moving), moved: new Set(moves.moved) } },
+		).copies];
+		const source = worker("c1", "Fix it", "ao/c1");
+		const others = [worker("l8", "Fix it", "ao/l8"), worker("l9", "Other", "")];
+		// Being made: it has its name first, then the branch. Another worker of that name has a branch of its own.
+		expect(copies([worker("l1", "Fix it", ""), ...others], [source], { moving: ["c1"] })).toEqual(["l1"]);
+		expect(copies([worker("l1", "Renamed", "ao/c1"), ...others], [source], { moving: ["c1"] })).toEqual(["l1"]);
+		// Done: the one that stays is shown at once, and the old one until it is there.
+		expect(copies([worker("l1", "Fix it", "ao/c1"), ...others], [source], { moving: ["c1"], moved: ["c1"] })).toEqual(["c1"]);
+		expect(copies(others, [source], { moved: ["c1"] })).toEqual([]);
+		// The other way round.
+		expect(copies([worker("l1", "Fix it", "ao/l1")], [worker("c2", "Fix it", "ao/l1")], { moving: ["l1"] })).toEqual(["c2"]);
+		expect(copies([worker("l1", "Fix it", "ao/l1")], [worker("c2", "Fix it", "ao/l1")], { moved: ["l1"] })).toEqual(["l1"]);
+		// Nothing is hidden without a move, and never what has ended.
+		expect(copies([worker("l1", "Fix it", "ao/c1")], [source], {})).toEqual([]);
+		expect(copies([worker("l1", "Fix it", "ao/c1", { isTerminated: true })], [source], { moving: ["c1"] })).toEqual([]);
+	});
+
 	it("falls back to this computer when no place runs the orchestrator", () => {
 		const here = project("here");
 		const places = joinOrchestratorPlaces([project("far", { hostId: "h1" }), cloud("there"), here], { cloudUserId: "me" });

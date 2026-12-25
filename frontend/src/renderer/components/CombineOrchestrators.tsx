@@ -91,7 +91,7 @@ function Choice({ value, project, place }: { value: string; project: WorkspaceSu
 	const { i18n } = useTranslation();
 	const at = lastUsed(project);
 	return (
-		<label htmlFor={id} className="flex min-h-10 cursor-pointer items-center gap-2.5 rounded-md px-2 hover:bg-interactive-hover">
+		<label htmlFor={id} className="flex min-h-10 items-center gap-2.5 rounded-md px-2 hover:bg-interactive-hover">
 			<RadioGroupItem id={id} value={value} />
 			<span className="min-w-0 flex-1 truncate text-sm text-foreground">{project.identity?.name || project.name}</span>
 			<span className="shrink-0 text-xs text-muted-foreground">{at ? `${place} · ${formatRelativeTime(new Date(at).toISOString(), new Date(), i18n.language)}` : place}</span>

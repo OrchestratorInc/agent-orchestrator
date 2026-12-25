@@ -139,11 +139,20 @@ func TestWithoutTheAppNothingWaits(t *testing.T) {
 		_, err := r.Start(context.Background(), "web-1", Worker{ClientRequestID: "k1"})
 		return err
 	}
+	listening := func(when string, want bool) {
+		t.Helper()
+		if got := r.Listening(); got != want {
+			t.Errorf("%s: listening = %v, want %v", when, got, want)
+		}
+	}
 	if err := start(); !errors.Is(err, ErrNoApp) {
 		t.Errorf("an app that never ran: %v", err)
 	}
+	listening("before the app ran", false)
 	r.app()
+	listening("once the app reads", true)
 	r.later(AppFreshFor + time.Second)
+	listening("after the app closed", false)
 	if err := start(); !errors.Is(err, ErrNoApp) {
 		t.Errorf("an app that was closed: %v", err)
 	}

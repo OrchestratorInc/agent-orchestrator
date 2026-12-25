@@ -1127,10 +1127,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if !ok {
 		return errors.New("wire linked projects: session manager cannot deliver messages")
 	}
+	cloudWorkers := cloudworker.NewBroker()
 	linkedProjects := linkedproject.New(linkedproject.Deps{
 		Store: store, Sessions: sessionSvc, HostID: hostIdentity.HostID, Logger: log,
 		Cloud:   cloudProjects{client: newHostClient(), controlPlaneURL: cfg.CloudControlPlaneURL, hostID: hostIdentity.HostID, statePath: mobilebridge.Path(cfg.DataDir)},
-		Deliver: deliverPlaceMessage(placeSender),
+		Deliver: deliverPlaceMessage(placeSender), AppStartsWorkers: cloudWorkers.Listening,
 	})
 	remoteReports := orchestratorevent.NewRemoteReports(store, linkedProjects, reportCoordinator, settingsSvc.OrchestratorMode)
 	reportCoordinator.SetEventSource(orchestratorevent.DueEventSources{wakeFilter, remoteReports})
@@ -1862,7 +1863,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		BrowserChrome:            browserChrome,
 		Panes:                    paneBroker,
 		CloudSuggestions:         cloudsuggest.NewBroker(),
-		CloudWorkers:             cloudworker.NewBroker(),
+		CloudWorkers:             cloudWorkers,
 		LinkPreview:              linkpreviewsvc.New(nil),
 		PRPreview:                prPreview,
 		SessionSearch:            sessionSearchSvc,

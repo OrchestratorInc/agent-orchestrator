@@ -11964,7 +11964,7 @@ export interface components {
             syncedAt?: null | string;
         };
         LinkedProjectsResponse: {
-            /** @description Projects of this computer can run in other places too: it is connected to Orchestrator Cloud, which offers it. */
+            /** @description Projects of this computer can run in other places too: it, or the desktop app on it, is connected to Orchestrator Cloud, which offers it. */
             available?: boolean;
             /** @description This computer's place. */
             hostId: string;
@@ -12364,6 +12364,8 @@ export interface components {
             requestedOutput?: string;
             sourceLabel: string;
             sourceSessionId: string;
+            /** @description The user started this worker themselves, so it is not their orchestrator's. */
+            startedByUser?: boolean;
             terminateOnPrMerge: boolean;
             tip: string;
             wip: boolean;
@@ -13043,6 +13045,7 @@ export interface components {
             pullRequests?: components["schemas"]["SessionCardPullRequest"][];
             reachable: boolean;
             reportsHere?: boolean;
+            startedByUser?: boolean;
             status: string;
             /** Format: date-time */
             syncedAt?: null | string;

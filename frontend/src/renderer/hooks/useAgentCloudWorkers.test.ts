@@ -5,18 +5,19 @@ import { SEPARATE_PLACES } from "../lib/orchestrator-places";
 
 const h = vi.hoisted(() => ({
 	start: vi.fn(), ensureTwin: vi.fn(async () => "twin"), refetch: vi.fn(), enabled: true, held: "http://ao-requests.localhost:1" as string | undefined,
-	billing: undefined as unknown, full: undefined as string | undefined,
+	billing: undefined as unknown, full: undefined as string | undefined, link: vi.fn(async () => undefined), links: [] as unknown[],
 }));
 vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({}) }));
 vi.mock("../lib/agent-cloud-workers", () => ({ startAgentWorker: h.start }));
 vi.mock("../lib/api-client", () => ({ getApiBaseUrl: () => "http://127.0.0.1:1", heldRequestBaseUrl: () => h.held }));
 vi.mock("../lib/cloud-session-create", () => ({ cloudDefaultInterfaceMode: () => "chat" }));
+vi.mock("../lib/project-links", () => ({ linkProject: h.link }));
 vi.mock("../lib/runs-on", () => ({ cloudFull: (data: unknown) => (data ? h.full : undefined) }));
 vi.mock("./useCloudBilling", () => ({ useCloudBilling: () => ({ data: h.billing, refetch: h.refetch }) }));
-vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ client: {}, ready: true, baseUrl: "https://cp" }) }));
+vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ client: {}, ready: true, baseUrl: "https://cp", userId: "me" }) }));
 vi.mock("./useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org" } }) }));
 vi.mock("./useCloudTwin", () => ({ useEnsureCloudTwin: () => h.ensureTwin, cloudPlaceOf: () => undefined }));
-vi.mock("./useOrchestratorPlaces", () => ({ useProjectComputers: () => h.enabled }));
+vi.mock("./useOrchestratorPlaces", () => ({ useProjectComputers: () => h.enabled, useLinkedProjects: () => h.links }));
 vi.mock("./useProviderConnections", () => ({ useProviderConnections: () => ({ data: [] }) }));
 vi.mock("./useSettings", () => ({ useSettings: () => ({ settings: undefined }) }));
 vi.mock("./useWorkspaceQuery", () => ({ seedCreatedFreestyleSession: vi.fn() }));
@@ -35,7 +36,8 @@ beforeEach(() => {
 	waiting = [{ id: "r1", projectId: "ops", asked: true }];
 	results = [];
 	reads.length = release.length = 0;
-	Object.assign(h, { enabled: true, held: "http://ao-requests.localhost:1", billing: undefined, full: undefined });
+	Object.assign(h, { enabled: true, held: "http://ao-requests.localhost:1", billing: undefined, full: undefined, links: [] });
+	h.link.mockReset().mockResolvedValue(undefined);
 	h.start.mockReset().mockResolvedValue({ sessionId: "s1" });
 	h.ensureTwin.mockClear();
 	h.refetch.mockReset();
@@ -95,6 +97,21 @@ describe("useAgentCloudWorkers", () => {
 		h.ensureTwin.mockClear();
 		await expect(h.start.mock.calls[1][1].place()).resolves.toBeUndefined();
 		expect(h.ensureTwin).not.toHaveBeenCalled();
+	});
+
+	it("links the project before its worker starts, once, and starts it all the same when that fails", async () => {
+		const view = show();
+		await waitFor(() => expect(h.start).toHaveBeenCalled());
+		h.link.mockRejectedValueOnce(new Error("offline"));
+		await expect(h.start.mock.calls[0][1].place()).resolves.toBe("twin");
+		expect(h.link.mock.calls).toEqual([[{}, "https://cp", { projectId: "ops", cloudProjectId: "twin", orgId: "org", accountId: "me" }]]);
+		view.unmount();
+		h.links = [{ projectId: "ops", cloudProjectId: "twin", places: [] }];
+		waiting = [{ id: "r2", projectId: "ops", asked: true }];
+		show();
+		await waitFor(() => expect(h.start).toHaveBeenCalledTimes(2));
+		await h.start.mock.calls[1][1].place();
+		expect(h.link).toHaveBeenCalledTimes(1);
 	});
 
 	it("reads now and then where nothing can be held open, and never while the feature is off", async () => {

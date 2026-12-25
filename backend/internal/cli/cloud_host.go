@@ -917,7 +917,7 @@ func (c *commandContext) cloudHarness(ctx context.Context, preferred string) (st
 	return "", cloudRefusal("connect a coding agent in Orchestrator Cloud first")
 }
 
-func (c *commandContext) cloudCreateSession(ctx context.Context, body map[string]string, key string) (string, error) {
+func (c *commandContext) cloudCreateSession(ctx context.Context, body map[string]any, key string) (string, error) {
 	body["interfaceMode"] = "chat"
 	var res struct {
 		Session struct {
@@ -952,7 +952,7 @@ func (c *commandContext) cloudDelegate(ctx context.Context, payload []byte) (any
 			return nil, err
 		}
 	}
-	id, err := c.cloudCreateSession(ctx, map[string]string{
+	id, err := c.cloudCreateSession(ctx, map[string]any{
 		"projectId": req.ProjectID, "kind": "worker", "harness": harness,
 		"displayName": cmp.Or(taskName(req.Brief), harness), "prompt": req.Brief,
 	}, req.ClientRequestID)
@@ -986,7 +986,7 @@ func (c *commandContext) cloudOrchestrator(ctx context.Context, payload []byte) 
 	if err != nil {
 		return nil, err
 	}
-	id, err := c.cloudCreateSession(ctx, map[string]string{
+	id, err := c.cloudCreateSession(ctx, map[string]any{
 		"projectId": req.ProjectID, "kind": "orchestrator", "harness": harness, "displayName": "Orchestrator", "prompt": "",
 		"defaultInterfaceMode": "chat",
 	}, uuid.NewString())

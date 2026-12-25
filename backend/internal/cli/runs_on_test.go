@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -60,7 +61,7 @@ func newPlacesRig(t *testing.T, linked string) *placesRig {
 func (rig *placesRig) daemon(w http.ResponseWriter, call string) bool {
 	switch {
 	case call == "GET projects/web":
-		_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"web","name":"Web","path":"/r/web","repo":"git@github.com:acme/web.git","config":{"worker":{"agent":"claude-code"}},"otherPlaces":`+strconv.FormatBool(strings.Contains(rig.linked, `"available":true`))+`,"identity":{"orchestratorId":"orc-1","name":"Weber","workersRunOn":"`+rig.setting+`"}}}`)
+		_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"web","name":"Web","path":"/r/web","repo":"git@github.com:acme/web.git","config":{"agentConfig":{"effort":"high"},"worker":{"agent":"claude-code","agentConfig":{"model":"claude-haiku-5-5","permissions":"auto"}},"orchestrator":{"agent":"goose"}},"otherPlaces":`+strconv.FormatBool(strings.Contains(rig.linked, `"available":true`))+`,"identity":{"orchestratorId":"orc-1","name":"Weber","workersRunOn":"`+rig.setting+`"}}}`)
 	case call == "GET projects/web/repos" && rig.noOrigin:
 		_, _ = io.WriteString(w, `{"repos":[{"name":"web","relativePath":".","repo":""}]}`)
 	case call == "GET projects/web/repos":
@@ -209,7 +210,7 @@ func TestAWorkerStartedInCloudIsTheProjectsOwn(t *testing.T) {
 		t.Fatalf("started %+v", sent)
 	}
 	got, _ := json.Marshal(sent[0].body)
-	if want := `{"approvalMode":"auto","displayName":"fix","harness":"claude-code","interfaceMode":"chat","kind":"worker","model":"opus","projectId":"p1","prompt":"Fix it","reasoningEffort":"high","requestedOutput":"artifact"}`; string(got) != want {
+	if want := `{"approvalMode":"auto","displayName":"fix","forOrchestrator":true,"harness":"claude-code","interfaceMode":"chat","kind":"worker","model":"opus","projectId":"p1","prompt":"Fix it","reasoningEffort":"high","requestedOutput":"artifact"}`; string(got) != want {
 		t.Errorf("sent %s, want %s", got, want)
 	}
 }
@@ -324,6 +325,11 @@ func TestCloudAskedForMakesTheProjectsPlaceThere(t *testing.T) {
 		if repos := rig.cloud.find(http.MethodPost, "/orgs/org_team/projects/p9/repos"); len(repos) != 1 || repos[0].body["githubRepositoryId"] != "42" {
 			t.Errorf("added %+v", repos)
 		}
+		// The agents and models chosen here, without the one that Cloud does not run.
+		want := map[string]any{"worker": map[string]any{"agent": "claude-code", "agentConfig": map[string]any{"model": "claude-haiku-5-5", "effort": "high"}}}
+		if chosen := rig.cloud.find(http.MethodPatch, "/orgs/org_team/projects/p9/settings"); len(chosen) != 1 || !reflect.DeepEqual(chosen[0].body["config"], want) {
+			t.Errorf("its agents: %+v, want %v", chosen, want)
+		}
 		linked := rig.cloud.find(http.MethodPut, strings.Replace(link, "%s", "p9", 1))
 		if len(linked) != 1 || linked[0].body["localProjectId"] != "web" || linked[0].body["ownWorkers"] != true {
 			t.Errorf("linked %+v", linked)
@@ -346,6 +352,9 @@ func TestCloudAskedForMakesTheProjectsPlaceThere(t *testing.T) {
 		}
 		if linked := rig.cloud.find(http.MethodPut, strings.Replace(link, "%s", "p7", 1)); len(linked) != 1 {
 			t.Errorf("Cloud got %+v", rig.cloud.requests)
+		}
+		if chosen := rig.cloud.find(http.MethodPatch, "/orgs/org_team/projects/p7/settings"); len(chosen) != 0 {
+			t.Errorf("changed the agents of a project that was there: %+v", chosen)
 		}
 	})
 	t.Run("a name or a repository is not enough", func(t *testing.T) {
