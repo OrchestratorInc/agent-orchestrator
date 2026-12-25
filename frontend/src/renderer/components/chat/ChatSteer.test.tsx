@@ -1136,6 +1136,110 @@ describe("ChatWorkspace steering", () => {
 		expect(screen.queryByText("git status")).not.toBeInTheDocument();
 	});
 
+	it("reveals earlier assistant replies when a steer replaces a trailing beside cut", () => {
+		const turnId = "turn-beside-then-steer";
+		const besideTurnId = "turn-beside";
+		const at = (ms: number) => new Date(Date.parse("2026-12-25T13:00:00Z") + ms).toISOString();
+		const prefixItems = [
+			{
+				kind: "message" as const,
+				id: "u-1",
+				turnId,
+				sequence: 1,
+				revision: 0,
+				role: "user" as const,
+				origin: "human" as const,
+				text: "Investigate the failure.",
+				streaming: false,
+				createdAt: at(0),
+			},
+			{
+				kind: "message" as const,
+				id: "a-1",
+				turnId,
+				sequence: 2,
+				revision: 0,
+				role: "assistant" as const,
+				origin: "provider" as const,
+				text: "First finding before cut.",
+				streaming: false,
+				createdAt: at(100),
+			},
+			{
+				kind: "activity" as const,
+				id: "c-1",
+				turnId,
+				sequence: 3,
+				revision: 0,
+				activityKind: "command" as const,
+				status: "completed" as const,
+				summary: "Ran checks",
+				detail: { command: "git status" },
+				createdAt: at(200),
+			},
+			{
+				kind: "message" as const,
+				id: "a-2",
+				turnId,
+				sequence: 4,
+				revision: 0,
+				role: "assistant" as const,
+				origin: "provider" as const,
+				text: "Second finding before cut.",
+				streaming: false,
+				createdAt: at(300),
+			},
+		];
+		const besideItem = {
+			kind: "activity" as const,
+			id: "b-1",
+			turnId: besideTurnId,
+			sequence: 5,
+			revision: 0,
+			activityKind: "command" as const,
+			status: "running" as const,
+			summary: "Background check",
+			detail: { command: "echo hi" },
+			createdAt: at(400),
+		};
+		const steerItem = {
+			kind: "activity" as const,
+			id: "steer-1",
+			turnId,
+			sequence: 6,
+			revision: 0,
+			activityKind: "system" as const,
+			status: "completed" as const,
+			summary: "Focus on the renderer.",
+			detail: { event: "steer" as const, text: "Focus on the renderer." },
+			createdAt: at(500),
+		};
+		const baseTurns = [
+			{ id: turnId, state: "running" as const, requestedAt: at(0), startedAt: at(0) },
+			{ id: besideTurnId, state: "running" as const, requestedAt: at(400), startedAt: at(400) },
+		];
+		const view = render(
+			<ChatWorkspace
+				snapshot={{ ...chatFixture, turns: baseTurns, items: [...prefixItems, besideItem] }}
+				onSteer={vi.fn()}
+			/>,
+		);
+
+		expect(screen.queryByText("First finding before cut.")).not.toBeInTheDocument();
+		expect(screen.getByText("Second finding before cut.")).toBeVisible();
+
+		view.rerender(
+			<ChatWorkspace
+				snapshot={{ ...chatFixture, turns: baseTurns, items: [...prefixItems, besideItem, steerItem] }}
+				onSteer={vi.fn()}
+			/>,
+		);
+
+		expect(screen.getByText("First finding before cut.")).toBeVisible();
+		expect(screen.getByText("Second finding before cut.")).toBeVisible();
+		expect(screen.queryByText("git status")).not.toBeInTheDocument();
+	});
+
 	it("shows the queued dock while messages are still queued between turns", () => {
 		const snapshot = {
 			...withQueuedMessages(),
