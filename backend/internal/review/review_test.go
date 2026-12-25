@@ -427,6 +427,12 @@ func (f fakeProjects) GetProject(_ context.Context, id string) (domain.ProjectRe
 	return domain.ProjectRecord{ID: id, Path: f.path, Config: f.cfg}, true, nil
 }
 
+type projectLookupFunc func(context.Context, string) (domain.ProjectRecord, bool, error)
+
+func (f projectLookupFunc) GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error) {
+	return f(ctx, id)
+}
+
 type chatReviewAdapter struct{}
 
 func (chatReviewAdapter) ReviewCommand(context.Context, ports.ReviewInvocation) (ports.ReviewCommandSpec, error) {
@@ -1194,6 +1200,83 @@ func TestRestoreReviewerRestoresDeadReviewerFromHistory(t *testing.T) {
 	}
 	if store.review.ReviewerHandleID != "review-mer-1" {
 		t.Fatalf("stored reviewer handle = %q", store.review.ReviewerHandleID)
+	}
+}
+
+func TestRestoreOpenCode2ReviewerPreservesSameModelConversation(t *testing.T) {
+	const model = "opencode-go/deepseek-v4.1-flash"
+	for _, tc := range []struct {
+		name      string
+		next      string
+		fallback  bool
+		wantNew   bool
+		admission string
+	}{
+		{name: "same model", next: model},
+		{name: "changed model", next: "opencode-go/kimi-k3.2-flash", wantNew: true},
+		{name: "native restore unavailable", next: model, fallback: true, wantNew: true},
+		{name: "retry after failed project lookup", next: model, admission: "project"},
+		{name: "retry after concurrent harness install", next: model, admission: "harness"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			worker := liveWorker()
+			const harness = domain.ReviewerOpenCodeV2
+			store := &fakeStore{
+				review: &domain.Review{ID: "rev-1", SessionID: worker.ID, Harness: harness,
+					AgentSessionID: "native-review", ReviewerLaunchID: "old-launch"},
+				runs: []domain.ReviewRun{{ID: "old-run", ReviewID: "rev-1", SessionID: worker.ID, Harness: harness,
+					LaunchID: "old-launch", ReviewerModel: model, PRURL: "https://github.com/o/r/pull/1", TargetSHA: "old-head",
+					Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved}},
+			}
+			project := fakeProjects{cfg: domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{{Harness: harness}}}}
+			launcher := &fakeLauncher{handle: "review-pane", restoreFallback: tc.fallback}
+			engine := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), project, launcher)
+			engine.openCodeDefaultModel = func(context.Context, domain.ProjectID) string { return tc.next }
+			if tc.admission != "" {
+				store.review.RestoredReviewerModel = model
+				projectErr := errors.New("project lookup failed")
+				wantErr := projectErr
+				if tc.admission == "project" {
+					lookups := 0
+					engine.projects = projectLookupFunc(func(ctx context.Context, id string) (domain.ProjectRecord, bool, error) {
+						lookups++
+						if lookups == 3 {
+							return domain.ProjectRecord{}, false, projectErr
+						}
+						return project.GetProject(ctx, id)
+					})
+				} else {
+					engine.harnessUse = harnessGateFunc(func(domain.AgentHarness) (func(), bool) { return nil, false })
+					wantErr = ErrHarnessInstallActive
+				}
+				_, err := engine.RestoreReviewer(t.Context(), worker.ID)
+				if !errors.Is(err, wantErr) {
+					t.Fatalf("restore error = %v, want %v", err, wantErr)
+				}
+				if launcher.restored || store.review.ReviewerLaunchID != "old-launch" ||
+					store.review.AgentSessionID != "native-review" || store.review.RestoredReviewerModel != model {
+					t.Fatalf("failed admission changed the reviewer: %+v", store.review)
+				}
+				engine.projects = project
+				engine.harnessUse = nil
+			}
+			restored, err := engine.RestoreReviewer(t.Context(), worker.ID)
+			if err != nil || !restored.Restored || launcher.gotSpec.AgentSessionID != "native-review" ||
+				store.review.ReviewerLaunchID == "old-launch" {
+				t.Fatalf("restore = %+v, err = %v, spec = %+v", restored, err, launcher.gotSpec)
+			}
+			launcher.launchID = ""
+			result, err := engine.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{Harness: harness, Source: domain.ReviewTriggerAuto})
+			if err != nil || !result.Created || launcher.spawned != tc.wantNew || launcher.notified == tc.wantNew {
+				t.Fatalf("auto-review created = %v, spawned = %v, notified = %v, err = %v", result.Created, launcher.spawned, launcher.notified, err)
+			}
+			if tc.wantNew && launcher.gotSpec.AgentSessionID != "" {
+				t.Fatalf("replacement resumed %q", launcher.gotSpec.AgentSessionID)
+			}
+			if !tc.wantNew && (launcher.gotSpec.AgentSessionID != "native-review" || result.Run.ReviewerModel != model) {
+				t.Fatalf("reused review session = %q, run model = %q", launcher.gotSpec.AgentSessionID, result.Run.ReviewerModel)
+			}
+		})
 	}
 }
 
@@ -2301,6 +2384,95 @@ func TestReviewerSelectionMergesSessionConfigWithProjectReviewerConfig(t *testin
 	}
 	if config.Model != "gpt-5" || config.Effort != "high" || config.Permissions != domain.PermissionModeBypassPermissions {
 		t.Fatalf("config = %+v, want merged session override + project permissions", config)
+	}
+}
+
+func TestTriggerRunsTheCatalogDefaultForAnUnconfiguredOpenCodeReviewer(t *testing.T) {
+	const catalogModel = "opencode-go/deepseek-v4.1-flash"
+	emptyReviewer := domain.ReviewerConfig{Harness: domain.ReviewerOpenCodeV2}
+	pinnedReviewer := domain.ReviewerConfig{
+		Harness: domain.ReviewerOpenCodeV2, AgentConfig: domain.AgentConfig{Model: "project/model"},
+	}
+	cases := []struct {
+		name    string
+		project domain.ReviewerConfig
+		saved   domain.AgentConfig
+		request domain.AgentConfig
+		legacy  bool
+		want    string
+	}{
+		{name: "empty project", project: emptyReviewer, want: catalogModel},
+		{name: "replace pane with unknown model", project: emptyReviewer, legacy: true, want: catalogModel},
+		{name: "project pin", project: pinnedReviewer, want: "project/model"},
+		{name: "session pin", project: pinnedReviewer, saved: domain.AgentConfig{Model: "session/model"}, want: "session/model"},
+		{name: "request pin", project: pinnedReviewer, request: domain.AgentConfig{Model: "request/model"}, want: "request/model"},
+		{name: "provider default", project: pinnedReviewer, request: domain.AgentConfig{DefaultModel: true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			worker := liveWorker()
+			worker.ReviewerConfig = tc.saved
+			store := &fakeStore{}
+			launcher := &fakeLauncher{}
+			if tc.legacy {
+				store.review = &domain.Review{ID: "rev-1", SessionID: worker.ID, Harness: domain.ReviewerOpenCodeV2,
+					ReviewerHandleID: "review-mer-1", AgentSessionID: "legacy-session", ReviewerLaunchID: "legacy-launch"}
+				launcher.alive = true
+			}
+			project := fakeProjects{cfg: domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{tc.project}}}
+			eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), project, launcher)
+			eng.openCodeDefaultModel = func(context.Context, domain.ProjectID) string { return catalogModel }
+			source := domain.ReviewTriggerAuto
+			if !tc.request.IsZero() {
+				source = domain.ReviewTriggerManual
+			}
+			result, err := eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{Harness: tc.project.Harness, Config: tc.request, Source: source})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !result.Created || launcher.gotSpec.AgentConfig.Model != tc.want {
+				t.Fatalf("review created = %v, launch model = %q, want a new review with %q", result.Created, launcher.gotSpec.AgentConfig.Model, tc.want)
+			}
+			if tc.legacy && (!launcher.spawned || launcher.notified || launcher.gotSpec.AgentSessionID != "") {
+				t.Fatal("review must start a fresh OpenCode session when the old pane's model is unknown")
+			}
+		})
+	}
+}
+
+func TestFailedOpenCode2UnknownModelReplacementChecksPreviousPane(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		alive bool
+		want  domain.ActivityState
+	}{
+		{name: "old pane stopped", want: domain.ActivityExited},
+		{name: "old pane survived", alive: true, want: domain.ActivityActive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			worker := liveWorker()
+			const harness = domain.ReviewerOpenCodeV2
+			store := &fakeStore{review: &domain.Review{
+				ID: "rev-1", SessionID: worker.ID, Harness: harness, ReviewerHandleID: "review-mer-1",
+				AgentSessionID: "old-native-session", ReviewerLaunchID: "old-launch", ReviewerActivityState: domain.ActivityActive,
+			}}
+			launchErr := errors.New("replacement launch failed")
+			launcher := &fakeLauncher{alive: true, spawnErr: launchErr}
+			launcher.onSpawn = func(LaunchSpec) {
+				launcher.spawned = false
+				launcher.alive = tc.alive
+			}
+			project := fakeProjects{cfg: domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{{Harness: harness}}}}
+			engine := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), project, launcher)
+			engine.openCodeDefaultModel = func(context.Context, domain.ProjectID) string { return "opencode-go/default-model" }
+			_, err := engine.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{Harness: harness, Source: domain.ReviewTriggerAuto})
+			if !errors.Is(err, launchErr) || launcher.spawnCount != 1 || launcher.notified {
+				t.Fatalf("expected failed replacement, got err = %v, launches = %d, notified = %v", err, launcher.spawnCount, launcher.notified)
+			}
+			if store.review.ReviewerActivityState != tc.want || store.review.ReviewerLaunchID != "old-launch" {
+				t.Fatalf("review activity = %q, launch = %q, want %q, old-launch", store.review.ReviewerActivityState, store.review.ReviewerLaunchID, tc.want)
+			}
+		})
 	}
 }
 

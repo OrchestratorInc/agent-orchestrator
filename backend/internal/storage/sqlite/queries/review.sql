@@ -1,6 +1,6 @@
 -- name: UpsertReview :exec
-INSERT INTO review (id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO review (id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id, restored_reviewer_model)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (session_id, harness) DO UPDATE SET
     project_id = excluded.project_id,
     pr_url = excluded.pr_url,
@@ -14,22 +14,23 @@ ON CONFLICT (session_id, harness) DO UPDATE SET
 	controller_error = excluded.controller_error,
     is_archived = excluded.is_archived,
     workspace_checkout_run_id = excluded.workspace_checkout_run_id,
+    restored_reviewer_model = excluded.restored_reviewer_model,
     updated_at = excluded.updated_at;
 
 -- name: GetReviewBySession :one
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id, restored_reviewer_model
 FROM review WHERE session_id = ? ORDER BY updated_at DESC, created_at DESC, id DESC LIMIT 1;
 
 -- name: GetReviewBySessionAndHarness :one
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id, restored_reviewer_model
 FROM review WHERE session_id = ? AND harness = ?;
 
 -- name: GetReviewByID :one
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id, restored_reviewer_model
 FROM review WHERE id = ?;
 
 -- name: ListReviewsBySession :many
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id, restored_reviewer_model
 FROM review WHERE session_id = ? ORDER BY updated_at DESC, created_at DESC, id DESC;
 
 -- name: ListLiveReviewerHandles :many
@@ -50,7 +51,7 @@ UPDATE review SET interface_mode = ?, reviewer_handle_id = CASE WHEN ? = 'chat' 
 -- name: RestoreReviewLaunchState :execrows
 UPDATE review SET pr_url = ?, interface_mode = ?, reviewer_handle_id = ?, agent_session_id = ?,
     reviewer_activity_state = ?, reviewer_launch_id = ?, provider_conversation_id = ?,
-    controller_generation = ?, controller_error = ?, is_archived = ?, workspace_checkout_run_id = ?, updated_at = ? WHERE id = ?;
+    controller_generation = ?, controller_error = ?, is_archived = ?, workspace_checkout_run_id = ?, restored_reviewer_model = ?, updated_at = ? WHERE id = ?;
 
 -- name: ClaimReviewChatController :execrows
 UPDATE review SET provider_conversation_id = ?, controller_generation = ?, controller_error = '', updated_at = ?
@@ -63,7 +64,7 @@ UPDATE review SET controller_error = ?, updated_at = ? WHERE id = ? AND interfac
 UPDATE review SET controller_generation = '', updated_at = ? WHERE id = ? AND interface_mode = 'chat' AND is_archived = FALSE;
 
 -- name: ListRecoverableChatReviews :many
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id, restored_reviewer_model
 FROM review WHERE interface_mode = 'chat' AND is_archived = FALSE AND provider_conversation_id != '' ORDER BY updated_at, id;
 
 -- name: ClearReviewerHandle :exec
@@ -73,16 +74,19 @@ UPDATE review SET reviewer_handle_id = '', updated_at = CURRENT_TIMESTAMP WHERE 
 UPDATE review SET reviewer_handle_id = '', updated_at = CURRENT_TIMESTAMP WHERE session_id = ? AND harness = ?;
 
 -- name: UpdateReviewAgentSessionID :execrows
-UPDATE review SET agent_session_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?;
+UPDATE review SET agent_session_id = sqlc.arg(agent_session_id),
+    restored_reviewer_model = CASE WHEN agent_session_id = sqlc.arg(agent_session_id) THEN restored_reviewer_model ELSE '' END,
+    updated_at = CURRENT_TIMESTAMP WHERE id = sqlc.arg(id);
 
 -- name: UpdateReviewActivity :execrows
 UPDATE review SET
-    agent_session_id = CASE WHEN ? != '' THEN ? ELSE agent_session_id END,
-    reviewer_activity_state = CASE WHEN ? != '' THEN ? ELSE reviewer_activity_state END,
+    restored_reviewer_model = CASE WHEN sqlc.arg(native_session_id) != '' AND sqlc.arg(native_session_id) != agent_session_id THEN '' ELSE restored_reviewer_model END,
+    agent_session_id = CASE WHEN sqlc.arg(native_session_id) != '' THEN sqlc.arg(native_session_id) ELSE agent_session_id END,
+    reviewer_activity_state = CASE WHEN sqlc.arg(activity_state) != '' THEN sqlc.arg(activity_state) ELSE reviewer_activity_state END,
     updated_at = CURRENT_TIMESTAMP
-WHERE id = ?
-  AND ((? != '' AND reviewer_launch_id = ?)
-    OR (? = '' AND reviewer_launch_id = ''));
+WHERE id = sqlc.arg(id)
+  AND ((sqlc.arg(launch_id) != '' AND reviewer_launch_id = sqlc.arg(launch_id))
+    OR (sqlc.arg(launch_id) = '' AND reviewer_launch_id = ''));
 
 -- name: InsertReviewRun :exec
 INSERT INTO review_run (id, review_id, session_id, batch_id, harness, trigger_source, pr_url, target_sha, status, verdict, body, github_review_id, created_at, auto_inject_review, reviewer_model, requester_session_id)

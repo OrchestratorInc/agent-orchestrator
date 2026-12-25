@@ -203,3 +203,77 @@ func TestSavedModelDefaultUsesTheRoleHarness(t *testing.T) {
 		t.Fatalf("got model %q harness %q; want the role's default, with the harness left to Spawn", got.AgentConfig.Model, got.Harness)
 	}
 }
+
+func TestSpawnOpenCode2UsesTheCatalogModelUnlessOverridden(t *testing.T) {
+	const catalogModel = "opencode-go/deepseek-v4.1-flash"
+	cases := []struct {
+		name    string
+		role    ports.AgentConfig
+		request ports.AgentConfig
+		want    string
+	}{
+		{name: "empty project", want: catalogModel},
+		{name: "role pin", role: ports.AgentConfig{Model: "role/model"}, want: "role/model"},
+		{name: "request pin", role: ports.AgentConfig{Model: "role/model"}, request: ports.AgentConfig{Model: "request/model"}, want: "request/model"},
+		{name: "provider default", role: ports.AgentConfig{Model: "role/model"}, request: ports.AgentConfig{DefaultModel: true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newFakeStore()
+			store.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{
+				Worker: domain.RoleOverride{Harness: domain.HarnessOpenCodeV2, AgentConfig: tc.role},
+			}}
+			agent := &recordingAgent{}
+			manager := New(Deps{
+				DataDir: t.TempDir(), Runtime: &fakeRuntime{}, Agents: singleAgent{agent: agent},
+				Workspace: &fakeWorkspace{path: t.TempDir()}, Store: store, Messenger: &fakeMessenger{},
+				Lifecycle: &fakeLCM{store: store}, LookPath: func(string) (string, error) { return "/bin/true", nil },
+			})
+			manager.SetModelCatalog(tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+				{ID: "opencode-go/kimi-k3.2-flash"}, {ID: catalogModel, IsDefault: true},
+			}}})
+			rec, _, _, err := manager.Spawn(t.Context(), ports.SpawnConfig{
+				ProjectID: "mer", Kind: domain.KindWorker, RequestedMode: domain.SessionModeTUI, AgentConfig: tc.request,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if agent.lastConfig.Model != tc.want || rec.Metadata.Model != tc.want {
+				t.Fatalf("launch model = %q, session model = %q, want %q", agent.lastConfig.Model, rec.Metadata.Model, tc.want)
+			}
+		})
+	}
+}
+
+func TestCatalogDefaultModelSkipsUnusableDefaults(t *testing.T) {
+	ctx := context.Background()
+	cfg := ports.SpawnConfig{ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessOpenCodeV2}
+	disabled := savedDefaultsManager(savedDefaultsFake{harness: map[domain.AgentHarness]domain.HarnessDefault{
+		domain.HarnessOpenCodeV2: {DisabledModels: []string{"shown/model"}},
+	}}, ports.AgentModelInfo{ID: "shown/model", IsDefault: true})
+	if got := disabled.withCatalogDefaultModel(ctx, cfg, domain.ProjectConfig{}); got.AgentConfig.Model != "" {
+		t.Fatalf("a disabled default was pinned: %q", got.AgentConfig.Model)
+	}
+	unavailable := savedDefaultsManager(savedDefaultsFake{},
+		ports.AgentModelInfo{ID: "shown/model", IsDefault: true, UnavailableReason: "Update OpenCode"})
+	if got := unavailable.withCatalogDefaultModel(ctx, cfg, domain.ProjectConfig{}); got.AgentConfig.Model != "" {
+		t.Fatalf("an unavailable default was pinned: %q", got.AgentConfig.Model)
+	}
+	unreadable := savedDefaultsManager(savedDefaultsFake{})
+	unreadable.modelCatalog = tuningCatalog{err: errors.New("catalog offline")}
+	if got := unreadable.withCatalogDefaultModel(ctx, cfg, domain.ProjectConfig{}); got.AgentConfig.Model != "" {
+		t.Fatalf("a failed catalog read pinned a model: %q", got.AgentConfig.Model)
+	}
+}
+
+func TestCatalogDefaultModelLeavesASettingsDefault(t *testing.T) {
+	ctx := context.Background()
+	m := savedDefaultsManager(savedDefaultsFake{harness: map[domain.AgentHarness]domain.HarnessDefault{
+		domain.HarnessOpenCodeV2: {DefaultModel: "settings/model"},
+	}}, ports.AgentModelInfo{ID: "settings/model"}, ports.AgentModelInfo{ID: "opencode-go/deepseek-v4.1-flash", IsDefault: true})
+	cfg := m.withSavedModelDefault(ctx, ports.SpawnConfig{ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessOpenCodeV2}, domain.ProjectConfig{})
+	got := m.withCatalogDefaultModel(ctx, cfg, domain.ProjectConfig{})
+	if got.AgentConfig.Model != "settings/model" || !got.ModelFromSettings {
+		t.Fatalf("got model %q marked %v, want the Settings default", got.AgentConfig.Model, got.ModelFromSettings)
+	}
+}

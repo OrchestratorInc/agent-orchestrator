@@ -31,6 +31,7 @@ type Review struct {
 	// ReviewerLaunchID is the AO runtime generation that owns the live reviewer
 	// pane on this row. It fences delayed hooks from an older replaced reviewer.
 	ReviewerLaunchID       string `json:"-"`
+	RestoredReviewerModel  string `json:"-"`
 	WorkspaceCheckoutRunID string `json:"-"`
 	// ReviewerActivityState is the latest activity hook reported by the review
 	// pane itself. It is separate from ReviewRun.Status so the UI can distinguish

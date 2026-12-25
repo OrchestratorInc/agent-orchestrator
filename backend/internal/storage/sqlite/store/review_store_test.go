@@ -107,6 +107,50 @@ func TestRestoreReviewLaunchStateRecoversIdentifiersClearedForModeSwitch(t *test
 	}
 }
 
+func TestRestoredReviewerModelFollowsNativeConversation(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	seedProject(t, s, "review-model")
+	session, err := s.CreateSession(ctx, sampleRecord("review-model"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	review := domain.Review{ID: "review-model", SessionID: session.ID, ProjectID: session.ProjectID,
+		Harness: domain.ReviewerOpenCodeV2, ReviewerLaunchID: "new-launch", AgentSessionID: "native-review",
+		RestoredReviewerModel: "opencode-go/deepseek-v4.1-flash", CreatedAt: now, UpdatedAt: now}
+	if err := s.UpsertReview(ctx, review); err != nil {
+		t.Fatal(err)
+	}
+	assertModel := func(want string) {
+		t.Helper()
+		got, ok, err := s.GetReviewBySessionAndHarness(ctx, session.ID, review.Harness)
+		if err != nil || !ok || got.RestoredReviewerModel != want {
+			t.Fatalf("stored model = %q, want %q, found = %v, err = %v", got.RestoredReviewerModel, want, ok, err)
+		}
+	}
+	assertModel(review.RestoredReviewerModel)
+	if ok, err := s.UpdateReviewActivity(ctx, review.ID, domain.ActivityIdle, "another-session", "old-launch"); err != nil || ok {
+		t.Fatalf("stale launch update accepted = %v, err = %v", ok, err)
+	}
+	assertModel(review.RestoredReviewerModel)
+	if ok, err := s.UpdateReviewActivity(ctx, review.ID, domain.ActivityIdle, review.AgentSessionID, review.ReviewerLaunchID); err != nil || !ok {
+		t.Fatalf("same-session update accepted = %v, err = %v", ok, err)
+	}
+	assertModel(review.RestoredReviewerModel)
+	if ok, err := s.UpdateReviewActivity(ctx, review.ID, domain.ActivityIdle, "another-session", review.ReviewerLaunchID); err != nil || !ok {
+		t.Fatalf("new-session update accepted = %v, err = %v", ok, err)
+	}
+	assertModel("")
+	if err := s.UpsertReview(ctx, review); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.UpdateReviewAgentSessionID(ctx, review.ID, ""); err != nil || !ok {
+		t.Fatalf("clear native session accepted = %v, err = %v", ok, err)
+	}
+	assertModel("")
+}
+
 func TestCreateAndActivateReviewConversationBranchClaimsReview(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
