@@ -57,6 +57,10 @@ export function resumeAgentOnOpen(sessionId: string, hostId?: string): Promise<v
 	});
 }
 
+export function resumeInFlight(key: string): Promise<void> | undefined {
+	return resumesInFlight.get(key);
+}
+
 /** Run one resume per key; later callers join the request in flight. */
 export function resumeOnce(key: string, run: () => Promise<void>): Promise<void> {
 	const existing = resumesInFlight.get(key);
