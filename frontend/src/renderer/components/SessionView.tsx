@@ -2,6 +2,7 @@ import { WorkerLabelContext } from "./WorkerLabelContext";
 import type { CloudErrorCopy } from "../lib/cloud-error-copy";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clearQuickDetailsEntry, quickDetailsEntryPending } from "../lib/quick-details-entry";
+import { beginTerminalTypeAhead, cancelUnboundTerminalTypeAhead } from "../lib/terminal-type-ahead";
 import { DeviceRevealWatcher } from "./DeviceRevealWatcher";
 import { CloudDesktopRevealWatcher } from "./CloudDesktopRevealWatcher";
 import { getApiBaseUrl } from "../lib/api-client";
@@ -1525,7 +1526,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// session's worktree (the project id is only the fallback when the session's
 	// workspace can no longer be resolved).
 	const openShellTab = useCallback((agent?: string) => {
+		beginTerminalTypeAhead();
 		const shell = openShellTerminal.open({ projectId: session?.workspaceId, sessionId, cloud: session?.cloud, agent });
+		cancelUnboundTerminalTypeAhead();
 		if (!shell) return;
 		deactivatePRTab(uiSessionId);
 		setFileTabsBySession((current) => ({
@@ -2670,8 +2673,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		setTerminalTarget({ generation: shell.createdAt, kind: "shell", handleId: key, sessionId, title: shell.title });
 		return key;
 	};
-	useSessionShortcut("split-shell-terminal", () => splitNewTerminalRef.current("right"), splitPanes && Boolean(session) && !isOrchestrator);
-	useSessionShortcut("split-shell-terminal-down", () => splitNewTerminalRef.current("bottom"), splitPanes && Boolean(session) && !isOrchestrator);
+	const splitNewTerminalFromShortcut = (side: SplitSide) => {
+		beginTerminalTypeAhead();
+		splitNewTerminalRef.current(side);
+		cancelUnboundTerminalTypeAhead();
+	};
+	useSessionShortcut("split-shell-terminal", () => splitNewTerminalFromShortcut("right"), splitPanes && Boolean(session) && !isOrchestrator);
+	useSessionShortcut("split-shell-terminal-down", () => splitNewTerminalFromShortcut("bottom"), splitPanes && Boolean(session) && !isOrchestrator);
 
 	const cloudSplitEnabled = Boolean(session?.cloud && cloudCreator && splitPanes && !isOrchestrator && !hostId);
 	const cloudSplitVisible = mainViewVisible && !browserPopOutMounted && !filesPoppedOut;

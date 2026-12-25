@@ -12,7 +12,7 @@ import { lazy, memo, Suspense, type ComponentProps, type CSSProperties, type Rea
 import { FolderPlus } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { MainViewVisibleContext } from "../lib/main-view-visibility";
-import { beginTerminalTypeAhead } from "../lib/terminal-type-ahead";
+import { beginTerminalTypeAhead, cancelUnboundTerminalTypeAhead } from "../lib/terminal-type-ahead";
 import { CommandPalette } from "../components/CommandPalette";
 import { useLatestCallback } from "../hooks/useStable";
 import { isRemoveTarget, resetRemovalForAddedProject, useRemoveProject } from "../hooks/useRemoveProject";
@@ -1602,6 +1602,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			sessionId: routeParams.sessionId,
 			cloud: scopedSession?.cloud,
 		});
+		cancelUnboundTerminalTypeAhead();
 		if (!shell) return;
 		setActiveShellTerminal(shell.handleId);
 	}, [

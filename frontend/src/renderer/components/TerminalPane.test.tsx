@@ -8,7 +8,7 @@ import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { moveKey, useMoveStore } from "../lib/move-runner";
 import type { AttachableTerminal } from "../hooks/useTerminalSession";
 import type { TerminalMux } from "../lib/terminal-mux";
-import { bindTerminalTypeAhead } from "../lib/terminal-type-ahead";
+import { beginTerminalTypeAhead, bindTerminalTypeAhead } from "../lib/terminal-type-ahead";
 import type { TerminalTarget } from "../types/terminal";
 import type { WorkspaceSession } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
@@ -830,10 +830,8 @@ describe("TerminalPane empty states", () => {
 			optimistic: true,
 		} satisfies ShellTerminal;
 		captureInputMock.mockClear();
-		const previousAO = window.ao;
-		window.ao = {} as typeof window.ao;
+		beginTerminalTypeAhead();
 		bindTerminalTypeAhead(pending.handleId);
-		window.ao = previousAO;
 		const field = document.activeElement as HTMLTextAreaElement;
 		field.value = "ls";
 		field.dispatchEvent(new Event("input", { bubbles: true }));

@@ -1,4 +1,5 @@
 import { appI18n } from "../i18n";
+import { aoBridge } from "./bridge";
 import { isWindowsPlatform } from "./platform";
 
 export type TypeAheadSource = "keyboard" | "paste" | "composition";
@@ -102,7 +103,12 @@ function onFieldPaste(event: ClipboardEvent): void {
 	if (collecting) push(collecting, (event.clipboardData?.getData("text/plain") ?? "").replace(/\r?\n/g, "\r"), "paste");
 }
 
+function onFieldFocus(): void {
+	aoBridge.terminal.setFocused(true);
+}
+
 function onFieldBlur(): void {
+	aoBridge.terminal.setFocused(false);
 	if (collecting?.sink) stopCollecting();
 }
 
@@ -120,6 +126,7 @@ function captureField(): HTMLTextAreaElement {
 	next.addEventListener("input", onFieldInput);
 	next.addEventListener("compositionend", onFieldCompositionEnd);
 	next.addEventListener("paste", onFieldPaste);
+	next.addEventListener("focus", onFieldFocus);
 	next.addEventListener("blur", onFieldBlur);
 	document.body.append(next);
 	field = next;
@@ -130,9 +137,9 @@ function onKeyDown(event: KeyboardEvent): void {
 	const capture = collecting;
 	if (!capture) return;
 	const target = captureField();
-	if (document.activeElement !== target) {
-		if (!isTerminalFocusHandoff(document.activeElement)) {
-			stopCollecting();
+	if (event.target !== target) {
+		if (event.target instanceof HTMLElement && event.target !== document.body && !event.target.matches("button[data-terminal-focus-handoff='true']")) {
+			if (document.activeElement !== target) stopCollecting();
 			return;
 		}
 		target.focus({ preventScroll: true });
@@ -151,6 +158,7 @@ function stopCollecting(): void {
 	window.removeEventListener("keydown", onKeyDown, true);
 	const current = field;
 	field = null;
+	if (current && document.activeElement === current) current.blur();
 	current?.remove();
 }
 
@@ -172,11 +180,19 @@ export function beginTerminalTypeAhead(): void {
 }
 
 export function bindTerminalTypeAhead(tabId: string): void {
-	if (!collecting || collecting.tabId !== null) beginTerminalTypeAhead();
 	const capture = collecting;
-	if (!capture) return;
+	if (!capture || capture.tabId !== null) return;
 	capture.tabId = tabId;
 	waiting.set(tabId, capture);
+}
+
+export function cancelUnboundTerminalTypeAhead(): void {
+	if (collecting?.tabId === null) discard(collecting);
+}
+
+export function releaseTerminalTypeAhead(tabId: string): void {
+	const capture = waiting.get(tabId);
+	if (capture) discard(capture);
 }
 
 export function claimTerminalTypeAhead(tabId: string, sink: TypeAheadSink): () => void {

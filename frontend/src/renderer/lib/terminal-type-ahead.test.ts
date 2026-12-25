@@ -1,21 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as typeAhead from "./terminal-type-ahead";
 
-type TypeAhead = typeof import("./terminal-type-ahead");
-
-let typeAhead: TypeAhead;
-const previousAO = window.ao;
-
-beforeEach(async () => {
-	vi.resetModules();
-	window.ao = {} as typeof window.ao;
-	typeAhead = await import("./terminal-type-ahead");
+beforeEach(() => {
+	vi.useFakeTimers();
 });
 
 afterEach(() => {
+	(document.activeElement as HTMLElement | null)?.blur();
+	vi.runOnlyPendingTimers();
 	vi.useRealTimers();
-	window.ao = previousAO;
+	vi.restoreAllMocks();
 	document.body.innerHTML = "";
 });
+
+function open(tabId: string) {
+	typeAhead.beginTerminalTypeAhead();
+	typeAhead.bindTerminalTypeAhead(tabId);
+}
 
 function field(): HTMLTextAreaElement | null {
 	return document.querySelector<HTMLTextAreaElement>("[data-terminal-type-ahead]");
@@ -35,12 +36,14 @@ function press(key: string, init: KeyboardEventInit = {}) {
 
 describe("terminal type-ahead", () => {
 	it("holds what is typed before the terminal mounts and hands it over in order", () => {
+		const setFocused = vi.spyOn(window.ao!.terminal, "setFocused");
 		const opener = document.createElement("button");
 		document.body.append(opener);
 		opener.focus();
 
-		typeAhead.bindTerminalTypeAhead("pending-shell:1");
+		open("pending-shell:1");
 		expect(document.activeElement).toBe(field());
+		expect(setFocused).toHaveBeenLastCalledWith(true);
 		type("git status");
 		press("Enter");
 		press("c", { ctrlKey: true, code: "KeyC" });
@@ -57,6 +60,30 @@ describe("terminal type-ahead", () => {
 		expect(sink).toHaveBeenLastCalledWith("x", "keyboard");
 		field()?.blur();
 		expect(field()).toBeNull();
+		expect(setFocused).toHaveBeenLastCalledWith(false);
+	});
+
+	it("does not take focus for a terminal the person did not open", () => {
+		const composer = document.createElement("textarea");
+		document.body.append(composer);
+		composer.focus();
+
+		typeAhead.bindTerminalTypeAhead("pending-shell:agent-split");
+
+		expect(document.activeElement).toBe(composer);
+		expect(field()).toBeNull();
+	});
+
+	it("lets go at once when the terminal fails to open", () => {
+		open("pending-shell:1");
+		type("ls");
+
+		typeAhead.releaseTerminalTypeAhead("pending-shell:1");
+
+		expect(field()).toBeNull();
+		const sink = vi.fn();
+		typeAhead.claimTerminalTypeAhead("pending-shell:1", sink);
+		expect(sink).not.toHaveBeenCalled();
 	});
 
 	it("takes keys back from the new-tab button its menu returned focus to", () => {
@@ -64,7 +91,7 @@ describe("terminal type-ahead", () => {
 		plus.dataset.terminalFocusHandoff = "true";
 		document.body.append(plus);
 
-		typeAhead.bindTerminalTypeAhead("pending-shell:1");
+		open("pending-shell:1");
 		plus.focus();
 		const enter = press("Enter");
 
@@ -75,26 +102,26 @@ describe("terminal type-ahead", () => {
 		expect(sink).toHaveBeenCalledWith("\r", "keyboard");
 	});
 
-	it("stops holding keys once the person moves focus to another control", () => {
-		const composer = document.createElement("textarea");
-		document.body.append(composer);
+	it.each(["textarea", "button"])("stops holding keys once the person moves focus to a %s", (tag) => {
+		const control = document.createElement(tag);
+		control.setAttribute("aria-current", "page");
+		document.body.append(control);
 
-		typeAhead.bindTerminalTypeAhead("pending-shell:1");
+		open("pending-shell:1");
 		type("ls");
-		composer.focus();
+		control.focus();
 		const enter = press("Enter");
 
 		expect(enter.defaultPrevented).toBe(false);
 		expect(field()).toBeNull();
-		expect(document.activeElement).toBe(composer);
+		expect(document.activeElement).toBe(control);
 		const sink = vi.fn();
 		typeAhead.claimTerminalTypeAhead("pending-shell:1", sink);
 		expect(sink.mock.calls).toEqual([["ls", "keyboard"]]);
 	});
 
 	it("drops held keys no terminal claimed in time and gives up focus", () => {
-		vi.useFakeTimers();
-		typeAhead.bindTerminalTypeAhead("pending-shell:1");
+		open("pending-shell:1");
 		type("ls");
 
 		vi.advanceTimersByTime(typeAhead.TYPE_AHEAD_CLAIM_MS);
@@ -106,9 +133,9 @@ describe("terminal type-ahead", () => {
 	});
 
 	it("keeps each tab's keys for that tab", () => {
-		typeAhead.bindTerminalTypeAhead("pending-shell:1");
+		open("pending-shell:1");
 		type("one");
-		typeAhead.bindTerminalTypeAhead("pending-shell:2");
+		open("pending-shell:2");
 		type("two");
 
 		const second = vi.fn();
@@ -127,7 +154,7 @@ describe("terminal type-ahead", () => {
 		document.body.append(dialog);
 		input.focus();
 
-		typeAhead.bindTerminalTypeAhead("pending-shell:1");
+		open("pending-shell:1");
 
 		expect(document.activeElement).toBe(input);
 		expect(field()).toBeNull();

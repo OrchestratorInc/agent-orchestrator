@@ -22,7 +22,7 @@ import {
 } from "./optimistic-renames";
 import { markTerminalHandleFresh } from "../lib/fresh-terminal-handles";
 import { paneTerminalGridHint } from "../lib/terminal-grid-hint";
-import { bindTerminalTypeAhead } from "../lib/terminal-type-ahead";
+import { bindTerminalTypeAhead, releaseTerminalTypeAhead } from "../lib/terminal-type-ahead";
 import type { components } from "../../api/schema";
 import { apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -485,7 +485,10 @@ export function useOpenShellTerminal(hostId?: HostId) {
 			// A tab the person closed while it was being created is no longer
 			// pending (see useCloseShellTerminal); it stays closed.
 			const optimisticShell = handleId ? pendingShells.get(handleId) : undefined;
-			if (handleId) settlePendingShell(handleId);
+			if (handleId) {
+				settlePendingShell(handleId);
+				releaseTerminalTypeAhead(handleId);
+			}
 			if (handleId && optimisticShell) {
 				// Keep the tab, marked failed, so its pane says why no terminal
 				// opened and offers a retry. Removing it left the person with a tab
@@ -596,6 +599,7 @@ export function useCloseShellTerminal(hostId?: HostId) {
 		onMutate: async (handleId) => {
 			// A failed tab has no shell behind it: closing it only forgets it.
 			failedShells.delete(handleId);
+			releaseTerminalTypeAhead(handleId);
 			if (isPendingShellHandle(handleId) && pendingShells.delete(handleId)) {
 				cancelledPendingShells.add(handleId);
 			}
