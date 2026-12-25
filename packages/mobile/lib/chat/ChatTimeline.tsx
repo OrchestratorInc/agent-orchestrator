@@ -2,7 +2,7 @@ import { Feather } from "../icons";
 import { useStableFunctionProps } from "../useStableFunctionProps";
 import * as Clipboard from "expo-clipboard";
 import * as Linking from "expo-linking";
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import {
 	findNodeHandle,
 	FlatList,
@@ -50,6 +50,8 @@ import { SettingUpOrchestrator } from "../orchestrator/SettingUpOrchestrator";
 import { OrchestratorWorkingRow } from "./OrchestratorWorkingRow";
 import { botReplyOf } from "./botMentions";
 import { BotReplyRow } from "./BotReplyRow";
+import { NewMessagesLine } from "./NewMessagesLine";
+import { firstNewReplyId, type ReadingVisit } from "./newMessages";
 import { ReplyBubble, ReplyBubbles } from "./ReplyBubbles";
 import { accountFailure, isBareOrchestratorTurn, orchestratorEraMarker, orchestratorEraSeams, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat, startedWorkerOf } from "./orchestratorChat";
 import { StartedWorkers } from "./StartedWorkers";
@@ -235,6 +237,7 @@ export const ChatTimeline = memo(function ChatTimeline(props: ComponentProps<typ
 
 function Timeline({
 	snapshot,
+	visit,
 	loadingOlder,
 	olderError,
 	onLoadOlder,
@@ -267,6 +270,8 @@ function Timeline({
 	emptyHeading,
 }: {
 	snapshot: ConversationSnapshot;
+	/** In an orchestrator's chat: where its reader left off, for the "New messages" line. */
+	visit?: ReadingVisit;
 	loadingOlder: boolean;
 	olderError?: string;
 	onLoadOlder(): void;
@@ -634,6 +639,7 @@ function Timeline({
 	// What its chat held before it became an orchestrator keeps the look it had.
 	const eras = useMemo(() => orchestrator.face || orchestrator.hadOrchestrator ? orchestratorEras(items, Boolean(orchestrator.face)) : undefined, [items, orchestrator.face, orchestrator.hadOrchestrator]);
 	const beforeOrchestrator = useMemo(() => eras && new Set(items.filter((_, index) => !eras[index]).map((item) => item.id)), [eras, items]);
+	const firstNewId = useMemo(() => visit && firstNewReplyId(beforeOrchestrator ? items.filter((item) => !beforeOrchestrator.has(item.id)) : items, visit), [beforeOrchestrator, items, visit]);
 	const asked = questionInChat(snapshot, Boolean(orchestrator.face));
 	const askedId = asked?.id;
 	const superseded = useMemo(() => askedId !== undefined && questionSuperseded(snapshot.items, askedId), [askedId, snapshot.items]);
@@ -737,7 +743,7 @@ function Timeline({
 	// leaving the conversation with the draft. A JS back listener never hears
 	// predictive back on Android, so this guards the screen's removal instead.
 	usePreventRemove(editing, cancelEdit);
-	const rowState = useMemo(() => ({ openWorked, edits, editDraft, roomKey, room, roomItem, sentAt }), [editDraft, edits, openWorked, room, roomItem, roomKey, sentAt]);
+	const rowState = useMemo(() => ({ openWorked, edits, editDraft, firstNewId, roomKey, room, roomItem, sentAt }), [editDraft, edits, firstNewId, openWorked, room, roomItem, roomKey, sentAt]);
 	const jumpViewPosition = 0.18;
 	// Where the native scrollToEnd lands: past its content inset, the keyboard's and the typed lines' room.
 	const endOffset = () => {
@@ -1242,6 +1248,7 @@ function Timeline({
 								workedOpen={openWorked.has(group.key)}
 								onToggleWorked={rowHandlers.toggleWorked}
 								bubbles={Boolean(beforeOrchestrator && !beforeOrchestrator.has(group.items[0]?.id ?? ""))}
+								firstNewId={firstNewId && group.items.some((item) => item.id === firstNewId) ? firstNewId : undefined}
 								awaitsTurn={group.key === awaitingKey}
 								answersNext={awaitingKey !== undefined && group.key !== awaitingKey && group.turn?.state === "running"}
 								waitsOnAgents={Boolean(orchestrator.waitsOnAgents) && group === groups[groups.length - 1]}
@@ -1280,7 +1287,7 @@ function Timeline({
  * useStableGroups) and its handlers stable, so a streamed word re-renders the
  * turn it lands in and leaves every other turn on screen alone.
  */
-const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessionId, conversationId, canRollBack, approvalPending, inputPending, onDecide, onResolveInput, onRollback, onFork, editableTurns, onEditMessage, editDraft, onCancelEdit, onSubmitEdit, onEditFocus, answeredBelow, workedOpen, onToggleWorked, bubbles, awaitsTurn: awaiting, answersNext, waitsOnAgents, startup, room, roomItem, roomSend, onRoomPlaced, onRoomBlank }: {
+const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessionId, conversationId, canRollBack, approvalPending, inputPending, onDecide, onResolveInput, onRollback, onFork, editableTurns, onEditMessage, editDraft, onCancelEdit, onSubmitEdit, onEditFocus, answeredBelow, workedOpen, onToggleWorked, bubbles, firstNewId, awaitsTurn: awaiting, answersNext, waitsOnAgents, startup, room, roomItem, roomSend, onRoomPlaced, onRoomBlank }: {
 	group: ConversationGroup;
 	sessionId: string;
 	conversationId: string;
@@ -1303,6 +1310,8 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 	onToggleWorked(key: string): void;
 	/** The turn is a V2 orchestrator's: what is said, in bubbles, and its face while it works. */
 	bubbles: boolean;
+	/** The reply in this turn the "New messages" line sits above. */
+	firstNewId?: string;
 	/** The message was just sent, and its turn has not started yet. */
 	awaitsTurn: boolean;
 	/** It runs while the message just sent waits below it, which shows the face instead. */
@@ -1379,7 +1388,9 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 			? <PullRequestFeedbackLine key={row.key} messages={row.items} queued={group.turn?.state === "queued"} />
 			: measured && row.items[0].id === roomItem
 				? <View key={row.key} onLayout={placeRoom}>{renderItem(row.items[0])}</View>
-				: renderItem(row.items[0], row.key));
+				: row.items[0].id === firstNewId
+					? <Fragment key={row.key}><NewMessagesLine />{renderItem(row.items[0])}</Fragment>
+					: renderItem(row.items[0], row.key));
 	const renderItem = (item: ConversationItem, key?: string) => <TimelineItem key={key} item={item} sessionId={sessionId} conversationId={conversationId} completed={group.turn?.state === "completed" && !group.turn.rolledBack} approvalPending={approvalPending} inputPending={inputPending} onDecide={onDecide} onResolveInput={onResolveInput} onEdit={!bubbles && item.turnId && editableTurns?.has(item.turnId) ? onEditMessage : undefined} editor={editorFor(item)} answeredBelow={answeredBelow} />;
 	if (startup) {
 		// The checklist sits exactly where the Working row will, under the brief,

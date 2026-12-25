@@ -87,6 +87,9 @@ import { CLOUD_HOST_ID, cloudOrchestratorIdentity, cloudSessionRow } from "./map
 import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
 import { useOrchestratorSetup } from "../chat/useOrchestratorSetup";
 import { MessageActionsContext, useMessageActions, useSwipeToReply } from "../chat/messageActions";
+import { useReadingVisit } from "../chat/newMessages";
+import { useOnScreen } from "../chat/useChatViewLease";
+import { useForeground } from "../useForeground";
 import { OrchestratorChatContext } from "../chat/orchestratorChatContext";
 import type { ResponseQuoteRequest } from "../chat/responseQuotes";
 import { useExperiment } from "../experiments/store";
@@ -150,6 +153,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	const router = useRouter();
 	const openPage = useOpenPage();
 	const focused = useIsFocused();
+	const onScreen = useOnScreen();
+	const foreground = useForeground();
 	const cloud = useCloud();
 	const getAppState = useAppSnapshot();
 	const { client, org, status, sessions, projects } = cloud;
@@ -323,6 +328,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	// Cloud keeps no read mark: this phone remembers what it showed, for the unread count.
 	const shownReplyAt = useMemo(() => (orchestratorFace && snapshot ? Math.max(0, ...snapshot.items.map((item) => Date.parse(item.createdAt) || 0)) : 0), [orchestratorFace, snapshot]);
 	const readingId = focused ? session?.id : undefined;
+	const visit = useReadingVisit(orchestratorFace && snapshot ? `cloud.${sessionId}` : undefined, onScreen && foreground, snapshot?.latestSequence);
 	useEffect(() => { if (readingId && shownReplyAt) void markCloudRepliesRead(readingId, shownReplyAt); }, [readingId, shownReplyAt]);
 	const title = orchestratorFace?.name || session?.displayName?.trim() || (session?.kind === "orchestrator" ? "Orchestrator" : cloudAgentLabel(harness));
 	const headerState = snapshot?.controller.state ?? (terminated ? "stopped" : undefined);
@@ -1134,6 +1140,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 							<CloudChatScope value>
 							<ChatTimeline
 								snapshot={shownSnapshot ?? snapshot}
+								visit={visit}
 								loadingOlder={conversation.loadingOlder}
 								olderError={conversation.olderError}
 								onLoadOlder={conversation.loadOlder}

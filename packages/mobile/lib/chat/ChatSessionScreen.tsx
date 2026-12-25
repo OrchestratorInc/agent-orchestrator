@@ -90,6 +90,7 @@ import { useSessionContentShown } from "../telemetry/useSessionSurface";
 import { toolbarIcon } from "../toolbarIcon";
 import { useChatViewLease } from "./useChatViewLease";
 import { useMarkChatRead } from "./useMarkChatRead";
+import { useReadingVisit } from "./newMessages";
 import { ScreenActiveContext } from "../screenActivity";
 import { useOpenPage } from "../pageNavigation";
 import { usePRSummaries } from "../usePRSummaries";
@@ -603,6 +604,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// the agent) reaches an open chat: read again while it is on screen, the app
 	// is in front and the agent is up, at once on each return.
 	const foreground = useForeground();
+	const visit = useReadingVisit(orchestratorFace && conversation.snapshot?.conversationId, chatViewing && foreground, conversation.snapshot?.latestSequence);
 	const syncSettings = chatFocused && foreground && providerLive === true;
 	const { syncTurnSettings } = conversation;
 	useEffect(() => {
@@ -1485,6 +1487,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 				<MessageActionsContext.Provider value={messageActions}>
 				{timelineMounted ? <ChatTimeline
 					snapshot={snapshot}
+					visit={visit}
 					liveReplies={conversation.liveReplies}
 					loadingOlder={conversation.loadingOlder}
 					olderError={conversation.olderError}
