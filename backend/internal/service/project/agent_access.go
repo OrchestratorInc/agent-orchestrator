@@ -14,14 +14,7 @@ import (
 // access through the config: permission modes, env and hook commands are the
 // user's. The rest of the config stays open to it. Callers hold addMu.
 func (m *Service) refuseAgentAccessChange(ctx context.Context, id string, next domain.ProjectConfig) error {
-	if caller.From(ctx) == "" || m.mode == nil {
-		return nil
-	}
-	mode, err := m.mode(ctx)
-	if err != nil {
-		return apierr.Internal("ORCHESTRATOR_MODE_UNREADABLE", "Failed to read the orchestrator mode")
-	}
-	if mode.WithDefault() != domain.OrchestratorModeV2 {
+	if caller.From(ctx) == "" {
 		return nil
 	}
 	row, ok, err := m.store.GetProject(ctx, id)
@@ -30,6 +23,19 @@ func (m *Service) refuseAgentAccessChange(ctx context.Context, id string, next d
 	}
 	if !ok || !row.ArchivedAt.IsZero() {
 		return apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+	}
+	if err := m.refuseDefaultAgentsChange(ctx, row, next); err != nil {
+		return err
+	}
+	if m.mode == nil {
+		return nil
+	}
+	mode, err := m.mode(ctx)
+	if err != nil {
+		return apierr.Internal("ORCHESTRATOR_MODE_UNREADABLE", "Failed to read the orchestrator mode")
+	}
+	if mode.WithDefault() != domain.OrchestratorModeV2 {
+		return nil
 	}
 	if sameAccess(row.Config, next) {
 		// Unreal Agent runs only bypassed, so choosing it for workers allows bypass.
@@ -41,6 +47,40 @@ func (m *Service) refuseAgentAccessChange(ctx context.Context, id string, next d
 	}
 	return apierr.Forbidden("ORCHESTRATOR_ACCESS_USER_ONLY",
 		"Permission modes, environment variables and hook commands are not available to agents in Orchestrator V2. Ask the user to change them in the app.")
+}
+
+// refuseDefaultAgentsChange lets no session but the project's own orchestrator
+// change which agent, model or effort its roles start on.
+func (m *Service) refuseDefaultAgentsChange(ctx context.Context, row domain.ProjectRecord, next domain.ProjectConfig) error {
+	if m.session == nil || slices.Equal(agentChoices(row.Config), agentChoices(next)) {
+		return nil
+	}
+	session, ok, err := m.session(ctx, domain.SessionID(caller.From(ctx)))
+	if err != nil {
+		return apierr.Internal("SESSION_LOAD_FAILED", "Failed to load the calling session")
+	}
+	if ok && session.Kind == domain.KindOrchestrator && string(session.ProjectID) == row.ID {
+		return nil
+	}
+	return apierr.Forbidden("DEFAULT_AGENTS_ORCHESTRATOR_ONLY",
+		"Only the project's own orchestrator, or the user, changes its default agents, models and efforts. Ask the user to change them in the app.")
+}
+
+type agentChoice struct {
+	agent, model, effort, mode string
+	defaultModel               bool
+}
+
+func agentChoices(c domain.ProjectConfig) []agentChoice {
+	choice := func(agent string, config domain.AgentConfig) agentChoice {
+		return agentChoice{agent, config.Model, config.Effort, config.Mode, config.DefaultModel}
+	}
+	choices := make([]agentChoice, 0, 3+len(c.Reviewers))
+	choices = append(choices, choice("", c.AgentConfig), choice(string(c.Worker.Harness), c.Worker.AgentConfig), choice(string(c.Orchestrator.Harness), c.Orchestrator.AgentConfig))
+	for _, r := range c.Reviewers {
+		choices = append(choices, choice(string(r.Harness), r.AgentConfig))
+	}
+	return choices
 }
 
 func sameAccess(a, b domain.ProjectConfig) bool {

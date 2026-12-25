@@ -228,7 +228,7 @@ ao project set-config <id> [flags]
 | `--env stringArray` | Env var `KEY=VALUE` forwarded into sessions (repeatable) | - |
 | `--json` | Output the updated project as JSON | - |
 | `--model string` | Agent model override (e.g. `claude-opus-4-5`) | - |
-| `--orchestrator-agent string` | Harness override for orchestrator sessions | - |
+| `--orchestrator-agent string` | Harness override for orchestrator sessions. Another agent starts on its own default model and effort | - |
 | `--orchestrator-rules string` | Project-specific standing instructions appended to orchestrator session prompts. Replaces the full text; an empty string clears it | - |
 | `--permission string` | Permission mode: `default`, `accept-edits`, `auto`, `bypass-permissions` | - |
 | `--post-create stringArray` | Command to run after workspace creation (repeatable) | - |
@@ -239,15 +239,25 @@ ao project set-config <id> [flags]
 | `--tracker-label string` | Issue label also required for tracker intake eligibility; empty means any label | - |
 | `--tracker-intake` | Opt this project into GitHub or GitLab issue intake; inert unless the daemon also has `AO_TRACKER_INTAKE=on` | Disabled |
 | `--tracker-repo string` | Provider-native issue repository (`owner/repo` or `group/subgroup/repo`); defaults to the Git origin | - |
-| `--reviewer stringArray` | Reviewer harness for worker PRs; only the first one given runs | - |
+| `--reviewer stringArray` | Reviewer harness for worker PRs; only the first one given runs. Replaces the whole reviewer, with its model and effort | - |
+| `--reviewer-agent string` | Agent that reviews worker PRs. Another agent starts on its own default model and effort; an empty string follows the worker agent | Worker agent |
+| `--reviewer-model string` | Model reviews run on; an empty string is the agent's default | - |
+| `--reviewer-effort string` | Reasoning effort reviews run at; an empty string is the model's default | - |
 | `--paused true\|false` | Orchestrator V2: hold every wake of the project's orchestrator except the user's messages; `false` sends one message with everything held. Takes effect at once, without a restart | `false` |
-| `--worker-agent string` | Harness override for worker sessions | - |
+| `--worker-agent string` | Harness override for worker sessions. Another agent starts on its own default model and effort | - |
+| `--worker-model string` | Model new worker sessions start on; an empty string returns to the inherited one | - |
+| `--worker-effort string` | Reasoning effort new worker sessions start at; an empty string returns to the inherited one | - |
 
 Use `--config-json` for fields without a dedicated flag, including
 `trackerIntake.provider`, `autoReview`, `containerReap.disabled`,
 `agentConfig.mode`, `worker.agentConfig.mode`,
-`orchestrator.agentConfig.mode`, and `effort` under any `agentConfig`. The
+`orchestrator.agentConfig.mode`, and the orchestrator's own model and effort. The
 full-config replacement warning above still applies.
+
+A model or effort the agent is known not to take is refused
+(`INVALID_PROJECT_CONFIG`) and nothing is saved. Inside a session, only the
+project's own orchestrator changes the default agents, models and efforts;
+anyone else gets `DEFAULT_AGENTS_ORCHESTRATOR_ONLY` and asks the user.
 
 **Examples:**
 

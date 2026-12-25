@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"slices"
@@ -16,6 +18,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 type projectAddOptions struct {
@@ -79,14 +83,9 @@ type workspaceRepoDetails struct {
 	Repo         string `json:"repo"`
 }
 
-// agentConfig mirrors the daemon's typed domain.AgentConfig for the CLI client.
-type agentConfig struct {
-	Model              string `json:"model,omitempty"`
-	Effort             string `json:"effort,omitempty"`
-	Mode               string `json:"mode,omitempty"`
-	Permissions        string `json:"permissions,omitempty"`
-	TerminateOnPRMerge *bool  `json:"terminateOnPrMerge,omitempty"`
-}
+// agentConfig is the daemon's own type: an empty model that is set on purpose
+// must survive a set-config round trip.
+type agentConfig = domain.AgentConfig
 
 // roleOverride mirrors domain.RoleOverride.
 type roleOverride struct {
@@ -221,7 +220,12 @@ type projectSetConfigOptions struct {
 	model                 string
 	permission            string
 	workerAgent           string
+	workerModel           string
+	workerEffort          string
 	orchestratorAgent     string
+	reviewerAgent         string
+	reviewerModel         string
+	reviewerEffort        string
 	agentRules            string
 	agentRulesFile        string
 	orchestratorRules     string
@@ -251,8 +255,9 @@ type projectListResult struct {
 }
 
 type projectGetResult struct {
-	Status  string         `json:"status"`
-	Project projectDetails `json:"project"`
+	Status        string                `json:"status"`
+	Project       projectDetails        `json:"project"`
+	DefaultAgents *domain.DefaultAgents `json:"defaultAgents,omitempty"`
 }
 
 type projectResult struct {
@@ -324,10 +329,20 @@ func newConfigGetCommand(ctx *commandContext, noun, short string) *cobra.Command
 			if err := ctx.getJSON(cmd.Context(), "projects/"+url.PathEscape(id), &res); err != nil {
 				return err
 			}
+			if res.Status != "degraded" {
+				agents, err := ctx.projectDefaultAgents(cmd.Context(), id)
+				if err != nil {
+					return err
+				}
+				res.DefaultAgents = agents
+			}
 			if opts.json {
 				return writeJSON(cmd.OutOrStdout(), res)
 			}
-			return writeProjectDetails(cmd, res)
+			if err := writeProjectDetails(cmd, res); err != nil || res.DefaultAgents == nil {
+				return err
+			}
+			return writeDefaultAgents(cmd.OutOrStdout(), *res.DefaultAgents)
 		},
 	}
 	ctx.bindJSON(cmd, &opts.json)
@@ -445,6 +460,13 @@ func newConfigSetCommand(ctx *commandContext, noun, short, long string) *cobra.C
 			if err != nil {
 				return err
 			}
+			if !opts.clear && opts.configJSON == "" && slices.ContainsFunc(reviewerFlags, cmd.Flags().Changed) {
+				if err := setReviewer(&config, opts, cmd.Flags().Changed, func() (*domain.DefaultAgents, error) {
+					return ctx.projectDefaultAgents(cmd.Context(), id)
+				}); err != nil {
+					return err
+				}
+			}
 			req := setConfigRequest{Config: config}
 			var res projectResult
 			if err := ctx.putJSON(cmd.Context(), "projects/"+url.PathEscape(id)+"/config", req, &res); err != nil {
@@ -463,8 +485,13 @@ func newConfigSetCommand(ctx *commandContext, noun, short, long string) *cobra.C
 	f.StringVar(&opts.sessionPrefix, "session-prefix", "", "Displayed session-id prefix")
 	f.StringVar(&opts.model, "model", "", "Agent model override (e.g. claude-opus-4-5)")
 	f.StringVar(&opts.permission, "permission", "", "Permission mode: default, accept-edits, auto, bypass-permissions")
-	f.StringVar(&opts.workerAgent, "worker-agent", "", "Harness override for worker sessions")
-	f.StringVar(&opts.orchestratorAgent, "orchestrator-agent", "", "Harness override for orchestrator sessions")
+	f.StringVar(&opts.workerAgent, "worker-agent", "", "Harness override for worker sessions; a new agent starts on its own default model and effort")
+	f.StringVar(&opts.workerModel, "worker-model", "", "Model new worker sessions start on; empty returns to the inherited one")
+	f.StringVar(&opts.workerEffort, "worker-effort", "", "Reasoning effort new worker sessions start at; empty returns to the inherited one")
+	f.StringVar(&opts.orchestratorAgent, "orchestrator-agent", "", "Harness override for orchestrator sessions; a new agent starts on its own default model and effort")
+	f.StringVar(&opts.reviewerAgent, "reviewer-agent", "", "Agent that reviews worker PRs; empty follows the worker agent")
+	f.StringVar(&opts.reviewerModel, "reviewer-model", "", "Model reviews run on; empty is the agent's default")
+	f.StringVar(&opts.reviewerEffort, "reviewer-effort", "", "Reasoning effort reviews run at; empty is the model's default")
 	f.StringVar(&opts.agentRules, "agent-rules", "", "Project-specific standing instructions for worker sessions")
 	f.StringVar(&opts.agentRulesFile, "agent-rules-file", "", "Repo-relative file containing worker standing instructions")
 	f.StringVar(&opts.orchestratorRules, "orchestrator-rules", "", "Project-specific standing instructions for orchestrator sessions")
@@ -497,7 +524,10 @@ var projectConfigFlags = []string{
 	"orchestrator-rules", "orchestrator-rules-file", "reviewer-rules", "reviewer-rules-file", "env", "symlink", "post-create",
 	"pre-remove", "tracker-intake", "tracker-repo", "tracker-assignee", "tracker-label", "reviewer",
 	"done-reports", "silent-workers", "paused", "digest",
+	"worker-model", "worker-effort", "reviewer-agent", "reviewer-model", "reviewer-effort",
 }
+
+var reviewerFlags = []string{"reviewer-agent", "reviewer-model", "reviewer-effort"}
 
 // buildProjectConfig turns the set-config flags into the typed config sent to
 // the daemon. --clear empties the config; --config-json supplies the whole
@@ -519,6 +549,9 @@ func buildProjectConfig(opts projectSetConfigOptions, changed func(name string) 
 	if !slices.ContainsFunc(projectConfigFlags, changed) {
 		return projectConfig{}, usageError{errors.New("usage: provide at least one config flag, --config-json, or --clear")}
 	}
+	if changed("reviewer") && slices.ContainsFunc(reviewerFlags, changed) {
+		return projectConfig{}, usageError{errors.New("usage: --reviewer cannot be combined with --reviewer-agent, --reviewer-model or --reviewer-effort")}
+	}
 	env, err := parseEnvPairs(opts.env)
 	if err != nil {
 		return projectConfig{}, err
@@ -536,9 +569,19 @@ func buildProjectConfig(opts projectSetConfigOptions, changed func(name string) 
 	setIfChanged("default-branch", &cfg.DefaultBranch, opts.defaultBranch)
 	setIfChanged("session-prefix", &cfg.SessionPrefix, opts.sessionPrefix)
 	setIfChanged("model", &cfg.AgentConfig.Model, opts.model)
-	setIfChanged("permission", &cfg.AgentConfig.Permissions, opts.permission)
-	setIfChanged("worker-agent", &cfg.Worker.Agent, opts.workerAgent)
-	setIfChanged("orchestrator-agent", &cfg.Orchestrator.Agent, opts.orchestratorAgent)
+	if changed("permission") {
+		cfg.AgentConfig.Permissions = domain.PermissionMode(opts.permission)
+	}
+	if changed("worker-agent") {
+		cfg.Worker.setAgent(opts.workerAgent, cfg.AgentConfig)
+	}
+	if changed("orchestrator-agent") {
+		cfg.Orchestrator.setAgent(opts.orchestratorAgent, cfg.AgentConfig)
+	}
+	if changed("worker-model") {
+		cfg.Worker.AgentConfig.Model, cfg.Worker.AgentConfig.DefaultModel, cfg.Worker.AgentConfig.Mode = strings.TrimSpace(opts.workerModel), false, ""
+	}
+	setIfChanged("worker-effort", &cfg.Worker.AgentConfig.Effort, strings.TrimSpace(opts.workerEffort))
 	setIfChanged("agent-rules", &cfg.AgentRules, opts.agentRules)
 	setIfChanged("agent-rules-file", &cfg.AgentRulesFile, opts.agentRulesFile)
 	setIfChanged("orchestrator-rules", &cfg.OrchestratorRules, opts.orchestratorRules)
@@ -590,6 +633,120 @@ func buildProjectConfig(opts projectSetConfigOptions, changed func(name string) 
 		cfg.Reviewers = reviewersForFlags(opts.reviewers)
 	}
 	return cfg, nil
+}
+
+// setAgent changes the role's agent. A model, mode and effort belong to the
+// agent they were chosen for, so another agent starts on its own defaults.
+func (r *roleOverride) setAgent(agent string, project agentConfig) {
+	agent = strings.TrimSpace(agent)
+	if agent == r.Agent {
+		return
+	}
+	r.Agent = agent
+	r.AgentConfig.Model, r.AgentConfig.Mode, r.AgentConfig.Effort = "", "", ""
+	r.AgentConfig.DefaultModel = project.Model != ""
+}
+
+// setReviewer edits the reviewer. When the project names none, the one that
+// runs is pinned first, as the settings page does.
+func setReviewer(cfg *projectConfig, opts projectSetConfigOptions, changed func(string) bool, agents func() (*domain.DefaultAgents, error)) error {
+	var reviewer reviewerConfig
+	if len(cfg.Reviewers) > 0 {
+		reviewer = cfg.Reviewers[0]
+	}
+	if changed("reviewer-agent") {
+		agent := strings.TrimSpace(opts.reviewerAgent)
+		if agent == "" {
+			if changed("reviewer-model") || changed("reviewer-effort") {
+				return usageError{errors.New("usage: an empty --reviewer-agent follows the worker agent, so it takes no --reviewer-model or --reviewer-effort")}
+			}
+			cfg.Reviewers = nil
+			return nil
+		}
+		if agent != reviewer.Harness {
+			reviewer = reviewerConfig{Harness: agent}
+		}
+	}
+	if reviewer.Harness == "" {
+		running, err := agents()
+		if err != nil {
+			return err
+		}
+		if running == nil {
+			return errors.New("the daemon does not report which agent reviews here; name one with --reviewer-agent")
+		}
+		reviewer.Harness = running.Reviewer.Agent
+		reviewer.AgentConfig = &agentConfig{}
+		if running.Reviewer.ModelSource == domain.DefaultSourceWorker {
+			reviewer.AgentConfig.Model = running.Reviewer.Model
+		}
+		if running.Reviewer.EffortSource == domain.DefaultSourceWorker {
+			reviewer.AgentConfig.Effort = running.Reviewer.Effort
+		}
+	}
+	config := agentConfig{}
+	if reviewer.AgentConfig != nil {
+		config = *reviewer.AgentConfig
+	}
+	if changed("reviewer-model") {
+		config.Model, config.DefaultModel, config.Mode = strings.TrimSpace(opts.reviewerModel), false, ""
+	}
+	if changed("reviewer-effort") {
+		config.Effort = strings.TrimSpace(opts.reviewerEffort)
+	}
+	reviewer.AgentConfig = &config
+	if config.IsZero() {
+		reviewer.AgentConfig = nil
+	}
+	cfg.Reviewers = []reviewerConfig{reviewer}
+	return nil
+}
+
+// projectDefaultAgents reads what the project's roles run on; nil from a daemon without the route.
+func (c *commandContext) projectDefaultAgents(ctx context.Context, id string) (*domain.DefaultAgents, error) {
+	var agents domain.DefaultAgents
+	err := c.getJSON(ctx, "projects/"+url.PathEscape(id)+"/default-agents", &agents)
+	var apiErr apiResponseError
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &agents, nil
+}
+
+func writeDefaultAgents(out io.Writer, agents domain.DefaultAgents) error {
+	if _, err := fmt.Fprintln(out, "  default agents (new sessions and reviews):"); err != nil {
+		return err
+	}
+	from := map[string]string{
+		domain.DefaultSourceRole: "set here", domain.DefaultSourceProject: "project default", domain.DefaultSourceSettings: "app settings",
+		domain.DefaultSourceWorker: "from worker", domain.DefaultSourceAgent: "agent default",
+	}
+	value := func(value, source string) string {
+		if value == "" {
+			return from[source]
+		}
+		return value + " (" + from[source] + ")"
+	}
+	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	for _, role := range []struct {
+		name  string
+		agent domain.DefaultAgent
+	}{{"worker", agents.Worker}, {"orchestrator", agents.Orchestrator}, {"reviewer", agents.Reviewer}} {
+		line := "not set; the first session picks an installed agent"
+		if role.agent.Agent != "" {
+			line = role.agent.Agent + "\tmodel: " + value(role.agent.Model, role.agent.ModelSource) + "\teffort: " + value(role.agent.Effort, role.agent.EffortSource)
+		}
+		if role.agent.Problem != "" {
+			line += "\tproblem: " + role.agent.Problem
+		}
+		if _, err := fmt.Fprintf(tw, "    %s\t%s\n", role.name, line); err != nil {
+			return err
+		}
+	}
+	return tw.Flush()
 }
 
 // configEditAttempts bounds how often an edit is reapplied to a fresh read after another edit won.

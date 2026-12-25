@@ -260,6 +260,8 @@ func (c *commandContext) sendToCloud(ctx context.Context, method, path string, p
 		out, err = c.cloudProjects(ctx)
 	case method == http.MethodGet && len(parts) == 2 && parts[0] == "projects":
 		out, err = c.cloudProjectGet(ctx, parts[1])
+	case method == http.MethodGet && len(parts) == 3 && parts[0] == "projects" && parts[2] == "default-agents":
+		return nil, apiResponseError{StatusCode: http.StatusNotFound, ErrorBody: apiError{Message: "Orchestrator Cloud does not report default agents yet"}}
 	default:
 		return nil, cloudRefusal(fmt.Sprintf("this command is not available on Orchestrator Cloud yet (%s %s)", method, route))
 	}

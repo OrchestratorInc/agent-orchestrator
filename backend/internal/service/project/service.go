@@ -38,6 +38,10 @@ type Manager interface {
 	// Get returns one project, discriminating ok vs degraded via GetResult.
 	Get(ctx context.Context, id domain.ProjectID) (GetResult, error)
 
+	// DefaultAgents returns what the project's next worker, orchestrator and
+	// review run on, with inherited values filled in.
+	DefaultAgents(ctx context.Context, id domain.ProjectID) (domain.DefaultAgents, error)
+
 	// Add registers a new project from a git repository path.
 	Add(ctx context.Context, in AddInput) (Project, error)
 
@@ -109,6 +113,8 @@ type Service struct {
 	projectFiles   FilesWriter
 	supportsChat   func(domain.AgentHarness) bool
 	mode           func(context.Context) (domain.OrchestratorMode, error)
+	defaultAgents  DefaultAgentsResolver
+	session        func(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	// addMu serialises the whole body of Add. Workspace registration performs
 	// filesystem mutations (git init, .gitignore writes, commits) that are not
 	// covered by the store's own writeMu, so path/id conflict checks plus the
@@ -158,6 +164,12 @@ type Deps struct {
 	SupportsChat func(domain.AgentHarness) bool
 	// OrchestratorMode is the V1/V2 setting; left nil, it is V1.
 	OrchestratorMode func(context.Context) (domain.OrchestratorMode, error)
+	// DefaultAgents resolves and checks what a project's roles run on. Left
+	// nil, nothing is checked and DefaultAgents is unavailable.
+	DefaultAgents DefaultAgentsResolver
+	// Session reads a calling session, so only a project's own orchestrator
+	// changes its default agents. Left nil, any session may.
+	Session func(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 }
 
 // New returns a project service backed by the given durable store.
@@ -185,6 +197,8 @@ func NewWithDeps(d Deps) *Service {
 		supportsChat:   d.SupportsChat,
 		projectFiles:   d.ProjectFiles,
 		mode:           d.OrchestratorMode,
+		defaultAgents:  d.DefaultAgents,
+		session:        d.Session,
 	}
 	if s.clock == nil {
 		s.clock = time.Now
@@ -1014,6 +1028,11 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	}
 	if err := m.refuseAgentAccessChange(ctx, row.ID, in.Config); err != nil {
 		return Project{}, err
+	}
+	if m.defaultAgents != nil {
+		if err := m.defaultAgents.CheckDefaultAgents(ctx, id, row.Config, in.Config); err != nil {
+			return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
+		}
 	}
 	updated, err := m.store.ReplaceProjectConfigAt(ctx, row.ID, in.BaseRevision, in.Config)
 	if errors.Is(err, domain.ErrProjectConfigChanged) {

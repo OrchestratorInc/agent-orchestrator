@@ -41,6 +41,12 @@ Fetch one orchestrator's config. Same as `ao project get`.
 ao orchestrator get <id> [--json]
 ```
 
+`default agents` shows the agent, model and effort the next worker,
+orchestrator and review run on, and where each value comes from: `set here`
+for the role itself, `project default`, `app settings`, `from worker` for a
+reviewer that follows the worker, or `agent default`. A `problem` says why a
+choice cannot run as saved. With `--json` it is `defaultAgents`.
+
 ---
 
 ### ao orchestrator set-config
@@ -54,6 +60,20 @@ for them).
 ```
 ao orchestrator set-config <id> [flags]
 ```
+
+When the user asks you to change what workers or reviews run on, set your own
+project's defaults. They apply to sessions and reviews started afterwards; for
+a worker that is already running, use `ao session switch`.
+
+| Flag | Meaning |
+|---|---|
+| `--worker-model`, `--worker-effort` | What new workers start on |
+| `--reviewer-agent`, `--reviewer-model`, `--reviewer-effort` | What reviews run on. Another agent starts on its own default model and effort |
+
+An empty value returns to the inherited one. A model or effort the agent is
+known not to take is refused. Workers cannot change these, and permission modes
+stay the user's. To change a single review, use `ao review trigger --agent
+<agent> --model <model> --effort <level>` instead.
 
 ---
 
@@ -165,6 +185,9 @@ ao orchestrator ls --json
 ```bash
 # Replace your rules and wake on every done report
 ao orchestrator set-config my-orch --orchestrator-rules "<text>" --done-reports wake
+
+# Have new workers and reviews run on other models
+ao orchestrator set-config my-orch --worker-model claude-sonnet-5-6 --worker-effort medium --reviewer-agent codex
 
 # Hold every wake until unpaused
 ao orchestrator pause my-orch

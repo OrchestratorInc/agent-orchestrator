@@ -90,3 +90,70 @@ func TestManager_V2AgentsCannotChangeTheirAccessThroughTheConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestManager_OnlyTheProjectsOwnOrchestratorChangesItsDefaultAgents(t *testing.T) {
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	stored := domain.ProjectConfig{
+		Worker:       domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "gpt-6"}},
+		Orchestrator: domain.RoleOverride{Harness: domain.HarnessClaudeCode},
+		Reviewers:    []domain.ReviewerConfig{{Harness: domain.ReviewerClaudeCode}},
+	}
+	user := context.Background()
+	if err := store.UpsertProject(user, domain.ProjectRecord{
+		ID: "web", Path: filepath.Join(t.TempDir(), "web"), DisplayName: "Web", RegisteredAt: time.Now().UTC(), Config: stored,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sessions := map[domain.SessionID]domain.SessionRecord{
+		"orchestrator": {ProjectID: "web", Kind: domain.KindOrchestrator},
+		"elsewhere":    {ProjectID: "api", Kind: domain.KindOrchestrator},
+		"worker":       {ProjectID: "web", Kind: domain.KindWorker},
+		"helper":       {ProjectID: "web", Kind: domain.KindSubagent},
+	}
+	mode := domain.OrchestratorModeV1
+	m := project.NewWithDeps(project.Deps{Store: store,
+		OrchestratorMode: func(context.Context) (domain.OrchestratorMode, error) { return mode, nil },
+		Session: func(_ context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+			rec, ok := sessions[id]
+			return rec, ok, nil
+		}})
+	save := func(ctx context.Context, change func(*domain.ProjectConfig)) error {
+		cfg := stored
+		cfg.Reviewers = append([]domain.ReviewerConfig{}, stored.Reviewers...)
+		change(&cfg)
+		if _, err := m.UpdateSettings(ctx, "web", project.UpdateSettingsInput{DisplayName: "Web", Config: cfg}); err != nil {
+			return err
+		}
+		_, err := m.SetConfig(ctx, "web", project.SetConfigInput{Config: cfg})
+		return err
+	}
+	for name, change := range map[string]func(*domain.ProjectConfig){
+		"project model":      func(c *domain.ProjectConfig) { c.AgentConfig.Model = "gpt-5" },
+		"worker agent":       func(c *domain.ProjectConfig) { c.Worker.Harness = domain.HarnessClaudeCode },
+		"worker model":       func(c *domain.ProjectConfig) { c.Worker.AgentConfig.Model = "gpt-5" },
+		"orchestrator model": func(c *domain.ProjectConfig) { c.Orchestrator.AgentConfig.Model = "opus" },
+		"reviewer effort":    func(c *domain.ProjectConfig) { c.Reviewers[0].AgentConfig.Effort = "high" },
+		"no reviewer":        func(c *domain.ProjectConfig) { c.Reviewers = nil },
+	} {
+		for _, mode = range []domain.OrchestratorMode{domain.OrchestratorModeV1, domain.OrchestratorModeV2} {
+			for _, id := range []string{"worker", "helper", "elsewhere", "gone"} {
+				wantCode(t, save(caller.With(user, id), change), "DEFAULT_AGENTS_ORCHESTRATOR_ONLY")
+			}
+			for _, ctx := range []context.Context{user, caller.With(user, "orchestrator")} {
+				if err := save(ctx, change); err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+				if err := save(user, func(*domain.ProjectConfig) {}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	if err := save(caller.With(user, "worker"), func(c *domain.ProjectConfig) { c.AgentRules = "be brief" }); err != nil {
+		t.Fatalf("a worker's rules change: %v", err)
+	}
+}

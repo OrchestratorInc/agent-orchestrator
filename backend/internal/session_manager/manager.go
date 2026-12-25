@@ -10476,10 +10476,14 @@ func freebuffCatalogConfirmsEffort(catalog ports.AgentModelCatalog, err error, m
 	return false
 }
 
+func freshModelCatalog(catalog ports.AgentModelCatalog) bool {
+	return !catalog.Stale && len(catalog.Models) > 0 && (catalog.RefreshState == "" || catalog.RefreshState == "idle")
+}
+
 // savedCatalogCovers reports whether a saved model catalog can answer a launch's
 // model and effort checks without a live rediscovery.
 func savedCatalogCovers(catalog ports.AgentModelCatalog, modelID, effort string) bool {
-	if catalog.Stale || len(catalog.Models) == 0 || (catalog.RefreshState != "" && catalog.RefreshState != "idle") {
+	if !freshModelCatalog(catalog) {
 		return false
 	}
 	for _, item := range catalog.Models {
