@@ -752,9 +752,23 @@ describe("mobile Chat API boundaries", () => {
 	it("uses daemon-advertised Chat harnesses and preserves workspace truncation", async () => {
 		vi.mocked(fetch)
 			.mockResolvedValueOnce(response({ defaultSessionMode: "tui", chatHarnesses: ["codex", "claude-code", 42], standaloneDefault: { agent: "codex", model: "gpt-5.5", effort: "" } }))
-			.mockResolvedValueOnce(response({ files: [{ path: "src/app.ts", status: "modified" }, { path: "old.ts", status: "deleted" }], truncated: true }));
+			.mockResolvedValueOnce(response({ paths: ["src/app.ts"], truncated: true }));
 		expect(await getSettings(cfg)).toEqual({ defaultSessionMode: "tui", chatHarnesses: ["codex", "claude-code"], standaloneDefault: { agent: "codex", model: "gpt-5.5" } });
 		expect(await getWorkspacePaths(cfg, "w-1")).toEqual({ paths: ["src/app.ts"], truncated: true });
+	});
+
+	it("reads the full file list only when the daemon has no paths route", async () => {
+		const files = response({ files: [{ path: "src/app.ts", status: "modified" }, { path: "old.ts", status: "deleted" }], truncated: true });
+		vi.mocked(fetch).mockResolvedValueOnce(response({ code: "ROUTE_NOT_FOUND" }, 404)).mockResolvedValueOnce(files);
+		expect(await getWorkspacePaths(cfg, "w-1")).toEqual({ paths: ["src/app.ts"], truncated: true });
+		expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url).split("/workspace/")[1])).toEqual(["paths", "files"]);
+
+		for (const [code, status] of [["SESSION_NOT_FOUND", 404], ["UNAUTHORIZED", 401], ["INTERNAL", 500]] as const) {
+			vi.mocked(fetch).mockClear();
+			vi.mocked(fetch).mockResolvedValueOnce(response({ code }, status));
+			await expect(getWorkspacePaths(cfg, "w-1")).rejects.toMatchObject({ code, status });
+			expect(fetch).toHaveBeenCalledTimes(1);
+		}
 	});
 
 	it("keeps explicit README previews and never authenticates external preview origins", async () => {

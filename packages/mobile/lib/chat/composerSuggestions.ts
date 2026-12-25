@@ -91,21 +91,29 @@ export function rankComposerSkills(skills: readonly ChatSkill[], query: string):
 
 export function rankComposerFiles(paths: readonly string[], query: string): RankedSuggestion[] {
 	const needle = query.trim().toLowerCase();
-	return paths
-		.flatMap((path) => {
-			if (!path) return [];
-			const slash = path.lastIndexOf("/");
-			const basename = slash < 0 ? path : path.slice(slash + 1);
-			const parent = slash < 0 ? undefined : path.slice(0, slash);
-			const scores = [score(basename, needle, 0), score(path, needle, 10)].filter(
-				(value): value is number => value !== undefined,
-			);
-			if (!scores.length) return [];
-			return [{ score: Math.min(...scores), path, value: path, label: basename, detail: parent }];
-		})
-		.sort((left, right) => left.score - right.score || left.path.length - right.path.length || left.path.localeCompare(right.path))
-		.slice(0, MAX_SUGGESTIONS)
-		.map(({ score: _score, path: _path, ...suggestion }) => suggestion);
+	const top: RankedFile[] = [];
+	for (const path of paths) {
+		if (!path || (needle && !path.toLowerCase().includes(needle))) continue;
+		const label = path.slice(path.lastIndexOf("/") + 1);
+		const fileScore = score(label, needle, 0) ?? score(path, needle, 10);
+		if (fileScore === undefined) continue;
+		const file = { path, label, score: fileScore };
+		let at = top.length;
+		while (at > 0 && compareFiles(file, top[at - 1]) < 0) at -= 1;
+		if (at === MAX_SUGGESTIONS) continue;
+		top.splice(at, 0, file);
+		if (top.length > MAX_SUGGESTIONS) top.pop();
+	}
+	return top.map(({ path, label }) => {
+		const slash = path.lastIndexOf("/");
+		return { value: path, label, detail: slash < 0 ? undefined : path.slice(0, slash) };
+	});
+}
+
+type RankedFile = { path: string; label: string; score: number };
+
+function compareFiles(left: RankedFile, right: RankedFile): number {
+	return left.score - right.score || left.path.length - right.path.length || left.path.localeCompare(right.path);
 }
 
 function score(value: string, query: string, base: number): number | undefined {
