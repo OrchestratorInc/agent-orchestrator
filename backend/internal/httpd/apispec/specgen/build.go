@@ -454,6 +454,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersDeviceSummary":                            "DeviceSummary",
 	"ControllersDeviceAgentControl":                       "DeviceAgentControl",
 	"ControllersDeviceLease":                              "DeviceLease",
+	"ControllersDeviceBuild":                              "DeviceBuild",
+	"ControllersDeviceDevServer":                          "DeviceDevServer",
 	"ControllersDeviceStatusResponse":                     "DeviceStatusResponse",
 	"ControllersStorageItem":                              "StorageItem",
 	"ControllersStorageResponse":                          "StorageResponse",

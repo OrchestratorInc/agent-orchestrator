@@ -39,7 +39,7 @@ export function connectErrorMessage(error: unknown): string {
 
 function sameHost(a: RemoteHost, b: RemoteHost): boolean {
 	return a.hostId === b.hostId && a.label === b.label && a.url === b.url && a.status === b.status && a.failureReason === b.failureReason
-		&& a.unreachable === b.unreachable && a.error === b.error;
+		&& a.unreachable === b.unreachable && a.error === b.error && a.missedCheck === b.missedCheck;
 }
 
 /**
@@ -89,6 +89,8 @@ export type RemoteHost = {
 	unreachable?: boolean;
 	/** Why the last connect failed, when it failed for another reason. */
 	error?: string;
+	/** Still connected, but its last check went unanswered: it is checked again during a short grace. */
+	missedCheck?: true;
 };
 
 type SavedHost = Pick<RemoteHost, "hostId" | "url">;
@@ -141,7 +143,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		const settle = (change: Partial<RemoteHost>) => setHosts((list) => keepUnchangedHosts(list, list.map((host) => {
 			if (host.hostId !== saved.hostId || host.url !== saved.url) return host;
 			// The last attempt's reasons go; only this attempt's stay.
-			const { failureReason: _reason, unreachable: _unreachable, error: _error, ...rest } = host;
+			const { failureReason: _reason, unreachable: _unreachable, error: _error, missedCheck: _missed, ...rest } = host;
 			return { ...rest, ...change };
 		})));
 		try {
@@ -163,6 +165,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 				const since = missedChecks.current.get(saved.hostId)?.since ?? now;
 				if (now - since < MISSED_CHECK_GRACE_MS) {
 					missedChecks.current.set(saved.hostId, { since, at: now + MISSED_CHECK_RETRY_MS });
+					settle({ status: "connected", missedCheck: true });
 					return;
 				}
 			}
@@ -203,7 +206,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		setListed(true);
 		setHosts((previous) => keepUnchangedHosts(previous, saved.map((host): RemoteHost => {
 			const before = previous.find((entry) => entry.hostId === host.hostId && entry.url === host.url);
-			if (before?.status === "connected") return { ...host, status: "connected" };
+			if (before?.status === "connected") return { ...host, status: "connected", ...(before.missedCheck ? { missedCheck: true } : {}) };
 			if (quiet && before?.status === "offline") {
 				return {
 					...host, status: "offline",

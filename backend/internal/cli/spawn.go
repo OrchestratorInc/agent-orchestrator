@@ -56,6 +56,7 @@ type spawnRequest struct {
 	ProjectID           string `json:"projectId,omitempty"`
 	IssueID             string `json:"issueId,omitempty"`
 	ParentSessionID     string `json:"parentSessionId,omitempty"`
+	SenderSessionID     string `json:"senderSessionId,omitempty"`
 	TrackerProvider     string `json:"trackerProvider,omitempty"`
 	Kind                string `json:"kind,omitempty"`
 	Mode                string `json:"mode,omitempty"`
@@ -207,6 +208,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				ProjectID:           opts.project,
 				IssueID:             opts.issue,
 				ParentSessionID:     strings.TrimSpace(os.Getenv("AO_SESSION_ID")),
+				SenderSessionID:     ctx.fromSession,
 				TrackerProvider:     opts.trackerProvider,
 				Kind:                opts.kind,
 				Harness:             opts.harness,
@@ -223,6 +225,10 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				DisplayNameExplicit: true,
 				BrowserTemporary:    opts.temporaryBrowser,
 				Async:               !opts.standalone,
+			}
+			// A session id names a session on this machine only.
+			if ctx.host != "" {
+				req.SenderSessionID = ""
 			}
 			var res spawnResult
 			if err := ctx.postSetupJSON(cmd.Context(), "sessions", req, &res); err != nil {
