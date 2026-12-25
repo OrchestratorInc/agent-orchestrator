@@ -27,6 +27,7 @@ var aoCommands = map[string][]string{
 	"connectors":   {"list", "ls"},
 	"device":       {"close", "install", "launch", "open", "status"},
 	"doctor":       nil,
+	"folder":       nil,
 	"follow-up":    nil,
 	"help":         nil,
 	"hosts":        nil,

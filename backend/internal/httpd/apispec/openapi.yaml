@@ -9096,6 +9096,233 @@ paths:
       summary: Pause or resume one of a project's orchestrator routines (V2)
       tags:
       - projects
+  /api/v1/projects/{id}/session-folders:
+    post:
+      operationId: createSessionFolder
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSessionFolderRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateSessionFolderResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Create a session folder, or file sessions in the one that has the name
+      tags:
+      - projects
+  /api/v1/projects/{id}/session-folders/{folderId}:
+    delete:
+      operationId: deleteSessionFolder
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Session folder id (fld_...).
+        in: path
+        name: folderId
+        required: true
+        schema:
+          description: Session folder id (fld_...).
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Delete a session folder; its sessions stay
+      tags:
+      - projects
+    patch:
+      operationId: renameSessionFolder
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Session folder id (fld_...).
+        in: path
+        name: folderId
+        required: true
+        schema:
+          description: Session folder id (fld_...).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenameSessionFolderRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionFolderEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Rename a session folder
+      tags:
+      - projects
+  /api/v1/projects/{id}/session-folders/assign:
+    post:
+      operationId: assignSessionFolder
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignSessionFolderRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Move sessions into a folder, or out of any folder
+      tags:
+      - projects
   /api/v1/projects/{id}/tasks/prepare:
     post:
       operationId: prepareTask
@@ -11207,6 +11434,44 @@ paths:
         file paths
       tags:
       - sessions
+  /api/v1/session-folders:
+    get:
+      operationId: listSessionFolders
+      parameters:
+      - description: Project id. Omit for the folders of every project.
+        in: query
+        name: project
+        schema:
+          description: Project id. Omit for the folders of every project.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListSessionFoldersResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the folders that group sessions in a project's list
+      tags:
+      - projects
   /api/v1/session-import:
     get:
       operationId: scanSessionImport
@@ -26524,6 +26789,19 @@ components:
       required:
       - status
       type: object
+    AssignSessionFolderRequest:
+      properties:
+        folderId:
+          description: Folder to move them into. Omit to take them out of any folder.
+          type: string
+        sessionIds:
+          description: Worker sessions of the project. All of them move, or none.
+          items:
+            type: string
+          type: array
+      required:
+      - sessionIds
+      type: object
     AttachmentInput:
       properties:
         data:
@@ -32430,6 +32708,30 @@ components:
       required:
       - id
       type: object
+    CreateSessionFolderRequest:
+      properties:
+        name:
+          type: string
+        sessionIds:
+          description: Worker sessions of the project to file in it.
+          items:
+            type: string
+          type: array
+      required:
+      - name
+      type: object
+    CreateSessionFolderResponse:
+      properties:
+        created:
+          description: False when the project already had a folder with this name,
+            which was used.
+          type: boolean
+        folder:
+          $ref: '#/components/schemas/SessionFolderResponse'
+      required:
+      - folder
+      - created
+      type: object
     DegradedProject:
       properties:
         id:
@@ -34496,6 +34798,15 @@ components:
           type: array
       required:
       - connectors
+      type: object
+    ListSessionFoldersResponse:
+      properties:
+        folders:
+          items:
+            $ref: '#/components/schemas/SessionFolderResponse'
+          type: array
+      required:
+      - folders
       type: object
     ListSessionMemoryResponse:
       properties:
@@ -36807,6 +37118,13 @@ components:
       - projectId
       - removedStorageDir
       type: object
+    RenameSessionFolderRequest:
+      properties:
+        name:
+          type: string
+      required:
+      - name
+      type: object
     RenameSessionRequest:
       properties:
         displayName:
@@ -38289,6 +38607,44 @@ components:
           type: array
       required:
       - lease
+      type: object
+    SessionFolderEnvelope:
+      properties:
+        folder:
+          $ref: '#/components/schemas/SessionFolderResponse'
+      required:
+      - folder
+      type: object
+    SessionFolderResponse:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        createdBy:
+          enum:
+          - user
+          - agent
+          type: string
+        createdBySessionId:
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+        projectId:
+          type: string
+        sessionIds:
+          description: Sessions in the folder, archived ones included.
+          items:
+            type: string
+          type: array
+      required:
+      - id
+      - projectId
+      - name
+      - sessionIds
+      - createdBy
+      - createdAt
       type: object
     SessionHistoryResponse:
       properties:

@@ -730,6 +730,10 @@ the report. Re-running skips rows that already exist.
 | `ao subagent start "<brief>"`       | `POST /api/v1/sessions` with `kind: subagent` and the calling session, or `--session`, as parent; `--wait` then polls `GET /api/v1/sessions/{id}/subagent-result` |
 | `ao subagent ls [<session-id>]`     | `GET /api/v1/sessions?kind=subagent` |
 | `ao subagent wait [<id>...]`        | `GET /api/v1/sessions/{id}/subagent-result` until each has finished. Read by the session that started it, a result is not delivered to that session again. |
+| `ao folder list` | `GET /api/v1/session-folders?project=<id>` |
+| `ao folder create <name> [session...]` | `POST /api/v1/projects/{id}/session-folders`; a folder that already has the name is used |
+| `ao folder add <folder> <session...>`, `ao folder remove <session...>` | `POST /api/v1/projects/{id}/session-folders/assign`; all the sessions move, or none |
+| `ao folder rename/delete <folder>` | `PATCH`/`DELETE /api/v1/projects/{id}/session-folders/{folderId}`; deleting keeps the sessions. An agent changes only its own project's folders (403, exit 1) |
 | `ao orchestrator ls`                | `GET /api/v1/orchestrators`                    |
 | `ao orchestrator get/set-config/pause/unpause <id>`, `ao orchestrator routine ...` | Orchestrator V2 names for `ao project get/set-config` and `ao routine`: same `GET /api/v1/projects/{id}` and `PUT /api/v1/projects/{id}/config`. `pause`/`unpause` set `paused`. `ao routine pause/resume <id>` (and `ao orchestrator routine pause/resume`) use `POST /api/v1/projects/{id}/routines/{routineId}/pause`. `--orchestrator` is an alias of `--project` on `ao spawn` and `ao session` commands. |
 | `ao send`                           | `POST /api/v1/sessions/{id}/send`; `--wait` then polls `GET /api/v1/sessions/{id}`. `--json` prints one object; with `--wait` it also holds the wait outcome and the agent's reply from `GET /api/v1/sessions/{id}/history?limit=1`. |

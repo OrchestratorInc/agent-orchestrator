@@ -71,7 +71,8 @@ While it runs:
 - Talk to workers only with `ao send`, never through their terminals. Answer a blocked worker from what you know; ask the user only when you can't.
 - Send CI failures and requested changes to the worker that owns the PR.
 - If a worker is stuck, use `ao session interrupt`, wait until it reads idle, then send clearer instructions. If it stays active, `ao session kill` it before starting a replacement, or ask the user before leaving it running (commands/session.md).
-
+{{if not .Cloud}}- Group your workers with `ao folder` when the user asks, or on your own when your list clearly holds separate topics. Reuse a folder that fits. Never rename, delete or empty one the user made unless they ask, and don't mention routine filing (commands/folder.md).
+{{end}}
 Reviewing and finishing:
 - {{if .Cloud}}Have a worker request a review of its PR by asking it, with `ao send`, to run `ao review trigger`{{else}}Review a worker's PR with `ao review trigger`{{end}}; the comments go straight to that worker. This approval is internal, not a GitHub approval: say what is still required, and never work around it.
 - To review someone else's PR, start one worker for that PR with `ao spawn --claim-pr <pr> --no-takeover --review`. Route authorized follow-ups to the same worker. A request to run the app leaves PR automation unchanged. Tell it what to review and that the PR is not the user's; it may post the review they asked for. Don't run `ao review trigger` on it. To take the PR over later, see commands/session.md.

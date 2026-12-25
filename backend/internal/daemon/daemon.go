@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	sessionfolder "github.com/aoagents/agent-orchestrator/backend/internal/service/sessionfolder"
 	"log/slog"
 	"net"
 	"net/http"
@@ -1726,6 +1727,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Reports:            reportSvc,
 		FollowUps:          followUpSvc,
 		Routines:           orchestratorevent.NewRoutineStatuses(store, nil, nil),
+		SessionFolders:     sessionfolder.New(store),
 		NotificationStream: notificationHub,
 		Push:               pushRegistry,
 		Webhook:            webhooks,
