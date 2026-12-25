@@ -32,7 +32,7 @@ export function ReplyBubbles({ text, streaming, selectionSource }: { text: strin
 				if (!inBubble(index)) return <View key={part.start} style={{ width }}>{markdown}</View>;
 				const fills = part.kind === "table" || HAS_IMAGE.test(part.text);
 				return (
-					<View key={part.start} testID="reply-bubble" style={[styles.bubble, fills ? { width } : { maxWidth: width }, inBubble(index - 1) && styles.joinAbove, inBubble(index + 1) && styles.joinBelow]}>
+					<View key={part.start} testID="reply-bubble" style={[styles.bubble, fills ? { width, maxWidth: "100%" } : { maxWidth: width }, inBubble(index - 1) && styles.joinAbove, inBubble(index + 1) && styles.joinBelow]}>
 						{markdown}
 					</View>
 				);
@@ -41,10 +41,11 @@ export function ReplyBubbles({ text, streaming, selectionSource }: { text: strin
 	);
 }
 
-/** One bubble on the orchestrator's side, for what is not a plain reply. */
-export function ReplyBubble({ children }: { children: ReactNode }) {
+/** One bubble on the orchestrator's side, for what is not a plain reply. A list `fills` it: in a box as wide as its text, its lines wrap past the box. */
+export function ReplyBubble({ children, fills = false, widest = Infinity }: { children: ReactNode; fills?: boolean; widest?: number }) {
 	const styles = useThemedStyles(makeStyles);
-	return <View style={[styles.bubble, { maxWidth: useReplyBubbleWidth() }]}>{children}</View>;
+	const width = Math.min(useReplyBubbleWidth(), widest);
+	return <View style={[styles.bubble, fills ? { width, maxWidth: "100%" } : { maxWidth: width }]}>{children}</View>;
 }
 
 const makeStyles = (t: Theme) =>

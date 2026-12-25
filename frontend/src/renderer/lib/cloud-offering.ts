@@ -71,6 +71,8 @@ export const NAME_FROM_PROMPT_FEATURE = "session.nameFromPrompt";
  * Coder and the Cloud VM (boat), and the org may run Coder as its own.
  */
 export const ORCHESTRATOR_ON_CODER_FEATURE = "orchestrator-on-coder";
+/** Offering feature of a control plane whose Coder connection takes request headers. An older one refuses a save that sends them. */
+export const CODER_REQUEST_HEADERS_FEATURE = "coder-request-headers";
 /**
  * Offering feature of a control plane that takes createOrchestrator's objectiveTemplate and the identity's objective
  * rules and PR watch settings. Only then may a client send them: an older control plane rejects them.

@@ -1,3 +1,4 @@
+import type { BotReply } from "./botMentions";
 import type { TurnArtifactChange } from "../../../shared/artifacts/turn-artifacts";
 import type { PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
 import type { SessionMode } from "../api";
@@ -163,7 +164,11 @@ export type InputProperty = {
 	maximum?: number;
 	minLength?: number;
 	maxLength?: number;
+	_meta?: Record<string, unknown>;
 };
+
+/** How a request for input was answered. */
+export type InputResponse = { action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> };
 
 /**
  * Provider-neutral activity payload. Every field is optional because providers
@@ -221,6 +226,8 @@ export type ActivityDetail = {
 	userAuthorization?: string;
 	host?: string;
 	commandSource?: string;
+	/** bot_reply: how an orchestrator mentioned in this chat answered. */
+	botReply?: BotReply;
 	event?: "compaction" | "model.rerouted" | "auth.reauth_required" | "steer" | "plan" | string;
 	/** provider.failure: the kind of failure ("limit", "connection") and how serious. */
 	category?: string;
@@ -288,6 +295,7 @@ export type ConversationActivity = {
 	requestId?: string;
 	providerItemId?: string;
 	decisions?: DecisionOption[];
+	inputResponse?: InputResponse;
 	createdAt: string;
 };
 
