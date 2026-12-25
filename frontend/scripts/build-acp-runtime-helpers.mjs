@@ -9,6 +9,17 @@ export function runtimeSourceFiles() {
 	return ["package.json", "package-lock.json", "claude-host.mjs", "sandbox-launcher.mjs", "sandbox-policy.mjs"];
 }
 
+export function patchClaudeSteering(adapterPath) {
+	const source = readFileSync(adapterPath, "utf8");
+	const handler = "agent.steer(ctx.params)";
+	const priority = "steeringPriority((session.openUserInputs?.size ?? 0) > 0, options.interrupt)";
+	if (![handler, priority].every(marker => source.split(marker).length === 2)) {
+		throw new Error("claude-agent-acp no longer matches Orchestrator's steering patch");
+	}
+	writeFileSync(adapterPath, source.replace(handler,
+		'agent.steer(ctx.params, { interrupt: ctx.params._meta?.["orchestrator.inc/interrupt"] === true })'));
+}
+
 export function patchClaudeSharedHost(adapterPath) {
 	const source = readFileSync(adapterPath, "utf8");
 	const env = "...userProvidedOptions?.env,";
