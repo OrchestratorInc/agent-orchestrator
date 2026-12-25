@@ -1,4 +1,4 @@
-import { CheckCircle2, CircleMinus, Cookie, History as HistoryIcon, LoaderCircle } from "lucide-react";
+import { CheckCircle2, CircleMinus, Cookie, History as HistoryIcon, LoaderCircle } from "@/components/app-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { AoBridge } from "../../../preload";
@@ -9,6 +9,7 @@ import type {
 	BrowserImportWarning,
 } from "../../../shared/browser-profile-import";
 import { aoBridge } from "../../lib/bridge";
+import { ipcErrorMessage } from "../../lib/ipc-error-message";
 import { appI18n, type MessageKey } from "../../i18n";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
@@ -34,10 +35,12 @@ export function BrowserImportDialog({
 	open,
 	onOpenChange,
 	onImported,
+	initialSourceId,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-	onImported: () => void;
+	onImported: (result?: BrowserImportResult) => void;
+	initialSourceId?: string;
 }) {
 	const { t } = useTranslation();
 	const bridge = (aoBridge as Partial<AoBridge>).browserProfiles as ImportBridge | undefined;
@@ -101,7 +104,7 @@ export function BrowserImportDialog({
 			}
 			return hydrated;
 		} catch (reason) {
-			setError({ message: reason instanceof Error ? reason.message : t("settings.browserImport.discoveryFailed"), recoverable: false });
+			setError({ message: discoveryFailureMessage(reason), recoverable: false });
 			return null;
 		} finally {
 			setLoadingSourceId((current) => current === id ? "" : current);
@@ -136,7 +139,9 @@ export function BrowserImportDialog({
 				sourcesRef.current = discovery.sources;
 				setSources(discovery.sources);
 				setSafariAccessDenied(discovery.warnings?.includes("safari-access-denied") ?? false);
-				const first = discovery.sources.find((candidate) => !candidate.profilesDeferred) ?? discovery.sources[0];
+				const first = discovery.sources.find((candidate) => candidate.id === initialSourceId)
+					?? discovery.sources.find((candidate) => !candidate.profilesDeferred)
+					?? discovery.sources[0];
 				if (first) {
 					selectedSourceIdRef.current = first.id;
 					applySourceDefaults(first, setSourceId, setSelectedProfileIds, setDestinationNames, setMergeName, setDestinationMode);
@@ -149,7 +154,7 @@ export function BrowserImportDialog({
 					}
 				}
 			},
-			(reason) => setError({ message: reason instanceof Error ? reason.message : t("settings.browserImport.discoveryFailed"), recoverable: false }),
+			(reason) => setError({ message: discoveryFailureMessage(reason), recoverable: false }),
 		).finally(() => setLoading(false));
 		// Translation changes must not reset an active import or its outcome.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
@@ -206,8 +211,9 @@ export function BrowserImportDialog({
 		setProgress({ requestId: id, phase: "preparing", completed: 0, total: selectedProfiles.length });
 		setView("running");
 		setError(null);
+		let imported: BrowserImportResult | undefined;
 		try {
-			const imported = await bridge.import({
+			imported = await bridge.import({
 				requestId: id,
 				sourceId: source.id,
 				profileIds: selectedProfiles.map((profile) => profile.id),
@@ -229,7 +235,7 @@ export function BrowserImportDialog({
 			setError(importFailureMessage(reason, source.name));
 			setView("form");
 		} finally {
-			onImported();
+			onImported(imported);
 		}
 	};
 
@@ -241,9 +247,12 @@ export function BrowserImportDialog({
 	return (
 		<Dialog open={open} onOpenChange={(next) => canClose && onOpenChange(next)}>
 			<DialogContent className={view === "result" ? `${settingsDialogContentClass} w-[min(30rem,calc(100vw-var(--space-8)))]` : settingsDialogContentClass} showCloseButton={false}>
-				<DialogClose asChild>
-					<CloseButton aria-label={t("common.close")} disabled={!canClose} floating />
-				</DialogClose>
+				{/* Cancel closes every other step; while the import runs the footer has none. */}
+				{view === "running" ? (
+					<DialogClose asChild>
+						<CloseButton aria-label={t("common.close")} disabled={!canClose} floating />
+					</DialogClose>
+				) : null}
 				<div className={settingsDialogHeaderClass}>
 					<DialogTitle className="settings-dialog-title">{t(view === "result" ? resultTitle : "settings.browserImport.title")}</DialogTitle>
 					<DialogDescription className={view === "result" ? "sr-only" : undefined}>{t("settings.browserImport.description")}</DialogDescription>
@@ -282,7 +291,7 @@ export function BrowserImportDialog({
 					) : null}
 					{view === "running" ? (
 						<div className="flex flex-1 flex-col items-center justify-center gap-5 py-12 text-center">
-							<LoaderCircle aria-hidden="true" className="size-8 animate-spin text-accent" />
+							<LoaderCircle aria-hidden="true" className="size-icon-display animate-spin text-accent" />
 							<div>
 								<p className="font-semibold">{t(`settings.browserImport.progress.${progress?.phase ?? "preparing"}`)}</p>
 								<p className="mt-1 text-xs text-muted-foreground">{t("settings.browserImport.progress.keepOpen")}</p>
@@ -299,7 +308,7 @@ export function BrowserImportDialog({
 					<div className="flex-1" />
 					{view !== "running" ? (
 						<DialogClose asChild>
-							<Button type="button" variant="footer">
+							<Button type="button" variant="secondary">
 								{view === "result" ? t("settings.browserImport.done") : t("confirm.cancel")}
 							</Button>
 						</DialogClose>
@@ -309,7 +318,7 @@ export function BrowserImportDialog({
 							disabled={loading || sourceLoading || !source || selectedProfiles.length === 0 || (!includeCookies && !includeHistory) || !namesValid}
 							onClick={() => void startImport()}
 							type="button"
-							variant="footer-primary"
+							variant="primary"
 						>
 							{t(error?.recoverable && source ? "settings.browserImport.retry" : "settings.browserImport.start")}
 						</Button>
@@ -318,6 +327,12 @@ export function BrowserImportDialog({
 			</DialogContent>
 		</Dialog>
 	);
+}
+
+function discoveryFailureMessage(reason: unknown): string {
+	const fallback = appI18n.t("settings.browserImport.discoveryFailed");
+	const message = ipcErrorMessage(reason, fallback);
+	return /[\\/]/.test(message) ? fallback : message;
 }
 
 function importFailureMessage(reason: unknown, browser: string): ImportFailure {
@@ -382,7 +397,7 @@ function ImportForm({
 	const { t } = useTranslation();
 	if (loading) return (
 		<div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
-			<LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+			<LoaderCircle aria-hidden="true" className="size-icon-md animate-spin" />
 			{t("settings.browserImport.detecting")}
 		</div>
 	);
@@ -412,7 +427,7 @@ function ImportForm({
 									<span className="flex w-full min-w-0 items-center gap-2">
 										<span className="min-w-0 flex-1 truncate">{candidate.name}</span>
 										{candidate.profilesDeferred ? null : <span className="text-xs text-muted-foreground">{t("settings.browserImport.profileCount", { count: candidate.profiles.length })}</span>}
-										{selected ? <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-accent" /> : null}
+										{selected ? <CheckCircle2 aria-hidden="true" className="size-icon-md shrink-0 text-accent" /> : null}
 									</span>
 								</SelectItem>
 							);
@@ -425,7 +440,7 @@ function ImportForm({
 				<>
 					{sourceLoading ? (
 						<div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
-							<LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+							<LoaderCircle aria-hidden="true" className="size-icon-md animate-spin" />
 							{t("settings.browserImport.detecting")}
 						</div>
 					) : <ProfilesStep onChange={onSelectProfiles} selected={selectedProfileIds} source={source} />}
@@ -458,7 +473,7 @@ function ProfilesStep({ source, selected, onChange }: { source: BrowserImportSou
 				{source.profiles.map((profile) => {
 					const checked = selected.includes(profile.id);
 					return (
-					<label className={`flex cursor-pointer items-center gap-3 rounded-lg border p-3 text-foreground transition-[background-color,border-color,box-shadow] ${checked ? "border-accent bg-settings-menu-selected shadow-sm ring-1 ring-accent/40" : "border-border hover:bg-interactive-hover"}`} key={profile.id}>
+					<label className={`flex items-center gap-3 rounded-lg border p-3 text-foreground transition-[background-color,border-color,box-shadow] ${checked ? "border-accent bg-settings-menu-selected shadow-sm ring-1 ring-accent/40" : "border-border hover:bg-interactive-hover"}`} key={profile.id}>
 						<input
 							checked={checked}
 							className="size-4 accent-accent"
@@ -506,8 +521,8 @@ function OptionsStep({
 		<div className="space-y-5 border-t border-border pt-5">
 			<section className="space-y-2">
 				<h3 className="text-sm font-semibold">{t("settings.browserImport.dataTitle")}</h3>
-				<label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors ${includeCookies ? "border-accent/70 bg-settings-menu-selected" : "border-border hover:bg-interactive-hover"}`}>
-					<Cookie aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+				<label className={`flex items-start gap-3 rounded-lg border p-3 transition-colors ${includeCookies ? "border-accent/70 bg-settings-menu-selected" : "border-border hover:bg-interactive-hover"}`}>
+					<Cookie aria-hidden="true" className="size-icon-lg shrink-0 text-muted-foreground" />
 					<span className="min-w-0 flex-1">
 						<span className="block text-sm font-medium">{t("settings.browserImport.cookies")}</span>
 						<span className="block text-xs text-muted-foreground">{t("settings.browserImport.cookiesDescription")}</span>
@@ -519,8 +534,8 @@ function OptionsStep({
 						{t(capabilityKey(source.cookieSupportReason))}
 					</p>
 				) : null}
-				<label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors ${includeHistory ? "border-accent/70 bg-settings-menu-selected" : "border-border hover:bg-interactive-hover"}`}>
-					<HistoryIcon aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+				<label className={`flex items-start gap-3 rounded-lg border p-3 transition-colors ${includeHistory ? "border-accent/70 bg-settings-menu-selected" : "border-border hover:bg-interactive-hover"}`}>
+					<HistoryIcon aria-hidden="true" className="size-icon-lg shrink-0 text-muted-foreground" />
 					<span className="min-w-0 flex-1">
 						<span className="block text-sm font-medium">{t("settings.browserImport.history")}</span>
 						<span className="block text-xs text-muted-foreground">{t("settings.browserImport.historyDescription")}</span>
@@ -576,17 +591,17 @@ function ResultStep({ empty, includeCookies, includeHistory, result }: { empty: 
 						{ selected: includeHistory, Icon: HistoryIcon, label: "settings.browserImport.history" as const, count: entry.importedHistoryEntries },
 					].filter((item) => item.selected).map(({ Icon, label, count }) => (
 						<div className="flex items-center gap-3 border-t border-border py-3 text-sm" key={label}>
-							<Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+							<Icon aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
 							<span className="flex-1">{t(label)}</span>
 							<span className="sr-only">{t(count > 0 ? "settings.browserImport.finished" : "settings.browserImport.empty")}</span>
 							{count > 0
-								? <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
-								: <CircleMinus aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}
+								? <CheckCircle2 aria-hidden="true" className="size-icon-md shrink-0 text-success" />
+								: <CircleMinus aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />}
 						</div>
 					))}
 					{entry.skippedCookies > 0 || entry.warnings.length > 0 ? (
 						<details className="border-t border-border py-3 text-xs text-muted-foreground">
-							<summary className="cursor-pointer">{t("settings.browserImport.importDetails")}{entry.skippedCookies > 0 ? ` · ${t("settings.browserImport.skippedCookies", { count: entry.skippedCookies })}` : ""}</summary>
+							<summary>{t("settings.browserImport.importDetails")}{entry.skippedCookies > 0 ? ` · ${t("settings.browserImport.skippedCookies", { count: entry.skippedCookies })}` : ""}</summary>
 							{entry.warnings.map((warning) => <p className="mt-2" key={warning.code}>{warningText(warning)}</p>)}
 							{includeCookies && entry.skippedCookies > 0 ? <p className="mt-2">{t("settings.browserImport.signInAgain")}</p> : null}
 						</details>
@@ -598,7 +613,7 @@ function ResultStep({ empty, includeCookies, includeHistory, result }: { empty: 
 	);
 }
 
-function warningText(warning: BrowserImportWarning): string {
+export function warningText(warning: BrowserImportWarning): string {
 	return appI18n.t(warningKey(warning.code), { count: warning.count ?? 0 });
 }
 

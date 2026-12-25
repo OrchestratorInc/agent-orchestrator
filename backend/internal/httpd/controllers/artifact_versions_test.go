@@ -22,6 +22,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 // fakeArtifactVersions holds versions in memory; RecordSave appends the file's
@@ -103,7 +108,7 @@ func (f *fakeArtifactVersions) RecordSave(_ context.Context, _ domain.SessionRec
 	return nil
 }
 
-func (f *fakeArtifactVersions) DeleteVersions(_ context.Context, _ domain.SessionRecord, relPath string) error {
+func (f *fakeArtifactVersions) DeleteArtifact(_ context.Context, _ domain.SessionRecord, relPath string) error {
 	kept := f.versions[:0]
 	for _, v := range f.versions {
 		if v.Path != relPath {
@@ -127,7 +132,7 @@ func artifactVersionServer(t *testing.T) (*httptest.Server, *fakeArtifactVersion
 	svc := newFakeSessionService()
 	s := svc.sessions["ao-1"]
 	s.Metadata.ArtifactDir = dir
-	s.ArtifactFiles = []domain.SessionArtifactFile{{Path: "plan.md", Name: "plan.md"}}
+	s.ArtifactFiles = []domain.SessionArtifactFile{{Path: "plan.md", Name: "plan.md"}, {Path: "chart.png", Name: "chart.png"}, {Path: "style.css", Name: "style.css"}}
 	svc.sessions["ao-1"] = s
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -365,21 +370,22 @@ func TestArtifactSaveRecordsAUserVersion(t *testing.T) {
 	}
 }
 
-func TestArtifactVersionReadAndRestoreRefuseUnreadableVersions(t *testing.T) {
+func TestArtifactVersionReadRefusesABinaryVersionAndRestoreWritesIt(t *testing.T) {
 	srv, fake, dir := artifactVersionServer(t)
 	base := srv.URL + "/api/v1/sessions/ao-1/artifact-versions"
 	restore := base + "/restore"
-	fake.add("\xff\xfe not text", domain.ArtifactVersionSourceAgent) // version 3
+	binary := "\xff\xfe not text"
+	fake.add(binary, domain.ArtifactVersionSourceAgent) // version 3
+	fake.add("v4 agent", domain.ArtifactVersionSourceAgent)
+	if err := os.WriteFile(filepath.Join(dir, "plan.md"), []byte("v4 agent"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	lostBlob := fake.versions[0].SHA256
 	delete(fake.blobs, lostBlob) // version 1's content is gone
 
 	status, body := artifactVersionCall(t, http.MethodGet, base+"/3?path=plan.md", nil)
 	if status != http.StatusBadRequest || artifactErrorCode(t, body) != "ARTIFACT_FILE_BINARY" {
 		t.Errorf("read binary: status=%d body=%s, want 400 ARTIFACT_FILE_BINARY", status, body)
-	}
-	status, body = artifactVersionCall(t, http.MethodPost, restore, map[string]any{"path": "plan.md", "version": 3})
-	if status != http.StatusBadRequest || artifactErrorCode(t, body) != "ARTIFACT_FILE_BINARY" {
-		t.Errorf("restore binary: status=%d body=%s, want 400 ARTIFACT_FILE_BINARY", status, body)
 	}
 	status, body = artifactVersionCall(t, http.MethodGet, base+"/1?path=plan.md", nil)
 	if status != http.StatusNotFound || artifactErrorCode(t, body) != "ARTIFACT_VERSION_NOT_FOUND" {
@@ -389,7 +395,359 @@ func TestArtifactVersionReadAndRestoreRefuseUnreadableVersions(t *testing.T) {
 	if status != http.StatusNotFound {
 		t.Errorf("restore lost blob: status=%d, want 404", status)
 	}
-	if data, _ := os.ReadFile(filepath.Join(dir, "plan.md")); string(data) != "v2 agent" {
-		t.Fatalf("file after refused restores = %q, want unchanged", data)
+	if data, _ := os.ReadFile(filepath.Join(dir, "plan.md")); string(data) != "v4 agent" {
+		t.Fatalf("file after a refused restore = %q, want unchanged", data)
+	}
+	status, body = artifactVersionCall(t, http.MethodPost, restore, map[string]any{"path": "plan.md", "version": 3})
+	if status != http.StatusOK {
+		t.Fatalf("restore binary: status=%d body=%s", status, body)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "plan.md")); string(data) != binary {
+		t.Fatalf("file after restore = %q, want the binary version", data)
+	}
+	if last := fake.versions[len(fake.versions)-1]; last.Source != domain.ArtifactVersionSourceUser || last.RestoredFrom != 3 {
+		t.Fatalf("newest version = %+v, want a user restore of version 3", last)
+	}
+}
+
+// mediaVersionServer lists one PNG with two real versions.
+func mediaVersionServer(t *testing.T) (*httptest.Server, []byte, []byte) {
+	t.Helper()
+	srv, fake, dir := artifactVersionServer(t)
+	older := append([]byte("\x89PNG\r\n\x1a\n\x00older"), bytes.Repeat([]byte{0xff}, 64)...)
+	newer := append([]byte("\x89PNG\r\n\x1a\n\x00newer"), bytes.Repeat([]byte{0xfe}, 64)...)
+	if err := os.WriteFile(filepath.Join(dir, "chart.png"), newer, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, content := range [][]byte{older, newer} {
+		fake.add(string(content), domain.ArtifactVersionSourceAgent)
+		fake.versions[len(fake.versions)-1].Path = "chart.png"
+	}
+	return srv, older, newer
+}
+
+func TestPreviewFileServesAKeptVersionOfAnArtifact(t *testing.T) {
+	srv, older, newer := mediaVersionServer(t)
+	base := srv.URL + "/api/v1/sessions/ao-1/preview/files/chart.png?source=artifact&raw=true"
+
+	resp, err := http.Get(base + "&artifactVersion=3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(body, older) {
+		t.Fatalf("version 3: status=%d body=%q", resp.StatusCode, body)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "image/png" {
+		t.Errorf("content type = %q", ct)
+	}
+	if resp.Header.Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(resp.Header.Get("Content-Security-Policy"), "sandbox") {
+		t.Errorf("a version must stay sandboxed: %v", resp.Header)
+	}
+
+	req, _ := http.NewRequest(http.MethodGet, base+"&artifactVersion=4", nil)
+	req.Header.Set("Range", "bytes=8-12")
+	ranged, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ranged.Body.Close() }()
+	part, _ := io.ReadAll(ranged.Body)
+	if ranged.StatusCode != http.StatusPartialContent || !bytes.Equal(part, newer[8:13]) {
+		t.Fatalf("range: status=%d body=%q, want 206 for a seek in a video", ranged.StatusCode, part)
+	}
+
+	cached, _ := http.NewRequest(http.MethodGet, base+"&artifactVersion=3", nil)
+	cached.Header.Set("If-None-Match", resp.Header.Get("ETag"))
+	unchanged, err := http.DefaultClient.Do(cached)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = unchanged.Body.Close()
+	if unchanged.StatusCode != http.StatusNotModified {
+		t.Fatalf("revalidation: status=%d, want 304", unchanged.StatusCode)
+	}
+}
+
+func TestPreviewFileRefusesAVersionItCannotName(t *testing.T) {
+	srv, _, _ := mediaVersionServer(t)
+	base := srv.URL + "/api/v1/sessions/ao-1/preview/files/"
+	for name, target := range map[string]string{
+		"unknown version": base + "chart.png?source=artifact&artifactVersion=99",
+		"another file's":  base + "chart.png?source=artifact&artifactVersion=1",
+		"not a number":    base + "chart.png?source=artifact&artifactVersion=first",
+		"zero":            base + "chart.png?source=artifact&artifactVersion=0",
+		"unlisted file":   base + "secret.png?source=artifact&artifactVersion=3",
+	} {
+		status, body := artifactVersionCall(t, http.MethodGet, target, nil)
+		if status != http.StatusNotFound || artifactErrorCode(t, body) != "ARTIFACT_VERSION_NOT_FOUND" {
+			t.Errorf("%s: status=%d body=%s", name, status, body)
+		}
+	}
+}
+
+func TestArtifactVersionListSaysItServesMediaVersions(t *testing.T) {
+	srv, _, _ := mediaVersionServer(t)
+	status, body := artifactVersionCall(t, http.MethodGet, srv.URL+"/api/v1/sessions/ao-1/artifact-versions?path=chart.png", nil)
+	var list struct {
+		MediaVersions bool `json:"mediaVersions"`
+	}
+	if err := json.Unmarshal(body, &list); err != nil || status != http.StatusOK || !list.MediaVersions {
+		t.Fatalf("status=%d body=%s err=%v, want mediaVersions", status, body, err)
+	}
+}
+
+// A page's own cache-busting query must not be taken for a kept version.
+func TestPreviewFileLeavesAPagesVersionQueryAlone(t *testing.T) {
+	srv, _, dir := artifactVersionServer(t)
+	if err := os.WriteFile(filepath.Join(dir, "style.css"), []byte("body{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	status, body := artifactVersionCall(t, http.MethodGet, srv.URL+"/api/v1/sessions/ao-1/preview/files/style.css?source=artifact&version=2", nil)
+	if status != http.StatusOK || string(body) != "body{}" {
+		t.Fatalf("status=%d body=%s, want the live file", status, body)
+	}
+}
+
+func TestArtifactOriginServesAKeptVersion(t *testing.T) {
+	srv, older, newer := mediaVersionServer(t)
+	origin, err := previewutil.ArtifactFileURL("http://127.0.0.1", "ao-1", "chart.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, status, _ := doPreviewOriginRequest(t, srv, origin, "/chart.png?artifactVersion=3")
+	if status != http.StatusOK || !bytes.Equal(body, older) {
+		t.Fatalf("version 3: status=%d body=%q", status, body)
+	}
+	body, status, _ = doPreviewOriginRequest(t, srv, origin, "/chart.png?version=3")
+	if status != http.StatusOK || !bytes.Equal(body, newer) {
+		t.Fatalf("a page's version query: status=%d body=%q, want the live file", status, body)
+	}
+	if _, status, _ = doPreviewOriginRequest(t, srv, origin, "/chart.png?artifactVersion=99"); status != http.StatusNotFound {
+		t.Fatalf("unknown version: status=%d, want 404, never the live file", status)
+	}
+}
+
+// Restore is not limited to the types the viewer offers it for: every binary
+// comes back byte for byte, through the real capture and blob store.
+func TestArtifactVersionRestoreIsByteExactForAnyBinaryType(t *testing.T) {
+	ctx := context.Background()
+	store, rec, dataDir, dir := storedArtifactSession(t)
+	capturer := artifactversions.New(store, dataDir, nil)
+	mtime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	write := func(name string, content []byte) {
+		t.Helper()
+		target := filepath.Join(dir, name)
+		if err := os.WriteFile(target, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		mtime = mtime.Add(time.Second)
+		if err := os.Chtimes(target, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	capture := func() {
+		t.Helper()
+		for range 2 {
+			if err := capturer.CaptureSession(ctx, rec); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	names := []string{"bundle.zip", "report.docx", "sheet.xlsx", "data.sqlite", "tool.bin"}
+	older := func(name string) []byte { return append([]byte("\x00\xff\xfeolder "+name), 0x80, 0x00) }
+	for _, name := range names {
+		write(name, older(name))
+	}
+	capture()
+	for _, name := range names {
+		write(name, append(older(name), []byte("newer")...))
+	}
+	capture()
+	files, err := sessionartifacts.List(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	svc := newFakeSessionService()
+	s := svc.sessions["ao-1"]
+	s.ID = rec.ID
+	s.Metadata.ArtifactDir = dir
+	s.ArtifactFiles = files
+	svc.sessions[rec.ID] = s
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Sessions: svc, ArtifactVersions: capturer}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+
+	for _, name := range names {
+		status, body := artifactVersionCall(t, http.MethodPost, srv.URL+"/api/v1/sessions/"+string(rec.ID)+"/artifact-versions/restore", map[string]any{"path": name, "version": 1})
+		if status != http.StatusOK {
+			t.Fatalf("%s: restore status=%d body=%s", name, status, body)
+		}
+		if data, _ := os.ReadFile(filepath.Join(dir, name)); !bytes.Equal(data, older(name)) {
+			t.Fatalf("%s: restored %q, want %q", name, data, older(name))
+		}
+		kept, err := store.ListSessionArtifactVersions(ctx, rec.ID, name)
+		if err != nil || len(kept) != 3 || kept[0].RestoredFrom != 1 {
+			t.Fatalf("%s: versions = %+v err=%v, want a restore of version 1 on top", name, kept, err)
+		}
+	}
+}
+
+func storedArtifactSession(t *testing.T) (*sqlite.Store, domain.SessionRecord, string, string) {
+	t.Helper()
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	store := sqlitetest.MustOpenAt(t, filepath.Join(dataDir, "db"))
+	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "ao", Path: dataDir, RegisteredAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	rec, err := store.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: "ao", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+		Activity: domain.Activity{State: domain.ActivityActive, LastActivityAt: now}, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := sessionartifacts.Dir(dataDir, rec.ID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return store, rec, dataDir, dir
+}
+
+func storedArtifactServer(t *testing.T, store *sqlite.Store, rec domain.SessionRecord, dir string, versions controllers.ArtifactVersionService) string {
+	t.Helper()
+	svc := newFakeSessionService()
+	s := svc.sessions["ao-1"]
+	s.ID = rec.ID
+	s.Metadata.ArtifactDir = dir
+	s.ArtifactFiles = []domain.SessionArtifactFile{{Path: "plan.md", Name: "plan.md"}}
+	svc.sessions[rec.ID] = s
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{
+		Sessions: storedArtifacts{svc, store}, ArtifactVersions: versions,
+	}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+	return srv.URL + "/api/v1/sessions/" + string(rec.ID)
+}
+
+type storedArtifacts struct {
+	*fakeSessionService
+	store *sqlite.Store
+}
+
+func (s storedArtifacts) UnregisterArtifact(ctx context.Context, id domain.SessionID, path string) error {
+	return s.store.RemoveSessionArtifact(ctx, id, path)
+}
+
+type changedRowsStore struct {
+	*sqlite.Store
+	changed bool
+}
+
+func (s *changedRowsStore) ApplySessionArtifactChanges(ctx context.Context, id domain.SessionID, changes domain.SessionArtifactChanges) error {
+	if s.changed {
+		return domain.ErrSessionArtifactsChanged
+	}
+	return s.Store.ApplySessionArtifactChanges(ctx, id, changes)
+}
+
+func TestArtifactRestoreAsksToTryAgainWhileTheScanFails(t *testing.T) {
+	ctx := context.Background()
+	store, rec, dataDir, dir := storedArtifactSession(t)
+	rows := &changedRowsStore{Store: store}
+	capturer := artifactversions.New(rows, dataDir, nil)
+	plan := filepath.Join(dir, "plan.md")
+	for _, content := range []string{"one", "two!"} {
+		if err := os.WriteFile(plan, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := capturer.SnapshotSession(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "new.md"), []byte("unseen"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base := storedArtifactServer(t, store, rec, dir, capturer)
+	restore := func() (int, []byte) {
+		return artifactVersionCall(t, http.MethodPost, base+"/artifact-versions/restore", map[string]any{"path": "plan.md", "version": 1})
+	}
+
+	rows.changed = true
+	if status, body := restore(); status != http.StatusConflict || artifactErrorCode(t, body) != "ARTIFACT_SCAN_FAILED" {
+		t.Fatalf("restore: status=%d body=%s, want 409 ARTIFACT_SCAN_FAILED", status, body)
+	}
+	kept, err := store.ListSessionArtifactVersions(ctx, rec.ID, "plan.md")
+	if data, _ := os.ReadFile(plan); err != nil || string(data) != "two!" || len(kept) != 2 {
+		t.Fatalf("after a refused restore: file=%q versions=%+v err=%v, want both unchanged", data, kept, err)
+	}
+	if status, body := artifactVersionCall(t, http.MethodPost, base+"/artifact-versions/sync", map[string]any{"path": "plan.md"}); status != http.StatusOK {
+		t.Fatalf("sync: status=%d body=%s", status, body)
+	}
+	if status, body := artifactVersionCall(t, http.MethodPut, base+"/artifact-files", map[string]any{
+		"path": "plan.md", "content": "by hand", "expectedFileFingerprint": artifactSHA("two!"),
+	}); status != http.StatusOK {
+		t.Fatalf("save: status=%d body=%s", status, body)
+	}
+
+	rows.changed = false
+	if status, body := restore(); status != http.StatusOK {
+		t.Fatalf("restore once a scan works: status=%d body=%s", status, body)
+	}
+	if data, _ := os.ReadFile(plan); string(data) != "one" {
+		t.Fatalf("restored %q, want version 1", data)
+	}
+}
+
+type recreatingVersions struct {
+	*artifactversions.Capturer
+	recreate func()
+}
+
+func (v recreatingVersions) DeleteArtifact(ctx context.Context, sess domain.SessionRecord, relPath string) error {
+	err := v.Capturer.DeleteArtifact(ctx, sess, relPath)
+	v.recreate()
+	return err
+}
+
+// The agent may write the file again while a delete is still finishing: the
+// new file's history is not the deleted file's.
+func TestDeleteArtifactFileKeepsTheHistoryOfAFileWrittenAgain(t *testing.T) {
+	ctx := context.Background()
+	store, rec, dataDir, dir := storedArtifactSession(t)
+	capturer := artifactversions.New(store, dataDir, nil)
+	writeAndKeep := func(content string) domain.SessionArtifactVersion {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "plan.md"), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := capturer.SnapshotSession(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+		kept, err := store.ListSessionArtifactVersions(ctx, rec.ID, "plan.md")
+		if err != nil || len(kept) != 1 {
+			t.Fatalf("versions = %+v err=%v, want one", kept, err)
+		}
+		return kept[0]
+	}
+	deleted := writeAndKeep("deleted")
+	base := storedArtifactServer(t, store, rec, dir, recreatingVersions{capturer, func() { writeAndKeep("written again") }})
+
+	if status, body := artifactVersionCall(t, http.MethodDelete, base+"/artifact-files?path=plan.md", nil); status != http.StatusOK {
+		t.Fatalf("delete: status=%d body=%s", status, body)
+	}
+	kept, err := store.ListSessionArtifactVersions(ctx, rec.ID, "plan.md")
+	if err != nil || len(kept) != 1 || kept[0].SHA256 != artifactSHA("written again") {
+		t.Fatalf("versions = %+v err=%v, want only the new file's", kept, err)
+	}
+	if _, err := capturer.ReadVersion(rec, deleted); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the deleted version's content is still stored: err=%v", err)
+	}
+	if data, err := capturer.ReadVersion(rec, kept[0]); err != nil || string(data) != "written again" {
+		t.Fatalf("the new version's content = %q err=%v", data, err)
 	}
 }

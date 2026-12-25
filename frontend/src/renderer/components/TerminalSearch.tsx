@@ -1,5 +1,5 @@
 import type { SearchAddon } from "@xterm/addon-search";
-import { CaseSensitive, ChevronDown, ChevronUp, Regex, X } from "lucide-react";
+import { CaseSensitive, ChevronDown, ChevronUp, Regex, X } from "@/components/app-icons";
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "./ui/button";
@@ -179,7 +179,7 @@ export function TerminalSearch({ onClose, onReturnFocus, open, searchAddon }: Te
 						: t("terminal.searchInvalidRegex")
 				}
 				aria-live="polite"
-				className="min-w-9 text-center font-mono text-2xs tabular-nums text-terminal-dim"
+				className="min-w-9 text-center font-mono text-caption tabular-nums text-terminal-dim"
 			>
 				{resultLabel}
 			</span>

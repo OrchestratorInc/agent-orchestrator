@@ -221,6 +221,50 @@ func TestProvisioningSendPiggybacksReportsOnlyOnRecordedTurn(t *testing.T) {
 	}
 }
 
+func TestSendSettlesPiggybackedReportsAfterItsRequestEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		conv func(cancel context.CancelFunc) ports.ChatConversation
+		err  error
+		want domain.ReportDeliveryState
+	}{
+		{name: "refused", err: context.Canceled, want: domain.ReportPending, conv: func(cancel context.CancelFunc) ports.ChatConversation {
+			return &expiringSendConversation{
+				deferredConversation: &deferredConversation{fakeConversation: newFakeConversation()}, expire: cancel,
+			}
+		}},
+		{name: "accepted", want: domain.ReportAcknowledged, conv: func(cancel context.CancelFunc) ports.ChatConversation {
+			return &deferredConversation{fakeConversation: newFakeConversation(), start: func(string) error {
+				cancel()
+				return nil
+			}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			h := newHarnessWithConversation(t, tc.conv(cancel))
+			now := time.Now().UTC()
+			h.svc.SetReportCoordinator(reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{Store: h.st}))
+			if _, err := h.st.CreateReport(ctx, domain.ReportRecord{
+				ID: "report", SessionID: testSession, ProjectID: testProject, State: domain.ReportCheckpoint, Note: "note",
+				CreatedAt: now, AvailableAt: now.Add(time.Hour), DeliveryState: domain.ReportPending, RepeatCount: 1,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+				Text: "hello", ClientMessageID: "hello", Origin: domain.MessageOriginHuman,
+			}); !errors.Is(err, tc.err) {
+				t.Fatalf("send = %v, want %v", err, tc.err)
+			}
+			report, _, err := h.st.GetReport(context.Background(), "report")
+			if err != nil || report.DeliveryState != tc.want {
+				t.Fatalf("report = %s, err = %v, want %s", report.DeliveryState, err, tc.want)
+			}
+		})
+	}
+}
+
 // The queue is for sessions that are starting. A session with no controller for
 // any other reason has a real reason, and accepting a message it will never
 // dispatch would be worse than refusing it.
@@ -233,6 +277,67 @@ func TestSendWithoutControllerStillRefusedWhenNotProvisioning(t *testing.T) {
 	})
 	if !errors.Is(err, chatsvc.ErrNoController) {
 		t.Fatalf("err = %v, want ErrNoController", err)
+	}
+}
+
+func startAccountMove(t *testing.T, st *sqlite.Store, id domain.SessionID, phase domain.SessionInterfaceTransitionPhase) {
+	t.Helper()
+	now := time.Now().UTC()
+	if _, created, err := st.CreateSessionInterfaceTransition(context.Background(), domain.SessionInterfaceTransition{
+		ID: "move-1", SessionID: id, SourceMode: domain.SessionModeChat, TargetMode: domain.SessionModeChat,
+		Policy: domain.SessionInterfaceTransitionDrain, HistoryPolicy: domain.SessionInterfaceTransitionHistoryStrict,
+		Phase: phase, SourceAccountID: "old-account", TargetAccountID: "new-account", CreatedAt: now, UpdatedAt: now,
+	}); err != nil || !created {
+		t.Fatalf("create account move: created=%v err=%v", created, err)
+	}
+}
+
+func TestSendWhileAccountMoveDrainsIsRefusedWithoutQueueing(t *testing.T) {
+	st, id := openProvisioningStore(t, domain.SessionProvisionReady)
+	svc := provisioningService(t, st)
+	startAccountMove(t, st, id, domain.SessionInterfaceTransitionDraining)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	_, err := svc.Send(ctx, id, ports.ChatUserMessage{Text: "sent while the turn drains", Origin: domain.MessageOriginHuman})
+	if !errors.Is(err, chatsvc.ErrNoController) {
+		t.Fatalf("send while the old agent drains = %v, want an immediate ErrNoController", err)
+	}
+	snapshot, err := svc.Snapshot(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Turns) != 0 {
+		t.Fatalf("turns = %+v, want nothing queued for the old agent", snapshot.Turns)
+	}
+}
+
+func TestSendDuringAccountMoveQueuesForTheNewAgent(t *testing.T) {
+	st, id := openProvisioningStore(t, domain.SessionProvisionReady)
+	svc := provisioningService(t, st)
+	ctx := context.Background()
+	t.Cleanup(func() { _ = svc.Stop(context.Background(), id) })
+	startAccountMove(t, st, id, domain.SessionInterfaceTransitionSourceStopped)
+
+	turn, err := svc.Send(ctx, id, ports.ChatUserMessage{Text: "sent during the move", Origin: domain.MessageOriginHuman})
+	if err != nil || turn.State != domain.TurnStateQueued {
+		t.Fatalf("send during account move = %+v, err = %v; want queued", turn, err)
+	}
+	if _, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: id, ProjectID: testProject, Kind: domain.KindWorker,
+		Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(),
+		ControllerReady: func(chatsvc.StartResult) (chatsvc.ControllerCommit, error) {
+			return chatsvc.ControllerCommit{}, nil
+		},
+	}); err != nil {
+		t.Fatalf("start the new agent: %v", err)
+	}
+	snapshot, err := svc.Snapshot(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Turns) != 1 || snapshot.Turns[0].State == domain.TurnStateFailed {
+		t.Fatalf("turns after the new agent started = %+v, want the queued message kept", snapshot.Turns)
 	}
 }
 
@@ -975,5 +1080,63 @@ func TestControllerPublishedWhileProvisioningCannotOvertakeQueuedPrompt(t *testi
 	}
 	if got := conv.sentTexts(); len(got) != 1 || got[0] != "opening prompt" {
 		t.Fatalf("provider received %v, want only the opening prompt first", got)
+	}
+}
+
+func TestQueueUserMessageWithLiveControllerDispatchesAsynchronously(t *testing.T) {
+	st, provisioningSession := openProvisioningStore(t, domain.SessionProvisionProvisioning)
+	conv := newFakeConversation()
+	sendEntered := make(chan struct{})
+	releaseSend := make(chan struct{})
+	conv.onSend = func(string) {
+		close(sendEntered)
+		<-releaseSend
+	}
+	svc := chatsvc.New(chatsvc.Options{
+		Store: st, Sessions: st, Reader: fullSnapshotReader(st),
+		Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
+		Log:     slog.New(slog.DiscardHandler),
+		NewID:   sequentialIDs("async-drain"),
+	})
+	ctx := context.Background()
+	t.Cleanup(func() { _ = svc.Stop(context.Background(), provisioningSession) })
+
+	if _, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: provisioningSession, ProjectID: testProject, Kind: domain.KindWorker,
+		Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(),
+		ControllerReady: func(chatsvc.StartResult) (chatsvc.ControllerCommit, error) {
+			return chatsvc.ControllerCommit{}, nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.QueueUserMessage(ctx, provisioningSession, ports.ChatUserMessage{
+			Text: "opening prompt", Origin: domain.MessageOriginHuman,
+		})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("QueueUserMessage: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		close(releaseSend)
+		t.Fatal("QueueUserMessage blocked on SendTurn instead of draining asynchronously")
+	}
+
+	select {
+	case <-sendEntered:
+	case <-time.After(2 * time.Second):
+		close(releaseSend)
+		t.Fatal("background drain did not start SendTurn")
+	}
+	close(releaseSend)
+	waitForTurnState(t, svc, provisioningSession, domain.TurnStateRunning)
+	if got := conv.sentTexts(); len(got) != 1 || got[0] != "opening prompt" {
+		t.Fatalf("provider received %v, want [opening prompt]", got)
 	}
 }

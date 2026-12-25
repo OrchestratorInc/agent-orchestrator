@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check } from "lucide-react";
+import { Check } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { agentModelsQueryOptions, type AgentModelCatalog } from "../hooks/useAgentModelsQuery";
@@ -9,6 +9,7 @@ import { agentLabel } from "../lib/agent-options";
 import { isConcreteModelID, modelChoiceLabel } from "../lib/agent-model-choices";
 import {
 	buildRankedAgentOptions,
+	listedAgentId,
 	isLaunchableAgent,
 	isReadyAgent,
 	type AgentInfo,
@@ -30,8 +31,8 @@ import {
 	OptionMenuTrigger,
 } from "./ui/option-menu";
 
-const REVIEWER_AGENT_PRIORITY = ["claude-code", "codex", "cursor", "opencode", "opencode-v2", "muse", "aider"] as const;
-const REVIEWER_AGENT_PRIORITY_RANK = new Map<string, number>(
+const REVIEWER_AGENT_PRIORITY = ["claude-code", "codex", "cursor", "opencode-v2", "opencode", "muse", "aider"] as const;
+export const REVIEWER_AGENT_PRIORITY_RANK = new Map<string, number>(
 	REVIEWER_AGENT_PRIORITY.map((agent, index) => [agent, index]),
 );
 
@@ -45,13 +46,13 @@ export function reviewerTrustWarning(harness: string): string | null {
 		return "Experimental host-trusted reviewer: this agent is not OS-isolated and may retain shell, plugin, editor, and network access.";
 	}
 	if (USER_APPROVED_REVIEWERS.has(harness)) {
-		return "Experimental user-approved reviewer: AO keeps the agent's native permission prompts enabled; review execution may pause for your approval.";
+		return "Experimental user-approved reviewer: Orchestrator keeps the agent's native permission prompts enabled; review execution may pause for your approval.";
 	}
 	return null;
 }
 
 export function ReviewerSelect({
-	value,
+	value: savedValue,
 	onChange,
 	onConfigChange,
 	model = "",
@@ -60,7 +61,7 @@ export function ReviewerSelect({
 	hostId,
 	triggerClassName,
 	ariaLabel,
-	defaultHarness,
+	defaultHarness: savedDefaultHarness,
 	harnessOnly = false,
 	contentAlign = "start",
 	disabled = false,
@@ -84,6 +85,8 @@ export function ReviewerSelect({
 	excludedHarness?: string;
 }) {
 	const { t } = useTranslation();
+	const value = listedAgentId(savedValue, agents);
+	const defaultHarness = listedAgentId(savedDefaultHarness, agents);
 	const reviewerAriaLabel = ariaLabel ?? t("settings.project.defaultReviewer");
 	const queryClient = useQueryClient();
 	const [menuOpen, setMenuOpen] = useState(false);
@@ -110,6 +113,7 @@ export function ReviewerSelect({
 	const catalogDefaultLabel = options.find((agent) => agent.id === defaultHarness)?.label;
 	const defaultHarnessLabel = catalogDefaultLabel && catalogDefaultLabel !== defaultHarness ? catalogDefaultLabel : agentLabel(defaultHarness);
 	const effectiveHarness = value || defaultHarness;
+	const savedHarness = (harness: string) => harness && harness === value ? savedValue : harness;
 	const needsSetup = agents !== undefined && Boolean(effectiveHarness && !options.some((agent) => agent.id === effectiveHarness && isSelectable(agent)));
 	const management = useAgentManagementMenu(needsSetup ? effectiveHarness : undefined, hostId);
 	const menuProjectID = projectId ?? "";
@@ -146,7 +150,7 @@ export function ReviewerSelect({
 				disabled={disabled}
 			>
 				<span className="flex min-w-0 items-center gap-2">
-					{effectiveHarness ? <AgentAvatar provider={effectiveHarness} className="size-icon-lg shrink-0" /> : null}
+					{effectiveHarness ? <AgentAvatar provider={effectiveHarness} className="size-icon-md shrink-0" /> : null}
 					<span className={cn("min-w-0 truncate", contentAlign === "end" && "text-right")}>{triggerLabel}</span>
 					{needsSetup && <span className="text-xs text-muted-foreground">{t("agentSelector.needsSetup")}</span>}
 				</span>
@@ -159,14 +163,14 @@ export function ReviewerSelect({
 					currentMode={mode}
 					onSelect={(nextHarness, nextConfig) => {
 						setMenuOpen(false);
-						onChange(nextHarness);
-						onConfigChange?.(nextHarness, nextConfig);
+						onChange(savedHarness(nextHarness));
+						onConfigChange?.(savedHarness(nextHarness), nextConfig);
 					}}
 					projectId={menuProjectID}
 					hostId={hostId}
 					harnessOnly={harnessOnly}
 					resolvedHarness={defaultHarness}
-					persistHarness=""
+					persistHarness={savedValue !== savedDefaultHarness && value === defaultHarness ? value : ""}
 					closeMenu={() => setMenuOpen(false)}
 				/>
 				{selectableOptions.map((agent) => (
@@ -178,8 +182,8 @@ export function ReviewerSelect({
 						currentMode={mode}
 						onSelect={(nextHarness, nextConfig) => {
 							setMenuOpen(false);
-							onChange(nextHarness);
-							onConfigChange?.(nextHarness, nextConfig);
+							onChange(savedHarness(nextHarness));
+							onConfigChange?.(savedHarness(nextHarness), nextConfig);
 						}}
 						projectId={menuProjectID}
 						hostId={hostId}
@@ -308,7 +312,7 @@ function ReviewerHarnessOption({
 						>
 							<span className="flex min-w-0 items-center justify-between gap-3">
 								<span className="min-w-0 truncate">{option.label}</span>
-								{selected ? <Check aria-hidden="true" className="size-4" /> : null}
+								{selected ? <Check aria-hidden="true" className="size-icon-md" /> : null}
 							</span>
 						</OptionMenuItem>
 					);

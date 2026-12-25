@@ -1,6 +1,7 @@
 import type { CloudCpSessionChild } from "./cloud-cp";
-import type { PRState, PullRequestFacts, WorkspaceSummary } from "../types/workspace";
+import type { PRState, PullRequestFacts, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
+import { noPRDetails } from "./pr-display";
 import type { ShellTerminal } from "../hooks/useShellTerminals";
 
 const now = new Date().toISOString();
@@ -118,7 +119,7 @@ export const mockWorkspaces: WorkspaceSummary[] = [
 				branch: "demo/browser-preview-stack",
 				status: "review_pending",
 				kanbanColumn: "needs_review",
-				displayStatus: "Needs human review",
+				displayStatus: "Awaiting review",
 				issueId: "github:4479",
 				createdAt: hoursAgo(7),
 				updatedAt: minutesAgo(7),
@@ -147,7 +148,7 @@ export const mockWorkspaces: WorkspaceSummary[] = [
 				branch: "demo/project-settings-copy",
 				status: "review_pending",
 				kanbanColumn: "needs_review",
-				displayStatus: "Review pending",
+				displayStatus: "Awaiting review",
 				createdAt: hoursAgo(4),
 				updatedAt: minutesAgo(31),
 				activity: { state: "idle", lastActivityAt: minutesAgo(31) },
@@ -210,7 +211,7 @@ export const mockWorkspaces: WorkspaceSummary[] = [
 				branch: "demo/install-docs",
 				status: "working",
 				kanbanColumn: "building",
-				displayStatus: "Awaiting PR",
+				displayStatus: "Working",
 				createdAt: hoursAgo(2),
 				updatedAt: minutesAgo(13),
 				activity: { state: "active", lastActivityAt: minutesAgo(13) },
@@ -236,11 +237,252 @@ export const mockWorkspaces: WorkspaceSummary[] = [
 	},
 ];
 
+const v2Worker = (
+	workspace: Pick<WorkspaceSummary, "id" | "name">,
+	session: Omit<WorkspaceSession, "workspaceId" | "workspaceName" | "kind" | "mode" | "parentSessionId" | "terminalHandleId" | "provider"> &
+		Partial<Pick<WorkspaceSession, "provider">>,
+): WorkspaceSession => ({
+	provider: "claude-code",
+	...session,
+	workspaceId: workspace.id,
+	workspaceName: workspace.name,
+	kind: "worker",
+	mode: "chat",
+	parentSessionId: `${workspace.id}-orchestrator`,
+	terminalHandleId: `${session.id}/terminal_0`,
+	lastInteractionAt: session.lastInteractionAt ?? session.updatedAt,
+});
+
+const v2Home = (
+	workspace: Pick<WorkspaceSummary, "id" | "name">,
+	session: Pick<WorkspaceSession, "title" | "status" | "activity" | "updatedAt" | "lastUserMessageAt">,
+): WorkspaceSession => ({
+	...session,
+	id: `${workspace.id}-orchestrator`,
+	terminalHandleId: `${workspace.id}-orchestrator/terminal_0`,
+	workspaceId: workspace.id,
+	workspaceName: workspace.name,
+	provider: "claude-code",
+	kind: "orchestrator",
+	mode: "chat",
+	branch: "main",
+	createdAt: hoursAgo(30),
+	prs: [],
+});
+
+const webApp = { id: "web-app", name: "web-app" };
+const docsSite = { id: "docs-site", name: "docs-site" };
+
+// Orchestrator V2 sample for `npm run web:preview -- --sample v2`: two bots, and
+// one worker per worker-card state. scripts/web-preview-bridge.mjs serves their
+// chats, keyed by these session ids.
+export const mockV2Workspaces: WorkspaceSummary[] = [
+	{
+		...webApp,
+		path: "/demo/web-app",
+		type: "main",
+		orchestratorAgent: "claude-code",
+		identity: { name: "Atlas", color: "violet", nameSet: true, setUp: true, objective: "Ship the web app's Q1 roadmap" },
+		sessions: [
+			v2Home(webApp, {
+				title: "Atlas",
+				status: "working",
+				activity: { state: "active", lastActivityAt: minutesAgo(1) },
+				updatedAt: minutesAgo(1),
+				lastUserMessageAt: minutesAgo(2),
+			}),
+			v2Worker(webApp, {
+				id: "wa-working",
+				title: "Add a dark mode toggle to Settings",
+				branch: "atlas/dark-mode-toggle",
+				status: "working",
+				displayStatus: "Working",
+				activity: { state: "active", lastActivityAt: minutesAgo(1) },
+				createdAt: minutesAgo(40),
+				updatedAt: minutesAgo(1),
+				prs: [],
+			}),
+			v2Worker(webApp, {
+				id: "wa-needs-input",
+				title: "Pick a chart library for the usage page",
+				branch: "atlas/usage-charts",
+				status: "needs_input",
+				displayStatus: "Needs input",
+				activity: { state: "waiting_input", lastActivityAt: minutesAgo(5) },
+				createdAt: hoursAgo(2),
+				updatedAt: minutesAgo(5),
+				prs: [],
+			}),
+			v2Worker(webApp, {
+				id: "wa-ci-failed",
+				title: "Fix the flaky login end-to-end test",
+				branch: "atlas/login-e2e",
+				status: "ci_failed",
+				displayStatus: "CI failing",
+				activity: { state: "idle", lastActivityAt: minutesAgo(9) },
+				createdAt: hoursAgo(5),
+				updatedAt: minutesAgo(9),
+				prs: [demoPr(512, "open", "failing")],
+			}),
+			v2Worker(webApp, {
+				id: "wa-starting",
+				title: "Write the onboarding checklist",
+				status: "working",
+				displayStatus: "Working",
+				provisionState: "provisioning",
+				activity: { state: "active", lastActivityAt: minutesAgo(1) },
+				createdAt: minutesAgo(1),
+				updatedAt: minutesAgo(1),
+				prs: [],
+			}),
+			v2Worker(webApp, {
+				id: "wa-in-review",
+				title: "Paginate the sessions API",
+				branch: "atlas/sessions-pagination",
+				status: "review_pending",
+				displayStatus: "Awaiting review",
+				kanbanColumn: "needs_review",
+				activity: { state: "idle", lastActivityAt: minutesAgo(48) },
+				createdAt: hoursAgo(6),
+				updatedAt: minutesAgo(48),
+				prs: [demoPr(509, "open", "passing", "pending")],
+			}),
+			v2Worker(webApp, {
+				id: "wa-ready",
+				title: "Upgrade React Router to v7",
+				branch: "atlas/react-router-7",
+				status: "mergeable",
+				displayStatus: "Mergeable",
+				activity: { state: "idle", lastActivityAt: hoursAgo(2) },
+				createdAt: hoursAgo(9),
+				updatedAt: hoursAgo(2),
+				prs: [demoPr(504, "open", "passing", "approved")],
+			}),
+			v2Worker(webApp, {
+				id: "wa-merged",
+				title: "Remove the legacy feature flags",
+				branch: "atlas/drop-legacy-flags",
+				status: "merged",
+				displayStatus: "Merged",
+				activity: { state: "idle", lastActivityAt: hoursAgo(3) },
+				createdAt: hoursAgo(20),
+				updatedAt: hoursAgo(3),
+				prs: [demoPr(498, "merged", "passing", "approved")],
+			}),
+			v2Worker(webApp, {
+				id: "wa-idle",
+				title: "Audit the bundle size",
+				status: "idle",
+				displayStatus: "Idle",
+				activity: { state: "idle", lastActivityAt: hoursAgo(4) },
+				createdAt: hoursAgo(8),
+				updatedAt: hoursAgo(4),
+				prs: [],
+			}),
+			v2Worker(webApp, {
+				id: "wa-checking",
+				title: "Profile the board's first render",
+				status: "working",
+				displayStatus: "Working",
+				statusReadiness: "checking",
+				activity: { state: "idle", lastActivityAt: hoursAgo(5) },
+				createdAt: hoursAgo(7),
+				updatedAt: hoursAgo(5),
+				prs: [],
+			}),
+			v2Worker(webApp, {
+				id: "wa-no-signal",
+				title: "Translate the settings page",
+				provider: "codex",
+				status: "no_signal",
+				displayStatus: "No signal",
+				activity: { state: "unknown", lastActivityAt: hoursAgo(6) },
+				createdAt: hoursAgo(10),
+				updatedAt: hoursAgo(6),
+				prs: [],
+			}),
+			v2Worker(webApp, {
+				id: "wa-start-failed",
+				title: "Add Storybook stories for Button",
+				provider: "codex",
+				status: "exited",
+				displayStatus: "Exited",
+				provisionState: "failed",
+				provisionError: "The agent's CLI was not found on PATH.",
+				createdAt: hoursAgo(7),
+				updatedAt: hoursAgo(7),
+				prs: [],
+			}),
+			v2Worker(webApp, {
+				id: "wa-exited",
+				title: "Migrate the CSS tokens",
+				status: "exited",
+				displayStatus: "Exited",
+				activity: { state: "exited", lastActivityAt: hoursAgo(8) },
+				createdAt: hoursAgo(12),
+				updatedAt: hoursAgo(8),
+				prs: [],
+			}),
+			v2Worker(webApp, {
+				id: "wa-terminated",
+				title: "Spike: server-side rendering",
+				status: "terminated",
+				displayStatus: "Terminated",
+				isTerminated: true,
+				kanbanColumn: "archive",
+				activity: { state: "exited", lastActivityAt: hoursAgo(22) },
+				createdAt: hoursAgo(26),
+				updatedAt: hoursAgo(22),
+				prs: [],
+			}),
+		],
+	},
+	{
+		...docsSite,
+		path: "/demo/docs-site",
+		type: "main",
+		orchestratorAgent: "claude-code",
+		identity: { name: "Nova", color: "teal", nameSet: true, setUp: true, objective: "Keep the public docs current" },
+		sessions: [
+			v2Home(docsSite, {
+				title: "Nova",
+				status: "idle",
+				activity: { state: "idle", lastActivityAt: minutesAgo(6) },
+				updatedAt: minutesAgo(6),
+				lastUserMessageAt: hoursAgo(1),
+			}),
+			v2Worker(docsSite, {
+				id: "dc-working",
+				title: "Document the web preview's --stop flag",
+				branch: "nova/web-preview-stop",
+				status: "working",
+				displayStatus: "Working",
+				activity: { state: "active", lastActivityAt: minutesAgo(3) },
+				createdAt: minutesAgo(50),
+				updatedAt: minutesAgo(3),
+				prs: [],
+			}),
+			v2Worker(docsSite, {
+				id: "dc-ready",
+				title: "Fix broken links in the CLI guide",
+				branch: "nova/cli-links",
+				status: "approved",
+				displayStatus: "Approved",
+				activity: { state: "idle", lastActivityAt: hoursAgo(1) },
+				createdAt: hoursAgo(3),
+				updatedAt: hoursAgo(1),
+				prs: [demoPr(77, "open", "passing", "approved")],
+			}),
+		],
+	},
+];
+
 const prSummary = (sessionId: string, number: number, overrides: Partial<SessionPRSummary> = {}): SessionPRSummary => {
 	const session = mockWorkspaces.flatMap((workspace) => workspace.sessions).find((item) => item.id === sessionId);
 	const facts = session?.prs.find((item) => item.number === number);
 	const url = facts?.url ?? `https://github.com/Untrivial-ai/agent-orchestrator/pull/${number}`;
 	return {
+		...noPRDetails(),
 		url,
 		htmlUrl: url,
 		number,
@@ -258,6 +500,7 @@ const prSummary = (sessionId: string, number: number, overrides: Partial<Session
 		changedFiles: 3,
 		ci: {
 			autoInjectCI: true,
+			checks: [],
 			state: facts?.ci === "failing" ? "failing" : facts?.ci === "pending" ? "pending" : "passing",
 			failingChecks: [],
 		},
@@ -301,6 +544,7 @@ export const mockSessionScmSummaries: Record<string, SessionPRSummary[]> = {
 		prSummary("demo-ci-failed", 324, {
 			ci: {
 				autoInjectCI: false,
+				checks: [],
 				state: "failing",
 				failingChecks: [
 					{
@@ -420,6 +664,7 @@ export const mockSessionScmSummaries: Record<string, SessionPRSummary[]> = {
 			deletions: 17,
 			ci: {
 				autoInjectCI: true,
+				checks: [],
 				state: "failing",
 				failingChecks: [
 					{
@@ -457,6 +702,7 @@ export const mockSessionScmSummaries: Record<string, SessionPRSummary[]> = {
 			deletions: 22,
 			ci: {
 				autoInjectCI: true,
+				checks: [],
 				state: "failing",
 				failingChecks: [
 					{
@@ -624,39 +870,94 @@ const demoChild = (
 	prs,
 });
 
-export const mockOrchestratorChildren: Record<string, CloudCpSessionChild[]> = {
-	"ao-demo-orchestrator": [
-		demoChild("11111111-1111-4111-8111-111111111111", "Fix flaky CI", "ci_failed", "active", [
+const demoOrchestratorHeadChildren: CloudCpSessionChild[] = [
+	demoChild("11111111-1111-4111-8111-111111111111", "Fix flaky CI", "ci_failed", "active", [
+		{
+			url: "https://github.com/me/ao-demo/pull/321",
+			number: 321,
+			state: "open",
+			ci: "failing",
+			review: "none",
+			mergeability: "unstable",
+			reviewComments: false,
+			updatedAt: minutesAgo(6),
+		},
+	]),
+	demoChild("22222222-2222-4222-8222-222222222222", "Dark mode toggle", "working", "active", []),
+	demoChild(
+		"33333333-3333-4333-8333-333333333333",
+		"Update onboarding copy",
+		"merged",
+		"idle",
+		[
 			{
-				url: "https://github.com/me/ao-demo/pull/321",
-				number: 321,
-				state: "open",
-				ci: "failing",
-				review: "none",
-				mergeability: "unstable",
+				url: "https://github.com/me/ao-demo/pull/318",
+				number: 318,
+				state: "merged",
+				ci: "passing",
+				review: "approved",
+				mergeability: "mergeable",
 				reviewComments: false,
-				updatedAt: minutesAgo(6),
+				updatedAt: hoursAgo(1),
 			},
-		]),
-		demoChild("22222222-2222-4222-8222-222222222222", "Dark mode toggle", "working", "active", []),
-		demoChild(
-			"33333333-3333-4333-8333-333333333333",
-			"Update onboarding copy",
-			"merged",
-			"idle",
-			[
-				{
-					url: "https://github.com/me/ao-demo/pull/318",
-					number: 318,
-					state: "merged",
-					ci: "passing",
-					review: "approved",
-					mergeability: "mergeable",
-					reviewComments: false,
-					updatedAt: hoursAgo(1),
-				},
-			],
-			true,
-		),
-	],
+		],
+		true,
+	),
+	];
+
+type DemoPr = [repo: string, number: number, state: CloudCpSessionChild["prs"][number]["state"], ci: string, review?: string, mergeability?: string];
+
+// A busy orchestrator for the Workers list: every state the list groups by,
+// PRs on several repositories, and one worker queued for cloud capacity.
+const demoWorkerSpecs: Array<[name: string, status: string, activity: string, minutes: number, prs?: DemoPr[], extra?: Partial<CloudCpSessionChild>]> = [
+	["verify-issue-9200", "ci_failed", "idle", 6, [["ao-demo", 9666, "open", "failing"]]],
+	["usage-limit-fix", "changes_requested", "idle", 22, [["ao-cloud", 282, "open", "passing", "changes_requested"]]],
+	["fork-push-rca", "needs_input", "waiting_input", 3, [], { harness: "codex" }],
+	["move-session-rca", "needs_input", "blocked", 41],
+	["credits-backend", "unknown", "unknown", 9, [], { runtimeConnected: false, runtimeState: "provisioning", startupError: { code: "capacity_unavailable", message: "Waiting for AO Cloud capacity", at: minutesAgo(9) } }],
+	["billing-webhooks", "pr_open", "idle", 15, [["ao-cloud", 291, "open", "passing", "none", "conflicting"]]],
+	["review-promo-codes", "working", "active", 1, [["ao-cloud", 288, "open", "pending"]]],
+	["in-app-nudges", "working", "active", 2, [["ao-demo", 9671, "draft", "pending"], ["ao-cloud", 290, "open", "passing"]]],
+	["sidebar-contrast", "working", "active", 4],
+	["model-picker-persist", "working", "active", 12, [], { harness: "codex" }],
+	["bot-sessions-path", "working", "active", 7, [["ao-demo", 9674, "open", "pending"]]],
+	["archive-search-keys", "working", "active", 18],
+	["review-comments-line", "working", "active", 3, [["ao-demo", 9668, "open", "passing"]]],
+	["tailscale-tls-pairing", "working", "active", 9],
+	["artifact-versions-ui", "working", "active", 5],
+	["pricing-page-refresh", "working", "active", 11, [["ao-site", 141, "open", "pending"]]],
+	["leave-shared", "review_pending", "idle", 35, [["ao-cloud", 286, "open", "passing"]]],
+	["claim-pr-checks", "pr_open", "idle", 48, [["ao-demo", 9662, "open", "passing"], ["ao-cloud", 284, "open", "passing"]]],
+	["cmdk-shortcuts", "review_pending", "idle", 64, [["ao-demo", 9655, "open", "passing"]]],
+	["dialog-frame", "mergeable", "idle", 72, [["ao-demo", 9651, "open", "passing", "approved"]]],
+	["settings-fields", "approved", "idle", 90, [["ao-demo", 9649, "open", "passing", "approved"]]],
+	["auto-inject-ci", "review_pending", "idle", 230, [["ao-cloud", 264, "open", "passing"], ["ao-cloud", 263, "merged", "passing"]]],
+	["sandbox-provider-pick", "idle", "idle", 95],
+	["presence-touch", "idle", "idle", 130],
+	["session-move-export", "idle", "idle", 160, [], { harness: "codex" }],
+	["workspace-diff-perf", "idle", "idle", 260],
+	["chrome-icon-set", "merged", "idle", 70, [["ao-demo", 9687, "merged", "passing", "approved"]], { isTerminated: true }],
+	["interface-v2-default", "merged", "idle", 140, [["ao-demo", 9680, "merged", "passing", "approved"]], { isTerminated: true }],
+	["bot-sessions", "merged", "idle", 220, [["ao-demo", 9474, "merged", "passing"], ["ao-cloud", 271, "merged", "passing"]], { isTerminated: true }],
+	["resize-grip-line", "terminated", "exited", 980, [], { isTerminated: true }],
+];
+
+const demoWorkers: CloudCpSessionChild[] = demoWorkerSpecs.map(([name, status, activityState, minutes, prs = [], extra = {}], index) => ({
+	...demoChild(`demo-worker-${String(index).padStart(2, "0")}`, name, status, activityState, prs.map(([repo, number, state, ci, review = "none", mergeability = "mergeable"]) => ({
+		url: `https://github.com/me/${repo}/pull/${number}`,
+		number,
+		state,
+		ci,
+		review,
+		mergeability,
+		failingChecks: ci === "failing" ? [{ name: "typecheck", status: "failed" as const, conclusion: "failure" }, { name: "e2e-smoke", status: "failed" as const, conclusion: "failure" }] : undefined,
+		reviewComments: false,
+		updatedAt: minutesAgo(minutes),
+	})), extra.isTerminated ?? false),
+	updatedAt: minutesAgo(minutes),
+	...extra,
+}));
+
+export const mockOrchestratorChildren: Record<string, CloudCpSessionChild[]> = {
+	"ao-demo-orchestrator": [...demoOrchestratorHeadChildren, ...demoWorkers],
 };

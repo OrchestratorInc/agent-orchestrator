@@ -2,10 +2,9 @@ package router
 
 import (
 	"context"
-	"errors"
-	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -38,6 +37,7 @@ type Workspace struct {
 
 var _ ports.Workspace = (*Workspace)(nil)
 var _ ports.WorkspaceDefaultBranchRefresher = (*Workspace)(nil)
+var _ ports.WorkspaceDefaultBranchBudgetedResolver = (*Workspace)(nil)
 var _ ports.WorkspaceProject = (*Workspace)(nil)
 var _ ports.WorkspaceObserver = (*Workspace)(nil)
 var _ ports.WorkspaceReclaimer = (*Workspace)(nil)
@@ -54,6 +54,15 @@ func New(deps Deps) *Workspace {
 
 // ResolveDefaultBranch delegates local default-branch resolution to the git workspace adapter.
 func (w *Workspace) ResolveDefaultBranch(ctx context.Context, repoPath, configuredBranch string) (ports.WorkspaceDefaultBranch, error) {
+	return w.git.ResolveDefaultBranch(ctx, repoPath, configuredBranch)
+}
+
+// ResolveDefaultBranchWithin delegates budgeted default-branch resolution to
+// the git workspace adapter. An adapter without it resolves under its own budget.
+func (w *Workspace) ResolveDefaultBranchWithin(ctx, remoteCtx context.Context, repoPath, configuredBranch string) (ports.WorkspaceDefaultBranch, error) {
+	if budgeted, ok := w.git.(ports.WorkspaceDefaultBranchBudgetedResolver); ok {
+		return budgeted.ResolveDefaultBranchWithin(ctx, remoteCtx, repoPath, configuredBranch)
+	}
 	return w.git.ResolveDefaultBranch(ctx, repoPath, configuredBranch)
 }
 
@@ -227,7 +236,7 @@ func (w *Workspace) adapterForProject(ctx context.Context, projectID domain.Proj
 	if w.projects != nil && projectID != "" {
 		project, ok, err := w.projects.GetProject(ctx, string(projectID))
 		if err != nil {
-			return nil, fmt.Errorf("workspace router: project %q: %w", projectID, err)
+			return nil, errors.Errorf("workspace router: project %q: %w", projectID, err)
 		}
 		if ok && project.Kind.WithDefault() == domain.ProjectKindScratch {
 			if w.scratch == nil {

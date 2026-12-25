@@ -3,7 +3,6 @@ package chat_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
@@ -14,16 +13,28 @@ import (
 // Adapter wire tests cover each provider's native error normalization. These
 // cases cover the shared durable recovery boundary for both session harnesses.
 func TestUsageLimitRecoveryAcrossProviders(t *testing.T) {
-	for _, provider := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
+	for _, provider := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessAgy} {
 		t.Run(string(provider), func(t *testing.T) {
 			h := newHarnessForHarness(t, provider)
 			ctx := context.Background()
 			reset := h.now().Add(time.Minute)
-			message := timedUsageLimit
-			if provider == domain.HarnessCodex {
-				message = fmt.Sprintf("Usage limit exceeded\n\nYou've hit your usage limit.\n\nResets at %s", reset.Format(time.RFC3339))
+			var source domain.ConversationTurn
+			switch provider {
+			case domain.HarnessCodex:
+				const codexText = "You've hit your usage limit. Try again at Aug 3rd, 2026 5:15 PM."
+				source = failUsageLimitedTurnAt(t, h, codexText, reset)
+				if source.ErrorMessage != codexText {
+					t.Fatalf("provider text = %q", source.ErrorMessage)
+				}
+			case domain.HarnessAgy:
+				const agyText = "You have exhausted your quota on this model."
+				source = failUsageLimitedTurnAt(t, h, agyText, reset)
+				if source.ErrorMessage != agyText {
+					t.Fatalf("provider text = %q", source.ErrorMessage)
+				}
+			default:
+				source = failUsageLimitedTurn(t, h, timedUsageLimit)
 			}
-			source := failUsageLimitedTurn(t, h, message)
 			if source.UsageLimit == nil || source.UsageLimit.ResetsAt == nil || !source.UsageLimit.ResetsAt.Equal(reset) {
 				t.Fatalf("provider deadline = %+v, want %s", source.UsageLimit, reset)
 			}
@@ -64,6 +75,7 @@ func TestUsageLimitUnknownResetAcrossProviders(t *testing.T) {
 	}{
 		{domain.HarnessClaudeCode, "You've hit your individual spend limit · run /usage-credits to ask your admin for a higher limit"},
 		{domain.HarnessCodex, "Usage limit exceeded\n\nYou've hit your usage limit. Try again at Aug 3rd, 2026 5:15 PM."},
+		{domain.HarnessAgy, "You have exhausted your quota on this model."},
 	} {
 		t.Run(string(tc.provider), func(t *testing.T) {
 			h := newHarnessForHarness(t, tc.provider)

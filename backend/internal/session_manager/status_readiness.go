@@ -26,6 +26,9 @@ func (m *Manager) StatusRecoveryRevision() uint64 {
 // SessionStatusReadiness describes this daemon's recovery observation. It is
 // deliberately not durable: a new daemon must verify the sessions again.
 func (m *Manager) SessionStatusReadiness(rec domain.SessionRecord) string {
+	if rec.NeedsImportResume() {
+		return "ready"
+	}
 	m.statusRecoveryMu.RLock()
 	defer m.statusRecoveryMu.RUnlock()
 	result, found := m.statusRecoveries[rec.ID]
@@ -51,6 +54,15 @@ func (m *Manager) SessionStatusReadiness(rec domain.SessionRecord) string {
 	default:
 	}
 	return "checking"
+}
+
+// statusRecoveryPending reports a check of the session's agent still under
+// way, such as a startup chat reattach retrying in the background: until it
+// settles, the record still says what the agent was doing before the launch.
+func (m *Manager) statusRecoveryPending(id domain.SessionID) bool {
+	m.statusRecoveryMu.RLock()
+	defer m.statusRecoveryMu.RUnlock()
+	return m.statusRecoveries[id].pending
 }
 
 func (m *Manager) beginStatusRecovery(id domain.SessionID) {

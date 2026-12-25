@@ -26,14 +26,16 @@ import {
 } from "./useSessionInterfaceTransition";
 import {
 	chatDraftDiscardWarning,
+	flushPendingChatDrafts,
 	getChatDraftBoundaries,
 	subscribeChatDraftBoundaries,
 	type ChatDraftBoundaryKind,
 } from "../lib/chat-draft-boundary";
 import { sessionUiKey } from "../lib/hosts";
+import { agentSwitchTarget, useIsCloudSessionCreator } from "./useCloudAgentSwitch";
 import type { WorkspaceSession } from "../types/workspace";
 import { ComposerErrorNotice } from "../components/chat/AgentSwitchPicker";
-import { readCloudTurnSettings } from "../components/chat/CloudSessionChatSurface";
+import { readCloudTurnSettings, recordCloudTerminalSelection } from "../components/chat/CloudSessionChatSurface";
 import type { ConversationWorkState } from "../components/chat/SessionChatSurface";
 
 type Transition = components["schemas"]["SessionInterfaceTransition"];
@@ -88,6 +90,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 	const isCloud = Boolean(cloud);
 	const { client: cloudCpClient } = useCloudCp(isCloud);
 	const { cloudEnabled } = useCloudGate(isCloud);
+	const cloudCreator = useIsCloudSessionCreator(isCloud ? session : undefined);
 	const owner = sessionUiKey(sessionId, hostId);
 	const currentOwnerRef = useRef(owner);
 	useEffect(() => {
@@ -131,6 +134,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		() => getChatDraftBoundaries(owner),
 	);
 	const confirmUnsafeDraftLeave = useCallback((): Promise<DraftDecision> => {
+		flushPendingChatDrafts();
 		const active = getChatDraftBoundaries(owner);
 		if (active.length === 0) return Promise.resolve({ kind: "safe" });
 		const pending = pendingDraftDecisionRef.current;
@@ -231,6 +235,14 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 			case "recovery_required":
 				setConfirmedDraftDiscard(undefined);
 				break;
+			case "activating":
+			case "draining":
+			case "preflighting":
+			case "requested":
+			case "source_stopped":
+			case "source_stopping":
+			case "target_starting":
+				break;
 		}
 	}, [confirmedDraftDiscard, interfaceSwitch.transition, owner]);
 
@@ -249,7 +261,16 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		(interfaceSwitch.transition?.policy === "drain" &&
 			["requested", "preflighting", "draining"].includes(interfaceSwitch.transition.phase))
 	));
-	const cloudLoader = Boolean(isCloud && !cloudDrainWaiting && (
+	// An agent switch keeps the interface: the agent it switches to, while it
+	// runs. Chat keeps its conversation on screen with the "Switching" line, as a
+	// local switch does; the terminal is covered while the worker restarts on
+	// the new agent.
+	const agentSwitchTo = activeTransition || interfaceSwitch.settling ? agentSwitchTarget(interfaceSwitch.transition) : undefined;
+	// An account move keeps the mode and the agent: the conversation or terminal
+	// stays on screen with its status in the header, as a local move does.
+	const accountMove = Boolean(interfaceSwitch.transition?.targetAccountId);
+	const accountMoveOwnsHandoff = accountMove && !interfaceSwitch.starting && (activeTransition || interfaceSwitch.settling);
+	const cloudLoader = Boolean(isCloud && !cloudDrainWaiting && !accountMoveOwnsHandoff && !(agentSwitchTo && session?.mode === "chat") && (
 		interfaceSwitch.starting || activeTransition || interfaceSwitch.settling ||
 		(interfaceSwitch.transition?.phase === "completed" && session?.mode !== interfaceSwitch.transition.targetMode)
 	));
@@ -275,6 +296,8 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 	// An account move keeps the mode. It is not an arrival: the conversation or
 	// terminal on screen stays while the agent restarts under the new account.
 	const accountMoveTarget = activeTransition || settling ? interfaceSwitch.transition?.targetAccountId || undefined : undefined;
+	const accountMoveQueues = Boolean(accountMoveTarget) &&
+		["source_stopped", "target_starting", "activating", "completed"].includes(interfaceSwitch.transition?.phase ?? "");
 	const optimisticTarget = isCloud || localDrainWaiting || accountMoveTarget || interfaceTransitionNeedsRestart(interfaceSwitch.transition)
 		? undefined
 		: pendingTarget ?? (interfaceSwitch.starting
@@ -328,6 +351,10 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 	));
 	const chatToTerminal = session?.mode === "chat" && target === "tui";
 	const cloudTerminalToChat = isCloud && session?.mode === "tui" && target === "chat";
+	const cloudOrgId = session?.cloud?.orgId;
+	useEffect(() => {
+		if (session?.mode === "tui" && cloudOrgId) recordCloudTerminalSelection(cloudOrgId, session.id, session.provider);
+	}, [cloudOrgId, session?.id, session?.mode, session?.provider]);
 	const begin = useCallback(async (
 		policy: Policy,
 		targetMode: Mode,
@@ -433,22 +460,35 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 
 	const { settings } = useSettings(hostId, !isCloud);
 	const chatHarnesses = settings?.chatHarnesses ?? [];
+	// A V2 orchestrator runs in Chat only, so it has no switch to offer; its workers switch like any session.
 	const unsupported = interfaceSwitch.status?.reasonCode === "CHAT_UNSUPPORTED" ||
+		interfaceSwitch.status?.reasonCode === "ORCHESTRATOR_CHAT_ONLY" ||
 		(!isCloud && target === "chat" && session !== undefined && chatHarnesses.length > 0 && !chatHarnesses.includes(session.provider));
 	const blockedReason = interfaceSwitch.status?.reasonCode === "INTERFACE_HANDOFF_UNSUPPORTED"
 		? t("session.interfaceHandoffUnsupported", {
 			defaultValue: "This agent can't switch a running terminal session to chat. Start a new chat session instead.",
 		})
 		: undefined;
+	// Switching a cloud session's interface is its workspace's: a guest of a
+	// shared session is always refused, so it isn't offered.
 	const showAction = Boolean(!unsupported && (isCloud
-		? cloudEnabled && sessionId
+		? cloudEnabled && sessionId && session?.cloud?.shared !== true
 		: interfaceSwitch.status || interfaceSwitch.isLoading || interfaceSwitch.statusError));
 	const disabledReason = interfaceSwitch.isLoading
 		? "Checking whether this agent can switch interfaces…"
 		: blockedReason || interfaceSwitch.status?.reason || interfaceSwitch.statusError;
-	// While a switch runs, the control is its status, with cancel on hover.
-	const showStatus = cloudDrainWaiting || (!isCloud && activeTransition);
-	const switchControl = session && showAction ? <span className="group inline-flex shrink-0"><SessionInterfaceSwitchButton
+	// While a switch runs, the control is its status, with cancel on hover. Only
+	// a Cloud session's creator may cancel its agent switch or its move to
+	// another account, both of which run on the creator's logins; anyone else
+	// sees the switch's progress without a cancel.
+	const showStatus = cloudDrainWaiting || ((!isCloud || accountMove) && activeTransition);
+	const cancelRefused = isCloud && !cloudCreator &&
+		Boolean(agentSwitchTarget(interfaceSwitch.transition) || interfaceSwitch.transition?.targetAccountId);
+	// A running account move shows its progress to everyone who sees the session,
+	// as a local one does, including a guest who may not start a switch. Starting
+	// one is still offered only by showAction, and cancel only to the creator.
+	const accountMoveProgress = Boolean(isCloud && cloudEnabled && accountMove && activeTransition);
+	const switchControl = session && (showAction || accountMoveProgress) ? <span className="group inline-flex shrink-0"><SessionInterfaceSwitchButton
 		target={target}
 		mayStartFresh={session.provider === "hermes"}
 		supported={showStatus || (Boolean(interfaceSwitch.status?.supported) && (isCloud || !chatLeaveLocked))}
@@ -458,7 +498,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		cancelling={interfaceSwitch.cancelling}
 		cancelError={interfaceSwitch.cancelError}
 		onClick={request}
-		onCancel={() => { void interfaceSwitch.cancel().catch(() => {}); }}
+		onCancel={cancelRefused ? undefined : () => { void interfaceSwitch.cancel().catch(() => {}); }}
 	/></span> : null;
 	const startError = dialogOpen || historyRecoveryNotice || restartRequiredNotice ? undefined : interfaceSwitch.startError;
 	// A local chat shows this above its message box instead.
@@ -539,8 +579,10 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 	</>;
 
 	return {
+		accountMoveQueues,
 		accountMoveTarget,
 		activeTransition,
+		agentSwitchTo,
 		agentInputDisabled: Boolean((interfaceSwitch.starting || activeTransition) && !cloudDrainWaiting && session?.mode === "tui"),
 		cloudLoader,
 		confirmUnsafeDraftLeave,
@@ -551,6 +593,8 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		notice,
 		onConversationWorkChange,
 		switchControl,
+		// A switch is being requested, reconciled or running, so its control shows its progress.
+		switchPending: Boolean(switchControl && (interfaceSwitch.starting || showStatus || chatLeaveLocked)),
 		// For a menu: the same switch as a plain action, absent while one is running.
 		switchAction: session && showAction && !showStatus ? {
 			disabled: !(Boolean(interfaceSwitch.status?.supported) && (isCloud || !chatLeaveLocked)) || interfaceSwitch.starting || activeTransition || chatLeaveLocked,

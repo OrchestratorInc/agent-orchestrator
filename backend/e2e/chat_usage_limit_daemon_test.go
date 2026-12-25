@@ -140,9 +140,26 @@ func serveUsageLimitProvider(harness string) error {
 			if harness == "claude-code" {
 				result := map[string]any{"stopReason": "end_turn"}
 				if refused {
+					if err := notify("session/update", map[string]any{"sessionId": nativeSession, "update": map[string]any{
+						"sessionUpdate": "usage_update", "used": 1, "size": 200000,
+						"_meta": map[string]any{"_claude/rateLimit": map[string]any{
+							"status": "rejected", "rateLimitType": "five_hour", "resetsAt": resets[text].Unix(),
+							"overageStatus": "rejected", "isUsingOverage": false,
+						}},
+					}}); err != nil {
+						return err
+					}
+					zone, err := time.LoadLocation("Asia/Calcutta")
+					if err != nil {
+						return err
+					}
+					clock := resets[text].In(zone).Format("3:04pm")
+					if resets[text].Minute() == 0 {
+						clock = resets[text].In(zone).Format("3pm")
+					}
 					result["_meta"] = map[string]any{"jetbrains": map[string]any{"air": map[string]any{"version": 1, "sessionFailure": map[string]any{
 						"id": "quota-refusal", "revision": 1, "category": "limit", "severity": "error",
-						"title": "You've hit your session limit; resets " + resets[text].Format(time.RFC3339), "actions": []any{},
+						"title": "You've hit your 5-hour limit · resets " + clock + " (Asia/Calcutta)", "actions": []any{},
 					}}}}
 				} else if err := notify("session/update", map[string]any{"sessionId": nativeSession, "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "AUTOMATIC-RESUME-COMPLETED"}}}); err != nil {
 					return err
@@ -205,7 +222,7 @@ func newUsageLimitDaemonFixture(t *testing.T) *usageLimitDaemonFixture {
 	}
 	for name, script := range map[string]string{
 		"codex":      "#!/bin/sh\nwhile [ \"$1\" = '-c' ]; do shift 2; done\ncase \"$1\" in\n app-server)\n  if [ \"$2\" = 'generate-json-schema' ]; then\n   while [ \"$1\" != '--out' ]; do shift; done\n   printf '%s\\n' '{\"enum\":[\"account/read\",\"account/rateLimits/read\",\"account/updated\"]}' > \"$2/fixture.json\"\n   exit 0\n  fi\n  export AO_E2E_USAGE_PROVIDER=codex; exec \"$AO_E2E_TEST_BINARY\" -test.run='^TestFakeUsageLimitProvider$' ;;\n login) printf 'Logged in using an API key\\n' ;;\n --version) printf 'codex-cli 0.162.1\\n' ;;\n *) exit 2 ;;\nesac\n",
-		"claude":     "#!/bin/sh\ncase \"$1\" in\n auth) printf '%s\\n' '{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"apiProvider\":\"firstParty\"}' ;;\n --version) printf '2.1.12 (Claude Code)\\n' ;;\n *) exit 2 ;;\nesac\n",
+		"claude":     "#!/bin/sh\ncase \"$1\" in\n auth) printf '%s\\n' '{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"apiProvider\":\"firstParty\"}' ;;\n --version) printf '2.1.327 (Claude Code)\\n' ;;\n *) exit 2 ;;\nesac\n",
 		"claude-acp": "#!/bin/sh\nexport AO_E2E_USAGE_PROVIDER=claude-code\nexec \"$AO_E2E_TEST_BINARY\" -test.run='^TestFakeUsageLimitProvider$'\n",
 	} {
 		if err := os.WriteFile(filepath.Join(binDir, name), []byte(script), 0o700); err != nil {

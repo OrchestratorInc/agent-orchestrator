@@ -7,17 +7,25 @@
  * route is read.
  */
 
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
+import { ARTIFACT_READ_IDLE_MS, fetchWithIdleTimeout, readLimitedBody } from "../shared/limited-body";
 import { createWriteStream } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { Readable, Transform } from "node:stream";
+import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import type { IpcMain, Session } from "electron";
+import { isBrowserArtifactPath } from "../shared/editor-handoff";
 
-/** The control plane refuses artifact files over 100 MiB. */
-export const MAX_CLOUD_ARTIFACT_BYTES = 100 * 1024 * 1024;
+/**
+ * The largest Cloud artifact the app reads into memory (fetchCloudArtifact:
+ * a preview, a workspace read; fetchSharedArtifact: a link shared with the
+ * person). Copying a session's artifact to a folder
+ * streams it to disk and has no cap. The control plane keeps files of any size.
+ */
+export const MAX_CLOUD_ARTIFACT_FETCH_BYTES = 100 * 1024 * 1024;
 
 /** At most this many artifact files are downloaded at once into a folder. */
 export const CLOUD_ARTIFACT_COPY_CONCURRENCY = 3;
@@ -33,8 +41,8 @@ const ARTIFACT_FILES_ROUTE = "/api/cloud/v1/artifact-files/";
 /** A copy is written here first, then moved over the session's folder. */
 const STAGING_PREFIX = ".staging-";
 
-/** Request a cloud artifact file through `session`, refusing any other URL and a file declared too large. */
-async function requestCloudArtifact(session: Pick<Session, "fetch">, url: string): Promise<Response> {
+/** Request a cloud artifact file with `request`, refusing any other URL and a file declared over limit bytes. */
+async function requestCloudArtifact(request: (url: string) => Promise<Response>, url: string, limit = Number.POSITIVE_INFINITY): Promise<Response> {
 	let parsed: URL;
 	try {
 		parsed = new URL(url);
@@ -44,57 +52,148 @@ async function requestCloudArtifact(session: Pick<Session, "fetch">, url: string
 	if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !parsed.pathname.includes(ARTIFACT_FILES_ROUTE)) {
 		throw new Error("Not a cloud artifact URL");
 	}
-	const response = await session.fetch(parsed.toString());
+	const response = await request(parsed.toString());
 	if (!response.ok) throw new Error(`Artifact request failed (${response.status})`);
 	const declared = Number(response.headers.get("content-length"));
-	if (Number.isFinite(declared) && declared > MAX_CLOUD_ARTIFACT_BYTES) throw new Error("Artifact is too large");
+	if (Number.isFinite(declared) && declared > limit) {
+		await response.body?.cancel().catch(() => undefined);
+		throw new AoError("CLOUD_ARTIFACT_TOO_LARGE", "Artifact is too large");
+	}
 	return response;
 }
 
-/** Fetch a cloud artifact file's bytes through `session`. */
-export async function fetchCloudArtifact(session: Pick<Session, "fetch">, url: string): Promise<Uint8Array> {
-	const response = await requestCloudArtifact(session, url);
-	const bytes = new Uint8Array(await response.arrayBuffer());
-	if (bytes.byteLength > MAX_CLOUD_ARTIFACT_BYTES) throw new Error("Artifact is too large");
-	return bytes;
+/** Fetch a cloud artifact file's bytes through `session`, refusing one over `maxBytes` without reading the rest. */
+export async function fetchCloudArtifact(session: Pick<Session, "fetch">, url: string, maxBytes = MAX_CLOUD_ARTIFACT_FETCH_BYTES): Promise<Uint8Array> {
+	const limit = Math.min(maxBytes, MAX_CLOUD_ARTIFACT_FETCH_BYTES);
+	const response = await requestCloudArtifact((target) => session.fetch(target), url, limit);
+	return readLimitedBody(response, limit);
+}
+
+/**
+ * The URL a shared link's file is read from as uploaded: the `contentUrl` the
+ * control plane answered for it (its root, with a view token for a private
+ * link) at `/raw`. Anything else is refused, so the renderer cannot use this
+ * to read another URL past the browser's cross-origin rule.
+ */
+export function sharedArtifactRawUrl(contentUrl: string): string {
+	let parsed: URL;
+	try {
+		parsed = new URL(contentUrl);
+	} catch {
+		throw new AoError("SHARED_ARTIFACT_URL_INVALID", "Invalid shared artifact URL");
+	}
+	const params = [...parsed.searchParams.keys()];
+	if (
+		(parsed.protocol !== "https:" && parsed.protocol !== "http:")
+		|| parsed.username !== "" || parsed.password !== ""
+		|| parsed.pathname !== "/" || parsed.hash !== ""
+		|| params.some((name) => name !== "vt") || params.length > 1
+	) {
+		throw new AoError("SHARED_ARTIFACT_URL_REFUSED", "Not a shared artifact URL");
+	}
+	parsed.pathname = "/raw";
+	return parsed.toString();
+}
+
+/** What the control plane answers for a shared link that opens for the signed-in person. */
+export type SharedArtifactView = { contentUrl: string; name: string; contentType: string };
+
+/** Asks the control plane, as the signed-in person, for a link's view; main's own request, never a renderer URL. */
+export type ViewSharedArtifact = (linkId: string) => Promise<SharedArtifactView>;
+
+/** A shared link's file as uploaded, with the name and type its link gives. */
+export type SharedArtifactFile = { bytes: Uint8Array; name: string; contentType: string };
+
+const LINK_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+// The body is read in parts with a size cap and a stall timeout (shared with the renderer's artifact reads).
+export { readLimitedBody };
+
+/**
+ * Reads the file of a link shared with the signed-in person. The renderer
+ * names only the link: the main process asks the control plane for the link's
+ * view itself, so only the share host the control plane answers is ever read,
+ * and a link no longer shared with the person is refused there.
+ */
+export async function fetchSharedArtifact(session: Pick<Session, "fetch">, linkId: string, viewShare: ViewSharedArtifact): Promise<SharedArtifactFile> {
+	if (!LINK_ID.test(linkId)) throw new AoError("SHARED_ARTIFACT_LINK_INVALID", "Invalid shared artifact link");
+	const view = await viewShare(linkId);
+	// Gives up when the share host does not answer, or stops sending, for 30 s.
+	const response = await fetchWithIdleTimeout((url, init) => session.fetch(url, init), sharedArtifactRawUrl(view.contentUrl));
+	if (!response.ok) throw new AoError("SHARED_ARTIFACT_READ_FAILED", `Artifact request failed (${response.status})`);
+	return { bytes: await readLimitedBody(response, MAX_CLOUD_ARTIFACT_FETCH_BYTES), name: view.name, contentType: view.contentType };
 }
 
 /**
  * Stream a cloud artifact file through `session` into `target`, so the main
- * process never holds a whole file. A body that grows past the size limit is
- * refused part way, leaving a partial file for the caller to discard.
+ * process never holds a whole file, whatever its size. A file declared
+ * larger than the free space where it goes is refused before it is written;
+ * a failure part way leaves a partial file for the caller to discard. It
+ * stops when `signal` aborts, or when the answer or its next part takes
+ * longer than `idleMs`.
  */
-export async function downloadCloudArtifact(session: Pick<Session, "fetch">, url: string, target: string): Promise<void> {
-	const response = await requestCloudArtifact(session, url);
+export async function downloadCloudArtifact(
+	session: Pick<Session, "fetch">,
+	url: string,
+	target: string,
+	{ signal, idleMs = ARTIFACT_READ_IDLE_MS }: { signal?: AbortSignal; idleMs?: number } = {},
+): Promise<void> {
+	const response = await requestCloudArtifact((source) => fetchWithIdleTimeout((request, init) => session.fetch(request, init), source, { signal }, idleMs), url);
 	await fs.mkdir(path.dirname(target), { recursive: true });
-	let received = 0;
-	const limit = new Transform({
-		transform(chunk: Buffer, _encoding, done) {
-			received += chunk.byteLength;
-			if (received > MAX_CLOUD_ARTIFACT_BYTES) done(new Error("Artifact is too large"));
-			else done(null, chunk);
-		},
-	});
+	const declared = Number(response.headers.get("content-length"));
+	if (Number.isFinite(declared) && declared > 0) {
+		const free = await fs.statfs(path.dirname(target)).then((stats) => stats.bavail * stats.bsize, () => Number.POSITIVE_INFINITY);
+		if (free < declared) {
+			await response.body?.cancel().catch(() => undefined);
+			throw new AoError("CLOUD_ARTIFACT_NO_SPACE", "Not enough free disk space to copy the artifact");
+		}
+	}
 	const body = response.body ? Readable.fromWeb(response.body as unknown as NodeReadableStream<Uint8Array>) : Readable.from([]);
-	await pipeline(body, limit, createWriteStream(target));
+	const stream = new AbortController();
+	const stop = () => stream.abort(signal?.reason);
+	if (signal?.aborted) stop();
+	else signal?.addEventListener("abort", stop, { once: true });
+	const idle = setTimeout(() => stream.abort(new AoError("ARTIFACT_READ_STALLED", "The artifact stopped downloading")), idleMs);
+	try {
+		await pipeline(body, async function* (chunks: AsyncIterable<Uint8Array>) {
+			for await (const chunk of chunks) {
+				idle.refresh();
+				yield chunk;
+			}
+		}, createWriteStream(target), { signal: stream.signal });
+	} catch (error) {
+		if (stream.signal.aborted && stream.signal.reason instanceof AoError) throw stream.signal.reason;
+		throw error;
+	} finally {
+		clearTimeout(idle);
+		signal?.removeEventListener("abort", stop);
+	}
 }
 
-/** Run `task` over `items`, at most `limit` at a time, failing on the first error. */
-async function forEachLimited<T>(items: readonly T[], limit: number, task: (item: T) => Promise<void>): Promise<void> {
+/**
+ * Run `task` over `items`, at most `limit` at a time. The first error aborts
+ * the signal every task is given, so those running stop, and is thrown once
+ * every one has stopped, so none writes into a folder the caller removes on
+ * failure.
+ */
+async function forEachLimited<T>(items: readonly T[], limit: number, task: (item: T, signal: AbortSignal) => Promise<void>): Promise<void> {
 	let next = 0;
-	let failed = false;
+	const stop = new AbortController();
+	let failure: { error: unknown } | undefined;
 	const worker = async () => {
-		while (!failed && next < items.length) {
+		while (!stop.signal.aborted && next < items.length) {
 			const item = items[next++];
 			try {
-				await task(item);
+				await task(item, stop.signal);
 			} catch (error) {
-				failed = true;
-				throw error;
+				failure ??= { error };
+				stop.abort();
+				return;
 			}
 		}
 	};
-	await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+	await Promise.allSettled(Array.from({ length: Math.min(limit, items.length) }, worker));
+	if (failure) throw failure.error;
 }
 
 /** One file of a cloud session's artifacts: its path in the session and its artifact file URL. */
@@ -104,15 +203,21 @@ export interface CloudArtifactFolderFile {
 }
 
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A session's folder, or its separate copy for pages opened in a browser. */
+const SESSION_FOLDER = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.browser)?$/i;
 
 /** The folder every cloud session's copied artifacts live under: under ~/.ao, never an OS app-data location. */
 function cloudArtifactsRoot(env: NodeJS.ProcessEnv): string {
 	return path.join(env.AO_DATA_DIR?.trim() || path.join(os.homedir(), ".ao"), "cloud-artifacts");
 }
 
-/** Where a cloud session's artifacts are copied to open them in a folder: under ~/.ao, never an OS app-data location. */
-export function cloudArtifactsFolder(sessionId: string, env: NodeJS.ProcessEnv = process.env): string {
-	return path.join(cloudArtifactsRoot(env), sessionId);
+/**
+ * Where a cloud session's artifacts are copied to open them in a folder: under
+ * ~/.ao, never an OS app-data location. A page opened in a browser gets its
+ * own copy, so a later "Show in" of one file does not take its files away.
+ */
+export function cloudArtifactsFolder(sessionId: string, env: NodeJS.ProcessEnv = process.env, browser = false): string {
+	return path.join(cloudArtifactsRoot(env), browser ? `${sessionId}.browser` : sessionId);
 }
 
 /** Copies of one session's folder run one after another, so two never race to replace it. */
@@ -140,23 +245,34 @@ function oneCopyAtATime<T>(sessionId: string, copy: () => Promise<T>): Promise<T
  */
 export async function copyCloudArtifactsToFolder(
 	session: Pick<Session, "fetch">,
-	input: { sessionId: string; files: CloudArtifactFolderFile[]; reveal?: string },
+	input: { sessionId: string; files: CloudArtifactFolderFile[]; reveal?: string; browser?: boolean },
 	env: NodeJS.ProcessEnv = process.env,
 ): Promise<string> {
 	if (!SESSION_ID.test(String(input.sessionId))) throw new Error("Invalid session");
 	const sessionId = String(input.sessionId);
+	const browser = input.browser === true;
 	const parent = cloudArtifactsRoot(env);
-	const root = cloudArtifactsFolder(sessionId, env);
+	const root = cloudArtifactsFolder(sessionId, env, browser);
+	const revealed = input.reveal === undefined ? undefined : path.resolve(root, String(input.reveal));
 	const files = input.files.map((file) => {
 		const target = path.resolve(root, String(file.path));
 		if (!target.startsWith(root + path.sep)) throw new Error("Invalid artifact path");
-		return { relative: path.relative(root, target), url: String(file.url) };
+		// For a browser only the page must arrive; its other files are best effort.
+		return { path: String(file.path), relative: path.relative(root, target), url: String(file.url), required: !browser || target === revealed };
 	});
-	await oneCopyAtATime(sessionId, async () => {
+	await oneCopyAtATime(path.basename(root), async () => {
 		await fs.mkdir(parent, { recursive: true });
 		const staging = await fs.mkdtemp(path.join(parent, `${STAGING_PREFIX}${sessionId}-`));
 		try {
-			await forEachLimited(files, CLOUD_ARTIFACT_COPY_CONCURRENCY, (file) => downloadCloudArtifact(session, file.url, path.join(staging, file.relative)));
+			await forEachLimited(files, CLOUD_ARTIFACT_COPY_CONCURRENCY, async (file, signal) => {
+				const target = path.join(staging, file.relative);
+				try {
+					await downloadCloudArtifact(session, file.url, target, { signal });
+				} catch (error) {
+					if (file.required) throw new Error(`Couldn't copy ${file.path}: ${error instanceof Error ? error.message : String(error)}`);
+					await fs.rm(target, { force: true });
+				}
+			});
 			await fs.rm(root, { recursive: true, force: true });
 			await fs.rename(staging, root);
 		} catch (error) {
@@ -167,8 +283,7 @@ export async function copyCloudArtifactsToFolder(
 		const now = new Date();
 		await fs.utimes(root, now, now);
 	});
-	if (input.reveal === undefined) return root;
-	const revealed = path.resolve(root, input.reveal);
+	if (revealed === undefined) return root;
 	return revealed.startsWith(root + path.sep) ? revealed : root;
 }
 
@@ -194,7 +309,7 @@ export async function pruneCloudArtifactFolders(
 	const removed: string[] = [];
 	await Promise.all(entries.map(async (entry) => {
 		const staging = entry.name.startsWith(STAGING_PREFIX);
-		if (!entry.isDirectory() || (!staging && !SESSION_ID.test(entry.name))) return;
+		if (!entry.isDirectory() || (!staging && !SESSION_FOLDER.test(entry.name))) return;
 		const target = path.join(parent, entry.name);
 		const { mtimeMs } = await fs.stat(target);
 		if (now - mtimeMs <= (staging ? STAGING_MAX_AGE_MS : maxAgeMs)) return;
@@ -208,10 +323,32 @@ export function registerCloudArtifactIpc(deps: {
 	ipcMain: Pick<IpcMain, "handle">;
 	/** Opens a folder, or shows a file in its folder, in the file manager. */
 	openInFileManager?: (target: string, isFile: boolean) => Promise<void> | void;
+	/** Opens a file in the system's default browser. */
+	openInBrowser?: (target: string) => Promise<void> | void;
+	/** The control plane's view of a link shared with the signed-in person; absent, shared links can't be read. */
+	viewSharedArtifact?: ViewSharedArtifact;
 }): void {
-	deps.ipcMain.handle("cloudArtifact:fetch", (event, url: string) => fetchCloudArtifact(event.sender.session, String(url)));
-	deps.ipcMain.handle("cloudArtifact:openFolder", async (event, input: { sessionId: string; files: CloudArtifactFolderFile[]; reveal?: string }) => {
-		const target = await copyCloudArtifactsToFolder(event.sender.session, input);
-		await deps.openInFileManager?.(target, input.reveal !== undefined && target !== cloudArtifactsFolder(input.sessionId));
+	deps.ipcMain.handle("cloudArtifact:fetch", (event, url: string, maxBytes?: unknown) => fetchCloudArtifact(
+		event.sender.session,
+		String(url),
+		typeof maxBytes === "number" && Number.isSafeInteger(maxBytes) && maxBytes > 0 ? maxBytes : undefined,
+	));
+	deps.ipcMain.handle("cloudArtifact:fetchShared", (event, linkId: string) => {
+		if (!deps.viewSharedArtifact) throw new AoError("SHARED_ARTIFACT_UNAVAILABLE", "Shared artifacts can't be read here");
+		return fetchSharedArtifact(event.sender.session, String(linkId), deps.viewSharedArtifact);
+	});
+	deps.ipcMain.handle("cloudArtifact:openFolder", async (event, input: { sessionId: string; files: CloudArtifactFolderFile[]; reveal?: string; open?: "browser" }) => {
+		// A browser opens only the copied file named by reveal, and only one it renders itself.
+		const browser = input.open === "browser";
+		if (browser && (input.reveal === undefined || !isBrowserArtifactPath(String(input.reveal)))) throw new Error("This file does not open in a browser.");
+		if (browser && !deps.openInBrowser) throw new Error("Opening in a browser is not available.");
+		const target = await copyCloudArtifactsToFolder(event.sender.session, { ...input, browser });
+		const isFile = input.reveal !== undefined && target !== cloudArtifactsFolder(input.sessionId, process.env, browser);
+		if (browser) {
+			if (!isFile) throw new Error("That artifact is not valid.");
+			await deps.openInBrowser?.(target);
+			return;
+		}
+		await deps.openInFileManager?.(target, isFile);
 	});
 }

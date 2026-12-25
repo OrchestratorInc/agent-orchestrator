@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2 } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { apiClient, apiErrorMessage } from "../../lib/api-client";
 import { Button } from "../ui/button";
@@ -95,7 +95,7 @@ export function InstallCloudflared({ onInstalled }: { onInstalled: () => void })
 			)}
 			{(view.kind === "running" || view.kind === "downloading") && (
 				<p className="flex items-center gap-1.5 text-xs text-settings-muted">
-					<Loader2 className="size-3 shrink-0 animate-spin" aria-hidden="true" />
+					<Loader2 className="size-icon-xs shrink-0 animate-spin" aria-hidden="true" />
 					{view.kind === "downloading"
 						? t("mobile.downloadingConnector", "Downloading cloudflared…")
 						: t("mobile.installingConnector", "Installing cloudflared…")}

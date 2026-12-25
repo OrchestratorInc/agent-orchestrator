@@ -3,11 +3,12 @@ package agent
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -91,7 +92,7 @@ func (m *codexAccountManager) openLoginTerminal(ctx context.Context, targetAccou
 	if targetAccountID != "" {
 		title = "Sign in to Codex account"
 	}
-	terminal, err := m.terminal.OpenCommandTerminal(ctx, shellterm.OpenCommandTerminalInput{Argv: []string{executable, "codex-login", "--executable", codex}, Env: map[string]string{"CODEX_HOME": home}, WorkingDir: home, Title: title})
+	terminal, err := m.terminal.OpenCommandTerminal(ctx, shellterm.OpenCommandTerminalInput{Owner: "codex-account-auth", Argv: []string{executable, "codex-login", "--executable", codex}, Env: map[string]string{"CODEX_HOME": home}, WorkingDir: home, Title: title})
 	if err != nil {
 		_ = os.RemoveAll(pendingDir)
 		m.clearLoginReservation(id)

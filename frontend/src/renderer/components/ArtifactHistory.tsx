@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { History, LoaderCircle, User } from "lucide-react";
+import { History, LoaderCircle, User } from "@/components/app-icons";
 import { useArtifactVersion, useArtifactVersions, useSyncArtifactVersions, type ArtifactVersionSummary, type CloudArtifactVersions } from "../hooks/useArtifactVersions";
 import { GithubAvatar } from "@aoagents/product-ui";
 import { useQuery } from "@tanstack/react-query";
 import { AgentAvatar } from "./AgentAvatar";
+import { fileMediaKind } from "../lib/file-media";
 import { getGitHubStatus } from "../lib/github-daemon";
 import { cn } from "../lib/utils";
+import { FileMediaPreview } from "./FileMediaPreview";
 import { MarkdownFileView } from "./markdown/MarkdownFileView";
 import { Button } from "./ui/button";
 import { DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from "./ui/dropdown-menu";
@@ -62,13 +64,13 @@ function VersionItem({
 				{restoredNote ? <span className="truncate text-caption text-passive">{restoredNote}</span> : null}
 			</span>
 			{/* Who wrote it: the agent's logo, or the user's avatar for a save made in the app. One fixed box keeps both the same size and centre. */}
-			<span className="ml-auto flex size-icon-lg shrink-0 items-center justify-center" title={version.source === "user" ? login || t("artifacts.history.you") : undefined}>
+			<span className="ml-auto flex size-icon-md shrink-0 items-center justify-center" title={version.source === "user" ? login || t("artifacts.history.you") : undefined}>
 				{version.source === "user" ? (
 					login ? (
 						<GithubAvatar className="size-full" login={login} />
 					) : (
 						<span aria-hidden="true" className="flex size-full items-center justify-center rounded-full bg-muted text-muted-foreground">
-							<User className="size-3" />
+							<User className="size-icon-xs" />
 						</span>
 					)
 				) : (
@@ -175,22 +177,27 @@ export function ArtifactHistoryMenu({
 
 /**
  * A saved version shown read-only in place of the live file, with the actions
- * that leave it: restore it, or go back to the current file. Markdown renders;
- * anything else, HTML included for now, shows as source. A long version shows
- * only its start, and a restore still writes all of it.
+ * that leave it: restore it, or go back to the current file. Markdown renders,
+ * a local image, PDF, video or audio file plays as the live file does, and
+ * anything else, HTML included for now, shows as source. A long version shows only its
+ * start, and a restore still writes all of it.
  */
 export function ArtifactVersionPreview({
+	active = true,
 	artifactOrigin,
 	cloud,
 	hostId,
 	onBack,
 	onRestore,
 	path,
+	rawUrl,
 	restoreError,
 	restoring,
 	sessionId,
 	version,
 }: {
+	/** False while the view is hidden: a video pauses then. */
+	active?: boolean;
 	artifactOrigin?: string;
 	cloud?: CloudArtifactVersions;
 	hostId?: string;
@@ -198,32 +205,41 @@ export function ArtifactVersionPreview({
 	/** Absent when this person only views the file. */
 	onRestore?: () => void;
 	path: string;
+	/** The live file's link, which a local media version loads through. */
+	rawUrl?: string;
 	restoreError?: string;
 	restoring: boolean;
 	sessionId: string;
 	version: number;
 }) {
 	const { t } = useTranslation();
-	const query = useArtifactVersion({ cloud, hostId, path, sessionId, version });
+	const media = fileMediaKind(path);
+	// A media version is loaded by its viewer, so only its row is read here.
+	const query = useArtifactVersion({ cloud, hostId, path, sessionId, version: media ? null : version });
+	const versions = useArtifactVersions({ cloud, enabled: Boolean(media), hostId, path, sessionId });
+	const createdAt = media ? versions.data?.find((item) => item.version === version)?.createdAt : query.data?.createdAt;
 	const markdown = /\.(md|markdown)$/i.test(path);
 	return (
 		<div className="flex h-full min-h-0 flex-col bg-background">
 			<div className="flex min-h-9 shrink-0 items-center gap-2 border-b border-border px-3 text-sm">
 				<span className="min-w-0 flex-1 truncate text-muted-foreground">
-					{query.data ? t("artifacts.history.viewing", { time: formatVersionTime(query.data.createdAt) }) : ""}
+					{createdAt ? t("artifacts.history.viewing", { time: formatVersionTime(createdAt) }) : ""}
 				</span>
 				{restoreError ? <span className="truncate text-caption text-destructive">{restoreError}</span> : null}
 				<Button onClick={onBack} size="sm" type="button" variant="ghost">
 					{t("artifacts.history.backToCurrent")}
 				</Button>
 				{onRestore ? (
-					<Button disabled={!query.data || restoring} onClick={onRestore} size="sm" type="button" variant="primary">
-						{restoring ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" /> : null}
+					<Button loading={restoring} disabled={!createdAt} onClick={onRestore} size="sm" type="button" variant="primary">
 						{t(restoring ? "artifacts.history.restoring" : "artifacts.history.restore")}
 					</Button>
 				) : null}
 			</div>
-			<div className="board-scrollbar min-h-0 flex-1 select-text overflow-x-hidden overflow-y-auto overscroll-contain">
+			{media ? (
+				<div className="flex min-h-0 flex-1 flex-col">
+					<FileMediaPreview active={active} hostId={hostId} kind={media} path={path} sessionId={sessionId} source={{ kind: "artifact", rawUrl, savedVersion: version }} version={version} />
+				</div>
+			) : <div data-artifact-find-content="" data-artifact-find-unavailable={query.data?.truncated ? "partial" : undefined} className="board-scrollbar min-h-0 flex-1 select-text overflow-x-hidden overflow-y-auto overscroll-contain">
 				{query.isPending ? (
 					<PanelMessage>
 						<LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" />
@@ -242,7 +258,7 @@ export function ArtifactVersionPreview({
 						)}
 					</>
 				)}
-			</div>
+			</div>}
 		</div>
 	);
 }

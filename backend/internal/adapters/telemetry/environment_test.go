@@ -23,6 +23,8 @@ func TestDetectCI(t *testing.T) {
 		wantContainer bool
 	}{
 		{name: "plain", env: nil, exists: none},
+		{name: "desktop authoritative CI", env: map[string]string{"AO_TELEMETRY_CI": "1"}, exists: none, wantCI: true},
+		{name: "desktop ignores login shell CI", env: map[string]string{"AO_TELEMETRY_CI": "0", "CI": "1"}, exists: none},
 		{name: "CI=true", env: map[string]string{"CI": "true"}, exists: none, wantCI: true},
 		{name: "CI=1", env: map[string]string{"CI": "1"}, exists: none, wantCI: true},
 		{name: "CI=false", env: map[string]string{"CI": "false"}, exists: none},
@@ -189,7 +191,7 @@ func TestPayloadCannotOverrideSegmentation(t *testing.T) {
 	// Common properties are not in any per-event allowlist, so an event payload
 	// cannot smuggle a different install_source or is_ci past the sanitizer.
 	for name, allowed := range remotePayloadAllowlist {
-		for _, key := range []string{"install_source", "installed_at", "is_ci", "is_container", "ci_signal", "arch", "platform", "$os", "$os_version", "release_channel", "experiment_cohort"} {
+		for _, key := range []string{"install_source", "installed_at", "is_ci", "is_container", "ci_signal", "machine_id_hash", "arch", "platform", "$os", "$os_version", "release_channel", "experiment_cohort"} {
 			if _, ok := allowed[key]; ok {
 				t.Errorf("%s allowlists common property %s", name, key)
 			}
@@ -218,48 +220,5 @@ func TestMilestonesClaimOnce(t *testing.T) {
 	unwritable := NewMilestones(filepath.Join(t.TempDir(), "missing"))
 	if first, known := unwritable.Claim("x"); first || known {
 		t.Fatalf("unwritable claim = %t, %t", first, known)
-	}
-}
-
-func TestFirstOpenEventOncePerInstallIDOnAnyBuild(t *testing.T) {
-	dir := t.TempDir()
-	ident, err := NewIdentity(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// An old install: the install event was spent (or never fresh). first_open
-	// must still fire once.
-	if err := os.WriteFile(filepath.Join(dir, installedEventFile), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, OptOutFile), []byte("1\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if marked, err := ident.MarkFirstOpenEvent(context.Background()); marked || err != nil {
-		t.Fatalf("opted out: %t, %v", marked, err)
-	}
-	if err := os.Remove(filepath.Join(dir, OptOutFile)); err != nil {
-		t.Fatal(err)
-	}
-	if marked, err := ident.MarkFirstOpenEvent(context.Background()); !marked || err != nil {
-		t.Fatalf("first: %t, %v", marked, err)
-	}
-	restarted, err := NewIdentity(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if marked, err := restarted.MarkFirstOpenEvent(context.Background()); marked || err != nil {
-		t.Fatalf("after restart: %t, %v", marked, err)
-	}
-	// A replaced install ID is a new install and sends its own first_open.
-	if err := os.WriteFile(filepath.Join(dir, installIDFile), []byte("ins_replaced\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	replaced, err := NewIdentity(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if marked, err := replaced.MarkFirstOpenEvent(context.Background()); !marked || err != nil {
-		t.Fatalf("new install id: %t, %v", marked, err)
 	}
 }

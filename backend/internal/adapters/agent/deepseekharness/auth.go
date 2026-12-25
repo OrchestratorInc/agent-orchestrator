@@ -2,7 +2,7 @@ package deepseekharness
 
 import (
 	"context"
-	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -28,6 +29,8 @@ const credentialsPathEnv = "DSH_CREDENTIALS_PATH"
 // It names an environment variable and a store entry, and carries no secret of
 // its own.
 const deepseekCredentialKey = "DEEPSEEK_API_KEY" //nolint:gosec // a credential's name, not a credential value
+
+const deepseekAccountRecordKey = "deepseek-account-platform/default"
 
 // AuthStatus reports whether DeepSeek Harness has a DeepSeek credential. The
 // Harness ACP server advertises no authentication surface (its initialize
@@ -54,11 +57,14 @@ func deepseekLocalAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, 
 		return ports.AgentAuthStatusUnknown, false, err
 	}
 	status, ok, err := deepseekStoredAuthStatus(ctx)
-	if err == nil && ok && status.HasCredential() {
+	if err == nil && ok && status == ports.AgentAuthStatusAuthorized {
 		return status, true, nil
 	}
 	if authprobe.CredentialEnvironment(ctx, domain.AgentAccountMethodAPIKey, deepseekCredentialKey) != "" {
 		return ports.AgentAuthStatusAuthorized, true, nil
+	}
+	if err == nil && ok && status.HasCredential() {
+		return status, true, nil
 	}
 	return status, ok, err
 }
@@ -68,9 +74,9 @@ func deepseekStoredAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool,
 	if err != nil {
 		return ports.AgentAuthStatusUnknown, false, err
 	}
-	status, ok, err := deepseekCredentialsStatus(path)
-	if status == ports.AgentAuthStatusAuthorized {
-		ports.RecordAuthEvidence(ctx, authprobe.FileSource(path).WithMethod(domain.AgentAccountMethodAPIKey))
+	status, method, ok, err := deepseekCredentialsStatus(path)
+	if status.HasCredential() {
+		ports.RecordAuthEvidence(ctx, authprobe.FileSource(path).WithMethod(method))
 	}
 	return status, ok, err
 }
@@ -102,27 +108,36 @@ func deepseekCredentialsPath() (string, error) {
 // setup action, and Harness owns the document's real validation.
 //
 // A scoped record (`records: <scope>/<id>`) carries no such ref, so a store
-// holding only those stays unknown rather than claiming a route AO cannot
-// attribute to DeepSeek.
-func deepseekCredentialsStatus(path string) (ports.AgentAuthStatus, bool, error) {
+// holding only those stays unknown, except a valid DeepSeek account grant,
+// which is Configured with the account method.
+func deepseekCredentialsStatus(path string) (ports.AgentAuthStatus, domain.AgentAccountMethod, bool, error) {
 	data, err := os.ReadFile(path) //nolint:gosec // path is the Harness credential store, resolved above
 	if os.IsNotExist(err) {
-		return ports.AgentAuthStatusUnknown, false, nil
+		return ports.AgentAuthStatusUnknown, "", false, nil
 	}
 	if err != nil {
-		return ports.AgentAuthStatusUnknown, false, err
+		return ports.AgentAuthStatusUnknown, "", false, err
 	}
 	var store any
 	if err := yaml.Unmarshal(data, &store); err != nil {
-		return ports.AgentAuthStatusUnknown, false, fmt.Errorf("parse DeepSeek Harness credential store: %w", err)
+		return ports.AgentAuthStatusUnknown, "", false, errors.Errorf("parse DeepSeek Harness credential store: %w", err)
 	}
 	if !supportedStoreLayout(store) {
-		return ports.AgentAuthStatusUnknown, false, nil
+		return ports.AgentAuthStatusUnknown, "", false, nil
 	}
 	if credentialEntryHasSecret(store, deepseekCredentialKey) {
-		return ports.AgentAuthStatusAuthorized, true, nil
+		return ports.AgentAuthStatusAuthorized, domain.AgentAccountMethodAPIKey, true, nil
 	}
-	return ports.AgentAuthStatusUnknown, false, nil
+	root, _ := store.(map[string]any)
+	records, _ := root["records"].(map[string]any)
+	record, _ := records[deepseekAccountRecordKey].(map[string]any)
+	payload, _ := record["payload"].(map[string]any)
+	issuer, _ := url.Parse(stringValue(payload["issuer"]))
+	if record["kind"] == "grant" && isNumberOne(root["version"]) && isNumberOne(payload["version"]) &&
+		issuer != nil && issuer.Scheme != "" && issuer.Host != "" && strings.TrimSpace(stringValue(payload["token"])) != "" {
+		return ports.AgentAuthStatusConfigured, domain.AgentAccountMethodAccount, true, nil
+	}
+	return ports.AgentAuthStatusUnknown, "", false, nil
 }
 
 // supportedStoreLayout reports whether the document is one a current DeepSeek
@@ -146,6 +161,21 @@ func supportedStoreLayout(store any) bool {
 	default:
 		return false
 	}
+}
+
+func isNumberOne(v any) bool {
+	switch n := v.(type) {
+	case int:
+		return n == 1
+	case float64:
+		return n == 1
+	}
+	return false
+}
+
+func stringValue(v any) string {
+	s, _ := v.(string)
+	return s
 }
 
 // credentialEntryHasSecret walks the store for the entry named key and reports
@@ -200,4 +230,14 @@ func secretValuePresent(value any) bool {
 	default:
 		return false
 	}
+}
+
+// CredentialsPath is the Harness credential store AO reads for sign-in and
+// writes when the user saves a DeepSeek key from AO.
+func CredentialsPath() (string, error) {
+	path, err := deepseekCredentialsPath()
+	if err == nil && path == "" {
+		err = errors.New("DeepSeek Harness home is unavailable")
+	}
+	return path, err
 }

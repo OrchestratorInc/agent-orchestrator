@@ -1,8 +1,9 @@
+import { apiErrorException } from "../lib/api-error-exception";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Play } from "lucide-react";
+import { Play } from "@/components/app-icons";
 import { aoBridge } from "../lib/bridge";
-import { apiErrorMessage } from "../lib/api-client";
+import { withMoveStateText } from "../lib/cloud-move-state";
 import { clientForSessionHost } from "../lib/host-clients";
 import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
@@ -42,14 +43,18 @@ export function ResumeAgentControl({
 		mutationFn: async () => {
 			if (usePreviewData) return;
 			if (session.cloud) {
-				const restarted = await cloudClient.restartSessionAgent(session.cloud.orgId, session.id);
+				// A session whose move's export still runs is not started again
+				// until that move ends (MOVE_IN_PROGRESS), said in the app's words.
+				const restarted = await cloudClient.restartSessionAgent(session.cloud.orgId, session.id).catch((error: unknown) => {
+					throw withMoveStateText(error);
+				});
 				if (!restarted.requested) throw new Error(t("inspector.resumeAgentAlreadyRunning"));
 				return undefined;
 			}
 			const { data, error, response } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/resume-agent", {
 				params: { path: { sessionId: session.id } },
 			});
-			if (error) throw new Error(apiErrorMessage(error, `Failed to resume agent (${response.status})`));
+			if (error) throw apiErrorException(error, `Failed to resume agent (${response.status})`);
 			return data;
 		},
 		onSuccess: async (data) => {
@@ -82,7 +87,7 @@ export function ResumeAgentControl({
 				onClick={() => resume.mutate()}
 				size="sm"
 				type="button"
-				variant="outline"
+				variant="secondary"
 			>
 				<Play className="size-icon-sm" aria-hidden="true" />
 				{t("inspector.resumeAgent")}

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
+import { useDocumentFlag } from "../hooks/useElementFlag";
 import type { TFunction } from "i18next";
-import { Check, ChevronDown, ChevronRight, ChevronUp, Copy, Loader2 } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ChevronUp, Copy, Loader2 } from "@/components/app-icons";
 import {
 	chipTone,
 	largestSession,
@@ -47,6 +48,7 @@ import {
 	DialogClose,
 	DialogContent,
 	DialogDescription,
+	DialogOverlay,
 	DialogTitle,
 	settingsDialogBodyClass,
 	settingsDialogContentClass,
@@ -103,6 +105,7 @@ function usePressureFacts(projectId?: string) {
  * tooltip holds the machine figures, the window behind it everything else.
  */
 export function AppMemoryIndicator() {
+	"use no memo";
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const memory = useAppMemory();
@@ -127,7 +130,7 @@ export function AppMemoryIndicator() {
 				<TooltipTrigger asChild>
 					<Pressable
 						aria-label={`${word} · ${detail}`}
-						className="inline-flex items-center gap-2 px-2 font-mono text-2xs tabular-nums text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:underline"
+						className="inline-flex items-center gap-2 px-2 font-mono text-caption tabular-nums text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:underline"
 						data-memory-state={state ?? "unknown"}
 						data-testid="app-memory-indicator"
 						onClick={() => setOpen(true)}
@@ -183,8 +186,8 @@ function MemoryBar({ app, system }: { app: AppMemoryReading; system: SystemMemor
 		<div className="settings-grouped-rows" data-testid="session-memory-stacked">
 			<div className="settings-content-row flex flex-col gap-3">
 				<div className="flex h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.06]">
-					<div className={cn("h-full transition-[width] duration-500", aoFill)} style={{ width: pct(app.rssBytes) }} />
-					<div className="h-full bg-success/70 transition-[width] duration-500" style={{ width: pct(system.availableBytes) }} />
+					<div className={cn("h-full transition-[width] duration-slow ease-out", aoFill)} style={{ width: pct(app.rssBytes) }} />
+					<div className="h-full bg-success/70 transition-[width] duration-slow ease-out" style={{ width: pct(system.availableBytes) }} />
 				</div>
 				<div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs tabular-nums text-settings-muted">
 					<LegendItem dot={aoFill} label={t("shell.memoryLegendAO")} value={formatMemory(app.rssBytes)} />
@@ -192,6 +195,18 @@ function MemoryBar({ app, system }: { app: AppMemoryReading; system: SystemMemor
 				</div>
 			</div>
 		</div>
+	);
+}
+
+function LoadingRow({ testId }: { testId: string }) {
+	const { t } = useTranslation();
+	return (
+		<p aria-busy="true" className="settings-row-bar text-sm text-settings-muted" data-testid={testId}>
+			<span className="inline-flex items-center gap-2">
+				<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
+				{t("common.loading")}
+			</span>
+		</p>
 	);
 }
 
@@ -209,12 +224,7 @@ export function MachineSection({ titleAction }: { titleAction?: ReactNode }) {
 				) : (
 					// Never an empty card: until the first sample lands, one row holds its place.
 					<div className="settings-grouped-rows">
-						<p aria-busy="true" className="settings-row-bar text-sm text-settings-muted" data-testid="session-memory-loading">
-							<span className="inline-flex items-center gap-2">
-								<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
-								{t("common.loading")}
-							</span>
-						</p>
+						<LoadingRow testId="session-memory-loading" />
 					</div>
 				)}
 			</div>
@@ -269,14 +279,14 @@ function cpuOrder<T extends { id: string; session: WorkspaceSession; reading: Se
  */
 function SortHeader({ active, ascending, className, label, onSort, sortable }: { active: boolean; ascending: boolean; className: string; label: string; onSort: () => void; sortable: boolean }) {
 	if (!sortable) {
-		return <th className={cn("bg-popover pb-2 pt-3 font-medium", className)} scope="col">{label}</th>;
+		return <th className={cn("pb-2 pt-3 font-medium", className)} scope="col">{label}</th>;
 	}
 	// Visible whenever it works, so the header reads as sortable before any
 	// click: faint on an idle column, full strength showing the direction on
 	// the active one.
 	const Arrow = active && ascending ? ChevronUp : ChevronDown;
 	return (
-		<th aria-sort={active ? (ascending ? "ascending" : "descending") : undefined} className={cn("bg-popover pb-2 pt-3 font-medium", className)} scope="col">
+		<th aria-sort={active ? (ascending ? "ascending" : "descending") : undefined} className={cn("pb-2 pt-3 font-medium", className)} scope="col">
 			<Pressable
 				className={cn(
 					"inline-flex items-center gap-1 rounded-sm transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
@@ -287,18 +297,21 @@ function SortHeader({ active, ascending, className, label, onSort, sortable }: {
 				type="button"
 			>
 				{label}
-				<Arrow aria-hidden="true" className={cn("size-icon-2xs", active ? "opacity-100" : "opacity-50")} />
+				<Arrow aria-hidden="true" className={cn("size-icon-xs", active ? "opacity-100" : "opacity-50")} />
 			</Pressable>
 		</th>
 	);
 }
 
 /** Every live session and AO's own processes, largest first. */
-export function SessionsTable({ onRows, projectId, underToolbar }: { onRows?: (rows: ReportRow[]) => void; projectId?: string; underToolbar?: boolean }) {
+export function SessionsTable({ onRows, pinned, projectId, underToolbar }: { onRows?: (rows: ReportRow[]) => void; pinned?: boolean; projectId?: string; underToolbar?: boolean }) {
 	const { t } = useTranslation();
-	const workspaces = useWorkspaceQuery().data ?? EMPTY_WORKSPACES;
+	const workspaceData = useWorkspaceQuery().data;
+	const workspaces = workspaceData ?? EMPTY_WORKSPACES;
 	const readings = useSessionMemory(projectId).data;
-	const app = useAppMemory().data?.app;
+	const appMemory = useAppMemory().data;
+	const app = appMemory?.app;
+	const isLoaded = workspaceData !== undefined && readings !== undefined && appMemory !== undefined;
 	// Cost belongs in a shared report even though the window never shows it.
 	const usage = useSessionUsageSummaries(projectId).data;
 	const { state, facts } = usePressureFacts(projectId);
@@ -351,7 +364,11 @@ export function SessionsTable({ onRows, projectId, underToolbar }: { onRows?: (r
 	if (live.length === 0 && reviewers.length === 0 && !app?.own) {
 		return (
 			<SettingsSection title={t("shell.memoryGroupSessions")} grouped>
-				<p className="settings-row-bar text-sm text-settings-muted">{t("shell.memoryEmpty")}</p>
+				{isLoaded ? (
+					<p className="settings-row-bar text-sm text-settings-muted">{t("shell.memoryEmpty")}</p>
+				) : (
+					<LoadingRow testId="session-memory-sessions-loading" />
+				)}
 			</SettingsSection>
 		);
 	}
@@ -371,19 +388,21 @@ export function SessionsTable({ onRows, projectId, underToolbar }: { onRows?: (r
 			</colgroup>
 			{/* The columns stay readable however far the list scrolls. */}
 			{/* Below the pinned summary (h-8) and, on the settings page, the window's
-			    transparent toolbar strip. */}
-			<thead className={cn("sticky z-10 bg-popover", underToolbar ? "top-[calc(var(--spacing-toolbar)+--spacing(8))]" : "top-8")}>
+			    transparent toolbar strip. At rest the header is part of the card, only
+			    its divider showing; once pinned it is filled so rows scroll under it,
+			    not through it. */}
+			<thead className={cn("sticky z-10", pinned && "bg-popover", underToolbar ? "top-[calc(var(--spacing-toolbar)+--spacing(8))]" : "top-8")}>
 				<tr className="border-b border-(--color-border-settings-dialog-header) text-xs text-settings-muted">
-					<th className={cn("bg-popover pb-2 pt-3 font-medium", cell.name)} scope="col">{t("shell.memoryColumnName")}</th>
-					<th className={cn("bg-popover pb-2 pt-3 font-medium", cell.type)} scope="col">{t("shell.memoryColumnType")}</th>
-					<th className={cn("bg-popover pb-2 pt-3 font-medium", cell.pid)} scope="col">{t("shell.memoryColumnPid")}</th>
+					<th className={cn("pb-2 pt-3 font-medium", cell.name)} scope="col">{t("shell.memoryColumnName")}</th>
+					<th className={cn("pb-2 pt-3 font-medium", cell.type)} scope="col">{t("shell.memoryColumnType")}</th>
+					<th className={cn("pb-2 pt-3 font-medium", cell.pid)} scope="col">{t("shell.memoryColumnPid")}</th>
 					<SortHeader active={sort.by === "cpu"} ascending={sort.ascending} className={cell.cpu} label={t("shell.memoryColumnCpu")} onSort={() => sortBy("cpu")} sortable={live.length > 1} />
 					{/* Memory next to Share: the bar is the memory figure drawn. */}
 					<SortHeader active={sort.by === "memory"} ascending={sort.ascending} className={cell.memory} label={t("shell.memoryColumnRss")} onSort={() => sortBy("memory")} sortable={live.length > 1} />
-					<th className={cn("bg-popover pb-2 pt-3 font-medium", cell.share)} scope="col">{t("shell.memoryColumnShare")}</th>
+					<th className={cn("pb-2 pt-3 font-medium", cell.share)} scope="col">{t("shell.memoryColumnShare")}</th>
 				</tr>
 			</thead>
-			<tbody className="[&_tr+tr.memory-group]:border-t [&_tr:not(.memory-group)+tr.memory-row]:border-t [&_tr.memory-group]:border-(--color-border-settings-dialog-header) [&_tr.memory-row]:border-(--color-border-settings-dialog-header)">
+			<tbody className="[&_tr+tr[data-memory-group]]:border-t [&_tr:not([data-memory-group])+tr[data-memory-row]]:border-t [&_tr[data-memory-group]]:border-(--color-border-settings-dialog-header) [&_tr[data-memory-row]]:border-(--color-border-settings-dialog-header)">
 				{/* No "Sessions" label: the section heading above the card already says it. */}
 				{live.map((row) => (
 					<SessionRow
@@ -463,6 +482,7 @@ export function CpuSection() {
  * appears once the graphs have scrolled away.
  */
 export function DiagnosticsBody({ projectId, scroller, underToolbar }: { projectId?: string; scroller?: RefObject<HTMLElement | null>; underToolbar?: boolean }) {
+	"use no memo";
 	const { t } = useTranslation();
 	const appMemory = useAppMemory().data;
 	const workspaces = useWorkspaceQuery().data ?? EMPTY_WORKSPACES;
@@ -505,7 +525,7 @@ export function DiagnosticsBody({ projectId, scroller, underToolbar }: { project
 					) : null}
 				</div>
 			</div>
-			<SessionsTable onRows={setRows} projectId={projectId} underToolbar={underToolbar} />
+			<SessionsTable onRows={setRows} pinned={scrolledPast} projectId={projectId} underToolbar={underToolbar} />
 			</div>
 		</>
 	);
@@ -549,12 +569,21 @@ export function SessionMemoryPanel({
 	open: boolean;
 	projectId?: string;
 }) {
+	"use no memo";
 	const { t } = useTranslation();
+	useDocumentFlag("data-diagnostics-overlay-open", open);
 	useFastMemorySampling();
 	const scroller = useRef<HTMLDivElement>(null);
+	// A fixed height, not one that follows the rows: the window is centred, so
+	// every sample that added or dropped a row (a process, a reviewer, a
+	// session) moved the whole window by half the difference.
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className={cn(settingsDialogContentClass, "w-[min(52rem,calc(100vw-var(--space-8)))]")} showCloseButton={false}>
+			<DialogContent
+				className={cn(settingsDialogContentClass, "h-[min(var(--size-settings-dialog-max-h),calc(100svh-var(--space-8)))] w-[min(52rem,calc(100vw-var(--space-8)))]")}
+				overlay={<DialogOverlay className="diagnostics-dialog-overlay" />}
+				showCloseButton={false}
+			>
 				<div className={cn(settingsDialogHeaderClass, "flex h-auto flex-row items-center justify-between border-b-0 pb-3")}>
 					<div className="min-w-0 flex-1">
 						<DialogTitle className="text-lg font-semibold leading-6 text-settings-label">{t("shell.memoryPanelTitle")}</DialogTitle>
@@ -580,8 +609,8 @@ export function SessionMemoryPanel({
  * needs less space above. */
 function GroupRow({ label }: { label: string }) {
 	return (
-		<tr className="memory-group">
-			<td className={cn("pb-1 pt-4 text-xs font-medium leading-4 text-settings-muted in-[tr:first-child]:pt-3", cell.name)} colSpan={columnCount}>{label}</td>
+		<tr data-memory-group="">
+			<td className={cn("pb-1 pt-4 text-xs font-medium leading-4 text-settings-muted [tr:first-child>&]:pt-3", cell.name)} colSpan={columnCount}>{label}</td>
 		</tr>
 	);
 }
@@ -597,7 +626,7 @@ function RowTitle({ canExpand, children, isExpanded, title }: { canExpand: boole
 				<span className="flex h-5 shrink-0 items-center">
 					<ChevronRight
 						aria-hidden="true"
-						className={cn("size-icon-2xs text-passive transition-transform", canExpand ? "opacity-100" : "opacity-0", isExpanded && "rotate-90")}
+						className={cn("size-icon-xs text-passive transition-transform", canExpand ? "opacity-100" : "opacity-0", isExpanded && "rotate-90")}
 					/>
 				</span>
 				<div className="min-w-0">
@@ -635,12 +664,14 @@ function ShareCell({ bytes, maxBytes, tone }: { bytes: number; maxBytes: number;
 		<td className={cn(tone ? topLine : "py-1 align-middle", cell.share)}>
 			<div className={cn("flex items-center", tone ? "h-5" : "h-4")}>
 				<div className="h-1 w-full overflow-hidden rounded-full bg-foreground/[0.06]" data-testid={tone ? "session-memory-share" : undefined}>
+					{/* Full width, slid in from the left by the share: the track clips it, so
+					    it looks like a width bar but animates only a transform. */}
 					<div
 						className={cn(
-							"h-full rounded-full transition-[width] duration-500",
+							"h-full w-full rounded-full transition-transform duration-slow ease-out",
 							!tone ? "bg-passive" : tone === "critical" ? "bg-destructive" : tone === "warning" ? "bg-warning" : "bg-accent-strong",
 						)}
-						style={{ width: `${Math.min(100, (bytes / maxBytes) * 100)}%` }}
+						style={{ transform: `translateX(${Math.min(100, (bytes / maxBytes) * 100) - 100}%)` }}
 					/>
 				</div>
 			</div>
@@ -682,8 +713,10 @@ function SessionRow({
 		<>
 			<tr
 				aria-expanded={canExpand ? isExpanded : undefined}
-				className={cn("group/row memory-row", canExpand && "cursor-pointer hover:bg-interactive-hover")}
+				className={cn("group/row", canExpand && "hover:bg-interactive-hover")}
 				data-chip-tone={chip}
+				data-memory-row=""
+				data-pointer-control={canExpand ? "" : undefined}
 				data-testid="session-memory-row"
 				onClick={canExpand ? onToggle : undefined}
 				onKeyDown={canExpand ? toggleOnKeyDown(onToggle) : undefined}
@@ -761,7 +794,7 @@ export function sessionReport(
 	const working = session.activity?.state === "active";
 	const identity = [session.workspaceName, session.kind ?? "worker", session.provider, session.mode].filter(Boolean).join(" · ");
 	const lines = [session.title, identity];
-	// The daemon's lane ("Needs review") and what the agent is doing right now
+	// The daemon's lane ("Awaiting review") and what the agent is doing right now
 	// ("Bash · 38s") are different facts, but on an idle session they collapse
 	// to the same word; print it once.
 	const lane = session.displayStatus ?? session.status;
@@ -832,14 +865,14 @@ export function diagnosticsReport(
 	const { app, system } = machine;
 	const lines = [t("shell.memorySectionMachine")];
 	if (app && system) {
-		lines.push(`Memory   AO ${formatMemory(app.rssBytes)} · ${formatMemory(system.availableBytes)} free of ${formatMemory(system.totalBytes)}`);
+		lines.push(`Memory   Orchestrator ${formatMemory(app.rssBytes)} · ${formatMemory(system.availableBytes)} free of ${formatMemory(system.totalBytes)}`);
 	} else if (app) {
-		lines.push(`Memory   AO ${formatMemory(app.rssBytes)}`);
+		lines.push(`Memory   Orchestrator ${formatMemory(app.rssBytes)}`);
 	}
 	if (system) {
 		// A negative load average is Windows' "not applicable" sentinel, never a real reading.
 		const load = system.load1 >= 0 ? ` · load ${system.load1.toFixed(2)}` : "";
-		lines.push(`CPU      ${formatCPU(system.cpuPercent)} of ${system.cpuCount} cores · AO ${formatCPU(Math.min(100, (app?.cpuPercent ?? 0) / Math.max(1, system.cpuCount)))}${load}`);
+		lines.push(`CPU      ${formatCPU(system.cpuPercent)} of ${system.cpuCount} cores · Orchestrator ${formatCPU(Math.min(100, (app?.cpuPercent ?? 0) / Math.max(1, system.cpuCount)))}${load}`);
 		if (system.swapBytesPerSec > 0) lines.push(`Swapping ${formatMemory(system.swapBytesPerSec)}/s`);
 	}
 	lines.push(`Sessions ${rows.length}`);
@@ -913,7 +946,9 @@ function FixedRow({ isExpanded, label, maxBytes, onToggle, own = false, reading,
 		<>
 			<tr
 				aria-expanded={canExpand ? isExpanded : undefined}
-				className={cn("memory-row", canExpand && "cursor-pointer hover:bg-interactive-hover")}
+				className={cn(canExpand && "hover:bg-interactive-hover")}
+				data-memory-row=""
+				data-pointer-control={canExpand ? "" : undefined}
 				data-testid={testId}
 				onClick={canExpand ? onToggle : undefined}
 				onKeyDown={canExpand ? toggleOnKeyDown(onToggle) : undefined}
@@ -990,7 +1025,8 @@ function ProcessRows({ maxBytes, processes, own = false }: { maxBytes: number; p
 			{other ? (
 				<tr
 					aria-expanded={showAll}
-					className="cursor-pointer text-xs hover:bg-interactive-hover"
+					className="text-xs hover:bg-interactive-hover"
+					data-pointer-control=""
 					data-testid="session-memory-process-other"
 					onClick={toggle}
 					onKeyDown={toggleOnKeyDown(toggle)}
@@ -999,7 +1035,7 @@ function ProcessRows({ maxBytes, processes, own = false }: { maxBytes: number; p
 					<td className={cn("py-1 text-passive", cell.process)}>
 						<span className="flex min-w-0 items-center gap-1" title={showAll ? undefined : other.commands.join("\n")}>
 							<span className="truncate">{showAll ? t("shell.memoryProcessFewer") : t("shell.memoryProcessOther", { count: other.count })}</span>
-							<ChevronRight aria-hidden="true" className={cn("size-icon-2xs shrink-0 transition-transform", showAll ? "-rotate-90" : "rotate-90")} />
+							<ChevronRight aria-hidden="true" className={cn("size-icon-xs shrink-0 transition-transform", showAll ? "-rotate-90" : "rotate-90")} />
 						</span>
 					</td>
 					<td />
@@ -1124,12 +1160,12 @@ function CopyControl({
 		>
 			{children}
 			{copied ? (
-				<Check aria-hidden="true" className="absolute left-full ml-1 size-icon-2xs text-success" />
+				<Check aria-hidden="true" className="absolute left-full ml-1 size-icon-xs text-success" />
 			) : (
 				// A hint that fades in on hover or focus.
 				<Copy
 					aria-hidden="true"
-					className="absolute left-full ml-1 size-icon-2xs opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+					className="absolute left-full ml-1 size-icon-xs opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
 				/>
 			)}
 		</Pressable>
@@ -1216,7 +1252,7 @@ function CpuGraph({ fill, stroke, testId, title, value, values }: { fill: string
 					<path className={cn("fill-none", stroke)} d={linePath(values, ceiling)} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
 				</svg>
 				{/* The top line's value, so a graph that fills its card at 10% never reads as a pegged CPU. */}
-				<span className="absolute left-0 top-0 -translate-y-1/2 bg-(--color-bg-secondary) pr-1.5 text-2xs leading-none tabular-nums text-passive" data-testid="session-cpu-ceiling">
+				<span className="absolute left-0 top-0 -translate-y-1/2 bg-(--color-bg-secondary) pr-1.5 text-caption leading-none tabular-nums text-passive" data-testid="session-cpu-ceiling">
 					{formatCPU(ceiling)}
 				</span>
 			</div>
