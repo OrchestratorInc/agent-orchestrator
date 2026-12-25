@@ -1,5 +1,5 @@
 import { Check, ExternalLink, Loader2, Minus } from "@/components/app-icons";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useCloudBilling, cloudBillingQueryKey, usePublicPlans } from "../../hooks/useCloudBilling";
@@ -15,6 +15,7 @@ import { useCloudSession } from "../../lib/cloud-session";
 import { reportUpgradeViewed, takeUpgradeSource } from "../../lib/cloud-telemetry";
 import { noteUpgradeSignIn } from "../../lib/cloud-upgrade";
 import { runningSlots } from "../../lib/plan-usage";
+import { usageWindowApplies } from "../../../../../packages/shared/cloud/plan-limits";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
@@ -31,11 +32,17 @@ const POLL_WINDOW_MS = 3 * 60_000;
 const RECOMMENDED_PLAN = "starter";
 /** The paid plans planFeatures describes, cheapest first. */
 const PAID_PLANS = [RECOMMENDED_PLAN, "pro"];
+/** The plan each paid plan builds on. */
+const INTRO_KEYS: Record<string, "settings.billing.everythingInFree" | "settings.billing.everythingInStarter" | "settings.billing.everythingInPro" | undefined> = {
+	starter: "settings.billing.everythingInFree",
+	pro: "settings.billing.everythingInStarter",
+	scale: "settings.billing.everythingInPro",
+};
 /** Enterprise is sold by the founders, not through Checkout. */
 const ENTERPRISE_BOOKING_URL = "https://cal.com/agentwrapper/ao-design-partner?overlayCalendar=true";
 
 /**
- * Upgrade: the AO Cloud plans (Free, Starter, Pro, Enterprise), the org's usage against its
+ * Upgrade: the AO Cloud plans (Free, Starter, Pro, Scale, Enterprise), the org's usage against its
  * plan, and the actions an admin takes on it. Payment happens on Stripe's pages
  * in the system browser, which return to the app afterwards.
  */
@@ -84,7 +91,7 @@ function SignedOutPlans({ titleHidden }: { titleHidden?: boolean }) {
 				</div>
 			) : null}
 			{yearlyOffered ? <IntervalTabs interval={shownInterval} onChange={setChosenInterval} offers={offers} t={t} /> : null}
-			<div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+			<PlanGrid count={offers.length + 2}>
 				<PlanCard plan="free" name={t("settings.billing.planFree")} amount="$0"
 					interval={t(shownInterval === "year" ? "settings.billing.intervalYear" : "settings.billing.intervalMonth")}
 					{...freePlanFeatures(freeMinutes, t)} current={false} action={null} t={t} />
@@ -110,7 +117,7 @@ function SignedOutPlans({ titleHidden }: { titleHidden?: boolean }) {
 					);
 				})}
 				<EnterprisePlanCard t={t} />
-			</div>
+			</PlanGrid>
 		</SettingsSection>
 	);
 }
@@ -287,7 +294,7 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 					</div>
 				) : null}
 				{yearlyOffered ? <IntervalTabs interval={interval} onChange={(next) => setChosen({ orgId, interval: next })} offers={offers} t={t} /> : null}
-				<div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+				<PlanGrid count={offers.length + 2}>
 					<PlanCard
 						plan="free"
 						name={t("settings.billing.planFree")}
@@ -356,11 +363,26 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 						);
 					})}
 					<EnterprisePlanCard t={t} />
-				</div>
+				</PlanGrid>
 				{manage ? null : <p className="px-1 text-xs text-muted-foreground">{t("settings.billing.adminOnly")}</p>}
 				{actionError ? <p role="alert" className="px-1 text-xs text-destructive">{actionError}</p> : null}
 			</SettingsSection>
 		</>
+	);
+}
+
+/**
+ * The plan cards. Five fit their panel at every width: one column, pairs with
+ * the last card across, three over two, then all in one row.
+ */
+function PlanGrid({ count, children }: { count: number; children: ReactNode }) {
+	if (count !== 5) return <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">{children}</div>;
+	return (
+		<div className="@container">
+			<div className="grid grid-cols-1 gap-2 @lg:grid-cols-2 @lg:@max-3xl:*:last:col-span-2 @3xl:grid-cols-6 @3xl:@max-5xl:*:col-span-2 @3xl:@max-5xl:*:nth-last-[-n+2]:col-span-3 @5xl:grid-cols-5">
+				{children}
+			</div>
+		</div>
 	);
 }
 
@@ -649,10 +671,12 @@ function planName(plan: string): string {
 
 /**
  * What a paid plan includes, signed in or out: what cloud adds over local
- * (Starter lists it, Pro builds on Starter), then the limits and monthly usage
- * credits from its Stripe product. The control plane enforces those limits only
- * on cloud sessions, so they are listed apart. Session-hour windows and resets
- * are left to the Usage section.
+ * (Starter lists it, Pro builds on Starter and Scale on Pro), then the limits and
+ * monthly usage credits from its Stripe product. The control plane enforces
+ * those limits only on cloud sessions, so they are listed apart. A plan that
+ * reserves no orchestrator slots (0) has no project limit. Session-hour windows
+ * and resets are left to the Usage section, except on a plan with only a weekly
+ * limit, which says so.
  */
 function planFeatures(offer: Pick<CloudCpPlanOffer, "name" | "limits" | "includedCredits">, t: TFunction): { intro?: string; features: string[]; cloudLimits: string[] } {
 	const { limits } = offer;
@@ -666,17 +690,24 @@ function planFeatures(offer: Pick<CloudCpPlanOffer, "name" | "limits" | "include
 		: pro
 			? [t("settings.billing.proCoder")]
 			: [];
+	const intro = INTRO_KEYS[offer.name];
 	const cloudLimits = [
 		...(limits ? [
-			t("settings.billing.featureProjects", { count: limits.orchestratorSlots }),
+			limits.orchestratorSlots === 0
+				? t("settings.billing.enterpriseProjects")
+				: t("settings.billing.featureProjects", { count: limits.orchestratorSlots }),
 			// Agents run in the plan's running slots; each cloud project's orchestrator is on top.
 			t("settings.billing.featureAgents", { count: runningSlots(limits) }),
+			...(usageWindowApplies(limits.windowSessionHours, limits.weeklySessionHours) ? [] : [
+				t("settings.billing.noWindowLimit", { hours: limits.windowHours }),
+				t("settings.billing.featureWeeklyHours", { count: limits.weeklySessionHours }),
+			]),
 		] : []),
 		// A yearly plan grants them every month too.
 		...(offer.includedCredits && offer.includedCredits > 0 ? [t("settings.billing.featureCredits", { count: offer.includedCredits })] : []),
 	];
 	return {
-		intro: starter ? t("settings.billing.everythingInFree") : pro ? t("settings.billing.everythingInStarter") : undefined,
+		intro: intro ? t(intro) : undefined,
 		features: included,
 		cloudLimits,
 	};
