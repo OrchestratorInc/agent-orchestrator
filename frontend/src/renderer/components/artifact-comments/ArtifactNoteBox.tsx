@@ -25,8 +25,12 @@ function isAddToChatShortcut(event: Pick<KeyboardEvent, "key" | "code" | "ctrlKe
 type NoteLayer = { element: () => HTMLElement | null; close: () => void };
 // The boxes open now, each with its element and how it closes.
 const openBoxes = new Set<NoteLayer>();
+const boxesWithText = new Set<object>();
 // The thread lists open now.
 const openLists = new Set<NoteLayer>();
+
+/** Whether an open box holds text not added yet, which goes away with its file. */
+export const hasUnaddedArtifactNote = (): boolean => boxesWithText.size > 0;
 
 /** Registers an open thread list with closeOneNoteLayer, until the returned call. */
 export function registerOpenThreadList(list: NoteLayer): () => void {
@@ -130,6 +134,11 @@ export function ArtifactNoteBox({
 		return () => window.cancelAnimationFrame(frame);
 	}, []);
 	const empty = !text.trim();
+	useEffect(() => {
+		if (empty) return;
+		boxesWithText.add(textareaRef);
+		return () => void boxesWithText.delete(textareaRef);
+	}, [empty]);
 	const blocked = requireText && empty;
 	const add = (then: "note" | "chat" | "send" = "note") => {
 		if (blocked || (then === "send" && sendDisabled)) return;

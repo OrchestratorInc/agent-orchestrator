@@ -6936,6 +6936,26 @@ describe("SessionView", () => {
 		});
 	});
 
+	it("keeps a half-typed artifact comment when the agent registers another artifact", async () => {
+		await withRealArtifactsView(async ({ choose, register }) => {
+			const comment = () => screen.queryByRole("textbox", { name: /draft\.md · whole file/ });
+			register("draft.md");
+			await screen.findByText("saved text of draft");
+			await choose("draft.md", "Add feedback");
+			await waitFor(() => expect(comment()).toBeInTheDocument());
+			fireEvent.change(comment()!, { target: { value: "half a thought" } });
+
+			register("new.md");
+			await act(async () => undefined);
+			expect(comment()).toHaveValue("half a thought");
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.artifactsUnseen).toBe(true);
+
+			fireEvent.change(comment()!, { target: { value: "" } });
+			register("latest.md");
+			expect(await screen.findByText("saved text of latest")).toBeInTheDocument();
+		});
+	});
+
 	it("does not reveal artifacts already registered on entry, or unregistered files", () => {
 		const worker = workerSession("sess-1");
 		worker.artifactFiles = [{ id: "a1", kind: "markdown", name: "old.md", path: "old.md", size: 10, updatedAt: "2026-06-10T00:00:00Z", registered: true }];

@@ -118,6 +118,7 @@ import { SessionFileWorkspace } from "./SessionFileWorkspace";
 import { SessionFilesPopOut } from "./SessionFilesPopOut";
 import { sessionPreviewUnavailable, warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { nextArtifactRequestKey } from "../lib/artifact-requests";
+import { hasUnaddedArtifactNote } from "./artifact-comments/ArtifactNoteBox";
 import { SessionBrowserPopOut } from "./SessionBrowserPopOut";
 import { inspectorPanelDef, InspectorPanelVisibleContext, SessionInspector } from "./SessionInspector";
 import { sessionTabId, sessionTabView } from "../lib/session-panel";
@@ -3461,7 +3462,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// longer hand artifacts to the Browser panel. Artifacts already registered
 	// when the session is entered are the baseline and never reveal anything.
 	// While the user is watching a live page in Browser, reviewing Files,
-	// docked or popped out, or editing an artifact, a registration only badges Artifacts instead of
+	// docked or popped out, or editing or commenting on an artifact, a registration only badges Artifacts instead of
 	// taking the view, so an agent registering screenshots as it iterates on a
 	// UI does not steal the running app.
 	// A remote host's session can first show what the sidebar kept from an
@@ -3495,7 +3496,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		for (const file of registered) baseline.keys.add(keyOf(file));
 		if (added.length === 0 || terminated) return;
 		const inspector = useUiStore.getState().inspectorSessions[uiSessionId];
-		const busy = editingArtifactRef.current || fullscreenArtifactOpen || filesPoppedOut || (browserPoppedOut && hasBrowserContent)
+		const busy = editingArtifactRef.current || hasUnaddedArtifactNote() || fullscreenArtifactOpen || filesPoppedOut || (browserPoppedOut && hasBrowserContent)
 			|| Boolean(inspector?.isOpen && (inspector.view === "files" || (isBrowserInspectorView(inspector.view) && hasBrowserContent)));
 		const newest = added.reduce((latest, file) => ((Date.parse(file.updatedAt) || 0) > (Date.parse(latest.updatedAt) || 0) ? file : latest));
 		if (busy) {
