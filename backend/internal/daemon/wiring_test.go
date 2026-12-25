@@ -1066,7 +1066,7 @@ func TestSessionLifecycleMessengerCarriesClientMessageID(t *testing.T) {
 
 func (f *fakeSessionLifecycle) HoldsArchive(context.Context, domain.SessionID) bool { return false }
 
-func (f *fakeSessionLifecycle) KillMerged(ctx context.Context, id domain.SessionID, _ string) (bool, error) {
+func (f *fakeSessionLifecycle) KillMerged(ctx context.Context, id domain.SessionID, _ domain.SessionControllerOwner) (bool, error) {
 	return f.Kill(ctx, id)
 }
 

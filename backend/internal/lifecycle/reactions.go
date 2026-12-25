@@ -136,9 +136,9 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		if err != nil || !ok {
 			return err
 		}
-		retry, err := m.archiveMerged(ctx, id, rec.Metadata.RuntimeLaunchID)
+		retry, err := m.archiveMerged(ctx, id, rec.ControllerOwner())
 		if retry {
-			m.scheduleDeferredMerge(ctx, id, rec.Metadata.RuntimeLaunchID)
+			m.scheduleDeferredMerge(ctx, id, rec.ControllerOwner())
 		}
 		return err
 	}
@@ -480,11 +480,11 @@ func (m *Manager) ArchiveMergedWorkers(ctx context.Context, sessions []domain.Se
 			continue
 		}
 		m.deferredWG.Add(1)
-		m.terminateDeferredMerge(ctx, rec.ID, rec.Metadata.RuntimeLaunchID)
+		m.terminateDeferredMerge(ctx, rec.ID, rec.ControllerOwner())
 	}
 }
 
-func (m *Manager) terminateCompletedSession(ctx context.Context, id domain.SessionID, launchID string) error {
+func (m *Manager) terminateCompletedSession(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) error {
 	if m.sessionMutationInProgress(id) {
 		return nil
 	}
@@ -495,7 +495,7 @@ func (m *Manager) terminateCompletedSession(ctx context.Context, id domain.Sessi
 		return errors.Errorf("terminate completed session %s: session terminator is not configured", id)
 	}
 	before, live := m.liveBeforeEnd(ctx, id)
-	_, err := terminator.KillMerged(ctx, id, launchID)
+	_, err := terminator.KillMerged(ctx, id, owner)
 	// Cleanup can fail after the terminal write; the row decides whether the
 	// session ended (the report is claimed once per termination).
 	m.reportEndIfTerminated(ctx, before, live, err, deliverytelemetry.EndPRMerged)

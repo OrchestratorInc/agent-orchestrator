@@ -4731,15 +4731,31 @@ func TestSpawn_WorkspaceProjectRollsBackWhenWorktreeRowsFail(t *testing.T) {
 	}
 }
 
-func TestKillMergedPreservesReplacementLaunch(t *testing.T) {
-	m, st, rt, ws := newManager()
-	rec := mkLive("mer-1")
-	rec.Metadata.RuntimeLaunchID = "replacement"
-	st.sessions[rec.ID] = rec
+func TestKillMergedPreservesReplacementAndStartingWorkers(t *testing.T) {
+	for _, scenario := range []string{"replacement terminal", "replacement chat", "chat still starting"} {
+		t.Run(scenario, func(t *testing.T) {
+			m, st, rt, ws := newManager()
+			rec := mkLive("mer-1")
+			if scenario != "replacement terminal" {
+				rec.Mode = domain.SessionModeChat
+				rec.Metadata.ControllerGeneration = "original"
+			}
+			owner := rec.ControllerOwner()
+			switch scenario {
+			case "replacement terminal":
+				rec.Metadata.RuntimeLaunchID = "replacement"
+			case "replacement chat":
+				rec.Metadata.ControllerGeneration = "replacement"
+			case "chat still starting":
+				m.asyncChatSpawns[rec.ID] = &asyncChatSpawnRun{}
+			}
+			st.sessions[rec.ID] = rec
 
-	freed, err := m.KillMerged(ctx, rec.ID, "original")
-	if err != nil || freed || rt.destroyed != 0 || ws.destroyed != 0 || st.sessions[rec.ID].IsTerminated {
-		t.Fatalf("stale merge teardown: freed=%v runtime=%d workspace=%d err=%v", freed, rt.destroyed, ws.destroyed, err)
+			freed, err := m.KillMerged(ctx, rec.ID, owner)
+			if err != nil || freed || rt.destroyed != 0 || ws.destroyed != 0 || st.sessions[rec.ID].IsTerminated {
+				t.Fatalf("stale merge teardown: freed=%v runtime=%d workspace=%d err=%v", freed, rt.destroyed, ws.destroyed, err)
+			}
+		})
 	}
 }
 

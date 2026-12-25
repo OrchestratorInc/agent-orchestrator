@@ -315,7 +315,7 @@ func (f *fakeCompletionTerminator) HoldsArchive(context.Context, domain.SessionI
 	return f.holds
 }
 
-func (f *fakeCompletionTerminator) KillMerged(_ context.Context, _ domain.SessionID, _ string) (bool, error) {
+func (f *fakeCompletionTerminator) KillMerged(_ context.Context, _ domain.SessionID, _ domain.SessionControllerOwner) (bool, error) {
 	f.calls++
 	return true, f.err
 }
@@ -4379,7 +4379,7 @@ func TestDeferredMergeTeardown_SettingOffIsNotAdmitted(t *testing.T) {
 	st.sessions["mer-1"] = rec
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
 
-	admitted, retry, err := m.admitDeferredMergeTeardown(ctx, "mer-1", rec.Metadata.RuntimeLaunchID)
+	admitted, retry, err := m.admitDeferredMergeTeardown(ctx, "mer-1", rec.ControllerOwner())
 	if err != nil || admitted || retry || m.teardownAdmitted["mer-1"] {
 		t.Fatalf("admitted=%v retry=%v teardownAdmitted=%v, want none with the setting off", admitted, retry, m.teardownAdmitted["mer-1"])
 	}
@@ -4396,7 +4396,7 @@ func (*admissionRecordingTerminator) HoldsArchive(context.Context, domain.Sessio
 	return false
 }
 
-func (a *admissionRecordingTerminator) KillMerged(_ context.Context, id domain.SessionID, _ string) (bool, error) {
+func (a *admissionRecordingTerminator) KillMerged(_ context.Context, id domain.SessionID, _ domain.SessionControllerOwner) (bool, error) {
 	a.m.mu.Lock()
 	a.admitted = append(a.admitted, a.m.teardownAdmitted[id])
 	a.m.mu.Unlock()

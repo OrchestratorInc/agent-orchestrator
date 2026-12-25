@@ -140,7 +140,7 @@ type projectConfigLoader interface {
 }
 
 type sessionTerminator interface {
-	KillMerged(ctx context.Context, id domain.SessionID, launchID string) (bool, error)
+	KillMerged(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) (bool, error)
 	HoldsArchive(ctx context.Context, id domain.SessionID) bool
 }
 
@@ -538,6 +538,7 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 		terminationRevision   int64
 		shouldTerminate       bool
 		exitedWithMergePolicy bool
+		mergeOwner            domain.SessionControllerOwner
 	)
 	if err := m.mutate(ctx, id, func(cur domain.SessionRecord, now time.Time) (domain.SessionRecord, bool) {
 		if cur.IsTerminated || !matchesLaunch(cur) {
@@ -551,7 +552,7 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 			next := cur
 			next.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: timeOr(f.ObservedAt, now)}
 			delete(m.flights, id)
-			terminationLaunch = currentLaunch
+			mergeOwner = cur.ControllerOwner()
 			exitedWithMergePolicy = canAutoArchiveOnPRMerge(cur) && m.completionTerminator != nil
 			return next, true
 		}
@@ -576,7 +577,7 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 	}
 	if exitedWithMergePolicy {
 		if done, err := m.sessionComplete(ctx, id); err != nil || done {
-			m.scheduleDeferredMerge(ctx, id, terminationLaunch)
+			m.scheduleDeferredMerge(ctx, id, mergeOwner)
 		}
 	}
 	if !shouldTerminate {
@@ -1330,7 +1331,7 @@ retryProjection:
 	m.resolveNotifications(ctx, resolutions...)
 	if quiescedWithMergePolicy {
 		if done, err := m.sessionComplete(ctx, id); err != nil || done {
-			m.scheduleDeferredMerge(ctx, id, next.Metadata.RuntimeLaunchID)
+			m.scheduleDeferredMerge(ctx, id, next.ControllerOwner())
 		}
 	}
 	return nil
@@ -1351,15 +1352,15 @@ func (m *Manager) recordReply(ctx context.Context, id domain.SessionID, at time.
 	}
 }
 
-func (m *Manager) scheduleDeferredMerge(ctx context.Context, id domain.SessionID, launchID string) {
+func (m *Manager) scheduleDeferredMerge(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) {
 	m.deferredWG.Add(1)
-	go m.terminateDeferredMerge(context.WithoutCancel(ctx), id, launchID)
+	go m.terminateDeferredMerge(context.WithoutCancel(ctx), id, owner)
 }
 
-func (m *Manager) admitDeferredMergeTeardown(ctx context.Context, id domain.SessionID, launchID string) (admitted, retry bool, err error) {
+func (m *Manager) admitDeferredMergeTeardown(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) (admitted, retry bool, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if ready, retry, err := m.mergeTeardownReady(ctx, id, launchID); !ready {
+	if ready, retry, err := m.mergeTeardownReady(ctx, id, owner); !ready {
 		return false, retry, err
 	}
 	if m.teardownAdmitted == nil {
@@ -1388,7 +1389,7 @@ func (m *Manager) HoldMergeArchive(id domain.SessionID) func() {
 }
 
 // mergeTeardownReady decides from stored facts alone; the caller holds m.mu.
-func (m *Manager) mergeTeardownReady(ctx context.Context, id domain.SessionID, launchID string) (ready, retry bool, err error) {
+func (m *Manager) mergeTeardownReady(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) (ready, retry bool, err error) {
 	if m.teardownAdmitted[id] || m.desktopMerges[id] > 0 {
 		return false, false, nil
 	}
@@ -1396,7 +1397,7 @@ func (m *Manager) mergeTeardownReady(ctx context.Context, id domain.SessionID, l
 	if err != nil {
 		return false, true, err
 	}
-	if !ok || rec.Metadata.RuntimeLaunchID != launchID || rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) {
+	if !ok || rec.ControllerOwner() != owner || rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) {
 		return false, false, nil
 	}
 	// Some agents report a finished turn as waiting_input; an unanswered prompt tells the two apart.
@@ -1453,10 +1454,10 @@ func (m *Manager) inUseSinceMerge(ctx context.Context, rec domain.SessionRecord)
 	return true, nil
 }
 
-func (m *Manager) archiveMerged(ctx context.Context, id domain.SessionID, launchID string) (retry bool, err error) {
+func (m *Manager) archiveMerged(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) (retry bool, err error) {
 	m.mu.Lock()
 	terminator := m.completionTerminator
-	ready, retry, err := m.mergeTeardownReady(ctx, id, launchID)
+	ready, retry, err := m.mergeTeardownReady(ctx, id, owner)
 	m.mu.Unlock()
 	if !ready {
 		return retry, err
@@ -1464,7 +1465,7 @@ func (m *Manager) archiveMerged(ctx context.Context, id domain.SessionID, launch
 	if terminator != nil && terminator.HoldsArchive(ctx, id) {
 		return true, nil
 	}
-	if admitted, retry, err := m.admitDeferredMergeTeardown(ctx, id, launchID); !admitted {
+	if admitted, retry, err := m.admitDeferredMergeTeardown(ctx, id, owner); !admitted {
 		return retry, err
 	}
 	defer func() {
@@ -1472,14 +1473,14 @@ func (m *Manager) archiveMerged(ctx context.Context, id domain.SessionID, launch
 		delete(m.teardownAdmitted, id)
 		m.mu.Unlock()
 	}()
-	return false, m.terminateCompletedSession(ctx, id, launchID)
+	return false, m.terminateCompletedSession(ctx, id, owner)
 }
 
-func (m *Manager) terminateDeferredMerge(ctx context.Context, id domain.SessionID, launchID string) {
+func (m *Manager) terminateDeferredMerge(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) {
 	defer m.deferredWG.Done()
 	checkCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	retry, err := m.archiveMerged(checkCtx, id, launchID)
+	retry, err := m.archiveMerged(checkCtx, id, owner)
 	if retry {
 		delay := m.deferredRetryDelay
 		if delay <= 0 {
@@ -1492,7 +1493,7 @@ func (m *Manager) terminateDeferredMerge(ctx context.Context, id domain.SessionI
 			return
 		case <-timer.C:
 		}
-		_, err = m.archiveMerged(checkCtx, id, launchID)
+		_, err = m.archiveMerged(checkCtx, id, owner)
 	}
 	if err != nil {
 		slog.Default().Warn("lifecycle: deferred merge teardown failed", "session", id, "err", err)

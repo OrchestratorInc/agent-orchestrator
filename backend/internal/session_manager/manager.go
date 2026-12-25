@@ -4069,9 +4069,9 @@ func (m *Manager) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
 	return result.Freed, err
 }
 
-// KillMerged archives a merged worker only if its original launch is still current.
-func (m *Manager) KillMerged(ctx context.Context, id domain.SessionID, launchID string) (bool, error) {
-	result, err := m.kill(ctx, id, cleanupNow, &launchID)
+// KillMerged archives a merged worker only if its original controller is still current.
+func (m *Manager) KillMerged(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) (bool, error) {
+	result, err := m.kill(ctx, id, cleanupNow, &owner)
 	return result.Freed, err
 }
 
@@ -4114,7 +4114,7 @@ const (
 	keepWorkspace
 )
 
-func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCleanup, expectedLaunch *string) (KillResult, error) {
+func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCleanup, expectedOwner *domain.SessionControllerOwner) (KillResult, error) {
 	// Teardown deliberately stops riding the caller's context. Kill runs a
 	// sequence (stop the agent, tear the controller down, mark the row
 	// terminated, drop the worktree) where being cancelled partway leaves a session
@@ -4130,7 +4130,7 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	}
 	ctx, cancelTeardown := context.WithTimeout(context.WithoutCancel(ctx), budget)
 	defer cancelTeardown()
-	if expectedLaunch == nil {
+	if expectedOwner == nil {
 		if err := m.cancelAsyncChatSpawn(ctx, id); err != nil {
 			return KillResult{}, errors.Errorf("kill %s: cancel provisioning: %w", id, err)
 		}
@@ -4158,7 +4158,7 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	if err != nil {
 		return KillResult{}, errors.Errorf("kill %s: %w", id, err)
 	}
-	if !ok || (expectedLaunch != nil && rec.Metadata.RuntimeLaunchID != *expectedLaunch) {
+	if !ok || (expectedOwner != nil && (rec.ControllerOwner() != *expectedOwner || m.chatStartPending(rec))) {
 		return KillResult{}, nil
 	}
 	if err := m.EndSubagents(ctx, id); err != nil {
