@@ -480,6 +480,10 @@ func (c *conversation) quietRunning(gen int) {
 				return
 			}
 		}
+		if compaction := c.providerCompaction; compaction != nil && compaction.turnID == cycle.id && !compaction.finished {
+			c.mu.Unlock()
+			return
+		}
 		if quiet := time.Since(cycle.lastSeen); quiet < providerRunningQuietWait {
 			c.armRunningWatchLocked(providerRunningQuietWait - quiet)
 			c.mu.Unlock()
