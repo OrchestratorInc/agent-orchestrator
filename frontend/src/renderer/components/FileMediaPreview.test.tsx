@@ -214,6 +214,36 @@ describe("FileMediaPreview", () => {
 		expect(historical.scrollTop).toBe(0);
 	});
 
+	it("keeps a PDF's scroll position after a failed reload and retries it", async () => {
+		vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array([37, 80, 68, 70]))));
+		vi.stubGlobal("ResizeObserver", class {
+			constructor(private readonly callback: ResizeObserverCallback) {}
+			observe() {
+				this.callback([{ contentRect: { width: 600, height: 500 } } as ResizeObserverEntry], this as unknown as ResizeObserver);
+			}
+			disconnect() {}
+		});
+		vi.mocked(getDocument)
+			.mockReturnValueOnce(fakePdf(2))
+			.mockImplementationOnce((() => { throw new Error("failed"); }) as unknown as () => ReturnType<typeof getDocument>)
+			.mockReturnValueOnce(fakePdf(2));
+		const props = { kind: "pdf" as const, path: "report.pdf", sessionId: "session-1", source: { kind: "artifact" as const, rawUrl: "http://ao-preview-artifact.abc.localhost/report.pdf?raw=true" } };
+		const view = render(<FileMediaPreview {...props} version={1} />);
+		await waitFor(() => expect(document.querySelectorAll("[data-page-number]")).toHaveLength(2));
+		const scroller = document.querySelector<HTMLDivElement>("[data-pdf-document]")!;
+		trackScroll(scroller, 3_000, 500);
+		scroller.scrollTop = 720;
+
+		view.rerender(<FileMediaPreview {...props} version={2} />);
+		await waitFor(() => expect(document.querySelector("[data-pdf-document]")).toBeNull());
+
+		fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+		const retried = document.querySelector<HTMLDivElement>("[data-pdf-document]")!;
+		trackScroll(retried, 3_000, 500);
+		await waitFor(() => expect(document.querySelectorAll("[data-page-number]")).toHaveLength(2));
+		await waitFor(() => expect(retried.scrollTop).toBe(720));
+	});
+
 	it("reads a cloud PDF through the main process and asks for a fresh link when it fails", async () => {
 		const fetchFile = vi.spyOn(aoBridge.cloudArtifact, "fetch").mockRejectedValue(new Error("Artifact request failed (403)"));
 		const browserFetch = vi.fn();
