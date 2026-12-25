@@ -271,15 +271,18 @@ const orchestratorKeyboardCoordinates: KeyboardCoordinateGetter = (event, args) 
 };
 const ORCHESTRATOR_KEYBOARD_SENSOR_OPTIONS = { ...KEYBOARD_SENSOR_OPTIONS, coordinateGetter: orchestratorKeyboardCoordinates };
 
-// The keyboard moves the dragged row onto its target's top or bottom edge, and rows with workers differ in height.
-const closestEdge: CollisionDetection = ({ collisionRect, droppableContainers, droppableRects }) =>
-	droppableContainers
+// The keyboard puts the dragged row's bottom on a later target's bottom and its top on an earlier one's top; rows with workers differ in height.
+const closestEdge: CollisionDetection = ({ active, collisionRect, droppableContainers, droppableRects }) => {
+	const home = droppableRects.get(active.id);
+	const below = Boolean(home && collisionRect.top > home.top);
+	return droppableContainers
 		.flatMap((container) => {
 			const rect = droppableRects.get(container.id);
-			const value = rect ? Math.min(Math.abs(rect.top - collisionRect.top), Math.abs(rect.bottom - collisionRect.bottom)) : null;
+			const value = rect ? (below ? Math.abs(rect.bottom - collisionRect.bottom) : Math.abs(rect.top - collisionRect.top)) : null;
 			return value === null ? [] : [{ id: container.id, data: { droppableContainer: container, value } }];
 		})
 		.sort((a, b) => a.data.value - b.data.value);
+};
 
 // Rows with workers are tall, so the target is the row under the pointer, or the nearest one to it.
 const orchestratorCollisions: CollisionDetection = (args) => {
