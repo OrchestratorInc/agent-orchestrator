@@ -105,6 +105,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 	const [height, setHeight] = useState(0);
 	const [tooLarge, setTooLarge] = useState<number | null>(null);
 	const scrollRef = useRef<HTMLDivElement>(null);
+	const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
 	const previousSrc = useRef(src);
 	const onErrorRef = useRef(onError);
 	onErrorRef.current = onError;
@@ -113,6 +114,10 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 	const { controller: zoomController, zoom } = useArtifactZoomTarget(!firstPageOnly);
 	const zoomRef = useRef(zoom);
 	const onCapture = useCallback((offset: number | null) => { onCapturedScrollTop?.(offset); }, [onCapturedScrollTop]);
+	const attachScrollRef = useCallback((element: HTMLDivElement | null) => {
+		scrollRef.current = element;
+		setScrollElement(element);
+	}, []);
 	usePdfArtifactFind(loaded?.pdf, scrollRef, !cover && !firstPageOnly && !cloud);
 
 	// Keeps the point under the pinch (or the pane's center) in place as the pages resize.
@@ -139,7 +144,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 		if (cover || firstPageOnly) return;
 		const element = scrollRef.current;
 		if (!element || previousSrc.current === src) return;
-		onCapture(loaded?.src === previousSrc.current ? Math.max(0, element.scrollTop) : null);
+		if (loaded?.src === previousSrc.current) onCapture(Math.max(0, element.scrollTop));
 		previousSrc.current = src;
 	}, [cover, firstPageOnly, loaded, src, onCapture]);
 
@@ -185,8 +190,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 	}, [cover, firstPageOnly, loaded]);
 
 	useEffect(() => {
-		const element = scrollRef.current;
-		if (!element || typeof ResizeObserver === "undefined") return;
+		if (!scrollElement || typeof ResizeObserver === "undefined") return;
 		let timer: number | null = null;
 		let measured = false;
 		const observer = new ResizeObserver(([entry]) => {
@@ -198,19 +202,19 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 			}, measured ? 120 : 0);
 			measured = true;
 		});
-		observer.observe(element);
+		observer.observe(scrollElement);
 		return () => {
 			if (timer !== null) window.clearTimeout(timer);
 			observer.disconnect();
 		};
-	}, [scrollRef.current]);
+	}, [scrollElement]);
 
 	if (cover) {
 		if (tooLarge !== null) return null;
 		const page = loaded?.sizes[0];
 		return (
 			// Centered both ways, so a page wider or taller than the box crops evenly; a portrait page shows its top.
-			<div aria-label={path} className="flex min-h-0 min-w-0 flex-1 items-start justify-center overflow-hidden" ref={scrollRef} role="document">
+			<div aria-label={path} className="flex min-h-0 min-w-0 flex-1 items-start justify-center overflow-hidden" ref={attachScrollRef} role="document">
 				{loaded && page && width > 0 && height > 0 ? (
 					<PdfPage pageNumber={1} pdf={loaded.pdf} pdfjs={loaded.pdfjs} root={scrollRef} scale={Math.max(width / page.width, height / page.height)} size={page} />
 				) : null}
@@ -219,7 +223,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 	}
 	if (tooLarge !== null) return <PanelMessage>{t("files.explorer.tooLarge", { size: formatBytes(tooLarge) })}</PanelMessage>;
 	return (
-		<div aria-label={path} className="board-scrollbar min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-surface p-3" data-artifact-scroll="" data-pdf-document="" ref={scrollRef} role="document">
+		<div aria-label={path} className="board-scrollbar min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-surface p-3" data-artifact-scroll="" data-pdf-document="" ref={attachScrollRef} role="document">
 			{!loaded ? (
 				<PanelMessage>{t("files.loading")}</PanelMessage>
 			) : width > 0 ? (
