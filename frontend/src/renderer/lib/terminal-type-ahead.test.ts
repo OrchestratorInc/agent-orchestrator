@@ -93,13 +93,19 @@ describe("terminal type-ahead", () => {
 
 		open("pending-shell:1");
 		plus.focus();
+		const space = press(" ");
+		plus.focus();
 		const enter = press("Enter");
 
+		expect(space.defaultPrevented).toBe(true);
 		expect(enter.defaultPrevented).toBe(true);
 		expect(document.activeElement).toBe(field());
 		const sink = vi.fn();
 		typeAhead.claimTerminalTypeAhead("pending-shell:1", sink);
-		expect(sink).toHaveBeenCalledWith("\r", "keyboard");
+		expect(sink.mock.calls).toEqual([
+			[" ", "keyboard"],
+			["\r", "keyboard"],
+		]);
 	});
 
 	it.each(["textarea", "button"])("stops holding keys once the person moves focus to a %s", (tag) => {

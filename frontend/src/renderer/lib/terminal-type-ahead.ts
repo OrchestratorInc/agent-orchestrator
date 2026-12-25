@@ -122,6 +122,7 @@ export function terminalKeySequence(event: KeyboardEvent): string | null {
 		return CONTROL_SYMBOLS[event.key] ?? null;
 	}
 	if (event.key === "Tab" && event.shiftKey) return "\x1b[Z";
+	if (event.key === " " && !event.altKey) return " ";
 	return NAMED_KEYS[event.key] ?? null;
 }
 
