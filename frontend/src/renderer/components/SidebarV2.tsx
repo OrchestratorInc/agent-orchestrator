@@ -1576,7 +1576,7 @@ function OrchestratorsSection({
 	const listedIds = useMemo(() => listed.map((project) => sessionUiKey(project.id, project.hostId)), [listed]);
 	const labelled = places.length > 1 || places[0]?.kind === "host";
 	const placeOf = useMemo(
-		() => new Map(places.flatMap((place) => place.projects.map((project) => [sessionUiKey(project.id, project.hostId), place.key] as const))),
+		() => new Map(places.flatMap((place) => place.ids.map((id) => [id, place.key] as const))),
 		[places],
 	);
 	const sensors = useReorderSensors();
@@ -1733,7 +1733,7 @@ function OrchestratorsSection({
 								labelled={labelled}
 								place={place}
 							>
-								<SortableContext items={place.projects.map((project) => sessionUiKey(project.id, project.hostId))} strategy={verticalListSortingStrategy}>
+								<SortableContext items={place.ids} strategy={verticalListSortingStrategy}>
 									{place.projects.map(renderRow)}
 								</SortableContext>
 							</OrchestratorPlaceGroup>
@@ -1745,7 +1745,7 @@ function OrchestratorsSection({
 	);
 }
 
-type OrchestratorPlace = { key: string; kind: "local" | "cloud" | "host"; hostId?: string; label?: string; projects: BotWorkspace[] };
+type OrchestratorPlace = { key: string; kind: "local" | "cloud" | "host"; hostId?: string; label?: string; projects: BotWorkspace[]; ids: string[] };
 
 function groupOrchestratorsByPlace(listed: readonly BotWorkspace[], remoteHosts: readonly RemoteHost[]): OrchestratorPlace[] {
 	const local: BotWorkspace[] = [];
@@ -1758,15 +1758,17 @@ function groupOrchestratorsByPlace(listed: readonly BotWorkspace[], remoteHosts:
 	}
 	const hostOrder = new Map(remoteHosts.map((host, index) => [host.hostId, index]));
 	const remote = [...hosts].sort(([a], [b]) => (hostOrder.get(a) ?? hostOrder.size) - (hostOrder.get(b) ?? hostOrder.size));
+	const ids = (projects: readonly BotWorkspace[]) => projects.map((project) => sessionUiKey(project.id, project.hostId));
 	return [
-		...(local.length ? [{ key: "local", kind: "local" as const, projects: local }] : []),
-		...(cloud.length ? [{ key: "cloud", kind: "cloud" as const, projects: cloud }] : []),
+		...(local.length ? [{ key: "local", kind: "local" as const, projects: local, ids: ids(local) }] : []),
+		...(cloud.length ? [{ key: "cloud", kind: "cloud" as const, projects: cloud, ids: ids(cloud) }] : []),
 		...remote.map(([hostId, projects]) => ({
 			key: `host:${hostId}`,
 			kind: "host" as const,
 			hostId,
 			label: remoteHosts.find((host) => host.hostId === hostId)?.label || hostId,
 			projects,
+			ids: ids(projects),
 		})),
 	];
 }
