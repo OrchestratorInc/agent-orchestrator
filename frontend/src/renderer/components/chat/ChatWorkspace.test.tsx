@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { captureFileReference } from "../../../shared/chat-file-reference";
 import { FileAnnotationPreview } from "./FileAnnotationPreview";
 import { ChatComposer } from "./ChatComposer";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { heldArtifactNoteIds } from "./ArtifactNotesCards";
 import userEvent from "@testing-library/user-event";
 import { Activity, Component, Profiler, StrictMode, useState, type ComponentProps, type ReactNode } from "react";
@@ -3804,6 +3804,32 @@ describe("ChatWorkspace timeline", () => {
 			key: "Escape",
 		});
 
+		expect(onInterrupt).toHaveBeenCalledOnce();
+	});
+
+	it("does not stop the turn on the Escape that ends an input-method composition", () => {
+		const onInterrupt = vi.fn();
+		const snapshot = structuredClone(chatFixture);
+		snapshot.items = snapshot.items.filter((item) => !(item.kind === "activity" && item.activityKind === "approval" && item.status === "pending"));
+		render(<ChatWorkspace snapshot={snapshot} onInterrupt={onInterrupt} />);
+		const field = screen.getByLabelText("Message the agent");
+		const pressEscape = (init: KeyboardEventInit = {}) => {
+			const event = createEvent.keyDown(field, { key: "Escape", ...init });
+			return { event, send: () => fireEvent(field, event) };
+		};
+
+		fireEvent.compositionStart(field);
+		const native = pressEscape({ isComposing: true });
+		native.send();
+		const legacy = pressEscape({ keyCode: 229 });
+		legacy.send();
+		const late = pressEscape();
+		fireEvent.compositionEnd(field);
+		late.send();
+		expect(onInterrupt).not.toHaveBeenCalled();
+		for (const { event } of [native, legacy, late]) expect(event.defaultPrevented).toBe(false);
+
+		pressEscape().send();
 		expect(onInterrupt).toHaveBeenCalledOnce();
 	});
 
