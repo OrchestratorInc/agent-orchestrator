@@ -71,10 +71,7 @@ func Write(path string, info Info) error {
 		_ = tmp.Close()
 		return errors.Errorf("write temp run-file: %w", err)
 	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return errors.Errorf("sync temp run-file: %w", err)
-	}
+	_ = tmp.Sync() // best effort: a disk that cannot flush must not stop the daemon
 	if err := tmp.Close(); err != nil {
 		return errors.Errorf("close temp run-file: %w", err)
 	}
