@@ -60,7 +60,7 @@ func (s *Store) GetReport(ctx context.Context, id string) (domain.ReportRecord, 
 	if err != nil {
 		return domain.ReportRecord{}, false, errors.Errorf("get report %s: %w", id, err)
 	}
-	rec, err := s.reportWithOutputs(ctx, row)
+	rec, err := reportWithOutputs(ctx, s.qr, row)
 	if err != nil {
 		return domain.ReportRecord{}, false, err
 	}
@@ -73,7 +73,7 @@ func (s *Store) ListReportsBySession(ctx context.Context, id domain.SessionID) (
 	if err != nil {
 		return nil, errors.Errorf("list reports: %w", err)
 	}
-	return s.reportsWithOutputs(ctx, rows)
+	return reportsWithOutputs(ctx, s.qr, rows)
 }
 
 // ListReportedPRURLs returns only a worker's structured created-PR outputs.
@@ -92,7 +92,7 @@ func (s *Store) ListReportsByProject(ctx context.Context, id domain.ProjectID) (
 	if err != nil {
 		return nil, errors.Errorf("list project reports: %w", err)
 	}
-	return s.reportsWithOutputs(ctx, rows)
+	return reportsWithOutputs(ctx, s.qr, rows)
 }
 
 // ListPendingReportSchedule returns the earliest pending work regardless of
@@ -102,7 +102,7 @@ func (s *Store) ListPendingReportSchedule(ctx context.Context, limit int64) ([]d
 	if err != nil {
 		return nil, errors.Errorf("list report schedule: %w", err)
 	}
-	return s.reportsWithOutputs(ctx, rows)
+	return reportsWithOutputs(ctx, s.qr, rows)
 }
 
 // ListPendingReportsOfDoneProjects returns every pending report of each lane
@@ -129,7 +129,7 @@ func (s *Store) ClaimPendingReportBatch(ctx context.Context, lane domain.ReportL
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	var rows []gen.Report
+	var reports []domain.ReportRecord
 	err := s.inTx(ctx, "claim project report batch", func(q *gen.Queries) error {
 		scheduled, err := q.ListPendingReportsByProjectSchedule(ctx, gen.ListPendingReportsByProjectScheduleParams{
 			ProjectID: string(lane.ProjectID), TargetSessionID: string(lane.Target), Limit: 1,
@@ -146,16 +146,21 @@ func (s *Store) ClaimPendingReportBatch(ctx context.Context, lane domain.ReportL
 				return err
 			}
 		}
-		rows, err = q.ClaimPendingReportsByBatch(ctx, gen.ClaimPendingReportsByBatchParams{
+		rows, err := q.ClaimPendingReportsByBatch(ctx, gen.ClaimPendingReportsByBatchParams{
 			ProjectID: string(lane.ProjectID), DeliveryBatchID: batchID,
 			ClaimToken: token, ClaimedAt: nullTime(at),
 		})
+		if err != nil {
+			return err
+		}
+		// Read before the commit: a claim the caller never receives is never released.
+		reports, err = reportsWithOutputs(ctx, q, orderedReportRows(rows))
 		return err
 	})
 	if err != nil {
 		return nil, errors.Errorf("claim project report batch: %w", err)
 	}
-	return s.reportsWithOutputs(ctx, orderedReportRows(rows))
+	return reports, nil
 }
 
 // AcknowledgeReportBatch completes only the project batch holding token.
@@ -300,7 +305,7 @@ func (s *Store) ListPendingReports(ctx context.Context, at time.Time, limit int6
 	if err != nil {
 		return nil, errors.Errorf("list pending reports: %w", err)
 	}
-	return s.reportsWithOutputs(ctx, rows)
+	return reportsWithOutputs(ctx, s.qr, rows)
 }
 
 // ClaimReport atomically fences one pending report to a delivery attempt token.
@@ -337,7 +342,7 @@ func (s *Store) updateReportClaim(ctx context.Context, id, token string, at time
 	if err != nil {
 		return domain.ReportRecord{}, false, errors.Errorf("%s report %s: %w", action, id, err)
 	}
-	rec, err := s.reportWithOutputs(ctx, row)
+	rec, err := reportWithOutputs(ctx, s.qr, row)
 	return rec, err == nil, err
 }
 
@@ -352,8 +357,8 @@ func (s *Store) RequeueClaimedReports(ctx context.Context) (int64, error) {
 	return count, nil
 }
 
-func (s *Store) reportWithOutputs(ctx context.Context, row gen.Report) (domain.ReportRecord, error) {
-	outputs, err := s.qr.ListReportOutputs(ctx, row.ID)
+func reportWithOutputs(ctx context.Context, q *gen.Queries, row gen.Report) (domain.ReportRecord, error) {
+	outputs, err := q.ListReportOutputs(ctx, row.ID)
 	if err != nil {
 		return domain.ReportRecord{}, errors.Errorf("list report %s outputs: %w", row.ID, err)
 	}
@@ -365,10 +370,10 @@ func (s *Store) reportWithOutputs(ctx context.Context, row gen.Report) (domain.R
 	return rec, nil
 }
 
-func (s *Store) reportsWithOutputs(ctx context.Context, rows []gen.Report) ([]domain.ReportRecord, error) {
+func reportsWithOutputs(ctx context.Context, q *gen.Queries, rows []gen.Report) ([]domain.ReportRecord, error) {
 	out := make([]domain.ReportRecord, 0, len(rows))
 	for _, row := range rows {
-		rec, err := s.reportWithOutputs(ctx, row)
+		rec, err := reportWithOutputs(ctx, q, row)
 		if err != nil {
 			return nil, err
 		}
@@ -408,7 +413,7 @@ func (s *Store) ListPendingReportsBySession(ctx context.Context, id domain.Sessi
 	if err != nil {
 		return nil, errors.Errorf("list pending reports of %s: %w", id, err)
 	}
-	return s.reportsWithOutputs(ctx, rows)
+	return reportsWithOutputs(ctx, s.qr, rows)
 }
 
 // GetLatestReportBySession returns a worker's newest report.
@@ -586,7 +591,7 @@ func (s *Store) ListHeldReports(ctx context.Context) ([]domain.ReportRecord, err
 	if err != nil {
 		return nil, errors.Errorf("list held reports: %w", err)
 	}
-	return s.reportsWithOutputs(ctx, rows)
+	return reportsWithOutputs(ctx, s.qr, rows)
 }
 
 // ListReportIDsByProjectSince returns the ids of a project's reports created after since.
@@ -604,7 +609,7 @@ func (s *Store) ListWaitingDoneReports(ctx context.Context) ([]domain.ReportReco
 	if err != nil {
 		return nil, errors.Errorf("list waiting done reports: %w", err)
 	}
-	return s.reportsWithOutputs(ctx, rows)
+	return reportsWithOutputs(ctx, s.qr, rows)
 }
 
 func retireParams(id string, decision domain.ReportFilterDecision, reason string, at time.Time) gen.RetireFilteredReportParams {
