@@ -26,10 +26,10 @@ index 39c7d99..81757af 100644
      if (!curr || next.offset !== curr.offset || next.length !== curr.length) {
        if (shifted || !curr || !curr.isMounted || curr.index !== cellIndex) {
 diff --git a/node_modules/@react-native/virtualized-lists/Lists/ScrollLanding.js b/node_modules/@react-native/virtualized-lists/Lists/ScrollLanding.js
-index 089292a..4521811 100644
+index 089292a..467736d 100644
 --- a/node_modules/@react-native/virtualized-lists/Lists/ScrollLanding.js
 +++ b/node_modules/@react-native/virtualized-lists/Lists/ScrollLanding.js
-@@ -188,3 +188,20 @@ export function holdsWindow(hold: ContentHold, now: number): boolean {
+@@ -188,3 +188,21 @@ export function holdsWindow(hold: ContentHold, now: number): boolean {
      now - (hold.first ?? hold.since) < CONTENT_HOLD_CAP_MS
    );
  }
@@ -39,8 +39,9 @@ index 089292a..4521811 100644
 + * blank space before the first row. Android first cuts the offset off at the
 + * new end, then moves it by the whole shrink to hold the rows on screen: a
 + * shrink longer than what is left below counted twice, and threw the reader
-+ * far up the list. `room` is what was left below at the last scroll event,
-+ * and `margin` how much of it the list may have moved through since.
++ * far up the list. `room` is what is left below, and `margin` how much of it
++ * to leave: with none, a rounded pixel put the list at its end, and the chat
++ * followed it there.
 + */
 +export function heldShrink(
 +  shrink: number,
@@ -51,7 +52,7 @@ index 089292a..4521811 100644
 +  return held > 1 ? held : 0;
 +}
 diff --git a/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js b/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
-index 79b4540..80f768c 100644
+index 79b4540..235f15d 100644
 --- a/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
 +++ b/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
 @@ -34,6 +34,7 @@ import FillRateHelper from './FillRateHelper';
@@ -62,7 +63,7 @@ index 79b4540..80f768c 100644
    holdEndsAt,
    holdsWindow,
    isFromBeforeLanding,
-@@ -95,6 +96,15 @@ type ViewabilityHelperCallbackTuple = {
+@@ -95,6 +96,24 @@ type ViewabilityHelperCallbackTuple = {
  // A spacer as last rendered: the cells it stands for and its size.
  type RenderedSpacer = {first: number, last: number, size: number};
  
@@ -75,10 +76,27 @@ index 79b4540..80f768c 100644
 +  count: number,
 +};
 +
++type DrawnPosition = {offset: number, contentLength: number};
++
++function isSamePosition(a: DrawnPosition, b: DrawnPosition): boolean {
++  return (
++    Math.abs(a.offset - b.offset) <= 1 &&
++    Math.abs(a.contentLength - b.contentLength) <= 1
++  );
++}
++
  type State = {
    renderMask: CellRenderMask,
    cellsAroundViewport: {first: number, last: number},
-@@ -1069,6 +1079,7 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -728,6 +747,7 @@ class VirtualizedList extends StateSafePureComponent<
+     clearTimeout(this._pendingScrollUpdateTimeoutID);
+     clearTimeout(this._holdRecheckTimeoutID);
+     clearTimeout(this._prependedRecheckTimeoutID);
++    clearTimeout(this._drawnPositionTimeoutID);
+     if (this._spacerRecheckFrame != null) {
+       cancelAnimationFrame(this._spacerRecheckFrame);
+     }
+@@ -1069,6 +1089,7 @@ class VirtualizedList extends StateSafePureComponent<
        const previousSpacers = this._renderedSpacers;
        const renderedSpacers: Array<RenderedSpacer> = [];
        this._renderedSpacers = renderedSpacers;
@@ -86,7 +104,7 @@ index 79b4540..80f768c 100644
        for (const section of renderRegions) {
          if (section.isSpacer) {
            // Legacy behavior is to avoid spacers when virtualization is
-@@ -1127,6 +1138,16 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1127,6 +1148,16 @@ class VirtualizedList extends StateSafePureComponent<
          }
        }
  
@@ -103,50 +121,78 @@ index 79b4540..80f768c 100644
        if (!this._hasWarned.keys && _usedIndexForKey) {
          console.warn(
            'VirtualizedList: missing keys for items, make sure to specify a key or id property on each ' +
-@@ -1347,6 +1368,11 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1347,6 +1378,11 @@ class VirtualizedList extends StateSafePureComponent<
    _hasWarned: {[string]: boolean} = {};
    _headerLength = 0;
    _renderedSpacers: Array<RenderedSpacer> = [];
 +  _renderedAbove: RenderedAbove = {held: 0, first: 0, key: null, count: 0};
-+  // What was left below the screen at the last scroll event, and how much the
-+  // content above shrank in renders not laid out yet.
-+  _roomBelow: ?number = null;
-+  _shrinking: {by: number, at: number} = {by: 0, at: 0};
++  // What was left below the screen when the scroll view last told. Content
++  // above that resizes does not change it.
++  _roomBelow: number = 0;
++  _drawnPositionTimeoutID: ?TimeoutID = null;
    _spacerRecheckFrame: ?AnimationFrameID = null;
    _hiPriInProgress: boolean = false; // flag to prevent infinite hiPri cell limit update
    _lastScrollContentLength: number = 0;
-@@ -1573,6 +1599,84 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1573,6 +1609,102 @@ class VirtualizedList extends StateSafePureComponent<
      return this._listMetrics.getCellsLengthApprox(first, last, this.props);
    }
  
-+  // Renders can mount together, and then shrink the content at once: each takes
-+  // from the room the last event told what those since have used.
++  // Where the content is, not where the last scroll event said: events come
++  // throttled, and Android sends none for the last move of a burst.
++  _drawnPosition(): ?DrawnPosition {
++    // $FlowFixMe[prop-missing]
++    const content = this._scrollRef?.getInnerViewRef?.();
++    // $FlowFixMe[prop-missing]
++    const frame = this._scrollRef?.getNativeScrollRef?.();
++    if (!content?.getBoundingClientRect || !frame?.getBoundingClientRect) {
++      return null;
++    }
++    const {y, height} = content.getBoundingClientRect();
++    return height > 0
++      ? {offset: frame.getBoundingClientRect().y - y, contentLength: height}
++      : null;
++  }
++
 +  _holdBack(shrink: number): number {
-+    const {offset, velocity, visibleLength} = this._scrollMetrics;
++    const drawn = this._drawnPosition();
 +    // Blank space that shows is let go, whatever moves.
-+    if (this._roomBelow == null || offset < this._renderedAbove.held) {
++    if (drawn == null || drawn.offset < this._renderedAbove.held) {
 +      return 0;
 +    }
++    // Drawn, it lacks the shrinks not moved for yet; last told, the growth.
++    const {visibleLength} = this._scrollMetrics;
 +    return heldShrink(
 +      shrink,
-+      this._roomBelow -
-+        this._shrinking.by -
-+        Math.max(
-+          0,
-+          this._lastScrollContentLength - this._listMetrics.getContentLength(),
-+        ),
-+      velocity === 0 ? 0 : visibleLength / 2,
++      Math.min(
++        this._roomBelow,
++        drawn.contentLength - visibleLength - drawn.offset,
++      ),
++      visibleLength / 2,
 +    );
 +  }
 +
-+  // Not for every bit that could go: each release renders the list again.
++  // Each release renders the list again: while it moves, only for all of it or
++  // near the top, where it would show.
 +  _releasesHeld(): boolean {
 +    const {held} = this._renderedAbove;
 +    if (held === 0) {
 +      return false;
 +    }
 +    const next = this._holdBack(held);
-+    return next === 0 || held - next > this._scrollMetrics.visibleLength / 2;
++    const {velocity, visibleLength} = this._scrollMetrics;
++    return (
++      next === 0 ||
++      ((velocity === 0 || this.state.cellsAroundViewport.first === 0) &&
++        held - next > visibleLength / 2)
++    );
++  }
++
++  _holdsAbove(): boolean {
++    return (
++      Platform.OS === 'android' &&
++      this.props.horizontal !== true &&
++      this.props.maintainVisibleContentPosition != null
++    );
 +  }
 +
 +  // The space to hold back before the first row for this render.
@@ -154,12 +200,8 @@ index 79b4540..80f768c 100644
 +    before: Array<RenderedSpacer>,
 +    now: Array<RenderedSpacer>,
 +  ): number {
-+    const {data, getItemCount, horizontal} = this.props;
-+    if (
-+      Platform.OS !== 'android' ||
-+      horizontal === true ||
-+      this.props.maintainVisibleContentPosition == null
-+    ) {
++    const {data, getItemCount} = this.props;
++    if (!this._holdsAbove()) {
 +      return 0;
 +    }
 +    const last = this._renderedAbove;
@@ -183,12 +225,6 @@ index 79b4540..80f768c 100644
 +        shrink -= this._listMetrics.getCellMetrics(ii, this.props)?.length ?? 0;
 +      }
 +      held = this._holdBack(shrink);
-+      if (shrink - held > 1) {
-+        this._shrinking = {
-+          by: this._shrinking.by + shrink - held,
-+          at: Date.now(),
-+        };
-+      }
 +      if (Math.abs(held - last.held) > 1) {
 +        this._resizedAboveAt = Date.now();
 +      }
@@ -200,7 +236,7 @@ index 79b4540..80f768c 100644
    // Estimates move as cells measure (the average length changes), but a
    // spacer keeps the size it rendered with until the window changes: at rest
    // the cells after it stayed thousands of points from where their metrics
-@@ -1591,7 +1695,7 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1591,7 +1723,7 @@ class VirtualizedList extends StateSafePureComponent<
            Math.abs(this._spacerSize(spacer.first, spacer.last) - spacer.size) >
              1,
        );
@@ -209,49 +245,66 @@ index 79b4540..80f768c 100644
          this.forceUpdate();
        }
      });
-@@ -1981,6 +2085,10 @@ class VirtualizedList extends StateSafePureComponent<
-       layout: {width, height},
+@@ -1982,6 +2114,9 @@ class VirtualizedList extends StateSafePureComponent<
        orientation: this._orientation(),
      });
-+    // A size told within a frame of a render can be from the one before it.
-+    if (Date.now() - this._shrinking.at > 16) {
-+      this._shrinking.by = 0;
-+    }
      this._noteContentLengths();
++    if (this._holdsAbove()) {
++      this._takeDrawnPosition();
++    }
  
      this._maybeScrollToInitialScrollIndex(width, height);
-@@ -2082,6 +2190,8 @@ class VirtualizedList extends StateSafePureComponent<
+ 
+@@ -2082,6 +2217,11 @@ class VirtualizedList extends StateSafePureComponent<
        crossAxisLength = this._scrollMetrics.crossAxisLength;
      }
  
-+    this._noteRoomBelow(contentLength - visibleLength - offset);
++    this._roomBelow = contentLength - visibleLength - offset;
++    if (this._renderedAbove.held > 0) {
++      this._recheckSpacers();
++    }
 +
      // An event from before the rows above mounted reads where the rows were.
      const waiting = this._pendingScrollUpdate;
      if (
-@@ -2170,6 +2280,16 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -2170,6 +2310,32 @@ class VirtualizedList extends StateSafePureComponent<
      }
    }
  
-+  _noteRoomBelow(room: number) {
-+    this._roomBelow = room;
-+    if (Date.now() - this._shrinking.at > 100) {
-+      this._shrinking.by = 0;
-+    }
-+    if (this._renderedAbove.held > 0) {
-+      this._recheckSpacers();
-+    }
++  // With no event for the move that holds the rows on screen, the window was
++  // taken from an offset thousands of points off, and stayed blank until the
++  // next touch. Two reads must agree: right after a resize the content can have
++  // its new size and still its offset from before.
++  _takeDrawnPosition(before: ?DrawnPosition) {
++    clearTimeout(this._drawnPositionTimeoutID);
++    this._drawnPositionTimeoutID = setTimeout(() => {
++      const drawn = this._drawnPosition();
++      const {offset, visibleLength} = this._scrollMetrics;
++      if (
++        drawn == null ||
++        isSamePosition(drawn, {
++          offset,
++          contentLength: this._lastScrollContentLength,
++        })
++      ) {
++        return;
++      }
++      if (before == null || !isSamePosition(drawn, before)) {
++        this._takeDrawnPosition(drawn);
++        return;
++      }
++      this._takePosition(drawn.offset, drawn.contentLength, visibleLength);
++    }, 100);
 +  }
 +
    // Where a scroll ends, the scroll view says where it is. Holding the rows
    // on screen when rows are put in above can move the content with no
    // scroll event after (Android): the offset known here stayed from before
-@@ -2186,13 +2306,14 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -2186,13 +2352,22 @@ class VirtualizedList extends StateSafePureComponent<
      }
      const offset = this._offsetFromScrollEvent(e);
      const contentLength = this._selectLength(nativeEvent.contentSize);
 +    const visibleLength = this._selectLength(nativeEvent.layoutMeasurement);
-+    this._noteRoomBelow(contentLength - visibleLength - offset);
      if (
        offset === this._scrollMetrics.offset &&
        contentLength === this._lastScrollContentLength
@@ -259,6 +312,15 @@ index 79b4540..80f768c 100644
        return;
      }
 -    const visibleLength = this._selectLength(nativeEvent.layoutMeasurement);
++    this._takePosition(offset, contentLength, visibleLength);
++  }
++
++  _takePosition(
++    offset: number,
++    contentLength: number,
++    visibleLength: number,
++  ) {
++    this._roomBelow = contentLength - visibleLength - offset;
      this._scrollMetrics = {
        ...this._scrollMetrics,
        dOffset: offset - this._scrollMetrics.offset,
