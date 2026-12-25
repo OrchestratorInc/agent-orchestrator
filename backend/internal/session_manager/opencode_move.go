@@ -3,7 +3,6 @@ package sessionmanager
 import (
 	"context"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeidentity"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -33,9 +32,7 @@ func (m *Manager) moveToOpenCode2(ctx context.Context, operation string, rec dom
 	if !ok {
 		return rec, stay, nil
 	}
-	_, err := source.ResolveBinary(ctx)
-	var found *opencode.IncompatibleVersionError
-	if !errors.As(err, &found) || found.FoundMajor != 2 {
+	if _, err := source.ResolveBinary(ctx); !errors.Is(err, ports.ErrOnlyOpenCode2) {
 		return rec, stay, nil
 	}
 	release, err := m.beginHarnessUse(domain.HarnessOpenCodeV2)
@@ -53,7 +50,7 @@ func (m *Manager) moveToOpenCode2(ctx context.Context, operation string, rec dom
 	if err != nil {
 		release()
 		reason := ports.ErrOpenCodeHistoryNotMoved
-		if errors.Is(err, opencode.ErrV1SessionGone) {
+		if errors.Is(err, ports.ErrOpenCodeHistoryGone) {
 			reason = ports.ErrOpenCodeHistoryGone
 		}
 		return rec, stay, relaunchFailed("OpenCode 2 history", errors.Errorf("%s %s: %w: %w", operation, rec.ID, reason, err))

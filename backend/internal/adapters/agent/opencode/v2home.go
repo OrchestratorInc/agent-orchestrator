@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 
 	moderncsqlite "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -442,20 +443,17 @@ func V2SessionSnapshot(ctx context.Context, home, database, id string) (string, 
 	return stageSnapshot(home, id, func(destination string) error { return snapshotSQLiteDatabase(ctx, source, destination) })
 }
 
-// ErrV1SessionGone means the readable OpenCode 1 store does not hold the session.
-var ErrV1SessionGone = errors.New("opencode: OpenCode 1 session not found")
-
 // V1SessionSnapshot stages an OpenCode 1 store that holds only session id:
 // OpenCode 2 converts a whole store before it can use any session in it.
 func V1SessionSnapshot(ctx context.Context, home, store, database, id string) (string, error) {
 	source := v2SourceDatabase(store, database)
 	if source == "" {
-		return "", errors.Errorf("%w: no store in %s", ErrV1SessionGone, store)
+		return "", errors.Errorf("%w: no store in %s", ports.ErrOpenCodeHistoryGone, store)
 	}
 	if exists, err := storeHasSession(ctx, source, "session", id); err != nil {
 		return "", err
 	} else if !exists {
-		return "", errors.Errorf("%w: %s is not in %s", ErrV1SessionGone, id, source)
+		return "", errors.Errorf("%w: %s is not in %s", ports.ErrOpenCodeHistoryGone, id, source)
 	}
 	return stageSnapshot(home, id, func(destination string) error { return copyV1Session(ctx, source, destination, id) })
 }
@@ -478,22 +476,8 @@ func copyV1Session(ctx context.Context, source, destination, id string) (err err
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, `SELECT m.sql, CASE WHEN m.type = 'table' THEN format('INSERT INTO main."%w" SELECT * FROM v1."%w"', m.name, m.name) ||
-		coalesce((SELECT ' WHERE ' || c.name || ' = ?1' FROM pragma_table_info(m.name, 'v1') AS c
-			WHERE c.name IN ('session_id', 'aggregate_id') OR (m.name = 'session' AND c.name = 'id')), '') ELSE '' END
-		FROM v1.sqlite_master AS m WHERE m.sql IS NOT NULL AND m.name NOT LIKE 'sqlite_%' ORDER BY m.type = 'table' DESC`)
+	statements, err := v1SessionStatements(ctx, tx)
 	if err != nil {
-		return err
-	}
-	var statements []string
-	for rows.Next() {
-		var create, fill string
-		if err := rows.Scan(&create, &fill); err != nil {
-			return errors.Join(err, rows.Close())
-		}
-		statements = append(statements, create, fill)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
 	for _, statement := range statements {
@@ -502,6 +486,26 @@ func copyV1Session(ctx context.Context, source, destination, id string) (err err
 		}
 	}
 	return tx.Commit()
+}
+
+func v1SessionStatements(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT m.sql, CASE WHEN m.type = 'table' THEN format('INSERT INTO main."%w" SELECT * FROM v1."%w"', m.name, m.name) ||
+		coalesce((SELECT ' WHERE ' || c.name || ' = ?1' FROM pragma_table_info(m.name, 'v1') AS c
+			WHERE c.name IN ('session_id', 'aggregate_id') OR (m.name = 'session' AND c.name = 'id')), '') ELSE '' END
+		FROM v1.sqlite_master AS m WHERE m.sql IS NOT NULL AND m.name NOT LIKE 'sqlite_%' ORDER BY m.type = 'table' DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var statements []string
+	for rows.Next() {
+		var create, fill string
+		if err := rows.Scan(&create, &fill); err != nil {
+			return nil, err
+		}
+		statements = append(statements, create, fill)
+	}
+	return statements, rows.Err()
 }
 
 // V1SessionConverted relies on OpenCode 2 writing a session with all its messages at once.

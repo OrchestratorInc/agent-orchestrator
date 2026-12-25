@@ -131,6 +131,9 @@ var (
 	ErrChatPromptStalled = errors.New("chat provider stopped responding")
 )
 
+// ErrOnlyOpenCode2 means OpenCode 1 was asked for and only OpenCode 2 is installed.
+var ErrOnlyOpenCode2 = errors.New("only OpenCode 2 is installed")
+
 // OpenCodeHistoryError means an OpenCode 1 session still runs on OpenCode 1.
 // Its text is shown to people.
 type OpenCodeHistoryError string
