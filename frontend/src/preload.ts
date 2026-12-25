@@ -649,8 +649,8 @@ const api = {
 	// Cached artifact preview images, rendered once in a hidden window (main/artifact-snapshots.ts).
 	// Cards load them from the snapshot scheme; this only asks for a missing one.
 	artifactSnapshot: {
-		/** Renders a missing preview; true once it is cached. */
-		request: (job: unknown, ahead = false) => ipcRenderer.invoke("artifactSnapshot:request", job, ahead) as Promise<boolean>,
+		/** Renders a missing preview: true once it is cached, false when it failed, null when a full queue dropped it. */
+		request: (job: unknown, ahead = false) => ipcRenderer.invoke("artifactSnapshot:request", job, ahead) as Promise<boolean | null>,
 		/** Tells the cache a file changed to version `keep`, or was deleted when there is none. */
 		discard: (file: unknown, keep?: string) => ipcRenderer.invoke("artifactSnapshot:discard", file, keep) as Promise<void>,
 	},

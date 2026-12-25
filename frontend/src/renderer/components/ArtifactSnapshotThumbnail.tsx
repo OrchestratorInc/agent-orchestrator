@@ -17,9 +17,8 @@ import {
 import { aoBridge } from "../lib/bridge";
 import type { ArtifactRow } from "../lib/artifacts";
 import { LOCAL_HOST } from "../lib/hosts";
-import { cn } from "../lib/utils";
 import { artifactFileIcon } from "./artifact-file-icon";
-import { ArtifactThumbnail } from "./ArtifactThumbnail";
+import { type ArtifactPreviewState, ArtifactThumbnail } from "./ArtifactThumbnail";
 
 /**
  * How long a live card stays on screen with its preview drawn before its snapshot is taken.
@@ -33,9 +32,6 @@ const SNAPSHOT_AFTER_MS = 500;
  * costing the hidden window a render a minute.
  */
 const MAX_REQUESTS = 4;
-/** The earlier picture goes once the new content is drawn, or has failed; a page's frame reports content before it has painted, and one past the live limit reports unavailable. */
-const EARLIER_PAGE_CLASS = "group-has-[[data-preview-state=error]]/pending:hidden group-has-[[data-preview-state=unavailable]]/pending:hidden";
-const EARLIER_CLASS = `${EARLIER_PAGE_CLASS} group-has-[[data-preview-state=content]]/pending:hidden`;
 
 // Which card may draw an HTML artifact live while it has no snapshot: the first to ask, then the
 // next when that one goes. A page runs its script in every frame it is drawn in, so two live cards
@@ -105,14 +101,20 @@ export function ArtifactSnapshotThumbnail({ row, previewLive = true, size, panel
 	const src = status === "ready" ? `${url}&r=1` : url;
 	const [failedUrl, setFailedUrl] = useState<string>();
 	const [brokenSrc, setBrokenSrc] = useState<string>();
+	const [drawn, setDrawn] = useState<{ url: string; state: ArtifactPreviewState }>();
+	const onPreviewState = useCallback((state: ArtifactPreviewState) => setDrawn({ url, state }), [url]);
+	const state = status === "missing" && drawn?.url === url ? drawn.state : "loading";
+	// The earlier picture goes once the new content is drawn, or has failed. A page's frame reports
+	// content before it has painted, and one past the live limit reports unavailable.
+	const replaced = page ? live && previewLive && (state === "error" || state === "unavailable") : state !== "loading";
 	const earlier = lastShownSnapshot(job);
-	const earlierPicture = earlier && earlier !== src && earlier !== brokenSrc && status !== "ready" && failedUrl !== url
-		? <img alt="" className={cn("absolute inset-0 size-full object-cover object-top", !page ? EARLIER_CLASS : previewLive && EARLIER_PAGE_CLASS)} data-earlier-picture="" draggable={false} onError={() => setBrokenSrc(earlier)} src={earlier} />
+	const earlierPicture = earlier && earlier !== src && earlier !== brokenSrc && status !== "ready" && failedUrl !== url && !replaced
+		? <img alt="" className="absolute inset-0 size-full object-cover object-top" data-earlier-picture="" draggable={false} onError={() => setBrokenSrc(earlier)} src={earlier} />
 		: null;
 	if (status === "missing") {
 		return (
-			<span className="group/pending pointer-events-none absolute inset-0 block overflow-hidden" aria-hidden="true">
-				<PendingThumbnail job={job} live={!page || live} onFailed={() => setFailedUrl(url)} panelVisible={panelVisible} previewLive={previewLive} row={row} url={url} />
+			<span className="pointer-events-none absolute inset-0 block overflow-hidden" aria-hidden="true">
+				<PendingThumbnail job={job} live={!page || live} onFailed={() => setFailedUrl(url)} onPreviewState={earlier ? onPreviewState : undefined} panelVisible={panelVisible} previewLive={previewLive} row={row} url={url} />
 				{earlierPicture}
 			</span>
 		);
@@ -141,7 +143,7 @@ export function ArtifactSnapshotThumbnail({ row, previewLive = true, size, panel
  * has been drawn on screen for a while, or, while another card draws the page live, the file's
  * icon, which asks once it has been on screen for a while.
  */
-function PendingThumbnail({ row, previewLive, live, job, url, panelVisible, onFailed }: { row: ArtifactRow; previewLive: boolean; live: boolean; job: ArtifactSnapshotJob; url: string; panelVisible: boolean; onFailed: () => void }) {
+function PendingThumbnail({ row, previewLive, live, job, url, panelVisible, onFailed, onPreviewState }: { row: ArtifactRow; previewLive: boolean; live: boolean; job: ArtifactSnapshotJob; url: string; panelVisible: boolean; onFailed: () => void; onPreviewState?: (state: ArtifactPreviewState) => void }) {
 	const container = useRef<HTMLSpanElement>(null);
 	// Counted for the card's whole mount, not per run of the effect: a card that becomes the live
 	// one restarts the effect, and must not get a fresh budget for the same snapshot.
@@ -172,14 +174,14 @@ function PendingThumbnail({ row, previewLive, live, job, url, panelVisible, onFa
 			// No image (the render failed, or a full queue dropped it): ask again once main's retry
 			// delay has passed and the card is still in view, so a card showing the icon does not
 			// keep it until it remounts; a few times only.
-			const askAgain = () => {
-				if (!disposed) onFailed();
+			const askAgain = (failed: boolean) => {
+				if (!disposed && failed) onFailed();
 				if (!disposed && sent.count < MAX_REQUESTS) retry = setTimeout(() => observer.observe(element), ARTIFACT_SNAPSHOT_RETRY_MS + 1_000);
 			};
 			void aoBridge.artifactSnapshot.request(job).then((ok) => {
 				if (ok) void markSnapshotRendered(url, isAccountBoundSnapshot(job));
-				else askAgain();
-			}, askAgain);
+				else askAgain(ok === false);
+			}, () => askAgain(true));
 		};
 		// Only a card that stays in view: a fast scroll past a card does not render it.
 		const observer = new IntersectionObserver(([entry]) => {
@@ -199,7 +201,7 @@ function PendingThumbnail({ row, previewLive, live, job, url, panelVisible, onFa
 
 	return (
 		<span ref={container} className="pointer-events-none absolute inset-0 block">
-			{live ? <ArtifactThumbnail pageHeight={artifactSnapshotDimensions(job).pageHeight} panelVisible={panelVisible} row={row} previewLive={previewLive} /> : <ArtifactIconPlaceholder row={row} />}
+			{live ? <ArtifactThumbnail onPreviewState={onPreviewState} pageHeight={artifactSnapshotDimensions(job).pageHeight} panelVisible={panelVisible} row={row} previewLive={previewLive} /> : <ArtifactIconPlaceholder row={row} />}
 		</span>
 	);
 }

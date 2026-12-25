@@ -15,7 +15,7 @@ import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWor
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { useStartSessionFromArtifact } from "../hooks/useStartSessionFromArtifact";
 import { useAllArtifacts } from "../hooks/useAllArtifacts";
-import { aoBridge } from "../lib/bridge";
+import { discardDeletedSnapshots } from "../lib/artifact-preview";
 import {
 	ARTIFACT_OWNERS,
 	ARTIFACT_SHARINGS,
@@ -330,7 +330,7 @@ export function ArtifactsView() {
 			// Unsent comments on a deleted file have nothing left to point at.
 			rows.forEach((row, index) => {
 				if (results[index]?.status !== "fulfilled") return;
-				void aoBridge.artifactSnapshot.discard({ sessionId: row.sessionId, path: row.path, hostId: row.hostId, cloud: row.cloud && { orgId: row.cloud.orgId } }).catch(() => undefined);
+				discardDeletedSnapshots({ sessionId: row.sessionId, path: row.path, hostId: row.hostId, cloud: row.cloud && { orgId: row.cloud.orgId } });
 				useArtifactCommentsStore.getState().pruneArtifact(row.sessionId, row.path, row.hostId, row.id, notesPathShared(row, sessionFilesOf(row)));
 			});
 			const linksLive = await Promise.all(links.map((link, index) => results[index]?.status === "fulfilled" ? link.unpublish() : 0));

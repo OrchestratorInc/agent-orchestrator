@@ -338,7 +338,7 @@ export function createArtifactSnapshotStore(options: {
 			if (keep !== undefined) return;
 			const folder = isAccountBoundSnapshot(file) ? cloudDirectory : directory;
 			const names = await fs.readdir(folder).catch(() => [] as string[]);
-			await Promise.all(names.filter((name) => name.startsWith(`${fileId}-`) && name.endsWith(".webp")).map((name) => fs.rm(path.join(folder, name), { force: true })));
+			await Promise.all(names.filter((name) => UNNAMED_SNAPSHOT.test(name) || (name.startsWith(`${fileId}-`) && name.endsWith(".webp"))).map((name) => fs.rm(path.join(folder, name), { force: true })));
 		},
 		/** Deletes every Cloud snapshot, for a sign-out: nothing of an account's content stays on disk. */
 		async clearCloud(): Promise<void> {
@@ -381,13 +381,13 @@ export function createArtifactSnapshotStore(options: {
 	};
 }
 
-/** Answers the renderer's request to render a missing snapshot: true once it is cached. */
+/** Answers the renderer's request to render a missing snapshot: true once it is cached, false when it failed, null when a full queue dropped it. */
 export function registerArtifactSnapshotIpc(deps: { ipcMain: Pick<IpcMain, "handle">; store: Pick<ArtifactSnapshotStore, "request" | "discard"> }): void {
 	deps.ipcMain.handle("artifactSnapshot:request", async (_event, value: unknown, ahead: unknown) => {
 		const job = parseArtifactSnapshotJob(value);
 		if (!job) return false;
 		const result = await deps.store.request(job, { ahead: ahead === true });
-		return result !== null && result !== SNAPSHOT_DROPPED;
+		return result === SNAPSHOT_DROPPED ? null : result !== null;
 	});
 	deps.ipcMain.handle("artifactSnapshot:discard", async (_event, value: unknown, keep: unknown) => {
 		const file = parseArtifactSnapshotFile(value);

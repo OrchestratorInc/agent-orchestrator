@@ -203,7 +203,10 @@ describe("artifact snapshot store", () => {
 			await store.request(job({ path: "gone.md" }));
 			await store.request(job({ path: "gone.md", theme: "light", size: "5:4" }));
 			await store.request(job({ path: "stays.md" }));
+			const oldName = path.join(directory, `${"a".repeat(40)}.webp`);
+			await fs.writeFile(oldName, "x");
 			await store.discard(job({ path: "gone.md" }));
+			await expect(fs.stat(oldName)).rejects.toThrow();
 			expect(await store.get(job({ path: "gone.md" }))).toBeNull();
 			expect(await store.get(job({ path: "gone.md", theme: "light", size: "5:4" }))).toBeNull();
 			expect(await store.get(job({ path: "stays.md" }))).not.toBeNull();
@@ -459,7 +462,7 @@ describe("registerArtifactSnapshotIpc", () => {
 		expect(store.request).toHaveBeenLastCalledWith(expect.objectContaining({ hostId: "host-2" }), { ahead: false });
 		expect(await request({}, job())).toBe(true);
 		store.request.mockResolvedValueOnce(SNAPSHOT_DROPPED).mockResolvedValueOnce(null);
-		expect(await request({}, job())).toBe(false);
+		expect(await request({}, job())).toBeNull();
 		expect(await request({}, job())).toBe(false);
 	});
 });

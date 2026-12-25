@@ -1,6 +1,9 @@
 import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ARTIFACT_SNAPSHOT_RETRY_MS } from "../../shared/artifact-snapshot";
 import { useSnapshotsAhead } from "../hooks/useSnapshotsAhead";
+import { discardDeletedSnapshots } from "../lib/artifact-preview";
 import type { ArtifactRow } from "../lib/artifacts";
 import type { WorkspaceSummary } from "../types/workspace";
 import { ArtifactSnapshotThumbnail, ArtifactTileThumbnail } from "./ArtifactSnapshotThumbnail";
@@ -9,7 +12,11 @@ const mocks = vi.hoisted(() => ({ request: vi.fn(), discard: vi.fn(), state: "co
 
 vi.mock("../lib/bridge", () => ({ aoBridge: { artifactSnapshot: { request: mocks.request, discard: mocks.discard } } }));
 vi.mock("./ArtifactThumbnail", () => ({
-	ArtifactThumbnail: ({ pageHeight }: { pageHeight?: number }) => <div data-testid="live-thumbnail" data-page-height={pageHeight} data-preview-state={mocks.state} />,
+	ArtifactThumbnail: ({ onPreviewState, pageHeight }: { onPreviewState?: (state: string) => void; pageHeight?: number }) => {
+		const { state } = mocks;
+		useLayoutEffect(() => onPreviewState?.(state), [onPreviewState, state]);
+		return <div data-testid="live-thumbnail" data-page-height={pageHeight} data-preview-state={state} />;
+	},
 }));
 
 const observers: FakeObserver[] = [];
@@ -322,12 +329,39 @@ describe("an edited file's card", () => {
 		expect(earlier(container)).toBeNull();
 		fireEvent.load(container.querySelector("img")!);
 
-		mocks.request.mockResolvedValue(false);
+		// A request dropped from a full queue has not failed.
+		mocks.request.mockResolvedValue(null);
 		rerender(<ArtifactSnapshotThumbnail row={page("2026-11-10T12:00:00Z")} />);
 		fireEvent.error(container.querySelector("img:not([data-earlier-picture])")!);
-		expect(earlier(container)).not.toBeNull();
 		scrollIntoView();
 		await act(() => vi.advanceTimersByTimeAsync(500));
+		expect(earlier(container)).not.toBeNull();
+		mocks.request.mockResolvedValue(false);
+		await act(() => vi.advanceTimersByTimeAsync(ARTIFACT_SNAPSHOT_RETRY_MS + 1_000));
+		scrollIntoView();
+		await act(() => vi.advanceTimersByTimeAsync(500));
+		expect(earlier(container)).toBeNull();
+	});
+
+	it("shows the earlier picture only until the live preview has drawn", async () => {
+		const notes = (updatedAt: string) => row({ path: "kept.md", updatedAt });
+		const { container, rerender } = render(<ArtifactSnapshotThumbnail row={notes("2026-11-10T10:00:00Z")} />);
+		fireEvent.load(container.querySelector("img")!);
+		mocks.state = "loading";
+		rerender(<ArtifactSnapshotThumbnail row={notes("2026-11-10T11:00:00Z")} />);
+		fireEvent.error(container.querySelector("img:not([data-earlier-picture])")!);
+		expect(earlier(container)).not.toBeNull();
+		mocks.state = "content";
+		rerender(<ArtifactSnapshotThumbnail row={notes("2026-11-10T11:00:00Z")} />);
+		expect(earlier(container)).toBeNull();
+	});
+
+	it("never shows a deleted file's picture for a new file at its path", () => {
+		const { container, rerender } = render(<ArtifactSnapshotThumbnail row={page("2026-11-10T10:00:00Z")} />);
+		fireEvent.load(container.querySelector("img")!);
+		discardDeletedSnapshots({ sessionId: "s1", path: "kept.html" });
+		expect(mocks.discard).toHaveBeenCalledWith({ sessionId: "s1", path: "kept.html" });
+		rerender(<ArtifactSnapshotThumbnail row={page("2026-11-10T13:00:00Z")} />);
 		expect(earlier(container)).toBeNull();
 	});
 });
@@ -337,7 +371,7 @@ describe("useSnapshotsAhead", () => {
 		id: "p1",
 		name: "Project",
 		...extra,
-		sessions: [{ id: "s1", title: "Session", outputType: "artifact", artifactFiles: files.map(([path, minute]) => ({ path, name: path, kind: /html$/.test(path) ? "html" : "file", updatedAt: `2026-11-10T10:${minute}:00Z`, registered: true })) }],
+		sessions: [{ id: "s1", title: "Session", outputType: "artifact", artifactFiles: files.map(([path, minute]) => ({ path, name: path, kind: /html$/.test(path) ? "html" : "file", rawUrl: `http://127.0.0.1:3002/${path}`, updatedAt: `2026-11-10T10:${minute}:00Z`, registered: true })) }],
 	}) as unknown as WorkspaceSummary;
 	const asked = () => mocks.request.mock.calls.map(([job, ahead]) => [job.path, job.updatedAt.slice(14, 16), ahead]);
 
@@ -357,5 +391,32 @@ describe("useSnapshotsAhead", () => {
 		unmount();
 		await act(() => vi.advanceTimersByTimeAsync(5_000));
 		expect(asked()).toHaveLength(1);
+	});
+
+	it("asks for a file once it is among the newest, and not for one deleted before it settled", async () => {
+		const files = Array.from({ length: 51 }, (_, index) => [`f${index}.csv`, 10 + index % 50] as [string, number]);
+		const { rerender } = renderHook(({ shown }) => useSnapshotsAhead([workspace(shown)]), { initialProps: { shown: files } });
+		await act(() => vi.advanceTimersByTimeAsync(1_000));
+		const gone = files[50]!;
+		rerender({ shown: files.slice(0, 50) });
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		const paths = asked().map(([path]) => path);
+		expect(paths).toHaveLength(50);
+		expect(paths).not.toContain(gone[0]);
+	});
+
+	it("leaves out a file that may load a picture from the internet", async () => {
+		const texts: Record<string, string> = {
+			"plain.md": "# Plan\n\nSee https://example.com",
+			"local.md": "![Chart](./chart.png)",
+			"remote.md": "![x][pixel]\n\n[pixel]: HTTPS://example.com/pixel.png",
+			"encoded.md": "![x](&#104;ttps://example.com/pixel.png)",
+			"diagram.md": "```mermaid\nflowchart TD\n A@{ img: \"//example.com/pixel.png\" }\n```",
+			"flow.mmd": "flowchart TD\n A --> B",
+		};
+		vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(texts[url.split("/").pop()!])));
+		renderHook(() => useSnapshotsAhead([workspace(Object.keys(texts).map((path) => [path, 10]))]));
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		expect(asked().map(([path]) => path).sort()).toEqual(["local.md", "plain.md"]);
 	});
 });

@@ -16,6 +16,7 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { cloudArtifactFileUrl, useCloudArtifactAccess } from "../hooks/useCloudArtifacts";
 import { aoBridge } from "../lib/bridge";
+import { discardDeletedSnapshots } from "../lib/artifact-preview";
 import type { CloudCpClient } from "../lib/cloud-cp";
 import { artifactChangeError, artifactKey, canChangeSessionArtifacts, findHostShareLink } from "../lib/artifacts";
 import { evictArtifactFramesForArtifact } from "../lib/artifact-frame-cache";
@@ -176,7 +177,7 @@ export function ArtifactActionsMenu({
 			await (session.cloud
 				? cloudClient.deleteSessionArtifact(session.cloud.orgId, session.id, artifact.path).catch((error: unknown) => { throw artifactChangeError(error, t("artifacts.viewOnly")); })
 				: deleteSessionArtifactFile({ path: artifact.path, sessionId: session.id, hostId }));
-			void aoBridge.artifactSnapshot.discard({ sessionId: session.id, path: artifact.path, hostId: session.cloud ? undefined : hostId, cloud: session.cloud && { orgId: session.cloud.orgId } }).catch(() => undefined);
+			discardDeletedSnapshots({ sessionId: session.id, path: artifact.path, hostId: session.cloud ? undefined : hostId, cloud: session.cloud && { orgId: session.cloud.orgId } });
 			// Unsent comments on it have nothing left to point at.
 			useArtifactCommentsStore.getState().pruneArtifact(session.id, artifact.path, session.cloud ? undefined : hostId, artifact.id, notesPathShared);
 			return links.unpublish();

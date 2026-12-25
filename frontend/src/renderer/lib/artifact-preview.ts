@@ -9,6 +9,7 @@ import { sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFil
 import { sessionDeliverables, sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { artifactContentUrl } from "./artifact-content-url";
 import type { ArtifactRow } from "./artifacts";
+import { aoBridge } from "./bridge";
 import { isDelimitedTextPath } from "./delimited-text";
 import { downscaledImage, requestDownscaledImage } from "./downscaled-image";
 import { LOCAL_HOST } from "./hosts";
@@ -131,6 +132,13 @@ export function lastShownSnapshot(job: ArtifactSnapshotJob): string | undefined 
 
 export function rememberShownSnapshot(job: ArtifactSnapshotJob, src: string): void {
 	if (!isAccountBoundSnapshot(job)) lastShown.set(pictureKey(job), src);
+}
+
+/** For a file that was deleted: its pictures go, and a new file at its path never shows them. */
+export function discardDeletedSnapshots(file: Pick<ArtifactSnapshotJob, "sessionId" | "path" | "hostId" | "cloud">): void {
+	const prefix = JSON.stringify([file.sessionId, file.path]).replace(/]$/, ",");
+	for (const key of [...lastShown.keys()]) if (key.startsWith(prefix)) lastShown.delete(key);
+	void aoBridge.artifactSnapshot.discard(file).catch(() => undefined);
 }
 
 export function getSnapshotStatus(url: string): "missing" | "ready" | undefined {
