@@ -11,10 +11,14 @@ function setup() {
 	const panel: Sender = { mainFrame: {} };
 	const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
 	const listeners = new EventEmitter();
+	const on = (channel: string, listener: (...args: unknown[]) => void) => listeners.on(channel, listener);
+	const off = (channel: string, listener: (...args: unknown[]) => void) => listeners.off(channel, listener);
 	const ipcMain = {
 		handle: (channel: string, handler: (event: unknown, ...args: unknown[]) => unknown) => void handlers.set(channel, handler),
-		on: (channel: string, listener: (...args: unknown[]) => void) => listeners.on(channel, listener),
-		off: (channel: string, listener: (...args: unknown[]) => void) => listeners.off(channel, listener),
+		on,
+		addListener: on,
+		off,
+		removeListener: off,
 	} as unknown as IpcMain;
 	installIpcSenderCheck(ipcMain, (contents) => contents === (app as unknown as WebContents));
 	return {
@@ -41,10 +45,10 @@ describe("installIpcSenderCheck", () => {
 		expect(handler).toHaveBeenCalledTimes(1);
 	});
 
-	it("hears a message only from the top frame of an app page, until it is removed", () => {
+	it.each([["on", "off"], ["addListener", "removeListener"]] as const)("hears a message only from the top frame of an app page, from %s until %s", (add, remove) => {
 		const { app, panel, ipcMain, listeners, send } = setup();
 		const listener = vi.fn();
-		ipcMain.on("browser:setBounds", listener);
+		ipcMain[add]("browser:setBounds", listener);
 
 		send("browser:setBounds", panel);
 		send("browser:setBounds", app, {});
@@ -52,7 +56,7 @@ describe("installIpcSenderCheck", () => {
 		send("browser:setBounds", app);
 		expect(listener).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sender: app }), "input");
 
-		ipcMain.off("browser:setBounds", listener);
+		ipcMain[remove]("browser:setBounds", listener);
 		expect(listeners.listenerCount("browser:setBounds")).toBe(0);
 	});
 

@@ -19,7 +19,7 @@ const OTHER_PAGE_CHANNELS: ReadonlySet<string> = new Set([
  * top frame of the app's own pages, except on OTHER_PAGE_CHANNELS.
  */
 export function installIpcSenderCheck(
-	ipcMain: Pick<IpcMain, "handle" | "on" | "off">,
+	ipcMain: Pick<IpcMain, "handle" | "on" | "off" | "addListener" | "removeListener">,
 	isAppPage: (contents: WebContents) => boolean,
 ): void {
 	const fromApp = (event: IpcMainEvent | IpcMainInvokeEvent) =>
@@ -46,4 +46,6 @@ export function installIpcSenderCheck(
 	const off = ipcMain.off.bind(ipcMain);
 	ipcMain.off = (channel, listener) =>
 		off(channel, OTHER_PAGE_CHANNELS.has(channel) ? listener : (checked.get(listener) ?? listener));
+	ipcMain.addListener = ipcMain.on;
+	ipcMain.removeListener = ipcMain.off;
 }
