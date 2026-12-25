@@ -466,7 +466,7 @@ func (c *SessionsController) cloudSpawn(w http.ResponseWriter, r *http.Request) 
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	origin := domain.CloudOrigin{SessionID: strings.TrimSpace(in.Origin.SessionID), Name: strings.TrimSpace(in.Origin.Name),
+	origin := domain.CloudOrigin{SessionID: strings.TrimSpace(in.Origin.SessionID), Name: cmp.Or(strings.TrimSpace(in.Origin.Name), "Cloud agent"),
 		ProjectName: strings.TrimSpace(in.Origin.ProjectName), Walled: in.Walled}
 	if in.ProjectID == "" || origin.SessionID == "" || in.Kind == domain.KindSubagent {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CLOUD_SPAWN_INVALID", "A Cloud start needs a project and the Cloud session that asked for it", nil)
@@ -569,7 +569,7 @@ func (c *SessionsController) startSession(w http.ResponseWriter, r *http.Request
 	if origin != nil && sess.CloudOrigin != nil && c.Notify != nil {
 		name := cmp.Or(sess.DisplayName, string(sess.ID))
 		_ = c.Notify(r.Context(), ports.NotificationIntent{Type: domain.NotificationOrchestratorMessage, SessionID: sess.ID, ProjectID: sess.ProjectID,
-			SourceKey: "cloud_spawn:" + string(sess.ID), SessionDisplayName: name, Title: fmt.Sprintf("A Cloud agent started %s in %s", name, cmp.Or(origin.ProjectName, "Cloud"))})
+			SourceKey: "cloud_spawn:" + string(sess.ID), SessionDisplayName: name, Title: fmt.Sprintf("%s started %s from Cloud", origin.Name, name)})
 	}
 	envelope.WriteJSON(w, http.StatusCreated, SpawnSessionResponse{Session: sessionView(r, c.HostID, sess), PromptBytes: promptBytes, SystemPromptBytes: systemPromptBytes})
 }
