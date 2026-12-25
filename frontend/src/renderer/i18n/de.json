@@ -4992,6 +4992,8 @@
 	"remote.removeHost": "{{label}} entfernen",
 	"remote.setupHint": "Führen Sie ao remote pair auf dem anderen Computer aus, um die Adresse und einen einmaligen Kopplungscode zu erhalten. Ist der Fernzugriff aus, führen Sie dort zuerst ao remote on aus.",
 	"remote.filledFromLink": "Aus einem Link einer anderen App ausgefüllt. Prüfen Sie Name und Adresse, bevor Sie den Host hinzufügen.",
+	"remote.linkOffered": "Eine andere App hat einen Link zum Hinzufügen eines Hosts geöffnet",
+	"remote.linkOfferedDescription": "{{name}} unter {{address}}. „Ersetzen“ überschreibt, was jetzt in diesem Formular steht.",
 	"remote.keepPassword": "Leer lassen, um das aktuelle Passwort beizubehalten",
 	"remote.saving": "Wird gespeichert…",
 	"remote.saveHost": "Host speichern",

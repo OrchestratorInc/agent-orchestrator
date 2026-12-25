@@ -83,11 +83,50 @@ it("takes a link that arrives while Remote hosts is open", async () => {
 	expect(screen.getByRole("textbox", { name: "Address" })).toHaveValue("http://10.0.0.5:3011");
 });
 
-it("leaves a link waiting while the user is signed out", () => {
-	account.status = "unauthenticated";
+it("asks before a link replaces what is in the form", async () => {
 	renderSettings();
-	expect(remotes.takePendingAddLink).not.toHaveBeenCalled();
-	expect(remotes.onAddLink).not.toHaveBeenCalled();
+	await waitFor(() => expect(remotes.addLinkListener).not.toBeNull());
+	const name = screen.getByRole("textbox", { name: "Name" });
+	const address = screen.getByRole("textbox", { name: "Address" });
+	fireEvent.change(name, { target: { value: "mine" } });
+	fireEvent.change(address, { target: { value: "http://mine:3001" } });
+	remotes.takePendingAddLink.mockResolvedValueOnce({ label: "box-2", url: "https://box-2.example", code: "NEW-2" });
+	act(() => remotes.addLinkListener?.());
+	expect(await screen.findByText(/box-2 at https:\/\/box-2\.example/)).toBeVisible();
+	expect(name).toHaveValue("mine");
+	expect(address).toHaveValue("http://mine:3001");
+	fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+	expect(name).toHaveValue("box-2");
+	expect(address).toHaveValue("https://box-2.example");
+	expect(screen.getByLabelText("Pairing code or password")).toHaveValue("NEW-2");
+	expect(remotes.add).not.toHaveBeenCalled();
+});
+
+it("keeps a link that arrives while another host is being saved", async () => {
+	let finishAdd: ((health: "online") => void) | undefined;
+	remotes.add.mockImplementationOnce(() => new Promise((resolve) => { finishAdd = resolve; }));
+	remotes.takePendingAddLink.mockResolvedValueOnce({ label: "box-1", url: "https://box-1.example", code: "ONE" });
+	renderSettings();
+	await waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("box-1"));
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	remotes.takePendingAddLink.mockResolvedValueOnce({ label: "box-2", url: "https://box-2.example", code: "TWO" });
+	act(() => remotes.addLinkListener?.());
+	expect(await screen.findByRole("button", { name: "Replace" })).toBeDisabled();
+	await act(async () => finishAdd?.("online"));
+	await waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(""));
+	fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+	expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("box-2");
+});
+
+it("drops a link that arrives while the user is signed out", async () => {
+	account.status = "unauthenticated";
+	remotes.takePendingAddLink.mockResolvedValueOnce({ label: "box-1", url: "https://box-1.example", code: "ONE" });
+	const view = renderSettings();
+	await waitFor(() => expect(remotes.takePendingAddLink).toHaveBeenCalledOnce());
+	account.status = "authenticated";
+	view.rerender(<QueryClientProvider client={new QueryClient()}><RemoteHostsSettings /></QueryClientProvider>);
+	await waitFor(() => expect(remotes.takePendingAddLink).toHaveBeenCalledTimes(2));
+	expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("");
 });
 
 it("does not expose saved hosts or pairing controls before account sign-in", () => {

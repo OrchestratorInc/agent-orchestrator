@@ -27,6 +27,16 @@ describe("classifyRemoteHostLink", () => {
 		});
 	});
 
+	it("returns the address it checked, so the app connects to that host", () => {
+		const url = (address: string) => {
+			const verdict = classifyRemoteHostLink(link({ address }));
+			return verdict?.ok ? verdict.link.url : verdict;
+		};
+		expect(url("https:\\\\h.example")).toBe("https://h.example");
+		expect(url("https://h.example/base/")).toBe("https://h.example/base");
+		expect(url("https://\u0440aypal.example")).toBe("https://xn--aypal-uye.example");
+	});
+
 	it("leaves other links to their own handlers", () => {
 		expect(classifyRemoteHostLink("ao-app://billing")).toBeNull();
 		expect(classifyRemoteHostLink("ao-app://callback?code=x")).toBeNull();
@@ -43,6 +53,8 @@ describe("classifyRemoteHostLink", () => {
 		["an address that is not a URL", link({ address: "h.example:3011" })],
 		["a login in the address", link({ address: "https://user:pw@h.example" })],
 		["a fragment in the address", link({ address: "https://h.example/#x" })],
+		["a query in the address", link({ address: "https://h.example/?next=" })],
+		["a direction override in the name", link({ address: "https://h.example", name: "a\u202eb" })],
 		["a name past the form's limit", link({ address: "https://h.example", name: "n".repeat(65) })],
 		["a control character in the name", link({ address: "https://h.example", name: "a\nb" })],
 		["a code past its limit", link({ address: "https://h.example", code: "c".repeat(257) })],

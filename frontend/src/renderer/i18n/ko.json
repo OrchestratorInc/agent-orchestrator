@@ -4992,6 +4992,8 @@
 	"remote.removeHost": "{{label}} 제거",
 	"remote.setupHint": "다른 컴퓨터에서 ao remote pair를 실행해 주소와 일회용 페어링 코드를 확인하세요. 원격 액세스가 꺼져 있으면 먼저 그 컴퓨터에서 ao remote on을 실행하세요.",
 	"remote.filledFromLink": "다른 앱이 연 링크로 채워졌습니다. 호스트를 추가하기 전에 이름과 주소를 확인해 주세요.",
+	"remote.linkOffered": "다른 앱이 호스트를 추가하는 링크를 열었습니다",
+	"remote.linkOfferedDescription": "{{name}}({{address}}). 바꾸기를 누르면 이 양식의 현재 내용을 덮어씁니다.",
 	"remote.keepPassword": "비워 두면 현재 비밀번호 유지",
 	"remote.saving": "저장 중…",
 	"remote.saveHost": "호스트 저장",

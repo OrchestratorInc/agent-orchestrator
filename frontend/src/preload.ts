@@ -1242,8 +1242,6 @@ const api = {
 		update: (url: string, changes: { label?: string; url?: string; password?: string }) =>
 			ipcRenderer.invoke("remotes:update", url, changes) as Promise<RemoteHealth>,
 		remove: (url: string) => ipcRenderer.invoke("remotes:remove", url) as Promise<void>,
-		// A host another app handed over (ao-app://remote-hosts/add), taken once,
-		// to fill in the Add host form. onAddLink says one is waiting.
 		takePendingAddLink: () => ipcRenderer.invoke("remotes:takePendingAddLink") as Promise<{ label: string; url: string; code: string } | null>,
 		onAddLink: (listener: () => void) => {
 			const wrapped = () => listener();

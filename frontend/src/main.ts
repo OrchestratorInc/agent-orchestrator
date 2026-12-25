@@ -548,8 +548,6 @@ let pendingSessionDeepLink: string | null = null;
 // arrived with no shell to take it — flushed on the TRAY_RENDERER_READY
 // handshake like pendingSessionDeepLink.
 let pendingSettingsSection: string | null = null;
-// The newest ao-app://remote-hosts/add link, held until Settings → Remote hosts
-// takes it to fill in its Add host form (remotes:takePendingAddLink).
 let pendingRemoteHostAddLink: RemoteHostAddLink | null = null;
 let daemonProcess: ChildProcess | null = null;
 let daemonProcessKeepAlive = false;
@@ -5565,6 +5563,11 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 		if (contents && !contents.isDestroyed() && !contents.isLoading()) contents.send("cloud:openSharedArtifact", artifact);
 		return;
 	}
+	const remoteHost = classifyRemoteHostLink(url);
+	if (remoteHost && !remoteHost.ok) {
+		console.warn("AO: ignored a malformed remote-hosts link");
+		return;
+	}
 	// macOS keeps the app (and tray) alive after the close button —
 	// window-all-closed does not quit — and a link clicked then fires open-url
 	// without activate, so nothing else recreates the shell. Hidden utility
@@ -5593,15 +5596,7 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 		}
 		return;
 	}
-	// Another app hands over a host to add: open Settings on Remote hosts with
-	// its Add host form filled in. The user checks it and clicks Add host, so
-	// nothing is added from the link alone. A malformed link opens nothing.
-	const remoteHost = classifyRemoteHostLink(url);
 	if (remoteHost) {
-		if (!remoteHost.ok) {
-			console.warn("AO: ignored a malformed remote-hosts link");
-			return;
-		}
 		pendingRemoteHostAddLink = remoteHost.link;
 		const contents = getShellWebContents();
 		if (contents && !contents.isDestroyed() && !contents.isLoading()) {
