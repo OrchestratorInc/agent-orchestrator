@@ -48,6 +48,17 @@ describe("cloud client", () => {
 		]);
 	});
 
+	it("does not retry a refused Claude account once the save is cancelled", async () => {
+		const save = new AbortController();
+		const { client, calls } = harness(() => {
+			save.abort();
+			return ok({ code: "invalid_request" }, 400);
+		});
+		const account = { accountUuid: "11111111-1111-4111-8111-111111111111" };
+		await expect(client.putProviderConnection("claude-code", "oauth_token", "sk-ant-oat01-x", account, save.signal)).rejects.toThrow();
+		expect(calls).toHaveLength(1);
+	});
+
 	it("reads the Retry-After of a worker that is still starting", async () => {
 		const { client } = harness(() => new Response(JSON.stringify({ error: "Conflict", code: "WORKER_STARTING", message: "The session is still starting. Try again shortly.", requestId: "r" }), {
 			status: 409, headers: { "Content-Type": "application/json", "Retry-After": "5" },
