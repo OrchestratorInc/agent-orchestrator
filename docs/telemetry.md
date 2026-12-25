@@ -532,7 +532,8 @@ Orchestrator.inc sends structured events in a few broad categories:
   project, or path
 - Whether the app shows Orchestrator V1 or V2: `orchestrator_mode` (`v1` or
   `v2`) on the daily `ao.app.active` heartbeat when the daemon can read the
-  setting, and `ao.orchestrators.mode_changed` (`from` and `to`, each `v1` or
+  setting, or the value this app last read when the daemon has not answered
+  yet, and `ao.orchestrators.mode_changed` (`from` and `to`, each `v1` or
   `v2`, and `source`) when you change it in Settings. `source` is `settings`
   for turning V2 off, `intro_got_it` or `intro_dismissed` for keeping V2 from
   its pop-up, and `intro_not_now` (`from` and `to` both `v1`) for turning it
