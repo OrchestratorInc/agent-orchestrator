@@ -3658,11 +3658,22 @@ func (c *Controller) finishInputSend(
 	if msg.FinishSend == nil {
 		return err
 	}
-	if err == nil && turn.ID == "" {
-		turn, _, err = sentMessageReceipt(ctx, c.store, c.conversation.ID, msg.UserMessage(requestID), true)
+	if turn.ID == "" {
+		var lookupErr error
+		turn, _, lookupErr = sentMessageReceipt(context.WithoutCancel(ctx), c.store, c.conversation.ID, msg.UserMessage(requestID), true)
+		if err == nil {
+			err = lookupErr
+		}
 	}
-	if err == nil && (turn.ID == "" || turn.State == domain.TurnStateFailed || turn.State == domain.TurnStateCancelled) {
-		err = ports.ErrChatReplyUndelivered
+	if turn.State == domain.TurnStateFailed || turn.State == domain.TurnStateCancelled {
+		msg.FinishSend(ports.ErrChatReplyUndelivered)
+		if err != nil {
+			return err
+		}
+		return ports.ErrChatReplyUndelivered
+	}
+	if err == nil && turn.ID == "" {
+		err = ports.ErrChatReplyUnconfirmed
 	}
 	msg.FinishSend(err)
 	if err != nil {

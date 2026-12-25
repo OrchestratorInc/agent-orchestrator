@@ -646,11 +646,21 @@ func TestAsyncQuestionRetriesUntilAnswerQueued(t *testing.T) {
 		}
 		return msg
 	}
-	answer().FinishSend(errors.New("queue unavailable"))
+	first := answer()
+	first.FinishSend(ports.ErrChatReplyUnconfirmed)
+	uncertain := answer()
+	if uncertain.UserMessage(event.RequestID).ClientMessageID != first.UserMessage(event.RequestID).ClientMessageID {
+		t.Fatal("uncertain delivery must reuse its receipt")
+	}
+	uncertain.FinishSend(ports.ErrChatReplyUndelivered)
 	if len(c.events) != 0 {
 		t.Fatal("failed send settled the question")
 	}
-	answer().FinishSend(nil)
+	retry := answer()
+	if retry.UserMessage(event.RequestID).ClientMessageID == first.UserMessage(event.RequestID).ClientMessageID {
+		t.Fatal("retry would replay the failed receipt")
+	}
+	retry.FinishSend(nil)
 	select {
 	case ev := <-c.events:
 		if ev.Kind != ports.ChatEventInputResolved || ev.RequestID != "q1" || !bytes.Contains(ev.Detail, []byte("Start review")) {

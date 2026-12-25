@@ -8070,7 +8070,7 @@ func TestQueuedInputAnswerSettlesBeforeTheNextTurn(t *testing.T) {
 	}
 }
 
-func TestDuplicateFailedAnswerDoesNotSettleQuestion(t *testing.T) {
+func TestFailedAnswerRetryNeedsFreshReceipt(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	h.conv.emit(ports.ChatEvent{
@@ -8100,5 +8100,18 @@ func TestDuplicateFailedAnswerDoesNotSettleQuestion(t *testing.T) {
 	}
 	if len(snapshot.Activities) != 1 || snapshot.Activities[0].Status != domain.ActivityStatusPending {
 		t.Fatalf("failed answer closed the question: %+v", snapshot.Activities)
+	}
+	h.conv.mu.Lock()
+	h.conv.inputErr = &ports.ChatInputAnswerMessage{Text: "Start review", Attempt: 1, FinishSend: func(error) {}}
+	h.conv.mu.Unlock()
+	if err := h.svc.ResolveInput(ctx, testSession, "q1", response); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err = h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Activities) != 1 || snapshot.Activities[0].Status != domain.ActivityStatusResolved {
+		t.Fatalf("retry did not settle the question: %+v", snapshot.Activities)
 	}
 }

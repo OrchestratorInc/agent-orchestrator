@@ -1206,6 +1206,7 @@ type ChatInputResponder interface {
 // asked without waiting. The caller reports whether the message was sent or queued.
 type ChatInputAnswerMessage struct {
 	Text       string
+	Attempt    int
 	FinishSend func(error)
 }
 
@@ -1217,9 +1218,13 @@ func (m *ChatInputAnswerMessage) Error() string {
 // user's next message.
 const ChatInputAnswerPrefix = "input-answer:"
 
-// UserMessage is the answer as the user's next message, once per question.
+// UserMessage is the answer as the user's next message, once per submission.
 func (m *ChatInputAnswerMessage) UserMessage(requestID string) ChatUserMessage {
-	return ChatUserMessage{Text: m.Text, Origin: domain.MessageOriginHuman, ClientMessageID: ChatInputAnswerPrefix + requestID}
+	id := ChatInputAnswerPrefix + requestID
+	if m.Attempt > 0 {
+		id = fmt.Sprintf("%sretry:%d:%s", ChatInputAnswerPrefix, m.Attempt, requestID)
+	}
+	return ChatUserMessage{Text: m.Text, Origin: domain.MessageOriginHuman, ClientMessageID: id}
 }
 
 // ErrChatReplyUndelivered means the answer was committed locally but the

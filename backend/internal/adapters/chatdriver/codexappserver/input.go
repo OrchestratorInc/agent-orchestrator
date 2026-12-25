@@ -320,6 +320,7 @@ func (p *parkedInput) reply(response ports.ChatInputResponse) (userInputReply, e
 type asyncQuestion struct {
 	parked  *parkedInput
 	sending bool
+	attempt int
 }
 
 // parkAsyncQuestion turns a question Codex asked without waiting (an agent
@@ -421,7 +422,8 @@ func (c *conversation) resolveAsyncQuestion(requestID string, response ports.Cha
 	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
 	c.mu.Unlock()
 	return true, &ports.ChatInputAnswerMessage{
-		Text: asyncAnswerText(question.parked.params.Questions, reply),
+		Text:    asyncAnswerText(question.parked.params.Questions, reply),
+		Attempt: question.attempt,
 		FinishSend: func(err error) {
 			c.mu.Lock()
 			if c.asyncQuestions[requestID] != question {
@@ -430,6 +432,9 @@ func (c *conversation) resolveAsyncQuestion(requestID string, response ports.Cha
 			}
 			if err != nil {
 				question.sending = false
+				if errors.Is(err, ports.ErrChatReplyUndelivered) {
+					question.attempt++
+				}
 				c.mu.Unlock()
 				return
 			}
