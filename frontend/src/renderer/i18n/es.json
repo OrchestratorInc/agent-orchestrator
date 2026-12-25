@@ -2663,6 +2663,7 @@
 	"settings.updates.featurePinned": "El PR #{{pr}} está fijado pero aún no instalado.",
 	"settings.updates.featureTracking": "Las actualizaciones automáticas, si están activadas, seguirán el PR #{{pr}} hasta que vuelvas a la versión principal o se retire la compilación.",
 	"settings.updates.latest": "Estás en la última versión.",
+	"settings.updates.latestAtLastCheck": "En la última comprobación correcta estabas en la última versión.",
 	"settings.updates.needInstalledApp": "Las actualizaciones requieren la aplicación instalada.",
 	"settings.updates.noFeatureReleases": "No hay versiones de funciones activas.",
 	"settings.updates.notChecked": "Aún no se han buscado actualizaciones.",

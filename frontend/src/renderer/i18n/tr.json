@@ -3108,6 +3108,7 @@
 	"settings.updates.featurePinned": "PR #{{pr}} sabitlendi ancak henüz kurulmadı.",
 	"settings.updates.featureTracking": "Otomatik güncellemeler etkinse, başlangıca dönene veya derleme emekli olana kadar PR #{{pr}} izlenmeye devam eder.",
 	"settings.updates.latest": "En son sürümdesiniz.",
+	"settings.updates.latestAtLastCheck": "Son başarılı denetimde en son sürümdeydiniz.",
 	"settings.updates.needInstalledApp": "Güncellemeler kurulu uygulamayı gerektirir.",
 	"settings.updates.noFeatureReleases": "Yayında özellik sürümü yok.",
 	"settings.updates.notChecked": "Güncellemeler henüz denetlenmedi.",

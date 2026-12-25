@@ -3198,6 +3198,7 @@
 	"settings.updates.featurePinned": "PR #{{pr}} is pinned but not yet installed.",
 	"settings.updates.featureTracking": "Automatic updates, if enabled, keep tracking PR #{{pr}} until you return home or the build retires.",
 	"settings.updates.latest": "You're on the latest version.",
+	"settings.updates.latestAtLastCheck": "You were on the latest version at the last successful check.",
 	"settings.updates.needInstalledApp": "Updates need the installed app.",
 	"settings.updates.noFeatureReleases": "No live feature releases.",
 	"settings.updates.notChecked": "Updates haven't been checked yet.",

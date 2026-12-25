@@ -1397,6 +1397,20 @@ describe("startAutoUpdates", () => {
     expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(4);
   });
 
+  it("keeps the base interval while automatic checks fail offline (#12850)", async () => {
+    vi.useFakeTimers();
+    const intervals = vi.spyOn(globalThis, "setInterval");
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { module, autoUpdater } = await importAutoUpdater();
+    autoUpdater.checkForUpdates.mockRejectedValue(new Error("net::ERR_INTERNET_DISCONNECTED"));
+    await module.startAutoUpdates(stateDir);
+    for (let check = 0; check < 3; check += 1) {
+      expect(latestInterval(intervals).delay).toBe(15 * 60 * 1000);
+      await vi.advanceTimersByTimeAsync(latestInterval(intervals).delay);
+    }
+    expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(4);
+  });
+
   it("logs updater error events during automatic checks without broadcasting renderer errors", async () => {
     const consoleErrorSpy = vi
       .spyOn(console, "error")
@@ -2150,6 +2164,19 @@ describe("startAutoUpdates", () => {
     });
   });
 
+  it("gives no restart guidance when a manual check fails offline (#12850)", async () => {
+    const { module, autoUpdater } = await importAutoUpdater();
+    autoUpdater.checkForUpdates.mockRejectedValueOnce(new Error("net::ERR_INTERNET_DISCONNECTED"));
+
+    await module.checkForUpdatesNow(stateDir);
+
+    expect(module.getUpdateStatus()).toEqual({
+      state: "error",
+      message: "Couldn't check for updates — the update server couldn't be reached. Check your connection and try again.",
+      errorInfo: { kind: "unreachable", phase: "check" },
+    });
+  });
+
   it("flags net errors on a net:: error event during a manual check", async () => {
     const { module, updaterEvents } = await importAutoUpdater();
 
@@ -2273,6 +2300,31 @@ describe("startAutoUpdates", () => {
       state: "idle",
       checksFailing: true,
     });
+  });
+
+  it("neither extends nor breaks the net:: streak while offline (#12850)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { module, autoUpdater, updaterEvents } = await importAutoUpdater();
+    const failWith = (message: string) => () => {
+      updaterEvents.get("checking-for-update")?.();
+      updaterEvents.get("error")?.(new Error(message));
+      return Promise.resolve();
+    };
+
+    autoUpdater.checkForUpdates.mockImplementation(failWith("net::ERR_FAILED"));
+    await module.startAutoUpdates(stateDir);
+    await module.startAutoUpdates(stateDir);
+    autoUpdater.checkForUpdates.mockImplementation(failWith("net::ERR_INTERNET_DISCONNECTED"));
+    await module.startAutoUpdates(stateDir);
+    await module.startAutoUpdates(stateDir);
+
+    expect(module.getUpdateStatus().staleCheckNudge).toBeUndefined();
+    expect(module.getUpdateStatus()).toMatchObject({ state: "idle", checksFailing: true });
+
+    autoUpdater.checkForUpdates.mockImplementation(failWith("net::ERR_FAILED"));
+    await module.startAutoUpdates(stateDir);
+
+    expect(module.getUpdateStatus()).toMatchObject({ state: "idle", staleCheckNudge: true });
   });
 
   it("counts one failure when an automatic check both emits error and rejects", async () => {

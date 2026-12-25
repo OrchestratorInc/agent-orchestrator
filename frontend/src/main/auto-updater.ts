@@ -735,6 +735,7 @@ let failingChecksPublished = false;
 // One automatic check can both emit an "error" event and reject
 // checkForUpdates(); count that as a single failure.
 let automaticCheckNetFailureCounted = false;
+let automaticCheckFailedOffline = false;
 // Which stage the active operation reached, and what it was fetching. Tracked
 // here because the renderer cannot know either: automatic failures never
 // broadcast a status, and error statuses carry no version.
@@ -1802,6 +1803,7 @@ async function runSerializedUpdaterOperation(
     if (operation === "automatic-check") {
       automaticCheckNetFailureCounted = false;
       automaticCheckFailureCounted = false;
+      automaticCheckFailedOffline = false;
     }
     const nativeFailure = new Promise<never>((_resolve, reject) => { rejectNativeOperation = reject; });
     try {
@@ -1882,9 +1884,14 @@ async function runRetirementPoll(stateDir: string): Promise<void> {
 
 // isNetError checks whether the error is a Chromium network-stack failure
 // (net::ERR_*). When the network stack wedges, every updater request fails
-// this way until the app restarts (#3526).
+// this way until the app restarts (#3526). Chromium reporting the machine
+// offline is not a wedge, and restarting cannot fix it.
 function isNetError(err: unknown): boolean {
-  return isNetErrorMessage(updateErrorText(err));
+  return isNetErrorMessage(updateErrorText(err)) && !isOfflineError(err);
+}
+
+function isOfflineError(err: unknown): boolean {
+  return /\bnet::ERR_INTERNET_DISCONNECTED\b/.test(updateErrorText(err));
 }
 
 // recordAutomaticNetFailure counts one net-level automatic-check failure,
@@ -1901,10 +1908,12 @@ function recordAutomaticNetFailure(): void {
 // consecutive net:: streak. A net error extends it; any other failure (HTTP
 // status, manifest 404, signature error, …) proves the network stack reached a
 // server and so breaks the streak — otherwise a single interleaving non-net
-// error would let a stale streak still trip the nudge (#3526).
+// error would let a stale streak still trip the nudge (#3526). Being offline
+// proves neither, so it leaves the streak where it was.
 function recordAutomaticCheckFailure(err: unknown): void {
   lastCheckError = describeUpdateFailure(err, "check");
   if (isNetError(err)) recordAutomaticNetFailure();
+  else if (isOfflineError(err)) automaticCheckFailedOffline = true;
   else consecutiveAutomaticNetFailures = 0;
   // Guarded like the net streak: one check can surface as both an "error" event
   // and a checkForUpdates() rejection, and that is one failure, not two.
@@ -2842,7 +2851,9 @@ async function runAutomaticUpdateCheck(
     console.error("auto-update check failed:", err);
     reportUpdateFailure(err, "check");
   }
-  if (failed || automaticCheckFailureCounted) {
+  // An offline check never reached a server, so backing off protects nothing
+  // and only delays the first check after the connection returns.
+  if ((failed || automaticCheckFailureCounted) && !automaticCheckFailedOffline) {
     automaticRetryFailures = Math.min(automaticRetryFailures + 1, 5);
   } else {
     automaticRetryFailures = 0;

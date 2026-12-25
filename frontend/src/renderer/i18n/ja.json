@@ -2605,6 +2605,7 @@
 	"settings.updates.featurePinned": "PR #{{pr}} はピン留めされていますが、まだインストールされていません。",
 	"settings.updates.featureTracking": "自動アップデートが有効な場合、ホームに戻るかビルドが終了するまで PR #{{pr}} を追跡し続けます。",
 	"settings.updates.latest": "最新バージョンを利用中です。",
+	"settings.updates.latestAtLastCheck": "前回の確認が成功した時点では最新バージョンでした。",
 	"settings.updates.needInstalledApp": "アップデートにはインストール済みのアプリが必要です。",
 	"settings.updates.noFeatureReleases": "公開中の機能リリースはありません。",
 	"settings.updates.notChecked": "更新はまだ確認されていません。",
