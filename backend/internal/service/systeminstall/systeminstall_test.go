@@ -733,46 +733,56 @@ func TestAutohandStartupFailureExplainsRecoveryWithoutClaimingSuccess(t *testing
 	}
 }
 
-func TestCursorRejectedLoginUpdateExplainsRecovery(t *testing.T) {
+func TestCursorUpdateRetriesWithoutARejectedLogin(t *testing.T) {
 	// The exact output of `cursor-agent update` when Cursor rejects the
-	// stored login (reproduced with 2026.04.16 and 2026.11.10 builds).
+	// stored login (reproduced with 2026.04.16, 2026.11.10 and 2026.12.15 builds).
 	const rejected = "Checking for updates...\nError: Update failed: [unauthenticated] Error\n"
+	const offline = "Error: Update failed: Download failed (curl exit 6)\n"
+	const ignoreLogin = "AGENT_CLI_CREDENTIAL_STORE=memory"
+	const recovery = "Log out of Cursor, update, then log in again"
 	for _, tc := range []struct {
-		name     string
-		target   Target
-		output   string
-		wantHint bool
+		name       string
+		target     Target
+		outputs    []string // one failing run each; a later run succeeds
+		wantRuns   int
+		wantStatus Status
+		wantHint   bool
 	}{
-		{name: "rejected login", target: TargetCursor, output: rejected, wantHint: true},
-		{name: "other cursor failure", target: TargetCursor, output: "Checking for updates...\nError: Update failed: Download failed (curl exit 6)\n"},
-		{name: "other harness", target: TargetGrok, output: rejected},
+		{name: "rejected login", target: TargetCursor, outputs: []string{rejected}, wantRuns: 2, wantStatus: StatusSucceeded},
+		{name: "rejected again", target: TargetCursor, outputs: []string{rejected, rejected}, wantRuns: 2, wantStatus: StatusFailed, wantHint: true},
+		{name: "retry fails another way", target: TargetCursor, outputs: []string{rejected, offline}, wantRuns: 2, wantStatus: StatusFailed},
+		{name: "other cursor failure", target: TargetCursor, outputs: []string{offline}, wantRuns: 1, wantStatus: StatusFailed},
+		{name: "other harness", target: TargetGrok, outputs: []string{rejected}, wantRuns: 1, wantStatus: StatusFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newTestService("darwin", "sh")
 			t.Cleanup(s.stop)
-			s.commands = commandRunnerFunc(func(_ context.Context, _ []string, stdout, _ io.Writer) error {
-				_, _ = io.WriteString(stdout, tc.output)
+			var runs []ports.InstallCommand
+			s.installCommands = installCommandRunnerFunc(func(_ context.Context, command ports.InstallCommand, stdout, _ io.Writer) error {
+				runs = append(runs, command)
+				if len(runs) > len(tc.outputs) {
+					return nil
+				}
+				_, _ = io.WriteString(stdout, tc.outputs[len(runs)-1])
 				return errors.New("exit status 1")
 			})
 			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-				t.Fatal("a failed update must not be verified")
-				return VerifyResult{}, nil
+				return VerifyResult{ResolvedPath: "/home/test/.local/bin/cursor-agent", Output: "2026.12.23-045d656"}, nil
 			})
 			plan := Plan{Target: tc.target, Method: "official-installer", Command: []string{"/home/test/.local/bin/cursor-agent", "update"}}
 			job := &Job{Target: tc.target, Status: StatusInstalling}
 			s.jobs[tc.target] = job
 			s.runAgentOperation(t.Context(), plan, AgentOperationUpdate, job, nil)
-			if job.Status != StatusFailed || job.Output != tc.output {
-				t.Fatalf("job = %+v, want failure with original diagnostics", job)
+			if job.Status != tc.wantStatus || len(runs) != tc.wantRuns {
+				t.Fatalf("job = %+v after %d runs, want %s after %d", job, len(runs), tc.wantStatus, tc.wantRuns)
 			}
-			if tc.wantHint {
-				for _, want := range []string{"rejected the CLI's saved login", "Log out of Cursor, update, then log in again", "exit status 1"} {
-					if !strings.Contains(job.Error, want) {
-						t.Fatalf("error = %q, want %q", job.Error, want)
-					}
+			for index, run := range runs {
+				if got := slices.Contains(run.Env, ignoreLogin); got != (index == 1) {
+					t.Fatalf("run %d ignores the saved login = %t", index+1, got)
 				}
-			} else if job.Error != "exit status 1" {
-				t.Fatalf("unrelated error was rewritten: %q", job.Error)
+			}
+			if strings.Contains(job.Error, recovery) != tc.wantHint {
+				t.Fatalf("error = %q, want recovery steps: %t", job.Error, tc.wantHint)
 			}
 		})
 	}

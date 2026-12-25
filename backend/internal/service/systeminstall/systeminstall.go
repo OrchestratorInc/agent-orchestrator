@@ -1504,7 +1504,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	progress := newProgressTracker(outputWriter)
 	stopProgress := s.publishAgentProgress(job, out, progress)
 	var runErr error
-	cleanupFailed := false
+	cleanupFailed, loginRejected := false, false
 	if plan.managed {
 		runErr = s.runManagedInstall(ctx, plan, baseline, env, progress)
 	} else if plan.Script != nil {
@@ -1537,6 +1537,14 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		}
 		if ctx.Err() == nil {
 			runErr = runCommand(ctx, plan.Command)
+		}
+		if runErr != nil && ctx.Err() == nil && operation == AgentOperationUpdate && plan.Target == TargetCursor &&
+			strings.Contains(out.String(), cursorLoginRejected) {
+			_, _ = io.WriteString(out, cursorAnonymousRetry)
+			env = append(env, cursorIgnoreSavedLogin)
+			runErr = runCommand(ctx, plan.Command)
+			_, retryOutput, _ := strings.Cut(out.String(), cursorAnonymousRetry)
+			loginRejected = strings.Contains(retryOutput, cursorLoginRejected)
 		}
 		// Cleanup undoes what Prepare changed, so it runs even after a timeout
 		// or a failed Command. Each step has its own deadline: one that hangs
@@ -1585,10 +1593,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 			strings.Contains(out.String(), "The existing installation was not changed.") {
 			message = fmt.Sprintf("Autohand could not start the downloaded CLI; the existing installation was not changed. Its startup check can time out on a busy machine. Let other updates finish, then retry. (%v)", runErr)
 		}
-		// Cursor's update service accepts anonymous requests but rejects a
-		// stale or revoked saved login, which `cursor-agent status` still
-		// reports as logged in. Without a stored login the update succeeds.
-		if plan.Target == TargetCursor && strings.Contains(out.String(), "[unauthenticated]") {
+		if loginRejected {
 			message = fmt.Sprintf("Cursor's update service rejected the CLI's saved login. Log out of Cursor, update, then log in again. (%v)", runErr)
 		}
 		// winget reports "no package found" for an ID its catalog dropped, and
@@ -1614,6 +1619,15 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	}
 	s.runAgentVerification(s.backgroundContext, job, baseline, updaterReport)
 }
+
+// Cursor's update service accepts anonymous requests but rejects a stale or
+// revoked saved login, which `cursor-agent status` still reports as logged in.
+// The memory store makes one command ignore that login and leaves it saved.
+const (
+	cursorLoginRejected    = "[unauthenticated]"
+	cursorIgnoreSavedLogin = "AGENT_CLI_CREDENTIAL_STORE=memory"
+	cursorAnonymousRetry   = "\nCursor rejected the saved login. Updating without it.\n"
+)
 
 // wingetNoApplicationsFound is APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND,
 // winget's exit code for an ID its catalog does not have. Matching the code,
