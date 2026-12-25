@@ -55,7 +55,8 @@ const annotate = (d) => {
 	if (!process.env.GITHUB_ACTIONS) return;
 	const span = d.labels?.[0]?.span;
 	const at = span ? `,line=${span.line},col=${span.column}` : "";
-	console.log(`::warning file=frontend/${escape(d.filename)}${at},title=Design lint ${escape(ruleOf(d.code))}::${escape(d.message)}`);
+	const level = d.severity === "error" && !warnOnly ? "error" : "warning";
+	console.log(`::${level} file=frontend/${escape(d.filename)}${at},title=Design lint ${escape(ruleOf(d.code))}::${escape(d.message)}`);
 };
 /** Exit with 1 for an error or, unless the ratchet only warns, for a ratchet finding. */
 const finish = (hasErrors, ratchetMoved) => {
@@ -112,7 +113,7 @@ if (update) {
 	const kept = Object.values(counts).reduce((sum, files) => sum + Object.values(files).reduce((a, b) => a + b, 0), 0);
 	writeFileSync(baselinePath, `${JSON.stringify(sorted(counts), null, "\t")}\n`);
 	console.log(`Design lint: baseline written (${kept} ratcheted finding(s) in ${Object.keys(counts).length} rule(s)).`);
-	if (grew.length === 0 || rebaseline) process.exit(0);
+	if (grew.length === 0 || rebaseline) process.exit(errors.length > 0 && !warnOnly ? 1 : 0);
 	console.error("\nDesign lint: --update only lowers the baseline, so these keep their old count. Fix them, or give a real exception a reasoned disable comment:\n");
 	for (const { rule, file, was, now } of grew) console.error(`  ${file}  ${rule}: ${now} (baseline ${was})`);
 	process.exit(1);
