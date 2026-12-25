@@ -60,7 +60,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	};
 
 	const capsuleLabel = switchingAccount
-		? <ModelCapsuleLabel mark={<ProgressView modifiers={[controlSize("small"), frame({ width: MARK, height: MARK })]} />} title={`Switching to ${switchingAccount}`} />
+		? <ModelCapsuleLabel mark={<ProgressView modifiers={[controlSize("small"), frame({ width: MARK, height: MARK })]} />} title={switchingAccount} busy />
 		: pending
 		? <ModelCapsuleLabel mark={<HarnessImage harness={pending.harness} />} title={pending.modelLabel} />
 		: <ModelCapsuleLabel mark={snapshot.harness ? <HarnessImage harness={snapshot.harness} /> : null} title={parts.model || "Model"} />;

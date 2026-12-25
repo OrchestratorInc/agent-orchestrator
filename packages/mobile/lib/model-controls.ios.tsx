@@ -74,14 +74,14 @@ export function Choice({ label, systemImage, icon, selected, onChoose, unavailab
  * arrow, filled, the chat composer's discs' height, inside a full touch target
  * so every point of the label opens the menu.
  */
-export function ModelCapsuleLabel({ mark, title }: { mark: ReactNode; title: string }) {
+export function ModelCapsuleLabel({ mark, title, busy = false }: { mark: ReactNode; title: string; busy?: boolean }) {
 	const t = useTheme();
 	return (
 		<HStack modifiers={[frame({ minHeight: touchTarget }), contentShape(shapes.rectangle())]}>
 			<HStack spacing={space.xs} modifiers={[padding({ horizontal: space.md }), frame({ minHeight: COMPOSER_DISC, maxHeight: COMPOSER_DISC }), backgroundOverlay({ color: t.bgElevated }), clipShape("capsule")]}>
 				{mark}
 				<Text modifiers={[font({ textStyle: "subheadline", weight: "medium" }), lineLimit(1), truncationMode("tail")]}>{title}</Text>
-				<Image systemName="chevron.up.chevron.down" modifiers={[font({ textStyle: "caption2", weight: "semibold" })]} />
+				{busy ? null : <Image systemName="chevron.up.chevron.down" modifiers={[font({ textStyle: "caption2", weight: "semibold" })]} />}
 			</HStack>
 		</HStack>
 	);

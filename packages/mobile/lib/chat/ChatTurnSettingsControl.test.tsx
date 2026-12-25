@@ -164,14 +164,14 @@ describe("Android chat controls row", () => {
 		expect(menu("chat-model").props.expanded).toBe(true);
 	});
 
-	// The speedometer lit to the level, which opens the composer's slider.
 	it("names the account the chat is switching to in the model's place, with a spinner", () => {
 		render({ switchingAccount: "work@example.com", disabled: true });
-		expect(trigger("chat-model").findByType("ComposeText" as never).props.children).toBe("Switching to work@example.com");
+		expect(trigger("chat-model").findByType("ComposeText" as never).props.children).toBe("work@example.com");
 		expect(trigger("chat-model").findAllByType("Spinner" as never)).toHaveLength(1);
 		expect(trigger("chat-model").props.modifiers).toContainEqual({ modifier: "semantics", args: [{ contentDescription: "Switching to work@example.com" }] });
 	});
 
+	// The speedometer lit to the level, which opens the composer's slider.
 	it("draws the effort's speedometer, which opens the composer's slider", () => {
 		const { slider } = render();
 		expect(gauge().props.disabled).toBe(false);

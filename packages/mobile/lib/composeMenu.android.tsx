@@ -217,7 +217,7 @@ type CapsuleFaceProps = {
 	/** The agent whose mark leads the capsule; none draws the name alone. */
 	harness?: string;
 	title: string;
-	/** A spinner in the mark's place. */
+	/** A spinner in the mark's place, and no arrow: the capsule opens nothing meanwhile. */
 	busy?: boolean;
 	onClick: () => void;
 	enabled: boolean;
@@ -239,7 +239,7 @@ function ModelCapsuleButton({ harness, title, busy, onClick, enabled, testTag, c
 	const mark = busy
 		? <CircularProgressIndicator color={t.textSecondary} strokeWidth={2} modifiers={[size(MARK_SIZE, MARK_SIZE)]} />
 		: harness ? <HarnessMark harness={harness} /> : null;
-	const arrow = (modifiers?: ModifierConfig[]) => <Icon source={materialDrawable("unfold_more")} size={iconSize.md} tint={t.textTertiary} modifiers={modifiers} />;
+	const arrow = (modifiers?: ModifierConfig[]) => busy ? null : <Icon source={materialDrawable("unfold_more")} size={iconSize.md} tint={t.textTertiary} modifiers={modifiers} />;
 	// A row too narrow for a few letters of the name (the largest display and
 	// font sizes) draws the mark and the arrow alone rather than a cut-off
 	// ellipsis; TalkBack still hears the name.
@@ -258,7 +258,7 @@ function ModelCapsuleButton({ harness, title, busy, onClick, enabled, testTag, c
 				<Box contentAlignment="centerStart">
 					<Row verticalAlignment="center">
 						{mark}
-						<Text maxLines={1} overflow="ellipsis" style={{ typography: "labelLarge", fontFamily: font.medium }} modifiers={[padding(mark ? space.sm : 0, 0, NAME_END, 0)]}>
+						<Text maxLines={1} overflow="ellipsis" style={{ typography: "labelLarge", fontFamily: font.medium }} modifiers={[padding(mark ? space.sm : 0, 0, busy ? space.sm : NAME_END, 0)]}>
 							{title}
 						</Text>
 					</Row>

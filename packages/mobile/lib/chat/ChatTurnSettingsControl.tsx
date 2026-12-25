@@ -87,7 +87,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 		choose(row, value);
 	};
 	const capsuleHarness = pending?.harness ?? snapshot.harness;
-	const capsuleTitle = switchingAccount ? `Switching to ${switchingAccount}` : pending?.modelLabel ?? (parts.model || "Model");
+	const capsuleTitle = switchingAccount ?? pending?.modelLabel ?? (parts.model || "Model");
 
 	return (
 		<ComposerControlsRow
@@ -112,7 +112,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 					enabled={!off && Boolean(modelRow || otherRows.length || otherAgents?.agents.length)}
 					testTag="chat-model"
 					// The capsule shows the model alone; TalkBack hears what it is a choice of.
-					contentDescription={switchingAccount ? capsuleTitle : pending ? `Next message switches to ${otherAgents?.agents.find((agent) => agent.id === pending.harness)?.label ?? pending.harness}, ${pending.modelLabel}` : parts.model ? `Model, ${parts.model}` : "Model"}
+					contentDescription={switchingAccount ? `Switching to ${switchingAccount}` : pending ? `Next message switches to ${otherAgents?.agents.find((agent) => agent.id === pending.harness)?.label ?? pending.harness}, ${pending.modelLabel}` : parts.model ? `Model, ${parts.model}` : "Model"}
 				>
 					{modelChoices.latest.map((choice) => (
 						<MenuRow key={choice.value} label={choice.label} unavailableReason={choice.unavailableReason} selected={!pending && choice.selected} width={MENU_WIDTH} onClick={() => chooseCurrent(modelRow!, choice.value)} />

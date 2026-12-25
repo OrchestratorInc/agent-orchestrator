@@ -676,7 +676,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	useEffect(() => {
 		rememberChatSkills(currentHostId ?? undefined, skillsHarness, session.projectId || undefined, conversation.skills);
 	}, [conversation.skills, currentHostId, session.projectId, skillsHarness]);
-	const headerState = conversation.snapshot?.controller.state;
+	const controllerState = conversation.snapshot?.controller.state;
+	const headerState = accountMoving && controllerState ? restartingAgentState(controllerState) : controllerState;
 	// Every PR the worker raised, as a chip over the composer: one opens its
 	// review, several open a list of them. An orchestrator has none.
 	const workerSession = "projectName" in session ? undefined : session;
@@ -1635,10 +1636,12 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 
 /** The chat during an account move: the agent stopping and starting again is the move, not something to resume. */
 function restartingAgentView(snapshot: ConversationSnapshot): ConversationSnapshot {
-	const { state } = snapshot.controller;
-	return state === "stopped" || state === "connecting" || state === "recovering"
-		? { ...snapshot, controller: { ...snapshot.controller, state: "ready" } }
-		: snapshot;
+	const state = restartingAgentState(snapshot.controller.state);
+	return state === snapshot.controller.state ? snapshot : { ...snapshot, controller: { ...snapshot.controller, state } };
+}
+
+function restartingAgentState(state: ConversationSnapshot["controller"]["state"]): ConversationSnapshot["controller"]["state"] {
+	return state === "stopped" || state === "connecting" || state === "recovering" ? "ready" : state;
 }
 
 const MemoChatComposer = memo(ChatComposer);
