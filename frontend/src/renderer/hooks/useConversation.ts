@@ -41,7 +41,7 @@ import { warmChatMedia } from "../lib/chat-media-warm";
 import { toWireAttachments, type OutgoingAttachment } from "../lib/attachment-uploads";
 import { isMissingWorkspaceError, knownMissingWorkspace, recordWorkspaceResult, workspaceRecoveryEpoch } from "./useSessionWorkspaceFiles";
 import { markSessionArchived, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
-import { resumeAgentOnOpen, resumeOpenElsewhere } from "./useCanResumeAgent";
+import { resumeAgentError, resumeInFlight, resumeOpenElsewhere } from "./useCanResumeAgent";
 import { useRestoreSession } from "./useRestoreSession";
 import { useLatestCallback } from "./useStable";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
@@ -2809,8 +2809,21 @@ export function useConversationCommands(
 				await invalidateSession(sessionId as string).catch(() => {});
 				return undefined;
 			}
-			await resumeAgentOnOpen(sessionId as string, hostId);
-			return undefined;
+			const { data, error, response } = await clientForSessionHost(hostId).POST(
+				"/api/v1/sessions/{sessionId}/resume-agent",
+				{
+					params: { path: { sessionId: sessionId as string } },
+				},
+			);
+			if (error) {
+				const refused = resumeAgentError(error, response.status);
+				const inFlight = apiErrorCode(refused) === "AGENT_RESUME_IN_PROGRESS" ? resumeInFlight(sessionUiKey(sessionId as string, hostId)) : undefined;
+				if (!inFlight) throw refused;
+				await inFlight.catch((joined: unknown) => {
+					throw apiErrorCode(joined) ? joined : refused;
+				});
+			}
+			return data;
 		},
 		onSuccess: () => {
 			invalidate();
