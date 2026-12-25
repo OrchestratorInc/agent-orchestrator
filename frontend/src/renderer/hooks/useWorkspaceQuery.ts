@@ -27,6 +27,7 @@ import { getEventsConnectionState } from "../lib/events-connection";
 import { clientForHost } from "../lib/host-clients";
 import { noteRemoteHostAnswered } from "../lib/remote-chat-cache";
 import { queryClient } from "../lib/query-client";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useConnectedHosts } from "./useHostConnection";
 import { requestRemoteHostCheck } from "./useRemoteHosts";
 import { applyOptimisticSessionKills, optimisticSessionKillsVersion, subscribeOptimisticSessionKills } from "./optimistic-session-kills";
@@ -536,7 +537,7 @@ async function fetchRemoteWorkspaces(hostId: string): Promise<WorkspaceSummary[]
 
 queryClient.setQueryDefaults(["remote-workspaces"], {
 	queryFn: ({ queryKey: [, hostId, list] }): Promise<unknown> => {
-		if (typeof hostId !== "string" || !hostId) throw new Error("Unable to load this computer's projects");
+		if (typeof hostId !== "string" || !hostId) throw new AoError("REMOTE_WORKSPACES_HOST_MISSING", "Unable to load this computer's projects");
 		if (list === "projects") return fetchRemoteProjects(hostId);
 		if (list === "sessions") return fetchRemoteSessions(hostId);
 		return fetchRemoteWorkspaces(hostId);
