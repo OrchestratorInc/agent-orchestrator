@@ -7726,5 +7726,7 @@
 	"cloudDesktop.annotate.errorBusy": "Der Chat ist gerade beschäftigt. Versuche es gleich noch einmal.",
 	"settings.orchestratorModeCloudFailed": "Hier gewechselt, aber einige deiner Cloud-Projekte nicht. Versuche es erneut.",
 	"sessionsMenu.search": "Sitzungen durchsuchen",
+	"newTabMenu.moreAgents": "Weitere Agents",
+	"newTabMenu.moreSessions": "Weitere Sitzungen",
 	"sessionsMenu.empty": "Keine weiteren Sitzungen zum Öffnen"
 }

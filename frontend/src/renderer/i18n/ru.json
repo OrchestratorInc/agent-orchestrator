@@ -8264,5 +8264,7 @@
 	"cloudDesktop.annotate.errorBusy": "Чат сейчас занят. Попробуйте прикрепить чуть позже.",
 	"settings.orchestratorModeCloudFailed": "Здесь режим переключён, но некоторые ваши проекты Cloud — нет. Попробуйте ещё раз.",
 	"sessionsMenu.search": "Поиск сеансов",
+	"newTabMenu.moreAgents": "Другие агенты",
+	"newTabMenu.moreSessions": "Другие сессии",
 	"sessionsMenu.empty": "Нет других сеансов для открытия"
 }

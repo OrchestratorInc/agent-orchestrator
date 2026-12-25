@@ -1527,8 +1527,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// Scoped to the session on screen so the daemon roots the shell in that
 	// session's worktree (the project id is only the fallback when the session's
 	// workspace can no longer be resolved).
-	const addShellTerminal = useCallback(() => {
-		const shell = openShellTerminal.open({ projectId: session?.workspaceId, sessionId, cloud: session?.cloud });
+	const openShellTab = useCallback((agent?: string) => {
+		const shell = openShellTerminal.open({ projectId: session?.workspaceId, sessionId, cloud: session?.cloud, agent });
 		if (!shell) return;
 		setFileTabsBySession((current) => ({
 			...current,
@@ -1550,6 +1550,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		setActiveShellTerminal,
 		uiSessionId,
 	]);
+	const addShellTerminal = useCallback(() => openShellTab(), [openShellTab]);
 
 	const activateAuxiliaryTab = useCallback(
 		(key?: string) => {
@@ -2081,13 +2082,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const newShellTerminalAction = useMemo(() =>
 		session && !isOrchestrator ? (
 			<CenterNewTabMenu
+				hostId={hostId}
+				offerAgents={!session.cloud}
 				onNewTerminal={addShellTerminal}
+				onOpenAgent={openShellTab}
 				onOpenSession={openSessionInCenter}
 				sessionId={session.id}
 				terminalError={newTerminalError}
 			/>
 		) : null,
-		[addShellTerminal, isOrchestrator, newTerminalError, openSessionInCenter, session],
+		[addShellTerminal, hostId, isOrchestrator, newTerminalError, openSessionInCenter, openShellTab, session],
 	);
 	const sendCloudFileAnnotation = useCallback(async (message: string) => {
 		const orgId = session?.cloud?.orgId;

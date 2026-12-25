@@ -7726,5 +7726,7 @@
 	"cloudDesktop.annotate.errorBusy": "チャットは現在処理中です。少し待ってからもう一度お試しください。",
 	"settings.orchestratorModeCloudFailed": "ここでは切り替わりましたが、一部の Cloud プロジェクトは切り替わりませんでした。もう一度お試しください。",
 	"sessionsMenu.search": "セッションを検索",
+	"newTabMenu.moreAgents": "その他のエージェント",
+	"newTabMenu.moreSessions": "その他のセッション",
 	"sessionsMenu.empty": "開ける他のセッションはありません"
 }

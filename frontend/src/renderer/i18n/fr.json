@@ -7999,5 +7999,7 @@
 	"cloudDesktop.annotate.errorBusy": "Le chat est occupé. Réessayez dans un instant.",
 	"settings.orchestratorModeCloudFailed": "Changé ici, mais pas pour certains de vos projets Cloud. Réessayez.",
 	"sessionsMenu.search": "Rechercher des sessions",
+	"newTabMenu.moreAgents": "Plus d’agents",
+	"newTabMenu.moreSessions": "Plus de sessions",
 	"sessionsMenu.empty": "Aucune autre session à ouvrir"
 }

@@ -7708,5 +7708,7 @@
 	"cloudDesktop.annotate.errorBusy": "聊天正忙，请稍后再附加。",
 	"settings.orchestratorModeCloudFailed": "此处已切换,但你的部分 Cloud 项目未切换。请重试。",
 	"sessionsMenu.search": "搜索会话",
+	"newTabMenu.moreAgents": "更多代理",
+	"newTabMenu.moreSessions": "更多会话",
 	"sessionsMenu.empty": "没有其他可打开的会话"
 }

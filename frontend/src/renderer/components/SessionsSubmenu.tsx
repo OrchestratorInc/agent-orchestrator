@@ -7,7 +7,7 @@ import { useWorkspaceQuery, workspaceQueryOptions } from "../hooks/useWorkspaceQ
 import { getSessionRowIndicator } from "../lib/session-presentation";
 import { sessionMenuGroups } from "../lib/session-menu";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
-import { ownScratchpadWorkspaces, type WorkspaceSession } from "../types/workspace";
+import { ownScratchpadWorkspaces, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { BotMascot } from "./bots/BotMascot";
 import { sidebarOrchestrators, sidebarWorkerOwners } from "./projectbots/ProjectBotsSidebar";
 import { SessionMessageAge, SessionStatusDot } from "./SessionRowStatus";
@@ -17,9 +17,35 @@ export function prefetchSessionsMenu(queryClient: QueryClient): void {
 	void queryClient.prefetchQuery(workspaceQueryOptions);
 }
 
-export function SessionsSubmenu({ exclude, icon = false, onOpen, testId }: {
+export function useRecentMenuSessions(exclude: readonly string[], limit: number): WorkspaceSession[] {
+	const workspaces = useWorkspaceQuery().data;
+	const excludeKey = exclude.join("\n");
+	return useMemo(() => {
+		const groups = sessionMenuGroups(workspaces ?? [], [], new Map(), new Set(excludeKey ? excludeKey.split("\n") : []));
+		return (groups[0]?.sessions ?? []).slice(0, limit);
+	}, [excludeKey, limit, workspaces]);
+}
+
+export function SessionMenuItem({ session, onOpen }: { session: WorkspaceSession; onOpen: (session: WorkspaceSession) => void }) {
+	return (
+		<DropdownMenuItem
+			data-session-id={session.id}
+			onSelect={() => onOpen(session)}
+			textValue={session.title || session.id}
+		>
+			<span className="inline-flex size-icon-sm shrink-0 items-center justify-center">
+				<SessionStatusDot indicator={getSessionRowIndicator(session)} session={session} />
+			</span>
+			<span className="min-w-0 flex-1 truncate">{session.title || session.id}</span>
+			<SessionMessageAge inline session={session} />
+		</DropdownMenuItem>
+	);
+}
+
+export function SessionsSubmenu({ exclude, icon = false, label, onOpen, testId }: {
 	exclude: readonly string[];
 	icon?: boolean;
+	label?: string;
 	onOpen: (session: WorkspaceSession) => void;
 	testId: string;
 }) {
@@ -27,7 +53,9 @@ export function SessionsSubmenu({ exclude, icon = false, onOpen, testId }: {
 	const [query, setQuery] = useState("");
 	const searchRef = useRef<HTMLInputElement>(null);
 	const listRef = useRef<HTMLDivElement>(null);
-	const workspaces = useWorkspaceQuery().data;
+	const liveWorkspaces = useWorkspaceQuery().data;
+	const [openedWorkspaces, setOpenedWorkspaces] = useState<WorkspaceSummary[]>();
+	const workspaces = openedWorkspaces ?? liveWorkspaces;
 	const orchestratorProjectIds = useSidebarViewStore((state) => state.orchestratorProjectIds);
 	const orchestratorOrder = useSidebarViewStore((state) => state.orchestratorOrder);
 	const orchestratorSort = useSidebarViewStore((state) => state.orchestratorSort);
@@ -59,13 +87,16 @@ export function SessionsSubmenu({ exclude, icon = false, onOpen, testId }: {
 		}
 	};
 	return (
-		<DropdownMenuSub onOpenChange={(open) => { if (!open) setQuery(""); }}>
+		<DropdownMenuSub onOpenChange={(open) => {
+			setOpenedWorkspaces(open ? liveWorkspaces : undefined);
+			if (!open) setQuery("");
+		}}>
 			<DropdownMenuSubTrigger data-testid={`${testId}-trigger`}>
 				{icon ? <span className="inline-flex size-icon-sm shrink-0 items-center justify-center [&_svg]:size-icon-sm"><Chat aria-hidden="true" /></span> : null}
-				<span className="truncate">{t("shell.sessions")}</span>
+				<span className="truncate">{label ?? t("shell.sessions")}</span>
 			</DropdownMenuSubTrigger>
 			<DropdownMenuSubContent
-				className="max-h-(--radix-dropdown-menu-content-available-height) w-72"
+				className="max-h-96 w-72"
 				data-browser-native-overlay="true"
 				data-testid={testId}
 				onKeyDown={typeIntoSearch}
@@ -112,19 +143,7 @@ export function SessionsSubmenu({ exclude, icon = false, onOpen, testId }: {
 								{group.orchestrator ? <BotMascot color={group.orchestrator.color} size="xs" /> : null}
 								<span className="min-w-0 truncate">{group.orchestrator?.name ?? t("shell.standaloneSessions")}</span>
 							</DropdownMenuLabel>
-							{group.sessions.map((session) => (
-								<DropdownMenuItem
-									className="gap-1"
-									data-session-id={session.id}
-									key={session.id}
-									onSelect={() => onOpen(session)}
-									textValue={session.title || session.id}
-								>
-									<SessionStatusDot indicator={getSessionRowIndicator(session)} session={session} />
-									<span className="min-w-0 flex-1 truncate">{session.title || session.id}</span>
-									<SessionMessageAge inline session={session} />
-								</DropdownMenuItem>
-							))}
+							{group.sessions.map((session) => <SessionMenuItem key={session.id} onOpen={onOpen} session={session} />)}
 						</DropdownMenuGroup>
 					))}
 				</div>
