@@ -92,7 +92,7 @@ connect() {
 		screen=$("$2" snapshot -i 2>/dev/null || true)
 		case $screen in
 			*'"Not Now"'*) "$2" click 'role=button label="Not Now"' >/dev/null ;;
-			*'Connect manually'*) ;;
+			'' | *'Show password'*) ;;
 			*) break ;;
 		esac
 	done

@@ -17,6 +17,7 @@ Before and after for a pull request:
 The iOS build is for simulators. The Android build is a separate app, "AO Test" (aoagents.dev.test),
 so it also installs beside the real app on a phone.
 
+The Android swap carries JavaScript only: for a new image or font, delete the saved .apk and build natively.
 Native code must match on both sides. If the change touches it, build each side natively instead.
 U
 }
@@ -136,10 +137,6 @@ js() {
 		cp "$base" "$work/unsigned.apk"
 		cp "$work/main.hbc" "$work/apk/assets/index.android.bundle"
 		(cd "$work/apk" && zip -q -0 ../unsigned.apk assets/index.android.bundle)
-		if [ -d "$work/assets" ]; then
-			mkdir -p "$work/res"
-			cp -R "$work/assets/." "$work/res/"
-		fi
 		zip -q -d "$work/unsigned.apk" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/MANIFEST.MF' >/dev/null 2>&1 || true
 		"$(sdk_tool zipalign)" -f -p 4 "$work/unsigned.apk" "$work/aligned.apk"
 		if [ ! -f "$cache/lab.jks" ]; then
