@@ -214,8 +214,6 @@ func TestWindowsAppLocations(t *testing.T) {
 	got := windowsAppLocations([]string{custom, ""}, local, pf)
 	want := []string{
 		filepath.Join(custom, "agent-orchestrator.exe"),
-		// The folder electron-builder actually installs to (named after
-		// win.executableName), then the pre-#2467 product-name folder.
 		filepath.Join(local, "Programs", "agent-orchestrator", "agent-orchestrator.exe"),
 		filepath.Join(local, "Programs", "Agent Orchestrator", "agent-orchestrator.exe"),
 		filepath.Join(pf, "agent-orchestrator", "agent-orchestrator.exe"),
@@ -229,11 +227,6 @@ func TestWindowsAppLocations(t *testing.T) {
 	}
 }
 
-// TestWindowsInstallNamesMatchForgeConfig ties the Windows discovery names to
-// the packaging config they mirror. electron-builder installs into a folder
-// named after win.executableName (EXECUTABLE_NAME) and records InstallLocation
-// under Software\<UUIDv5(appId)>, so a rename in forge.config.ts must move
-// these too or `ao start` stops finding the installed app.
 func TestWindowsInstallNamesMatchForgeConfig(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "forge.config.ts"))
 	if err != nil {
@@ -258,8 +251,7 @@ func TestWindowsInstallNamesMatchForgeConfig(t *testing.T) {
 	}
 }
 
-// electronBuilderGUID is electron-builder's NSIS APP_GUID: a UUIDv5 of the appId
-// in its fixed namespace (NsisTarget.ts, ELECTRON_BUILDER_NS_UUID).
+// electronBuilderGUID mirrors NsisTarget.ts: a UUIDv5 of appId in ELECTRON_BUILDER_NS_UUID.
 func electronBuilderGUID(appID string) string {
 	ns, _ := hex.DecodeString("50e065bc313411e69bab38c9862bdaf3")
 	h := sha1.Sum(append(ns, appID...)) //nolint:gosec // UUIDv5 is defined over SHA-1
@@ -268,9 +260,6 @@ func electronBuilderGUID(appID string) string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", h[0:4], h[4:6], h[6:8], h[8:10], h[10:16])
 }
 
-// TestResolveApp_FindsWindowsInstallFolder covers the #7726 follow-up: with no
-// marker, an app installed where the NSIS installer puts it must resolve
-// instead of sending `ao start` off to re-download and reinstall it.
 func TestResolveApp_FindsWindowsInstallFolder(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		t.Skip("isUsableBundle wants a directory on macOS; this models a Windows exe")

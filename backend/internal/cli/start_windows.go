@@ -4,9 +4,6 @@ package cli
 
 import "golang.org/x/sys/windows/registry"
 
-// windowsRegistryInstallDirs returns the InstallLocation the NSIS installer
-// recorded, per-user (HKCU) first, then per-machine (HKLM). Missing keys are
-// skipped: a website install that was never run has none.
 func windowsRegistryInstallDirs() []string {
 	var dirs []string
 	for _, root := range []registry.Key{registry.CURRENT_USER, registry.LOCAL_MACHINE} {
