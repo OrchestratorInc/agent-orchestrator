@@ -790,23 +790,42 @@ async function replay(current, detached) {
 });
 
 describe("patchClaudeSteering", () => {
-	it("lets a human steer interrupt generation while preserving the open request guard", () => {
+	it("interrupts generation but waits for all foreground tools and open requests", () => {
 		const path = join(temporaryDirectory(), "acp-agent.js");
-		writeFileSync(path, `(ctx, session, steeringPriority) => {
-			const agent = {
-				steer(params, options = {}) {
-					return steeringPriority((session.openUserInputs?.size ?? 0) > 0, options.interrupt);
-				},
-			};
-			return agent.steer(ctx.params);
+		writeFileSync(path, `(params, session, options = {}) => {
+			const turnInFlight = (session.turnQueue ?? []).find((turn) => !turn.settled);
+			function blocksForeground(session, agentID) {
+				return !session.liveBackgroundTasks.get(agentID).backgrounded;
+			}
+			function recordForegroundToolCall(turn, id) {
+				if (session.emittedToolCalls.has(id)) turn.foregroundToolCallIds.add(id);
+			}
+			for (const id of session.emittedToolCalls) recordForegroundToolCall(turnInFlight, id);
+			const steeringPriority = (open, interrupt) => open ? "later" : interrupt ? "now" : "next";
+			const userMessage = {};
+			userMessage.priority = steeringPriority((session.openUserInputs?.size ?? 0) > 0, options.interrupt);
+			return userMessage.priority;
 		}`);
 		patchClaudeSteering(path);
 		const steer = new Function(`return ${readFileSync(path, "utf8")}`)();
-		const priority = (open, interrupt) => open ? "later" : interrupt ? "now" : "next";
-		const human = { params: { _meta: { "orchestrator.inc/interrupt": true } } };
-		expect(steer(human, {}, priority)).toBe("now");
-		expect(steer(human, { openUserInputs: new Set(["permission"]) }, priority)).toBe("later");
-		expect(steer({ params: {} }, {}, priority)).toBe("next");
+		const human = { _meta: { "orchestrator.inc/interrupt": true } };
+		const session = {
+			turnQueue: [{ foregroundToolCallIds: new Set() }],
+			emittedToolCalls: new Set(["question"]), liveBackgroundTasks: new Map(), openUserInputs: new Set(["question"]),
+		};
+		expect(steer(human, session)).toBe("later");
+		session.openUserInputs.clear();
+		session.emittedToolCalls.delete("question");
+		expect(steer(human, session)).toBe("now");
+		expect(steer({}, session)).toBe("next");
+		session.emittedToolCalls.add("edit");
+		expect(steer(human, session)).toBe("next");
+		session.liveBackgroundTasks.set("bash", { backgrounded: false });
+		session.emittedToolCalls.delete("edit");
+		expect(steer(human, session)).toBe("next");
+		expect(steer({}, session, { interrupt: true })).toBe("now");
+		session.liveBackgroundTasks.delete("bash");
+		expect(steer(human, session)).toBe("now");
 	});
 });
 

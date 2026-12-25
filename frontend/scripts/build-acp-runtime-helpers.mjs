@@ -11,13 +11,16 @@ export function runtimeSourceFiles() {
 
 export function patchClaudeSteering(adapterPath) {
 	const source = readFileSync(adapterPath, "utf8");
-	const handler = "agent.steer(ctx.params)";
-	const priority = "steeringPriority((session.openUserInputs?.size ?? 0) > 0, options.interrupt)";
-	if (![handler, priority].every(marker => source.split(marker).length === 2)) {
+	const priority = "userMessage.priority = steeringPriority((session.openUserInputs?.size ?? 0) > 0, options.interrupt);";
+	const turn = "const turnInFlight = (session.turnQueue ?? []).find((turn) => !turn.settled);";
+	if (source.split(priority).length !== 2 || !source.includes(turn) || !source.includes("function blocksForeground(session, agentID)") ||
+		!source.includes("turn.foregroundToolCallIds") || !source.includes("session.emittedToolCalls.has(")) {
 		throw new Error("claude-agent-acp no longer matches Orchestrator's steering patch");
 	}
-	writeFileSync(adapterPath, source.replace(handler,
-		'agent.steer(ctx.params, { interrupt: ctx.params._meta?.["orchestrator.inc/interrupt"] === true })'));
+	writeFileSync(adapterPath, source.replace(priority, `const aoInterruptGeneration = params._meta?.["orchestrator.inc/interrupt"] === true &&
+            !Array.from(turnInFlight.foregroundToolCallIds ?? []).some(id => session.emittedToolCalls.has(id)) &&
+            !Array.from(session.liveBackgroundTasks).some(([id, task]) => !task.endedPerLevel && blocksForeground(session, id));
+        userMessage.priority = steeringPriority((session.openUserInputs?.size ?? 0) > 0, options.interrupt || aoInterruptGeneration);`));
 }
 
 export function patchClaudeSharedHost(adapterPath) {
