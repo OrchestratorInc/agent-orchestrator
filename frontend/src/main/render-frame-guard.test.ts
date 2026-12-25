@@ -1,6 +1,7 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
-import { blocksRenderFrameNavigation, createCloudArtifactFrameRegistry } from "./render-frame-guard";
+import { EventEmitter } from "node:events";
+import { describe, expect, it, vi } from "vitest";
+import { blocksRenderFrameNavigation, createCloudArtifactFrameRegistry, guardFrameNavigation } from "./render-frame-guard";
 
 const page = "http://127.0.0.1:3001/api/v1/sessions/p-1/renders/r1";
 
@@ -94,5 +95,26 @@ describe("a cloud session's render page", () => {
 		expect(blocksRenderFrameNavigation(cloud, "https://cloud.example/login")).toBe(true);
 		// Under a mount path too.
 		expect(blocksRenderFrameNavigation("https://example.test/cp/api/cloud/v1/render-pages/t", "https://phish.example/")).toBe(true);
+	});
+});
+
+describe("guardFrameNavigation", () => {
+	it("holds a framed page to its place and lets the app move its own frames", () => {
+		const contents = Object.assign(new EventEmitter(), { mainFrame: { processId: 1, routingId: 1 } });
+		const moved = vi.fn();
+		guardFrameNavigation(contents as never, { isRenderUrl: () => false, isArtifactUrl: (url) => url.startsWith("http://ao-preview-0123.localhost:4000/") }, moved);
+		const frame = { url: "http://ao-preview-0123.localhost:4000/q3/report.html" };
+		const navigate = (initiator: object, url: string, isMainFrame = false) => {
+			const preventDefault = vi.fn();
+			contents.emit("will-frame-navigate", { isMainFrame, frame, initiator, url, preventDefault });
+			return preventDefault.mock.calls.length > 0;
+		};
+		const own = { processId: 2, routingId: 1 };
+		expect(navigate(own, "https://docs.example/")).toBe(true);
+		expect(navigate(own, "http://ao-preview-0123.localhost:4000/q3/appendix.html")).toBe(false);
+		expect(moved).not.toHaveBeenCalled();
+		expect(navigate(contents.mainFrame, "http://127.0.0.1:5000/")).toBe(false);
+		expect(moved).toHaveBeenCalledExactlyOnceWith(frame);
+		expect(navigate(own, "https://docs.example/", true)).toBe(false);
 	});
 });

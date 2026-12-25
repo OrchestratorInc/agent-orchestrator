@@ -245,12 +245,19 @@ describe("startRemoteProxy", () => {
 		// A saved version's request must reach the host: dropping it would show the live file.
 		expect(await request(new URL("chart.png?raw=true&artifactVersion=3", raw).href)).toBe(200);
 		expect(await request(raw, "POST")).toBe(404);
+		// Opened as a page of its own, not framed by the app, it keeps its workers.
+		const tab = await new Promise<IncomingMessage>((resolve, reject) => {
+			httpRequest({ hostname: "127.0.0.1", port: Number(new URL(raw).port), path: "/docs/index.html", headers: { Host: new URL(raw).host, "sec-fetch-dest": "document" } }, resolve).on("error", reject).end();
+		});
+		tab.resume();
+		expect(tab.headers["content-security-policy"]).toBeUndefined();
 		expect(seen.map((entry) => entry.url)).toEqual([
 			"/ao/api/v1/sessions/ao-1/preview/files/docs/report.md?raw=true&source=artifact",
 			"/ao/api/v1/sessions/ao-1/preview/files/docs/index.html?source=artifact",
 			"/ao/api/v1/sessions/ao-1/preview/files/docs/chart.png?source=artifact",
 			"/ao/api/v1/sessions/ao-1/preview/files/assets/chart.png?source=artifact",
 			"/ao/api/v1/sessions/ao-1/preview/files/docs/chart.png?raw=true&artifactVersion=3&source=artifact",
+			"/ao/api/v1/sessions/ao-1/preview/files/docs/index.html?source=artifact",
 		]);
 		expect(seen.every((entry) => entry.auth === "Bearer pw" && !entry.appAuth)).toBe(true);
 		// Clearing Browser's app preview does not invalidate raw artifact reads.

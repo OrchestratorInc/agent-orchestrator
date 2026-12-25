@@ -677,8 +677,8 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			}
 		}
 		delete headers["x-ao-preview-api-sandbox"];
-		// A worker's requests carry no frame for the app's request guard (main.ts) to judge.
-		if (kind === "artifact") {
+		// A worker's requests carry no frame for the app's request guard (main.ts) to judge. A page opened as a tab has no such guard.
+		if (kind === "artifact" && res.req.headers["sec-fetch-dest"] !== "document") {
 			headers["content-security-policy"] = [headers["content-security-policy"] ?? []].flat().concat("worker-src 'none'").join(", ");
 		}
 		// CORS adds an Origin variant; it must not replace the host's encoding
