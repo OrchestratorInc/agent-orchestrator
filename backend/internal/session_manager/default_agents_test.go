@@ -111,9 +111,18 @@ func TestCheckDefaultAgentsTakesNoProofFromAnOldCatalog(t *testing.T) {
 	if err := m.CheckDefaultAgents(context.Background(), "web", domain.ProjectConfig{}, next); err != nil {
 		t.Fatalf("a level an old catalog lacks: %v", err)
 	}
-	m.modelCatalog = &refreshedMidCheckCatalog{old: m.modelCatalog.(*refreshCountingCatalog).catalog}
-	if err := m.CheckDefaultAgents(context.Background(), "web", domain.ProjectConfig{}, worker(domain.HarnessCodex)); err != nil {
-		t.Fatalf("a level the new catalog has: %v", err)
+	fresh := defaultAgentsManager().modelCatalog.(*refreshCountingCatalog).catalog
+	for name, tc := range map[string]struct {
+		first, later ports.AgentModelCatalog
+		refused      bool
+	}{
+		"refreshed after the read": {m.modelCatalog.(*refreshCountingCatalog).catalog, fresh, false},
+		"grown old after the read": {fresh, m.modelCatalog.(*refreshCountingCatalog).catalog, true},
+	} {
+		m.modelCatalog = &changingCatalog{reads: []ports.AgentModelCatalog{tc.first, tc.later}}
+		if err := m.CheckDefaultAgents(context.Background(), "web", domain.ProjectConfig{}, worker(domain.HarnessCodex)); (err != nil) != tc.refused {
+			t.Fatalf("catalog %s: %v", name, err)
+		}
 	}
 	for _, harness := range []domain.AgentHarness{domain.HarnessGoose, domain.HarnessKiro} {
 		m := defaultAgentsManager()
@@ -126,15 +135,15 @@ func TestCheckDefaultAgentsTakesNoProofFromAnOldCatalog(t *testing.T) {
 	}
 }
 
-type refreshedMidCheckCatalog struct {
-	old   ports.AgentModelCatalog
-	reads int
-}
+type changingCatalog struct{ reads []ports.AgentModelCatalog }
 
-func (c *refreshedMidCheckCatalog) Models(context.Context, string, string, bool) (ports.AgentModelCatalog, error) {
-	c.reads++
-	if c.reads == 1 {
-		return c.old, nil
+func (c *changingCatalog) Models(_ context.Context, _, _ string, refresh bool) (ports.AgentModelCatalog, error) {
+	if refresh {
+		panic("a check of saved defaults started a model refresh")
 	}
-	return ports.AgentModelCatalog{Models: []ports.AgentModelInfo{{ID: "sonnet-5", Efforts: []string{"high"}}}}, nil
+	catalog := c.reads[0]
+	if len(c.reads) > 1 {
+		c.reads = c.reads[1:]
+	}
+	return catalog, nil
 }

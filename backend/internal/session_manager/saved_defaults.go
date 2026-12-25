@@ -75,7 +75,7 @@ func (m *Manager) savedDefaultModelAvailable(ctx context.Context, cfg ports.Spaw
 	if m.modelCatalog == nil {
 		return true
 	}
-	catalog, err := m.modelCatalog.Models(ctx, string(cfg.Harness), string(cfg.ProjectID), false)
+	catalog, err := m.savedCatalog(ctx, cfg.Harness, cfg.ProjectID)
 	// A catalog that takes custom IDs still proves a saved default gone when it
 	// is fresh and does not list it: custom entry is a pick made in the moment,
 	// never an automatic default.

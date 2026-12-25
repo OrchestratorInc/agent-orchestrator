@@ -11,6 +11,7 @@ import (
 
 // DefaultAgents resolves a project's roles the way a new session or review does.
 func (m *Manager) DefaultAgents(ctx context.Context, id domain.ProjectID, cfg domain.ProjectConfig) domain.DefaultAgents {
+	ctx = withCatalogReadOnce(ctx)
 	return domain.DefaultAgents{
 		Worker:       m.defaultRoleAgent(ctx, id, domain.KindWorker, cfg),
 		Orchestrator: m.defaultRoleAgent(ctx, id, domain.KindOrchestrator, cfg),
@@ -45,7 +46,7 @@ func (m *Manager) defaultRoleAgent(ctx context.Context, id domain.ProjectID, kin
 	}
 	out.ModelSource = source(out.Model, role.Model, cfg.AgentConfig.Model, spawn.ModelFromSettings)
 	out.EffortSource = source(out.Effort, role.Effort, cfg.AgentConfig.Effort, spawn.EffortFromSettings)
-	return m.withAgentDefaults(ctx, out)
+	return m.withAgentDefaults(ctx, id, out)
 }
 
 func (m *Manager) defaultReviewer(ctx context.Context, id domain.ProjectID, cfg domain.ProjectConfig) domain.DefaultAgent {
@@ -65,12 +66,12 @@ func (m *Manager) defaultReviewer(ctx context.Context, id domain.ProjectID, cfg 
 	if err := m.checkReviewer(ctx, id, harness, config); err != nil {
 		out.Problem = err.Error()
 	}
-	return m.withAgentDefaults(ctx, out)
+	return m.withAgentDefaults(ctx, id, out)
 }
 
 // withAgentDefaults names the agent's own default model and effort where the
 // saved catalog lists them.
-func (m *Manager) withAgentDefaults(ctx context.Context, out domain.DefaultAgent) domain.DefaultAgent {
+func (m *Manager) withAgentDefaults(ctx context.Context, id domain.ProjectID, out domain.DefaultAgent) domain.DefaultAgent {
 	if out.Model == "" {
 		out.ModelSource = domain.DefaultSourceAgent
 	}
@@ -80,7 +81,7 @@ func (m *Manager) withAgentDefaults(ctx context.Context, out domain.DefaultAgent
 	if m.modelCatalog == nil || (out.Model != "" && out.Effort != "") {
 		return out
 	}
-	catalog, err := m.modelCatalog.Models(ctx, out.Agent, "", false)
+	catalog, err := m.savedCatalog(ctx, domain.AgentHarness(out.Agent), id)
 	if err != nil {
 		return out
 	}
@@ -112,6 +113,7 @@ func (m *Manager) resolveDefaultAgent(ctx context.Context, spawn ports.SpawnConf
 // CheckDefaultAgents refuses a role whose agent, model or effort next changes to
 // one a session could not start on, or that the settings page does not offer.
 func (m *Manager) CheckDefaultAgents(ctx context.Context, id domain.ProjectID, saved, next domain.ProjectConfig) error {
+	ctx = withCatalogReadOnce(ctx)
 	type choice struct {
 		agent, model, effort string
 		agentsOwnModel       bool
@@ -130,12 +132,11 @@ func (m *Manager) CheckDefaultAgents(ctx context.Context, id domain.ProjectID, s
 		if effort := strings.TrimSpace(roleOverride(kind, next).AgentConfig.Effort); effort != "" {
 			spawn.AgentConfig.Effort, spawn.EffortOverride = effort, true
 		}
-		old := m.oldCatalog(ctx, harness)
 		_, err := m.resolveDefaultAgent(ctx, spawn, next)
 		if err == nil {
-			err = m.checkModelOffered(ctx, string(harness), now.Model)
+			err = m.checkModelOffered(ctx, id, harness, now.Model)
 		}
-		if m.refusedDefault(ctx, spawn, now.Model, old, err) {
+		if err = m.provenRefusal(ctx, spawn, now.Model, err); err != nil {
 			return errors.Errorf("%s: %w", roleConfigName(kind), err)
 		}
 	}
@@ -148,8 +149,8 @@ func (m *Manager) CheckDefaultAgents(ctx context.Context, id domain.ProjectID, s
 		return nil
 	}
 	spawn := reviewerSpawn(id, reviewer.Harness, reviewer.AgentConfig)
-	old := m.oldCatalog(ctx, spawn.Harness)
-	if err := m.checkReviewer(ctx, id, reviewer.Harness, reviewer.AgentConfig); m.refusedDefault(ctx, spawn, reviewer.AgentConfig.Model, old, err) {
+	err := m.checkReviewer(ctx, id, reviewer.Harness, reviewer.AgentConfig)
+	if err = m.provenRefusal(ctx, spawn, reviewer.AgentConfig.Model, err); err != nil {
 		return errors.Errorf("reviewer: %w", err)
 	}
 	return nil
@@ -166,15 +167,15 @@ func (m *Manager) checkReviewer(ctx context.Context, id domain.ProjectID, review
 	if _, err := m.resolveDefaultAgent(ctx, reviewerSpawn(id, reviewer, config), domain.ProjectConfig{}); err != nil {
 		return err
 	}
-	return m.checkModelOffered(ctx, string(reviewer), config.Model)
+	return m.checkModelOffered(ctx, id, domain.AgentHarness(reviewer), config.Model)
 }
 
 // checkModelOffered refuses a model a fresh catalog does not list, for an agent that takes no typed model.
-func (m *Manager) checkModelOffered(ctx context.Context, agent, model string) error {
+func (m *Manager) checkModelOffered(ctx context.Context, id domain.ProjectID, agent domain.AgentHarness, model string) error {
 	if m.modelCatalog == nil || model == "" {
 		return nil
 	}
-	catalog, err := m.modelCatalog.Models(ctx, agent, "", false)
+	catalog, err := m.savedCatalog(ctx, agent, id)
 	if err != nil || catalog.CustomModelEntry != ports.CustomModelEntryNone || !freshModelCatalog(catalog) {
 		return nil //nolint:nilerr // an unreadable catalog proves nothing about the model
 	}
@@ -186,23 +187,49 @@ func (m *Manager) checkModelOffered(ctx context.Context, agent, model string) er
 	return errors.Errorf("%w: model %q is not offered by agent %q", ErrUnsupportedModel, model, agent)
 }
 
-// oldCatalog reports a saved catalog too old to prove that a choice cannot run.
-// Read it before the check: a refresh can finish while the check runs.
-func (m *Manager) oldCatalog(ctx context.Context, harness domain.AgentHarness) bool {
-	if m.modelCatalog == nil {
-		return false
+// provenRefusal keeps an error that proves the choice cannot run: a rule of the
+// agent itself, or a catalog that is not old.
+func (m *Manager) provenRefusal(ctx context.Context, spawn ports.SpawnConfig, model string, err error) error {
+	if !errors.Is(err, ErrUnsupportedModel) && !errors.Is(err, ports.ErrUnsupportedEffort) {
+		return nil
 	}
-	catalog, err := m.modelCatalog.Models(ctx, string(harness), "", false)
-	return err == nil && len(catalog.Models) > 0 && !freshModelCatalog(catalog)
+	if m.modelCatalog == nil || spawn.Harness == domain.HarnessKiro || validateSpawnModel(spawn.Harness, model) != nil ||
+		(spawn.EffortOverride && (CheckEffortOffline(spawn.Harness, spawn.AgentConfig.Effort) != nil ||
+			!harnessTakesEffortInMode(spawn.Harness, m.resolveSessionMode(ctx, spawn.Kind, spawn.RequestedMode)))) {
+		return err
+	}
+	catalog, loadErr := m.savedCatalog(ctx, spawn.Harness, spawn.ProjectID)
+	if loadErr != nil || len(catalog.Models) == 0 || freshModelCatalog(catalog) {
+		return err
+	}
+	return nil
 }
 
-// refusedDefault reports proof that a choice cannot run: a rule of the agent
-// itself, or a catalog that is not old.
-func (m *Manager) refusedDefault(ctx context.Context, spawn ports.SpawnConfig, model string, old bool, err error) bool {
-	if !errors.Is(err, ErrUnsupportedModel) && !errors.Is(err, ports.ErrUnsupportedEffort) {
-		return false
+type catalogReadsKey struct{}
+
+type catalogRead struct {
+	catalog ports.AgentModelCatalog
+	err     error
+}
+
+// withCatalogReadOnce makes every check under ctx use one read of each saved
+// catalog, and start no refresh.
+func withCatalogReadOnce(ctx context.Context) context.Context {
+	return context.WithValue(ctx, catalogReadsKey{}, map[domain.AgentHarness]catalogRead{})
+}
+
+func readsCatalogOnce(ctx context.Context) bool {
+	return ctx.Value(catalogReadsKey{}) != nil
+}
+
+func (m *Manager) savedCatalog(ctx context.Context, harness domain.AgentHarness, id domain.ProjectID) (ports.AgentModelCatalog, error) {
+	reads, once := ctx.Value(catalogReadsKey{}).(map[domain.AgentHarness]catalogRead)
+	if read, ok := reads[harness]; ok {
+		return read.catalog, read.err
 	}
-	return !old || spawn.Harness == domain.HarnessKiro || validateSpawnModel(spawn.Harness, model) != nil ||
-		(spawn.EffortOverride && (CheckEffortOffline(spawn.Harness, spawn.AgentConfig.Effort) != nil ||
-			!harnessTakesEffortInMode(spawn.Harness, m.resolveSessionMode(ctx, spawn.Kind, spawn.RequestedMode))))
+	catalog, err := m.modelCatalog.Models(ctx, string(harness), string(id), false)
+	if once {
+		reads[harness] = catalogRead{catalog, err}
+	}
+	return catalog, err
 }
