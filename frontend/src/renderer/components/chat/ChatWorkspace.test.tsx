@@ -678,8 +678,13 @@ describe("ChatWorkspace timeline", () => {
 		const view = render(<ChatWorkspace draftOwner={draftOwner} snapshot={snapshot} onSend={onSend} />);
 		expect(screen.getAllByText("Sent to Claude Code")).toHaveLength(2);
 		view.rerender(<ChatWorkspace draftOwner={draftOwner} snapshot={{
-			...snapshot, controller: { state: "ready" },
+			...snapshot, controller: { state: "ready" }, harness: "codex", latestSequence: 4,
 			turns: [{ ...snapshot.turns[0]!, state: "interrupted" }],
+			items: [...snapshot.items, {
+				kind: "activity", id: "switch", sequence: 4, revision: 1,
+				activityKind: "system", status: "completed", summary: "Switched", createdAt: "2026-08-15T00:00:14Z",
+				detail: { event: "provider_switch", sourceHarness: "claude-code", targetHarness: "codex" },
+			}],
 		}} onSend={onSend} />);
 		expect(screen.getAllByText("Claude Code may have missed this message")).toHaveLength(2);
 		const field = screen.getByRole("combobox", { name: "Message the agent" });
