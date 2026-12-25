@@ -2837,6 +2837,7 @@ ORDER BY sequence;
 -- name: MarkConversationSteerHeld :exec
 UPDATE conversation_activities
 SET detail_json = json_set(detail_json, '$.held', 1),
+    revision = revision + 1,
     updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id);
 

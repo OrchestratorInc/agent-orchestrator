@@ -2208,6 +2208,7 @@ func (q *Queries) MarkConversationCompacted(ctx context.Context, arg MarkConvers
 const markConversationSteerHeld = `-- name: MarkConversationSteerHeld :exec
 UPDATE conversation_activities
 SET detail_json = json_set(detail_json, '$.held', 1),
+    revision = revision + 1,
     updated_at = ?1
 WHERE id = ?2
 `

@@ -4160,7 +4160,7 @@ export function useAttachmentLeases(sessionId: string | undefined, hostId?: stri
 export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 	const items: ConversationItem[] = [
 		...(wire.messages ?? []).map(toMessage),
-		...(wire.activities ?? []).map(toActivity),
+		...(wire.activities ?? []).map(toActivity).filter((activity) => activity.detail?.event !== "steer_returned"),
 	].sort((a, b) => a.sequence - b.sequence);
 
 	return {

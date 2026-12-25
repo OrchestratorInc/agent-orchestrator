@@ -705,7 +705,7 @@ function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 	// row twice, and every read compared and saved both copies.
 	const { messages: wireMessages, activities: wireActivities, ...page } = wire;
 	const messages = (wireMessages ?? []).map((message) => ({ ...message, kind: "message" as const }));
-	const activities = (wireActivities ?? []).map((activity): ConversationActivity => {
+	const activities = (wireActivities ?? []).filter((activity) => activity.detail?.event !== "steer_returned").map((activity): ConversationActivity => {
 		const detail = (activity.detail ?? {}) as ActivityDetail;
 		return {
 			...activity,

@@ -705,6 +705,7 @@ export interface SystemEventDetail {
 		| "auth.reauth_required"
 		| "provider.failure"
 		| "steer"
+		| "steer_returned"
 		| "plan"
 		| "context.reset"
 		| "orchestrator.v2"
