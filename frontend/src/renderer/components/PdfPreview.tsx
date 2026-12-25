@@ -115,8 +115,13 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 	const zoomRef = useRef(zoom);
 	const onCapture = useCallback((offset: number | null) => { onCapturedScrollTop?.(offset); }, [onCapturedScrollTop]);
 	const attachScrollRef = useCallback((element: HTMLDivElement | null) => {
+		const changed = scrollRef.current !== element;
 		scrollRef.current = element;
 		setScrollElement(element);
+		if (changed) {
+			setWidth(0);
+			setHeight(0);
+		}
 	}, []);
 	usePdfArtifactFind(loaded?.pdf, scrollRef, !cover && !firstPageOnly && !cloud);
 
