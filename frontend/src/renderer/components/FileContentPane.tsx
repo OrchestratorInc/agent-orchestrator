@@ -547,6 +547,7 @@ export function FileContentPane({
 	);
 	const pathSegments = splitFilePathSegments(detail.path);
 	const directorySegments = pathSegments.slice(0, -1);
+	const hasDirectory = directorySegments.length > 0;
 	const directoryLabel = directorySegments.length > 2
 		? `…/${directorySegments[directorySegments.length - 1]}`
 		: directorySegments.join("/");
@@ -638,10 +639,10 @@ export function FileContentPane({
 			<nav aria-label={t("files.filePath")} className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden" title={detail.path}>
 				<WorkspaceEntryIcon className="size-icon-md shrink-0" kind="file" name={fileName} />
 				<span className="flex min-w-0 items-center overflow-hidden text-xs">
-					{directoryLabel ? (
-						<span className="min-w-0 shrink-[999] truncate text-muted-foreground">
-							{directoryLabel}
-							<span aria-hidden="true" className="px-1 text-passive">/</span>
+					{hasDirectory ? (
+						<span className="flex min-w-0 shrink-[999] items-center overflow-hidden text-muted-foreground">
+							{directoryLabel ? <span className="min-w-0 truncate">{directoryLabel}</span> : null}
+							<span aria-hidden="true" className="shrink-0 px-1 text-passive">/</span>
 						</span>
 					) : null}
 					<span className="min-w-0 shrink truncate text-foreground">{fileName}</span>
