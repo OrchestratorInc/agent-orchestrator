@@ -60,21 +60,39 @@ export function formatTimeCompact(
 }
 
 export function formatTokenCount(totalTokens: number, locale = "en-US"): string {
-	const tokens = Math.max(0, Math.trunc(totalTokens));
-	if (tokens < 1_000) {
-		return `${tokens.toLocaleString(locale)} tok`;
-	}
-	if (tokens < 1_000_000) {
-		return `${formatUnit(tokens / 1_000)}K tok`;
-	}
-	if (tokens < 1_000_000_000) {
-		return `${formatUnit(tokens / 1_000_000)}M tok`;
-	}
-	return `${formatUnit(tokens / 1_000_000_000)}B tok`;
+	return `${formatCompactTokenCount(totalTokens, { locale })} tok`;
 }
 
-function formatUnit(value: number): string {
-	return value.toFixed(1).replace(/\.0$/, "");
+export function formatCompactTokenCount(
+	totalTokens: number,
+	{ style = "standard", locale = "en-US" }: {
+		style?: "standard" | "desktop-compaction" | "mobile-compaction";
+		locale?: string;
+	} = {},
+): string {
+	const tokens = style === "standard" ? Math.max(0, Math.trunc(totalTokens)) : totalTokens;
+	if (tokens < 1_000) {
+		return style === "standard" ? tokens.toLocaleString(locale) : String(tokens);
+	}
+	if (tokens < 1_000_000) {
+		const digits = style === "mobile-compaction" && tokens >= 10_000 ? 0 : 1;
+		const thousands = (tokens / 1_000).toFixed(digits);
+		// Carry after rounding so each style keeps its own rollover point.
+		if (Number(thousands) < 1_000) {
+			return style === "standard" ? `${stripTrailingZero(thousands)}K` : `${thousands}k`;
+		}
+	}
+	if (tokens < 1_000_000_000) {
+		const millions = (tokens / 1_000_000).toFixed(1);
+		if (Number(millions) < 1_000) {
+			return `${stripTrailingZero(millions)}M`;
+		}
+	}
+	return `${stripTrailingZero((tokens / 1_000_000_000).toFixed(1))}B`;
+}
+
+function stripTrailingZero(value: string): string {
+	return value.replace(/\.0$/, "");
 }
 
 /**
