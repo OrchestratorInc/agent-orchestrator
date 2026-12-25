@@ -2,6 +2,7 @@ import { desktopPostHogEnabled } from "./main/posthog-policy";
 import { AoError, safeSentryCode } from "../../packages/shared/telemetry/ao-error";
 import { parseSharedArtifactLink } from "../../packages/shared/artifacts/shared-artifact-link";
 import { openSharedArtifact, SHARED_ARTIFACT_VIEWER_ORIGINS } from "./main/shared-artifact-window";
+import { installAppSessionPermissions } from "./main/app-session-permissions";
 import { installDevRendererFraming } from "./main/dev-frame-ancestors";
 import { installShellDownloadGuard } from "./main/shell-downloads";
 import type { SideCloseRequest, SideCloseState } from "./shared/side-close";
@@ -5920,6 +5921,7 @@ void app.whenReady().then(async () => {
 	if (!app.isPackaged && typeof MAIN_WINDOW_VITE_DEV_SERVER_URL !== "undefined" && MAIN_WINDOW_VITE_DEV_SERVER_URL) {
 		installDevRendererFraming(session.defaultSession, MAIN_WINDOW_VITE_DEV_SERVER_URL);
 	}
+	installAppSessionPermissions(session.defaultSession, rendererOriginOf(rendererUrl()));
 	registerArtifactSnapshotProtocol({ protocol, store: artifactSnapshotStore });
 	registerLocalFileProtocol({
 		protocol,
