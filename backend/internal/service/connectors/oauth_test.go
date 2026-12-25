@@ -957,3 +957,42 @@ func TestASignInStillUsesAConfiguredProxy(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 }
+
+func TestASignInRecognizesItsOwnServerByEffectivePort(t *testing.T) {
+	for _, tc := range []struct {
+		connector, endpoint string
+		own                 bool
+	}{
+		{"https://192.168.1.20/mcp", "https://192.168.1.20/token", true},
+		{"https://192.168.1.20/mcp", "https://192.168.1.20:443/token", true},
+		{"https://192.168.1.20:443/mcp", "https://192.168.1.20/token", true},
+		{"http://127.0.0.1/mcp", "http://127.0.0.1:80/token", true},
+		{"https://[fd00::20]/mcp", "https://[fd00::20]:443/token", true},
+		{"https://192.168.1.20/mcp", "https://192.168.1.20:8443/token", false},
+		{"https://192.168.1.20/mcp", "http://192.168.1.20:443/token", false},
+		{"https://192.168.1.20/mcp", "https://192.168.1.21/token", false},
+	} {
+		reached := false
+		svc := New(t.TempDir(), testBaseURL)
+		svc.http = &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+			reached = true
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+		})}
+		ctx, cancel := context.WithCancel(context.Background())
+		if !tc.own {
+			cancel() // The other transport is real: keep it from connecting.
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, tc.endpoint, http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := svc.signInClient(&record{URL: tc.connector}).Do(req)
+		cancel()
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		if reached != tc.own {
+			t.Errorf("%s from %s: own server = %v, want %v (%v)", tc.endpoint, tc.connector, reached, tc.own, err)
+		}
+	}
+}

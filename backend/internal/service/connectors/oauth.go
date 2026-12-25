@@ -590,7 +590,7 @@ func (s *Service) signInClient(rec *record) *http.Client {
 		}}).DialContext,
 	}
 	return &http.Client{Timeout: s.http.Timeout, Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
-		if own != nil && req.URL.Scheme == own.Scheme && strings.EqualFold(req.URL.Host, own.Host) {
+		if own != nil && sameServer(req.URL, own) {
 			return base.RoundTrip(req)
 		}
 		// A configured proxy makes the connection itself.
@@ -601,6 +601,16 @@ func (s *Service) signInClient(rec *record) *http.Client {
 		}
 		return direct.RoundTrip(req)
 	})}
+}
+
+func sameServer(a, b *url.URL) bool {
+	port := func(u *url.URL) string {
+		if u.Port() == "" {
+			return map[string]string{"http": "80", "https": "443"}[u.Scheme]
+		}
+		return u.Port()
+	}
+	return a.Scheme == b.Scheme && strings.EqualFold(a.Hostname(), b.Hostname()) && port(a) == port(b)
 }
 
 func signInAddressAllowed(address string, onThisComputer bool, daemon *url.URL) error {
