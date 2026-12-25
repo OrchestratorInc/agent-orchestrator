@@ -61,8 +61,10 @@ type Deps struct {
 	Store  Store
 	Chat   Chat
 	Mode   func(context.Context) domain.OrchestratorMode
-	Logger *slog.Logger
-	Now    func() time.Time
+	// Elsewhere reports whether another place runs the orchestrator of a project here.
+	Elsewhere func(context.Context, domain.ProjectID) (bool, error)
+	Logger    *slog.Logger
+	Now       func() time.Time
 	// DeliveryTimeout bounds each delivery; zero means the default.
 	DeliveryTimeout time.Duration
 }
@@ -72,7 +74,9 @@ type Service struct {
 	store Store
 	chat  Chat
 	mode  func(context.Context) domain.OrchestratorMode
-	log   *slog.Logger
+	// elsewhere is Deps.Elsewhere, nil when projects here have no other places.
+	elsewhere func(context.Context, domain.ProjectID) (bool, error)
+	log       *slog.Logger
 	now   func() time.Time
 	wake  chan struct{}
 	// startedAt is when the watcher started, since orchestrators that ran before a restart come back after it.
@@ -94,7 +98,7 @@ func New(d Deps) *Service {
 	if d.DeliveryTimeout == 0 {
 		d.DeliveryTimeout = deliveryTimeout
 	}
-	return &Service{store: d.Store, chat: d.Chat, mode: d.Mode, log: d.Logger, now: d.Now, wake: make(chan struct{}, 1),
+	return &Service{store: d.Store, chat: d.Chat, mode: d.Mode, elsewhere: d.Elsewhere, log: d.Logger, now: d.Now, wake: make(chan struct{}, 1),
 		deliveryTimeout: d.DeliveryTimeout}
 }
 
@@ -178,6 +182,15 @@ func (s *Service) available(ctx context.Context, mention Mention, name string) (
 	session, running, err := s.orchestrator(ctx, mention.ProjectID)
 	if err != nil {
 		return domain.SessionRecord{}, err
+	}
+	if !running && s.elsewhere != nil {
+		elsewhere, err := s.elsewhere(ctx, mention.ProjectID)
+		if err != nil {
+			return domain.SessionRecord{}, errors.Errorf("read where %s runs: %w", mention.ProjectID, err)
+		}
+		if elsewhere {
+			return domain.SessionRecord{}, apierr.Conflict("BOT_ELSEWHERE", name+" doesn't run on this computer now, and a mention only reaches orchestrators that do. Remove the mention and send again.", nil)
+		}
 	}
 	if !running || session.ProvisionState == domain.SessionProvisionFailed || domain.NormalizeSessionMode(session.Mode) != domain.SessionModeChat {
 		return domain.SessionRecord{}, apierr.Conflict("BOT_UNAVAILABLE", name+" is not available. Open its chat to start it, or remove the mention and send again.", nil)

@@ -1394,6 +1394,11 @@ export function useCloudWorkspacesLoading(enabled = true): boolean {
 	return enabled && (loading || org.isLoading || own.isLoading || shared.isLoading);
 }
 
+/** Whether the Cloud sessions are still being read for the first time: they arrive after their projects. */
+export function useCloudSessionsLoading(enabled = true): boolean {
+	return useCloudSessionsQuery({ enabled }).isLoading;
+}
+
 export function useWorkspaceQuery(options: WorkspaceSubscriptionOptions = {}) {
 	const local = useQuery({ ...workspaceQueryOptions, subscribed: options.subscribed, enabled: options.enabled });
 	const includeCloud = options.includeCloud !== false;

@@ -2,12 +2,14 @@ import { useNavigate } from "@tanstack/react-router";
 import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useOrchestratorMode, type OrchestratorMode } from "../hooks/useOrchestratorMode";
+import { useOrchestratorPlaces } from "../hooks/useOrchestratorPlaces";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { useSessionShortcut } from "../hooks/useAppShortcut";
 import { useSessionMenuAvailable } from "../hooks/useAppMenuCommand";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { formatTimeCompact } from "../lib/format-time";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
+import { type OrchestratorPlaces, SEPARATE_PLACES } from "../lib/orchestrator-places";
 import { getProjectLastOpenedAt, recordProjectOpened } from "../lib/project-history";
 import { cn } from "../lib/utils";
 import { isOrchestratorSession, isScratchpadWorkspace, newestActiveOrchestrator, type WorkspaceSummary } from "../types/workspace";
@@ -45,22 +47,32 @@ function hasOrchestrator(project: WorkspaceSummary, mode: OrchestratorMode): boo
 	return !isScratchpadWorkspace(project) && (isBot(project, mode) || project.sessions.some(isOrchestratorSession));
 }
 
-function orchestratorRecents(projects: readonly WorkspaceSummary[] | undefined, mode: OrchestratorMode) {
-	return (projects ?? [])
-		.filter((project) => hasOrchestrator(project, mode))
-		.map((project) => ({ project, at: latestActivity(project) }))
+/** An orchestrator with several places is one row, at the place that runs it. */
+function orchestratorRecents(projects: readonly WorkspaceSummary[], mode: OrchestratorMode, places: OrchestratorPlaces) {
+	return projects
+		.filter((project) => hasOrchestrator(project, mode) && places.homeOf(project) === project)
+		.map((project) => ({ project, at: places.placesOf(project).map(latestActivity).sort().at(-1) ?? "" }))
 		.sort((left, right) => right.at.localeCompare(left.at));
+}
+
+const NO_PROJECTS: readonly WorkspaceSummary[] = [];
+
+/** V1 shows every project by itself. */
+function useRecentPlaces(projects: readonly WorkspaceSummary[], mode: OrchestratorMode): OrchestratorPlaces {
+	const places = useOrchestratorPlaces(projects);
+	return mode === "v2" ? places : SEPARATE_PLACES;
 }
 
 /** ⌘⇧O on the new session page: the picked project's orchestrator, else the most recent one, as Home lists them. */
 export function useOpenOrchestratorShortcut(projectId: string, hostId?: string) {
 	const navigate = useNavigate();
 	const mode = useOrchestratorMode();
-	const local = useWorkspaceQuery().data;
+	const local = useWorkspaceQuery().data ?? NO_PROJECTS;
+	const places = useRecentPlaces(local, mode);
 	const remote = useRemoteWorkspaces({ enabled: Boolean(hostId) }).data;
 	const picked = (hostId ? remote?.filter((project) => project.hostId === hostId) : local)?.find((project) => project.id === projectId);
-	const mostRecent = useMemo(() => orchestratorRecents(local, mode)[0]?.project, [local, mode]);
-	const target = picked && hasOrchestrator(picked, mode) ? picked : mostRecent;
+	const mostRecent = useMemo(() => orchestratorRecents(local, mode, places)[0]?.project, [local, mode, places]);
+	const target = picked && hasOrchestrator(picked, mode) ? places.homeOf(picked) : mostRecent;
 	useSessionShortcut("open-orchestrator", () => {
 		if (!target) return;
 		if (isBot(target, mode)) {
@@ -84,10 +96,11 @@ export function HomeRecents() {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const mode = useOrchestratorMode();
-	const projects = useWorkspaceQuery().data;
+	const projects = useWorkspaceQuery().data ?? NO_PROJECTS;
+	const places = useRecentPlaces(projects, mode);
 	const [expanded, setExpanded] = useState(false);
 	const listRef = useRef<HTMLDivElement>(null);
-	const recents = useMemo(() => orchestratorRecents(projects, mode).slice(0, HOME_RECENTS_MAX), [mode, projects]);
+	const recents = useMemo(() => orchestratorRecents(projects, mode, places).slice(0, HOME_RECENTS_MAX), [mode, places, projects]);
 	const avatars = useProjectAvatars(useMemo(() => recents.map(({ project }) => project), [recents]));
 	useFitColumn(listRef, recents.length > 0);
 	if (recents.length === 0) return null;

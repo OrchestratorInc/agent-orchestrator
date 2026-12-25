@@ -107,6 +107,7 @@ import {
 } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
+import { useOrchestratorPlaces } from "../hooks/useOrchestratorPlaces";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { runAppShortcut, useAppShortcut } from "../hooks/useAppShortcut";
 import { CreateProjectFlow } from "./CreateProjectFlow";
@@ -133,6 +134,7 @@ const PALETTE_FILE_SEARCH_MIN_CHARS = 2;
 const PALETTE_SESSION_SEARCH_MIN_CHARS = 2;
 // How many recent sessions the palette lists before a query is typed.
 const PALETTE_RECENTS_LIMIT = 5;
+const NO_WORKSPACES: WorkspaceSummary[] = [];
 const EMPTY_REVIEW_STATES: Readonly<Record<string, PRReviewState[]>> = {};
 type PaletteView =
 	| { mode: "root" }
@@ -282,7 +284,8 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	// The palette stays mounted to preserve its close animation and global
 	// shortcut. While closed, commands are invisible, so retain the cached
 	// snapshot without subscribing this hidden surface to streamed updates.
-	const workspaces = useWorkspaceQuery({ subscribed: isOpen }).data ?? [];
+	const workspaces = useWorkspaceQuery({ subscribed: isOpen }).data ?? NO_WORKSPACES;
+	const places = useOrchestratorPlaces(workspaces);
 
 	const [view, setView] = useState<PaletteView>({ mode: "root" });
 	const [query, setQuery] = useState("");
@@ -611,6 +614,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				reviewStatesBySessionId: reviewStatesForCommands,
 				cloudReady,
 				orchestrators,
+				places: orchestrators ? places : undefined,
 			}, t),
 			...buildShortcutCommands(t, {
 				splitPanes,
@@ -628,7 +632,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				: []),
 			{ id: "global-connect-mobile", group: "global" as const, title: t("settings.connectMobile"), icon: <Smartphone aria-hidden="true" />, keywords: ["phone", "pair", "ios", "android", "qr code"], searchOnly: true, action: { kind: "run" as const, run: () => useUiStore.getState().openGlobalSettings("mobile", { startPairing: true }) } },
 		],
-		[workspaces, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, cloudReady, orchestrators, developerMode, diagnostics, notificationsEnabled, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
+		[workspaces, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, cloudReady, orchestrators, places, developerMode, diagnostics, notificationsEnabled, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
 	);
 	const scoped = useMemo(
 		() => (view.mode === "session-actions" ? findSession(workspaces, view.sessionId) : undefined),

@@ -4,6 +4,7 @@ import { Cloud, Laptop, LoaderCircle, Monitor, WandSparkles } from "@/components
 import { useEnsureCloudTwin } from "../hooks/useCloudTwin";
 import type { RunsOnChoices, RunsOnOption } from "../hooks/useRunsOn";
 import { apiErrorMessage } from "../lib/api-client";
+import { sessionUiKey } from "../lib/hosts";
 import { fullFromRefusal, placeOf, RUNS_ON_AUTO, RUNS_ON_CLOUD, RUNS_ON_COMPUTER, type RunsOn, type RunsOnGate, useRunsOnPick } from "../lib/runs-on";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
@@ -68,7 +69,7 @@ export function RunsOnPicker({ choices, project, disabled, triggerClassName, gat
 		setAsking(undefined);
 		asking?.answer?.(goOn);
 	};
-	const homeKey = choices.places.rowKey(`${choices.home.hostId ?? ""}:${choices.home.id}`);
+	const homeKey = choices.places.rowKey(sessionUiKey(choices.home.id, choices.home.hostId));
 	const pick = useRunsOnPick();
 	const opened = pick.key === homeKey;
 	const picked = opened ? pick.picked : undefined;

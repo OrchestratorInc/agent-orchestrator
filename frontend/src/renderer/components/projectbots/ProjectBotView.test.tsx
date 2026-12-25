@@ -13,6 +13,7 @@ const { state, navigate, setBot, refetch, ensureEnabled } = vi.hoisted(() => ({
 		cloudLoading: false,
 		// The place the orchestrator runs on, when that is another project than the page's.
 		home: undefined as object | undefined,
+		settling: false,
 	},
 	navigate: vi.fn(),
 	setBot: vi.fn(),
@@ -29,7 +30,7 @@ vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useRemoteHostWorkspacesQuery: () => ({ data: state.workspace ? [state.workspace] : [], isLoading: false }),
 }));
 vi.mock("../../hooks/useOrchestratorPlaces", () => ({
-	useOrchestratorHome: (project?: { sessions: object[] }) => ({ home: state.home ?? project, sessions: project?.sessions }),
+	useOrchestratorHome: (project?: { sessions: object[] }) => ({ home: state.home ?? project, sessions: project?.sessions, settling: state.settling }),
 }));
 vi.mock("../../hooks/useRunsOn", () => ({ useRunsOn: () => undefined }));
 vi.mock("../CombineOrchestrators", () => ({ CombineOffer: () => null }));
@@ -76,6 +77,7 @@ describe("ProjectBotView", () => {
 		state.hosts = [];
 		state.cloudLoading = false;
 		state.home = undefined;
+		state.settling = false;
 	});
 
 	it("goes to the place the orchestrator runs on, and never starts a second one here", () => {
@@ -91,6 +93,15 @@ describe("ProjectBotView", () => {
 		state.home = { id: "ao-far", name: "ao", path: "/code/ao", hostId: "h1", sessions: [], identity: bot };
 		show();
 		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "ao-far" }, search: { host: "h1" }, replace: true });
+	});
+
+	it("stays, and starts nothing, until it knows where the orchestrator runs", () => {
+		state.workspace = { ...state.workspace, identity: { ...bot, setUp: false } };
+		state.settling = true;
+		show();
+		expect(navigate).not.toHaveBeenCalled();
+		expect(ensureEnabled).not.toHaveBeenCalledWith(true);
+		expect(setBot).not.toHaveBeenCalled();
 	});
 
 	it("stays on the page of the place itself, though each list has its own copy of a project", () => {

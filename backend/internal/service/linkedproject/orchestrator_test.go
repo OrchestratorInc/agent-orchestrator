@@ -247,6 +247,12 @@ func TestWhereAnOrchestratorThatMovedRunsNow(t *testing.T) {
 			t.Errorf("a message %s: %+v, want %+v", when, got, want)
 		}
 	}
+	runsElsewhere := func(when string, want bool) {
+		t.Helper()
+		if got, err := a.RunsElsewhere(ctx, "web"); err != nil || got != want {
+			t.Errorf("%s: another place runs it = %v %v, want %v", when, got, err, want)
+		}
+	}
 	there := &domain.SessionRef{Place: "cloud", SessionID: "c-boss"}
 	now("without a link", there)
 	c.link("P", "h_a", "web")
@@ -257,6 +263,7 @@ func TestWhereAnOrchestratorThatMovedRunsNow(t *testing.T) {
 	c.projects["P"].cards = []domain.SessionCard{cardOf("cloud", "c-boss", false)}
 	a.mustSync()
 	now("while it runs there", there)
+	runsElsewhere("while it runs there", true)
 	messaged("while it runs there", there)
 	at.at = at.at.Add(time.Minute)
 	c.link("P", "h_b", "site")
@@ -264,11 +271,13 @@ func TestWhereAnOrchestratorThatMovedRunsNow(t *testing.T) {
 	c.projects["P"].computer["h_b"].cards = []domain.SessionCard{cardOf("h_b", "site-1", false)}
 	a.mustSync()
 	now("once it moved on", &domain.SessionRef{Place: "h_b", SessionID: "site-1"})
+	runsElsewhere("once it moved on", true)
 	messaged("once it moved on", &domain.SessionRef{Place: "h_b", SessionID: "site-1"})
 	c.projects["P"].computer["h_b"].cards = nil
 	at.at = at.at.Add(time.Minute)
 	a.mustSync()
 	now("once it ended", nil)
+	runsElsewhere("once it ended", false)
 	messaged("once it ended", nil)
 
 	next := a.session("web", orchestrator)

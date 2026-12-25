@@ -61,6 +61,14 @@ describe("RunsOnPicker", () => {
 		expect(onGo).toHaveBeenCalledWith(undefined, "twin");
 	});
 
+	it("keeps the pick when the orchestrator moves to another of its places", () => {
+		const places = { ...SEPARATE_PLACES, rowKey: (key: string) => (key === "twin" ? "ops" : key) };
+		show({ places });
+		useRunsOnPick.setState({ picked: "h1" });
+		show({ places, home: cloud });
+		expect(useRunsOnPick.getState()).toMatchObject({ key: "ops", picked: "h1" });
+	});
+
 	it("makes the project's place in Cloud on the first pick, and says when it can't", async () => {
 		const options = choices().options.map((each) => (each.id === "cloud" ? { ...each, project: undefined } : each));
 		show({ options });

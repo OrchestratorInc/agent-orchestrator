@@ -29,6 +29,7 @@ import type { GlobalSettingsSection } from "../stores/ui-store";
 import { renderedSnippetText } from "./chat-annotation-navigation";
 import { getSessionRowMarker, getSessionStatusDotView } from "./session-presentation";
 import { importableProject } from "./session-import";
+import { type OrchestratorPlaces, SEPARATE_PLACES } from "./orchestrator-places";
 import type { ReactNode } from "react";
 import type { ArtifactRow } from "./artifacts";
 import type { PickerArtifact } from "./artifact-picker";
@@ -201,6 +202,8 @@ export type CommandPaletteContext = {
 	cloudReady?: boolean;
 	/** Orchestrator V2: projects show as orchestrators, so the commands name them so. */
 	orchestrators?: boolean;
+	/** The places of each orchestrator, which is listed once, at the one that runs it. */
+	places?: OrchestratorPlaces;
 };
 
 // Sessions sit above Projects, as in the sidebar. The palette places
@@ -716,13 +719,14 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	}
 
 	// Cloud standalone agents belong to Sessions, not projects; their sessions are listed.
-	for (const workspace of workspaces.filter((candidate) => candidate.id !== STANDALONE_WORKSPACE_ID && !candidate.standaloneAgent)) {
+	const { homeOf, placesOf } = ctx.places ?? SEPARATE_PLACES;
+	for (const workspace of workspaces.filter((candidate) => candidate.id !== STANDALONE_WORKSPACE_ID && !candidate.standaloneAgent && homeOf(candidate) === candidate)) {
 		items.push({
 			id: `project:${workspace.id}`,
 			group: "projects",
 			title: workspace.name,
 			...(workspace.kind === CLOUD_PROJECT_KIND ? { subtitle: t("shell.cloudProjectBadge") } : {}),
-			keywords: [workspace.path],
+			keywords: placesOf(workspace).flatMap((place) => (place === workspace ? [place.path] : [place.path, place.name])),
 			action: { kind: "navigate", target: { to: "/projects/$projectId", params: { projectId: workspace.id } } },
 			secondaryAction: { kind: "open-view", view: { mode: "project-actions", projectId: workspace.id } },
 		});

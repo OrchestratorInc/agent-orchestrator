@@ -87,14 +87,14 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	// A guest can't start the orchestrator, only join the one that is running.
 	const guest = Boolean(workspace?.shared);
 	// The orchestrator may run in another of its places: this page then goes there, and never starts a second one here.
-	const { home, sessions } = useOrchestratorHome(workspace);
+	const { home, sessions, settling } = useOrchestratorHome(workspace);
 	// By id: each reader of the projects has its own copy of the Cloud ones.
 	const elsewhere = home && (home.id !== workspace?.id || home.hostId !== workspace.hostId) ? home : undefined;
 	useEffect(() => {
 		if (elsewhere) void navigate({ ...projectBotTarget(elsewhere), replace: true });
 	}, [elsewhere, navigate]);
-	const ensure = useEnsureChatOrchestrator(projectId, target, Boolean(bot) && !offline && !guest && !elsewhere, mode === "v2" && workspace?.cloudOrchestratorMode === "v1");
-	useMarkOrchestratorSetUp(offline || guest || elsewhere ? undefined : bot, projectId, target);
+	const ensure = useEnsureChatOrchestrator(projectId, target, Boolean(bot) && !offline && !guest && !elsewhere && !settling, mode === "v2" && workspace?.cloudOrchestratorMode === "v1");
+	useMarkOrchestratorSetUp(offline || guest || elsewhere || settling ? undefined : bot, projectId, target);
 	const guestHomeId = guest ? newestActiveOrchestrator(workspace?.sessions.filter((session) => session.mode === "chat") ?? [])?.id ?? "" : "";
 	// Until ensure-chat answers, the orchestrator it would answer with: the newest live one, already in Chat.
 	const listedHome = target.cloudOrgId ? undefined : newestActiveOrchestrator(workspace?.sessions ?? []);

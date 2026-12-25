@@ -329,6 +329,14 @@ func (s *Service) OrchestratorNow(ctx context.Context, project domain.ProjectID,
 	return nil, nil
 }
 
+// RunsElsewhere reports whether another place runs the orchestrator of a project here.
+func (s *Service) RunsElsewhere(ctx context.Context, project domain.ProjectID) (bool, error) {
+	cards, err := s.d.Store.RemoteSessionCards(ctx, project)
+	return slices.ContainsFunc(cards, func(card domain.SessionCard) bool {
+		return card.Kind == domain.KindOrchestrator && !card.Ended
+	}), err
+}
+
 // orchestratorAt is the running orchestrator that hears of the sessions of
 // parent, nil when parent is in no other place or none runs there. A computer
 // gives a session's reports to whichever orchestrator its project has; Cloud

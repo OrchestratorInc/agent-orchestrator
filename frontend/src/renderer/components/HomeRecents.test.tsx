@@ -11,6 +11,10 @@ const h = vi.hoisted(() => ({ navigate: vi.fn(), workspaces: [] as WorkspaceSumm
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => h.navigate }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: h.workspaces }), useRemoteWorkspaces: () => ({ data: [] }) }));
 vi.mock("../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => h.mode }));
+vi.mock("../hooks/useOrchestratorPlaces", async () => {
+	const { joinOrchestratorPlaces } = await import("../lib/orchestrator-places");
+	return { useOrchestratorPlaces: (projects: WorkspaceSummary[]) => joinOrchestratorPlaces(projects, { cloudUserId: "me" }) };
+});
 vi.mock("../hooks/useProjectAvatars", () => ({ useProjectAvatars: () => new Map(), projectAvatarKey: (p: { id: string }) => p.id }));
 vi.mock("./bots/BotMascot", () => ({ BotMascot: ({ color }: { color: string }) => <span data-testid="row-icon" data-kind="mascot" data-color={color} /> }));
 vi.mock("./ProjectIcon", () => ({ ProjectIcon: () => <span data-testid="row-icon" data-kind="project" /> }));
@@ -116,6 +120,24 @@ describe("HomeRecents", () => {
 		expect(h.navigate).toHaveBeenLastCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "proj-0" }, search: {} });
 		// The shell records visits only on project routes, so the orchestrator view records its own.
 		expect(getProjectLastOpenedAt("proj-0")).toBeTruthy();
+	});
+
+	it("V2: shows an orchestrator with places on this computer and in Cloud once, and opens the one that runs it", () => {
+		h.mode = "v2";
+		const identity = { name: "Checkout", color: "blue", orchestratorId: "orc_1" };
+		h.workspaces = [
+			project("here", [{ ...session("l1", "orchestrator", "2026-12-20T00:00:00Z"), isTerminated: true }], { identity } as Partial<WorkspaceSummary>),
+			project("there", [session("c1", "orchestrator", "2026-12-10T00:00:00Z")], { identity, kind: "cloud", cloudOrgId: "org", cloudCreatedByUserId: "me" } as Partial<WorkspaceSummary>),
+			project("other", [session("o1", "orchestrator", "2026-12-15T00:00:00Z")], { identity: { name: "Other", color: "red" } } as Partial<WorkspaceSummary>),
+		];
+		render(<HomeRecents />);
+		// What was used last in any of its places counts.
+		expect(screen.getAllByRole("button").map((row) => row.textContent?.replace(/\d.*/, ""))).toEqual(["Checkout", "Other"]);
+		fireEvent.click(screen.getByText("Checkout"));
+		expect(h.navigate).toHaveBeenLastCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "there" }, search: {} });
+		render(<OpenOrchestratorShortcut projectId="here" />);
+		act(() => appShortcutBus.emit({ id: "open-orchestrator" }));
+		expect(h.navigate).toHaveBeenLastCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "there" }, search: {} });
 	});
 });
 

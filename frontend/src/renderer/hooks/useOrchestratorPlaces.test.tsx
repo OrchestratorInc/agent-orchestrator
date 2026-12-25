@@ -6,11 +6,18 @@ import { unsettledMoveKey, useUnfinishedMoveStore, useUnsettledMoveStore } from 
 import { combinableWith } from "../lib/orchestrator-places";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 
+const state = vi.hoisted(() => ({ projects: [] as object[], sessionsLoading: false }));
+
+vi.mock("./useWorkspaceQuery", () => ({
+	useWorkspaceQuery: () => ({ data: state.projects }),
+	useRemoteWorkspaces: () => ({ data: [] }),
+	useCloudSessionsLoading: () => state.sessionsLoading,
+}));
 vi.mock("./useCloudOffering", () => ({ useCloudOffering: () => ({ features: ["project-computers"] }) }));
 vi.mock("./useCloudMeUserId", () => ({ useCloudMeUserId: () => "me" }));
 vi.mock("../lib/api-client", async (importOriginal) => ({ ...(await importOriginal<object>()), apiClient: { GET: async () => ({ data: { hostId: "h1", projects: [] } }) } }));
 
-import { useOrchestratorPlaces } from "./useOrchestratorPlaces";
+import { useOrchestratorHome, useOrchestratorPlaces } from "./useOrchestratorPlaces";
 
 const orchestrator = (id: string) => ({ id, kind: "orchestrator", status: "idle", title: id, branch: "", workspaceId: "", workspaceName: "", createdAt: "2026-12-25T00:00:00Z", updatedAt: "2026-12-25T00:00:00Z" }) as unknown as WorkspaceSession;
 const identity = { name: "Ops", color: "blue", setUp: true, nameSet: true, orchestratorId: "orc_1" };
@@ -41,5 +48,30 @@ describe("useOrchestratorPlaces while an orchestrator moves to Cloud", () => {
 		expect(places.homeOf(here)).toBe(there);
 		expect(places.placesOf(there)).toEqual([there, here]);
 		expect(combinableWith(there, [here, there], places, "me")).toBeUndefined();
+	});
+});
+
+describe("useOrchestratorHome", () => {
+	const ended = { ...here, sessions: [{ ...orchestrator("l1"), isTerminated: true, status: "terminated" }] } as WorkspaceSummary;
+	const open = () => renderHook(() => useOrchestratorHome(state.projects[1] as WorkspaceSummary), { wrapper });
+
+	it("stays on the page that is open until Cloud's sessions are read, then says where it runs", () => {
+		// Cloud's projects arrive before their sessions: for a moment nothing seems to run there.
+		const unread = { ...there, sessions: [] } as WorkspaceSummary;
+		state.projects = [ended, unread];
+		state.sessionsLoading = true;
+		const { result, rerender } = open();
+		expect(result.current).toMatchObject({ home: unread, settling: true, key: "here" });
+		state.projects = [ended, there];
+		state.sessionsLoading = false;
+		rerender();
+		expect(result.current).toMatchObject({ home: there, settling: false, key: "here" });
+	});
+
+	it("doesn't make an orchestrator with one place wait for Cloud", () => {
+		const alone = { ...ended, identity: { ...identity, orchestratorId: "orc_9" } } as WorkspaceSummary;
+		state.projects = [there, alone];
+		state.sessionsLoading = true;
+		expect(open().result.current).toMatchObject({ home: alone, settling: false });
 	});
 });

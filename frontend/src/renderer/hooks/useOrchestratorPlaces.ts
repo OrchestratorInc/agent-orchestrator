@@ -9,7 +9,7 @@ import { useWantedLinks } from "../lib/project-links";
 import { CLOUD_PROJECT_KIND, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { useCloudMeUserId } from "./useCloudMeUserId";
 import { useCloudOffering } from "./useCloudOffering";
-import { useRemoteWorkspaces, useWorkspaceQuery } from "./useWorkspaceQuery";
+import { useCloudSessionsLoading, useRemoteWorkspaces, useWorkspaceQuery } from "./useWorkspaceQuery";
 
 export const linkedProjectsQueryKey = ["linked-projects"] as const;
 const NO_LINKS: readonly ProjectPlacesLink[] = [];
@@ -88,25 +88,31 @@ export function useOrchestratorPlaces(projects: readonly WorkspaceSummary[], rem
 const NO_PROJECTS: readonly WorkspaceSummary[] = [];
 
 /**
- * Where the orchestrator of a project runs now, and its sessions in every
- * place, for the page of one orchestrator.
+ * Where the orchestrator of a project runs now, its sessions in every place,
+ * and the one key it has in all of them, for the page of one orchestrator.
+ * `settling` while Cloud's sessions are still being read: until then a place in
+ * Cloud looks as if nothing runs there.
  */
-export function useOrchestratorHome(project: WorkspaceSummary | undefined): { home?: WorkspaceSummary; sessions?: readonly WorkspaceSession[] } {
+export function useOrchestratorHome(project: WorkspaceSummary | undefined): { home?: WorkspaceSummary; sessions?: readonly WorkspaceSession[]; key?: string; settling?: boolean } {
 	const enabled = useProjectComputers();
 	const local = useWorkspaceQuery({ enabled, subscribed: enabled }).data ?? NO_PROJECTS;
 	// From the cache only: the sidebar reads the hosts, and a second reader would poll them twice.
 	const remote = useRemoteWorkspaces({ enabled: false, subscribed: enabled }).data ?? NO_PROJECTS;
 	const places = useOrchestratorPlaces(local, remote);
+	const loading = useCloudSessionsLoading(enabled);
 	return useMemo(() => {
 		if (!project) return {};
 		const all = places.placesOf(project);
+		const settling = loading && all.length > 1;
 		return {
-			home: places.homeOf(project),
+			home: settling ? project : places.homeOf(project),
+			settling,
+			key: places.rowKey(sessionUiKey(project.id, project.hostId)),
 			sessions: all.length > 1
 				? all.flatMap((place) => place.sessions.filter((session) => !places.copies.has(sessionUiKey(session.id, session.hostId ?? place.hostId))))
 				: project.sessions,
 		};
-	}, [places, project]);
+	}, [loading, places, project]);
 }
 
 /** The project on this computer of the orchestrator that a Cloud project belongs to. */
