@@ -5,6 +5,7 @@ import type { CloudCpClient, CloudCpClientEvent } from "../lib/cloud-cp";
 import type { ConversationSnapshot } from "../types/conversation";
 import type { AgentProvider, WorkspaceSession } from "../types/workspace";
 import { useCloudCp } from "./useCloudCp";
+import { cloudPoll } from "../lib/cloud-poll";
 
 export function cloudReviewerConversationQueryKey(orgId: string, sessionId: string, reviewRunId: string) {
 	return ["cloud-reviewer-conversation", orgId, sessionId, reviewRunId] as const;
@@ -55,9 +56,11 @@ export function useCloudReviewerConversation(session: WorkspaceSession, reviewRu
 	const events = useQuery({
 		queryKey,
 		enabled: Boolean(orgId && ready && reviewRunId),
-		refetchInterval: 1_000,
 		queryFn: () => loadReviewChatEvents(client, orgId, session.id, reviewRunId,
 			queryClient.getQueryData<CloudCpClientEvent[]>(queryKey) ?? []),
+		// Stands in for a push in a conversation someone has open (there is no
+		// stream for it yet); each read asks only for what came after the last.
+		refetchInterval: (query) => cloudPoll(query, 1_000, { userDriven: true }),
 	});
 	const snapshot = useMemo<ConversationSnapshot | undefined>(() => {
 		if (!events.data) return undefined;

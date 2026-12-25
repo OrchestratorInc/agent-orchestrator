@@ -89,7 +89,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	}, [awaitingHomeListing, homeSessionId]);
 	// The home session's read is done and found nothing (it failed, or the session is gone).
 	const homeMissing = homeUnlisted && !awaitingHomeListing;
-	const lastMessage = useBotLastMessage(homeSessionId || undefined, hostId, home?.cloud?.orgId, home?.cloud?.orchestratorV2);
+	const lastMessage = useBotLastMessage(homeSessionId || undefined, hostId, home?.cloud?.orgId, home?.cloud?.orchestratorV2, home?.updatedAt);
 	const chatStyle = useBotChatStyle(bot.id);
 	// The chat opens on its whole history: a cached copy that changed while the page
 	// was away (a reply that landed meanwhile) is caught up before it mounts, instead

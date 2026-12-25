@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import type { components } from "../../api/schema";
+import { cloudPoll } from "../lib/cloud-poll";
 import type { CloudCpProjectFollowUpList } from "../lib/cloud-cp/types";
 import { apiErrorCode } from "../lib/api-client";
 import { ORCHESTRATOR_FOLLOW_UPS_FEATURE } from "../lib/cloud-offering";
@@ -115,7 +116,7 @@ export function useOrchestratorFollowUps(projectId: string, target: Orchestrator
 			if (error) throw error;
 			return (data.followUps ?? []).map(fromDaemon);
 		},
-		refetchInterval: ORCHESTRATOR_FOLLOW_UPS_REFRESH_MS,
+		refetchInterval: (query) => cloudOrgId ? cloudPoll(query, ORCHESTRATOR_FOLLOW_UPS_REFRESH_MS) : ORCHESTRATOR_FOLLOW_UPS_REFRESH_MS,
 		retry: false,
 		enabled: active,
 	});

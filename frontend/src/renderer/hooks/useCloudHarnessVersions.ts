@@ -12,6 +12,7 @@ import { useCloudCp } from "./useCloudCp";
 import { useCloudGate } from "./useCloudGate";
 import { useCloudOrg } from "./useCloudOrg";
 import { updateAdvisoryRefreshInterval } from "./useHarnessUpdates";
+import { cloudPoll } from "../lib/cloud-poll";
 
 /** The harnesses whose release AO Cloud manages. */
 export const CLOUD_VERSIONED_HARNESSES: ReadonlySet<AgentId> = new Set<AgentId>(["claude-code", "codex", "cursor"]);
@@ -25,10 +26,9 @@ function cloudHarnessVersionsQueryOptions(scope: { client: CloudCpClient; baseUr
 		queryKey: cloudHarnessVersionsQueryKey(scope.baseUrl, scope.userId, scope.orgId),
 		enabled: scope.enabled,
 		// The control plane caches the publishers' answers; this only reads them,
-		// on the schedule the local advisories refresh on.
+		// on the schedule the local advisories refresh on, and not while nobody can
+		// see the app: coming back reads them once they are due.
 		staleTime: (query) => updateAdvisoryRefreshInterval(query.state.status === "error"),
-		refetchInterval: (query) => updateAdvisoryRefreshInterval(query.state.status === "error"),
-		refetchIntervalInBackground: true,
 		retry: false,
 		queryFn: async ({ signal }): Promise<CloudCpHarnessVersionsResponse | null> => {
 			try {
@@ -39,6 +39,7 @@ function cloudHarnessVersionsQueryOptions(scope: { client: CloudCpClient; baseUr
 				throw error;
 			}
 		},
+		refetchInterval: (query) => cloudPoll(query, updateAdvisoryRefreshInterval(query.state.status === "error")),
 	});
 }
 

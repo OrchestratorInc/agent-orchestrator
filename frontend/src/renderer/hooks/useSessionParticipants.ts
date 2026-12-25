@@ -1,11 +1,16 @@
 import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
 import type { CloudCpSessionParticipant } from "../lib/cloud-cp";
+import { cloudPoll, type PacedQuery } from "../lib/cloud-poll";
 import type { WorkspaceSession } from "../types/workspace";
 import { useCloudCp } from "./useCloudCp";
 
-/** How often a board re-reads who is in its shared sessions. */
-export const SESSION_PARTICIPANTS_REFRESH_MS = 3_000;
+/**
+ * How often a board re-reads who is in its shared sessions. Someone in a
+ * session says so once a minute (useCloudSessionPresence), so reading faster
+ * shows little sooner.
+ */
+export const SESSION_PARTICIPANTS_REFRESH_MS = 30_000;
 const MAX_PER_REQUEST = 100;
 
 /**
@@ -38,9 +43,9 @@ export function useSessionParticipants(sessions: readonly WorkspaceSession[], en
 		queries: batches.map((batch) => ({
 			queryKey: ["cloud-session-participants", baseUrl, batch.orgId, batch.sessionIds.join(",")],
 			enabled: ready,
-			refetchInterval: SESSION_PARTICIPANTS_REFRESH_MS,
 			retry: 1,
 			queryFn: async ({ signal }: { signal: AbortSignal }) => (await client.listSessionParticipants(batch.orgId, batch.sessionIds, { signal })).sessions,
+			refetchInterval: (query: PacedQuery) => cloudPoll(query, SESSION_PARTICIPANTS_REFRESH_MS),
 		})),
 		combine: combineParticipants,
 	});

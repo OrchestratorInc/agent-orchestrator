@@ -1614,7 +1614,7 @@ describe("terminal restore", () => {
 		const view = renderPane({ ...worker, isTerminated: true, status: "terminated", cloud: { orgId: "org-1" }, terminalHandleId: "term-1" });
 		// Restore finds a Cloud session in the Cloud listing, which keeps archived rows.
 		view.queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cloud.example.test" });
-		view.queryClient.setQueryData(["cloud-sessions", "https://cloud.example.test", "org-1"], [{ id: worker.id, kind: "worker", workerEpoch: 3 }]);
+		view.queryClient.setQueryData(["cloud-sessions", "https://cloud.example.test", "org-1", "user-1"], [{ id: worker.id, kind: "worker", workerEpoch: 3 }]);
 		try {
 			expect(screen.getByText("Session terminated")).toBeInTheDocument();
 			await userEvent.click(screen.getByRole("button", { name: "Restore session" }));
@@ -1632,7 +1632,7 @@ describe("terminal restore", () => {
 		cloudRestoreMock.mockRejectedValueOnce(new CloudCpError("restore exploded", { status: 503, requestId: "req-restore" }));
 		const view = renderPane({ ...worker, isTerminated: true, status: "terminated", cloud: { orgId: "org-1" }, terminalHandleId: "term-1" });
 		view.queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cloud.example.test" });
-		view.queryClient.setQueryData(["cloud-sessions", "https://cloud.example.test", "org-1"], [{ id: worker.id, kind: "worker", workerEpoch: 3 }]);
+		view.queryClient.setQueryData(["cloud-sessions", "https://cloud.example.test", "org-1", "user-1"], [{ id: worker.id, kind: "worker", workerEpoch: 3 }]);
 		try {
 			await userEvent.click(screen.getByRole("button", { name: "Restore session" }));
 			const raw = await screen.findByText(/restore exploded/);
@@ -1653,7 +1653,7 @@ describe("terminal restore", () => {
 		));
 		const view = renderPane({ ...worker, isTerminated: true, status: "terminated", cloud: { orgId: "org-1" }, terminalHandleId: "term-1" });
 		view.queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cloud.example.test" });
-		view.queryClient.setQueryData(["cloud-sessions", "https://cloud.example.test", "org-1"], [{ id: worker.id, kind: "worker", workerEpoch: 3 }]);
+		view.queryClient.setQueryData(["cloud-sessions", "https://cloud.example.test", "org-1", "user-1"], [{ id: worker.id, kind: "worker", workerEpoch: 3 }]);
 		try {
 			await userEvent.click(screen.getByRole("button", { name: "Restore session" }));
 			expect(await screen.findByText(
@@ -1674,7 +1674,7 @@ describe("terminal restore", () => {
 		cloudRestoreMock.mockRejectedValueOnce(new CloudCpError("moved away (CP text)", { status: 409, code: "SESSION_MOVED_AWAY" }));
 		const view = renderPane({ ...worker, isTerminated: true, status: "terminated", cloud: { orgId: "org-1" }, terminalHandleId: "term-1" });
 		view.queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cloud.example.test" });
-		view.queryClient.setQueryData(["cloud-sessions", "https://cloud.example.test", "org-1"], [{ id: worker.id, kind: "worker", workerEpoch: 3 }]);
+		view.queryClient.setQueryData(["cloud-sessions", "https://cloud.example.test", "org-1", "user-1"], [{ id: worker.id, kind: "worker", workerEpoch: 3 }]);
 		try {
 			await userEvent.click(screen.getByRole("button", { name: "Restore session" }));
 			expect(await screen.findByText(

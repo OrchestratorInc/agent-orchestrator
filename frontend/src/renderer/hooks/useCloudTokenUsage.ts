@@ -17,6 +17,7 @@ import type { UsageReport } from "../lib/usage-report";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOffering } from "./useCloudOffering";
 import { localTimeZone } from "./useUsageReport";
+import { cloudPoll } from "../lib/cloud-poll";
 
 export const cloudTokenUsageQueryKey = ["cloud-token-usage"] as const;
 
@@ -102,6 +103,6 @@ export function useCloudTokenUsage(days: number, offset: number, enabled: boolea
 		// the same person and control plane.
 		placeholderData: (previous, previousQuery) =>
 			previousQuery?.queryKey[1] === baseUrl && previousQuery?.queryKey[2] === userId ? previous : undefined,
-		refetchInterval: 60_000,
+		refetchInterval: (query) => cloudPoll(query, 60_000),
 	});
 }

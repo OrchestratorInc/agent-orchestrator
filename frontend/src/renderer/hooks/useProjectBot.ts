@@ -13,6 +13,7 @@ import { useCloudCp } from "./useCloudCp";
 import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
 import { useSwitchOpenedCloudProjectToV2 } from "./useCloudOrchestratorMode";
 import { cloudProjectsQueryKey, cloudSessionsQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { cloudPoll } from "../lib/cloud-poll";
 
 export type OrchestratorIdentityView = components["schemas"]["OrchestratorIdentityView"];
 export type ProjectRepo = components["schemas"]["WorkspaceRepo"];
@@ -192,9 +193,11 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 		retry: (failures, error) => Boolean(target.cloudOrgId) && failures < ENSURE_CHAT_RETRIES && ensureChatFailureIsTransient(error),
 		retryDelay: ensureChatRetryDelay,
 		refetchOnWindowFocus: false,
+		// Only while the person waits for the project's chat to be ready.
 		refetchInterval: (query) => {
 			const state = query.state.data?.state;
-			return state === "switching" || state === "waiting" ? ENSURE_CHAT_POLL_MS : false;
+			const every = state === "switching" || state === "waiting" ? ENSURE_CHAT_POLL_MS : false;
+			return target.cloudOrgId ? cloudPoll(query, every, { userDriven: true }) : every;
 		},
 	});
 }

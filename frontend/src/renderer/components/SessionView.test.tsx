@@ -13,6 +13,7 @@ import { activatePRTab, deactivatePRTab, openPRTab, resetPRTabs } from "../lib/p
 import { panelTabId } from "../lib/dock-panels";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionView } from "./SessionView";
+import { CHAT_EVENTS_SAFETY_POLL_MS } from "./chat/CloudSessionChatSurface";
 import { aoBridge } from "../lib/bridge";
 import { appShortcutBus } from "../test/app-shortcut-bus";
 import { useFilesTopbarHost } from "./files-topbar-host";
@@ -52,6 +53,19 @@ const cloudCpClientMock = vi.hoisted(() => ({
 	// The presence heartbeat beats once the test document has focus.
 	touchSessionPresence: vi.fn(async () => undefined),
 }));
+// What each view follows on the organization's session stream; it still follows.
+const followedQueries = vi.hoisted(() => [] as Array<{ orgId: string | undefined; queryKey: readonly unknown[]; following: boolean }>);
+vi.mock("../hooks/useFollowOrgSessions", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../hooks/useFollowOrgSessions")>();
+	return {
+		...actual,
+		useFollowOrgSessions: (...args: Parameters<typeof actual.useFollowOrgSessions>) => {
+			const [, orgId, queryKey, following] = args;
+			followedQueries.push({ orgId, queryKey, following });
+			actual.useFollowOrgSessions(...args);
+		},
+	};
+});
 const cloudResumeMock = cloudCpClientMock.resumeSession;
 const cloudRetryStartupMock = cloudCpClientMock.retrySessionStartup;
 const cloudGetSessionMock = cloudCpClientMock.getSession;
@@ -2330,6 +2344,39 @@ describe("SessionView", () => {
 		expect(screen.getByTestId("cloud-chat-target")).toHaveTextContent("chat");
 	});
 
+	it("reads a running Cloud review again with the session list, and leaves a finished one to its timer", async () => {
+		const session = workerSession("sess-2");
+		session.cloud = { orgId: "cloud-org" };
+		cloudReviewGetMock.mockResolvedValue({
+			sessionId: "sess-2",
+			reviewerHandleId: "cloud-reviewer-9",
+			reviewerHarness: "codex",
+			reviews: [{ status: "running" }],
+			runs: [{ id: "run-9", reviewerTerminalId: "cloud-reviewer-9", status: "running" }],
+		});
+		followedQueries.length = 0;
+		const lastFollow = () => [...followedQueries].reverse().find((call) => call.queryKey[0] === "cloud-session-reviews");
+
+		const view = render(<SessionView sessionId="sess-2" />);
+		await waitFor(() => expect(lastFollow()?.following).toBe(true));
+		expect(lastFollow()).toEqual({
+			orgId: "cloud-org",
+			queryKey: ["cloud-session-reviews", "https://cloud.example.test", "cloud-org", "sess-2"],
+			following: true,
+		});
+
+		act(() => {
+			view.client.setQueryData(["cloud-session-reviews", "https://cloud.example.test", "cloud-org", "sess-2"], {
+				sessionId: "sess-2",
+				reviewerHandleId: "",
+				reviewerHarness: "codex",
+				reviews: [{ status: "up_to_date" }],
+				runs: [{ id: "run-9", reviewerTerminalId: "cloud-reviewer-9", status: "delivered" }],
+			});
+		});
+		await waitFor(() => expect(lastFollow()?.following).toBe(false));
+	});
+
 	it("keeps a delivered Cloud reviewer terminal selected long enough to show its completion", async () => {
 		const session = workerSession("sess-2");
 		session.cloud = { orgId: "cloud-org" };
@@ -2946,7 +2993,7 @@ describe("SessionView", () => {
 			session.cloud = { orgId: "cloud-org", sandboxProvider: "coder", desiredState: "running", observedState: "provisioning" };
 			render(<SessionView sessionId="sess-2" />);
 			await waitFor(() => expect(listSessionEventsMock).toHaveBeenCalledTimes(1));
-			await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(CHAT_EVENTS_SAFETY_POLL_MS - 1_000); });
 			expect(listSessionEventsMock).toHaveBeenCalledTimes(1);
 			await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
 			expect(listSessionEventsMock).toHaveBeenCalledTimes(2);

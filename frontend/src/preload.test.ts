@@ -664,3 +664,16 @@ describe("preload cloud binary requests", () => {
 		expect(electronMocks.send).not.toHaveBeenCalled();
 	});
 });
+
+describe("preload cloud event streams", () => {
+	it("closes the page's streams when it goes away, if it asked for any", () => {
+		electronMocks.send.mockClear();
+		window.dispatchEvent(new Event("pagehide"));
+		expect(electronMocks.send).not.toHaveBeenCalled();
+		// One that is still opening has no id yet: main closes whatever the page asked for.
+		electronMocks.invoke.mockReturnValueOnce(new Promise(() => undefined));
+		void exposedBridge().cloudCp.openStream({ baseUrl: "https://cp.example.com", path: "/api/cloud/v1/orgs/o/session-events", method: "GET" });
+		window.dispatchEvent(new Event("pagehide"));
+		expect(electronMocks.send.mock.calls).toEqual([["cloudCp:closeStreams"]]);
+	});
+});

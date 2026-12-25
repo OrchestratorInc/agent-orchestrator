@@ -245,6 +245,8 @@ import {
 	INSPECTOR_SEPARATOR_RESERVE_PX,
 	inspectorMaxWidthCss,
 } from "../lib/inspector-width";
+import { cloudPoll, cloudReadsPaused } from "../lib/cloud-poll";
+import { noteFollowedReadStart, useFollowOrgSessions } from "../hooks/useFollowOrgSessions";
 
 type CenterFileOpenRequest = { path?: string; source?: FileOpenOptions["source"]; annotationRange?: FileOpenOptions["annotationRange"]; previousPath?: string; commitSha?: string; editing: boolean; key: number; line?: number; mode: FileViewMode; scope?: FileOpenOptions["scope"] };
 const EMPTY_AUXILIARY_TAB_ORDER: string[] = [];
@@ -640,6 +642,8 @@ function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedStat
 		let timer: number | undefined;
 		const poll = async () => {
 			try {
+				// Nobody can see the app: look again in two seconds without reading.
+				if (cloudReadsPaused()) return;
 				const { session } = await client.getSession(orgId, sessionId, { signal: controller.signal });
 				if (controller.signal.aborted) return;
 				refetchCloudProjectsForUnknownSessions(queryClient, baseUrl, orgId, [session]);
@@ -680,7 +684,7 @@ function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedStat
 		const poll = async () => {
 			try {
 				const interval = streamOpenRef.current ? CHAT_EVENTS_SAFETY_POLL_MS : STARTUP_EVENTS_POLL_MS;
-				if (readAt !== undefined && Date.now() - readAt < interval) return;
+				if (cloudReadsPaused() || (readAt !== undefined && Date.now() - readAt < interval)) return;
 				readAt = Date.now();
 				const events: CloudCpClientEvent[] = [];
 				for (;;) {
@@ -1299,16 +1303,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		enabled: Boolean(
 			(hostId ? remoteBase : window.ao) && session && !session.cloud && sessionIsActive(session) && !isOrchestratorSession(session) && session.prs.length > 0,
 		),
-		refetchInterval: (query) => {
-			const data = query.state.data as ReviewsResponse | undefined;
-			return data?.reviews?.some((review) => review.status === "running") ? 2500 : false;
-		},
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/reviews", {
 				params: { path: { sessionId } },
 			});
 			if (error) throw apiErrorException(error, "Unable to load reviews");
 			return data ?? ({ reviewerHandleId: "", reviews: [], runs: [], activeReviewers: [] } satisfies ReviewsResponse);
+		},
+		refetchInterval: (query) => {
+			const data = query.state.data as ReviewsResponse | undefined;
+			return data?.reviews?.some((review) => review.status === "running") ? 2500 : false;
 		},
 	});
 	const reviewerSwitchPending = useIsMutating({
@@ -1318,18 +1322,28 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const cloudReviewerQuery = useQuery({
 		queryKey: ["cloud-session-reviews", cloudCpBaseUrl, session?.cloud?.orgId, sessionId],
 		enabled: Boolean(session?.cloud && cloudCpReady && sessionIsActive(session)),
-		queryFn: () => {
+		queryFn: ({ queryKey }) => {
 			if (!session?.cloud) throw new Error("Cloud session is unavailable");
+			noteFollowedReadStart(queryKey);
 			return cloudCpClient.getSessionReviewState(session.cloud.orgId, sessionId);
 		},
 		retry: 1,
 		// The agent (`ao review trigger`) and automatic review start reviews too, so
 		// keep watching while the session has a PR; a running review polls faster.
-		refetchInterval: (query) =>
+		// A review's writes move the organization's session list version, so
+		// meanwhile it is also read as soon as the list is (useFollowOrgSessions).
+		refetchInterval: (query) => cloudPoll(query,
 			query.state.data?.reviews.some((review) => review.status === "running")
-				? 2500
-				: session?.prs.length ? 5000 : false,
+				? 30_000
+				: session?.prs.length ? 60_000 : false),
 	});
+	useFollowOrgSessions(
+		cloudCpBaseUrl,
+		session?.cloud?.orgId,
+		["cloud-session-reviews", cloudCpBaseUrl, session?.cloud?.orgId, sessionId],
+		Boolean(session?.cloud && cloudCpReady && sessionIsActive(session)) &&
+			(cloudReviewerQuery.data?.reviews.some((review) => review.status === "running") === true || Boolean(session?.prs.length)),
+	);
 	const availableReviewerTerminal = session?.cloud
 		? cloudReviewerQuery.data?.reviewerHandleId?.trim()
 			? {

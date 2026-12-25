@@ -23,6 +23,10 @@ import { captureRendererEvent } from "../lib/telemetry";
 import { aoBridge } from "../lib/bridge";
 import { withQueryFields } from "../lib/query-result";
 import { refetchWhenOlderThan } from "../lib/refetch-when-older-than";
+import { cloudPoll } from "../lib/cloud-poll";
+import { beginOrgSessionsRead, noteOrgSessionsRead, orgSessionsStreamOpen, subscribeOrgSessions } from "../lib/cloud-cp/org-sessions-hub";
+import { noteFollowedReadStart, useFollowOrgSessions } from "./useFollowOrgSessions";
+import { cloudLifecycleStage } from "../../../../packages/shared/cloud/session-lifecycle";
 import { getEventsConnectionState } from "../lib/events-connection";
 import { clientForHost } from "../lib/host-clients";
 import { useConnectedHosts } from "./useHostConnection";
@@ -762,7 +766,8 @@ export function forgetLinkedCloudProjects(): void {
 
 export function seedCreatedFreestyleSession(queryClient: QueryClient, baseUrl: string, orgId: string, session: CloudCpSession): void {
 	if (!startsInPlace(session.sandboxProvider)) return;
-	queryClient.setQueryData<CloudCpSession[]>([...cloudSessionsQueryKey, baseUrl, orgId], (current) =>
+	// The list is kept per person: this reaches the one on screen, never that of someone who signed out.
+	queryClient.setQueriesData<CloudCpSession[]>({ queryKey: [...cloudSessionsQueryKey, baseUrl, orgId], type: "active" }, (current) =>
 		current === undefined || current.some((candidate) => candidate.id === session.id) ? current : [...current, session]);
 	// An unloaded list stays unloaded; the view's own lookup of this session starts in place.
 	queryClient.setQueryData<CloudCpSession | undefined>(["cloud-session", baseUrl, orgId, session.id], (current) => current ?? session);
@@ -1028,25 +1033,78 @@ function queryResultsData<T>(results: { data?: T }[]): (T | undefined)[] {
 	return results.map((result) => result.data);
 }
 
+/** How long a newly mounted view trusts the cached cloud session list while its stream is down. */
+const CLOUD_SESSION_LIST_STALE_MS = 15_000;
+/** How long a session may sit starting and still speed up the fallback read. */
+const CLOUD_SESSION_STARTING_WINDOW_MS = 15 * 60_000;
+
+/** Each person's newest cloud session list page per organization, with its ETag, for conditional reads. */
+const cloudSessionPages = new Map<string, { etag: string; items: CloudCpSession[] }>();
+
+/** Whether the control plane is starting or waking the session, so it changes without a client action. */
+function cloudSessionStarting(session: CloudCpSession, now: number): boolean {
+	if (session.observedState === "failed") return false;
+	const updatedAt = Date.parse(session.updatedAt);
+	if (!Number.isFinite(updatedAt) || now - updatedAt > CLOUD_SESSION_STARTING_WINDOW_MS) return false;
+	const stage = cloudLifecycleStage(session);
+	return stage === "resuming" || stage === "provisioning" || stage === "starting" || (stage === "restoring" && session.observedState === "bootstrapping");
+}
+
 export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}) {
-	const { client, ready, baseUrl } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp();
 	const { org } = useCloudOrg();
 	const orgId = org?.id;
+	const queryClient = useQueryClient();
+	const enabled = options.enabled !== false && ready && orgId !== undefined;
+	// A sandbox changes state without a client action. The organization's
+	// session-events stream says when the list changed and the list is read
+	// then; while the stream is down it is read on a slow timer. One stream and
+	// one timer serve every view of the list.
+	const follows = enabled && options.subscribed !== false;
+	useEffect(() => {
+		if (!follows || orgId === undefined) return;
+		const queryKey = [...cloudSessionsQueryKey, baseUrl, orgId, userId];
+		// A read under way is joined, not restarted: the hub reads again if it started too early.
+		return subscribeOrgSessions({ baseUrl, orgId, userId }, { read: () => queryClient.refetchQueries({ queryKey, exact: true }, { cancelRefetch: false }) });
+	}, [follows, baseUrl, orgId, userId, queryClient]);
 	const list = useQuery({
-		queryKey: [...cloudSessionsQueryKey, baseUrl, orgId ?? ""],
-		enabled: options.enabled !== false && ready && orgId !== undefined,
+		// Per person: two people in one organization can see different sessions, and
+		// one may sign in without the other signing out.
+		queryKey: [...cloudSessionsQueryKey, baseUrl, orgId ?? "", userId],
+		enabled,
 		subscribed: options.subscribed,
 		retry: 1,
-		// A provisioning sandbox changes state without a client action, so poll to
-		// reflect requested -> running -> ready the same way local sessions stream.
-		refetchInterval: 5000,
-		queryFn: async (): Promise<CloudCpSession[]> => {
+		// While the stream delivers the cached list is current, so a view that mounts reads nothing.
+		staleTime: () => (orgId !== undefined && orgSessionsStreamOpen({ baseUrl, orgId, userId }) ? Infinity : CLOUD_SESSION_LIST_STALE_MS),
+		// A cancelled read (a pin does that) ends here: noting it as shown would leave its changes unread.
+		queryFn: async ({ signal }): Promise<CloudCpSession[]> => {
 			if (orgId === undefined) return [];
 			const readStartedAt = renameReadStarted();
-			const response = await client.listSessions(orgId, { limit: 100 });
+			const token = beginOrgSessionsRead();
+			const pageKey = `${baseUrl}|${userId}|${orgId}`;
+			const stored = cloudSessionPages.get(pageKey);
+			const response = await client.listSessionsIfChanged(orgId, { limit: 100 }, { etag: stored?.etag, signal });
+			signal.throwIfAborted();
+			let items: CloudCpSession[];
+			if (!response.notModified) {
+				items = response.page.items;
+				if (response.etag) cloudSessionPages.set(pageKey, { etag: response.etag, items });
+				else cloudSessionPages.delete(pageKey);
+			} else if (stored) {
+				items = stored.items;
+			} else {
+				throw new CloudCpError("The control plane answered an unconditional session list read with 304.", { status: 304 });
+			}
+			const now = Date.now();
+			noteOrgSessionsRead({ baseUrl, orgId, userId }, {
+				token,
+				pollIntervalSeconds: response.pollIntervalSeconds,
+				listChangesInSeconds: response.listChangesInSeconds,
+				starting: items.some((session) => cloudSessionStarting(session, now)),
+			});
 			// Sessions an earlier build started ahead of a brief and never used.
 			void cleanUpLegacyPreparedCloudSessions(client, orgId);
-			return applyOptimisticCloudSessionTitles(response.items, readStartedAt);
+			return applyOptimisticCloudSessionTitles(items, readStartedAt);
 		},
 	});
 	// The list carries only an artifact count. Each session's files are read in
@@ -1201,7 +1259,6 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 		enabled: options.enabled !== false && ready,
 		subscribed: options.subscribed,
 		retry: 1,
-		refetchInterval: 15_000,
 		queryFn: async (): Promise<WorkspaceSummary[]> => {
 			const { shared } = await client.listSharedProjects();
 			const byProject = new Map<string, CloudCpSharedProject[]>();
@@ -1228,6 +1285,8 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 			rememberSharedSessions(baseUrl, userId, workspaces.flatMap((workspace) => workspace.sessions.map((session) => session.id)));
 			return workspaces;
 		},
+		// Each read is one list plus one per shared project, and nothing pushes a new share yet.
+		refetchInterval: (query) => cloudPoll(query, 30_000),
 	});
 }
 
@@ -1383,25 +1442,37 @@ export function useCloudSessionQuery(
 	const { client, ready, baseUrl } = useCloudCp();
 	const queryClient = useQueryClient();
 	const projects = useCloudProjectsQuery({ enabled });
+	const lookupEnabled = enabled && ready && orgId !== undefined && sessionId !== "";
 	const lookup = useQuery({
 		queryKey: ["cloud-session", baseUrl, orgId ?? "", sessionId],
-		enabled: enabled && ready && orgId !== undefined && sessionId !== "",
+		enabled: lookupEnabled,
 		// A session the control plane does not have (deleted) is not asked for
 		// again.
 		retry: (failures, error) => failures < 1 && !isCloudNotFound(error),
-		// The poll stops once the lookup fails (a deleted session, or the
-		// control plane unreachable: a window focus refetch resumes it once it
-		// answers again) or the session is terminated, whose lifecycle no longer
-		// moves on its own.
-		refetchInterval: (query) =>
-			poll && query.state.status !== "error" && !query.state.data?.isTerminated ? 5000 : false,
-		queryFn: async (): Promise<CloudCpSession | undefined> => {
+		queryFn: async ({ queryKey }): Promise<CloudCpSession | undefined> => {
 			if (orgId === undefined) return undefined;
+			noteFollowedReadStart(queryKey);
 			const readStartedAt = renameReadStarted();
 			const response = await client.getSession(orgId, sessionId);
 			return withOptimisticCloudSessionTitle(response.session, readStartedAt);
 		},
+		// The poll stops once the lookup fails (a deleted session, or the
+		// control plane unreachable: a window focus refetch resumes it once it
+		// answers again) or the session is terminated, whose lifecycle no longer
+		// moves on its own. Every 5 s only while the session starts or wakes,
+		// which the person waits on; 30 s otherwise, as a fallback: while it
+		// polls, it is also read after each read of the organization's list
+		// that came after a change, or after every one from a control plane
+		// that cannot say what changed (useFollowOrgSessions below).
+		refetchInterval: (query) => {
+			const session = query.state.data;
+			if (!poll || query.state.status === "error" || session?.isTerminated) return cloudPoll(query, false);
+			return cloudPoll(query, !session || cloudSessionStarting(session, Date.now()) ? 5_000 : 30_000, { userDriven: true });
+		},
 	});
+	// The list's stream announces every change to a session's fields, so
+	// while the lookup polls it shows one as soon as the list does.
+	useFollowOrgSessions(baseUrl, orgId, ["cloud-session", baseUrl, orgId ?? "", sessionId], poll && lookupEnabled && lookup.status !== "error" && lookup.data?.isTerminated !== true);
 	// A session of a project made elsewhere (opened from a link, or right after
 	// the API made it) brings that project into the list. Checked once both are
 	// in, whichever arrives last.

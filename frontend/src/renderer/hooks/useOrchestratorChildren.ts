@@ -15,6 +15,8 @@ import {
 } from "../types/workspace";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOrg } from "./useCloudOrg";
+import { cloudPoll } from "../lib/cloud-poll";
+import { noteFollowedReadStart, useFollowOrgSessions } from "./useFollowOrgSessions";
 
 export const orchestratorChildrenQueryKey = ["cloud-session-children"] as const;
 
@@ -88,20 +90,26 @@ export function useOrchestratorChildren(session: WorkspaceSession) {
 	const orgId = session.cloud?.orgId ?? org?.id;
 	const preview = usesPreviewWorkspaceData && session.kind === "orchestrator";
 	const enabled = preview || (ready && session.kind === "orchestrator" && session.cloud !== undefined && orgId !== undefined);
+	// The children are sessions of the organization, so its list's stream
+	// announces a change to their fields, board lane and phrase: they are read
+	// again as soon as the list is, and the timer below is the fallback.
+	useFollowOrgSessions(baseUrl, orgId, [...orchestratorChildrenQueryKey, baseUrl, orgId ?? "", session.id], enabled && !preview);
 	return useQuery({
 		queryKey: [...orchestratorChildrenQueryKey, baseUrl, orgId ?? "", session.id],
 		enabled,
 		retry: 1,
-		refetchInterval: preview ? false : 5000,
-		queryFn: async (): Promise<OrchestratorChildView[]> => {
+		queryFn: async ({ queryKey }): Promise<OrchestratorChildView[]> => {
 			if (preview) {
 				return sortChildViews((mockOrchestratorChildren[session.id] ?? []).map(toOrchestratorChildView));
 			}
 			if (orgId === undefined) return [];
+			noteFollowedReadStart(queryKey);
 			// First page only (control-plane max page size), matching the cloud
 			// session list's pagination stance.
 			const response = await client.listSessionChildren(orgId, session.id, { limit: 100 });
 			return sortChildViews(response.items.map(toOrchestratorChildView));
 		},
+		// A notification about a child reads them at once (useCloudNotifications).
+		refetchInterval: (query) => cloudPoll(query, preview ? false : 30_000),
 	});
 }

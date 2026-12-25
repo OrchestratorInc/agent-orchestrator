@@ -4,6 +4,7 @@ import { apiClient } from "../lib/api-client";
 import type { CloudCpClient } from "../lib/cloud-cp/client";
 import { CloudSkillUploadError, uploadCloudPersonalSkill } from "../lib/cloud-personal-skills";
 import { useCloudCp } from "./useCloudCp";
+import { cloudPoll } from "../lib/cloud-poll";
 
 const SYNC_INTERVAL_MS = 10 * 60_000;
 export const SKILL_FOLDER = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$/;
@@ -106,7 +107,6 @@ export function useSyncPersonalSkillsToCloud() {
 	return useQuery({
 		queryKey: [...cloudSkillSyncQueryKey, baseUrl, userId],
 		enabled: ready,
-		refetchInterval: SYNC_INTERVAL_MS,
 		refetchOnWindowFocus: false,
 		retry: false,
 		queryFn: async ({ signal }) => {
@@ -121,5 +121,6 @@ export function useSyncPersonalSkillsToCloud() {
 				void queryClient.invalidateQueries({ queryKey: libraryKey });
 			}
 		},
+		refetchInterval: (query) => cloudPoll(query, SYNC_INTERVAL_MS),
 	});
 }

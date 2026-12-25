@@ -105,6 +105,19 @@ describe("cloud funnel telemetry", () => {
 		expect(ready.ttr_ms).toBeGreaterThanOrEqual(4000);
 	});
 
+	it("reports ready from a conditional session list read that changed, and skips one that did not", async () => {
+		const reads = [
+			{ notModified: true as const, etag: 'W/"v1"' },
+			{ notModified: false as const, etag: 'W/"v2"', page: { items: [session({ runtimeConnected: true, observedState: "running" })], page: { hasMore: false } } },
+		];
+		const client = instrumentCloudClient(fakeClient({ listSessionsIfChanged: vi.fn(async () => reads.shift()) } as Partial<CloudCpClient>));
+		await client.createSession("org-1", { projectId: "p", kind: "worker", harness: "codex", displayName: "w", prompt: "" });
+		await expect(client.listSessionsIfChanged("org-1", { limit: 100 }, { etag: 'W/"v1"' })).resolves.toMatchObject({ notModified: true });
+		expect(events()).toEqual([]);
+		await client.listSessionsIfChanged("org-1", { limit: 100 }, { etag: 'W/"v1"' });
+		expect(events()).toEqual(["ao.renderer.cloud_session_ready"]);
+	});
+
 	it("reports a startup the control plane gave up on, and a refused create, without changing the error", async () => {
 		const refusal = new CloudCpError("Choose a plan", { status: 402, code: "PLAN_REQUIRED" });
 		const client = instrumentCloudClient(fakeClient({

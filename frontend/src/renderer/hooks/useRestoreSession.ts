@@ -25,7 +25,7 @@ export type RestoreSessionResult =
  * A deleted cloud session stays in the cloud sessions listing (flagged
  * terminated) so it can be restored, so a session id present there marks the
  * restore as control-plane rather than local. The listing's query key carries
- * the org the sessions belong to (`[...cloudSessionsQueryKey, baseUrl, orgId]`),
+ * the org the sessions belong to (`[...cloudSessionsQueryKey, baseUrl, orgId, userId]`),
  * so read the org from the matching entry rather than re-subscribing to it. The
  * session's CURRENT worker epoch is captured alongside so restore can baseline
  * the "box is up" signal against it: the fresh box is genuinely up only once a

@@ -65,15 +65,17 @@ export function cloudOrchestratorModel(
  * Until the session list has loaded there is none, so the composer keeps its
  * other defaults meanwhile.
  */
-export function useCloudOrchestratorModel({ baseUrl, orgId, projectId, enabled }: {
+export function useCloudOrchestratorModel({ baseUrl, orgId, userId, projectId, enabled }: {
 	baseUrl: string;
 	orgId: string | undefined;
+	/** Whose session list it reads; the app keeps one per person. */
+	userId: string;
 	projectId: string | undefined;
 	enabled: boolean;
 }): CloudOrchestratorModel | undefined {
 	const active = enabled && Boolean(orgId && projectId);
 	// Wakes only for the session list, not for every query the app holds.
-	const sessions = useCachedQueryData<CloudCpSession[]>([...cloudSessionsQueryKey, baseUrl, orgId ?? ""], active);
+	const sessions = useCachedQueryData<CloudCpSession[]>([...cloudSessionsQueryKey, baseUrl, orgId ?? "", userId], active);
 	const session = active ? liveCloudOrchestrator(sessions, projectId) : undefined;
 	// A listener that asks for neither events nor live state opens no stream.
 	const target = { baseUrl, orgId: orgId ?? "", sessionId: session?.id ?? "" };

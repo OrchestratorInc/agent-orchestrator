@@ -5,7 +5,7 @@ vi.mock("electron", () => ({ ipcMain: { handle: vi.fn(), on: vi.fn() } }));
 const { tokenMock, credentialMock, deletedMock } = vi.hoisted(() => ({ tokenMock: vi.fn(), credentialMock: vi.fn(), deletedMock: vi.fn() }));
 vi.mock("./cloud-auth", () => ({ getCloudAccessToken: tokenMock, getCloudCredential: credentialMock, signOutDeletedCloudAccount: deletedMock }));
 
-import { createCloudCpProxy, MAX_CLOUD_CP_BINARY_BYTES } from "./cloud-cp-proxy";
+import { createCloudCpProxy, MAX_CLOUD_CP_BINARY_BYTES, retryAfterSeconds } from "./cloud-cp-proxy";
 
 const base = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/orgs/o/sessions/s/attachments?name=a.png", method: "POST" };
 const controlPlaneUrl = async () => "https://cp.example.com";
@@ -191,6 +191,111 @@ describe("cloud control-plane URL pinning", () => {
 		]);
 		for (const [, init] of fetchImpl.mock.calls) {
 			expect(new Headers(init?.headers).get("authorization")).toBe("Bearer token-1");
+		}
+	});
+});
+
+describe("conditional reads", () => {
+	it("forwards If-None-Match and returns a 304 with its ETag and poll hint and no body", async () => {
+		const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) =>
+			new Response(null, { status: 304, headers: { ETag: 'W/"v7"', "X-AO-Poll-Interval": "90", "Cache-Control": "private, no-cache" } }));
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
+		const response = await proxy.request({ baseUrl: "https://cp.example.com", path: "/api/cloud/v1/orgs/o/sessions?limit=100", method: "GET", headers: { "If-None-Match": 'W/"v7"' } });
+		expect(new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).get("if-none-match")).toBe('W/"v7"');
+		expect(response).toEqual({ status: 304, headers: { etag: 'W/"v7"', "x-ao-poll-interval": "90", "cache-control": "private, no-cache" }, body: "" });
+	});
+});
+
+// openStream failures reach the renderer as a message only; the status and a
+// refusal's Retry-After ride in it.
+describe("refused streams", () => {
+	const events = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/orgs/o/session-events", method: "GET", headers: { Accept: "text/event-stream" } };
+	async function refusal(response: Response): Promise<string> {
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: (async () => response) as unknown as typeof fetch });
+		const sender = { id: 1, isDestroyed: () => false, send: vi.fn(), once: vi.fn() };
+		const error = await proxy.openStream(sender as never, events).then(() => null, (cause: unknown) => cause);
+		return (error as Error).message;
+	}
+
+	it("carries a 429's Retry-After in seconds, and a 404 without an envelope as before", async () => {
+		const busy = new Response(JSON.stringify({ code: "too_many", message: "Too many streams." }), { status: 429, headers: { "Retry-After": "60", "Content-Type": "application/json" } });
+		expect(await refusal(busy)).toBe("CLOUD_CP_STREAM_ERROR 429 retry-after=60 Too many streams.");
+		expect(await refusal(new Response("404 page not found\n", { status: 404 }))).toBe("CLOUD_CP_STREAM_ERROR 404 Cloud control plane stream request failed with status 404.");
+	});
+
+	it("reads Retry-After as seconds or an HTTP date, and nothing else", () => {
+		const now = Date.parse("2026-12-20T10:00:00Z");
+		expect(retryAfterSeconds("30", now)).toBe(30);
+		expect(retryAfterSeconds(" 0 ", now)).toBe(0);
+		expect(retryAfterSeconds("Sun, 20 Dec 2026 10:01:30 GMT", now)).toBe(90);
+		expect(retryAfterSeconds("Sun, 20 Dec 2026 10:01:29 GMT", now + 500)).toBe(89);
+		expect(retryAfterSeconds("Sun, 20 Dec 2026 09:59:00 GMT", now)).toBe(0);
+		expect(retryAfterSeconds(null, now)).toBeUndefined();
+		expect(retryAfterSeconds("", now)).toBeUndefined();
+		expect(retryAfterSeconds("soon", now)).toBeUndefined();
+		expect(retryAfterSeconds("9".repeat(20), now)).toBeUndefined();
+	});
+});
+
+// A reload keeps the WebContents: without this its old page's streams stay open
+// for nobody, and count against the window's limit and the person's.
+describe("a page that goes away", () => {
+	const events = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/orgs/o/session-events", method: "GET" };
+	function fakeSender(id: number) {
+		const listeners = new Map<string, () => void>();
+		return { id, isDestroyed: () => false, send: vi.fn(), once: vi.fn((event: string, listener: () => void) => { listeners.set(event, listener); }), emit: (event: string) => listeners.get(event)?.() };
+	}
+	/** A control plane that accepts every stream and says nothing more; one asked for with ?slow never answers. */
+	function setup() {
+		const signals: AbortSignal[] = [];
+		const fetchImpl = vi.fn((url: string, init?: RequestInit) => {
+			signals.push(init!.signal!);
+			if (!url.includes("slow")) return Promise.resolve(new Response(new ReadableStream({ start: (controller) => init!.signal!.addEventListener("abort", () => controller.error(init!.signal!.reason)) }), { status: 200 }));
+			return new Promise<Response>((_resolve, reject) => init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason)));
+		});
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
+		return { proxy, signals, aborted: () => signals.map((signal) => signal.aborted) };
+	}
+
+	it("closes its open streams and the ones still opening, and nobody else's", async () => {
+		const { proxy, signals, aborted } = setup();
+		const page = fakeSender(7);
+		const other = fakeSender(8);
+		await proxy.openStream(page, events);
+		await proxy.openStream(other, events);
+		const opening = proxy.openStream(page, { ...events, path: `${events.path}?slow` });
+		await vi.waitFor(() => expect(signals).toHaveLength(3));
+		proxy.closeStreams(page);
+		await expect(opening).rejects.toMatchObject({ code: "EXPECTED_IPC_ERROR" });
+		expect(aborted()).toEqual([true, false, true]);
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(page.send).not.toHaveBeenCalled();
+		// The page that loads next has the whole limit.
+		for (let i = 0; i < 8; i++) await proxy.openStream(page, events);
+		await expect(proxy.openStream(page, events)).rejects.toThrow(/already has 8 open cloud streams/);
+		proxy.closeStreams(fakeSender(9));
+	});
+
+	it("opens none for a page that left while the control plane's address was still being read", async () => {
+		const fetchImpl = vi.fn();
+		let resolveUrl!: () => void;
+		const waiting = new Promise<void>((resolve) => { resolveUrl = resolve; });
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl: async () => { await waiting; return events.baseUrl; }, fetchImpl: fetchImpl as unknown as typeof fetch });
+		const page = fakeSender(7);
+		const opening = proxy.openStream(page, events);
+		proxy.closeStreams(page);
+		resolveUrl();
+		await expect(opening).rejects.toMatchObject({ code: "EXPECTED_IPC_ERROR" });
+		expect(fetchImpl).not.toHaveBeenCalled();
+	});
+
+	it("closes them when the page crashes, each time", async () => {
+		const { proxy, aborted } = setup();
+		const page = fakeSender(7);
+		for (let crash = 1; crash <= 2; crash++) {
+			await proxy.openStream(page, events);
+			page.emit("render-process-gone");
+			expect(aborted()).toEqual(Array(crash).fill(true));
 		}
 	});
 });

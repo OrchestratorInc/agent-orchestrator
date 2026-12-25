@@ -12,6 +12,7 @@ import type { CloudCpComputeConnection, CloudCpComputeProvider } from "../lib/cl
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOffering } from "./useCloudOffering";
 import { useCloudOrg } from "./useCloudOrg";
+import { cloudPoll } from "../lib/cloud-poll";
 
 export const computeProvidersQueryKey = ["cloud-compute-providers"] as const;
 export const computeConnectionsQueryKey = ["cloud-compute-connections"] as const;
@@ -59,10 +60,10 @@ export function useComputeConnections(enabled = true) {
 		enabled: scope.enabled,
 		staleTime: 30_000,
 		retry: 1,
-		refetchInterval: (query) => computeConnectionsPollInterval(query.state.data),
-		// An admin often waits on a prepare in the provider's console, with the app behind it.
-		refetchIntervalInBackground: true,
 		queryFn: async ({ signal }): Promise<CloudCpComputeConnection[]> =>
 			(await scope.client.listComputeConnections(scope.orgId, { signal })).connections,
+		// An admin who started a prepare waits on it. Often they wait in the
+		// provider's console with the app behind it: then it is read as they come back.
+		refetchInterval: (query) => cloudPoll(query, computeConnectionsPollInterval(query.state.data), { userDriven: true }),
 	});
 }

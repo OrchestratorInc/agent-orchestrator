@@ -12,7 +12,7 @@ vi.mock("../lib/cloud-cp/renderer-client", () => ({
 import { usePinSession, useUnpinSession } from "./usePinSession";
 import { toCloudWorkspaceSession } from "./useWorkspaceQuery";
 
-const cloudKey = ["cloud-sessions", "https://cp.test", "org-1"];
+const cloudKey = ["cloud-sessions", "https://cp.test", "org-1", "user-1"];
 const session = { id: "s-1", hostId: undefined, cloud: { orgId: "org-1" } } as unknown as WorkspaceSession;
 
 function setup() {

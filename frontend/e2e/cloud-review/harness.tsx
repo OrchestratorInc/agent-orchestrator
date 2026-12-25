@@ -36,7 +36,21 @@ aoBridge.cloud.getSession = async () => ({ authProvider: "local", user: { id: "f
 aoBridge.cloud.onSessionChanged = () => () => undefined;
 aoBridge.cloudCp.openStream = async () => ({ streamId: "fixture-stream" });
 aoBridge.cloudCp.closeStream = () => undefined;
-aoBridge.cloudCp.onStreamEvent = () => () => undefined;
+// The session's event stream: what the control plane sends when the agent changes the workspace.
+type StreamListener = Parameters<typeof aoBridge.cloudCp.onStreamEvent>[1];
+const streamListeners = new Set<StreamListener>();
+aoBridge.cloudCp.onStreamEvent = (_streamId, listener) => {
+	streamListeners.add(listener);
+	return () => {
+		streamListeners.delete(listener);
+	};
+};
+let sequence = 0;
+function workspaceChanged(): void {
+	sequence += 1;
+	const event = { sessionId: session.id, sequence, type: "workspace.changed", payload: {}, createdAt: new Date().toISOString() };
+	for (const listener of [...streamListeners]) listener({ type: "chunk", data: `id: ${sequence}\ndata: ${JSON.stringify(event)}\n\n` });
+}
 aoBridge.cloudCp.request = async ({ path, body }) => {
 	const url = new URL(path, location.origin);
 	const sibling = url.searchParams.get("repository") === "tools";
@@ -63,8 +77,8 @@ function Harness() {
 	return <main className="flex h-dvh flex-col bg-background text-foreground">
 		<nav className="flex shrink-0 gap-4 border-b border-border p-3 text-sm">
 			<span>Fixture-backed renderer; no live Cloud or native app</span>
-			<button onClick={() => { changed = true; }}>Agent adds unstaged file</button>
-			<button onClick={() => { siblingPresent = false; }}>Remove sibling checkout</button>
+			<button onClick={() => { changed = true; workspaceChanged(); }}>Agent adds unstaged file</button>
+			<button onClick={() => { siblingPresent = false; workspaceChanged(); }}>Remove sibling checkout</button>
 		</nav>
 		<div className="min-h-0 flex-1" style={{ width: maximized ? "100%" : 650 }}>
 			<CloudWorkspaceExplorer isMaximized={maximized} key={maximized ? "maximized" : "docked"} onToggleMaximized={setMaximized} session={session} />

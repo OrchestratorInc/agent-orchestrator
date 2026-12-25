@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider, focusManager, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver, focusManager, useQueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { appI18n } from "../i18n";
@@ -41,6 +41,8 @@ vi.mock("./useCloudCp", () => ({
 				query?.standaloneAgents === "only" ? listStandaloneAgentsMock(orgId, query) : listProjectsMock(orgId, query),
 			listSessionArtifacts: listSessionArtifactsMock,
 			listSessions: listSessionsMock,
+			// A control plane without ETags: every read is a full page.
+			listSessionsIfChanged: async (orgId: string, query?: unknown) => ({ notModified: false, etag: null, page: await listSessionsMock(orgId, query) }),
 			listSharedProjectSessions: listSharedProjectSessionsMock,
 			listSharedProjects: listSharedProjectsMock,
 		},
@@ -1192,14 +1194,37 @@ describe("cloud projects made elsewhere", () => {
 			vi.useRealTimers();
 		});
 
-		it("keeps polling a live session", async () => {
+		/** Lets the next read come, checking that it takes from `earliest` to `latest` ms. */
+		async function nextReadBetween(earliest: number, latest: number) {
+			const reads = getSessionMock.mock.calls.length;
+			await pollFor(earliest - 100);
+			expect(getSessionMock).toHaveBeenCalledTimes(reads);
+			// Stops at the read, so the next wait is measured from it.
+			for (let waited = earliest - 100; waited <= latest && getSessionMock.mock.calls.length === reads; waited += 50) await pollFor(50);
+			expect(getSessionMock).toHaveBeenCalledTimes(reads + 1);
+		}
+
+		// A live session is read every 30 s, 24 to 36 s with the jitter. One
+		// that is starting, which the person waits on, every 5 s (4 to 6 s).
+		it("keeps polling a live session every 30 s", async () => {
 			getSessionMock.mockResolvedValue({ session: cloudSession("s-1", "cp-1") });
 			const { Wrapper } = clientWrapper();
 			const { unmount } = renderHook(() => useCloudSessionQuery("org-1", "s-1", true, true), { wrapper: Wrapper });
 			await pollFor(0);
 			expect(getSessionMock).toHaveBeenCalledTimes(1);
-			await pollFor(10_000);
-			expect(getSessionMock).toHaveBeenCalledTimes(3);
+			await nextReadBetween(24_000, 36_000);
+			await nextReadBetween(24_000, 36_000);
+			unmount();
+		});
+
+		it("polls a starting session every 5 s", async () => {
+			getSessionMock.mockResolvedValue({ session: { ...cloudSession("s-1", "cp-1"), observedState: "provisioning", updatedAt: new Date(Date.now()).toISOString() } });
+			const { Wrapper } = clientWrapper();
+			const { unmount } = renderHook(() => useCloudSessionQuery("org-1", "s-1", true, true), { wrapper: Wrapper });
+			await pollFor(0);
+			expect(getSessionMock).toHaveBeenCalledTimes(1);
+			await nextReadBetween(4_000, 6_000);
+			await nextReadBetween(4_000, 6_000);
 			unmount();
 		});
 
@@ -1209,7 +1234,7 @@ describe("cloud projects made elsewhere", () => {
 			const { result, unmount } = renderHook(() => useCloudSessionQuery("org-1", "s-gone", true, true), { wrapper: Wrapper });
 			await pollFor(0);
 			expect(result.current.isError).toBe(true);
-			await pollFor(30_000);
+			await pollFor(120_000);
 			expect(getSessionMock).toHaveBeenCalledTimes(1);
 			unmount();
 		});
@@ -1222,12 +1247,12 @@ describe("cloud projects made elsewhere", () => {
 			const { result, unmount } = renderHook(() => useCloudSessionQuery("org-1", "s-1", true, true), { wrapper: Wrapper });
 			await pollFor(0);
 			expect(result.current.isError).toBe(false);
-			// The next poll fails, and its one retry too.
-			await pollFor(5_100);
+			// The next poll, 24 to 36 s later, fails, and its one retry too.
+			await pollFor(36_100);
 			expect(result.current.isError).toBe(true);
 			const calls = getSessionMock.mock.calls.length;
 			expect(calls).toBe(3);
-			await pollFor(30_000);
+			await pollFor(120_000);
 			expect(getSessionMock).toHaveBeenCalledTimes(calls);
 			unmount();
 		});
@@ -1237,7 +1262,7 @@ describe("cloud projects made elsewhere", () => {
 			const { Wrapper } = clientWrapper();
 			const { unmount } = renderHook(() => useCloudSessionQuery("org-1", "s-1", true, true), { wrapper: Wrapper });
 			await pollFor(0);
-			await pollFor(30_000);
+			await pollFor(120_000);
 			expect(getSessionMock).toHaveBeenCalledTimes(1);
 			unmount();
 		});
@@ -1311,7 +1336,7 @@ describe("refreshCloudSessionLifecycle", () => {
 
 describe("seedCreatedFreestyleSession", () => {
 	const created = (sandboxProvider: string) => ({ id: "s-new", projectId: "p1", sandboxProvider }) as unknown as CloudCpSession;
-	const listKey = [...cloudSessionsQueryKey, "https://cp", "org-1"];
+	const listKey = [...cloudSessionsQueryKey, "https://cp", "org-1", "user-1"];
 	const lookupKey = ["cloud-session", "https://cp", "org-1", "s-new"];
 
 	it.each(["freestyle", "boat"])("seeds a %s session's lookup but never an unloaded list", (provider) => {
@@ -1321,15 +1346,20 @@ describe("seedCreatedFreestyleSession", () => {
 		expect(queryClient.getQueryData(lookupKey)).toMatchObject({ id: "s-new" });
 	});
 
-	it("adds the session to a loaded list once and keeps a lookup already read", () => {
+	it("adds the session once to the list on screen, not to that of someone who signed out, and keeps a lookup already read", () => {
 		const queryClient = new QueryClient();
 		const other = { id: "s-old", projectId: "p1" } as unknown as CloudCpSession;
 		const read = { ...created("boat"), displayName: "read" } as CloudCpSession;
+		const signedOutKey = [...cloudSessionsQueryKey, "https://cp", "org-1", "user-0"];
+		queryClient.setQueryData(signedOutKey, [other]);
 		queryClient.setQueryData(listKey, [other]);
+		const unsubscribe = new QueryObserver(queryClient, { queryKey: listKey, queryFn: async () => [other], staleTime: Infinity }).subscribe(() => {});
 		queryClient.setQueryData(lookupKey, read);
 		seedCreatedFreestyleSession(queryClient, "https://cp", "org-1", created("boat"));
 		seedCreatedFreestyleSession(queryClient, "https://cp", "org-1", created("boat"));
 		expect((queryClient.getQueryData(listKey) as CloudCpSession[]).map((s) => s.id)).toEqual(["s-old", "s-new"]);
+		expect(queryClient.getQueryData(signedOutKey)).toEqual([other]);
+		unsubscribe();
 		expect(queryClient.getQueryData(lookupKey)).toBe(read);
 	});
 

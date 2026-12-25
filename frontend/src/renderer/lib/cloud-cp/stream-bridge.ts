@@ -10,7 +10,13 @@ import type { CloudCpProxyRequestInit, CloudCpStreamEvent } from "../../../main/
 import { aoBridge } from "../bridge";
 import { CloudCpAuthError, CloudCpError } from "./errors";
 import { createSseFrameParser, type CloudCpSseFrame } from "./sse";
-import type { CloudCpClientEvent, CloudCpNotificationEvent, CloudCpSessionLive, CloudCpSideChatEvent } from "./types";
+import type {
+	CloudCpClientEvent,
+	CloudCpNotificationEvent,
+	CloudCpOrgSessionsEvent,
+	CloudCpSessionLive,
+	CloudCpSideChatEvent,
+} from "./types";
 
 /** The slice of the preload cloudCp bridge this adapter needs. */
 export interface CloudCpStreamBridge {
@@ -60,8 +66,9 @@ export interface SubscribeSessionEventsBridgedOptions {
 }
 
 // openStream failures cross IPC as flattened message strings; main tags them
-// with this marker (see main/cloud-cp-proxy.ts) so the status survives.
-const STREAM_ERROR_MARKER = /CLOUD_CP_STREAM_ERROR (\d+) ([\s\S]*)/;
+// with this marker (see main/cloud-cp-proxy.ts) so the status, and a refusal's
+// Retry-After in seconds, survive.
+const STREAM_ERROR_MARKER = /CLOUD_CP_STREAM_ERROR (\d+) (?:retry-after=(\d+) )?([\s\S]*)/;
 
 // Through a helper so TS does not narrow `signal.aborted` to `false` after an
 // early-return check — the flag flips concurrently across awaits.
@@ -75,10 +82,11 @@ function errorFromOpenFailure(error: unknown): CloudCpError {
 	const match = STREAM_ERROR_MARKER.exec(message);
 	if (match !== null) {
 		const status = Number(match[1]);
-		const detail = match[2].trim() || `Cloud control plane stream failed with status ${status}.`;
+		const retryAfterMs = match[2] === undefined ? undefined : Number(match[2]) * 1000;
+		const detail = match[3].trim() || `Cloud control plane stream failed with status ${status}.`;
 		return status === 401
 			? new CloudCpAuthError(detail, { status, cause: error })
-			: new CloudCpError(detail, { status, cause: error });
+			: new CloudCpError(detail, { status, retryAfterMs, cause: error });
 	}
 	return new CloudCpError(message, { status: 0, cause: error });
 }
@@ -318,5 +326,73 @@ export async function subscribeSessionLiveBridged(options: SubscribeSessionLiveB
 			fail(new CloudCpError(event.message, { status: 0 })); finish();
 		});
 		if (signal !== undefined) signal.addEventListener("abort", abort, { once: true });
+	});
+}
+
+export interface SubscribeOrgSessionEventsBridgedOptions {
+	baseUrl: string;
+	orgId: string;
+	/** Invoked with each `sessions` event's data, in stream order. */
+	onEvent: (event: CloudCpOrgSessionsEvent) => void;
+	/** Invoked once the control plane accepted the stream, before any event. */
+	onOpen?: () => void;
+	/** Invoked whenever bytes arrive, keepalives included: a stream silent for long is dead. */
+	onActivity?: () => void;
+	/**
+	 * Setup or mid-stream failure; a control plane without the route reports 404
+	 * or 501 here, and one that cannot take another stream 429 with retryAfterMs.
+	 */
+	onError?: (error: CloudCpError) => void;
+	signal?: AbortSignal;
+	bridge?: CloudCpStreamBridge;
+}
+
+/**
+ * Follows when the organization's session list changes. Each `sessions` event
+ * carries an opaque version; any other event is ignored. Resolves when the
+ * stream ends; failures go to onError.
+ */
+export async function subscribeOrgSessionEventsBridged(options: SubscribeOrgSessionEventsBridgedOptions): Promise<void> {
+	const { baseUrl, orgId, onEvent, onOpen, onActivity, onError, signal } = options;
+	const bridge = options.bridge ?? aoBridge.cloudCp;
+	if (isAborted(signal)) return;
+	const fail = (error: CloudCpError): void => { if (!isAborted(signal)) onError?.(error); };
+	const path = `/api/cloud/v1/orgs/${encodeURIComponent(orgId)}/session-events`;
+	let streamId: string;
+	try {
+		({ streamId } = await bridge.openStream({ baseUrl: baseUrl.replace(/\/+$/, ""), path, method: "GET", headers: { Accept: "text/event-stream" } }));
+	} catch (error) { fail(errorFromOpenFailure(error)); return; }
+	if (isAborted(signal)) { bridge.closeStream(streamId); return; }
+	const parser = createSseFrameParser();
+	await new Promise<void>((resolve) => {
+		let settled = false;
+		let unsubscribe: () => void = () => undefined;
+		const finish = () => { if (settled) return; settled = true; unsubscribe(); signal?.removeEventListener("abort", abort); resolve(); };
+		const abort = () => { bridge.closeStream(streamId); finish(); };
+		function deliver(frame: CloudCpSseFrame): void {
+			if (settled || frame.event !== "sessions") return;
+			let event: CloudCpOrgSessionsEvent;
+			try {
+				event = JSON.parse(frame.data) as CloudCpOrgSessionsEvent;
+			} catch {
+				fail(new CloudCpError("The session list stream sent a frame with malformed JSON.", { status: 200 }));
+				return;
+			}
+			if (typeof event?.version !== "string") {
+				fail(new CloudCpError("The session list stream sent an event without a version.", { status: 200 }));
+				return;
+			}
+			// A subscriber that throws loses this event, not the ones after it nor the stream's end.
+			try { onEvent(event); } catch (error) { fail(new CloudCpError(error instanceof Error ? error.message : String(error), { status: 0, cause: error })); }
+		}
+		unsubscribe = bridge.onStreamEvent(streamId, (event) => {
+			if (settled) return;
+			if (event.type === "chunk") { onActivity?.(); for (const frame of parser.push(event.data)) deliver(frame); return; }
+			if (event.type === "end") { for (const frame of parser.flush()) deliver(frame); finish(); return; }
+			fail(new CloudCpError(event.message, { status: 0 })); finish();
+		});
+		// Before onOpen, which may abort: the stream is then closed, not left open unheard.
+		signal?.addEventListener("abort", abort, { once: true });
+		onOpen?.();
 	});
 }

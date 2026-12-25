@@ -16,6 +16,7 @@ import { CloudCpError, type CloudCpAgentAccount, type CloudCpAgentAccountLimits,
 import { useCloudCp } from "./useCloudCp";
 import { providerConnectionsQueryKey } from "./useProviderConnections";
 import { sessionInterfaceTransitionQueryKey } from "./useSessionInterfaceTransition";
+import { cloudPoll } from "../lib/cloud-poll";
 
 export const cloudAgentAccountsQueryKey = ["cloud-agent-accounts"] as const;
 const sessionAccountKey = (sessionId: string) => [...cloudAgentAccountsQueryKey, "session", sessionId] as const;
@@ -55,7 +56,6 @@ export function useCloudAgentAccountLimits(enabled = true) {
 		queryKey: cloudAgentAccountLimitsQueryKey(baseUrl, userId),
 		enabled: ready && enabled,
 		staleTime: 30_000,
-		refetchInterval: 60_000,
 		queryFn: async ({ signal }): Promise<CloudCpAgentAccountLimits[] | null> => {
 			try {
 				return (await client.listAgentAccountLimits(undefined, { signal })).agentAccountLimits;
@@ -64,6 +64,7 @@ export function useCloudAgentAccountLimits(enabled = true) {
 				throw error;
 			}
 		},
+		refetchInterval: (query) => cloudPoll(query, 60_000),
 	});
 }
 

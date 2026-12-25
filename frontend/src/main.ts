@@ -1885,7 +1885,10 @@ async function createWindowInternal(): Promise<void> {
 		if (!mainWindow || mainWindow.isDestroyed()) return;
 		getShellWebContents()?.send("window:focused", mainWindow.isFocused());
 	};
+	// An unlock or resume can go unannounced; focus or input in the window says someone is here all the same.
+	shellWebContents.on("input-event", () => desktopAttention?.personReturned());
 	mainWindow.on("focus", () => {
+		desktopAttention?.personReturned();
 		refreshAttention();
 		pushFocused();
 	});
@@ -5204,6 +5207,8 @@ ipcMain.handle("notifications:keepAlertingInBackground", (event, enabled: boolea
 });
 
 ipcMain.handle("attention:get", () => desktopAttention?.attended() ?? false);
+// Until attention is set up someone is taken to be using the app, so nothing waits on it.
+ipcMain.handle("attention:getPresence", () => desktopAttention?.presence() ?? "active");
 
 ipcMain.handle("notifications:setBadge", (_event, count: number) => {
 	if (!mainWindow) return { error: "no mainWindow" };
@@ -5790,6 +5795,7 @@ void app.whenReady().then(async () => {
 		getWindow: () => mainWindow,
 		powerMonitor,
 		onChange: (attended) => getShellWebContents()?.send("attention:changed", attended),
+		onPresenceChange: (presence) => getShellWebContents()?.send("attention:presenceChanged", presence),
 	});
 	powerMonitor.on("suspend", () => recordUpdateDiagnostic("power-suspend"));
 	powerMonitor.on("resume", () => recordUpdateDiagnostic("power-resume"));

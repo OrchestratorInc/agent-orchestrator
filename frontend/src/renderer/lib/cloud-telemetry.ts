@@ -590,6 +590,12 @@ export function instrumentCloudClient(client: CloudCpClient): CloudCpClient {
 		observeCloudSessions(response.items);
 		return response;
 	};
+	// A 304 repeats a page already observed.
+	instrumented.listSessionsIfChanged = async (orgId, query, options) => {
+		const response = await client.listSessionsIfChanged(orgId, query, options);
+		if (!response.notModified) observeCloudSessions(response.page.items);
+		return response;
+	};
 	instrumented.getSession = async (orgId, sessionId, options) => {
 		const response = await client.getSession(orgId, sessionId, options);
 		observeCloudSessions([response.session]);

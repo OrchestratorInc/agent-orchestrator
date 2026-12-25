@@ -1867,7 +1867,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const { t } = useTranslation();
 	const workerDisplay = useMemo((): SessionRowDisplay => ({ detailed, nested: true }), [detailed]);
 	const orchestrator = newestActiveOrchestrator(project.sessions);
-	const lastMessage = useBotLastMessage(orchestrator?.id, project.hostId, orchestrator?.cloud?.orgId, orchestrator?.cloud?.orchestratorV2).data;
+	const lastMessage = useBotLastMessage(orchestrator?.id, project.hostId, orchestrator?.cloud?.orgId, orchestrator?.cloud?.orchestratorV2, orchestrator?.updatedAt).data;
 	const action = useProjectOrchestratorAction({
 		projectId: project.id,
 		project,

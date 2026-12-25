@@ -14,7 +14,7 @@ import type {
 	CloudCpWorkspaceReviewView,
 } from "../lib/cloud-cp";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
-import { CloudCpError, joinWorkspaceRepositoryPath, splitWorkspaceRepositoryPath, workspaceRepositoryOf } from "../lib/cloud-cp";
+import { CloudCpError, joinWorkspaceRepositoryPath, splitWorkspaceRepositoryPath, WORKSPACE_REVIEW_PREPARING_CODE, workspaceRepositoryOf } from "../lib/cloud-cp";
 import { FILE_REFERENCE_RESOLVE_UNSUPPORTED, type ChatFileReference, type FileAnnotationResolution } from "../../shared/chat-file-reference";
 import { cloudWorkerReadRetry, cloudWorkerRequest, isCloudWorkerTimeout, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
 import { workspaceSelectionKey } from "../lib/files-review-selection";
@@ -30,6 +30,7 @@ import {
 	type WorkspaceHistoryResponse,
 	type WorkspaceViewParams,
 } from "./useSessionWorkspaceFiles";
+import { type PacedQuery, cloudPoll, cloudReadOnReturn, cloudReadsPaused } from "../lib/cloud-poll";
 
 export const cloudWorkspaceReviewQueryKey = (baseUrl: string, orgId: string, sessionId: string) =>
 	["cloud-workspace-review", baseUrl, orgId, sessionId] as const;
@@ -45,8 +46,12 @@ function repositoryKey(client: CloudCpClient, baseUrl: string, orgId: string, se
 	return repository ? [...key, `repository:${repository}`] as const : key;
 }
 
-/** How often a visible summary is polled while it answers. */
-export const REVIEW_SUMMARY_POLL_MS = 5_000;
+/**
+ * How often a visible summary is polled while it answers. A change in the
+ * workspace reads it at once (invalidateCloudWorkspaceReviewEvent), so the
+ * poll is a safety net.
+ */
+export const REVIEW_SUMMARY_POLL_MS = 30_000;
 /** The longest wait between polls of a summary that keeps failing. */
 export const REVIEW_SUMMARY_MAX_POLL_MS = 5 * 60_000;
 /**
@@ -84,9 +89,10 @@ export function reviewSummaryFailedPolls(query: ReviewSummaryQuery): number {
 }
 
 /**
- * The summary's next poll: every 5 s while it answers; after a failure, 10 s
- * doubling to 5 minutes; after {@link REVIEW_SUMMARY_MAX_FAILED_POLLS} failures
- * in a row, none until the summary is asked for again.
+ * The summary's next poll, before cloudPoll paces it: every 30 s while it
+ * answers; after a failure, 60 s doubling to 5 minutes; after
+ * {@link REVIEW_SUMMARY_MAX_FAILED_POLLS} failures in a row, none until the
+ * summary is asked for again.
  */
 export function reviewSummaryPollInterval(failedPolls: number): number | false {
 	if (failedPolls <= 0) return REVIEW_SUMMARY_POLL_MS;
@@ -107,10 +113,13 @@ export function reviewSummaryPollingStopped(query: ReviewSummaryQuery | undefine
  * A timeout from the control plane waiting on the worker (504, WORKER_TIMEOUT,
  * TRANSPORT_TIMEOUT) is not asked again within the same poll: each try waits
  * out the control plane's whole timeout, and the poll's own backoff spaces
- * the next one.
+ * the next one. So is a summary the control plane is still preparing
+ * (WORKSPACE_REVIEW_PREPARING), which comes after that wait and which the
+ * client has already asked again after its Retry-After.
  */
 export function cloudWorkspaceReviewSummaryRetry(failureCount: number, error: Error): boolean {
 	if (isCloudWorkerTimeout(error)) return false;
+	if (error instanceof CloudCpError && error.code === WORKSPACE_REVIEW_PREPARING_CODE) return false;
 	return cloudWorkspaceReviewRetry(failureCount, error);
 }
 
@@ -179,7 +188,7 @@ export function cloudWorkspaceReviewSummaryQueryOptions(args: {
 		// for again (reviewSummaryPollInterval).
 		refetchInterval: args.visible === false
 			? false as const
-			: (query: ReviewSummaryQuery) => reviewSummaryPollInterval(reviewSummaryFailedPolls(query)),
+			: (query: ReviewSummaryQuery & PacedQuery) => cloudPoll(query, reviewSummaryPollInterval(reviewSummaryFailedPolls(query))),
 		// A summary that stopped polling asks again when the window regains
 		// focus, so a worker that recovered meanwhile shows up without a
 		// Retry. The app's queries do not refetch on focus otherwise, and a
@@ -548,6 +557,11 @@ export function cloudWorkspaceReviewRetry(failureCount: number, error: Error): b
 	return failureCount < 2;
 }
 
+/** Events a session's change totals were read again for; every view hears the same event object (session-events-hub). */
+const summaryEventsRead = new WeakSet<CloudCpClientEvent>();
+/** What changes a session's change totals: its workspace changed, or a turn ended (the agent's edits are in). */
+const SUMMARY_EVENTS = new Set(["workspace.changed", "chat.turn_completed", "chat.turn_interrupted", "chat.turn_aborted"]);
+
 export async function invalidateCloudWorkspaceReviewEvent(
 	queryClient: QueryClient,
 	queryKey: ReturnType<typeof cloudWorkspaceReviewQueryKey>,
@@ -571,7 +585,48 @@ export async function invalidateCloudWorkspaceReviewEvent(
 		return;
 	}
 	if (event.type !== "workspace.changed") return;
-	await queryClient.invalidateQueries({ queryKey });
+	// The change totals are read once per event (refreshCloudWorkspaceSummaryEvent).
+	const summaryRead = summaryEventsRead.has(event);
+	summaryEventsRead.add(event);
+	await queryClient.invalidateQueries(summaryRead ? { queryKey, predicate: (query) => query.queryKey.at(-1) !== "summary" } : { queryKey });
+}
+
+/**
+ * Reads a session's change totals (the summary queries under `queryKey`) again
+ * when its event stream says they may have changed, once per event however
+ * many views listen. The session list's stream does not carry these: a
+ * workspace change moves the organization's list version at most once a minute.
+ * While nobody can see the app they are only marked as changed, and read once
+ * when someone is back (cloudReadOnReturn).
+ */
+export async function refreshCloudWorkspaceSummaryEvent(
+	queryClient: QueryClient,
+	queryKey: ReturnType<typeof cloudWorkspaceReviewQueryKey>,
+	event: CloudCpClientEvent,
+): Promise<void> {
+	if (!SUMMARY_EVENTS.has(event.type) || summaryEventsRead.has(event)) return;
+	summaryEventsRead.add(event);
+	const totals = { queryKey, predicate: (query: { queryKey: readonly unknown[] }) => query.queryKey.at(-1) === "summary" };
+	const paused = cloudReadsPaused();
+	if (paused) for (const query of queryClient.getQueryCache().findAll(totals)) cloudReadOnReturn(query);
+	await queryClient.invalidateQueries({ ...totals, refetchType: paused ? "none" : "active" });
+}
+
+/**
+ * Keeps a session's change totals current from its shared event stream
+ * (refreshCloudWorkspaceSummaryEvent); their poll is the fallback.
+ */
+export function useCloudWorkspaceSummaryEvents(args: { baseUrl: string; orgId?: string; sessionId: string; enabled: boolean }): void {
+	const queryClient = useQueryClient();
+	useCloudSessionEventListener({
+		baseUrl: args.baseUrl,
+		orgId: args.orgId,
+		sessionId: args.sessionId,
+		enabled: args.enabled,
+		onEvent: (event) => {
+			if (args.orgId) void refreshCloudWorkspaceSummaryEvent(queryClient, cloudWorkspaceReviewQueryKey(args.baseUrl, args.orgId, args.sessionId), event);
+		},
+	});
 }
 
 /**

@@ -1,13 +1,19 @@
-import { useQuery } from "@tanstack/react-query";
+import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import { assistantMessageTimes, latestBotMessagePreview, shownChatMessages, type BotMessagePreview } from "../lib/bot-message-preview";
 import { CLOUD_CHAT_NEWEST } from "../lib/cloud-chat-history";
 import { CLOUD_PREVIEW_EVENT_TYPES, CLOUD_PROMPT_EVENT_TYPES, cloudPreviewMessages, missesPrompts } from "../lib/cloud-message-preview";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useCloudCp } from "./useCloudCp";
+import { cloudPoll } from "../lib/cloud-poll";
+import { beginOrgSessionsRead } from "../lib/cloud-cp/org-sessions-hub";
+import { noteFollowedReadStart, readSinceChange, useFollowOrgSessions } from "./useFollowOrgSessions";
 import { toSnapshot } from "./useConversation";
 import { useOrchestratorMode } from "./useOrchestratorMode";
 
 const BOT_LAST_MESSAGE_REFETCH_MS = 10_000;
+/** A Cloud orchestrator's chat is read on the control plane's pace (lib/cloud-poll). */
+const CLOUD_BOT_LAST_MESSAGE_REFETCH_MS = 30_000;
 /** Enough of the chat's tail that hidden reports rarely push every shown message out. */
 const BOT_LAST_MESSAGE_TAIL = 20;
 /** How far back, in messages, a tail of only hidden wakes looks for the last reply the chat shows. */
@@ -56,20 +62,27 @@ async function daemonLastMessage(homeSessionId: string, hostId: string | undefin
 	return { ...preview, ...(times.length > 0 || !page.hasMoreBefore || !hideWakes ? { assistantMessageTimes: times } : {}), truncated: page.hasMoreBefore };
 }
 
+/** The updatedAt each chat's preview was last read again for, so two views of one chat share the read. */
+const readForUpdate = new WeakMap<object, string>();
+
 /**
  * The newest message a bot's chat shows (a standalone bot's or a project
  * orchestrator's): a short tail of its home session's conversation reduced by
  * {@link latestBotMessagePreview}. Null while the chat has nothing to show.
  * One in Orchestrator V2 (a Cloud one's `cloudV2`, this daemon's setting otherwise)
- * leaves out the replies its chat hides.
+ * leaves out the replies its chat hides. `updatedAt` is a Cloud home session's,
+ * from the session list: its chat is read again when that moves.
  */
-export function useBotLastMessage(homeSessionId: string | undefined, hostId?: string, cloudOrgId?: string, cloudV2 = false) {
-	const { client: cloud } = useCloudCp(Boolean(cloudOrgId));
+export function useBotLastMessage(homeSessionId: string | undefined, hostId?: string, cloudOrgId?: string, cloudV2 = false, updatedAt?: string) {
+	const { client: cloud, baseUrl } = useCloudCp(Boolean(cloudOrgId));
 	const localV2 = useOrchestratorMode(!cloudOrgId) === "v2";
-	return useQuery({
-		queryKey: [...botLastMessageQueryKey(homeSessionId ?? "", hostId, cloudOrgId), cloudOrgId ? cloudV2 : localV2],
-		queryFn: async ({ signal }): Promise<BotMessagePreview | null> => {
+	const queryClient = useQueryClient();
+	const queryKey = [...botLastMessageQueryKey(homeSessionId ?? "", hostId, cloudOrgId), cloudOrgId ? cloudV2 : localV2];
+	const lastMessage = useQuery({
+		queryKey,
+		queryFn: async ({ signal, queryKey }): Promise<BotMessagePreview | null> => {
 			if (cloudOrgId) {
+				noteFollowedReadStart(queryKey);
 				const tail = await cloud.listChatEvents(cloudOrgId, homeSessionId as string, { before: CLOUD_CHAT_NEWEST, limit: CLOUD_LAST_MESSAGE_TAIL, types: CLOUD_PREVIEW_EVENT_TYPES }, { signal });
 				// A control plane that cannot read back from the end answers with the
 				// chat's start, without hasOlder: that is no preview.
@@ -97,6 +110,27 @@ export function useBotLastMessage(homeSessionId: string | undefined, hostId?: st
 			return daemonLastMessage(homeSessionId as string, hostId, localV2, signal);
 		},
 		enabled: Boolean(homeSessionId),
-		refetchInterval: homeSessionId ? BOT_LAST_MESSAGE_REFETCH_MS : false,
+		refetchInterval: (query) => {
+			if (cloudOrgId) return cloudPoll(query, homeSessionId ? CLOUD_BOT_LAST_MESSAGE_REFETCH_MS : false);
+			return homeSessionId ? BOT_LAST_MESSAGE_REFETCH_MS : false;
+		},
 	});
+	// A message in a Cloud chat moves the organization's session list version,
+	// so until someone writes, it is read again as soon as the list is. Without
+	// that announcement, the session's own updatedAt below says it.
+	useFollowOrgSessions(baseUrl, cloudOrgId, queryKey, Boolean(cloudOrgId && homeSessionId) && lastMessage.data === null, { announcedOnly: true });
+	// Then the list says when this chat moved (the session's own updatedAt), and
+	// only that reads it: a change to another session does not.
+	const hash = hashKey(queryKey);
+	const seen = useRef({ hash, updatedAt });
+	useEffect(() => {
+		const previous = seen.current;
+		seen.current = { hash, updatedAt };
+		if (!cloudOrgId || updatedAt === undefined || previous.hash !== hash || previous.updatedAt === undefined || previous.updatedAt === updatedAt) return;
+		const query = queryClient.getQueryCache().get(hash);
+		if (!query || readForUpdate.get(query) === updatedAt) return;
+		readForUpdate.set(query, updatedAt);
+		void readSinceChange(queryClient, query.queryKey, beginOrgSessionsRead());
+	}, [cloudOrgId, hash, queryClient, updatedAt]);
+	return lastMessage;
 }

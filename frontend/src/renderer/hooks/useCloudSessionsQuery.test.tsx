@@ -1,10 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useCloudSessionsQuery } from "./useWorkspaceQuery";
+import { cloudSessionsQueryKey, useCloudSessionsQuery } from "./useWorkspaceQuery";
 
-const cloud = vi.hoisted(() => ({ listSessions: vi.fn(), listSessionArtifacts: vi.fn() }));
+const cloud = vi.hoisted(() => {
+	const listSessions = vi.fn();
+	// A control plane without ETags: every read is a full page.
+	const listSessionsIfChanged = async (orgId: string, query: unknown) => ({ notModified: false, etag: null, page: await listSessions(orgId, query) });
+	return { listSessions, listSessionsIfChanged, listSessionArtifacts: vi.fn() };
+});
 vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ client: cloud, ready: true, baseUrl: "https://cp.test" }) }));
 vi.mock("./useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org-1" }, ready: true }) }));
 
@@ -17,6 +22,27 @@ function session(id: string, options: { count?: number; artifactsUpdatedAt?: str
 		artifactCount: options.count, artifactsUpdatedAt: options.artifactsUpdatedAt, isTerminated: options.isTerminated ?? false,
 	};
 }
+
+const noted = vi.hoisted(() => vi.fn());
+vi.mock("../lib/cloud-cp/org-sessions-hub", async (importOriginal) => ({ ...(await importOriginal<object>()), noteOrgSessionsRead: noted }));
+
+it("doesn't count a cancelled read as shown, so its change is read again", async () => {
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const answers: ((page: object) => void)[] = [];
+	cloud.listSessions.mockReset().mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+	noted.mockClear();
+	const { unmount } = renderHook(() => useCloudSessionsQuery(), { wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider> });
+	await waitFor(() => expect(answers).toHaveLength(1));
+	await act(() => queryClient.cancelQueries({ queryKey: cloudSessionsQueryKey }));
+	await act(async () => answers[0]({ items: [] }));
+	expect(noted).not.toHaveBeenCalled();
+	const again = act(() => queryClient.refetchQueries({ queryKey: cloudSessionsQueryKey }));
+	await waitFor(() => expect(answers).toHaveLength(2));
+	answers[1]({ items: [] });
+	await again;
+	expect(noted).toHaveBeenCalledOnce();
+	unmount();
+});
 
 describe("useCloudSessionsQuery artifact files", () => {
 	let queryClient: QueryClient;

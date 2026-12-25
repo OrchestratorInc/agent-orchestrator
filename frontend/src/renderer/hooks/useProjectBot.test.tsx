@@ -3,7 +3,7 @@ import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cloudMeQueryKey } from "../lib/cloud-offering";
-import { useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject } from "./useProjectBot";
+import { useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject, useEnsureChatOrchestrator } from "./useProjectBot";
 
 const { postMock, getMock, deleteMock, hostPost } = vi.hoisted(() => ({ postMock: vi.fn(), deleteMock: vi.fn(), getMock: vi.fn(), hostPost: vi.fn() }));
 
@@ -31,6 +31,22 @@ function wrapper({ children }: { children: ReactNode }) {
 	const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
 	return createElement(QueryClientProvider, { client: queryClient }, children);
 }
+
+// The pace of Cloud reads while nobody is at the computer.
+vi.mock("../lib/cloud-poll", async (importOriginal) => ({ ...(await importOriginal<object>()), cloudPoll: () => 120_000 }));
+
+it("asks a computer's daemon at its own pace while its chat gets ready, also when idle", async () => {
+	vi.useFakeTimers();
+	try {
+		postMock.mockReset().mockResolvedValue({ data: { state: "waiting" } });
+		const { unmount } = renderHook(() => useEnsureChatOrchestrator("shop"), { wrapper });
+		await act(() => vi.advanceTimersByTimeAsync(10_000));
+		expect(postMock.mock.calls.length).toBeGreaterThan(3);
+		unmount();
+	} finally {
+		vi.useRealTimers();
+	}
+});
 
 describe("useCreateOrchestratorProject", () => {
 	beforeEach(() => postMock.mockReset());

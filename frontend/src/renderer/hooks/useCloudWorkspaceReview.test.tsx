@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FILE_REFERENCE_RESOLVE_UNSUPPORTED, type ChatFileReference } from "../../shared/chat-file-reference";
 import { WorkspaceRequestError } from "./useSessionWorkspaceFiles";
 import { CloudCpError, withWorkspaceRepository, type CloudCpClient } from "../lib/cloud-cp";
+import { cloudPoll } from "../lib/cloud-poll";
 import { cloudWorkerStartingWait, resetCloudWorkerStartingForTests, WORKER_STARTING_CODE } from "../lib/cloud-worker-starting";
 import {
 	cloudFileReferenceQueryKey,
@@ -19,7 +20,10 @@ import {
 	cloudWorkspaceReviewSummaryQueryOptions,
 	cloudWorkspaceReviewSummaryRetry,
 	invalidateCloudWorkspaceReviewEvent,
+	refreshCloudWorkspaceSummaryEvent,
 	REVIEW_SUMMARY_MAX_FAILED_POLLS,
+	REVIEW_SUMMARY_MAX_POLL_MS,
+	REVIEW_SUMMARY_POLL_MS,
 	reviewSummaryFailedPolls,
 	reviewSummaryPollingStopped,
 	reviewSummaryPollInterval,
@@ -279,10 +283,11 @@ describe("Cloud workspace review summary polling", () => {
 	});
 
 	it("backs off after a failed poll and stops after too many in a row", () => {
-		expect(reviewSummaryPollInterval(0)).toBe(5_000);
-		expect(reviewSummaryPollInterval(1)).toBe(10_000);
-		expect(reviewSummaryPollInterval(2)).toBe(20_000);
-		expect(reviewSummaryPollInterval(5)).toBe(160_000);
+		expect(reviewSummaryPollInterval(0)).toBe(30_000);
+		expect(reviewSummaryPollInterval(1)).toBe(60_000);
+		expect(reviewSummaryPollInterval(2)).toBe(120_000);
+		expect(reviewSummaryPollInterval(3)).toBe(240_000);
+		expect(reviewSummaryPollInterval(5)).toBe(REVIEW_SUMMARY_MAX_POLL_MS);
 		expect(reviewSummaryPollInterval(REVIEW_SUMMARY_MAX_FAILED_POLLS)).toBe(false);
 	});
 
@@ -323,14 +328,49 @@ describe("Cloud workspace review summary polling", () => {
 			expect(starting.getWorkspaceReview).toHaveBeenCalledTimes(2);
 			expect(starting.query()?.state.status).toBe("pending");
 
-			// The timed-out summary is asked again by its backed-off poll (10 s), not before.
-			await vi.advanceTimersByTimeAsync(8_000);
+			// The timed-out summary is asked again by its backed-off poll (60 s
+			// +-20%, lib/cloud-poll), not before.
+			await vi.advanceTimersByTimeAsync(46_000);
 			expect(timedOut.getWorkspaceReview).toHaveBeenCalledTimes(1);
-			await vi.advanceTimersByTimeAsync(1_000);
+			await vi.advanceTimersByTimeAsync(25_000);
 			expect(timedOut.getWorkspaceReview).toHaveBeenCalledTimes(2);
 		} finally {
 			timedOut.unsubscribe();
 			starting.unsubscribe();
+			queryClient.clear();
+		}
+	});
+
+	// The control plane answers WORKSPACE_REVIEW_PREPARING after waiting for
+	// the worker, and the client has already asked again after its
+	// Retry-After. The poll leaves it to its next backed-off poll, as a
+	// timeout; the worker is up, so the session's other reads do not wait.
+	it("leaves a summary the control plane is still preparing to the next poll", async () => {
+		expect(cloudWorkspaceReviewSummaryRetry(0, new CloudCpError("preparing", { status: 429, code: "WORKSPACE_REVIEW_PREPARING" }))).toBe(false);
+		expect(cloudWorkspaceReviewSummaryRetry(0, new CloudCpError("busy", { status: 429, code: "RATE_LIMITED" }))).toBe(true);
+		vi.useFakeTimers();
+		const queryClient = new QueryClient();
+		const getWorkspaceReview = vi.fn(async () => {
+			throw new CloudCpError("The worker is still reading the workspace's changes.", { status: 429, code: "WORKSPACE_REVIEW_PREPARING", retryAfterMs: 5_000 });
+		});
+		const options = cloudWorkspaceReviewSummaryQueryOptions({
+			client: { getWorkspaceReview } as unknown as CloudCpClient,
+			baseUrl: "https://cloud.example", orgId: "org-1", sessionId: "session-preparing", visible: true,
+		});
+		const unsubscribe = new QueryObserver(queryClient, options as never).subscribe(() => undefined);
+		try {
+			await vi.advanceTimersByTimeAsync(1_500);
+			expect(getWorkspaceReview).toHaveBeenCalledTimes(1);
+			expect(queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true })?.state.status).toBe("error");
+			expect(cloudWorkerStartingWait("org-1", "session-preparing")).toBe(false);
+
+			// Asked again by its backed-off poll (60 s +-20%, lib/cloud-poll), not before.
+			await vi.advanceTimersByTimeAsync(46_000);
+			expect(getWorkspaceReview).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(25_000);
+			expect(getWorkspaceReview).toHaveBeenCalledTimes(2);
+		} finally {
+			unsubscribe();
 			queryClient.clear();
 		}
 	});
@@ -368,7 +408,8 @@ describe("Cloud workspace review summary polling", () => {
 		await observer.refetch();
 		expect(getWorkspaceReview.mock.calls.length).toBe(sent + 1);
 		expect(reviewSummaryPollingStopped(queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true }))).toBe(false);
-		await vi.advanceTimersByTimeAsync(5_000);
+		// The next poll comes within the interval +20% (lib/cloud-poll).
+		await vi.advanceTimersByTimeAsync(REVIEW_SUMMARY_POLL_MS * 1.2 + 1_000);
 		expect(getWorkspaceReview.mock.calls.length).toBe(sent + 2);
 
 		unsubscribe();
@@ -452,7 +493,115 @@ describe("Cloud workspace review summary polling", () => {
 		await queryClient.fetchQuery({ ...options, retry: false, staleTime: 0 }).catch(() => undefined);
 		expect(find().state.errorUpdateCount).toBe(1);
 		expect(reviewSummaryFailedPolls(find())).toBe(1);
-		expect(reviewSummaryPollInterval(reviewSummaryFailedPolls(find()))).toBe(10_000);
+		expect(reviewSummaryPollInterval(reviewSummaryFailedPolls(find()))).toBe(60_000);
+		queryClient.clear();
+	});
+});
+
+describe("Cloud workspace change totals after the session's events", () => {
+	const key = cloudWorkspaceReviewQueryKey("https://cloud.example", "org-1", "session-1");
+	const event = (type: string, sequence: number) => ({ sessionId: "session-1", sequence, type, payload: {}, createdAt: "2026-12-20T00:00:00Z" });
+
+	/** An active query under `queryKey`, counting its reads. */
+	async function watch(queryClient: QueryClient, queryKey: readonly unknown[]) {
+		const read = vi.fn(async () => ({}));
+		const observer = new QueryObserver(queryClient, { queryKey, queryFn: read, staleTime: Infinity });
+		observer.subscribe(() => undefined);
+		await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+		return read;
+	}
+
+	it("reads the totals once per workspace change or ended turn, however many views hear it", async () => {
+		const queryClient = new QueryClient();
+		const summary = await watch(queryClient, [...key, "summary"]);
+		const files = await watch(queryClient, [...key, "files"]);
+		const changed = event("workspace.changed", 2);
+		// Quick Details and the inspector each hear the same event.
+		await refreshCloudWorkspaceSummaryEvent(queryClient, key, changed);
+		await refreshCloudWorkspaceSummaryEvent(queryClient, key, changed);
+		expect(summary).toHaveBeenCalledTimes(2);
+		expect(files).toHaveBeenCalledOnce();
+		let reads = 2;
+		for (const [sequence, type] of [[3, "chat.turn_completed"], [4, "chat.turn_interrupted"], [5, "chat.turn_aborted"]] as const) {
+			await refreshCloudWorkspaceSummaryEvent(queryClient, key, event(type, sequence));
+			expect(summary).toHaveBeenCalledTimes(++reads);
+		}
+		await refreshCloudWorkspaceSummaryEvent(queryClient, key, event("chat.message", 6));
+		expect(summary).toHaveBeenCalledTimes(reads);
+		queryClient.clear();
+	});
+
+	it("only marks the totals as changed while nobody can see the app", async () => {
+		const queryClient = new QueryClient();
+		const summary = await watch(queryClient, [...key, "summary"]);
+		Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+		try {
+			await refreshCloudWorkspaceSummaryEvent(queryClient, key, event("chat.turn_completed", 2));
+			expect(summary).toHaveBeenCalledOnce();
+			expect(queryClient.getQueryState([...key, "summary"])?.isInvalidated).toBe(true);
+		} finally {
+			Reflect.deleteProperty(document, "visibilityState");
+		}
+		await refreshCloudWorkspaceSummaryEvent(queryClient, key, event("chat.turn_completed", 3));
+		expect(summary).toHaveBeenCalledTimes(2);
+		queryClient.clear();
+	});
+
+	it.each([
+		["a read from before it ends after it", false],
+		["the reads failed and the poll stopped", true],
+	])("reads the totals on return for a turn that ended while away when %s", async (_when, failing) => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const answers: Array<(ok: boolean) => void> = [];
+		const read = vi.fn(() => new Promise((resolve, reject) => { answers.push((ok) => (ok ? resolve({}) : reject(new Error("down")))); }));
+		const observer = new QueryObserver(queryClient, {
+			queryKey: [...key, "summary"], queryFn: read, staleTime: Infinity,
+			refetchInterval: (query) => cloudPoll(query, query.state.status === "error" ? false : 60_000),
+		});
+		const stop = observer.subscribe(() => undefined);
+		const hide = (hidden: boolean) => {
+			if (hidden) Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+			else Reflect.deleteProperty(document, "visibilityState");
+			document.dispatchEvent(new Event("visibilitychange"));
+		};
+		try {
+			answers[0]!(!failing);
+			await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
+			if (!failing) void observer.refetch();
+			const before = failing ? 1 : 2;
+			await vi.waitFor(() => expect(answers).toHaveLength(before));
+			hide(true);
+			await refreshCloudWorkspaceSummaryEvent(queryClient, key, event("chat.turn_completed", 2));
+			if (!failing) answers[1]!(true);
+			await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
+			expect(read).toHaveBeenCalledTimes(before);
+			hide(false);
+			await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(before + 1));
+			answers.at(-1)!(true);
+			await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
+			hide(true);
+			hide(false);
+			expect(read).toHaveBeenCalledTimes(before + 1);
+		} finally {
+			hide(false);
+			stop();
+			queryClient.clear();
+		}
+	});
+
+	it("does not read the totals twice when the files explorer hears the same change", async () => {
+		const queryClient = new QueryClient();
+		const summary = await watch(queryClient, [...key, "summary"]);
+		const files = await watch(queryClient, [...key, "files"]);
+		const changed = event("workspace.changed", 2);
+		await refreshCloudWorkspaceSummaryEvent(queryClient, key, changed);
+		await invalidateCloudWorkspaceReviewEvent(queryClient, key, changed);
+		expect([summary.mock.calls.length, files.mock.calls.length]).toEqual([2, 2]);
+		// The other way round, too.
+		const next = event("workspace.changed", 3);
+		await invalidateCloudWorkspaceReviewEvent(queryClient, key, next);
+		await refreshCloudWorkspaceSummaryEvent(queryClient, key, next);
+		expect([summary.mock.calls.length, files.mock.calls.length]).toEqual([3, 3]);
 		queryClient.clear();
 	});
 });

@@ -135,7 +135,7 @@ describe("SessionRestoreComposerRow", () => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 		const lookupKey = ["cloud-session", "https://cp", "org-1", "sess-1"];
 		queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cp" });
-		queryClient.setQueryData(["cloud-sessions", "https://cp", "org-1"], []);
+		queryClient.setQueryData(["cloud-sessions", "https://cp", "org-1", "user-1"], []);
 		queryClient.setQueryData(lookupKey, { id: "sess-1", kind: "worker", workerEpoch: 3, isTerminated: true });
 		render(
 			<QueryClientProvider client={queryClient}>

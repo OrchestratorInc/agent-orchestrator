@@ -15,6 +15,7 @@ import { conversationQueryKey } from "./useConversation";
 import { useCloudCp } from "./useCloudCp";
 import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { withMoveStateText } from "../lib/cloud-move-state";
+import { cloudPoll } from "../lib/cloud-poll";
 
 export type SessionInterfaceTransition = components["schemas"]["SessionInterfaceTransition"];
 export type SessionInterfaceTransitionStatus =
@@ -309,7 +310,11 @@ function useSessionInterfaceTransitionStatusQuery(
 			if (error) throw error;
 			return data as SessionInterfaceTransitionStatus;
 		},
-		refetchInterval: interfaceTransitionRefetchInterval,
+		// A Cloud handoff keeps its schedule while the person waits on the switch,
+		// slowed while idle and stopped while away (lib/cloud-poll).
+		refetchInterval: (query) => isCloud
+			? cloudPoll(query, interfaceTransitionRefetchInterval(query), { userDriven: true })
+			: interfaceTransitionRefetchInterval(query),
 		// The poll schedule owns retries; a per-fetch retry would double every
 		// attempt the failure budget counts.
 		retry: false,

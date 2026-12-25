@@ -606,7 +606,7 @@ export interface CloudCpProjectListQuery extends CloudCpListQuery {
 
 import type { ChatFileReference, FileAnnotationResolution } from "../../../shared/chat-file-reference";
 import type { AddAgentAccountInput, BillingNudgeSignals, RenameAgentAccountInput, CloudAgentAccount, CloudAgentAccountLimits, CloudAgentAccountLimitWindow, CloudAgentAccountTokenUsage, CloudTokenCounts, CloudTokenUsageByModel, CloudTokenUsageHour, OfferingCloudSuggestions, OfferingNudges, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
-import type { SessionForkOptions } from "../../../../../packages/cloud-client/src/types";
+import type { OrgSessionsEvent, SessionForkOptions } from "../../../../../packages/cloud-client/src/types";
 import type { CreateCustomModelConnectionInput, CustomModelCheck, CustomModelCheckResult, CustomModelConnection, CustomModelConnectionList, CustomModelProtocol, UpdateCustomModelConnectionInput, VerifyCustomModelInput } from "../../../../../packages/cloud-client/src/types";
 import type { ComputeConnection, ComputeProvider, ComputeProviderField, CreateComputeConnectionInput, SessionCompute, SessionFailureOwner, UpdateComputeConnectionInput } from "../../../../../packages/cloud-client/src/types";
 
@@ -1636,6 +1636,20 @@ export interface CloudCpSessionListResponse {
 	page: CloudCpPageInfo;
 }
 
+/**
+ * listSessionsIfChanged: the page with the ETag to send next time, or
+ * notModified when the If-None-Match ETag still matches (HTTP 304).
+ * pollIntervalSeconds is the control plane's X-AO-Poll-Interval, unclamped.
+ * listChangesInSeconds is its X-AO-List-Changes-In: seconds until the list
+ * changes by time alone, which moves no session-events version.
+ */
+export type CloudCpSessionListConditionalResult =
+	| { notModified: true; etag: string; pollIntervalSeconds?: number; listChangesInSeconds?: number }
+	| { notModified: false; etag: string | null; pollIntervalSeconds?: number; listChangesInSeconds?: number; page: CloudCpSessionListResponse };
+
+/** The data of a GET /orgs/{orgId}/session-events `sessions` event. */
+export type CloudCpOrgSessionsEvent = OrgSessionsEvent;
+
 // ---------------------------------------------------------------------------
 // Docker workspace review (`workspace_handlers.go`)
 // ---------------------------------------------------------------------------
@@ -1720,6 +1734,12 @@ export interface CloudCpWorkspaceReviewResponse {
 	 * parameter. Absent for a single-repository session.
 	 */
 	repositories?: CloudCpWorkspaceRepository[];
+	/**
+	 * How old the summary was when it arrived, in whole seconds: set by the
+	 * client from X-AO-Result-Age when the control plane served the summary it
+	 * kept while the worker reads a fresh one. Absent for a fresh summary.
+	 */
+	resultAgeSeconds?: number;
 }
 
 /** One repository checked out in a cloud session's workspace. */

@@ -303,6 +303,8 @@ function isRendererQueuePurgeRequest(value: unknown): value is RendererTelemetry
 
 // Binary control-plane requests this page has running, by requestId.
 const binaryRequestsInFlight = new Set<string>();
+// Whether this page asked for a control-plane event stream; one may still be opening when the page goes away.
+let cloudStreamsAsked = false;
 
 /** Artifact copies running for this page; a reload cancels them, and a retry picks up what arrived. */
 const artifactMovesInFlight = new Set<string>();
@@ -1095,6 +1097,19 @@ const api = {
 				ipcRenderer.off("attention:changed", wrapped);
 			};
 		},
+		/**
+		 * Whether someone can see the app now: "away" while the window is hidden or
+		 * minimized, the screen locked or the machine asleep; "idle" while it is
+		 * shown without input for 10 minutes; else "active".
+		 */
+		getPresence: () => ipcRenderer.invoke("attention:getPresence") as Promise<"active" | "idle" | "away">,
+		onPresenceChange: (listener: (presence: "active" | "idle" | "away") => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, presence: "active" | "idle" | "away") => listener(presence);
+			ipcRenderer.on("attention:presenceChanged", wrapped);
+			return () => {
+				ipcRenderer.off("attention:presenceChanged", wrapped);
+			};
+		},
 	},
 	notifications: {
 		show: (notification: { id: string; title: string; body?: string; type?: string; watched?: boolean; tag?: string; alertWhenFocused?: boolean }) =>
@@ -1382,8 +1397,10 @@ const api = {
 			binaryRequestsInFlight.delete(requestId);
 			ipcRenderer.send("cloudCp:cancelBinary", requestId);
 		},
-		openStream: (init: CloudCpProxyRequestInit) =>
-			ipcRenderer.invoke("cloudCp:openStream", init) as Promise<{ streamId: string }>,
+		openStream: (init: CloudCpProxyRequestInit) => {
+			cloudStreamsAsked = true;
+			return ipcRenderer.invoke("cloudCp:openStream", init) as Promise<{ streamId: string }>;
+		},
 		closeStream: (streamId: string) => {
 			ipcRenderer.send("cloudCp:closeStream", streamId);
 		},
@@ -1405,8 +1422,11 @@ const api = {
 };
 
 // A reload or navigation abandons the page that asked: its uploads and
-// downloads are cancelled rather than left running in main for no one.
+// downloads are cancelled and its event streams closed, rather than left
+// running in main for no one and counting against the window's stream limit.
 window.addEventListener("pagehide", () => {
+	if (cloudStreamsAsked) ipcRenderer.send("cloudCp:closeStreams");
+	cloudStreamsAsked = false;
 	for (const requestId of binaryRequestsInFlight) ipcRenderer.send("cloudCp:cancelBinary", requestId);
 	binaryRequestsInFlight.clear();
 	for (const requestId of artifactMovesInFlight) ipcRenderer.send("cloudMove:cancelArtifacts", requestId);
