@@ -1,0 +1,88 @@
+---
+name: mobile-dev
+description: Use when a task changes, fixes, tests, records or opens a pull request for anything the Expo iOS/Android app shows or does, including edits under packages/mobile, shared packages or daemon routes the phone uses, and before running the app on a simulator, emulator or connected phone.
+---
+
+# Mobile development
+
+Build it locally, prove it on iOS and Android with demo data, show the person, and open the pull request only after they say yes.
+
+Scripts are in this folder. Run them with `bash`, from anywhere in the checkout; each prints its usage with `help`. Set `S=.agents/skills/mobile-dev/scripts`.
+
+## The flow
+
+1. **Agree on the change.** For a bug, reproduce it and find the root cause first. For UI, read `DESIGN.md` and nearby screens; each platform should feel native.
+2. **Pick devices** (next section).
+3. **Start the demo lab:** `bash $S/lab.sh start`. Pair the app with **Connect manually**, using what it prints. Add chats with `lab.sh chat`.
+4. **Capture "before"** from the merge base, before or beside your edits.
+5. **Build the change and test it.** Go through the feature, then the cases that fit from [edge-cases.md](references/edge-cases.md). Run `npm run typecheck` and `npm test` in `packages/mobile`.
+6. **Capture "after"** with the same chat, screen and theme.
+7. **Stop and show it.** See "The stop" below.
+8. **Open the pull request** after the yes, then clean up: `lab.sh stop`, `ao device close --shutdown`, test apps off phones.
+
+## Pick devices
+
+Run `ao device status`. Test one iOS and one Android device, taking the first that exists in each column:
+
+| | iOS | Android |
+| --- | --- | --- |
+| 1 | Simulator: `ao device open --platform ios --own` | Emulator: `ao device open --platform android --own` |
+| 2 | A connected phone that `ao device status` lists: ask the person to pick it in the Device tab | Same |
+| 3 | A connected phone that isn't listed: the person tests by hand | Same |
+
+- Nothing installed for a platform: ask the person to connect their phone by cable, with the steps in [connected-phones.md](references/connected-phones.md). Offer installing a simulator or emulator as the other choice; it is many GB, so wait for their answer.
+- `ao` missing, or devices turned off: tell the person how to turn them on (`ao device setup`, or the Device tab). Without Orchestrator, use the same scripts with a simulator or emulator the person starts.
+- No device at all for a platform: carry on with the other one and write "Not tested on <platform>" in the pull request. iOS builds need a Mac.
+- A person's own phone is theirs: install, open or record on it only after they say so for this task.
+
+## Proof for each kind of change
+
+| Change | Before and after, on both platforms |
+| --- | --- |
+| Look or text | Screenshots |
+| Flow, gesture, animation, keyboard, timing | Video |
+| Nothing visible | No media. Test output, and `No user-visible change` in the pull request |
+
+```bash
+bash $S/swap-build.sh native ios                                # once per native version, about 10 min
+bash $S/swap-build.sh js ios "$(git merge-base HEAD <remote>/main)" /tmp/before.app
+bash $S/swap-build.sh js ios . /tmp/after.app
+ao device install /tmp/before.app --platform ios
+bash $S/record.sh start ios <device id> /tmp/before-ios.mp4     # tap through the flow, then stop
+bash $S/record.sh stop /tmp/before-ios.mp4
+bash $S/pr-media.sh pair /tmp/before-ios.mp4 /tmp/after-ios.mp4 /tmp/ios.mp4
+```
+
+Android is the same with `android` and `.apk`. Use a debug build with Metro while editing, and these release builds for recording: debug builds stutter. Installing "after" over "before" keeps the pairing. If the native code changed, build each side natively.
+
+Watch every recording yourself before showing it. Look at frames, not only the final screen.
+
+## The stop
+
+When the captures are ready, post them in the chat (`ao media <file>`, or the file paths) and end your turn with:
+
+- **What to look at:** one line for each video or screenshot.
+- **Tested:** the flows and edge cases, by platform.
+- **Not tested:** what you skipped, and why.
+- **Try it yourself:** the device is ready in the Device tab. Offer to put it on their phone, with a short checklist.
+- **The question:** "Does this look right, or should anything change?"
+
+Nothing is pushed, uploaded or opened, drafts included, until they answer about these captures. A request such as "take it all the way to a PR" sets the goal; it isn't an answer about a look they haven't seen yet. If they ask for a change, make it, capture it again and stop again.
+
+A change with nothing visible has no captures, so it doesn't need this stop.
+
+## The pull request
+
+Follow `.agents/skills/pr-description/SKILL.md`, and also include:
+
+- Before / After rows for iOS and Android. Upload with `pr-media.sh publish --approved <name> <files>`: images and GIFs go in the table, with a link to the full video below it.
+- The devices and OS versions used, and what wasn't tested.
+- Whether it can ship over the air. If `npx expo-updates runtimeversion:resolve --platform ios` (and `android`) differs from the merge base, it needs a store build.
+
+Merging, over-the-air updates and store releases are separate decisions for the person.
+
+## Demo data only
+
+This repository is public. Record only the lab: no real project names, chats, account names, faces or notifications. Never pair a test build with the Orchestrator you are running in, whatever the README's pairing steps say.
+
+When something behaves oddly, check [traps.md](references/traps.md) before debugging.

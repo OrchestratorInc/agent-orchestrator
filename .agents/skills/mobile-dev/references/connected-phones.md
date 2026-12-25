@@ -1,0 +1,50 @@
+# Testing on a connected phone
+
+For people without a simulator or emulator, and for gestures, haptics, camera or speed that need real hardware.
+
+Give the person only the steps for their phone, then wait for them to say it's connected.
+
+## Get the phone ready
+
+**Android**
+1. Settings > About phone: tap Build number seven times.
+2. Settings > System > Developer options: turn on USB debugging.
+3. Connect the cable and accept the prompt on the phone.
+
+`adb devices` must list it as `device`. `unauthorized` means the prompt is still waiting.
+
+**iPhone** (needs a Mac with Xcode)
+1. Connect the cable and tap Trust This Computer.
+2. Settings > Privacy & Security > Developer Mode: turn it on. The phone restarts.
+3. Unlock it and confirm Developer Mode.
+
+`xcrun devicectl list devices` must list it as `connected` or `available`.
+
+## Who drives it
+
+Run `ao device status` again.
+
+- **The phone is listed:** ask the person to pick it in this session's Device tab. After that, `ao device open` returns its agent-device command and you test it like an emulator. `PHONE_NOT_PICKED` means they haven't picked it yet. This applies to iPhones as soon as Orchestrator lists them.
+- **It isn't listed:** you build and install, they test. Give a numbered checklist of five to ten steps, each with what they should see.
+
+## Install a separate test app
+
+The person may already have Orchestrator installed. A test build under the same id replaces it or fails to install, so change the id and name in the generated `ios/` or `android/` folder (both are gitignored):
+
+- **iPhone:** set the bundle id to `<their id>.mobile.test` and the display name to `AO Test`, pick their team under Signing, and remove the push and app group entitlements a free team can't sign. Then `npx expo run:ios --device "<phone name>" --configuration Release`.
+- **Android:** set `applicationId` to `aoagents.dev.test` and the app name to `AO Test`, then build a release APK and install it with `ao device install`, or `adb -s <serial> install`.
+
+Pair it with the lab using the "Phone, same Wi-Fi" address from `lab.sh pair`. On iPhone, allow Local Network when asked. If the app is already signed in to Orchestrator Cloud, their real machines appear: sign out in the test app before recording.
+
+## Record it
+
+Ask the person to turn on Do Not Disturb first: calls and messages end up in recordings.
+
+- **Android:** `record.sh start android <serial> <file>` works on phones.
+- **iPhone:** the person records with Screen Recording in Control Center and sends the video, for example with AirDrop.
+
+Watch the whole recording for names, notifications and other apps before anyone else sees it. Delete it if something private is in it, tell the person, and record again.
+
+## Afterwards
+
+Ask before uninstalling the test app: they may want to keep trying it.
