@@ -142,7 +142,7 @@ import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } fr
 import { ResizeHandle } from "./ResizeHandle";
 import { SidebarSectionsSplit } from "./SidebarSectionsSplit";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
-import { SessionActivityGlyph } from "./SessionMarkerGlyph";
+import { observeWorkingRow, SessionActivityGlyph } from "./SessionMarkerGlyph";
 import { SessionMessageAge, SessionStatusDot } from "./SessionRowStatus";
 import { BotMascot } from "./bots/BotMascot";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
@@ -2983,9 +2983,11 @@ const SessionRow = memo(function SessionRow({
 	const naming = isSessionTitleNaming(session);
 	const wasNamingRef = useRef(naming);
 	const [titleRevealed, setTitleRevealed] = useState(false);
-	useEffect(() => {
-		if (wasNamingRef.current && !naming) setTitleRevealed(true);
-		else if (naming) setTitleRevealed(false);
+	useLayoutEffect(() => {
+		const reducedMotion = typeof window !== "undefined" && typeof window.matchMedia === "function"
+			&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+		if (wasNamingRef.current && !naming && !reducedMotion) setTitleRevealed(true);
+		else if (naming || reducedMotion) setTitleRevealed(false);
 		wasNamingRef.current = naming;
 	}, [naming]);
 	// Having the session open reads it, including anything that lands while it is open.
@@ -3115,16 +3117,19 @@ const SessionRow = memo(function SessionRow({
 					lastTouchAtRef.current = now;
 				}}
 			>
-				<span
-					className={cn("session-title-track", titleRevealed && "sidebar-title-reveal")}
-					onAnimationEnd={titleRevealed ? (event) => {
-						if (event.animationName === "sidebar-title-reveal") setTitleRevealed(false);
-					} : undefined}
-					ref={titleTrackRef}
-				>
-					{session.title}
+				<span className="session-title-track" ref={titleTrackRef}>
+					{titleRevealed ? (
+						<span
+							className="sidebar-title-reveal"
+							onAnimationEnd={(event) => {
+								if (event.animationName === "sidebar-title-reveal") setTitleRevealed(false);
+							}}
+						>
+							{session.title}
+						</span>
+					) : session.title}
 				</span>
-				{naming ? <span aria-hidden="true" className="sidebar-title-shimmer"><span><span><span className="session-title-track">{session.title}</span></span></span></span> : null}
+				{naming ? <span aria-hidden="true" className="sidebar-title-shimmer" ref={observeWorkingRow}><span><span><span className="session-title-track">{session.title}</span></span></span></span> : null}
 			</span>
 			{hostLabel && !detailed ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 			{session.cloudOrigin ? <Badge variant="outline" className="h-4 shrink-0 px-1.5 text-caption">{t("session.cloudOrigin.badge")}</Badge> : null}

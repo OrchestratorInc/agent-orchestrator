@@ -185,7 +185,7 @@ import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiv
 import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } from "./CreateProjectFlow";
 import { ResizeHandle } from "./ResizeHandle";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
-import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
+import { observeWorkingRow, SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
 import { BotMascot } from "./bots/BotMascot";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
 import { ProjectOrchestratorsRail, useOpenProjectBotView, useProjectBotViewActive, useProjectOrchestratorBot } from "./projectbots/ProjectBotsSidebar";
@@ -2760,7 +2760,7 @@ const RemoteProjectItem = memo(function RemoteProjectItem({
 /** Masked title shimmer while a sidebar row's title is being generated, animated on the compositor. */
 const SidebarTitleShimmer = memo(function SidebarTitleShimmer({ title }: { title: string }) {
 	return (
-		<span aria-hidden="true" className="sidebar-title-shimmer">
+		<span aria-hidden="true" className="sidebar-title-shimmer" ref={observeWorkingRow}>
 			<span>
 				<span>
 					<span className="session-title-track">{title}</span>
@@ -3277,9 +3277,11 @@ const SessionRow = memo(function SessionRow({
 	const naming = isSessionTitleNaming(session);
 	const wasNamingRef = useRef(naming);
 	const [titleRevealed, setTitleRevealed] = useState(false);
-	useEffect(() => {
-		if (wasNamingRef.current && !naming) setTitleRevealed(true);
-		else if (naming) setTitleRevealed(false);
+	useLayoutEffect(() => {
+		const reducedMotion = typeof window !== "undefined" && typeof window.matchMedia === "function"
+			&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+		if (wasNamingRef.current && !naming && !reducedMotion) setTitleRevealed(true);
+		else if (naming || reducedMotion) setTitleRevealed(false);
 		wasNamingRef.current = naming;
 	}, [naming]);
 	// Having the session open reads it, including anything that lands while it is open.
@@ -3547,14 +3549,17 @@ const SessionRow = memo(function SessionRow({
 								lastTouchAtRef.current = now;
 							}}
 						>
-							<span
-								className={cn("session-title-track", titleRevealed && "sidebar-title-reveal")}
-								onAnimationEnd={titleRevealed ? (event) => {
-									if (event.animationName === "sidebar-title-reveal") setTitleRevealed(false);
-								} : undefined}
-								ref={titleTrackRef}
-							>
-								{session.title}
+							<span className="session-title-track" ref={titleTrackRef}>
+								{titleRevealed ? (
+									<span
+										className="sidebar-title-reveal"
+										onAnimationEnd={(event) => {
+											if (event.animationName === "sidebar-title-reveal") setTitleRevealed(false);
+										}}
+									>
+										{session.title}
+									</span>
+								) : session.title}
 							</span>
 							{naming ? <SidebarTitleShimmer title={session.title} /> : null}
 						</span>
