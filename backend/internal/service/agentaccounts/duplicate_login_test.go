@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -577,5 +578,83 @@ func TestCancelWhileCheckingReLoginMismatchKeepsSavedFolder(t *testing.T) {
 	_, _, err = svc.VerifyLogin(t.Context(), start.OperationID)
 	if !errors.Is(err, ports.ErrAgentAccountLoginUnknown) || claude.signedInAs[home] == "" {
 		t.Fatalf("cancelled re-login signed in as %q, verify error %v", claude.signedInAs[home], err)
+	}
+}
+
+func TestListUnlistsOnlyASpareSignedOutComputerLogin(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name  string
+		noAdd bool
+		setup func(svc *Service, claude *fakeClaude, store *memStore, saved, home string)
+		want  bool
+	}{
+		{name: "a saved account is signed in and the default", want: true},
+		{name: "it is the only account", noAdd: true},
+		{name: "it is the default", setup: func(_ *Service, _ *fakeClaude, store *memStore, _, _ string) {
+			delete(store.defaults, domain.AgentAccountProviderClaude)
+		}},
+		{name: "a session is bound to it", setup: func(_ *Service, _ *fakeClaude, store *memStore, _, _ string) {
+			store.bindings["s1"] = "device-claude"
+		}},
+		{name: "a session is bound to the saved account", want: true, setup: func(_ *Service, _ *fakeClaude, store *memStore, saved, _ string) {
+			store.bindings["s1"] = saved
+		}},
+		{name: "session use is unknown", setup: func(_ *Service, _ *fakeClaude, store *memStore, _, _ string) {
+			store.openErr = errors.New("database is locked")
+		}},
+		{name: "its check failed", setup: func(_ *Service, claude *fakeClaude, _ *memStore, _, _ string) {
+			claude.failing = map[string]bool{"": true}
+		}},
+		{name: "it runs on an API key", setup: func(_ *Service, claude *fakeClaude, _ *memStore, _, _ string) {
+			claude.apiKey = map[string]bool{"": true}
+		}},
+		{name: "it is signed in", setup: func(_ *Service, claude *fakeClaude, _ *memStore, _, _ string) {
+			claude.signedInAs[""] = "c@example.com"
+		}},
+		{name: "the saved account is signed out too", setup: func(_ *Service, claude *fakeClaude, _ *memStore, _, home string) {
+			delete(claude.signedInAs, home)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, claude, store, root := newDuplicateFixture(t, "")
+			if !tc.noAdd {
+				saved := addSaved(t, svc, claude, root, "b@example.com")
+				store.defaults[domain.AgentAccountProviderClaude] = saved
+				if tc.setup != nil {
+					tc.setup(svc, claude, store, saved, filepath.Join(root, "claude", saved))
+				}
+			}
+			views, err := svc.List(ctx, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, view := range views {
+				if want := tc.want && view.Account.Device(); view.Unlisted != want {
+					t.Errorf("%s unlisted = %v, want %v", view.Account.ID, view.Unlisted, want)
+				}
+			}
+		})
+	}
+}
+
+func TestListDisplayKeepsASpareLoginUnlistedWhileItRefreshes(t *testing.T) {
+	ctx := context.Background()
+	svc, claude, store, root := newDuplicateFixture(t, "")
+	store.defaults[domain.AgentAccountProviderClaude] = addSaved(t, svc, claude, root, "b@example.com")
+	if _, err := svc.List(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Add(time.Hour)
+	svc.now = func() time.Time { return now }
+	svc.mu.Lock()
+	svc.backgroundWaiters["device-claude"] = true
+	svc.mu.Unlock()
+	views, err := svc.ListDisplay(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view := viewByID(t, views, "device-claude"); !view.Refreshing || !view.Unlisted {
+		t.Fatalf("refreshing device login = %+v, want it still unlisted", view)
 	}
 }
