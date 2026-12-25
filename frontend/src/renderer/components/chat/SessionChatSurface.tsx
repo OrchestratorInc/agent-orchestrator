@@ -1025,13 +1025,13 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			setRunningBaseline(undefined);
 			return;
 		}
-		const fallbackModelId = runningTurn.model || liveModel || snapshot?.settings?.model;
+		const fallbackModelId = runningTurn.model || liveModel || (!settingsLoading ? snapshot?.settings?.model : undefined);
 		const fallbackEffort = runningTurn.reasoningEffort !== undefined
 			? runningTurn.reasoningEffort
 			: !settingsLoading ? (currentEffortOption?.currentValue ?? snapshot?.settings?.reasoningEffort) : undefined;
 		setRunningBaseline((current) => {
 			if (current?.turnId === runningTurn.id) {
-				const nextModel = runningTurn.model || current.modelId;
+				const nextModel = runningTurn.model || current.modelId || fallbackModelId;
 				const nextEffort = runningTurn.reasoningEffort !== undefined
 					? runningTurn.reasoningEffort
 					: (current.effort !== undefined ? current.effort : fallbackEffort);
@@ -1069,16 +1069,17 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		runningTurn &&
 		!pendingSwitch &&
 		currentHarness &&
+		!settingsLoading &&
 		(
 			(activeModelId && pendingCurrentModelId && activeModelId !== pendingCurrentModelId) ||
-			(!settingsLoading && hasPendingEffortDiff(activeEffort, pendingCurrentEffort))
+			hasPendingEffortDiff(activeEffort, pendingCurrentEffort)
 		),
 	);
 	const activeTurnInfo = useMemo(
-		() => runningTurn && currentHarness
+		() => runningTurn && currentHarness && !settingsLoading
 			? { harness: currentHarness, modelId: activeModelId, modelLabel: activeModelLabel, effort: activeEffort }
 			: undefined,
-		[activeEffort, activeModelId, activeModelLabel, currentHarness, runningTurn],
+		[activeEffort, activeModelId, activeModelLabel, currentHarness, runningTurn, settingsLoading],
 	);
 	const agentSwitchWithActive = useMemo(
 		() => agentSwitch ? { ...agentSwitch, activeTurn: activeTurnInfo } : undefined,

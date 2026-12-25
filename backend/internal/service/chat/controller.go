@@ -2466,6 +2466,11 @@ func (c *Controller) endSwitchContinuePause() bool {
 
 func (c *Controller) resolveDispatchedSettings(ctx context.Context, settings ports.ChatTurnSettings) (string, string) {
 	model, effort := settings.Model, settings.Effort
+	if resolver, ok := c.conv.(ports.ChatModelVariantResolver); ok && model != "" {
+		if base, split := resolver.ModelVariantBase(model); split {
+			model = base
+		}
+	}
 	if lister, ok := c.conv.(ports.ChatConfigOptionController); ok && (model == "" || effort == "") {
 		if options, err := lister.ListConfigOptions(ctx); err == nil {
 			for _, option := range options {
