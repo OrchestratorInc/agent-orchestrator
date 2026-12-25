@@ -40,6 +40,72 @@ func TestResolveCursorBinaryFindsWinGetLinkOnWindows(t *testing.T) {
 	}
 }
 
+func TestSwitchedCursorCommandNeverRunsGrok(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink layout of the macOS and Linux installs")
+	}
+	home := t.TempDir()
+	bin := filepath.Join(home, ".local", "bin")
+	launcher := filepath.Join(bin, "cursor-agent")
+	versions := filepath.Join(home, ".local", "share", "cursor-agent", "versions")
+	release := func(name string) string { return filepath.Join(versions, name, "cursor-agent") }
+	grok := filepath.Join(home, ".grok", "bin", "agent-host")
+	for _, path := range []string{release("2026.12.15-99da7c2"), release("2026.11.30-fffffff"), grok} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	point := func(target string) {
+		t.Helper()
+		_ = os.Remove(launcher)
+		if err := os.Symlink(target, launcher); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", bin)
+	plugin := New()
+	expect := func(step, want string) {
+		t.Helper()
+		if got, err := plugin.ResolveBinary(t.Context()); err != nil || got != want {
+			t.Fatalf("%s: ResolveBinary() = %q, %v; want %q", step, got, err, want)
+		}
+	}
+
+	point(release("2026.12.15-99da7c2"))
+	expect("not switched", launcher)
+	point(grok)
+	expect("switched while the daemon runs", release("2026.12.15-99da7c2"))
+	if err := os.MkdirAll(filepath.Dir(release("2026.12.23-045d656")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(release("2026.12.23-045d656"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	expect("updated while switched", release("2026.12.23-045d656"))
+	point(release("2026.12.23-045d656"))
+	expect("switched back", launcher)
+
+	point(grok)
+	if err := os.RemoveAll(versions); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/usr/local/bin/cursor-agent", "/opt/homebrew/bin/cursor-agent"} {
+		if _, err := os.Stat(path); err == nil {
+			t.Skip("a Cursor CLI outside the test home is installed")
+		}
+	}
+	if got, err := plugin.ResolveBinary(t.Context()); !errors.Is(err, ports.ErrAgentBinaryNotFound) {
+		t.Fatalf("only Grok installed: ResolveBinary() = %q, %v; want ErrAgentBinaryNotFound", got, err)
+	}
+}
+
 func TestGetLaunchCommandBuildsArgv(t *testing.T) {
 	plugin := &Plugin{resolvedBinary: "cursor-agent"}
 
