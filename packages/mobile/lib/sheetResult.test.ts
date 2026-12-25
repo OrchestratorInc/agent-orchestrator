@@ -51,6 +51,11 @@ describe("route builders", () => {
 		expect(fn).toHaveBeenCalledWith("codex");
 	});
 
+	it("keeps an empty agent restriction so the sheet lists none", () => {
+		expect(agentSheetRoute({ selected: "", allowed: [], onSelect: vi.fn() }).params).toMatchObject({ allowed: "" });
+		expect(agentSheetRoute({ selected: "", onSelect: vi.fn() }).params).not.toHaveProperty("allowed");
+	});
+
 	it("builds a project-scoped model route and reports the selection", () => {
 		const fn = vi.fn();
 		const route = modelSheetRoute({ agentId: "codex", projectId: "p1", selected: "gpt-5", onSelect: fn });

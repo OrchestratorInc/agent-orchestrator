@@ -13,7 +13,7 @@ import (
 func TestVersionMoveRecoversAcrossManagerRecreation(t *testing.T) {
 	ctx := context.Background()
 	rt := &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{
-		aliveByHandle: map[string]bool{"tmux-mer-1": true},
+		aliveByHandle: map[string]bool{"pane-mer-1": true},
 		fencedResult:  ports.FencedProbeResult{Liveness: ports.FencedDead},
 	}}}
 	agent := refreshTestAgent{supervisedLaunchAgent{launchArgvAgent{argv: []string{"pi", "--session", "agent-x"}}}}
@@ -36,7 +36,7 @@ func TestVersionMoveRecoversAcrossManagerRecreation(t *testing.T) {
 		t.Fatalf("failure not established: restarts=%d record=%+v", rt.restarted, failed)
 	}
 	newRT := &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{
-		aliveByHandle: map[string]bool{"tmux-mer-1": true},
+		aliveByHandle: map[string]bool{"pane-mer-1": true},
 	}}}
 	after, _, _ := newExitedResumeManager(t, newRT, agent)
 	after.store = store
@@ -45,8 +45,8 @@ func TestVersionMoveRecoversAcrossManagerRecreation(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := base.sessions[rec.ID]
-	if newRT.restarted != 1 || newRT.created != 0 || got.Metadata.RuntimeLaunchID == rec.Metadata.RuntimeLaunchID || len(store.moves) != 0 {
-		t.Fatalf("retry lost on recreation: restarts=%d launch=%s stale=%+v", newRT.restarted, got.Metadata.RuntimeLaunchID, got.StaleBinary)
+	if newRT.created != 1 || got.Metadata.RuntimeLaunchID == rec.Metadata.RuntimeLaunchID || len(store.moves) != 0 {
+		t.Fatalf("retry lost on recreation: creates=%d launch=%s stale=%+v", newRT.created, got.Metadata.RuntimeLaunchID, got.StaleBinary)
 	}
 	if got.Metadata.AgentSessionID != rec.Metadata.AgentSessionID || got.ID != rec.ID || got.IsTerminated {
 		t.Fatalf("native session changed: %+v", got)
@@ -54,7 +54,7 @@ func TestVersionMoveRecoversAcrossManagerRecreation(t *testing.T) {
 }
 
 func TestVersionMoveRecoveryRequiresDurableIntent(t *testing.T) {
-	rt := &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}}
+	rt := &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"pi", "--session", "agent-x"}}}
 	mgr, base, _ := newExitedResumeManager(t, rt, agent)
 	mgr.store = &versionRecoveryStore{refreshTestStore: &refreshTestStore{fakeStore: base}}
@@ -70,7 +70,7 @@ func TestVersionMoveRecoveryRequiresDurableIntent(t *testing.T) {
 }
 
 func TestVersionMoveJournalFailureLeavesSourceRunning(t *testing.T) {
-	rt := &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}}}
+	rt := &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}}}
 	agent := refreshTestAgent{supervisedLaunchAgent{launchArgvAgent{argv: []string{"pi", "--session", "agent-x"}}}}
 	mgr, base, _ := newExitedResumeManager(t, rt, agent)
 	journalErr := errors.New("journal unavailable")
@@ -95,7 +95,7 @@ func TestVersionMoveRecoversStopBeforeReplacement(t *testing.T) {
 	for _, stage := range []string{domain.VersionMoveStopping, domain.VersionMoveStarting, "stale stopping snapshot"} {
 		t.Run(stage, func(t *testing.T) {
 			ctx := context.Background()
-			rt := &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}}
+			rt := &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}}
 			agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"pi", "--session", "agent-x"}}}
 			before, base, _ := newExitedResumeManager(t, rt, agent)
 			rec := base.sessions["mer-1"]
@@ -244,7 +244,7 @@ func TestVersionMoveRetryBudgetSurvivesRecreation(t *testing.T) {
 
 func TestUpdateStopRecoversChatAcrossManagerRecreation(t *testing.T) {
 	ctx := context.Background()
-	before, base, _ := newChatManager(&recordingLauncher{})
+	before, base, _ := newChatManager(t, &recordingLauncher{})
 	seedChatResumeSession(base, domain.ActivityIdle)
 	rec := base.sessions["mer-1"]
 	store := &versionRecoveryStore{refreshTestStore: &refreshTestStore{fakeStore: base}}
@@ -263,7 +263,7 @@ func TestUpdateStopRecoversChatAcrossManagerRecreation(t *testing.T) {
 	launcher := &recordingLauncher{}
 	launcher.providerConversationID = rec.Metadata.ProviderConversationID
 	launcher.afterReady = func() { launcher.live = true }
-	after, _, _ := newChatManager(launcher)
+	after, _, _ := newChatManager(t, launcher)
 	after.store, after.lcm = store, &fakeLCM{store: base}
 	if err := after.RetryVersionMoves(ctx); err != nil {
 		t.Fatal(err)

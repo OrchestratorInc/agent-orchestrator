@@ -5,8 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -16,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -112,7 +111,7 @@ func resolveJITCapableNode(ctx context.Context, node string) (string, bool, erro
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return "", false, ctxErr
 		}
-		return "", false, fmt.Errorf("packaged Node at %s crashes when V8 compiles JavaScript on this Intel Mac "+
+		return "", false, errors.Errorf("packaged Node at %s crashes when V8 compiles JavaScript on this Intel Mac "+
 			"(its signature lacks com.apple.security.cs.allow-unsigned-executable-memory), and Orchestrator could not "+
 			"re-sign a copy: %w. Switch the session to Terminal mode until an updated Orchestrator build is installed", node, err)
 	}
@@ -146,7 +145,7 @@ func nodeRunsJIT(ctx context.Context, node string) error {
 		if lines := strings.Split(detail, "\n"); len(lines) > 3 {
 			detail = strings.Join(lines[len(lines)-3:], "\n")
 		}
-		return fmt.Errorf("exit %d: %s", exitCode, detail)
+		return errors.Errorf("exit %d: %s", exitCode, detail)
 	}
 	return nil
 }
@@ -172,15 +171,15 @@ func repairNodeJIT(ctx context.Context, node string) (string, error) {
 			return "", err
 		}
 		if err := os.RemoveAll(finalDir); err != nil {
-			return "", fmt.Errorf("remove stale re-signed Node: %w", err)
+			return "", errors.Errorf("remove stale re-signed Node: %w", err)
 		}
 	}
 	if err := os.MkdirAll(root, 0o700); err != nil {
-		return "", fmt.Errorf("create %s: %w", root, err)
+		return "", errors.Errorf("create %s: %w", root, err)
 	}
 	stage, err := os.MkdirTemp(root, sum[:16]+".tmp-")
 	if err != nil {
-		return "", fmt.Errorf("stage re-signed Node: %w", err)
+		return "", errors.Errorf("stage re-signed Node: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
 
@@ -192,16 +191,16 @@ func repairNodeJIT(ctx context.Context, node string) (string, error) {
 	}
 	entitlements := filepath.Join(stage, "node.entitlements")
 	if err := os.WriteFile(entitlements, []byte(nodeJITEntitlements), 0o600); err != nil {
-		return "", fmt.Errorf("write Node entitlements: %w", err)
+		return "", errors.Errorf("write Node entitlements: %w", err)
 	}
 	if err := codesignNode(ctx, stagedNode, entitlements); err != nil {
 		return "", err
 	}
 	if err := nodeRunsJIT(ctx, stagedNode); err != nil {
-		return "", fmt.Errorf("re-signed Node does not run JavaScript: %w", err)
+		return "", errors.Errorf("re-signed Node does not run JavaScript: %w", err)
 	}
 	if err := os.Rename(stage, finalDir); err != nil {
-		return "", fmt.Errorf("install re-signed Node: %w", err)
+		return "", errors.Errorf("install re-signed Node: %w", err)
 	}
 	return finalNode, nil
 }
@@ -209,12 +208,12 @@ func repairNodeJIT(ctx context.Context, node string) (string, error) {
 func fileSHA256(path string) (string, error) {
 	f, err := os.Open(path) //nolint:gosec // AO's own packaged Node runtime.
 	if err != nil {
-		return "", fmt.Errorf("read packaged Node: %w", err)
+		return "", errors.Errorf("read packaged Node: %w", err)
 	}
 	defer func() { _ = f.Close() }()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
-		return "", fmt.Errorf("read packaged Node: %w", err)
+		return "", errors.Errorf("read packaged Node: %w", err)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
@@ -222,19 +221,19 @@ func fileSHA256(path string) (string, error) {
 func copyExecutable(src, dst string) error {
 	in, err := os.Open(src) //nolint:gosec // AO's own packaged Node runtime.
 	if err != nil {
-		return fmt.Errorf("copy packaged Node: %w", err)
+		return errors.Errorf("copy packaged Node: %w", err)
 	}
 	defer func() { _ = in.Close() }()
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o755) //nolint:gosec // Executable copy under AO's data dir.
 	if err != nil {
-		return fmt.Errorf("copy packaged Node: %w", err)
+		return errors.Errorf("copy packaged Node: %w", err)
 	}
 	if _, err := io.Copy(out, in); err != nil {
 		_ = out.Close()
-		return fmt.Errorf("copy packaged Node: %w", err)
+		return errors.Errorf("copy packaged Node: %w", err)
 	}
 	if err := out.Close(); err != nil {
-		return fmt.Errorf("copy packaged Node: %w", err)
+		return errors.Errorf("copy packaged Node: %w", err)
 	}
 	return nil
 }
@@ -250,7 +249,7 @@ func defaultRunNodeSmoke(ctx context.Context, node string) (int, string, error) 
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return 0, "", fmt.Errorf("run Node JIT smoke test: %w", ctxErr)
+		return 0, "", errors.Errorf("run Node JIT smoke test: %w", ctxErr)
 	}
 	if err == nil {
 		return 0, stderr.String(), nil
@@ -264,14 +263,14 @@ func defaultRunNodeSmoke(ctx context.Context, node string) (int, string, error) 
 		}
 		return code, stderr.String(), nil
 	}
-	return 0, "", fmt.Errorf("run Node JIT smoke test: %w", err)
+	return 0, "", errors.Errorf("run Node JIT smoke test: %w", err)
 }
 
 func defaultCodesignNode(ctx context.Context, node, entitlements string) error {
 	cmd := aoprocess.CommandContext(ctx, "/usr/bin/codesign", "--force", "--sign", "-", "--options", "runtime",
 		"--entitlements", entitlements, node)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("codesign: %w: %s", err, strings.TrimSpace(string(out)))
+		return errors.Errorf("codesign: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
@@ -282,13 +281,13 @@ func defaultJITRepairRoot() (string, error) {
 	if dir := strings.TrimSpace(os.Getenv("AO_DATA_DIR")); dir != "" {
 		abs, err := filepath.Abs(dir)
 		if err != nil {
-			return "", fmt.Errorf("resolve AO_DATA_DIR: %w", err)
+			return "", errors.Errorf("resolve AO_DATA_DIR: %w", err)
 		}
 		return filepath.Join(abs, "acp-runtime", "node-jit"), nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("resolve Orchestrator data dir: %w", err)
+		return "", errors.Errorf("resolve Orchestrator data dir: %w", err)
 	}
 	return filepath.Join(home, ".ao", "data", "acp-runtime", "node-jit"), nil
 }

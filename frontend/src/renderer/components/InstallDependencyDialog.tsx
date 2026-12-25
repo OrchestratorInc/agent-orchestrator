@@ -6,13 +6,14 @@ import type { components } from "../../api/schema";
 import type { MessageKey } from "../i18n";
 import { apiClient } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
+import { stripAnsi } from "../lib/ansi";
 import { aoBridge } from "../lib/bridge";
 import { installerProgress } from "../lib/installer-progress";
 import type { OnboardingStep } from "../lib/onboarding-steps";
 import type { OnboardingAction } from "../lib/onboarding-telemetry-schema";
 import { apiErrorCode, finishOnboardingAction, installJobOutcome, startOnboardingAction } from "../lib/onboarding-telemetry";
 import { cn } from "../lib/utils";
-import type { SystemRequirement } from "./SystemRequirementsChecklist";
+import type { SystemRequirement } from "../hooks/useSystemRequirementsGate";
 import { Button } from "./ui/button";
 import {
 	Dialog,
@@ -30,8 +31,8 @@ type InstallJob = components["schemas"]["InstallJob"];
 // narrow compatibility extension while older generated clients are in use;
 // it becomes part of InstallJob when the accompanying API schema regenerates.
 type InstallJobWithNotice = InstallJob & { notice?: string };
-type InstallTarget = "tmux" | "gh" | "claude" | "codex" | "opencode" | "opencode-v2" | "copilot";
-type AgentInstallTarget = Exclude<InstallTarget, "tmux" | "gh">;
+type InstallTarget = "gh" | "claude" | "codex" | "opencode" | "opencode-v2" | "copilot";
+type AgentInstallTarget = Exclude<InstallTarget, "gh">;
 
 // Labels are the CLIs' own product names — not translated, same treatment as
 // "Agent Orchestrator" itself. Descriptions are ordinary UI copy and go
@@ -39,8 +40,7 @@ type AgentInstallTarget = Exclude<InstallTarget, "tmux" | "gh">;
 const AGENT_INSTALL_OPTIONS: Array<{ target: AgentInstallTarget; label: string }> = [
 	{ target: "claude", label: "Claude Code" },
 	{ target: "codex", label: "Codex" },
-	{ target: "opencode", label: "opencode" },
-	{ target: "opencode-v2", label: "OpenCode 2" },
+	{ target: "opencode-v2", label: "OpenCode" },
 	{ target: "copilot", label: "Copilot CLI" },
 ];
 
@@ -94,15 +94,15 @@ export function useInstallRunner(onSucceeded: () => void, telemetry?: () => Inst
 	telemetryRef.current = telemetry;
 	// The action the install in flight reports as; undefined when it reports nothing.
 	const reportingRef = useRef<InstallTelemetry | undefined>(undefined);
-	const settleTelemetry = (doneTarget: InstallTarget, job: Pick<InstallJob, "status" | "failureCause"> | undefined, startFailed?: { errorCode?: string }) => {
+	const settleTelemetry = (doneTarget: InstallTarget, job: Pick<InstallJob, "status" | "failureCause" | "method"> | undefined, startFailed?: { errorCode?: string }) => {
 		const reporting = reportingRef.current;
 		if (!reporting) return;
 		if (startFailed) {
 			finishOnboardingAction(reporting.action, "failed", { target: doneTarget, reason: "start_failed", errorCode: startFailed.errorCode });
 			return;
 		}
-		const end = installJobOutcome(job?.status, job?.failureCause);
-		if (end) finishOnboardingAction(reporting.action, end.outcome, { target: doneTarget, reason: end.reason, failureCause: end.failureCause });
+		const end = installJobOutcome(job?.status, job?.failureCause, job?.method);
+		if (end) finishOnboardingAction(reporting.action, end.outcome, { target: doneTarget, reason: end.reason, failureCause: end.failureCause, installMethod: end.installMethod });
 	};
 	const markSucceeded = (doneTarget: InstallTarget) => {
 		setSucceededTargets((current) => new Set(current).add(doneTarget));
@@ -223,16 +223,10 @@ export function InstallDependencyDialog({
 
 	const byId = new Map(requirements.map((requirement) => [requirement.id, requirement]));
 	const git = byId.get("git");
-	const tmux = byId.get("tmux");
 	const harness = byId.get("harness");
 	const gitBlocking = Boolean(git && git.required && !git.satisfied);
-	const tmuxBlocking = Boolean(tmux && tmux.required && !tmux.satisfied);
 	const harnessBlocking = Boolean(harness && harness.required && !harness.satisfied);
 	const { inspect } = install;
-
-	useEffect(() => {
-		if (tmuxBlocking) void inspect("tmux");
-	}, [inspect, tmuxBlocking]);
 
 	useEffect(() => {
 		if (!harnessBlocking) return;
@@ -253,7 +247,7 @@ export function InstallDependencyDialog({
 		}
 	};
 
-	const title = harnessBlocking && !gitBlocking && !tmuxBlocking ? t("startup.blockedTitleAgent") : t("startup.blockedTitleDependency");
+	const title = harnessBlocking && !gitBlocking ? t("startup.blockedTitleAgent") : t("startup.blockedTitleDependency");
 	const installRow = (target: InstallTarget, label: string, purpose: string, notice?: string) => (
 		<InstallRow
 			key={target}
@@ -287,22 +281,19 @@ export function InstallDependencyDialog({
 				</div>
 
 				<div className={cn(settingsDialogBodyClass, "gap-4")}>
-					{gitBlocking || tmuxBlocking ? (
+					{gitBlocking ? (
 						<div className="settings-grouped-rows">
-							{gitBlocking ? (
-								<RequirementRow label="git" purpose={t("startup.gitPurpose")}>
-									<Button
-										type="button"
-										size="sm"
-										variant="ghost"
-										onClick={() => void aoBridge.app.openExternal(GIT_DOWNLOAD_URL)}
-									>
-										{t("startup.getGit")}
-										<ArrowUpRight className="size-icon-sm text-settings-muted" aria-hidden="true" />
-									</Button>
-								</RequirementRow>
-							) : null}
-							{tmuxBlocking ? installRow("tmux", "tmux", t("startup.tmuxPurpose")) : null}
+							<RequirementRow label="git" purpose={t("startup.gitPurpose")}>
+								<Button
+									type="button"
+									size="sm"
+									variant="ghost"
+									onClick={() => void aoBridge.app.openExternal(GIT_DOWNLOAD_URL)}
+								>
+									{t("startup.getGit")}
+									<ArrowUpRight className="size-icon-sm text-settings-muted" aria-hidden="true" />
+								</Button>
+							</RequirementRow>
 						</div>
 					) : null}
 
@@ -340,12 +331,13 @@ export function InstallDependencyDialog({
 						{t("startup.quit")}
 					</Button>
 					<Button
+						loading={isCheckingAgain} loadingLabel={t("startup.checkingAgain")}
 						type="button"
 						variant="primary"
-						disabled={isCheckingAgain || install.running}
+						disabled={install.running}
 						onClick={() => void checkAgain()}
 					>
-						{isCheckingAgain ? t("startup.checkingAgain") : t("startup.checkAgain")}
+						{t("startup.checkAgain")}
 					</Button>
 				</div>
 			</DialogContent>
@@ -409,6 +401,7 @@ function InstallRow({
 	const running = starting || isActiveInstallJob(job);
 	const failed = job?.status === "failed";
 	const unsupported = job?.status === "unsupported";
+	const output = job?.output ? stripAnsi(job.output).trim() : "";
 	// Download attempts and retry backoff first; otherwise what is running on this machine (brew, sudo, npm…), in full.
 	const runningDetail =
 		installerProgress(job?.progress, t) ??
@@ -450,9 +443,9 @@ function InstallRow({
 			) : null}
 			{error ? <p className="text-caption text-error">{error}</p> : null}
 			{failed && job?.error ? <p className="text-caption text-error">{job.error}</p> : null}
-			{failed && job?.output ? (
+			{failed && output ? (
 				<pre className="max-h-daemon-failure-details-max overflow-auto rounded-md bg-[var(--color-bg-settings-input)] px-2 py-1.5 font-mono text-caption leading-relaxed text-settings-muted">
-					{job.output}
+					{output}
 				</pre>
 			) : null}
 		</>
@@ -487,6 +480,7 @@ export function InstallAction({
 	const running = isActiveInstallJob(job);
 	const failed = job?.status === "failed";
 	const unsupported = job?.status === "unsupported";
+	const output = job?.output ? stripAnsi(job.output).trim() : "";
 
 	if (!planChecked) {
 		return <p className="text-caption text-settings-muted">{t("startup.checkingInstallOptions")}</p>;
@@ -529,9 +523,9 @@ export function InstallAction({
 			{failed ? (
 				<>
 					{job?.error ? <p className="text-caption text-error">{job.error}</p> : null}
-					{job?.output ? (
+					{output ? (
 						<pre className="max-h-daemon-failure-details-max overflow-auto rounded-md border border-(--color-border-settings-input) bg-[var(--color-bg-settings-input)] px-2 py-1.5 font-mono text-caption leading-relaxed text-settings-muted">
-							{job.output}
+							{output}
 						</pre>
 					) : null}
 				</>

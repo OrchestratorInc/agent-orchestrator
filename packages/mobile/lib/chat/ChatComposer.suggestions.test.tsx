@@ -5,10 +5,11 @@ import { Keyboard, TextInput } from "react-native";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true, requestAnimationFrame: (cb: () => void) => { cb(); return 1; } });
 const { request, storage, paste } = vi.hoisted(() => ({ paste: { handler: null as null | ((assets: unknown[]) => void) }, request: vi.fn(), storage: { getItem: vi.fn(async (_key: string) => null as string | null), setItem: vi.fn(async (_key: string, _value: string) => {}), removeItem: vi.fn(async (_key: string) => {}) } }));
+vi.mock("../experiments/store", () => ({ useExperiment: () => false }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
 vi.mock("react-native", () => ({
 	Platform: { OS: "ios" },
-	ActivityIndicator: "ActivityIndicator", Image: "Image", Keyboard: { dismiss: vi.fn() },
+	ActivityIndicator: "ActivityIndicator", Image: "Image", Keyboard: { dismiss: vi.fn(), addListener: () => ({ remove: () => {} }) },
 	PanResponder: { create: () => ({ panHandlers: {} }) }, Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text", TextInput: "TextInput", View: "View",
 	StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} },
 	useWindowDimensions: () => ({ fontScale: 1 }),
@@ -21,7 +22,9 @@ vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Defs: "Defs", LinearGradient: "LinearGradient", Rect: "Rect", Stop: "Stop" }));
 vi.mock("../ui", () => ({ Button: "Button" }));
 vi.mock("react-native-keyboard-controller", () => ({ useReanimatedKeyboardAnimation: () => ({ progress: { value: 0 } }), useReanimatedFocusedInput: () => ({ input: { value: null } }), useKeyboardHandler: () => {} }));
-vi.mock("expo-router", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("expo-router", () => ({ useIsFocused: () => true }));
+// The full-screen editor opens over the window, outside what these tests draw.
+vi.mock("./ComposerEditor", () => ({ ComposerEditorHost: () => null }));
 vi.mock("expo-secure-store", () => ({}));
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: vi.fn() }));
@@ -35,14 +38,19 @@ vi.mock("../ThemeProvider", () => ({ useTheme: () => ({}), useThemedStyles: (fac
 vi.mock("../voice/MicKey", () => ({ MicKey: "MicKey" }));
 vi.mock("../voice/useVoiceInput", () => ({ useVoiceInput: () => ({}) }));
 vi.mock("./chatSheetRegistry", () => ({ chatSheetRoute: vi.fn() }));
-vi.mock("./ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmentMenu" }));
+vi.mock("./ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmentMenu", ComposerMenuAnchor: ({ children }: { children?: unknown }) => children }));
 vi.mock("../ImageViewer", () => ({ ImageViewer: "ImageViewer" }));
 vi.mock("./useImagePaste", () => ({ useImagePaste: (handler: typeof paste.handler) => { paste.handler = handler; return () => {}; } }));
 vi.mock("./composer-glass", () => ({ ComposerGlass: "ComposerGlass", composerGlassSupported: false }));
 vi.mock("./ChatTurnSettingsControl", () => ({ ChatTurnSettingsControl: "ChatTurnSettingsControl" }));
 vi.mock("./RequestCard", () => ({ RequestCard: "RequestCard" }));
+vi.mock("./ConnectorRequestCard", () => ({ ConnectorRequestCard: "ConnectorRequestCard" }));
 vi.mock("../effort-slider", () => ({ EffortSliderOverlay: "EffortSliderOverlay" }));
+vi.mock("../permission-picker", () => ({ PermissionPickerHost: "PermissionPickerHost", PermissionPickerButton: "PermissionPickerButton" }));
+vi.mock("../model-wheel", () => ({ ModelWheelHost: "ModelWheelHost" }));
+vi.mock("../pull-request-picker", () => ({ PullRequestPickerOverlay: "PullRequestPickerOverlay" }));
 vi.mock("./PRChip", () => ({ PRChipContent: "PRChipContent", prChipAccessibilityLabel: () => "Pull request" }));
+vi.mock("./ComposerReferenceChips", () => ({ ComposerReferenceChips: "ComposerReferenceChips" }));
 vi.mock("./ComposerSuggestionPanel", () => ({ ComposerSuggestionPanel: "ComposerSuggestionPanel" }));
 
 import { ChatComposer } from "./ChatComposer";
@@ -101,7 +109,7 @@ it("inserts the chosen skill, closes the list, and keeps the rest of the draft",
 	const p = props();
 	await act(async () => { renderer = create(<ChatComposer {...p} />); });
 	await type("/ap");
-	await act(async () => panels()[0].props.onSelect("approve"));
+	await act(async () => panels()[0].props.onSelect({ value: "approve", label: "approve" }));
 	expect(renderer.root.findByType(TextInput).props.value).toBe("/approve ");
 	expect(panels()).toHaveLength(0);
 });
@@ -133,7 +141,7 @@ it("lists worktree files for @ and inserts the path without the sigil", async ()
 	expect(p.onLoadFiles).toHaveBeenCalledTimes(1);
 	expect(panels()[0].props.kind).toBe("files");
 	expect(labels()).toEqual(["app.ts"]);
-	await act(async () => panels()[0].props.onSelect("src/app.ts"));
+	await act(async () => panels()[0].props.onSelect({ value: "src/app.ts", label: "app.ts" }));
 	expect(renderer.root.findByType(TextInput).props.value).toBe("look at src/app.ts ");
 	expect(panels()).toHaveLength(0);
 });
@@ -183,7 +191,7 @@ it("closes the list after replacing a token that already has a space after it", 
 	await act(async () => { renderer = create(<ChatComposer {...p} />); });
 	await type("/ap fix", 3);
 	expect(labels()).toEqual(["approve"]);
-	await act(async () => panels()[0].props.onSelect("approve"));
+	await act(async () => panels()[0].props.onSelect({ value: "approve", label: "approve" }));
 	expect(renderer.root.findByType(TextInput).props.value).toBe("/approve fix");
 	expect(panels()).toHaveLength(0);
 });
@@ -200,4 +208,120 @@ it("falls back to the current paths when a reload fails after an earlier load", 
 	await type("see @");
 	expect(next.onLoadFiles).toHaveBeenCalledTimes(1);
 	expect(labels()).toEqual(["new.ts"]);
+});
+
+it("mentions an orchestrator from the @ list, as a message of its own rather than a steer", async () => {
+	const p = { ...props(), bots: [{ projectId: "p-bo", name: "Bo", look: "blue" }] } as ComponentProps<typeof ChatComposer>;
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	await type("ask @");
+	expect(labels()).toEqual(["Bo", "README.md", "app.ts"]);
+	await act(async () => panels()[0].props.onSelect({ value: "Bo", label: "Bo", bot: { look: "blue" } }));
+	expect(renderer.root.findByType(TextInput).props.value).toBe("ask @Bo ");
+	expect(panels()).toHaveLength(0);
+	await act(async () => { await renderer.root.findByProps({ accessibilityLabel: "Send message" }).props.onPress(); });
+	expect(p.onSend).toHaveBeenCalledWith("ask @Bo", undefined, undefined, undefined);
+	expect(p.onSteer).not.toHaveBeenCalled();
+});
+
+const reviewer = { href: "ao://sessions/web/web-2", title: "Bo asks for [review]", harness: "codex" };
+const references = { sessions: [reviewer], pullRequests: [{ href: "https://github.com/acme/web/pull/48", number: 48, detail: "Fix login" }] };
+const pick = (label: string) => act(async () => panels()[0].props.onSelect((panels()[0].props.items as { label: string }[]).find((item) => item.label === label)));
+const send = () => act(async () => { await renderer.root.findByProps({ accessibilityLabel: "Send message" }).props.onPress(); });
+
+it("groups a bare @ and reads the file list only once Files is opened or something is typed", async () => {
+	const p = { ...props(), bots: [{ projectId: "p-bo", name: "Bo", look: "blue" }], onReferences: vi.fn(() => references) } as ComponentProps<typeof ChatComposer>;
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	await type("see @");
+	expect(labels()).toEqual(["Bo", "Files", "Sessions", "Pull requests"]);
+	expect(p.onLoadFiles).not.toHaveBeenCalled();
+	await pick("Files");
+	expect(labels()).toEqual(["Files", "src", "README.md"]);
+	expect(p.onLoadFiles).toHaveBeenCalledTimes(1);
+	await pick("src");
+	expect(labels()).toEqual(["src", "app.ts"]);
+	await type("see @a");
+	expect(labels()).toEqual(["Bo asks for [review]", "app.ts", "README.md"]);
+	expect(p.onLoadFiles).toHaveBeenCalledTimes(1);
+	expect(p.onReferences).toHaveBeenCalledTimes(1);
+	await type("see ");
+	await type("see @a");
+	expect(labels()).toEqual(["app.ts", "README.md", "Bo asks for [review]"]);
+});
+
+it("sends a picked session and pull request as links, without mentioning an orchestrator its title names", async () => {
+	const p = { ...props(), bots: [{ projectId: "p-bo", name: "Bo", look: "blue" }], onReferences: () => references } as ComponentProps<typeof ChatComposer>;
+	p.snapshot = { ...p.snapshot, turns: [{ id: "t", status: "running" }], capabilities: ["steer"] } as never;
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	await type("compare @");
+	await pick("Sessions");
+	await pick("Bo asks for [review]");
+	expect(renderer.root.findByType(TextInput).props.value).toBe("compare @Bo asks for [review] ");
+	await type("compare @Bo asks for [review] with @");
+	await pick("Pull requests");
+	await pick("#48");
+	await send();
+	expect(p.onSend).toHaveBeenCalledWith(
+		"compare [Bo asks for \\[review\\]](ao://sessions/web/web-2) with https://github.com/acme/web/pull/48",
+		undefined, undefined, undefined,
+		"compare @Bo asks for [review] with #48",
+	);
+});
+
+it("links a picked session again in a restored draft", async () => {
+	const picked = { kind: "session" as const, token: "@Login page", title: "Login page", href: "ao://sessions/web/web-3" };
+	storage.getItem.mockResolvedValueOnce(encodeResponseDraft("ask @Login page", [], [picked]));
+	const p = { ...props(), machine: "machine" } as ComponentProps<typeof ChatComposer>;
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	expect(renderer.root.findByType(TextInput).props.value).toBe("ask @Login page");
+	await send();
+	expect(vi.mocked(p.onSend).mock.calls[0]![0]).toBe("ask [Login page](ao://sessions/web/web-3)");
+});
+
+it("lets a picked session's words go with the message that sent them, and brings them back with one that failed", async () => {
+	const session = { href: "ao://sessions/web/web-3", title: "Login page" };
+	const p = { ...props(), onReferences: () => ({ sessions: [session], pullRequests: [] }) } as ComponentProps<typeof ChatComposer>;
+	vi.mocked(p.onSend).mockRejectedValueOnce(new Error("offline"));
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	await type("ask @");
+	await pick("Sessions");
+	await pick("Login page");
+	await send();
+	expect(renderer.root.findByType(TextInput).props.value).toBe("ask @Login page ");
+	await send();
+	await type("ask @Login page");
+	await send();
+	const link = "ask [Login page](ao://sessions/web/web-3)";
+	expect(vi.mocked(p.onSend).mock.calls.map(([text]) => text)).toEqual([link, link, "ask @Login page"]);
+});
+
+it("still mentions an orchestrator beside a picked session of the same name", async () => {
+	const session = { href: "ao://sessions/web/web-3", title: "Bo" };
+	const p = { ...props(), bots: [{ projectId: "p-bo", name: "Bo", look: "blue" }], onReferences: () => ({ sessions: [session], pullRequests: [] }) } as ComponentProps<typeof ChatComposer>;
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	await type("@Bo look at @");
+	await pick("Sessions");
+	await act(async () => panels()[0].props.onSelect((panels()[0].props.items as { value: string }[]).find((item) => item.value === session.href)));
+	await send();
+	expect(vi.mocked(p.onSend).mock.calls[0]![0]).toBe("@Bo look at [Bo](ao://sessions/web/web-3)");
+});
+
+it("links a picked session again when its send is discarded in a chat left and reopened meanwhile", async () => {
+	const session = { href: "ao://sessions/web/web-3", title: "Login page" };
+	const picked = { kind: "session" as const, token: "@Login page", ...session };
+	const p = { ...props(), machine: "machine", onReferences: () => ({ sessions: [session], pullRequests: [] }) } as ComponentProps<typeof ChatComposer>;
+	let fail!: (cause: unknown) => void;
+	vi.mocked(p.onSend).mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	await type("ask @");
+	await pick("Sessions");
+	await pick("Login page");
+	await act(async () => { void renderer.root.findByProps({ accessibilityLabel: "Send message" }).props.onPress(); });
+	act(() => renderer.unmount());
+	storage.getItem.mockResolvedValueOnce(encodeResponseDraft("ask @Login page ", [], [picked]));
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	expect(renderer.root.findByType(TextInput).props.value).toBe("");
+	await act(async () => { fail(Object.assign(new Error("offline"), { deliveryUncertain: true })); });
+	await act(async () => renderer.update(<ChatComposer {...p} discardedSend={{ id: "send-id", text: "ask @Login page" }} />));
+	await send();
+	expect(vi.mocked(p.onSend).mock.calls[1]![0]).toBe("ask [Login page](ao://sessions/web/web-3)");
 });

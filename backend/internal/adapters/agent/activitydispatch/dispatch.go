@@ -155,6 +155,12 @@ func Derive(agent, event string, payload []byte) (domain.ActivityState, bool) {
 	return derive(event, payload)
 }
 
+// ReportsPrompts reports whether h's hooks report a prompt typed in its terminal.
+func ReportsPrompts(h domain.AgentHarness) bool {
+	_, ok := Derive(string(h), "user-prompt-submit", nil)
+	return ok
+}
+
 // SupportsHarness reports whether a harness has any activity callback pipeline,
 // including partial coverage and compatibility aliases.
 func SupportsHarness(h domain.AgentHarness) bool {

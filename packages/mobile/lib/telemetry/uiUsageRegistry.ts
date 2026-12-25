@@ -12,6 +12,8 @@ let offEnabled: (() => void) | undefined;
 // away, or failed because the OS suspended it; one across a consent change
 // belongs to a window that was discarded.
 let epoch = 0;
+// Goes up only when the app goes to the background.
+let backgrounds = 0;
 // A link can arrive before telemetry starts (expo-router reads the launch URL
 // first); it is handed over when the tracker registers.
 let early: { source: OpenedBySource; at: number; target?: SessionTarget } | null = null;
@@ -38,6 +40,12 @@ export function uiUsage(): UiUsageTracker | null {
 /** The app went to the background. */
 export function noteBackgrounded(): void {
 	epoch += 1;
+	backgrounds += 1;
+}
+
+/** How many times the app has gone to the background; compare two readings to tell whether it left in between. */
+export function backgroundsSoFar(): number {
+	return backgrounds;
 }
 
 /** Taken when a request starts; hand it back to reportRequestTimed. */

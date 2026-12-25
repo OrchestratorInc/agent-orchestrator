@@ -4,7 +4,6 @@ package ompacp
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"strings"
 
@@ -12,6 +11,7 @@ import (
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -25,8 +25,10 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 
 func newDriver(plugin nativeacp.Plugin, probe nativeacp.VersionProbe, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
-		Harness:     domain.HarnessOMP,
-		HideCommand: hiddenCommands,
+		Harness: domain.HarnessOMP,
+		// Subagents arrive as the task tool's progress; see subagents.go.
+		RewriteUpdates: newSubagentRewriter,
+		HideCommand:    hiddenCommands,
 		Capabilities: ports.ChatCapabilities{
 			ports.ChatCapabilityUsage: true,
 			ports.ChatCapabilityDiffs: true,
@@ -52,16 +54,30 @@ func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[str
 }
 
 func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
+	options := make([]acpdriver.SessionOption, 0, 2)
 	if model := strings.TrimSpace(settings.Model); model != "" {
-		return []acpdriver.SessionOption{{ID: "model", Value: model}}
+		options = append(options, acpdriver.SessionOption{ID: "model", Value: model})
 	}
-	return nil
+	if effort := strings.TrimSpace(settings.Effort); effort != "" {
+		// OMP ACP exposes its thinking-level config as option id "thinking"
+		// (category: thought_level). The option id — not the category — is what
+		// ACP session/update takes. Sending the category name ("thought_level")
+		// or a generic key ("effort") triggers "Unknown ACP config option".
+		// resolveAgentConfigOnce only forwards values OMP's catalog lists, so a
+		// rejected value means OMP's catalog and its runtime disagree and must
+		// fail loudly rather than silently run at a different level.
+		options = append(options, acpdriver.SessionOption{ID: "thinking", Value: effort})
+	}
+	if len(options) == 0 {
+		return nil
+	}
+	return options
 }
 
 func validateTurnSettings(initial ports.PermissionMode, settings ports.ChatTurnSettings) error {
 	if settings.Approval == "" || omp.ApprovalMode(settings.Approval) == omp.ApprovalMode(initial) {
 		return nil
 	}
-	return fmt.Errorf("%w: OMP ACP approval mode is fixed at process launch (%s); restart Chat to change it to %s",
+	return errors.Errorf("%w: OMP ACP approval mode is fixed at process launch (%s); restart Chat to change it to %s",
 		acpdriver.ErrACPSetterUnsupported, omp.ApprovalMode(initial), omp.ApprovalMode(settings.Approval))
 }

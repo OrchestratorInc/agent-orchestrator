@@ -75,23 +75,3 @@ export function latestEventAt(sessions: readonly DashboardSession[]): string | u
 	}
 	return latest;
 }
-
-/**
- * Archive pages up to and including the first unpinned row, which holds the
- * newest finish unless a pinned row before it is newer. Stops early at the end
- * of the archive or after `maxPages`, returning what it read.
- */
-export async function readPastPinned(
-	readPage: (cursor: string | null) => Promise<{ sessions: DashboardSession[]; nextCursor: string | null }>,
-	maxPages: number,
-): Promise<DashboardSession[]> {
-	const seen: DashboardSession[] = [];
-	let cursor: string | null = null;
-	for (let read = 0; read < maxPages; read++) {
-		const page = await readPage(cursor);
-		seen.push(...page.sessions);
-		cursor = page.nextCursor;
-		if (!cursor || page.sessions.some((session) => !session.isPinned)) break;
-	}
-	return seen;
-}

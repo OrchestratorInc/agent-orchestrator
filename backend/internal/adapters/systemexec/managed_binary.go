@@ -8,14 +8,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -34,18 +33,18 @@ func (a Adapter) InstallManagedBinary(ctx context.Context, download ports.Manage
 		return "", errors.New("managed bin directory is not configured")
 	}
 	if download.Name == "" || filepath.Base(download.Name) != download.Name {
-		return "", fmt.Errorf("invalid managed binary name %q", download.Name)
+		return "", errors.Errorf("invalid managed binary name %q", download.Name)
 	}
 	want, err := hex.DecodeString(download.SHA256)
 	if err != nil || len(want) != sha256.Size {
-		return "", fmt.Errorf("invalid pinned sha256 for %s", download.Name)
+		return "", errors.Errorf("invalid pinned sha256 for %s", download.Name)
 	}
 	if err := os.MkdirAll(a.binDir, 0o750); err != nil {
-		return "", fmt.Errorf("create managed bin directory: %w", err)
+		return "", errors.Errorf("create managed bin directory: %w", err)
 	}
 	tmp, err := os.CreateTemp(a.binDir, "."+download.Name+".download-*")
 	if err != nil {
-		return "", fmt.Errorf("create download file: %w", err)
+		return "", errors.Errorf("create download file: %w", err)
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }()
 
@@ -54,7 +53,7 @@ func (a Adapter) InstallManagedBinary(ctx context.Context, download ports.Manage
 	stallAfter := cmp.Or(a.downloadStall, managedBinaryStallTimeout)
 	transferCtx, stalled := context.WithCancelCause(ctx)
 	defer stalled(nil)
-	stall := time.AfterFunc(stallAfter, func() { stalled(fmt.Errorf("%w: no data for %s", errDownloadStalled, stallAfter)) })
+	stall := time.AfterFunc(stallAfter, func() { stalled(errors.Errorf("%w: no data for %s", errDownloadStalled, stallAfter)) })
 	defer stall.Stop()
 	// A request the stall timer cut off fails with the stall, not "canceled".
 	stallCause := func(err error) error {
@@ -65,7 +64,10 @@ func (a Adapter) InstallManagedBinary(ctx context.Context, download ports.Manage
 	}
 	response, err := a.getHTTPS(transferCtx, download.URL, download.Name)
 	if err = stallCause(err); err != nil {
-		return "", errors.Join(err, tmp.Close())
+		if closeErr := tmp.Close(); closeErr != nil {
+			return "", errors.Join(err, closeErr)
+		}
+		return "", err
 	}
 	hash := sha256.New()
 	n, err := io.Copy(io.MultiWriter(tmp, hash), stallReader{stall, stallAfter, io.LimitReader(response.Body, managedBinaryMaxBytes+1)})
@@ -73,13 +75,13 @@ func (a Adapter) InstallManagedBinary(ctx context.Context, download ports.Manage
 	// Synced before the rename: a power loss must not leave a truncated
 	// binary in place, which nothing would download again.
 	if err = errors.Join(err, response.Body.Close(), tmp.Sync(), tmp.Close()); err != nil {
-		return "", fmt.Errorf("download %s: %w", download.Name, err)
+		return "", errors.Errorf("download %s: %w", download.Name, err)
 	}
 	if n > managedBinaryMaxBytes {
-		return "", fmt.Errorf("%w: %s exceeds %d-byte download limit", ports.ErrDownloadRejected, download.Name, managedBinaryMaxBytes)
+		return "", errors.Errorf("%w: %s exceeds %d-byte download limit", ports.ErrDownloadRejected, download.Name, managedBinaryMaxBytes)
 	}
 	if got := hash.Sum(nil); !bytes.Equal(got, want) {
-		return "", fmt.Errorf("%w: %s checksum mismatch: got sha256 %x, want %s", ports.ErrDownloadRejected, download.Name, got, download.SHA256)
+		return "", errors.Errorf("%w: %s checksum mismatch: got sha256 %x, want %s", ports.ErrDownloadRejected, download.Name, got, download.SHA256)
 	}
 
 	verified := tmp.Name()
@@ -92,11 +94,11 @@ func (a Adapter) InstallManagedBinary(ctx context.Context, download ports.Manage
 		verified = extracted
 	}
 	if err := os.Chmod(verified, 0o755); err != nil { //nolint:gosec // The managed binary must be executable.
-		return "", fmt.Errorf("make %s executable: %w", download.Name, err)
+		return "", errors.Errorf("make %s executable: %w", download.Name, err)
 	}
 	dest := filepath.Join(a.binDir, download.Name)
 	if err := os.Rename(verified, dest); err != nil {
-		return "", fmt.Errorf("install %s: %w", download.Name, err)
+		return "", errors.Errorf("install %s: %w", download.Name, err)
 	}
 	return dest, nil
 }
@@ -106,36 +108,36 @@ func (a Adapter) InstallManagedBinary(ctx context.Context, download ports.Manage
 func extractTarGzMember(ctx context.Context, archive, member, dir, name string) (string, error) {
 	file, err := os.Open(archive) //nolint:gosec // Daemon-created temp file.
 	if err != nil {
-		return "", fmt.Errorf("open %s archive: %w", name, err)
+		return "", errors.Errorf("open %s archive: %w", name, err)
 	}
 	defer func() { _ = file.Close() }()
 	gz, err := gzip.NewReader(file)
 	if err != nil {
-		return "", fmt.Errorf("read %s archive: %w", name, err)
+		return "", errors.Errorf("read %s archive: %w", name, err)
 	}
 	entries := tar.NewReader(gz)
 	for {
 		header, err := entries.Next()
 		if errors.Is(err, io.EOF) {
-			return "", fmt.Errorf("%w: %s archive has no %s", ports.ErrDownloadRejected, name, member)
+			return "", errors.Errorf("%w: %s archive has no %s", ports.ErrDownloadRejected, name, member)
 		}
 		if err != nil {
-			return "", fmt.Errorf("read %s archive: %w", name, err)
+			return "", errors.Errorf("read %s archive: %w", name, err)
 		}
 		if header.Typeflag != tar.TypeReg || path.Clean(header.Name) != member {
 			continue
 		}
 		out, err := os.CreateTemp(dir, "."+name+".extract-*")
 		if err != nil {
-			return "", fmt.Errorf("create %s: %w", name, err)
+			return "", errors.Errorf("create %s: %w", name, err)
 		}
 		n, copyErr := io.Copy(out, contextReader{ctx, io.LimitReader(entries, managedBinaryMaxBytes+1)})
 		if copyErr == nil && n > managedBinaryMaxBytes {
-			copyErr = fmt.Errorf("%w: %s exceeds %d bytes", ports.ErrDownloadRejected, member, managedBinaryMaxBytes)
+			copyErr = errors.Errorf("%w: %s exceeds %d bytes", ports.ErrDownloadRejected, member, managedBinaryMaxBytes)
 		}
 		if err := errors.Join(copyErr, out.Sync(), out.Close()); err != nil {
 			_ = os.Remove(out.Name())
-			return "", fmt.Errorf("extract %s: %w", name, err)
+			return "", errors.Errorf("extract %s: %w", name, err)
 		}
 		return out.Name(), nil
 	}

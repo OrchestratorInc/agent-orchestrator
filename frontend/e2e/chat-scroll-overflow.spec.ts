@@ -151,6 +151,8 @@ test("chat keeps the latest prompt still while either sidebar animates @P0", asy
 	}
 });
 
+// Scrolled up, the line by the composer is the one being read: a reflow keeps
+// the turn at the bottom of the view still by its bottom edge.
 test("chat keeps an older turn still while either sidebar animates @P0", async ({ page }) => {
 	await page.emulateMedia({ reducedMotion: "no-preference" });
 	await page.waitForTimeout(1500);
@@ -159,20 +161,95 @@ test("chat keeps an older turn still while either sidebar animates @P0", async (
 	for (const name of ["Open inspector panel", "Collapse sidebar", "Expand sidebar", "Close inspector panel"]) {
 		const samples = await page.getByRole("button", { name, exact: true }).last().evaluate(async (button) => {
 			const log = document.querySelector<HTMLElement>('[role="log"]')!;
-			const top = log.getBoundingClientRect().top;
-			const prompt = [...log.querySelectorAll<HTMLElement>('[data-chat-turn]')].find((row) => row.getBoundingClientRect().top <= top && row.getBoundingClientRect().bottom > top)!;
-			const samples = [[0, log.clientWidth, log.scrollTop, log.scrollHeight, prompt.getBoundingClientRect().top]];
+			const bottom = log.getBoundingClientRect().bottom;
+			// The turn holding the bottom edge, or the one just above it when the edge falls in a gap.
+			const turn = [...log.querySelectorAll<HTMLElement>('[data-chat-turn]')].filter((row) => row.getBoundingClientRect().top < bottom).at(-1)!;
+			const samples = [[0, log.clientWidth, log.scrollTop, log.scrollHeight, turn.getBoundingClientRect().bottom]];
 			const start = performance.now();
 			button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
 			while (performance.now() - start < 1000) {
 				await new Promise(requestAnimationFrame);
 				await new Promise((resolve) => setTimeout(resolve, 0));
-				samples.push([performance.now() - start, log.clientWidth, log.scrollTop, log.scrollHeight, prompt.getBoundingClientRect().top]);
+				samples.push([performance.now() - start, log.clientWidth, log.scrollTop, log.scrollHeight, turn.getBoundingClientRect().bottom]);
 			}
 			return samples;
 		});
 		expect(new Set(samples.map((sample) => sample[1])).size).toBeGreaterThan(1);
-		const tops = samples.map((sample) => sample[4]!);
-		expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(2);
+		const bottoms = samples.map((sample) => sample[4]!);
+		expect(Math.max(...bottoms) - Math.min(...bottoms)).toBeLessThan(2);
+	}
+});
+
+const reviewComments = (number: number, author: string) => [
+	`The following 1 unresolved review comment(s) are on PR #${number} as of just now. You should not need to re-fetch this data unless you need additional context.`,
+	"",
+	`1. src/drain.ts:${number % 90} (@${author}):`,
+	"Keep the pick until the next list arrives.",
+	"",
+	"Address each comment and push fixes.",
+	`PR: https://github.com/acme/shop/pull/${number}`,
+].join("\n");
+
+// The open queue grows up over the transcript: every queued event stays above it,
+// on every frame it opens or folds, and a reader at the end stays at the end.
+test("queued events stay clear of the queued messages as the queue opens and folds @P0", async ({ page }) => {
+	const running = { id: "turn-running", state: "running", providerTurnId: "provider-running", requestedAt: now, startedAt: now };
+	const events = [reviewComments(660, "greptile-apps[bot]"), reviewComments(12685, "coderabbitai[bot]"), reviewComments(660, "alice")];
+	const queued = [...events.map((text) => ({ text, origin: "automation" })), ...[1, 2, 3].map((index) => ({ text: `Queued follow-up ${index}`, origin: "human" }))]
+		.map(({ text, origin }, index) => ({
+			turn: { id: `turn-queued-${index}`, state: "queued", requestedAt: now },
+			message: { kind: "message", id: `queued-${index}`, turnId: `turn-queued-${index}`, sequence: messages.length + 3 + index, revision: 0, role: "user", origin, text, streaming: false, createdAt: now },
+		}));
+	await page.route((url) => url.pathname === `/api/v1/sessions/${sessionId}/conversation`, (route) => route.fulfill({
+		json: {
+			conversationId: "conversation-chat-scroll",
+			sessionId,
+			harness: "codex",
+			mode: "chat",
+			controller: "busy",
+			capabilities: ["steer"],
+			latestSequence: messages.length + 2 + queued.length,
+			oldestSequence: 1,
+			hasMoreBefore: false,
+			turns: [...turns, running, ...queued.map(({ turn }) => turn)],
+			messages: [
+				...messages,
+				{ kind: "message", id: "user-running", turnId: running.id, sequence: messages.length + 1, revision: 0, role: "user", origin: "human", text: "Work through the review feedback.", streaming: false, createdAt: now },
+				{ kind: "message", id: "assistant-running", turnId: running.id, sequence: messages.length + 2, revision: 0, role: "assistant", origin: "provider", text: "Working through each review thread before the queued feedback arrives. ".repeat(12), streaming: false, createdAt: now },
+				...queued.map(({ message }) => message),
+			],
+			activities: [],
+			settings: {},
+		},
+	}));
+	await page.reload();
+	const dock = page.getByTestId("queued-message-dock");
+	await expect(dock).toHaveAttribute("data-expanded", "true");
+	await expect(dock.getByTestId(/^queued-message-turn-queued-/)).toHaveCount(3);
+	await expect(page.getByTestId("pull-request-feedback")).toHaveCount(3);
+	await page.waitForTimeout(1500);
+
+	for (const expanded of ["false", "true", "false", "true"]) {
+		const samples = await page.getByTestId("queued-message-toggle").evaluate(async (toggle) => {
+			const log = document.querySelector<HTMLElement>('[role="log"]')!;
+			const queue = document.querySelector<HTMLElement>('[data-testid="queued-message-dock"]')!;
+			const sample = () => {
+				const event = [...log.querySelectorAll<HTMLElement>('[data-testid="pull-request-feedback"]')].at(-1)!;
+				return { clear: queue.getBoundingClientRect().top - event.getBoundingClientRect().bottom, fromEnd: log.scrollHeight - log.scrollTop - log.clientHeight };
+			};
+			const samples = [sample()];
+			toggle.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+			for (let frame = 0; frame < 20; frame++) {
+				await new Promise(requestAnimationFrame);
+				await new Promise((resolve) => setTimeout(resolve, 0));
+				samples.push(sample());
+			}
+			return samples;
+		});
+		await expect(dock).toHaveAttribute("data-expanded", expanded);
+		for (const { clear, fromEnd } of samples) {
+			expect(clear).toBeGreaterThanOrEqual(-0.5);
+			expect(fromEnd).toBeLessThanOrEqual(1);
+		}
 	}
 });

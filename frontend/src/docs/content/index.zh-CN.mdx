@@ -22,7 +22,7 @@ Orchestrator 是一款用于监督 AI 编程代理的桌面应用。它为每个
 - 把后续指令发送给正确的 worker。
 - 运行审查代理，并把要求的修改发回给 worker。
 - 在会话的 Chat 或终端旁边预览它的本地应用。
-- 用 Automations 安排定期工作，用 Cues 复用项目指令或 shell 命令。
+- 用 Automations 安排定期工作。
 - 通过 Connect Mobile，在配套的移动应用中查看进度并作出回应。
 
 当每个 worker 都有清晰、便于审查的结果时，Orchestrator 的效果最好，例如：一个明确的缺陷、功能、重构、测试、文档更新或审查后的跟进。
@@ -30,9 +30,7 @@ Orchestrator 是一款用于监督 AI 编程代理的桌面应用。它为每个
 <span id="the-basic-loop" />
 ## 基本流程
 
-```text
-add project -> start session -> isolated worktree -> pull request -> CI/review -> merge -> cleanup
-```
+<Flow steps={["添加项目", "启动会话", "隔离的工作树", "拉取请求", "CI 与审查", "合并", "清理"]} />
 
 你可以在桌面应用或可选的 CLI 中创建会话。Orchestrator 会启动所选代理的界面，并结合已保存的活动和拉取请求数据来显示会话状态。
 
@@ -57,7 +55,7 @@ add project -> start session -> isolated worktree -> pull request -> CI/review -
 
 Connect Mobile 是一个独立的、需要主动开启的监听器，并由连接密码保护。本地配对和安全的远程配对请参阅 [Connect Mobile](/configuration/remote-access)。
 
-本手册以最新的稳定版 [v0.13.3](https://github.com/OrchestratorInc/agent-orchestrator/releases/tag/v0.13.3)（2026 年 10 月 1 日发布）为准进行核对。`main` 上较新的控件可能与该版本不同。使用新控件之前，请查看[更新日志](/changelog)及其发布说明。
+本手册以最新的稳定版 [v0.16.2](https://github.com/OrchestratorInc/agent-orchestrator/releases/tag/v0.16.2)（2026 年 12 月 19 日发布）为准进行核对。`main` 上较新的控件可能与该版本不同。使用新控件之前，请查看[更新日志](/changelog)及其发布说明。
 
 云端会话是一项独立的服务，对账户访问有要求。设置方法请参阅 [Cloud 指南](/guides/cloud)。
 

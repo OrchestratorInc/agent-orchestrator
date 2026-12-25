@@ -18,6 +18,11 @@ export function diagnosticsText(agentId: AgentId, job: InstallJob): string {
 	].filter(Boolean).join("\n");
 }
 
+/** An update failure the notice reported without a job of its own to describe it. */
+export function updateDiagnosticsText(agentId: AgentId, error: string): string {
+	return `${agentLabel(agentId)} update diagnostics\nError: ${error}`;
+}
+
 /**
 	* What the machine looked like when the diagnostics were copied: an install
 	* that dies on a host with no memory left reads very differently from one
@@ -83,7 +88,7 @@ export function healthText(details: HarnessDetails, { hostId, authCheckError, t 
 	return [
 		`${agentLabel(agentId)} health`,
 		`Host: ${hostId ?? "local"}`,
-		`Installation: ${readinessAgent?.installation.state ?? "unknown"}${readinessAgent?.installation.checkedAt ? ` (checked ${readinessAgent.installation.checkedAt})` : ""}`,
+		`Installation: ${details.isBuiltIn ? "built in" : readinessAgent?.installation.state ?? "unknown"}${readinessAgent?.installation.checkedAt ? ` (checked ${readinessAgent.installation.checkedAt})` : ""}`,
 		readinessAgent?.installation.reason ? `Installation reason: ${readinessAgent.installation.reason}` : "",
 		`Authentication: ${readinessAgent?.authentication.state ?? "unknown"}`,
 		credential ? `Detected credential: ${credential}` : "",
@@ -104,7 +109,7 @@ export function healthText(details: HarnessDetails, { hostId, authCheckError, t 
 			step.reason,
 			step.nextStep ? `Next step: ${step.nextStep}` : "",
 		].filter(Boolean).join("\n")),
-		`Installed version: ${details.currentVersion ?? "unknown"}`,
+		`${details.isBuiltIn ? "Orchestrator version" : "Installed version"}: ${details.currentVersion ?? "unknown"}`,
 		`Latest version: ${advisory?.latestVersion ?? "unknown"}`,
 		advisory?.checkedAt ? `Update checked: ${advisory.checkedAt}` : "",
 		advisory?.status ? `Update status: ${advisory.status}${advisory.reason ? ` (${advisory.reason})` : ""}` : "",

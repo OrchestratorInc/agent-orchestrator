@@ -71,6 +71,8 @@ type OpenShellTerminalInput struct {
 	// StartOnAttach waits for (saving that round trip before the first prompt).
 	Cols int `json:"cols,omitempty"`
 	Rows int `json:"rows,omitempty"`
+	// Agent is typed at the new shell's first prompt; quitting it leaves the shell open.
+	Agent domain.AgentHarness `json:"agent,omitempty"`
 }
 
 // InitialInputReadyState describes a terminal state relevant to the command's
@@ -107,22 +109,4 @@ type OpenCommandTerminalInput struct {
 	// expires without a marker, provided the terminal is still alive. Only for
 	// harnesses whose input is harmless at any point after startup.
 	SendInitialInputOnReadyTimeout bool
-}
-
-// RunCueCommandInput is the trusted, project-scoped command request
-// used by the Cue service. Each invocation opens a new normal shell.
-type RunCueCommandInput struct {
-	ProjectID domain.ProjectID
-	SessionID domain.SessionID
-	Shell     string
-	Command   string
-}
-
-// CueCommandSessionTarget contains the session facts needed to prove that a
-// Cue command can safely use its exact worktree.
-type CueCommandSessionTarget struct {
-	ProjectID     domain.ProjectID
-	WorkspacePath string
-	Activity      domain.ActivityState
-	IsTerminated  bool
 }

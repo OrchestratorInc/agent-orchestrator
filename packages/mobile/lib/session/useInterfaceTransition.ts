@@ -254,11 +254,15 @@ export function useInterfaceTransitionWith(
 			try {
 				// A live chat<->tui handoff. `mode` is the target the user switched to;
 				// in a two-mode world it also names the direction (to tui = from chat).
-				const transition = await trackFeature(
-					"handoff",
-					() => cfg.start(sessionId, targetMode, policy, settings),
-					{ mode: targetMode },
-				);
+				// An agent switch (a Cloud transition naming `targetHarness`) keeps the
+				// interface, so it is no handoff.
+				const transition = settings?.targetHarness
+					? await cfg.start(sessionId, targetMode, policy, settings)
+					: await trackFeature(
+						"handoff",
+						() => cfg.start(sessionId, targetMode, policy, settings),
+						{ mode: targetMode },
+					);
 				noteRequestLanded();
 				setStatus((current) => ({
 					supported: current?.supported ?? true,

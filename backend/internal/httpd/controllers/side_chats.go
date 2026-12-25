@@ -2,7 +2,6 @@ package controllers
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -11,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
@@ -37,8 +37,6 @@ func sideID(r *http.Request) string { return chi.URLParam(r, "sideId") }
 
 func writeSideChatError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, chatsvc.ErrSideNameLimit):
-		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_SIDE_NAME_LIMIT", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrSidePolicyRecreate):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_SIDE_RECREATE_REQUIRED", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrSideNotReady):

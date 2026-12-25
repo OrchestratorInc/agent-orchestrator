@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { buildAgentInventory, buildSetupCheck } from "./agent-inventory-telemetry";
 import type { AgentReadiness } from "../hooks/useAgentReadinessQuery";
@@ -60,7 +61,6 @@ describe("agent inventory", () => {
 describe("setup check", () => {
 	const requirements = [
 		{ id: "git", label: "git", required: true, satisfied: true, detail: "/Users/someone/bin/git" },
-		{ id: "tmux", label: "tmux", required: true, satisfied: false, detail: "tmux was not found on PATH." },
 		{ id: "gh", label: "gh", required: false, satisfied: true, detail: "/opt/homebrew/bin/gh" },
 	];
 
@@ -76,7 +76,6 @@ describe("setup check", () => {
 		);
 		expect(check).toEqual({
 			git: true,
-			tmux: false,
 			gh: true,
 			gh_signed_in: true,
 			agents_installed: 2,
