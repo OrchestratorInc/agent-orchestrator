@@ -101,10 +101,10 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 			t.Fatalf("%s: preview = %q, want %q", when, got[session.ID], want)
 		}
 	}
-	wake := func(n, reply string) {
+	turn := func(n string, origin domain.MessageOrigin, reply string) {
 		t.Helper()
 		at = at.Add(time.Minute)
-		prompt := domain.ConversationMessage{ID: "wake-" + n, Text: "Why you woke: a worker reported", Origin: domain.MessageOriginAutomation}
+		prompt := domain.ConversationMessage{ID: "wake-" + n, Text: "Why you woke: a worker reported", Origin: origin}
 		if _, err := s.AppendUserMessage(ctx, conversation.ID, session.ID, "gen-1", prompt, "turn-wake-"+n, at); err != nil {
 			t.Fatal(err)
 		}
@@ -117,6 +117,10 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 		if err := s.SettleTurn(ctx, conversation.ID, "provider-wake-"+n, domain.TurnStateCompleted, "", at); err != nil {
 			t.Fatal(err)
 		}
+	}
+	wake := func(n, reply string) {
+		t.Helper()
+		turn(n, domain.MessageOriginAutomation, reply)
 	}
 	deliver := func(n, summary, detail string) {
 		t.Helper()
@@ -141,4 +145,8 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 	expect("tell held", "B is green.")
 	deliver("3", "Checkout is blocked.", `{"kind":"tell","text":"Checkout is blocked."}`)
 	expect("tell delivered", "Checkout is blocked.")
+	turn("4", domain.MessageOriginHuman, "> **[Digest]** Nothing new since the merge.")
+	expect("digest-marked reply in the user's turn", "Checkout is blocked.")
+	turn("5", domain.MessageOriginHuman, "Nothing new since the merge.")
+	expect("plain reply in the user's turn", "Nothing new since the merge.")
 }

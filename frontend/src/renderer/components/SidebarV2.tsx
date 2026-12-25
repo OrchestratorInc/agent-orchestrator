@@ -102,6 +102,7 @@ import { OrchestratorIcon } from "./icons";
 import { Badge } from "./ui/badge";
 import { cn } from "../lib/utils";
 import { sessionPRLine } from "../lib/session-pr-line";
+import { sessionBranchPresentation } from "../lib/session-branch";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { FooterDevicesMenu } from "./FooterDevicesMenu";
 import { SidebarToastSlot } from "./SidebarToastSlot";
@@ -115,6 +116,7 @@ import { useUiStore } from "../stores/ui-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useBotLastMessage } from "../hooks/useBotLastMessage";
 import { countUnreadAssistantMessages } from "../lib/bot-message-preview";
+import { botFaceKey, useBotFace } from "../stores/bot-face-store";
 import { sessionReadKey, useMarkBotChatRead, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { orchestratorActivityTime, useSidebarViewStore, type SidebarDensity, type SidebarOrchestratorSort } from "../stores/sidebar-view-store";
 import { isUrgentMarker } from "../hooks/useSidebarGroup";
@@ -1916,8 +1918,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	reorder?: SessionReorder;
 }) {
 	const { t } = useTranslation();
-	const { projectOf } = useContext(SessionRowDisplayContext);
-	const workerDisplay = useMemo(() => ({ detailed, projectOf }), [detailed, projectOf]);
+	const workerDisplay = useMemo((): SessionRowDisplay => ({ detailed, nested: true }), [detailed]);
 	const orchestrator = newestActiveOrchestrator(project.sessions);
 	const lastMessage = useBotLastMessage(orchestrator?.id, project.hostId, orchestrator?.cloud?.orgId, orchestrator?.cloud?.orchestratorV2).data;
 	const action = useProjectOrchestratorAction({
@@ -1960,6 +1961,9 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const unreadBadgeText = unreadCount > 99 ? "99+" : unreadCapped ? `${unreadCount}+` : String(unreadCount);
 	const indicator = orchestrator ? getSessionRowIndicator(orchestrator) : null;
 	const busy = action.isSpawning || action.isProvisioning || action.isProjectRestarting;
+	// With its chat open, the face thinks and rests with the face in the chat, which knows a turn before the session reports it.
+	const sharedFace = useBotFace(orchestrator ? botFaceKey(project.hostId, orchestrator.id) : undefined);
+	const faceWorking = sharedFace ? sharedFace === "working" : busy || isSessionRowWorkingIndicator(indicator);
 	const cloud = Boolean(orchestrator?.cloud) || project.kind === CLOUD_PROJECT_KIND;
 	const rowKey = sessionUiKey(project.id, project.hostId);
 	const previewAt = lastMessage?.at ? Date.parse(lastMessage.at) : 0;
@@ -2085,7 +2089,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								ref={reorder?.setActivatorNodeRef}
 								type="button"
 							>
-								<BotMascot sidebar working={busy || isSessionRowWorkingIndicator(indicator)} color={bot.color} size="md" className="relative z-[1] shrink-0" />
+								<BotMascot sidebar working={faceWorking} color={bot.color} size="md" className="relative z-[1] shrink-0" />
 								<span className="z-[1] flex min-w-0 flex-col">
 									<span className={cn("flex min-w-0 items-center gap-1.5", detailed && "pb-4")}>
 										<span className={cn("truncate", unreadCount > 0 && "font-medium")}>{bot.name}</span>
@@ -2193,7 +2197,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 							hostLabel={hostLabel}
 							orchestrator={orchestrator}
 							project={project}
-							working={busy || isSessionRowWorkingIndicator(indicator)}
+							working={faceWorking}
 						/>
 					</HoverCardContent>
 				) : null}
@@ -2340,6 +2344,8 @@ type SessionRowDisplay = {
 	detailed: boolean;
 	/** The row's project. */
 	projectOf?: (session: WorkspaceSession) => SessionRowProject | undefined;
+	/** Listed under its orchestrator, so the second line leads with the latest message instead of the branch. */
+	nested?: boolean;
 };
 const SessionRowDisplayContext = createContext<SessionRowDisplay>({ detailed: false });
 
@@ -2660,14 +2666,16 @@ const ListSessionRow = memo(function ListSessionRow({
 });
 
 /**
- * A Detailed row's second line: the session's PRs (else the project, or the branch), then where the
+ * A Detailed row's second line: the session's PRs (else the project, or the branch; a worker under
+ * its orchestrator shows its latest message before the branch), then where the
  * session runs when that is not this computer (the cloud, or a remote machine
  * by name), and the agent's logo at the right end.
  */
-function SessionRowDetail({ session, project, cloud, hostLabel }: {
+function SessionRowDetail({ session, project, cloud, hostLabel, nested = false }: {
 	session: WorkspaceSession;
 	project?: SessionRowProject;
 	cloud: boolean;
+	nested?: boolean;
 	/** Listed under its group label, which already says where it belongs. */
 	hostLabel?: string;
 }) {
@@ -2678,7 +2686,8 @@ function SessionRowDetail({ session, project, cloud, hostLabel }: {
 	else if (prLine) {
 		const line = t(prLine.key, { number: prLine.number });
 		label = prLine.total > 1 ? t("shell.prLine.withCount", { line, total: prLine.total }) : line;
-	} else label = project?.name ?? session.branch ?? session.latestMessage ?? t("remote.standalone");
+	} else if (nested) label = session.latestMessage || sessionBranchPresentation(session).branch || "";
+	else label = project?.name ?? session.branch ?? session.latestMessage ?? t("remote.standalone");
 	return (
 		<span className="flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-session-detail="">
 			{project?.botColor ? (
@@ -3014,7 +3023,7 @@ const SessionRow = memo(function SessionRow({
 							<span className="flex h-5 min-w-0 items-center gap-1.5">
 								{input}
 							</span>
-							<SessionRowDetail cloud={cloud} hostLabel={hostLabel} project={project} session={session} />
+							<SessionRowDetail cloud={cloud} hostLabel={hostLabel} nested={display.nested} project={project} session={session} />
 						</span>
 					) : (
 						<>
@@ -3162,7 +3171,7 @@ const SessionRow = memo(function SessionRow({
 										{titleLine}
 										{actionsMenuOpen || (session.isPinned && !indicator) ? null : <SessionActivityLabel pinned={session.isPinned === true} session={session} />}
 									</span>
-									<SessionRowDetail cloud={cloud} hostLabel={hostLabel} project={project} session={session} />
+									<SessionRowDetail cloud={cloud} hostLabel={hostLabel} nested={display.nested} project={project} session={session} />
 								</span>
 							) : (
 								<>
