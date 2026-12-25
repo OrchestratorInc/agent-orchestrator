@@ -329,11 +329,12 @@ type sessionLifecycle interface {
 	WaitAgentSwitchWorkers(ctx context.Context) error
 	StopAgentsForQuit(ctx context.Context) error
 	Kill(ctx context.Context, id domain.SessionID) (bool, error)
+	KillMerged(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) (bool, error)
 	HoldsArchive(ctx context.Context, id domain.SessionID) bool
 	StopTUITurn(ctx context.Context, id domain.SessionID) error
 	Send(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment) error
 	SendWithClientMessageID(ctx context.Context, id domain.SessionID, message, clientMessageID string) error
-	SendBotAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, ownerID string) error
+	SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, automationName, ownerID string) error
 	// SetShellTerminalCloser late-binds Kill/Cleanup to close a session's
 	// scoped shell terminals before its worktree is torn down. shellterm.Service
 	// is built after Session Manager during boot (see startShellTerminals), so
@@ -537,7 +538,7 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 }
 
 // runtimeMessageSender is the narrow part of the concrete runtime needed by
-// ao send. Both tmux.Runtime and conpty.Runtime implement this via SendMessage.
+// ao send. conpty.Runtime implements this via SendMessage.
 type runtimeMessageSender interface {
 	SendMessage(ctx context.Context, handle ports.RuntimeHandle, message string) error
 }
@@ -945,7 +946,7 @@ func (c chatLauncher) RunBackgroundTask(ctx context.Context, harness domain.Agen
 	return c.svc.RunBackgroundTask(ctx, harness, cfg, prompt, content...)
 }
 
-func (c chatLauncher) StartChatTurn(ctx context.Context, id domain.SessionID, text string, sender domain.SessionID) (string, error) {
+func (c chatLauncher) StartChatTurn(ctx context.Context, id domain.SessionID, text string, sender ports.PromptSender) (string, error) {
 	return c.svc.StartChatTurn(ctx, id, text, sender)
 }
 
@@ -957,10 +958,12 @@ func (c chatLauncher) RelaySessionChatTurnState(ctx context.Context, id domain.S
 	return c.svc.RelaySessionChatTurnState(ctx, id, text, clientMessageID, options)
 }
 
-func (c chatLauncher) QueueChatPrompt(ctx context.Context, id domain.SessionID, text string, sender domain.SessionID) (string, error) {
+func (c chatLauncher) QueueChatPrompt(ctx context.Context, id domain.SessionID, text string, sender ports.PromptSender) (string, error) {
 	turn, err := c.svc.QueueUserMessage(ctx, id, ports.ChatUserMessage{
 		Text:               text,
-		SenderSessionID:    string(sender),
+		SenderSessionID:    string(sender.SessionID),
+		SenderDisplayName:  sender.AutomationName,
+		ClientMessageID:    string(sender.AutomationRunID),
 		SpawnOpeningPrompt: true,
 		// The opening prompt is the user's own task brief, whatever carries it.
 		Origin: domain.MessageOriginHuman,

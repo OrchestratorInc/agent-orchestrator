@@ -202,6 +202,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		v2: Boolean(orchestratorLink) && orchestratorV2,
 		tint: faceLook ? botBubbleHex(faceLook, scheme) : undefined,
 		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
+		hadOrchestrator: orchestratorOn && !orchestratorV2 && Boolean(orchestratorLink?.identity),
 	}), [orchestratorLink, orchestratorOn, orchestratorV2, faceName, faceLook, faceCharacter, scheme]);
 	const hasProjectWorkers = useAppSelector((state) => "projectName" in session && state.sessions.some((worker) => worker.projectId === session.projectId));
 	const refreshBoard = useCallback(() => getAppState().refresh(), [getAppState]);

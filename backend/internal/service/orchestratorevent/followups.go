@@ -40,8 +40,15 @@ type FollowUps struct {
 	tell    WorkerMessenger
 	now     func() time.Time
 	created func()
+	// serialize runs fn while no wake is being delivered, so a cancel cannot slip in after a wake took the follow-up.
+	serialize func(context.Context, func()) error
 	// prWatching is set while something looks at watched PRs; without it a PR watch would never fire, so none is set.
 	prWatching atomic.Pointer[func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error)]
+}
+
+// SetSerialize makes Cancel wait for a wake being delivered.
+func (s *FollowUps) SetSerialize(serialize func(context.Context, func()) error) {
+	s.serialize = serialize
 }
 
 // SetPRWatching says whether watched PRs are looked at.
@@ -321,7 +328,15 @@ func (s *FollowUps) Cancel(ctx context.Context, sessionID domain.SessionID, id s
 	if !ok || f.ProjectID != caller.ProjectID {
 		return domain.OrchestratorFollowUp{}, apierr.NotFound("FOLLOW_UP_NOT_FOUND", "Unknown follow-up")
 	}
-	closed, err := s.store.CloseOrchestratorFollowUp(ctx, id, domain.FollowUpCanceled, s.now().UTC())
+	var closed bool
+	closeIt := func() {
+		closed, err = s.store.CloseOrchestratorFollowUp(ctx, id, domain.FollowUpCanceled, s.now().UTC())
+	}
+	if s.serialize == nil {
+		closeIt()
+	} else if serr := s.serialize(ctx, closeIt); serr != nil {
+		return domain.OrchestratorFollowUp{}, serr
+	}
 	if err != nil {
 		return domain.OrchestratorFollowUp{}, err
 	}

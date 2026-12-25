@@ -9,6 +9,7 @@ import type {
 	BrowserImportWarning,
 } from "../../../shared/browser-profile-import";
 import { aoBridge } from "../../lib/bridge";
+import { ipcErrorMessage } from "../../lib/ipc-error-message";
 import { appI18n, type MessageKey, type PluralMessageKey } from "../../i18n";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
@@ -103,7 +104,7 @@ export function BrowserImportDialog({
 			}
 			return hydrated;
 		} catch (reason) {
-			setError({ message: reason instanceof Error ? reason.message : t("settings.browserImport.discoveryFailed"), recoverable: false });
+			setError({ message: discoveryFailureMessage(reason), recoverable: false });
 			return null;
 		} finally {
 			setLoadingSourceId((current) => current === id ? "" : current);
@@ -153,7 +154,7 @@ export function BrowserImportDialog({
 					}
 				}
 			},
-			(reason) => setError({ message: reason instanceof Error ? reason.message : t("settings.browserImport.discoveryFailed"), recoverable: false }),
+			(reason) => setError({ message: discoveryFailureMessage(reason), recoverable: false }),
 		).finally(() => setLoading(false));
 		// Translation changes must not reset an active import or its outcome.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
@@ -326,6 +327,12 @@ export function BrowserImportDialog({
 			</DialogContent>
 		</Dialog>
 	);
+}
+
+function discoveryFailureMessage(reason: unknown): string {
+	const fallback = appI18n.t("settings.browserImport.discoveryFailed");
+	const message = ipcErrorMessage(reason, fallback);
+	return /[\\/]/.test(message) ? fallback : message;
 }
 
 function importFailureMessage(reason: unknown, browser: string): ImportFailure {
