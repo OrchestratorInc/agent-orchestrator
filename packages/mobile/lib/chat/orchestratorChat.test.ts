@@ -105,8 +105,12 @@ describe("orchestratorV2Items", () => {
 		const reread = activity("mcp_tool", {}, "t3", "ao: session_read");
 		const running = message("user", "automation", note, "t4");
 		const partial = message("assistant", "provider", "Usage is up", "t4");
-		const items = [results, read, answer, quiet, nothing, narrated, narration, reread, running, partial];
-		expect(ids(orchestratorV2Items(items, [turn("t1"), turn("t2"), turn("t3"), turn("t4", { state: "running" })]))).toEqual(ids([read, answer]));
+		const plumbed = message("user", "automation", note, "t5");
+		const aside = message("assistant", "provider", "Checking the guide.", "t5");
+		const help = activity("command", { command: "ao report --help" }, "t5");
+		const items = [results, read, answer, quiet, nothing, narrated, narration, reread, running, partial, plumbed, aside];
+		const turns = [turn("t1"), turn("t2"), turn("t3"), turn("t4", { state: "running" }), turn("t5")];
+		expect(ids(orchestratorV2Items(items, turns, true, [...items, help]))).toEqual(ids([read, answer]));
 	});
 	it("never shows a reply marked for the digest, whoever opened its turn", () => {
 		const ask = message("user", "human", "Anything new?", "t1");

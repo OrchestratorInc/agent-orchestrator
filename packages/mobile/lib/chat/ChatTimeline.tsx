@@ -619,7 +619,7 @@ function Timeline({
 	const orchestrator = useOrchestratorChat();
 	const items = useMemo(() => {
 		const all = readableConversationItems(snapshot, sentTurnId, orchestrator.on);
-		const readable = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns) : orchestrator.hadOrchestrator ? orchestratorV2Items(all, snapshot.turns, false) : all;
+		const readable = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns, true, snapshot.items) : orchestrator.hadOrchestrator ? orchestratorV2Items(all, snapshot.turns, false, snapshot.items) : all;
 		if (!anchor?.text || snapshot.items.some((item) => matchesSend(item, anchor))) return readable;
 		const optimistic = optimisticSentItem(anchor, newestSequence(snapshot.items));
 		return optimistic ? [...readable, optimistic] : readable;

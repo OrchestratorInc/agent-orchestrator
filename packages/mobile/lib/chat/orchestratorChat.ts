@@ -152,7 +152,7 @@ function isYours(item: ConversationItem): boolean {
  * own turns (without the prompts AO delivered on their side) and, of each turn
  * AO opened, only its tell or digest. Elsewhere the chat is unchanged.
  */
-export function orchestratorV2Items(items: readonly ConversationItem[], turns: readonly ConversationTurn[], tailV2 = true): ConversationItem[] {
+export function orchestratorV2Items(items: readonly ConversationItem[], turns: readonly ConversationTurn[], tailV2 = true, steps: readonly ConversationItem[] = items): ConversationItem[] {
 	const eras = orchestratorEras(items, tailV2);
 	const turnById = new Map(turns.map((turn) => [turn.id, turn]));
 	// Read before anything is dropped: a hidden prompt would make a wake read as the user's.
@@ -180,8 +180,10 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 		}
 		if (isYours(item)) yourTurns.add(item.turnId);
 		if (item.kind === "message" && item.role === "assistant" && !isDigestReply(item)) replies.set(item.turnId, [...(replies.get(item.turnId) ?? []), squash(item.text)]);
-		if (item.kind === "activity" && WORK_STEPS.has(item.activityKind)) lastStep.set(item.turnId, Math.max(item.sequence, lastStep.get(item.turnId) ?? -1));
 		if (item.kind === "message" && item.role === "assistant" && !isDigestReply(item) && item.text.trim()) lastReply.set(item.turnId, Math.max(item.sequence, lastReply.get(item.turnId) ?? -1));
+	}
+	for (const item of results.size ? steps : []) {
+		if (item.turnId && item.kind === "activity" && WORK_STEPS.has(item.activityKind)) lastStep.set(item.turnId, Math.max(item.sequence, lastStep.get(item.turnId) ?? -1));
 	}
 	// A completed subagent result that ends with an answer after its last step shows as the user's own turns do: nothing else tells it.
 	for (const turnId of results) {
