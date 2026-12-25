@@ -2268,23 +2268,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/devices/availability": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Turn devices on or off for every client; the desktop app sends its Developer mode, and devices start off on every daemon boot */
-        put: operations["setDeviceAvailability"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/devices/setup": {
         parameters: {
             query?: never;
@@ -3071,6 +3054,40 @@ export interface paths {
         /** Replace a project's per-project config */
         put: operations["setProjectConfig"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/follow-ups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a project's open orchestrator follow-ups and those that fired into its chat in the last 30 days (V2) */
+        get: operations["listProjectFollowUps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/follow-ups/{followUpId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel one of a project's open orchestrator follow-ups for the user (V2) */
+        post: operations["cancelProjectFollowUp"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11249,12 +11266,6 @@ export interface components {
             args: string[];
             command: string;
         };
-        DeviceAvailabilityRequest: {
-            enabled: null | boolean;
-        };
-        DeviceAvailabilityResponse: {
-            enabled: boolean;
-        };
         DeviceLease: {
             agentDevice: components["schemas"]["DeviceAgentControl"];
             device: components["schemas"]["DeviceSummary"];
@@ -11281,7 +11292,7 @@ export interface components {
             reason?: string;
         };
         DeviceStatusResponse: {
-            /** @description Whether devices are available: the desktop app's Developer mode is on. While false, only status, a session's lease and releasing a device are served. */
+            /** @description Always true. Phone apps released before devices left Developer mode show them only when it is. */
             available: boolean;
             devices: components["schemas"]["DeviceSummary"][];
             /** @description Whether the user turned device support on. */
@@ -11537,6 +11548,8 @@ export interface components {
             closedAt?: null | string;
             /** Format: date-time */
             createdAt: string;
+            /** @description The orchestrator chat turn whose reply set it up. Empty when it was set outside a turn or before the daemon recorded it. */
+            createdTurnId?: string;
             /** Format: date-time */
             dueAt?: null | string;
             /** @enum {string} */
@@ -11544,6 +11557,8 @@ export interface components {
             /** @enum {string} */
             fireMode: "on_event" | "at_time" | "unless_event_by";
             firedReportId?: string;
+            /** @description The orchestrator chat turn its last firing was delivered into, so that reply can say what woke it. */
+            firedTurnId?: string;
             id: string;
             instruction: string;
             /** @enum {string} */
@@ -12700,6 +12715,12 @@ export interface components {
         PushDeviceEnvelope: {
             device: components["schemas"]["PushDeviceResponse"];
         };
+        PushDeviceNotifications: {
+            /** @description False when the phone has muted this machine: none of its notifications are pushed. */
+            enabled: boolean;
+            /** @description Notification kinds the phone does not want pushed, such as pr_merged or other. Unknown kinds are ignored. At most 32, each at most 64 characters. */
+            mutedKinds?: string[];
+        };
         PushDeviceResponse: {
             /** Format: date-time */
             createdAt: string;
@@ -12777,6 +12798,8 @@ export interface components {
             hostName?: string;
             /** @description Stable per-install device id, keying the registry so a rotated push token updates the same row. Optional: older app builds omit it and the daemon synthesizes one. */
             installId?: string;
+            /** @description Which of this daemon's notifications the phone wants pushed, from the phone's own settings. Omitted: the choice the phone last sent stands (every notification for a phone that never sent one). The choice is kept with the installId: a registration without one is matched only by its token, so after the token rotates it starts again from every notification. */
+            notifications?: components["schemas"]["PushDeviceNotifications"];
             /** @description This phone is paired with no other host, so its push notifications leave the host's name out. */
             onlyHost?: boolean;
             /**
@@ -24050,48 +24073,6 @@ export interface operations {
             };
         };
     };
-    setDeviceAvailability: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DeviceAvailabilityRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeviceAvailabilityResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
     setupDevices: {
         parameters: {
             query?: never;
@@ -26511,6 +26492,135 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listProjectFollowUps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListFollowUpsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cancelProjectFollowUp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+                /** @description Follow-up identifier. */
+                followUpId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

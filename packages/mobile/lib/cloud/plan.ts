@@ -1,4 +1,4 @@
-import { isUnlimitedSessionTotal, usageWindowApplies } from "../../../shared/cloud/plan-limits";
+import { usageWindowApplies } from "../../../shared/cloud/plan-limits";
 import type { CloudBillingSummary, CloudCredits, CloudFreeHour, CloudOffering, CloudPlanLimits } from "./types";
 
 // What the phone shows of the organization's AO Cloud plan: the same numbers
@@ -72,7 +72,6 @@ export type CloudPlanView =
 		tone: "default" | "bad";
 		meters: PlanMeter[];
 		running?: { value: string; full: boolean };
-		total?: { value: string; full: boolean };
 	};
 
 /** Plans apply only to a self-serve organization on a deployment with Stripe. */
@@ -113,9 +112,6 @@ export function cloudPlanView(summary: CloudBillingSummary, now = Date.now()): C
 	const slots = runningSlots(limits);
 	const running = usage.runningOrchestrators + usage.runningWorkers;
 	view.running = { value: `${running} of ${slots}`, full: running >= slots };
-	const active = usage.activeOrchestrators + usage.activeWorkers;
-	const unlimited = isUnlimitedSessionTotal(limits.maxActiveSandboxes);
-	view.total = { value: `${active} of ${unlimited ? "unlimited" : limits.maxActiveSandboxes}`, full: !unlimited && active >= limits.maxActiveSandboxes };
 	return view;
 }
 

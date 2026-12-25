@@ -37,10 +37,9 @@ describe("cloudPlanView", () => {
 			{ key: "week", label: "This week", value: "12 of 40 h", fraction: 0.3, severity: "normal", detail: expect.stringMatching(/^Resets /) },
 		]);
 		expect(view.running).toEqual({ value: "2 of 3", full: false });
-		expect(view.total).toEqual({ value: "4 of 10", full: false });
 	});
 
-	it("drops the usage window that is no limit of its own, and the cap on a very large session total only", () => {
+	it("drops the usage window that is no limit of its own", () => {
 		const scale = cloudPlanView({
 			...paid, plan: "scale",
 			limits: { ...limits, plan: "scale", maxActiveSandboxes: 10000, maxRunningSandboxes: 1000 },
@@ -49,7 +48,6 @@ describe("cloudPlanView", () => {
 		if (scale.kind !== "paid") throw new Error("paid");
 		expect(scale.meters.map((meter) => meter.key)).toEqual(["week"]);
 		expect(scale.running).toEqual({ value: "2 of 1000", full: false });
-		expect(scale.total).toEqual({ value: "10000 of unlimited", full: false });
 	});
 
 	it("warns from 80% and goes red when a limit is reached, as the desktop does", () => {
@@ -59,7 +57,6 @@ describe("cloudPlanView", () => {
 		expect(near.meters[0]).toMatchObject({ severity: "warn", value: "4.2 of 5 h" });
 		expect(full.meters[1]).toMatchObject({ severity: "critical", fraction: 1 });
 		expect(full.running).toMatchObject({ value: "3 of 3", full: true });
-		expect(full.total).toMatchObject({ value: "10 of 10", full: true });
 	});
 
 	it("says beside the name when a payment failed, a plan is set to end, or a trial runs", () => {
