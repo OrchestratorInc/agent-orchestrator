@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -303,7 +304,7 @@ func (c *Coordinator) run(ctx context.Context) {
 			live[source.ID] = struct{}{}
 			path := canonicalTranscriptPath(source.ArtifactPath)
 			nextPaths[path] = append(nextPaths[path], source.ID)
-			if source.NextRetryAt != nil && source.NextRetryAt.After(now) {
+			if source.NextRetryAt != nil && source.NextRetryAt.After(now) && !missingTranscriptReturned(source) {
 				scheduleRetry(source.ID, *source.NextRetryAt)
 				continue
 			}
@@ -382,18 +383,21 @@ func (c *Coordinator) run(ctx context.Context) {
 	// A burst of missing sources asks for one reconcile and watch rebuild once
 	// the queue drains, not one per source (#12847).
 	reconcilePending, syncWatchPending := false, false
-	var reconcileAskedAt time.Time
-	for {
-		// Steady ingestion can keep the queue from draining; a reconcile waits
-		// at most pendingReconcileWait for it.
-		if reconcilePending && c.now().Sub(reconcileAskedAt) >= pendingReconcileWait {
-			reconcilePending, syncWatchPending = false, false
-			refreshInventory(true)
+	// Steady ingestion can keep the queue from draining; a reconcile waits at
+	// most pendingReconcileWait for it.
+	var reconcileTimer *time.Timer
+	reconcileNow := func() {
+		if reconcileTimer != nil {
+			stopTimer(reconcileTimer)
+			reconcileTimer = nil
 		}
+		reconcilePending, syncWatchPending = false, false
+		refreshInventory(true)
+	}
+	for {
 		if len(ready) == 0 && running == 0 {
 			if reconcilePending {
-				reconcilePending, syncWatchPending = false, false
-				refreshInventory(true)
+				reconcileNow()
 			} else if syncWatchPending {
 				syncWatchPending = false
 				sourcePaths := make([]string, 0, len(paths))
@@ -419,13 +423,23 @@ func (c *Coordinator) run(ctx context.Context) {
 			nextSourceID = ready[0]
 		}
 		retryC := armRetryTimer(&retryTimer, retries, c.now().UTC())
+		var reconcileC <-chan time.Time
+		if reconcileTimer != nil {
+			reconcileC = reconcileTimer.C
+		}
 
 		select {
 		case <-ctx.Done():
 			if retryTimer != nil {
 				stopTimer(retryTimer)
 			}
+			if reconcileTimer != nil {
+				stopTimer(reconcileTimer)
+			}
 			return
+		case <-reconcileC:
+			reconcileTimer = nil
+			reconcileNow()
 		case workOut <- nextSourceID:
 			ready = ready[1:]
 			running++
@@ -459,8 +473,8 @@ func (c *Coordinator) run(ctx context.Context) {
 				}
 			}
 			if completed.result.Reconcile {
-				if !reconcilePending {
-					reconcileAskedAt = c.now()
+				if reconcileTimer == nil {
+					reconcileTimer = time.NewTimer(pendingReconcileWait)
 				}
 				reconcilePending = true
 			} else if completed.result.Refresh {
@@ -548,6 +562,21 @@ func canonicalTranscriptPath(path string) string {
 		return filepath.Join(parent, filepath.Base(path))
 	}
 	return path
+}
+
+// missingTranscriptReturned reports a transcript that was missing and can be
+// read again, so a long missing-source backoff does not hide it.
+func missingTranscriptReturned(source domain.UsageSourceRecord) bool {
+	if source.LastErrorCode != domain.UsageErrorArtifactMissing || source.ArtifactPath == "" || sqliteUsageSource(source.Kind) {
+		return false
+	}
+	file, err := os.Open(source.ArtifactPath)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	return err == nil && info.Mode().IsRegular()
 }
 
 func armRetryTimer(timer **time.Timer, retries map[int64]time.Time, now time.Time) <-chan time.Time {
