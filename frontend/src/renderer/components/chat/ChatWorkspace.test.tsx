@@ -2705,6 +2705,34 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByTestId("bot-question-card")).toBeNull();
 	});
 
+	it.each([["bubbles", true], ["plain", false]])("keeps an ask_user question answerable after the turn that asked it ended (%s)", (_name, bubbles) => {
+		const at = "2026-08-11T10:01:00Z";
+		const show = (requestId: string) => render(
+			<BubbleReplies.Provider value={bubbles}>
+				<ChatWorkspace
+					snapshot={{
+						...chatFixtureEmpty, latestSequence: 3,
+						turns: [{ id: "asked", state: "completed", requestedAt: at, startedAt: at, completedAt: at }],
+						items: [
+							{ kind: "message", id: "prompt", turnId: "asked", sequence: 1, revision: 0, role: "user", origin: "human", text: "Spawn a worker", streaming: false, createdAt: at },
+							{
+								kind: "activity", id: "which-repo", turnId: "asked", sequence: 2, revision: 0, activityKind: "user_input", status: "pending", summary: "Which repo?", requestId, createdAt: at,
+								detail: { inputMode: "form", message: "Which repo?", schema: { type: "object", properties: { question_0: { title: "Repo", type: "string", oneOf: [{ const: "api", title: "api" }, { const: "web", title: "web" }] } } } },
+							},
+							{ kind: "message", id: "reply", turnId: "asked", sequence: 3, revision: 0, role: "assistant", origin: "daemon", text: "I will wait for your answer.", streaming: false, createdAt: at },
+						],
+					}}
+					onResolveInput={vi.fn()}
+				/>
+			</BubbleReplies.Provider>,
+		);
+		const { unmount } = show("ao-ask-1");
+		expect(screen.getByRole("radio", { name: /web/ })).toBeVisible();
+		unmount();
+		show("request-1");
+		expect(screen.queryByRole("radio", { name: /web/ })).toBeNull();
+	});
+
 	it("cancels a bubbles chat's open question by its request id when the reader types a message instead", async () => {
 		const turnId = "asking";
 		const at = "2026-08-11T10:01:00Z";

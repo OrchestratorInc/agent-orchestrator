@@ -345,6 +345,7 @@ import {
 	type ConversationActivity,
 	type ConversationBranchPoint,
 	latestPendingInteraction,
+	outlivesTurn,
 	providerLive,
 	type ConversationContentSummary,
 	type ConversationItem,
@@ -1415,7 +1416,7 @@ function ChatWorkspaceContent({
 			item.kind === "activity" &&
 			(item.activityKind === "approval" || item.activityKind === "user_input") &&
 			item.status === "pending" &&
-			(!item.turnId || item.turnId === turn?.id),
+			(!item.turnId || item.turnId === turn?.id || outlivesTurn(item)),
 	);
 	// A bot's chat has no Stop, so Escape does not stop its turn either.
 	const bubbleChat = useContext(BubbleReplies);

@@ -7986,6 +7986,8 @@ func TestAskUserReturnsTheAnswerOrSendsALateOneAsTheNextMessage(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	questions := []askuser.Question{{Question: "Which first?", Options: []askuser.Option{{Label: "Tests"}, {Label: "Docs"}}}}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "turn-1"})
+	asking := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Turns) == 1 }).Turns[0].ID
 
 	answered := make(chan askuser.Response, 1)
 	go func() {
@@ -7998,6 +8000,9 @@ func TestAskUserReturnsTheAnswerOrSendsALateOneAsTheNextMessage(t *testing.T) {
 	shown := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 1 })
 	if shown.Activities[0].Kind != domain.ActivityKindUserInput || shown.Activities[0].Status != domain.ActivityStatusPending {
 		t.Fatalf("question activity = %+v", shown.Activities[0])
+	}
+	if shown.Activities[0].TurnID != asking {
+		t.Fatalf("question turn = %q, want %q, whose reply must follow it", shown.Activities[0].TurnID, asking)
 	}
 	if err := h.ctrl.ResolveInput(ctx, shown.Activities[0].RequestID, ports.ChatInputResponse{
 		Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Docs"},
@@ -8016,10 +8021,7 @@ func TestAskUserReturnsTheAnswerOrSendsALateOneAsTheNextMessage(t *testing.T) {
 		t.Fatalf("unanswered ask = %+v, %v", late, err)
 	}
 	asked := countActivitySignals(h.activity.snapshot(), domain.ActivityWaitingInput, "chat.input.requested")
-	h.conv.emit(
-		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "turn-1"},
-		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "turn-1", TurnState: domain.TurnStateCompleted},
-	)
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "turn-1", TurnState: domain.TurnStateCompleted})
 	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool {
 		return countActivitySignals(h.activity.snapshot(), domain.ActivityWaitingInput, "chat.input.requested") == asked+1
 	})
