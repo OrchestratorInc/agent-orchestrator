@@ -979,14 +979,6 @@ describe("config options read while the cached snapshot outlived the controller"
 });
 
 describe("useConversation snapshot mapping", () => {
-	it("leaves out the place a message had in a turn that was stopped for it, since the message runs on its own", () => {
-		const steer = { id: "steer-1", turnId: "turn-1", sequence: 90, revision: 1, activityKind: "system", status: "completed", summary: "And the tests?" };
-		const ids = (event: string) => toSnapshot({ ...WIRE, activities: [{ ...steer, detail: { event } }] } as never).items.map((item) => item.id);
-
-		expect(ids("steer")).toContain("steer-1");
-		expect(ids("steer_returned")).not.toContain("steer-1");
-	});
-
 	it("shows a local chat's saved page only while its first read runs", async () => {
 		const read = deferred<{ data: typeof WIRE; error: undefined }>();
 		getMock.mockReturnValue(read.promise);

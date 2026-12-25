@@ -1241,6 +1241,7 @@ func (o *Outcomes) endWakes(ctx context.Context, only domain.SessionID, sessions
 			continue
 		}
 		w = *taken
+		began := w.TurnID
 		reason := "final reply"
 		if !answered {
 			// The orchestrator never got to decide, so a worker that needs the user is told as plain facts.
@@ -1257,7 +1258,8 @@ func (o *Outcomes) endWakes(ctx context.Context, only domain.SessionID, sessions
 				o.forget(ctx, w.Key)
 				continue
 			}
-			// Tried again on the next pass rather than lost.
+			// Tried again on the next pass rather than lost, from the turn it began in, which the user may have joined.
+			w.TurnID = began
 			o.reopen(&w)
 			errs = append(errs, err)
 			continue

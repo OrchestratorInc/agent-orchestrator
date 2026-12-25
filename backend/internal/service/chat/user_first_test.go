@@ -311,6 +311,45 @@ func TestAnAgentThatCanTakeTheUsersMessageIsNotStopped(t *testing.T) {
 	}
 }
 
+// Qwen Code takes the message between tool calls, and its steer returns only then.
+func TestAMessageTheAgentTookBeforeTheSteerReturnedIsNotSentAgain(t *testing.T) {
+	r := newUserFirstRig(t, true)
+	r.hold(t, 200*time.Millisecond)
+	r.awaitTool(t, 1, domain.ActivityStatusRunning)
+	r.provider.onSteer = func() { r.awaitTool(t, 1, domain.ActivityStatusCompleted) }
+	r.send(t, questionText, domain.MessageOriginHuman)
+	r.says(t, 1, "All green.")
+	r.provider.emit(ports.ChatEvent{
+		Kind: ports.ChatEventActivityStarted, ProviderTurnID: providerTurn(1), ProviderItemID: "tool-2",
+		ActivityKind: domain.ActivityKindCommand, ActivityStatus: domain.ActivityStatusRunning, Summary: "sleep 60",
+	})
+
+	time.Sleep(500 * time.Millisecond)
+	if sent := r.provider.sentTexts(); len(sent) != 1 || len(r.interrupts()) != 0 {
+		t.Fatalf("provider got %q with interrupts %v, want the answered message left alone", sent, r.interrupts())
+	}
+}
+
+func TestADaemonThatDiesWhileStoppingAWakeDoesNotCountTheUsersMessageAsAnswered(t *testing.T) {
+	r := newUserFirstRig(t, true)
+	r.provider.onInterrupt = func(string) {}
+	r.hold(t, 50*time.Millisecond)
+	r.awaitTool(t, 1, domain.ActivityStatusRunning)
+	message := r.send(t, questionText, domain.MessageOriginHuman)
+	r.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return slices.ContainsFunc(s.Turns, func(turn domain.ConversationTurn) bool { return turn.RetryOfTurnID != "" })
+	})
+
+	if err := r.st.SettleOrphanedTurns(context.Background(), testSession, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	settled, err := r.st.TurnByID(context.Background(), message.ID)
+	if err != nil || settled.State != domain.TurnStateFailed {
+		t.Fatalf("the user's message ended %q (%v), want it shown as not delivered", settled.State, err)
+	}
+}
+
 // What the agent was already writing when the message arrived is not an answer to it.
 func TestTextTheAgentWasWritingDoesNotCountAsTakingTheMessage(t *testing.T) {
 	r := newUserFirstRig(t, true)

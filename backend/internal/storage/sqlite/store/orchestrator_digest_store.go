@@ -209,7 +209,9 @@ func (s *Store) redeliveredTurn(ctx context.Context, turnID string) (gen.Convers
 // redeliveredTurns follows a turn that was stopped or failed through the ones its input was sent again in.
 func (s *Store) redeliveredTurns(ctx context.Context, turnID string) ([]gen.ConversationTurn, error) {
 	var turns []gen.ConversationTurn
-	for next := turnID; len(turns) <= maxRetryLineageHops; {
+	seen := map[string]bool{}
+	for next := turnID; !seen[next]; {
+		seen[next] = true
 		turn, err := s.qr.SelectConversationTurnByID(ctx, next)
 		if err != nil {
 			return nil, errors.Errorf("read turn %s: %w", next, err)

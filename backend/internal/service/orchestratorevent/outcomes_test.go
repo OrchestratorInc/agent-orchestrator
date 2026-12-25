@@ -1243,3 +1243,18 @@ func TestAWakeSentAgainKeepsItsReplyWhicheverCallbackComesFirst(t *testing.T) {
 		t.Fatalf("notes = %+v, open %+v; want the answer told once and the wake ended", r.notes, r.o.open)
 	}
 }
+
+func TestAFailedTellKeepsThatTheUserJoinedTheWake(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.report(r.session(domain.KindWorker), domain.ReportBlocked, "Which region should I deploy to?")
+	r.afterGather()
+	const reply = "[digest] All green."
+	r.users["turn-1"], r.resent["turn-1"], r.replies["turn-again"] = []string{reply}, "turn-again", reply
+	r.recordErr = errors.New("chat write failed")
+	r.endWakeTurn(reply)
+	r.tick(r.h)
+
+	if len(r.notes) != 1 || r.notes[0].Text != "All green." || len(r.pendingDigestTexts()) != 0 {
+		t.Fatalf("notes = %+v digest = %v, want the answer told on retry", r.notes, r.pendingDigestTexts())
+	}
+}

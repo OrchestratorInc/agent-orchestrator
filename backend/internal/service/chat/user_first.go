@@ -65,6 +65,7 @@ func resumesUser(q domain.QueuedTurn) bool {
 
 // sendUserFirstLocked records the message before steering it, so a refused steer leaves it queued rather than lost.
 func (c *Controller) sendUserFirstLocked(ctx context.Context, msg ports.ChatUserMessage) (domain.ConversationTurn, PromoteQueuedTurnResult, error) {
+	since := time.Now()
 	turn, err := c.sendLocked(ctx, msg, true, nil, nil, nil)
 	if err != nil || turn.State != domain.TurnStateQueued || msg.Parked {
 		return turn, PromoteQueuedTurnResult{}, err
@@ -94,7 +95,7 @@ func (c *Controller) sendUserFirstLocked(ctx context.Context, msg ports.ChatUser
 		case err == nil:
 			turn.State, turn.ProviderTurnID = domain.TurnStateRunning, promoted.ProviderTurnID
 			c.closeAskQuestions(context.WithoutCancel(ctx), msg)
-			c.watchUserMessage(lead, turn.ID, false)
+			c.watchUserMessage(lead, turn.ID, since, false)
 			return turn, promoted, nil
 		case errors.Is(err, ErrPromotionUncertain):
 			turn.State, turn.ErrorMessage = domain.TurnStateFailed, undeliveredReason
@@ -109,7 +110,7 @@ func (c *Controller) sendUserFirstLocked(ctx context.Context, msg ports.ChatUser
 	case background && err == nil && !hold.Asking:
 		c.preemptLocked(context.WithoutCancel(ctx), lead)
 	case background || msg.QueuedProviderSwitch == "":
-		c.watchUserMessage(lead, turn.ID, background)
+		c.watchUserMessage(lead, turn.ID, since, background)
 	}
 	return turn, PromoteQueuedTurnResult{}, nil
 }
@@ -213,12 +214,11 @@ func (c *Controller) usersTurn(ctx context.Context, lead domain.TurnStart) (bool
 }
 
 // watchUserMessage stops the running turn once one of its tool calls has kept the user's message from the agent past
-// the limit. anyStep stops it at the limit whatever it is doing. An open approval or question restarts the wait.
-func (c *Controller) watchUserMessage(lead domain.TurnStart, messageTurnID string, anyStep bool) {
+// the limit, counted from since. anyStep stops it at the limit whatever it is doing. An open approval or question restarts the wait.
+func (c *Controller) watchUserMessage(lead domain.TurnStart, messageTurnID string, since time.Time, anyStep bool) {
 	limit := c.userHold
 	c.bgWG.Go(func() {
 		ctx := c.bgCtx
-		since := time.Now()
 		ticker := time.NewTicker(max(limit/20, time.Millisecond))
 		defer ticker.Stop()
 		var seen []string

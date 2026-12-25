@@ -2121,6 +2121,47 @@ func (q *Queries) ListSubagentOutcomes(ctx context.Context, sessionID *domain.Se
 	return items, nil
 }
 
+const listTurnsWithHeldSteers = `-- name: ListTurnsWithHeldSteers :many
+SELECT DISTINCT turn.id, turn.conversation_id
+FROM conversation_turns AS turn
+JOIN conversation_activities AS steer ON steer.turn_id = turn.id
+WHERE turn.handled_by_session_id = ?1
+  AND turn.state <> 'completed'
+  AND steer.kind = 'system'
+  AND json_extract(steer.detail_json, '$.event') = 'steer'
+  AND json_extract(steer.detail_json, '$.held') = 1
+`
+
+type ListTurnsWithHeldSteersRow struct {
+	ID             string
+	ConversationID string
+}
+
+// Turns that ended or died without taking a held message of the user's. A
+// completed turn did take it.
+func (q *Queries) ListTurnsWithHeldSteers(ctx context.Context, handledBySessionID domain.SessionID) ([]ListTurnsWithHeldSteersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listTurnsWithHeldSteers, handledBySessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTurnsWithHeldSteersRow{}
+	for rows.Next() {
+		var i ListTurnsWithHeldSteersRow
+		if err := rows.Scan(&i.ID, &i.ConversationID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listVisibleRunningTurnsForConversation = `-- name: ListVisibleRunningTurnsForConversation :many
 WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)

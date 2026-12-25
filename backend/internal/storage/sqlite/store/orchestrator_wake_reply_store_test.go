@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -118,5 +119,32 @@ func TestWakeTurnUserFollowsTheRedeliveredWakeAndReadsWhatTheUserHeard(t *testin
 	must(s.SettleTurn(ctx, conversation, "provider-again", domain.TurnStateCompleted, "", histClock))
 	if endedIn, joined, said, err := s.WakeTurnUser(ctx, "wake"); err != nil || endedIn != "again" || !joined || !slices.Equal(said, []string{"All green."}) {
 		t.Fatalf("after the user = %q %v %v %v", endedIn, joined, said, err)
+	}
+}
+
+func TestAWakeSentAgainManyTimesIsStillOpenWhileItsLastTurnRuns(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	for i := range 40 {
+		id := fmt.Sprintf("wake-%d", i)
+		prompt := domain.ConversationMessage{ID: "prompt-" + id, Text: "Why you woke: B is done.", Origin: domain.MessageOriginAutomation}
+		var err error
+		if i == 0 {
+			_, err = s.AppendUserMessage(ctx, conversation, session, "gen-1", prompt, id, histClock)
+		} else {
+			_, err = s.AppendRetryUserMessage(ctx, conversation, session, "gen-1", prompt, id, fmt.Sprintf("wake-%d", i-1), histClock)
+		}
+		if err == nil {
+			err = s.BindTurnToProvider(ctx, id, "provider-"+id, histClock)
+		}
+		if err == nil && i < 39 {
+			err = s.SettleTurn(ctx, conversation, "provider-"+id, domain.TurnStateInterrupted, "", histClock)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if state, _, err := s.WakeTurnReply(ctx, "wake-0"); err != nil || state != "" {
+		t.Fatalf("wake = %q %v, want still open", state, err)
 	}
 }

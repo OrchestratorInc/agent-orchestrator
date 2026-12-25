@@ -3982,7 +3982,7 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 	return snapshot.items.filter((item) => {
 		if (item.kind !== "activity") return true;
 		if (replaced.has(item.id)) return false;
-		if (item.activityKind === "usage") return false;
+		if (item.activityKind === "usage" || item.detail?.event === "steer_returned") return false;
 		if (item.activityKind === "plan" && item.turnId && plannedTurns.has(item.turnId)) return false;
 		if (item.activityKind === "plan" && item.detail?.superseded && !(item.detail.spansTurns && !item.turnId && item.sequence < lastSpanningTurnSequence)) return false;
 		if (item.activityKind === "reasoning" && !isSubagentLaunch(item)) return false;
@@ -8314,7 +8314,7 @@ const TurnGroup = memo(function TurnGroup({
 		lastCompaction?.status === "cancelled" &&
 		group.items.every((item) => (item.kind === "activity" && isCompaction(item)) || (item.kind === "message" && item.role === "user"));
 	const compactionToldOutcome = compactionToldFailure || compactionToldStop;
-	const endsWithOutcome = Boolean(group.outcome && group.outcome.state !== "completed" && !group.switchReplacesOutcome && !compactionToldOutcome);
+	const endsWithOutcome = Boolean(group.outcome && group.outcome.state !== "completed" && !group.outcome.sentAgain && !group.switchReplacesOutcome && !compactionToldOutcome);
 	// Only the failure is told once: the turn can still be retried.
 	const compactionRetry = compactionToldFailure ? retry : undefined;
 	// A message refused for its login, in a turn that did nothing else, says what
@@ -9616,6 +9616,8 @@ type TimelineGroup = {
 		 * `not_run`: it ended before the agent started on it (ConversationTurn.notRun).
 		 */
 		state: "completed" | "recovered" | "interrupted" | "failed" | "unknown" | "not_run";
+		/** Stopped for the user's newer message and run again: the later turn tells how it ended. */
+		sentAgain?: boolean;
 		/** An interrupted Cloud turn its session's end cut off (ConversationTurn.sessionEnded). */
 		sessionEnded?: ConversationTurn["sessionEnded"];
 		/** An interrupted Cloud turn a person stopped, when known (ConversationTurn.stoppedBy). */
@@ -9750,7 +9752,7 @@ function bubbleSide(item: ConversationItem): "user" | "bot" | undefined {
 /** Whether a turn ends with the bot's outcome bubble, such as a failure with no reply. */
 function endsOnOutcome(group: TimelineGroup) {
 	const outcome = group.outcome;
-	if (!outcome || outcome.state === "completed" || group.switchReplacesOutcome) return false;
+	if (!outcome || outcome.state === "completed" || outcome.sentAgain || group.switchReplacesOutcome) return false;
 	return outcome.state !== "interrupted" || Boolean(outcome.sessionEnded || outcome.stoppedBy || outcome.error);
 }
 
@@ -10379,7 +10381,6 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 			continue;
 		}
 		if (turn.state === "running" || turn.state === "queued" || turn.state === "cancelled") continue;
-		if (turn.state === "interrupted" && snapshot.turns.some((entry) => entry.retryOfTurnId === turn.id)) continue;
 		const stoppedBeforeStart = turn.state === "interrupted" && !turn.startedAt;
 		if (stoppedBeforeStart && !turn.notRun && !turn.sessionEnded && !turn.stoppedBy && !turn.errorMessage &&
 			group.items.every((item) => item.kind === "message" && item.role === "user" &&
@@ -10388,6 +10389,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		group.switchReplacesOutcome = group.items.some((item) => item.kind === "activity" && item.detail?.event === "account.switched");
 		group.outcome = {
 			state: turn.notRun ? "not_run" : turn.state,
+			sentAgain: turn.state === "interrupted" && snapshot.turns.some((entry) => entry.retryOfTurnId === turn.id) || undefined,
 			sessionEnded: turn.state === "interrupted" ? turn.sessionEnded : undefined,
 			stoppedBy: turn.state === "interrupted" ? turn.stoppedBy : undefined,
 			usageLimit: turn.usageLimit,

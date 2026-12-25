@@ -41,6 +41,8 @@ type steerRecorder struct {
 	calls  []steerCall
 	err    error
 	landed string
+	// onSteer runs while the agent takes the text, before the call returns.
+	onSteer func()
 }
 
 type cancelAfterSteerRecorder struct {
@@ -71,6 +73,9 @@ func (s *steerRecorder) Steer(
 	providerTurnID string,
 	msg ports.ChatUserMessage,
 ) (ports.ChatTurnRef, error) {
+	if s.onSteer != nil {
+		s.onSteer()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls = append(s.calls, steerCall{turnID: providerTurnID, msg: msg})

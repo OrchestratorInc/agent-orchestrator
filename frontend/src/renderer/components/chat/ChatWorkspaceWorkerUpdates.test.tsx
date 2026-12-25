@@ -2053,6 +2053,17 @@ describe("Orchestrator V2 chat", () => {
 			expect(workingRows()[0]!.closest("[data-chat-turn]")).toBe(screen.getByText("What is the status?").closest("[data-chat-turn]"));
 		});
 
+		it("keeps the reply's copy and undo in a turn stopped for a newer message, without a stop notice or the message's old place", () => {
+			const returned: ConversationActivity = { ...joinedBy(50), detail: { ...joinedBy(50).detail, event: "steer_returned" } };
+			const value = running("t5", [human("t3", 3, "Run the tests"), reply("t3", 4, "Lint passes."), returned, human("t4", 51, "What is the status?"), reply("t4", 52, "Two left."), { ...automation("t5", 60, "Run the tests"), continuation: true }]);
+			show({ ...value, turns: value.turns.map((turn) => turn.id === "t5" ? { ...turn, retryOfTurnId: "t3" } : { ...turn, providerTurnId: `p-${turn.id}`, state: turn.id === "t3" ? "interrupted" : "completed" }) }, { onRollback: vi.fn() }, false);
+			const stopped = screen.getByText("Lint passes.").closest("[data-chat-turn]") as HTMLElement;
+			expect(within(stopped).getAllByRole("button", { name: /copy/i })).toHaveLength(2);
+			expect(within(stopped).getByRole("button", { name: /undo|roll back/i })).toBeInTheDocument();
+			expect(stopped).not.toHaveTextContent(/stopped|interrupted/i);
+			expect(screen.getAllByText("What is the status?")).toHaveLength(1);
+		});
+
 		it("keeps an answered wake quiet when a newer message made it run again", () => {
 			const again = { ...automation("t5", 5, "Your follow-up fu_1 is due: check CI"), continuation: true };
 			const value = running("t5", [wake, joinedBy(50), later(60, reply("t3", 6, "All green.")), later(80, again), later(90, { ...busy, turnId: "t5" })]);

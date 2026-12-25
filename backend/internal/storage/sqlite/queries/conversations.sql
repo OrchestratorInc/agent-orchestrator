@@ -2850,6 +2850,18 @@ WHERE id = sqlc.arg(id)
   AND state = 'completed'
   AND promoted_to_turn_id = sqlc.arg(turn_id);
 
+-- Turns that ended or died without taking a held message of the user's. A
+-- completed turn did take it.
+-- name: ListTurnsWithHeldSteers :many
+SELECT DISTINCT turn.id, turn.conversation_id
+FROM conversation_turns AS turn
+JOIN conversation_activities AS steer ON steer.turn_id = turn.id
+WHERE turn.handled_by_session_id = sqlc.arg(handled_by_session_id)
+  AND turn.state <> 'completed'
+  AND steer.kind = 'system'
+  AND json_extract(steer.detail_json, '$.event') = 'steer'
+  AND json_extract(steer.detail_json, '$.held') = 1;
+
 -- name: MarkConversationSteerReturned :exec
 UPDATE conversation_activities
 SET detail_json = json_set(detail_json, '$.event', 'steer_returned'),
