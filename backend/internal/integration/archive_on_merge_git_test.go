@@ -150,6 +150,28 @@ func TestKillKeepsTheSessionBranchAndItsUnpushedCommits(t *testing.T) {
 	}
 }
 
+func TestKillKeepsUntrackedFilesHiddenByGitConfig(t *testing.T) {
+	for _, moveBlocked := range []bool{false, true} {
+		t.Run("move blocked="+strconv.FormatBool(moveBlocked), func(t *testing.T) {
+			s := newGitStack(t)
+			runGit(t, s.git, s.repo, "config", "status.showUntrackedFiles", "no")
+			rec := s.spawnWorker(t, "")
+			work := filepath.Join(rec.Metadata.WorkspacePath, "new.go")
+			writeFile(t, work, "package x\n")
+			if moveBlocked {
+				writeFile(t, filepath.Join(filepath.Dir(s.repo), "managed", ".discarded"), "")
+			}
+
+			if freed, err := s.manager.Kill(context.Background(), rec.ID); err != nil || freed {
+				t.Fatalf("Kill = freed %v, err %v; want the worktree kept", freed, err)
+			}
+			if _, err := os.Stat(work); err != nil {
+				t.Fatalf("uncommitted file after Kill: %v, want it kept", err)
+			}
+		})
+	}
+}
+
 // Archive on merge against real git: a clean worktree is removed with its
 // ignored files, a dirty one is kept and recorded as preserved, and both
 // session branches keep their commits.
