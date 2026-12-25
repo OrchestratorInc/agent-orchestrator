@@ -195,6 +195,11 @@ for (const completion of ["Enter", "Tab"])
 		await inspector.getByTestId("inspector-add-tab").click();
 		await page.getByTestId("inspector-launcher-item-sideChat").click();
 		await expect(strip.getByRole("tab", { name: "New side 3" })).toHaveAttribute("aria-selected", "true");
-		expect(sent).toHaveLength(2);
+		await expect(side).toHaveAttribute("aria-description", "Ask anything, / for skills, @ for context");
+		await side.fill("one more question");
+		await side.press("Enter");
+		await expect.poll(() => sent.length).toBe(3);
+		await expect(side).toBeFocused();
+		await expect(side).toHaveAttribute("aria-description", "Next message you send will be queued");
 		expect(errors).toEqual([]);
 	});

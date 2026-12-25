@@ -1075,8 +1075,12 @@ describe("side panel navigation and recovery", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Send message" }));
 		await waitFor(() => expect(post).toHaveBeenCalledOnce());
 		expect(screen.queryByText(/Delivery is unconfirmed/)).not.toBeInTheDocument();
+		expect(field).toHaveFocus();
+		expect(lexicalEditorText(field)).toBe("");
+		expect(field).toHaveAttribute("aria-description", "Next message you send will be queued");
 		await act(async () => fail(new Error("Connection lost")));
 		expect(await screen.findByText(/Delivery is unconfirmed/)).toBeInTheDocument();
+		await waitFor(() => expect(lexicalEditorText(field)).toBe("First draft"));
 	});
 
 	it("explicit New requests a separate side chat", async () => {

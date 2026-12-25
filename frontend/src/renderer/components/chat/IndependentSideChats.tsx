@@ -24,7 +24,7 @@ import { useDictationHold } from "./useDictationHold";
 import { useDictationUpgrade } from "./DictationUpgradeDialog";
 import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
 import { rankFiles, rankSkills, moveHighlight } from "./composerSuggest";
-import { clipboardFiles, PASTED_TEXT_ATTACHMENT_CHARS, pastedTextFileName } from "./ChatComposer";
+import { DEFAULT_CHAT_PLACEHOLDER, clipboardFiles, PASTED_TEXT_ATTACHMENT_CHARS, pastedTextFileName } from "./ChatComposer";
 import { ChatAnnotationSummary, type ChatAnnotationSummaryItem } from "./ChatAnnotationSummary";
 import { emptySideChatDraft, mergeSideChatDraft, parseSideChatDraft, sideDeliveryHoldsPath, type SideChatDraft, type SideDeliveryReceipt } from "./sideChatDraft";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
@@ -82,6 +82,7 @@ export function SideComposer({
 	onRemoveFile,
 	ready,
 	running,
+	willQueue = false,
 	sending,
 	deliveryPending = false,
 	models,
@@ -111,6 +112,7 @@ export function SideComposer({
 	onRemoveFile: (index: number) => void;
 	ready: boolean;
 	running: boolean;
+	willQueue?: boolean;
 	sending: boolean;
 	deliveryPending?: boolean;
 	models: ChatModel[];
@@ -153,15 +155,7 @@ export function SideComposer({
 	const dictating = dictation.phase !== "idle";
 	const hold = useDictationHold(dictation);
 	const holdStartedHere = useRef(false);
-	const [concealExpired, setConcealExpired] = useState(false);
-	useEffect(() => {
-		if (!sending) {
-			setConcealExpired(false);
-			return;
-		}
-		const timer = window.setTimeout(() => setConcealExpired(true), 3000);
-		return () => window.clearTimeout(timer);
-	}, [sending]);
+	const [submitted, setSubmitted] = useState<{ sideId: string; text: string }>();
 	const filePicker = useRef<HTMLInputElement>(null);
 	const compactHandled = useRef(false);
 	const [highlighted, setHighlighted] = useState(0);
@@ -197,16 +191,27 @@ export function SideComposer({
 		if (!liveMatch && !staleMatch) return;
 		editor.current?.insertToken(liveTrigger, value);
 	};
+	const submit = (text: string) => {
+		setSubmitted({ sideId: side.id, text });
+		setTrigger(undefined);
+		onSend(text);
+	};
+	const clearingSubmission = sending && submitted?.sideId === side.id && submitted.text === draft.text;
+	const editorText = clearingSubmission ? "" : draft.text;
+	const previousEditorText = useRef<{ sideId: string; text: string } | undefined>(undefined);
 	const typed = useRef<{ sideId: string; texts: string[] }>({ sideId: side.id, texts: [] });
 	useEffect(() => {
+		const previous = previousEditorText.current;
+		previousEditorText.current = { sideId: side.id, text: editorText };
+		if (!clearingSubmission && previous?.sideId === side.id && previous.text === editorText) return;
 		// A render behind the typing brings back what the editor itself reported; writing it would move the caret.
-		const echoed = typed.current.sideId === side.id ? typed.current.texts.indexOf(draft.text) : -1;
+		const echoed = !clearingSubmission && typed.current.sideId === side.id ? typed.current.texts.indexOf(editorText) : -1;
 		typed.current = { sideId: side.id, texts: echoed < 0 ? [] : typed.current.texts.slice(echoed) };
-		if (echoed >= 0 || editor.current?.getSnapshot().text === draft.text) return;
+		if (echoed >= 0 || editor.current?.getSnapshot().text === editorText) return;
 		// Loading a draft must not move keyboard focus out of the tab strip.
-		editor.current?.setText(draft.text, undefined, undefined, { preserveFocus: true });
+		editor.current?.setText(editorText, undefined, undefined, { preserveFocus: true });
 		// The composer is reused across sides: two equal drafts still need the destination's text.
-	}, [draft.text, side.id]);
+	}, [editorText, side.id, clearingSubmission]);
 	useEffect(() => {
 		if (focusKey && ready) editor.current?.focus();
 	}, [focusKey, ready]);
@@ -229,7 +234,10 @@ export function SideComposer({
 							onCompact();
 							return;
 						}
-						if (canSend) onSend(text);
+						if (canSend) {
+							editor.current?.focus();
+							submit(text);
+						}
 					}}
 					onClick={(event) => {
 						if (event.target === event.currentTarget) editor.current?.focus();
@@ -307,19 +315,19 @@ export function SideComposer({
 						disabled={dictating}
 						dictating={dictating}
 						finishing={dictation.phase === "finishing"}
-						concealed={sending && !concealExpired}
 						label="Side chat question"
 						placeholder={
 							ready
-								? running
+								? sending || running || willQueue
 									? t("sideChat.nextMessageQueued")
-									: t("sideChat.messageTheAgent")
+									: DEFAULT_CHAT_PLACEHOLDER
 								: t("sideChat.theControllerIsNotConnected")
 						}
 						menuOpen={suggestions.length > 0}
 						menuId="side-chat-completions"
 						activeIndex={Math.min(highlighted, suggestions.length - 1)}
 						onChange={(next) => {
+							if (submitted) setSubmitted(undefined);
 							typed.current.texts.push(next.text);
 							onChange(next.text);
 							previousTriggerRef.current = next.trigger;
@@ -368,7 +376,7 @@ export function SideComposer({
 								!deliveryPending &&
 								(next.text.trim() || files.length || draft.attachments.length || draft.references.length)
 							)
-								onSend(next.text);
+								submit(next.text);
 							return true;
 						}}
 						onCompositionChange={() => {}}
@@ -2557,6 +2565,7 @@ export function useIndependentSideChats(
 									},
 								}))
 							}
+							willQueue={busy || snapshot.side.state === "opening" || activeEchos.some(echo => !echo.delivery)}
 							running={(snapshot.turns ?? []).some((turn) => turn.state === "running") || snapshot.waitingTurnId !== undefined}
 							sending={sending}
 							models={models}
