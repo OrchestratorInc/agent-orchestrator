@@ -744,6 +744,12 @@ body {
   line-height: 20px;
 }
 
+.docs-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+
 .docs-pager {
   display: grid;
   gap: 12px;
