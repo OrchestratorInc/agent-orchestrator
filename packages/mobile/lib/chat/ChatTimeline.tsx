@@ -1120,6 +1120,9 @@ function Timeline({
 			// Following would take the list to its end as the page lands.
 			pauseFollow();
 			onLoadOlder();
+			// Without a connection no page starts loading, and nothing else would look again.
+			clearTimeout(seekTimer.current);
+			seekTimer.current = setTimeout(() => latestSeek.current(), SEEK_LOOK_MS);
 			return;
 		}
 		const at = Date.now();
@@ -1178,12 +1181,11 @@ function Timeline({
 	useEffect(() => {
 		if (!finder) return;
 		finder.show = (source) => {
-			resumeFollow();
 			sought.current = { source, pages: 0 };
 			latestSeek.current();
 		};
 		return () => { finder.show = undefined; };
-	}, [finder, resumeFollow]);
+	}, [finder]);
 
 	const settingUp = Boolean(orchestrator.face && orchestrator.settingUp);
 	if (plan.kind === "empty" || settingUp) openedAt.current = undefined;
