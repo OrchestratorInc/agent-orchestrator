@@ -738,12 +738,16 @@ func (a agentRegistry) Agent(harness domain.AgentHarness) (ports.Agent, bool) {
 	return agent, ok
 }
 
-func installedReviewer(readiness ports.AgentReadinessProvider) func(context.Context, domain.ReviewerHarness) domain.ReviewerHarness {
-	return func(ctx context.Context, harness domain.ReviewerHarness) domain.ReviewerHarness {
-		if readiness == nil || domain.OtherOpenCode(domain.AgentHarness(harness)) == "" {
+func installedReviewer(readiness ports.AgentReadinessProvider) func(context.Context, domain.ReviewerHarness, bool) domain.ReviewerHarness {
+	return func(ctx context.Context, harness domain.ReviewerHarness, saved bool) domain.ReviewerHarness {
+		agent := domain.AgentHarness(harness)
+		if readiness == nil || domain.OtherOpenCode(agent) == "" {
 			return harness
 		}
-		snapshot, err := readiness.EnsureAgentReadiness(ctx, string(harness), domain.AgentReadinessPurposeLaunch)
+		if saved {
+			agent = ports.SavedOpenCode(ctx, readiness, agent)
+		}
+		snapshot, err := readiness.EnsureAgentReadiness(ctx, string(agent), domain.AgentReadinessPurposeLaunch)
 		if err != nil || snapshot.ID == "" {
 			return harness
 		}

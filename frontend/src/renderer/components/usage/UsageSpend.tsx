@@ -120,7 +120,7 @@ export function UsageSpend({
 											<span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: agentTone(harness.harness) }} />
 											<AgentAvatar provider={harness.harness} decorative className="size-4 shrink-0" />
 											<span className="min-w-0 flex-1 truncate text-control text-foreground">
-												{agentLabel(harness.harness, harnesses.map((row) => row.harness))}
+												{agentLabel(harness.harness)}
 												<span className="ms-1.5 text-xs text-muted-foreground">{t("usage.sessionCount", { count: harness.sessions })}</span>
 											</span>
 											{unpricedAgent ? (

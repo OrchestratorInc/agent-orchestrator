@@ -54,5 +54,5 @@ export function switchSideExtras(side: ProviderSwitchSide): string[] {
 
 /** What a screen reader hears for the line, as on desktop. */
 export function providerSwitchLabel(change: ProviderSwitch | undefined): string {
-	return change ? `Switched from ${agentLabel(change.source.harness, [change.target.harness])} to ${agentLabel(change.target.harness, [change.source.harness])}` : "Switched";
+	return change ? `Switched from ${agentLabel(change.source.harness)} to ${agentLabel(change.target.harness)}` : "Switched";
 }

@@ -90,18 +90,10 @@ func SameAgent(a, b AgentHarness) bool {
 	return a == b || (b != "" && OtherOpenCode(a) == b)
 }
 
-// ListedAgentLabel names h in a list of agents, or reports false where the other OpenCode version stands for it.
-func ListedAgentLabel(h AgentHarness, label string, installed map[AgentHarness]bool) (string, bool) {
-	v1, v2 := installed[HarnessOpenCode], installed[HarnessOpenCodeV2]
-	switch {
-	case h == HarnessOpenCode && v1 && v2:
-		return "OpenCode 1", true
-	case h == HarnessOpenCode:
-		return "OpenCode", v1
-	case h == HarnessOpenCodeV2:
-		return "OpenCode", v2 || !v1
-	}
-	return label, true
+// ListsAgent reports whether lists of agents show h: one OpenCode version stands for both.
+func ListsAgent(h AgentHarness, installed map[AgentHarness]bool) bool {
+	onlyV1 := installed[HarnessOpenCode] && !installed[HarnessOpenCodeV2]
+	return OtherOpenCode(h) == "" || (h == HarnessOpenCode) == onlyV1
 }
 
 // BuiltInOn reports whether AO's build for goos contains h, so there is no

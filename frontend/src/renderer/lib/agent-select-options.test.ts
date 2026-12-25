@@ -236,9 +236,10 @@ describe("one OpenCode entry", () => {
 	it.each([
 		["only 1.x", "installed", "not_installed", [["opencode", "OpenCode"]], "opencode", "opencode"],
 		["only 2.x", "not_installed", "installed", [["opencode-v2", "OpenCode"]], "opencode-v2", "opencode-v2"],
-		["both", "installed", "installed", [["opencode", "OpenCode 1"], ["opencode-v2", "OpenCode"]], "opencode", "opencode-v2"],
+		["both", "installed", "installed", [["opencode-v2", "OpenCode"]], "opencode-v2", "opencode-v2"],
 		["neither", "not_installed", "not_installed", [["opencode-v2", "OpenCode"]], "opencode-v2", "opencode-v2"],
 		["no 2.x, 1.x unchecked", "unknown", "not_installed", [["opencode", "OpenCode"]], "opencode", "opencode"],
+		["1.x and unchecked 2.x", "installed", "unknown", [["opencode", "OpenCode"]], "opencode", "opencode-v2"],
 	] as const)("with %s installed, lists it and keeps saved choices working", (_name, v1, v2, listed, savedV1, savedV2) => {
 		const agents = [agent("opencode", v1), agent("opencode-v2", v2)];
 		expect(withOneOpenCode(agents).map(({ id, label }) => [id, label])).toEqual(listed);

@@ -1611,7 +1611,7 @@ export function ImportChatsRow({ onImport }: { onImport: () => void }) {
 	// "72 chats · Claude Code and Codex"; past two agents they are counted.
 	const who = agents.length > MAX_NAMED_IMPORT_AGENTS
 		? t("firstRun.importAgentCount", { count: agents.length })
-		: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(agents.map((id) => agentLabel(id, agents)));
+		: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(agents.map((id) => agentLabel(id)));
 	const summary = found ? `${t("sessionImport.chats", { count: chats.length })} · ${who}` : t("firstRun.importAnyAgent");
 	const marks = found ? agents.slice(0, MAX_IMPORT_MARKS) : ["claude-code", "codex"];
 	return (

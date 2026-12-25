@@ -119,7 +119,8 @@ type Deps struct {
 	RuleFiles  ProjectRuleFiles
 	Launcher   Launcher
 
-	InstalledReviewer func(stdctx.Context, domain.ReviewerHarness) domain.ReviewerHarness
+	// InstalledReviewer is the reviewer that runs for a harness; saved marks a stored choice no review has started from.
+	InstalledReviewer func(ctx stdctx.Context, harness domain.ReviewerHarness, saved bool) domain.ReviewerHarness
 	// ChatRecoveryDone gates operations that could mistake a recovering reviewer for an exited one.
 	ChatRecoveryDone <-chan struct{}
 	// RunLifecycle sets the review runs' time limits; zero fields take
@@ -145,7 +146,7 @@ type Engine struct {
 	projects   Projects
 	ruleFiles  ProjectRuleFiles
 	launcher   Launcher
-	installed  func(stdctx.Context, domain.ReviewerHarness) domain.ReviewerHarness
+	installed  func(ctx stdctx.Context, harness domain.ReviewerHarness, saved bool) domain.ReviewerHarness
 	clock      func() time.Time
 	newID      func() string
 
@@ -450,7 +451,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	hasHarnessOverride := override != ""
 	hasConfigOverride := false
 	if hasHarnessOverride {
-		override = e.installedReviewer(ctx, override)
+		override = e.installedReviewer(ctx, override, false)
 		harness = override
 		if override == resolvedHarness {
 			config = mergeReviewerAgentConfig(resolvedConfig, overrideConfig)
@@ -2269,14 +2270,18 @@ func (e *Engine) reviewerSelection(
 	worker domain.SessionRecord,
 ) (domain.ReviewerHarness, domain.AgentConfig, error) {
 	harness, config, err := e.savedReviewerSelection(ctx, worker)
-	return e.installedReviewer(ctx, harness), config, err
+	if err != nil {
+		return "", domain.AgentConfig{}, err
+	}
+	_, started, err := e.store.GetReviewBySessionAndHarness(ctx, worker.ID, harness)
+	return e.installedReviewer(ctx, harness, !started), config, err
 }
 
-func (e *Engine) installedReviewer(ctx stdctx.Context, harness domain.ReviewerHarness) domain.ReviewerHarness {
+func (e *Engine) installedReviewer(ctx stdctx.Context, harness domain.ReviewerHarness, saved bool) domain.ReviewerHarness {
 	if e.installed == nil {
 		return harness
 	}
-	return e.installed(ctx, harness)
+	return e.installed(ctx, harness, saved)
 }
 
 func (e *Engine) savedReviewerSelection(
@@ -2293,7 +2298,7 @@ func (e *Engine) savedReviewerSelection(
 			harness = projectHarness
 		}
 		baseConfig := domain.AgentConfig{}
-		if e.installedReviewer(ctx, harness) == e.installedReviewer(ctx, projectHarness) {
+		if domain.SameAgent(domain.AgentHarness(harness), domain.AgentHarness(projectHarness)) {
 			baseConfig = projectConfig
 		}
 		return harness, mergeReviewerAgentConfig(baseConfig, worker.ReviewerConfig), nil

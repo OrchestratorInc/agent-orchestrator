@@ -54,19 +54,17 @@ export function unknownAgentReadiness(id: string, label: string): AgentInfo {
 
 export function withOneOpenCode<T extends AgentInfo>(agents: readonly T[]): T[] {
 	const rank = (id: string) => ["not_installed", "unknown", "installed"].indexOf(agents.find((agent) => agent.id === id)?.installation.state ?? "");
-	const [v1, v2] = [rank("opencode"), rank("opencode-v2")];
-	const shown = agents.map((agent) => agent.id).filter((id) =>
-		id === "opencode" ? v1 === 2 || v1 > v2
-		: id === "opencode-v2" ? v2 === 2 || v2 >= v1
-		: true);
-	return agents.filter((agent) => shown.includes(agent.id))
-		.map((agent) => agent.id === "opencode" || agent.id === "opencode-v2" ? { ...agent, label: agentLabel(agent.id, shown) } : agent);
+	const hidden = rank("opencode") > rank("opencode-v2") ? "opencode-v2" : "opencode";
+	return agents.filter((agent) => agent.id !== hidden)
+		.map((agent) => otherOpenCode(agent.id) ? { ...agent, label: agentLabel(agent.id) } : agent);
 }
 
 export function listedAgentId(id: string, agents: readonly AgentInfo[] | undefined): string {
 	const other = otherOpenCode(id);
-	if (!agents || !other || agents.some((agent) => agent.id === id && agent.installation.state !== "not_installed")) return id;
-	return withOneOpenCode(agents).some((agent) => agent.id === other) ? other : id;
+	if (!agents || !other) return id;
+	const state = (agentId: string) => agents.find((agent) => agent.id === agentId)?.installation.state ?? "not_installed";
+	const moves = state(id) === "not_installed" || (id === "opencode" && state(other) === "installed");
+	return moves && withOneOpenCode(agents).some((agent) => agent.id === other) ? other : id;
 }
 
 export function agentLabelCompare(a: AgentInfo, b: AgentInfo): number {

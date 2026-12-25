@@ -151,13 +151,11 @@ describe("defaultAgent", () => {
 });
 
 describe("offeredAgentId", () => {
-	it("stands in for an OpenCode version only when it is not installed", () => {
+	it("moves a saved OpenCode choice to the version the machine lists", () => {
 		const v2 = agent("opencode-v2");
-		const v1 = { id: "opencode", label: "OpenCode 1", authStatus: "unauthorized" as const };
 		const only2 = rankAgents(catalog({ supported: [v2], installed: [v2] }));
 		expect(offeredAgentId("opencode", only2)).toBe("opencode-v2");
 		expect(defaultAgentChoice(only2, { agent: "opencode", model: "a/b" })).toEqual({ agent: "opencode-v2" });
-		expect(offeredAgentId("opencode", rankAgents(catalog({ supported: [v1, v2], installed: [v1, v2] })))).toBe("opencode");
 	});
 });
 

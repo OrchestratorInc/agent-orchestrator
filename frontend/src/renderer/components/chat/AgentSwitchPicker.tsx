@@ -15,7 +15,7 @@ import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../../hooks/use
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { useSettings } from "../../hooks/useSettings";
 import { agentModelDisplayLabel, mergeSameNamedModels, offeredCatalogModels, recordedModelName, splitClaudeModels } from "../../lib/agent-model-choices";
-import { agentLabel } from "../../lib/agent-options";
+import { agentLabel, otherOpenCode } from "../../lib/agent-options";
 import { unknownAgentReadiness, withOneOpenCode, type AgentInfo } from "../../lib/agent-select-options";
 import { chatSwitchTargets, TERMINAL_ONE_SHOT_TARGETS, TERMINAL_SWITCH_TARGETS } from "../../lib/agent-switch-targets";
 import { clientForSessionHost } from "../../lib/host-clients";
@@ -355,12 +355,12 @@ export function AgentModelPicker({
 	const railAgents = useMemo<RailAgent[]>(() => {
 		const targets: readonly string[] = terminal ? TERMINAL_SWITCH_TARGETS : chatTargets;
 		const oneOpenCode = withOneOpenCode(targets.map((id): AgentInfo => readiness?.find((agent) => agent.id === id) ?? unknownAgentReadiness(id, agentLabel(id))));
-		const shown = targets.filter((id) => id === currentHarness || id === pending?.harness || oneOpenCode.some((agent) => agent.id === id));
+		const shown = targets.filter((id) => id === currentHarness || id === pending?.harness || (id !== otherOpenCode(currentHarness) && oneOpenCode.some((agent) => agent.id === id)));
 		const listed: RailAgent[] = choices
 			? choices.map((agent) => (agent.id === currentHarness ? { id: agent.id, label: agent.label } : agent))
 			: shown.map((id) => {
 				const agent = readiness?.find((candidate) => candidate.id === id);
-				const label = agentLabel(id) !== id ? agentLabel(id, shown) : agent?.label ?? id;
+				const label = agentLabel(id) !== id ? agentLabel(id) : agent?.label ?? id;
 				if (id === currentHarness) return { id, label };
 				const unavailable = agent?.installation.state === "not_installed" ? t("agentSwitch.notInstalled")
 					: agent?.authentication.state === "unauthorized" ? t("agentSwitch.notSignedIn")
@@ -371,7 +371,7 @@ export function AgentModelPicker({
 		const ordered = [...listed.filter((agent) => !agent.unavailable), ...listed.filter((agent) => agent.unavailable)];
 		return ordered.some((agent) => agent.id === currentHarness)
 			? ordered
-			: [{ id: currentHarness, label: agentLabel(currentHarness, shown) }, ...ordered];
+			: [{ id: currentHarness, label: agentLabel(currentHarness) }, ...ordered];
 	}, [chatTargets, chatUnavailable, choices, currentHarness, pending?.harness, readiness, t, terminal]);
 	// Only agents that can be used are on the rail: one that is not installed, not signed in or has
 	// no chat here is left out rather than dimmed. The running agent and a pending one stay, so the

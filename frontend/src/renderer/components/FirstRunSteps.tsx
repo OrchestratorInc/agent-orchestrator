@@ -343,7 +343,7 @@ export function FirstRunImport({
 						<p className="min-w-0 text-pretty text-control leading-5 text-foreground">
 							{preview.isPending
 								? t("sessionImport.reading")
-								: t("firstRun.importFound", { count: chats.length, agents: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(agents.map((id) => agentLabel(id, agents))) })}
+								: t("firstRun.importFound", { count: chats.length, agents: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(agents.map((id) => agentLabel(id))) })}
 						</p>
 					</div>
 				</div>

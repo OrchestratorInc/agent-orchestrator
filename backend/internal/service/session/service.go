@@ -512,6 +512,7 @@ func (s *Service) standsInFor(ctx context.Context, harness, saved domain.AgentHa
 	if s.agentReadiness == nil || harness == saved || !domain.SameAgent(harness, saved) {
 		return false
 	}
+	saved = ports.SavedOpenCode(ctx, s.agentReadiness, saved)
 	readiness, err := s.agentReadiness.EnsureAgentReadiness(ctx, string(saved), domain.AgentReadinessPurposeLaunch)
 	return err == nil && readiness.ID == string(harness)
 }
@@ -692,6 +693,7 @@ type harnessDefaultedKey struct{}
 func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
 	var project domain.ProjectRecord
 	var err error
+	savedAgent := cfg.Harness == "" || cfg.AutomationRunID != nil
 	if cfg.Harness == "" {
 		ctx = context.WithValue(ctx, harnessDefaultedKey{}, true)
 	}
@@ -725,6 +727,9 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	}
 	if role := roleHarness(project, cfg.Kind); cfg.Harness == "" && domain.OtherOpenCode(role) != "" {
 		cfg.Harness = role
+	}
+	if savedAgent {
+		cfg.Harness = ports.SavedOpenCode(ctx, s.agentReadiness, cfg.Harness)
 	}
 	if s.agentReadiness != nil && cfg.Harness != "" {
 		readiness, err := s.agentReadiness.EnsureAgentReadiness(ctx, string(cfg.Harness), domain.AgentReadinessPurposeLaunch)

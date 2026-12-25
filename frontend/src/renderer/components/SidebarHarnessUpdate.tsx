@@ -144,7 +144,7 @@ function StripTooltip({ strip, title, note }: { strip: NonNullable<HarnessUpdate
 			{strip.items.map((item) => (
 				<span className="flex items-center gap-1.5" key={item.agentId}>
 					<AgentAvatar className="size-icon-xs" decorative provider={item.agentId} />
-					<span className="flex-1">{agentLabel(item.agentId, strip.items.map((other) => other.agentId))}</span>
+					<span className="flex-1">{agentLabel(item.agentId)}</span>
 					<span className="tabular-nums">
 						{item.waiting ? t("shell.harnessUpdate.waiting") : item.percent !== undefined ? `${item.percent}%` : t(item.installing ? "shell.harnessUpdate.installingNow" : "shell.harnessUpdate.updatingNow")}
 					</span>

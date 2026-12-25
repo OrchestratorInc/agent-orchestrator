@@ -263,6 +263,38 @@ func TestFillMissingRoleAgentsAllowsSavedAccountWhenComputerLoginUnauthorized(t 
 	}
 }
 
+func TestSpawnStartsSavedOpenCodeOnVersion2WhenBothAreInstalled(t *testing.T) {
+	installed := func(id string) domain.AgentReadinessSnapshot {
+		return domain.AgentReadinessSnapshot{ID: id, Installation: domain.AgentInstallationObservation{State: domain.AgentInstallationInstalled}}
+	}
+	run := domain.AutomationRunID("run-1")
+	for _, tc := range []struct {
+		name string
+		cfg  ports.SpawnConfig
+		want domain.AgentHarness
+	}{
+		{"saved project agent", ports.SpawnConfig{}, domain.HarnessOpenCodeV2},
+		{"saved automation agent", ports.SpawnConfig{Harness: domain.HarnessOpenCode, AutomationRunID: &run}, domain.HarnessOpenCodeV2},
+		{"named version", ports.SpawnConfig{Harness: domain.HarnessOpenCode}, domain.HarnessOpenCode},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessOpenCode}}}
+			fc := &fakeCommander{}
+			svc := &Service{manager: fc, store: st, agentReadiness: &perAgentReadiness{snapshots: map[string]domain.AgentReadinessSnapshot{
+				"opencode": installed("opencode"), "opencode-v2": installed("opencode-v2"),
+			}}}
+			tc.cfg.ProjectID, tc.cfg.Kind = "mer", domain.KindWorker
+			if _, _, _, err := svc.Spawn(context.Background(), tc.cfg); err != nil {
+				t.Fatal(err)
+			}
+			if fc.spawnedCfg.Harness != tc.want {
+				t.Fatalf("spawned on %q, want %q", fc.spawnedCfg.Harness, tc.want)
+			}
+		})
+	}
+}
+
 func TestSpawnFailureReportsTheAgentTheDaemonPickedAsDefaulted(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

@@ -139,8 +139,7 @@ export function getAgentIdentity(provider: string): AgentIdentity {
 	};
 }
 
-export function agentLabel(provider: string, shownWith?: readonly string[]): string {
-	if (provider === "opencode" && shownWith?.includes("opencode-v2")) return "OpenCode 1";
+export function agentLabel(provider: string): string {
 	return provider in AGENT_LABELS ? AGENT_LABELS[provider as AgentId] : provider;
 }
 

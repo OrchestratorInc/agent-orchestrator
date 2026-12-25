@@ -316,11 +316,9 @@ func projectInventory(snapshots []domain.AgentReadinessSnapshot) Inventory {
 		installed[domain.AgentHarness(snapshot.ID)] = snapshot.Installation.State == domain.AgentInstallationInstalled
 	}
 	for _, snapshot := range snapshots {
-		label, listed := domain.ListedAgentLabel(domain.AgentHarness(snapshot.ID), snapshot.Label, installed)
-		if !listed {
+		if !domain.ListsAgent(domain.AgentHarness(snapshot.ID), installed) {
 			continue
 		}
-		snapshot.Label = label
 		info := readinessInfo(snapshot)
 		inventory.Supported = append(inventory.Supported, info)
 		if snapshot.Installation.State == domain.AgentInstallationInstalled {

@@ -96,15 +96,14 @@ func readinessInventory(readiness agentReadinessResponse) agentInventory {
 		installed[domain.AgentHarness(snapshot.ID)] = snapshot.Installation.State == "installed"
 	}
 	for _, snapshot := range readiness.Agents {
-		label, listed := domain.ListedAgentLabel(domain.AgentHarness(snapshot.ID), snapshot.Label, installed)
-		if !listed {
+		if !domain.ListsAgent(domain.AgentHarness(snapshot.ID), installed) {
 			continue
 		}
 		authStatus := snapshot.Authentication.State
 		if authStatus == "not_applicable" {
 			authStatus = "authorized"
 		}
-		info := agentInfo{ID: snapshot.ID, Label: label, AuthStatus: authStatus, BuiltIn: snapshot.BuiltIn}
+		info := agentInfo{ID: snapshot.ID, Label: snapshot.Label, AuthStatus: authStatus, BuiltIn: snapshot.BuiltIn}
 		inv.Supported = append(inv.Supported, info)
 		if snapshot.Installation.State == "installed" {
 			inv.Installed = append(inv.Installed, info)
