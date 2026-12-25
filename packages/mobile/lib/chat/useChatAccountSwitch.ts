@@ -60,7 +60,7 @@ export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move
 			turnWaiting ? `${agent} is waiting for you` : `${agent} is still working`,
 			turnWaiting
 				? `Switching to ${account} after this turn waits for your answer. Stopping cancels the turn.`
-				: `Switch this chat to ${account}?`,
+				: `Switch to ${account}?`,
 			[
 				{ text: "Cancel", style: "cancel" },
 				{ text: "Switch after this turn", onPress: () => void start(accountId, false) },

@@ -11,7 +11,7 @@ Switching the agent's account on the phone sits behind ⋯ › Account in a chat
 - The account's avatar (its letter, ringed by usage) sits beside "Search models". It shows only when the agent has two or more accounts, listing a login once.
 - Tapping it swaps the model list for the accounts, in the same space. Each row has the avatar, name and usage. A signed-out account shows but can't be picked. Tapping the avatar again, or an agent, goes back to models.
 - Tapping an account closes the picker, as tapping a model does.
-- **Chat, agent idle:** the switch starts at once. The conversation stays on screen, and the model button says "Switching to …" until it is done. A failed switch leaves the chat on its old account and says so.
+- **Chat, agent idle:** the switch starts at once. The conversation stays on screen, and the model button shows a spinner and the new account's name until it is done. A failed switch leaves the chat on its old account and says so.
 - **Chat, agent working:** it asks "Switch after this turn", "Stop and switch now" or "Cancel". ⋯ › Account asks the same.
 - **New task:** the pick only sets the account the task starts on.
 
