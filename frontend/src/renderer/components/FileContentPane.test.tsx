@@ -658,7 +658,8 @@ describe("FileContentPane", () => {
 
 		expect(breadcrumb).toHaveAttribute("title", deepPath);
 		expect(breadcrumb).toHaveClass("overflow-hidden");
-		expect(directory).toHaveClass("min-w-0", "shrink-[999]", "truncate");
+		expect(directory).toHaveClass("min-w-0", "truncate");
+		expect(directory.parentElement).toHaveClass("flex", "min-w-0", "shrink-[999]", "items-center", "overflow-hidden");
 		expect(label).toHaveClass("min-w-0", "shrink", "truncate");
 		expect(label).not.toHaveClass("shrink-0");
 		expect(breadcrumb.textContent).toBe(`…/d12/${fileName}`);
@@ -670,6 +671,31 @@ describe("FileContentPane", () => {
 		expect(breadcrumb).toHaveAttribute("title", deepPath);
 		expect(breadcrumb).toHaveClass("overflow-hidden");
 		expect(label).toHaveClass("min-w-0", "shrink", "truncate");
+	});
+
+	it("preserves the leading slash for an absolute root file path", async () => {
+		getMock.mockResolvedValue({
+			data: {
+				sessionId: "sess-1",
+				path: "/notes.txt",
+				status: "unmodified",
+				additions: 0,
+				deletions: 0,
+				size: 5,
+				binary: false,
+				deleted: false,
+				content: "note\n",
+				contentTruncated: false,
+				diff: "",
+				diffTruncated: false,
+			},
+		});
+
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} path="notes.txt" sessionId="sess-1" split={false} toolbar="compact" />);
+
+		const breadcrumb = await screen.findByRole("navigation", { name: "File path" });
+		expect(breadcrumb.textContent).toBe("/notes.txt");
+		expect(breadcrumb).toHaveAttribute("title", "/notes.txt");
 	});
 
 	it("opens a changed markdown file directly in rendered mode while retaining its status", async () => {
