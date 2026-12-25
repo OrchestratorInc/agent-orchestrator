@@ -1,4 +1,5 @@
 import { CLOUD_CHAT_MESSAGE_BYTES, EXCERPT_PREAMBLE, isExcerptSnapshot, formatSnapshotExcerpt, formatNumberedAnnotations } from "../../../shared/chat-excerpt";
+import type { SessionOpenOptions } from "../../lib/session-panel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -81,7 +82,7 @@ import { createPortal } from "react-dom";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { useAttachSelectionToSide } from "./sideChatSelection";
 import type { SideChatSendRequest } from "./sideChatBackend";
-import { type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
+import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
 import { cloudAttachmentIdOf, cloudSideChatBackend, cloudSideChatsHeld, cloudSideChatsKey } from "../../lib/cloud-side-chats";
 import type { OutgoingAttachment } from "../../lib/attachment-uploads";
 import { formatCapturedFileReferences } from "../../../shared/chat-file-reference";
@@ -2389,6 +2390,7 @@ export function CloudSessionChatSurface({
 	hideComposer,
 	sideChatContainer,
 	sideChatsHosted = true,
+	onSideChatTabsChange,
 	onSideChatsChange,
 	subagentContainer,
 	onRevealSubagents,
@@ -2414,6 +2416,7 @@ export function CloudSessionChatSurface({
 	/** Where the inspector's Side chat tab shows this session's side chats. */
 	sideChatContainer?: HTMLDivElement | null;
 	sideChatsHosted?: boolean;
+	onSideChatTabsChange?: (tabs: SideChatTabs) => void;
 	onSideChatsChange?: (state: SideChatsState) => void;
 	/** The inspector's Subagents tab body while that tab shows; null otherwise. */
 	subagentContainer?: HTMLDivElement | null;
@@ -3695,13 +3698,13 @@ export function CloudSessionChatSurface({
 			(await client.searchWorkspaceReview(cloud.orgId, session.id, { query, limit: 100 })).results.map((result) => result.path),
 		).then((relative) => onOpenFile(relative ?? path));
 	}, [client, cloud, onOpenArtifact, onOpenFile, openArtifactFromChat, session.id]);
-	const openChatSessionLink = useCallback((url: string) => {
+	const openChatSessionLink = useCallback((url: string, options?: SessionOpenOptions) => {
 		const target = parseArtifactLink(url);
 		if (onOpenArtifact && target?.sessionId === session.id && target.projectId === session.workspaceId) {
 			openArtifactFromChat(target.path);
 			return;
 		}
-		openSessionLink(url);
+		openSessionLink(url, options);
 	}, [onOpenArtifact, openArtifactFromChat, openSessionLink, session.id, session.workspaceId]);
 	// "@" offers the workspace's files as a local chat does. A Cloud workspace is
 	// searched rather than listed, so what follows "@" is asked of the worker
@@ -3885,6 +3888,8 @@ export function CloudSessionChatSurface({
 		sideComposerOptions,
 		shownSettings,
 		sideChatShown,
+		onSideChatTabsChange,
+		Boolean(sideChatContainer && !sideChatContainer.closest('[data-tab-dock-body="sidebar"]')),
 	);
 	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);
 	const sideChatsPresent = sideChats.loaded ? sideChats.sides.length > 0 : undefined;
@@ -4149,7 +4154,7 @@ export function CloudSessionChatSurface({
 		<AdaptiveStreamPacingContext.Provider value>
 		<PendingSteerDelete.Provider value={pendingSteerDelete}>
 		{accountSwitch.dialog}
-		{sideChatContainer && sideEnabled ? createPortal(sideChats.panel, sideChatContainer) : null}
+		{sideChatContainer && sideEnabled ? createPortal(sideChats.panel, sideChatContainer) : onSideChatTabsChange ? sideChats.closeDialog : null}
 		<ForkSessionContext.Provider value={session}>
 		<SubagentSourceContext.Provider value={subagentSource}>
 		<CommandRunsContext.Provider value={commandRuns}>

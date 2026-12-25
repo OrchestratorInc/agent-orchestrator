@@ -109,7 +109,7 @@ export type SettingsModal =
 /** Worker detail view toggles — Changes (Git rail) is the default. */
 export type WorkbenchTab = "changes" | "files" | "terminal";
 /** A tab's id: a panel, one pull request's own tab (`pr:<url>`) or one worker session's chat (`session:<id>`), so several can be open at once. */
-export type InspectorView = "summary" | "reviews" | "browser" | "desktop" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "pr" | "pullRequests" | "computerUse" | `pr:${string}` | `browser:${string}` | `session:${string}`;
+export type InspectorView = "summary" | "reviews" | "browser" | "desktop" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "pr" | "pullRequests" | "computerUse" | `pr:${string}` | `browser:${string}` | `sideChat:${string}` | `session:${string}`;
 
 export function isBrowserInspectorView(view: InspectorView | undefined | null): boolean {
 	return view === "browser" || Boolean(view?.startsWith("browser:"));
@@ -406,6 +406,7 @@ export type UiState = {
 	/** The one-time notice introducing default archive-on-merge for worker sessions has been resolved. */
 	archiveOnMergeNoticeSeen: boolean;
 	prSettingsHintSeen: boolean;
+	followUpLineHintSeen: boolean;
 	/** Typeset `$…$`, `$$…$$`, `\(…\)` and `\[…\]` in markdown. Default off: a lone `$` is also currency. */
 	renderMath: boolean;
 	/** Show each project's repository owner avatar in the sidebar instead of a folder. Default on. */
@@ -521,6 +522,7 @@ export type UiState = {
 	markProjectClickOrchestratorNoticeSeen: () => void;
 	markArchiveOnMergeNoticeSeen: () => void;
 	markPrSettingsHintSeen: () => void;
+	markFollowUpLineHintSeen: () => void;
 	setRenderMath: (enabled: boolean) => void;
 	setProjectAvatars: (enabled: boolean) => void;
 	/** True while the restart-to-update confirmation is open. */
@@ -666,6 +668,7 @@ export const openOrchestratorOnProjectClickStorageKey = "ao.openOrchestratorOnPr
 export const projectClickOrchestratorNoticeSeenStorageKey = "ao.projectClickOrchestratorNoticeSeen";
 export const archiveOnMergeNoticeSeenStorageKey = "ao.archiveOnMergeNoticeSeen";
 export const prSettingsHintSeenStorageKey = "ao.prSettingsHintSeen";
+export const followUpLineHintSeenStorageKey = "ao.followUpLineHintSeen";
 const renderMathStorageKey = "ao.renderMath";
 const projectAvatarsStorageKey = "ao.projectAvatars";
 // The retired Developer Mode opt-out from the old left sidebar. Ignored, and
@@ -797,6 +800,9 @@ export function normalizeInspectorOpenTabs(openTabs?: InspectorView[], includeVi
  */
 export function mergeVisibleInspectorTabOrder(openTabs: InspectorView[], orderedVisible: InspectorView[]): InspectorView[] {
 	const prevTabs = normalizeInspectorOpenTabs(openTabs);
+	for (const tab of orderedVisible) {
+		if (tab.startsWith("sideChat:") && !prevTabs.includes(tab)) prevTabs.push(tab);
+	}
 	const visible = orderedVisible.filter((tab, index) => prevTabs.includes(tab) && orderedVisible.indexOf(tab) === index);
 	const queue = [...visible];
 	const merged = prevTabs.map((tab) => (visible.includes(tab) ? (queue.shift() ?? tab) : tab));
@@ -905,6 +911,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	projectClickOrchestratorNoticeSeen: getLocalStorage()?.getItem(projectClickOrchestratorNoticeSeenStorageKey) === "true",
 	archiveOnMergeNoticeSeen: getLocalStorage()?.getItem(archiveOnMergeNoticeSeenStorageKey) === "true",
 	prSettingsHintSeen: getLocalStorage()?.getItem(prSettingsHintSeenStorageKey) === "true",
+	followUpLineHintSeen: getLocalStorage()?.getItem(followUpLineHintSeenStorageKey) === "true",
 	renderMath: getLocalStorage()?.getItem(renderMathStorageKey) === "true",
 	projectAvatars: initialProjectAvatars(),
 	restartingProjectIds: new Set<string>(),
@@ -1137,6 +1144,14 @@ export const useUiStore = create<UiState>((set, get) => ({
 			// Storage full or blocked: still dismiss in memory so settings can open.
 		}
 		set({ prSettingsHintSeen: true });
+	},
+	markFollowUpLineHintSeen: () => {
+		try {
+			getLocalStorage()?.setItem(followUpLineHintSeenStorageKey, "true");
+		} catch {
+			// Storage full or blocked: still dismiss in memory.
+		}
+		set({ followUpLineHintSeen: true });
 	},
 	setRenderMath: (renderMath) => {
 		getLocalStorage()?.setItem(renderMathStorageKey, String(renderMath));

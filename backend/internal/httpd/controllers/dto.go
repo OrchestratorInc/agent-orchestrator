@@ -146,6 +146,8 @@ type FollowUpResponse struct {
 	CreatedAt       time.Time  `json:"createdAt"`
 	ClosedAt        *time.Time `json:"closedAt,omitempty"`
 	FiredReportID   string     `json:"firedReportId,omitempty"`
+	CreatedTurnID   string     `json:"createdTurnId,omitempty" description:"The orchestrator chat turn whose reply set it up. Empty when it was set outside a turn or before the daemon recorded it."`
+	FiredTurnID     string     `json:"firedTurnId,omitempty" description:"The orchestrator chat turn its last firing was delivered into, so that reply can say what woke it."`
 }
 
 // ListFollowUpsResponse is a project's follow-ups, oldest first.
@@ -885,6 +887,10 @@ type SpawnSessionRequest struct {
 	// write a file in its artifact directory instead of opening a PR. Omitted is
 	// the ordinary task flow.
 	RequestedOutput domain.RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact"`
+	// BrowserTemporary opens the session's browser signed out, separate from every
+	// other session, and cleared when the session ends. A profile the user picks
+	// for the session still wins.
+	BrowserTemporary bool `json:"browserTemporary,omitempty"`
 
 	// DisplayName is the sidebar label for the session, capped at 100 characters.
 	// `ao spawn --name` always sets it; other clients (e.g. the desktop new-task
@@ -3282,6 +3288,7 @@ type OpenShellTerminalRequest struct {
 	Title         string `json:"title,omitempty" description:"Tab title for the new shell, for a client that already shows its tab. Trimmed; omitted or empty numbers it after the existing shells (Terminal N)."`
 	Cols          int    `json:"cols,omitempty" description:"Initial terminal columns. With rows, the shell starts immediately at this grid instead of waiting for the client to attach (startOnAttach is then ignored)."`
 	Rows          int    `json:"rows,omitempty" description:"Initial terminal rows. See cols."`
+	Agent         string `json:"agent,omitempty" description:"Coding agent (harness id, such as claude-code or codex) to start in the new shell once it reaches its first prompt. Quitting the agent leaves the shell open. Needs bash, zsh, sh or fish (on Windows: PowerShell, Command Prompt, bash or sh). Chat-only agents are refused."`
 }
 
 // UpdateShellTerminalRequest is the body of PATCH /api/v1/shell-terminals/{handleId}.
@@ -6315,6 +6322,36 @@ type DeviceAvailabilityRequest struct {
 // DeviceAvailabilityResponse is whether devices are now available.
 type DeviceAvailabilityResponse struct {
 	Enabled bool `json:"enabled"`
+}
+
+// StorageItem is one thing on this computer's disk its user can delete.
+type StorageItem struct {
+	Kind         string     `json:"kind" enum:"simulator,emulator,session" description:"session is the installed packages and app builds in a session's folder."`
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	Detail       string     `json:"detail,omitempty" description:"A device's OS version, or the id of a session's project."`
+	Bytes        *int64     `json:"bytes,omitempty" description:"What deleting it frees. Absent until measured."`
+	UsedAt       *time.Time `json:"usedAt,omitempty"`
+	State        string     `json:"state" enum:"free,in_use,running" description:"Only a free item can be deleted."`
+	SessionID    string     `json:"sessionId,omitempty" description:"The session that holds the device, else the one it was made for."`
+	SessionTitle string     `json:"sessionTitle,omitempty"`
+	Ended        bool       `json:"ended,omitempty" description:"The files of a session that ended."`
+	DeletesAt    *time.Time `json:"deletesAt,omitempty" description:"When Orchestrator deletes a device it made for a session that ended."`
+}
+
+// StorageResponse is the body of GET /api/v1/storage.
+type StorageResponse struct {
+	FreeBytes  int64             `json:"freeBytes" description:"0 when it cannot be read."`
+	TotalBytes int64             `json:"totalBytes"`
+	Measuring  bool              `json:"measuring" description:"Session folders are still being measured: read again shortly."`
+	Items      []StorageItem     `json:"items"`
+	Errors     map[string]string `json:"errors" description:"Why the items of a kind could not be read, by kind."`
+}
+
+// StorageDeleteRequest names the item to delete.
+type StorageDeleteRequest struct {
+	Kind string `json:"kind" enum:"simulator,emulator,session"`
+	ID   string `json:"id"`
 }
 
 // SessionDeviceResponse carries a session's lease, null when it has none.

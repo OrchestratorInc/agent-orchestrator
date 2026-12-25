@@ -3644,6 +3644,53 @@ paths:
                 $ref: "#/components/schemas/ProjectRoutineList"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/follow-ups:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listProjectFollowUps
+      tags: [Projects]
+      description: >-
+        The reminders and watches the project's Orchestrator V2 orchestrator
+        set up: every open one, and those that fired into its chat in the last
+        30 days, oldest first. The orchestrator sets them itself when asked.
+        Only on a control plane whose offering lists orchestrator.follow-ups.
+      responses:
+        "200":
+          description: The project's follow-ups.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectFollowUpList"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/follow-ups/{followUpId}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+      - name: followUpId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: cancelProjectFollowUp
+      tags: [Projects]
+      description: >-
+        Remove one open reminder or watch, so it never wakes the orchestrator.
+        404 not_found when the project has no open one with that id: it
+        already fired or was removed.
+      responses:
+        "200":
+          description: The project's follow-ups after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectFollowUpList"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/repos:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -4943,6 +4990,14 @@ paths:
             same either way. Send it only when /me offering.features lists
             session.repositories.
           schema: { type: boolean }
+        - name: looseFiles
+          in: query
+          required: false
+          description: >-
+            true when the caller shows looseFiles to the person before they
+            confirm the move. Without it a session that has any is refused
+            with 409 MOVE_LOOSE_FILES, so they are never deleted unseen.
+          schema: { type: boolean }
       responses:
         "200":
           description: The move as it stands.
@@ -4990,6 +5045,24 @@ paths:
                           description: >-
                             The move pushes its branch. One with nothing its
                             origin lacks goes by its commit alone.
+                  looseFiles:
+                    type: object
+                    description: >-
+                      Files and folders of the session that are in none of its
+                      repositories. The move leaves them behind, and they are
+                      deleted with the session. Absent when there are none.
+                    required: [id, total, paths]
+                    properties:
+                      id:
+                        type: string
+                        description: >-
+                          Stands for exactly these files; pass it to
+                          move/export as looseFilesId.
+                      total: { type: integer }
+                      paths:
+                        type: array
+                        description: The first 100. A folder ends in a slash.
+                        items: { type: string }
                   transcript:
                     type: object
                     description: >-
@@ -5018,6 +5091,12 @@ paths:
             MOVE_WORKER_TOO_OLD: the session's worker is too old to move it;
             restarting the session updates it. Refused before the worker is
             asked, so nothing stopped, committed or pushed.
+            MOVE_LOCAL_ONLY_WORK: the move would lose work only the session's
+            machine has, such as a stash, commits on another branch, a linked
+            worktree or a changed submodule; the message names the repository
+            and the work. MOVE_LOOSE_FILES: the session has files outside its
+            repositories that the caller did not say it shows;
+            details.looseFiles lists them, as move/preview does.
           content:
             application/json:
               schema:
@@ -5071,6 +5150,15 @@ paths:
             same either way. Send it only when /me offering.features lists
             session.repositories.
           schema: { type: boolean }
+        - name: looseFilesId
+          in: query
+          required: false
+          description: >-
+            looseFiles.id of the move/preview whose files the person agreed to
+            leave behind. Without it, or once those files are not the same, a
+            session that has any is refused with 409 MOVE_LOOSE_FILES. Ignored
+            with a moveId, or while a move holds the session.
+          schema: { type: string }
       responses:
         "200":
           description: The pushed branch, in the shape an AO daemon's move/import takes.
@@ -5109,6 +5197,13 @@ paths:
             MOVE_WORKER_TOO_OLD: the session's worker is too old to move it;
             restarting the session updates it. Refused before the worker is
             asked, so nothing stopped, committed or pushed.
+            MOVE_LOCAL_ONLY_WORK: the move would lose work only the session's
+            machine has, such as a stash, commits on another branch, a linked
+            worktree or a changed submodule; the message names the repository
+            and the work. MOVE_LOOSE_FILES: the session has files outside its
+            repositories that the caller did not say the person saw;
+            details.looseFiles lists them, as move/preview does. Both
+            are refused before anything is committed or pushed.
             MOVE_AGENT_STILL_RUNNING: some of the agent's processes could not
             be confirmed stopped, so nothing was committed or pushed; trying
             again is safe (it ends them first). MOVE_TURNS_QUEUED: messages
@@ -12596,13 +12691,21 @@ components:
           type: string
         maxActiveSandboxes:
           type: integer
-          description: Sessions with a sandbox, running or paused, orchestrators included.
+          deprecated: true
+          description: >-
+            Not a limit to show. No plan limits how many sessions exist. Older
+            apps read it as the plan's total sessions, so it is a number no
+            organization reaches; an older control plane enforces it.
         maxRunningSandboxes:
           type: integer
-          description: How many of them may run at once.
+          description: How many sessions may run at once, orchestrators and workers together.
         orchestratorSlots:
           type: integer
-          description: Running slots reserved for orchestrators.
+          deprecated: true
+          description: >-
+            Not a limit to show. Orchestrators take the same running slots as
+            workers. Older apps read it as slots reserved for orchestrators;
+            an older control plane enforces it.
         windowHours:
           type: integer
           description: Length of the rolling usage window.
@@ -14052,7 +14155,9 @@ components:
             prWatch, prWatchLimit and morningBrief; without it a client sends
             none of them. orchestrator.objective-template when
             setOrchestratorIdentity also takes objectiveTemplate; without it a
-            client sends none.
+            client sends none. orchestrator.follow-ups when
+            listProjectFollowUps and cancelProjectFollowUp answer; without it a
+            client lists no reminders or watches.
             cloud-desktop when the control plane serves Cloud
             Desktop, each session's isolated virtual Linux desktop (its
             desktop routes are outside this contract); without it those
@@ -16777,6 +16882,67 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ProjectRoutine"
+    ProjectFollowUp:
+      type: object
+      required: [id, kind, target, instruction, status, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum: [timer, event_watch]
+          description: A timer fires at dueAt; a watch fires on an event.
+        target:
+          type: string
+          enum: [worker, user, pr]
+          description: What it is about, a worker, the user, or a GitHub pull request.
+        workerSessionId:
+          type: string
+          format: uuid
+          description: The worker it is about.
+        match:
+          type: string
+          description: >-
+            The event a watch waits for: a worker report state, a user event
+            (user_replied, question_answered, user_returned) or a PR event
+            (addressed, review_requested, new_commits, ci_finished, closed).
+            For a timer on the user, the event that makes it not fire.
+        pr:
+          type: string
+          description: The pull request of a PR watch, as owner/repo#12.
+        instruction:
+          type: string
+          description: What the orchestrator does when it fires.
+        status:
+          type: string
+          enum: [open, fired, canceled, timed_out, satisfied]
+        dueAt:
+          type: string
+          format: date-time
+          description: When a timer fires next, or when a watch times out.
+        createdAt:
+          type: string
+          format: date-time
+        closedAt:
+          type: string
+          format: date-time
+        createdTurnId:
+          type: string
+          format: uuid
+          description: The orchestrator chat turn whose reply set it up. Absent when it was set outside a turn.
+        firedTurnId:
+          type: string
+          format: uuid
+          description: The orchestrator chat turn its last firing woke, so that reply can say what woke it.
+    ProjectFollowUpList:
+      type: object
+      required: [followUps]
+      properties:
+        followUps:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectFollowUp"
     PauseProjectRoutineInput:
       type: object
       additionalProperties: false

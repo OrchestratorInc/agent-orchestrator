@@ -524,11 +524,11 @@ export type CloudProviderConnection = {
 /** A plan's limits, from its Stripe product. Session-hours are counted per running session. */
 export type CloudPlanLimits = {
 	plan: string;
-	/** Sessions with a sandbox, running or paused, orchestrators included. */
+	/** Retired, not shown: no plan limits how many sessions exist. */
 	maxActiveSandboxes: number;
-	/** How many of them may run at once; 0 on a plan set up before running caps. */
+	/** Sessions running at once, orchestrators and workers together; 0 on a plan set up before running caps. */
 	maxRunningSandboxes?: number;
-	/** Running slots kept for orchestrators. */
+	/** Retired, not shown: orchestrators take the same running slots as workers. */
 	orchestratorSlots: number;
 	windowHours: number;
 	windowSessionHours: number;
