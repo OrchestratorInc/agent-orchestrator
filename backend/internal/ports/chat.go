@@ -601,6 +601,14 @@ type ChatUserMessage struct {
 	QueuedProviderSwitch string
 }
 
+// PromptSender is who wrote a session's opening prompt: another session's agent, an
+// automation run, or the user when it is empty.
+type PromptSender struct {
+	SessionID       domain.SessionID
+	AutomationRunID domain.AutomationRunID
+	AutomationName  string
+}
+
 // MessageDeliveryOptions describes facts about the message independent of the
 // mechanism AO uses to deliver it.
 type MessageDeliveryOptions struct {
