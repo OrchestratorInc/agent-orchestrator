@@ -8,6 +8,7 @@ import { useCloudSessionEventListener } from "./useCloudSessionEvents";
 
 /** The control plane's event for a commit or delete of a session's artifacts. */
 export const CLOUD_ARTIFACT_CHANGED_EVENT = "artifact.changed";
+const ARTIFACT_EVENT_TYPES: readonly string[] = [CLOUD_ARTIFACT_CHANGED_EVENT];
 /** How long a burst of cloud artifact changes (a replayed history, several commits) is folded into one reread. */
 const CLOUD_ARTIFACT_REFRESH_MS = 250;
 
@@ -33,17 +34,22 @@ function useCloudArtifactChanges(orgId: string | undefined, sessionId: string, e
 	const { baseUrl } = useCloudCp(enabled);
 	const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	useEffect(() => () => clearTimeout(timer.current), []);
+	const refresh = () => {
+		if (!orgId || timer.current) return;
+		timer.current = setTimeout(() => {
+			timer.current = undefined;
+			void queryClient.invalidateQueries({ queryKey: cloudArtifactSessionFilesQueryKey(baseUrl, orgId, sessionId) });
+		}, CLOUD_ARTIFACT_REFRESH_MS);
+	};
 	useCloudSessionEventListener({
 		baseUrl,
 		orgId,
 		sessionId,
 		enabled,
+		types: ARTIFACT_EVENT_TYPES,
 		onEvent: (event) => {
-			if (event.type !== CLOUD_ARTIFACT_CHANGED_EVENT || !orgId || timer.current) return;
-			timer.current = setTimeout(() => {
-				timer.current = undefined;
-				void queryClient.invalidateQueries({ queryKey: cloudArtifactSessionFilesQueryKey(baseUrl, orgId, sessionId) });
-			}, CLOUD_ARTIFACT_REFRESH_MS);
+			if (event.type === CLOUD_ARTIFACT_CHANGED_EVENT) refresh();
 		},
+		onSkip: refresh,
 	});
 }

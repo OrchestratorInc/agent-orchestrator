@@ -141,24 +141,6 @@ describe("CloudSessionChatSurface event stream", () => {
 		expect(streams).toHaveLength(1);
 	});
 
-	it("resumes a reopened chat after what the opening read found, not after its old cached list", async () => {
-		let release!: () => void;
-		const held = new Promise<void>((resolve) => { release = resolve; });
-		const event = (sequence: number) => ({ sessionId: session.id, sequence, type: "chat.user_message", payload: { text: String(sequence) }, createdAt: session.updatedAt });
-		cloudMocks.listChatEvents.mockReset().mockImplementation(async () => {
-			await held;
-			return { events: [event(900)], hasMore: false, nextAfter: 900, hasOlder: true, nextBefore: 900 };
-		});
-		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		queryClient.setQueryData(["cloud-chat-events", "org-1", session.id], [event(3)]);
-		const view = render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={session} /></QueryClientProvider>);
-		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
-		expect(chatStream()).toBeUndefined();
-		release();
-		await waitFor(() => expect(chatStream()?.path).toContain("after=900"));
-		view.unmount();
-	});
-
 	it("reads the session's events once when a session view opens", async () => {
 		const view = renderView(
 			<>

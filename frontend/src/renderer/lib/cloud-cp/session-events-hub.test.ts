@@ -268,11 +268,8 @@ describe("subscribeCloudSessionEvents", () => {
 		const bridge = fakeBridge();
 		let holds: number | "loading" = "loading";
 		subscribe(bridge, { live: true });
-		subscribe(bridge, { onEvent: vi.fn() });
 		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => holds });
 		await vi.advanceTimersByTimeAsync(10_000);
-		subscribe(bridge, { onEvent: vi.fn() });
-		await vi.advanceTimersByTimeAsync(1_000);
 		expect(bridge.paths()).toEqual([`${EVENTS_PATH}?live=1&types=session.live`]);
 		holds = 900;
 		await vi.advanceTimersByTimeAsync(300);
@@ -293,6 +290,39 @@ describe("subscribeCloudSessionEvents", () => {
 		holds = 40;
 		await vi.advanceTimersByTimeAsync(300);
 		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=40`);
+	});
+
+	it("keeps a slow chat's place while a narrower stream runs on, so nothing between is missed", async () => {
+		vi.useFakeTimers();
+		const bridge = fakeBridge();
+		const chat = vi.fn();
+		const pullRequests = vi.fn();
+		let holds: number | "loading" = "loading";
+		subscribe(bridge, { onEvent: pullRequests, types: ["scm.updated"] });
+		subscribe(bridge, { onEvent: chat, resumeAfter: () => holds });
+		await vi.advanceTimersByTimeAsync(6_000);
+		expect(bridge.paths()).toEqual([`${EVENTS_PATH}?types=scm.updated`]);
+		bridge.emit("stream-1", eventFrame(1_810, "scm.updated"));
+		expect(pullRequests).toHaveBeenCalledTimes(1);
+		expect(chat).not.toHaveBeenCalled();
+		holds = 1_800;
+		await vi.advanceTimersByTimeAsync(300);
+		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=1800`);
+	});
+
+	it("goes back for what a full stream passed while a chat was slow to load", async () => {
+		vi.useFakeTimers();
+		const bridge = fakeBridge();
+		const chat = vi.fn();
+		let holds: number | "loading" = "loading";
+		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => 900 });
+		subscribe(bridge, { onEvent: chat, resumeAfter: () => holds });
+		await vi.advanceTimersByTimeAsync(6_000);
+		bridge.emit("stream-1", eventFrame(1_000));
+		expect(chat).not.toHaveBeenCalled();
+		holds = 950;
+		await vi.advanceTimersByTimeAsync(300);
+		expect(bridge.paths()).toEqual([`${EVENTS_PATH}?after=900`, `${EVENTS_PATH}?after=950`]);
 	});
 
 	it("resumes a replay that dropped from where it got to", async () => {

@@ -83,7 +83,7 @@ interface Hub {
 	/** The types the stream that set lastSequence asked for: it skipped the others. */
 	lastTypes?: readonly string[];
 	waitingSince?: number;
-	/** Subscribers the stream started without when the wait for one still loading ran out. */
+	/** Subscribers the stream started without: still loading when the wait ran out. */
 	late: Set<CloudSessionEventsSubscriber>;
 	lateTimer?: ReturnType<typeof setInterval>;
 	/** Subscribers that joined since the connection was last brought in line. */
@@ -132,22 +132,25 @@ function clearTimer(hub: Hub): void {
 	hub.timer = undefined;
 }
 
-/** Takes every type from wherever the stream starts: alone, it would start at the session's first event. */
-function followsAnyStart(subscriber: CloudSessionEventsSubscriber): boolean {
-	return Boolean(subscriber.onEvent) && !subscriber.types && subscriber.resumeAfter?.() === undefined;
-}
-
-/** Leaves out the subscribers still loading, and those that follow wherever they start, until they have loaded. */
+/** Leaves out the subscribers still loading, and brings each back in once it has loaded. */
 function startWithoutLoading(hub: Hub): void {
 	for (const subscriber of hub.subscribers) {
-		if (followsAnyStart(subscriber) || (subscriber.onEvent && subscriber.resumeAfter?.() === "loading")) hub.late.add(subscriber);
+		if (subscriber.onEvent && subscriber.resumeAfter?.() === "loading") hub.late.add(subscriber);
 	}
 	hub.lateTimer ??= setInterval(() => {
-		for (const subscriber of hub.late) if (subscriber.resumeAfter?.() === "loading") return;
-		hub.joined.push(...hub.late);
-		hub.late.clear();
-		clearLateTimer(hub);
-		scheduleSettle(hub);
+		for (const subscriber of hub.late) {
+			const resume = subscriber.resumeAfter?.();
+			if (resume === "loading") continue;
+			hub.late.delete(subscriber);
+			hub.joined.push(subscriber);
+			// The stream passed events this one was never sent: go back for them.
+			if (typeof resume === "number" && hub.lastSequence !== undefined && resume < hub.lastSequence && covers(hub.lastTypes, subscriber.types)) {
+				hub.lastSequence = resume;
+				if (hub.connection?.events) restart(hub, resume);
+			}
+			scheduleSettle(hub);
+		}
+		if (hub.late.size === 0) clearLateTimer(hub);
 	}, RESUME_WAIT_STEP_MS);
 }
 
@@ -241,7 +244,10 @@ function connect(hub: Hub, from?: number): void {
 			if (typeof event.sequence === "number") {
 				hub.lastSequence = Math.max(hub.lastSequence ?? 0, event.sequence);
 			}
-			for (const subscriber of [...hub.subscribers]) subscriber.onEvent?.(event);
+			// One that wants more than this stream carries, or is still left out, would take a partial stream for a complete one.
+			for (const subscriber of [...hub.subscribers]) {
+				if (!hub.late.has(subscriber) && covers(types, subscriber.types)) subscriber.onEvent?.(event);
+			}
 		},
 	}).then(() => {
 		clearInterval(connection.watchdog);
@@ -338,8 +344,7 @@ export function subscribeCloudSessionEvents(
 	}
 	const current = hub;
 	current.subscribers.add(subscriber);
-	if (current.late.size > 0 && followsAnyStart(subscriber)) current.late.add(subscriber);
-	else current.joined.push(subscriber);
+	current.joined.push(subscriber);
 	scheduleSettle(current);
 	let subscribed = true;
 	return () => {
