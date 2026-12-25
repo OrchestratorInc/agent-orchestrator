@@ -5522,7 +5522,7 @@ func TestKill_WorkspaceProjectAlreadyAbsentStaysFreed(t *testing.T) {
 	}
 }
 
-func TestKill_WorkspaceProjectFailsClosedOnUnregisteredChildRows(t *testing.T) {
+func TestKill_WorkspaceProjectPreservesWorktreesOnUnregisteredChildRows(t *testing.T) {
 	m, st, _, ws := newManager()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
 	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api"}}
@@ -5539,17 +5539,17 @@ func TestKill_WorkspaceProjectFailsClosedOnUnregisteredChildRows(t *testing.T) {
 	}
 
 	freed, err := m.Kill(ctx, "mer-1")
-	if err == nil || !strings.Contains(err.Error(), "old-api") {
-		t.Fatalf("freed=%v err=%v, want unresolved historical row error", freed, err)
-	}
-	if freed {
-		t.Fatal("workspace must not be reported freed when historical rows are unresolved")
+	if err != nil || freed {
+		t.Fatalf("freed=%v err=%v, want the session archived with its workspace preserved", freed, err)
 	}
 	if len(ws.calls) != 0 {
 		t.Fatalf("destroy calls = %v, want none", ws.calls)
 	}
-	if st.sessions["mer-1"].IsTerminated {
-		t.Fatal("session must remain active when workspace rows cannot be resolved")
+	if !st.sessions["mer-1"].IsTerminated {
+		t.Fatal("session must be terminated when a repo was removed from its project")
+	}
+	if rows := st.worktrees["mer-1"]; len(rows) != 3 {
+		t.Fatalf("worktree rows = %+v, want all three kept for a later cleanup", rows)
 	}
 }
 
