@@ -8911,9 +8911,13 @@ paths:
         Create or replace the organization's bring-your-own Coder connection
         (org admins). The token is required on first save and when baseUrl
         changes; otherwise an omitted token keeps the stored one. An omitted
-        owner is derived from the token. 422 coder_gateway_refused when a
-        gateway in front of the server, such as Cloudflare Access, answers in
-        its place: headers has to carry what it asks for.
+        owner is derived from the token. 402 PLAN_REQUIRED on the free plan
+        (offering.features lists own-coder-needs-plan). 422 coder_gateway_refused
+        when a gateway in front of the server, such as Cloudflare Access, answers
+        in its place: headers has to carry what it asks for. 422
+        validation_error when the server refuses the token, or the token's
+        account cannot manage the saved owner's workspaces. 424
+        coder_unavailable when the server does not answer.
       requestBody:
         required: true
         content:
@@ -8969,8 +8973,10 @@ paths:
       description: >-
         The coder_parameter inputs the template's active version declares, read
         from the organization's own Coder connection (or the deployment's Coder
-        when it has none). 403 provider_forbidden for organizations without
-        Coder; 404 coder_template_not_found for an unknown template; 422
+        when it has none). 402 PLAN_REQUIRED when only a paid plan is missing;
+        403 provider_forbidden for organizations without
+        Coder; 404 coder_template_not_found for an unknown template; 429
+        rate_limited while other reads of the organization's own Coder run; 422
         coder_token_rejected, 422 coder_gateway_refused or 424
         coder_unavailable when the organization's own Coder refuses the saved
         token, a gateway in front of it refuses the request, or it does not
@@ -13794,7 +13800,9 @@ components:
             (ProjectOrchestratorSandboxProvider): the deployment offers coder
             and the Cloud VM, and the organization may run Coder as its own
             (customCoder), coder-request-headers when the organization's Coder
-            connection takes request headers (PutOrgCoderConfigInput.headers), session.branch, session.transcriptImport and
+            connection takes request headers (PutOrgCoderConfigInput.headers), own-coder-needs-plan when only a paid plan
+            is missing for the organization to connect its own Coder, or to start sessions on the one it has,
+            session.branch, session.transcriptImport and
             session.artifactImport for sessions moving here from another
             machine, session.repositories when a session of several
             repositories can move both ways
@@ -13865,11 +13873,11 @@ components:
         customCoder:
           type: boolean
           description: >-
-            The organization may connect its own Coder deployment: it holds the
-            coder capability (WorkOS metadata capabilities=coder), or the
-            deployment offers coder without gating it. Also true while the
-            organization still has a stored connection, so it can inspect or
-            clear one. Absent from older control planes.
+            The organization may connect its own Coder deployment: it is on a
+            paid plan, or holds the coder capability (WorkOS metadata
+            capabilities=coder), and the deployment offers coder. Also true
+            while the organization still has a stored connection, so it can
+            inspect or clear one. Absent from older control planes.
         artifacts:
           type: boolean
           description: >-

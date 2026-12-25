@@ -14,6 +14,8 @@ export interface HeaderDraft {
 	key: number;
 	name: string;
 	value: string;
+	/** The control plane has this header: only the remove button removes it, not an empty name. */
+	saved?: boolean;
 }
 
 /** The control plane takes this many. */
@@ -21,11 +23,11 @@ const MAX_HEADERS = 10;
 const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-const isBlank = (header: HeaderDraft) => header.name.trim() === "" && header.value.trim() === "";
+const isBlank = (header: HeaderDraft) => !header.saved && header.name.trim() === "" && header.value.trim() === "";
 const isStored = (header: HeaderDraft, stored: string[]) => stored.some((name) => sameName(name, header.name));
 
 export function headerDraftsOf(stored: string[] = []): HeaderDraft[] {
-	return stored.map((name, key) => ({ key, name, value: "" }));
+	return stored.map((name, key) => ({ key, name, value: "", saved: true }));
 }
 
 /** The headers a save sends, by name; an empty value keeps the stored one. */
@@ -39,8 +41,9 @@ export function headersChanged(headers: HeaderDraft[], stored: string[] = []): b
 	return filled.length !== stored.length || filled.some((header) => header.value.trim() !== "" || !isStored(header, stored));
 }
 
-/** A name that cannot be sent, or is there twice. */
+/** A name that cannot be sent, is there twice, or was cleared. */
 function headersInvalid(headers: HeaderDraft[]): boolean {
+	if (headers.some((header) => header.saved && header.name.trim() === "")) return true;
 	const names = headers.map((header) => header.name.trim()).filter((name) => name !== "");
 	return names.some((name, index) => !HEADER_NAME.test(name) || names.findIndex((other) => sameName(other, name)) !== index);
 }
@@ -51,10 +54,16 @@ export function headersComplete(headers: HeaderDraft[], stored: string[] = []): 
 		isBlank(header) || (header.name.trim() !== "" && (header.value.trim() !== "" || isStored(header, stored))));
 }
 
-/** "Name: value", as Cloudflare copies a service token, fills both fields wherever it is pasted. */
+/**
+ * "Name: value", as Cloudflare copies a service token, fills both fields
+ * wherever it is pasted. A value may have a colon itself (a URL, "user:key"), so
+ * there it takes the header's own name, or a space after the colon while the
+ * header has no name yet.
+ */
 function edited(header: HeaderDraft, field: "name" | "value", text: string): HeaderDraft {
-	const pasted = /^\s*([^\s:]+):\s*(.*)$/.exec(text);
-	if (pasted && (field === "name" || sameName(pasted[1], header.name))) return { ...header, name: pasted[1], value: pasted[2].trim() || header.value };
+	const pasted = /^\s*([^\s:]+):(\s*)(.*)$/.exec(text);
+	const named = pasted && (field === "name" || sameName(pasted[1], header.name) || (header.name.trim() === "" && pasted[2] !== ""));
+	if (named) return { ...header, name: pasted[1], value: pasted[3].trim() || header.value };
 	return { ...header, [field]: text };
 }
 
