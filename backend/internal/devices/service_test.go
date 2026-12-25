@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -559,6 +560,66 @@ func TestInstallValidatesPathAndLease(t *testing.T) {
 	}
 	if len(p.installed) != 1 || p.installed[0] != app {
 		t.Fatalf("installed = %v", p.installed)
+	}
+}
+
+func TestBadInstallOrLaunchLeavesASleepingDeviceOff(t *testing.T) {
+	p := iosFleet()
+	svc, clock := budgetService(t, p, 3*iosDeviceMemory)
+	ctx := context.Background()
+	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+	clock.advance(defaultIdleSuspendAfter + time.Second)
+	svc.suspendIdle(ctx)
+	if held, _ := svc.Lease("s-1", ""); !held.Suspended {
+		t.Fatal("device did not go to sleep")
+	}
+	p.setBooted("A", false)
+	apk := filepath.Join(t.TempDir(), "app.apk")
+	if err := os.WriteFile(apk, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Install(ctx, "s-1", "", filepath.Join(t.TempDir(), "missing.app")); apiCode(err) != "ARTIFACT_NOT_FOUND" {
+		t.Fatalf("missing build err = %v, want ARTIFACT_NOT_FOUND", err)
+	}
+	if _, err := svc.Install(ctx, "s-1", "", apk); apiCode(err) != "ARTIFACT_WRONG_PLATFORM" {
+		t.Fatalf("apk on iOS err = %v, want ARTIFACT_WRONG_PLATFORM", err)
+	}
+	if _, err := svc.Launch(ctx, "s-1", "", " "); apiCode(err) != "APP_ID_REQUIRED" {
+		t.Fatalf("empty app id err = %v, want APP_ID_REQUIRED", err)
+	}
+	p.mu.Lock()
+	booted := append([]string(nil), p.booted...)
+	p.mu.Unlock()
+	if !slices.Equal(booted, []string{"A"}) {
+		t.Fatalf("booted %v, want only the first open", booted)
+	}
+	if held, _ := svc.Lease("s-1", ""); !held.Suspended {
+		t.Fatal("a refused install or launch woke the device")
+	}
+}
+
+func TestInstallChecksTheBuildOnTheDeviceAWakeReplacedItWith(t *testing.T) {
+	p := dualFleet()
+	svc, clock := dualService(t, p, 8*iosDeviceMemory)
+	ctx := context.Background()
+	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+	clock.advance(defaultIdleSuspendAfter + time.Second)
+	svc.suspendIdle(ctx)
+	if held, _ := svc.Lease("s-1", ""); !held.Suspended {
+		t.Fatal("device did not go to sleep")
+	}
+	p.removeDevice("A")
+	p.bootErr = map[string]error{"A": errors.New("Invalid device: A")}
+	p.platforms = []ports.DevicePlatformAvailability{{Platform: ports.DevicePlatformIOS}, {Platform: ports.DevicePlatformAndroid, Available: true}}
+	app := filepath.Join(t.TempDir(), "App.app")
+	if err := os.Mkdir(app, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Install(ctx, "s-1", "", app); apiCode(err) != "ARTIFACT_WRONG_PLATFORM" {
+		t.Fatalf("iOS build after the wake moved to Android err = %v, want ARTIFACT_WRONG_PLATFORM", err)
+	}
+	if len(p.installed) != 0 {
+		t.Fatalf("installed %v on the replacement device", p.installed)
 	}
 }
 
