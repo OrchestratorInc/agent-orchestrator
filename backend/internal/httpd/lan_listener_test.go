@@ -424,6 +424,7 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		"/api/v1/desktop/sessions/ao-1/workspace",
 		"/api/v1/desktop/sessions/ao-1/artifacts",
 		"/api/v1/system/install/cua-driver",
+		"/api/v1/system/install/gh/",
 		"/api/v1/system/install/gh/other",
 		"/api/v1/computer-use/status",
 		"/api/v1/dictation/other",

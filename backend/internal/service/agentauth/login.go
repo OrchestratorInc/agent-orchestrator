@@ -426,7 +426,7 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		cmd.Stdout, cmd.Stderr = output, output
 		if hasRemoteBrowser(ctx) && s.dataDir != "" {
 			// Without the capture the CLI's paste-code or device-code link still works.
-			if browser, stop, err := captureBrowser(filepath.Join(s.dataDir, authWorkspaceRootName), func(link string) {
+			if browser, stop, err := captureBrowser(loginCtx, filepath.Join(s.dataDir, authWorkspaceRootName), func(link string) {
 				s.mu.Lock()
 				defer s.mu.Unlock()
 				op.publishLink(link)

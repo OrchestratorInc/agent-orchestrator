@@ -164,7 +164,7 @@ func isLANControlBlockedPath(path string) bool {
 	if strings.HasPrefix(path, "/api/v1/projects/") && strings.HasSuffix(trimmedPath, "/move") {
 		return true
 	}
-	if trimmedPath == lanGitHubCLIInstallPath {
+	if path == lanGitHubCLIInstallPath {
 		return false
 	}
 	for _, prefix := range lanControlBlockedPrefixes {

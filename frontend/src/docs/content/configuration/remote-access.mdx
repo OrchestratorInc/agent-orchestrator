@@ -72,7 +72,7 @@ Once a computer is connected, you can finish its setup from the desktop app, wit
 
 - **GitHub:** in **Settings → Remote hosts**, choose the GitHub button beside the computer. Orchestrator installs the GitHub CLI there if it is missing, then signs it in. On Linux it downloads a pinned release into `~/.ao/data/bin/tools` and checks its SHA-256; macOS needs Homebrew there, and Windows needs winget. New project offers the same step when a folder still needs a GitHub repository.
 - **Projects:** choose **New project**, pick the computer, then open a folder, clone a repository, or create a folder with **New folder**.
-- **Harness sign-in:** in **Settings → Agents**, pick the computer and sign in to a harness. The page of a sign-in that returns to `localhost`, such as Claude Code's or Codex's, opens in Orchestrator's Browser, which sends the result to that computer, and the sign-in is kept there. If that page does not work, use a sign-in code for Claude Code or **Device code** for Codex.
+- **Harness sign-in:** in **Settings → Agents**, pick the computer and sign in to a harness. The page of a sign-in that returns to `localhost`, such as Claude Code's or Codex's, opens in Orchestrator's Browser, which sends the result to that computer, and the sign-in is kept there. If that page does not work, use a sign-in code for Claude Code or **Device code** for Codex. A Windows computer cannot hand its sign-in page over, so Claude Code there always uses a sign-in code.
 
 ## Tailscale
 
