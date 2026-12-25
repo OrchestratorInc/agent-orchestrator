@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 )
@@ -279,8 +280,12 @@ func TestRestoreRejectsSavedApprovalsBroaderThanRequestedMode(t *testing.T) {
 			}
 			writeTestFile(t, path, string(config)+"\n"+string(history))
 			_, ok, err := (&Plugin{resolvedBinary: "neovate"}).GetRestoreCommand(context.Background(), ports.RestoreConfig{Session: ports.SessionRef{ID: "ao-session", WorkspacePath: workspace, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "a1b2c3d4"}}, Permissions: tc.requested})
-			if (err != nil) != tc.wantError || ok == tc.wantError {
+			var refused *ports.AgentConfigRefusedError
+			if errors.As(err, &refused) != tc.wantError || ok == tc.wantError {
 				t.Fatalf("restore = %v, %v", ok, err)
+			}
+			if tc.wantError && !strings.Contains(refused.Message, "a1b2c3d4.jsonl") {
+				t.Fatalf("refusal does not say how to undo it: %s", refused.Message)
 			}
 		})
 	}

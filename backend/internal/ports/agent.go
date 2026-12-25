@@ -33,6 +33,14 @@ var (
 	ErrModelEffortProbeUnavailable = errors.New("model effort probe unavailable")
 )
 
+// AgentConfigRefusedError reports that the agent's own saved configuration
+// cannot run under the session until the user changes it. Message is fixed
+// adapter text: never a private path, configured value or command output, so
+// it may be shown to the user.
+type AgentConfigRefusedError struct{ Message string }
+
+func (e *AgentConfigRefusedError) Error() string { return e.Message }
+
 // ErrAgentBinaryNotFound is returned by agent adapters when neither PATH nor
 // any well-known install location holds the agent's binary. The session
 // manager surfaces this BEFORE creating the runtime so a missing CLI doesn't

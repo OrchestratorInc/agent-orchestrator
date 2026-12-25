@@ -34,6 +34,7 @@ var _ ports.AgentRuntimeLaunchEnv = (*Plugin)(nil)
 func (p *Plugin) AugmentRuntimeLaunchEnv(env map[string]string, _ string, _ domain.SessionID, _ string) {
 	env["NEOVATE_SELF_UPDATE"] = "none"
 }
+
 var _ ports.StartupInputReadinessSignaler = (*Plugin)(nil)
 
 // FirstSignalProvesInputReady is true because the plugin reports session-start once Neovate is reading input.

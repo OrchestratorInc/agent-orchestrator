@@ -183,7 +183,8 @@ func validateTranscript(path, nativeID string, mode ports.PermissionMode) error 
 				return errors.New("native transcript has invalid session configuration")
 			}
 			if err := validatePermissionPolicy(*entry.Config, mode); err != nil {
-				return err
+				return &ports.AgentConfigRefusedError{Message: "Neovate saved an approval in this conversation that is broader than the session's permissions (" + err.Error() + "). " +
+					"To restore it, open the file " + nativeID + ".jsonl under .neovate/projects in your home folder, set approvalMode to \"default\" and approvalTools to [] in its first line, then restore again."}
 			}
 		}
 		if entry.Type != "message" {
@@ -238,13 +239,13 @@ func validatePermissionPolicy(saved nativePermissionPolicy, requested ports.Perm
 		return nil
 	}
 	if saved.ApprovalMode == "yolo" {
-		return errors.New("saved native yolo approval exceeds the requested permission mode; reset it in Neovate before restoring")
+		return errors.New("it approves everything")
 	}
 	if len(saved.ApprovalTools) != 0 {
-		return errors.New("saved native tool approvals exceed the requested permission mode; revoke them in Neovate before restoring")
+		return errors.New("it always allows some tools")
 	}
 	if mode == ports.PermissionModeDefault && saved.ApprovalMode == "autoEdit" {
-		return errors.New("saved native autoEdit approval exceeds default permissions; reset it in Neovate before restoring")
+		return errors.New("it allows all edits")
 	}
 	return nil
 }
