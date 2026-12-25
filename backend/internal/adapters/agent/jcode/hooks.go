@@ -314,6 +314,10 @@ func (p *Plugin) TerminateNativeSession(ctx context.Context, session ports.Sessi
 // otherwise it is saved as crashed, and restoring it starts an unasked turn.
 func (p *Plugin) QuitKey() string { return "\x03" }
 
+// FirstSignalProvesInputReady holds messages until the first session_start.
+// jcode v0.99.1 drops anything typed while it is still starting its server.
+func (p *Plugin) FirstSignalProvesInputReady() bool { return true }
+
 // DeriveActivityState maps AO's JCode hook callbacks onto activity states.
 // session_start fires when the TUI attaches (create, attach or resume), before
 // any turn, so it reports idle.
