@@ -23,9 +23,9 @@ export function useSessionTabSessions(ids: readonly string[]): { sessions: reado
 	const cloudProjects = useCloudProjectsQuery({ enabled: needsCloud, subscribed: needsCloud });
 	const cloudSessions = useCloudSessionsQuery({ enabled: needsCloud, subscribed: needsCloud });
 	const shared = useSharedCloudWorkspacesQuery({ enabled: needsCloud, subscribed: needsCloud });
-	const { org } = useCloudOrg();
+	const { org, ready } = useCloudOrg();
 	const sessions = useMemo(() => {
-		if (!needsCloud) return localSessions;
+		if (!needsCloud || !ready) return localSessions;
 		const wanted = new Set(key.split("\n"));
 		const found = new Set(localSessions.map((session) => session.id));
 		const extra: WorkspaceSession[] = [];
@@ -46,6 +46,6 @@ export function useSessionTabSessions(ids: readonly string[]): { sessions: reado
 			extra.push(session);
 		}
 		return extra.length > 0 ? [...localSessions, ...extra] : localSessions;
-	}, [cloudProjects.data, cloudSessions.data, key, localSessions, needsCloud, org?.id, shared.data]);
+	}, [cloudProjects.data, cloudSessions.data, key, localSessions, needsCloud, org?.id, ready, shared.data]);
 	return { sessions, pending: ids.length > 0 && (local.isPending || (needsCloud && (cloudProjects.isLoading || cloudSessions.isLoading || shared.isLoading))) };
 }
