@@ -1597,13 +1597,18 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 				}
 			}
 			requested := cfg.AgentConfig.Permissions
+			NoteSpawnPermissions(ctx, requested, ceiling)
 			if requested == "" && resolvedHarness == domain.HarnessUnreal {
 				requested = ports.PermissionModeBypassPermissions
 			}
 			if isOrchestrator && !v2Worker && cfg.AgentConfig.Permissions == "" && projectPermission == "" {
-				cfg.AgentConfig.Permissions = parentPermission
+				if parentPermission != "" {
+					if cfg.AgentConfig.Permissions, err = clampPermission(resolvedHarness, "", parentPermission, ceiling, nil); err != nil {
+						return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+					}
+				}
 				if requested == "" {
-					requested = parentPermission
+					requested = cfg.AgentConfig.Permissions
 				}
 			}
 			if isOrchestrator && v2Worker && requested == "" && projectPermission == "" && appPermissions != "" &&
@@ -1613,7 +1618,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			if requested != "" && ceiling != "" {
 				mode := domain.PortablePermissionMode(resolvedHarness, requested)
 				if permissionRank(mode) > permissionRank(ceiling) {
-					return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: requested %q exceeds %q", ErrSpawnPermissionExceedsPolicy, mode, ceiling)
+					return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", permissionRefusal(resolvedHarness, requested, ceiling))
 				}
 			}
 		}
@@ -3004,6 +3009,9 @@ func (m *Manager) inheritedSpawnPermissions(ctx context.Context, projectID domai
 	parent, ok, err := m.store.GetSession(ctx, parentID)
 	if err != nil {
 		return "", "", false, false, errors.Errorf("load parent session %s: %w", parentID, err)
+	}
+	if ok {
+		NoteSpawnParent(ctx, parent.Kind)
 	}
 	if !ok || parent.ProjectID != projectID {
 		return "", "", false, false, nil

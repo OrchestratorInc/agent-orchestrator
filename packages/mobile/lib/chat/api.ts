@@ -746,7 +746,8 @@ function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		settings: {
 			model: wire.settings?.model || undefined,
 			reasoningEffort: wire.settings?.reasoningEffort || undefined,
-			approvalMode: (wire.settings?.approvalMode as ApprovalMode | undefined) || undefined,
+			approvalMode: (wire.settings?.approvalMode as string | undefined) === "ask" ? undefined : (wire.settings?.approvalMode as ApprovalMode | undefined) || undefined,
+			readOnly: (wire.settings?.approvalMode as string | undefined) === "ask" || undefined,
 			// Fast mode, where the model has one: dropped here, it always read Off,
 			// and the bolt fell back to Off once its save went unconfirmed.
 			fastMode: wire.settings?.fastMode === true || undefined,

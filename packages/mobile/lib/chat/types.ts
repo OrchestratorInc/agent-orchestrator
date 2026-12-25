@@ -30,6 +30,8 @@ export type TurnSettings = {
 	model?: string;
 	reasoningEffort?: string;
 	approvalMode?: ApprovalMode;
+	/** Shown only: Codex runs read-only and asks first. Set by the daemon, kept while approvalMode is unset. */
+	readOnly?: boolean;
 	/** The agent runs the model in its fast mode, where the model offers one (`ChatModel.supportsFast`). */
 	fastMode?: boolean;
 	/**

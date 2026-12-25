@@ -33,6 +33,8 @@ const (
 	PermissionAcceptEdits       PermissionPolicy = "accept-edits"
 	PermissionAuto              PermissionPolicy = "auto"
 	PermissionBypassPermissions PermissionPolicy = "bypass-permissions"
+	// PermissionAsk is Codex's read-only sandbox; other agents ask in their default.
+	PermissionAsk PermissionPolicy = "ask"
 )
 
 // SessionMode is the durable Cloud execution mode.
@@ -198,6 +200,9 @@ func ClaudePermissionArgs(policy PermissionPolicy) []string {
 
 // CodexPermissionArgs maps AO policy onto Codex approval flags.
 func CodexPermissionArgs(policy PermissionPolicy) []string {
+	if policy == PermissionAsk {
+		return []string{"--sandbox", "read-only", "--ask-for-approval", "on-request", "-c", `approvals_reviewer="user"`}
+	}
 	switch NormalizePermissionPolicy(policy) {
 	case PermissionAcceptEdits:
 		return []string{"--ask-for-approval", "on-request"}

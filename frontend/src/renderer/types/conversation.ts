@@ -984,6 +984,8 @@ export interface TurnSettings {
 	model?: string;
 	reasoningEffort?: string;
 	approvalMode?: ApprovalMode;
+	/** Shown only: Codex runs read-only and asks first. Set by the daemon, kept while approvalMode is unset. */
+	readOnly?: boolean;
 	/** Ask for the provider's faster tier, on models that offer one. */
 	fastMode?: boolean;
 	/** Ask the provider to plan rather than act, where AO sets that per turn. */

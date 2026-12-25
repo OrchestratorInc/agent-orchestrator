@@ -1108,7 +1108,7 @@ func moveWIPNotice(m MoveManifest) string {
 // validPermissionMode accepts an approval mode this machine knows, and none.
 func validPermissionMode(mode domain.PermissionMode) bool {
 	switch mode {
-	case "", domain.PermissionModeDefault, domain.PermissionModeAcceptEdits, domain.PermissionModeAuto, domain.PermissionModeBypassPermissions:
+	case "", domain.PermissionModeDefault, domain.PermissionModeAcceptEdits, domain.PermissionModeAuto, domain.PermissionModeBypassPermissions, domain.PermissionModeAsk:
 		return true
 	}
 	return false

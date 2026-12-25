@@ -1009,6 +1009,12 @@ func (s *Service) switchPermissionsFrom(
 	if request.PermissionMode != "" {
 		mode = ports.NormalizePermissionMode(request.PermissionMode)
 	}
+	if mode == ports.PermissionModeAsk {
+		if request.TargetHarness == domain.HarnessCodex {
+			return mode, mode
+		}
+		mode = ports.PermissionModeDefault
+	}
 	modes, err := s.PermissionModes(ctx, request.TargetHarness)
 	if err != nil || len(modes) == 0 || slices.Contains(modes, mode) {
 		// An agent that cannot run at all is refused by the preflight after this.

@@ -265,7 +265,8 @@ func TestClampPermission(t *testing.T) {
 		{domain.HarnessClaudeCode, "", edits, auto, nil, edits},
 		{domain.HarnessKimi, "", "", edits, []domain.PermissionMode{ask, auto, bypass}, ask},
 		{domain.HarnessCodex, ask, "", auto, nil, ""},
-		{domain.HarnessCodex, "", "", ask, nil, ""},
+		{domain.HarnessCodex, "", "", ask, nil, ports.PermissionModeAsk},
+		{domain.HarnessCodex, "", ask, ask, nil, ports.PermissionModeAsk},
 		{domain.HarnessCodex, "", "", auto, nil, auto},
 		{domain.HarnessCodex, "", "", ask, []domain.PermissionMode{ports.PermissionModeAsk, ask, edits}, ports.PermissionModeAsk},
 		{domain.HarnessUnreal, "", "", auto, []domain.PermissionMode{bypass}, ""},
@@ -278,11 +279,15 @@ func TestClampPermission(t *testing.T) {
 }
 
 func TestSessionStartedByAWorkerIsHeldToTheWorkersMode(t *testing.T) {
-	for _, tt := range []struct{ parent, project, want domain.PermissionMode }{
-		{ports.PermissionModeAcceptEdits, "", ports.PermissionModeAcceptEdits},
-		{ports.PermissionModeAcceptEdits, ports.PermissionModeBypassPermissions, ports.PermissionModeAcceptEdits},
-		{ports.PermissionModeBypassPermissions, ports.PermissionModeAcceptEdits, ports.PermissionModeAcceptEdits},
-		{ports.PermissionModeBypassPermissions, "", ports.PermissionModeAuto},
+	for _, tt := range []struct {
+		harness               domain.AgentHarness
+		parent, project, want domain.PermissionMode
+	}{
+		{domain.HarnessClaudeCode, ports.PermissionModeAcceptEdits, "", ports.PermissionModeAcceptEdits},
+		{domain.HarnessClaudeCode, ports.PermissionModeAcceptEdits, ports.PermissionModeBypassPermissions, ports.PermissionModeAcceptEdits},
+		{domain.HarnessClaudeCode, ports.PermissionModeBypassPermissions, ports.PermissionModeAcceptEdits, ports.PermissionModeAcceptEdits},
+		{domain.HarnessClaudeCode, ports.PermissionModeBypassPermissions, "", ports.PermissionModeAuto},
+		{domain.HarnessCodex, ports.PermissionModeDefault, "", ports.PermissionModeAsk},
 	} {
 		t.Run(fmt.Sprint(tt), func(t *testing.T) {
 			launcher := &recordingLauncher{}
@@ -293,7 +298,7 @@ func TestSessionStartedByAWorkerIsHeldToTheWorkersMode(t *testing.T) {
 			st.projects["mer"] = project
 			if _, _, _, err := m.Spawn(context.Background(), ports.SpawnConfig{
 				ProjectID: chatTestProject, Kind: domain.KindWorker, ParentSessionID: parent.ID,
-				Harness: domain.HarnessClaudeCode, Prompt: "x", RequestedMode: domain.SessionModeChat,
+				Harness: tt.harness, Prompt: "x", RequestedMode: domain.SessionModeChat,
 			}); err != nil {
 				t.Fatal(err)
 			}

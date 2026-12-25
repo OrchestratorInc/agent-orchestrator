@@ -38,6 +38,13 @@ func addSpawnLaunchProps(payload map[string]any, trace sessionmanager.SpawnTrace
 	if trace.Model != "" {
 		payload["model"] = trace.Model
 	}
+	if trace.ParentKind != "" {
+		payload["parent_kind"] = string(trace.ParentKind)
+	}
+	if trace.PermissionLimit != "" {
+		payload["permission_wanted"] = trace.PermissionRequested
+		payload["permission_limit"] = trace.PermissionLimit
+	}
 }
 
 // withSpawnClassification carries err's failed_step and cause on the API

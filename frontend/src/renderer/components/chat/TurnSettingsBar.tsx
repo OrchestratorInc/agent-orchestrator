@@ -292,12 +292,14 @@ export function TurnSettingsBar({
 		: harness === "perplexity" ? PERPLEXITY_APPROVAL_COPY
 		: APPROVAL_COPY;
 	const approvalOrder = harness === "codex" ? CODEX_APPROVAL_ORDER : harness === "agy" ? AGY_APPROVAL_ORDER : APPROVAL_ORDER;
-	const activeApprovalMode = shownApprovalMode(harness, settings.approvalMode ?? "default");
-	const approvalLabel = approvalCopy[activeApprovalMode].label;
+	const readOnly = Boolean(settings.readOnly && !settings.approvalMode);
+	const activeApprovalMode = readOnly ? undefined : shownApprovalMode(harness, settings.approvalMode ?? "default");
+	const approvalLabel = activeApprovalMode ? approvalCopy[activeApprovalMode].label : "Read only";
 	const approvalUnavailable = (mode: ApprovalMode) =>
 		approvalModeLimits?.unavailable.includes(mode) ? `Not available for ${approvalModeLimits.model}` : undefined;
 	const approvalNote = approvalModeLimits?.requested
 		? `${approvalCopy[approvalModeLimits.requested].label} isn't available for ${approvalModeLimits.model}; using ${approvalLabel}.`
+		: readOnly ? "Read only: asks before edits and other commands, like the session that started this one."
 		: undefined;
 	// Every row of the approval menu reports its pick as one: a Cloud chat keeps
 	// its approval mode unless the change says it came from this menu.
@@ -370,7 +372,7 @@ export function TurnSettingsBar({
 		grouped.extra.length > 0;
 	const catalogMode = modeOption
 		? modeOption.choices.find((choice) => choice.value === modeOption.currentValue)?.permissionMode
-		: settings.approvalMode ?? "default";
+		: readOnly ? undefined : settings.approvalMode ?? "default";
 	// When the ACP provider reports accept-edits for a session whose AO tier is auto or
 	// bypass-permissions (a many-to-one echo: both map to the same accept-edits choice),
 	// remember the effective AO tier rather than the catalog label. An explicit accept-edits
@@ -441,7 +443,7 @@ export function TurnSettingsBar({
 	const pendingAgent = pending ? agentLabel(pending.harness) : "";
 	const pendingRuns = (mode: ApprovalMode) => !pendingModes || pendingModes.includes(mode);
 	const chatMode = shownModeOption?.choices.find((choice) => choice.value === shownModeOption.currentValue)?.permissionMode
-		?? settings.approvalMode ?? "default";
+		?? settings.approvalMode ?? (readOnly && pending?.harness === "codex" ? "accept-edits" : "default");
 	const pendingWanted = pending?.approvalMode ?? agentSwitch?.chatPermissionMode ?? chatMode;
 	const pendingMode = pendingRuns(pendingWanted) ? pendingWanted : pendingModes?.[0] ?? pendingWanted;
 	const [pendingCopy, pendingOrder] = pending?.harness === "codex" ? [CODEX_APPROVAL_COPY, CODEX_APPROVAL_ORDER] as const
@@ -706,7 +708,7 @@ export function TurnSettingsBar({
 								label={approvalLabel}
 													title="Approval policy for the next turn"
 													disabled={optionDisabled}
-								leadIcon={unified ? permissionIcon(permissionLook(harness, activeApprovalMode)) : undefined}
+								leadIcon={unified ? permissionIcon(activeApprovalMode && permissionLook(harness, activeApprovalMode)) : undefined}
 								showCaret
 							>
 								{approvalNote ? (
