@@ -128,6 +128,8 @@ type madeLab struct {
 	// looking one up fails with.
 	over map[domain.SessionID]error
 	free int64
+	// provider stands in for p, when set.
+	provider ports.DeviceProvider
 }
 
 const labDisk = 500_000_000_000
@@ -155,8 +157,12 @@ func (l *madeLab) start() {
 	if l.svc != nil {
 		l.svc.Shutdown()
 	}
+	provider := l.provider
+	if provider == nil {
+		provider = l.p
+	}
 	l.svc = newAvailable(Config{
-		DataDir: l.dir, Provider: l.p, MemoryBudget: 20 * iosDeviceMemory,
+		DataDir: l.dir, Provider: provider, MemoryBudget: 20 * iosDeviceMemory,
 		Now: func() time.Time { l.mu.Lock(); defer l.mu.Unlock(); return l.now },
 		Sessions: func(_ context.Context, id domain.SessionID) (SessionInfo, error) {
 			l.mu.Lock()
