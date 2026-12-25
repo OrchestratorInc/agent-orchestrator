@@ -568,6 +568,11 @@ func TestCloudOnlyCommandsNeedAHostedDaemon(t *testing.T) {
 			_, _ = w.Write([]byte(`{"name":"My skill","files":2,"folder":"my-skill"}`))
 		case "POST /api/v1/sessions/w1/repo-requests":
 			_, _ = w.Write([]byte(`{"id":"rr1","repository":"o/r","status":"pending","message":"asked"}`))
+		case "POST /api/v1/sessions/w3/repo-requests":
+			_, _ = w.Write([]byte(`{"id":"rr3","repository":"o/r","status":"pending","message":"asked"}`))
+		case "GET /api/v1/sessions/w3/repo-requests/rr3":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"forbidden","code":"GRANT_REFUSED","message":"outside this grant"}`))
 		case "GET /api/v1/sessions/w1/repo-requests/rr1":
 			_, _ = w.Write([]byte(`{"id":"rr1","repository":"o/r","status":"approved","message":"Checked out o/r at /w/r"}`))
 		default:
@@ -585,6 +590,10 @@ func TestCloudOnlyCommandsNeedAHostedDaemon(t *testing.T) {
 		if out, _, err := executeCLI(t, Deps{}, args...); err != nil || !strings.Contains(out, wants[i]) {
 			t.Fatalf("%v: %q (%v), want %q", args, out, err, wants[i])
 		}
+	}
+	t.Setenv("AO_SESSION_ID", "w3")
+	if _, _, err := executeCLI(t, Deps{}, "repo-request", "o/r", "--wait"); err == nil || ExitCode(err) == exitTimedOut || !strings.Contains(err.Error(), "outside this grant") {
+		t.Fatalf("refused status check: %v (exit %d), want the refusal at once", err, ExitCode(err))
 	}
 	t.Setenv("AO_SESSION_ID", "w2")
 	if out, _, err := executeCLI(t, Deps{}, "secrets"); err != nil || out != "This session gets no secrets.\n" {

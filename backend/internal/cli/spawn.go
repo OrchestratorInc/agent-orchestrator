@@ -263,7 +263,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 							noTakeover = " --no-takeover"
 						}
 						return fmt.Errorf("failed to claim PR %s: %w; worker %s keeps running on %s without it: claim it with `ao session claim-pr --host %s %s %s%s`, since running this spawn again starts a second worker",
-							opts.claimPR, err, res.Session.ID, ctx.host, shellQuote(ctx.host), res.Session.ID, opts.claimPR, noTakeover)
+							opts.claimPR, err, res.Session.ID, ctx.host, shellQuote(ctx.host), res.Session.ID, shellQuote(claimRef), noTakeover)
 					}
 					if killErr := ctx.rollbackSpawnedSession(cmd.Context(), res.Session.ID); killErr != nil {
 						return fmt.Errorf("failed to claim PR %s: %w; rollback of session %s failed: %w", opts.claimPR, err, res.Session.ID, killErr)

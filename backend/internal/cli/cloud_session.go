@@ -230,8 +230,9 @@ func newRepoRequestCommand(ctx *commandContext) *cobra.Command {
 					}
 					getCtx, cancel := context.WithDeadline(cmd.Context(), deadline)
 					err := ctx.getJSON(getCtx, base+"/repo-requests/"+url.PathEscape(res.ID), &res)
+					expired := getCtx.Err() != nil
 					cancel()
-					if err != nil && getCtx.Err() == nil {
+					if err != nil && !expired {
 						return err
 					}
 				}
