@@ -2523,14 +2523,15 @@ describe("slash commands", () => {
 		expect(screen.queryByRole("option", { name: /^Computer use/ })).toBeNull();
 	});
 
-	it("leaves canvas out of the tree when unavailable", async () => {
-		const { field, unmount } = renderComposer({ skills: SKILLS, remoteHost: true });
+	it("leaves canvas out of the tree on remote sessions", async () => {
+		const { field } = renderComposer({ skills: SKILLS, remoteHost: true });
 		await typeInComposer(field, "/");
 		expect(screen.queryByRole("option", { name: /^Canvas/ })).toBeNull();
-		unmount();
+	});
 
-		const cloud = renderComposer({ skills: SKILLS, canvasAvailable: false });
-		await typeInComposer(cloud.field, "/");
+	it("leaves canvas out of the tree when canvasAvailable is false", async () => {
+		const { field } = renderComposer({ skills: SKILLS, canvasAvailable: false });
+		await typeInComposer(field, "/");
 		expect(screen.queryByRole("option", { name: /^Canvas/ })).toBeNull();
 	});
 
