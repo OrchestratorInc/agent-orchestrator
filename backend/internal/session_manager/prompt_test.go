@@ -579,7 +579,7 @@ func TestOrchestratorV2PromptAnswersTheUserBeforeGoingQuiet(t *testing.T) {
 		"You are proactive: move the work toward your objective without waiting to be asked.",
 		"## Every Question Gets an Answer",
 		"Let workers go idle after PR/MR pushes",
-		"Only add or delegate a watcher when explicitly requested by the user or required by an enabled objective",
+		"Only add or delegate PR watches explicitly requested by users or objectives",
 		"make sure something brings you back before you say you'll get back to them",
 		"This comes before every rule below about staying silent.",
 		"You are asleep between turns.",

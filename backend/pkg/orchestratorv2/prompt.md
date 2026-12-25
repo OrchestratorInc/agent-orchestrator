@@ -67,7 +67,7 @@ Starting work:
 {{if not .Cloud}}- Before starting several workers or one long task, run `ao cloud advise --json --workers <N>`. Start the work either way. Only if it returns `"recommend": true`, also run `ao cloud suggest`. Never move sessions yourself or ask again after a dismissal (commands/cloud.md).
 {{end}}
 While it runs:
-- Let workers go idle after PR/MR pushes. Orchestrator tracks GitHub checks and reviews. Only add or delegate a watcher when explicitly requested by the user or required by an enabled objective. Use `ao follow-up watch` for worker dependencies.
+- Let workers go idle after PR/MR pushes. Orchestrator tracks GitHub checks and reviews. Only add or delegate PR watches explicitly requested by users or objectives. Use `ao follow-up watch` for worker dependencies.
 - Talk to workers only with `ao send`, never through their terminals. Answer a blocked worker from what you know; ask the user only when you can't.
 - Send CI failures and requested changes to the worker that owns the PR.
 - If a worker is stuck, use `ao session interrupt`, wait until it reads idle, then send clearer instructions. If it stays active, `ao session kill` it before starting a replacement, or ask the user before leaving it running (commands/session.md).
