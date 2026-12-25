@@ -5,9 +5,10 @@ import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars"
 import { ProjectIcon } from "./ProjectIcon";
 import { ScrollArea } from "radix-ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
+import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { useTranslation } from "react-i18next";
 import { useCreateArtifactSession } from "../hooks/useCreateArtifactSession";
 import { deleteSessionArtifactFile } from "../hooks/useSessionWorkspaceFiles";
@@ -274,6 +275,10 @@ export function ArtifactsView() {
 	const [selecting, setSelecting] = useState(false);
 	const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
 	const [confirmingBulkDelete, setConfirmingBulkDelete] = useState(false);
+	const selectButtonRef = useRef<HTMLButtonElement>(null);
+	const artifactsViewRef = useRef<HTMLDivElement>(null);
+	const bulkDeleteSucceededRef = useRef(false);
+	const restoreBulkDeleteFocus = useRestoreFocusOnClose(confirmingBulkDelete);
 	// A selected file deleted elsewhere leaves the selection as the list
 	// refreshes, so a later file at the same path starts unselected. The
 	// check runs against every artifact, not the filtered cards: the
@@ -355,14 +360,27 @@ export function ArtifactsView() {
 			}
 		},
 		onSuccess: () => {
+			bulkDeleteSucceededRef.current = true;
 			setConfirmingBulkDelete(false);
 			stopSelecting();
 		},
 	});
 	const confirmBulkDelete = () => {
+		bulkDeleteSucceededRef.current = false;
 		bulkDelete.reset();
 		setConfirmingBulkDelete(true);
 	};
+	const handleBulkDeleteCloseAutoFocus = useCallback((event: Event) => {
+		if (!bulkDeleteSucceededRef.current) {
+			restoreBulkDeleteFocus(event);
+			return;
+		}
+		bulkDeleteSucceededRef.current = false;
+		const target = selectButtonRef.current?.isConnected ? selectButtonRef.current : artifactsViewRef.current;
+		if (!target) return;
+		event.preventDefault();
+		target.focus();
+	}, [restoreBulkDeleteFocus]);
 	useEffect(() => {
 		if (!selecting || confirmingBulkDelete) return;
 		const onKeyDown = (event: KeyboardEvent) => {
@@ -550,7 +568,7 @@ export function ArtifactsView() {
 
 	return (
 		<SessionFilesContext.Provider value={sessionFilesOf}>
-		<div className="flex min-h-0 flex-1 flex-col bg-background">
+		<div className="flex min-h-0 flex-1 flex-col bg-background" ref={artifactsViewRef} tabIndex={-1}>
 			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<Package className="size-icon-sm" aria-hidden="true" />}>{t("artifacts.title")}</PageTopbarTitle>} />
 			<div className="shrink-0 pt-3 pr-4 pl-(--space-4_5)">
 				<div className="flex min-h-control-md items-center gap-2">
@@ -690,7 +708,7 @@ export function ArtifactsView() {
 								{hasArtifacts ? (
 									<Tooltip>
 										<TooltipTrigger asChild>
-											<Button type="button" size="icon-sm" variant="quiet" aria-label={t("artifacts.select")} onClick={() => setSelecting(true)}>
+											<Button ref={selectButtonRef} type="button" size="icon-sm" variant="quiet" aria-label={t("artifacts.select")} onClick={() => setSelecting(true)}>
 												<SelectMultiple aria-hidden="true" className="size-icon-sm" />
 											</Button>
 										</TooltipTrigger>
@@ -829,6 +847,7 @@ export function ArtifactsView() {
 					: t("artifacts.bulkDeleteDescription")}
 				destructive
 				error={bulkDelete.error?.message ?? null}
+				onCloseAutoFocus={handleBulkDeleteCloseAutoFocus}
 				onConfirm={() => bulkDelete.mutate(selectedRows)}
 				onOpenChange={setConfirmingBulkDelete}
 				open={confirmingBulkDelete}
