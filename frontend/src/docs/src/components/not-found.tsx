@@ -3,7 +3,6 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { COMPANY } from "@/lib/constants";
 import { docsIssueUrl } from "@/lib/docs-issue";
 import { ArrowUpRight } from "./icons";
 import { LocalizedTitle } from "./page-locale";
@@ -11,7 +10,7 @@ import { LocalizedTitle } from "./page-locale";
 export function NotFound() {
   const { t } = useLingui();
   // One exported page serves every missing URL, so the browser supplies it.
-  const [missing, setMissing] = useState<{ path: string; url: string }>({ path: "/", url: COMPANY.DOCS_URL });
+  const [missing, setMissing] = useState<{ path: string; url: string }>();
   useEffect(() => setMissing({ path: window.location.pathname, url: window.location.href }), []);
 
   return (
@@ -35,7 +34,7 @@ export function NotFound() {
         </Link>
       </div>
       <a
-        href={docsIssueUrl({ title: `Broken link ${missing.path}`, pageUrl: missing.url })}
+        href={docsIssueUrl(missing ? { title: `Broken link ${missing.path}`, pageUrl: missing.url } : { title: "Broken link" })}
         target="_blank"
         rel="noreferrer noopener"
         className="docs-quiet-action"
