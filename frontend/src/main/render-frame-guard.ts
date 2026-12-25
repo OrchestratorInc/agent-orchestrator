@@ -40,9 +40,15 @@ export function cloudArtifactPrefix(url: URL): string | undefined {
  * changes only), as does a cloud session's render page on its control
  * plane. A cloud artifact file may open another file of its session,
  * under the same access prefix, and nothing else. isRemoteRender names a
- * remote host's render on its proxy's render origin, held like a render.
+ * remote host's render on its proxy's render origin, held like a render;
+ * isRemoteArtifact its HTML artifact, held to its session's artifact origin.
  */
-export function blocksRenderFrameNavigation(currentUrl: string, targetUrl: string, isRemoteRender: (url: string) => boolean = () => false): boolean {
+export function blocksRenderFrameNavigation(
+	currentUrl: string,
+	targetUrl: string,
+	isRemoteRender: (url: string) => boolean = () => false,
+	isRemoteArtifact: (url: string) => boolean = () => false,
+): boolean {
 	let currentParsed: URL;
 	try {
 		currentParsed = new URL(currentUrl);
@@ -58,6 +64,7 @@ export function blocksRenderFrameNavigation(currentUrl: string, targetUrl: strin
 			return true;
 		}
 	}
+	if (isRemoteArtifact(currentUrl)) return !isRemoteArtifact(targetUrl) || new URL(targetUrl).origin !== currentParsed.origin;
 	if (!isAgentPageUrl(currentUrl) && !isCloudRenderPageUrl(currentUrl) && !isRemoteRender(currentUrl)) return false;
 	const current = new URL(currentUrl);
 	try {

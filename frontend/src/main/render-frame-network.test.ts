@@ -109,3 +109,18 @@ describe("a cloud session's render page", () => {
 		expect(await agentPageRequestAllowed("http://localhost:3042/api/v1/sessions", local)).toBe(false);
 	});
 });
+
+describe("a remote host's artifact page", () => {
+	const remote = "http://ao-preview-0123.localhost:4000/q3/report.html";
+	const isRemoteArtifact = (url: string) => url.startsWith("http://ao-preview-0123.localhost:4000/");
+
+	it("loads public addresses and its session's artifacts, and nothing else on this computer or its network", async () => {
+		const page = { url: remote, parent: { url: "app://renderer/index.html", parent: null } };
+		expect(nearestAgentPage({ url: "about:blank", parent: page }, isRemoteArtifact)).toBe(remote);
+		const allowed = (url: string, address = "93.184.216.34") => agentPageRequestAllowed(url, remote, resolveTo(address), isRemoteArtifact);
+		expect(await allowed("https://cdn.example/chart.js")).toBe(true);
+		expect(await allowed("http://ao-preview-0123.localhost:4000/q3/chart.png")).toBe(true);
+		for (const other of ["http://ao-preview-4567.localhost:4000/q3/chart.png", "http://127.0.0.1:4000/token/api/v1/sessions", "http://localhost:8080/", "http://192.168.1.1/"]) expect(await allowed(other), other).toBe(false);
+		expect(await allowed("http://router.lan/", "10.0.0.1")).toBe(false);
+	});
+});

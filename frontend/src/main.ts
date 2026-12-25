@@ -1556,7 +1556,7 @@ async function createWindowInternal(): Promise<void> {
 			cloudArtifactFrames.pin(event.frame.frameTreeNodeId, event.frame.name);
 			return;
 		}
-		if (blocksRenderFrameNavigation(event.frame.url, event.url, (url) => remoteRegistry.isRenderUrl(url))) event.preventDefault();
+		if (blocksRenderFrameNavigation(event.frame.url, event.url, (url) => remoteRegistry.isRenderUrl(url), (url) => remoteRegistry.isArtifactUrl(url))) event.preventDefault();
 	});
 
 	// A cloud artifact frame's page can open another file of its session; the
@@ -1582,21 +1582,22 @@ async function createWindowInternal(): Promise<void> {
 	// cannot start workers (their CSP has worker-src 'none'), whose requests
 	// carry no frame.
 	const blockedPageHosts = new Set<string>();
+	const isRemotePage = (url: string) => remoteRegistry.isRenderUrl(url) || remoteRegistry.isArtifactUrl(url);
 	const guardAgentPageRequest = (details: Electron.OnBeforeRequestListenerDetails, callback: (response: Electron.CallbackResponse) => void): void => {
 		// Loading an agent page into a frame is always allowed: the page's own
 		// CSP sandboxes it, and it is judged by its own rule from then on. Not a
 		// cloud render page: that route is matched on any origin, so a page
 		// framing one is still judged by its own rule (the chat itself frames it
 		// from the app, outside any agent page).
-		if (details.resourceType === "subFrame" && (isAgentPageUrl(details.url) || remoteRegistry.isRenderUrl(details.url))) return callback({});
+		if (details.resourceType === "subFrame" && (isAgentPageUrl(details.url) || isRemotePage(details.url))) return callback({});
 		let pageUrl: string | undefined;
 		try {
-			pageUrl = nearestAgentPage(details.frame, (url) => remoteRegistry.isRenderUrl(url));
+			pageUrl = nearestAgentPage(details.frame, isRemotePage);
 		} catch {
 			// The frame went away mid-request; nothing of its page is left to load.
 		}
 		if (!pageUrl) return callback({});
-		void agentPageRequestAllowed(details.url, pageUrl).then(
+		void agentPageRequestAllowed(details.url, pageUrl, undefined, (url) => remoteRegistry.isArtifactUrl(url)).then(
 			(allowed) => {
 				if (!allowed) {
 					const host = URL.canParse(details.url) ? new URL(details.url).host : details.url.slice(0, 80);

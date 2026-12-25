@@ -41,6 +41,15 @@ describe("blocksRenderFrameNavigation", () => {
 		expect(blocksRenderFrameNavigation(remote, "https://phish.example/login")).toBe(false);
 	});
 
+	it("keeps a remote host's artifact on its session's artifact origin", () => {
+		const remote = "http://ao-preview-0123.localhost:4000/q3/report.html";
+		const isRemoteArtifact = (url: string) => /^http:\/\/ao-preview-(0123|4567)\.localhost:4000\//.test(url);
+		const blocks = (target: string) => blocksRenderFrameNavigation(remote, target, undefined, isRemoteArtifact);
+		expect(blocks(`${remote}#totals`)).toBe(false);
+		expect(blocks("http://ao-preview-0123.localhost:4000/q3/appendix.html")).toBe(false);
+		for (const other of ["http://ao-preview-4567.localhost:4000/q3/report.html", "http://127.0.0.1:3001/api/v1/sessions", "https://docs.example/", "not a url"]) expect(blocks(other), other).toBe(true);
+	});
+
 	it("keeps a cloud artifact frame under its access prefix", () => {
 		const prefix = "https://api.aoagents.dev/api/cloud/v1/artifact-files/token-1/";
 		const page = `${prefix}report.html?v=2026-10-16T09%3A55%3A07Z`;
