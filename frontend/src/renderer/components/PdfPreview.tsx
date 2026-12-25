@@ -188,6 +188,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 		const containerRect = container.getBoundingClientRect();
 		const targetRect = target.getBoundingClientRect();
 		container.scrollTop += targetRect.top - containerRect.top;
+		target.focus({ preventScroll: true });
 		target.dispatchEvent(new Event("artifact-find-reveal"));
 	}, []);
 
@@ -437,6 +438,7 @@ function PdfPage({ onNavigateToPage, pageNumber, pdf, pdfjs, root, scale, size }
 			data-page-number={pageNumber}
 			ref={pageRef}
 			style={{ height, width, "--total-scale-factor": scale, "--scale-round-x": "1px", "--scale-round-y": "1px" } as CSSProperties}
+			tabIndex={-1}
 		>
 			<canvas aria-hidden="true" className="absolute inset-0 size-full" ref={canvasRef} />
 			<div className="pdf-text-layer textLayer" ref={textRef} />
