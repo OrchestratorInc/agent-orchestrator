@@ -719,6 +719,15 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 		return RestoreResult{}, errors.Errorf("%s %s: %w: chat mode is not available in this build",
 			operation, rec.ID, ports.ErrChatUnsupported)
 	}
+	if !reconnectOnly {
+		moved, releaseMove, err := m.moveToOpenCode2(ctx, operation, rec, project, ws.Path)
+		if err != nil {
+			return RestoreResult{}, err
+		}
+		defer releaseMove()
+		prepareRestoredWorkspace = prepareRestoredWorkspace || moved.Harness != rec.Harness
+		rec = moved
+	}
 	// Recorded only once the controller is live: a failed resume keeps the account.
 	commitComputerLogin, releaseComputerLogin := m.beginImportedComputerLogin(ctx, rec)
 	defer releaseComputerLogin()
