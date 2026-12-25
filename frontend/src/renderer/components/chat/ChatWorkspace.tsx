@@ -201,6 +201,7 @@ import {
 	BubbleReplies,
 	HideSubagentLaunches,
 	ChatHostId,
+	ChatDraftSessionId,
 	FirstNewMessage,
 	TimeStampedMessages,
 	useTimeStamps,
@@ -3233,6 +3234,7 @@ function ChatWorkspaceContent({
 						>
 							<ChatImageSourceProvider sessionId={assetSessionId ?? snapshot.sessionId} assetBaseUrl={assetBaseUrl} remoteHost={Boolean(activeRemoteHostId)} hostId={activeRemoteHostId} artifacts={session?.artifactFiles} artifactsLoaded={Boolean(session)} cloud={session?.cloud}>
 							<ChatHostId.Provider value={activeRemoteHostId}>
+							<ChatDraftSessionId.Provider value={draftScope.sessionId}>
 							<ChatTokenSkills.Provider value={skills ?? NO_SKILLS}>
 							<ChatReviewerProvider onOpenReviewer={openReviewerTab}>
 
@@ -3319,6 +3321,7 @@ function ChatWorkspaceContent({
 								</BotQuestion.Provider>
 							</ChatReviewerProvider>
 							</ChatTokenSkills.Provider>
+							</ChatDraftSessionId.Provider>
 							</ChatHostId.Provider>
 							</ChatImageSourceProvider>
 						</ChatLinkProvider>
@@ -8452,6 +8455,7 @@ const TurnGroup = memo(function TurnGroup({
 			newHumanMessageIds={newHumanMessageIds}
 			showCopy={!endsWithOutcome && run.items[0]?.id === copyableMessageId}
 			live={group.live}
+			turnOutcome={group.outcome?.state}
 			onRollback={
 				canRollback && !endsWithOutcome && run.items[0]?.id === copyableMessageId
 					? handleTurnRollback
@@ -8802,6 +8806,7 @@ const TimelineItem = memo(function TimelineItem({
 	newHumanMessageIds,
 	showCopy,
 	live,
+	turnOutcome,
 	onRollback,
 	rollbackDisabled,
 	retry,
@@ -8847,6 +8852,7 @@ const TimelineItem = memo(function TimelineItem({
 	/** This is the final assistant response of a turn that has finished. */
 	showCopy?: boolean;
 	live?: boolean;
+	turnOutcome?: NonNullable<TimelineGroup["outcome"]>["state"];
 	/** Undo this finished turn from the answer that owns its copy action. */
 	onRollback?: () => void;
 	/** Keep the action row mounted while another turn is running. */
@@ -8995,7 +9001,15 @@ const TimelineItem = memo(function TimelineItem({
 					<SteeredPullRequestEvent activity={item} />
 				) : (
 					<CommentTarget asideId={item.detail?.asideId} finished kind="steer" sequence={item.sequence} text={item.detail?.text ?? ""}>
-						<SteerMessage activity={item} sessionId={sessionId} apiBaseUrl={apiBaseUrl} onSelectAnnotation={onSelectAnnotation} />
+						<SteerMessage
+							activity={item}
+							sessionId={sessionId}
+							apiBaseUrl={apiBaseUrl}
+							onSelectAnnotation={onSelectAnnotation}
+							claudeDelivery={harness === "claude-code"
+								? turnOutcome && turnOutcome !== "completed" ? "uncertain" : "sent"
+								: undefined}
+						/>
 					</CommentTarget>
 				)}
 			</FromAgent>

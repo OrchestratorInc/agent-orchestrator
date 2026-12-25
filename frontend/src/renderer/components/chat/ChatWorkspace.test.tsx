@@ -658,6 +658,34 @@ describe("Chat message timestamps", () => {
 });
 
 describe("ChatWorkspace timeline", () => {
+	it("restores a Claude steer after Stop without replacing the draft or resending", async () => {
+		const onSend = vi.fn();
+		const running = startingSnapshot("running");
+		const draftOwner = { sessionId: "review:steer", incarnation: "steer" };
+		const text = "What does the blue check mean?";
+		const snapshot: ConversationSnapshot = {
+			...running, harness: "claude-code", sessionId: "interrupted-steer", latestSequence: 2,
+			items: [...running.items, {
+				kind: "activity", id: "steer", turnId: "brief-turn", sequence: 2, revision: 1,
+				activityKind: "system", status: "completed", summary: text, createdAt: "2026-08-15T00:00:10Z",
+				detail: { event: "steer", origin: "human", text },
+			}],
+		};
+		const view = render(<ChatWorkspace draftOwner={draftOwner} snapshot={snapshot} onSend={onSend} />);
+		expect(screen.getByText("Sent to Claude Code")).toBeInTheDocument();
+		view.rerender(<ChatWorkspace draftOwner={draftOwner} snapshot={{
+			...snapshot, controller: { state: "ready" },
+			turns: [{ ...snapshot.turns[0]!, state: "interrupted" }],
+		}} onSend={onSend} />);
+		expect(screen.getByText("Claude Code may have missed this message")).toBeInTheDocument();
+		const field = screen.getByRole("combobox", { name: "Message the agent" });
+		await typeInLexicalEditor(field, "One more thing");
+		await userEvent.click(screen.getByRole("button", { name: "Add text to draft" }));
+		await waitFor(() => expect(field).toHaveTextContent(text));
+		expect(field).toHaveTextContent("One more thing");
+		expect(onSend).not.toHaveBeenCalled();
+	});
+
 	it("brings the reader to their prompt when they send after scrolling away", () => {
 		const snapshot = chatFixtureLongHistory(8);
 		const view = render(<ChatWorkspace snapshot={snapshot} />);

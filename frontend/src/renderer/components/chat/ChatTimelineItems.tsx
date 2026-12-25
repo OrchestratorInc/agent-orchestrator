@@ -157,6 +157,7 @@ import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, ReplyArtifactCards, Se
 import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { BotMessageAction, BotMessageActions, BotReactionMarker, BotReplyPreview, ChatBotIdentity, REPLY_PREFIX } from "./BotMessageActions";
+import { useAddTextToChat } from "../../lib/chat-context-bus";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 import { FileDiffCard, FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
@@ -5244,6 +5245,20 @@ function ReauthRow({ activity }: { activity: ConversationActivity }) {
 	);
 }
 
+export const ChatDraftSessionId = createContext<string>("");
+
+function RestoreSteerText({ text }: { text: string }) {
+	const { t } = useTranslation();
+	const addToChat = useAddTextToChat(useContext(ChatDraftSessionId));
+	const [failed, setFailed] = useState(false);
+	if (!addToChat || failed) return <CopyButton compact size="icon-xs" text={text} label={t("chat.unsent.copy")} />;
+	return (
+		<Button type="button" variant="quiet" size="sm" onClick={() => setFailed(!addToChat(text))}>
+			{t("chat.steer.restoreText")}
+		</Button>
+	);
+}
+
 /**
  * Guidance the user delivered into a turn that was already running.
  *
@@ -5255,11 +5270,13 @@ function ReauthRow({ activity }: { activity: ConversationActivity }) {
  */
 
 export function SteerMessage({
+	claudeDelivery,
 	activity,
 	sessionId,
 	apiBaseUrl = getApiBaseUrl(),
 	onSelectAnnotation,
 }: {
+	claudeDelivery?: "sent" | "uncertain";
 	activity: ConversationActivity;
 	sessionId: string;
 	apiBaseUrl?: string | null;
@@ -5284,6 +5301,7 @@ export function SteerMessage({
 	// From another AO session, or from the orchestrator that spawned this one (a Cloud
 	// orchestrator's message steered into a busy worker names only its label).
 	const automationSteer = Boolean(senderSessionId) || (activity.detail?.origin === "automation" && Boolean(senderLabel));
+	const delivery = !automationSteer && !activity.detail?.pending && !activity.detail?.deliveredBeforeDelete ? claudeDelivery : undefined;
 	const senderHref = senderSessionId && senderProjectId
 		? `ao://sessions/${encodeURIComponent(senderProjectId)}/${encodeURIComponent(senderSessionId)}`
 		: undefined;
@@ -5413,7 +5431,10 @@ export function SteerMessage({
 				<CornerDownRight aria-hidden="true" className="size-icon-xs" />
 				{activity.detail?.deliveredBeforeDelete
 					? "Steered: the agent took it before your delete could stop it"
-					: activity.detail?.pending ? t(deleting ? "deleteSession.deleting" : "chat.steer.pending") : "Steered"}
+					: activity.detail?.pending ? t(deleting ? "deleteSession.deleting" : "chat.steer.pending")
+					: delivery === "uncertain" ? t("chat.steer.uncertain")
+					: delivery === "sent" ? t("chat.steer.sent") : "Steered"}
+				{delivery === "uncertain" && body ? <RestoreSteerText text={body} /> : null}
 				{deletableTurnId ? (
 					<Button
 						type="button"
