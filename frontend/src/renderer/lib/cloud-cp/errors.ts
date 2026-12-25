@@ -14,7 +14,7 @@ export interface CloudCpErrorOptions {
 	requestId?: string;
 	/** How long the control plane asked the caller to wait (its Retry-After), in milliseconds. */
 	retryAfterMs?: number;
-	/** The error envelope's details, such as MOVE_EXPORT_TIMED_OUT's branchMayBePushed. */
+	/** The error envelope's details, such as a validation error's field and reason or MOVE_EXPORT_TIMED_OUT's branchMayBePushed. */
 	details?: Record<string, unknown>;
 	cause?: unknown;
 }
@@ -52,4 +52,14 @@ export class CloudCpAuthError extends CloudCpError {
 		super(message, options);
 		this.name = "CloudCpAuthError";
 	}
+}
+
+/** The message an error carries when the control plane's answer said nothing itself. */
+export function statusOnlyCloudCpMessage(status: number): string {
+	return `Cloud control plane request failed with status ${status}.`;
+}
+
+/** A gateway in front of the org's Coder, such as Cloudflare Access, wants request headers that its connection lacks or has wrong. */
+export function isCoderGatewayRefusal(error: unknown): boolean {
+	return error instanceof CloudCpError && error.code === "coder_gateway_refused";
 }

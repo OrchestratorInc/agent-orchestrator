@@ -1,5 +1,6 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createDesktopQuitController } from "./desktop-quit";
+import { createDesktopQuitController, hideWindowsForQuit, type HideableWindow } from "./desktop-quit";
 
 type QuitOptions = Parameters<typeof createDesktopQuitController>[0];
 
@@ -29,6 +30,29 @@ function setup(overrides: Partial<QuitOptions> = {}) {
 afterEach(() => { vi.useRealTimers(); });
 
 describe("desktop quit", () => {
+	it("reports a quit hidden to the tray once the window is gone, or cancelled by the draft guard", () => {
+		const hidden = vi.fn();
+		const hideCanceled = vi.fn();
+		const { controller, inAppQuit } = setup({ hidden, hideCanceled });
+		inAppQuit();
+		controller.windowCloseCanceled();
+		expect(hideCanceled).toHaveBeenCalledOnce();
+		expect(hidden).not.toHaveBeenCalled();
+		inAppQuit();
+		controller.windowClosed();
+		expect(hidden).toHaveBeenCalledOnce();
+		// A close the quit did not start reports nothing.
+		controller.windowCloseCanceled();
+		expect(hideCanceled).toHaveBeenCalledOnce();
+	});
+
+	it("reports hidden at once when there is no window to close", () => {
+		const hidden = vi.fn();
+		const { inAppQuit } = setup({ hasWindow: () => false, hidden });
+		inAppQuit();
+		expect(hidden).toHaveBeenCalledOnce();
+	});
+
 	it("closes the macOS window on Orchestrator's own Quit without quitting the tray or daemon owner", () => {
 		const { options, event, inAppQuit } = setup();
 		expect(inAppQuit()).toBe(true);
@@ -268,5 +292,32 @@ describe("desktop quit", () => {
 		canBackground = false;
 		expect(inAppQuit()).toBe(false);
 		expect(event.preventDefault).not.toHaveBeenCalled();
+	});
+});
+
+describe("hideWindowsForQuit", () => {
+	function makeWindow(overrides: Partial<HideableWindow> = {}): HideableWindow {
+		return {
+			isDestroyed: () => false,
+			isVisible: () => true,
+			hide: vi.fn(),
+			...overrides,
+		};
+	}
+
+	it("hides every visible non-destroyed window", () => {
+		const main = makeWindow();
+		const viewer = makeWindow();
+		hideWindowsForQuit([main, viewer]);
+		expect(main.hide).toHaveBeenCalledOnce();
+		expect(viewer.hide).toHaveBeenCalledOnce();
+	});
+
+	it("skips already-hidden and destroyed windows", () => {
+		const hidden = makeWindow({ isVisible: () => false });
+		const destroyed = makeWindow({ isDestroyed: () => true });
+		hideWindowsForQuit([hidden, destroyed]);
+		expect(hidden.hide).not.toHaveBeenCalled();
+		expect(destroyed.hide).not.toHaveBeenCalled();
 	});
 });

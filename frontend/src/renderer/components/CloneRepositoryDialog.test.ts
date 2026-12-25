@@ -210,7 +210,7 @@ describe("clone repository input", () => {
 	it("shows that the clone is running and where it is going", () => {
 		renderCloneDialog({ cloning: true, disabled: true });
 
-		expect(screen.getByRole("button", { name: "Cloning..." })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Cloning" })).toBeDisabled();
 		expect(screen.getByText("Cloning into /code/web-app. Large repositories can take a few minutes.")).toBeInTheDocument();
 	});
 

@@ -2,10 +2,11 @@ package sessionimport
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -106,6 +107,7 @@ func readAgyTranscript(ctx context.Context, root string, paths ...string) (trans
 	}
 	t.path, t.nativeID, t.cwd, t.fingerprint = path, a.ID, a.CWD, a.Fingerprint
 	t.messages, t.shortened = a.Messages, a.Shortened
+	t.title = agy.ImportTitle(ctx, t.root, path)
 	for _, m := range a.Messages {
 		if m.At.After(t.last) {
 			t.last = m.At

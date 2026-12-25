@@ -2,10 +2,10 @@ package sqlite
 
 import (
 	"database/sql/driver"
-	"fmt"
 
 	sqlitedriver "modernc.org/sqlite"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/searchtext"
 )
 
@@ -24,7 +24,7 @@ func init() {
 			case string:
 				return searchtext.Decode([]byte(value)), nil
 			default:
-				return nil, fmt.Errorf("ao_search_body: unexpected %T", value)
+				return nil, errors.Errorf("ao_search_body: unexpected %T", value)
 			}
 		})
 }

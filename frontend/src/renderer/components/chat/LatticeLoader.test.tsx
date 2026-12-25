@@ -25,11 +25,7 @@ describe("LatticeLoader", () => {
 			"9", "8", "7", "6",
 		]);
 
-		// Each step starts a twelfth of a lap after the one before, all already
-		// under way when the lattice mounts.
-		const delays = [0, 1, 2, 3, 7, 11, 15, 14, 13, 12, 8, 4].map((cell) =>
-			Number.parseInt(dots[cell]!.style.animationDelay, 10),
-		);
-		expect(delays).toEqual([-1200, -1100, -1000, -900, -800, -700, -600, -500, -400, -300, -200, -100]);
+		// Each step's twelfth-of-a-lap offset is in its own keyframes, not a delay.
+		for (const dot of dots) expect(dot.style.animationDelay).toBe("");
 	});
 });

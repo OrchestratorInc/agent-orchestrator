@@ -325,8 +325,7 @@ UPDATE usage_sources SET
 WHERE id = sqlc.arg(id);
 
 -- name: UpdateUsageBinding :execrows
--- Every binding row update emits a session_updated change event, and
--- reconciliation re-asserts the same state on every pass, so a write that would
+-- Reconciliation re-asserts the same state on every pass, so a write that would
 -- change neither the state nor the error code is skipped.
 UPDATE usage_bindings SET
     state = CASE
@@ -657,7 +656,8 @@ ORDER BY event.id;
 
 -- name: UpdateLegacyUsageEvent :one
 UPDATE model_usage_events
-SET billing_provider_id = sqlc.arg(billing_provider_id),
+SET model_id = COALESCE(sqlc.narg(repaired_model_id), model_id),
+    billing_provider_id = sqlc.arg(billing_provider_id),
     billing_provider_source = sqlc.arg(billing_provider_source),
     -- The reparse is the only way a pre-capture event can ever gain its bounded
     -- provider object, and it is exactly what makes the event priceable.
@@ -695,10 +695,9 @@ WHERE model_usage_events.id = sqlc.arg(id)
         AND source.byte_offset = sqlc.arg(expected_byte_offset)
         AND source.parser_state_json = sqlc.arg(expected_parser_state_json)
         AND source.updated_at = sqlc.arg(expected_source_updated_at)
-        AND NOT (
-            source.state = 'complete'
-            AND source.last_error_code = 'artifact_replaced'
-        )
+        AND (source.kind = 'agy_conversation'
+             OR source.state <> 'complete'
+             OR source.last_error_code <> 'artifact_replaced')
   )
 RETURNING binding_id;
 
@@ -814,6 +813,6 @@ FROM model_usage_events
 JOIN usage_bindings ON usage_bindings.id = model_usage_events.binding_id
 JOIN sessions ON sessions.id = usage_bindings.session_id
 WHERE model_usage_events.created_at IS NOT NULL
-  AND substr(model_usage_events.created_at, 1, 19) >= CAST(sqlc.arg(since_utc) AS TEXT)
-  AND substr(model_usage_events.created_at, 1, 19) < CAST(sqlc.arg(until_utc) AS TEXT)
+  AND model_usage_events.created_at >= sqlc.arg(since_utc)
+  AND model_usage_events.created_at < sqlc.arg(until_utc)
 ORDER BY model_usage_events.id;

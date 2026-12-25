@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -24,6 +26,7 @@ func clientPayloadHash(msg ports.ChatUserMessage) (string, error) {
 	}
 	payload, err := json.Marshal(struct {
 		Excerpts        []ports.ChatExcerptReference `json:",omitempty"`
+		Mentioned       []domain.ProjectID           `json:",omitempty"`
 		Text            string
 		Content         []ports.ChatContent
 		Origin          domain.MessageOrigin
@@ -31,9 +34,9 @@ func clientPayloadHash(msg ports.ChatUserMessage) (string, error) {
 		AuthoredByUser  bool
 		Continuation    bool `json:",omitempty"`
 		Settings        ports.ChatTurnSettings
-	}{msg.Excerpts, msg.Text, content, normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser, msg.Continuation, msg.Settings})
+	}{msg.Excerpts, msg.MentionedProjectIDs, msg.Text, content, normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser, msg.Continuation, msg.Settings})
 	if err != nil {
-		return "", fmt.Errorf("encode client message payload: %w", err)
+		return "", errors.Errorf("encode client message payload: %w", err)
 	}
 	return fmt.Sprintf("%x", sha256.Sum256(payload)), nil
 }
@@ -85,7 +88,7 @@ func sentMessageReceipt(ctx context.Context, st Store, conversationID string, ms
 	if existing, found, err := st.ConversationMessageByClientID(
 		ctx, conversationID, msg.ClientMessageID,
 	); err != nil {
-		return domain.ConversationTurn{}, false, fmt.Errorf("recover sent message: %w", err)
+		return domain.ConversationTurn{}, false, errors.Errorf("recover sent message: %w", err)
 	} else if found {
 		if !recoverOnly {
 			hash, err := clientPayloadHash(msg)
@@ -102,7 +105,7 @@ func sentMessageReceipt(ctx context.Context, st Store, conversationID string, ms
 		}
 		turn, err := st.TurnByID(ctx, existing.TurnID)
 		if err != nil {
-			return domain.ConversationTurn{}, false, fmt.Errorf("recover sent turn: %w", err)
+			return domain.ConversationTurn{}, false, errors.Errorf("recover sent turn: %w", err)
 		}
 		return turn, true, nil
 	}
@@ -110,14 +113,31 @@ func sentMessageReceipt(ctx context.Context, st Store, conversationID string, ms
 	return domain.ConversationTurn{}, false, nil
 }
 
-func (s *Service) sentMessageRetry(ctx context.Context, id domain.SessionID, msg ports.ChatUserMessage) (bool, error) {
-	if msg.ClientMessageID == "" {
-		return false, nil
+// DeliveredTurnID returns the turn of the message a session was already sent
+// under clientMessageID, whatever its text. A turn that failed or was withdrawn
+// may never have reached the provider, so it is not one.
+func (s *Service) DeliveredTurnID(ctx context.Context, id domain.SessionID, clientMessageID string) (string, bool, error) {
+	if clientMessageID == "" {
+		return "", false, nil
 	}
 	conversation, err := s.store.ConversationForSession(ctx, id)
 	if err != nil {
-		return false, fmt.Errorf("recover sent conversation: %w", err)
+		return "", false, err
 	}
-	_, found, err := sentMessageReceipt(ctx, s.store, conversation.ID, msg, false)
-	return found, err
+	turn, found, err := sentMessageReceipt(ctx, s.store, conversation.ID, ports.ChatUserMessage{ClientMessageID: clientMessageID}, true)
+	if err != nil || !found || turn.State == domain.TurnStateFailed || turn.State == domain.TurnStateCancelled {
+		return "", false, err
+	}
+	return turn.ID, true, nil
+}
+
+func (s *Service) sentMessageRetry(ctx context.Context, id domain.SessionID, msg ports.ChatUserMessage) (domain.ConversationTurn, bool, error) {
+	if msg.ClientMessageID == "" {
+		return domain.ConversationTurn{}, false, nil
+	}
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if err != nil {
+		return domain.ConversationTurn{}, false, errors.Errorf("recover sent conversation: %w", err)
+	}
+	return sentMessageReceipt(ctx, s.store, conversation.ID, msg, false)
 }

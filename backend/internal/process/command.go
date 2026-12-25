@@ -5,11 +5,14 @@ import (
 	"os"
 	"os/exec"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 )
 
 // Command creates a non-interactive child process. On Windows it suppresses
 // transient console windows for CLI tools launched by the desktop daemon.
 func Command(name string, args ...string) *exec.Cmd {
+	name, args = box.Git(name, args)
 	cmd := exec.Command(name, args...)
 	configureHidden(cmd)
 	return cmd
@@ -17,6 +20,7 @@ func Command(name string, args ...string) *exec.Cmd {
 
 // CommandContext is Command with cancellation support.
 func CommandContext(ctx context.Context, name string, args ...string) *exec.Cmd {
+	name, args = box.Git(name, args)
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // Callers intentionally select argv; project hooks execute user-authored shell commands.
 	configureHidden(cmd)
 	return cmd
@@ -28,6 +32,17 @@ func CommandContext(ctx context.Context, name string, args ...string) *exec.Cmd 
 func ConfigureTreeCancellation(cmd *exec.Cmd) {
 	configureProcessGroup(cmd)
 	cmd.Cancel = func() error { return killProcessTree(cmd) }
+}
+
+// CleanupTree kills any process still running in cmd's process group on Unix,
+// so helpers a command started cannot outlive it even when the command exits
+// successfully. Call after Run or Wait returns. A command that never started,
+// or one on a platform without process groups, is ignored.
+func CleanupTree(cmd *exec.Cmd) {
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	_ = cleanupProcessTree(cmd)
 }
 
 // InterruptOnCancel makes a context cancellation send os.Interrupt and kill

@@ -29,10 +29,10 @@ fi
 
 [[ "$(id -u)" != 0 ]] || { printf '%s\n' 'Run as the host user, not root.' >&2; exit 1; }
 # go_sha256 is go.dev's official checksum of go${go_version}.linux-${go_arch}.tar.gz.
-go_version=1.27.4
+go_version=1.27.5
 case "$(uname -s):$(uname -m)" in
-	Linux:x86_64) go_arch=amd64 node_arch=x64 go_sha256=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840 ;;
-	Linux:aarch64|Linux:arm64) go_arch=arm64 node_arch=arm64 go_sha256=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92 ;;
+	Linux:x86_64) go_arch=amd64 node_arch=x64 go_sha256=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 ;;
+	Linux:aarch64|Linux:arm64) go_arch=arm64 node_arch=arm64 go_sha256=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb ;;
 	*) printf '%s\n' 'This bootstrap supports Linux on x64 or arm64 only.' >&2; exit 1 ;;
 esac
 glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null || true)"
@@ -102,10 +102,11 @@ else
 		printf '%s  %s\n' "$go_sha256" "$stage/go.tar.gz" | sha256sum -c -
 		tar -xzf "$stage/go.tar.gz" -C "$tools"
 	fi
-	node_dist="node-v22.23.5-linux-${node_arch}"
+	node_version=22.24.0
+	node_dist="node-v${node_version}-linux-${node_arch}"
 	if [[ ! -x "$tools/$node_dist/bin/node" ]]; then
-		curl -fsSL "https://nodejs.org/dist/v22.23.5/$node_dist.tar.xz" -o "$stage/node.tar.xz"
-		curl -fsSL https://nodejs.org/dist/v22.23.5/SHASUMS256.txt -o "$stage/SHASUMS256.txt"
+		curl -fsSL "https://nodejs.org/dist/v${node_version}/$node_dist.tar.xz" -o "$stage/node.tar.xz"
+		curl -fsSL "https://nodejs.org/dist/v${node_version}/SHASUMS256.txt" -o "$stage/SHASUMS256.txt"
 		expected="$(awk -v name="$node_dist.tar.xz" '$2 == name { print $1 }' "$stage/SHASUMS256.txt")"
 		[[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { printf '%s\n' 'Node checksum missing.' >&2; exit 1; }
 		printf '%s  %s\n' "$expected" "$stage/node.tar.xz" | sha256sum -c -
@@ -118,7 +119,7 @@ else
 		export GOMAXPROCS=2 NODE_OPTIONS=--max-old-space-size=1536
 		npm ci
 		npm run build:daemon
-		npm run build:tmux
+		npm run build:tmux --if-present
 		npm run build:acp-runtime
 		npm run build:host
 	)
@@ -134,6 +135,9 @@ if "$tunnel"; then
 fi
 bash "$installer" "${args[@]}"
 
-printf '\nDay-two commands: %s\n' "$HOME/.ao/host/current/resources/daemon/ao remote-host status"
+ao="$HOME/.ao/host/current/resources/daemon/ao"
+status="remote-host status"
+"$ao" remote --help >/dev/null 2>&1 && status=remote
+printf '\nDay-two commands: %s\n' "$ao $status"
 printf 'Service logs: journalctl --user -u ao-self-hosted.service -n 100 --no-pager\n'
 }

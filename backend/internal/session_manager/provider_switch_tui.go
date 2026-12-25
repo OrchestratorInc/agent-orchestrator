@@ -3,12 +3,12 @@ package sessionmanager
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 )
@@ -39,6 +39,9 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	if rec.IsTerminated {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "terminated sessions must be restored before switching"}
 	}
+	if err := m.refuseMoved(ctx, id); err != nil {
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: err.Error(), Cause: err}
+	}
 	sameAgent := rec.Harness == target
 	if sameAgent && !tuiSettingsChange(rec.Metadata, request) {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalAlreadyActive, Detail: "target provider is already active", Cause: domain.ErrProviderAlreadyActive}
@@ -67,7 +70,7 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 
 	// Everything the relaunch needs is read before the source is stopped, so a
 	// failed lookup cannot leave the session without a provider.
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
 	}
@@ -348,4 +351,27 @@ func preflightTUISwitchTarget(ctx context.Context, harness domain.AgentHarness, 
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnavailable, Detail: fmt.Sprintf("%s is not signed in", harness), Cause: ports.ErrAgentAuthRequired}
 	}
 	return nil
+}
+
+// PrepareChatEnvForHarness builds a chat's launch env as harness would start
+// it, under that harness's own endpoint and credential policy, as a cold switch
+// does. A live chat switch uses it for the target agent.
+func (m *Manager) PrepareChatEnvForHarness(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, expected domain.SessionControllerOwner) (map[string]string, error) {
+	rec, err := m.getRecord(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	project, err := m.loadProject(ctx, rec.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	rec.Harness = harness
+	_, env, err := m.prepareChatControllerEnv(ctx, rec, project.Config.Env, expected)
+	if err != nil {
+		return nil, err
+	}
+	if agent, ok := m.agents.Agent(harness); ok {
+		m.augmentAgentRuntimeEnv(agent, env)
+	}
+	return env, nil
 }

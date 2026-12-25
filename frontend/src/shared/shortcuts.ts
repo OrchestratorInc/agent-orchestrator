@@ -34,6 +34,14 @@ export const SET_ARTIFACT_ZOOM_ENGAGED_CHANNEL = "artifactZoom:setEngaged";
 /** Main sends the zoom chord it claimed for an engaged artifact viewer. */
 export const ARTIFACT_ZOOM_SHORTCUT_CHANNEL = "artifactZoom:shortcut";
 export type ArtifactZoomAction = "in" | "out" | "reset";
+/**
+ * The renderer reports whether a full-screen artifact viewer or an artifact
+ * preview is open; main then reports Escape pressed anywhere in the shell,
+ * also inside a framed page, whose keys never reach the shell's document.
+ */
+export const SET_ARTIFACT_ESCAPE_ARMED_CHANNEL = "artifactEscape:setArmed";
+/** Main reports a plain Escape press while an artifact viewer or preview is open. */
+export const ARTIFACT_ESCAPE_CHANNEL = "artifactEscape:pressed";
 
 /**
  * The artifact zoom a chord asks for: Cmd+= / Cmd+- / Cmd+0 on macOS, Ctrl
@@ -122,7 +130,7 @@ export const APP_SHORTCUTS: readonly ShortcutDefinition[] = [
 	{ id: "keyboard-shortcuts", label: "Show keyboard shortcuts", category: "General" },
 	{ id: "previous-session", label: "Previous session", category: "Navigation" },
 	{ id: "next-session", label: "Next session", category: "Navigation" },
-	{ id: "jump-to-session", label: "Jump to session 1–9", category: "Navigation", customizable: false },
+	{ id: "jump-to-session", label: "Jump to orchestrator or session 1–9", category: "Navigation", customizable: false },
 	{ id: "previous-attention-session", label: "Previous session needing attention", category: "Navigation" },
 	{ id: "next-attention-session", label: "Next session needing attention", category: "Navigation" },
 	{ id: "history-back", label: "Go back", category: "Navigation" },

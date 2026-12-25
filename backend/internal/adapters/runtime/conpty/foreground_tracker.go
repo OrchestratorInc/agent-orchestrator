@@ -110,8 +110,12 @@ func (t *foregroundTracker) current() (ForegroundPayload, bool) {
 		return ForegroundPayload{}, false
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.state, t.hasState
+	state, known := t.state, t.hasState
+	t.mu.Unlock()
+	// Output is not followed while nobody watches, so the last state can name an earlier program.
+	state.PGID, _ = t.reader.ForegroundPGID()
+	state.Argv = capForegroundArgv(processArgvFunc(state.PGID))
+	return state, known
 }
 
 // run evaluates on every wake, at most once per foregroundMinInterval, and

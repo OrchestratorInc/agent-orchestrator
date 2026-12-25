@@ -1,19 +1,27 @@
 type QuitEvent = { preventDefault(): void };
 
-// How long an outside quit may spend on cleanup before the process exits anyway.
+export type HideableWindow = {
+	isDestroyed(): boolean;
+	isVisible(): boolean;
+	hide(): void;
+};
+
+/**
+ * Hides every visible, non-destroyed window once a quit is irreversible so the
+ * app disappears immediately while async daemon and browser teardown finishes.
+ */
+export function hideWindowsForQuit(windows: readonly HideableWindow[]): void {
+	for (const window of windows) {
+		if (!window.isDestroyed() && window.isVisible()) {
+			window.hide();
+		}
+	}
+}
+
 // Homebrew's `uninstall quit:` gives up on an app within seconds.
 export const EXTERNAL_QUIT_DEADLINE_MS = 5_000;
 
-/**
- * Controls macOS quit requests while the tray and daemon keep running.
- * Orchestrator's own Quit (app menu, ⌘Q, the Quit command) closes the window
- * and leaves the Dock. Every other quit request (a quit Apple Event from
- * `osascript`, Homebrew or the Dock menu, and SIGTERM) exits the process.
- * Logout and shutdown are handled by the powerMonitor "shutdown" listener,
- * which calls quitCompletely().
- * Electron routes them all through `before-quit`, so the in-app Quit marks
- * itself before app.quit() and anything unmarked counts as an outside quit.
- */
+// Electron sends every quit through before-quit; one not marked by backgroundQuit() came from outside the app.
 export function createDesktopQuitController(options: {
 	platform: NodeJS.Platform;
 	hasTray(): boolean;
@@ -27,6 +35,10 @@ export function createDesktopQuitController(options: {
 	/** Ends the process without waiting for cleanup. */
 	exit(): void;
 	externalQuitDeadlineMs?: number;
+	/** A quit ended hidden to the tray (telemetry). */
+	hidden?(): void;
+	/** The unsaved-draft guard kept the window a quit was hiding (telemetry). */
+	hideCanceled?(): void;
 }) {
 	let quitCompletelyRequested = false;
 	let externalQuitRequested = false;
@@ -49,7 +61,6 @@ export function createDesktopQuitController(options: {
 			) return false;
 
 			if (!backgroundQuitRequested) {
-				// Not Orchestrator's own Quit: really exit, and never hang the caller.
 				quitCompletelyRequested = true;
 				externalQuitRequested = true;
 				options.externalQuitStarted();
@@ -66,14 +77,10 @@ export function createDesktopQuitController(options: {
 				options.closeWindow();
 			} else {
 				options.hideDock();
+				options.hidden?.();
 			}
 			return true;
 		},
-		/**
-		 * Whether the quit now reaching before-quit is an outside quit, or the
-		 * cleanup continuation of one. Its caller gives up within seconds, so
-		 * nothing (such as a feedback prompt) may hold it.
-		 */
 		isOutsideQuit(): boolean {
 			// Recorded first: quit cleanup tears the tray down before the last continuation.
 			if (externalQuitRequested) return true;
@@ -84,11 +91,10 @@ export function createDesktopQuitController(options: {
 			) return false;
 			return !quitCompletelyRequested && !backgroundQuitRequested;
 		},
-		/** Whether before-quit is running inside Orchestrator's own Quit. */
 		isBackgroundQuit(): boolean {
 			return backgroundQuitRequested;
 		},
-		/** Start the outside-quit budget after the synchronous draft guard passes. */
+		/** Call only once the synchronous draft guard has passed. */
 		startCleanupDeadline(): void {
 			if (!externalQuitRequested || deadline !== undefined) return;
 			deadline = setTimeout(() => {
@@ -101,8 +107,7 @@ export function createDesktopQuitController(options: {
 			try {
 				options.quit();
 			} finally {
-				// before-quit runs synchronously inside app.quit(); never let the mark
-				// leak onto a later outside quit.
+				// before-quit runs synchronously inside app.quit().
 				backgroundQuitRequested = false;
 			}
 		},
@@ -110,17 +115,13 @@ export function createDesktopQuitController(options: {
 			if (!hideDockOnWindowClosed) return;
 			hideDockOnWindowClosed = false;
 			options.hideDock();
+			options.hidden?.();
 		},
-		/**
-		 * The window's draft guard kept the window open, which also cancels any
-		 * quit in progress. Returns true when that was a full or outside quit, so
-		 * the caller can undo its quit-only state (agent preservation).
-		 */
+		/** Returns true when this canceled a full or outside quit. */
 		windowCloseCanceled(): boolean {
+			if (hideDockOnWindowClosed) options.hideCanceled?.();
 			hideDockOnWindowClosed = false;
 			const quitWasPending = quitCompletelyRequested;
-			// Never force an exit the person declined, and let the next in-app
-			// Quit background the app again.
 			quitCompletelyRequested = false;
 			externalQuitRequested = false;
 			clearDeadline();

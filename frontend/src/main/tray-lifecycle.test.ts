@@ -35,12 +35,8 @@ function eventFrom(sender: unknown) {
 }
 
 describe("isTrayEnabled", () => {
-	it("is enabled on macOS for every release channel", () => {
-		expect(isTrayEnabled("darwin")).toBe(true);
-	});
-
-	it.each(["win32", "linux"] as const)("is disabled on %s", (platform) => {
-		expect(isTrayEnabled(platform)).toBe(false);
+	it.each(["darwin", "win32", "linux"] as const)("is enabled on %s", (platform) => {
+		expect(isTrayEnabled(platform)).toBe(true);
 	});
 });
 

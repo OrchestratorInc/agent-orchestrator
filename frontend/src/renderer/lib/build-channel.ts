@@ -14,10 +14,6 @@ export function isDevelopmentBuild(mode: string = import.meta.env.MODE): boolean
 	return mode === "development";
 }
 
-export function isCommandPaletteEnabled(version?: string, isDev: boolean = import.meta.env.DEV): boolean {
-	return isDev || isNightlyBuild(version);
-}
-
 /**
  * Whether this build has Teams (sharing with people and teams, the Teams
  * settings page, shared-with-you notices, access tags). VITE_AO_TEAMS decides

@@ -34,6 +34,28 @@ var aggregatedEventNames = []string{
 	"ao.daemon.panic",
 }
 
+// newRateLimitedRemote wraps the billed remote sink in the per-event-name
+// rate ceilings, with the exemptions below.
+func newRateLimitedRemote(remote ports.EventSink) *telemetryadapter.RateLimitedSink {
+	rateLimited := telemetryadapter.NewRateLimitedSink(remote, aggregatedEventNames)
+	// CLI usage is already one event per command path and error kind. The
+	// minute cap would drop most of that daily burst. The day cap stays.
+	rateLimited.SkipMinuteWindow("ao.usage.cli_usage_errors")
+	rateLimited.SkipMinuteWindow("ao.mcp_tools.called")
+	rateLimited.SkipMinuteWindow("ao.usage.messages_sent", "ao.usage.worker_pr_associated", "ao.usage.worker_pr_merged", "ao.prs.closed")
+	rateLimited.UseUsageDailyWindow("ao.usage.messages_sent", "ao.usage.worker_pr_associated", "ao.usage.worker_pr_merged", "ao.prs.closed")
+	// One event per notification per channel, joined to its opens by a hashed
+	// ID: a dropped send overstates the open rate, so neither the minute cap
+	// nor the default daily cap applies; the usage ceiling stays as a backstop.
+	rateLimited.SkipMinuteWindow("ao.notifications.sent")
+	rateLimited.UseUsageDailyWindow("ao.notifications.sent")
+	// One registration sends one event per content category and size band,
+	// all at once: the minute cap would drop the same kinds every time a
+	// batch has more than five. The day cap stays.
+	rateLimited.SkipMinuteWindow("ao.artifacts.registered")
+	return rateLimited
+}
+
 // newTelemetrySink also returns the live telemetry identity (nil when the data
 // dir is unknown), shared with the remote sink so a sign-in or opt-out seen by
 // the identity routes is what the exporter stamps and honors.
@@ -51,6 +73,7 @@ func newTelemetrySink(cfg config.Config, store *sqlite.Store, log *slog.Logger) 
 		log.Warn("telemetry remote sink disabled", "remote", cfg.Telemetry.Remote, "error", err)
 		return local, standaloneIdentity(cfg, log), false
 	}
+	remote.SetExecutionEnvironment(cfg.Telemetry.IsCI, cfg.Telemetry.IsContainer)
 	// app-state.json and update-settings.json live beside running.json.
 	if cfg.RunFilePath != "" {
 		remote.SetInstallStateDir(filepath.Dir(cfg.RunFilePath))
@@ -63,12 +86,7 @@ func newTelemetrySink(cfg config.Config, store *sqlite.Store, log *slog.Logger) 
 	// applies the generous tier to those same names as a structural backstop
 	// rather than the primary cost control, and still does the real limiting
 	// job for every event name that isn't aggregated.
-	rateLimited := telemetryadapter.NewRateLimitedSink(remote, aggregatedEventNames)
-	// CLI usage is already one event per command path and error kind. The
-	// minute cap would drop most of that daily burst. The day cap stays.
-	rateLimited.SkipMinuteWindow("ao.usage.cli_usage_errors")
-	rateLimited.SkipMinuteWindow("ao.usage.messages_sent", "ao.usage.worker_pr_associated", "ao.usage.worker_pr_merged", "ao.prs.closed")
-	rateLimited.UseUsageDailyWindow("ao.usage.messages_sent", "ao.usage.worker_pr_associated", "ao.usage.worker_pr_merged", "ao.prs.closed")
+	rateLimited := newRateLimitedRemote(remote)
 	aggregated := telemetryadapter.NewAggregatingSink(rateLimited, aggregatedEventNames, time.Minute)
 	// Keep the full local error stream. Remote HTTP 5xx carries only a count
 	// per minute; the rate limit is a backstop. CLI usage is one

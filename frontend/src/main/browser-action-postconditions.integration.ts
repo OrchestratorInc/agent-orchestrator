@@ -19,6 +19,7 @@ function requiredEnvironmentVariable(name: string): string {
 const fixturePath = requiredEnvironmentVariable("AO_BROWSER_POSTCONDITION_FIXTURE");
 const userDataPath = requiredEnvironmentVariable("AO_BROWSER_POSTCONDITION_USER_DATA");
 app.setPath("userData", userDataPath);
+const artifactAppLink = "ao-app://shared-artifact?url=https%3A%2F%2Forchestrator.inc%2Fartifact%2Fabc123";
 
 // Exercise the extension's actual input loop against Chromium, rather than a
 // fake that cannot observe click default actions such as form submission.
@@ -145,6 +146,7 @@ async function run(): Promise<void> {
 	await app.whenReady();
 	const fixture = await readFile(fixturePath, "utf8");
 	const dragFixture = await readFile(path.join(path.dirname(fixturePath), "drag-regions.html"), "utf8");
+	let artifactRedirects = 0;
 	const server = createServer((request, response) => {
 		if (request.url?.startsWith("/native-tab?")) {
 			const name = new URL(request.url, "http://fixture").searchParams.get("name");
@@ -165,6 +167,19 @@ async function run(): Promise<void> {
 			response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
 			response.end(`<!doctype html><title>Native popup child</title><h1>Child report</h1>
 				<button onclick="this.textContent='Child changed'">Change child</button>`);
+			return;
+		}
+		if (request.url === "/artifact-link") {
+			response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+			response.end(`<!doctype html><title>Artifact link</title><style>html,body{margin:0}a{display:block;height:100vh}</style>
+				<a id="open" href="${artifactAppLink}">Open on orchestrator</a>
+				<script>window.blurs = 0; addEventListener("blur", () => window.blurs++);</script>`);
+			return;
+		}
+		if (request.url === "/artifact-redirect") {
+			artifactRedirects++;
+			response.writeHead(302, { location: artifactAppLink });
+			response.end();
 			return;
 		}
 		if (request.url === "/drag-regions") {
@@ -558,6 +573,71 @@ async function run(): Promise<void> {
 		process.stdout.write("browser popup handle, cross-origin messaging, shared browser profile and self-close integration passed\n");
 
 		host.destroyAll();
+		const opened: string[] = [];
+		const linkHost = createBrowserViewHost({
+			...hostOptions,
+			shellWebContents: { ...(shellWebContents as object), focus: () => window.webContents.focus() } as never,
+			openSessionLink: (url) => opened.push(url),
+		});
+		try {
+			await linkHost.execute("artifact-link", "open", { url: `http://127.0.0.1:${address.port}/artifact-link` });
+			const { viewId } = await ipcHandlers.get("browser:ensure")!({ sender: shellWebContents }, "artifact-link") as { viewId: string };
+			ipcEvents.get("browser:setBounds")!({ sender: shellWebContents }, {
+				viewId, revision: 1, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true,
+			});
+			const contents = activeWebContents();
+			window.show();
+			window.focus();
+			await waitForFirstFrame(contents);
+			const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+			const openedCount = async (count: number) => {
+				const limit = Date.now() + 5_000;
+				while (opened.length < count && Date.now() < limit) await settle(25);
+				await settle(100);
+				assert.deepEqual(opened, Array(count).fill(artifactAppLink));
+			};
+			const followFromScript = () => contents.executeJavaScript("setTimeout(() => { location.href = document.getElementById('open').href; }, 0); 0");
+
+			await followFromScript();
+			await settle(300);
+			await openedCount(0);
+
+			contents.focus();
+			await settle(200);
+			const focused = await contents.executeJavaScript("document.hasFocus()") as boolean;
+			for (const type of ["mouseDown", "mouseUp"] as const) contents.sendInputEvent({ type, x: 100, y: 100, button: "left", clickCount: 1 });
+			await openedCount(1);
+			assert.ok(focused || !process.env.CI, "CI must check that the page loses focus");
+			if (focused) assert.ok(await contents.executeJavaScript("window.blurs") > 0, "the page must lose focus, or it offers a download");
+
+			await settle(1_100);
+			await followFromScript();
+			await settle(300);
+			await openedCount(1);
+
+			contents.focus();
+			contents.sendInputEvent({ type: "keyDown", keyCode: "a" });
+			await followFromScript();
+			await settle(300);
+			await openedCount(1);
+
+			await contents.executeJavaScript("document.getElementById('open').focus()");
+			contents.sendInputEvent({ type: "keyDown", keyCode: "Enter" });
+			contents.sendInputEvent({ type: "char", keyCode: "\r" });
+			contents.sendInputEvent({ type: "keyUp", keyCode: "Enter" });
+			await openedCount(2);
+
+			contents.focus();
+			await contents.executeJavaScript("document.activeElement.blur()");
+			contents.sendInputEvent({ type: "keyDown", keyCode: "Enter" });
+			await contents.executeJavaScript("setTimeout(() => { location.href = '/artifact-redirect'; }, 0); 0");
+			await settle(300);
+			assert.equal(artifactRedirects, 1);
+			await openedCount(2);
+			process.stdout.write(`browser shared artifact link integration passed (page focus checked: ${focused})\n`);
+		} finally {
+			linkHost.destroyAll();
+		}
 		const nativeRuntimeDataDir = path.join(userDataPath, "native-runtime");
 		nativeRuntime = new AgentBrowserRuntime({
 			binaryPath: path.resolve("agent-browser", process.platform === "win32" ? "agent-browser.exe" : "agent-browser"),
@@ -638,12 +718,14 @@ async function run(): Promise<void> {
 				process.stdout.write(`browser native popup ${name.endsWith("link") ? "link" : "window"} attempt ${attempt + 1} passed\n`);
 			}
 		}
-		async function waitForTabs(sessionId: string, expectedIds: string[], activeTabId?: string) {
+		// activeTabId is the agent's tab; panelTabId the one the person has in front.
+		async function waitForTabs(sessionId: string, expectedIds: string[], activeTabId?: string, panelTabId?: string) {
 			return deadline((async () => {
 				for (;;) {
-					const state = await nativeCommand(sessionId, "tabs") as BrowserTabsState;
+					const state = await nativeCommand(sessionId, "tabs") as BrowserTabsState & { panelTabId?: string };
 					if (state.tabs.map(tab => tab.id).join(",") === expectedIds.join(",") &&
-						(activeTabId === undefined || state.activeTabId === activeTabId)) return state;
+						(activeTabId === undefined || state.activeTabId === activeTabId) &&
+						(panelTabId === undefined || state.panelTabId === panelTabId)) return state;
 					await new Promise(resolve => setTimeout(resolve, 10));
 				}
 			})());
@@ -680,7 +762,10 @@ async function run(): Promise<void> {
 			const gapOpener = activeWebContents();
 			async function openGapPopup(name: "Third" | "Fourth" | "Transient", ids: string[]) {
 				await gapOpener.executeJavaScript(`window.open(${JSON.stringify(new URL(`/native-tab?name=${name}`, fixtureURL).href)}, '_blank'); undefined`, true);
-				await waitForTabs(sessionId, ids, ids[ids.length - 1]);
+				// The popup comes to the front of the panel. It becomes the agent's
+				// tab only when its opener is the agent's tab (not for Fourth: the
+				// agent is on t3 by then).
+				await waitForTabs(sessionId, ids, undefined, ids[ids.length - 1]);
 				const contents = activeWebContents();
 				await deadline((async () => {
 					while (await contents.executeJavaScript("document.title") !== `${name} tab`)
@@ -720,6 +805,15 @@ async function run(): Promise<void> {
 				nativeRuntime.runAction = originalRunAction;
 			}
 			await nativeCommand(sessionId, "tab-select", { tabId: "t3" });
+			// The agent's selection moves only the agent; the person brings t3
+			// into the panel themselves.
+			{
+				const ensure = ipcHandlers.get("browser:ensure");
+				const select = ipcHandlers.get("browser:selectTab");
+				assert.ok(ensure && select);
+				const { viewId } = await ensure({ sender: shellWebContents }, sessionId) as { viewId: string };
+				await select({ sender: shellWebContents }, { viewId, tabId: "t3" });
+			}
 			assert.equal(browserViews.get(third.id)?.getBounds().x, 0, "AO t3 must occupy the visible panel");
 			assert.ok((browserViews.get(fourth.id)?.getBounds().x ?? 0) < 0, "inactive AO t4 must be parked outside the panel");
 			assert.ok(targetProvider, "background synchronization must expose this session's real target provider");
@@ -789,8 +883,10 @@ async function run(): Promise<void> {
 					release?.();
 					nativeRuntime.runAction = runAction;
 				}
-				await waitForTabs(sessionId, ["t1", "t3", "t4"], "t3");
-				await nativeSnapshot(sessionId, "Third changed", "t3");
+				// The person's selection takes the panel at once; the agent's own
+				// queued selections still run in order and leave it on t1.
+				await waitForTabs(sessionId, ["t1", "t3", "t4"], "t1", "t3");
+				await nativeSnapshot(sessionId, "Open report link", "t1");
 			}
 			const thirdClosed = new Promise<void>(resolve => third.once("destroyed", () => resolve()));
 			await nativeCommand(sessionId, "tab-close", { tabId: "t3" });

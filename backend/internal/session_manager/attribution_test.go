@@ -446,9 +446,11 @@ func TestSpawnTrailerDecisionHoldsWhenTheFooterIsUnsettled(t *testing.T) {
 	project.Kind = domain.ProjectKindWorkspace
 	project.RepoOriginURL = ""
 	st.projects["mer"] = project
-	// Only the spawn's footer lookup fails; the prompt's own lookup works.
+	// Only the spawn's footer lookup fails; loading the project and the
+	// prompt's own lookup work.
 	st.workspaceRepoErr = errors.New("database is locked")
 	st.workspaceRepoErrOnce = true
+	st.workspaceRepoErrAfter = 1
 
 	_, _, attr, err := m.spawnTexts(ctx, ports.SpawnConfig{Kind: domain.KindWorker, ProjectID: "mer", RequestedMode: domain.SessionModeChat}, "mer-1")
 	if err != nil {
@@ -555,7 +557,7 @@ func TestSpawnCarriesItsDecisionToSetup(t *testing.T) {
 		}
 	})
 	t.Run("asynchronous chat", func(t *testing.T) {
-		m, st, _ := newChatManager(&recordingLauncher{})
+		m, st, _ := newChatManager(t, &recordingLauncher{})
 		m.browserCapabilities = browsersvc.NewAuthority()
 		beta := true
 		m.SetCommitAttributionEnabled(func(context.Context) bool { return beta })

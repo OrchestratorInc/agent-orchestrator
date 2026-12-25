@@ -19,7 +19,7 @@ func TestVersionMoveFailedChatStartCanRetryAcrossRecreation(t *testing.T) {
 				startErr = errors.Join(startErr, ports.ErrChatRecoveryInconclusive)
 			}
 			launcher := &recordingLauncher{startErr: startErr}
-			before, base, _ := newChatManager(launcher)
+			before, base, _ := newChatManager(t, launcher)
 			seedChatResumeSession(base, domain.ActivityIdle)
 			rec := base.sessions["mer-1"]
 			rec.Metadata.ControllerGeneration = "source-chat"
@@ -59,7 +59,7 @@ func TestVersionMoveFailedChatStartCanRetryAcrossRecreation(t *testing.T) {
 			}
 			recovered := &recordingLauncher{providerConversationID: rec.Metadata.ProviderConversationID}
 			recovered.afterReady = func() { recovered.live = true }
-			after, _, _ := newChatManager(recovered)
+			after, _, _ := newChatManager(t, recovered)
 			after.store, after.lcm = store, &fakeLCM{store: base}
 			if err := after.RetryVersionMoves(ctx); err != nil {
 				t.Fatal(err)
@@ -120,11 +120,11 @@ func TestVersionMoveRuntimeErrorsRetainOnlySafeRetries(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.Background()
 			attemptErr := errors.New("runtime start failed")
-			rt := &versionFailureRuntime{refreshTestRuntime: &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}, restartErr: attemptErr}}, probes: map[string]ports.FencedLiveness{"launch-old": ports.FencedDead, "launch-new": ports.FencedDead}}
+			rt := &versionFailureRuntime{refreshTestRuntime: &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}, restartErr: attemptErr}}, probes: map[string]ports.FencedLiveness{"launch-old": ports.FencedDead, "launch-new": ports.FencedDead}}
 			create := scenario == "create dead" || scenario == "create unknown"
 			unknown := scenario == "restart unknown" || scenario == "create unknown"
 			if create {
-				rt.aliveByHandle["tmux-mer-1"] = false
+				rt.aliveByHandle["pane-mer-1"] = false
 				rt.createErr = attemptErr
 			}
 			if unknown {
@@ -137,7 +137,7 @@ func TestVersionMoveRuntimeErrorsRetainOnlySafeRetries(t *testing.T) {
 			if err := before.RefreshStaleTerminals(ctx, time.Minute); !errors.Is(err, attemptErr) {
 				t.Fatalf("actual runtime error = %v", err)
 			}
-			if create && rt.createCalls != 1 || !create && rt.restarted != 1 {
+			if rt.createCalls != 1 {
 				t.Fatal("fixture did not execute the failed runtime attempt")
 			}
 			if scenario == "source alive" {
@@ -153,7 +153,7 @@ func TestVersionMoveRuntimeErrorsRetainOnlySafeRetries(t *testing.T) {
 			if store.moves[rec.ID].Stage != stage {
 				t.Fatalf("stage = %s, want %s", store.moves[rec.ID].Stage, stage)
 			}
-			newRT := &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": !create}}}}
+			newRT := &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": !create}}}}
 			agent := refreshTestAgent{supervisedLaunchAgent{launchArgvAgent{argv: []string{"pi", "--session", "agent-x"}}}}
 			after, _, _ := newExitedResumeManager(t, newRT, agent)
 			after.store, after.lcm = store, &fakeLCM{store: store.fakeStore}
@@ -164,7 +164,7 @@ func TestVersionMoveRuntimeErrorsRetainOnlySafeRetries(t *testing.T) {
 				if newRT.restarted != 0 || newRT.created != 0 || len(store.moves) != 1 {
 					t.Fatal("uncertain runtime error authorized a replacement")
 				}
-			} else if newRT.restarted+newRT.created != 1 || len(store.moves) != 0 || store.sessions[rec.ID].Metadata.AgentSessionID != rec.Metadata.AgentSessionID {
+			} else if newRT.created != 1 || len(store.moves) != 0 || store.sessions[rec.ID].Metadata.AgentSessionID != rec.Metadata.AgentSessionID {
 				t.Fatal("dead failed replacement did not recover natively")
 			}
 		})
@@ -193,7 +193,7 @@ func TestVersionMoveAbortedUpdateStopDoesNotBlockNextBatch(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			stopErr := errors.New("could not stop")
-			rt := &versionFailureRuntime{refreshTestRuntime: &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}}}, probes: map[string]ports.FencedLiveness{"launch-old": ports.FencedAlive}}
+			rt := &versionFailureRuntime{refreshTestRuntime: &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}}}, probes: map[string]ports.FencedLiveness{"launch-old": ports.FencedAlive}}
 			mgr, base, rec := versionFailureManager(t, rt)
 			store := &versionReleaseErrorStore{versionRecoveryStore: base}
 			mgr.store = store
@@ -227,7 +227,7 @@ func TestVersionMoveAbortedUpdateStopDoesNotBlockNextBatch(t *testing.T) {
 }
 
 func TestVersionMovePreflightErrorDoesNotBlockNextRelease(t *testing.T) {
-	rt := &versionFailureRuntime{refreshTestRuntime: &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}}}, probes: map[string]ports.FencedLiveness{"launch-old": ports.FencedAlive}}
+	rt := &versionFailureRuntime{refreshTestRuntime: &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}}}, probes: map[string]ports.FencedLiveness{"launch-old": ports.FencedAlive}}
 	mgr, store, rec := versionFailureManager(t, rt)
 	agent := refreshTestAgent{supervisedLaunchAgent{launchArgvAgent{argv: []string{"pi", "--session", "agent-x"}}}}
 	mgr.agents = singleAgent{agent: refreshHistoryAgent{refreshTestAgent: agent}}
@@ -258,7 +258,7 @@ func (l versionWakeFailureLauncher) WaitForWake(context.Context, domain.SessionI
 
 func stoppedVersionChat(t *testing.T, launcher ChatLauncher) (*Manager, *versionRecoveryStore, domain.SessionRecord) {
 	t.Helper()
-	mgr, base, _ := newChatManager(launcher)
+	mgr, base, _ := newChatManager(t, launcher)
 	seedChatResumeSession(base, domain.ActivityIdle)
 	rec := base.sessions["mer-1"]
 	rec.Metadata.ControllerGeneration = "source-chat"
@@ -300,7 +300,7 @@ func TestVersionMoveNilWakeWaitDoesNotCompleteStoppedChat(t *testing.T) {
 
 func TestVersionMoveLiveSourceAfterRecreationDoesNotBlockUpdate(t *testing.T) {
 	ctx := context.Background()
-	rt := &versionFailureRuntime{refreshTestRuntime: &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}}}, probes: map[string]ports.FencedLiveness{"launch-old": ports.FencedAlive}}
+	rt := &versionFailureRuntime{refreshTestRuntime: &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}}}, probes: map[string]ports.FencedLiveness{"launch-old": ports.FencedAlive}}
 	before, store, rec := versionFailureManager(t, rt)
 	if err := before.beginVersionMove(ctx, rec); err != nil {
 		t.Fatal(err)

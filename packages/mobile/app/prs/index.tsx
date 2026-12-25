@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, RefreshControl, SectionList, StyleSheet, View, type ViewToken } from "react-native";
+import { Platform, RefreshControl, SectionList, StyleSheet, View } from "react-native";
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import type { Theme } from "../../lib/theme";
 import { groupedRowPosition } from "../../lib/groupedRow";
@@ -34,6 +34,7 @@ import { hostedRowKey, type HostedSession } from "../../lib/hostedRows";
 import { useArchivedPRs, withArchivedPRSessions, type ArchivedPRSource } from "../../lib/archivedPRs";
 import type { ArchivedPRState } from "../../lib/api";
 import { useLastVerifiedConfigs } from "../../lib/useLastVerifiedConfig";
+import { prMergeKey, usePRMerges } from "../../lib/prMergeTracker";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundary";
 
@@ -104,6 +105,9 @@ function PRList() {
 	const archived = useArchivedPRs(archivedSources, { states: READ_ARCHIVED_STATES, refreshToken });
 	const archivedLoading = archivedStates.some((state) => archived.loading[state]);
 	const archivedKeys = useMemo(() => new Set(archived.sessions.map((session) => hostedRowKey(session.hostId, session.id))), [archived.sessions]);
+	// Merges started from a PR page: a finished one moves its row out of Open
+	// before the board's next poll says so, and one still running says Merging.
+	const merges = usePRMerges();
 	const prs = useMemo(() => {
 		// Hosted rows are structurally shared across sync/notification updates.
 		// Keep those identities, and deduplicate PRs within each machine only.
@@ -115,8 +119,11 @@ function PRList() {
 			if (rows) rows.push(session);
 			else byHost.set(session.hostId, [session]);
 		}
-		return [...byHost.values()].flatMap(sessions => collectPRs(sessions).filter(({ session }) => projectFilter === "all" || session.projectId === projectFilter));
-	}, [allSessions, archived.sessions, routeHostId, projectFilter]);
+		return [...byHost.values()].flatMap(sessions => collectPRs(sessions).filter(({ session }) => projectFilter === "all" || session.projectId === projectFilter))
+			.map((row) => row.pr.state !== "merged" && merges.get(prMergeKey(row.session.hostId, row.pr.url))?.status === "merged"
+				? { ...row, pr: { ...row.pr, state: "merged" as const } }
+				: row);
+	}, [allSessions, archived.sessions, routeHostId, projectFilter, merges]);
 	const configured = hostStates.length > 0 || Boolean(cloud);
 	const loading = visibleHosts.some((host) => host.loading) || (cloudShown && !cloudSessionsLoaded);
 	// A machine's failure fills the page only when nothing answers: with
@@ -156,7 +163,7 @@ function PRList() {
 	const [summaryReach, setSummaryReach] = useState(SUMMARY_LOOKAHEAD);
 	const rowIndex = useRef(new Map<string, number>());
 	rowIndex.current = new Map(shownRows.map((item, index) => [prRowKey(item), index]));
-	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken<PRRow>[] }) => {
+	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: Array<{ item?: unknown } | null | undefined> }) => {
 		let last = -1;
 		for (const token of viewableItems) {
 			// A section header's token carries the section, not a row.
@@ -214,6 +221,27 @@ function PRList() {
 		await refreshAll();
 	});
 
+	const renderSectionHeader = useCallback(({ section }: { section: (typeof sections)[number] }) => (
+		<PRSectionHeader label={section.label} count={section.data.length} />
+	), []);
+	const renderPRCard = useCallback(({ item: { pr, session }, index, section }: { item: (typeof sections)[number]["data"][number]; index: number; section: (typeof sections)[number] }) => {
+		const config = summaryConfigFor(session.hostId);
+		return (
+			<PRCard
+				pr={pr}
+				session={session}
+				hostId={session.hostId}
+				hostName={environmentCount > 1 ? session.hostName : undefined}
+				showProject={showProject}
+				position={groupedRowPosition(index, section.data.length)}
+				now={now}
+				merging={merges.get(prMergeKey(session.hostId, pr.url))?.status === "merging"}
+				summary={isCloudHost(session.hostId) ? cloudSummaries.summaryFor(session.id, pr.number) : config ? summaries.summaryFor(config, session.id, pr.number) : undefined}
+				onLinkCopied={linkCopied}
+			/>
+		);
+	}, [cloudSummaries, environmentCount, linkCopied, merges, now, showProject, summaries, summaryConfigFor]);
+
 	if (!configured) {
 		return (
 			<View style={styles.screen} collapsable={false}>
@@ -255,26 +283,13 @@ function PRList() {
 				stickySectionHeadersEnabled={false}
 				ListHeaderComponent={listHeader}
 				refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} progressViewOffset={barInset} {...refreshControlColors(t)} />}
-				renderSectionHeader={({ section }) => <PRSectionHeader label={section.label} count={section.data.length} />}
-				renderItem={({ item: { pr, session }, index, section }) => {
-					const config = summaryConfigFor(session.hostId);
-					return <PRCard
-						pr={pr}
-						session={session}
-						hostId={session.hostId}
-						hostName={environmentCount > 1 ? session.hostName : undefined}
-						showProject={showProject}
-						position={groupedRowPosition(index, section.data.length)}
-						now={now}
-						summary={isCloudHost(session.hostId) ? cloudSummaries.summaryFor(session.id, pr.number) : config ? summaries.summaryFor(config, session.id, pr.number) : undefined}
-						onLinkCopied={linkCopied}
-					/>;
-				}}
+				renderSectionHeader={renderSectionHeader}
+				renderItem={renderPRCard}
 				ListFooterComponent={archivedLoading && filtered.length > 0 ? (
 					<View style={styles.footer}>
 						<Spinner color={t.accent} accessibilityLabel="Loading past pull requests" />
 					</View>
-				) : null}
+				) :undefined}
 				ListEmptyComponent={
 					(loading && prs.length === 0) || (archivedLoading && filtered.length === 0) ? (
 						<View style={styles.center}>
@@ -295,7 +310,7 @@ function PRList() {
 								message={filter === "open" ? "No open PRs right now." : "Nothing here yet."}
 							/>
 						)
-					) : null
+					) : undefined
 				}
 			/>
 

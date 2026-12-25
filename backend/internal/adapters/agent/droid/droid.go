@@ -23,7 +23,6 @@ package droid
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,6 +32,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -51,6 +51,12 @@ func New() *Plugin {
 
 var _ adapters.Adapter = (*Plugin)(nil)
 var _ ports.Agent = (*Plugin)(nil)
+var _ ports.TurnAnimatingTerminal = (*Plugin)(nil)
+
+// AnimatesTerminalDuringTurns reports that Droid's TUI keeps its working
+// spinner and elapsed timer moving for the whole turn, so the activity observer
+// may read a still screen with no command running as a stalled turn.
+func (p *Plugin) AnimatesTerminalDuringTurns() bool { return true }
 
 // Manifest returns the adapter's static self-description.
 func (p *Plugin) Manifest() adapters.Manifest {
@@ -217,7 +223,7 @@ func runtimeSettingsArgs(dataDir, sessionID string, mode ports.PermissionMode, m
 		return nil, nil
 	}
 	if strings.TrimSpace(dataDir) == "" {
-		return nil, fmt.Errorf("droid: Orchestrator data directory required for runtime settings")
+		return nil, errors.Errorf("droid: Orchestrator data directory required for runtime settings")
 	}
 
 	settings := map[string]any{}
@@ -230,15 +236,15 @@ func runtimeSettingsArgs(dataDir, sessionID string, mode ports.PermissionMode, m
 
 	blob, err := json.Marshal(settings)
 	if err != nil {
-		return nil, fmt.Errorf("droid: encode runtime settings: %w", err)
+		return nil, errors.Errorf("droid: encode runtime settings: %w", err)
 	}
 
 	path := runtimeSettingsPath(dataDir, sessionID)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("droid: create runtime settings dir: %w", err)
+		return nil, errors.Errorf("droid: create runtime settings dir: %w", err)
 	}
 	if err := hookutil.AtomicWriteFile(path, append(blob, '\n'), 0o600); err != nil {
-		return nil, fmt.Errorf("droid: write runtime settings: %w", err)
+		return nil, errors.Errorf("droid: write runtime settings: %w", err)
 	}
 	return []string{"--settings", path}, nil
 }
