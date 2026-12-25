@@ -750,7 +750,7 @@ export interface SystemEventDetail {
 	/** The permission mode the target started in. */
 	permissionMode?: ApprovalMode;
 	/** The chat's own mode, when the target could not run in it; a switch away goes back to it. */
-	chatPermissionMode?: ApprovalMode;
+	chatPermissionMode?: ApprovalMode | "ask";
 	/** provider_switch: drawn before the daemon has switched, so the line shows it is still in progress. Never stored. */
 	switching?: boolean;
 	/** provider_switch: recorded on an untouched chat so the newest marker tracks the current agent's permission mode; never drawn in the transcript. */

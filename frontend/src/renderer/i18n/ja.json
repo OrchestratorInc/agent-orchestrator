@@ -642,6 +642,8 @@
 	"agentSwitch.terminalOneShot": "{{agent}} はターミナルでは1つのタスクに答えると終了します。続けて使うにはチャットで切り替えてください。",
 	"agentSwitch.modeUnsupported": "{{agent}} はこのモードでは実行できません",
 	"agentSwitch.startsInMode": "{{agent}} は {{mode}} では実行できません。{{target}} で起動します。",
+	"chat.permissions.readOnly": "読み取り専用",
+	"chat.permissions.readOnlyNote": "読み取り専用: このセッションを開始したセッションと同様に、編集やその他のコマンドの前に確認します。",
 	"agentSwitch.switchFailed": "エージェントの切り替えに失敗しました",
 	"agentSwitch.switchAction": "切り替え",
 	"agentSwitch.switchingNow": "切り替え中…",

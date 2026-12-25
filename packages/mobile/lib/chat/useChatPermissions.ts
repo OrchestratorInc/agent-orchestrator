@@ -65,13 +65,15 @@ export function pendingSwitchChoices(pending: PendingSwitchPermissions, chatMode
 }
 
 // The mode the daemon restores on the next switch (switchPermissionsFrom).
-export function switchBackMode(snapshot: Pick<ConversationSnapshot, "harness" | "items">, mode: ApprovalMode): ApprovalMode | undefined {
+export function switchBackMode(snapshot: Pick<ConversationSnapshot, "harness" | "items">, mode: ApprovalMode, target?: string): ApprovalMode | undefined {
 	let detail: ActivityDetail | undefined;
 	for (let index = snapshot.items.length - 1; index >= 0 && !detail; index--) {
 		const item = snapshot.items[index];
 		if (item.kind === "activity" && item.detail?.event === "provider_switch") detail = item.detail;
 	}
-	return detail && detail.targetHarness === snapshot.harness && detail.permissionMode === mode ? detail.chatPermissionMode : undefined;
+	const back = detail && detail.targetHarness === snapshot.harness && detail.permissionMode === mode ? detail.chatPermissionMode : undefined;
+	if (back === "ask") return target === "codex" ? "accept-edits" : undefined;
+	return back;
 }
 
 export function useChatPermissions({ snapshot, models, options, disabled, onSettings, onOption, pendingSwitch }: ChatTurnSettingsControlProps & { pendingSwitch?: PendingSwitchPermissions | null }) {
@@ -79,7 +81,7 @@ export function useChatPermissions({ snapshot, models, options, disabled, onSett
 	const { row } = chat;
 	// The mode the chat runs in now: the agent's own choice's, else AO's setting.
 	const runningMode = chat.choices.find((choice) => choice.selected)?.permissionMode ?? snapshot.settings.approvalMode ?? "default";
-	const chatMode = useMemo(() => switchBackMode(snapshot, runningMode) ?? runningMode, [snapshot, runningMode]);
+	const chatMode = useMemo(() => switchBackMode(snapshot, runningMode, pendingSwitch?.harness) ?? runningMode, [snapshot, runningMode, pendingSwitch?.harness]);
 	const pending = useMemo(() => (pendingSwitch ? pendingSwitchChoices(pendingSwitch, chatMode) : undefined), [pendingSwitch, chatMode]);
 	// A V2 orchestrator runs with permissions bypassed when its agent can, so it offers no mode.
 	const fixed = permissionsFixed(useOrchestratorChat().v2, pendingSwitch?.harness ?? snapshot.harness);

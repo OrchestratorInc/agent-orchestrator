@@ -642,6 +642,8 @@
 	"agentSwitch.terminalOneShot": "{{agent}}은(는) 터미널에서 작업 하나에만 답하고 종료됩니다. 계속 사용하려면 채팅에서 전환하세요.",
 	"agentSwitch.modeUnsupported": "{{agent}}은(는) 이 모드에서 실행할 수 없습니다",
 	"agentSwitch.startsInMode": "{{agent}}은(는) {{mode}}에서 실행할 수 없습니다. {{target}}(으)로 시작합니다.",
+	"chat.permissions.readOnly": "읽기 전용",
+	"chat.permissions.readOnlyNote": "읽기 전용: 이 세션을 시작한 세션처럼 편집 및 기타 명령 전에 확인을 요청합니다.",
 	"agentSwitch.switchFailed": "에이전트 전환 실패",
 	"agentSwitch.switchAction": "전환",
 	"agentSwitch.switchingNow": "전환 중…",

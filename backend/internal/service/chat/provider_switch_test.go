@@ -2436,6 +2436,12 @@ func TestAskModeSurvivesAContextResetAndCannotBePicked(t *testing.T) {
 	if got := lastStart(driver).Permissions; got != ports.PermissionModeDefault {
 		t.Fatalf("Claude permissions after Codex's ask mode = %q, want default", got)
 	}
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex}); err != nil {
+		t.Fatal(err)
+	}
+	if got := lastStart(driver).Permissions; got != ports.PermissionModeAsk {
+		t.Fatalf("Codex permissions after a round trip through Claude = %q, want ask", got)
+	}
 }
 
 func TestResumeStartsAnUnansweredSwitchBranchFresh(t *testing.T) {
