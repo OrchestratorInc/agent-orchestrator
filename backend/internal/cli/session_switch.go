@@ -320,6 +320,9 @@ func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Write
 			switched.Outcome = "updated"
 		}
 		for _, warning := range result.Warnings {
+			if id == callerSession() {
+				warning = strings.TrimSuffix(warning, " (--force stops it now)")
+			}
 			if _, err := fmt.Fprintf(errOut, "warning: %s\n", warning); err != nil {
 				return switched, err
 			}
@@ -342,9 +345,10 @@ func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Write
 		if _, err := fmt.Fprintln(out, line); err != nil {
 			return switched, err
 		}
-	case hasResponseErr && !opts.force && responseErr.ErrorBody.Code == "PROVIDER_SWITCH_busy" && id == callerSession():
-		return switched, fmt.Errorf("%w; it is the session running this command, and --force would end its turn without a reply: ask the user to switch it once it is idle", err)
 	case hasResponseErr && !opts.force && (responseErr.ErrorBody.Code == "PROVIDER_SWITCH_busy" || responseErr.ErrorBody.Code == "PROVIDER_SWITCH_pending_interaction"):
+		if id == callerSession() {
+			return switched, fmt.Errorf("%w; it is the session running this command, and --force would end its turn without a reply: ask the user to switch it once it is idle", err)
+		}
 		return switched, fmt.Errorf("%w; rerun with --force to stop it and switch", err)
 	case switchOutcomeUnknown(err):
 		return switched, fmt.Errorf("%w; the switch may still have completed: check ao session get %s", err, id)

@@ -471,17 +471,29 @@ func TestSessionSwitchSelfIsOnlyTheCallingSession(t *testing.T) {
 	}
 }
 
-func TestSessionSwitchSelfIsNotToldToForceWhileBusy(t *testing.T) {
-	cfg := setConfigEnv(t)
-	srv, _ := switchCommandServer(t, http.StatusConflict, "PROVIDER_SWITCH_busy")
-	writeRunFileFor(t, cfg, srv)
+func TestSessionSwitchSelfIsNotToldToForce(t *testing.T) {
 	t.Setenv(caller.ShellTerminalEnv, "")
 	t.Setenv("AO_SESSION_ID", "demo-7")
 	deps := Deps{ProcessAlive: func(int) bool { return true }}
-	if _, _, err := executeCLI(t, deps, "session", "switch", "self", "--model", "opus"); err == nil || strings.Contains(err.Error(), "rerun with --force") || !strings.Contains(err.Error(), "ask the user") {
-		t.Fatalf("busy self = %v", err)
+	for _, code := range []string{"PROVIDER_SWITCH_busy", "PROVIDER_SWITCH_pending_interaction"} {
+		cfg := setConfigEnv(t)
+		srv, _ := switchCommandServer(t, http.StatusConflict, code)
+		writeRunFileFor(t, cfg, srv)
+		if _, _, err := executeCLI(t, deps, "session", "switch", "self", "--model", "opus"); err == nil || strings.Contains(err.Error(), "rerun with --force") || !strings.Contains(err.Error(), "ask the user") {
+			t.Fatalf("%s, self = %v", code, err)
+		}
+		if _, _, err := executeCLI(t, deps, "session", "switch", "demo-8", "--model", "opus"); err == nil || !strings.Contains(err.Error(), "rerun with --force") {
+			t.Fatalf("%s, other = %v", code, err)
+		}
 	}
-	if _, _, err := executeCLI(t, deps, "session", "switch", "demo-8", "--model", "opus"); err == nil || !strings.Contains(err.Error(), "rerun with --force") {
-		t.Fatalf("busy other = %v", err)
+	cfg := setConfigEnv(t)
+	srv, calls := switchCommandServer(t, 0, "")
+	calls.switchBody = `{"settingsUpdated":true,"warnings":["the next turn uses the new ones (--force stops it now)"]}`
+	writeRunFileFor(t, cfg, srv)
+	for id, hint := range map[string]bool{"self": false, "demo-8": true} {
+		_, errOut, err := executeCLI(t, deps, "session", "switch", id, "--model", "opus")
+		if err != nil || !strings.Contains(errOut, "the next turn uses the new ones") || strings.Contains(errOut, "--force") != hint {
+			t.Fatalf("%s warning = %q, %v", id, errOut, err)
+		}
 	}
 }
