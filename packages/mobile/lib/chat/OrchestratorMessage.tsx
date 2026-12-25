@@ -35,7 +35,7 @@ export function OrchestratorMessageRow({ activity }: { activity: ConversationAct
 	);
 	return (
 		<View style={styles.row} testID="orchestrator-message">
-			{face ? <ReplyBubble>{content}</ReplyBubble> : <View style={styles.plain}>{content}</View>}
+			{face ? <ReplyBubble fills={Boolean(list) || open}>{content}</ReplyBubble> : <View style={styles.plain}>{content}</View>}
 		</View>
 	);
 }

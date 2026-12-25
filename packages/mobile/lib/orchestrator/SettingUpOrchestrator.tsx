@@ -6,12 +6,12 @@ import { gutter, space, type } from "../tokens";
 import { WorkingOrchestratorFace } from "./WorkingOrchestratorFace";
 
 /** A new orchestrator in the middle of its page, from its creation until its hello. */
-export function SettingUpOrchestrator({ name, look, character }: { name: string; look: string; character?: BotCharacter }) {
+export function SettingUpOrchestrator({ name, look, character, status }: { name: string; look: string; character?: BotCharacter; status?: string }) {
 	const styles = useThemedStyles(makeStyles);
 	return (
 		<View style={styles.center} accessibilityLiveRegion="polite">
 			<WorkingOrchestratorFace look={look} character={character} size={128} working />
-			<Text style={styles.heading}>{`Setting up ${name}…`}</Text>
+			<Text style={styles.heading}>{status ?? `Setting up ${name}…`}</Text>
 		</View>
 	);
 }

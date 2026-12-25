@@ -568,6 +568,9 @@ func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any,
 	if name := stringArg(args, "displayName"); name != "" {
 		body["displayName"], body["displayNameExplicit"] = name, true
 	}
+	if args["browserTemporary"] == true {
+		body["browserTemporary"] = true
+	}
 	if id := stringArg(args, "requestId"); id != "" {
 		body["clientRequestId"] = id
 	}

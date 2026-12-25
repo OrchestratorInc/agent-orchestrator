@@ -7,6 +7,7 @@ const fixtures = vi.hoisted(() => ({
 	getSession: vi.fn(),
 	push: vi.fn(),
 	openGitHub: vi.fn(),
+	orchestrators: {} as Record<string, { name: string; look: string }>,
 }));
 vi.mock("react-native", () => ({
 	View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", Image: "Image",
@@ -19,6 +20,8 @@ vi.mock("../store", () => ({
 	useApp: () => fixtures.app,
 	useAppSelector: <T,>(selector: (state: typeof fixtures.app) => T) => selector(fixtures.app),
 }));
+vi.mock("../orchestrator/useWorkerOwners", () => ({ useOrchestratorSessions: () => (_hostId: string, id: string) => fixtures.orchestrators[id] }));
+vi.mock("./OrchestratorBubble", () => ({ OrchestratorBubble: "OrchestratorBubble" }));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn() } }));
 vi.mock("../icons", () => ({ Feather: "Feather" }));
 vi.mock("../openGitHub", () => ({ openGitHub: fixtures.openGitHub }));
@@ -27,7 +30,7 @@ vi.mock("./ChatMarkdown", () => ({ ChatMarkdown: "ChatMarkdown", ChatLinkProvide
 vi.mock("../ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemedStyles: (factory: (theme: object) => object) => factory(fixtures.theme) }));
 
 import { useState } from "react";
-import { ConversationHarness, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
+import { ConversationHarness, OpeningBrief, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
 import type { WorkerUpdate } from "./automationMessages";
 import type { ConversationMessage } from "./types";
 
@@ -101,6 +104,21 @@ it("opens a report anywhere on its row, with its links live and a way into the w
 	const openChat = pressables().find((node) => textOf(node).includes("Open chat"))!;
 	await act(async () => openChat.props.onPress());
 	expect(fixtures.push).toHaveBeenCalledWith({ pathname: "/session/[id]", params: { id: "w-1", projectId: "p", hostId: "h1" } });
+});
+
+it("draws an opening task under the orchestrator that sent it, and keeps the user's bubble for any other sender", async () => {
+	fixtures.app.sessions = [{ id: "o-1", projectId: "p" }, { id: "w-2", projectId: "p" }];
+	fixtures.orchestrators = { "o-1": { name: "Release Manager", look: "blue" } };
+	const brief = async (senderSessionId: string) => {
+		await act(async () => {
+			renderer = create(<WorkerSessionsProvider><OpeningBrief message={{ senderSessionId, senderProjectId: "p", createdAt: "" } as ConversationMessage} text="Fix the login redirect">user bubble</OpeningBrief></WorkerSessionsProvider>);
+		});
+		return renderer!.root.findAll((node) => (node.type as unknown) === "OrchestratorBubble").map((node) => node.props.name);
+	};
+	expect(await brief("o-1")).toEqual(["Release Manager"]);
+	expect(renderer!.toJSON()).not.toBe("user bubble");
+	expect(await brief("w-2")).toEqual([]);
+	expect(renderer!.toJSON()).toBe("user bubble");
 });
 
 it("opens an artifact from the worker's artifact folder in the viewer", async () => {

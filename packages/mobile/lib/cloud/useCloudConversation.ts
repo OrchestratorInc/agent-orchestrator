@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { shouldPoll } from "../appStatePoll";
-import type { ConversationSnapshot } from "../chat/types";
+import type { ConversationSnapshot, InputResponse } from "../chat/types";
 import { isCloudAgent } from "./agents";
 import type { CloudClient } from "./client";
 import { CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, cloudChatKey, prependOlderCloudEvents, readCloudChatEvents, readOlderCloudChatEvents, retainCloudChat, retainedCloudChat, streamedCloudChatEvents, type CloudChatHistory } from "./chatHistory";
@@ -185,6 +185,9 @@ async function readSettingsNow(orgId: string, sessionId: string, harness: string
 	}
 }
 
+/** The turn that asked had ended by the time the answer came. */
+const LATE_ANSWER_CODES = new Set(["TURN_FINISHED", "turn_finished", "STALE_TURN"]);
+
 export type CloudConversation = {
 	session: CloudSession | null;
 	snapshot: ConversationSnapshot | null;
@@ -223,6 +226,7 @@ export type CloudConversation = {
 	/** Takes a queued message back before the agent starts on it. */
 	cancelQueuedTurn(turnId: string): Promise<void>;
 	decide(requestId: string, decisionId: string): Promise<void>;
+	resolveInput(requestId: string, action: InputResponse["action"], content?: Record<string, unknown>): Promise<void>;
 	chooseSettings(settings: CloudTurnSettings): Promise<void>;
 	refresh(): Promise<void>;
 	retryStartup(): Promise<void>;
@@ -853,6 +857,18 @@ export function useCloudConversation(input: {
 		await loadEvents();
 	}, [client, loadEvents, orgId, sessionId]);
 
+	const resolveInput = useCallback(async (requestId: string, action: InputResponse["action"], content?: Record<string, unknown>) => {
+		if (!orgId) return;
+		try {
+			await client.resolveChatInput(orgId, sessionId, requestId, { action, ...(content ? { content } : {}) });
+		} catch (cause) {
+			if (cause instanceof CloudError && LATE_ANSWER_CODES.has(cause.code ?? "")) throw new AoError("CLOUD_CHAT_INPUT_TURN_ENDED", "This question is no longer open.");
+			throw cause;
+		} finally {
+			await loadEvents().catch(() => {});
+		}
+	}, [client, loadEvents, orgId, sessionId]);
+
 	const canConfigure = live?.canConfigure === true;
 	const sessionKey = `${orgId}/${sessionId}`;
 	// An older control plane refuses fastMode and lists no model with supportsFast.
@@ -964,6 +980,7 @@ export function useCloudConversation(input: {
 		promoteQueuedTurn,
 		cancelQueuedTurn,
 		decide,
+		resolveInput,
 		chooseSettings,
 		refresh,
 		retryStartup,

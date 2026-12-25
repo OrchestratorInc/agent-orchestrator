@@ -345,7 +345,7 @@ func (s *Service) restoreEndedOrchestrator(ctx context.Context, project domain.P
 		return domain.Session{}, false
 	}
 	last := newestSession(sessions)
-	if saved := project.Config.Orchestrator.Harness; saved != "" && last.Harness != saved {
+	if saved := project.Config.Orchestrator.Harness; saved != "" && last.Harness != saved && !s.standsInFor(ctx, last.Harness, saved) {
 		return domain.Session{}, false
 	}
 	if mode != "" && domain.NormalizeSessionMode(last.Mode) != domain.NormalizeSessionMode(mode) {

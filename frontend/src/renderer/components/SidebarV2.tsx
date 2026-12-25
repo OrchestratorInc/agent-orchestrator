@@ -129,7 +129,8 @@ import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } fr
 import { ResizeHandle } from "./ResizeHandle";
 import { SidebarSectionsSplit } from "./SidebarSectionsSplit";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
-import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
+import { SessionActivityGlyph } from "./SessionMarkerGlyph";
+import { SessionMessageAge, SessionStatusDot } from "./SessionRowStatus";
 import { BotMascot } from "./bots/BotMascot";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
 import { type BotWorkspace, isProjectBotWorkspace, ProjectOrchestratorsRail, sidebarOrchestrators, sidebarWorkerOwners, useOpenProjectBotView, useProjectBotViewActive } from "./projectbots/ProjectBotsSidebar";
@@ -550,59 +551,6 @@ function useSelection() {
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
 const centerPanelEdge = () => document.querySelector(".center-panel-surface");
-
-// A row flags only what the user has something to do about, a spinner while
-// its agent works (ahead of any marker), and otherwise a quiet dot. A marker that appears after the row is on screen pops in once; one already
-// there on mount does not.
-function SessionStatusDot({ session, indicator }: {
-	session: WorkspaceSession;
-	indicator: ReturnType<typeof getSessionRowIndicator>;
-}) {
-	// A working agent shows the spinner even when its PR has a state to flag:
-	// the agent may be on another PR, and the hover card has the PR detail.
-	// The marker returns once the agent stops.
-	const working = isSessionRowWorkingIndicator(indicator);
-	const marker = isSessionRowWorkingIndicator(indicator) ? null : indicator;
-	// Filled until the user has opened the session since it last changed.
-	const unread = useSessionUnread(session);
-	const previous = useRef(marker);
-	const [popped, setPopped] = useState(false);
-	useEffect(() => {
-		if (previous.current !== marker && marker) setPopped(true);
-		previous.current = marker;
-	}, [marker]);
-	// Rows with nothing to flag still get a quiet dot, so every title starts on
-	// the same column: filled while unread, hollow once the user has read it.
-	const stopped =
-		session.activity?.state === "exited" || session.status === "exited" || session.status === "no_signal";
-	return (
-		<span
-			aria-hidden="true"
-			className="relative z-[1] inline-flex shrink-0 items-center justify-center px-1.5"
-		>
-			{marker ? (
-				<SessionMarkerIcon
-					data-session-status={session.status}
-					marker={marker}
-					onPopEnd={() => setPopped(false)}
-					popped={popped}
-				/>
-			) : working ? (
-				<SessionActivityGlyph
-					data-session-spinner=""
-					data-session-status={session.status}
-					state={indicator === "fixing_ci" ? "fixing_ci" : "working"}
-				/>
-			) : (
-				<SessionActivityGlyph
-					data-session-idle={stopped ? "stopped" : "idle"}
-					data-session-status={session.status}
-					state={unread ? "unread" : "read"}
-				/>
-			)}
-		</span>
-	);
-}
 
 // Built on shadcn's sidebar primitives (components/ui/sidebar): the provider in
 // _shell owns the persistent open state. Collapsed sidebars move fully off-canvas.
@@ -1775,19 +1723,20 @@ const SECTION_HEADER_BUTTON_CLASS = `size-6! text-muted-foreground hover:text-fo
 
 function SidebarSectionHeader({ label, disclosure, children, ...props }: { label: string; disclosure?: { open: boolean; toggle: () => void }; children?: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
 	return (
-		<div className="flex h-9 shrink-0 items-center gap-0.5 pl-1.5 pr-1 text-sm font-medium text-foreground" {...props}>
+		<div className={cn("flex h-9 shrink-0 items-center gap-0.5 pr-1 text-sm font-medium text-foreground", disclosure ? cn(NAV_ROW_HIGHLIGHT_HOST_CLASS, "isolate") : "pl-1.5")} {...props}>
+			{disclosure ? <NavRowHighlight /> : null}
 			{disclosure ? (
 				<Pressable
 					aria-expanded={disclosure.open}
-					className="flex h-full min-w-0 flex-1 items-center gap-1 rounded-sm focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+					className="relative z-[1] flex h-full min-w-0 flex-1 items-center gap-1 rounded-lg pl-1.5 focus-visible:ring-2 focus-visible:ring-sidebar-ring"
 					onClick={disclosure.toggle}
 					type="button"
 				>
 					<span className="truncate">{label}</span>
-					<ChevronDown aria-hidden="true" className={cn("size-icon-xs shrink-0 text-muted-foreground", !disclosure.open && "-rotate-90")} />
+					<ChevronDown aria-hidden="true" className={cn("size-icon-xs shrink-0 text-muted-foreground group-hover/nav-row:text-foreground", !disclosure.open && "-rotate-90")} />
 				</Pressable>
 			) : <span className="min-w-0 flex-1 truncate">{label}</span>}
-			{children}
+			<div className="relative z-[1] flex shrink-0 items-center gap-0.5">{children}</div>
 		</div>
 	);
 }
@@ -3224,26 +3173,6 @@ const SessionRow = memo(function SessionRow({
 				</ContextMenuContent>
 			) : null}
 		</ContextMenu>
-	);
-});
-
-const SessionMessageAge = memo(function SessionMessageAge({ session, inline = false }: { session: WorkspaceSession; inline?: boolean }) {
-	const { t } = useTranslation();
-	const at = session.lastInteractionAt ?? session.lastUserMessageAt;
-	if (!at) return null;
-
-	return (
-		<time
-			className={cn(
-				"flex min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-caption tabular-nums text-muted-foreground",
-				!inline && "absolute inset-y-0 right-2 z-[1] opacity-100 focus-visible-in-session-row:opacity-0",
-			)}
-			data-session-message-age=""
-			dateTime={at}
-			title={t("shell.lastMessageAt", { time: formatTimeCompact(at) })}
-		>
-			{formatTimeTerse(at)}
-		</time>
 	);
 });
 
