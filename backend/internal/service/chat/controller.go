@@ -2671,6 +2671,8 @@ func (c *Controller) dispatch(
 	// provider-id binding above must exist before the first streamed update can be
 	// projected. A successful local start does not confirm provider acceptance.
 	if hasDeferredStart {
+		// The turn is in flight from here; its provider start waits on the snapshot.
+		c.reportActivity(ctx, domain.ActivityActive, "chat.turn.dispatched", c.now())
 		waitBaseline()
 		c.waitSnapshotReady(context.WithoutCancel(ctx))
 		if err := deferred.StartDeferredTurn(ref.ProviderTurnID); err != nil {
@@ -2681,7 +2683,14 @@ func (c *Controller) dispatch(
 			c.activeTurnModel = ""
 			c.activeTurnEffort = ""
 			c.artifactBaseline = nil
+			reportStop := c.state == ports.ChatControllerStopped && !c.suppressStoppedActivity
+			explicitClose := c.explicitClose
 			c.mu.Unlock()
+			if reportStop {
+				c.reportActivity(context.WithoutCancel(ctx), domain.ActivityExited, stoppedEvent(explicitClose), c.now())
+			} else {
+				c.reportActivity(context.WithoutCancel(ctx), domain.ActivityIdle, "chat.turn.start_failed", c.now())
+			}
 			if settleErr := c.store.SettleTurnByID(
 				context.WithoutCancel(ctx), turnID, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
 				c.log.Error("failed to settle turn after deferred start error", "error", settleErr)

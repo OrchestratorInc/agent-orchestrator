@@ -219,3 +219,41 @@ func TestDispatchingMarkerIsClearedWhenDispatchFails(t *testing.T) {
 		t.Fatalf("failed turn counted as delivered: %q, %v, %v", delivered, found, err)
 	}
 }
+
+func TestDeferredTurnIsWorkingBeforeItsProviderStarts(t *testing.T) {
+	deferred := &deferredConversation{fakeConversation: newFakeConversation()}
+	h := newHarnessWithConversation(t, deferred)
+	var atStart []ports.ActivitySignal
+	deferred.start = func(string) error {
+		atStart = h.activity.snapshot()
+		return nil
+	}
+
+	if _, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{
+		Text: "hello", ClientMessageID: "c1", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	if len(atStart) == 0 || atStart[len(atStart)-1].State != domain.ActivityActive {
+		t.Fatalf("activity when the provider start was called = %+v, want active", atStart)
+	}
+}
+
+func TestDeferredTurnThatFailsToStartEndsIdle(t *testing.T) {
+	deferred := &deferredConversation{fakeConversation: newFakeConversation(), start: func(string) error {
+		return errors.New("prepared turn not found")
+	}}
+	h := newHarnessWithConversation(t, deferred)
+
+	if _, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{
+		Text: "hello", ClientMessageID: "c1", Origin: domain.MessageOriginHuman,
+	}); err == nil {
+		t.Fatal("Send succeeded, want the start error")
+	}
+
+	signals := h.activity.snapshot()
+	if len(signals) == 0 || signals[len(signals)-1].State != domain.ActivityIdle {
+		t.Fatalf("activity after a failed start = %+v, want it to end idle", signals)
+	}
+}
