@@ -16,14 +16,15 @@ export interface UseCoderTemplatesResult {
 	templates: CloudCpCoderTemplate[];
 	isLoading: boolean;
 	// True when the list could not be loaded — most often an unreachable Coder or a
-	// bad API token. Callers that only drive a dropdown can ignore it; the settings
-	// page uses it to show a "couldn't load" state.
+	// bad API token, or an offering that could not be read. Callers that only drive
+	// a dropdown can ignore it; the settings page uses it to show a "couldn't load"
+	// state.
 	isError: boolean;
 }
 
 export function useCoderTemplates(orgId: string | undefined, enabled: boolean): UseCoderTemplatesResult {
 	const { client, ready, baseUrl } = useCloudCp();
-	const { hasCoder } = useCloudOffering();
+	const { hasCoder, isError: offeringFailed } = useCloudOffering();
 	const query = useQuery({
 		queryKey: ["cloud-coder-templates", baseUrl, orgId],
 		enabled: ready && enabled && hasCoder && Boolean(orgId),
@@ -37,6 +38,6 @@ export function useCoderTemplates(orgId: string | undefined, enabled: boolean): 
 	return {
 		templates: query.data ?? [],
 		isLoading: query.isLoading,
-		isError: query.isError,
+		isError: query.isError || (enabled && !hasCoder && offeringFailed),
 	};
 }

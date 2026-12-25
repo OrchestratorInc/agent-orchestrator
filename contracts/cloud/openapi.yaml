@@ -8830,6 +8830,15 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OrgCoderConfigResponse"
+        "409":
+          description: >-
+            connection_in_use: sessions not yet fully deleted still run on the
+            connected Coder, and this save names another server, or a token of
+            another person. The connection is unchanged.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
     delete:
@@ -8864,8 +8873,10 @@ paths:
         The coder_parameter inputs the template's active version declares, read
         from the organization's own Coder connection (or the deployment's Coder
         when it has none). 403 provider_forbidden for organizations without
-        Coder; 404 coder_template_not_found for an unknown template; 502
-        coder_unavailable when Coder cannot be read.
+        Coder; 404 coder_template_not_found for an unknown template; 422
+        coder_token_rejected or 424 coder_unavailable when the organization's
+        own Coder refuses the saved token or does not answer; 502
+        coder_unavailable when the deployment's Coder cannot be read.
       responses:
         "200":
           description: The template's parameters in Coder's order.
@@ -8904,7 +8915,10 @@ paths:
         answers with the same static parameters as the GET. 403
         provider_forbidden for organizations without Coder; 404
         coder_template_not_found for an unknown template; 422 validation_error
-        for invalid values; 502 coder_unavailable when Coder cannot be read.
+        for invalid values; 422 coder_token_rejected or 424 coder_unavailable
+        when the organization's own Coder refuses the saved token or does not
+        answer; 502 coder_unavailable when the deployment's Coder cannot be
+        read.
       requestBody:
         required: true
         content:

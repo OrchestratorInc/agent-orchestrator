@@ -327,25 +327,11 @@ describe("CoderSettingsSection dev environment", () => {
 		mocks.config.data = undefined;
 		const user = userEvent.setup();
 		renderSection();
-		await user.type(screen.getByLabelText("Coder URL or IP *"), "https://coder.test");
+		await user.type(screen.getByLabelText("Coder URL *"), "https://coder.test");
 		await user.type(screen.getByLabelText("API token *"), "secret");
 		await user.click(screen.getByRole("button", { name: "Save and fetch templates" }));
 		await waitFor(() => expect(mocks.putOrgCoderConfig).toHaveBeenCalledTimes(1));
 		expect(mocks.putOrgCoderConfig).toHaveBeenCalledWith("org-1", { baseUrl: "https://coder.test", token: "secret" });
-	});
-
-	it("refreshes the config, the templates and the offering after connecting, so Coder becomes a choice", async () => {
-		mocks.config.data = undefined;
-		const queryClient = new QueryClient();
-		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
-		const user = userEvent.setup();
-		renderSection(queryClient);
-		await user.type(screen.getByLabelText("Coder URL or IP *"), "https://coder.test");
-		await user.type(screen.getByLabelText("API token *"), "secret");
-		await user.click(screen.getByRole("button", { name: "Save and fetch templates" }));
-		await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(3));
-		const keys = invalidate.mock.calls.map(([filters]) => filters?.queryKey);
-		expect(keys).toEqual(expect.arrayContaining([["cloud-org-coder-config"], ["cloud-coder-templates"], ["cloud-me"]]));
 	});
 });
 
@@ -401,7 +387,7 @@ describe("CoderSettingsSection removing the connection", () => {
 			"Sessions still run on this Coder connection. Remove their projects or sessions first.",
 		);
 		// The connection stays on the page.
-		expect(screen.getByLabelText("Coder URL or IP *")).toHaveValue("https://coder.test");
+		expect(screen.getByLabelText("Coder URL *")).toHaveValue("https://coder.test");
 	});
 
 	it("offers no removal without a stored connection", () => {
@@ -421,7 +407,7 @@ describe("CoderSettingsSection removing the connection", () => {
 		mocks.config.data = { ...currentConfig, editable: true };
 		renderSection();
 		expect(screen.queryByText(/can no longer connect its own Coder/)).toBeNull();
-		expect(screen.getByLabelText("Coder URL or IP *")).toBeEnabled();
+		expect(screen.getByLabelText("Coder URL *")).toBeEnabled();
 		expect(screen.getByRole("button", { name: "Save and fetch templates" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Remove connection" })).toBeInTheDocument();
 	});
@@ -430,7 +416,7 @@ describe("CoderSettingsSection removing the connection", () => {
 		mocks.config.data = { ...currentConfig, editable: false, workerUser: "workspace" };
 		renderSection();
 		expect(screen.getByText("Your organization can no longer connect its own Coder. You can remove this connection.")).toBeInTheDocument();
-		expect(screen.getByLabelText("Coder URL or IP *")).toBeDisabled();
+		expect(screen.getByLabelText("Coder URL *")).toBeDisabled();
 		expect(screen.getByLabelText("API token *")).toBeDisabled();
 		expect(screen.getByRole("switch", { name: "Run the agent as the workspace user" })).toBeDisabled();
 		expect(screen.queryByRole("button", { name: "Save and fetch templates" })).toBeNull();

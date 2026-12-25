@@ -468,7 +468,7 @@
 	"settings.coder.title": "Coder yapılandırması",
 	"settings.coder.description": "Kuruluşunuzun kendi Coder kurulumunu bağlayın. Orchestrator Cloud, bulut oturumlarınızın çalıştığı yalıtılmış ortamları oluşturmak ve yönetmek için bu kurulumu kullanır.",
 	"settings.coder.signIn": "Coder bağlantınızı yapılandırmak için sol kenar çubuğundan Orchestrator Cloud oturumu açın.",
-	"settings.coder.urlLabel": "Coder URL veya IP adresi *",
+	"settings.coder.urlLabel": "Coder URL'si *",
 	"settings.coder.urlHint": "Coder kurulumunuzun temel URL'si. Kuruluşunuz özel bir adres için ayarlanmadıysa herkese açık bir https adresi kullanın.",
 	"settings.coder.urlPlaceholder": "https://coder.example.com",
 	"settings.coder.tokenLabel": "API belirteci *",

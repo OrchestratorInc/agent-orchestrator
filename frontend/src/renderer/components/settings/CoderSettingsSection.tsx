@@ -124,19 +124,22 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 				...(loaded ? devEnvRequestFields(devEnv, currentControlPlane) : {}),
 			});
 			setToken("");
-			// The connection now points at a (possibly new) Coder, so its template list
-			// may have changed: refresh the config, the templates and the org's
-			// offering, which lists Coder once a server is connected.
+			// First the offering: templates load only once it lists Coder.
+			await queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });
 			await Promise.all([
 				queryClient.invalidateQueries({ queryKey: orgCoderConfigQueryKey }),
 				queryClient.invalidateQueries({ queryKey: coderTemplatesQueryKey }),
-				queryClient.invalidateQueries({ queryKey: cloudMeQueryKey }),
 			]);
 		} catch (caught) {
 			setError(caught instanceof Error ? caught.message : t("settings.coder.errorSave"));
 		} finally {
 			setBusy(false);
 		}
+	};
+
+	const refreshTemplates = async () => {
+		await queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });
+		await queryClient.invalidateQueries({ queryKey: coderTemplatesQueryKey });
 	};
 
 	const remove = async () => {
@@ -268,7 +271,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 								aria-label={t("settings.coder.templatesRefresh", { defaultValue: "Refresh templates" })}
 								title={t("settings.coder.templatesRefresh", { defaultValue: "Refresh templates" })}
 								loading={templatesLoading}
-								onClick={() => void queryClient.invalidateQueries({ queryKey: coderTemplatesQueryKey })}
+								onClick={() => void refreshTemplates()}
 							>
 								<RefreshCw className="size-icon-sm" aria-hidden="true" />
 							</Button>

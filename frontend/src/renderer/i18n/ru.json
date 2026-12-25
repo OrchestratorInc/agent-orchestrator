@@ -523,7 +523,7 @@
 	"settings.coder.title": "Настройка Coder",
 	"settings.coder.description": "Подключите собственный экземпляр Coder вашей организации. Orchestrator Cloud будет создавать в нём песочницы для облачных сессий и управлять ими.",
 	"settings.coder.signIn": "Войдите в Orchestrator Cloud (левая боковая панель), чтобы настроить подключение к Coder.",
-	"settings.coder.urlLabel": "URL или IP Coder *",
+	"settings.coder.urlLabel": "URL Coder *",
 	"settings.coder.urlHint": "Базовый URL вашего экземпляра Coder. Укажите публичный адрес https, если для вашей организации не настроен частный.",
 	"settings.coder.urlPlaceholder": "https://coder.example.com",
 	"settings.coder.tokenLabel": "Токен API *",

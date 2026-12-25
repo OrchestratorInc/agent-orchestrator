@@ -4284,7 +4284,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description The coder_parameter inputs the template's active version declares, read from the organization's own Coder connection (or the deployment's Coder when it has none). 403 provider_forbidden for organizations without Coder; 404 coder_template_not_found for an unknown template; 502 coder_unavailable when Coder cannot be read. */
+        /** @description The coder_parameter inputs the template's active version declares, read from the organization's own Coder connection (or the deployment's Coder when it has none). 403 provider_forbidden for organizations without Coder; 404 coder_template_not_found for an unknown template; 422 coder_token_rejected or 424 coder_unavailable when the organization's own Coder refuses the saved token or does not answer; 502 coder_unavailable when the deployment's Coder cannot be read. */
         get: operations["getCoderTemplateParameters"];
         put?: never;
         post?: never;
@@ -4306,7 +4306,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description The template's parameters with the given draft values applied. A template using Coder's dynamic parameters can declare a parameter only for certain values of another (for example a custom repository URL once "Other" is selected); evaluating with the draft values lists it, and each parameter carries Coder's diagnostics for its value. A template on Coder's classic parameter flow, or a Coder without dynamic parameters, answers with the same static parameters as the GET. 403 provider_forbidden for organizations without Coder; 404 coder_template_not_found for an unknown template; 422 validation_error for invalid values; 502 coder_unavailable when Coder cannot be read. */
+        /** @description The template's parameters with the given draft values applied. A template using Coder's dynamic parameters can declare a parameter only for certain values of another (for example a custom repository URL once "Other" is selected); evaluating with the draft values lists it, and each parameter carries Coder's diagnostics for its value. A template on Coder's classic parameter flow, or a Coder without dynamic parameters, answers with the same static parameters as the GET. 403 provider_forbidden for organizations without Coder; 404 coder_template_not_found for an unknown template; 422 validation_error for invalid values; 422 coder_token_rejected or 424 coder_unavailable when the organization's own Coder refuses the saved token or does not answer; 502 coder_unavailable when the deployment's Coder cannot be read. */
         post: operations["evaluateCoderTemplateParameters"];
         delete?: never;
         options?: never;
@@ -20772,6 +20772,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrgCoderConfigResponse"];
+                };
+            };
+            /** @description connection_in_use: sessions not yet fully deleted still run on the connected Coder, and this save names another server, or a token of another person. The connection is unchanged. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             default: components["responses"]["Error"];
