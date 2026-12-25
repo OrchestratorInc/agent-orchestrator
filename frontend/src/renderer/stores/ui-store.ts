@@ -386,6 +386,7 @@ export type UiState = {
 	/** The one-time notice introducing default archive-on-merge for worker sessions has been resolved. */
 	archiveOnMergeNoticeSeen: boolean;
 	prSettingsHintSeen: boolean;
+	followUpLineHintSeen: boolean;
 	/** Typeset `$…$`, `$$…$$`, `\(…\)` and `\[…\]` in markdown. Default off: a lone `$` is also currency. */
 	renderMath: boolean;
 	/** Show each project's repository owner avatar in the sidebar instead of a folder. Default on. */
@@ -501,6 +502,7 @@ export type UiState = {
 	markProjectClickOrchestratorNoticeSeen: () => void;
 	markArchiveOnMergeNoticeSeen: () => void;
 	markPrSettingsHintSeen: () => void;
+	markFollowUpLineHintSeen: () => void;
 	setRenderMath: (enabled: boolean) => void;
 	setProjectAvatars: (enabled: boolean) => void;
 	/** True while the restart-to-update confirmation is open. */
@@ -643,6 +645,7 @@ export const openOrchestratorOnProjectClickStorageKey = "ao.openOrchestratorOnPr
 export const projectClickOrchestratorNoticeSeenStorageKey = "ao.projectClickOrchestratorNoticeSeen";
 export const archiveOnMergeNoticeSeenStorageKey = "ao.archiveOnMergeNoticeSeen";
 export const prSettingsHintSeenStorageKey = "ao.prSettingsHintSeen";
+export const followUpLineHintSeenStorageKey = "ao.followUpLineHintSeen";
 const renderMathStorageKey = "ao.renderMath";
 const projectAvatarsStorageKey = "ao.projectAvatars";
 // The retired Developer Mode opt-out from the old left sidebar. Ignored, and
@@ -885,6 +888,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	projectClickOrchestratorNoticeSeen: getLocalStorage()?.getItem(projectClickOrchestratorNoticeSeenStorageKey) === "true",
 	archiveOnMergeNoticeSeen: getLocalStorage()?.getItem(archiveOnMergeNoticeSeenStorageKey) === "true",
 	prSettingsHintSeen: getLocalStorage()?.getItem(prSettingsHintSeenStorageKey) === "true",
+	followUpLineHintSeen: getLocalStorage()?.getItem(followUpLineHintSeenStorageKey) === "true",
 	renderMath: getLocalStorage()?.getItem(renderMathStorageKey) === "true",
 	projectAvatars: initialProjectAvatars(),
 	restartingProjectIds: new Set<string>(),
@@ -1117,6 +1121,14 @@ export const useUiStore = create<UiState>((set, get) => ({
 			// Storage full or blocked: still dismiss in memory so settings can open.
 		}
 		set({ prSettingsHintSeen: true });
+	},
+	markFollowUpLineHintSeen: () => {
+		try {
+			getLocalStorage()?.setItem(followUpLineHintSeenStorageKey, "true");
+		} catch {
+			// Storage full or blocked: still dismiss in memory.
+		}
+		set({ followUpLineHintSeen: true });
 	},
 	setRenderMath: (renderMath) => {
 		getLocalStorage()?.setItem(renderMathStorageKey, String(renderMath));
