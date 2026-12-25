@@ -86,7 +86,7 @@ func TestSessionFolders(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", d.baseURL+"/events?after=latest", http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.baseURL+"/events?after=latest", http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}
