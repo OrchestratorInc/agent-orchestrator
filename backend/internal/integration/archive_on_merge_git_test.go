@@ -132,24 +132,6 @@ func requireGone(t *testing.T, path string) {
 	}
 }
 
-// Archiving removes the worktree, never the session branch: commits that were
-// never pushed stay reachable in the project repository.
-func TestKillKeepsTheSessionBranchAndItsUnpushedCommits(t *testing.T) {
-	s := newGitStack(t)
-	rec := s.spawnWorker(t, "")
-	sha := s.commit(t, rec.Metadata.WorkspacePath, "work.txt", "unpushed\n")
-
-	freed, err := s.manager.Kill(context.Background(), rec.ID)
-	if err != nil || !freed {
-		t.Fatalf("Kill = freed %v, err %v; want the clean worktree freed", freed, err)
-	}
-	requireGone(t, rec.Metadata.WorkspacePath)
-	s.requireBranchAt(t, rec.Metadata.Branch, sha)
-	if remote := gitOutput(t, s.git, s.repo, "branch", "-r", "--contains", sha); remote != "" {
-		t.Fatalf("commit %s is on %q, want it unpushed", sha, remote)
-	}
-}
-
 func TestKillKeepsUntrackedFilesHiddenByGitConfig(t *testing.T) {
 	for _, moveBlocked := range []bool{false, true} {
 		t.Run("move blocked="+strconv.FormatBool(moveBlocked), func(t *testing.T) {
@@ -169,6 +151,48 @@ func TestKillKeepsUntrackedFilesHiddenByGitConfig(t *testing.T) {
 				t.Fatalf("uncommitted file after Kill: %v, want it kept", err)
 			}
 		})
+	}
+}
+
+func TestKillKeepsSubmoduleWorkHiddenByGitmodules(t *testing.T) {
+	for _, edited := range []bool{false, true} {
+		t.Run("edited="+strconv.FormatBool(edited), func(t *testing.T) {
+			s := newGitStack(t)
+			rec := s.spawnWorker(t, "")
+			worktree := rec.Metadata.WorkspacePath
+			runGit(t, s.git, worktree, "-c", "protocol.file.allow=always", "submodule", "add", "-q", s.repo, "lib")
+			runGit(t, s.git, worktree, "config", "-f", ".gitmodules", "submodule.lib.ignore", "dirty")
+			runGit(t, s.git, worktree, "add", ".gitmodules")
+			runGit(t, s.git, worktree, "commit", "-qm", "add submodule")
+			if edited {
+				writeFile(t, filepath.Join(worktree, "lib", "new.go"), "package x\n")
+			}
+
+			if freed, err := s.manager.Kill(context.Background(), rec.ID); err != nil || freed == edited {
+				t.Fatalf("Kill = freed %v, err %v; want freed %v", freed, err, !edited)
+			}
+			if _, err := os.Stat(filepath.Join(worktree, "lib", "new.go")); edited && err != nil {
+				t.Fatalf("uncommitted submodule file after Kill: %v, want it kept", err)
+			}
+		})
+	}
+}
+
+// Archiving removes the worktree, never the session branch: commits that were
+// never pushed stay reachable in the project repository.
+func TestKillKeepsTheSessionBranchAndItsUnpushedCommits(t *testing.T) {
+	s := newGitStack(t)
+	rec := s.spawnWorker(t, "")
+	sha := s.commit(t, rec.Metadata.WorkspacePath, "work.txt", "unpushed\n")
+
+	freed, err := s.manager.Kill(context.Background(), rec.ID)
+	if err != nil || !freed {
+		t.Fatalf("Kill = freed %v, err %v; want the clean worktree freed", freed, err)
+	}
+	requireGone(t, rec.Metadata.WorkspacePath)
+	s.requireBranchAt(t, rec.Metadata.Branch, sha)
+	if remote := gitOutput(t, s.git, s.repo, "branch", "-r", "--contains", sha); remote != "" {
+		t.Fatalf("commit %s is on %q, want it unpushed", sha, remote)
 	}
 }
 

@@ -968,11 +968,22 @@ func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (port
 			}
 		}
 	}
+	// Checked before the move, which breaks a submodule's links to its git directory.
+	submodulesClean := true
+	if _, err := os.Lstat(filepath.Join(path, ".gitmodules")); err == nil {
+		dirty, err := w.isDirty(ctx, path, "--ignore-submodules=none")
+		if dirty {
+			return reclaim, errors.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty)
+		}
+		submodulesClean = err == nil
+	}
 	// Move the directory aside rather than waiting out `git worktree remove`'s
 	// walk of an ignored-file mountain; falls through to the git-driven path
 	// below whenever the move is not clearly safe.
-	if handled, err := w.discardWorktree(ctx, repo, path); handled {
-		return reclaim, err
+	if submodulesClean {
+		if handled, err := w.discardWorktree(ctx, repo, path); handled {
+			return reclaim, err
+		}
 	}
 	_, removeErr := w.run(ctx, w.binary, worktreeRemoveArgs(repo, path)...)
 	// The lift reads the registration's lock from porcelain output, which git
@@ -2470,8 +2481,8 @@ func (w *Workspace) refExists(ctx context.Context, repo, ref string) (bool, erro
 // isDirty reports whether the worktree at path has uncommitted changes or
 // untracked files — the same check `git worktree remove` performs before
 // refusing without --force.
-func (w *Workspace) isDirty(ctx context.Context, path string) (bool, error) {
-	out, err := w.run(ctx, w.binary, statusPorcelainArgs(path)...)
+func (w *Workspace) isDirty(ctx context.Context, path string, options ...string) (bool, error) {
+	out, err := w.run(ctx, w.binary, append(statusPorcelainArgs(path), options...)...)
 	if err != nil {
 		return false, errors.Errorf("gitworktree: status %q: %w", path, err)
 	}

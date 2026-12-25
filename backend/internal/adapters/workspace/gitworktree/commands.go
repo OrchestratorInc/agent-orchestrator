@@ -71,7 +71,7 @@ func worktreePruneArgs(repo string) []string {
 // statusPorcelainArgs probes the worktree at path for uncommitted changes or
 // untracked files — the condition `git worktree remove` (without --force)
 // refuses on — so Destroy can classify a refusal as ports.ErrWorkspaceDirty.
-// Both name the untracked mode, because the user's git config can hide them.
+// This and worktreeRemoveArgs name the untracked mode because the user's git config can hide them.
 func statusPorcelainArgs(path string) []string {
 	return []string{"-C", path, "status", "--porcelain", "--untracked-files=normal"}
 }
