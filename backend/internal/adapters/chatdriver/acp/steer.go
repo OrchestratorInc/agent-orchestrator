@@ -179,8 +179,8 @@ var sessionSteeringRequest = SteerRequest{
 	Supported: func(init acpsdk.InitializeResponse) bool {
 		return extensionSupported(init.Meta, "steering")
 	},
-	Method:  steeringMethod,
-	Params:  sessionSteeringParams(false),
+	Method: steeringMethod,
+	Params: sessionSteeringParams(false),
 	Outcome: func(raw json.RawMessage) (SteerOutcome, error) {
 		var response steeringResponse
 		if err := json.Unmarshal(raw, &response); err != nil {
