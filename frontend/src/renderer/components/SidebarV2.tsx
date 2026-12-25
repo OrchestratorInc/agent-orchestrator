@@ -15,6 +15,7 @@ import {
 	closestCenter,
 	getClientRect,
 	pointerWithin,
+	useDraggable,
 	useSensor,
 	useSensors,
 	type AutoScrollOptions,
@@ -30,15 +31,16 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Archive, CalendarClock, ChevronDown, Copy, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Plus, RotateCw, Search, Settings, Trash2, User, ArrowLeft, MessagesSquare, MoreHorizontal, WifiOff } from "@/components/app-icons";
+import { Archive, CalendarClock, ChevronDown, Copy, FolderPlus, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Plus, RotateCw, Search, Settings, Trash2, User, ArrowLeft, MessagesSquare, MoreHorizontal, WifiOff } from "@/components/app-icons";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, memo, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { artifactCount, groupArtifactsByProject, withKeptArtifacts } from "../lib/artifacts";
 import { useKeptArtifacts } from "../hooks/useKeptArtifacts";
+import { folderScope as folderScopeOf, useListedFolders, useProjectFolders, type FolderScope, type ListedFolder } from "../hooks/useSessionFolders";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { newestActiveOrchestrator, openPRs, type WorkspaceSession, type WorkspaceSummary, sessionLastMessageTimestamp, sortedWorkerSessions, workerSessions, sessionIsActive, CLOUD_PROJECT_KIND, ownScratchpadWorkspaces, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { getSessionRowIndicator, getSessionRowMarker, isSessionRowWorkingIndicator } from "../lib/session-presentation";
-import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
+import { useCopyToClipboard } from "./SessionContextMenuItems";
 import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
 import { dropdownMenuKit, MenuEntries, MenuKitContext, type MenuEntry } from "./menu-model";
@@ -130,16 +132,17 @@ import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useBotLastMessage } from "../hooks/useBotLastMessage";
 import { countUnreadAssistantMessages } from "../lib/bot-message-preview";
 import { botFaceKey, useBotFace } from "../stores/bot-face-store";
-import { sessionReadKey, useMarkBotChatRead, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
+import { isSessionUnread, sessionReadKey, useMarkBotChatRead, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { orchestratorActivityTime, useSidebarViewStore, type SidebarDensity, type SidebarOrchestratorSort } from "../stores/sidebar-view-store";
 import { isUrgentMarker } from "../hooks/useSidebarGroup";
-import { FLAT_ATTENTION_ORDER_KEY, FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects } from "../lib/sidebar-order";
+import { arrangeProjectSessions, FLAT_ATTENTION_ORDER_KEY, FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { AccountAvatar, accountName, CloudAccountMenuHeader, useCloudAccountUser } from "./CloudAccount";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
 import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } from "./CreateProjectFlow";
 import { ResizeHandle } from "./ResizeHandle";
+import { DropOutline, FolderDraftRow, FolderScopeContext, keepFocusWhileNamingFolder, ProjectFolderDrag, SessionRowMenuItems, SidebarFolderRow, type FolderSignal } from "./SidebarProjectFolders";
 import { SidebarSectionsSplit } from "./SidebarSectionsSplit";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { observeWorkingRow, SessionActivityGlyph } from "./SessionMarkerGlyph";
@@ -875,6 +878,11 @@ export const SidebarV2 = memo(function SidebarV2({
 	const sessionsOpen = useSidebarViewStore((state) => state.sessionsOpen);
 	const setSessionsOpen = useSidebarViewStore((state) => state.setSessionsOpen);
 	const toggleWorkers = useLatestCallback((key: string) => setWorkersExpanded(key, !expandedBots.get(key)));
+	const projectFolders = useListedFolders(listedBots);
+	const openFolderOf = useLatestCallback((owner: string, key: string) => {
+		const folder = projectFolders[owner]?.find((candidate) => candidate.sessionKeys.includes(key));
+		if (folder?.collapsed) useSidebarViewStore.getState().setFolderCollapsed(folder.id, false);
+	});
 	const lastSelection = useRef(activeListKey);
 	useEffect(() => {
 		const changed = lastSelection.current !== activeListKey;
@@ -882,6 +890,7 @@ export const SidebarV2 = memo(function SidebarV2({
 			const owner = nestedOwners.get(activeListKey);
 			if (owner) {
 				if (changed || !expandedBots.has(owner)) setWorkersExpanded(owner, true);
+				if (changed) openFolderOf(owner, activeListKey);
 			} else if (changed) {
 				if (!listEntries.some((entry) => entry.key === activeListKey)) {
 					lastSelection.current = undefined;
@@ -891,16 +900,22 @@ export const SidebarV2 = memo(function SidebarV2({
 			}
 		}
 		lastSelection.current = activeListKey;
-	}, [activeListKey, expandedBots, nestedOwners, listEntries, setWorkersExpanded, setSessionsOpen]);
+	}, [activeListKey, expandedBots, nestedOwners, listEntries, openFolderOf, setWorkersExpanded, setSessionsOpen]);
 	useEffect(() => {
 		const visible: string[] = [];
 		const all: string[] = [];
 		for (const project of listedBots) {
 			const key = sessionUiKey(project.id, project.hostId);
-			for (const worker of workersByProject.get(key) ?? []) {
-				all.push(worker.key);
-				if (expandedBots.get(key)) visible.push(worker.key);
-			}
+			const { pinned, folders, rest } = arrangeProjectSessions(workersByProject.get(key) ?? [], (folderScopeOf(project) && projectFolders[key]) || []);
+			const add = (workers: readonly SidebarListEntry[], shown = true) => {
+				for (const worker of workers) {
+					all.push(worker.key);
+					if (shown && expandedBots.get(key)) visible.push(worker.key);
+				}
+			};
+			add(pinned);
+			for (const { folder, entries } of folders) add(entries, !folder.collapsed);
+			add(rest);
 		}
 		const sessions = listEntries.map((entry) => entry.key);
 		const { setSessionOrder, clearSessionOrder } = useSidebarOrderStore.getState();
@@ -910,7 +925,7 @@ export const SidebarV2 = memo(function SidebarV2({
 			clearSessionOrder(FLAT_SESSION_ORDER_KEY);
 			clearSessionOrder(FLAT_ATTENTION_ORDER_KEY);
 		};
-	}, [expandedBots, listedBots, listEntries, sessionsOpen, workersByProject]);
+	}, [expandedBots, listedBots, listEntries, projectFolders, sessionsOpen, workersByProject]);
 	const openListEntry = useLatestCallback((entry: SidebarListEntry) => {
 		recordManualWorkerOpen(entry.key);
 		if (entry.hostId) void remoteNavigate(sessionNavigateTarget(entry.routeProjectId, entry.session.id, entry.hostId));
@@ -1403,7 +1418,7 @@ type Selection = ReturnType<typeof useSelection>;
 
 function useProjectRowMenu({
 	workspace, v2Bot, hasOrchestrator, busy, isProjectRestarting, openOrchestrator, openBoard,
-	openSettings, isPinned, togglePinned, leaveOrgId, onRemove,
+	openSettings, isPinned, togglePinned, leaveOrgId, onNewFolder, onRemove,
 }: {
 	workspace: WorkspaceSummary;
 	v2Bot: boolean;
@@ -1416,6 +1431,7 @@ function useProjectRowMenu({
 	isPinned: boolean;
 	togglePinned?: () => void;
 	leaveOrgId?: string;
+	onNewFolder?: () => void;
 	onRemove: () => void;
 }) {
 	const { t } = useTranslation();
@@ -1478,6 +1494,15 @@ function useProjectRowMenu({
 					label: t("shell.openDashboard"),
 					onSelect: openBoard,
 					accelerator: "d",
+				}]
+				: []),
+			...(onNewFolder
+				? [{
+					kind: "item" as const,
+					id: "new-folder",
+					icon: <FolderPlus aria-hidden="true" />,
+					label: t("shell.newFolder"),
+					onSelect: onNewFolder,
 				}]
 				: []),
 			...(archivedCount > 0
@@ -1644,6 +1669,7 @@ function OrchestratorsSection({
 	const sensors = useReorderSensors(ORCHESTRATOR_KEYBOARD_SENSOR_OPTIONS);
 	const dragClickGuard = usePostDragClickGuard();
 	const [listDragging, setListDragging] = useState(false);
+	const projectFolders = useListedFolders(listed);
 	useGrabbingCursor(listDragging);
 	const listRef = useRef<HTMLDivElement>(null);
 	// The first and last orchestrator of the pinned rows, or of the rest, that the dragged row moves among.
@@ -1674,7 +1700,7 @@ function OrchestratorsSection({
 			return row.top + row.bottom > view.top + view.bottom ? block.bottom > view.bottom + 1 : block.top < view.top - 1;
 		},
 	}), [dragBlockRect]);
-	const hasStickyRows = listedIds.some((key) => Boolean(workersByProject.get(key)?.length));
+	const hasStickyRows = listed.some((project) => Boolean(workersByProject.get(sessionUiKey(project.id, project.hostId))?.length || (folderScopeOf(project) && projectFolders[sessionUiKey(project.id, project.hostId)]?.length)));
 	useLayoutEffect(() => {
 		const list = listRef.current;
 		const scroller = list?.closest<HTMLElement>("[data-sidebar-section-scroller]");
@@ -2067,6 +2093,19 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	reorder?: SessionReorder;
 }) {
 	const { t } = useTranslation();
+	const { hostId, id: projectId, kind } = project;
+	const folderScope = useMemo(() => folderScopeOf({ hostId, id: projectId, kind }), [hostId, kind, projectId]);
+	const folders = useProjectFolders(folderScope);
+	const setFolderDraft = useSidebarViewStore((state) => state.setFolderDraft);
+	const namingFolder = useSidebarViewStore((state) => folderScope !== null && state.folderDraft?.scopeKey === folderScope.key);
+	const hasList = Boolean(workers?.length || folders?.length || namingFolder);
+	const groupRef = useRef<HTMLDivElement>(null);
+	const setGroupNode = reorder?.setNodeRef;
+	const setGroupRef = useCallback((node: HTMLDivElement | null) => {
+		groupRef.current = node;
+		setGroupNode?.(node);
+	}, [setGroupNode]);
+	const [rootDropOver, setRootDropOver] = useState(false);
 	const workerDisplay = useMemo((): SessionRowDisplay => ({ detailed, nested: true }), [detailed]);
 	const orchestrator = newestActiveOrchestrator(project.sessions);
 	const lastMessage = useBotLastMessage(orchestrator?.id, project.hostId, orchestrator?.cloud?.orgId, orchestrator?.cloud?.orchestratorV2).data;
@@ -2141,7 +2180,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [contextMenuOpen, setContextMenuOpen] = useState(false);
 	const dragging = Boolean(reorder?.isDragging || listIsDragging);
-	const sticky = expanded && Boolean(workers?.length);
+	const sticky = expanded && hasList;
 	const showRowActions = !dragging && !contextMenuOpen;
 	const preview = useSessionPreviewHover(Boolean(menuOpen || contextMenuOpen || dragging));
 	const { buildMenuEntries, removeDialog } = useProjectRowMenu({
@@ -2155,6 +2194,10 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		openSettings: () => onOpenSettings(project.id, project.cloudOrgId, project.hostId),
 		isPinned: pinned,
 		togglePinned: () => onPinnedChange(rowKey, !pinned),
+		onNewFolder: folderScope && folders ? () => {
+			if (!expanded) toggleWorkers(rowKey);
+			setFolderDraft({ scopeKey: folderScope.key, sessionKeys: [] });
+		} : undefined,
 		onRemove: () => onRemoveProject(project),
 	});
 	const restingMarkClass = cn(
@@ -2170,7 +2213,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		<div
 			className={cn("flex flex-col [gap:inherit]", reorder?.isDragging && "relative z-chrome opacity-60")}
 			data-orchestrator-group=""
-			ref={reorder?.setNodeRef}
+			ref={setGroupRef}
 			// oxlint-disable-next-line shadcn/no-inline-styles -- dnd-kit sets live drag transform and transition per frame
 			style={reorder ? sortableRowStyle(reorder) : undefined}
 		>
@@ -2202,7 +2245,8 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 							ref={preview.rowRef}
 							{...preview.triggerProps}
 						>
-							<NavRowHighlight active={active} disabled={dragging} />
+							<NavRowHighlight active={active || rootDropOver} disabled={dragging} />
+							{rootDropOver ? <DropOutline /> : null}
 							<Pressable
 								{...(reorder?.attributes ?? {})}
 								aria-current={active ? "page" : undefined}
@@ -2243,10 +2287,10 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 									) : null}
 								</span>
 							</Pressable>
-							{workers?.length ? (
+							{hasList ? (
 								<Pressable
 									aria-expanded={expanded}
-									aria-label={`${t("inspector.workers")} · ${bot.name} (${workers.length})`}
+									aria-label={`${t("inspector.workers")} · ${bot.name} (${workers?.length ?? 0})`}
 									className={cn("relative z-[1] flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring", detailed && "mb-4")}
 									onClick={() => {
 										preview.hide();
@@ -2312,7 +2356,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 										<MoreHorizontal aria-hidden="true" />
 									</Button>
 								</DropdownMenuTrigger>
-								<DropdownMenuContent align="end" className="min-w-44">
+								<DropdownMenuContent align="end" className="min-w-44" onCloseAutoFocus={keepFocusWhileNamingFolder}>
 									<MenuKitContext.Provider value={dropdownMenuKit}>
 										<LazyMenuEntries build={buildMenuEntries} />
 									</MenuKitContext.Provider>
@@ -2343,36 +2387,125 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 				) : null}
 			</HoverCard>
 			{contextMenuOpen ? (
-				<ContextMenuContent className="w-48">
+				<ContextMenuContent className="w-48" onCloseAutoFocus={keepFocusWhileNamingFolder}>
 					<LazyMenuEntries build={buildMenuEntries} />
 				</ContextMenuContent>
 			) : null}
 		</ContextMenu>
 		{removeDialog}
-		{expanded && workers?.length ? (
+		{expanded && hasList ? (
 			<WorkerLabelContext.Provider value>
 			<SessionRowDisplayContext.Provider value={workerDisplay}>
-				<div className={cn("sidebar-tree", detailed && "-mt-1.5")} data-orchestrator-workers={detailed ? "detailed" : "compact"}>
-					<SidebarMenuSub className={FLAT_LIST_CLASS}>
-						{workers.map((entry) => (
-							<ListSessionRow
-								active={entry === activeWorker}
-								entry={entry}
-								hideHost={grouped && entry.hostId === project.hostId}
-								key={entry.key}
-								onKilled={(session) => { if (session.id === activeSessionId) openBotView(); }}
-								onOpenEntry={onOpenEntry}
-								tree
-							/>
-						))}
-					</SidebarMenuSub>
-				</div>
+			<FolderScopeContext.Provider value={folderScope}>
+				<OrchestratorSessions
+					activeKey={activeWorker?.key}
+					detailed={detailed}
+					folderScope={folderScope}
+					hiddenHostId={grouped ? project.hostId : undefined}
+					onKilled={(session) => { if (session.id === activeSessionId) openBotView(); }}
+					onOpenEntry={onOpenEntry}
+					onRootOver={setRootDropOver}
+					projectRef={groupRef}
+					workers={workers ?? NO_WORKERS}
+				/>
+			</FolderScopeContext.Provider>
 			</SessionRowDisplayContext.Provider>
 			</WorkerLabelContext.Provider>
 		) : null}
 		</div>
 	);
 });
+
+const NO_WORKERS: readonly SidebarListEntry[] = [];
+const NO_FOLDERS: readonly ListedFolder[] = [];
+
+/** An expanded orchestrator's sessions: pinned ones, then its folders, then the rest. */
+function OrchestratorSessions({ folderScope, workers, activeKey, detailed, hiddenHostId, onKilled, onOpenEntry, onRootOver, projectRef }: {
+	folderScope: FolderScope | null;
+	workers: readonly SidebarListEntry[];
+	activeKey?: string;
+	detailed: boolean;
+	/** Sessions on this host leave out its name, which their group already shows. */
+	hiddenHostId?: string;
+	onKilled: (session: WorkspaceSession) => void;
+	onOpenEntry: (entry: SidebarListEntry) => void;
+	onRootOver: (over: boolean) => void;
+	projectRef: RefObject<HTMLElement | null>;
+}) {
+	const folders = useProjectFolders(folderScope) ?? NO_FOLDERS;
+	const namingFolder = useSidebarViewStore((state) => folderScope !== null && state.folderDraft?.scopeKey === folderScope.key);
+	const hasFolderRows = folders.length > 0 || namingFolder;
+	const arranged = useMemo(() => arrangeProjectSessions(workers, folders), [folders, workers]);
+	const Row = folders.length > 0 ? DraggableSessionRow : ListSessionRow;
+	const renderRow = (entry: SidebarListEntry) => (
+		<Row
+			active={entry.key === activeKey}
+			entry={entry}
+			hideHost={Boolean(hiddenHostId) && entry.hostId === hiddenHostId}
+			key={entry.key}
+			onKilled={onKilled}
+			onOpenEntry={onOpenEntry}
+			tree
+		/>
+	);
+	const list = (dragging: boolean, dropId: string | null) => (
+		<div className={cn("sidebar-tree", detailed && "-mt-1.5")} data-orchestrator-workers={detailed ? "detailed" : "compact"} data-tree-folders={hasFolderRows ? (detailed ? "detailed" : "compact") : undefined}>
+			<SidebarMenuSub className={cn(FLAT_LIST_CLASS, dragging && "pointer-events-none")}>
+				{arranged.pinned.map(renderRow)}
+				{folderScope ? arranged.folders.map(({ folder, entries }) => (
+					<ProjectFolder
+						activeKey={activeKey}
+						detailed={detailed}
+						dropOver={dropId === folder.id}
+						entries={entries}
+						folder={folder}
+						key={folder.id}
+						scope={folderScope}
+					>
+						{folder.collapsed ? null : entries.map(renderRow)}
+					</ProjectFolder>
+				)) : null}
+				{folderScope ? <FolderDraftRow folders={folders} projectRef={projectRef} scope={folderScope} /> : null}
+				{arranged.rest.map(renderRow)}
+			</SidebarMenuSub>
+		</div>
+	);
+	return folderScope && folders.length > 0
+		? <ProjectFolderDrag folders={folders} onRootOver={onRootOver} projectRef={projectRef} scope={folderScope}>{list}</ProjectFolderDrag>
+		: list(false, null);
+}
+
+function ProjectFolder({ activeKey, entries, folder, ...row }: { activeKey?: string; entries: readonly SidebarListEntry[] } & Omit<ComponentProps<typeof SidebarFolderRow>, "containsActive" | "count" | "signal">) {
+	const { t } = useTranslation();
+	const signalKey = useSessionReadStore((state) => (folder.collapsed ? folderSignalEntry(entries, state)?.key : undefined));
+	const session = entries.find((entry) => entry.key === signalKey)?.session;
+	let signal: FolderSignal | null = null;
+	if (session) {
+		const indicator = getSessionRowIndicator(session);
+		signal = {
+			indicator,
+			urgent: !indicator || isUrgentMarker(isSessionRowWorkingIndicator(indicator) ? null : indicator),
+			label: indicator ? t(indicator === "attention" ? attentionLabelKey(session.displayStatus) : ACTIVITY_LABEL_KEYS[indicator]) : t("threads.unread"),
+			session,
+		};
+	}
+	return <SidebarFolderRow containsActive={entries.some((entry) => entry.key === activeKey)} count={entries.length} folder={folder} signal={signal} {...row} />;
+}
+
+/** The hidden session a collapsed folder speaks for: the one that asks the most of the user. */
+function folderSignalEntry(entries: readonly SidebarListEntry[], read: Parameters<typeof isSessionUnread>[1]): SidebarListEntry | undefined {
+	const order = ["input", "attention", "ready", "review", "unread", "fixing_ci", "working"];
+	let best: SidebarListEntry | undefined;
+	let bestRank = order.length;
+	for (const entry of entries) {
+		const indicator = getSessionRowIndicator(entry.session);
+		const rank = order.indexOf(indicator ?? (isSessionUnread(entry.session, read) ? "unread" : ""));
+		if (rank < 0 || rank >= bestRank) continue;
+		best = entry;
+		bestRank = rank;
+	}
+	return best;
+}
 
 /** Workers listed in an orchestrator's hover card before "N more". */
 const ORCHESTRATOR_PREVIEW_WORKERS = 3;
@@ -2784,6 +2917,7 @@ const ListSessionRow = memo(function ListSessionRow({
 	onKilled,
 	tree = false,
 	hideHost = false,
+	reorder,
 }: {
 	entry: SidebarListEntry;
 	active: boolean;
@@ -2791,6 +2925,7 @@ const ListSessionRow = memo(function ListSessionRow({
 	onKilled: (session: WorkspaceSession) => void;
 	tree?: boolean;
 	hideHost?: boolean;
+	reorder?: SessionReorder;
 }) {
 	const open = useCallback(() => onOpenEntry(entry), [entry, onOpenEntry]);
 	return (
@@ -2801,10 +2936,21 @@ const ListSessionRow = memo(function ListSessionRow({
 			indented={false}
 			onKilled={onKilled}
 			onOpen={open}
+			reorder={reorder}
 			session={entry.session}
 			tree={tree}
 		/>
 	);
+});
+
+/** A session row that drags into and out of its project's folders. It stays in place: the folder under the pointer lights up. */
+const DraggableSessionRow = memo(function DraggableSessionRow(row: Omit<ComponentProps<typeof ListSessionRow>, "reorder">) {
+	const { isDragging, listeners, setActivatorNodeRef, setNodeRef } = useDraggable({ id: row.entry.key });
+	const reorder = useMemo(
+		(): SessionReorder => ({ dropTransitionDisabled: true, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform: null, transition: undefined }),
+		[isDragging, listeners, setActivatorNodeRef, setNodeRef],
+	);
+	return <ListSessionRow {...row} reorder={reorder} />;
 });
 
 /**
@@ -3399,9 +3545,9 @@ const SessionRow = memo(function SessionRow({
 			) : null}
 			</HoverCard>
 			{contextMenuOpen ? (
-				<ContextMenuContent className="w-48">
+				<ContextMenuContent className="w-48" onCloseAutoFocus={keepFocusWhileNamingFolder}>
 					{/* Archiving is the owner workspace's; a guest's archive would always be refused. */}
-					<SessionContextMenuItems onArchive={session.cloud?.shared ? undefined : () => setArchiveOpen(true)} onRename={beginRename} session={session} />
+					<SessionRowMenuItems onArchive={session.cloud?.shared ? undefined : () => setArchiveOpen(true)} onRename={beginRename} session={session} />
 				</ContextMenuContent>
 			) : null}
 		</ContextMenu>
@@ -3534,9 +3680,9 @@ const SessionActions = memo(function SessionActions({
 							</Button>
 						</DropdownMenuTrigger>
 						{menuOpen ? (
-							<DropdownMenuContent align="end" className="w-48" onClick={(event) => event.stopPropagation()}>
+							<DropdownMenuContent align="end" className="w-48" onClick={(event) => event.stopPropagation()} onCloseAutoFocus={keepFocusWhileNamingFolder}>
 								<MenuKitContext.Provider value={dropdownMenuKit}>
-									<SessionContextMenuItems onArchive={session.cloud?.shared ? undefined : () => onArchiveOpenChange(true)} onRename={onRename} session={session} />
+									<SessionRowMenuItems onArchive={session.cloud?.shared ? undefined : () => onArchiveOpenChange(true)} onRename={onRename} session={session} />
 								</MenuKitContext.Provider>
 							</DropdownMenuContent>
 						) : null}

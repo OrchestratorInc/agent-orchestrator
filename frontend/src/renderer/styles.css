@@ -2798,6 +2798,64 @@ textarea,
 	top: calc(var(--tree-arm-y) - var(--tree-elbow));
 }
 
+/* With folders, rows differ in height, so each row paints its own piece of the
+   spine down to the next one instead of the list painting it once. */
+.sidebar-tree[data-tree-folders] {
+	--tree-arm-y: calc(var(--spacing) * 4);
+	--tree-gap: calc(var(--spacing) * 0.5);
+}
+
+.sidebar-tree[data-tree-folders="detailed"] {
+	--tree-arm-y: calc(var(--spacing) * 3.75);
+	--tree-gap: calc(var(--spacing) * 1.5);
+}
+
+/* A folder's sessions hang under its icon: the row's 8px inset plus half the 14px icon. */
+.sidebar-tree-nested {
+	--tree-x: calc(var(--spacing) * 2 + var(--size-icon-sm) / 2);
+	--tree-indent: calc(var(--tree-x) + var(--tree-arm) + 2px);
+}
+
+.sidebar-tree[data-tree-folders]::before {
+	display: none;
+}
+
+.sidebar-tree[data-tree-folders] .sidebar-tree-item[data-sidebar-folder]::before {
+	--tree-arm-y: calc(var(--spacing) * 4);
+}
+
+.sidebar-tree[data-tree-folders] .sidebar-tree-item::before {
+	bottom: auto;
+	height: calc(var(--tree-arm-y) * 2);
+}
+
+.sidebar-tree[data-tree-folders] .sidebar-tree-item:not(:last-child)::after {
+	display: block;
+	top: calc(-1 * var(--tree-gap));
+	bottom: 0;
+	left: calc(var(--tree-x) - var(--tree-stroke) / 2);
+	width: var(--tree-stroke);
+	background: var(--tree-line);
+}
+
+/* The last row's spine piece stops where its elbow starts. */
+.sidebar-tree[data-tree-folders][data-orchestrator-workers] [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child::before {
+	display: block;
+	top: calc(-1 * var(--tree-gap));
+	left: calc(var(--tree-x) - var(--tree-stroke) / 2);
+	width: var(--tree-stroke);
+	height: calc(var(--tree-gap) + var(--tree-arm-y) - var(--tree-elbow));
+	background: var(--tree-line);
+}
+
+.sidebar-tree[data-tree-folders][data-orchestrator-workers] [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child::after {
+	top: calc(var(--tree-arm-y) - var(--tree-elbow));
+}
+
+.sidebar-tree[data-tree-folders][data-orchestrator-workers] [data-slot="sidebar-menu-sub"] > .sidebar-tree-item[data-sidebar-folder]:last-child::after {
+	--tree-arm-y: calc(var(--spacing) * 4);
+}
+
 /* The same tree rail for nested lists in the chat (Interface v2): the calls in
    an open tool-call group, related-call subgroups, a subagent's steps and the
    background updates list. Rows there open in place, so the rail cannot be

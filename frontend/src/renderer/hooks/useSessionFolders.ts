@@ -1,0 +1,169 @@
+import { useQueries, useQuery, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { appI18n } from "../i18n";
+import { apiErrorMessage, hasTrustedApiBaseUrl } from "../lib/api-client";
+import { clientForSessionHost } from "../lib/host-clients";
+import { LOCAL_HOST, sessionUiKey, type HostId } from "../lib/hosts";
+import { usesPreviewWorkspaceData } from "../lib/preview-mode";
+import { useSidebarViewStore } from "../stores/sidebar-view-store";
+import { useUiStore } from "../stores/ui-store";
+import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
+
+export const sessionFoldersQueryRoot = ["session-folders"] as const;
+export const sessionFoldersQueryKey = (hostId?: HostId) => [...sessionFoldersQueryRoot, hostId ?? LOCAL_HOST] as const;
+
+export type SessionFolder = { id: string; name: string; sessionKeys: readonly string[] };
+export type ListedFolder = SessionFolder & { collapsed: boolean };
+
+/** The project that owns a list of folders, on the computer whose daemon keeps them. */
+export type FolderScope = { key: string; projectId: string; hostId?: HostId };
+
+/** One computer's folders by {@link FolderScope} key; null when its daemon is too old to keep them. */
+type HostFolders = Readonly<Record<string, readonly SessionFolder[]>> | null;
+
+/** Null for a Cloud project: Orchestrator Cloud keeps no folders. */
+export function folderScope(project: Pick<WorkspaceSummary, "id" | "hostId" | "kind">): FolderScope | null {
+	if (project.kind === CLOUD_PROJECT_KIND) return null;
+	return { key: sessionUiKey(project.id, project.hostId), projectId: project.id, hostId: project.hostId };
+}
+
+function hostFoldersQuery(hostId?: HostId) {
+	return {
+		queryKey: sessionFoldersQueryKey(hostId),
+		queryFn: async (): Promise<HostFolders> => {
+			const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/session-folders");
+			if (response?.status === 404) return null;
+			if (error) throw error;
+			const byProject: Record<string, SessionFolder[]> = {};
+			for (const folder of data?.folders ?? []) {
+				(byProject[sessionUiKey(folder.projectId, hostId)] ??= []).push({
+					id: folder.id,
+					name: folder.name,
+					sessionKeys: folder.sessionIds.map((id) => sessionUiKey(id, hostId)),
+				});
+			}
+			return byProject;
+		},
+		enabled: !usesPreviewWorkspaceData && (Boolean(hostId) || hasTrustedApiBaseUrl()),
+		initialData: usesPreviewWorkspaceData ? {} : undefined,
+		retry: false,
+	};
+}
+
+const NO_FOLDERS: readonly SessionFolder[] = [];
+
+function withCollapsed(folders: readonly SessionFolder[], collapsed: ReadonlySet<string>): readonly ListedFolder[] {
+	return folders.map((folder) => ({ ...folder, collapsed: collapsed.has(folder.id) }));
+}
+
+/** A project's folders, or undefined where it cannot have any or they are not known yet. */
+export function useProjectFolders(scope: FolderScope | null): readonly ListedFolder[] | undefined {
+	const collapsed = useSidebarViewStore((state) => state.collapsedFolders);
+	const query = hostFoldersQuery(scope?.hostId);
+	const { data } = useQuery({
+		...query,
+		enabled: scope !== null && query.enabled,
+		select: (hosted: HostFolders) => (scope && hosted ? (hosted[scope.key] ?? NO_FOLDERS) : null),
+	});
+	return useMemo(() => (scope && data ? withCollapsed(data, collapsed) : undefined), [collapsed, data, scope]);
+}
+
+function mergeHosts(results: UseQueryResult<HostFolders>[]): Record<string, readonly SessionFolder[]> {
+	return Object.assign({}, ...results.map((result) => result.data ?? {}));
+}
+
+/** Every listed project's folders, by {@link FolderScope} key. */
+export function useListedFolders(projects: readonly WorkspaceSummary[]): Readonly<Record<string, readonly ListedFolder[]>> {
+	const collapsed = useSidebarViewStore((state) => state.collapsedFolders);
+	const hosts = [...new Set(projects.filter((project) => folderScope(project)).map((project) => project.hostId))];
+	const folders = useQueries({ queries: hosts.map(hostFoldersQuery), combine: mergeHosts });
+	return useMemo(() => Object.fromEntries(Object.entries(folders).map(([key, listed]) => [key, withCollapsed(listed, collapsed)])), [collapsed, folders]);
+}
+
+/** The daemon's id of a session row in this scope. */
+function sessionIds(scope: FolderScope, sessionKeys: readonly string[]) {
+	const prefix = sessionUiKey("", scope.hostId).length;
+	return sessionKeys.map((key) => key.slice(prefix));
+}
+
+function writeFolders(queryClient: QueryClient, scope: FolderScope, update: (folders: readonly SessionFolder[]) => readonly SessionFolder[]) {
+	queryClient.setQueryData<HostFolders>(sessionFoldersQueryKey(scope.hostId), (hosted) => (hosted ? { ...hosted, [scope.key]: update(hosted[scope.key] ?? []) } : hosted));
+}
+
+function reportFailure(error: unknown) {
+	useUiStore.getState().showGlobalToast(appI18n.t("shell.couldNotUpdateFolders"), apiErrorMessage(error), "error");
+}
+
+const pendingChanges = new Map<string, number>();
+
+/** Shows a change at once, then saves it. Only the last of several changes under way rereads the list, so none flickers back. */
+async function change(queryClient: QueryClient, scope: FolderScope, update: (folders: readonly SessionFolder[]) => readonly SessionFolder[], save: () => Promise<{ error?: unknown }>) {
+	const queryKey = sessionFoldersQueryKey(scope.hostId);
+	const host = scope.hostId ?? LOCAL_HOST;
+	pendingChanges.set(host, (pendingChanges.get(host) ?? 0) + 1);
+	try {
+		await queryClient.cancelQueries({ queryKey });
+		writeFolders(queryClient, scope, update);
+		if (usesPreviewWorkspaceData) return;
+		const { error } = await save();
+		if (error) throw error;
+	} catch (error) {
+		reportFailure(error);
+	} finally {
+		const left = (pendingChanges.get(host) ?? 1) - 1;
+		pendingChanges.set(host, left);
+		if (left === 0 && !usesPreviewWorkspaceData) void queryClient.invalidateQueries({ queryKey });
+	}
+}
+
+function filed(folders: readonly SessionFolder[], sessionKeys: readonly string[], folderId: string | null) {
+	return folders.map((folder) => {
+		const rest = folder.sessionKeys.filter((key) => !sessionKeys.includes(key));
+		return { ...folder, sessionKeys: folder.id === folderId ? [...rest, ...sessionKeys] : rest };
+	});
+}
+
+/** Makes a folder and files sessions in it. Returns its id, or undefined when it could not be made. */
+export async function createFolder(queryClient: QueryClient, scope: FolderScope, name: string, sessionKeys: readonly string[]): Promise<string | undefined> {
+	const add = (id: string, savedName: string) =>
+		writeFolders(queryClient, scope, (folders) => filed(folders.some((folder) => folder.id === id) ? folders : [...folders, { id, name: savedName, sessionKeys: [] }], sessionKeys, id));
+	if (usesPreviewWorkspaceData) {
+		const id = crypto.randomUUID();
+		add(id, name);
+		return id;
+	}
+	try {
+		const { data, error } = await clientForSessionHost(scope.hostId).POST("/api/v1/projects/{id}/session-folders", {
+			params: { path: { id: scope.projectId } },
+			body: { name, sessionIds: sessionIds(scope, sessionKeys) },
+		});
+		if (error) throw error;
+		await queryClient.cancelQueries({ queryKey: sessionFoldersQueryKey(scope.hostId) });
+		if (data) add(data.folder.id, data.folder.name);
+		return data?.folder.id;
+	} catch (error) {
+		reportFailure(error);
+		return undefined;
+	} finally {
+		void queryClient.invalidateQueries({ queryKey: sessionFoldersQueryKey(scope.hostId) });
+	}
+}
+
+export function renameFolder(queryClient: QueryClient, scope: FolderScope, folderId: string, name: string) {
+	return change(queryClient, scope, (folders) => folders.map((folder) => (folder.id === folderId ? { ...folder, name } : folder)), () =>
+		clientForSessionHost(scope.hostId).PATCH("/api/v1/projects/{id}/session-folders/{folderId}", { params: { path: { id: scope.projectId, folderId } }, body: { name } }));
+}
+
+export function deleteFolder(queryClient: QueryClient, scope: FolderScope, folderId: string) {
+	return change(queryClient, scope, (folders) => folders.filter((folder) => folder.id !== folderId), () =>
+		clientForSessionHost(scope.hostId).DELETE("/api/v1/projects/{id}/session-folders/{folderId}", { params: { path: { id: scope.projectId, folderId } } }));
+}
+
+/** A null folder returns the session to the project's own list. */
+export function moveSessionToFolder(queryClient: QueryClient, scope: FolderScope, sessionKey: string, folderId: string | null) {
+	return change(queryClient, scope, (folders) => filed(folders, [sessionKey], folderId), () =>
+		clientForSessionHost(scope.hostId).POST("/api/v1/projects/{id}/session-folders/assign", {
+			params: { path: { id: scope.projectId } },
+			body: { ...(folderId ? { folderId } : {}), sessionIds: sessionIds(scope, [sessionKey]) },
+		}));
+}

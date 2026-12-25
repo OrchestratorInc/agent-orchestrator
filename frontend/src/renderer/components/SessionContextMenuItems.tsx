@@ -46,6 +46,8 @@ export type SessionMenuOptions = {
 	onRename?: () => void;
 	/** Key hint for the rename row, where a focused trigger takes one. */
 	renameShortcut?: string;
+	/** Surface-specific rows placed just above Archive (the sidebar's folder rows). */
+	beforeArchive?: MenuEntry[];
 };
 
 /**
@@ -54,7 +56,7 @@ export type SessionMenuOptions = {
  * Radix mounts only while open, so the lookups run on demand rather than once
  * per sidebar row. An absent session yields no entries.
  */
-export function useSessionMenuEntries(session: WorkspaceSession | undefined, { onArchive, onRename, renameShortcut, workerLabels: override }: SessionMenuOptions = {}): MenuEntry[] {
+export function useSessionMenuEntries(session: WorkspaceSession | undefined, { onArchive, onRename, renameShortcut, workerLabels: override, beforeArchive }: SessionMenuOptions = {}): MenuEntry[] {
 	const { t } = useTranslation();
 	const contextLabels = useWorkerLabels(session);
 	const workerLabels = override ?? contextLabels;
@@ -222,6 +224,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	if (webLink) {
 		entries.push({ kind: "item", id: "session-copy-link", icon: <Link aria-hidden="true" />, label: t(workerLabels ? "link.copy" : "command.copySessionLink"), onSelect: () => copyToClipboard(webLink) });
 	}
+	if (beforeArchive) entries.push(...beforeArchive);
 	if (onArchive) {
 		entries.push(
 			{ kind: "separator", id: "session-archive-sep" },

@@ -1,0 +1,387 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { DndContext, PointerSensor, pointerWithin, useDroppable, useSensor, useSensors, type CollisionDetection } from "@dnd-kit/core";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useTranslation } from "react-i18next";
+import { Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Trash2 } from "@/components/app-icons";
+import { createFolder, deleteFolder, moveSessionToFolder, renameFolder, useProjectFolders, type FolderScope, type ListedFolder } from "../hooks/useSessionFolders";
+import { setSessionPreviewDragSuppressed } from "../hooks/useSessionPreviewHover";
+import { sessionUiKey } from "../lib/hosts";
+import type { SessionRowIndicator } from "../lib/session-presentation";
+import { cn } from "../lib/utils";
+import { useSidebarViewStore } from "../stores/sidebar-view-store";
+import type { WorkspaceSession } from "../types/workspace";
+import { dropdownMenuKit, MenuEntries, MenuKitContext, type MenuEntry } from "./menu-model";
+import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
+import { SessionContextMenuItems, type SessionMenuOptions } from "./SessionContextMenuItems";
+import { SessionStatusDot } from "./SessionRowStatus";
+import { Button } from "./ui/button";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./ui/context-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { Pressable } from "./ui/pressable";
+
+const MAX_FOLDER_NAME_LENGTH = 80;
+
+/** Marks the row a dragged session would land in. */
+export function DropOutline() {
+	return <span aria-hidden="true" className="pointer-events-none absolute inset-0 z-1 rounded-lg outline-1 -outline-offset-1 outline-sidebar-ring" />;
+}
+
+/** The project whose folders take the session rows below; null where rows have no folders. */
+export const FolderScopeContext = createContext<FolderScope | null>(null);
+
+/** Returning focus to a closing menu's trigger would blur the new folder's name field and end the edit. */
+export function keepFocusWhileNamingFolder(event: Event) {
+	const { editingFolderId, folderDraft } = useSidebarViewStore.getState();
+	if (editingFolderId || folderDraft) event.preventDefault();
+}
+
+export function SessionRowMenuItems({ session, ...options }: { session: WorkspaceSession } & Omit<SessionMenuOptions, "beforeArchive">) {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	const scope = useContext(FolderScopeContext);
+	const folders = useProjectFolders(session.cloud ? null : scope);
+	const setFolderDraft = useSidebarViewStore((state) => state.setFolderDraft);
+	const key = sessionUiKey(session.id, session.hostId);
+	const current = folders?.find((folder) => folder.sessionKeys.includes(key));
+	const beforeArchive: MenuEntry[] = !scope || !folders ? [] : [
+		{ kind: "separator", id: "session-folder-sep" },
+		{
+			kind: "submenu",
+			id: "session-move-to-folder",
+			icon: <Folder aria-hidden="true" />,
+			label: t("shell.moveToFolder"),
+			items: [
+				...folders.map((folder): MenuEntry => ({
+					kind: "item",
+					id: `session-folder-${folder.id}`,
+					icon: <Folder aria-hidden="true" />,
+					label: folder.name,
+					disabled: folder === current,
+					onSelect: () => void moveSessionToFolder(queryClient, scope, key, folder.id),
+				})),
+				{ kind: "separator", id: "session-folder-new-sep" },
+				{
+					kind: "item",
+					id: "session-folder-new",
+					icon: <FolderPlus aria-hidden="true" />,
+					label: t("shell.newFolder"),
+					onSelect: () => setFolderDraft({ scopeKey: scope.key, sessionKeys: [key] }),
+				},
+			],
+		},
+		...(current ? [{
+			kind: "item" as const,
+			id: "session-remove-from-folder",
+			icon: <FolderOpen aria-hidden="true" />,
+			label: t("shell.removeFromFolder"),
+			onSelect: () => void moveSessionToFolder(queryClient, scope, key, null),
+		}] : []),
+	];
+	return <SessionContextMenuItems beforeArchive={beforeArchive} session={session} {...options} />;
+}
+
+/** What a collapsed folder's row says about the sessions it hides. */
+export type FolderSignal = { indicator: SessionRowIndicator | null; label: string; urgent: boolean; session: WorkspaceSession };
+
+export function SidebarFolderRow({ scope, folder, count, containsActive, dropOver, detailed, signal, children }: {
+	scope: FolderScope;
+	folder: ListedFolder;
+	count: number;
+	containsActive: boolean;
+	dropOver: boolean;
+	detailed: boolean;
+	signal: FolderSignal | null;
+	children: ReactNode;
+}) {
+	const { t } = useTranslation();
+	const { setNodeRef } = useDroppable({ id: folder.id });
+	return (
+		<li
+			className={cn("sidebar-tree-item", detailed && "my-0.5")}
+			data-drop-over={dropOver ? "" : undefined}
+			data-sidebar-folder={folder.id}
+			data-slot="sidebar-menu-sub-item"
+			ref={setNodeRef}
+		>
+			<FolderHeader count={count} folder={folder} dropOver={dropOver} highlighted={dropOver || (folder.collapsed && containsActive)} scope={scope} signal={signal} />
+			{folder.collapsed ? null : count > 0 ? (
+				<ul aria-label={folder.name} className="sidebar-tree-nested flex min-w-0 flex-col gap-0.5 pt-0.5" data-slot="sidebar-menu-sub">
+					{children}
+				</ul>
+			) : (
+				<p className="py-1 pl-7 text-caption text-passive">{t("shell.emptyFolder")}</p>
+			)}
+		</li>
+	);
+}
+
+function FolderNameField({ initialName, onCancel, onSave }: {
+	initialName: string;
+	onCancel: () => void;
+	/** `byKeyboard` when Enter ended the edit, so focus should stay on the folder. */
+	onSave: (name: string, byKeyboard: boolean) => void;
+}) {
+	const { t } = useTranslation();
+	const endedBy = useRef<"Enter" | "Escape" | null>(null);
+	return (
+		<div className="group/nav-row relative flex h-8 w-full items-center gap-1.5 rounded-lg pl-2 pr-1 text-sm text-foreground [&_svg]:size-icon-sm" data-folder-header="">
+			<NavRowHighlight active />
+			<FolderOpen aria-hidden="true" className="relative z-1 shrink-0" />
+			<input
+				aria-label={t("shell.folderName")}
+				autoFocus
+				className="relative z-1 h-full min-w-0 flex-1 appearance-none border-0 bg-transparent! p-0 text-sm text-foreground outline-none ring-0 focus:outline-none focus:ring-0"
+				defaultValue={initialName}
+				maxLength={MAX_FOLDER_NAME_LENGTH}
+				onBlur={(event) => {
+					const name = event.currentTarget.value.trim();
+					if (!name || endedBy.current === "Escape") onCancel();
+					else onSave(name, endedBy.current === "Enter");
+				}}
+				onFocus={(event) => event.currentTarget.select()}
+				onKeyDown={(event) => {
+					if (event.nativeEvent.isComposing || (event.key !== "Enter" && event.key !== "Escape")) return;
+					event.preventDefault();
+					event.stopPropagation();
+					endedBy.current = event.key;
+					event.currentTarget.blur();
+				}}
+			/>
+		</div>
+	);
+}
+
+/** The row that names a new folder, which is made once it has a name. */
+export function FolderDraftRow({ scope, folders, projectRef }: { scope: FolderScope; folders: readonly ListedFolder[]; projectRef: RefObject<HTMLElement | null> }) {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	const draft = useSidebarViewStore((state) => (state.folderDraft?.scopeKey === scope.key ? state.folderDraft : null));
+	const setFolderDraft = useSidebarViewStore((state) => state.setFolderDraft);
+	if (!draft) return null;
+	const taken = new Set(folders.map((folder) => folder.name.toLowerCase()));
+	let name = t("shell.newFolder");
+	for (let n = 2; taken.has(name.toLowerCase()); n += 1) name = `${t("shell.newFolder")} ${n}`;
+	const close = () => {
+		if (useSidebarViewStore.getState().folderDraft === draft) setFolderDraft(null);
+	};
+	return (
+		<li className="sidebar-tree-item" data-sidebar-folder="draft" data-slot="sidebar-menu-sub-item">
+			<FolderNameField
+				initialName={name}
+				onCancel={() => {
+					close();
+					focusProject(projectRef.current);
+				}}
+				onSave={(saved, byKeyboard) => {
+					void createFolder(queryClient, scope, saved, draft.sessionKeys).then((id) => {
+						close();
+						if (id && byKeyboard) requestAnimationFrame(() => projectRef.current?.querySelector<HTMLElement>(`[data-sidebar-folder="${id}"] button`)?.focus());
+					});
+				}}
+			/>
+		</li>
+	);
+}
+
+function focusProject(group: Element | null | undefined) {
+	requestAnimationFrame(() => group?.querySelector<HTMLElement>("[data-orchestrator-open]")?.focus());
+}
+
+function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
+	scope: FolderScope;
+	folder: ListedFolder;
+	count: number;
+	dropOver: boolean;
+	highlighted: boolean;
+	signal: FolderSignal | null;
+}) {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	const editing = useSidebarViewStore((state) => state.editingFolderId === folder.id);
+	const setEditingFolderId = useSidebarViewStore((state) => state.setEditingFolderId);
+	const setFolderCollapsed = useSidebarViewStore((state) => state.setFolderCollapsed);
+	const buttonRef = useRef<HTMLButtonElement>(null);
+	const refocusRef = useRef(false);
+	useEffect(() => {
+		if (editing || !refocusRef.current) return;
+		refocusRef.current = false;
+		buttonRef.current?.focus();
+	}, [editing]);
+	const beginRename = () => setEditingFolderId(folder.id);
+
+	if (editing) {
+		return (
+			<FolderNameField
+				initialName={folder.name}
+				onCancel={() => {
+					refocusRef.current = true;
+					setEditingFolderId(null);
+				}}
+				onSave={(name, byKeyboard) => {
+					refocusRef.current = byKeyboard;
+					if (name !== folder.name) void renameFolder(queryClient, scope, folder.id, name);
+					setEditingFolderId(null);
+				}}
+			/>
+		);
+	}
+
+	const entries: MenuEntry[] = [
+		{ kind: "item", id: "folder-rename", icon: <Pencil aria-hidden="true" />, label: t("shell.renameFolder"), shortcut: "F2", onSelect: beginRename },
+		{ kind: "separator", id: "folder-delete-sep" },
+		{
+			kind: "item",
+			id: "folder-delete",
+			icon: <Trash2 aria-hidden="true" />,
+			label: t("shell.deleteFolder"),
+			destructive: true,
+			onSelect: () => {
+				const project = buttonRef.current?.closest("[data-orchestrator-group]");
+				void deleteFolder(queryClient, scope, folder.id);
+				setFolderCollapsed(folder.id, false);
+				focusProject(project);
+			},
+		},
+	];
+	const Icon = folder.collapsed ? Folder : FolderOpen;
+	return (
+		<ContextMenu>
+			<ContextMenuTrigger asChild>
+				<div
+					className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS, "group/folder flex h-8 w-full items-center rounded-lg text-sm hover:text-foreground", highlighted || signal?.urgent ? "text-foreground" : "text-muted-foreground")}
+					data-folder-header=""
+				>
+					<NavRowHighlight active={highlighted} />
+					{dropOver ? <DropOutline /> : null}
+					<Pressable
+						aria-expanded={!folder.collapsed}
+						aria-keyshortcuts="F2"
+						aria-label={[folder.name, folder.collapsed ? String(count) : "", signal?.label].filter(Boolean).join(", ")}
+						className="relative z-1 flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-2 pr-2 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring [&_svg]:size-icon-sm"
+						data-telemetry-id="sidebar.folder_toggle"
+						onClick={(event) => {
+							if (event.detail > 1) return;
+							setFolderCollapsed(folder.id, !folder.collapsed);
+						}}
+						onDoubleClick={() => {
+							// The double click's first click toggled the folder.
+							setFolderCollapsed(folder.id, !folder.collapsed);
+							beginRename();
+						}}
+						onKeyDown={(event) => {
+							if (event.key !== "F2") return;
+							event.preventDefault();
+							beginRename();
+						}}
+						ref={buttonRef}
+						type="button"
+					>
+						<Icon aria-hidden="true" className="shrink-0" />
+						<span className="min-w-0 flex-1 truncate">{folder.name}</span>
+						{folder.collapsed ? (
+							<span className="inline-flex shrink-0 items-center group-hover/folder:invisible" data-folder-summary="">
+								{signal ? <SessionStatusDot indicator={signal.indicator} session={signal.session} /> : null}
+								<span className="text-caption tabular-nums text-muted-foreground">{count}</span>
+							</span>
+						) : null}
+					</Pressable>
+					<span className="absolute inset-y-0 right-1 z-1 inline-flex items-center opacity-0 group-hover/folder:opacity-100 has-[:focus-visible]:opacity-100 has-[[data-state=open]]:opacity-100">
+						<DropdownMenu>
+							<DropdownMenuTrigger asChild>
+								<Button
+									aria-label={t("shell.folderActions", { name: folder.name })}
+									data-telemetry-id="sidebar.folder_menu"
+									size="icon-xs"
+									type="button"
+									variant="quiet"
+								>
+									<MoreHorizontal aria-hidden="true" />
+								</Button>
+							</DropdownMenuTrigger>
+							<DropdownMenuContent align="end" className="min-w-40" onCloseAutoFocus={keepFocusWhileNamingFolder}>
+								<MenuKitContext.Provider value={dropdownMenuKit}>
+									<MenuEntries entries={entries} />
+								</MenuKitContext.Provider>
+							</DropdownMenuContent>
+						</DropdownMenu>
+					</span>
+				</div>
+			</ContextMenuTrigger>
+			<ContextMenuContent className="min-w-40" onCloseAutoFocus={keepFocusWhileNamingFolder}>
+				<MenuEntries entries={entries} />
+			</ContextMenuContent>
+		</ContextMenu>
+	);
+}
+
+/** The drop target for "no folder": everywhere in the project that is not a folder. */
+export const PROJECT_ROOT_DROP_ID = "project-root";
+const DRAG_SENSOR_OPTIONS = { activationConstraint: { distance: 8 } };
+// The row's menu is the keyboard and screen-reader path, and dnd-kit would read out raw session ids.
+const SILENT_DRAG = { announcements: { onDragStart: () => undefined, onDragOver: () => undefined, onDragEnd: () => undefined, onDragCancel: () => undefined } };
+const DRAG_AUTO_SCROLL = { canScroll: (element: Element) => element.matches("[data-sidebar-section-scroller]") };
+
+const folderUnderPointer: CollisionDetection = (args) => {
+	const hits = pointerWithin(args);
+	const folder = hits.find((hit) => hit.id !== PROJECT_ROOT_DROP_ID);
+	return folder ? [folder] : hits;
+};
+
+function ProjectRootDrop({ projectRef }: { projectRef: RefObject<HTMLElement | null> }) {
+	const { setNodeRef } = useDroppable({ id: PROJECT_ROOT_DROP_ID });
+	useEffect(() => {
+		setNodeRef(projectRef.current);
+		return () => setNodeRef(null);
+	}, [projectRef, setNodeRef]);
+	return null;
+}
+
+/** Drags sessions between one project's folders. `children` gets whether a drag is on, and the folder that would take the drop. */
+export function ProjectFolderDrag({ scope, folders, projectRef, onRootOver, children }: {
+	scope: FolderScope;
+	folders: readonly ListedFolder[];
+	projectRef: RefObject<HTMLElement | null>;
+	onRootOver: (over: boolean) => void;
+	children: (dragging: boolean, dropId: string | null) => ReactNode;
+}) {
+	const queryClient = useQueryClient();
+	const sensors = useSensors(useSensor(PointerSensor, DRAG_SENSOR_OPTIONS));
+	const [dragging, setDragging] = useState(false);
+	const [dropId, setDropId] = useState<string | null>(null);
+	const target = (sessionKey: string, overId: string | undefined) => {
+		const home = folders.find((folder) => folder.sessionKeys.includes(sessionKey))?.id ?? PROJECT_ROOT_DROP_ID;
+		return overId === undefined || overId === home ? null : overId;
+	};
+	const showTarget = (id: string | null) => {
+		setDropId(id);
+		onRootOver(id === PROJECT_ROOT_DROP_ID);
+	};
+	const end = () => {
+		setDragging(false);
+		showTarget(null);
+		setSessionPreviewDragSuppressed(false);
+	};
+	return (
+		<DndContext
+			accessibility={SILENT_DRAG}
+			autoScroll={DRAG_AUTO_SCROLL}
+			collisionDetection={folderUnderPointer}
+			id={`sidebar-folders:${scope.key}`}
+			onDragCancel={end}
+			onDragEnd={({ active, over }) => {
+				const id = target(String(active.id), over ? String(over.id) : undefined);
+				if (id) void moveSessionToFolder(queryClient, scope, String(active.id), id === PROJECT_ROOT_DROP_ID ? null : id);
+				end();
+			}}
+			onDragOver={({ active, over }) => showTarget(target(String(active.id), over ? String(over.id) : undefined))}
+			onDragStart={() => {
+				setDragging(true);
+				setSessionPreviewDragSuppressed(true);
+			}}
+			sensors={sensors}
+		>
+			<ProjectRootDrop projectRef={projectRef} />
+			{children(dragging, dropId)}
+		</DndContext>
+	);
+}

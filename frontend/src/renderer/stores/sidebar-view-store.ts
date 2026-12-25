@@ -14,6 +14,8 @@ export const SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY = "ao.sidebar.orchestrator
 export const SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY = "ao.sidebar.orchestrator-sort";
 export const SIDEBAR_ORCHESTRATOR_ACTIVITY_STORAGE_KEY = "ao.sidebar.orchestrator-activity";
 export const SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY = "ao.sidebar.pinned-orchestrators";
+/** Not `ao.sidebar.collapsed-folders`: that key belonged to the removed global folders. */
+export const SIDEBAR_COLLAPSED_PROJECT_FOLDERS_STORAGE_KEY = "ao.sidebar.collapsed-project-folders";
 const SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY = "ao.sidebar.notifications-height";
 export const SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY = "ao.sidebar.orchestrators-height";
 
@@ -81,7 +83,17 @@ export function orchestratorActivityTime(project: WorkspaceSummary, optimisticAt
 	return Math.max(serverAt, optimisticAt ?? 0);
 }
 
+/** A folder being named: it is saved, with these sessions in it, once it has a name. */
+export type FolderDraft = { scopeKey: string; sessionKeys: readonly string[] };
+
 type SidebarViewState = {
+	/** Ids of the closed session folders. The daemon keeps the folders themselves. */
+	collapsedFolders: ReadonlySet<string>;
+	setFolderCollapsed: (folderId: string, collapsed: boolean) => void;
+	folderDraft: FolderDraft | null;
+	setFolderDraft: (draft: FolderDraft | null) => void;
+	editingFolderId: string | null;
+	setEditingFolderId: (folderId: string | null) => void;
 	expandedBots: ReadonlyMap<string, boolean>;
 	setWorkersExpanded: (key: string, expanded: boolean | undefined) => void;
 	sessionsOpen: boolean;
@@ -133,6 +145,19 @@ function readHeight(key: string): number | null {
  * under ~/.ao).
  */
 export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
+	collapsedFolders: new Set(readStringSet(SIDEBAR_COLLAPSED_PROJECT_FOLDERS_STORAGE_KEY)),
+	setFolderCollapsed: (folderId, collapsed) => {
+		if (get().collapsedFolders.has(folderId) === collapsed) return;
+		const collapsedFolders = new Set(get().collapsedFolders);
+		if (collapsed) collapsedFolders.add(folderId);
+		else collapsedFolders.delete(folderId);
+		write(SIDEBAR_COLLAPSED_PROJECT_FOLDERS_STORAGE_KEY, [...collapsedFolders]);
+		set({ collapsedFolders });
+	},
+	folderDraft: null,
+	setFolderDraft: (folderDraft) => set({ folderDraft }),
+	editingFolderId: null,
+	setEditingFolderId: (editingFolderId) => set({ editingFolderId }),
 	expandedBots: readExpandedBots(),
 	setWorkersExpanded: (key, expanded) => {
 		if (get().expandedBots.get(key) === expanded) return;
