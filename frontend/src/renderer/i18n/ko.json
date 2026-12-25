@@ -7763,5 +7763,6 @@
 	"sessionsMenu.search": "세션 검색",
 	"newTabMenu.moreAgents": "에이전트 더 보기",
 	"newTabMenu.moreSessions": "세션 더 보기",
-	"sessionsMenu.empty": "열 수 있는 다른 세션이 없습니다"
+	"sessionsMenu.empty": "열 수 있는 다른 세션이 없습니다",
+	"files.pdf.page": "{{page}}페이지"
 }

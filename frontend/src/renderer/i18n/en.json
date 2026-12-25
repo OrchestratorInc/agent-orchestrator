@@ -7743,5 +7743,6 @@
 	"sessionsMenu.search": "Search sessions",
 	"newTabMenu.moreAgents": "More agents",
 	"newTabMenu.moreSessions": "More sessions",
-	"sessionsMenu.empty": "No other sessions to open"
+	"sessionsMenu.empty": "No other sessions to open",
+	"files.pdf.page": "Page {{page}}"
 }

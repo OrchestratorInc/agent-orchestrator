@@ -7745,5 +7745,6 @@
 	"sessionsMenu.search": "搜索会话",
 	"newTabMenu.moreAgents": "更多代理",
 	"newTabMenu.moreSessions": "更多会话",
-	"sessionsMenu.empty": "没有其他可打开的会话"
+	"sessionsMenu.empty": "没有其他可打开的会话",
+	"files.pdf.page": "第 {{page}} 页"
 }

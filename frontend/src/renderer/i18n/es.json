@@ -8037,5 +8037,6 @@
 	"sessionsMenu.search": "Buscar sesiones",
 	"newTabMenu.moreAgents": "Más agentes",
 	"newTabMenu.moreSessions": "Más sesiones",
-	"sessionsMenu.empty": "No hay otras sesiones para abrir"
+	"sessionsMenu.empty": "No hay otras sesiones para abrir",
+	"files.pdf.page": "Página {{page}}"
 }

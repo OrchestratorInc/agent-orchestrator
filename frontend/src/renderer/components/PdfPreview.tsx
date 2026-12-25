@@ -309,6 +309,7 @@ function PdfPage({ onNavigateToPage, pageNumber, pdf, pdfjs, root, scale, size }
 	scale: number;
 	size: PageSize;
 }) {
+	const { t } = useTranslation();
 	const pageRef = useRef<HTMLDivElement>(null);
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const textRef = useRef<HTMLDivElement>(null);
@@ -467,7 +468,7 @@ function PdfPage({ onNavigateToPage, pageNumber, pdf, pdfjs, root, scale, size }
 							/>
 						) : (
 							<button
-								aria-label={`Page ${link.pageNumber}`}
+								aria-label={t("files.pdf.page", { page: link.pageNumber })}
 								className="pointer-events-auto absolute block rounded-xs focus-visible:outline-2 focus-visible:outline-ring"
 								key={link.id}
 								onClick={() => onNavigateToPage(link.pageNumber)}

@@ -7763,5 +7763,6 @@
 	"sessionsMenu.search": "セッションを検索",
 	"newTabMenu.moreAgents": "その他のエージェント",
 	"newTabMenu.moreSessions": "その他のセッション",
-	"sessionsMenu.empty": "開ける他のセッションはありません"
+	"sessionsMenu.empty": "開ける他のセッションはありません",
+	"files.pdf.page": "{{page}} ページ"
 }
