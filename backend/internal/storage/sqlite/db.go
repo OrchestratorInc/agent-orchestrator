@@ -190,6 +190,7 @@ func openWithTimestampOptions(dataDir string, opts timestampOpenOptions) (*Store
 			return nil, err
 		}
 	}
+	snapshotBeforeMigrate(context.Background(), dataDir, writeDB)
 	if err := migrate(writeDB); err != nil {
 		_ = writeDB.Close()
 		return nil, err
