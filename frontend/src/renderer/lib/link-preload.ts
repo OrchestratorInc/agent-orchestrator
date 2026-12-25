@@ -19,7 +19,12 @@ const MAX_CONCURRENT = 2;
 const RETRY_AFTER_MS = 5 * 60_000;
 const MAX_REMEMBERED = 500;
 
-const PULL_REQUEST_PATH = /^\/[^/]+\/[^/]+\/pull\/\d+\/?$/;
+const PULL_REQUEST_PATH = /^\/[^/]+\/[^/]+\/pull\/(\d+)\/?$/;
+
+function hasValidPullRequestNumber(pathname: string): boolean {
+	const number = Number(PULL_REQUEST_PATH.exec(pathname)?.[1]);
+	return Number.isSafeInteger(number) && number > 0;
+}
 
 /**
  * Whether a link is a plain GitHub pull request URL. Preloading contacts the
@@ -38,7 +43,7 @@ export function isPullRequestLink(href: string): boolean {
 		&& !url.username
 		&& !url.password
 		&& !url.search
-		&& PULL_REQUEST_PATH.test(url.pathname);
+		&& hasValidPullRequestNumber(url.pathname);
 }
 
 function warmImage(src: string, crossOrigin?: "anonymous") {

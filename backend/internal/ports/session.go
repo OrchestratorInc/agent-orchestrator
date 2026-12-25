@@ -143,6 +143,8 @@ type SpawnConfig struct {
 	Walled bool
 	// CloudOrigin is the Cloud session that asked for this one.
 	CloudOrigin *domain.CloudOrigin
+	// BrowserTemporary opens the session's browser signed out, with its own data.
+	BrowserTemporary bool
 	// Transfer, when set, continues a session moved from another machine
 	// instead of starting a new conversation.
 	Transfer *SpawnTransfer
