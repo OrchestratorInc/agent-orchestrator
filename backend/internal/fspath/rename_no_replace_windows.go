@@ -1,8 +1,9 @@
-package cursorstore
+package fspath
 
 import "golang.org/x/sys/windows"
 
-func publishDirectory(source, target string) error {
+// RenameNoReplace renames source to target in one step, and fails when target exists.
+func RenameNoReplace(source, target string) error {
 	from, err := windows.UTF16PtrFromString(source)
 	if err != nil {
 		return err

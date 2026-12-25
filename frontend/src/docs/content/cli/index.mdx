@@ -194,7 +194,7 @@ The `steps` list above is shortened. A daemon that `ao setup` starts follows the
 
 ### `ao doctor`
 
-Checks Orchestrator configuration, the data directory and database, daemon state, Git, which `ao` is on your `PATH`, each agent harness, GitHub and GitLab tokens, and the platform runtime (`tmux` on macOS/Linux; ConPTY is built into Windows). It works with the daemon stopped. Any `FAIL`, including a GitHub token that GitHub rejects, makes it exit 1.
+Checks Orchestrator configuration, the data directory and database, daemon state, Git, which `ao` is on your `PATH`, each agent harness, and GitHub and GitLab tokens. On Windows it also confirms the built-in ConPTY runtime. It works with the daemon stopped. Any `FAIL`, including a GitHub token that GitHub rejects, makes it exit 1.
 
 | Flag | Purpose |
 | --- | --- |

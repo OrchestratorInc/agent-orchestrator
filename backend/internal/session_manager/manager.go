@@ -46,7 +46,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 	"github.com/aoagents/agent-orchestrator/backend/internal/termtheme"
-	"github.com/aoagents/agent-orchestrator/backend/internal/tmuxbin"
 )
 
 // Sentinel errors returned by the Session Manager; callers match them with
@@ -222,10 +221,6 @@ const (
 	EnvIssueID   = "AO_ISSUE_ID"
 	// EnvRuntimeLaunchID identifies the current supervised agent generation.
 	EnvRuntimeLaunchID = "AO_RUNTIME_LAUNCH_ID"
-	// EnvSupervisedProcess tells terminal runtimes that the AO supervisor owns
-	// this launch. When it exits, tmux must park on a non-interpreting input sink
-	// instead of exposing its historical interactive-shell fallback.
-	EnvSupervisedProcess = "AO_SUPERVISED_PROCESS"
 	// EnvDataDir tells a spawned agent's AO hook commands where the store lives.
 	EnvDataDir = "AO_DATA_DIR"
 	// EnvPermissionMode tells hook commands which AO approval policy applies.
@@ -1247,7 +1242,7 @@ type BrowserCapabilityIssuer interface {
 }
 
 // sendConfirmConfig bounds the best-effort activity-confirmation loop run after
-// Send. AO has no delivery ack: ao send returns 200 the moment tmux send-keys
+// Send. AO has no delivery ack: ao send returns 200 the moment the terminal write
 // exits 0, and for a large multiline paste the single Enter may not submit the
 // prompt — so UserPromptSubmit never fires and the orchestrator cannot tell the
 // worker started. confirmActive observes the durable Activity.State (written by
@@ -1797,14 +1792,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// high`, while metadata keeps the original resolved Model for the API view.
 	adapterConfig := normalizeAgentConfigForHarness(cfg.Harness, agentConfig)
 
-	// A chat session runs no agent inside a terminal runtime, so the terminal
-	// prerequisites are not its concern.
-	if mode == domain.SessionModeTUI {
-		if err := m.validateRuntimePrerequisites(); err != nil {
-			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
-		}
-	}
-
 	asyncChat := cfg.Async && mode == domain.SessionModeChat && m.chat != nil && (cfg.Kind == domain.KindOrchestrator || cfg.Kind == domain.KindWorker)
 	resolvedSelection := agentConfig
 	if mode == domain.SessionModeChat {
@@ -2186,6 +2173,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		prompt = appendAttachmentReferences(prompt, refs)
 	}
 
+	if cfg.BeforeStart != nil {
+		cfg.BeforeStart(ctx, rec)
+	}
+
 	// Everything above is shared: project, harness, prompts, seed row, worktree,
 	// provisioning, attachments. From here the two modes launch different
 	// controllers, and exactly one of them runs.
@@ -2360,8 +2351,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	// Pre-flight: confirm argv[0] actually exists on PATH (or as an absolute
 	// path the adapter returned) BEFORE handing the launch to the runtime.
-	// tmux happily creates a session+pane around a missing command, so an
-	// unresolved binary would leak through as a "live" session that never ran.
 	argv = m.terminalConnectors(ctx, agent, cfg.Harness, id, cfg.ProjectID, ws.Path, argv, env)
 	if err := m.validateAgentBinary(argv); err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
@@ -5778,18 +5767,9 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 func (m *Manager) restartRuntime(ctx context.Context, handle ports.RuntimeHandle, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error) {
 	alive, err := m.runtime.IsAlive(ctx, handle)
 	if err != nil {
-		if !errors.Is(err, ports.ErrRuntimeUnavailable) {
-			return ports.RuntimeHandle{}, errors.Errorf("probe existing runtime: %w", err)
-		}
-		// The runtime infrastructure itself is gone (e.g. the tmux server was
-		// killed). Restore/restart is exactly the recovery path for that
-		// outage, so proceed as "no existing runtime" and create a fresh one.
-		alive = false
+		return ports.RuntimeHandle{}, errors.Errorf("probe existing runtime: %w", err)
 	}
 	if alive {
-		if restarter, ok := m.runtime.(ports.RuntimeRestarter); ok {
-			return restarter.Restart(ctx, handle, cfg)
-		}
 		if err := m.runtime.Destroy(ctx, handle); err != nil {
 			return ports.RuntimeHandle{}, errors.Errorf("destroy existing runtime: %w", err)
 		}
@@ -6043,16 +6023,10 @@ func (m *Manager) terminalSurvived(ctx context.Context, rec domain.SessionRecord
 		return false, nil
 	}
 	alive, err := m.runtime.IsAlive(ctx, handle)
-	switch {
-	case err == nil:
-		return alive, nil
-	case errors.Is(err, ports.ErrRuntimeUnavailable):
-		// Normal after a machine reboot: the runtime is conclusively gone,
-		// so the caller relaunches in place.
-		return false, nil
-	default:
+	if err != nil {
 		return false, errors.Errorf("reconcile %s: probe: %w", rec.ID, err)
 	}
+	return alive, nil
 }
 
 func (m *Manager) relaunchCommitted(before, after domain.SessionRecord) bool {
@@ -6133,7 +6107,7 @@ func (m *Manager) preserveFailedReconcileRelaunch(ctx context.Context, before do
 	return false, errors.New("session changed while recording failed relaunch")
 }
 
-// reconcileReap kills the leaked tmux session of a session the DB already marks
+// reconcileReap kills the leaked runtime of a session the DB already marks
 // terminated. This covers the teardown that marked the row terminated but failed
 // to kill the runtime (e.g. ForceDestroy/Destroy errored after MarkTerminated).
 // Destroy is idempotent, so an already-gone session is a no-op.
@@ -6144,9 +6118,6 @@ func (m *Manager) reconcileReap(ctx context.Context, rec domain.SessionRecord) e
 	}
 	alive, err := m.runtime.IsAlive(ctx, handle)
 	if err != nil {
-		if errors.Is(err, ports.ErrRuntimeUnavailable) {
-			return nil // no server means no leaked session to reap
-		}
 		return errors.Errorf("reconcile reap %s: probe: %w", rec.ID, err)
 	}
 	if !alive {
@@ -10370,20 +10341,9 @@ func AugmentRuntimePATHForLaunchBinary(ctx context.Context, env map[string]strin
 	agentlaunch.AugmentRuntimePATHForLaunchBinary(ctx, env, argv, lookPath, pinnedDir)
 }
 
-func (m *Manager) validateRuntimePrerequisites() error {
-	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
-		return nil
-	}
-	if resolution, err := tmuxbin.ResolveWith(os.Getenv("AO_TMUX_BINARY"), m.executable, m.lookPath); err != nil || resolution.Path == "" {
-		return errors.Errorf("%w: tmux required on macOS but Orchestrator's configured, bundled, or system tmux was not found", ports.ErrRuntimePrerequisite)
-	}
-	return nil
-}
-
 func runsSupervised(agent ports.Agent) bool {
 	// Refresh-capable providers need the exact-generation supervisor's
 	// foreground-process proof for command protection and startup checks.
-	// An exit races into the non-interpreting tmux sink rather than a shell.
 	if refresher, ok := agent.(ports.AgentTerminalVersionRefresher); ok && refresher.SupportsTerminalVersionRefresh() {
 		return true
 	}
@@ -10420,7 +10380,6 @@ func (m *Manager) wrapAgentProcessWithLaunchID(agent ports.Agent, id domain.Sess
 	if !force && !runsSupervised(agent) {
 		return argv, nil
 	}
-	env[EnvSupervisedProcess] = "1"
 	executable, err := m.executable()
 	if err != nil {
 		return nil, errors.Errorf("resolve ao executable: %w", err)
