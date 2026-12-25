@@ -86,6 +86,7 @@ import { cloudChatStageTitle, cloudLifecycleStage } from "./lifecycle";
 import { CLOUD_HOST_ID, cloudOrchestratorIdentity, cloudSessionRow } from "./mapping";
 import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
 import { useOrchestratorSetup } from "../chat/useOrchestratorSetup";
+import type { MessageSource } from "../chat/messageFinder";
 import { MessageActionsContext, useMessageActions, useSwipeToReply } from "../chat/messageActions";
 import { useReadingVisit } from "../chat/newMessages";
 import { useOnScreen } from "../chat/useChatViewLease";
@@ -621,6 +622,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	const quoteHandled = useCallback((id: string) => setQuoteRequest((current) => current?.id === id ? undefined : current), []);
 	const messageActions = useMessageActions({ on: hasFace, items: snapshot?.items, storageKey: `cloud.${sessionId}`, newId: Crypto.randomUUID, onReact: canAnswer ? reactTo : undefined, onReply: canAnswer ? replyTo : undefined });
 	useSwipeToReply(canAnswer);
+	const showMessage = useCallback((source: MessageSource) => messageActions?.finder.show?.(source), [messageActions?.finder]);
 	const queuedActions = queuedMessageActions({ shared: isShared, orgId, activeOrg: org, organizations: cloud.me?.organizations, canWrite: !readOnly && !terminated });
 	const { promoteQueuedTurn: steerQueued, cancelQueuedTurn: deleteQueued } = conversation;
 	const promoteQueuedTurn = useCallback(async (turnId: string) => {
@@ -1227,6 +1229,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 					onSendStart={noteSendStart}
 					quoteRequest={quoteRequest?.composerKey === sessionId ? quoteRequest : undefined}
 					onQuoteHandled={quoteHandled}
+					onShowMessage={showMessage}
 					// Held while the switch stops this interface: the next one takes the message.
 					pending={conversation.sending || mobileInterfaceTransitionIsBusy(transition)}
 					interrupting={conversation.stopping}

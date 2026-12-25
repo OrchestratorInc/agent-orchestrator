@@ -24,7 +24,8 @@ import {
 	type ViewStyle,
 } from "react-native";
 import { KeyboardEvents, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
-import Animated, { FadeIn, FadeOut, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
+import Animated, { FadeIn, FadeOut, useAnimatedReaction, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import { usePreventRemove } from "expo-router/react-navigation";
 import { AppSymbol } from "../AppSymbol";
 import { isAppActive, subscribeAppActive } from "../appStatePoll";
@@ -118,6 +119,17 @@ const OPENING_SETTLE_MS = 90;
 const OPENING_REVEAL_CAP_MS = 600;
 /** The longest a focused request field waits for the keyboard to open (none comes with a hardware keyboard). */
 const FIELD_REVEAL_WAIT_MS = 600;
+/** The longest a jump to a message waits for its row to draw. */
+const SEEK_MS = 2000;
+const SEEK_AGAIN_MS = 200;
+const SEEK_LOOK_MS = 50;
+/** The most earlier pages a jump loads to find its message. */
+const SEEK_PAGES = 5;
+/** The longest a jump takes to be clear of the end it leaves. */
+const LEAVE_END_MS = 400;
+/** The longest iOS animates a jump. */
+const SEEK_GLIDE_MS = 400;
+const GROWTH_FOLLOW_MS = 100;
 /**
  * How long after a send its message is still brought to the top though the
  * person had scrolled away: they just sent it. A send that waited in the queue
@@ -134,6 +146,8 @@ const KEYBOARD_CLOSE_CAP_MS = 600;
 const CARD_MOVING_RECHECK_MS = 100;
 import { useMessageEdit } from "./useMessageEdit";
 import { MessageBubble } from "./MessageBubble";
+import { MessageActionsContext } from "./messageActions";
+import type { MessageFinder, MessageSource } from "./messageFinder";
 import { MessageMenuProvider } from "./MessageMenu";
 import { MessageContextMenu } from "./MessageContextMenu";
 import { reactionOf, replyOf, steeredReferences } from "./messageReactions";
@@ -172,7 +186,7 @@ import {
 	type PageSeams,
 } from "./timelineModel";
 import { stepOutcome } from "./stepOutcome";
-import { fontScaleCap, iconSize, radius, type, space, touchTarget } from "../tokens";
+import { duration, fontScaleCap, iconSize, radius, type, space, touchTarget } from "../tokens";
 import { useFilesNavigation } from "../files/navigation";
 import { userFacingError } from "../connectionError";
 import { SentText } from "./SentText";
@@ -884,6 +898,16 @@ function Timeline({
 		followToLatest();
 	};
 	latestFollowTail.current = followTail;
+	// Android scrolls for a taller composer a frame later, at times before the room it makes has landed: the list then stops short.
+	const growthFollow = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	useEffect(() => () => clearTimeout(growthFollow.current), []);
+	const followGrowth = useCallback(() => {
+		clearTimeout(growthFollow.current);
+		growthFollow.current = setTimeout(() => latestFollowTail.current(), GROWTH_FOLLOW_MS);
+	}, []);
+	useAnimatedReaction(() => composerGrowth?.value, (growth, before) => {
+		if (Platform.OS === "android" && before != null && growth !== before) scheduleOnRN(followGrowth);
+	}, [composerGrowth, followGrowth]);
 	latestFollow.current = () => {
 		if (!followAfterKeyboard.current) return;
 		followAfterKeyboard.current = false;
@@ -1040,6 +1064,114 @@ function Timeline({
 		}));
 	}, [bottomInset, fieldReveals, setFollowsTail, topInset, underHeader]);
 
+	const finder = useContext(MessageActionsContext)?.finder;
+	const sought = useRef<{ source: MessageSource; pages: number; followed: boolean; until?: number; jumpAt?: number; jumped?: boolean; restsAt?: number } | undefined>(undefined);
+	const seekTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	useEffect(() => () => clearTimeout(seekTimer.current), []);
+	const leavesEndUntil = useRef(0);
+	const stopGliding = glide.stop;
+	const leaveEnd = useCallback(() => {
+		stopGliding();
+		sendScroll.current.until = 0;
+		leavesEndUntil.current = Date.now() + LEAVE_END_MS;
+		setFollowsTail(false);
+		setShowJump(true);
+	}, [setFollowsTail, stopGliding]);
+	// Where the list has to go for a bubble, or nothing when it is in view.
+	const placeOf = (bubble: NonNullable<ReturnType<MessageFinder["find"]>>, placed: (offset: number | undefined) => void) => {
+		const scroll = listRef.current?.getNativeScrollRef() as (ViewInstance & { getInnerViewRef?(): ViewInstance | null }) | null | undefined;
+		const view = bubble.view();
+		const content = scroll?.getInnerViewRef?.();
+		if (!view || !scroll || !content) return;
+		view.measureInWindow((_x, top, _width, height) => scroll.measureInWindow((_listX, listTop, _listWidth, listHeight) => {
+			const visibleTop = listTop + underHeader + topInset + space.md;
+			const keyboardTop = Keyboard.isVisible() ? Keyboard.metrics()?.screenY : undefined;
+			const visibleBottom = Math.min(listTop + listHeight, keyboardTop ?? Infinity) - bottomInset - space.md;
+			const fits = height <= visibleBottom - visibleTop;
+			if (top >= visibleTop && (fits ? top + height : top) <= visibleBottom) return placed(undefined);
+			view.measureLayout(content, (_contentX, contentTop) => {
+				const above = visibleTop - listTop + (fits ? Math.min((visibleBottom - visibleTop) * jumpViewPosition, visibleBottom - visibleTop - height) : 0);
+				placed(Math.max(contentTop - above, Platform.OS === "ios" ? -underHeader : 0));
+			}, () => {});
+		}));
+	};
+	// A reply can answer a message whose row is not drawn, or whose page is not loaded.
+	const seek = () => {
+		const now = sought.current;
+		if (!now || !finder) return;
+		const bubble = finder.find(now.source);
+		const index = bubble ? -1 : groups.findIndex((group) => group.items.some((item) => item.id === now.source.messageId));
+		if (!bubble && index < 0) {
+			if (loadingOlder) return;
+			if (!snapshot.hasMoreBefore || olderFailed || now.pages >= SEEK_PAGES) {
+				sought.current = undefined;
+				haptics.warning();
+				// Once the last page's rows have settled, unless the person has scrolled since.
+				setTimeout(() => {
+					if (sought.current || leavesEndUntil.current !== Infinity) return;
+					leavesEndUntil.current = 0;
+					if (now.followed) setFollowsTail(true);
+				}, LEAVE_END_MS);
+				return;
+			}
+			now.pages += 1;
+			// The list holds what is on screen as a page lands above only while it does not follow.
+			leavesEndUntil.current = Infinity;
+			setFollowsTail(false);
+			onLoadOlder();
+			return;
+		}
+		const at = Date.now();
+		now.until ??= at + SEEK_MS;
+		if (at > now.until) {
+			sought.current = undefined;
+			return;
+		}
+		clearTimeout(seekTimer.current);
+		seekTimer.current = setTimeout(() => latestSeek.current(), SEEK_LOOK_MS);
+		// A page that just landed still has the list holding its place, which undoes a jump, so it waits and goes again.
+		now.jumpAt ??= now.pages ? at + SEEK_AGAIN_MS : at;
+		const jumpAt = now.jumpAt;
+		if (!bubble) {
+			if (at < jumpAt) return;
+			now.jumped = true;
+			now.jumpAt = at + SEEK_AGAIN_MS;
+			leaveEnd();
+			listRef.current?.scrollToIndex({ index, animated: false, viewPosition: jumpViewPosition });
+			return;
+		}
+		placeOf(bubble, (offset) => {
+			if (sought.current !== now) return;
+			// Rows still measuring can carry it off again: it lights up once it has stayed.
+			if (offset === undefined) {
+				now.restsAt ??= now.jumped ? at + SEEK_AGAIN_MS : at;
+				if (at < now.restsAt) return;
+				sought.current = undefined;
+				bubble.flash();
+				return;
+			}
+			now.restsAt = undefined;
+			if (at < jumpAt) return;
+			// Android drops an animated scroll when a row above it resizes.
+			const animated = Platform.OS === "ios" && !reduceMotion && !now.jumped;
+			now.jumped = true;
+			now.jumpAt = at + (animated ? SEEK_GLIDE_MS : SEEK_AGAIN_MS);
+			leaveEnd();
+			listRef.current?.scrollToOffset({ offset, animated });
+		});
+	};
+	const latestSeek = useRef(seek);
+	latestSeek.current = seek;
+	useEffect(() => { latestSeek.current(); }, [groups, loadingOlder, olderFailed]);
+	useEffect(() => {
+		if (!finder) return;
+		finder.show = (source) => {
+			sought.current = { source, pages: 0, followed: followsTail.current };
+			latestSeek.current();
+		};
+		return () => { finder.show = undefined; };
+	}, [finder, followsTail]);
+
 	const settingUp = Boolean(orchestrator.face && orchestrator.settingUp);
 	if (plan.kind === "empty" || settingUp) openedAt.current = undefined;
 	if (orchestrator.face && settingUp) {
@@ -1177,7 +1309,7 @@ function Timeline({
 							// loading in); what is on screen stays put on both platforms. Not on
 							// iOS while following the newest message (see `visibleContentAnchor`).
 							maintainVisibleContentPosition={visibleContentAnchor(Platform.OS, following)}
-							onScrollBeginDrag={() => { olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}
+							onScrollBeginDrag={() => { sought.current = undefined; leavesEndUntil.current = 0; olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}
 							onScrollEndDrag={(event) => settle(event, true)}
 							// Momentum after the person's own drag is still theirs. Android also
 							// reports momentum for the list's own animated scrolls (a send's
@@ -1192,6 +1324,8 @@ function Timeline({
 								// Whenever the list is not following, the jump to the newest message
 								// is offered, on this path and in `settle`.
 								const resting = atTail(event.nativeEvent, scrollInset.current, RESUME_SLOP);
+								// The first steps of a jump away are still near the end; they don't resume the follow.
+								if (resting && Date.now() < leavesEndUntil.current) return notifyRenderViewport();
 								if (!dragging.current && resting) setFollowsTail(true);
 								setShowJump(!followsTail.current && !resting);
 								notifyRenderViewport();
@@ -1225,6 +1359,10 @@ function Timeline({
 								// The opening scroll can ask before its rows have measured; the end is where it was going.
 								if (index === initialScrollIndex && followsTail.current) {
 									requestAnimationFrame(() => scrollToLatest(false));
+									return;
+								}
+								if (sought.current) {
+									listRef.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
 									return;
 								}
 								listRef.current?.scrollToOffset({ offset: Math.max(0, index * averageItemLength), animated: true });

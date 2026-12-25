@@ -2,6 +2,7 @@ import { useNavigation } from "expo-router";
 import { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "react-native";
 import { haptics } from "../haptics";
+import { createMessageFinder, type MessageFinder } from "./messageFinder";
 import { fitsReference, type MessageTarget, type Reaction, reactionKey, reactionsIn, sameReactions, targetExcerpt } from "./messageReactions";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { getSyncItem, setSyncItem } from "../syncStorage";
@@ -15,6 +16,8 @@ export type MessageActions = {
 	reply?(target: MessageTarget): void;
 	/** Takes a reaction off this phone's view only, as the desktop does on its own. */
 	unreact(id: string): void;
+	/** Leads from a reply back to the bubble it answers. */
+	finder: MessageFinder;
 };
 
 export const MessageActionsContext = createContext<MessageActions | undefined>(undefined);
@@ -107,7 +110,8 @@ export function useMessageActions({ on, items = NO_ITEMS, storageKey, newId, onR
 		});
 	}, [key]);
 
+	const [finder] = useState(createMessageFinder);
 	const canReact = Boolean(onReact);
 	const canReply = Boolean(onReply);
-	return useMemo(() => on ? { reactions, unreact, ...(canReact ? { react } : {}), ...(canReply ? { reply } : {}) } : undefined, [canReact, canReply, on, react, reactions, reply, unreact]);
+	return useMemo(() => on ? { reactions, unreact, finder, ...(canReact ? { react } : {}), ...(canReply ? { reply } : {}) } : undefined, [canReact, canReply, finder, on, react, reactions, reply, unreact]);
 }

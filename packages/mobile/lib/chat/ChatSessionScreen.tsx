@@ -116,6 +116,7 @@ import { artifactLink, sessionLink } from "./automationMessages";
 import { readSession } from "./sessionLookup";
 import { rememberChatSkills } from "./rememberedSkills";
 import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchestratorChatCopy";
+import type { MessageSource } from "./messageFinder";
 import { MessageActionsContext, useMessageActions, useSwipeToReply } from "./messageActions";
 import { OrchestratorChatContext } from "./orchestratorChatContext";
 import { useExperiment } from "../experiments/store";
@@ -818,6 +819,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	const replyTo = useCallback(({ text, ...source }: ChatExcerpt) => addResponseToChat(text, source), [addResponseToChat]);
 	const messageActions = useMessageActions({ on: Boolean(orchestratorFace), items: conversation.snapshot?.items, storageKey: composerKey, newId: clientMessageId, onReact: canAnswer ? reactTo : undefined, onReply: canAnswer ? replyTo : undefined });
 	useSwipeToReply(canAnswer);
+	const showMessage = useCallback((source: MessageSource) => messageActions?.finder.show?.(source), [messageActions?.finder]);
 	const quoteHandled = useCallback((id: string) => setQuoteRequest((current) => current?.id === id ? undefined : current), []);
 
 	const loadWorkspaceFiles = useCallback(async () => {
@@ -1583,6 +1585,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					key={composerKey}
 					quoteRequest={quoteRequest?.composerKey === composerKey ? quoteRequest : undefined}
 					onQuoteHandled={quoteHandled}
+					onShowMessage={showMessage}
 					pullRequests={pullRequests}
 					onOpenPullRequest={(pr) => openPage(reviewRouteForPR(session.id, pr, currentHostId))}
 					pullRequestListRequest={pullRequestListRequest}

@@ -80,6 +80,7 @@ import { userFacingError } from "../connectionError";
 import type { DashboardPR } from "../api";
 import { PRChipContent, prChipAccessibilityLabel } from "./PRChip";
 import { isReplyId } from "./messageReactions";
+import { type MessageSource, sourceOfExcerpt } from "./messageFinder";
 import { ReplyPreview } from "./ReplyPreview";
 import { decodeResponseDraft, encodeResponseDraft, responseReplyText, responseExcerpts, isChatExcerpt, type ResponseQuote, type ResponseQuoteRequest } from "./responseQuotes";
 import { afterDraftWrites } from "./pendingSend";
@@ -156,6 +157,7 @@ export function ChatComposer(props: ComponentProps<typeof Composer>) {
 function Composer({
 	quoteRequest,
 	onQuoteHandled,
+	onShowMessage,
 	pullRequests,
 	onOpenPullRequest,
 	pullRequestListRequest,
@@ -230,6 +232,8 @@ function Composer({
 }: {
 	quoteRequest?: ResponseQuoteRequest;
 	onQuoteHandled?(id: string): void;
+	/** Brings the message a reply answers into view. */
+	onShowMessage?(source: MessageSource): void;
 	/** Every PR the session raised, for its chip and the list the chip opens. */
 	pullRequests?: SessionPullRequests;
 	/** Opens one PR's review: the chip's with one PR, a picked row's with several. */
@@ -1462,16 +1466,16 @@ function Composer({
 				{(starting || machineReconnecting) && !stopped ? <ComposerStartingShimmer /> : null}
 				<ComposerMenuAnchor>
 				{quotes.length ? <ScrollView style={styles.quotes} keyboardShouldPersistTaps="handled">
-					{quotes.map((quote) => <View key={quote.id} style={[styles.quote, isReplyId(quote.source?.id) && styles.replyRow]}>
-						{isReplyId(quote.source?.id)
-							? <View style={styles.replyQuote}><ReplyPreview id={quote.source?.id} text={quote.text} /></View>
+					{quotes.map((quote) => { const reply = isReplyId(quote.source?.id); const source = sourceOfExcerpt(quote.source); return <View key={quote.id} style={[styles.quote, reply && styles.replyRow]}>
+						{reply
+							? <View style={styles.replyQuote}><ReplyPreview id={quote.source?.id} text={quote.text} onPress={onShowMessage && source ? () => onShowMessage(source) : undefined} /></View>
 							: <Text numberOfLines={2} style={styles.quoteText} accessibilityLabel={`Quoted response: ${quote.text}`}>{quote.text}</Text>}
 						<Pressable accessibilityRole="button" accessibilityLabel={`Remove quote: ${quote.text}`} android_ripple={iconFeedback.android_ripple} onPress={() => {
 							const next = latestQuotes.current.filter((item) => item.id !== quote.id);
 							latestQuotes.current = next;
 							setQuotes(next);
-						}} style={({ pressed }) => [styles.removeQuote, pressed && iconFeedback.pressed]}><AppSymbol name="close" size={iconSize.md} color={t.textSecondary} /></Pressable>
-					</View>)}
+						}} style={({ pressed }) => [styles.removeQuote, pressed && iconFeedback.pressed]}>{reply ? <View style={styles.removeReply}><AppSymbol name="close" size={iconSize.xs} weight="bold" color={t.textSecondary} /></View> : <AppSymbol name="close" size={iconSize.md} color={t.textSecondary} />}</Pressable>
+					</View>; })}
 				</ScrollView> : null}
 				{/* What goes with the message, inside the pill over the field. */}
 				<ComposerReferenceChips references={references} onRemove={removeReference} />
@@ -1674,11 +1678,13 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// Never shrunk: the chips scroll sideways, so a count is shown whole rather than cut to "+..".
 	chipText: { fontFamily: "DMSans_600SemiBold", flexShrink: 0, color: t.textSecondary, fontSize: type.footnote.fontSize, fontWeight: "600" },
 	chipCount: { fontFamily: t.fontMono, flexShrink: 0, fontSize: type.footnote.fontSize },
-	quotes: { maxHeight: 120, flexGrow: 0, marginTop: space.xxs, marginHorizontal: space.sm },
-	quote: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.sm },
-	replyRow: { paddingLeft: 0, paddingTop: space.xs },
+	quotes: { maxHeight: 120, flexGrow: 0, marginTop: space.xxs },
+	quote: { minHeight: touchTarget, marginHorizontal: space.sm, flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.sm },
+	// Its bar on the field's text edge, its remove button over the send button.
+	replyRow: { marginLeft: OPEN_FIELD_INSET, marginRight: 0, paddingLeft: 0 },
 	replyQuote: { flex: 1, minWidth: 0 },
 	quoteText: { ...type.subheadline, flex: 1, minWidth: 0, paddingVertical: space.xs, color: t.textSecondary },
+	removeReply: { width: 24, height: 24, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: t.textPrimary + "1A" },
 	removeQuote: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
 	// The composer, or a control in it, that cannot act right now.
 	inactive: { opacity: stateOpacity.disabled },

@@ -1,7 +1,7 @@
-import { useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Keyboard, Pressable, StyleSheet, Text, View, type StyleProp, type ViewInstance, type ViewStyle } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, { interpolate, LayoutAnimationConfig, useAnimatedStyle, useSharedValue, withSpring, ZoomIn, ZoomOut } from "react-native-reanimated";
+import Animated, { interpolate, LayoutAnimationConfig, useAnimatedStyle, useSharedValue, withDelay, withSequence, withSpring, withTiming, ZoomIn, ZoomOut } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { AppSymbol } from "../AppSymbol";
 import { haptics } from "../haptics";
@@ -19,6 +19,8 @@ const REPLY_AT = 56;
 /** Past it, the bubble follows the finger this much less. */
 const RESISTANCE = 0.2;
 const HOLD_MS = 320;
+/** How long the bubble a reply led back to stays lit. */
+const LIT_MS = 500;
 const BADGE = 26;
 /** The badge sits on the bubble's outer corner, past its text, and adds no height, so nothing around it moves. */
 const BADGE_OUT = 18;
@@ -51,8 +53,20 @@ export function MessageBubble({ target, copyText, own = false, swipes = true, si
 	const [lifted, setLifted] = useState(false);
 	const x = useSharedValue(0);
 	const armed = useSharedValue(false);
+	const lit = useSharedValue(0);
 	const reaction = target && actions?.reactions.get(reactionKey(target));
 	const canReply = Boolean(target && swipes && actions?.reply);
+
+	const finder = actions?.finder;
+	const { messageId, revision, start } = target ?? {};
+	useEffect(() => {
+		if (!finder || messageId === undefined || revision === undefined) return;
+		return finder.add({
+			source: { messageId, revision, start },
+			view: () => box.current,
+			flash: () => { lit.value = withSequence(withTiming(1, { duration: duration.base }), withDelay(LIT_MS, withTiming(0, { duration: duration.slower }))); },
+		});
+	}, [finder, lit, messageId, revision, start]);
 
 	const latest = useRef({ target, copyText, own, bubble, children, actions, openMenu, reaction });
 	latest.current = { target, copyText, own, bubble, children, actions, openMenu, reaction };
@@ -106,6 +120,7 @@ export function MessageBubble({ target, copyText, own = false, swipes = true, si
 		opacity: interpolate(x.value, [12, REPLY_AT], [0, 1], "clamp"),
 		transform: [{ scale: interpolate(x.value, [12, REPLY_AT], [0.5, 1], "clamp") }],
 	}));
+	const glow = useAnimatedStyle(() => ({ opacity: lit.value }));
 	const text = useMemo(() => ({ selectable: false, openMenu: open }), [open]);
 
 	return (
@@ -115,6 +130,7 @@ export function MessageBubble({ target, copyText, own = false, swipes = true, si
 				<Animated.View style={[moved, lifted && styles.lifted]}>
 					<View ref={box} collapsable={false} style={bubble} testID={testID}>
 						<BubbleTextContext.Provider value={text}>{children}</BubbleTextContext.Provider>
+						{target ? <Animated.View pointerEvents="none" style={[bubble, styles.glow, own && styles.glowOwn, glow]} /> : null}
 					</View>
 					<LayoutAnimationConfig skipEntering>
 						{reaction ? (
@@ -136,6 +152,8 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	own: { alignSelf: "flex-end" },
 	arrow: { position: "absolute", left: space.xs, top: "50%", marginTop: -REPLY_ICON / 2, width: REPLY_ICON, height: REPLY_ICON, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: t.bgElevated },
 	lifted: { opacity: 0 },
+	glow: { ...StyleSheet.absoluteFill, maxWidth: undefined, backgroundColor: t.textPrimary + "24" },
+	glowOwn: { backgroundColor: "rgba(255,255,255,0.28)" },
 	badgePlace: { position: "absolute", bottom: -space.xxs },
 	badgeTheirs: { right: -BADGE_OUT },
 	badgeOwn: { left: -BADGE_OUT },
