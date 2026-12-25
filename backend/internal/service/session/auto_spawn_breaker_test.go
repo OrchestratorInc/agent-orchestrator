@@ -769,7 +769,7 @@ func TestDefaultChatFallbackCountsAndRecoversAsTerminal(t *testing.T) {
 	svc.clock = stepClock(&now)
 	terminal := manualStart
 	terminal.RequestedMode = domain.SessionModeTUI
-	fc.spawnErr = fmt.Errorf("spawn: %w: tmux required but not in PATH", ports.ErrRuntimePrerequisite)
+	fc.spawnErr = fmt.Errorf("spawn: %w", ports.ErrAgentBinaryNotFound)
 	for i := 0; i < autoSpawnFailureLimit; i++ {
 		_, _, _, _ = svc.Spawn(t.Context(), intakeStart)
 	}
@@ -827,7 +827,7 @@ func TestStaleFallbackOutcomeKeepsANewerTerminalPause(t *testing.T) {
 	st.projects["mer"] = project
 	terminal := intakeStart
 	terminal.RequestedMode = domain.SessionModeTUI
-	fc.spawnErr = fmt.Errorf("spawn: %w: tmux required but not in PATH", ports.ErrRuntimePrerequisite)
+	fc.spawnErr = fmt.Errorf("spawn: %w", ports.ErrAgentBinaryNotFound)
 	for i := 0; i < autoSpawnFailureLimit; i++ {
 		_, _, _, _ = svc.Spawn(t.Context(), terminal)
 	}
@@ -848,7 +848,7 @@ func TestFallbackAdmissionKeepsATerminalPauseOfOtherSettings(t *testing.T) {
 		for i := 0; i < autoSpawnFailureLimit; i++ {
 			newer, _ := b.begin(terminal, "new", true, now)
 			now = now.Add(autoSpawnFailureSpacing)
-			b.finish(newer, "RUNTIME_PREREQUISITE", "", now)
+			b.finish(newer, "AGENT_BINARY_NOT_FOUND", "", now)
 		}
 		stale.implicit = true
 		b.pinFallback(stale)
