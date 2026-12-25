@@ -1103,6 +1103,43 @@ describe("HarnessSettingsSection", () => {
 		expect(within(page).getByRole("button", { name: "Login" })).toBeEnabled();
 	}, 10000);
 
+	it("asks before connecting Perplexity and keeps the terminal until it is closed", async () => {
+		const perplexity = agentReadiness("perplexity", "Perplexity");
+		const { authentication } = perplexity;
+		const readiness = { agents: [...readyCatalog().agents, perplexity] } as unknown as ReturnType<typeof readyCatalog>;
+		Object.assign(authentication, { diagnostics: [{ code: "perplexity_not_connected", method: "perplexity device status", reason: "", checkedAt: "2026-12-26T00:00:00Z" }] });
+		mockInstalledOperations(undefined, readiness);
+		const get = vi.mocked(apiClient.GET).getMockImplementation()!;
+		vi.mocked(apiClient.GET).mockImplementation(async (path, options) => path === "/api/v1/agents/auth-plans"
+			? { data: { plans: [{ agentId: "perplexity", action: "login", launchMode: "terminal", available: true, connectCommand: "perplexity connect" }] } } as never
+			: (get as (path: string, options: unknown) => Promise<never>)(path, options));
+		const post = vi.mocked(apiClient.POST).getMockImplementation()!;
+		vi.mocked(apiClient.POST).mockImplementation(async (path, options) => {
+			if (path === "/api/v1/agents/{agent}/connect") return { data: { agentId: "perplexity", action: "connect", terminal: { handleId: "connect-perplexity", title: "perplexity connect", createdAt: "2026-12-26T00:00:00Z", workingDir: "/tmp" } } } as never;
+			if (path === "/api/v1/agents/{agent}/probe") {
+				Object.assign(authentication, { diagnostics: [] });
+				return { data: { agent: { id: "perplexity", authStatus: "authorized" } } } as never;
+			}
+			return (post as (path: string, options: unknown) => Promise<never>)(path, options);
+		});
+		vi.spyOn(apiClient, "DELETE").mockResolvedValue({ data: {} } as never);
+		renderSection();
+		const page = await findAgentRow("perplexity");
+		expect(within(page).queryByRole("button", { name: "Log in again" })).toBeNull();
+		await userEvent.click(within(page).getByRole("button", { name: "Connect" }));
+		const dialog = screen.getByRole("dialog", { name: "Connect this computer to Perplexity?" });
+		expect(dialog).toHaveTextContent("run commands and read or change files on this computer");
+		expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/connect", expect.anything());
+		await userEvent.click(within(dialog).getByRole("button", { name: "Connect" }));
+		await userEvent.click(await within(page).findByRole("button", { name: "Complete login terminal" }));
+		expect(await within(page).findByText("Connected. You can close this terminal.")).toBeInTheDocument();
+		expect(within(page).getByTestId("harness-auth-terminal")).toBeInTheDocument();
+		expect(apiClient.DELETE).not.toHaveBeenCalled();
+		await userEvent.click(within(page).getByRole("button", { name: "Close settings" }));
+		await waitFor(() => expect(within(page).queryByTestId("harness-auth-terminal")).toBeNull());
+	});
+
 	it("hides logout when the harness has no native logout command", async () => {
 		mockInstalledOperations("npm");
 		renderSection();

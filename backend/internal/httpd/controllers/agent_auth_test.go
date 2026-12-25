@@ -322,6 +322,10 @@ func TestAgentLogoutRouteIgnoresClientCommandsAndPreservesErrors(t *testing.T) {
 	}
 }
 
+func (f *fakeAgentAuthService) Connect(ctx context.Context, agentID string) (agentauth.StartResult, error) {
+	return f.Logout(ctx, agentID)
+}
+
 func (f *fakeAgentAuthService) RecordSignIn(_ context.Context, agentID string) (string, error) {
 	f.signedInID = agentID
 	return f.releasedKey, f.recordErr

@@ -112,7 +112,7 @@ export function describeHarness(input: HarnessDescribeInput) {
 		account.provider,
 	].filter(Boolean).join(" · ") || undefined : undefined;
 	const rowAuthWorkflow = input.authWorkflow;
-	const authBusy = Boolean(rowAuthWorkflow || authState?.pending);
+	const authBusy = Boolean((rowAuthWorkflow && rowAuthWorkflow.phase !== "finished") || authState?.pending);
 	const needsLogin = needsHarnessLogin(authPlan, authStatus);
 	const showSetup = isSetupAction && authStatus === "unknown";
 	const showUpdate = updateAvailable && !input.authPlansPending && !input.authPlansFailed;
@@ -129,7 +129,8 @@ export function describeHarness(input: HarnessDescribeInput) {
 	// (rejected, or the provider was unreachable). It stays signed in, with
 	// a caveat instead of a plain "Connected".
 	const loginUnconfirmed = authStatus === "authorized" && Boolean(readinessAgent?.authentication.diagnostics?.some((step) => step.code === "account_unconfirmed"));
-	const perplexityNotConnected = authStatus === "authorized" && Boolean(readinessAgent?.authentication.diagnostics?.some((step) => step.code === "perplexity_not_connected"));
+	const perplexityNotConnected = authStatus === "authorized" && reportsPerplexityNotConnected(readinessAgent);
+	const canConnect = perplexityNotConnected && Boolean(authPlan?.available && authPlan.connectCommand);
 	// One sign-in tone for the Account and Health tabs: green only for a fresh,
 	// successful check. An expired login token the harness renews by itself is
 	// signed in, not a problem to fix; a login the CLI could not confirm is not
@@ -162,7 +163,7 @@ export function describeHarness(input: HarnessDescribeInput) {
 	const authProgress = rowAuthWorkflow?.phase === "verifying" ? t(rowAuthWorkflow.action === "logout" ? "settings.harness.checkingLogout" : "settings.harness.checkingLogin")
 		: rowAuthWorkflow?.phase === "closing" ? t("settings.harness.authClosing")
 		: rowAuthWorkflow && rowAuthWorkflow.phase !== "running" ? rowAuthWorkflow.reason ?? t("settings.harness.loginUnknown")
-		: t(rowAuthWorkflow?.action === "logout" ? "settings.harness.logoutInProgress" : "settings.harness.loginInProgress");
+		: t(rowAuthWorkflow?.action === "logout" ? "settings.harness.logoutInProgress" : rowAuthWorkflow?.action === "connect" ? "settings.harness.perplexityConnecting" : "settings.harness.loginInProgress");
 	// Why a harness is not installed (or cannot be), without repeating the error alert.
 	const installNote = isInstalled || installationPending ? undefined
 		: job?.status === "interrupted" ? t("settings.harness.interrupted")
@@ -177,9 +178,13 @@ export function describeHarness(input: HarnessDescribeInput) {
 	return {
 		agentId, plan, job, isInstalled, isBuiltIn, isUnusedBuiltIn, availableMethods, installMethod, methodId, maintenanceMethod, canUpdate, manualOnly, updateReason,
 		advisoryQuery, advisory, updateUnknown, updateAvailable, currentVersion, busy, failed, jobFailed, currentOperation, readinessAgent,
-		authPlan, authState, authStatus, authSummary, authTone, renewsOnRun, loginUnconfirmed, perplexityNotConnected, unverifiedProvider, accountDescription, rowAuthWorkflow, authBusy, needsLogin, showSetup, isSetupAction, isDocumentationAction, canRelogin,
+		authPlan, authState, authStatus, authSummary, authTone, renewsOnRun, loginUnconfirmed, perplexityNotConnected, canConnect, unverifiedProvider, accountDescription, rowAuthWorkflow, authBusy, needsLogin, showSetup, isSetupAction, isDocumentationAction, canRelogin,
 		showUpdate, hasDiagnostics, installWarning, rowError, versionText, versionUnverified, updatedAt: input.updatedAt, progressLabel, installationPending, installNote, listTone, statusLabel,
 	};
+}
+
+export function reportsPerplexityNotConnected(agent: { authentication: { diagnostics?: { code: string }[] } } | undefined): boolean {
+	return Boolean(agent?.authentication.diagnostics?.some((step) => step.code === "perplexity_not_connected"));
 }
 
 export type HarnessDetails = ReturnType<typeof describeHarness>;
