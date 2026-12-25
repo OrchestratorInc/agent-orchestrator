@@ -154,25 +154,51 @@ func TestKillKeepsUntrackedFilesHiddenByGitConfig(t *testing.T) {
 	}
 }
 
-func TestKillKeepsSubmoduleWorkHiddenByGitmodules(t *testing.T) {
-	for _, edited := range []bool{false, true} {
-		t.Run("edited="+strconv.FormatBool(edited), func(t *testing.T) {
+func TestKillKeepsSubmoduleWorkHiddenByGitSettings(t *testing.T) {
+	for _, work := range []string{"", "new file", "nested edit", "unpushed commit"} {
+		t.Run("work="+work, func(t *testing.T) {
 			s := newGitStack(t)
+			globalConfig := filepath.Join(t.TempDir(), "gitconfig")
+			writeFile(t, globalConfig, "[user]\n\tname = Ao\n\temail = ao@example.com\n[protocol \"file\"]\n\tallow = always\n[status]\n\tshowUntrackedFiles = no\n")
+			t.Setenv("GIT_CONFIG_GLOBAL", globalConfig)
+			addSubmodule := func(dir, source, name string) {
+				runGit(t, s.git, dir, "submodule", "add", "-q", source, name)
+				runGit(t, s.git, dir, "config", "-f", ".gitmodules", "submodule."+name+".ignore", "all")
+				runGit(t, s.git, dir, "add", ".gitmodules")
+				runGit(t, s.git, dir, "commit", "-qm", "add "+name)
+			}
+			library := filepath.Join(t.TempDir(), "library")
+			runGit(t, s.git, s.repo, "clone", "-q", s.repo, library)
+			writeFile(t, filepath.Join(library, "lib.go"), "package lib\n")
+			runGit(t, s.git, library, "add", ".")
+			runGit(t, s.git, library, "commit", "-qm", "library")
+			outer := filepath.Join(t.TempDir(), "outer")
+			runGit(t, s.git, s.repo, "clone", "-q", s.repo, outer)
+			addSubmodule(outer, library, "inner")
 			rec := s.spawnWorker(t, "")
 			worktree := rec.Metadata.WorkspacePath
-			runGit(t, s.git, worktree, "-c", "protocol.file.allow=always", "submodule", "add", "-q", s.repo, "lib")
-			runGit(t, s.git, worktree, "config", "-f", ".gitmodules", "submodule.lib.ignore", "dirty")
-			runGit(t, s.git, worktree, "add", ".gitmodules")
-			runGit(t, s.git, worktree, "commit", "-qm", "add submodule")
-			if edited {
-				writeFile(t, filepath.Join(worktree, "lib", "new.go"), "package x\n")
+			addSubmodule(worktree, outer, "lib")
+			runGit(t, s.git, worktree, "submodule", "update", "-q", "--init", "--recursive")
+
+			changed := filepath.Join(worktree, "lib", "new.go")
+			if work == "nested edit" {
+				changed = filepath.Join(worktree, "lib", "inner", "lib.go")
+			}
+			if work != "" {
+				writeFile(t, changed, "package changed\n")
+			}
+			if work == "unpushed commit" {
+				runGit(t, s.git, filepath.Dir(changed), "add", ".")
+				runGit(t, s.git, filepath.Dir(changed), "commit", "-qm", "local")
+				runGit(t, s.git, worktree, "add", "-f", "lib")
+				runGit(t, s.git, worktree, "commit", "-qm", "use it")
 			}
 
-			if freed, err := s.manager.Kill(context.Background(), rec.ID); err != nil || freed == edited {
-				t.Fatalf("Kill = freed %v, err %v; want freed %v", freed, err, !edited)
+			if freed, err := s.manager.Kill(context.Background(), rec.ID); err != nil || freed != (work == "") {
+				t.Fatalf("Kill = freed %v, err %v; want freed %v", freed, err, work == "")
 			}
-			if _, err := os.Stat(filepath.Join(worktree, "lib", "new.go")); edited && err != nil {
-				t.Fatalf("uncommitted submodule file after Kill: %v, want it kept", err)
+			if _, err := os.Stat(changed); work != "" && err != nil {
+				t.Fatalf("submodule work after Kill: %v, want it kept", err)
 			}
 		})
 	}

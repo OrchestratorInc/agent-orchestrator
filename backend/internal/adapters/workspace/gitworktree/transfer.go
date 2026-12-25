@@ -78,7 +78,7 @@ func (w *Workspace) checkSubmodules(ctx context.Context, path string) error {
 		if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
 			continue // Not checked out.
 		}
-		status, err := w.run(ctx, w.binary, "-C", dir, "status", "--porcelain", "--ignore-submodules=none")
+		status, err := w.run(ctx, w.binary, "-C", dir, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")
 		if err != nil {
 			return err
 		}
