@@ -759,7 +759,7 @@ it("sends the sign-in token only to the configured control plane", async () => {
 		await expect(uploadShare(api, { baseUrl, snapshot, name: "upload.txt", project: "p", feature: "f" }, () => undefined), baseUrl).rejects.toMatchObject({ code: "invalid_request" });
 		await expect(shareLinksAvailable(api, baseUrl), baseUrl).resolves.toBeNull();
 	}
-	await expect(listShareLinks(configured(null), "https://cp.test")).rejects.toMatchObject({ code: "invalid_request" });
+	await expect(listShareLinks(configured(null), "https://cp.test")).rejects.toMatchObject({ code: "invalid_request", message: "No Orchestrator Cloud control plane is configured." });
 	expect(getToken).not.toHaveBeenCalled();
 	expect(fetch).not.toHaveBeenCalled();
 

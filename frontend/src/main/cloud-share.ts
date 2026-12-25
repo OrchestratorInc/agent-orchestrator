@@ -663,13 +663,17 @@ export interface CloudShareApi {
 	controlPlaneUrl: ControlPlaneUrlResolver;
 }
 
-/** The request's URL on the configured control plane. A caller names its baseUrl, and any other is refused. */
-async function apiUrl(api: CloudShareApi, baseUrl: string, apiPath: string): Promise<string> {
+/** The control plane a caller names as its baseUrl, which must be the configured one: any other is refused. */
+export async function configuredControlPlane(api: Pick<CloudShareApi, "controlPlaneUrl">, baseUrl: string): Promise<URL> {
 	const base = parseCloudBaseUrl(baseUrl);
 	const configured = await api.controlPlaneUrl();
-	if (!configured || !sameControlPlaneUrl(baseUrl, configured)) {
-		throw new CloudShareError("invalid_request", "Not the configured Orchestrator Cloud control plane.");
-	}
+	if (!configured) throw new CloudShareError("invalid_request", "No Orchestrator Cloud control plane is configured.");
+	if (!sameControlPlaneUrl(baseUrl, configured)) throw new CloudShareError("invalid_request", "Not the configured Orchestrator Cloud control plane.");
+	return base;
+}
+
+async function apiUrl(api: CloudShareApi, baseUrl: string, apiPath: string): Promise<string> {
+	const base = await configuredControlPlane(api, baseUrl);
 	return base.origin + base.pathname.replace(/\/+$/, "") + API_PREFIX + apiPath;
 }
 
