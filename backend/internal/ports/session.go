@@ -133,8 +133,9 @@ type SpawnConfig struct {
 	// IsolateSubagent gives a subagent its own worktree instead of its
 	// parent's folder.
 	IsolateSubagent bool
-	// SenderSessionID is the session whose agent starts a subagent, if one
-	// does. Its parent is sent the result only when it is that one.
+	// SenderSessionID is the session whose agent started this one, if one
+	// did: it wrote the opening prompt. A subagent's parent is sent the result
+	// only when it is that one.
 	SenderSessionID domain.SessionID
 	// AwaitSubagent says the caller reads the subagent's result itself.
 	AwaitSubagent bool
