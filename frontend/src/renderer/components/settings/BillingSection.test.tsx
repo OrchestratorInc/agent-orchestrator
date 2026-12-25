@@ -311,13 +311,13 @@ describe("BillingSection", () => {
 		expect(within(card("starter")).getByText("Unlimited devices, including mobile (bring your own)")).toBeInTheDocument();
 		// Plan limits only cap cloud agents, so they sit under their own label.
 		const starterCloud = within(card("starter")).getByRole("list", { name: "Cloud agents" });
-		expect(within(starterCloud).getByText("1 cloud project")).toBeInTheDocument();
 		expect(within(starterCloud).getByText("2 simultaneous cloud agents")).toBeInTheDocument();
-		expect(within(starterCloud).queryByText("8 sessions in total")).not.toBeInTheDocument();
+		expect(within(starterCloud).getByText("8 session hours per 6-hour window")).toBeInTheDocument();
+		expect(within(starterCloud).getByText("20 session hours a week")).toBeInTheDocument();
+		expect(within(starterCloud).queryByText(/cloud project|in total/)).not.toBeInTheDocument();
 		expect(within(starterCloud).queryByText("Agents keep working when your computer sleeps")).not.toBeInTheDocument();
 		expect(within(within(card("pro")).getByRole("list", { name: "Cloud agents" })).getByText("4 simultaneous cloud agents")).toBeInTheDocument();
 		const enterpriseCloud = within(card("enterprise")).getByRole("list", { name: "Cloud agents" });
-		expect(within(enterpriseCloud).getByText("Unlimited cloud projects")).toBeInTheDocument();
 		expect(within(enterpriseCloud).getByText("Unlimited simultaneous cloud agents")).toBeInTheDocument();
 		expect(within(card("enterprise")).getByText("Collaborate on cloud agents")).toBeInTheDocument();
 		// Bring-your-own Coder is a Pro feature.
@@ -750,6 +750,25 @@ describe("BillingSection yearly billing", () => {
 			expect(within(card("starter")).getByText("10 usage credits a month")).toBeInTheDocument();
 			expect(within(card("pro")).getByText("40 usage credits a month")).toBeInTheDocument();
 			expect(within(card("starter")).getByText("Agents keep working when your computer sleeps")).toBeInTheDocument();
+		});
+
+		it("sells a plan above Pro from its own limits, signed in and out", async () => {
+			const scaleLimits = { ...starter, plan: "scale", maxActiveSandboxes: 10000, maxRunningSandboxes: 100, orchestratorSlots: 0, windowHours: 5, windowSessionHours: 400, weeklySessionHours: 400 };
+			const withScale = [...plans, { name: "scale", id: "price_3", unitAmount: 10000, currency: "usd", interval: "month", limits: scaleLimits, includedCredits: 500 }];
+			mocks.client.getPublicPlans.mockResolvedValue({ enabled: true, plans: withScale });
+			mocks.client.getBilling.mockResolvedValue({ enabled: true, exempt: false, plan: "free", entitled: false, plans: withScale });
+			for (const status of ["unauthenticated", "authenticated"]) {
+				mocks.status = status;
+				const page = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><BillingSection /></QueryClientProvider>);
+				const scale = await findCard("scale");
+				expect(screen.getAllByTestId("plan-card").map((element) => element.dataset.plan)).toEqual(["free", "starter", "pro", "scale", "enterprise"]);
+				expect(within(scale).getByText("Everything in Pro")).toBeInTheDocument();
+				expect([...scale.querySelectorAll("li")].map((item) => item.textContent)).toEqual([
+					"100 simultaneous cloud agents", "400 session hours a week", "500 usage credits a month",
+				]);
+				expect(within(card("pro")).getByText(/session hours per \d+-hour window/)).toBeInTheDocument();
+				page.unmount();
+			}
 		});
 	});
 });

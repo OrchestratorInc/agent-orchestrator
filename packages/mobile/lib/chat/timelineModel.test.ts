@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activityHierarchy, activityNodesRunning, activityStartsExpanded, canRollbackTurn, compactionLine, countActivityNodes, editableHumanTurns, groupConversationByTurn, newestLiveGroupIndex, nextPageSeams, sameEditableTurns, partitionTurnItems, readableConversationItems, settledTurnItems, summarizeActivities } from "./timelineModel";
+import { activityHierarchy, activityNodesRunning, activityStartsExpanded, canRollbackTurn, compactionLine, carriedTurns, countActivityNodes, editableHumanTurns, groupConversationByTurn, newestLiveGroupIndex, nextPageSeams, sameEditableTurns, partitionTurnItems, readableConversationItems, settledTurnItems, summarizeActivities } from "./timelineModel";
 import * as timelineModel from "./timelineModel";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot, ConversationTurn } from "./types";
 
@@ -651,6 +651,61 @@ describe("steers split a turn", () => {
 			const [page, joined] = load(value, [value.items.slice(2), value.items]);
 			expect(rows(page)).toEqual([["loose-3", ["x3"]], ["turn-t", ["u"]]]);
 			expect(rows(joined)).toEqual([["loose-1", ["x1", "x2"]], ["loose-3", ["x3"]], ["turn-t", ["u"]]]);
+		});
+	});
+
+	describe("messages delivered together", () => {
+		const queued = (id: string, sequence: number, turnId = id): ConversationItem => ({ ...user(id, sequence, id), turnId });
+		const together = (value: ConversationSnapshot, ...turnIds: string[]): ConversationSnapshot =>
+			({ ...value, batchedDeliveries: turnIds.map((turnId) => ({ turnId, deliveredWithTurnId: "t" })) });
+		const shown = (value: ConversationSnapshot) => groupConversationByTurn(value).map((group) => [group.key, ids(group)]);
+
+		it("draws each one above the reply that answers them all", () => {
+			const base = chat("completed", [
+				queued("setup-screens", 1, "busy"), user("last-message", 4, "Do we show the last message"), queued("why-plain", 6, "follower"),
+				{ ...reply("five-fixed", 8, "All five are fixed"), turnId: "busy" },
+				command("tests", 9), reply("both-fixed", 10, "Both are fixed"), queued("go-on", 12, "next"),
+			]);
+			const turn = (id: string): ConversationTurn => ({ id, state: "completed", providerTurnId: `p-${id}`, requestedAt: at(0) });
+			const value = together({ ...base, turns: [turn("busy"), ...base.turns, turn("next")] }, "follower");
+			expect(shown(value)).toEqual([
+				["turn-busy", ["setup-screens", "five-fixed"]],
+				["turn-t", ["last-message", "why-plain", "tests", "both-fixed"]],
+				["turn-next", ["go-on"]],
+			]);
+			const answered = groupConversationByTurn(value)[1];
+			const parts = partitionTurnItems(answered.items, answered.turn)!;
+			expect([parts.prompt, parts.work, parts.final].map((items) => items.map((item) => item.id))).toEqual([["last-message", "why-plain"], ["tests"], ["both-fixed"]]);
+		});
+
+		it("draws those a steer carried under that steer, in the order it sent them", () => {
+			const base = chat("completed", [user("u", 1, "go"), queued("a", 2), queued("b", 3), command("ls", 4), steer("s1", 10, { providerInputSourceTurnIds: ["b", "a"] }), reply("r", 11, "Done")]);
+			const value = { ...base, batchedDeliveries: ["a", "b"].map((turnId) => ({ turnId, deliveredWithTurnId: "t", steerActivityId: "s1" })) };
+			expect(shown(value)).toEqual([["turn-t", ["u", "ls"]], ["turn-t:steer:s1", ["s1", "b", "a", "r"]]]);
+		});
+
+		it("leaves a message in its own row when another agent's steer carried it, since that steer folds with the work", () => {
+			const base = chat("completed", [user("u", 1, "go"), queued("a", 2), steer("s1", 10, { senderSessionId: "other" }), reply("r", 11, "Done")]);
+			const value = { ...base, batchedDeliveries: [{ turnId: "a", deliveredWithTurnId: "t", steerActivityId: "s1" }] };
+			expect(shown(value)).toEqual([["turn-t", ["u", "s1", "r"]], ["turn-a", ["a"]]]);
+		});
+
+		it("leaves a message in its own row while the turn that answered it is not loaded", () => {
+			const value = { ...chat("completed", [queued("a", 2)]), turns: [], batchedDeliveries: [{ turnId: "a", deliveredWithTurnId: "t" }] };
+			expect(shown(value)).toEqual([["turn-a", ["a"]]]);
+		});
+
+		it("keeps the reader's rows when an older page brings the message that led", () => {
+			const value = together(chat("completed", [user("u", 1, "go"), queued("second", 2), command("ls", 3), reply("r", 4, "Done")]), "second");
+			let seams = nextPageSeams({ seams: new Set() }, []);
+			const [page, joined] = [value.items.slice(1), value.items].map((loaded) => {
+				const part = { ...value, items: loaded };
+				const items = readableConversationItems(part);
+				seams = nextPageSeams(seams, items, carriedTurns(part));
+				return groupConversationByTurn(part, items, seams.seams).map((group) => [group.key, ids(group)]);
+			});
+			expect(page).toEqual([["turn-t", ["second", "ls", "r"]]]);
+			expect(joined).toEqual([["turn-t@u", ["u"]], ["turn-t", ["second", "ls", "r"]]]);
 		});
 	});
 
