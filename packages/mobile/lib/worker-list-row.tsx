@@ -541,7 +541,7 @@ const MARKER_ICONS: Record<WorkerRowMarker, { name: "alert-circle" | "clock" | "
  * A marker that appears while the row is on screen pops in once, as on the
  * desktop; one already there when the row mounts does not.
  */
-function WorkerMarkerIcon({ marker, t }: { marker: WorkerRowMarker; t: Theme }) {
+export function WorkerMarkerIcon({ marker, t }: { marker: WorkerRowMarker; t: Theme }) {
 	const { name, tone, opacity } = MARKER_ICONS[marker];
 	const reduceMotion = useReducedMotion();
 	const scale = useSharedValue(1);

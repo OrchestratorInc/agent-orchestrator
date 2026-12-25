@@ -100,6 +100,7 @@ type SidebarViewState = {
 	/** Orchestrators pinned above the rest of the list, newest pin first. */
 	pinnedOrchestratorIds: string[];
 	setOrchestratorPinned: (projectId: string, pinned: boolean) => void;
+	setPinnedOrchestratorOrder: (order: readonly string[]) => void;
 	setOrchestratorDensity: (density: SidebarDensity) => void;
 	setOrchestratorSort: (sort: SidebarOrchestratorSort) => void;
 	setOrchestratorOrder: (order: readonly string[]) => void;
@@ -157,6 +158,11 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 		const current = get().pinnedOrchestratorIds;
 		if (current.includes(projectId) === pinned) return;
 		const next = pinned ? [projectId, ...current] : current.filter((id) => id !== projectId);
+		write(SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY, next);
+		set({ pinnedOrchestratorIds: next });
+	},
+	setPinnedOrchestratorOrder: (order) => {
+		const next = [...new Set(order)];
 		write(SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY, next);
 		set({ pinnedOrchestratorIds: next });
 	},

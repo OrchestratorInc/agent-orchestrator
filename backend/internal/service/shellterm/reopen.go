@@ -124,12 +124,13 @@ func (s *Service) ReopenShellTerminal(ctx context.Context, in ReopenShellTermina
 		}
 		return terminal, err
 	}
-	readiness, err := prepareCueShellReadiness(s.dataDir, launch.argv, launch.env)
+	readiness, delivery, err := s.prepareAgentStart(launch.argv, launch.env, resumeCommand)
 	if err != nil {
 		return ShellTerminal{}, err
 	}
 	if readiness.file == "" {
 		readiness.cleanup()
+		delivery.cleanup()
 		return ShellTerminal{}, apierr.Invalid("SHELL_TERMINAL_AGENT_RESUME_UNSUPPORTED",
 			"Reopening with an agent needs bash, zsh, sh or fish. Reopen the terminal and start the agent yourself.", nil)
 	}
@@ -139,10 +140,11 @@ func (s *Service) ReopenShellTerminal(ctx context.Context, in ReopenShellTermina
 	terminal, err := s.openTerminal(ctx, cfg)
 	if err != nil {
 		readiness.cleanup()
+		delivery.cleanup()
 		return ShellTerminal{}, err
 	}
 	s.removeSavedOutput(rec.HandleID)
-	go s.deliverAgentResume(context.WithoutCancel(ctx), terminal.HandleID, launch.argv, readiness, resumeCommand)
+	go s.deliverAgentCommand(context.WithoutCancel(ctx), terminal.HandleID, readiness, delivery)
 	return terminal, nil
 }
 
@@ -160,27 +162,47 @@ func (s *Service) endedShellTerminal(ctx context.Context, handleID string) (Shel
 	return rec, nil
 }
 
-func (s *Service) deliverAgentResume(ctx context.Context, handleID string, shellArgv []string, readiness cueShellReadiness, command string) {
+// prepareAgentStart writes the agent's command before the shell starts, so a
+// shell that can run it from its first-prompt hook needs nothing typed.
+func (s *Service) prepareAgentStart(argv []string, env map[string]string, command string) (cueShellReadiness, cueCommandDelivery, error) {
+	delivery, err := prepareCueCommand(s.dataDir, argv, command)
+	if err != nil {
+		return cueShellReadiness{}, cueCommandDelivery{}, err
+	}
+	readiness, err := prepareCueShell(s.dataDir, argv, env, delivery.file)
+	if err != nil {
+		delivery.cleanup()
+		return cueShellReadiness{}, cueCommandDelivery{}, err
+	}
+	return readiness, delivery, nil
+}
+
+var cueAutorunGrace = 2 * time.Second
+
+func (s *Service) deliverAgentCommand(ctx context.Context, handleID string, readiness cueShellReadiness, delivery cueCommandDelivery) {
 	defer readiness.cleanup()
+	defer delivery.cleanup()
 	ctx, cancel := context.WithTimeout(ctx, agentResumeDeliveryTimeout)
 	defer cancel()
 	handle := ports.RuntimeHandle{ID: handleID}
 	if err := s.waitForCueShellReady(ctx, handle, readiness.file); err != nil {
-		s.log.Warn("reopened shell terminal: agent resume not sent", "handleId", handleID, "error", err)
+		s.log.Warn("shell terminal: agent command not sent", "handleId", handleID, "error", err)
 		return
 	}
-	delivery, err := prepareCueCommand(s.dataDir, shellArgv, command)
-	if err != nil {
-		s.log.Warn("reopened shell terminal: agent resume not prepared", "handleId", handleID, "error", err)
-		return
+	if readiness.autorun {
+		graceCtx, graceCancel := context.WithTimeout(ctx, cueAutorunGrace)
+		err := waitForCueCommandConsumed(graceCtx, delivery.file)
+		graceCancel()
+		if err == nil {
+			return
+		}
 	}
-	defer delivery.cleanup()
 	if err := s.runtime.SendMessage(ctx, handle, delivery.input); err != nil {
-		s.log.Warn("reopened shell terminal: agent resume not sent", "handleId", handleID, "error", err)
+		s.log.Warn("shell terminal: agent command not sent", "handleId", handleID, "error", err)
 		return
 	}
 	if err := waitForCueCommandConsumed(ctx, delivery.file); err != nil {
-		s.log.Warn("reopened shell terminal: agent resume not consumed", "handleId", handleID, "error", err)
+		s.log.Warn("shell terminal: agent command not consumed", "handleId", handleID, "error", err)
 	}
 }
 

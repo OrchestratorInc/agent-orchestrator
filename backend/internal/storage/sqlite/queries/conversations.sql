@@ -338,6 +338,12 @@ WHERE parent_branch_id IS NULL
         )
   );
 
+-- name: ReplaceConversationBranchProvider :exec
+UPDATE conversation_branches
+SET provider_conversation_id = sqlc.arg(provider_conversation_id)
+WHERE conversation_branches.provider_conversation_id = sqlc.arg(expected_provider_conversation_id)
+  AND conversation_id IN (SELECT c.id FROM conversations AS c WHERE c.current_session_id = sqlc.arg(session_id));
+
 -- name: InsertConversationBranch :exec
 INSERT INTO conversation_branches (
     id, conversation_id, session_id, provider_conversation_id,

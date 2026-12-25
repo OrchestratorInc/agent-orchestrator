@@ -2771,6 +2771,24 @@ func (q *Queries) ReleaseUntouchedConversationProvider(ctx context.Context, arg 
 	return result.RowsAffected()
 }
 
+const replaceConversationBranchProvider = `-- name: ReplaceConversationBranchProvider :exec
+UPDATE conversation_branches
+SET provider_conversation_id = ?1
+WHERE conversation_branches.provider_conversation_id = ?2
+  AND conversation_id IN (SELECT c.id FROM conversations AS c WHERE c.current_session_id = ?3)
+`
+
+type ReplaceConversationBranchProviderParams struct {
+	ProviderConversationID         string
+	ExpectedProviderConversationID string
+	SessionID                      *domain.SessionID
+}
+
+func (q *Queries) ReplaceConversationBranchProvider(ctx context.Context, arg ReplaceConversationBranchProviderParams) error {
+	_, err := q.db.ExecContext(ctx, replaceConversationBranchProvider, arg.ProviderConversationID, arg.ExpectedProviderConversationID, arg.SessionID)
+	return err
+}
+
 const replaceUntouchedConversationProvider = `-- name: ReplaceUntouchedConversationProvider :execrows
 UPDATE conversation_branches
 SET provider_conversation_id = ?1

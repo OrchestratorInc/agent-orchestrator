@@ -32,6 +32,7 @@ var CallerEnvTags = []CallerEnvTag{
 	{Env: "CURSOR_AGENT", Harness: domain.HarnessCursor},
 	{Env: "OPENCODE", Harness: domain.HarnessOpenCode},
 	{Env: "OPENCODE_CLIENT", Harness: domain.HarnessOpenCode},
+	{Env: "PERPLEXITY_TASK_ID", Harness: domain.HarnessPerplexity},
 }
 
 // callerAIAgentAliases maps AI_AGENT names that are not registry ids.
