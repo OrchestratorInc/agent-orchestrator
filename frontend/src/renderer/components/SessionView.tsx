@@ -948,6 +948,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			try {
 				await resumeAgentOnOpen(id, hostId);
 			} catch (error) {
+				if (apiErrorCode(error) === "AGENT_NOT_EXITED") return;
 				if (!resumeMayRecover(error)) throw error;
 				await new Promise((resolve) => setTimeout(resolve, 3_000));
 				if (openedSession.current !== opening) throw error;
