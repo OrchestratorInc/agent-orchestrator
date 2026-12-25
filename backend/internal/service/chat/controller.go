@@ -3629,19 +3629,37 @@ func (c *Controller) ResolveInput(
 		// keep it out of history.
 		persistCtx = context.WithoutCancel(ctx)
 	}
+	if err := c.recordInputResponse(persistCtx, requestID, response); err != nil {
+		return err
+	}
+	if deliveryErr != nil {
+		return errors.Errorf("resolve input %s: %w", requestID, deliveryErr)
+	}
+	return nil
+}
+
+func (c *Controller) recordInputResponse(ctx context.Context, requestID string, response ports.ChatInputResponse) error {
 	detail, _ := json.Marshal(map[string]any{
 		"action":  response.Action,
 		"content": response.Content,
 	})
 	if err := c.store.ResolveApproval(
-		persistCtx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
+		ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
 		return errors.Errorf("record input %s: %w", requestID, err)
 	}
-	c.reportInteractionResolved(persistCtx, "chat.input.resolved", c.now())
-	if deliveryErr != nil {
-		return errors.Errorf("resolve input %s: %w", requestID, deliveryErr)
-	}
+	c.reportInteractionResolved(ctx, "chat.input.resolved", c.now())
 	return nil
+}
+
+func (c *Controller) finishInputSend(ctx context.Context, requestID string, response ports.ChatInputResponse, msg *ports.ChatInputAnswerMessage, err error) error {
+	if msg.FinishSend == nil {
+		return err
+	}
+	msg.FinishSend(err)
+	if err != nil {
+		return err
+	}
+	return c.recordInputResponse(context.WithoutCancel(ctx), requestID, response)
 }
 
 // ErrCompactionUnsupported reports a driver whose provider cannot summarize

@@ -625,3 +625,42 @@ func TestUserInputOtherPreservesOptionAndNote(t *testing.T) {
 		t.Fatalf("option or additional text lost: %#v", reply)
 	}
 }
+
+func TestAsyncQuestionRetriesUntilAnswerQueued(t *testing.T) {
+	c := &conversation{events: make(chan ports.ChatEvent, 2)}
+	event, ok := c.parkAsyncQuestion(notification{
+		Method: codexproto.MethodItemCompleted,
+		Params: json.RawMessage(`{"item":{"type":"agentMessage","id":"q1","questions":[{"title":"Start review?","options":["Start review","CI only"]}]}}`),
+	}, "")
+	if !ok || !reflect.DeepEqual(event.Input.Schema["required"], []string{"question_0"}) {
+		t.Fatalf("expected a required choice: %+v", event.Input)
+	}
+	answer := func() *ports.ChatInputAnswerMessage {
+		t.Helper()
+		err := c.ResolveInput(context.Background(), event.RequestID, ports.ChatInputResponse{
+			Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Start review"},
+		})
+		var msg *ports.ChatInputAnswerMessage
+		if !errors.As(err, &msg) || msg.Text != "Start review" || msg.FinishSend == nil {
+			t.Fatalf("expected an answer message, got %v", err)
+		}
+		return msg
+	}
+	answer().FinishSend(errors.New("queue unavailable"))
+	if len(c.events) != 0 {
+		t.Fatal("failed send settled the question")
+	}
+	answer().FinishSend(nil)
+	select {
+	case ev := <-c.events:
+		if ev.Kind != ports.ChatEventInputResolved || ev.RequestID != "q1" || !bytes.Contains(ev.Detail, []byte("Start review")) {
+			t.Fatalf("unexpected resolution: %+v", ev)
+		}
+	default:
+		t.Fatal("queued answer did not settle the question")
+	}
+	c.closeAsyncQuestions()
+	if len(c.events) != 0 {
+		t.Fatal("next turn settled the question twice")
+	}
+}

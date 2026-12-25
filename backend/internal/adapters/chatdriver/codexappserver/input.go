@@ -318,13 +318,13 @@ func (p *parkedInput) reply(response ports.ChatInputResponse) (userInputReply, e
 }
 
 type asyncQuestion struct {
-	parked *parkedInput
-	answer []byte
+	parked  *parkedInput
+	sending bool
 }
 
 // parkAsyncQuestion turns a question Codex asked without waiting (an agent
-// message carrying questions) into the same form a request_user_input asks. Its
-// turn ends at once, so the question belongs to the session, not the turn.
+// message carrying questions) into the same form a request_user_input asks. The
+// question belongs to the session and can outlive its turn.
 func (c *conversation) parkAsyncQuestion(n notification, threadID string) (ports.ChatEvent, bool) {
 	if n.Method != codexproto.MethodItemCompleted || (threadID != "" && threadID != c.threadID) {
 		return ports.ChatEvent{}, false
@@ -371,8 +371,8 @@ func (c *conversation) parkAsyncQuestion(n notification, threadID string) (ports
 			}
 		} else {
 			property["title"] = "Answer"
-			required = append(required, id)
 		}
+		required = append(required, id)
 		properties[id] = property
 		parked.params.Questions = append(parked.params.Questions, asked)
 	}
@@ -393,14 +393,17 @@ func (c *conversation) parkAsyncQuestion(n notification, threadID string) (ports
 	}, true
 }
 
-// resolveAsyncQuestion answers a question whose turn already ended: an accepted
-// answer reaches the agent as the next user message, sent by the caller.
+// resolveAsyncQuestion sends an accepted answer through the user message queue.
 func (c *conversation) resolveAsyncQuestion(requestID string, response ports.ChatInputResponse) (bool, error) {
 	c.mu.Lock()
 	question := c.asyncQuestions[requestID]
 	if question == nil {
 		c.mu.Unlock()
 		return false, nil
+	}
+	if question.sending {
+		c.mu.Unlock()
+		return true, ports.ErrChatRequestNotPending
 	}
 	reply, err := question.parked.reply(response)
 	if err != nil {
@@ -411,15 +414,30 @@ func (c *conversation) resolveAsyncQuestion(requestID string, response ports.Cha
 		delete(c.asyncQuestions, requestID)
 		c.mu.Unlock()
 		detail, _ := json.Marshal(map[string]any{"action": response.Action})
-		c.emit(ports.ChatEvent{
-			Kind: ports.ChatEventInputResolved, RequestID: requestID, ProviderItemID: requestID,
-			ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusResolved, Detail: detail,
-		})
+		c.emitAsyncResolution(requestID, detail)
 		return true, nil
 	}
-	question.answer, _ = json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
+	question.sending = true
+	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
 	c.mu.Unlock()
-	return true, &ports.ChatInputAnswerMessage{Text: asyncAnswerText(question.parked.params.Questions, reply)}
+	return true, &ports.ChatInputAnswerMessage{
+		Text: asyncAnswerText(question.parked.params.Questions, reply),
+		FinishSend: func(err error) {
+			c.mu.Lock()
+			if c.asyncQuestions[requestID] != question {
+				c.mu.Unlock()
+				return
+			}
+			if err != nil {
+				question.sending = false
+				c.mu.Unlock()
+				return
+			}
+			delete(c.asyncQuestions, requestID)
+			c.mu.Unlock()
+			c.emitAsyncResolution(requestID, detail)
+		},
+	}
 }
 
 func asyncAnswerText(questions []codexproto.ToolRequestUserInputQuestion, reply userInputReply) string {
@@ -438,21 +456,25 @@ func asyncAnswerText(questions []codexproto.ToolRequestUserInputQuestion, reply 
 	return strings.Join(lines, "\n")
 }
 
-// closeAsyncQuestions settles the questions open when a new turn starts: the
-// one it answers with its answer, and any other as no longer answerable.
+// closeAsyncQuestions cancels unanswered questions when a human starts a turn.
 func (c *conversation) closeAsyncQuestions() {
 	c.mu.Lock()
-	questions := c.asyncQuestions
-	c.asyncQuestions = nil
-	c.mu.Unlock()
-	for id, question := range questions {
-		detail := question.answer
-		if detail == nil {
-			detail = []byte(`{"action":"cancel"}`)
+	var unanswered []string
+	for id, question := range c.asyncQuestions {
+		if !question.sending {
+			unanswered = append(unanswered, id)
+			delete(c.asyncQuestions, id)
 		}
-		c.emit(ports.ChatEvent{
-			Kind: ports.ChatEventInputResolved, RequestID: id, ProviderItemID: id,
-			ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusResolved, Detail: detail,
-		})
 	}
+	c.mu.Unlock()
+	for _, id := range unanswered {
+		c.emitAsyncResolution(id, []byte(`{"action":"cancel"}`))
+	}
+}
+
+func (c *conversation) emitAsyncResolution(id string, detail []byte) {
+	c.emit(ports.ChatEvent{
+		Kind: ports.ChatEventInputResolved, RequestID: id, ProviderItemID: id,
+		ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusResolved, Detail: detail,
+	})
 }

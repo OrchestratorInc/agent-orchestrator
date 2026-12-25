@@ -2094,6 +2094,9 @@ func (s *Service) ResolveSideInput(ctx context.Context, session domain.SessionID
 		return err
 	}
 	_, err = s.SendSideQuestion(ctx, session, sideID, asMessage.UserMessage(requestID))
+	if asMessage.FinishSend != nil {
+		asMessage.FinishSend(err)
+	}
 	return err
 }
 
