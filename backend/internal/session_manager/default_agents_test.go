@@ -74,10 +74,16 @@ func TestCheckDefaultAgentsRefusesOnlyAChangeThatCannotRun(t *testing.T) {
 		saved, next domain.ProjectConfig
 		says        string
 	}{
-		"a level the model takes":        {bad, good, ""},
-		"a level it lacks":               {good, bad, `worker: unsupported model effort "high" for model "sonnet-5"`},
-		"a level the reviewer's lacks":   {good, mixed, `reviewer: unsupported model effort "high"`},
-		"a level the default lacks":      {good, config("", "medium"), `"medium" for model "opus-5"`},
+		"a level the model takes":      {bad, good, ""},
+		"a level it lacks":             {good, bad, `worker: unsupported model effort "high" for model "sonnet-5"`},
+		"a level the reviewer's lacks": {good, mixed, `reviewer: unsupported model effort "high"`},
+		"a level the default lacks":    {good, config("", "medium"), `"medium" for model "opus-5"`},
+		"a level the app settings' model takes": {good, domain.ProjectConfig{
+			Worker: domain.RoleOverride{Harness: domain.HarnessClaudeCode, AgentConfig: domain.AgentConfig{Effort: "medium"}},
+		}, ""},
+		"a project effort an agent without levels ignores": {good, domain.ProjectConfig{
+			AgentConfig: domain.AgentConfig{Effort: "high"}, Worker: domain.RoleOverride{Harness: domain.HarnessGoose},
+		}, ""},
 		"a refused choice already saved": {bad, bad, ""},
 		"a model nobody lists":           {good, config("typed-by-hand", "high"), ""},
 	} {
@@ -87,5 +93,21 @@ func TestCheckDefaultAgentsRefusesOnlyAChangeThatCannotRun(t *testing.T) {
 				t.Fatalf("got %v, want %q", err, tc.says)
 			}
 		})
+	}
+}
+
+func TestCheckDefaultAgentsTakesNoProofFromAnOldCatalog(t *testing.T) {
+	m := defaultAgentsManager()
+	m.modelCatalog.(*refreshCountingCatalog).catalog.Stale = true
+	worker := func(harness domain.AgentHarness) domain.ProjectConfig {
+		return domain.ProjectConfig{Worker: domain.RoleOverride{Harness: harness, AgentConfig: domain.AgentConfig{Model: "sonnet-5", Effort: "high"}}}
+	}
+	next := worker(domain.HarnessCodex)
+	next.Reviewers = []domain.ReviewerConfig{{Harness: domain.ReviewerCodex, AgentConfig: domain.AgentConfig{Model: "sonnet-5", Effort: "high"}}}
+	if err := m.CheckDefaultAgents(context.Background(), "web", domain.ProjectConfig{}, next); err != nil {
+		t.Fatalf("a level an old catalog lacks: %v", err)
+	}
+	if err := m.CheckDefaultAgents(context.Background(), "web", domain.ProjectConfig{}, worker(domain.HarnessGoose)); err == nil {
+		t.Fatal("an agent without levels took one")
 	}
 }

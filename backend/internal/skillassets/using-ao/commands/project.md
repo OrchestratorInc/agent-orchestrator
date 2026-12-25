@@ -228,7 +228,7 @@ ao project set-config <id> [flags]
 | `--env stringArray` | Env var `KEY=VALUE` forwarded into sessions (repeatable) | - |
 | `--json` | Output the updated project as JSON | - |
 | `--model string` | Agent model override (e.g. `claude-opus-4-5`) | - |
-| `--orchestrator-agent string` | Harness override for orchestrator sessions. Another agent starts on its own default model and effort | - |
+| `--orchestrator-agent string` | Harness override for orchestrator sessions. Another agent drops the role's model and effort; an effort set for the whole project still applies | - |
 | `--orchestrator-rules string` | Project-specific standing instructions appended to orchestrator session prompts. Replaces the full text; an empty string clears it | - |
 | `--permission string` | Permission mode: `default`, `accept-edits`, `auto`, `bypass-permissions` | - |
 | `--post-create stringArray` | Command to run after workspace creation (repeatable) | - |
@@ -244,7 +244,7 @@ ao project set-config <id> [flags]
 | `--reviewer-model string` | Model reviews run on; an empty string is the agent's default | - |
 | `--reviewer-effort string` | Reasoning effort reviews run at; an empty string is the model's default | - |
 | `--paused true\|false` | Orchestrator V2: hold every wake of the project's orchestrator except the user's messages; `false` sends one message with everything held. Takes effect at once, without a restart | `false` |
-| `--worker-agent string` | Harness override for worker sessions. Another agent starts on its own default model and effort | - |
+| `--worker-agent string` | Harness override for worker sessions. Another agent drops the role's model and effort; an effort set for the whole project still applies | - |
 | `--worker-model string` | Model new worker sessions start on; an empty string returns to the inherited one | - |
 | `--worker-effort string` | Reasoning effort new worker sessions start at; an empty string returns to the inherited one | - |
 

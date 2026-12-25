@@ -121,15 +121,15 @@ func (m *Manager) CheckDefaultAgents(ctx context.Context, id domain.ProjectID, s
 			(choice{string(effectiveHarness("", kind, saved)), was.Model, was.Effort}) {
 			continue
 		}
-		spawn := ports.SpawnConfig{ProjectID: id, Kind: kind, Harness: harness}
-		if effort := strings.TrimSpace(now.Effort); effort != "" {
+		spawn := m.withSavedModelDefault(ctx, ports.SpawnConfig{ProjectID: id, Kind: kind, Harness: harness}, next)
+		if effort := strings.TrimSpace(roleOverride(kind, next).AgentConfig.Effort); effort != "" {
 			spawn.AgentConfig.Effort, spawn.EffortOverride = effort, true
 		}
 		_, err := m.resolveDefaultAgent(ctx, spawn, next)
 		if err == nil {
 			err = m.checkModelOffered(ctx, string(harness), now.Model)
 		}
-		if refusedDefault(err) {
+		if m.refusedDefault(ctx, spawn, now.Model, err) {
 			return errors.Errorf("%s: %w", roleConfigName(kind), err)
 		}
 	}
@@ -141,18 +141,22 @@ func (m *Manager) CheckDefaultAgents(ctx context.Context, id domain.ProjectID, s
 		(choice{string(saved.Reviewers[0].Harness), saved.Reviewers[0].AgentConfig.Model, saved.Reviewers[0].AgentConfig.Effort}) {
 		return nil
 	}
-	if err := m.checkReviewer(ctx, id, reviewer.Harness, reviewer.AgentConfig); refusedDefault(err) {
+	spawn := reviewerSpawn(id, reviewer.Harness, reviewer.AgentConfig)
+	if err := m.checkReviewer(ctx, id, reviewer.Harness, reviewer.AgentConfig); m.refusedDefault(ctx, spawn, reviewer.AgentConfig.Model, err) {
 		return errors.Errorf("reviewer: %w", err)
 	}
 	return nil
 }
 
-func (m *Manager) checkReviewer(ctx context.Context, id domain.ProjectID, reviewer domain.ReviewerHarness, config domain.AgentConfig) error {
-	spawn := ports.SpawnConfig{
+func reviewerSpawn(id domain.ProjectID, reviewer domain.ReviewerHarness, config domain.AgentConfig) ports.SpawnConfig {
+	return ports.SpawnConfig{
 		ProjectID: id, Kind: domain.KindWorker, Harness: domain.AgentHarness(reviewer), RequestedMode: domain.SessionModeChat,
 		AgentConfig: ports.AgentConfig{Model: config.Model, Effort: config.Effort}, EffortOverride: config.Effort != "",
 	}
-	if _, err := m.resolveDefaultAgent(ctx, spawn, domain.ProjectConfig{}); err != nil {
+}
+
+func (m *Manager) checkReviewer(ctx context.Context, id domain.ProjectID, reviewer domain.ReviewerHarness, config domain.AgentConfig) error {
+	if _, err := m.resolveDefaultAgent(ctx, reviewerSpawn(id, reviewer, config), domain.ProjectConfig{}); err != nil {
 		return err
 	}
 	return m.checkModelOffered(ctx, string(reviewer), config.Model)
@@ -175,7 +179,16 @@ func (m *Manager) checkModelOffered(ctx context.Context, agent, model string) er
 	return errors.Errorf("%w: model %q is not offered by agent %q", ErrUnsupportedModel, model, agent)
 }
 
-// refusedDefault reports proof that a choice cannot run; a catalog that cannot answer is none.
-func refusedDefault(err error) bool {
-	return errors.Is(err, ErrUnsupportedModel) || errors.Is(err, ports.ErrUnsupportedEffort)
+// refusedDefault reports proof that a choice cannot run: a rule of the agent
+// itself, or a fresh catalog. An old catalog or one that cannot answer is none.
+func (m *Manager) refusedDefault(ctx context.Context, spawn ports.SpawnConfig, model string, err error) bool {
+	if !errors.Is(err, ErrUnsupportedModel) && !errors.Is(err, ports.ErrUnsupportedEffort) {
+		return false
+	}
+	if m.modelCatalog == nil || validateSpawnModel(spawn.Harness, model) != nil ||
+		(spawn.EffortOverride && !harnessTakesEffortInMode(spawn.Harness, m.resolveSessionMode(ctx, spawn.Kind, spawn.RequestedMode))) {
+		return true
+	}
+	catalog, loadErr := m.modelCatalog.Models(ctx, string(spawn.Harness), "", false)
+	return loadErr != nil || len(catalog.Models) == 0 || freshModelCatalog(catalog)
 }

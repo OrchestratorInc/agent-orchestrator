@@ -115,6 +115,7 @@ var catalog = []Action{
 
 	everyProject("project.list", LevelRead, http.MethodGet, "/api/v1/projects"),
 	onProject("project.get", LevelRead, http.MethodGet, ""),
+	onProject("project.default-agents", LevelRead, http.MethodGet, "/default-agents"),
 	onProject("project.move-status", LevelRead, http.MethodGet, "/move"),
 
 	everyProject("project.add", LevelOperate, http.MethodPost, "/api/v1/projects"),

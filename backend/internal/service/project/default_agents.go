@@ -30,3 +30,13 @@ func (m *Service) DefaultAgents(ctx context.Context, id domain.ProjectID) (domai
 	}
 	return m.defaultAgents.DefaultAgents(ctx, id, row.Config), nil
 }
+
+func (m *Service) checkDefaultAgents(ctx context.Context, row domain.ProjectRecord, next domain.ProjectConfig) error {
+	if m.defaultAgents == nil {
+		return nil
+	}
+	if err := m.defaultAgents.CheckDefaultAgents(ctx, domain.ProjectID(row.ID), row.Config, next); err != nil {
+		return apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
+	}
+	return nil
+}

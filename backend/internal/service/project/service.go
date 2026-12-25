@@ -976,6 +976,9 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if err := m.refuseAgentAccessChange(ctx, string(id), in.Config); err != nil {
 		return Project{}, err
 	}
+	if err := m.checkDefaultAgents(ctx, row, in.Config); err != nil {
+		return Project{}, err
+	}
 	updated, err := m.store.UpdateProjectSettings(ctx, string(id), inDisplayName, in.Config)
 	if err != nil {
 		return Project{}, configWriteError(err, "PROJECT_SETTINGS_UPDATE_FAILED", "Failed to update project settings")
@@ -1029,10 +1032,8 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if err := m.refuseAgentAccessChange(ctx, row.ID, in.Config); err != nil {
 		return Project{}, err
 	}
-	if m.defaultAgents != nil {
-		if err := m.defaultAgents.CheckDefaultAgents(ctx, id, row.Config, in.Config); err != nil {
-			return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
-		}
+	if err := m.checkDefaultAgents(ctx, row, in.Config); err != nil {
+		return Project{}, err
 	}
 	updated, err := m.store.ReplaceProjectConfigAt(ctx, row.ID, in.BaseRevision, in.Config)
 	if errors.Is(err, domain.ErrProjectConfigChanged) {

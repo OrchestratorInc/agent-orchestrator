@@ -121,15 +121,27 @@ func TestManager_OnlyTheProjectsOwnOrchestratorChangesItsDefaultAgents(t *testin
 			rec, ok := sessions[id]
 			return rec, ok, nil
 		}})
-	save := func(ctx context.Context, change func(*domain.ProjectConfig)) error {
+	edited := func(change func(*domain.ProjectConfig)) domain.ProjectConfig {
 		cfg := stored
 		cfg.Reviewers = append([]domain.ReviewerConfig{}, stored.Reviewers...)
 		change(&cfg)
-		if _, err := m.UpdateSettings(ctx, "web", project.UpdateSettingsInput{DisplayName: "Web", Config: cfg}); err != nil {
-			return err
+		return cfg
+	}
+	reset := func() {
+		t.Helper()
+		if _, err := m.SetConfig(user, "web", project.SetConfigInput{Config: stored}); err != nil {
+			t.Fatal(err)
 		}
-		_, err := m.SetConfig(ctx, "web", project.SetConfigInput{Config: cfg})
-		return err
+	}
+	routes := map[string]func(context.Context, domain.ProjectConfig) error{
+		"PUT /projects/{id}": func(ctx context.Context, cfg domain.ProjectConfig) error {
+			_, err := m.UpdateSettings(ctx, "web", project.UpdateSettingsInput{DisplayName: "Web", Config: cfg})
+			return err
+		},
+		"PUT /projects/{id}/config": func(ctx context.Context, cfg domain.ProjectConfig) error {
+			_, err := m.SetConfig(ctx, "web", project.SetConfigInput{Config: cfg})
+			return err
+		},
 	}
 	for name, change := range map[string]func(*domain.ProjectConfig){
 		"project model":      func(c *domain.ProjectConfig) { c.AgentConfig.Model = "gpt-5" },
@@ -140,20 +152,22 @@ func TestManager_OnlyTheProjectsOwnOrchestratorChangesItsDefaultAgents(t *testin
 		"no reviewer":        func(c *domain.ProjectConfig) { c.Reviewers = nil },
 	} {
 		for _, mode = range []domain.OrchestratorMode{domain.OrchestratorModeV1, domain.OrchestratorModeV2} {
-			for _, id := range []string{"worker", "helper", "elsewhere", "gone"} {
-				wantCode(t, save(caller.With(user, id), change), "DEFAULT_AGENTS_ORCHESTRATOR_ONLY")
-			}
-			for _, ctx := range []context.Context{user, caller.With(user, "orchestrator")} {
-				if err := save(ctx, change); err != nil {
-					t.Fatalf("%s: %v", name, err)
+			for route, write := range routes {
+				for _, id := range []string{"worker", "helper", "elsewhere", "gone"} {
+					wantCode(t, write(caller.With(user, id), edited(change)), "DEFAULT_AGENTS_ORCHESTRATOR_ONLY")
 				}
-				if err := save(user, func(*domain.ProjectConfig) {}); err != nil {
-					t.Fatal(err)
+				for _, ctx := range []context.Context{user, caller.With(user, "orchestrator")} {
+					if err := write(ctx, edited(change)); err != nil {
+						t.Fatalf("%s through %s: %v", name, route, err)
+					}
+					reset()
 				}
 			}
 		}
 	}
-	if err := save(caller.With(user, "worker"), func(c *domain.ProjectConfig) { c.AgentRules = "be brief" }); err != nil {
-		t.Fatalf("a worker's rules change: %v", err)
+	for route, write := range routes {
+		if err := write(caller.With(user, "worker"), edited(func(c *domain.ProjectConfig) { c.AgentRules = "be brief" })); err != nil {
+			t.Fatalf("a worker's rules change through %s: %v", route, err)
+		}
 	}
 }
