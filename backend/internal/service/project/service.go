@@ -108,11 +108,13 @@ type Service struct {
 	dataDir        string
 	projectFiles   FilesWriter
 	supportsChat   func(domain.AgentHarness) bool
+	mode           func(context.Context) (domain.OrchestratorMode, error)
 	// addMu serialises the whole body of Add. Workspace registration performs
 	// filesystem mutations (git init, .gitignore writes, commits) that are not
 	// covered by the store's own writeMu, so path/id conflict checks plus the
 	// subsequent mutation must be atomic from the perspective of concurrent callers.
-	addMu sync.Mutex
+	addMu            sync.Mutex
+	workspaceCloneMu sync.Mutex
 }
 
 const maxDisplayNameLen = 100
@@ -154,6 +156,8 @@ type Deps struct {
 	// whose orchestrator agent has none is not shown as an Orchestrator V2
 	// orchestrator. Left nil, every agent counts as supported.
 	SupportsChat func(domain.AgentHarness) bool
+	// OrchestratorMode is the V1/V2 setting; left nil, it is V1.
+	OrchestratorMode func(context.Context) (domain.OrchestratorMode, error)
 }
 
 // New returns a project service backed by the given durable store.
@@ -180,6 +184,7 @@ func NewWithDeps(d Deps) *Service {
 		dataDir:        d.DataDir,
 		supportsChat:   d.SupportsChat,
 		projectFiles:   d.ProjectFiles,
+		mode:           d.OrchestratorMode,
 	}
 	if s.clock == nil {
 		s.clock = time.Now
@@ -198,6 +203,7 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 	}
 	out := make([]Summary, 0, len(projects))
 	views := m.identities(projects)
+	renames, _ := m.store.ListRepositoryRenames(ctx)
 	for _, row := range projects {
 		folderMissing := false
 		exists, err := folderExists(row.Path)
@@ -206,6 +212,7 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 		} else {
 			folderMissing = !exists
 		}
+		key := summaryRepoKey(row)
 		out = append(out, Summary{
 			ID:                domain.ProjectID(row.ID),
 			Name:              projectDisplayName(row),
@@ -215,7 +222,8 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 			OrchestratorAgent: row.Config.Orchestrator.Harness,
 			FolderMissing:     folderMissing,
 			Repo:              domain.CloneURL(row.RepoOriginURL),
-			RepoKey:           summaryRepoKey(row),
+			RepoKey:           key,
+			CurrentRepoKey:    domain.CurrentRepoKey(key, renames),
 			IntakeMovePending: row.Config.TrackerIntake.MoveHostID != "" && !row.Config.TrackerIntake.Enabled,
 			RootManaged:       row.RootManaged,
 		})
@@ -371,29 +379,8 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 		name = string(runes[:maxDisplayNameLen])
 	}
 
-	existing, registered, err := m.store.FindProjectByPath(ctx, path)
-	if err != nil {
-		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
-	}
-	if !registered {
-		// Existing records retain the user's chosen path. Compare directory
-		// identity as well, so aliases (including macOS /tmp and /private/tmp)
-		// cannot register the same repository under a second project ID.
-		if selectedInfo, statErr := os.Stat(path); statErr == nil && selectedInfo.IsDir() {
-			for _, candidate := range activeProjects {
-				registeredInfo, statErr := os.Stat(candidate.Path)
-				if statErr == nil && os.SameFile(selectedInfo, registeredInfo) {
-					existing, registered = candidate, true
-					break
-				}
-			}
-		}
-	}
-	if registered {
-		return Project{}, apierr.Conflict("PATH_ALREADY_REGISTERED", "A project at this path is already registered", map[string]any{
-			"existingProjectId":  existing.ID,
-			"suggestedProjectId": string(m.suggestID(ctx, id)),
-		})
+	if err := m.refuseRegisteredPath(ctx, path, id, activeProjects); err != nil {
+		return Project{}, err
 	}
 
 	if in.ClonePreparationID != "" {
@@ -427,6 +414,9 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 			return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 		}
 		projectConfig = *in.Config
+	}
+	if err := m.routineIDsFree(ctx, string(id), projectConfig.Routines); err != nil {
+		return Project{}, err
 	}
 	// A name given to the project's orchestrator is unique, as SetIdentity
 	// keeps it. Without one the orchestrator goes by the project's name, which
@@ -480,6 +470,10 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 		}
 		if err := m.store.UpsertWorkspaceProject(ctx, row, repos); err != nil {
 			return Project{}, configWriteError(err, "PROJECT_ADD_FAILED", "Failed to register workspace project")
+		}
+		// Under addMu, so cancelling an unfinished clone cannot remove a repository registered here.
+		for _, repo := range repos {
+			removeClonePreparationMarker(filepath.Join(path, repo.RelativePath))
 		}
 		if in.ClonePreparationID != "" {
 			removeClonePreparationMarker(path)
@@ -959,6 +953,15 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if err := in.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
+	// Routine runs are kept by routine id, so the same locked check as SetConfig.
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
+	if err := m.routineIDsFree(ctx, string(id), in.Config.Routines); err != nil {
+		return Project{}, err
+	}
+	if err := m.refuseAgentAccessChange(ctx, string(id), in.Config); err != nil {
+		return Project{}, err
+	}
 	updated, err := m.store.UpdateProjectSettings(ctx, string(id), inDisplayName, in.Config)
 	if err != nil {
 		return Project{}, configWriteError(err, "PROJECT_SETTINGS_UPDATE_FAILED", "Failed to update project settings")
@@ -975,6 +978,7 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if !ok || !row.ArchivedAt.IsZero() {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
+	m.refreshProjectFiles(ctx, row)
 	return m.projectFromRow(ctx, row), nil
 }
 
@@ -1002,7 +1006,19 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if err := in.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
-	updated, err := m.store.ReplaceProjectConfig(ctx, row.ID, in.Config)
+	// Routine runs are kept by routine id, so an id may belong to one project only; addMu keeps two saves from both passing.
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
+	if err := m.routineIDsFree(ctx, row.ID, in.Config.Routines); err != nil {
+		return Project{}, err
+	}
+	if err := m.refuseAgentAccessChange(ctx, row.ID, in.Config); err != nil {
+		return Project{}, err
+	}
+	updated, err := m.store.ReplaceProjectConfigAt(ctx, row.ID, in.BaseRevision, in.Config)
+	if errors.Is(err, domain.ErrProjectConfigChanged) {
+		return Project{}, apierr.Conflict("PROJECT_CONFIG_CHANGED", "The config changed since it was read; read it again and retry", nil)
+	}
 	if err != nil {
 		return Project{}, configWriteError(err, "PROJECT_CONFIG_UPDATE_FAILED", "Failed to update project config")
 	}
@@ -1013,7 +1029,33 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if err != nil || !ok {
 		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
 	}
+	m.refreshProjectFiles(ctx, fresh)
 	return m.projectFromRow(ctx, fresh), nil
+}
+
+func (m *Service) routineIDsFree(ctx context.Context, id string, routines []domain.OrchestratorRoutine) error {
+	if len(routines) == 0 {
+		return nil
+	}
+	projects, err := m.store.ListProjects(ctx)
+	if err != nil {
+		return apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load projects")
+	}
+	taken := map[string]string{}
+	for _, other := range projects {
+		if other.ID == id || !other.ArchivedAt.IsZero() {
+			continue
+		}
+		for _, r := range other.Config.Routines {
+			taken[r.ID] = other.ID
+		}
+	}
+	for _, r := range routines {
+		if owner, ok := taken[r.ID]; ok {
+			return apierr.Invalid("INVALID_PROJECT_CONFIG", fmt.Sprintf("routine id %s is already used by %s; give this routine a new id", r.ID, owner), nil)
+		}
+	}
+	return nil
 }
 
 func validateScratchProjectConfig(cfg domain.ProjectConfig) error {
@@ -1085,6 +1127,34 @@ func (m *Service) Remove(ctx context.Context, id domain.ProjectID) (RemoveResult
 	return RemoveResult{ProjectID: id, RemovedStorageDir: false}, nil
 }
 
+func (m *Service) refuseRegisteredPath(ctx context.Context, path string, id domain.ProjectID, activeProjects []domain.ProjectRecord) error {
+	existing, registered, err := m.store.FindProjectByPath(ctx, path)
+	if err != nil {
+		return apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+	}
+	if !registered {
+		// Existing records retain the user's chosen path. Compare directory
+		// identity as well, so aliases (including macOS /tmp and /private/tmp)
+		// cannot register the same repository under a second project ID.
+		if selectedInfo, statErr := os.Stat(path); statErr == nil && selectedInfo.IsDir() {
+			for _, candidate := range activeProjects {
+				registeredInfo, statErr := os.Stat(candidate.Path)
+				if statErr == nil && os.SameFile(selectedInfo, registeredInfo) {
+					existing, registered = candidate, true
+					break
+				}
+			}
+		}
+	}
+	if !registered {
+		return nil
+	}
+	return apierr.Conflict("PATH_ALREADY_REGISTERED", "A project at this path is already registered", map[string]any{
+		"existingProjectId":  existing.ID,
+		"suggestedProjectId": string(m.suggestID(ctx, id)),
+	})
+}
+
 func (m *Service) suggestID(ctx context.Context, base domain.ProjectID) domain.ProjectID {
 	for i := 1; ; i++ {
 		candidate := domain.ProjectID(string(base) + strconv.Itoa(i))
@@ -1127,6 +1197,7 @@ func (m *Service) projectFromRow(ctx context.Context, row domain.ProjectRecord) 
 		RootManaged:   row.RootManaged,
 	}
 	p.Config = projectConfigPtr(row.Config)
+	p.ConfigRevision = row.ConfigRevision
 	return p
 }
 
@@ -1472,6 +1543,7 @@ func (m *Service) storePermissions(ctx context.Context, id domain.ProjectID, per
 	if !ok {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
+	m.refreshProjectFiles(ctx, row)
 	return m.projectFromRow(ctx, row), nil
 }
 
@@ -1502,6 +1574,7 @@ func (m *Service) SetInstructions(ctx context.Context, id domain.ProjectID, in S
 	if !ok {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
+	m.refreshProjectFiles(ctx, row)
 	return m.projectFromRow(ctx, row), nil
 }
 

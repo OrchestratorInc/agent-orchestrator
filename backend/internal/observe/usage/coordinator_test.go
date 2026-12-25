@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -147,6 +148,49 @@ func TestCoordinatorReconcilesAfterMissingSource(t *testing.T) {
 
 	if got := reconciles.Load(); got < 2 {
 		t.Fatalf("reconciliation calls = %d, want at least startup plus missing-source recovery", got)
+	}
+}
+
+// A burst of missing sources ran one full reconcile and watch rebuild per
+// source, about 60 passes a minute every 5 minutes on a real profile (#12847).
+func TestCoordinatorReconcilesOnceForABurstOfMissingSources(t *testing.T) {
+	dir := t.TempDir()
+	store := &coordinatorTestStore{}
+	for id := int64(1); id <= 8; id++ {
+		store.sources = append(store.sources, watchableTestSource(id, filepath.Join(dir, strconv.FormatInt(id, 10)+".jsonl")))
+	}
+	var reconciles, ingests atomic.Int64
+	ingestor := coordinatorTestIngestor(func(_ context.Context, sourceID int64) (IngestResult, error) {
+		ingests.Add(1)
+		retry := time.Now().UTC().Add(time.Hour)
+		store.mu.Lock()
+		for i := range store.sources {
+			if store.sources[i].ID == sourceID {
+				store.sources[i].NextRetryAt = &retry
+			}
+		}
+		store.mu.Unlock()
+		return IngestResult{Reconcile: true, SyncWatch: true, RetryAt: &retry}, errors.New("artifact missing")
+	})
+	watcher := newCoordinatorTestWatcher()
+	coordinator, cancel, done := startCoordinatorTest(t, store, ingestor, watcher, CoordinatorConfig{
+		Workers: 2,
+		Reconcile: func(context.Context) error {
+			reconciles.Add(1)
+			return nil
+		},
+	})
+	flushCoordinatorTest(t, coordinator)
+	stopCoordinatorTest(t, cancel, done)
+
+	if got := ingests.Load(); got != 8 {
+		t.Fatalf("ingestions = %d, want one per source", got)
+	}
+	if got := reconciles.Load(); got != 2 {
+		t.Fatalf("reconciles = %d, want startup plus one for the whole burst", got)
+	}
+	if got := watcher.rebuilds.Load(); got != 2 {
+		t.Fatalf("watcher rebuilds = %d, want startup plus one for the whole burst", got)
 	}
 }
 

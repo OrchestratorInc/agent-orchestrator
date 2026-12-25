@@ -38,6 +38,8 @@ const (
 	FormatJSONDocument
 	// FormatPiEvents is Pi's JSON event stream (message_update, tool_execution_*, message_end), which Tau prints.
 	FormatPiEvents
+	// FormatPerplexityEvents is the event stream of `perplexity computer exec --json`.
+	FormatPerplexityEvents
 )
 
 // maxLine bounds a single stdout line, and maxDocument a whole JSON-document result.
@@ -78,6 +80,14 @@ func Parse(r io.Reader, format Format, sink Sink) error {
 		return scanLines(r, func(line string) {
 			var event map[string]any
 			if json.Unmarshal([]byte(strings.TrimSpace(line)), &event) == nil {
+				p.event(event)
+			}
+		})
+	case FormatPerplexityEvents:
+		p := &perplexityParser{sink: sink}
+		return scanLines(r, func(line string) {
+			var event perplexityEvent
+			if json.Unmarshal([]byte(line), &event) == nil {
 				p.event(event)
 			}
 		})
@@ -480,4 +490,115 @@ func (p *piParser) event(event map[string]any) {
 		result, _ := event["result"].(map[string]any)
 		p.sink.ToolFinished(id, flattenText(result["content"]), isTrue(event["isError"]))
 	}
+}
+
+type perplexityEvent struct {
+	Type     string          `json:"type"`
+	ThreadID string          `json:"thread_id"`
+	Code     string          `json:"code"`
+	Error    json.RawMessage `json:"error"`
+	Item     struct {
+		ID       string `json:"id"`
+		Kind     string `json:"kind"`
+		Title    string `json:"title"`
+		Status   string `json:"status"`
+		Markdown string `json:"markdown"`
+		Text     string `json:"text"`
+	} `json:"item"`
+	Kind      string `json:"kind"`
+	Title     string `json:"title"`
+	Questions []struct {
+		Prompt  string `json:"prompt"`
+		Options []struct {
+			Label       string `json:"label"`
+			Description string `json:"description"`
+		} `json:"options"`
+	} `json:"questions"`
+}
+
+type perplexityParser struct {
+	sink  Sink
+	wrote bool
+	asked bool
+}
+
+func (p *perplexityParser) event(event perplexityEvent) {
+	switch event.Type {
+	case "session.started":
+		p.sink.NativeSession(event.ThreadID)
+	case "item.started", "item.updated", "item.completed":
+		p.item(event)
+	case "interaction.requested":
+		p.question(event)
+	case "turn.failed", "error":
+		// A question ends the run with interaction_required; the user's next message answers it.
+		code, message := perplexityError(event.Error)
+		if firstNonEmpty(event.Code, code) == "interaction_required" && p.asked {
+			return
+		}
+		p.sink.Failed(message)
+	}
+}
+
+func (p *perplexityParser) item(event perplexityEvent) {
+	item := event.Item
+	switch item.Kind {
+	case "step":
+		switch event.Type {
+		case "item.started":
+			p.sink.ToolStarted(item.ID, firstNonEmpty(item.Title, "Step"), nil)
+		case "item.completed":
+			p.sink.ToolFinished(item.ID, "", item.Status == "failed")
+		}
+	case "answer_markdown":
+		// Text sent to Chat cannot be taken back, and only item.completed holds the final form.
+		if event.Type == "item.completed" && item.Markdown != "" {
+			p.text(item.Markdown)
+		}
+	case "note":
+		if event.Type == "item.completed" {
+			p.sink.Thought(firstNonEmpty(item.Markdown, item.Text))
+		}
+	}
+}
+
+func (p *perplexityParser) text(text string) {
+	if p.wrote {
+		text = "\n\n" + text
+	}
+	p.wrote = true
+	p.sink.Text(text)
+}
+
+func (p *perplexityParser) question(event perplexityEvent) {
+	if len(event.Questions) == 0 {
+		return
+	}
+	p.asked = true
+	var b strings.Builder
+	for i, question := range event.Questions {
+		if i > 0 {
+			b.WriteString("\n\n")
+		}
+		b.WriteString(question.Prompt)
+		for _, option := range question.Options {
+			b.WriteString("\n- " + option.Label)
+			if option.Description != "" {
+				b.WriteString(": " + option.Description)
+			}
+		}
+	}
+	p.text(b.String())
+}
+
+func perplexityError(raw json.RawMessage) (code, message string) {
+	if json.Unmarshal(raw, &message) == nil && message != "" {
+		return "", message
+	}
+	var detail struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(raw, &detail)
+	return detail.Code, firstNonEmpty(detail.Message, "Perplexity reported a failed turn")
 }

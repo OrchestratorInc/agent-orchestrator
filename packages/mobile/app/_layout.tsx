@@ -23,10 +23,11 @@ import { PushManager } from "../lib/PushManager";
 import { UpdatesManager } from "../lib/UpdatesManager";
 import { UpdateScreen } from "../lib/UpdateScreen";
 import { UpdateRouteKeeper } from "../lib/UpdateRouteKeeper";
+import { updateRestart } from "../lib/updateRestartMark";
 import { StoreUpdateManager } from "../lib/StoreUpdateManager";
 import { boardTitle } from "../lib/board-tabs";
 import { pillHeaderOptions } from "../lib/headerPill";
-import { GLASS_HEADER_OPTIONS, stackScreenOptions } from "../lib/stackScreenOptions";
+import { GLASS_HEADER_OPTIONS, navigatorHostOptions, stackScreenOptions } from "../lib/stackScreenOptions";
 import { AppProvider, startLaunchConnect } from "../lib/store";
 import { warmMainQueueModules } from "../lib/warmMainQueueModules";
 import { CloudProvider } from "../lib/cloud/CloudProvider";
@@ -58,6 +59,7 @@ import { WindowOverlayHost } from "../lib/WindowOverlay";
 const SHEET_ROUTES: readonly { name: string; detents: readonly number[] | "fitToContents"; androidDetents?: readonly [number] }[] = [
 	{ name: "sheets/conversation-usage", detents: "fitToContents" },
 	{ name: "sheets/cloud-plan", detents: "fitToContents" },
+	{ name: "sheets/orchestrator-intro", detents: "fitToContents" },
 	{ name: "sheets/artifact-history", detents: [0.6, 0.95] },
 	{ name: "sheets/review-actions", detents: [0.6, 0.95], androidDetents: [0.6] },
 	{ name: "files/[sessionId]/review", detents: [0.5, 1] },
@@ -146,7 +148,11 @@ export default function RootLayout() {
 	useEffect(() => {
 		if (ready) void SplashScreen.hideAsync().catch(() => {});
 	}, [ready]);
-	if (!ready) return null;
+	if (!ready) {
+		// No splash covers a restart into an update: hold the background it left on.
+		const background = updateRestart()?.background;
+		return background ? <View style={{ flex: 1, backgroundColor: background }} /> : null;
+	}
 
 	// ThemeProvider sits outside everything that reads a colour, including the
 	// Stack's own screenOptions below — hence the inner component: a hook cannot
@@ -241,7 +247,7 @@ function Shell() {
 				    the tab it is showing. */}
 				<Stack.Screen
 					name="(tabs)"
-					options={({ route }) => ({ headerShown: false, title: boardTitle(getFocusedRouteNameFromRoute(route)) })}
+					options={({ route }) => ({ headerShown: false, title: boardTitle(getFocusedRouteNameFromRoute(route)), ...navigatorHostOptions() })}
 				/>
 				{/* Settings, Notifications and Pull Requests each hold a stack of
 				    their own, whose pages draw the native headers. On both platforms
@@ -251,8 +257,8 @@ function Shell() {
 				    sheets on iOS they slid up and swiped down, unlike every page
 				    opened from them. A machine's edit page holds back while it has
 				    unsaved changes, and a save or forget in flight holds it too. */}
-				<Stack.Screen name="settings" options={{ headerShown: false, title: "Settings", contentStyle: { backgroundColor: t.bgBase } }} />
-				<Stack.Screen name="session/[id]" options={{ title: "Session" }} />
+				<Stack.Screen name="settings" options={{ headerShown: false, title: "Settings", contentStyle: { backgroundColor: t.bgBase }, ...navigatorHostOptions() }} />
+				<Stack.Screen name="session/[id]" options={({ route }) => ({ title: "Session", ...((route.params as { made?: string } | undefined)?.made ? { animation: "none" } : {}) })} />
 				{/* The pages pushed over the board lay out under the clear glass bar on
 				    iOS 26 and later, each insetting its own content (see `useGlassBarInset`). */}
 				<Stack.Screen name="review/[sessionId]" options={{ title: "Pull request", ...GLASS_HEADER_OPTIONS }} />
@@ -298,12 +304,15 @@ function Shell() {
 						sheetCornerRadius,
 						headerShown: false,
 						title: "Actions",
-						contentStyle: { backgroundColor: t.bgSurface },
+						// iOS's Form fills the sheet in the page colour; the sheet takes it
+						// too, so the strip beside a side bar matches the rows' backdrop.
+						contentStyle: { backgroundColor: Platform.OS === "ios" ? t.bgBase : t.bgSurface },
 					}}
 				/>
 				{/* An agent's page, expanded from the conversation. Modal, so iOS
 				    swipes it away; the page titles the bar with its own name. */}
 				<Stack.Screen name="render" options={{ presentation: "modal", title: "Page", ...GLASS_HEADER_OPTIONS }} />
+				<Stack.Screen name="media" options={{ presentation: "modal", title: "Video", ...GLASS_HEADER_OPTIONS }} />
 				<Stack.Screen name="files/[sessionId]/index" options={{ title: "Files", ...GLASS_HEADER_OPTIONS }} />
 				<Stack.Screen name="files/[sessionId]/folder" options={{ title: "Folder", ...GLASS_HEADER_OPTIONS }} />
 				<Stack.Screen name="files/[sessionId]/file" options={{ title: "File", ...GLASS_HEADER_OPTIONS }} />
@@ -315,16 +324,17 @@ function Shell() {
 				{/* Share to: its own sheet over what was open, so it can grow into a composer. */}
 				<Stack.Screen name="share" options={{ presentation: "transparentModal", animation: "none", headerShown: false, gestureEnabled: false, contentStyle: { backgroundColor: "transparent" } }} />
 				{/* A page pushed over the board, like Settings. */}
-				<Stack.Screen name="notifications" options={{ headerShown: false, title: "Notifications", contentStyle: { backgroundColor: t.bgBase } }} />
+				<Stack.Screen name="notifications" options={{ headerShown: false, title: "Notifications", contentStyle: { backgroundColor: t.bgBase }, ...navigatorHostOptions() }} />
 				{/* The page renames itself to the project once it loads. */}
 				<Stack.Screen name="project/[id]" options={{ title: "Project", ...GLASS_HEADER_OPTIONS }} />
 				{/* Pull Requests opens from the board's header on iOS (a tab on
 				    Android), a page pushed over the board like Settings. */}
-				<Stack.Screen name="prs" options={{ headerShown: false, title: "Pull Requests", contentStyle: { backgroundColor: t.bgBase } }} />
+				<Stack.Screen name="prs" options={{ headerShown: false, title: "Pull Requests", contentStyle: { backgroundColor: t.bgBase }, ...navigatorHostOptions() }} />
 				{/* Titled though its header is hidden: the pair page pushed over it
 				    takes this as its back button's name, which was the route's
 				    "onboarding" without one. */}
 				<Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false, title: "Welcome" }} />
+				<Stack.Screen name="allow-notifications" options={{ headerShown: false, gestureEnabled: false, title: "Notifications" }} />
 				{/* Pairing is two pages pushed over whatever opened it, each with the
 				    stack's back: the scanner, then the manual form over it. */}
 				<Stack.Screen name="pair" options={{ title: "Pair a machine" }} />
@@ -370,10 +380,22 @@ function Shell() {
 							headerShown: Platform.OS === "ios",
 							title,
 							headerStyle: { backgroundColor: t.bgBase },
-							contentStyle: { backgroundColor: t.bgSurface },
+							// iOS's picker list is drawn on the page colour, as the bar is.
+							contentStyle: { backgroundColor: Platform.OS === "ios" ? t.bgBase : t.bgSurface },
 						}}
 					/>
 				))}
+				<Stack.Screen
+					name="sheets/machines"
+					options={{
+						...NAME_SHEET_OPTIONS,
+						title: "Machines",
+						sheetAllowedDetents: Platform.OS === "android" ? [0.6] : [0.6, 0.95],
+						sheetInitialDetentIndex: 0,
+						headerStyle: { backgroundColor: t.bgSurface },
+						contentStyle: { backgroundColor: t.bgSurface },
+					}}
+				/>
 				{/* A new Orchestrator Cloud project: on iOS a form sheet with a native
 				    bar, Cancel and Create in it, as the machine-name sheet has. On
 				    Android a page under the stack's top app bar, as manual connect

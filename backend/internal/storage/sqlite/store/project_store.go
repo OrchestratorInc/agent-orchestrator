@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"time"
@@ -276,6 +278,9 @@ func (s *Store) UpdateProjectSettings(ctx context.Context, id, displayName strin
 			return errors.Errorf("%w: %v", domain.ErrProjectConfigUnreadable, err)
 		}
 		config.Identity = storedConfig.Identity
+		// The objective's routines follow the stored identity: a save prepared before an objective change must not bring back the old ones.
+		config.Routines = append(slices.DeleteFunc(slices.Clone(config.Routines), func(r domain.OrchestratorRoutine) bool { return r.ObjectiveManaged }),
+			slices.DeleteFunc(slices.Clone(storedConfig.Routines), func(r domain.OrchestratorRoutine) bool { return !r.ObjectiveManaged })...)
 		encodedConfig, err := encodeConfigOver(stored.Config, config)
 		if err != nil {
 			return err
@@ -338,17 +343,24 @@ func (s *Store) CountProjectsIncludingArchived(ctx context.Context) (int, error)
 }
 
 // ArchiveProject soft-deletes a project and reports whether a row was affected.
+// Its open PR watches end with it, so they never hold PR watch slots.
 func (s *Store) ArchiveProject(ctx context.Context, id string, at time.Time) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	n, err := s.qw.ArchiveProject(ctx, gen.ArchiveProjectParams{
-		ArchivedAt: nullTime(at),
-		ID:         domain.ProjectID(id),
+	var archived bool
+	err := s.inTx(ctx, "archive project", func(q *gen.Queries) error {
+		n, err := q.ArchiveProject(ctx, gen.ArchiveProjectParams{
+			ArchivedAt: nullTime(at),
+			ID:         domain.ProjectID(id),
+		})
+		if err != nil || n == 0 {
+			return err
+		}
+		archived = true
+		_, err = q.CancelOpenOrchestratorPRWatchesByProject(ctx, gen.CancelOpenOrchestratorPRWatchesByProjectParams{ClosedAt: nullTime(at.UTC()), ProjectID: id})
+		return err
 	})
-	if err != nil {
-		return false, err
-	}
-	return n > 0, nil
+	return archived, err
 }
 
 func projectRowFromGen(p gen.Project) domain.ProjectRecord {
@@ -363,11 +375,17 @@ func projectRowFromGen(p gen.Project) domain.ProjectRecord {
 		OrchestratorID:   p.OrchestratorID,
 		IdentityRevision: p.IdentityRevision,
 		Config:           unmarshalProjectConfig(p.Config),
+		ConfigRevision:   projectConfigRevision(p.Config),
 	}
 	if p.ArchivedAt.Valid {
 		r.ArchivedAt = p.ArchivedAt.Time
 	}
 	return r
+}
+
+func projectConfigRevision(raw sql.NullString) string {
+	sum := sha256.Sum256([]byte(raw.String))
+	return hex.EncodeToString(sum[:8])
 }
 
 // marshalProjectConfig encodes the typed per-project config into the nullable
@@ -645,6 +663,11 @@ func (s *Store) UpdateWorkspaceRepoSetup(ctx context.Context, projectID, name st
 // and root ownership are left alone, so a config save cannot undo a move onto
 // an owned root.
 func (s *Store) ReplaceProjectConfig(ctx context.Context, id string, config domain.ProjectConfig) (bool, error) {
+	return s.ReplaceProjectConfigAt(ctx, id, "", config)
+}
+
+// ReplaceProjectConfigAt replaces the config only while it is still at baseRevision; "" skips the check.
+func (s *Store) ReplaceProjectConfigAt(ctx context.Context, id, baseRevision string, config domain.ProjectConfig) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var updated bool
@@ -655,6 +678,9 @@ func (s *Store) ReplaceProjectConfig(ctx context.Context, id string, config doma
 		}
 		if err != nil {
 			return err
+		}
+		if baseRevision != "" && projectConfigRevision(row.Config) != baseRevision {
+			return domain.ErrProjectConfigChanged
 		}
 		stored, err := unmarshalProjectConfigStrict(row.Config)
 		if err != nil {

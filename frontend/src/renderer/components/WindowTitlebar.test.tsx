@@ -21,10 +21,6 @@ vi.mock("@tanstack/react-router", () => ({
   useCanGoBack: () => false,
 }));
 
-vi.mock("./TitlebarNav", () => ({
-  useCanGoForward: () => false,
-}));
-
 describe("WindowTitlebar", () => {
   let actionMock: (action: string) => Promise<void>;
   const platformDescriptor = Object.getOwnPropertyDescriptor(
@@ -64,6 +60,15 @@ describe("WindowTitlebar", () => {
     for (const name of ["Minimize", "Maximize / Restore", "Close"]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
+  });
+
+  it("keeps the V2 sidebar toggle without Home in the Windows titlebar", async () => {
+    const { WindowTitlebar } = await loadWindowTitlebar();
+    const { useUiStore } = await import("../stores/ui-store");
+    useUiStore.setState({ isSidebarOpen: true });
+    render(<TooltipProvider><WindowTitlebar sidebarV2 /></TooltipProvider>);
+    expect(screen.queryByRole("button", { name: "Go to home" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Collapse sidebar" }).closest(".window-titlebar")).not.toBeNull();
   });
 
   it("shows only View and Help in the top menu", async () => {

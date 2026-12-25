@@ -55,6 +55,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { cloudProjectsQueryKey } from "../hooks/useWorkspaceQuery";
 import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
+import { ipcErrorMessage } from "../lib/ipc-error-message";
 import { CloudCpError } from "../lib/cloud-cp";
 import { CODER_PROVIDER } from "../lib/cloud-offering";
 import { useCloudSession } from "../lib/cloud-session";
@@ -466,7 +467,7 @@ export function CreateProjectFlow({
 					return;
 				} catch (err) {
 					setValidationScan({ path, repos: [] });
-					setError(err instanceof Error ? err.message : t("createProject.couldNotAdd"));
+					setError(ipcErrorMessage(err, t("createProject.couldNotAdd")));
 					setFolderPickerOpen(true);
 					return;
 				}
@@ -480,7 +481,7 @@ export function CreateProjectFlow({
 				}
 			}
 		} catch (err) {
-			reportProjectError(err instanceof Error ? err.message : t("createProject.couldNotAdd"));
+			reportProjectError(ipcErrorMessage(err, t("createProject.couldNotAdd")));
 		} finally {
 			setIsChoosingPath(false);
 		}
@@ -1484,6 +1485,7 @@ function CloudProjectCard({
 	const [selectedRepoId, setSelectedRepoId] = useState("");
 	const github = useCloudGitHubAppConnection(onAuthRequired);
 	const { appConnected, appRepositoriesReady, noRepositoriesShared, busy: githubOAuthBusy } = github;
+	const showGitHubConnectCard = !appConnected || noRepositoriesShared || github.authorizationBlocksPicker;
 	const githubAppRepos = github.repositories;
 	const connectGitHub = github.connect;
 	const selectedRepo = githubAppRepos.data?.find((repo) => repo.githubRepositoryId === selectedRepoId);
@@ -1660,7 +1662,7 @@ function CloudProjectCard({
 						{t("createProject.cloudMainRepository", { defaultValue: "Main repository" })}
 					</Label>
 
-					{!appConnected || noRepositoriesShared ? (
+					{showGitHubConnectCard ? (
 						<CloudGitHubConnectCard connection={github} disabled={isCreating} />
 					) : (
 						<SearchablePicker
@@ -1675,7 +1677,9 @@ function CloudProjectCard({
 							options={(githubAppRepos.data ?? []).map((repo) => ({ value: repo.githubRepositoryId, label: repo.fullName, private: repo.isPrivate }))}
 							onChange={selectMainRepo}
 							action={{
-								label: t("createProject.connectMoreRepositories", { defaultValue: "Connect more repositories" }),
+								label: github.authorizationRequired
+									? t("createProject.authorizeGitHub", { defaultValue: "Authorize GitHub" })
+									: t("createProject.connectMoreRepositories", { defaultValue: "Connect more repositories" }),
 								disabled: isCreating || githubOAuthBusy,
 								onSelect: () => void connectGitHub(),
 							}}
@@ -1699,12 +1703,14 @@ function CloudProjectCard({
 								disabled={isCreating || githubOAuthBusy}
 								onClick={() => void connectGitHub()}
 							>
-								{t("createProject.reconnectGitHub", { defaultValue: "Reconnect GitHub" })}
+								{github.authorizationRequired
+									? t("createProject.authorizeGitHub", { defaultValue: "Authorize GitHub" })
+									: t("createProject.reconnectGitHub", { defaultValue: "Reconnect GitHub" })}
 							</Button>
 						) : null}
 					</div>
 
-					<CloudGitHubConnectionStatus connection={github} />
+					<CloudGitHubConnectionStatus connection={github} cardShown={showGitHubConnectCard} />
 
 					{/* More repositories every session clones beside the main one. */}
 					{selectedRepo !== undefined ? (
@@ -2614,8 +2620,8 @@ function CreateProjectFolderDialog({
 								{t("createProject.importAsProject")}
 							</Button>
 						) : hasScan && !workspaceValidationBlocked && failedRepos.length === 0 && (!error || isWorkspace) ? (
-							<Button type="button" variant="primary" disabled={disabled || !workspaceSetupReady} onClick={onContinue}>
-								{isPreparingGit ? <><CircleDashed className="size-icon-md animate-spin" aria-hidden="true" />{t("createProject.settingUp")}</> : t("createProject.cloneContinue")}
+							<Button loading={isPreparingGit} loadingLabel={t("createProject.settingUp")} type="button" variant="primary" disabled={disabled || !workspaceSetupReady} onClick={onContinue}>
+								{t("createProject.cloneContinue")}
 							</Button>
 						) : null}
 					</div>
