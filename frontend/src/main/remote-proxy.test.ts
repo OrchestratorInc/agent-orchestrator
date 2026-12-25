@@ -230,6 +230,7 @@ describe("startRemoteProxy", () => {
 			return new Promise<number>((resolve, reject) => {
 				const req = httpRequest({ hostname: "127.0.0.1", port: Number(new URL(proxy!.base).port), path: target.pathname + target.search, method, headers: { Host: target.host } }, (res) => {
 					expect(res.headers["set-cookie"]).toBeUndefined();
+					if (res.statusCode === 200) expect(res.headers["content-security-policy"]).toBe("worker-src 'none'");
 					res.resume();
 					res.on("end", () => resolve(res.statusCode ?? 0));
 				});
@@ -267,7 +268,10 @@ describe("startRemoteProxy", () => {
 		expect(page).not.toContain(new URL(proxy.base).pathname);
 		expect(proxy.previewUrl("ao-1", "/api/v1/sessions/ao-1/renders/r2")).toBe(new URL("/r2", page).href);
 		expect(proxy.isRenderUrl(page)).toBe(true);
-		expect(proxy.isRenderUrl(proxy.previewUrl("ao-1", `http://ao-preview-artifact.mfxs2mi.localhost:${port}/a.html`))).toBe(false);
+		const artifact = proxy.previewUrl("ao-1", `http://ao-preview-artifact.mfxs2mi.localhost:${port}/a.html`);
+		expect(proxy.isRenderUrl(artifact)).toBe(false);
+		expect(proxy.isArtifactUrl(artifact)).toBe(true);
+		for (const other of [page, proxy.previewUrl("ao-1", "http://localhost:5173/"), `${proxy.base}/a.html`, "not a url"]) expect(proxy.isArtifactUrl(other), other).toBe(false);
 		expect(() => proxy!.previewUrl("ao-2", "/api/v1/sessions/ao-1/renders/r1")).toThrow(/render/);
 		expect(() => proxy!.previewUrl("ao-1", "/api/v1/sessions/ao-1/renders/check")).toThrow(/render/);
 		expect(() => proxy!.previewUrl("ao-1", "/api/v1/sessions/ao-1/renders/..%2F..%2Fprojects")).toThrow(/render/);

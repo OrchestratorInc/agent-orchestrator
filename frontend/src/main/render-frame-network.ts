@@ -15,12 +15,12 @@ export type GuardedFrame = { url: string; parent: GuardedFrame | null };
 /**
  * The agent page a request is judged by: the nearest frame, from the
  * request's own outwards, showing a render or HTML artifact from the daemon,
- * a remote host's render, or a cloud session's render page. undefined for a
- * request of the app's own.
+ * a remote host's page (isRemotePage), or a cloud session's render page.
+ * undefined for a request of the app's own.
  */
-export function nearestAgentPage(frame: GuardedFrame | null | undefined, isRemoteRender: (url: string) => boolean = () => false): string | undefined {
+export function nearestAgentPage(frame: GuardedFrame | null | undefined, isRemotePage: (url: string) => boolean = () => false): string | undefined {
 	for (let current = frame; current; current = current.parent) {
-		if (isAgentPageUrl(current.url) || isCloudRenderPageUrl(current.url) || isRemoteRender(current.url)) return current.url;
+		if (isAgentPageUrl(current.url) || isCloudRenderPageUrl(current.url) || isRemotePage(current.url)) return current.url;
 	}
 	return undefined;
 }
@@ -31,13 +31,20 @@ export function nearestAgentPage(frame: GuardedFrame | null | undefined, isRemot
  * else here or on its network: not the daemon's API, not another session's
  * origin (a preview origin the daemon trusts, say), not another port.
  * The same rule the render check enforces, here for the reader's frames.
+ * A remote host's artifact page (isRemoteArtifact) has its session's artifact
+ * origin on the proxy as its own.
  *
  * ponytail: the name is resolved here and again by Chromium, so a name that
  * changes its answer in between (DNS rebinding) can get past; the check
  * window's proxy connects only to the addresses it checked, if this ever needs
  * the same guarantee.
  */
-export async function agentPageRequestAllowed(requestUrl: string, pageUrl: string, resolve: Resolve = resolveAll): Promise<boolean> {
+export async function agentPageRequestAllowed(
+	requestUrl: string,
+	pageUrl: string,
+	resolve: Resolve = resolveAll,
+	isRemoteArtifact: (url: string) => boolean = () => false,
+): Promise<boolean> {
 	let url: URL;
 	let page: URL;
 	try {
@@ -48,6 +55,7 @@ export async function agentPageRequestAllowed(requestUrl: string, pageUrl: strin
 	}
 	if (url.protocol === "data:" || url.protocol === "blob:" || url.protocol === "about:") return true;
 	if (!SCHEMES.has(url.protocol)) return false;
+	if (url.origin === page.origin && isRemoteArtifact(pageUrl)) return true;
 	const host = url.hostname.replace(/^\[|\]$/g, "");
 	if (host === "localhost" || host.endsWith(".localhost")) return isOwnPageRequest(page, url);
 	const family = isIP(host);
