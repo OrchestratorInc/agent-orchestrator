@@ -2,7 +2,7 @@ import { CLOUD_CHAT_MESSAGE_BYTES, EXCERPT_PREAMBLE, isExcerptSnapshot, formatSn
 import type { SessionOpenOptions } from "../../lib/session-panel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudSubagents, useCloudSubagentStarts } from "../../hooks/useCloudSubagents";
@@ -36,6 +36,7 @@ import { inspectorIsOpen, useUiStore } from "../../stores/ui-store";
 import { parseArtifactLink, sessionArtifactPath } from "../../lib/session-links";
 import { readCloudRenderRef } from "../../lib/render-frame";
 import { appI18n } from "../../i18n";
+import { SendsDirectly } from "./chatBubble";
 import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../../lib/cloud-agents";
 import { providerConnectionsQueryKey, useProviderConnections } from "../../hooks/useProviderConnections";
 import type { CloudCpAgentProvider, CloudCpClientEvent, CloudCpSessionChatSettings } from "../../lib/cloud-cp";
@@ -2851,6 +2852,8 @@ export function CloudSessionChatSurface({
 			?? planPauseFromNotice(session, eventsQuery.data ?? [], planNow)
 			?? refused;
 	}, [session, eventsQuery.data, wakePlanPause, planNow]);
+	// A bot takes every message straight away: while the plan holds it paused, none is queued or steered.
+	const botPlanHeld = useContext(SendsDirectly) && planPause !== undefined;
 	const planPauseResetsAt = planPause?.resetsAt;
 	useEffect(() => {
 		const at = planPauseResetsAt ? Date.parse(planPauseResetsAt) : Number.NaN;
@@ -4198,6 +4201,7 @@ export function CloudSessionChatSurface({
 			}}
 			// A turn held at the agent's own usage limit resumes; any other failed turn retries.
 			retryControl={heldLimitControl ?? chatControls.retryControl}
+			sendBlockedReason={botPlanHeld ? appI18n.t("projectBots.chat.limitComposer") : undefined}
 			onEditMessage={chatControls.onEditMessage}
 			editMessagePending={chatControls.editMessagePending}
 			editMessageError={chatControls.editMessageError}
@@ -4314,7 +4318,7 @@ export function CloudSessionChatSurface({
 			fileAnnotationResolver={fileAnnotationResolver}
 			onInterrupt={workerTurn ? () => interrupt.mutate() : undefined}
 			// A picked agent takes the next message, which a Continue to the running agent would leave pending.
-			onContinueTurn={continueOffered && !pendingSwitch ? () => {
+			onContinueTurn={continueOffered && !pendingSwitch && !botPlanHeld ? () => {
 				const turnId = `${session.id}:${snapshot.continueTurnId ?? ""}`;
 				if (continueIntent.current?.turnId !== turnId) continueIntent.current = { turnId, clientMessageId: crypto.randomUUID(), sequence: snapshot.latestSequence };
 				const intent = continueIntent.current;

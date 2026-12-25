@@ -12202,6 +12202,7 @@ export interface components {
             nameSet: boolean;
             objective?: string;
             objectiveRules?: string;
+            objectiveTemplate?: string;
             orchestratorId?: string;
             prWatch?: boolean;
             prWatchLimit?: number;
@@ -13831,6 +13832,7 @@ export interface components {
             name?: null | string;
             objective?: null | string;
             objectiveRules?: null | string;
+            objectiveTemplate?: null | string;
             prWatch?: null | boolean;
             prWatchLimit?: null | number;
             setUp?: null | boolean;
