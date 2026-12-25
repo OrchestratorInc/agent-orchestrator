@@ -134,7 +134,7 @@ describe("agent-browser runtime lifecycle", () => {
 	} = {}) {
 		const dataDir = await mkdtemp(path.join(shortTempDir, "ao-browser-runtime-test-"));
 		const bridge = {
-			start: vi.fn(overrides.start ?? (async () => "ws://127.0.0.1:1/fixture")),
+			start: vi.fn(overrides.start ?? (async () => "ws://127.0.0.1:1/fixture-endpoint")),
 			close: vi.fn(overrides.close ?? (async () => undefined)),
 			reconcileTargets: vi.fn(),
 			beginCommand: vi.fn(async () => undefined),
@@ -360,7 +360,7 @@ describe("agent-browser runtime lifecycle", () => {
 			const environment = (processRunner.mock.calls[0] as unknown[])[2] as NodeJS.ProcessEnv;
 			expect(environment.AWS_SECRET_ACCESS_KEY).toBeUndefined();
 			expect(environment.HTTP_PROXY).toBeUndefined();
-			expect(environment.AGENT_BROWSER_CDP).toBe("ws://127.0.0.1:1/fixture");
+			expect(environment.AGENT_BROWSER_CDP).toBe("ws://127.0.0.1:1/fixture-endpoint");
 			expect(environment.AGENT_BROWSER_NO_VERSION_CHECK).toBe("1");
 			expect(environment.HOME).toContain(path.join(dataDir, "r-"));
 		} finally {
@@ -524,11 +524,12 @@ describe("agent-browser runtime lifecycle", () => {
 
 	it("keeps the session's private endpoint out of what a command returns", async () => {
 		const endpoint = "ws://127.0.0.1:1/fixture-token";
+		let streamFails = false;
 		const { dataDir, runtime } = await fixture({
 			start: async () => endpoint,
 			processRunner: async (...args) => {
 				const command = args[1] as string[];
-				if (command[0] === "stream") return { stdout: "", stderr: "", exitCode: 0 };
+				if (command[0] === "stream") return { stdout: "", stderr: streamFails ? `lost ${endpoint}` : "", exitCode: streamFails ? 1 : 0 };
 				if (command[0] === "click") return { stdout: "", stderr: `cannot reach ${endpoint}`, exitCode: 1 };
 				return {
 					stdout: JSON.stringify({ success: true, data: { url: "http://example.test/", lifecycle: { requested: endpoint } } }),
@@ -545,6 +546,10 @@ describe("agent-browser runtime lifecycle", () => {
 			const failure = await runtime.run("session-1", ["click", "@e1"], provider).catch((error: Error) => error);
 			expect(failure).toMatchObject({ code: "AGENT_BROWSER_COMMAND_FAILED" });
 			expect((failure as Error).message).not.toContain("fixture-token");
+			streamFails = true;
+			const startFailure = await runtime.run("session-1", ["get", "url"], provider).catch((error: Error) => error);
+			expect(startFailure).toMatchObject({ code: "AGENT_BROWSER_START_FAILED" });
+			expect((startFailure as Error).message).not.toContain("fixture-token");
 		} finally {
 			await runtime.dispose();
 			await cleanup(dataDir);

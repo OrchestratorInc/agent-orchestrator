@@ -39,7 +39,7 @@ const NATIVE_ENV_ALLOWLIST = new Set([
 	"force_color",
 ]);
 
-const PRIVATE_ENDPOINT_TOKEN = "[private]";
+const PRIVATE_ENDPOINT_PLACEHOLDER = "[private]";
 
 const ALLOWED_COMMANDS = new Set([
 	"open",
@@ -1109,8 +1109,8 @@ function withoutPrivateEndpoint(result: NativeProcessResult, endpoint: string | 
 	if (!token) return result;
 	return {
 		...result,
-		stdout: result.stdout.replaceAll(token, PRIVATE_ENDPOINT_TOKEN),
-		stderr: result.stderr.replaceAll(token, PRIVATE_ENDPOINT_TOKEN),
+		stdout: result.stdout.replaceAll(token, PRIVATE_ENDPOINT_PLACEHOLDER),
+		stderr: result.stderr.replaceAll(token, PRIVATE_ENDPOINT_PLACEHOLDER),
 	};
 }
 
