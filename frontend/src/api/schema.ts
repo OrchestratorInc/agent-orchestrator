@@ -2217,23 +2217,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/devices/availability": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Turn devices on or off for every client; the desktop app sends its Developer mode, and devices start off on every daemon boot */
-        put: operations["setDeviceAvailability"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/devices/setup": {
         parameters: {
             query?: never;
@@ -11211,12 +11194,6 @@ export interface components {
             args: string[];
             command: string;
         };
-        DeviceAvailabilityRequest: {
-            enabled: null | boolean;
-        };
-        DeviceAvailabilityResponse: {
-            enabled: boolean;
-        };
         DeviceLease: {
             agentDevice: components["schemas"]["DeviceAgentControl"];
             device: components["schemas"]["DeviceSummary"];
@@ -11243,7 +11220,7 @@ export interface components {
             reason?: string;
         };
         DeviceStatusResponse: {
-            /** @description Whether devices are available: the desktop app's Developer mode is on. While false, only status, a session's lease and releasing a device are served. */
+            /** @description Always true. Phone apps released before devices left Developer mode show them only when it is. */
             available: boolean;
             devices: components["schemas"]["DeviceSummary"][];
             /** @description Whether the user turned device support on. */
@@ -12666,6 +12643,12 @@ export interface components {
         PushDeviceEnvelope: {
             device: components["schemas"]["PushDeviceResponse"];
         };
+        PushDeviceNotifications: {
+            /** @description False when the phone has muted this machine: none of its notifications are pushed. */
+            enabled: boolean;
+            /** @description Notification kinds the phone does not want pushed, such as pr_merged or other. Unknown kinds are ignored. At most 32, each at most 64 characters. */
+            mutedKinds?: string[];
+        };
         PushDeviceResponse: {
             /** Format: date-time */
             createdAt: string;
@@ -12743,6 +12726,8 @@ export interface components {
             hostName?: string;
             /** @description Stable per-install device id, keying the registry so a rotated push token updates the same row. Optional: older app builds omit it and the daemon synthesizes one. */
             installId?: string;
+            /** @description Which of this daemon's notifications the phone wants pushed, from the phone's own settings. Omitted: the choice the phone last sent stands (every notification for a phone that never sent one). The choice is kept with the installId: a registration without one is matched only by its token, so after the token rotates it starts again from every notification. */
+            notifications?: components["schemas"]["PushDeviceNotifications"];
             /** @description This phone is paired with no other host, so its push notifications leave the host's name out. */
             onlyHost?: boolean;
             /**
@@ -23873,48 +23858,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeviceStatusResponse"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    setDeviceAvailability: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DeviceAvailabilityRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeviceAvailabilityResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Not Implemented */
