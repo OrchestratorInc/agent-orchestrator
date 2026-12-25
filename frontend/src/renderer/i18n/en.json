@@ -7741,5 +7741,7 @@
 	"cloudDesktop.annotate.errorBusy": "Chat is busy right now. Try attaching again in a moment.",
 	"settings.orchestratorModeCloudFailed": "Switched here, but some of your Cloud projects didn't switch. Try again.",
 	"sessionsMenu.search": "Search sessions",
+	"newTabMenu.moreAgents": "More agents",
+	"newTabMenu.moreSessions": "More sessions",
 	"sessionsMenu.empty": "No other sessions to open"
 }

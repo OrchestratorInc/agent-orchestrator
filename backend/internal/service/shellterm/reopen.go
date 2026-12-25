@@ -142,7 +142,7 @@ func (s *Service) ReopenShellTerminal(ctx context.Context, in ReopenShellTermina
 		return ShellTerminal{}, err
 	}
 	s.removeSavedOutput(rec.HandleID)
-	go s.deliverAgentResume(context.WithoutCancel(ctx), terminal.HandleID, launch.argv, readiness, resumeCommand)
+	go s.deliverAgentCommand(context.WithoutCancel(ctx), terminal.HandleID, launch.argv, readiness, resumeCommand)
 	return terminal, nil
 }
 
@@ -160,27 +160,27 @@ func (s *Service) endedShellTerminal(ctx context.Context, handleID string) (Shel
 	return rec, nil
 }
 
-func (s *Service) deliverAgentResume(ctx context.Context, handleID string, shellArgv []string, readiness cueShellReadiness, command string) {
+func (s *Service) deliverAgentCommand(ctx context.Context, handleID string, shellArgv []string, readiness cueShellReadiness, command string) {
 	defer readiness.cleanup()
 	ctx, cancel := context.WithTimeout(ctx, agentResumeDeliveryTimeout)
 	defer cancel()
 	handle := ports.RuntimeHandle{ID: handleID}
 	if err := s.waitForCueShellReady(ctx, handle, readiness.file); err != nil {
-		s.log.Warn("reopened shell terminal: agent resume not sent", "handleId", handleID, "error", err)
+		s.log.Warn("shell terminal: agent command not sent", "handleId", handleID, "error", err)
 		return
 	}
 	delivery, err := prepareCueCommand(s.dataDir, shellArgv, command)
 	if err != nil {
-		s.log.Warn("reopened shell terminal: agent resume not prepared", "handleId", handleID, "error", err)
+		s.log.Warn("shell terminal: agent command not prepared", "handleId", handleID, "error", err)
 		return
 	}
 	defer delivery.cleanup()
 	if err := s.runtime.SendMessage(ctx, handle, delivery.input); err != nil {
-		s.log.Warn("reopened shell terminal: agent resume not sent", "handleId", handleID, "error", err)
+		s.log.Warn("shell terminal: agent command not sent", "handleId", handleID, "error", err)
 		return
 	}
 	if err := waitForCueCommandConsumed(ctx, delivery.file); err != nil {
-		s.log.Warn("reopened shell terminal: agent resume not consumed", "handleId", handleID, "error", err)
+		s.log.Warn("shell terminal: agent command not consumed", "handleId", handleID, "error", err)
 	}
 }
 

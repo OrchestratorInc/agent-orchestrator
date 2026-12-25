@@ -151,6 +151,7 @@ vi.mock("../lib/platform", () => ({
 	hidesShellTopbar: () => true,
 	isMacPlatform: () => false,
 	isLinuxPlatform: () => false,
+	isWindowsPlatform: () => false,
 }));
 // Each test sets the session's computer-use steps; undefined is a timeline not yet read.
 const computerUseTimelineState = vi.hoisted(() => ({
@@ -273,10 +274,14 @@ vi.mock("../lib/api-client", () => ({
 	apiClient: {
 		// The move banner reads the agent's ask to move; the queued answers are for the reviews.
 		GET: vi.fn((path: string, ...args: unknown[]) =>
-			path.endsWith("/move-request") ? Promise.resolve({ error: { code: "NO_MOVE_REQUEST" } }) : reviewGetMock(path, ...args)),
+			path.endsWith("/move-request") ? Promise.resolve({ error: { code: "NO_MOVE_REQUEST" } })
+				: path === "/api/v1/terminal-shells" ? Promise.resolve({ data: { shells: [] }, error: undefined })
+				: path === "/api/v1/agents/readiness" ? Promise.resolve({ data: { agents: [] }, error: undefined })
+				: reviewGetMock(path, ...args)),
 		POST: vi.fn((path: string, ...args: unknown[]) =>
 			path.endsWith("/resume-agent")
 				? resumeAgentPostMock(path, ...args)
+				: path === "/api/v1/agents/readiness/ensure" ? Promise.resolve({ data: { agents: [] }, error: undefined })
 				: chatViewPostMock(path, ...args)),
 	},
 	apiErrorCode: (error: { code?: string }) => error.code,

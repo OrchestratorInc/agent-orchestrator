@@ -7741,5 +7741,7 @@
 	"cloudDesktop.annotate.errorBusy": "Sohbet şu anda meşgul. Birazdan yeniden eklemeyi dene.",
 	"settings.orchestratorModeCloudFailed": "Burada değişti, ancak bazı Cloud projelerin değişmedi. Tekrar deneyin.",
 	"sessionsMenu.search": "Oturumlarda ara",
+	"newTabMenu.moreAgents": "Diğer ajanlar",
+	"newTabMenu.moreSessions": "Diğer oturumlar",
 	"sessionsMenu.empty": "Açılacak başka oturum yok"
 }

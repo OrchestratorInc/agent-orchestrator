@@ -68,7 +68,10 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	const navigate = useNavigate();
 	// A worker opens on the host the orchestrator runs on, not on this machine.
 	const sessionHost = hostId ?? home?.hostId;
-	const openSessionPage = useCallback((sessionId: string) => void navigate(sessionNavigateTarget(undefined, sessionId, sessionHost ?? LOCAL_HOST)), [navigate, sessionHost]);
+	const openSessionPage = useCallback((sessionId: string) => {
+		const cloudSession = botSessions.find((session) => session.id === sessionId && session.cloud);
+		void navigate(sessionNavigateTarget(cloudSession?.workspaceId, sessionId, sessionHost ?? LOCAL_HOST));
+	}, [botSessions, navigate, sessionHost]);
 
 	// The page opens and closes the rail; the store hears it, so the inspector agrees.
 	useLayoutEffect(() => {
