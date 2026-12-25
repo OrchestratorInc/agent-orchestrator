@@ -398,6 +398,8 @@ describe("orchestrator defaults refreshed from Chat", () => {
 		["an effort edit keeps the outside model", { workerEffort: "high" }, { workerModel: "outside" }, {}, { workerModel: "outside", workerEffort: "high" }],
 		["an approval edit goes with its agent", { workerPermissions: "bypass-permissions" }, { workerAgent: "goose" }, {}, { workerAgent: "goose" }],
 		["a model edit keeps its effort", { workerModel: "mine" }, { workerModel: "outside", workerEffort: "high", workerPermissions: "default" }, {}, { workerModel: "mine", workerPermissions: "default" }],
+		["a kept agent does not take another one's approval", { workerModel: "mine" }, { workerAgent: "goose", workerPermissions: "bypass-permissions" }, {}, { workerModel: "mine" }],
+		["an approval edit stays while its agent does", { workerAgent: "goose", workerPermissions: "bypass-permissions" }, { workerAgent: "goose", workerModel: "newer" }, { workerAgent: "goose" }, { workerAgent: "goose", workerModel: "newer", workerPermissions: "bypass-permissions" }],
 		["a value read during a save is not an edit", { workerModel: "outside" }, { workerModel: "newer" }, { workerModel: "outside" }, { workerModel: "newer" }],
 		["a value the save overwrote stays to be saved again", { workerModel: "outside" }, {}, { workerModel: "outside" }, { workerModel: "outside" }],
 	])("rebases a draft: %s", (_name, edits, outside, seen, want) => {

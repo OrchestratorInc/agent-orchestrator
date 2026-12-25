@@ -119,9 +119,10 @@ export function rebased(values: ProjectSettingsDraft, before: ProjectSettingsDra
 	const unedited = (field: DraftField) => values[field] === before[field] || (values[field] === seen[field] && next[field] !== before[field]);
 	const taken = new Set((Object.keys(next) as DraftField[]).filter(unedited));
 	for (const { agent, model, mode, effort, permissions } of roles.map((role) => roleFields[role])) {
-		if (!unedited(agent) || !unedited(model)) for (const field of [agent, model, mode, effort]) taken.delete(field);
-		// An edited mode, effort or approval was chosen for the agent that is gone.
-		else if (next[agent] !== before[agent]) for (const field of [mode, effort, permissions]) taken.add(field);
+		// A mode, effort and approval belong to the agent they were chosen for.
+		const otherAgent = next[agent] !== values[agent];
+		if (!unedited(agent) || !unedited(model)) for (const field of [agent, model, mode, effort, ...(otherAgent ? [permissions] : [])]) taken.delete(field);
+		else if (otherAgent) for (const field of [mode, effort, permissions]) taken.add(field);
 	}
 	return withFields(values, next, [...taken]);
 }
