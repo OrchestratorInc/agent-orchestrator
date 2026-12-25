@@ -223,6 +223,8 @@ func ErrorCode(err error) string {
 		return "history_load_failed"
 	case errors.Is(err, ports.ErrChatResumeFailed):
 		return "resume_failed"
+	case errors.Is(err, ports.ErrAgentModelConfigurationMissing):
+		return "config_missing"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
 	}
