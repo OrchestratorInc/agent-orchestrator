@@ -26,6 +26,13 @@ type Plugin struct {
 func New() *Plugin { return &Plugin{} }
 
 var _ adapters.Adapter = (*Plugin)(nil)
+var _ ports.AgentExitDetector = (*Plugin)(nil)
+
+// ExitDetectionMode keeps a shell from taking over the terminal when Neovate ends; it has no exit hook.
+func (p *Plugin) ExitDetectionMode() ports.AgentExitDetectionMode {
+	return ports.AgentExitDetectionSupervisor
+}
+
 var _ ports.Agent = (*Plugin)(nil)
 var _ ports.AgentAuthChecker = (*Plugin)(nil)
 var _ ports.AgentBinaryResolver = (*Plugin)(nil)
