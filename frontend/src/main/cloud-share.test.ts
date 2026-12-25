@@ -752,3 +752,18 @@ it("rethrows a Chromium network failure from the share request that made it", as
 	expect(thrown).toMatchObject({ name: "Error", message: original.message, cause: original });
 	expect((thrown as Error).stack).toContain("cloud-share");
 });
+
+it("never lets a redirect carry the sign-in token to another address", async () => {
+	const forwarded: Array<string | null> = [];
+	const redirecting: CloudShareApi = {
+		...silentControlPlane(),
+		fetch: async (_url, init) => {
+			if (init.redirect === "error") throw new TypeError("redirect refused");
+			forwarded.push(new Headers(init.headers).get("authorization"));
+			return new Response(JSON.stringify({ shares: [], limit: 3, used: 0 }));
+		},
+	};
+	await expect(listShareLinks(redirecting, "https://cp.test")).rejects.toThrow("redirect refused");
+	await expect(shareLinksAvailable(redirecting, "https://cp.test")).resolves.toBeNull();
+	expect(forwarded).toEqual([]);
+});
