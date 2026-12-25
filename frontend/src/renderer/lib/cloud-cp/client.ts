@@ -261,7 +261,7 @@ export interface CloudCpClientOptions {
 	 * method and path (under /api/cloud/v1, without the query), so a refusal can
 	 * be tied to the session it named.
 	 */
-	onPlanRefused?: (code: string, request: { method: string; path: string }) => void;
+	onPlanRefused?: (code: string, request: { method: string; path: string; explained?: boolean }) => void;
 }
 
 export interface CloudCpRequestOptions {
@@ -289,6 +289,8 @@ export interface CloudCpWorkspaceRequestOptions extends CloudCpRequestOptions {
  */
 export interface CloudCpMutationOptions extends CloudCpRequestOptions {
 	idempotencyKey?: string;
+	/** The caller tells the person about a refusal for the plan itself, so the app does not open Upgrade over what they are doing. */
+	explainsPlanRefusal?: boolean;
 }
 
 export interface CloudCpArtifactCommentsListOptions extends CloudCpRequestOptions {
@@ -1103,6 +1105,8 @@ type QueryParams = Record<string, string | number | readonly string[] | undefine
 
 interface SendOptions {
 	body?: unknown;
+	/** CloudCpMutationOptions.explainsPlanRefusal. */
+	explainsPlanRefusal?: boolean;
 	query?: QueryParams;
 	signal?: AbortSignal;
 	idempotencyKey?: string;
@@ -1283,7 +1287,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			// org-scoped call. Fire before throwing so callers still see the error.
 			if (response.status === 403 && init.resourceForbidden !== true) onForbidden?.();
 			const error = await errorFromResponse(response);
-			if (error.code && PLAN_REFUSAL_CODES.has(error.code)) onPlanRefused?.(error.code, { method, path });
+			if (error.code && PLAN_REFUSAL_CODES.has(error.code)) onPlanRefused?.(error.code, { method, path, ...(init.explainsPlanRefusal ? { explained: true } : {}) });
 			throw error;
 		}
 		return response;
@@ -1510,6 +1514,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				body,
 				signal: o?.signal,
 				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
+				explainsPlanRefusal: o?.explainsPlanRefusal,
 			}),
 		getSession: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}`, { signal: o?.signal }),

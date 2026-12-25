@@ -18,7 +18,7 @@ const computer = project("ops");
 const cloud = project("twin", { kind: "cloud" });
 const host = project("ops-far", { hostId: "h1" });
 const choices = (over: Partial<RunsOnChoices> = {}): RunsOnChoices => ({
-	places: SEPARATE_PLACES, home: computer, setting: "", auto: { place: "computer" }, full: undefined,
+	places: SEPARATE_PLACES, home: computer, setting: "", auto: { place: "computer" }, full: undefined, stillFull: async () => over.full,
 	options: [
 		{ id: "computer", kind: "computer", project: computer },
 		{ id: "cloud", kind: "cloud", project: cloud },
@@ -84,6 +84,14 @@ describe("RunsOnPicker", () => {
 		expect(onGo).toHaveBeenLastCalledWith(undefined, "ops");
 	});
 
+	it("goes to Cloud without asking when the plan has room again", async () => {
+		show({ full: "slots", stillFull: async () => undefined });
+		await open();
+		await userEvent.click(await option("Cloud"));
+		await waitFor(() => expect(onGo).toHaveBeenCalledWith(undefined, "twin"));
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
 	it("lets a send through on Auto, and asks first only when both places are full", async () => {
 		const view = show();
 		await expect(gate.current!.before()).resolves.toBe(true);
@@ -101,10 +109,24 @@ describe("RunsOnPicker", () => {
 
 	it("offers this computer when Cloud refuses a start for its plan, not for other failures", async () => {
 		show({}, cloud);
-		act(() => gate.current!.refused("REPO_NOT_FOUND"));
+		act(() => useRunsOnPick.setState({ refused: "REPO_NOT_FOUND" }));
 		expect(screen.queryByRole("dialog")).toBeNull();
-		act(() => gate.current!.refused("WORKER_SLOTS_FULL"));
+		act(() => useRunsOnPick.setState({ refused: "WORKER_SLOTS_FULL" }));
 		await userEvent.click(await screen.findByRole("button", { name: "Run on this computer" }));
 		expect(onGo).toHaveBeenLastCalledWith(undefined, "ops");
+	});
+
+	it("still knows the pick, and asks, when Cloud refuses while a send has taken it off the page", async () => {
+		const view = show({}, cloud);
+		await open();
+		await userEvent.click(await option("Cloud"));
+		view.unmount();
+		useRunsOnPick.setState({ refused: "SESSION_LIMIT_REACHED" });
+		onGo.mockReset();
+		show({}, cloud);
+		expect(await screen.findByRole("heading", { name: "Your Cloud plan is full" })).toBeVisible();
+		expect(onGo).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole("button", { name: "Wait" }));
+		expect(screen.getByRole("button", { name: "Runs on: Cloud" })).toBeVisible();
 	});
 });

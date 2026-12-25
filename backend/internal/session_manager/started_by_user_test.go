@@ -30,6 +30,9 @@ func TestStartedByUser(t *testing.T) {
 		"run now":         {context.Background(), with(func(c *ports.SpawnConfig) { c.AutomationRunID = &run }), false},
 		"moved here":      {context.Background(), with(func(c *ports.SpawnConfig) { c.MovedHere = true }), false},
 		"own, moved here": {context.Background(), with(func(c *ports.SpawnConfig) { c.MovedHere, c.StartedByUser = true, true }), true},
+		"own, moved here with its conversation": {context.Background(), with(func(c *ports.SpawnConfig) {
+			c.MovedHere, c.StartedByUser, c.Transfer = true, true, &ports.SpawnTransfer{}
+		}), true},
 		"reports elsewhere": {context.Background(), with(func(c *ports.SpawnConfig) {
 			c.MovedHere, c.StartedByUser, c.ReportsTo = true, true, &domain.SessionRef{Place: domain.PlaceCloud, SessionID: "s1"}
 		}), false},

@@ -184,10 +184,10 @@ export async function createCloudChatSessionWithFiles(
 	files: readonly CloudTaskFile[],
 	/** Uploads one file to the session; the signal stops it once another file failed. */
 	upload: (sessionId: string, file: CloudTaskFile, signal: AbortSignal) => Promise<{ id: string }>,
-	options: { idempotencyKey?: string } = {},
+	{ explainsPlanRefusal, ...options }: Pick<CloudCpMutationOptions, "idempotencyKey" | "explainsPlanRefusal"> = {},
 ): Promise<CloudCpSessionResponse> {
 	return startChatWithFiles(client, orgId, body, files, upload,
-		(start, idempotencyKey) => createCloudSession(client, orgId, start, { idempotencyKey }), options);
+		(start, idempotencyKey) => createCloudSession(client, orgId, start, { idempotencyKey, ...(explainsPlanRefusal ? { explainsPlanRefusal } : {}) }), options);
 }
 
 /**

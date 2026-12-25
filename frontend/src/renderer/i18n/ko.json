@@ -7800,5 +7800,8 @@
 	"combine.busy": "합치는 중…",
 	"combine.done": "하나의 오케스트레이터로 합쳤습니다",
 	"combine.failed": "합치지 못했습니다. 다시 시도하세요.",
-	"shell.removeOrchestratorEverywhere": "이 컴퓨터와 클라우드에서 모두 제거되며 양쪽 워커가 종료됩니다."
+	"shell.removeOrchestratorEverywhere": "이 컴퓨터와 클라우드에서 모두 제거되며 양쪽 워커가 종료됩니다.",
+	"move.summaryTogether": "이 세션은 <project>{{project}}</project>에 그대로 남아 전체 대화와 함께 Cloud에서 계속됩니다.",
+	"move.summaryTogetherNote": "이 세션은 <project>{{project}}</project>에 그대로 남아 대화 요약과 함께 Cloud에서 계속됩니다.",
+	"moveHere.starting": "Cloud에서 이 세션이 준비되기를 기다리는 중입니다."
 }

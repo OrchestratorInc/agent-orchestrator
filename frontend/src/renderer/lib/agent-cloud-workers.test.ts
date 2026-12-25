@@ -33,7 +33,7 @@ describe("startAgentWorker", () => {
 		expect(createSession).toHaveBeenCalledWith("org", {
 			projectId: "twin", kind: "worker", harness: "claude-code", displayName: "Tests", prompt: "Fix the tests",
 			defaultInterfaceMode: "chat", forOrchestrator: true, model: "opus", approvalMode: "auto", requestedOutput: "artifact",
-		}, { idempotencyKey: "key-1" });
+		}, { idempotencyKey: "key-1", explainsPlanRefusal: true });
 		expect(onStarted).toHaveBeenCalledWith({ id: "s1" });
 	});
 

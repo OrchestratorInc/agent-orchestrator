@@ -8,16 +8,16 @@ import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
 import { useCloudOffering } from "./useCloudOffering";
 import { useCloudOrg } from "./useCloudOrg";
 import { useProviderConnections } from "./useProviderConnections";
-import { cloudProjectsQueryKey, cloudSessionsQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, useWorkspaceQuery, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { cloudProjectsQueryKey, cloudSessionsQueryKey, seedCreatedFreestyleSession, useCloudProjectsQuery, useCloudSessionsQuery, useWorkspaceQuery, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { apiErrorCode, apiErrorDetails } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
-import { uploadCloudTranscript, uploadCloudTranscriptSidecar } from "../lib/cloud-attachments";
+import { cloudTranscriptImportId, uploadCloudTranscript, uploadCloudTranscriptSidecar } from "../lib/cloud-attachments";
 import { unsettledMoveKey, useUnfinishedMoveStore, useUnsettledMoveStore } from "../lib/move-finish";
 import { agentLabel } from "../lib/agent-options";
 import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../lib/cloud-agents";
 import { clientForSessionHost, labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
-import type { CloudCpBillingSummary } from "../lib/cloud-cp";
+import type { CloudCpBillingSummary, CloudCpSession } from "../lib/cloud-cp";
 import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
 import { artifactUploader } from "../lib/move-artifacts";
 import { canManageBilling } from "../lib/cloud-offering";
@@ -26,6 +26,7 @@ import { CLOUD_ARTIFACTS_FEATURE, CLOUD_BRANCH_FEATURE, CLOUD_REPOSITORIES_FEATU
 import { repoKey } from "../lib/repo-key";
 import { additionalReposProblemMessage } from "../components/CloudAdditionalReposEditor";
 import { useWantedLinks } from "../lib/project-links";
+import { slotRefusal } from "../lib/runs-on";
 import { cloudPlaceOf, useEnsureCloudTwin } from "./useCloudTwin";
 import { useOrchestratorPlaces, useProjectComputers } from "./useOrchestratorPlaces";
 import { useProjectRepos } from "./useProjectBot";
@@ -393,6 +394,7 @@ export function useSessionMove(session: WorkspaceSession) {
 		setArtifactsProgress(undefined);
 		setError(undefined);
 		setResult(undefined);
+		let settle: (() => void) | undefined;
 		try {
 			const moved = await moveSession(
 				{
@@ -417,6 +419,22 @@ export function useSessionMove(session: WorkspaceSession) {
 						createdProject.current = id;
 					},
 					cloudRequest,
+					...(home.together
+						? {
+							// Read again, since a slot may have come free since: Cloud has the last word.
+							refusedAhead: async () => {
+								if (!offering.selfServeBilling) return undefined;
+								const read = await billing.refetch();
+								return read.isSuccess ? slotRefusal(read.data, orchestrator ? "orchestrator" : "worker") : undefined;
+							},
+							// Listed at once, so its row is there when this computer's goes.
+							onStarted: (started: CloudCpSession) => {
+								seedCreatedFreestyleSession(queryClient, cloudBaseUrl, target.orgId, started);
+								// From now on it is one orchestrator in two places, whose messages and reports go between them.
+								if (intoTwin && home.workspace) wantLink({ projectId: home.workspace.id, cloudProjectId: started.projectId, orgId: target.orgId, accountId: userId });
+							},
+						}
+						: {}),
 					sourceErrorText,
 					...(hostLabel ? { noAnswerText: t("move.hostNoAnswer", { host: hostLabel }) } : {}),
 					onCreate: ({ request, key, pushed, artifacts, agentWasRunning }) => {
@@ -429,21 +447,22 @@ export function useSessionMove(session: WorkspaceSession) {
 						: {}),
 					...(carriesTranscript
 						? {
+							transcriptImportId: (agentSessionId: string) => cloudTranscriptImportId(target.orgId, userId, agentSessionId),
 							uploadTranscript: (importId: string, harness: string, agentSessionId: string, gzip: Uint8Array) => uploadCloudTranscript(cloudBaseUrl, target.orgId, importId, harness, agentSessionId, gzip),
 							uploadTranscriptSidecar: (importId: string, gzip: Uint8Array) => uploadCloudTranscriptSidecar(cloudBaseUrl, target.orgId, importId, gzip),
 						}
 						: {}),
 				},
 			);
-			useUnsettledMoveStore.getState().set(attemptKey, undefined);
+			// The row here covers the one in Cloud until this computer's list has let go of it.
+			settle = () => useUnsettledMoveStore.getState().set(attemptKey, undefined);
+			if (!home.together) settle();
 			if (moved.completeError) {
 				// The session runs in Cloud; recording that here is retried until it lands.
 				useUnfinishedMoveStore.getState().add({
 					kind: "complete", host: session.hostId, sessionId: session.id, moveId, orgId: target.orgId, cloudSessionId: moved.sessionId, accountId: userId,
 				});
 			}
-			// From now on the session's messages and reports go between the two places.
-			if (intoTwin && home.workspace) wantLink({ projectId: home.workspace.id, cloudProjectId: moved.projectId, orgId: target.orgId, accountId: userId });
 			setResult(moved);
 			return moved;
 		} catch (failure) {
@@ -458,7 +477,7 @@ export function useSessionMove(session: WorkspaceSession) {
 			setError(failure instanceof Error ? failure : new AoError("SESSION_MOVE_FAILED", String(failure)));
 			return undefined;
 		} finally {
-			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(sourceHost) });
+			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(sourceHost) }).finally(settle);
 			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
 			void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
 		}
@@ -468,6 +487,8 @@ export function useSessionMove(session: WorkspaceSession) {
 	return {
 		sourceHost, hostLabel, step, steps, result, error, moving, saved, loading: loading || githubPending || orgPending, unavailable, access: severalUnavailable ? undefined : access, accessRepos, needsPlan, repo, repoName, repoNames, renamedFolders, project, newProject, branch,
 		target, changes, withheld, transcript, artifacts, copiesArtifacts, artifactsProgress, carriesTranscript, start,
+		/** It stays with its orchestrator, which has its place in Cloud. */
+		together: intoTwin,
 		/** The Cloud project this move created, once it has. */
 		createdProjectId: () => createdProject.current,
 	};

@@ -1,7 +1,7 @@
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorCode, apiErrorDetails, apiErrorMessage } from "./api-client";
 import { clipCodeUnits } from "./clip-code-units";
-import { CloudCpError, type CloudCpClient, type CloudCpCreateGitHubProjectRequest, type CloudCpCreateProjectRequest, type CloudCpMoveExportResponse, type CloudCpMoveExportResult, type CloudCpMoveExportRunning, type CloudCpOrchestratorState } from "./cloud-cp";
+import { CloudCpError, type CloudCpClient, type CloudCpCreateGitHubProjectRequest, type CloudCpCreateProjectRequest, type CloudCpMoveExportResponse, type CloudCpMoveExportResult, type CloudCpMoveExportRunning, type CloudCpOrchestratorState, type CloudCpSession } from "./cloud-cp";
 import { apiErrorException } from "./api-error-exception";
 import type { components } from "../../api/schema";
 import type { clientForSessionHost } from "./host-clients";
@@ -261,6 +261,12 @@ export interface MoveDeps {
 	 * handoff note.
 	 */
 	uploadTranscript?: (importId: string, harness: string, agentSessionId: string, gzip: Uint8Array) => Promise<void>;
+	/**
+	 * The id a conversation uploads under: the same for every try, so a new one
+	 * replaces what the last left waiting (Cloud keeps only a few). The
+	 * request's key when unset.
+	 */
+	transcriptImportId?: (agentSessionId: string) => Promise<string>;
 	/** Uploads the conversation's sidecar folder (subagents, saved tool output) to the same import. */
 	uploadTranscriptSidecar?: (importId: string, gzip: Uint8Array) => Promise<void>;
 	/**
@@ -269,6 +275,10 @@ export interface MoveDeps {
 	 * stay here. Unset when Cloud cannot take them, which leaves them all here.
 	 */
 	uploadArtifacts?: (importId: string) => Promise<{ importId?: string; left: { path: string; size: number }[] }>;
+	/** The code Cloud would refuse this session with now, asked before anything stops; undefined when nothing says so. */
+	refusedAhead?: () => Promise<string | undefined>;
+	/** Called with the session Cloud started, as it answered. */
+	onStarted?: (session: CloudCpSession) => void;
 	/** Rewords the source daemon's refusal by its code; any recovery guidance is appended after it. */
 	sourceErrorText?: (code: string | undefined, message: string, details?: Record<string, unknown>) => string;
 	/** The message when the source's Orchestrator does not answer; this computer's by default. */
@@ -403,7 +413,9 @@ export async function moveSession(
 		deps.onCreate?.({ request, key, pushed, artifacts, agentWasRunning: state.agentWasRunning });
 		for (let attempt = 0; attempt < 2 && cloudSessionId === undefined; attempt++) {
 			try {
-				cloudSessionId = (await deps.cloud.createSession(target.orgId, request, { idempotencyKey: key })).session.id;
+				const { session } = await deps.cloud.createSession(target.orgId, request, { idempotencyKey: key, ...(input.together ? { explainsPlanRefusal: true } : {}) });
+				cloudSessionId = session.id;
+				deps.onStarted?.(session);
 			} catch (error) {
 				failure = error;
 				if (cloudRefused(error)) break;
@@ -508,6 +520,8 @@ export async function moveSession(
 	}
 
 	deps.onStep?.("stop");
+	const refusal = await deps.refusedAhead?.();
+	if (refusal) throw new MoveError("Orchestrator Cloud has no room for the session", "stop", refusal, true);
 	const stopped = await unanswered(() => deps.source.POST("/api/v1/sessions/{sessionId}/exit-agent", path), "stop", noAnswer);
 	if (stopped.error && apiErrorCode(stopped.error) !== "AGENT_EXITED") {
 		throw new MoveError(apiErrorMessage(stopped.error, "Could not stop the agent"), "stop", apiErrorCode(stopped.error), false);
@@ -692,7 +706,7 @@ export function localHarness(cloud: string): string {
 async function carryTranscript(
 	deps: MoveDeps,
 	path: { params: { path: { sessionId: string } } },
-	importId: string,
+	requestKey: string,
 	harness: string,
 ): Promise<{ importId?: string; warnings: MoveWarning[] }> {
 	if (!deps.uploadTranscript) return { warnings: [] };
@@ -705,7 +719,9 @@ async function carryTranscript(
 	} catch {
 		return { warnings: [{ kind: "transcript", reason: "This computer's Orchestrator did not answer." }] };
 	}
+	let importId = requestKey;
 	try {
+		importId = await deps.transcriptImportId?.(transcript.agentSessionId) ?? importId;
 		await deps.uploadTranscript(importId, harness, transcript.agentSessionId, decode(transcript.transcriptGzip));
 	} catch (error) {
 		return { warnings: [{ kind: "transcript", reason: apiErrorMessage(error, "The upload failed.") }] };

@@ -67,14 +67,19 @@ export function useOrchestratorPlaces(projects: readonly WorkspaceSummary[], rem
 		const asked = wanted.map(({ projectId, cloudProjectId, host }) => ({
 			projectId, cloudProjectId, places: host ? [{ place: host.hostId, localProjectId: host.projectId }] : [],
 		}));
-		// Cloud's copy of what already runs here ends in a moment, and never counts as a second orchestrator.
+		// What a move is taking away ends in a moment, and never counts as a second orchestrator.
 		// The keys of a move are "org:session" for one from Cloud and "host:session" for one of a computer.
 		const cloudSession = (key: string) => key.slice(key.indexOf(":") + 1);
 		const ownSession = (key: string) => sessionUiKey(key.slice(key.lastIndexOf(":") + 1), key.slice(0, key.lastIndexOf(":")) || undefined);
-		const leaving = new Set([...Object.keys(movedHere), ...Object.keys(movingHere).filter((key) => movingHere[key].importUnsettled)].map(cloudSession));
+		const goingToCloud = Object.keys(movingAway).map(ownSession);
+		const wentToCloud = unfinished.flatMap((move) => (move.kind === "complete" ? [sessionUiKey(move.sessionId, move.host)] : []));
+		const leaving = new Set([
+			...[...Object.keys(movedHere), ...Object.keys(movingHere).filter((key) => movingHere[key].importUnsettled)].map(cloudSession),
+			...goingToCloud, ...wentToCloud,
+		]);
 		const moves = {
-			moving: new Set([...Object.keys(movingHere).map(cloudSession), ...Object.keys(movingAway).map(ownSession)]),
-			moved: new Set([...Object.keys(movedHere).map(cloudSession), ...unfinished.flatMap((move) => (move.kind === "complete" ? [sessionUiKey(move.sessionId, move.host)] : []))]),
+			moving: new Set([...Object.keys(movingHere).map(cloudSession), ...goingToCloud]),
+			moved: new Set([...Object.keys(movedHere).map(cloudSession), ...wentToCloud]),
 		};
 		return joinOrchestratorPlaces([...projects, ...remoteProjects], { links: [...links, ...asked], cloudUserId, leaving, moves });
 	}, [cloudUserId, enabled, links, movedHere, movingAway, movingHere, projects, remoteProjects, unfinished, wanted]);

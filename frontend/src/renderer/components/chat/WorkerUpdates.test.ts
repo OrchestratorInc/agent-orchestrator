@@ -94,6 +94,15 @@ describe("worker updates", () => {
 		expect(piggybackedUpdates(message({ origin: "human", text: "How is it going?" }))).toEqual([]);
 	});
 
+	it("hides the news AO Cloud put before the user's message", () => {
+		const news = `What's new:\n\n${batch}\n\nThis is background for you, not for your reply: answer what the user wrote, and mention any of it only if they have to act on it.\n\n`;
+		expect(humanVisibleText(`${news}How is it going?`)).toBe("How is it going?");
+		expect(humanVisibleText("What's new:\n\nnothing from me")).toBe("What's new:\n\nnothing from me");
+		const both = message({ origin: "human", text: `${news}How is it going?\n\n<ao-worker-reports>\n${batch}\n</ao-worker-reports>` });
+		expect(humanVisibleText(both.text)).toBe("How is it going?");
+		expect(piggybackedUpdates(both).map((update) => update.sessionId)).toEqual(["proj-286", "proj-288"]);
+	});
+
 	it("hides a bot's settings from the user's message and reads no reports from them", () => {
 		const settings = "\n\n<ao-bot-context>\nYour settings changed since your last turn.\n</ao-bot-context>";
 		const human = message({ origin: "human", text: `Add the docs repo${settings}` });

@@ -4,7 +4,7 @@ import { Cloud, Laptop, LoaderCircle, Monitor, WandSparkles } from "@/components
 import { useEnsureCloudTwin } from "../hooks/useCloudTwin";
 import type { RunsOnChoices, RunsOnOption } from "../hooks/useRunsOn";
 import { apiErrorMessage } from "../lib/api-client";
-import { fullFromRefusal, holdRunsOnPick, placeOf, RUNS_ON_AUTO, RUNS_ON_CLOUD, RUNS_ON_COMPUTER, type RunsOn, type RunsOnGate, useRunsOnPick } from "../lib/runs-on";
+import { fullFromRefusal, placeOf, RUNS_ON_AUTO, RUNS_ON_CLOUD, RUNS_ON_COMPUTER, type RunsOn, type RunsOnGate, useRunsOnPick } from "../lib/runs-on";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSummary } from "../types/workspace";
@@ -72,8 +72,7 @@ export function RunsOnPicker({ choices, project, disabled, triggerClassName, gat
 	const pick = useRunsOnPick();
 	const opened = pick.key === homeKey;
 	const picked = opened ? pick.picked : undefined;
-	const setPicked = (next: string | undefined) => useRunsOnPick.setState({ key: homeKey, picked: next }, true);
-	useEffect(holdRunsOnPick, []);
+	const setPicked = (next: string | undefined) => useRunsOnPick.setState({ key: homeKey, picked: next });
 	const value = picked ?? (choices.setting || AUTO);
 	const here = placeOf(project);
 	const go = (option: RunsOnOption | undefined) => {
@@ -103,11 +102,10 @@ export function RunsOnPicker({ choices, project, disabled, triggerClassName, gat
 			setPreparing(false);
 		}
 	};
-	const choose = (next: string) => {
-		if (next === RUNS_ON_CLOUD && choices.full) {
-			setAsking({ full: choices.full });
-			return;
-		}
+	const choose = async (next: string) => {
+		// A plan that was full may have room by now.
+		const full = next === RUNS_ON_CLOUD && choices.full ? await choices.stillFull() : undefined;
+		if (full) return setAsking({ full });
 		setPicked(next);
 		if (next === AUTO) return go(find(choices.auto.place));
 		const option = find(next);
@@ -117,11 +115,15 @@ export function RunsOnPicker({ choices, project, disabled, triggerClassName, gat
 		before: () => value === AUTO && choices.auto.ask && here === RUNS_ON_COMPUTER
 			? new Promise<boolean>((answer) => setAsking({ full: choices.full, busy: true, answer }))
 			: Promise.resolve(true),
-		refused: (code) => {
-			const full = here === RUNS_ON_CLOUD ? fullFromRefusal(code) : undefined;
-			if (full && find(RUNS_ON_COMPUTER)) setAsking({ full });
-		},
 	}));
+	// Cloud refused the task: when its plan is why, the person decides.
+	const { refused } = pick;
+	useEffect(() => {
+		if (!refused) return;
+		useRunsOnPick.setState({ refused: undefined });
+		const full = here === RUNS_ON_CLOUD ? fullFromRefusal(refused) : undefined;
+		if (full) setAsking({ full });
+	}, [refused, here]);
 	const place = choices.options.find((option) => option.id === here);
 	const Icon = preparing ? LoaderCircle : value === AUTO ? WandSparkles : ICONS[place?.kind ?? "computer"];
 	const text = preparing
@@ -133,7 +135,7 @@ export function RunsOnPicker({ choices, project, disabled, triggerClassName, gat
 				aria-label={t("runsOn.trigger", { place: text })}
 				value={value}
 				options={options}
-				onChange={choose}
+				onChange={(next) => void choose(next)}
 				disabled={disabled || preparing}
 				menuAlign="start"
 				menuClassName="w-56 max-h-72"

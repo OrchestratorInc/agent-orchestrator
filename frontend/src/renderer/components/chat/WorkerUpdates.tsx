@@ -22,7 +22,7 @@ import { isSteer, type BatchedDelivery, type ConversationItem, type Conversation
 import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
 import { ChatFileIcon } from "./ChatFileIcon";
 import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "./ChatMarkdown";
-import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, withoutBotContext } from "./ChatTimelineItems";
+import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, withoutBotContext, withoutCloudNews } from "./ChatTimelineItems";
 import { ConversationContentItems } from "./ConversationContentItems";
 import { markdownPreviewLines } from "./AsideMarker";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
@@ -189,7 +189,7 @@ export const piggybackedUpdates = cachedBy((item): WorkerUpdate[] => {
 		? item.role === "user" && item.origin === "human" ? item.text : undefined
 		: isSteer(item) && !item.detail?.senderSessionId?.trim() ? item.detail?.text ?? item.summary : undefined;
 	if (text === undefined) return [];
-	const withReports = withoutBotContext(text);
+	const withReports = withoutCloudNews(withoutBotContext(text));
 	const visible = humanVisibleText(withReports);
 	if (visible === withReports) return [];
 	const envelope = withReports

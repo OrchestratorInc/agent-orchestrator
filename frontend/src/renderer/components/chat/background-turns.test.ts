@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationMessage } from "../../types/conversation";
 import { daemonTurnIds, opensWithDigestMarker, shownWakeItems } from "./background-turns";
+import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
 
 const lead = (turnId: string, extra: Partial<ConversationMessage> = {}): ConversationMessage => ({
 	kind: "message", id: `${turnId}-lead`, turnId, sequence: 1, revision: 0, role: "user", origin: "automation",
@@ -12,6 +13,13 @@ describe("daemonTurnIds", () => {
 		const turns = daemonTurnIds([lead("wake"), lead("hello", { clientMessageId: "orchestrator-greeting:qa-engineer-2" })]);
 		expect(turns.has("wake")).toBe(true);
 		expect(turns.has("hello")).toBe(false);
+	});
+
+	it("knows the kickoff by its text once it moved here with its orchestrator, and never takes the user's words for it", () => {
+		const text = "The user just made you in Orchestrator and opened your chat. This note is hidden from them: they see only what you write next, as your first messages.";
+		expect(daemonTurnIds([lead("hello", { text })]).has("hello")).toBe(false);
+		expect(isOrchestratorGreetingNote(lead("hello", { text }))).toBe(true);
+		expect(isOrchestratorGreetingNote(lead("quoted", { origin: "human", text }))).toBe(false);
 	});
 });
 
@@ -27,6 +35,17 @@ describe("replies marked for the digest", () => {
 		expect(opensWithDigestMarker("[dig")).toBe(false);
 		expect(opensWithDigestMarker("[PR", true)).toBe(false);
 		expect(opensWithDigestMarker("", true)).toBe(false);
+	});
+
+	it("shows how a wake ended when it came here with its orchestrator, but not a digest or a worker's move", () => {
+		const wake = lead("review", { text: "Why you woke: api is blocked.\n\nWhat's new:\n\napi: which database?" });
+		const shown = (items: ConversationMessage[], state: string) => shownWakeItems(items, { state }, daemonTurnIds(items)).map((item) => item.id);
+		const items = [wake, reply("r1", "Looking."), reply("r2", "api needs a database name.")];
+		expect(shown(items, "recovered")).toEqual(["r2"]);
+		expect(shown(items, "completed")).toEqual([]);
+		expect(shown([wake, reply("r1", "Looking."), reply("r2", "[digest] Nothing new.")], "recovered")).toEqual([]);
+		const moved = lead("review", { text: "Worker checkout-2 moved to the cloud as session 9a4f8e1d and continues there. Do not respawn it." });
+		expect(shown([moved, reply("r1", "Understood.")], "recovered")).toEqual([]);
 	});
 
 	it("never shows one, even in a turn the chat otherwise shows whole", () => {

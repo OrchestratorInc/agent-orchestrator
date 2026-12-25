@@ -62,7 +62,7 @@ import { TryCloudNudge } from "./nudges/Nudges";
 import { RunsOnPicker } from "./RunsOnPicker";
 import { useOrchestratorPlaces } from "../hooks/useOrchestratorPlaces";
 import { useRunsOn } from "../hooks/useRunsOn";
-import type { RunsOnGate } from "../lib/runs-on";
+import { holdRunsOnPick, type RunsOnGate, useRunsOnPick } from "../lib/runs-on";
 
 /**
  * New task as a chat that has no session yet. The first send creates the
@@ -427,6 +427,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	// On a New Task request, the send the composer waits on lets go and finishes in the background.
 	const liveSend = useRef<LiveSend | null>(null);
 	const runsOnGate = useRef<RunsOnGate | undefined>(undefined);
+	useEffect(holdRunsOnPick, []);
 	const send = (text: string, attachments?: FileAttachmentPayload[], clientMessageId: string = crypto.randomUUID()) => {
 		let release!: () => void;
 		const released = new Promise<void>((resolve) => { release = resolve; });
@@ -457,13 +458,18 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		useUiStore.setState((state) => ({ newChatBackgroundStarts: [...state.newChatBackgroundStarts, { id: live.id, hostKey, name: live.name }] }));
 		live.release();
 		// Once the composer has settled the released send, a fresh page takes over.
-		setTimeout(() => useUiStore.setState((state) => ({ newChatPageKey: state.newChatPageKey + 1 })), 0);
+		setTimeout(() => {
+			useRunsOnPick.setState({ key: "" }, true);
+			useUiStore.setState((state) => ({ newChatPageKey: state.newChatPageKey + 1 }));
+		}, 0);
 	};
 
 	const startTask = async (text: string, attachments: FileAttachmentPayload[] | undefined, clientMessageId: string, live: LiveSend) => {
 		const target = { ...targetRef.current };
 		const saved = readPendingLaunch(hostKey, draftScope, clientMessageId);
 		live.retry = Boolean(saved);
+		// Asked now: the picker leaves the page while the task starts.
+		const asksWhenFull = Boolean(runsOnGate.current);
 		if (!saved && runsOnGate.current && !await runsOnGate.current.before()) {
 			throw new AoError("TASK_CREATE_FAILED", t("runsOn.waiting"));
 		}
@@ -498,7 +504,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			const replay = saved?.replay ?? launch.launchSnapshot();
 			setLaunched(settings);
 			// Ultracode is the one saved with the send, so a retry asks for it as the first try did.
-			const launching = launch.launch(settings.ultracode ? withUltracode(text) : text, { clientRequestId: clientMessageId, replay, attachments });
+			const launching = launch.launch(settings.ultracode ? withUltracode(text) : text, { clientRequestId: clientMessageId, replay, attachments, ...(asksWhenFull ? { explainsPlanRefusal: true } : {}) });
 			writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, replay, settings });
 			live.inFlight = true;
 			if (live.resetRequested) detach(live);
@@ -524,7 +530,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			keepFollowUpBelowBrief();
 			const refused = Object.assign(apiErrorException(error, t("newTask.unableToStart")), { code: "TASK_CREATE_FAILED" });
 			setReportedSendError(refused.message);
-			runsOnGate.current?.refused(error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined);
+			if (asksWhenFull && error instanceof Error && "code" in error && typeof error.code === "string") useRunsOnPick.setState({ refused: error.code });
 			throw refused;
 		} finally {
 			if (live.detached) useUiStore.setState((state) => ({ newChatBackgroundStarts: state.newChatBackgroundStarts.filter((start) => start.id !== clientMessageId) }));

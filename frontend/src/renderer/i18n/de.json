@@ -7800,5 +7800,8 @@
 	"combine.busy": "Wird zusammengeführt…",
 	"combine.done": "Zu einem Orchestrator zusammengeführt",
 	"combine.failed": "Zusammenführen fehlgeschlagen. Versuche es erneut.",
-	"shell.removeOrchestratorEverywhere": "Er wird von diesem Computer und aus der Cloud entfernt, und seine Worker an beiden Orten werden beendet."
+	"shell.removeOrchestratorEverywhere": "Er wird von diesem Computer und aus der Cloud entfernt, und seine Worker an beiden Orten werden beendet.",
+	"move.summaryTogether": "Diese Sitzung bleibt bei <project>{{project}}</project>. Sie läuft in der Cloud mit ihrem vollständigen Verlauf weiter.",
+	"move.summaryTogetherNote": "Diese Sitzung bleibt bei <project>{{project}}</project>. Sie läuft in der Cloud mit einer Zusammenfassung ihres Verlaufs weiter.",
+	"moveHere.starting": "Warten, bis diese Sitzung in der Cloud bereit ist."
 }

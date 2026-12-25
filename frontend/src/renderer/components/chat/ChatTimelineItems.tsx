@@ -1844,8 +1844,18 @@ export function withoutBotContext(text: string): string {
 	return text.slice(0, start);
 }
 
+const CLOUD_NEWS_OPEN = "What's new:\n\n";
+/** Ends the news (orchestratorv2.UserTurnNote). */
+const CLOUD_NEWS_CLOSE = "\n\nThis is background for you, not for your reply: answer what the user wrote, and mention any of it only if they have to act on it.\n\n";
+
+/** Drops the news AO Cloud put before a user's message, which an orchestrator that moved here brings back. */
+export function withoutCloudNews(text: string): string {
+	const end = text.startsWith(CLOUD_NEWS_OPEN) ? text.indexOf(CLOUD_NEWS_CLOSE) : -1;
+	return end < 0 ? text : text.slice(end + CLOUD_NEWS_CLOSE.length);
+}
+
 export function humanVisibleText(fullText: string): string {
-	const text = withoutBotContext(fullText);
+	const text = withoutCloudNews(withoutBotContext(fullText));
 	if (!text.trimEnd().endsWith(WORKER_REPORT_CLOSE)) return text;
 	const reportStart = text.lastIndexOf(`\n\n${WORKER_REPORT_OPEN}\n`);
 	if (reportStart < 0) return text;

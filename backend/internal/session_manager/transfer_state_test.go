@@ -833,5 +833,8 @@ func TestTheOrchestratorLearnsWhetherAMovedWorkerCanBeReached(t *testing.T) {
 		if got := strings.Join(messages.msgs, "\n"); !strings.Contains(got, want) {
 			t.Errorf("linked %v: told %q", linked, got)
 		}
+		if !domain.IsOrchestratorNote(want) {
+			t.Errorf("linked %v: the note would read as the person's message", linked)
+		}
 	}
 }

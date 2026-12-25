@@ -7782,5 +7782,8 @@
 	"combine.busy": "正在合并…",
 	"combine.done": "已合并为一个编排器",
 	"combine.failed": "无法合并，请重试。",
-	"shell.removeOrchestratorEverywhere": "它会从这台电脑和云端移除，两处的 worker 都会结束。"
+	"shell.removeOrchestratorEverywhere": "它会从这台电脑和云端移除，两处的 worker 都会结束。",
+	"move.summaryTogether": "此会话仍属于 <project>{{project}}</project>，将带着完整对话在 Cloud 中继续运行。",
+	"move.summaryTogetherNote": "此会话仍属于 <project>{{project}}</project>，将带着对话摘要在 Cloud 中继续运行。",
+	"moveHere.starting": "正在等待此会话在 Cloud 中就绪。"
 }

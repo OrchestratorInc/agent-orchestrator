@@ -93,7 +93,7 @@ export async function startAgentWorker(request: AgentWorkerRequest, deps: AgentW
 			...(request.approvalMode && APPROVAL_MODES.has(request.approvalMode) ? { approvalMode: request.approvalMode as CloudCpCreateSessionRequest["approvalMode"] } : {}),
 			...(request.requestedOutput === "artifact" ? { requestedOutput: "artifact" as const } : {}),
 		};
-		const { session } = await createCloudSession(deps.client, deps.orgId, body, { idempotencyKey: request.clientRequestId });
+		const { session } = await createCloudSession(deps.client, deps.orgId, body, { idempotencyKey: request.clientRequestId, explainsPlanRefusal: true });
 		deps.onStarted(session);
 		return { sessionId: session.id };
 	} catch (error) {

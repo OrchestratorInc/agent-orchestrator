@@ -1,0 +1,45 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { unsettledMoveKey, useUnfinishedMoveStore, useUnsettledMoveStore } from "../lib/move-finish";
+import { combinableWith } from "../lib/orchestrator-places";
+import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
+
+vi.mock("./useCloudOffering", () => ({ useCloudOffering: () => ({ features: ["project-computers"] }) }));
+vi.mock("./useCloudMeUserId", () => ({ useCloudMeUserId: () => "me" }));
+vi.mock("../lib/api-client", async (importOriginal) => ({ ...(await importOriginal<object>()), apiClient: { GET: async () => ({ data: { hostId: "h1", projects: [] } }) } }));
+
+import { useOrchestratorPlaces } from "./useOrchestratorPlaces";
+
+const orchestrator = (id: string) => ({ id, kind: "orchestrator", status: "idle", title: id, branch: "", workspaceId: "", workspaceName: "", createdAt: "2026-12-25T00:00:00Z", updatedAt: "2026-12-25T00:00:00Z" }) as unknown as WorkspaceSession;
+const identity = { name: "Ops", color: "blue", setUp: true, nameSet: true, orchestratorId: "orc_1" };
+const here = { id: "here", name: "here", path: "/code/here", repoKey: "github.com/acme/app", identity, sessions: [orchestrator("l1")] } as unknown as WorkspaceSummary;
+const there = { id: "there", name: "there", kind: "cloud", path: "", repoKey: "github.com/acme/app", cloudOrgId: "org", cloudCreatedByUserId: "me", identity, sessions: [orchestrator("c1")] } as unknown as WorkspaceSummary;
+const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>;
+const read = () => renderHook(() => useOrchestratorPlaces([here, there]), { wrapper }).result.current;
+
+describe("useOrchestratorPlaces while an orchestrator moves to Cloud", () => {
+	beforeEach(() => {
+		useUnsettledMoveStore.setState({ moves: {} });
+		useUnfinishedMoveStore.setState({ moves: [] });
+	});
+
+	it("shows two running orchestrators as two, and offers to combine them", () => {
+		const places = read();
+		expect(places.doubles).toHaveLength(1);
+		expect(combinableWith(here, [here, there], places, "me")).toBe(there);
+	});
+
+	it.each([
+		["while it moves", () => useUnsettledMoveStore.getState().set(unsettledMoveKey(undefined, "l1"), { moveId: "m1" } as never)],
+		["until this computer has let go of it", () => useUnfinishedMoveStore.setState({ moves: [{ kind: "complete", sessionId: "l1", moveId: "m1", orgId: "org", cloudSessionId: "c1" }] as never })],
+	])("counts it once %s, at its new place", (_, moving) => {
+		moving();
+		const places = read();
+		expect(places.doubles).toEqual([]);
+		expect(places.homeOf(here)).toBe(there);
+		expect(places.placesOf(there)).toEqual([there, here]);
+		expect(combinableWith(there, [here, there], places, "me")).toBeUndefined();
+	});
+});

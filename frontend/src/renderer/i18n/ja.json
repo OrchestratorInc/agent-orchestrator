@@ -7800,5 +7800,8 @@
 	"combine.busy": "まとめています…",
 	"combine.done": "1つのオーケストレーターにまとめました",
 	"combine.failed": "まとめられませんでした。もう一度お試しください。",
-	"shell.removeOrchestratorEverywhere": "このコンピューターとクラウドの両方から削除され、両方のワーカーが終了します。"
+	"shell.removeOrchestratorEverywhere": "このコンピューターとクラウドの両方から削除され、両方のワーカーが終了します。",
+	"move.summaryTogether": "このセッションは <project>{{project}}</project> に残り、会話全体とともに Cloud で続きます。",
+	"move.summaryTogetherNote": "このセッションは <project>{{project}}</project> に残り、会話の要約とともに Cloud で続きます。",
+	"moveHere.starting": "Cloud でこのセッションの準備ができるのを待っています。"
 }

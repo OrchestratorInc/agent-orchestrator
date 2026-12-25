@@ -24,6 +24,7 @@ import { useNavigateToSession } from "../lib/navigate-to-session";
 import { gitHubFullName, gitHubRepositoryNameFromFolder } from "../lib/cloud-project-repos";
 import { repoKey } from "../lib/repo-key";
 import { moveErrorText, withMoveStateText } from "../lib/cloud-move-state";
+import { cloudWorkerStartingDelay, isCloudWorkerStarting, isCloudWorkerTimeout } from "../lib/cloud-worker-starting";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 import { isOrchestratorSession, type WorkspaceSession } from "../types/workspace";
@@ -45,6 +46,9 @@ import { MoveCloudAccess, useMoveSignIn } from "./MoveCloudAccess";
 import { MoveIllustration } from "./MoveIllustration";
 import { MoveOrchestratorHere, MoveOrchestratorToCloud } from "./MoveOrchestratorDialog";
 import { moveFailureNote, MoveStepList } from "./MoveSteps";
+
+/** Its machine is still being made ready, or its worker has not connected yet. */
+const isStarting = (error: unknown) => isCloudWorkerStarting(error) && !isCloudWorkerTimeout(error);
 
 /** The session the Move to AO Cloud dialog is open for, mounted once in the shell. */
 export function MoveSessionDialog() {
@@ -74,7 +78,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	const navigateToSession = useNavigateToSession();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const move = useSessionMove(session);
-	const { hostLabel, step, steps, result, error, moving, saved, loading, unavailable, access, accessRepos, needsPlan, repoName, repoNames, renamedFolders, project, newProject, branch, target, changes, withheld, transcript, artifacts, copiesArtifacts, artifactsProgress, carriesTranscript } = move;
+	const { hostLabel, step, steps, result, error, moving, saved, loading, unavailable, access, accessRepos, needsPlan, repoName, repoNames, renamedFolders, project, newProject, branch, target, changes, withheld, transcript, artifacts, copiesArtifacts, artifactsProgress, carriesTranscript, together } = move;
 	const offering = useCloudOffering();
 	const openSettings = useUiStore((state) => state.openGlobalSettings);
 	const choosePlan = () => {
@@ -103,7 +107,9 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	// The move can run: nothing in the way, so the footer offers it.
 	const ready = step !== undefined || (!loading && !access && !unavailable);
 	const projectName = project?.displayName ?? newProject?.request.displayName ?? "";
-	const summaryKey = project
+	const summaryKey = together
+		? carriesTranscript ? "move.summaryTogether" : "move.summaryTogetherNote"
+		: project
 		? carriesTranscript ? "move.summaryExisting" : "move.summaryExistingNote"
 		: carriesTranscript ? "move.summaryNew" : "move.summaryNewNote";
 	const summary = (
@@ -138,6 +144,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 						seed={workspace?.path || session.workspaceId}
 						state={result ? "done" : "idle"}
 						title={session.title}
+						together={together}
 						working={agentWorking}
 					/>
 				) : null}
@@ -418,7 +425,9 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			throw withMoveStateText(error);
 		}),
 		enabled: Boolean(cloudClient),
-		retry: false,
+		// A session that is not ready yet is asked again until it can answer.
+		retry: (_failures, error) => isStarting(error),
+		retryDelay: (_failures, error) => cloudWorkerStartingDelay(1, error),
 		gcTime: 0,
 	});
 	const branch = preview.data?.branch ?? "";
@@ -604,7 +613,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 						loading ? (
 							<p role="status" className="flex items-center gap-2 text-sm text-settings-muted">
 								<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
-								{t("move.loading")}
+								{t(isStarting(preview.failureReason) ? "moveHere.starting" : "move.loading")}
 							</p>
 						) : (
 							<>

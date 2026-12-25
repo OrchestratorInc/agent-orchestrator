@@ -81,6 +81,9 @@ func TestArrivedWorkerIsAnnouncedToTheOrchestrator(t *testing.T) {
 			t.Fatalf("note missing %q:\n%s", want, msg.msgs[0])
 		}
 	}
+	if !domain.IsOrchestratorNote(msg.msgs[0]) {
+		t.Fatalf("the note would read as the person's message:\n%s", msg.msgs[0])
+	}
 
 	m.SetLinkedProjects(&linkedWithLaptop{parents: map[domain.SessionID]*domain.SessionRef{"web-10": parentOnLaptop}})
 	m.tellOrchestratorAboutArrival(context.Background(), domain.SessionRecord{ID: "web-10", ProjectID: "web"}, transfer)

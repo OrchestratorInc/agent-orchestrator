@@ -7780,5 +7780,8 @@
 	"combine.busy": "Birleştiriliyor…",
 	"combine.done": "Tek orkestratörde birleştirildi",
 	"combine.failed": "Birleştirilemedi. Yeniden deneyin.",
-	"shell.removeOrchestratorEverywhere": "Bu bilgisayardan ve Cloud’dan kaldırılır; her iki yerdeki çalışanları sona erer."
+	"shell.removeOrchestratorEverywhere": "Bu bilgisayardan ve Cloud’dan kaldırılır; her iki yerdeki çalışanları sona erer.",
+	"move.summaryTogether": "Bu oturum <project>{{project}}</project> ile kalır. Tüm konuşmasıyla Cloud'da devam eder.",
+	"move.summaryTogetherNote": "Bu oturum <project>{{project}}</project> ile kalır. Konuşmasının bir özetiyle Cloud'da devam eder.",
+	"moveHere.starting": "Bu oturumun Cloud'da hazır olması bekleniyor."
 }

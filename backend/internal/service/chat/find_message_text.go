@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 var findAttachmentSuffix = regexp.MustCompile(`(?:\n\n|^)(?:Attached files \(read these files in the workspace(?: for context)?\)|Attached images \(read these files in the workspace for visual context\)):\n((?:- [^\n]+(?:\n|$))+)$`)
@@ -116,12 +117,25 @@ func withoutTurnContext(text string) string {
 	return text
 }
 
+// withoutCloudNews drops the news AO Cloud put before a user's message, which
+// an orchestrator that moved here brings back, like the desktop
+// humanVisibleText rule.
+func withoutCloudNews(text string) string {
+	if !strings.HasPrefix(text, "What's new:\n\n") {
+		return text
+	}
+	if _, written, ok := strings.Cut(text, "\n\n"+orchestratorv2.UserTurnNote+"\n\n"); ok {
+		return written
+	}
+	return text
+}
+
 func findMessageText(message domain.ConversationMessage) string {
 	source := message.Text
 	if message.Role != domain.MessageRoleUser {
 		return source
 	}
-	source = withoutTurnContext(source)
+	source = withoutCloudNews(withoutTurnContext(source))
 	if strings.HasSuffix(source, "</ao-worker-reports>") {
 		if index := strings.LastIndex(source, "\n\n<ao-worker-reports>\n"); index >= 0 {
 			source = source[:index]

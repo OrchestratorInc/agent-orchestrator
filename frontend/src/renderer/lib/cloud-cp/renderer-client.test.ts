@@ -78,6 +78,19 @@ describe("handlePlanRefusal", () => {
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
 	});
 
+	it("stays where the person is when the caller explains the refusal, and reads the usage again", () => {
+		seedBillingMode("self_serve");
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		handlePlanRefusal("SESSION_LIMIT_REACHED", { method: "POST", path: "/orgs/org-1/sessions", explained: true }, now);
+		expect(useUiStore.getState().settingsModal).toBeNull();
+		expect(useUiStore.getState().globalToasts).toEqual([]);
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-billing"] });
+		invalidate.mockRestore();
+		// It is no prompt, so the next refusal still opens Upgrade.
+		handlePlanRefusal("SESSION_LIMIT_REACHED", { method: "POST", path: "/orgs/org-1/sessions" }, now + 1);
+		expect(useUiStore.getState().settingsModal).toMatchObject({ section: "billing" });
+	});
+
 	it("opens Upgrade for a plan refusal and records where it came from", () => {
 		seedBillingMode("self_serve");
 		handlePlanRefusal("PLAN_REQUIRED", { method: "POST", path: "/orgs/org-1/sessions" }, now);

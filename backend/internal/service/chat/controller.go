@@ -4701,9 +4701,11 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		}
 		// A transcript records no sender. A prompt that is, whole, AO Cloud's
 		// pull request feedback (a session moved here from AO Cloud) is AO's,
-		// and reads as the event it reports, not as the person's message.
+		// and reads as the event it reports, not as the person's message. So is
+		// what an orchestrator that moved here was told, and what another
+		// session sent.
 		origin := domain.MessageOriginHuman
-		if domain.IsCloudPullRequestFeedback(event.Text) {
+		if domain.IsCloudPullRequestFeedback(event.Text) || domain.IsOrchestratorNote(event.Text) || domain.IsSessionMessage(event.Text) {
 			origin = domain.MessageOriginAutomation
 		}
 		err := c.store.AppendImportedUserMessage(ctx, c.conversation.ID, event.ProviderTurnID,

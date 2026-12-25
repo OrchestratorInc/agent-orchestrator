@@ -8,7 +8,7 @@ import { aoBridge } from "../lib/bridge";
 import { CloudCpError } from "../lib/cloud-cp";
 import { useUnfinishedMoveStore, useUnsettledMoveHereStore, useUnsettledMoveStore } from "../lib/move-finish";
 import { TooltipProvider } from "./ui/tooltip";
-import type { WorkspaceSession } from "../types/workspace";
+import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 
 type Reply = { data?: unknown; error?: unknown; response?: { status: number } };
 type PostReply = Reply | (() => Reply);
@@ -35,6 +35,8 @@ const { daemon, navigate, cloud, uploadCloudTranscript } = vi.hoisted(() => ({
 		startGitHubInstallation: vi.fn(), syncGitHubInstallation: vi.fn(),
 		// The organization's billing: whether self-serve billing applies, and its summary.
 		selfServeBilling: false, billing: undefined as unknown,
+		// Whether it keeps an orchestrator's places together (project-computers).
+		together: false,
 	},
 }));
 
@@ -65,10 +67,10 @@ vi.mock("../lib/navigate-to-session", () => ({ useNavigateToSession: () => navig
 vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ client: cloud.signedIn ? cloud : null, baseUrl: "http://cp.test", userId: cloud.signedIn ? cloud.userId : "" }),
 }));
-vi.mock("../lib/cloud-attachments", () => ({ uploadCloudTranscript }));
+vi.mock("../lib/cloud-attachments", async (importOriginal) => ({ ...await importOriginal<typeof import("../lib/cloud-attachments")>(), uploadCloudTranscript }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: cloud.signedIn && cloud.orgId ? { id: cloud.orgId } : undefined }) }));
 vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ features: cloud.features, artifacts: cloud.keepsArtifacts, chatHarnesses: ["claude-code"], selfServeBilling: cloud.selfServeBilling }) }));
-vi.mock("../hooks/useCloudBilling", () => ({ useCloudBilling: () => ({ data: cloud.billing, isPending: cloud.billing === undefined, isError: false }) }));
+vi.mock("../hooks/useCloudBilling", () => ({ useCloudBilling: () => ({ data: cloud.billing, isPending: cloud.billing === undefined, isError: false, refetch: async () => ({ data: cloud.billing, isSuccess: cloud.billing !== undefined }) }) }));
 vi.mock("../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ data: cloud.connections, isPending: false }) }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useCloudProjectsQuery: () => ({ data: cloud.projects, isPending: false }),
@@ -81,7 +83,9 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 }));
 vi.mock("../hooks/useOrchestratorPlaces", async () => {
 	const { SEPARATE_PLACES } = await import("../lib/orchestrator-places");
-	return { useLocalPlace: () => undefined, useOrchestratorPlaces: () => SEPARATE_PLACES, useProjectComputers: () => false };
+	const { CLOUD_PROJECT_KIND } = await import("../types/workspace");
+	const together = { ...SEPARATE_PLACES, placesOf: (project: WorkspaceSummary) => [project, { id: "cloud-proj", name: "app", path: "", kind: CLOUD_PROJECT_KIND, sessions: [] }] };
+	return { useLocalPlace: () => undefined, useOrchestratorPlaces: () => cloud.together ? together : SEPARATE_PLACES, useProjectComputers: () => cloud.together };
 });
 vi.mock("../hooks/useAgentReadinessQuery", () => ({ useEnsureAgentReadiness: () => true, useAgentReadinessQuery: () => ({ data: { agents: daemon.agents } }) }));
 
@@ -118,6 +122,7 @@ beforeEach(() => {
 	cloud.installations = [];
 	cloud.selfServeBilling = false;
 	cloud.billing = undefined;
+	cloud.together = false;
 	useUiStore.setState({ settingsModal: null });
 	cloud.appRepos = [];
 	cloud.listGitHubInstallations.mockImplementation(async () => ({ installations: cloud.installations }));
@@ -146,6 +151,47 @@ beforeEach(() => {
 	daemon.posts = {};
 	daemon.preview = { data: { branch: "feat/x", changes: [{ path: "README.md", status: "modified" }, { path: "login.go", status: "added" }] } };
 	useUiStore.setState({ moveSessionTarget: null });
+});
+
+it("keeps a worker with its orchestrator: one project, its row labelled, and a full plan explained in place", async () => {
+	cloud.together = true;
+	daemon.localProjects = [{ id: "app", name: "app", identity: { name: "app" }, sessions: [] } as unknown as { id: string }];
+	daemon.posts = moveReplies;
+	cloud.createSession.mockRejectedValue(new CloudCpError("Full.", { status: 402, code: "SESSION_LIMIT_REACHED" }));
+	renderDialog();
+	const user = userEvent.setup();
+	expect((await screen.findByTestId("move-summary")).textContent).toBe("This session stays with app. It goes on in Cloud with a summary of its conversation.");
+	const picture = screen.getByTestId("move-illustration");
+	await waitFor(() => expect(picture.querySelector(".sidebar-tree-item [data-place-badge]")?.textContent).toBe("Cloud"), { timeout: 3000 });
+	expect(picture.querySelector("[data-move-cloud-project]")).toBeNull();
+	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
+	expect(await screen.findByRole("button", { name: "Try again" })).toBeTruthy();
+	expect(cloud.createSession.mock.calls[0][2]).toMatchObject({ explainsPlanRefusal: true });
+});
+
+it("finds a full plan before it stops a worker's agent, and moves it once there is room", async () => {
+	cloud.together = true;
+	daemon.localProjects = [{ id: "app", name: "app", identity: { name: "app" }, sessions: [] } as unknown as { id: string }];
+	daemon.posts = moveReplies;
+	cloud.selfServeBilling = true;
+	const plan = (runningWorkers: number) => billingSummary({
+		plan: "starter", entitled: true, subscriptionStatus: "active",
+		limits: { plan: "starter", maxActiveSandboxes: 8, maxRunningSandboxes: 2, orchestratorSlots: 1, windowHours: 6, windowSessionHours: 8, weeklySessionHours: 20, manualResetsPerMonth: 1 },
+		usage: { windowUsedMinutes: 0, windowLimitMinutes: 480, windowHours: 6, weeklyUsedMinutes: 0, weeklyLimitMinutes: 1200, manualResetsAllowed: 1, manualResetsUsed: 0, activeOrchestrators: 0, activeWorkers: runningWorkers, runningOrchestrators: 0, runningWorkers },
+	} as Parameters<typeof billingSummary>[0]);
+	cloud.billing = plan(1);
+	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
+	renderDialog();
+	const user = userEvent.setup();
+	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
+	expect(await screen.findByText("Your plan's cloud sessions are all in use. End one, or choose a bigger plan, then try again.")).toBeTruthy();
+	expect(screen.getByText("The session continues here, unchanged.")).toBeTruthy();
+	expect(screen.getByRole("button", { name: "Choose a plan" })).toBeTruthy();
+	expect(daemon.postCalls).toEqual([]);
+	expect(cloud.createSession).not.toHaveBeenCalled();
+	cloud.billing = plan(0);
+	await user.click(screen.getByRole("button", { name: "Try again" }));
+	await waitFor(() => expect(cloud.createSession).toHaveBeenCalledOnce());
 });
 
 it("shows what moves, then opens the Cloud session and closes on success", async () => {
@@ -1007,6 +1053,14 @@ describe("moving a Cloud session to this computer", () => {
 		renderHere();
 		expect(await screen.findByText(message)).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "Move to this computer" })?.hasAttribute("disabled") ?? true).toBe(true);
+	});
+
+	it.each(["WORKER_STARTING", "WORKER_UNAVAILABLE"])("waits for a session that is not ready in Cloud (%s), and can then move it", async (code) => {
+		cloud.previewSessionMove.mockRejectedValueOnce(new CloudCpError("not ready", { status: 409, code, retryAfterMs: 1 }));
+		renderHere();
+		expect(await screen.findByText("Waiting for this session to be ready in Cloud.")).toBeTruthy();
+		await waitFor(() => expect(screen.getByRole("button", { name: "Move to this computer" }).hasAttribute("disabled")).toBe(false), { timeout: 4000 });
+		expect(cloud.previewSessionMove).toHaveBeenCalledTimes(2);
 	});
 
 	it("clones the repository when no project here has it, then moves into it", async () => {

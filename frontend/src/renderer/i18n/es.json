@@ -8074,5 +8074,8 @@
 	"combine.done": "Combinados en un solo orquestador",
 	"combine.failed": "No se pudieron combinar. Inténtalo de nuevo.",
 	"shell.removeOrchestratorEverywhere": "Se quita de este equipo y de la nube, y sus workers en ambos lugares terminan.",
-	"orchestratorMove.cloudWorkersStay_many": "{{count}} workers siguen en la nube y le informan aquí."
+	"orchestratorMove.cloudWorkersStay_many": "{{count}} workers siguen en la nube y le informan aquí.",
+	"move.summaryTogether": "Esta sesión se queda con <project>{{project}}</project>. Continúa en Cloud con toda su conversación.",
+	"move.summaryTogetherNote": "Esta sesión se queda con <project>{{project}}</project>. Continúa en Cloud con un resumen de su conversación.",
+	"moveHere.starting": "Esperando a que esta sesión esté lista en Cloud."
 }

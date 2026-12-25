@@ -9,8 +9,8 @@ import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { moveErrorText } from "../lib/cloud-move-state";
 import { canMoveToCloud } from "../lib/cloud-suggestions/hooks";
 import { MoveError, type MoveStep } from "../lib/move-session";
-import { cloudRoom } from "../lib/runs-on";
-import { useNavigateToSession } from "../lib/navigate-to-session";
+import { workerRoomBesideOrchestrator } from "../lib/runs-on";
+import { useOpenOrchestrator } from "../lib/navigate-to-session";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 import { CLOUD_PROJECT_KIND, type WorkspaceSession } from "../types/workspace";
@@ -77,7 +77,7 @@ function Checking() {
  */
 export function MoveOrchestratorToCloud({ session, onClose }: { session: WorkspaceSession; onClose: () => void }) {
 	const { t } = useTranslation();
-	const navigateToSession = useNavigateToSession();
+	const openOrchestrator = useOpenOrchestrator();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const openSettings = useUiStore((state) => state.openGlobalSettings);
 	const move = useSessionMove(session);
@@ -87,9 +87,7 @@ export function MoveOrchestratorToCloud({ session, onClose }: { session: Workspa
 	const name = workspace?.identity?.name || workspace?.name || session.workspaceName;
 	// Its workers as they were when the dialog opened; one that moved stays listed with how it went.
 	const [workers] = useState(() => (workspace?.sessions ?? NO_SESSIONS).filter(canMoveToCloud));
-	const room = cloudRoom(useCloudBilling().data);
-	// The orchestrator takes a place of its own.
-	const forWorkers = room === undefined ? Number.POSITIVE_INFINITY : Math.max(0, room - 1);
+	const forWorkers = workerRoomBesideOrchestrator(useCloudBilling().data) ?? Number.POSITIVE_INFINITY;
 	const [unticked, setUnticked] = useState<ReadonlySet<string>>(() => new Set());
 	const coming = useMemo(() => new Set(workers.filter((worker) => !unticked.has(worker.id)).slice(0, forWorkers).map((worker) => worker.id)), [forWorkers, unticked, workers]);
 	const moves = useRef(new Map<string, SessionMove>());
@@ -102,15 +100,16 @@ export function MoveOrchestratorToCloud({ session, onClose }: { session: Workspa
 	const busy = move.moving || movingWorkers;
 	const failed = workers.filter((worker) => rows[worker.id]?.status === "failed");
 
-	const finish = (projectId: string, sessionId: string) => {
+	const finish = (projectId: string) => {
 		onClose();
-		navigateToSession(projectId, sessionId);
+		openOrchestrator(projectId);
 		showGlobalToast(t("orchestratorMove.doneCloud", { name }), undefined, { tone: "success" });
 	};
 	const start = async () => {
-		const moved = move.result ?? await move.start();
-		if (!moved) return;
+		// One move for the person, from the orchestrator to its last worker.
 		setMovingWorkers(true);
+		const moved = move.result ?? await move.start();
+		if (!moved) return setMovingWorkers(false);
 		let all = !moved.completeError && !moved.warnings?.length;
 		for (const worker of workers) {
 			const state = moves.current.get(worker.id);
@@ -119,7 +118,7 @@ export function MoveOrchestratorToCloud({ session, onClose }: { session: Workspa
 			if (!workerMoved || workerMoved.completeError || workerMoved.warnings?.length) all = false;
 		}
 		setMovingWorkers(false);
-		if (all) finish(moved.projectId, moved.sessionId);
+		if (all) finish(moved.projectId);
 	};
 
 	const { step, error, result, access, unavailable, loading } = move;
@@ -136,7 +135,7 @@ export function MoveOrchestratorToCloud({ session, onClose }: { session: Workspa
 			busy={busy}
 			onClose={onClose}
 			footer={result && !movingWorkers && failed.length === 0 ? (
-				<Button type="button" variant="primary" onClick={() => finish(result.projectId, result.sessionId)}>{t("orchestratorMove.open")}</Button>
+				<Button type="button" variant="primary" onClick={() => finish(result.projectId)}>{t("orchestratorMove.open")}</Button>
 			) : (
 				<>
 					<Button type="button" variant="secondary" onClick={onClose} disabled={busy}>{result ? t("cloudSuggest.batch.close") : t("confirm.cancel")}</Button>
@@ -213,18 +212,18 @@ export function MoveOrchestratorToCloud({ session, onClose }: { session: Workspa
  */
 export function MoveOrchestratorHere({ session, orgId, onClose }: { session: WorkspaceSession; orgId: string; onClose: () => void }) {
 	const { t } = useTranslation();
-	const navigateToSession = useNavigateToSession();
+	const openOrchestrator = useOpenOrchestrator();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const move = useMoveOrchestratorHere(session, orgId);
 	const { step, error, result, moving, loading, unavailable, name, workers } = move;
-	const open = (projectId: string, sessionId: string, notes: string[] = []) => {
+	const open = (projectId: string, notes: string[] = []) => {
 		onClose();
-		navigateToSession(projectId, sessionId);
+		openOrchestrator(projectId);
 		showGlobalToast(t("orchestratorMove.doneHere", { name }), notes.join(" ") || undefined, { tone: "success", ...(notes.length ? { durationMs: 0, dismissible: true } : {}) });
 	};
 	const start = async () => {
 		const moved = await move.start();
-		if (moved && !moved.deleteError) open(moved.projectId, moved.sessionId, moved.warnings);
+		if (moved && !moved.deleteError) open(moved.projectId, moved.warnings);
 	};
 	return (
 		<MoveFrame
@@ -233,7 +232,7 @@ export function MoveOrchestratorHere({ session, orgId, onClose }: { session: Wor
 			busy={moving}
 			onClose={onClose}
 			footer={result ? (
-				<Button type="button" variant="primary" onClick={() => open(result.projectId, result.sessionId)}>{t("orchestratorMove.open")}</Button>
+				<Button type="button" variant="primary" onClick={() => open(result.projectId)}>{t("orchestratorMove.open")}</Button>
 			) : (
 				<>
 					<Button type="button" variant="secondary" onClick={onClose} disabled={moving}>{t("confirm.cancel")}</Button>

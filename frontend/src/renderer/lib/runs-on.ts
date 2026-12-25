@@ -11,19 +11,22 @@ export const RUNS_ON_COMPUTER = "computer";
 export const RUNS_ON_CLOUD = "cloud";
 
 /**
- * What the person picked for the task being written, by orchestrator. A pick
- * switches the page to that place's project, which mounts a new picker, so it
- * is kept here until no New session page is open.
+ * What the person picked for the task being written, by orchestrator, and the
+ * code Cloud refused its start with until the picker has asked what to do. A
+ * pick switches the page to that place's project, which mounts a new page, and
+ * a send takes the picker away while the task starts, so both are kept here
+ * until no New session page is open.
  */
-export const useRunsOnPick = create<{ key: string; picked?: RunsOn }>(() => ({ key: "" }));
-let openPickers = 0;
+export const useRunsOnPick = create<{ key: string; picked?: RunsOn; refused?: string }>(() => ({ key: "" }));
+let openPages = 0;
 
+/** Held by the page for as long as it is open. */
 export function holdRunsOnPick(): () => void {
-	openPickers += 1;
+	openPages += 1;
 	return () => {
-		openPickers -= 1;
+		openPages -= 1;
 		setTimeout(() => {
-			if (openPickers === 0) useRunsOnPick.setState({ key: "", picked: undefined }, true);
+			if (openPages === 0) useRunsOnPick.setState({ key: "" }, true);
 		}, 0);
 	};
 }
@@ -36,8 +39,23 @@ export function cloudFull(summary: CloudCpBillingSummary | undefined): "plan" | 
 	if (!summary || !plansApply(summary)) return undefined;
 	if (!summary.entitled && !(summary.freeCloud?.eligible && summary.freeCloud.minutesLeft > 0)) return paymentProblem(summary) ? "payment" : "plan";
 	const banner = planUsageBanner(summary);
-	if (!banner) return undefined;
+	if (!banner) return slotRefusal(summary, "worker") ? "slots" : undefined;
 	return banner.kind === "slotsFull" ? "slots" : banner.kind === "payment" ? "payment" : "hours";
+}
+
+/**
+ * The code Cloud refuses a start of this kind with while no session ends, by
+ * the plan's own numbers: the slots it keeps for orchestrators are not a
+ * worker's. Undefined when there is room, or nothing says.
+ */
+export function slotRefusal(summary: CloudCpBillingSummary | undefined, kind: "worker" | "orchestrator"): string | undefined {
+	if (!summary?.entitled || !plansApply(summary)) return undefined;
+	const { limits, usage } = summary;
+	if (!limits || !usage) return undefined;
+	if (limits.maxActiveSandboxes > 0 && usage.activeOrchestrators + usage.activeWorkers >= limits.maxActiveSandboxes) return "SESSION_LIMIT_REACHED";
+	if (kind === "orchestrator" && limits.orchestratorSlots > 0) return usage.runningOrchestrators >= limits.orchestratorSlots ? "ORCHESTRATOR_SLOTS_FULL" : undefined;
+	const running = usage.runningWorkers + (kind === "orchestrator" ? usage.runningOrchestrators : 0);
+	return running >= runningSlots(limits) - limits.orchestratorSlots ? "WORKER_SLOTS_FULL" : undefined;
 }
 
 /** The same, from the code Cloud refused a start with. */
@@ -47,12 +65,10 @@ export function fullFromRefusal(code: string | undefined): ReturnType<typeof clo
 	return code.endsWith("_SLOTS_FULL") || code === "SESSION_LIMIT_REACHED" ? "slots" : "hours";
 }
 
-/** What a New session page asks its picker around a send. */
+/** What a New session page asks its picker before a send. */
 export type RunsOnGate = {
 	/** Auto with both this computer and Cloud full asks first; false is "wait". */
 	before: () => Promise<boolean>;
-	/** Cloud refused the start: when its plan is why, the person is offered this computer. */
-	refused: (code: string | undefined) => void;
 };
 
 /** The place a project stands for. */
@@ -95,14 +111,16 @@ export function autoChoice({ home, onComputer, inCloud, busy, full }: {
 }
 
 /**
- * How many more sessions Cloud can run now, or undefined when nothing limits
- * them here: no plan applies, or the numbers are not known.
+ * How many workers Cloud has room for beside an orchestrator that starts there
+ * too, or undefined when nothing limits them here: no plan applies, or the
+ * numbers are not known.
  */
-export function cloudRoom(summary: CloudCpBillingSummary | undefined): number | undefined {
+export function workerRoomBesideOrchestrator(summary: CloudCpBillingSummary | undefined): number | undefined {
 	if (!summary || !plansApply(summary)) return undefined;
 	const { limits, usage } = summary;
 	if (!limits || !usage) return undefined;
-	const running = runningSlots(limits) - usage.runningOrchestrators - usage.runningWorkers;
-	const total = limits.maxActiveSandboxes > 0 ? limits.maxActiveSandboxes - usage.activeOrchestrators - usage.activeWorkers : running;
+	// Without slots of its own it takes one of the workers'.
+	const running = runningSlots(limits) - Math.max(1, limits.orchestratorSlots) - usage.runningWorkers;
+	const total = limits.maxActiveSandboxes > 0 ? limits.maxActiveSandboxes - 1 - usage.activeOrchestrators - usage.activeWorkers : running;
 	return Math.max(0, Math.min(running, total));
 }

@@ -8340,5 +8340,8 @@
 	"combine.failed": "Не удалось объединить. Попробуйте ещё раз.",
 	"shell.removeOrchestratorEverywhere": "Он удаляется с этого компьютера и из облака, а его воркеры в обоих местах завершаются.",
 	"orchestratorMove.cloudWorkersStay_many": "{{count}} воркеров продолжат работать в облаке и отчитываться ему здесь.",
-	"orchestratorMove.cloudWorkersStay_few": "{{count}} воркера продолжат работать в облаке и отчитываться ему здесь."
+	"orchestratorMove.cloudWorkersStay_few": "{{count}} воркера продолжат работать в облаке и отчитываться ему здесь.",
+	"move.summaryTogether": "Эта сессия остаётся у <project>{{project}}</project>. Она продолжится в Cloud со всем своим разговором.",
+	"move.summaryTogetherNote": "Эта сессия остаётся у <project>{{project}}</project>. Она продолжится в Cloud с кратким содержанием разговора.",
+	"moveHere.starting": "Ждём, пока эта сессия будет готова в Cloud."
 }

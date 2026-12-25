@@ -73,15 +73,21 @@ export function createRendererCloudCpClient(baseUrl: string): CloudCpClient {
  * A plan refusal from any control-plane call. The free hour being used is its
  * own case: Settings stays closed, and the session the refused call named
  * shows the free-hour-used card instead (a create shows it in the composer).
- * Every other refusal opens Upgrade, or the contact-your-admin notice.
+ * Every other refusal opens Upgrade, or the contact-your-admin notice, unless
+ * the caller explains it to the person itself.
  */
-export function handlePlanRefusal(code: string, request: { method: string; path: string }, now = Date.now()): void {
+export function handlePlanRefusal(code: string, request: { method: string; path: string; explained?: boolean }, now = Date.now()): void {
 	if (code === FREE_CLOUD_USED_CODE) {
 		noteFreeCloudRefusal(refusalTarget(request.path), now);
 		// The allowance and the session's pause changed on the server: read both again.
 		void queryClient.invalidateQueries({ queryKey: ["cloud-billing"] });
 		void queryClient.invalidateQueries({ queryKey: ["cloud-sessions"] });
 		void queryClient.invalidateQueries({ queryKey: ["cloud-session"] });
+		reportPlanRefusal(code, false);
+		return;
+	}
+	if (request.explained) {
+		void queryClient.invalidateQueries({ queryKey: ["cloud-billing"] });
 		reportPlanRefusal(code, false);
 		return;
 	}

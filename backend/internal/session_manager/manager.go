@@ -2638,9 +2638,13 @@ type startedByUserKey struct{}
 // startedByUser reports a worker the user started themselves, with New task or the CLI outside any session.
 // Anything uncertain is not, so its reports still reach the orchestrator.
 func startedByUser(ctx context.Context, cfg ports.SpawnConfig) bool {
-	return cfg.Kind == domain.KindWorker && cfg.CreatedBy == domain.SessionCreatedByUser &&
-		cfg.ParentSessionID == "" && caller.From(ctx) == "" && cfg.AutomationRunID == nil &&
-		cfg.Transfer == nil && (!cfg.MovedHere || cfg.StartedByUser && cfg.ReportsTo == nil)
+	own := cfg.Transfer == nil
+	if cfg.MovedHere {
+		// It brings its conversation, and whose it was where it ran.
+		own = cfg.StartedByUser && cfg.ReportsTo == nil
+	}
+	return own && cfg.Kind == domain.KindWorker && cfg.CreatedBy == domain.SessionCreatedByUser &&
+		cfg.ParentSessionID == "" && caller.From(ctx) == "" && cfg.AutomationRunID == nil
 }
 
 func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {

@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MoveError, type MoveHereResult, type MoveResult } from "../lib/move-session";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 
-type Script = { unavailable?: string; access?: "sign_in"; outcome?: "moved" | "failed" };
+type Script = { unavailable?: string; access?: "sign_in"; outcome?: "moved" | "failed"; until?: Promise<void> };
 const scripts = vi.hoisted(() => new Map<string, Script>());
 const started = vi.hoisted(() => [] as { id: string; projectId?: string }[]);
 vi.mock("../hooks/useSessionMove", () => ({
@@ -21,6 +21,7 @@ vi.mock("../hooks/useSessionMove", () => ({
 			step: result ? "complete" : error ? "import" : undefined, result, error, createdProjectId: () => undefined,
 			start: async (options: { projectId?: string } = {}) => {
 				started.push({ id: session.id, ...options });
+				await scripts.get(session.id)?.until;
 				if ((scripts.get(session.id) ?? {}).outcome === "failed") {
 					setError(new MoveError("Cloud is full", "import", "WORKER_SLOTS_FULL", true));
 					return undefined;
@@ -40,7 +41,7 @@ vi.mock("../hooks/useMoveOrchestratorHere", () => ({ useMoveOrchestratorHere: ()
 const listed = vi.hoisted(() => ({ workspaces: [] as unknown[] }));
 vi.mock("../hooks/useWorkspaceQuery", async (importOriginal) => ({ ...(await importOriginal<object>()), useWorkspaceQuery: () => ({ data: listed.workspaces }) }));
 const goTo = vi.hoisted(() => vi.fn());
-vi.mock("../lib/navigate-to-session", async (importOriginal) => ({ ...(await importOriginal<object>()), useNavigateToSession: () => goTo }));
+vi.mock("../lib/navigate-to-session", async (importOriginal) => ({ ...(await importOriginal<object>()), useOpenOrchestrator: () => goTo }));
 
 import { renderWithApp, workerSession } from "./cloud-suggestions/__tests__/helpers";
 import { MoveOrchestratorHere, MoveOrchestratorToCloud } from "./MoveOrchestratorDialog";
@@ -71,9 +72,28 @@ describe("moving an orchestrator to Cloud", () => {
 		await userEvent.click(tick("w2"));
 		expect(screen.getByText("Stays on this computer and reports to it in Cloud.")).toBeVisible();
 		await userEvent.click(screen.getByRole("button", { name: "Move to Cloud" }));
-		await waitFor(() => expect(goTo).toHaveBeenCalledWith("twin", "cloud-o1"));
+		await waitFor(() => expect(goTo).toHaveBeenCalledWith("twin"));
 		expect(started).toEqual([{ id: "o1" }, { id: "w1", projectId: "twin" }, { id: "w3", projectId: "twin" }]);
 		expect(onClose).toHaveBeenCalledTimes(1);
+	});
+
+	it("is one move from the orchestrator to its last worker, with no way out or Try again in between", async () => {
+		const done = new Map<string, () => void>();
+		for (const id of ["o1", "w1"]) scripts.set(id, { until: new Promise((resolve) => done.set(id, resolve)) });
+		renderWithApp(<MoveOrchestratorToCloud session={orchestrator} onClose={onClose} />);
+		const seen = new Set<string>();
+		const watch = new MutationObserver(() => {
+			for (const button of screen.queryAllByRole("button")) if (!button.hasAttribute("disabled")) seen.add(button.textContent ?? "");
+		});
+		await userEvent.click(screen.getByRole("button", { name: "Move to Cloud" }));
+		watch.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+		expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+		done.get("o1")?.();
+		await waitFor(() => expect(started.map(({ id }) => id)).toEqual(["o1", "w1"]));
+		watch.disconnect();
+		expect([...seen]).toEqual([]);
+		done.get("w1")?.();
+		await waitFor(() => expect(goTo).toHaveBeenCalledWith("twin"));
 	});
 
 	it("says before the move which workers the plan has no room for, and leaves them here", async () => {
@@ -112,7 +132,7 @@ describe("moving an orchestrator to Cloud", () => {
 		scripts.delete("w2");
 		started.length = 0;
 		await userEvent.click(screen.getByRole("button", { name: "Try again" }));
-		await waitFor(() => expect(goTo).toHaveBeenCalledWith("twin", "cloud-o1"));
+		await waitFor(() => expect(goTo).toHaveBeenCalledWith("twin"));
 		expect(started).toEqual([{ id: "w2", projectId: "twin" }]);
 	});
 
@@ -142,7 +162,7 @@ describe("moving an orchestrator to this computer", () => {
 		renderWithApp(<MoveOrchestratorHere session={cloudOrchestrator} orgId="org" onClose={onClose} />);
 		expect(screen.getByText("2 workers keep running in Cloud and report to it here.")).toBeVisible();
 		await userEvent.click(screen.getByRole("button", { name: "Move here" }));
-		await waitFor(() => expect(goTo).toHaveBeenCalledWith("ops", "o2"));
+		await waitFor(() => expect(goTo).toHaveBeenCalledWith("ops"));
 		expect(onClose).toHaveBeenCalled();
 	});
 

@@ -106,6 +106,8 @@ const NO_MODELS: AgentModelOption[] = [];
 
 type CreateTaskInput = {
 	clientRequestId?: string;
+	/** TaskLaunchOptions.explainsPlanRefusal. */
+	explainsPlanRefusal?: boolean;
 	projectId: string;
 	brief: string;
 	branch?: string;
@@ -287,6 +289,8 @@ export type TaskLaunchOptions = {
 	replay?: LaunchReplay;
 	/** Files to upload with the task, in place of the ones this hook holds. */
 	attachments?: FileAttachmentPayload[];
+	/** The page asks the person what to do when the Cloud plan refuses the task (CloudCpMutationOptions). */
+	explainsPlanRefusal?: boolean;
 };
 
 /** The agent, model and permission parts of a create request, saved so a retry can repeat them exactly. */
@@ -495,7 +499,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 					// one the worker derives it from the session's mode.
 					...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
 				};
-				const createOptions = input.clientRequestId ? { idempotencyKey: input.clientRequestId } : undefined;
+				const explained = input.explainsPlanRefusal ? { explainsPlanRefusal: true } : {};
+				const createOptions = input.clientRequestId || input.explainsPlanRefusal ? { idempotencyKey: input.clientRequestId, ...explained } : undefined;
 				// The name above is cut from the brief; a control plane that offers it
 				// titles the session from the brief instead, as a local task is named.
 				// A standalone agent's create does not take the field.
@@ -520,7 +525,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					({ session } = await createCloudChatSessionWithFiles(cloudClient, orgId,
 						{ projectId: input.projectId, kind: "worker", ...body, ...naming, interfaceMode: "chat" }, cloudFiles,
 						(sessionId, file, signal) => uploadCloudAttachment(cloudBaseUrl, orgId, sessionId, { name: file.name || "attachment", data: file.data }, { signal }),
-						{ idempotencyKey: input.clientRequestId }));
+						{ idempotencyKey: input.clientRequestId, ...explained }));
 				} else {
 					({ session } = await createCloudSession(cloudClient, orgId, { projectId: input.projectId, kind: "worker", ...body, ...naming }, createOptions));
 				}
@@ -1582,7 +1587,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		mode === "tui" && effortNeedsChatLaunch ? undefined : requestedEffort;
 
 	// Rejects with the create error after recording it (and any fallback) here.
-	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
+	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, attachments: files, explainsPlanRefusal }: TaskLaunchOptions = {}): Promise<string> => {
 		if (!projectId || !canSubmit || isSubmitting) {
 			throw new Error(remoteLoadError ?? (cloudAgentSignedOut ? t("newTask.cloudAgentSignedOut", { agent: selectedAgentLabel }) : t("newTask.unableToStart")));
 		}
@@ -1655,7 +1660,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			if (requestRef.current?.payload !== payload) {
 				requestRef.current = { payload, id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}` };
 			}
-			const createRequest = { ...request, clientRequestId: clientRequestId ?? requestRef.current.id };
+			const createRequest = { ...request, explainsPlanRefusal, clientRequestId: clientRequestId ?? requestRef.current.id };
 			let sessionId: string;
 			try {
 				sessionId = await createTask(createRequest);

@@ -664,6 +664,18 @@ func TestComposeWakeIsV2Only(t *testing.T) {
 	}
 }
 
+// An orchestrator that moves brings its wakes back in its transcript, which
+// names no sender: they are told from the person's words by their text.
+func TestAWakeReadsAsOrchestratorsOwnMessage(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.report(r.session(domain.KindWorker), domain.ReportNeedsInput, "which API version?")
+	r.now = r.now.Add(domain.WakeGatherWindow)
+	r.runDue()
+	if len(r.delivery.sent) != 1 || !domain.IsOrchestratorNote(r.delivery.sent[0].message) {
+		t.Fatalf("wake = %+v", r.delivery.sent)
+	}
+}
+
 func TestUserFollowUps(t *testing.T) {
 	nudge := func(r *outcomeRig, attempts int) domain.OrchestratorFollowUp {
 		r.t.Helper()

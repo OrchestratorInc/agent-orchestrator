@@ -93,6 +93,14 @@ describe("ProjectBotView", () => {
 		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "ao-far" }, search: { host: "h1" }, replace: true });
 	});
 
+	it("stays on the page of the place itself, though each list has its own copy of a project", () => {
+		state.workspace = { ...state.workspace, identity: { ...bot, setUp: false } };
+		state.home = { ...state.workspace };
+		show();
+		expect(navigate).not.toHaveBeenCalled();
+		expect(ensureEnabled).toHaveBeenCalledWith(true);
+	});
+
 	it("is still loading a project not found while the Cloud projects are read", () => {
 		const lookup = () => renderHook(() => useProjectWorkspace("ao")).result.current.loading;
 		state.cloudLoading = true;

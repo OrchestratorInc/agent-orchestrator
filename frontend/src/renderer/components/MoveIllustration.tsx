@@ -5,13 +5,16 @@ import { cn } from "../lib/utils";
 import { CloudMark } from "./CloudMark";
 import { ProjectIcon } from "./ProjectIcon";
 import { SessionActivityGlyph } from "./SessionMarkerGlyph";
+import { PlaceBadge } from "./WorkerPlace";
 
 /**
  * The Move to cloud dialog's picture, a full-bleed band like the project
  * click notice's preview: the sidebar's own Projects list at 1:1. The session
  * sits under its project; a second entry for the project opens below it with
  * the Cloud mark, and the session moves over to it. It plays once as the
- * dialog opens; Done and reduced motion show the session already moved.
+ * dialog opens; Done and reduced motion show the session already moved. A
+ * session that stays with its orchestrator keeps its row, which gets the label
+ * the sidebar gives it.
  */
 
 // An illustration keeps its own rhythm (DESIGN.md Motion): a beat to read the
@@ -30,13 +33,15 @@ type Phase = "local" | "cloud" | "moved";
 
 export type MoveIllustrationState = "idle" | "done";
 
-export function MoveIllustration({ title, project, seed, avatarUrl, working, state = "idle" }: {
+export function MoveIllustration({ title, project, seed, avatarUrl, working, together = false, state = "idle" }: {
 	title: string;
 	project: string;
 	/** What the sidebar seeds the project's letter tile from: its path, or its id. */
 	seed: string;
 	avatarUrl?: string;
 	working: boolean;
+	/** One orchestrator in several places: the session stays in its list, and gets the Cloud label. */
+	together?: boolean;
 	state?: MoveIllustrationState;
 }) {
 	const { t } = useTranslation();
@@ -69,7 +74,12 @@ export function MoveIllustration({ title, project, seed, avatarUrl, working, sta
 					<span className="inline-flex shrink-0 items-center justify-center px-1.5">
 						<SessionActivityGlyph state={working ? "working" : "read"} />
 					</span>
-					<span className="min-w-0 flex-1 truncate text-muted-foreground">{title}</span>
+					<span className={cn("min-w-0 truncate text-muted-foreground", !together && "flex-1")}>{title}</span>
+					{together && moved ? (
+						<motion.span animate={{ opacity: 1 }} className="inline-flex shrink-0" initial={plays ? { opacity: 0 } : false} transition={{ duration: plays ? OPEN_S : 0, ease: SETTLE }}>
+							<PlaceBadge name={t("shell.cloudProjectBadge")} />
+						</motion.span>
+					) : null}
 				</div>
 			</motion.li>
 		</SessionTree>
@@ -84,12 +94,12 @@ export function MoveIllustration({ title, project, seed, avatarUrl, working, sta
 			{/* The sidebar's Projects list, 256px wide like the sidebar. */}
 			<LayoutGroup>
 				<div className="pointer-events-none w-64 px-2">
-					<div className="flex h-9 items-center pl-1.5 pr-1 text-sm font-medium text-foreground">{t("shell.projects")}</div>
+					<div className="flex h-9 items-center pl-1.5 pr-1 text-sm font-medium text-foreground">{t(together ? "shell.orchestrators" : "shell.projects")}</div>
 					{/* The project's entry on this computer; active until the session leaves it. */}
-					<ProjectRow active={!moved} avatarUrl={avatarUrl} project={project} seed={seed} />
-					{moved ? null : session}
+					<ProjectRow active={together || !moved} avatarUrl={avatarUrl} project={project} seed={seed} />
+					{moved && !together ? null : session}
 					{/* The new Cloud entry for the same project, opening in below it. */}
-					{phase === "local" ? null : (
+					{phase === "local" || together ? null : (
 						<motion.div
 							animate={{ height: "auto", opacity: 1 }}
 							className="overflow-hidden"
@@ -107,7 +117,7 @@ export function MoveIllustration({ title, project, seed, avatarUrl, working, sta
 							<ProjectRow active={moved} avatarUrl={avatarUrl} cloud project={project} seed={seed} />
 						</motion.div>
 					)}
-					{moved ? session : null}
+					{moved && !together ? session : null}
 				</div>
 			</LayoutGroup>
 		</div>

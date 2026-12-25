@@ -34,6 +34,8 @@ export type RunsOnChoices = {
 	auto: AutoChoice;
 	/** Why Cloud can't take one more worker now. */
 	full: ReturnType<typeof cloudFull>;
+	/** The same, from the plan read again. */
+	stillFull: () => Promise<ReturnType<typeof cloudFull>>;
 };
 
 /**
@@ -48,7 +50,7 @@ export function useRunsOn(projectId: string, hostId?: string): RunsOnChoices | u
 	const places = useOrchestratorPlaces(local, remote);
 	const hosts = useSavedRemoteHosts();
 	const { cloudEnabled } = useCloudGate(enabled);
-	const billing = useCloudBilling().data;
+	const { data: billing, refetch: readBilling } = useCloudBilling();
 	const signals = useCloudSuggestionsStore((state) => state.signals);
 	const project = (hostId ? remote.filter((item) => item.hostId === hostId) : local).find((item) => item.id === projectId);
 	return useMemo(() => {
@@ -81,8 +83,12 @@ export function useRunsOn(projectId: string, hostId?: string): RunsOnChoices | u
 				full: Boolean(full),
 			}),
 			full,
+			stillFull: async () => {
+				const read = await readBilling();
+				return read.isSuccess ? cloudFull(read.data) : full;
+			},
 		};
-	}, [billing, cloudEnabled, enabled, hosts, places, project, remote, signals]);
+	}, [readBilling, billing, cloudEnabled, enabled, hosts, places, project, remote, signals]);
 }
 
 /** A remote host's project of the same repository, which the person may pick by name; it stays its own orchestrator. */

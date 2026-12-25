@@ -88,7 +88,8 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const guest = Boolean(workspace?.shared);
 	// The orchestrator may run in another of its places: this page then goes there, and never starts a second one here.
 	const { home, sessions } = useOrchestratorHome(workspace);
-	const elsewhere = home && home !== workspace ? home : undefined;
+	// By id: each reader of the projects has its own copy of the Cloud ones.
+	const elsewhere = home && (home.id !== workspace?.id || home.hostId !== workspace.hostId) ? home : undefined;
 	useEffect(() => {
 		if (elsewhere) void navigate({ ...projectBotTarget(elsewhere), replace: true });
 	}, [elsewhere, navigate]);

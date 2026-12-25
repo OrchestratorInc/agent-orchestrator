@@ -7780,5 +7780,8 @@
 	"combine.busy": "Combining…",
 	"combine.done": "Combined into one orchestrator",
 	"combine.failed": "Couldn’t combine them. Try again.",
-	"shell.removeOrchestratorEverywhere": "It is removed from this computer and from Cloud, and its workers in both places end."
+	"shell.removeOrchestratorEverywhere": "It is removed from this computer and from Cloud, and its workers in both places end.",
+	"move.summaryTogether": "This session stays with <project>{{project}}</project>. It goes on in Cloud with its full conversation.",
+	"move.summaryTogetherNote": "This session stays with <project>{{project}}</project>. It goes on in Cloud with a summary of its conversation.",
+	"moveHere.starting": "Waiting for this session to be ready in Cloud."
 }
