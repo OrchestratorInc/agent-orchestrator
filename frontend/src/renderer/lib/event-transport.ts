@@ -171,6 +171,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				base: string;
 				close?: () => void;
 				pollTimer?: ReturnType<typeof setTimeout>;
+				pollDelay?: number;
 				lastRefreshAt: number;
 				lastEventFlushAt: number;
 				idOnlyTimer?: ReturnType<typeof setTimeout>;
@@ -196,26 +197,6 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			// Do not repeatedly cancel a slow fetch under continuous CDC traffic. A
 			// key receives at most one in-flight refresh and one queued catch-up.
 			const refreshes = new Map<string, { dirty: boolean }>();
-			// A bot's sidebar preview rereads its chat's tail when that chat changes,
-			// at most once per BOT_LAST_MESSAGE_REFETCH_MS, instead of on a timer.
-			const botPreviewRefreshes = new Map<string, { at: number; timer?: ReturnType<typeof setTimeout> }>();
-			const refreshBotPreview = (sessionId: string) => {
-				let entry = botPreviewRefreshes.get(sessionId);
-				if (!entry) {
-					entry = { at: Number.NEGATIVE_INFINITY };
-					botPreviewRefreshes.set(sessionId, entry);
-				}
-				if (entry.timer !== undefined) return;
-				const current = entry;
-				const run = () => {
-					current.timer = undefined;
-					current.at = Date.now();
-					if (!disposed) void queryClient.invalidateQueries({ queryKey: botLastMessageQueryKey(sessionId) });
-				};
-				const wait = current.at + BOT_LAST_MESSAGE_REFETCH_MS - Date.now();
-				if (wait <= 0) run();
-				else current.timer = setTimeout(run, wait);
-			};
 			const invalidate = (queryKey: QueryKey) => {
 				if (disposed) return;
 				const key = JSON.stringify(queryKey);
@@ -238,6 +219,26 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					if (state.dirty && !disposed) invalidate(queryKey);
 				};
 				void queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false }).then(settled, settled);
+			};
+			// A bot's sidebar preview rereads its chat's tail when that chat changes,
+			// at most once per BOT_LAST_MESSAGE_REFETCH_MS, instead of on a timer.
+			const botPreviewRefreshes = new Map<string, { at: number; timer?: ReturnType<typeof setTimeout> }>();
+			const refreshBotPreview = (sessionId: string) => {
+				let entry = botPreviewRefreshes.get(sessionId);
+				if (!entry) {
+					entry = { at: Number.NEGATIVE_INFINITY };
+					botPreviewRefreshes.set(sessionId, entry);
+				}
+				if (entry.timer !== undefined) return;
+				const current = entry;
+				const run = () => {
+					current.timer = undefined;
+					current.at = Date.now();
+					invalidate(botLastMessageQueryKey(sessionId));
+				};
+				const wait = current.at + BOT_LAST_MESSAGE_REFETCH_MS - Date.now();
+				if (wait <= 0) run();
+				else current.timer = setTimeout(run, wait);
 			};
 			// An open local chat with nothing loading reads only the rows that can still
 			// change, as a remote chat does, so a streaming turn stops refetching the
@@ -343,11 +344,12 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				refreshOpenRemoteChats(hostId);
 			};
 			const remoteReadsFailing = (hostId: string) => {
-				const queries = queryClient.getQueryCache().findAll({ queryKey: ["remote-workspaces", hostId] });
+				const queries = queryClient.getQueryCache().findAll({ queryKey: ["remote-workspaces", hostId], type: "active" });
 				return queries.length > 0 && queries.every((query) => query.state.errorUpdatedAt > query.state.dataUpdatedAt);
 			};
 			// A host whose reads fail is polled less often, up to REMOTE_POLL_MAX_MS.
 			const scheduleRemotePoll = (hostId: string, connection: RemoteConnection, delay = REMOTE_POLL_MS) => {
+				connection.pollDelay = delay;
 				connection.pollTimer = setTimeout(() => {
 					if (disposed || remoteSources.get(hostId) !== connection) return;
 					pollRemote(hostId);
@@ -767,7 +769,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					if (idOnlySessionUpdate || checkResult) queueIdOnlyWorkspaceRefresh();
 					else workspaceInvalidationPending = true;
 					if (prSummarySessions.length === 0) allPRSummariesInvalidationPending = true;
-					for (const sessionId of prSummarySessions) pendingPRSummarySessions.add(sessionId);
+					else if (checkResult) for (const sessionId of prSummarySessions) invalidate(sessionScmSummaryQueryKey(sessionId));
+					else for (const sessionId of prSummarySessions) pendingPRSummarySessions.add(sessionId);
 				}
 				const hasGeneralPending =
 					allConversationsInvalidationPending ||
@@ -804,6 +807,16 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					return;
 				}
 				if (cacheEvent.type !== "updated" || cacheEvent.action.type !== "success") return;
+				const [root, hostId] = cacheEvent.query.queryKey;
+				if (root === "remote-workspaces" && typeof hostId === "string") {
+					// A host that answers again goes back to the short poll at once.
+					const connection = remoteSources.get(hostId);
+					if (connection?.pollTimer !== undefined && (connection.pollDelay ?? REMOTE_POLL_MS) > REMOTE_POLL_MS) {
+						clearTimeout(connection.pollTimer);
+						scheduleRemotePoll(hostId, connection);
+					}
+					return;
+				}
 				if (cacheEvent.query.queryHash !== workspaceQueryHash) return;
 				const previous = listed;
 				listed = listedWorkspaceIds(cacheEvent.query.state.data);
@@ -902,7 +915,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						setEventsConnectionState("connected");
 						// Events emitted during the gap were lost; refetch once on (re)open.
 						refreshWorkspaces();
-						void queryClient.invalidateQueries({ queryKey: ["bots", "last-message", "local"] });
+						invalidate(["bots", "last-message", "local"]);
 					};
 					source.onerror = () => {
 						if (disposed || source !== connectedSource) return;
@@ -951,6 +964,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						let parsed: unknown;
 						try { parsed = JSON.parse((event as MessageEvent).data); } catch { return; }
 						if (!isLiveChatDelta(parsed)) return;
+						refreshBotPreview(parsed.sessionId);
 						if (applyLiveChatDelta(queryClient, parsed)) {
 							refreshLocalChat(parsed.sessionId);
 						}
