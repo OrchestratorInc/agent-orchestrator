@@ -138,7 +138,7 @@ func (k terminateThenFail) KillMerged(_ context.Context, id domain.SessionID, _ 
 		rec.IsTerminated = true
 		k.st.sessions[id] = rec
 	}
-	return false, errors.New("cleanup failed")
+	return k.terminate, errors.New("cleanup failed")
 }
 
 func TestMergeTeardownReportsEndWhenCleanupFailsAfterTermination(t *testing.T) {

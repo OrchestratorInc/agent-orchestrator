@@ -495,10 +495,12 @@ func (m *Manager) terminateCompletedSession(ctx context.Context, id domain.Sessi
 		return errors.Errorf("terminate completed session %s: session terminator is not configured", id)
 	}
 	before, live := m.liveBeforeEnd(ctx, id)
-	_, err := terminator.KillMerged(ctx, id, owner)
+	terminated, err := terminator.KillMerged(ctx, id, owner)
 	// Cleanup can fail after the terminal write; the row decides whether the
 	// session ended (the report is claimed once per termination).
-	m.reportEndIfTerminated(ctx, before, live, err, deliverytelemetry.EndPRMerged)
+	if terminated {
+		m.reportEndIfTerminated(ctx, before, live, err, deliverytelemetry.EndPRMerged)
+	}
 	if err != nil {
 		return errors.Errorf("terminate completed session %s: %w", id, err)
 	}

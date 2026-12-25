@@ -4005,17 +4005,17 @@ func expectedWorkspaceRefusal(err error) bool {
 // started this cleanup, so its failure is the app's to show. dropRestoreMarker
 // is false only for workspace projects, whose rows are left as non-restorable
 // inventory for the same retry.
-func (m *Manager) terminateWithPreservedWorkspace(ctx context.Context, rec domain.SessionRecord, refusal cleanupRefusal, cause error, dropRestoreMarker bool) error {
+func (m *Manager) terminateWithPreservedWorkspace(ctx context.Context, rec domain.SessionRecord, result KillResult, refusal cleanupRefusal, cause error, dropRestoreMarker bool) (KillResult, error) {
 	if cause != nil && !expectedWorkspaceRefusal(cause) {
 		m.logger.Warn("kill: workspace teardown failed; worktree preserved", "sessionID", rec.ID, "error", cause)
 	}
 	if err := m.recordTermination(ctx, rec.ID, dropRestoreMarker); err != nil {
-		return err
+		return result, err
 	}
 	if err := m.recordWorkspaceCleanupResult(ctx, rec, refusal, false); err != nil {
 		m.logger.Warn("record preserved workspace", "sessionID", rec.ID, "error", err)
 	}
-	return nil
+	return KillResult{terminated: true}, nil
 }
 
 // killTeardownBudget bounds each detached teardown phase around cleanup scripts.
@@ -4061,6 +4061,7 @@ func (m *Manager) recordTermination(ctx context.Context, id domain.SessionID, dr
 type KillResult struct {
 	Freed          bool
 	CleanupPending bool
+	terminated     bool
 }
 
 // Kill waits for workspace retirement for internal callers that depend on it.
@@ -4072,7 +4073,7 @@ func (m *Manager) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
 // KillMerged archives a merged worker only if its original controller is still current.
 func (m *Manager) KillMerged(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) (bool, error) {
 	result, err := m.kill(ctx, id, cleanupNow, &owner)
-	return result.Freed, err
+	return result.terminated, err
 }
 
 // RequestKill stops the agent and persists terminal intent before returning.
@@ -4199,6 +4200,7 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	// one in the same race window. A runtime that cannot be confirmed dead
 	// stops Kill here — same shape as a dirty-workspace refusal — rather than
 	// letting the worktree disappear out from under it.
+	var result KillResult
 	var releaseTerminals func()
 	defer func() {
 		if releaseTerminals != nil {
@@ -4210,7 +4212,7 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 		if err != nil {
 			// Same shape as the dirty-workspace refusal below: the worktree is
 			// left alone and the session is still terminated.
-			return KillResult{}, m.terminateWithPreservedWorkspace(ctx, rec, refusedShellTerminalOpen, err, true)
+			return m.terminateWithPreservedWorkspace(ctx, rec, result, refusedShellTerminalOpen, err, true)
 		}
 		releaseTerminals = release
 	}
@@ -4226,22 +4228,23 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 		if err := m.recordTermination(ctx, id, !workspaceProject); err != nil {
 			return KillResult{}, err
 		}
+		result.terminated = true
 		if cleanup == keepWorkspace {
 			m.recordSettledWorkspaceCleanup(ctx, rec, domain.DispositionNotApplicable)
-			return KillResult{}, nil
+			return result, nil
 		}
 		if cleanup == cleanupInBackground {
 			project, err := m.loadSessionProject(ctx, rec)
 			if err != nil {
-				return KillResult{}, err
+				return result, err
 			}
 			repoCleanup, err := m.reposWithCleanup(ctx, project)
 			if err != nil {
-				return KillResult{}, err
+				return result, err
 			}
 			if project.Kind.WithDefault() != domain.ProjectKindScratch && (len(project.Config.PreRemove) > 0 || len(repoCleanup) > 0) {
 				if err := m.recordWorkspaceCleanup(ctx, rec, domain.DispositionPending, "", false); err != nil {
-					return KillResult{}, err
+					return result, err
 				}
 				// cleanupOne takes its own terminal guard. Keep the agent-operation
 				// guard throughout so neither restore nor retry can overlap this job.
@@ -4264,11 +4267,11 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 						m.logger.Error("record background workspace cleanup", "sessionID", id, "error", err)
 					}
 				})
-				return KillResult{CleanupPending: true}, nil
+				return KillResult{CleanupPending: true, terminated: true}, nil
 			}
 		}
 		if err := m.runPreRemove(rec, ws.Path); err != nil {
-			return KillResult{}, err
+			return result, err
 		}
 		// Give workspace removal its own budget after untimed user commands.
 		cancelTeardown()
@@ -4281,7 +4284,7 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	if workspaceProject {
 		reclaim, err := m.destroyWorkspaceProjectRows(ctx, workspaceProjectRows)
 		if err != nil {
-			return KillResult{}, m.terminateWithPreservedWorkspace(ctx, rec, cleanupRefusalFor(err), err, false)
+			return m.terminateWithPreservedWorkspace(ctx, rec, result, cleanupRefusalFor(err), err, false)
 		}
 		freed = reclaim != ""
 		if freed {
@@ -4289,7 +4292,7 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 		}
 	} else if ws.Path != "" {
 		if err := m.workspace.Destroy(ctx, ws); err != nil {
-			return KillResult{}, m.terminateWithPreservedWorkspace(ctx, rec, cleanupRefusalFor(err), err, true)
+			return m.terminateWithPreservedWorkspace(ctx, rec, result, cleanupRefusalFor(err), err, true)
 		}
 		freed = true
 		m.cleanupAgentWorkspace(ctx, rec, ws.Path)
@@ -4300,7 +4303,7 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	// and are left as non-restorable inventory.
 	if ws.Path == "" || workspaceProject {
 		if err := m.recordTermination(ctx, id, true); err != nil {
-			return KillResult{}, err
+			return result, err
 		}
 	}
 	// Record the outcome so `ao session cleanup` and its dry-run skip a
@@ -4310,7 +4313,7 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	} else if ws.Path == "" {
 		m.recordSettledWorkspaceCleanup(ctx, rec, domain.DispositionNotApplicable)
 	}
-	return KillResult{Freed: freed}, nil
+	return KillResult{Freed: freed, terminated: true}, nil
 }
 
 // RetireForReplacement terminates a live orchestrator and releases its branch

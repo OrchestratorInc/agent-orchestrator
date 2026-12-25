@@ -3937,6 +3937,26 @@ func TestApplyActivitySignal_QuiescingCompletesDeferredMergeTermination(t *testi
 	}
 }
 
+func TestMergeAdmissionAllowsReplacementActivity(t *testing.T) {
+	m, st, _ := newManager()
+	rec := working("mer-1")
+	rec.Activity.State = domain.ActivityIdle
+	rec.TerminateOnPRMerge = true
+	st.sessions[rec.ID] = rec
+	st.prs[rec.ID] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+	if admitted, _, err := m.admitDeferredMergeTeardown(ctx, rec.ID, rec.ControllerOwner()); err != nil || !admitted {
+		t.Fatalf("admitted=%v err=%v", admitted, err)
+	}
+	rec.Metadata.RuntimeLaunchID = "replacement"
+	st.sessions[rec.ID] = rec
+	if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{Valid: true, State: domain.ActivityActive, LaunchID: "replacement"}); err != nil {
+		t.Fatal(err)
+	}
+	if st.sessions[rec.ID].Activity.State != domain.ActivityActive {
+		t.Fatal("old teardown discarded the replacement's activity")
+	}
+}
+
 func TestMergeArchiveOnFinishedWaitingInput(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -4236,7 +4256,7 @@ func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
 				t.Fatal(err)
 			}
 			m.deferredWG.Wait()
-			if terminator.calls != 0 || m.teardownAdmitted["mer-1"] {
+			if terminator.calls != 0 || m.teardownAdmitted["mer-1"] != nil {
 				t.Fatalf("kills = %d, admitted = %v; want the session left open", terminator.calls, m.teardownAdmitted["mer-1"])
 			}
 
@@ -4380,7 +4400,7 @@ func TestDeferredMergeTeardown_SettingOffIsNotAdmitted(t *testing.T) {
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
 
 	admitted, retry, err := m.admitDeferredMergeTeardown(ctx, "mer-1", rec.ControllerOwner())
-	if err != nil || admitted || retry || m.teardownAdmitted["mer-1"] {
+	if err != nil || admitted || retry || m.teardownAdmitted["mer-1"] != nil {
 		t.Fatalf("admitted=%v retry=%v teardownAdmitted=%v, want none with the setting off", admitted, retry, m.teardownAdmitted["mer-1"])
 	}
 }
@@ -4398,7 +4418,7 @@ func (*admissionRecordingTerminator) HoldsArchive(context.Context, domain.Sessio
 
 func (a *admissionRecordingTerminator) KillMerged(_ context.Context, id domain.SessionID, _ domain.SessionControllerOwner) (bool, error) {
 	a.m.mu.Lock()
-	a.admitted = append(a.admitted, a.m.teardownAdmitted[id])
+	a.admitted = append(a.admitted, a.m.teardownAdmitted[id] != nil)
 	a.m.mu.Unlock()
 	return true, nil
 }
@@ -4439,7 +4459,7 @@ func TestDeferredMergeTeardown_AdmittedTeardownIsNotSkipped(t *testing.T) {
 	m, st, _ := newManager()
 	terminator := &fakeCompletionTerminator{}
 	m.SetCompletionTerminator(terminator)
-	m.SetArchiveOnMergeEnabled(func(context.Context) bool { return !m.teardownAdmitted["mer-1"] })
+	m.SetArchiveOnMergeEnabled(func(context.Context) bool { return m.teardownAdmitted["mer-1"] == nil })
 
 	rec := exited("mer-1")
 	rec.Kind = domain.KindWorker
@@ -4477,7 +4497,7 @@ func TestArchiveMergedWorkers_LeavesAWorkerThatResumedAfterTheListRunning(t *tes
 	if terminator.calls != 0 {
 		t.Fatalf("terminator calls = %d, want 0 for a worker that resumed", terminator.calls)
 	}
-	if m.teardownAdmitted["mer-1"] {
+	if m.teardownAdmitted["mer-1"] != nil {
 		t.Fatal("a refused teardown must not stay admitted")
 	}
 }

@@ -268,7 +268,7 @@ type Manager struct {
 	completionTerminator sessionTerminator
 	deferredWG           sync.WaitGroup
 	deferredRetryDelay   time.Duration
-	teardownAdmitted     map[domain.SessionID]bool
+	teardownAdmitted     map[domain.SessionID]*domain.SessionControllerOwner
 	desktopMerges        map[domain.SessionID]int
 	// heldFeedback is the last observation of each PR whose comment-only
 	// review waits for AO's review pass; the review sweep re-runs it from
@@ -1026,7 +1026,7 @@ retryProjection:
 		m.mu.Unlock()
 		return nil
 	}
-	if m.teardownAdmitted[id] && s.Valid && s.State == domain.ActivityActive {
+	if owner := m.teardownAdmitted[id]; owner != nil && *owner == rec.ControllerOwner() && s.Valid && s.State == domain.ActivityActive {
 		m.mu.Unlock()
 		return nil
 	}
@@ -1364,9 +1364,9 @@ func (m *Manager) admitDeferredMergeTeardown(ctx context.Context, id domain.Sess
 		return false, retry, err
 	}
 	if m.teardownAdmitted == nil {
-		m.teardownAdmitted = map[domain.SessionID]bool{}
+		m.teardownAdmitted = map[domain.SessionID]*domain.SessionControllerOwner{}
 	}
-	m.teardownAdmitted[id] = true
+	m.teardownAdmitted[id] = &owner
 	return true, false, nil
 }
 
@@ -1390,7 +1390,7 @@ func (m *Manager) HoldMergeArchive(id domain.SessionID) func() {
 
 // mergeTeardownReady decides from stored facts alone; the caller holds m.mu.
 func (m *Manager) mergeTeardownReady(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) (ready, retry bool, err error) {
-	if m.teardownAdmitted[id] || m.desktopMerges[id] > 0 {
+	if m.teardownAdmitted[id] != nil || m.desktopMerges[id] > 0 {
 		return false, false, nil
 	}
 	rec, ok, err := m.store.GetSession(ctx, id)
@@ -1470,7 +1470,9 @@ func (m *Manager) archiveMerged(ctx context.Context, id domain.SessionID, owner 
 	}
 	defer func() {
 		m.mu.Lock()
-		delete(m.teardownAdmitted, id)
+		if admitted := m.teardownAdmitted[id]; admitted != nil && *admitted == owner {
+			delete(m.teardownAdmitted, id)
+		}
 		m.mu.Unlock()
 	}()
 	return false, m.terminateCompletedSession(ctx, id, owner)

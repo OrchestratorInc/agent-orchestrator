@@ -4751,9 +4751,9 @@ func TestKillMergedPreservesReplacementAndStartingWorkers(t *testing.T) {
 			}
 			st.sessions[rec.ID] = rec
 
-			freed, err := m.KillMerged(ctx, rec.ID, owner)
-			if err != nil || freed || rt.destroyed != 0 || ws.destroyed != 0 || st.sessions[rec.ID].IsTerminated {
-				t.Fatalf("stale merge teardown: freed=%v runtime=%d workspace=%d err=%v", freed, rt.destroyed, ws.destroyed, err)
+			terminated, err := m.KillMerged(ctx, rec.ID, owner)
+			if err != nil || terminated || rt.destroyed != 0 || ws.destroyed != 0 || st.sessions[rec.ID].IsTerminated {
+				t.Fatalf("stale merge teardown: terminated=%v runtime=%d workspace=%d err=%v", terminated, rt.destroyed, ws.destroyed, err)
 			}
 		})
 	}
