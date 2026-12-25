@@ -716,12 +716,9 @@ func (s *Service) openTerminal(ctx context.Context, cfg openTerminalConfig) (She
 		WorkspacePath: cfg.workingDir,
 		Argv:          cfg.argv,
 		Env:           cfg.env,
-		// A user shell's exit is final, just like a trusted command's exit.
-		// Durability across app launches is a separate persistence policy.
-		ExitOnCommandCompletion: true,
-		StartOnAttach:           cfg.startOnAttach,
-		InitialCols:             clampGridDimension(cfg.cols),
-		InitialRows:             clampGridDimension(cfg.rows),
+		StartOnAttach: cfg.startOnAttach,
+		InitialCols:   clampGridDimension(cfg.cols),
+		InitialRows:   clampGridDimension(cfg.rows),
 		// Only agent terminals are probed for their rendered screen.
 		LazyStyledOutput: true,
 		ReplayFile:       cfg.replayFile,
@@ -731,7 +728,8 @@ func (s *Service) openTerminal(ctx context.Context, cfg openTerminalConfig) (She
 		if cfg.cleanupWorkingDirOnError {
 			s.cleanupAuthWorkspace(cfg.workingDir, handleID)
 		}
-		return ShellTerminal{}, errors.Errorf("open shell terminal %s: runtime: %w", handleID, agentlaunch.RedactError(err, cfg.projectEnv))
+		err = agentlaunch.RedactError(err, cfg.projectEnv)
+		return ShellTerminal{}, apierr.InternalCause("RUNTIME_CREATE_FAILED", "The terminal could not start: "+err.Error(), err)
 	}
 
 	rec := ShellTerminalRecord{
@@ -1408,7 +1406,7 @@ func (s *Service) resolveProjectRootOrDataDir(ctx context.Context, projectID dom
 // The shellterm- prefix keeps shell handles trivially distinguishable from
 // session handles in logs, the DB, and the mux. The character set is
 // constrained to the shared session ID character set. Hex keeps generated
-// handles simple for ConPTY and tmux and avoids base64 path characters.
+// handles simple and avoids base64 path characters.
 func newShellTerminalHandleID() (string, error) {
 	buf := make([]byte, 8)
 	if _, err := rand.Read(buf); err != nil {

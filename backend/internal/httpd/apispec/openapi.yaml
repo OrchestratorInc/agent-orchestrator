@@ -14658,6 +14658,64 @@ paths:
       summary: Suggest the next human message after a completed chat turn
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/conversation/questions:
+    post:
+      operationId: askSessionConversationQuestions
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AskConversationQuestionsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AskConversationQuestionsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Ask the user questions in a chat session's question card and wait for
+        the answers
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/conversation/queue/reorder:
     post:
       operationId: reorderQueuedSessionConversationTurns
@@ -15614,6 +15672,70 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Steer the active turn or send a new turn when idle
+      tags:
+      - conversations
+  /api/v1/sessions/{sessionId}/conversation/switch-and-continue:
+    post:
+      operationId: switchAndContinueSessionConversation
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersSwitchAndContinueConversationRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersSwitchAndContinueConversationResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Switch model, settings, or agent mid-turn and continue the interrupted
+        task
       tags:
       - conversations
   /api/v1/sessions/{sessionId}/conversation/title:
@@ -17953,6 +18075,46 @@ paths:
       summary: End a move to AO Cloud that will not finish, leaving the agent stopped
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/move/artifacts:
+    get:
+      operationId: listSessionMoveArtifacts
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersMoveArtifactsResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List every artifact file of a session, for the app to copy them where
+        the session moves
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/move/complete:
     post:
       operationId: completeSessionMove
@@ -18067,6 +18229,14 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: True when the caller carries every repository of the session.
+          Without it a session of several is refused with MOVE_UNSUPPORTED_PROJECT.
+        in: query
+        name: repositories
+        schema:
+          description: True when the caller carries every repository of the session.
+            Without it a session of several is refused with MOVE_UNSUPPORTED_PROJECT.
+          type: boolean
       responses:
         "200":
           content:
@@ -20628,6 +20798,34 @@ paths:
       summary: Send a message to a running session's agent
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/share-links:
+    get:
+      operationId: listSessionShareLinkRecords
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShareLinksResponse'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List which share link each of one session's artifact files was published
+        to
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/stop-turn:
     post:
       operationId: stopSessionTurn
@@ -22222,13 +22420,19 @@ paths:
     get:
       operationId: listSessionMoveTargets
       parameters:
-      - description: The repository's key, lower-case github.com/<owner>/<name>.
+      - description: The repository's key, lower-case github.com/<owner>/<name>; repeated
+          for a session of several, which lists the workspace projects with exactly
+          those.
         in: query
         name: repoKey
         required: true
         schema:
-          description: The repository's key, lower-case github.com/<owner>/<name>.
-          type: string
+          description: The repository's key, lower-case github.com/<owner>/<name>;
+            repeated for a session of several, which lists the workspace projects
+            with exactly those.
+          items:
+            type: string
+          type: array
       - description: The branch the session continues on.
         in: query
         name: branch
@@ -23687,16 +23891,15 @@ paths:
     get:
       operationId: getSystemInstallStatus
       parameters:
-      - description: 'Install target identifier: tmux, gh, claude, codex, opencode,
-          opencode-v2, copilot, cloudflared, or cua-driver.'
+      - description: 'Install target identifier: gh, claude, codex, opencode, opencode-v2,
+          copilot, cloudflared, or cua-driver.'
         in: path
         name: target
         required: true
         schema:
-          description: 'Install target identifier: tmux, gh, claude, codex, opencode,
-            opencode-v2, copilot, cloudflared, or cua-driver.'
+          description: 'Install target identifier: gh, claude, codex, opencode, opencode-v2,
+            copilot, cloudflared, or cua-driver.'
           enum:
-          - tmux
           - gh
           - claude
           - codex
@@ -23737,16 +23940,15 @@ paths:
     post:
       operationId: startSystemInstall
       parameters:
-      - description: 'Install target identifier: tmux, gh, claude, codex, opencode,
-          opencode-v2, copilot, cloudflared, or cua-driver.'
+      - description: 'Install target identifier: gh, claude, codex, opencode, opencode-v2,
+          copilot, cloudflared, or cua-driver.'
         in: path
         name: target
         required: true
         schema:
-          description: 'Install target identifier: tmux, gh, claude, codex, opencode,
-            opencode-v2, copilot, cloudflared, or cua-driver.'
+          description: 'Install target identifier: gh, claude, codex, opencode, opencode-v2,
+            copilot, cloudflared, or cua-driver.'
           enum:
-          - tmux
           - gh
           - claude
           - codex
@@ -23807,7 +24009,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Check local machine readiness (git, tmux, agent harness, gh)
+      summary: Check local machine readiness (git, agent harness, gh)
       tags:
       - system
   /api/v1/task-preparations/{token}:
@@ -25210,6 +25412,10 @@ components:
           - unknown
           - configured
           type: string
+        builtIn:
+          description: The agent is compiled into Orchestrator, so there is no separate
+            CLI to install.
+          type: boolean
         id:
           type: string
         label:
@@ -25660,6 +25866,10 @@ components:
       properties:
         authentication:
           $ref: '#/components/schemas/AgentAuthenticationObservation'
+        builtIn:
+          description: The agent is compiled into Orchestrator, so there is no separate
+            CLI to install.
+          type: boolean
         canStopTurn:
           type: boolean
         effectiveReadiness:
@@ -26111,6 +26321,68 @@ components:
       - source
       - fileFingerprint
       - createdAt
+      type: object
+    AskConversationQuestion:
+      properties:
+        header:
+          type: string
+        multiSelect:
+          type: boolean
+        options:
+          items:
+            $ref: '#/components/schemas/AskConversationQuestionOption'
+          type: array
+        question:
+          type: string
+      required:
+      - question
+      type: object
+    AskConversationQuestionAnswer:
+      properties:
+        answers:
+          items:
+            type: string
+          type: array
+        question:
+          type: string
+      required:
+      - question
+      - answers
+      type: object
+    AskConversationQuestionOption:
+      properties:
+        description:
+          type: string
+        label:
+          type: string
+      required:
+      - label
+      type: object
+    AskConversationQuestionsRequest:
+      properties:
+        questions:
+          items:
+            $ref: '#/components/schemas/AskConversationQuestion'
+          type: array
+      required:
+      - questions
+      type: object
+    AskConversationQuestionsResponse:
+      properties:
+        answers:
+          items:
+            $ref: '#/components/schemas/AskConversationQuestionAnswer'
+          type: array
+        requestId:
+          type: string
+        status:
+          enum:
+          - answered
+          - skipped
+          - pending
+          type: string
+      required:
+      - status
       type: object
     AttachmentInput:
       properties:
@@ -27352,6 +27624,10 @@ components:
         remoteUrl:
           minLength: 1
           type: string
+        workspaceRemoteUrls:
+          items:
+            type: string
+          type: array
       required:
       - remoteUrl
       - destinationParent
@@ -29505,6 +29781,47 @@ components:
       required:
       - sets
       type: object
+    ControllersMoveArtifactFile:
+      properties:
+        modifiedAt:
+          format: date-time
+          type: string
+        path:
+          description: Relative to the session's artifact directory, with / between
+            folders.
+          type: string
+        registered:
+          description: The agent registered the file, or a bundle that holds it, as
+            a deliverable.
+          type: boolean
+        size:
+          format: int64
+          type: integer
+      required:
+      - path
+      - size
+      - modifiedAt
+      - registered
+      type: object
+    ControllersMoveArtifactsResponse:
+      properties:
+        files:
+          items:
+            $ref: '#/components/schemas/ControllersMoveArtifactFile'
+          type: array
+      required:
+      - files
+      type: object
+    ControllersMoveImportArtifact:
+      properties:
+        path:
+          minLength: 1
+          type: string
+        registered:
+          type: boolean
+      required:
+      - path
+      type: object
     ControllersMoveImportTranscript:
       properties:
         agentSessionId:
@@ -29558,6 +29875,9 @@ components:
       type: object
     ControllersMoveTargetsResponse:
       properties:
+        repositories:
+          description: Every repoKey was taken into account.
+          type: boolean
         targets:
           items:
             $ref: '#/components/schemas/ControllersMoveTargetView'
@@ -30514,6 +30834,104 @@ components:
           - integer
       required:
       - objective
+      type: object
+    ControllersSwitchAndContinueConfigOptionRequest:
+      properties:
+        enabled:
+          type:
+          - "null"
+          - boolean
+        value:
+          type: string
+      type: object
+    ControllersSwitchAndContinueConversationRequest:
+      properties:
+        autoCompactWindow:
+          enum:
+          - 200k
+          - 500k
+          - 1m
+          - "off"
+          type: string
+        configOptions:
+          additionalProperties:
+            $ref: '#/components/schemas/ControllersSwitchAndContinueConfigOptionRequest'
+          type: object
+        expectedTurnId:
+          minLength: 1
+          type: string
+        fastMode:
+          type:
+          - "null"
+          - boolean
+        idempotencyKey:
+          maxLength: 200
+          minLength: 1
+          type: string
+        model:
+          maxLength: 200
+          type: string
+        permissionMode:
+          enum:
+          - default
+          - accept-edits
+          - auto
+          - bypass-permissions
+          type: string
+        planMode:
+          type:
+          - "null"
+          - boolean
+        reasoningEffort:
+          maxLength: 64
+          type: string
+        targetHarness:
+          maxLength: 64
+          type: string
+        ultracode:
+          type: boolean
+      required:
+      - expectedTurnId
+      - idempotencyKey
+      type: object
+    ControllersSwitchAndContinueConversationResponse:
+      properties:
+        alreadyApplied:
+          type: boolean
+        configOptions:
+          items:
+            $ref: '#/components/schemas/ConversationConfigOptionResponse'
+          type: array
+        continued:
+          type: boolean
+        harness:
+          type: string
+        outcome:
+          enum:
+          - switched_and_continued
+          - switched_without_continuation
+          - already_completed
+          - continuation_failed
+          type: string
+        preservedQueuedCount:
+          type: integer
+        settings:
+          $ref: '#/components/schemas/ConversationTurnSettingsPayload'
+        status:
+          type: string
+        turn:
+          $ref: '#/components/schemas/SendConversationMessageResponse'
+        warnings:
+          items:
+            type: string
+          type: array
+      required:
+      - status
+      - harness
+      - outcome
+      - continued
+      - preservedQueuedCount
+      - settings
       type: object
     ControllersUpdateClaudeInChromeRequest:
       properties:
@@ -31508,9 +31926,13 @@ components:
           type: boolean
         id:
           type: string
+        model:
+          type: string
         plan:
           $ref: '#/components/schemas/ConversationPlanResponse'
         providerTurnId:
+          type: string
+        reasoningEffort:
           type: string
         requestedAt:
           type: string
@@ -31939,6 +32361,7 @@ components:
           - open-interpreter
           - tau
           - perplexity
+          - freebuff
           - fake
           type: string
         approvalMode:
@@ -33319,7 +33742,7 @@ components:
     InstallJob:
       properties:
         command:
-          description: Human-readable install command, e.g. "brew install tmux", for
+          description: Human-readable install command, e.g. "brew install gh", for
             display even before/without output.
           type: string
         error:
@@ -33392,7 +33815,6 @@ components:
         target:
           description: Fixed install target this job ran (or is running) for.
           enum:
-          - tmux
           - gh
           - claude
           - claude-code
@@ -33440,6 +33862,7 @@ components:
           - open-interpreter
           - tau
           - perplexity
+          - freebuff
           - cloudflared
           - cua-driver
           type: string
@@ -34451,6 +34874,8 @@ components:
       properties:
         path:
           type: string
+        repository:
+          type: string
         status:
           enum:
           - added
@@ -34489,11 +34914,15 @@ components:
       type: object
     MoveExportRequest:
       properties:
+        artifactsCopied:
+          type: boolean
         moveId:
           maxLength: 64
           minLength: 1
           pattern: ^[A-Za-z0-9._-]+$
           type: string
+        repositories:
+          type: boolean
         sourceLabel:
           maxLength: 100
           type: string
@@ -34523,6 +34952,10 @@ components:
       type: object
     MoveImportRequest:
       properties:
+        artifacts:
+          items:
+            $ref: '#/components/schemas/ControllersMoveImportArtifact'
+          type: array
         handoffNote:
           type: string
         manifest:
@@ -34544,6 +34977,12 @@ components:
       type: object
     MoveImportResponse:
       properties:
+        artifactsMissing:
+          description: The paths in the request's artifacts the session does not have
+            here.
+          items:
+            type: string
+          type: array
         conversationIncomplete:
           description: The conversation, or its subagent transcripts and saved tool
             output, came with the move but was not placed here. The source holds the
@@ -34588,6 +35027,10 @@ components:
           type: array
         repoKey:
           type: string
+        repositories:
+          items:
+            $ref: '#/components/schemas/MoveRepository'
+          type: array
         requestedOutput:
           type: string
         sourceLabel:
@@ -34613,6 +35056,30 @@ components:
       - autoInjectReview
       - autoInjectCI
       type: object
+    MovePreviewRepository:
+      properties:
+        changed:
+          description: The move pushes its branch. One with nothing its origin lacks
+            goes by its commit alone.
+          type: boolean
+        defaultBranch:
+          type: string
+        directory:
+          description: The folder the session has it in.
+          type: string
+        main:
+          type: boolean
+        repoKey:
+          description: Lower-case github.com/<owner>/<name>.
+          type: string
+        url:
+          type: string
+      required:
+      - repoKey
+      - url
+      - directory
+      - changed
+      type: object
     MovePreviewResponse:
       properties:
         artifacts:
@@ -34629,6 +35096,12 @@ components:
           description: 'The repository''s default branch: the project''s configured
             one, else origin''s. Absent when neither is known.'
           type: string
+        repositories:
+          description: Every repository the move carries, the main one first, for
+            a session of several.
+          items:
+            $ref: '#/components/schemas/MovePreviewRepository'
+          type: array
         transcript:
           $ref: '#/components/schemas/ControllersMoveTranscriptInfo'
         withheld:
@@ -34642,6 +35115,25 @@ components:
       - branch
       - changes
       - transcript
+      type: object
+    MoveRepository:
+      properties:
+        directory:
+          type: string
+        main:
+          type: boolean
+        repoKey:
+          type: string
+        tip:
+          type: string
+        url:
+          type: string
+        wip:
+          type: boolean
+      required:
+      - repoKey
+      - url
+      - directory
       type: object
     MoveRequest:
       properties:
@@ -34838,6 +35330,8 @@ components:
         objective:
           type: string
         objectiveRules:
+          type: string
+        objectiveTemplate:
           type: string
         orchestratorId:
           type: string
@@ -37109,6 +37603,20 @@ components:
       type: object
     SendSessionMessageResponse:
       properties:
+        delivery:
+          description: 'What the daemon knew when it answered: seen_active, a terminal
+            agent was seen taking the message up; dispatched, a Chat turn was started
+            with it, which the provider can still refuse; queued, it is held behind
+            the running turn, a sleeping session, or an interface handoff, and its
+            delivery is not confirmed; accepted, it was written or recorded with no
+            signal that the agent took it up. None of these means the agent acted
+            on it.'
+          enum:
+          - seen_active
+          - dispatched
+          - queued
+          - accepted
+          type: string
         message:
           type: string
         ok:
@@ -38962,6 +39470,10 @@ components:
           type:
           - "null"
           - string
+        objectiveTemplate:
+          type:
+          - "null"
+          - string
         prWatch:
           type:
           - "null"
@@ -40027,6 +40539,7 @@ components:
           - open-interpreter
           - tau
           - perplexity
+          - freebuff
           type: string
         isolation:
           enum:
@@ -40568,7 +41081,6 @@ components:
           description: Stable requirement identifier.
           enum:
           - git
-          - tmux
           - harness
           - gh
           - github-auth
