@@ -1291,7 +1291,7 @@ function buildLinuxAppMenu(): Menu {
 	return Menu.buildFromTemplate(
 		buildLinuxAppMenuTemplate(() => {
 			void toggleAppDevTools(browserViewHost, getShellWebContents, isDev);
-		}, appMenuOptions()),
+		}, { ...appMenuOptions(), onQuit: menuQuitWithTelemetry }),
 	);
 }
 
@@ -1643,8 +1643,8 @@ async function createWindowInternal(): Promise<void> {
 			browserQuitRequested,
 		};
 		const quitTeardownActive = isChatDraftQuitTeardownActive(quitTeardownState);
-		// A close leaves the app on Linux; on macOS and Windows it only hides
-		// to the tray when the tray is up.
+		// A close only hides to the tray when the tray is up; without it, a close
+		// leaves the app on Windows and Linux.
 		if (!quitTeardownActive && (process.platform !== "darwin" || trayController)) quitTelemetry.begin("window_close");
 		if (
 			!shouldBypassChatDraftWindowCloseGate({
@@ -5540,8 +5540,7 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 	// without activate, so nothing else recreates the shell. Hidden utility
 	// windows can linger, so the window list is not the test: recreate when
 	// there is no shell to deliver to. The queued links below flush once its
-	// fresh shell mounts. Windows with the tray stays alive the same way;
-	// Linux quits on the last window closing.
+	// fresh shell mounts. Windows and Linux with the tray stay alive the same way.
 	if (!getShellWebContents()) void createWindow();
 	focusCloudWindow();
 	// A shared cloud session: the renderer redeems it and opens the session.
@@ -5948,7 +5947,7 @@ void app.whenReady().then(async () => {
 				desktopQuit.quitCompletely();
 			},
 			locale: initialUiSettings.locale,
-			iconPath: process.platform === "win32" ? windowIconPath() : undefined,
+			iconPath: process.platform === "darwin" ? undefined : windowIconPath(),
 		});
 	}
 	if (trayController) {

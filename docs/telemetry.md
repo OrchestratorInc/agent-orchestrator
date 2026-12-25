@@ -509,7 +509,7 @@ Orchestrator.inc sends structured events in a few broad categories:
   session name, prompt, branch, repository or path. See "Session states,
   quits and notifications" below
 - How you leave the app: each quit attempt's method (window close, ⌘Q, menu,
-  tray, update restart, OS shutdown), whether it quit, hid to the menu bar or
+  tray, update restart, OS shutdown), whether it quit, hid to the tray or
   was cancelled, whether the "Quit AO?" dialog showed and its answer, and how
   long the app had been open
 - Which notifications are sent and opened: the notification type, the channel
@@ -668,7 +668,7 @@ window in memory; the minute sample saves it.
 
 | Property | Meaning |
 | --- | --- |
-| `trigger` | `hourly`, `quit` (desktop quit), `hidden` (desktop window closed to the menu bar; the app keeps running), `shutdown` (daemon stop, including CLI-only use), or `recovered` (a window left unsent by a previous run, sent at the next start and closed at the last minute that run was seen alive) |
+| `trigger` | `hourly`, `quit` (desktop quit), `hidden` (desktop window closed to the tray or menu bar; the app keeps running), `shutdown` (daemon stop, including CLI-only use), or `recovered` (a window left unsent by a previous run, sent at the next start and closed at the last minute that run was seen alive) |
 | `quit_method` | On `quit` and `hidden`: the `method` of `ao.app.quit_requested` |
 | `window_start`, `window_ms` | Window start (RFC 3339) and length |
 | `{status}_entered` | Transitions into each status in the window |
@@ -690,7 +690,7 @@ sent and can be retired once this event is established.
 ### `ao.sessions.state_snapshot` (daemon)
 
 Sent with `trigger: app_quit` when the desktop quits, or `app_hidden` when
-its window is closed to the menu bar, alongside the rollup. `sessions_{status}` counts live sessions in each status (every status
+its window is closed to the tray or menu bar, alongside the rollup. `sessions_{status}` counts live sessions in each status (every status
 but `terminated`), plus `workers_live`, `orchestrators_live` and
 `oldest_needs_input_age_ms` (how long the longest-waiting session has needed
 input, as seen by this daemon run). The same count properties ride the daily
@@ -706,7 +706,7 @@ One event per quit attempt, built and posted by the desktop's main process
 | Property | Values |
 | --- | --- |
 | `method` | `window_close`, `cmd_q`, `app_menu_quit`, `tray_quit_completely` (the tray's Quit item), `update_restart`, `os_shutdown`, `other`. `tray_quit` is reserved: the tray has a single quit item today |
-| `result` | `quit`, `hidden_to_tray` (macOS with the menu bar icon: ⌘Q or the close button hides the app), `cancelled` (the "Quit AO?" dialog declined, or the unsaved-draft guard kept the window) |
+| `result` | `quit`, `hidden_to_tray` (the app stays in the tray or menu bar: the close button, or ⌘Q on macOS), `cancelled` (the "Quit AO?" dialog declined, or the unsaved-draft guard kept the window) |
 | `confirm_shown` | Whether "Quit AO?" was shown |
 | `confirm_answer` | When shown: `quit`, `cancel`, or `second_cmd_q` |
 | `open_ms` | Time since this launch |
@@ -2306,7 +2306,7 @@ It shows only when all of these are true at the moment of quitting:
   the daemon cannot be reached, the prompt does not show.
 - The app has been open for at least 10 seconds in this launch.
 - It is a user quit: on macOS ⌘Q, the Quit menu item or Quit from the Dock;
-  on Windows and Linux, closing the main window or quitting. Restarting to
+  on Windows and Linux, quitting (closing the window only hides it to the tray). Restarting to
   install an update, shutting down, restarting or logging out the computer, a
   crash, and a forced quit go straight through. With the window hidden or
   minimized, nothing shows. On macOS the menu bar icon is always on, so a
