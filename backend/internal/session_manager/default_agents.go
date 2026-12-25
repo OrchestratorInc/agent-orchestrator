@@ -112,24 +112,30 @@ func (m *Manager) resolveDefaultAgent(ctx context.Context, spawn ports.SpawnConf
 // CheckDefaultAgents refuses a role whose agent, model or effort next changes to
 // one a session could not start on, or that the settings page does not offer.
 func (m *Manager) CheckDefaultAgents(ctx context.Context, id domain.ProjectID, saved, next domain.ProjectConfig) error {
-	type choice struct{ agent, model, effort string }
+	type choice struct {
+		agent, model, effort string
+		agentsOwnModel       bool
+	}
+	chosen := func(agent string, config domain.AgentConfig) choice {
+		return choice{agent, config.Model, config.Effort, config.DefaultModel}
+	}
 	for _, kind := range []domain.SessionKind{domain.KindWorker, domain.KindOrchestrator} {
 		harness := effectiveHarness("", kind, next)
 		was := effectiveAgentConfig(effectiveHarness("", kind, saved), kind, saved)
 		now := effectiveAgentConfig(harness, kind, next)
-		if harness == "" || (choice{string(harness), now.Model, now.Effort}) ==
-			(choice{string(effectiveHarness("", kind, saved)), was.Model, was.Effort}) {
+		if harness == "" || chosen(string(harness), now) == chosen(string(effectiveHarness("", kind, saved)), was) {
 			continue
 		}
 		spawn := m.withSavedModelDefault(ctx, ports.SpawnConfig{ProjectID: id, Kind: kind, Harness: harness}, next)
 		if effort := strings.TrimSpace(roleOverride(kind, next).AgentConfig.Effort); effort != "" {
 			spawn.AgentConfig.Effort, spawn.EffortOverride = effort, true
 		}
+		old := m.oldCatalog(ctx, harness)
 		_, err := m.resolveDefaultAgent(ctx, spawn, next)
 		if err == nil {
 			err = m.checkModelOffered(ctx, string(harness), now.Model)
 		}
-		if m.refusedDefault(ctx, spawn, now.Model, err) {
+		if m.refusedDefault(ctx, spawn, now.Model, old, err) {
 			return errors.Errorf("%s: %w", roleConfigName(kind), err)
 		}
 	}
@@ -137,12 +143,13 @@ func (m *Manager) CheckDefaultAgents(ctx context.Context, id domain.ProjectID, s
 		return nil
 	}
 	reviewer := next.Reviewers[0]
-	if len(saved.Reviewers) > 0 && (choice{string(reviewer.Harness), reviewer.AgentConfig.Model, reviewer.AgentConfig.Effort}) ==
-		(choice{string(saved.Reviewers[0].Harness), saved.Reviewers[0].AgentConfig.Model, saved.Reviewers[0].AgentConfig.Effort}) {
+	if len(saved.Reviewers) > 0 && chosen(string(reviewer.Harness), reviewer.AgentConfig) ==
+		chosen(string(saved.Reviewers[0].Harness), saved.Reviewers[0].AgentConfig) {
 		return nil
 	}
 	spawn := reviewerSpawn(id, reviewer.Harness, reviewer.AgentConfig)
-	if err := m.checkReviewer(ctx, id, reviewer.Harness, reviewer.AgentConfig); m.refusedDefault(ctx, spawn, reviewer.AgentConfig.Model, err) {
+	old := m.oldCatalog(ctx, spawn.Harness)
+	if err := m.checkReviewer(ctx, id, reviewer.Harness, reviewer.AgentConfig); m.refusedDefault(ctx, spawn, reviewer.AgentConfig.Model, old, err) {
 		return errors.Errorf("reviewer: %w", err)
 	}
 	return nil
@@ -179,16 +186,23 @@ func (m *Manager) checkModelOffered(ctx context.Context, agent, model string) er
 	return errors.Errorf("%w: model %q is not offered by agent %q", ErrUnsupportedModel, model, agent)
 }
 
+// oldCatalog reports a saved catalog too old to prove that a choice cannot run.
+// Read it before the check: a refresh can finish while the check runs.
+func (m *Manager) oldCatalog(ctx context.Context, harness domain.AgentHarness) bool {
+	if m.modelCatalog == nil {
+		return false
+	}
+	catalog, err := m.modelCatalog.Models(ctx, string(harness), "", false)
+	return err == nil && len(catalog.Models) > 0 && !freshModelCatalog(catalog)
+}
+
 // refusedDefault reports proof that a choice cannot run: a rule of the agent
-// itself, or a fresh catalog. An old catalog or one that cannot answer is none.
-func (m *Manager) refusedDefault(ctx context.Context, spawn ports.SpawnConfig, model string, err error) bool {
+// itself, or a catalog that is not old.
+func (m *Manager) refusedDefault(ctx context.Context, spawn ports.SpawnConfig, model string, old bool, err error) bool {
 	if !errors.Is(err, ErrUnsupportedModel) && !errors.Is(err, ports.ErrUnsupportedEffort) {
 		return false
 	}
-	if m.modelCatalog == nil || validateSpawnModel(spawn.Harness, model) != nil ||
-		(spawn.EffortOverride && !harnessTakesEffortInMode(spawn.Harness, m.resolveSessionMode(ctx, spawn.Kind, spawn.RequestedMode))) {
-		return true
-	}
-	catalog, loadErr := m.modelCatalog.Models(ctx, string(spawn.Harness), "", false)
-	return loadErr != nil || len(catalog.Models) == 0 || freshModelCatalog(catalog)
+	return !old || spawn.Harness == domain.HarnessKiro || validateSpawnModel(spawn.Harness, model) != nil ||
+		(spawn.EffortOverride && (CheckEffortOffline(spawn.Harness, spawn.AgentConfig.Effort) != nil ||
+			!harnessTakesEffortInMode(spawn.Harness, m.resolveSessionMode(ctx, spawn.Kind, spawn.RequestedMode))))
 }

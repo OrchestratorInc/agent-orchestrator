@@ -70,17 +70,21 @@ func TestCheckDefaultAgentsRefusesOnlyAChangeThatCannotRun(t *testing.T) {
 	good, bad := config("sonnet-5", "medium"), config("sonnet-5", "high")
 	mixed := bad
 	mixed.Worker = good.Worker
+	settings := domain.ProjectConfig{Worker: domain.RoleOverride{
+		Harness: domain.HarnessClaudeCode, AgentConfig: domain.AgentConfig{Effort: "medium"},
+	}}
+	agentsOwn := settings
+	agentsOwn.Worker.AgentConfig.DefaultModel = true
 	for name, tc := range map[string]struct {
 		saved, next domain.ProjectConfig
 		says        string
 	}{
-		"a level the model takes":      {bad, good, ""},
-		"a level it lacks":             {good, bad, `worker: unsupported model effort "high" for model "sonnet-5"`},
-		"a level the reviewer's lacks": {good, mixed, `reviewer: unsupported model effort "high"`},
-		"a level the default lacks":    {good, config("", "medium"), `"medium" for model "opus-5"`},
-		"a level the app settings' model takes": {good, domain.ProjectConfig{
-			Worker: domain.RoleOverride{Harness: domain.HarnessClaudeCode, AgentConfig: domain.AgentConfig{Effort: "medium"}},
-		}, ""},
+		"a level the model takes":                {bad, good, ""},
+		"a level it lacks":                       {good, bad, `worker: unsupported model effort "high" for model "sonnet-5"`},
+		"a level the reviewer's lacks":           {good, mixed, `reviewer: unsupported model effort "high"`},
+		"a level the default lacks":              {good, config("", "medium"), `"medium" for model "opus-5"`},
+		"a level the app settings' model takes":  {good, settings, ""},
+		"only the switch to the agent's default": {settings, agentsOwn, `"medium" for model "opus-5"`},
 		"a project effort an agent without levels ignores": {good, domain.ProjectConfig{
 			AgentConfig: domain.AgentConfig{Effort: "high"}, Worker: domain.RoleOverride{Harness: domain.HarnessGoose},
 		}, ""},
@@ -107,7 +111,30 @@ func TestCheckDefaultAgentsTakesNoProofFromAnOldCatalog(t *testing.T) {
 	if err := m.CheckDefaultAgents(context.Background(), "web", domain.ProjectConfig{}, next); err != nil {
 		t.Fatalf("a level an old catalog lacks: %v", err)
 	}
-	if err := m.CheckDefaultAgents(context.Background(), "web", domain.ProjectConfig{}, worker(domain.HarnessGoose)); err == nil {
-		t.Fatal("an agent without levels took one")
+	m.modelCatalog = &refreshedMidCheckCatalog{old: m.modelCatalog.(*refreshCountingCatalog).catalog}
+	if err := m.CheckDefaultAgents(context.Background(), "web", domain.ProjectConfig{}, worker(domain.HarnessCodex)); err != nil {
+		t.Fatalf("a level the new catalog has: %v", err)
 	}
+	for _, harness := range []domain.AgentHarness{domain.HarnessGoose, domain.HarnessKiro} {
+		m := defaultAgentsManager()
+		m.modelCatalog.(*refreshCountingCatalog).catalog.Stale = true
+		next := worker(harness)
+		next.Worker.AgentConfig.Effort = "no-such-level"
+		if err := m.CheckDefaultAgents(context.Background(), "web", domain.ProjectConfig{}, next); err == nil {
+			t.Fatalf("%s took a level it never has", harness)
+		}
+	}
+}
+
+type refreshedMidCheckCatalog struct {
+	old   ports.AgentModelCatalog
+	reads int
+}
+
+func (c *refreshedMidCheckCatalog) Models(context.Context, string, string, bool) (ports.AgentModelCatalog, error) {
+	c.reads++
+	if c.reads == 1 {
+		return c.old, nil
+	}
+	return ports.AgentModelCatalog{Models: []ports.AgentModelInfo{{ID: "sonnet-5", Efforts: []string{"high"}}}}, nil
 }
