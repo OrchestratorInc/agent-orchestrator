@@ -55,6 +55,8 @@ type newWorker struct {
 	// asked for is never swapped for an agent that Cloud has a login for.
 	harness      string
 	harnessAsked bool
+	// temporaryBrowser starts its browser signed out, which Cloud can't do.
+	temporaryBrowser bool
 	// hereOnly names the given flags that only work on this computer.
 	hereOnly []string
 }
@@ -218,6 +220,9 @@ func (unconfirmedStartError) errorHint() string {
 // the user, or their setting, wants it there: then a missing Cloud place is
 // made, and a full plan is a question for the user.
 func (c *commandContext) startInCloud(ctx context.Context, project projectDetails, local localProject, known linkedProjects, w newWorker, asked bool) (string, error) {
+	if w.temporaryBrowser {
+		return "", usageError{errors.New("--temporary-browser does not work in Cloud; leave it out or pass --runs-on here")}
+	}
 	if len(w.hereOnly) > 0 {
 		return "", usageError{fmt.Errorf("%s only on this computer; leave it out or pass --runs-on here", joinedFlags(w.hereOnly))}
 	}
@@ -626,7 +631,7 @@ func (c *commandContext) startOnComputer(ctx context.Context, project projectDet
 	}
 	req := spawnRequest{
 		ProjectID: place.LocalProjectID, Kind: string(domain.KindWorker), Harness: harness, Prompt: w.prompt, Model: w.model, Effort: w.effort,
-		ApprovalMode: w.permission, RequestedOutput: w.output, DisplayName: w.name, DisplayNameExplicit: true, Async: true, ClientRequestID: uuid.NewString(),
+		ApprovalMode: w.permission, RequestedOutput: w.output, DisplayName: w.name, DisplayNameExplicit: true, BrowserTemporary: w.temporaryBrowser, Async: true, ClientRequestID: uuid.NewString(),
 	}
 	c.host = place.Place
 	id, err := startOnce(ctx, "on "+place.Name, func() (string, error) {

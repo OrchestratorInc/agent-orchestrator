@@ -1014,6 +1014,7 @@ type Session struct {
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
 	CloudOrigin                      string
+	BrowserTemporary                 int64
 }
 
 type SessionAgentAccount struct {

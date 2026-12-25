@@ -25844,6 +25844,10 @@ components:
           - unknown
           - configured
           type: string
+        builtIn:
+          description: The agent is compiled into Orchestrator, so there is no separate
+            CLI to install.
+          type: boolean
         id:
           type: string
         label:
@@ -26294,6 +26298,10 @@ components:
       properties:
         authentication:
           $ref: '#/components/schemas/AgentAuthenticationObservation'
+        builtIn:
+          description: The agent is compiled into Orchestrator, so there is no separate
+            CLI to install.
+          type: boolean
         canStopTurn:
           type: boolean
         effectiveReadiness:
@@ -31133,6 +31141,8 @@ components:
           type: boolean
         branchState:
           $ref: '#/components/schemas/SessionBranchState'
+        browserTemporary:
+          type: boolean
         chatProviderPreserved:
           type: boolean
         cloudOrigin:
@@ -38578,6 +38588,8 @@ components:
           type: boolean
         branchState:
           $ref: '#/components/schemas/SessionBranchState'
+        browserTemporary:
+          type: boolean
         chatProviderPreserved:
           type: boolean
         cloudOrigin:
@@ -40060,6 +40072,8 @@ components:
           $ref: '#/components/schemas/ArtifactTotals'
         branch:
           type: string
+        browserTemporary:
+          type: boolean
         bundle:
           type: boolean
         currentRepoKey:
@@ -41435,6 +41449,8 @@ components:
           type: string
         branch:
           type: string
+        browserTemporary:
+          type: boolean
         clientRequestId:
           maxLength: 128
           type: string

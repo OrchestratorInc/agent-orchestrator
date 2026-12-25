@@ -306,7 +306,7 @@ function MoveNotes({ host, agentWorking, repositories, renamedFolders, changes, 
 	return (
 		<ul className="flex flex-col gap-1.5" data-testid="move-notes">
 			{notes.map((note) => (
-				<li key={note.key} className={note.warning ? "text-warning" : "text-settings-muted"}>
+				<li key={note.key} className={cn("break-words", note.warning ? "text-warning" : "text-settings-muted")}>
 					{note.text}
 					{note.files ? (
 						<ul className="settings-thin-scrollbar mt-0.5 flex max-h-16 flex-wrap gap-x-2 overflow-y-auto text-caption text-settings-muted" aria-label={t("move.untracked")}>

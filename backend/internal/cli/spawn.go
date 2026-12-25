@@ -21,28 +21,29 @@ import (
 const maxDisplayNameLen = 100
 
 type spawnOptions struct {
-	project         string
-	standalone      bool
-	harness         string
-	kind            string
-	mode            string
-	branch          string
-	baseBranch      string
-	prompt          string
-	issue           string
-	name            string
-	model           string
-	output          string
-	effort          string
-	permission      string
-	account         string
-	claimPR         string
-	noTakeover      bool
-	review          bool
-	skipAgentCheck  bool
-	json            bool
-	runsOn          string
-	trackerProvider string
+	project          string
+	standalone       bool
+	harness          string
+	kind             string
+	mode             string
+	branch           string
+	baseBranch       string
+	prompt           string
+	issue            string
+	name             string
+	model            string
+	output           string
+	effort           string
+	permission       string
+	account          string
+	claimPR          string
+	noTakeover       bool
+	review           bool
+	skipAgentCheck   bool
+	temporaryBrowser bool
+	json             bool
+	runsOn           string
+	trackerProvider  string
 	// removedRepo catches the removed --repo flag, so using it is a clear
 	// usage error rather than an unknown flag.
 	removedRepo []string
@@ -69,6 +70,7 @@ type spawnRequest struct {
 	DisplayName         string `json:"displayName"`
 	DisplayNameExplicit bool   `json:"displayNameExplicit,omitempty"`
 	TerminateOnPRMerge  *bool  `json:"terminateOnPrMerge,omitempty"`
+	BrowserTemporary    bool   `json:"browserTemporary,omitempty"`
 	// Async publishes a Chat session as starting, with its prompt queued, before
 	// the worktree and agent are up, as the desktop's new task does. The CLI
 	// then waits for the start to settle so failures still reach the caller.
@@ -230,6 +232,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				RequestedOutput:     opts.output,
 				DisplayName:         name,
 				DisplayNameExplicit: true,
+				BrowserTemporary:    opts.temporaryBrowser,
 				Async:               !opts.standalone,
 			}
 			var res spawnResult
@@ -334,6 +337,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.claimPR, "claim-pr", "", "Claim PR ownership metadata only for the spawned session; does not check out the PR branch")
 	f.BoolVar(&opts.noTakeover, "no-takeover", false, "Refuse if another active session owns the claimed PR (requires --claim-pr)")
 	f.BoolVar(&opts.review, "review", false, "Claim the PR to review it, not work on it: start with automatic CI and review-comment fixing and native auto-review off; implies --no-takeover (requires --claim-pr)")
+	f.BoolVar(&opts.temporaryBrowser, "temporary-browser", false, "Start the session's browser signed out and separate from every other session; its data is cleared when the session ends")
 	f.BoolVar(&opts.skipAgentCheck, "skip-agent-check", false, "Skip CLI readiness warnings (the daemon still validates launch readiness)")
 	f.StringVar(&opts.runsOn, "runs-on", "", runsOnUsage)
 	ctx.bindJSON(cmd, &opts.json)
@@ -344,7 +348,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 func (o spawnOptions) elsewhere(name string, harnessAsked bool) newWorker {
 	w := newWorker{
 		name: name, prompt: o.prompt, model: strings.TrimSpace(o.model), effort: strings.TrimSpace(o.effort),
-		permission: strings.TrimSpace(o.permission), output: o.output, harness: o.harness, harnessAsked: harnessAsked,
+		permission: strings.TrimSpace(o.permission), output: o.output, harness: o.harness, harnessAsked: harnessAsked, temporaryBrowser: o.temporaryBrowser,
 	}
 	for _, flag := range []struct{ name, value string }{
 		{"--branch", o.branch}, {"--base", o.baseBranch}, {"--issue", o.issue}, {"--claim-pr", o.claimPR}, {"--account", o.account},

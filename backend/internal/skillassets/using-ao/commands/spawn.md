@@ -39,6 +39,7 @@ ao spawn [flags]
 | `--standalone` | Spawn a projectless worker session in an Orchestrator-managed directory | Disabled when `--project` is set |
 | `--prompt string` | Initial prompt for the agent | - |
 | `--runs-on string` | Where a project's worker runs: `auto`, `here` (this computer), `cloud`, or the name of another of the user's computers that has the project. See [Where the worker runs](#where-the-worker-runs) | The orchestrator's setting, else `auto` |
+| `--temporary-browser` | Start the session's browser signed out and separate from every other session; its data is cleared when the session ends. See [Which browser a worker gets](#which-browser-a-worker-gets) | The project's browser setting, otherwise the user's shared, signed-in profile |
 | `--skip-agent-check` | Skip CLI readiness warnings; the daemon still validates launch readiness | - |
 | `--tracker-provider string` | Issue tracker provider: `github` or `gitlab` | `github` |
 
@@ -70,7 +71,8 @@ where the worker runs, and why when nobody said it; with `--json` that is
   Ask them: wait until a worker finishes, run it here anyway (`--runs-on here`),
   or upgrade the plan. Don't choose for them.
 - `--branch`, `--base`, `--issue`, `--claim-pr`, `--account` and `--mode tui`
-  work only on this computer.
+  work only on this computer. `--temporary-browser` works on any of the user's
+  computers, not in Cloud; with `auto` the worker then stays on this computer.
 
 Without that connection every worker runs on this computer.
 
@@ -79,6 +81,29 @@ Available harnesses: `claude-code`, `codex`, `aider`, `opencode`, `opencode-v2`,
 `fx` is experimental.
 
 `freebuff` is Terminal UI only, and its sessions cannot start yet: Freebuff has no private channel for standing instructions, so spawn and restore fail with `STANDING_INSTRUCTIONS_UNSUPPORTED`.
+
+## Which browser a worker gets
+
+By default every session's browser uses the user's one signed-in profile, so
+workers share logins: signing in or out in one changes the others. If the
+project's "Sessions start in" setting is Temporary, every worker gets a temporary
+browser without the option. The desktop does not read that setting for a session
+on another computer, so pass the option there.
+
+- Pass `--temporary-browser` (`browserTemporary: true` on the `session_spawn`
+  tool) when a worker needs a clean or separate login, for example to test as a
+  second customer or to test a signed-out page. Pass it for each such worker: two
+  temporary browsers are also separate from each other.
+- Leave it out when the worker needs the user's sign-ins. A temporary browser has
+  none. In a project set to Temporary, ask the user to pick their profile for that
+  session in the Browser panel.
+- It cannot be added to a running session. The user can still pick another
+  profile for that session, and their choice wins.
+- Tell the worker to run `ao browser status` before it relies on a separate
+  login. If that names a persistent profile, for example because an older
+  desktop app shows the browser, it must stop and say so.
+- It has no effect in Chrome mode, which is the user's own Chrome. A computer
+  whose sessions all share one remote browser refuses the option.
 
 ## Examples
 
@@ -115,4 +140,10 @@ ao spawn --standalone --agent claude-code --output artifact --name "q3-report" \
 # Associate a GitLab issue with a worker
 ao spawn --project my-gitlab-app --issue 42 --tracker-provider gitlab \
   --name "fix-issue-42" --prompt "Fix GitLab issue 42."
+```
+
+```bash
+# Spawn two workers that must not share a login
+ao spawn --project shop --name "test-as-buyer" --temporary-browser --prompt "Sign up as a new buyer and place an order."
+ao spawn --project shop --name "test-as-seller" --temporary-browser --prompt "Sign up as a new seller and list an item."
 ```

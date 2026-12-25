@@ -815,12 +815,15 @@ export function useTaskLaunch({ projectId, hostId }: {
 		: configuredProjectAgent || (isCloudProject ? readyCloudAgent : readyFallbackAgent);
 	const rememberedAgent = persistedPreferences?.lastAgent ?? "";
 	const availableAgents = isCloudProject ? cloudAgents : agentCatalog?.agents;
-	const agentCanRun = (id: string) => Boolean(
-		availableAgents?.some((candidate) => candidate.id === id && (hostId ? isLaunchableAgent(candidate) : isReadyAgent(candidate))),
-	);
 	// A task without a project starts on the Settings default agent when it can
 	// run, else the last agent picked here; a project's own agent is unaffected.
 	const settingsAgent = isStandalone && !isCloudProject ? settings?.standaloneDefault?.agent ?? "" : "";
+	const launchableLocalDefault = !hostId ? availableAgents?.find((candidate) =>
+		candidate.id === settingsAgent && candidate.installation.state === "installed" && isLaunchableAgent(candidate),
+	)?.id : undefined;
+	const agentCanRun = (id: string) => id === launchableLocalDefault || Boolean(
+		availableAgents?.some((candidate) => candidate.id === id && (hostId ? isLaunchableAgent(candidate) : isReadyAgent(candidate))),
+	);
 	const defaultWorkerAgent = pickStandaloneAgent({ settingsAgent, lastAgent: rememberedAgent, available: agentCanRun, fallback: configuredDefaultAgent });
 	const selectedAgent = agentTouched ? agent : defaultWorkerAgent;
 	const accountProvider = agentAccountProviderFor(selectedAgent);
@@ -1845,10 +1848,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 		agents: isCloudProject ? cloudAgents : agentCatalog?.agents,
 		cloud: isCloudProject,
 		hostId,
+		launchableLocalDefault,
 		chatAgents: chatSwitchTargets(settings?.chatHarnesses),
 		fallbackAgents: AGENT_OPTIONS.map((agent) => unknownAgentReadiness(agent, agentLabel(agent))),
 		reasons: { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup") },
-	}), [agentCatalog?.agents, cloudAgents, hostId, isCloudProject, settings?.chatHarnesses, t]);
+	}), [agentCatalog?.agents, cloudAgents, hostId, isCloudProject, launchableLocalDefault, settings?.chatHarnesses, t]);
 	const catalogProjectId = isCloudProject || isStandalone ? "" : projectId ?? "";
 	// A pick from the picker's other agents: that agent, with the model and effort chosen
 	// alongside it, if any. Its catalog is cached, since the picker lists its models.

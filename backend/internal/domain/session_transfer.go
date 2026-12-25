@@ -49,6 +49,8 @@ type SessionTransfer struct {
 	Parent *SessionRef `json:"parent,omitempty"`
 	// Artifacts counts the artifact files the move leaves on the source.
 	Artifacts *ArtifactTotals `json:"artifacts,omitempty"`
+	// BrowserTemporary keeps the session's browser signed out where it moves.
+	BrowserTemporary bool `json:"browserTemporary,omitempty"`
 }
 
 // SessionTransferSource names the session a transfer came from.

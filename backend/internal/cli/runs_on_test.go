@@ -172,6 +172,7 @@ func TestWhereAWorkerRuns(t *testing.T) {
 		"words for Cloud win too":           {args: "--runs-on cloud", setting: "computer", cloud: 1, want: "Runs in Cloud."},
 		"auto wins over the setting":        {args: "--runs-on auto", setting: "cloud", here: 1, want: "It is not busy."},
 		"auto with a flag for here":         {args: "--branch feat/x", busy: true, here: 1, want: "--branch works only on this computer"},
+		"auto and a temporary browser":      {args: "--temporary-browser", busy: true, here: 1, want: "--temporary-browser does not work in Cloud"},
 		"auto and an agent without a login": {args: "--agent amp", busy: true, here: 1, want: "amp has no login in Orchestrator Cloud"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -438,7 +439,7 @@ func TestAWorkerOnAnotherComputer(t *testing.T) {
 			if err := writeCLILogin(login); err != nil {
 				t.Fatal(err)
 			}
-			out, err := rig.spawn(t, "--runs-on", tc.runsOn)
+			out, err := rig.spawn(t, "--runs-on", tc.runsOn, "--temporary-browser")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -451,7 +452,7 @@ func TestAWorkerOnAnotherComputer(t *testing.T) {
 			if first["clientRequestId"] == nil || first["clientRequestId"] != second["clientRequestId"] {
 				t.Errorf("the second try could start a second worker: %v", starts)
 			}
-			if second["projectId"] != "web-app" || second["parentSessionId"] != nil || second["harness"] != nil {
+			if second["projectId"] != "web-app" || second["parentSessionId"] != nil || second["harness"] != nil || second["browserTemporary"] != true {
 				t.Errorf("Studio got %v", second)
 			}
 			if !rig.called(`POST linked-projects/web/workers {"place":"h_studio","sessionId":"app-4"}`) {
@@ -508,6 +509,7 @@ func TestRunsOnMisuse(t *testing.T) {
 		{"spawn", "--project", "web", "--name", "x", "--kind", "orchestrator", "--runs-on", "cloud"},
 		{"spawn", "--standalone", "--agent", "codex", "--name", "x", "--runs-on", "cloud"},
 		{"spawn", "--project", "web", "--name", "x", "--runs-on", "cloud", "--branch", "b", "--claim-pr", "7"},
+		{"spawn", "--project", "web", "--name", "x", "--runs-on", "cloud", "--temporary-browser"},
 		{"task", "start", "Fix it", "--project", "web", "--runs-on", "cloud"},
 	} {
 		if _, err := rig.run(t, args...); ExitCode(err) != 2 {
