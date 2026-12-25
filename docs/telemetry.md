@@ -1058,8 +1058,9 @@ starts the window again), and the normal
 per-event caps below still apply. Alerts count unique users, so a repeat does
 not change them. Expected states are
 not failures: a signed-out agent, a sign-in check the agent cannot answer
-either way, a usage limit (`ao.sessions.usage_limited`
-covers it), a cancelled request or a cancelled sign-in sends nothing.
+either way, a usage limit (`ao.sessions.usage_limited` covers it), a
+cancelled request, a cancelled sign-in or a reconnect to a chat whose agent
+is no longer running sends nothing.
 
 | Event | When it is sent | Properties |
 | --- | --- | --- |
