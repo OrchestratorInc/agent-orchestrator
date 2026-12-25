@@ -2,6 +2,7 @@ import { useLatestCallback } from "../hooks/useStable";
 import { useSelectionSnapshot } from "./diffs/SelectionStableContent";
 import { mediaCrossOrigin } from "../lib/file-media";
 import { fileReferenceSource } from "../lib/file-reference-source";
+import { useOpeningFirst } from "../lib/opening-text";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { FileAnnotationRange } from "../../shared/chat-file-reference";
 import { useFileAnnotationReveal } from "./diffs/useFileAnnotationReveal";
@@ -51,6 +52,7 @@ export function ReadOnlyFileView({
 	chatReferences = true,
 	detail: incomingDetail,
 	editing = false,
+	firstPart = false,
 	onContentReady,
 	onEditChange,
 	onRevealLineConsumed,
@@ -70,6 +72,8 @@ export function ReadOnlyFileView({
 	chatReferences?: boolean;
 	detail: WorkspaceFileDetail;
 	editing?: boolean;
+	/** Shows the content of a file cut short; its owner says so. */
+	firstPart?: boolean;
 	onContentReady?: () => void;
 	onEditChange?: (content: string) => void;
 	onRevealLineConsumed?: (requestKey: number) => void;
@@ -89,7 +93,13 @@ export function ReadOnlyFileView({
 	const containerRef = useRef<HTMLDivElement>(null);
 	const selectionIdentity = JSON.stringify([sessionId, hostId, incomingDetail.path, source, scope, commitSha, side, editing, annotationRange?.requestKey]);
 	const detail = useSelectionSnapshot(containerRef, incomingDetail, selectionIdentity);
-	const annotationReveal=useFileAnnotationReveal(containerRef,editing ? undefined : annotationRange, {ready:annotationReady,contentKey:detail.content});
+	// An editor takes the whole file at once: a save writes back what it holds. So does the Files tab,
+	// which goes back to its scroll place only once.
+	const [openingDrawn, setOpeningDrawn] = useState(false);
+	const opening = useOpeningFirst(detail.content, source.kind === "artifact" && !editing && !onContentReady, openingDrawn);
+	const contents = editing ? detail.content : opening;
+	const drawn = contents === detail.content;
+	const annotationReveal=useFileAnnotationReveal(containerRef,editing ? undefined : annotationRange, {ready:annotationReady && drawn,contentKey:detail.content});
 	const pendingRevealRef = useRef(revealLine);
 	const consumedRevealRequestKeysRef = useRef(new Set<number>());
 	// The line a reveal brought into view, marked briefly so the eye lands on it.
@@ -167,7 +177,9 @@ export function ReadOnlyFileView({
 			window.removeEventListener("blur", onBlur);
 		};
 	}, [askAboutSelection, notesOnLines, selectionSource]);
-	const onPostRender = useLatestCallback(() => {
+	const onPostRender = useLatestCallback((node: HTMLElement) => {
+		// Called once without lines while the highlighter starts.
+		if (node.shadowRoot?.querySelector("[data-line]")) setOpeningDrawn(true);
 		gutterHover.restoreAfterRender();
 		onContentReady?.();
 		revealRequestedLine();
@@ -202,14 +214,11 @@ export function ReadOnlyFileView({
 			? <BinaryArtifactPreview key={`${sessionId}:${detail.path}`} path={detail.path} sessionId={sessionId} local={!hostId && !source.cloud} />
 			: <BinaryFilePreview key={`${sessionId}:${detail.path}`} path={detail.path} sessionId={sessionId} local={!hostId && (source.kind === "workspace" || source.kind === "local") && Boolean(window.ao?.localFile)} />;
 	}
-	if (detail.contentTruncated) {
+	if (detail.contentTruncated && !firstPart) {
 		return <PanelMessage>{t("files.explorer.tooLarge", { size: formatBytes(detail.size) })}</PanelMessage>;
 	}
-	const file: FileContents = {
-		name: detail.path,
-		contents: detail.content,
-		cacheKey: detail.fileFingerprint ?? detail.workspaceVersion ?? `${detail.path}:${detail.size}`,
-	};
+	const cacheKey = detail.fileFingerprint ?? detail.workspaceVersion ?? `${detail.path}:${detail.size}`;
+	const file: FileContents = { name: detail.path, contents, cacheKey: drawn ? cacheKey : `${cacheKey}:opening` };
 	function beginRangeAnnotation(start: number, end: number, copyText?: string): boolean {
 		const first = Math.min(start, end);
 		const last = Math.max(start, end);

@@ -37,6 +37,7 @@ import { fenceOf } from "../../lib/markdown-fence";
 import { isWebLink } from "../../lib/external-link-policy";
 import { isInlineMath, remarkMath } from "../../lib/remark-math";
 import { stripMarkdownFrontmatter } from "../../lib/markdown-frontmatter";
+import { useOpeningFirst } from "../../lib/opening-text";
 import { useUiStore } from "../../stores/ui-store";
 import { cn } from "../../lib/utils";
 import { CopyButton } from "../chat/CopyButton";
@@ -99,7 +100,8 @@ export function MarkdownFileView({
 	const { t } = useTranslation();
 	const fontsReady = useMarkdownFontsReady();
 	const thumbnail = presentation === "thumbnail";
-	const body = stripMarkdownFrontmatter(content);
+	const body = useMemo(() => thumbnail ? stripMarkdownFrontmatter(content).slice(0, 4000) : stripMarkdownFrontmatter(content), [content, thumbnail]);
+	const drawn = useOpeningFirst(body, artifactOrigin !== undefined && !thumbnail);
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const renderMath = useUiStore((state) => state.renderMath);
 	const contextValue = useMemo(() => ({ sessionId, hostId, filePath, version, artifactOrigin, snapshotSource }), [sessionId, hostId, filePath, version, artifactOrigin,snapshotSource]);
@@ -195,9 +197,15 @@ export function MarkdownFileView({
 		}),
 		[onFragmentClick, t, thumbnail],
 	);
+	// Parsing a long file is slow: only its text or its rendering rules repeat it.
+	const rendered = useMemo(() => (
+		<Markdown remarkPlugins={renderMath ? MATH_REMARK_PLUGINS : REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
+			{drawn}
+		</Markdown>
+	), [components, drawn, renderMath]);
 	return (
 		<MarkdownFileContext.Provider value={contextValue}>
-			<div className={cn("ao-document-surface min-h-full select-text", thumbnail && "h-full")} inert={thumbnail || undefined}>
+			<div className={cn("ao-document-surface min-h-full select-text", thumbnail && "h-full")} data-file-drawing={drawn === body ? undefined : ""} inert={thumbnail || undefined}>
 				{truncated && !thumbnail ? (
 					<div className="shrink-0 border-b border-border bg-warning/10 px-3 py-1.5 text-xs text-warning">
 						{t("files.contentTruncated")}
@@ -208,17 +216,7 @@ export function MarkdownFileView({
 				    must be wider than that or the scroll container clips the icon.
 				    Once the fonts are ready, inherit the surrounding pane's visibility. */}
 				<div className={cn("markdown-body ao-markdown", thumbnail && "min-h-full")} ref={bodyRef} style={fontsReady ? undefined : { visibility: "hidden" }}>
-					{thumbnail ? (
-						<Markdown remarkPlugins={renderMath ? MATH_REMARK_PLUGINS : REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
-							{body.slice(0, 4000)}
-						</Markdown>
-					) : (
-						<MediaGalleryProvider>
-							<Markdown remarkPlugins={renderMath ? MATH_REMARK_PLUGINS : REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
-								{body}
-							</Markdown>
-						</MediaGalleryProvider>
-					)}
+					{thumbnail ? rendered : <MediaGalleryProvider>{rendered}</MediaGalleryProvider>}
 				</div>
 			</div>
 		</MarkdownFileContext.Provider>

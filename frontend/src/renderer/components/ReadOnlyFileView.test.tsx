@@ -30,6 +30,7 @@ vi.mock("../lib/host-clients", () => {
 	};
 });
 const annotationLists: unknown[] = [];
+const drawnContents: string[] = [];
 vi.mock("@pierre/diffs/react", () => ({
 	File: ({ edit, editStateKey, file, lineAnnotations, onEditChange, options, renderAnnotation, renderGutterUtility, selectedLines }: {
 		edit?: boolean;
@@ -37,11 +38,11 @@ vi.mock("@pierre/diffs/react", () => ({
 		file: { name: string; contents: string };
 		lineAnnotations?: Array<{ lineNumber: number; metadata?: unknown }>;
 		onEditChange?: (event: { file: { contents: string } }) => void;
-		options: { enableGutterUtility?: boolean; onPostRender?: () => void; overflow: string; unsafeCSS?: string };
+		options: { enableGutterUtility?: boolean; onPostRender?: (node: HTMLElement) => void; overflow: string; unsafeCSS?: string };
 		renderAnnotation?: (line: { lineNumber: number; metadata?: unknown }) => ReactNode;
 		renderGutterUtility?: (getHoveredLine: () => { lineNumber: number }) => ReactNode;
 		selectedLines?: { start: number; end: number } | null;
-	}) => (annotationLists.push(lineAnnotations),
+	}) => (annotationLists.push(lineAnnotations), drawnContents.push(file.contents),
 		<div data-testid="pierre-file" data-selected-lines={selectedLines ? `${selectedLines.start}-${selectedLines.end}` : undefined} data-edit={String(Boolean(edit))} data-edit-state-key={editStateKey} data-file-name={file.name} data-gutter-enabled={String(Boolean(options.enableGutterUtility))} data-overflow={options.overflow} data-surface-css={options.unsafeCSS}>
 			{createElement("diffs-container", { ref: (element: HTMLElement | null) => {
 				if (!element || element.shadowRoot) return;
@@ -50,7 +51,7 @@ vi.mock("@pierre/diffs/react", () => ({
 				line.dataset.line = "120";
 				line.scrollIntoView = lineScrollIntoView;
 				root.append(line);
-				options.onPostRender?.();
+				options.onPostRender?.(element);
 			} })}
 			<code>{file.contents}</code>
 			{edit ? <button onClick={() => onEditChange?.({ file: { contents: "edited\n" } })} type="button">type edit</button> : null}
@@ -362,6 +363,19 @@ describe("ReadOnlyFileView", () => {
 		} finally {
 			openDefault.mockRestore();
 		}
+	});
+
+	it("draws a long file's start first, but never gives an editor less than the whole file", async () => {
+		const content = "const a = 1;\n".repeat(5_000);
+		const show = (editing: boolean) => <ReadOnlyFileView annotation={annotation()} detail={baseDetail({ content, path: "app.ts" })} editing={editing} sessionId="sess-1" source={{ kind: "artifact" }} />;
+		drawnContents.length = 0;
+		const { unmount } = render(show(false));
+		expect(drawnContents[0]!.length).toBeLessThan(content.length);
+		await waitFor(() => expect(drawnContents.at(-1)).toBe(content));
+		unmount();
+		drawnContents.length = 0;
+		render(show(true));
+		expect(new Set(drawnContents)).toEqual(new Set([content]));
 	});
 
 	it("shows a too-large fallback instead of attempting to render truncated content", () => {
