@@ -4947,6 +4947,7 @@
 	"remote.shareThisComputerNeedsCloudflared": "请安装 cloudflared，让你的设备可以访问这台电脑。",
 	"remote.shareThisComputerTimeout": "远程访问未能启动。请重试。",
 	"remote.shareThisComputerFailed": "无法更改设备的访问设置。",
+	"remote.renameThisComputerFailed": "无法重命名此电脑。",
 	"remote.cloudAgents": "此电脑上的云端智能体",
 	"remote.cloudAgents.off": "关闭",
 	"remote.cloudAgents.offDescription": "云端智能体无法在此启动任何内容或发送消息。已在运行的会话会继续，直到你将其停止。",

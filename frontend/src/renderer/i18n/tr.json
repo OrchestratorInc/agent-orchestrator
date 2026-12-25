@@ -4908,6 +4908,7 @@
 	"remote.shareThisComputerNeedsCloudflared": "Cihazlarınızın bu bilgisayara ulaşabilmesi için cloudflared yükleyin.",
 	"remote.shareThisComputerTimeout": "Uzaktan erişim başlatılamadı. Yeniden deneyin.",
 	"remote.shareThisComputerFailed": "Cihazlarınızdan erişim ayarı değiştirilemedi.",
+	"remote.renameThisComputerFailed": "Bu bilgisayarın adı değiştirilemedi.",
 	"remote.cloudAgents": "Bu bilgisayardaki bulut aracıları",
 	"remote.cloudAgents.off": "Kapalı",
 	"remote.cloudAgents.offDescription": "Bulut aracıları burada hiçbir şey başlatamaz ve mesaj gönderemez. Zaten çalışan oturumlar siz durdurana kadar devam eder.",

@@ -5038,6 +5038,7 @@
 	"remote.shareThisComputerNeedsCloudflared": "Install cloudflared so your devices can reach this computer.",
 	"remote.shareThisComputerTimeout": "Remote access did not start. Try again.",
 	"remote.shareThisComputerFailed": "Could not change access from your devices.",
+	"remote.renameThisComputerFailed": "Could not rename this computer.",
 	"remote.cloudAgents": "Cloud agents on this computer",
 	"remote.cloudAgents.off": "Off",
 	"remote.cloudAgents.offDescription": "Cloud agents can't start or message anything here. Sessions already running continue until you stop them.",

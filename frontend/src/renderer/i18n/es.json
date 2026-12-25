@@ -5109,6 +5109,7 @@
 	"remote.shareThisComputerNeedsCloudflared": "Instala cloudflared para que tus dispositivos puedan llegar a este equipo.",
 	"remote.shareThisComputerTimeout": "El acceso remoto no se inició. Inténtalo de nuevo.",
 	"remote.shareThisComputerFailed": "No se pudo cambiar el acceso desde tus dispositivos.",
+	"remote.renameThisComputerFailed": "No se pudo cambiar el nombre de este equipo.",
 	"remote.cloudAgents": "Agentes de la nube en este ordenador",
 	"remote.cloudAgents.off": "Desactivado",
 	"remote.cloudAgents.offDescription": "Los agentes de la nube no pueden iniciar nada ni enviar mensajes aquí. Las sesiones que ya están en curso continúan hasta que las detengas.",

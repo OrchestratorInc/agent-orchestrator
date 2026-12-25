@@ -4965,6 +4965,7 @@
 	"remote.shareThisComputerNeedsCloudflared": "Installieren Sie cloudflared, damit Ihre Geräte diesen Computer erreichen können.",
 	"remote.shareThisComputerTimeout": "Der Fernzugriff wurde nicht gestartet. Versuchen Sie es erneut.",
 	"remote.shareThisComputerFailed": "Der Zugriff von Ihren Geräten konnte nicht geändert werden.",
+	"remote.renameThisComputerFailed": "Dieser Computer konnte nicht umbenannt werden.",
 	"remote.cloudAgents": "Cloud-Agenten auf diesem Computer",
 	"remote.cloudAgents.off": "Aus",
 	"remote.cloudAgents.offDescription": "Cloud-Agenten können hier nichts starten und keine Nachrichten senden. Bereits laufende Sitzungen laufen weiter, bis du sie beendest.",

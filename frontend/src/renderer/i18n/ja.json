@@ -4965,6 +4965,7 @@
 	"remote.shareThisComputerNeedsCloudflared": "デバイスからこのコンピューターに接続するには cloudflared をインストールしてください。",
 	"remote.shareThisComputerTimeout": "リモートアクセスを開始できませんでした。もう一度お試しください。",
 	"remote.shareThisComputerFailed": "デバイスからのアクセスを変更できませんでした。",
+	"remote.renameThisComputerFailed": "このコンピューターの名前を変更できませんでした。",
 	"remote.cloudAgents": "このコンピューターでのクラウドエージェント",
 	"remote.cloudAgents.off": "オフ",
 	"remote.cloudAgents.offDescription": "クラウドエージェントはここで何も開始できず、メッセージも送れません。すでに実行中のセッションは、停止するまで続行されます。",

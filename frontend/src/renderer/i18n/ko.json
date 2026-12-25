@@ -4965,6 +4965,7 @@
 	"remote.shareThisComputerNeedsCloudflared": "기기에서 이 컴퓨터에 연결하려면 cloudflared를 설치하세요.",
 	"remote.shareThisComputerTimeout": "원격 접근을 시작하지 못했습니다. 다시 시도하세요.",
 	"remote.shareThisComputerFailed": "기기의 접근 설정을 변경하지 못했습니다.",
+	"remote.renameThisComputerFailed": "이 컴퓨터의 이름을 변경할 수 없습니다.",
 	"remote.cloudAgents": "이 컴퓨터의 클라우드 에이전트",
 	"remote.cloudAgents.off": "끔",
 	"remote.cloudAgents.offDescription": "클라우드 에이전트는 여기서 아무것도 시작하거나 메시지를 보낼 수 없습니다. 이미 실행 중인 세션은 중지할 때까지 계속됩니다.",

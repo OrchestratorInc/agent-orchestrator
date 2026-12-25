@@ -5118,6 +5118,7 @@
 	"remote.shareThisComputerNeedsCloudflared": "Установите cloudflared, чтобы ваши устройства могли подключаться к этому компьютеру.",
 	"remote.shareThisComputerTimeout": "Удалённый доступ не запустился. Попробуйте ещё раз.",
 	"remote.shareThisComputerFailed": "Не удалось изменить доступ с ваших устройств.",
+	"remote.renameThisComputerFailed": "Не удалось переименовать этот компьютер.",
 	"remote.cloudAgents": "Облачные агенты на этом компьютере",
 	"remote.cloudAgents.off": "Выкл.",
 	"remote.cloudAgents.offDescription": "Облачные агенты не могут здесь ничего запускать и отправлять сообщения. Уже запущенные сессии продолжат работу, пока вы их не остановите.",
