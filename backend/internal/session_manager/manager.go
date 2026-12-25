@@ -4069,6 +4069,7 @@ func (m *Manager) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
 	return result.Freed, err
 }
 
+// KillMerged archives a merged worker only if its original launch is still current.
 func (m *Manager) KillMerged(ctx context.Context, id domain.SessionID, launchID string) (bool, error) {
 	result, err := m.kill(ctx, id, cleanupNow, &launchID)
 	return result.Freed, err
