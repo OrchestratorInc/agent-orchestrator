@@ -231,6 +231,22 @@ describe("a saved agent order", () => {
 		expect(composerAgentChoices({ agents, cloud: true, chatAgents: [], agentOrder: ["codex"], fallbackAgents: [], reasons }).map(({ id }) => id)).toEqual(["claude-code", "codex"]);
 	});
 
+	it("keeps a launchable standalone default offered inside a saved agent order", () => {
+		const agents = [agent("claude-code"), agent("opencode-v2", "installed", "unknown"), agent("codex")];
+		const reasons = { notInstalled: "Not installed", notSignedIn: "Not signed in", needsSetup: "Needs setup" };
+		const choices = composerAgentChoices({
+			agents,
+			cloud: false,
+			chatAgents: [],
+			agentOrder: ["opencode-v2"],
+			launchableLocalDefault: "opencode-v2",
+			fallbackAgents: [],
+			reasons,
+		});
+		expect(choices.map(({ id }) => id)).toEqual(["opencode-v2", "claude-code", "codex"]);
+		expect(choices[0].unavailable).toBeUndefined();
+	});
+
 	it("sorts plain id lists by the order, then keeps the rest as they were", () => {
 		const items = [{ id: "b" }, { id: "a" }, { id: "c" }];
 		expect(sortedByAgentOrder(items, ["c", "a"]).map((item) => item.id)).toEqual(["c", "a", "b"]);
