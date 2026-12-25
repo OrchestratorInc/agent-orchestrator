@@ -583,43 +583,52 @@ func (q *Queries) ListOpenUserFollowUps(ctx context.Context) ([]OrchestratorFoll
 }
 
 const listOrchestratorFollowUpsByProject = `-- name: ListOrchestratorFollowUpsByProject :many
-SELECT id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome, created_turn_id, fired_turn_id FROM orchestrator_follow_ups
-WHERE project_id = ?
-ORDER BY created_at, id
+SELECT f.id, f.project_id, f.kind, f.target_session_id, f.due_at, f.match_state, f.instruction, f.status, f.created_by_session_id, f.created_at, f.closed_at, f.fired_report_id, f.target_kind, f.match_event, f.fire_mode, f.related_ref, f.attempts, f.max_attempts, f.pr_seen, f.outcome, f.created_turn_id, f.fired_turn_id, CAST(COALESCE(t.promoted_to_turn_id, f.fired_turn_id) AS TEXT) AS reply_turn_id
+FROM orchestrator_follow_ups AS f
+LEFT JOIN conversation_turns AS t ON t.id = f.fired_turn_id
+WHERE f.project_id = ?
+ORDER BY f.created_at, f.id
 `
 
-func (q *Queries) ListOrchestratorFollowUpsByProject(ctx context.Context, projectID string) ([]OrchestratorFollowUp, error) {
+type ListOrchestratorFollowUpsByProjectRow struct {
+	OrchestratorFollowUp OrchestratorFollowUp
+	ReplyTurnID          string
+}
+
+// A queued wake can join another turn, whose reply then answers it.
+func (q *Queries) ListOrchestratorFollowUpsByProject(ctx context.Context, projectID string) ([]ListOrchestratorFollowUpsByProjectRow, error) {
 	rows, err := q.db.QueryContext(ctx, listOrchestratorFollowUpsByProject, projectID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []OrchestratorFollowUp{}
+	items := []ListOrchestratorFollowUpsByProjectRow{}
 	for rows.Next() {
-		var i OrchestratorFollowUp
+		var i ListOrchestratorFollowUpsByProjectRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.ProjectID,
-			&i.Kind,
-			&i.TargetSessionID,
-			&i.DueAt,
-			&i.MatchState,
-			&i.Instruction,
-			&i.Status,
-			&i.CreatedBySessionID,
-			&i.CreatedAt,
-			&i.ClosedAt,
-			&i.FiredReportID,
-			&i.TargetKind,
-			&i.MatchEvent,
-			&i.FireMode,
-			&i.RelatedRef,
-			&i.Attempts,
-			&i.MaxAttempts,
-			&i.PRSeen,
-			&i.Outcome,
-			&i.CreatedTurnID,
-			&i.FiredTurnID,
+			&i.OrchestratorFollowUp.ID,
+			&i.OrchestratorFollowUp.ProjectID,
+			&i.OrchestratorFollowUp.Kind,
+			&i.OrchestratorFollowUp.TargetSessionID,
+			&i.OrchestratorFollowUp.DueAt,
+			&i.OrchestratorFollowUp.MatchState,
+			&i.OrchestratorFollowUp.Instruction,
+			&i.OrchestratorFollowUp.Status,
+			&i.OrchestratorFollowUp.CreatedBySessionID,
+			&i.OrchestratorFollowUp.CreatedAt,
+			&i.OrchestratorFollowUp.ClosedAt,
+			&i.OrchestratorFollowUp.FiredReportID,
+			&i.OrchestratorFollowUp.TargetKind,
+			&i.OrchestratorFollowUp.MatchEvent,
+			&i.OrchestratorFollowUp.FireMode,
+			&i.OrchestratorFollowUp.RelatedRef,
+			&i.OrchestratorFollowUp.Attempts,
+			&i.OrchestratorFollowUp.MaxAttempts,
+			&i.OrchestratorFollowUp.PRSeen,
+			&i.OrchestratorFollowUp.Outcome,
+			&i.OrchestratorFollowUp.CreatedTurnID,
+			&i.OrchestratorFollowUp.FiredTurnID,
+			&i.ReplyTurnID,
 		); err != nil {
 			return nil, err
 		}

@@ -96,7 +96,12 @@ func (s *Store) ListOrchestratorFollowUps(ctx context.Context, projectID domain.
 	if err != nil {
 		return nil, errors.Errorf("list follow-ups of %s: %w", projectID, err)
 	}
-	return followUpsFromGen(rows), nil
+	out := make([]domain.OrchestratorFollowUp, len(rows))
+	for i, row := range rows {
+		out[i] = followUpFromGen(row.OrchestratorFollowUp)
+		out[i].FiredTurnID = row.ReplyTurnID
+	}
+	return out, nil
 }
 
 // ListOpenOrchestratorWatches returns open event watches on a worker.

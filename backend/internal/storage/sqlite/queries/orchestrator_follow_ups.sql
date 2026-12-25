@@ -22,9 +22,12 @@ RETURNING *;
 SELECT * FROM orchestrator_follow_ups WHERE id = ?;
 
 -- name: ListOrchestratorFollowUpsByProject :many
-SELECT * FROM orchestrator_follow_ups
-WHERE project_id = ?
-ORDER BY created_at, id;
+-- A queued wake can join another turn, whose reply then answers it.
+SELECT sqlc.embed(f), CAST(COALESCE(t.promoted_to_turn_id, f.fired_turn_id) AS TEXT) AS reply_turn_id
+FROM orchestrator_follow_ups AS f
+LEFT JOIN conversation_turns AS t ON t.id = f.fired_turn_id
+WHERE f.project_id = ?
+ORDER BY f.created_at, f.id;
 
 -- name: ListOpenOrchestratorWatchesBySession :many
 SELECT * FROM orchestrator_follow_ups
