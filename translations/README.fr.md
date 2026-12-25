@@ -221,7 +221,7 @@ Orchestrator.inc prend en charge 45 agents de développement, dont Claude Code, 
 <details>
 <summary>Orchestrator.inc envoie-t-il mon code quelque part ?</summary>
 
-Non. Sur le bureau, votre code, vos worktrees et vos agents restent sur votre machine, et Orchestrator.inc ne sert pas de proxy aux appels de vos agents aux API des modèles. La télémétrie se limite à des données d'usage et de fiabilité avec un identifiant d'installation et votre nom d'utilisateur GitHub, ainsi que votre identifiant utilisateur et votre adresse e-mail si vous vous connectez à AO Cloud. Elle n'inclut jamais votre code, vos prompts, vos conversations avec les agents ni vos identifiants de connexion, et vous pouvez la désactiver dans les Réglages. Le code ne part vers des espaces hébergés que si vous choisissez Cloud Agents.
+Pas par défaut. Sur le bureau, votre code, vos worktrees et vos agents restent sur votre machine, et Orchestrator.inc ne sert pas de proxy aux appels de vos agents aux API des modèles. La télémétrie se limite à des données d'usage et de fiabilité avec un identifiant d'installation et votre nom d'utilisateur GitHub, ainsi que votre identifiant utilisateur et votre adresse e-mail si vous vous connectez à AO Cloud. Elle n'inclut jamais votre code, vos prompts, vos conversations avec les agents ni vos identifiants de connexion, et vous pouvez la désactiver dans les Réglages. Votre code est transmis aux fournisseurs de modèles de vos agents et à votre hébergeur Git lorsque vous les utilisez, et à un hôte distant ou à Cloud Agents uniquement si vous les choisissez.
 
 </details>
 

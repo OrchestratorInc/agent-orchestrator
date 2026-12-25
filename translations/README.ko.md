@@ -221,7 +221,7 @@ Orchestrator.inc는 Claude Code, Codex, Cursor, opencode, Aider, GitHub Copilot,
 <details>
 <summary>Orchestrator.inc가 제 코드를 어딘가로 보내나요?</summary>
 
-아니요. 데스크톱에서는 코드, worktree, 에이전트가 모두 사용자의 컴퓨터에 머물며, Orchestrator.inc는 에이전트의 모델 API 호출을 프록시하지 않습니다. 텔레메트리는 제한된 사용 및 안정성 데이터로, 설치 ID와 GitHub 사용자 이름을 포함하며 AO Cloud에 로그인하면 사용자 ID와 이메일 주소도 포함합니다. 코드, 프롬프트, 에이전트 대화, 자격 증명은 절대 포함하지 않으며, 설정에서 끌 수 있습니다. 코드는 Cloud Agents를 선택한 경우에만 호스팅된 워크스페이스로 옮겨집니다.
+기본적으로는 보내지 않습니다. 데스크톱에서는 코드, worktree, 에이전트가 모두 사용자의 컴퓨터에 머물며, Orchestrator.inc는 에이전트의 모델 API 호출을 프록시하지 않습니다. 텔레메트리는 제한된 사용 및 안정성 데이터로, 설치 ID와 GitHub 사용자 이름을 포함하며 AO Cloud에 로그인하면 사용자 ID와 이메일 주소도 포함합니다. 코드, 프롬프트, 에이전트 대화, 자격 증명은 절대 포함하지 않으며, 설정에서 끌 수 있습니다. 코드는 사용하는 에이전트의 모델 제공업체와 Git 호스팅 서비스로 전달되며, 원격 호스트나 Cloud Agents로는 직접 선택한 경우에만 전달됩니다.
 
 </details>
 

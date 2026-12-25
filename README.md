@@ -247,7 +247,7 @@ Orchestrator.inc supports 45 coding agents, including Claude Code, Codex, Cursor
 <details>
 <summary>Does Orchestrator.inc send my code anywhere?</summary>
 
-No. On the desktop, your code, worktrees, and agents stay on your machine, and Orchestrator.inc does not proxy your agents' model API calls. Telemetry is limited usage and reliability data with an installation ID and your GitHub username, plus your user ID and email address if you sign in to AO Cloud. It never includes your code, prompts, agent conversations, or credentials, and you can turn it off in Settings. Code moves to hosted workspaces only if you choose Cloud Agents.
+Not by default. On the desktop, your code, worktrees, and agents stay on your machine, and Orchestrator.inc does not proxy your agents' model API calls. Telemetry is limited usage and reliability data with an installation ID and your GitHub username, plus your user ID and email address if you sign in to AO Cloud. It never includes your code, prompts, agent conversations, or credentials, and you can turn it off in Settings. Your code goes to your agents' model providers and your Git host as you use them, and to a remote host or Cloud Agents only if you choose them.
 
 </details>
 

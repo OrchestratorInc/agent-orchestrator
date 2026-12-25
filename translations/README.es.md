@@ -221,7 +221,7 @@ Orchestrator.inc es compatible con 45 agentes de programación, entre ellos Clau
 <details>
 <summary>¿Orchestrator.inc envía mi código a algún sitio?</summary>
 
-No. En el escritorio, tu código, los worktrees y los agentes se quedan en tu máquina, y Orchestrator.inc no hace de proxy de las llamadas de tus agentes a las API de los modelos. La telemetría se limita a datos de uso y fiabilidad con un ID de instalación y tu nombre de usuario de GitHub, además de tu ID de usuario y tu correo electrónico si inicias sesión en AO Cloud. Nunca incluye tu código, prompts, conversaciones con agentes ni credenciales, y puedes desactivarla en Ajustes. El código solo pasa a espacios de trabajo alojados si eliges Cloud Agents.
+No de forma predeterminada. En el escritorio, tu código, los worktrees y los agentes se quedan en tu máquina, y Orchestrator.inc no hace de proxy de las llamadas de tus agentes a las API de los modelos. La telemetría se limita a datos de uso y fiabilidad con un ID de instalación y tu nombre de usuario de GitHub, además de tu ID de usuario y tu correo electrónico si inicias sesión en AO Cloud. Nunca incluye tu código, prompts, conversaciones con agentes ni credenciales, y puedes desactivarla en Ajustes. Tu código llega a los proveedores de modelos de tus agentes y a tu servicio de alojamiento Git cuando los usas, y a un host remoto o a Cloud Agents solo si los eliges.
 
 </details>
 

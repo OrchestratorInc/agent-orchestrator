@@ -221,7 +221,7 @@ Orchestrator.inc 支持 45 种编程智能体，包括 Claude Code、Codex、Cur
 <details>
 <summary>Orchestrator.inc 会把我的代码发送到别处吗？</summary>
 
-不会。在桌面端，你的代码、worktree 和智能体都留在你自己的机器上，Orchestrator.inc 也不会代理智能体的模型 API 调用。遥测只包含有限的使用情况和可靠性数据，其中有安装 ID 和你的 GitHub 用户名；如果你登录了 AO Cloud，还会包括你的用户 ID 和电子邮件地址。遥测绝不包括你的代码、提示词、智能体对话或凭据，并且可以在设置中关闭。只有在你选择 Cloud Agents 时，代码才会进入托管工作区。
+默认不会。在桌面端，你的代码、worktree 和智能体都留在你自己的机器上，Orchestrator.inc 也不会代理智能体的模型 API 调用。遥测只包含有限的使用情况和可靠性数据，其中有安装 ID 和你的 GitHub 用户名；如果你登录了 AO Cloud，还会包括你的用户 ID 和电子邮件地址。遥测绝不包括你的代码、提示词、智能体对话或凭据，并且可以在设置中关闭。使用智能体和 Git 托管平台时，你的代码会发送给相应的模型提供商和该平台；只有在你选择远程主机或 Cloud Agents 时，代码才会发送到那里。
 
 </details>
 
