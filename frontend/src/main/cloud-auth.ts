@@ -913,7 +913,7 @@ export async function handleCloudDeepLink(
   let completed: CompletedCloudSignIn;
   try {
     const error = url.searchParams.get("error");
-    if (error) {
+    if (error !== null) {
       throw new Error(
         url.searchParams.get("error_description") || `WorkOS sign-in failed: ${error}`,
       );
@@ -962,7 +962,7 @@ function startLoopbackCallbackServer(dataDir: string): void {
     void (async () => {
       try {
         const error = requestURL.searchParams.get("error");
-        if (error) {
+        if (error !== null) {
           throw new Error(
             requestURL.searchParams.get("error_description") ||
               `WorkOS sign-in failed: ${error}`,

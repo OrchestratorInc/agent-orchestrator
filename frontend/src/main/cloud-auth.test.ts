@@ -250,6 +250,7 @@ describe("native WorkOS authentication", () => {
       for (const partial of ["ao-app://callback?code=code_123", "ao-app://callback?state=state_123"]) {
         await expect(handleCloudDeepLink(partial, dataDir)).rejects.toThrow("WorkOS callback is incomplete");
       }
+      await expect(handleCloudDeepLink("ao-app://callback?error=", dataDir)).rejects.toThrow("WorkOS sign-in failed");
 
       await beginCloudSignIn(dataDir);
       const pending = await readAuthStore(dataDir);
