@@ -1459,7 +1459,7 @@ function Composer({
 				{(starting || machineReconnecting) && !stopped ? <ComposerStartingShimmer /> : null}
 				<ComposerMenuAnchor>
 				{quotes.length ? <ScrollView style={styles.quotes} keyboardShouldPersistTaps="handled">
-					{quotes.map((quote) => <View key={quote.id} style={styles.quote}>
+					{quotes.map((quote) => <View key={quote.id} style={[styles.quote, isReplyId(quote.source?.id) && styles.replyRow]}>
 						{isReplyId(quote.source?.id)
 							? <View style={styles.replyQuote}><ReplyPreview id={quote.source?.id} text={quote.text} /></View>
 							: <Text numberOfLines={2} style={styles.quoteText} accessibilityLabel={`Quoted response: ${quote.text}`}>{quote.text}</Text>}
@@ -1673,6 +1673,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	chipCount: { fontFamily: t.fontMono, flexShrink: 0, fontSize: type.footnote.fontSize },
 	quotes: { maxHeight: 120, flexGrow: 0, marginTop: space.xxs, marginHorizontal: space.sm },
 	quote: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.sm },
+	replyRow: { paddingLeft: 0, paddingTop: space.xs },
 	replyQuote: { flex: 1, minWidth: 0 },
 	quoteText: { ...type.subheadline, flex: 1, minWidth: 0, paddingVertical: space.xs, color: t.textSecondary },
 	removeQuote: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },

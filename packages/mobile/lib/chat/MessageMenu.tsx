@@ -118,7 +118,7 @@ function MessageMenu({ menu, onClosed, onSelectText }: { menu: OpenMenu; onClose
 				<Pressable accessibilityRole="button" accessibilityLabel="Close menu" style={StyleSheet.absoluteFill} onPress={() => close()} />
 			</Animated.View>
 			<Animated.View pointerEvents={cut ? "auto" : "none"} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.bubble, { left: frame.x, width: frame.width, height }, lift]}>
-				{cut ? <ScrollView contentOffset={{ x: 0, y: Math.min(frame.height - height, Math.max(0, restY - frame.y)) }} style={styles.cut}>{menu.content}</ScrollView> : menu.content}
+				{cut ? <ScrollView contentOffset={{ x: 0, y: Math.min(frame.height - height, Math.max(0, restY - frame.y)) }} style={styles.cut}><Pressable accessible={false} onPress={() => close()}>{menu.content}</Pressable></ScrollView> : menu.content}
 			</Animated.View>
 			{reacts ? (
 				<Animated.View accessibilityRole="toolbar" style={[styles.rail, { left: beside(railWidth), width: railWidth, height: railHeight, transformOrigin: own ? "bottom right" : "bottom left" }, rail]} testID="message-reactions">

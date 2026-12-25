@@ -1,5 +1,5 @@
 import { useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewInstance, type ViewStyle } from "react-native";
+import { Keyboard, Pressable, StyleSheet, Text, View, type StyleProp, type ViewInstance, type ViewStyle } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { interpolate, useAnimatedStyle, useSharedValue, withSpring, ZoomIn, ZoomOut } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
@@ -65,6 +65,8 @@ export function MessageBubble({ target, copyText, own = false, swipes = true, si
 		measure((frame) => {
 			if (!frame || !latest.current.openMenu) return;
 			haptics.press();
+			// Left open, iOS hides it under the menu and brings it back without the conversation following.
+			Keyboard.dismiss();
 			latest.current.openMenu({ frame, measure, target, copyText, own, reaction, setLifted, content: <BubbleTextContext.Provider value={PLAIN_TEXT}><View style={[bubble, { width: frame.width }]}>{children}</View></BubbleTextContext.Provider> });
 		});
 	}, []);

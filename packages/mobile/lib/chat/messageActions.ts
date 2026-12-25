@@ -4,6 +4,7 @@ import { createContext, useCallback, useEffect, useMemo, useRef, useState } from
 import { Platform } from "react-native";
 import { haptics } from "../haptics";
 import { fitsReference, type MessageTarget, type Reaction, reactionKey, reactionsIn, sameReactions, targetExcerpt } from "./messageReactions";
+import { space } from "../tokens";
 import type { ChatExcerpt, ConversationItem } from "./types";
 
 export type MessageActions = {
@@ -17,13 +18,16 @@ export type MessageActions = {
 
 export const MessageActionsContext = createContext<MessageActions | undefined>(undefined);
 
+/** How far in from the edge a swipe back may be when iOS takes it, some 10 points after it starts. */
+const BACK_EDGE = 2 * space.xl;
+
 /** iOS goes back on a swipe from anywhere on the page; here only its edge does, so a message can be swiped to answer it. */
 export function useSwipeToReply(on: boolean) {
 	const navigation = useNavigation();
 	useEffect(() => {
 		if (!on || Platform.OS !== "ios") return;
-		navigation.setOptions({ fullScreenGestureEnabled: false });
-		return () => navigation.setOptions({ fullScreenGestureEnabled: undefined });
+		navigation.setOptions({ gestureResponseDistance: { end: BACK_EDGE } });
+		return () => navigation.setOptions({ gestureResponseDistance: undefined });
 	}, [navigation, on]);
 }
 
