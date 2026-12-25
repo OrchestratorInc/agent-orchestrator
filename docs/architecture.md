@@ -1094,7 +1094,8 @@ The daemon runs two independent HTTP listeners sharing the same chi router:
 
 1. **Primary (Loopback) Listener:** Binds `127.0.0.1:3001` with no
    authentication. All existing daemon operations, including the CLI and desktop
-   app, use this listener.
+   app, use this listener. It answers `403 HOST_FORBIDDEN` unless the request's
+   Host is a loopback address, `localhost` or a `*.localhost` name.
 2. **LAN Listener (Connect Mobile):** An opt-in second listener that binds
    `0.0.0.0:3011` (or an ephemeral fallback) **only when explicitly enabled**
    through desktop settings. Bearer-password middleware protects the app API.
@@ -1208,6 +1209,17 @@ terminal's foreground process group and its argv (`tcgetpgrp` with
 or stops drawing; nothing polls, and watches run only while a client subscribes
 to the `shell-agents` mux channel. Windows ConPTY and remote or cloud
 shells keep plain tabs.
+
+The centre tab strip's plus lists New terminal, the five most used installed
+agents that have a command line (the rest under More agents), the five most
+recent sessions and More sessions. Picking an agent sends `agent` with
+`POST /api/v1/shell-terminals`: the daemon resolves the agent's binary through
+its adapter and types its full path at the shell's first prompt (the same
+readiness cue that reopening with an agent uses), so quitting the agent leaves
+an ordinary shell. It refuses a chat-only or missing agent, and a shell other
+than bash, zsh, sh or fish (PowerShell, Command Prompt, bash or sh on Windows,
+but not WSL's System32 `bash.exe`); the menu hides agents for such a local
+shell and for Cloud sessions.
 
 ### Terminal architecture
 

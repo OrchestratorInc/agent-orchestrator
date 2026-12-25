@@ -601,6 +601,14 @@ type ChatUserMessage struct {
 	QueuedProviderSwitch string
 }
 
+// PromptSender is who wrote a session's opening prompt: another session's agent, an
+// automation run, or the user when it is empty.
+type PromptSender struct {
+	SessionID       domain.SessionID
+	AutomationRunID domain.AutomationRunID
+	AutomationName  string
+}
+
 // MessageDeliveryOptions describes facts about the message independent of the
 // mechanism AO uses to deliver it.
 type MessageDeliveryOptions struct {
@@ -1203,10 +1211,11 @@ type ChatInputResponder interface {
 }
 
 // ChatInputAnswerMessage is what ResolveInput returns for a question the agent
-// asked without waiting: its turn has ended, so the caller sends Text to the
-// agent as the next user message. The question settles once that turn starts.
+// asked without waiting. The caller reports whether the message was sent or queued.
 type ChatInputAnswerMessage struct {
-	Text string
+	Text       string
+	Attempt    int
+	FinishSend func(error)
 }
 
 func (m *ChatInputAnswerMessage) Error() string {
@@ -1217,9 +1226,13 @@ func (m *ChatInputAnswerMessage) Error() string {
 // user's next message.
 const ChatInputAnswerPrefix = "input-answer:"
 
-// UserMessage is the answer as the user's next message, once per question.
+// UserMessage is the answer as the user's next message, once per submission.
 func (m *ChatInputAnswerMessage) UserMessage(requestID string) ChatUserMessage {
-	return ChatUserMessage{Text: m.Text, Origin: domain.MessageOriginHuman, ClientMessageID: ChatInputAnswerPrefix + requestID}
+	id := ChatInputAnswerPrefix + requestID
+	if m.Attempt > 0 {
+		id = fmt.Sprintf("%sretry:%d:%s", ChatInputAnswerPrefix, m.Attempt, requestID)
+	}
+	return ChatUserMessage{Text: m.Text, Origin: domain.MessageOriginHuman, ClientMessageID: id}
 }
 
 // ErrChatReplyUndelivered means the answer was committed locally but the

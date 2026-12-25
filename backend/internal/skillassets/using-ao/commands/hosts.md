@@ -107,7 +107,9 @@ non-root user with `sudo`. No inbound ports.
 
 7. Make the VM ready for work. Run each check over SSH and fix what it reports:
    - `~/.local/bin/ao agent ls --refresh` must show the user's coding agent
-     `installed` and `authorized`. You cannot install or sign in to an agent for
+     `installed` (or `built in`, for an agent that ships with Orchestrator) and
+     `authorized`. `configured (unverified)` is also enough: a sign-in is saved,
+     and the first task confirms it. You cannot install or sign in to an agent for
      them: ask them to open **Settings → Agents** in the desktop app, select
      the VM, and install and sign in there.
    - `gh auth status` must show a signed-in account, for private clones and pull

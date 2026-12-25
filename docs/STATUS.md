@@ -149,8 +149,8 @@ See [`AGENTS.md`](../AGENTS.md) for the check to run for each kind of change.
   Harness → Account tab. An account is a CLI config folder (`CLAUDE_CONFIG_DIR`
   or `CODEX_HOME`) signed in by the CLI's own login; history stays shared, AO
   never reads a token, and new tasks start on the provider's default account.
-  A session's Summary shows its account and moves the session to another one
-  (restart plus native resume, rolled back on failure).
+  A session's Summary (in V2, its details card) shows its account and moves the
+  session to another one (restart plus native resume, rolled back on failure).
   The older device-global Codex switcher has no UI; its daemon API
   (`/api/v1/agents/codex/accounts*`) remains.
   Users can sign accounts out and delete inactive signed-out accounts.
@@ -206,9 +206,12 @@ See [`AGENTS.md`](../AGENTS.md) for the check to run for each kind of change.
   Reopening creates a fresh window; **Quit AO Completely** in the tray performs
   a full exit and stops agents owned by that desktop's daemon, keeping session
   history and worktrees available for resume. Unexpected desktop exit also stops
-  those agents after the supervisor grace period. Planned updates and restarts
+  those agents after the supervisor grace period. A daemon that replaced one
+  from `ao serve` or `ao service` keeps running with its agents in both cases.
+  Planned updates and restarts
   preserve them. Desktop browser targets stop with the window. Updates and system
-  shutdown still exit the app; Windows/Linux quit behavior is unchanged.
+  shutdown still exit the app. On Windows and Linux, closing the window also
+  leaves the app running in the tray.
 - Shell: sidebar (projects + sessions, add/remove project), sessions board,
   session view + inspector (including its pull requests tab), project settings,
   spawn-orchestrator flow.

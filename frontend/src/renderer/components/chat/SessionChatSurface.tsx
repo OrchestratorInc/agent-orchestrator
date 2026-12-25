@@ -80,6 +80,7 @@ import { ComposerErrorNotice, PendingModelSwitchNotice, hasPendingEffortDiff, sw
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
 import { uiUsage } from "../../lib/ui-usage-telemetry";
 import { SessionBackgroundTasks } from "../BackgroundTasks";
+import { HostReconnectingEmpty } from "../HostOfflineStatus";
 import { useConnectorRestartStore, type ReadyConnector } from "../../stores/connector-restart-store";
 import { ChatConnectorsMenu } from "./ChatConnectorsMenu";
 import { ConnectorProposalDock, connectorAskIn } from "./ConnectorProposalDock";
@@ -1327,11 +1328,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	}
 
 	if ((error && !optimisticArrival) || !renderSnapshot) {
+		if (hostUnreachable && hostId) return <HostReconnectingEmpty hostId={hostId} description={t("remote.chatOpensOnReconnect")} />;
 		return (
 			<Centered>
 				<AlertTriangle aria-hidden="true" className="size-icon-md text-destructive" />
 				<p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
-					{hostUnreachable && error ? t("remote.hostOffline") : error ?? "Could not load this conversation."}
+					{error ?? "Could not load this conversation."}
 				</p>
 				{/* The terminal can still carry on from here. */}
 				{interfaceSwitch?.control}

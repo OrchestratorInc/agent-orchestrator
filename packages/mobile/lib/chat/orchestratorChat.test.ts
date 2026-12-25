@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isBareOrchestratorTurn, isDaemonLead, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat } from "./orchestratorChat";
+import { isBareOrchestratorTurn, isDaemonLead, orchestratorEraSeams, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat } from "./orchestratorChat";
 import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationTurn } from "./types";
 
 let sequence = 0;
@@ -56,6 +56,20 @@ describe("orchestratorEras", () => {
 	it("switches at each line", () => {
 		expect(orchestratorEras([plain, v2, plain, v1, plain], true)).toEqual([false, true, true, false, false]);
 		expect(orchestratorEras([plain, v1, plain], false)).toEqual([true, false, false]);
+	});
+});
+
+describe("orchestratorEraSeams", () => {
+	it("splits a turn that ran across a V1/V2 line, and nothing else", () => {
+		const ask = message("user", "human", "Ship it", "t1");
+		const before = activity("command", { command: "npm test" }, "t1");
+		const line = activity("system", { event: "orchestrator.v1" });
+		const after = activity("command", { command: "npm run build" }, "t1");
+		const reply = message("assistant", "provider", "Built.", "t1");
+		const next = message("user", "human", "Thanks", "t2");
+		const items = [ask, before, line, after, reply, next];
+		expect([...orchestratorEraSeams(items, orchestratorEras(items, false))]).toEqual([after.id]);
+		expect(orchestratorEraSeams([ask, before, reply], [true, true, true]).size).toBe(0);
 	});
 });
 

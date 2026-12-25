@@ -5257,6 +5257,38 @@ describe("useTaskLaunch on the new chat page", () => {
 		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
 	});
 
+	it("starts a chat without a project on the saved OpenCode 2 default with no provider connections", async () => {
+		const agent = agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unknown" });
+		agent.authentication.reasonCode = "auth_no_connections";
+		h.agentCatalog = { agents: [agent] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") {
+				return { data: { defaultSessionMode: "chat", chatHarnesses: [agent.id],
+					standaloneDefault: { agent: agent.id, model: "opencode/big-pickle" } } };
+			}
+			if (path.includes("/models")) {
+				return { data: { agent: agent.id, selectionMode: "catalog", allowCustom: true, refreshRecommended: false,
+					models: [{ id: "opencode/big-pickle", label: "Big Pickle" }] } };
+			}
+			return { data: {} };
+		});
+		h.post.mockResolvedValue({ data: { session: { id: "standalone-1" } } });
+		const ref = launcher("__standalone__");
+		await waitFor(() => expect({
+			agent: ref.task?.agent.value,
+			model: ref.task?.turnSettings.model,
+			canSubmit: ref.task?.canSubmit,
+			error: ref.task?.remoteLoadError,
+		}).toEqual({ agent: agent.id, model: "opencode/big-pickle", canSubmit: true, error: undefined }));
+		expect(ref.task?.agentChoices).toEqual([{ id: agent.id, label: "OpenCode 2" }]);
+		await act(async () => {
+			await expect(ref.task?.launch("Say hello", { interfaceMode: "chat" })).resolves.toBe("standalone-1");
+		});
+		expect(h.post).toHaveBeenCalledWith("/api/v1/sessions", expect.objectContaining({
+			body: expect.objectContaining({ harness: agent.id, mode: "chat", prompt: "Say hello" }),
+		}));
+	});
+
 	it("falls back to the agent's own default when the Settings default model is not listed", async () => {
 		mockSettingsDefaults({ standaloneDefault: { agent: "codex", model: "gpt-gone" } });
 		const ref = launcher("__standalone__");

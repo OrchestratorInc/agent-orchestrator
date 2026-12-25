@@ -18,6 +18,7 @@ type agentInfo struct {
 	ID         string `json:"id"`
 	Label      string `json:"label"`
 	AuthStatus string `json:"authStatus,omitempty"`
+	BuiltIn    bool   `json:"builtIn,omitempty"`
 }
 
 // agentInventory mirrors GET /api/v1/agents and POST /api/v1/agents/refresh.
@@ -37,6 +38,7 @@ type agentReadinessObservation struct {
 type agentReadinessSnapshot struct {
 	ID                 string                    `json:"id"`
 	Label              string                    `json:"label"`
+	BuiltIn            bool                      `json:"builtIn,omitempty"`
 	Installation       agentReadinessObservation `json:"installation"`
 	Authentication     agentReadinessObservation `json:"authentication"`
 	EffectiveReadiness string                    `json:"effectiveReadiness"`
@@ -92,7 +94,7 @@ func readinessInventory(readiness agentReadinessResponse) agentInventory {
 		if authStatus == "not_applicable" {
 			authStatus = "authorized"
 		}
-		info := agentInfo{ID: snapshot.ID, Label: snapshot.Label, AuthStatus: authStatus}
+		info := agentInfo{ID: snapshot.ID, Label: snapshot.Label, AuthStatus: authStatus, BuiltIn: snapshot.BuiltIn}
 		inv.Supported = append(inv.Supported, info)
 		if snapshot.Installation.State == "installed" {
 			inv.Installed = append(inv.Installed, info)
@@ -141,6 +143,9 @@ func writeAgentList(cmd *cobra.Command, inv agentInventory) error {
 		if _, ok := authorized[info.ID]; ok {
 			installLabel = "installed"
 			authLabel = "authorized"
+		}
+		if info.BuiltIn {
+			installLabel = "built in"
 		}
 		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", info.ID, info.Label, installLabel, authLabel); err != nil {
 			return err

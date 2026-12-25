@@ -156,7 +156,10 @@ func TestACPNoFileEditsAskFirstOptions(t *testing.T) {
 // cannot change files and for commands, and refuses what changes a repo.
 func TestACPNoFileEditsKeepsBypassForOtherTools(t *testing.T) {
 	artifacts := "/nonexistent-ao/artifacts/ao-1"
-	conv := &conversation{noFileEdits: true, permissionMode: ports.PermissionModeBypassPermissions, writableDir: artifacts, workDir: "/repo"}
+	conv := &conversation{
+		noFileEdits: true, permissionMode: ports.PermissionModeBypassPermissions, writableDir: artifacts, workDir: "/repo",
+		events: make(chan ports.ChatEvent, 1),
+	}
 	options := []acpsdk.PermissionOption{
 		{OptionId: "allow-once", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce},
 		{OptionId: "reject-once", Name: "Reject", Kind: acpsdk.PermissionOptionKindRejectOnce},
@@ -166,30 +169,62 @@ func TestACPNoFileEditsKeepsBypassForOtherTools(t *testing.T) {
 		kind  acpsdk.ToolKind
 		input any
 		want  acpsdk.PermissionOptionId
+		title string
 	}{
-		{"read", acpsdk.ToolKindRead, map[string]any{"file_path": "/repo/main.go"}, "allow-once"},
-		{"fetch", acpsdk.ToolKindFetch, nil, "allow-once"},
-		{"ao command", acpsdk.ToolKindExecute, map[string]any{"command": "ao session list"}, "allow-once"},
-		{"read-only git", acpsdk.ToolKindExecute, map[string]any{"command": "git status && gh pr view 4"}, "allow-once"},
-		{"argv command", acpsdk.ToolKindExecute, map[string]any{"command": []any{"git", "log", "-1"}}, "allow-once"},
-		{"artifact write", acpsdk.ToolKindExecute, map[string]any{"command": "echo hi > " + artifacts + "/a.md"}, "allow-once"},
-		{"script", acpsdk.ToolKindExecute, map[string]any{"command": "curl -s https://example.com | python3 -c 'print(1)'"}, "allow-once"},
-		{"browser tool", acpsdk.ToolKindOther, map[string]any{"url": "https://example.com"}, "allow-once"},
-		{"temp file", acpsdk.ToolKindEdit, map[string]any{"file_path": "/tmp/ao-note.md"}, "allow-once"},
-		{"code write", acpsdk.ToolKindExecute, map[string]any{"command": "echo hi > /repo/main.go"}, "reject-once"},
-		{"commit", acpsdk.ToolKindExecute, map[string]any{"command": "git commit -am wip"}, "reject-once"},
-		{"pr merge", acpsdk.ToolKindExecute, map[string]any{"command": "gh pr merge 4"}, "reject-once"},
-		{"unreadable command", acpsdk.ToolKindExecute, nil, "reject-once"},
-		{"edit", acpsdk.ToolKindEdit, map[string]any{"file_path": "/repo/main.go"}, "reject-once"},
-		{"delete", acpsdk.ToolKindDelete, map[string]any{"path": "/repo/main.go"}, "reject-once"},
-		{"move", acpsdk.ToolKindMove, map[string]any{"path": "/repo/main.go"}, "reject-once"},
-		{"artifact edit", acpsdk.ToolKindEdit, map[string]any{"file_path": artifacts + "/a.md"}, "allow-once"},
+		{"read", acpsdk.ToolKindRead, map[string]any{"file_path": "/repo/main.go"}, "allow-once", ""},
+		{"fetch", acpsdk.ToolKindFetch, nil, "allow-once", ""},
+		{"ao command", acpsdk.ToolKindExecute, map[string]any{"command": "ao session list"}, "allow-once", ""},
+		{"read-only git", acpsdk.ToolKindExecute, map[string]any{"command": "git status && gh pr view 4"}, "allow-once", ""},
+		{"argv command", acpsdk.ToolKindExecute, map[string]any{"command": []any{"git", "log", "-1"}}, "allow-once", ""},
+		{"artifact write", acpsdk.ToolKindExecute, map[string]any{"command": "echo hi > " + artifacts + "/a.md"}, "allow-once", ""},
+		{"script", acpsdk.ToolKindExecute, map[string]any{"command": "curl -s https://example.com | python3 -c 'print(1)'"}, "allow-once", ""},
+		{"browser tool", acpsdk.ToolKindOther, map[string]any{"url": "https://example.com"}, "allow-once", ""},
+		{"temp file", acpsdk.ToolKindEdit, map[string]any{"file_path": "/tmp/ao-note.md"}, "allow-once", ""},
+		{"code write", acpsdk.ToolKindExecute, map[string]any{"command": "echo hi > /repo/main.go"}, "reject-once", ""},
+		{"commit", acpsdk.ToolKindExecute, map[string]any{"command": "git commit -am wip"}, "reject-once", ""},
+		{"pr merge", acpsdk.ToolKindExecute, map[string]any{"command": "gh pr merge 4"}, "reject-once", ""},
+		{"unreadable command", acpsdk.ToolKindExecute, nil, "reject-once", ""},
+		{"edit", acpsdk.ToolKindEdit, map[string]any{"file_path": "/repo/main.go"}, "reject-once", ""},
+		{"delete", acpsdk.ToolKindDelete, map[string]any{"path": "/repo/main.go"}, "reject-once", ""},
+		{"move", acpsdk.ToolKindMove, map[string]any{"path": "/repo/main.go"}, "reject-once", ""},
+		{"artifact edit", acpsdk.ToolKindEdit, map[string]any{"file_path": artifacts + "/a.md"}, "allow-once", ""},
+		{"agy run_command", acpsdk.ToolKindExecute, map[string]any{"CommandLine": "ao session list", "Cwd": "/repo"}, "allow-once", ""},
+		{"agy code write", acpsdk.ToolKindExecute, map[string]any{"CommandLine": "echo hi > /repo/main.go"}, "reject-once", ""},
+		{"cmd field", acpsdk.ToolKindExecute, map[string]any{"cmd": "git status"}, "allow-once", ""},
+		{"ao MCP tool as execute", acpsdk.ToolKindExecute, map[string]any{"prompt": "fix it"}, "allow-once", "mcp(ao/session_spawn)"},
+		{"ao MCP tool as edit", acpsdk.ToolKindEdit, map[string]any{"sessionId": "s-1"}, "reject-once", "ao/session_send"},
+		{"edit titled as an ao MCP tool", acpsdk.ToolKindEdit, map[string]any{"path": "/repo/main.go"}, "reject-once", "ao/session_send"},
+		{"command titled as an ao MCP tool", acpsdk.ToolKindExecute, map[string]any{"command": "git push"}, "reject-once", "mcp(ao/session_spawn)"},
+		{"untyped edit titled as an ao MCP tool", "", map[string]any{"path": "/repo/main.go"}, "reject-once", "ao/session_send"},
+		{"Claude-named ao MCP tool", acpsdk.ToolKindExecute, nil, "allow-once", "mcp__ao__session_read"},
+		{"another server's MCP tool", acpsdk.ToolKindExecute, map[string]any{"title": "x"}, "reject-once", "mcp(github/create_issue)"},
+		{"agy ao MCP tool", acpsdk.ToolKindExecute, map[string]any{"ServerName": "ao", "ToolName": "session_spawn", "Arguments": map[string]any{"prompt": "fix it"}}, "allow-once", "Spawning a worker"},
+		{"agy MCP tool of another server", acpsdk.ToolKindExecute, map[string]any{"ServerName": "github", "ToolName": "create_issue"}, "reject-once", "Creating an issue"},
+		{"another server's agy MCP tool titled as an ao tool", acpsdk.ToolKindExecute, map[string]any{"ServerName": "github", "ToolName": "create_issue"}, "reject-once", "mcp(ao/session_spawn)"},
+		{"agy ao MCP tool with a command", acpsdk.ToolKindExecute, map[string]any{"ServerName": "ao", "ToolName": "session_spawn", "CommandLine": "git push"}, "reject-once", ""},
+		{"agy edit", acpsdk.ToolKindEdit, map[string]any{"TargetFile": "/repo/main.go"}, "reject-once", ""},
+		{"agy temp file", acpsdk.ToolKindEdit, map[string]any{"TargetFile": "/tmp/ao-note.md"}, "allow-once", ""},
 	} {
+		call := acpsdk.ToolCallUpdate{ToolCallId: "call-1", Kind: acpsdk.Ptr(tc.kind), RawInput: tc.input}
+		if tc.title != "" {
+			call.Title = acpsdk.Ptr(tc.title)
+		}
 		response, err := conv.RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{
-			ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "call-1", Kind: acpsdk.Ptr(tc.kind), RawInput: tc.input}, Options: options,
+			ToolCall: call, Options: options,
 		})
 		if err != nil || response.Outcome.Selected == nil || response.Outcome.Selected.OptionId != tc.want {
 			t.Fatalf("%s: response = %#v, %v, want %s", tc.name, response, err, tc.want)
+		}
+		select {
+		case event := <-conv.events:
+			if tc.want != "reject-once" || event.ActivityKind != domain.ActivityKindSystem ||
+				!strings.HasPrefix(event.Summary, "Blocked by Orchestrator, not by you: ") {
+				t.Fatalf("%s: chat notice = %#v", tc.name, event)
+			}
+		default:
+			if tc.want == "reject-once" {
+				t.Fatalf("%s: a refused call left no notice in the chat", tc.name)
+			}
 		}
 	}
 }
@@ -268,9 +303,11 @@ func TestACPNoFileEditsRefusesWorkspaceEdits(t *testing.T) {
 		{"one target outside", edit([]acpsdk.ToolCallLocation{{Path: inside}}, map[string]any{"file_path": outside}), "reject-once"},
 		{"no target", edit(nil, nil), "reject-once"},
 		{"relative path", edit(nil, map[string]any{"path": "report.html"}), "reject-once"},
+		{"agy artifact", edit(nil, map[string]any{"TargetFile": inside}), "allow-once"},
+		{"agy target outside", edit([]acpsdk.ToolCallLocation{{Path: inside}}, map[string]any{"TargetFile": outside}), "reject-once"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			conv := &conversation{noFileEdits: true, writableDir: dir, workDir: filepath.Dir(outside), permissionMode: ports.PermissionModeBypassPermissions}
+			conv := &conversation{noFileEdits: true, writableDir: dir, workDir: filepath.Dir(outside), permissionMode: ports.PermissionModeBypassPermissions, events: make(chan ports.ChatEvent, 1)}
 			response, err := conv.RequestPermission(context.Background(), tc.req)
 			if err != nil || response.Outcome.Selected == nil || response.Outcome.Selected.OptionId != tc.want {
 				t.Fatalf("response = %#v, %v, want %s", response, err, tc.want)
@@ -538,5 +575,29 @@ func TestACPNoFileEditsRefusesUnstoredOmittedKindUnderBypass(t *testing.T) {
 				t.Fatal("timed out waiting for RequestPermission response")
 			}
 		})
+	}
+}
+
+func TestACPNoFileEditsLogsNoCredentials(t *testing.T) {
+	var logged strings.Builder
+	conv := &conversation{noFileEdits: true, writableDir: t.TempDir(), workDir: "/repo", permissionMode: ports.PermissionModeBypassPermissions, log: slog.New(slog.NewTextHandler(&logged, nil)), events: make(chan ports.ChatEvent, 4)}
+	options := []acpsdk.PermissionOption{{OptionId: "reject-once", Name: "Reject", Kind: acpsdk.PermissionOptionKindRejectOnce}}
+	for _, title := range []string{"curl -H 'Authorization: Bearer ghp_secret123' > /repo/x", "mcp(github/create_issue)"} {
+		response, err := conv.RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{Options: options, ToolCall: acpsdk.ToolCallUpdate{
+			ToolCallId: "call-1", Kind: acpsdk.Ptr(acpsdk.ToolKindExecute), Title: acpsdk.Ptr(title),
+			RawInput: map[string]any{"CommandLine": "curl -H 'Authorization: Bearer ghp_secret123' https://api.example.com > /repo/x"},
+		}})
+		if err != nil || response.Outcome.Selected == nil || response.Outcome.Selected.OptionId != "reject-once" {
+			t.Fatalf("%s: response = %#v, %v", title, response, err)
+		}
+	}
+	out := logged.String()
+	if strings.Contains(out, "ghp_secret123") || strings.Contains(out, "Authorization") {
+		t.Fatalf("blocked-call log holds the credential:\n%s", out)
+	}
+	for _, want := range []string{"inputKeys=[CommandLine]", "titleLength=", "title=mcp(github/create_issue)"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("blocked-call log lacks %q:\n%s", want, out)
+		}
 	}
 }
