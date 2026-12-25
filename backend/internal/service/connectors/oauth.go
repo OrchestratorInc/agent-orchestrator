@@ -4,11 +4,15 @@ import (
 	"cmp"
 	"context"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -103,7 +107,7 @@ func (s *Service) StartSignIn(ctx context.Context, ref string) (string, error) {
 	if _, err := s.setStatus(rec.ID, StatusNeedsSignIn, "", ""); err != nil {
 		return "", err
 	}
-	req.URL, header = s.advertisedAddress(ctx, req.URL, header)
+	req.URL, header = s.advertisedAddress(ctx, &rec, req.URL, header)
 	refusal := &http.Response{StatusCode: status, Header: header, Body: http.NoBody, Request: req}
 
 	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), signInLifetime)
@@ -242,7 +246,7 @@ func (s *Service) handlerConfig(rec *record, pending *signIn, pageReady chan<- s
 		RedirectURL:           s.CallbackURL(),
 		RequestRefreshToken:   true,
 		AcceptUnadvertisedIss: true,
-		Client:                s.http,
+		Client:                s.signInClient(rec),
 		AuthorizationCodeFetcher: func(ctx context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
 			page, err := url.Parse(args.URL)
 			if err != nil {
@@ -308,7 +312,7 @@ func (s *Service) challenge(ctx context.Context, rec *record) (*http.Request, in
 // compares the two forms character by character: on a mismatch it ignores the metadata and signs in at
 // the server's own host, which fails when the metadata names another sign-in server. Without a named
 // location it reads the default one with the address it was given, so the header names it.
-func (s *Service) advertisedAddress(ctx context.Context, address *url.URL, header http.Header) (*url.URL, http.Header) {
+func (s *Service) advertisedAddress(ctx context.Context, rec *record, address *url.URL, header http.Header) (*url.URL, http.Header) {
 	if address.Path != "" && address.Path != "/" {
 		return address, header
 	}
@@ -329,7 +333,7 @@ func (s *Service) advertisedAddress(ctx context.Context, address *url.URL, heade
 			}
 		}
 	}
-	if _, err := oauthex.GetProtectedResourceMetadata(ctx, metadata.String(), other.String(), s.http); err != nil {
+	if _, err := oauthex.GetProtectedResourceMetadata(ctx, metadata.String(), other.String(), s.signInClient(rec)); err != nil {
 		return address, header
 	}
 	if !named {
@@ -430,7 +434,7 @@ func (s *Service) tokenSource(id string) *savingSource {
 		ClientID: saved.ClientID, ClientSecret: saved.ClientSecret,
 		Endpoint: oauth2.Endpoint{TokenURL: saved.TokenURL, AuthStyle: oauth2.AuthStyle(saved.AuthStyle)},
 	}
-	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, s.http)
+	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, s.signInClient(&s.records[i]))
 	source := &savingSource{
 		service: s, id: id,
 		token: oauth2.Token{AccessToken: saved.AccessToken, TokenType: saved.TokenType, RefreshToken: saved.RefreshToken, Expiry: saved.Expiry},
@@ -566,6 +570,50 @@ func sameHostRedirect(req *http.Request, via []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
 	return nil
+}
+
+// signInClient reaches the connector's own server as s.http does; the other addresses a sign-in names must not be on this computer.
+func (s *Service) signInClient(rec *record) *http.Client {
+	base := s.http.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	own, _ := url.Parse(rec.URL)
+	daemon, _ := url.Parse(s.base())
+	direct := &http.Transport{
+		DisableKeepAlives:   true,
+		TLSHandshakeTimeout: 10 * time.Second,
+		DialContext: (&net.Dialer{Timeout: 10 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
+			return signInAddressAllowed(address, own != nil && loopbackHost(own.Hostname()), daemon)
+		}}).DialContext,
+	}
+	return &http.Client{Timeout: s.http.Timeout, Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		if own != nil && req.URL.Scheme == own.Scheme && strings.EqualFold(req.URL.Host, own.Host) {
+			return base.RoundTrip(req)
+		}
+		// A configured proxy makes the connection itself.
+		if proxying, ok := base.(*http.Transport); ok && proxying.Proxy != nil {
+			if proxy, err := proxying.Proxy(req); err == nil && proxy != nil {
+				return base.RoundTrip(req)
+			}
+		}
+		return direct.RoundTrip(req)
+	})}
+}
+
+func signInAddressAllowed(address string, onThisComputer bool, daemon *url.URL) error {
+	target, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return err
+	}
+	ip := target.Addr().Unmap()
+	if !ip.IsLoopback() && !ip.IsUnspecified() && !ip.IsLinkLocalUnicast() && !ip.IsMulticast() {
+		return nil
+	}
+	if onThisComputer && ip.IsLoopback() && (daemon == nil || daemon.Port() != strconv.Itoa(int(target.Port()))) {
+		return nil
+	}
+	return errors.Errorf("the sign-in names %s, which is a local address", ip)
 }
 
 func signInFailed(err error) error {
