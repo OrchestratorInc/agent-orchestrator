@@ -2094,7 +2094,7 @@ const ActivityRun = memo(function ActivityRun({ activities }: { activities: Conv
 	if (activities.length === 1 && hierarchy[0]?.children.length === 0) return <ActivityRow activity={activities[0]} />;
 	const nodes = new Map(hierarchy.map((node) => [node.activity.id, node]));
 	const roots = hierarchy.map((node) => node.activity);
-	const subgroups = groupSimilarActivities(roots);
+	const subgroups = open ? groupSimilarActivities(roots) : [];
 	const running = activities.some(stepInProgress);
 	const exited = activities.filter((activity) => nonzeroExit(activity) !== undefined).length;
 	const failed = activities.filter(isFailedCall).length;
