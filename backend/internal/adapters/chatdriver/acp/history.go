@@ -17,6 +17,10 @@ import (
 
 const aoInternalReplayMetaKey = "ao.internalReplay"
 
+const historyTurnPrefix = "acp-history-turn:"
+
+var _ ports.ChatInheritedHistory = (*conversation)(nil)
+
 func (d *Driver) replayNativeHistory(ctx context.Context, c *conversation, cfg LaunchConfig, id string) error {
 	if d.cfg.NativeHistoryReplay == nil {
 		return nil
@@ -392,11 +396,36 @@ func (c *conversation) startHistoryTurn(userID string) {
 }
 
 func historyTurnID(namespace, userID string) string {
-	return "acp-history-turn:" + lengthPrefixedTuple(namespace, userID)
+	return historyTurnPrefix + lengthPrefixedTuple(namespace, userID)
 }
 
 func legacyHistoryTurnID(sessionID, userID string) string {
-	return "acp-history-turn:" + sessionID + ":" + userID
+	return historyTurnPrefix + sessionID + ":" + userID
+}
+
+// InheritedHistory covers the same provider session back in a new scope: only the scope in its ids differs.
+func (c *conversation) InheritedHistory(_ context.Context, ancestor domain.ConversationBranch, events []ports.ChatEvent) ([]ports.ChatEvent, error) {
+	sessionID := c.ProviderConversationID()
+	if sessionID == "" || ancestor.ProviderConversationID != sessionID {
+		return nil, nil
+	}
+	previous := conversation{providerScopeID: ancestor.ProviderScopeID}
+	mapped := append([]ports.ChatEvent(nil), events...)
+	for i := range mapped {
+		if item, ok := c.legacyProviderItemAlias(mapped[i].ProviderItemID); ok {
+			mapped[i].ProviderItemID = previous.providerItemID(item)
+		}
+		turn, ok := decodeLengthPrefixedTuple(strings.TrimPrefix(mapped[i].ProviderTurnID, historyTurnPrefix), 2)
+		if !ok || turn[0] != c.providerScopeID {
+			continue
+		}
+		if ancestor.ProviderScopeID == "" {
+			mapped[i].ProviderTurnID = legacyHistoryTurnID(sessionID, turn[1])
+		} else {
+			mapped[i].ProviderTurnID = historyTurnID(ancestor.ProviderScopeID, turn[1])
+		}
+	}
+	return mapped, nil
 }
 
 func (c *conversation) ensureHistoryTurn(seed string) {

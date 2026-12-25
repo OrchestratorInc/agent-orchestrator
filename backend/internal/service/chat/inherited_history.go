@@ -1,23 +1,28 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"maps"
+	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // Keep ancestor rows where they were originally recorded. Only a provider-proven
-// fork with identical, complete turns may omit those copies from a new scope.
-func (s *Service) withoutInheritedHistory(ctx context.Context, provider ports.ChatConversation, active domain.ConversationBranch, retained ConversationRows, events []ports.ChatEvent) ([]ports.ChatEvent, error) {
+// fork with identical, complete turns may omit those copies from a new scope. The
+// same native conversation in a new scope (an orchestrator that comes back to this
+// computer) omits all it already has. newScope: active is not the provider's own
+// branch yet but the one before it.
+func (s *Service) withoutInheritedHistory(ctx context.Context, provider ports.ChatConversation, active domain.ConversationBranch, newScope bool, retained ConversationRows, events []ports.ChatEvent) ([]ports.ChatEvent, error) {
 	reader, ok := provider.(ports.ChatInheritedHistory)
 	if !ok {
 		return events, nil
 	}
 	var ancestors []domain.ConversationBranch
 	seenScopes := map[string]bool{}
-	if active.ProviderConversationID == provider.ProviderConversationID() {
+	if !newScope && active.ProviderConversationID == provider.ProviderConversationID() {
 		seenScopes[active.ProviderScopeID] = true
 	}
 	for branch := active; ; {
@@ -61,9 +66,42 @@ func (s *Service) withoutInheritedHistory(ctx context.Context, provider ports.Ch
 			}
 			rows.Turns[j].ProviderTurnID = stored.ProviderTurnID
 		}
-		events = omitCopiedPrefix(events, mapped, rows)
+		if ancestor.ProviderConversationID == provider.ProviderConversationID() {
+			events = omitRecordedPrefix(events, mapped, rows)
+		} else {
+			events = omitCopiedPrefix(events, mapped, rows)
+		}
 	}
 	return events, nil
+}
+
+// omitRecordedPrefix drops the events up to the last turn these rows have in full.
+// The conversation is the same one, so its ids prove the turn and all before it.
+func omitRecordedPrefix(events, mapped []ports.ChatEvent, rows ConversationRows) []ports.ChatEvent {
+	index := indexNativeHistoryTurns(rows.Turns, rows.Messages, rows.Activities)
+	if index == nil {
+		return events
+	}
+	recorded := 0
+	var turn *nativeHistoryTurn
+	var reply []string
+	for i, event := range mapped {
+		if matched := cmp.Or(index.byProviderTurnID[event.ProviderTurnID], index.providerItems[event.ProviderItemID]); matched != nil {
+			turn = matched
+		}
+		if event.Kind == ports.ChatEventMessageCompleted {
+			reply = append(reply, event.Text)
+		}
+		if event.Kind != ports.ChatEventTurnCompleted {
+			continue
+		}
+		// A turn cut short here may have gone on after these rows were written.
+		if turn != nil && strings.HasPrefix(nativeHistoryReplyText(turn.assistantText), nativeHistoryReplyText(reply)) {
+			recorded = i + 1
+		}
+		turn, reply = nil, nil
+	}
+	return events[recorded:]
 }
 
 func omitCopiedPrefix(events, mapped []ports.ChatEvent, rows ConversationRows) []ports.ChatEvent {

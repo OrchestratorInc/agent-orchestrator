@@ -1624,14 +1624,14 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			}
 			return nil, historyErr
 		}
-		events, err = s.withoutInheritedHistory(ctx, conv, activeBranch, retained, events)
+		events, err = s.withoutInheritedHistory(ctx, conv, activeBranch, providerBoundary != nil, retained, events)
 		if err != nil {
 			_ = cleanupUnpublishedConversation(conv, false)
 			return nil, err
 		}
 		events = reconcileNativeHistoryForHarness(cfg.Harness, events, existing.Turns, existing.Messages, existing.Activities)
 		if providerBoundary != nil {
-			if cfg.ProviderHandoff != nil {
+			if cfg.ProviderHandoff != nil && activeBranch.ProviderConversationID != conv.ProviderConversationID() {
 				// Visible, boundary-keyed provenance: earlier rows are retained but
 				// are not represented as context inherited by this native provider.
 				events = append([]ports.ChatEvent{{

@@ -4535,6 +4535,24 @@ func TestACPOpaqueIDNamespaceIsUnambiguous(t *testing.T) {
 	}
 }
 
+// A session that comes back in a new scope finds what an earlier scope recorded; another session does not.
+func TestACPInheritedHistoryIsTheSameSessionInAnotherScope(t *testing.T) {
+	before, back := &conversation{providerScopeID: "before"}, &conversation{providerScopeID: "back:provider", reportedSessionID: "session"}
+	events := []ports.ChatEvent{{ProviderTurnID: historyTurnID("back:provider", "user"), ProviderItemID: back.providerItemID("reply")}}
+	for scope, want := range map[string]ports.ChatEvent{
+		"before": {ProviderTurnID: historyTurnID("before", "user"), ProviderItemID: before.providerItemID("reply")},
+		"":       {ProviderTurnID: legacyHistoryTurnID("session", "user"), ProviderItemID: "reply"},
+	} {
+		got, err := back.InheritedHistory(context.Background(), domain.ConversationBranch{ProviderConversationID: "session", ProviderScopeID: scope}, events)
+		if err != nil || len(got) != 1 || got[0].ProviderTurnID != want.ProviderTurnID || got[0].ProviderItemID != want.ProviderItemID {
+			t.Errorf("scope %q: %+v err=%v, want %+v", scope, got, err, want)
+		}
+	}
+	if got, err := back.InheritedHistory(context.Background(), domain.ConversationBranch{ProviderConversationID: "other", ProviderScopeID: "before"}, events); got != nil || err != nil {
+		t.Errorf("another session's history counts as inherited: %+v err=%v", got, err)
+	}
+}
+
 func TestACPLegacyUnscopedHistoryIdentityRemainsCompatible(t *testing.T) {
 	conv := &conversation{
 		history: &historyCapture{
