@@ -4,6 +4,7 @@ import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-rout
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, Platform, StyleSheet, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import type { ClaudeLoginAccount } from "../../../../../shared/cloud/claude-account";
 import { backOr } from "../../../../lib/backNavigation";
 import {
 	AGY_LOOPBACK_PATH,
@@ -236,8 +237,8 @@ export default function CloudAgentScreen() {
 	const signInPage = SIGN_IN_PAGE[agent] ?? { account: label, site: label };
 	const provider = signInPage.account;
 
-	const save = async (credentialType: string, value: string) => {
-		const { providerConnection } = await client.putProviderConnection(agent, credentialType, value);
+	const save = async (credentialType: string, value: string, account?: ClaudeLoginAccount) => {
+		const { providerConnection } = await client.putProviderConnection(agent, credentialType, value, account);
 		await refreshConnections();
 		if (providerConnection.validationState === "invalid") throw new Error(`${label} didn't accept that credential.`);
 		haptics.success();
@@ -342,12 +343,13 @@ export default function CloudAgentScreen() {
 			));
 			try {
 				let secretValue: string;
+				let account: ClaudeLoginAccount | undefined;
 				if (agent === "claude-code") {
 					const login = await startClaudeLogin(loginDeps, claudeLoopbackRedirect(session.port));
 					stillWanted();
 					const code = await (session as BrowserSignIn<ClaudeLogin>).run(login, { onReturnWithoutCallback: offerCode(login.authorizeUrl) });
 					setFlow({ kind: "browser", method, cancel, saving: true });
-					secretValue = await exchangeClaudeCode(login, code, loginDeps);
+					({ secret: secretValue, account } = await exchangeClaudeCode(login, code, loginDeps));
 				} else if (agent === "agy") {
 					const login = await startAgyLogin(loginDeps, agyLoopbackRedirect(session.port));
 					stillWanted();
@@ -364,7 +366,7 @@ export default function CloudAgentScreen() {
 					secretValue = await finishCodexBrowserLogin(login, code, loginDeps);
 				}
 				stillWanted();
-				await save(method.credentialType, secretValue);
+				await save(method.credentialType, secretValue, account);
 			} catch (cause) {
 				// A failure before the browser opened leaves the listener up: only
 				// run() stops it. A newer sign-in owns the listener, so only the
@@ -478,11 +480,11 @@ export default function CloudAgentScreen() {
 		submitRef.current = () => {
 			if (!secret.trim() || busy) return;
 			void run(async () => {
-				const token = await finishClaudeLogin(login, secret, loginDeps);
+				const credential = await finishClaudeLogin(login, secret, loginDeps);
 				// Gone back, left, or another account signed in while the code was
 				// exchanged: the token is dropped, never uploaded.
 				if (!owns(claudeAttempt)) return;
-				await save(method.credentialType, token);
+				await save(method.credentialType, credential.secret, credential.account);
 			}, claudeAttempt);
 		};
 	} else submitRef.current = () => {};

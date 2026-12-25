@@ -14,6 +14,7 @@ import {
 	buildAgyAuthorizeUrl,
 } from "../../../packages/shared/cloud/agy-sign-in";
 import { authCallbackReturnUrl, renderAuthCallbackPage } from "./auth-callback-page";
+import { claudeLoginAccount, type ClaudeLoginAccount } from "../../../packages/shared/cloud/claude-account";
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { createLoginShellRunner, type LoginShellRunnerOptions } from "./login-shell-runner";
 
@@ -179,6 +180,7 @@ export interface ProviderAuthCredential {
 	refreshToken?: string;
 	expiresIn?: number;
 	refreshTokenExpiresIn?: number;
+	account?: ClaudeLoginAccount;
 }
 
 // The control plane a flow may call, for a login it completes (agy's).
@@ -435,7 +437,7 @@ const claudeAuthFlow: ProviderAuthFlow = {
 						server?.close();
 						res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
 						res.end(renderAuthCallbackPage({ provider: "claude-code", ok: true, returnUrl: authCallbackReturnUrl(app.isPackaged) }));
-						resolve({ provider: "claude-code", credentialType: "oauth_token", secret: accessToken });
+						resolve({ provider: "claude-code", credentialType: "oauth_token", secret: accessToken, account: claudeLoginAccount(tokenBody) });
 					} catch (err) {
 						failCallback(res, err instanceof Error ? err : new Error(String(err)));
 					}

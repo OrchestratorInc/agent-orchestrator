@@ -11851,10 +11851,19 @@ export interface components {
             endpointServiceName?: string;
             region?: string;
         };
+        /** @description Whose a Claude oauth_token login is, as the client read it from Anthropic's OAuth token response. It names the account and tells logins apart; it never decides access. Ignored for any other login. A control plane older than this field answers 400: send the login again without it. */
+        AgentLoginAccount: {
+            email?: string;
+            /** Format: uuid */
+            accountUuid: string;
+            /** Format: uuid */
+            organizationUuid?: string;
+        };
         PutAgentProviderConnectionInput: {
             /** @enum {string} */
             credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             secret: string;
+            account?: components["schemas"]["AgentLoginAccount"];
         };
         WorkerCredentialResponse: {
             /** @enum {string} */
@@ -11949,6 +11958,7 @@ export interface components {
             /** @enum {string} */
             credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             secret: string;
+            account?: components["schemas"]["AgentLoginAccount"];
         };
         RenameAgentAccountInput: {
             name: string;

@@ -1,3 +1,4 @@
+import type { ClaudeLoginAccount } from "../../../shared/cloud/claude-account";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { noteRequestAnswered } from "../answeredRequests";
 import { isTimeoutError, request } from "../request";
@@ -689,8 +690,18 @@ export function createCloudClient(options: CloudClientOptions) {
 		// ---- Personal coding-agent credentials
 		listProviderConnections: () =>
 			json<{ providerConnections: CloudProviderConnection[] }>("GET", "/me/providers"),
-		putProviderConnection: (agent: string, credentialType: string, secret: string) =>
-			json<{ providerConnection: CloudProviderConnection }>("PUT", `/me/providers/${seg(agent)}`, { body: { credentialType, secret }, timeoutMs: 30_000 }),
+		putProviderConnection: async (agent: string, credentialType: string, secret: string, account?: ClaudeLoginAccount) => {
+			const put = (body: object) =>
+				json<{ providerConnection: CloudProviderConnection }>("PUT", `/me/providers/${seg(agent)}`, { body, timeoutMs: 30_000 });
+			if (!account) return put({ credentialType, secret });
+			try {
+				return await put({ credentialType, secret, account });
+			} catch (error) {
+				// A control plane older than the account field refuses the whole body.
+				if (error instanceof CloudError && error.status === 400) return put({ credentialType, secret });
+				throw error;
+			}
+		},
 		deleteProviderConnection: (agent: string) => send("DELETE", `/me/providers/${seg(agent)}`).then(() => undefined),
 		/**
 		 * Finishes agy's Google sign-in, as the desktop does: the control plane

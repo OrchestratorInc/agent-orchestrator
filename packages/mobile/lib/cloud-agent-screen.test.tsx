@@ -226,7 +226,7 @@ describe("Cloud coding agent: AGY", () => {
 			{ code: "the-code", codeVerifier: "v1", redirectUri: "http://127.0.0.1:51234/oauth-callback" },
 			expect.any(AbortSignal),
 		);
-		expect(fixtures.client.putProviderConnection).toHaveBeenCalledWith("agy", "google_oauth", "{\"token\":{}}");
+		expect(fixtures.client.putProviderConnection).toHaveBeenCalledWith("agy", "google_oauth", "{\"token\":{}}", undefined);
 	});
 
 	it("shows the control plane's refusal and lets the person try again", async () => {

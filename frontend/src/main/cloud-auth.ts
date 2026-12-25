@@ -1331,12 +1331,15 @@ export function installCloudIPC(
         ? { method: "PUT", path: `/me/agent-accounts/${account}/credential`, body: { credentialType: credential.credentialType, secret: credential.secret } }
         : { method: "PUT", path: `/me/providers/${encodeURIComponent(credential.provider)}`, body: { credentialType: credential.credentialType, secret: credential.secret } };
     const target = new URL(`${base.origin}${basePath}/api/cloud/v1${save.path}`);
-    const response = await fetch(target, {
+    const send = (body: object) => fetch(target, {
       method: save.method,
       redirect: "error",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify(save.body),
+      body: JSON.stringify(body),
     });
+    let response = await send(credential.account ? { ...save.body, account: credential.account } : save.body);
+    // A control plane older than the account field refuses the whole body.
+    if (response.status === 400 && credential.account) response = await send(save.body);
     if (!response.ok) throw new Error(await controlPlaneRefusal(response) ?? "Orchestrator Cloud could not save the provider credential.");
 
     // Persist the captured Claude setup-token locally as a fallback for local

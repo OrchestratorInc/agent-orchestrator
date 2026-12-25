@@ -485,6 +485,17 @@ describe("native WorkOS authentication", () => {
       await expect(readFile(tokenFile(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     });
 
+    it("names the Anthropic account, and still signs in on a control plane that refuses the field", async () => {
+      const login = { credentialType: "oauth_token", secret: "sk-ant-oat01-test-token" };
+      const account = { accountUuid: "11111111-1111-4111-8111-111111111111", email: "dev@example.com" };
+      mocks.providerAuthenticate.mockResolvedValue({ provider: "claude-code", ...login, account });
+      const fetchMock = vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(new Response("{}", { status: 400 }))
+        .mockResolvedValueOnce(new Response("{}", { status: 200 }));
+      await connect();
+      expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ ...login, account }, login]);
+    });
+
     // Local sessions use the default account's login: an account login is
     // kept locally only when the control plane saved it as the default.
     const connectAccount = async (account: string) => {

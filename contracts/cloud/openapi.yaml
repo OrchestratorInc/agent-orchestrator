@@ -25047,6 +25047,26 @@ components:
           type: string
         region:
           type: string
+    AgentLoginAccount:
+      type: object
+      additionalProperties: false
+      required: [accountUuid]
+      description: >-
+        Whose a Claude oauth_token login is, as the client read it from
+        Anthropic's OAuth token response. It names the account and tells
+        logins apart; it never decides access. Ignored for any other login.
+        A control plane older than this field answers 400: send the login
+        again without it.
+      properties:
+        email:
+          type: string
+          maxLength: 254
+        accountUuid:
+          type: string
+          format: uuid
+        organizationUuid:
+          type: string
+          format: uuid
     PutAgentProviderConnectionInput:
       type: object
       additionalProperties: false
@@ -25060,6 +25080,8 @@ components:
           minLength: 1
           maxLength: 65536
           writeOnly: true
+        account:
+          $ref: "#/components/schemas/AgentLoginAccount"
     WorkerCredentialResponse:
       type: object
       additionalProperties: false
@@ -25216,6 +25238,8 @@ components:
           minLength: 1
           maxLength: 65536
           writeOnly: true
+        account:
+          $ref: "#/components/schemas/AgentLoginAccount"
     RenameAgentAccountInput:
       type: object
       additionalProperties: false
