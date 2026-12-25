@@ -142,7 +142,7 @@ func TestMCPListsBothTools(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "aa-47")
 	all := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
 	tools := withoutCatalog(all)
-	if len(all) != 4+len(catalog)+len(canvasTools) || len(tools) != 4 || tools[0].Name != "ask_user" || tools[1].Name != "html_preview" || tools[2].Name != "html_render" || tools[3].Name != "media_post" {
+	if len(all) != 5+len(catalog)+len(canvasTools) || len(tools) != 5 || tools[0].Name != "ask_user" || tools[1].Name != "finish_wake" || tools[2].Name != "html_preview" || tools[3].Name != "html_render" || tools[4].Name != "media_post" {
 		t.Fatalf("tools = %+v", all)
 	}
 	canvasNames := []string{}
@@ -163,7 +163,10 @@ func TestMCPListsBothTools(t *testing.T) {
 	if ask := tools[0]; ask.Annotations["readOnlyHint"] != true || !slices.Equal(ask.InputSchema.Required, []string{"questions"}) {
 		t.Errorf("ask_user = %+v", ask)
 	}
-	tools = tools[1:]
+	if finish := tools[1]; finish.Annotations["readOnlyHint"] != true || !slices.Equal(finish.InputSchema.Required, []string{"wake", "show"}) {
+		t.Errorf("finish_wake = %+v", finish)
+	}
+	tools = tools[2:]
 	for _, tool := range tools[:2] {
 		// html_render can write an artifact file, so only html_preview is read-only.
 		preview := tool.Name == "html_preview"
@@ -372,5 +375,22 @@ func TestMCPBrowserNeedsSessionCapability(t *testing.T) {
 		if !reply.Result.IsError {
 			t.Fatalf("accepted non-page action %q", action)
 		}
+	}
+}
+
+func TestMCPFinishWakeReportsTheRefusal(t *testing.T) {
+	answer := fixed(200, `{"show":"now"}`)
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"POST /api/v1/sessions/ao-1/wakes/wk_1/finish": func() (int, string) { return answer() },
+	})
+	if text, isError := callTool(t, "finish_wake", map[string]any{"wake": "wk_1", "show": "now", "text": "Ready."}); isError {
+		t.Fatalf("finish_wake failed: %s", text)
+	}
+	if call := daemon.last(t, "POST", "/api/v1/sessions/ao-1/wakes/wk_1/finish"); call.caller != "ao-1" {
+		t.Fatalf("caller = %q", call.caller)
+	}
+	answer = fixed(409, `{"message":"Call finish_wake again with show now","code":"FINISH_WAKE_USER_ASKED"}`)
+	if text, isError := callTool(t, "finish_wake", map[string]any{"wake": "wk_1", "show": "silent"}); !isError || !strings.Contains(text, "again with show now") {
+		t.Fatalf("isError = %v, text = %s", isError, text)
 	}
 }

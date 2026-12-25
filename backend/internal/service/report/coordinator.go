@@ -133,6 +133,10 @@ type WakeInput struct {
 	Batch     PreparedBatch
 	Events    []DueEvent
 	UserTurn  bool
+	// Target is the orchestrator a wake of subagent results goes to.
+	Target domain.SessionID
+	// UserAskedAt is when the user's turn that started the subagents began; zero when they did not ask, or it is not known.
+	UserAskedAt time.Time
 	// DeliveryID is the delivery's idempotency key; a retry of the same delivery keeps its wake key.
 	DeliveryID string
 }
@@ -150,8 +154,6 @@ type Wake struct {
 type WakeComposer interface {
 	// ComposeWake renders a wake; false leaves the coordinator's own text, as in V1.
 	ComposeWake(ctx context.Context, in WakeInput) (Wake, bool)
-	// SubagentNote says how to answer an orchestrator's subagent results; it is empty in V1.
-	SubagentNote(ctx context.Context) string
 	// WakeDelivered records a wake the orchestrator accepted. It must not call the coordinator.
 	WakeDelivered(ctx context.Context, w Wake, target domain.SessionID, turnID string)
 }
@@ -667,9 +669,9 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 		if wake, composed = c.composeWake(ctx, WakeInput{ProjectID: lane.ProjectID, Trigger: WakeTrigger{Kind: domain.WakeTriggerWorkerReport}, Batch: batch, Events: events, DeliveryID: delivery}); composed {
 			message = wake.Text
 		}
-	} else if target.Kind == domain.KindOrchestrator && batch.fromSubagent() && c.composer != nil {
-		if note := c.composer.SubagentNote(ctx); note != "" {
-			message += "\n\n" + note
+	} else if target.Kind == domain.KindOrchestrator && batch.fromSubagent() {
+		if wake, composed = c.composeWake(ctx, WakeInput{ProjectID: lane.ProjectID, Trigger: WakeTrigger{Kind: domain.WakeTriggerSubagent}, Batch: batch, Events: events, Target: target.ID, DeliveryID: delivery}); composed {
+			message = wake.Text
 		}
 	}
 	turnID, err := c.delivery.Submit(ctx, target.ID, message, delivery)

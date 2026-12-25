@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/orchestratorevent"
 )
@@ -54,5 +55,37 @@ func TestCreateFollowUpRefusesSecondsThatOverflowADuration(t *testing.T) {
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/sessions/orch/follow-ups", strings.NewReader(`{"delaySeconds":2592000,"instruction":"check"}`)))
 	if rec.Code != http.StatusCreated || len(svc.created) != 1 {
 		t.Fatalf("30 days: status %d, calls %d", rec.Code, len(svc.created))
+	}
+}
+
+type recordingWakes struct {
+	finished []orchestratorevent.FinishWakeInput
+	err      error
+}
+
+func (s *recordingWakes) FinishWake(_ context.Context, in orchestratorevent.FinishWakeInput) error {
+	s.finished = append(s.finished, in)
+	return s.err
+}
+
+func TestFinishWakePassesTheChoiceAndItsRefusal(t *testing.T) {
+	svc := &recordingWakes{}
+	r := chi.NewRouter()
+	(&controllers.WakesController{Svc: svc}).Register(r)
+	post := func(body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/sessions/orch/wakes/wk_1/finish", strings.NewReader(body)))
+		return rec
+	}
+	if rec := post(`{"show":"now","outcome":"tell"}`); rec.Code != http.StatusBadRequest || len(svc.finished) != 0 {
+		t.Fatalf("unknown field: status %d, calls %d", rec.Code, len(svc.finished))
+	}
+	want := orchestratorevent.FinishWakeInput{SessionID: "orch", WakeKey: "wk_1", Show: domain.WakeShowNow, Text: "Ready.", Reason: "asked"}
+	if rec := post(`{"show":"now","text":"Ready.","reason":"asked"}`); rec.Code != http.StatusOK || len(svc.finished) != 1 || svc.finished[0] != want {
+		t.Fatalf("status %d, calls %+v", rec.Code, svc.finished)
+	}
+	svc.err = apierr.Conflict("FINISH_WAKE_USER_ASKED", "use now", nil)
+	if rec := post(`{"show":"silent"}`); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "FINISH_WAKE_USER_ASKED") {
+		t.Fatalf("refusal: status %d, body %s", rec.Code, rec.Body)
 	}
 }

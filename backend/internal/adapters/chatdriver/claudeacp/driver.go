@@ -630,8 +630,9 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		options["allowedTools"] = claudecode.ReviewerAllowedTools
 		options["disallowedTools"] = claudecode.ReviewerDisallowedTools
 	} else {
-		// Starting a subagent asks no more than Claude's own Agent tool does.
-		options["allowedTools"] = []string{"mcp__ao__subagent_start"}
+		// Starting a subagent asks no more than Claude's own Agent tool does, and
+		// finishing a wake is only a note to Orchestrator.
+		options["allowedTools"] = []string{"mcp__ao__subagent_start", "mcp__ao__finish_wake"}
 		if cfg.NoFileEdits {
 			// The workspace stays read-only in every mode, bypass included, whatever
 			// the user's own allow rules say. Edits elsewhere ask, and AO allows only

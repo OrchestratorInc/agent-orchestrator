@@ -93,10 +93,9 @@ Nothing held is lost:
 - Blocked and done reports, routine results, due follow-ups and due routines wait for the
   unpause. They come in one message that starts `While paused:` with a summary
   of each, followed by the details.
-- What you write on a background wake becomes a line in the user's digest when the
-  digest is on. When it is off, it waits and is sent after the unpause, unless it
-  starts with `[digest]` and has no question mark: that is dropped, as usual with
-  the digest off. Answers to the user's own messages are never held: give them
+- What you show with `finish_wake` on a background wake becomes a line in the user's digest when the
+  digest is on. When it is off, it waits and is sent after the unpause, except
+  that `digest` is refused while the digest is off. Answers to the user's own messages are never held: give them
   right away.
 
 ```
@@ -146,9 +145,9 @@ paused. The finer timing:
   the user's digest when the digest is on. You still get it with your next wake.
 
 The digest is off by default and the user turns it on in the orchestrator's
-settings. While it is off, a reply that starts with `[digest]` is dropped,
-unless it asks the user a question with a question mark: that goes to the chat
-like any other reply, so it waits while the user is writing and follows the pause rules above.
+settings. While it is off, `finish_wake` refuses `digest`: use `now` if the user
+needs it, or `silent` if they do not. Text with a question mark always goes to the
+chat, so it waits while the user is writing and follows the pause rules above.
 
 ## Examples
 

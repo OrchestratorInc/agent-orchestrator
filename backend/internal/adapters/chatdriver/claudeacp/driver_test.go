@@ -955,7 +955,7 @@ func TestClaudeSessionMetaDeniesWorkspaceEditsWithoutFileEdits(t *testing.T) {
 	if !reflect.DeepEqual(options["disallowedTools"], []string{"Edit(//work/repo/**)", "Write(//work/repo/**)"}) {
 		t.Fatalf("orchestrator options = %#v, want workspace edits denied", options)
 	}
-	if !reflect.DeepEqual(options["allowedTools"], []string{"mcp__ao__subagent_start"}) {
+	if !reflect.DeepEqual(options["allowedTools"], []string{"mcp__ao__subagent_start", "mcp__ao__finish_wake"}) {
 		t.Fatalf("orchestrator lost its allowed tools: %#v", options)
 	}
 	worker := claudeNestedMap(claudeNestedMap(claudeSessionMeta(acpdriver.LaunchConfig{}), "claudeCode"), "options")

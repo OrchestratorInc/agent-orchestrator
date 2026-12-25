@@ -126,6 +126,44 @@ func digestParams(item domain.OrchestratorDigestItem) gen.CreateOrchestratorDige
 	}
 }
 
+// TurnAbsorbedBy is the running turn a steered turn joined, or "" when it ran on its own.
+func (s *Store) TurnAbsorbedBy(ctx context.Context, turnID string) (string, error) {
+	turn, err := s.qr.SelectConversationTurnByID(ctx, turnID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", errors.Errorf("read turn %s: %w", turnID, err)
+	}
+	return turn.PromotedToTurnID.String, nil
+}
+
+// UserTurnStartedAt is when the turn a session was in at that time started; ok only when the user's own message led it.
+func (s *Store) UserTurnStartedAt(ctx context.Context, id domain.SessionID, at time.Time) (time.Time, bool, error) {
+	conversation, err := s.ConversationForSession(ctx, id)
+	if errors.Is(err, ErrConversationNotFound) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	row, err := s.qr.SelectConversationTurnAt(ctx, gen.SelectConversationTurnAtParams{
+		ConversationID: conversation.ID, At: sql.NullTime{Time: at.UTC(), Valid: true},
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, errors.Errorf("turn of %s at %s: %w", id, at, err)
+	}
+	turn := turnToDomain(row)
+	start, ok, err := s.TurnStart(ctx, conversation.ID, turn.ProviderTurnID)
+	if err != nil || !ok || !domain.UserSentMessage(start.Origin, start.SenderSessionID, start.AuthoredByUser) {
+		return time.Time{}, false, err
+	}
+	return row.StartedAt.Time, true, nil
+}
+
 // WakeTurnReply reports the state a turn ended in, or "" while it has not, and what a completed turn ended
 // by saying: its assistant text after its last tool call, or "" when it ended on a tool call, said nothing,
 // or was absorbed into another turn. A failed or stopped turn has no reply: its last text is narration it

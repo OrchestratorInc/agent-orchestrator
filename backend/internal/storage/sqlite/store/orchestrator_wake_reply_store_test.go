@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -76,5 +77,38 @@ func TestWakeTurnReplyIsTheTextAfterTheLastToolCall(t *testing.T) {
 
 	if state, reply, err := s.WakeTurnReply(ctx, "no-such-turn"); err != nil || state != "" || reply != "" {
 		t.Fatalf("unknown turn = %q %q %v, want not ended", state, reply, err)
+	}
+}
+
+func TestUserTurnStartedAtIsOnlyForTurnsTheUserLed(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	turn := func(id string, origin domain.MessageOrigin, at time.Time) {
+		t.Helper()
+		if created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+			ID: id + "-prompt", Text: "look into it", Origin: origin,
+		}, id, at); err != nil || !created {
+			t.Fatalf("start %s: created=%v err=%v", id, created, err)
+		}
+		if err := s.BindTurnToProvider(ctx, id, "provider-"+id, at); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SettleTurn(ctx, conversation, "provider-"+id, domain.TurnStateCompleted, "", at.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	turn("asked", domain.MessageOriginHuman, histClock)
+	turn("woken", domain.MessageOriginAutomation, histClock.Add(time.Hour))
+	if _, ok, err := s.UserTurnStartedAt(ctx, session, histClock.Add(-time.Minute)); err != nil || ok {
+		t.Fatalf("before any turn: ok=%v err=%v", ok, err)
+	}
+	if at, ok, err := s.UserTurnStartedAt(ctx, session, histClock.Add(30*time.Second)); err != nil || !ok || !at.Equal(histClock) {
+		t.Fatalf("user's turn: at=%v ok=%v err=%v", at, ok, err)
+	}
+	if _, ok, err := s.UserTurnStartedAt(ctx, session, histClock.Add(time.Hour+time.Second)); err != nil || ok {
+		t.Fatalf("background turn: ok=%v err=%v", ok, err)
+	}
+	if joined, err := s.TurnAbsorbedBy(ctx, "asked"); err != nil || joined != "" {
+		t.Fatalf("absorbed by %q, err=%v", joined, err)
 	}
 }
