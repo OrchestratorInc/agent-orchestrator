@@ -283,9 +283,11 @@ surgery, regenerate the native projects from scratch with `npx expo prebuild --c
 Preview and production builds pull JS-only changes from
 [EAS Update](https://docs.expo.dev/eas-update/introduction/), so a fix that touches no
 native code reaches phones without a store release. A cold start checks in the
-background and applies on the next launch. When the app comes back after 15+ minutes
-in the background it applies a downloaded update (a quick reload; sessions live in the
-daemon) or checks for one. **Settings → About → App updates** checks on demand,
+background and applies on the next launch, and coming back to the app checks again once
+the last check is ten minutes old. A downloaded update applies quietly: on the next cold
+start, or when the user comes back to the board after 15+ minutes away (not from a link
+or a notification). An update published as important also shows the "Update ready" screen,
+once. **Settings → About → App updates** checks on demand,
 restarts into a pending update and shows what is running. Dev builds
 (`npx expo run:*`) never take updates — they load from Metro.
 
@@ -302,7 +304,14 @@ restarts into a pending update and shows what is running. Dev builds
   ```bash
   eas update --channel preview --environment preview -m "fix: ..."
   npm run update:production -- -m "fix: ..." --rollout-percentage 10
+  npm run update:production:important -- -m "fix: ..." --rollout-percentage 10
   ```
+
+  Use `update:production:important` only for updates worth interrupting people for. It
+  raises `extra.importantUpdate` in `app.json`; commit that change afterwards, so later
+  updates carry the number on. The app shows the screen when a downloaded update's number
+  is above its own, so a phone that missed the important update still sees the screen when
+  it gets the ordinary one after it. Republishing an older update never shows it.
 
   `--environment` selects the EAS environment variables and is required from SDK 55.
   Set `EXPO_PUBLIC_POSTHOG_KEY` and `EXPO_PUBLIC_AO_OFFICIAL_BUILD=true` in the
@@ -369,10 +378,12 @@ crash.
 
 **The resume path.** Native checks only on a cold start, and Android keeps the process
 alive between uses far longer than iOS, so every return to the app also checks once the
-last check (native or ours) is 10 minutes old, however short the absence. An update the
-user put off with Not now is offered again at most once a day. `onForeground` and the
-`AppState` wiring in `UpdatesManager` are unit tested; the resume check was verified on
-the Android emulator against a local update server.
+last check (native or ours) is 10 minutes old, however short the absence. After Not now
+the update applies quietly like any other, with no second offer. The rules in
+`lib/updates.ts` and the `AppState` wiring in `UpdatesManager` are unit tested; the resume
+check, the important screen and the quiet restart were verified on the iOS simulator and
+the Android emulator against a local update server. Returning by tapping a notification is
+unit tested only.
 
 ## Store updates
 

@@ -695,6 +695,8 @@ export interface ChatWorkspaceProps {
 	sendBlockedReason?: string;
 	/** The snapshot is a saved copy, so its controller state says nothing about the agent now. */
 	savedCopy?: boolean;
+	/** The host missed its checks and this chat's last read failed: say it is reconnecting, not that the read broke. */
+	hostAway?: boolean;
 	importBlock?: AgentBlock;
 	/** Every edit of the chat box's draft text or move of its caret. */
 	onComposerInput?: (text: string, caret?: number) => void;
@@ -1140,6 +1142,7 @@ function ChatWorkspaceContent({
 	emptyComposerPlaceholder,
 	sendBlockedReason,
 	savedCopy = false,
+	hostAway = false,
 	importBlock,
 	settingsLocked = false,
 	onComposerInput,
@@ -3213,7 +3216,7 @@ function ChatWorkspaceContent({
 					{/* An archived chat reads as an ordinary one: sending to it restores it, and the
 					    composer, not a banner, says so until the agent is back. */}
 					{/* The controller's own state hangs on the chat box (see composerTrayBand). */}
-					{savedCopy && activeRemoteHostId ? <HostAwayBanner hostId={activeRemoteHostId} /> : null}
+					{(savedCopy || hostAway) && activeRemoteHostId ? <HostAwayBanner hostId={activeRemoteHostId} /> : null}
 					{session && (terminated || sessionAgentExited(session)) ? <MoveStateProbe session={session} onChange={setMoveState} actions={moveActions} /> : null}
 					{snapshot.threadState ? <ThreadStateBanner threadState={snapshot.threadState} /> : null}
 					<div
