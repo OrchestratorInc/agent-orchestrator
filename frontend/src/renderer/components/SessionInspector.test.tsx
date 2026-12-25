@@ -2604,6 +2604,30 @@ describe("SessionInspector PR section", () => {
     expect(screen.queryByText("chat of worker-a")).not.toBeInTheDocument();
   });
 
+  it("opens a subagent as a tab with no page of its own, and keeps the choice while the chat loads", async () => {
+    getMock.mockImplementation(commonGetsResponder());
+    const onViewChange = vi.fn();
+    const item = { id: "scratch-2", title: "Count to ten", harness: "codex", state: "working" as const, startedAt: 0 };
+    const inspector = (items: (typeof item)[], pending: boolean) => (
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <TooltipProvider>
+          <SessionInspector orchestrator session={session([])} view="subagent:scratch-2" onViewChange={onViewChange} subagentTabs={{ items, pending, view: <p>its conversation</p> }} />
+        </TooltipProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(inspector([], true));
+    expect(screen.queryByRole("tab", { name: "Count to ten" })).not.toBeInTheDocument();
+    expect(onViewChange).not.toHaveBeenCalled();
+
+    rerender(inspector([item], false));
+    expect(await screen.findByRole("tab", { name: "Count to ten" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("its conversation")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open worker" })).not.toBeInTheDocument();
+
+    rerender(inspector([], false));
+    await waitFor(() => expect(onViewChange).toHaveBeenCalledWith("summary"));
+  });
+
   it("adds a comment to the session's chat as a quote to build on", async () => {
     const received: string[] = [];
     const stop = subscribeChatComposerText(sessionUiKey("sess-1"), (text) => { received.push(text); return true; });

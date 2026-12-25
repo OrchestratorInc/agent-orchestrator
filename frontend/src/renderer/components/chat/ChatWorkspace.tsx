@@ -201,7 +201,6 @@ import {
 	ChatBotIdentity,
 	BubbleReplies,
 	HideTurnChanges,
-	HideSubagentLaunches,
 	ChatHostId,
 	FirstNewMessage,
 	TimeStampedMessages,
@@ -281,7 +280,7 @@ import { isDefaultBranchUnresolvedError, SessionStartup, StartupErrorDetail, sta
 import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentsBubble, SubagentTeam } from "./SubagentTeam";
-import { isSubagentLaunch, isSubagentSpawn, isUnfinished, launchedSession, partitionSubagentSteps, readSubagent, unloadedSubagents, withLaunchHarness, withSpawnedSessions, type SessionReport, type SubagentRef, type SubagentSession } from "./subagent-team";
+import { isSubagentLaunch, isSubagentSpawn, isUnfinished, launchedSession, partitionSubagentSteps, readSubagent, subagentEntries, subagentEntryId, unloadedSubagents, withLaunchHarness, withSpawnedSessions, type SessionReport, type SubagentRef, type SubagentSession } from "./subagent-team";
 import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, mergeFailedSpawns } from "./activity-action";
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
@@ -5931,6 +5930,7 @@ export function Timeline({
 		const drawn = !collapseEmptyTurns || !groups.some((group) => group.items.some(startsRoutine)) ? groups : groups
 			.map((group) => group.items.some(startsRoutine) ? { ...group, items: group.items.filter((item) => !startsRoutine(item)) } : group)
 			.filter((group) => group.live || group.items.length > 0);
+		const every = drawn;
 		const daemonTurns = hideWakeTurns ? wakeTurnIds ?? daemonTurnIds(snapshot.items) : undefined;
 		// The user waits for their newest message, so a queued one says so rather than the turn before it.
 		const nextPrompt = queuedInline ? drawn.findLast((group) => !group.outcome && group.items.some(isUserQueuePrompt) &&
@@ -5978,12 +5978,12 @@ export function Timeline({
 					.filter((group) => group.live || group.items.length > 0);
 			}
 		}
-		if (!workerUpdates) return cleaned;
+		if (!workerUpdates) return { listed: cleaned, every };
 		const folded = foldBackground(cleaned, workerUpdateIndex, endedSpawns, new Set(snapshot.turns.map((turn) => turn.id)), runKeys.current, batchedReports.under, find.gapBeforeSequence, queued);
 		runKeys.current = new Map(folded.flatMap((group) => group.folded ? group.folded.members.map((member) => [member.key, group.key] as const) : []));
-		return folded;
+		return { listed: folded, every };
 	}, [batchedReports, collapseEmptyTurns, controllerStopped, endedSpawns, find.gapBeforeSequence, hideWakeTurns, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, queuedInline, snapshot, wakeTurnIds, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates]);
-	const { visibleGroups, tailBot } = useMemo(() => collapseEmptyModeSwitches(grouped), [grouped]);
+	const { visibleGroups, tailBot } = useMemo(() => collapseEmptyModeSwitches(grouped.listed), [grouped]);
 	const groups = useStableList(visibleGroups, groupKey, sameGroup);
 	// Read from every group, not the mounted ones: the timeline is virtualized, and the
 	// panel lists a child whose turn has scrolled far out of view.
@@ -5992,13 +5992,26 @@ export function Timeline({
 		() => unloadedSubagents(snapshot.items, workerUpdateIndex?.latest ?? NO_REPORTS, subagentSessions),
 		[snapshot.items, subagentSessions, workerUpdateIndex],
 	);
+	// Tabs also list what the chat leaves out: a subagent started in work Orchestrator opened by itself.
+	const subagentTabs = subagentPanel?.tabs;
+	const subagentsInTabs = subagentTabs !== undefined;
+	const subagentTurns = useMemo(() => (subagentsInTabs ? grouped.every : groups.flatMap(turnsIn)), [grouped, groups, subagentsInTabs]);
 	const subagents = useMemo(
-		() => (subagentPanelEnabled ? [...unloaded, ...conversationSubagents(groups.flatMap(turnsIn))] : NO_SUBAGENTS),
-		[groups, subagentPanelEnabled, unloaded],
+		() => (subagentPanelEnabled ? [...unloaded, ...conversationSubagents(subagentTurns)] : NO_SUBAGENTS),
+		[subagentPanelEnabled, subagentTurns, unloaded],
 	);
-	const [openSubagentId, setOpenSubagentId] = useState<string>();
+	const entries = useStableValue(useMemo(() => subagentsInTabs ? subagentEntries(subagents, snapshot.harness) : undefined, [snapshot.harness, subagents, subagentsInTabs]));
+	const onSubagentEntries = subagentTabs?.onChange;
+	useEffect(() => {
+		onSubagentEntries?.(entries);
+	}, [entries, onSubagentEntries]);
+	useEffect(() => () => onSubagentEntries?.(undefined), [onSubagentEntries]);
+	const [listOpenSubagentId, setOpenSubagentId] = useState<string>();
+	const openSubagentId = subagentTabs
+		? subagents.find((ref) => subagentEntryId(ref.launch) === subagentTabs.openId)?.launch.id
+		: listOpenSubagentId;
 	const closeSubagent = useCallback(() => setOpenSubagentId(undefined), []);
-	const hasSubagents = subagents.length > 0;
+	const hasSubagents = !subagentTabs && subagents.length > 0;
 	const reportSubagents = subagentPanel?.onAvailableChange;
 	useEffect(() => {
 		if (!reportSubagents) return;
@@ -6006,14 +6019,21 @@ export function Timeline({
 		return () => reportSubagents(false);
 	}, [hasSubagents, reportSubagents]);
 	const revealSubagents = subagentPanel?.reveal;
+	const openSubagentTab = subagentTabs?.open;
+	const subagentLaunch = useLatestCallback((launchId: string) => subagents.find((ref) => ref.launch.id === launchId)?.launch);
 	const openSubagent = useMemo(
-		() => revealSubagents
+		() => openSubagentTab
+			? (launchId: string) => {
+				const launch = subagentLaunch(launchId);
+				if (launch) openSubagentTab(subagentEntryId(launch));
+			}
+			: revealSubagents
 			? (launchId: string) => {
 				setOpenSubagentId(launchId);
 				revealSubagents();
 			}
 			: undefined,
-		[revealSubagents],
+		[openSubagentTab, revealSubagents, subagentLaunch],
 	);
 	const openSubagentSession = useLatestCallback((sessionId: string) => {
 		const launch = subagents.find((ref) => launchedSession(ref.launch) === sessionId)?.launch;
@@ -7635,6 +7655,7 @@ export function Timeline({
 				openId={openSubagentId}
 				onOpen={setOpenSubagentId}
 				onBack={closeSubagent}
+				inTab={subagentsInTabs}
 				harness={snapshot.harness}
 				models={subagentPanel.models}
 				disclosureOverrides={activityDisclosureOverrides}
@@ -8261,7 +8282,6 @@ const TurnGroup = memo(function TurnGroup({
 	const endedSpawns = useContext(EndedSpawnsContext);
 	// A chat drawn as bubbles keeps only the replies: no "Worked for" over them.
 	const bubbleReplies = useContext(BubbleReplies);
-	const hideSubagents = useContext(HideSubagentLaunches);
 	const openSubagent = useContext(OpenSubagentContext);
 	const { t } = useTranslation();
 	const reducedMotion = useReducedMotion();
@@ -8413,7 +8433,6 @@ const TurnGroup = memo(function TurnGroup({
 	const turnFollowUps = useTurnFollowUps(group.turnId);
 	const renderRun = (run: TimelineRun) => {
 		if (run.kind === "subagents") {
-			if (hideSubagents) return null;
 			// A bubbles chat: the bot says what it started. With a Subagents panel, a name opens it there.
 			if (bubbleReplies) return <SubagentsBubble key={run.key} launches={run.items} harness={harness} onOpen={openSubagent} />;
 			return (

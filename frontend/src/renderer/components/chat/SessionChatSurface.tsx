@@ -98,6 +98,7 @@ import { startingConversationSnapshot } from "./OrchestratorStartingChat";
 import { hasProviderPermissionMode, withUltracode } from "./TurnSettingsBar";
 import { useComposerReferences } from "./useComposerReferences";
 import { useComposerBots } from "./useComposerBots";
+import type { SubagentTabsHost } from "./SubagentPanel";
 import { withoutRemoteControlNotices } from "../../lib/remote-control-notice";
 
 export interface ConversationWorkState {
@@ -121,6 +122,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	connectorsContainer,
 	subagentContainer,
 	onRevealSubagents,
+	subagentTabs,
 	session,
 	hostId,
 	assetBaseUrl,
@@ -212,6 +214,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	subagentContainer?: HTMLDivElement | null;
 	/** Brings the Subagents tab up the way the host switches any inspector tab, resizing it on the way. */
 	onRevealSubagents?: () => void;
+	/** Set where each subagent opens in a tab of its own (an orchestrator's page). */
+	subagentTabs?: SubagentTabsHost;
 	session: WorkspaceSession;
 	/** Owning daemon for a remote session; omitted for the local daemon. */
 	hostId?: string;
@@ -809,8 +813,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const subagentPanel = useMemo(
 		() => subagentContainer === undefined || !onRevealSubagents
 			? undefined
-			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: reportSubagents, models },
-		[models, onRevealSubagents, reportSubagents, subagentContainer],
+			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: reportSubagents, tabs: subagentTabs, models },
+		[models, onRevealSubagents, reportSubagents, subagentContainer, subagentTabs],
 	);
 	const attachToSide = useAttachSelectionToSide(uiSessionId, snapshot?.conversationId, sideChats, openSideInspector);
 

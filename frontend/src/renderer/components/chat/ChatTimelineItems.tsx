@@ -1624,9 +1624,6 @@ export const PendingSteerDelete = createContext<{
 	deletingTurnId?: string;
 } | undefined>(undefined);
 
-/** On in a project orchestrator's bubbles chat: the subagents it starts show only in the Subagents panel. */
-export const HideSubagentLaunches = createContext(false);
-
 /** On in a bot's chat: a turn shows no changed-files card, since what it writes is scratch, not code to review. */
 export const HideTurnChanges = createContext(false);
 
