@@ -5784,6 +5784,10 @@ void app.whenReady().then(async () => {
 	void sweepTemporaryBrowserPartitions(app.getPath("userData")).then(({ removed, failed }) => {
 		if (removed || failed) console.info(`browser storage: removed ${removed} leftover temporary profiles${failed ? `, ${failed} failed` : ""}`);
 	});
+	// The app has none; one an embedded site registered in an earlier version would break that site, as its requests are refused.
+	void session.defaultSession.clearStorageData({ storages: ["serviceworkers"] }).catch((error: unknown) => {
+		console.warn("browser storage: clearing service workers failed; retrying next launch:", error);
+	});
 	void purgeRootCachesOnce(session.defaultSession, app.getPath("userData")).catch((error: unknown) => {
 		console.warn("browser storage: root cache purge failed; retrying next launch:", error);
 	});
