@@ -499,11 +499,6 @@ func (f *fakeStore) RemoveSessionArtifact(_ context.Context, id domain.SessionID
 	return nil
 }
 
-func (f *fakeStore) ClearSessionArtifacts(_ context.Context, id domain.SessionID) error {
-	delete(f.artifacts, id)
-	return nil
-}
-
 func (f *fakeStore) GetSessionByClientRequestID(_ context.Context, id string) (domain.SessionRecord, bool, error) {
 	for _, rec := range f.sessions {
 		if id != "" && rec.ClientRequestID == id {

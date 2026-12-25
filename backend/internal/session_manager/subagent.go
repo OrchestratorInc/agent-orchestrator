@@ -168,7 +168,7 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 		return rollback(ErrSpawnPrompt, err)
 	}
 	m.markFreshSessionStatusReady(id)
-	if _, err := m.chat.QueueChatPrompt(ctx, id, cfg.Prompt, cfg.SenderSessionID); err != nil {
+	if _, err := m.chat.QueueChatPrompt(ctx, id, cfg.Prompt, ports.PromptSender{SessionID: cfg.SenderSessionID}); err != nil {
 		return rollback(ErrSpawnDeliverPrompt, err)
 	}
 	if rec, err = m.setProvisionState(ctx, id, domain.SessionProvisionProvisioning, ""); err != nil {
