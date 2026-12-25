@@ -263,7 +263,8 @@ async function readPdfPageLinks(pdf: PDFDocumentProxy, pageNumber: number): Prom
 		if (annotation.subtype !== "Link" || !Array.isArray(annotation.rect) || annotation.rect.length < 4) continue;
 		const rectCoords = annotation.rect.slice(0, 4);
 		if (!rectCoords.every((value): value is number => typeof value === "number" && Number.isFinite(value))) continue;
-		const [x1, y1, x2, y2] = viewport.convertToViewportRectangle(rectCoords);
+		const [x1, y1] = viewport.convertToViewportPoint(rectCoords[0], rectCoords[1]) as [number, number];
+		const [x2, y2] = viewport.convertToViewportPoint(rectCoords[2], rectCoords[3]) as [number, number];
 		const rect: PdfLinkRect = {
 			left: Math.min(x1, x2),
 			top: Math.min(y1, y2),

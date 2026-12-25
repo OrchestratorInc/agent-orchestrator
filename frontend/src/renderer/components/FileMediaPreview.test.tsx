@@ -214,7 +214,7 @@ describe("FileMediaPreview", () => {
 			getViewport: ({ scale }: { scale: number }) => ({
 				width: 600 * scale,
 				height: 800 * scale,
-				convertToViewportRectangle: ([x1, y1, x2, y2]: number[]) => [x1 * scale, (800 - y1) * scale, x2 * scale, (800 - y2) * scale],
+				convertToViewportPoint: (x: number, y: number) => [x * scale, (800 - y) * scale],
 			}),
 			getAnnotations: async () => index === 0 ? [
 				{ id: "web", subtype: "Link", rect: [100, 700, 260, 720], url: "https://example.com/docs" },
