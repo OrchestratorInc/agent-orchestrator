@@ -7283,7 +7283,7 @@ export interface components {
          * @enum {string}
          */
         ProjectSilentWorkers: "log" | "wake" | "off";
-        /** @description Lets the project's agents approve a pull request, or dismiss a review of one, as the person who asked. Defaults to off: either can let a pull request be merged, so it is refused and the agent is told to leave a comment review instead. Requesting changes and commenting do not need it. Organization owners and admins only, signed in: a service key can neither turn it on nor off. */
+        /** @description Lets the project's agents approve a pull request, or dismiss a review of one, as the person who asked. Defaults to off: either can let a pull request be merged, so it is refused and the agent is told to leave a comment review instead. Requesting changes and commenting do not need it. Organization owners and admins only, signed in: anyone else gets 403 forbidden for the whole request, and a service key 403 SERVICE_KEY_FORBIDDEN, whether it turns it on or off. */
         ProjectAllowPullRequestApproval: boolean;
         /** @description Commits a session's agent makes carry a Co-authored-by trailer naming the AO GitHub App's bot account, so GitHub shows the App as a co-author beside the person the commit is authored as. Defaults to on. */
         ProjectCoAuthorCommits: boolean;

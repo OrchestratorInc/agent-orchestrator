@@ -15256,8 +15256,9 @@ components:
         of one, as the person who asked. Defaults to off: either can let a pull
         request be merged, so it is refused and the agent is told to leave a
         comment review instead. Requesting changes and commenting do not need
-        it. Organization owners and admins only, signed in: a service key can
-        neither turn it on nor off.
+        it. Organization owners and admins only, signed in: anyone else gets
+        403 forbidden for the whole request, and a service key 403
+        SERVICE_KEY_FORBIDDEN, whether it turns it on or off.
     ProjectCoAuthorCommits:
       type: boolean
       description: >-
