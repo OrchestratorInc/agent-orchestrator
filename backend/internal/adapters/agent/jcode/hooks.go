@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +33,8 @@ const (
 	socketName     = "jcode.sock"
 	longestSocket  = "jcode-debug.sock"
 	stopTimeout    = 15 * time.Second
+	resumedAtEnv   = "AO_JCODE_RESUMED_AT"
+	resumeWindow   = 5 * time.Second
 	runtimeDirMode = 0o700
 )
 
@@ -176,10 +180,33 @@ func (p *Plugin) AugmentRuntimeLaunchEnv(env map[string]string, dataDir string, 
 }
 
 // AugmentRuntimeArgvEnv repeats --model as JCODE_MODEL: the TUI opens new sessions on its own default despite the flag.
+// It also stamps a --resume launch for IsResumePlaceholder.
 func (p *Plugin) AugmentRuntimeArgvEnv(env map[string]string, argv []string) {
 	if i := slices.Index(argv, "--model"); i >= 0 && i+1 < len(argv) {
 		env["JCODE_MODEL"] = argv[i+1]
 	}
+	if slices.Contains(argv, "--resume") {
+		env[resumedAtEnv] = strconv.FormatInt(time.Now().UnixMilli(), 10)
+	}
+}
+
+// IsResumePlaceholder reports whether a session_start hook is for one of the
+// empty sessions jcode creates while it starts with --resume. A later /clear
+// has the same "create" source but a creation time outside the window.
+func IsResumePlaceholder(event string, payload []byte) bool {
+	resumedAt, err := strconv.ParseInt(os.Getenv(resumedAtEnv), 10, 64)
+	if err != nil || event != "session-start" {
+		return false
+	}
+	var start struct {
+		SessionID string `json:"session_id"`
+		Source    string `json:"source"`
+	}
+	if json.Unmarshal(payload, &start) != nil || start.Source != "create" || !nativeIDPattern.MatchString(start.SessionID) {
+		return false
+	}
+	createdAt, err := strconv.ParseInt(strings.Split(start.SessionID, "_")[2], 10, 64)
+	return err == nil && createdAt-resumedAt < resumeWindow.Milliseconds()
 }
 
 // userHookCommands returns the user's commands for one event, from the

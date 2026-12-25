@@ -27,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/copilot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursor"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/jcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openinterpreter"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
@@ -1058,6 +1059,9 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 		// JCode runs hooks detached with stdin closed and passes the event
 		// (session_id, cwd, turn fields) as JSON in this variable instead.
 		payload = []byte(os.Getenv("JCODE_HOOK_PAYLOAD"))
+	}
+	if agent == "jcode" && jcode.IsResumePlaceholder(event, payload) {
+		return nil
 	}
 	if shouldEmitSessionStartContext(agent, event) {
 		c.emitSessionStartContext(agent, event, sessionID)
