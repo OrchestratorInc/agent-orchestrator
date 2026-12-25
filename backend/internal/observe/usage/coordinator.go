@@ -383,32 +383,35 @@ func (c *Coordinator) run(ctx context.Context) {
 	// A burst of missing sources asks for one reconcile and watch rebuild once
 	// the queue drains, not one per source (#12847).
 	reconcilePending, syncWatchPending := false, false
-	// Steady ingestion can keep the queue from draining; a reconcile waits at
+	// Steady ingestion can keep the queue from draining; pending work waits at
 	// most pendingReconcileWait for it.
-	var reconcileTimer *time.Timer
-	reconcileNow := func() {
-		if reconcileTimer != nil {
-			stopTimer(reconcileTimer)
-			reconcileTimer = nil
+	var pendingTimer *time.Timer
+	settlePending := func() {
+		if pendingTimer != nil {
+			stopTimer(pendingTimer)
+			pendingTimer = nil
 		}
-		reconcilePending, syncWatchPending = false, false
-		refreshInventory(true)
+		if reconcilePending {
+			reconcilePending, syncWatchPending = false, false
+			refreshInventory(true)
+			return
+		}
+		if !syncWatchPending {
+			return
+		}
+		syncWatchPending = false
+		sourcePaths := make([]string, 0, len(paths))
+		for path := range paths {
+			sourcePaths = append(sourcePaths, path)
+		}
+		if err := c.watcher.Rebuild(ctx, sourcePaths); err != nil && ctx.Err() == nil {
+			c.logger.Warn("restore usage transcript watch failed", "err", err)
+			scheduleRetry(refreshRetryID, c.now().UTC().Add(c.retryDelay))
+		}
 	}
 	for {
 		if len(ready) == 0 && running == 0 {
-			if reconcilePending {
-				reconcileNow()
-			} else if syncWatchPending {
-				syncWatchPending = false
-				sourcePaths := make([]string, 0, len(paths))
-				for path := range paths {
-					sourcePaths = append(sourcePaths, path)
-				}
-				if err := c.watcher.Rebuild(ctx, sourcePaths); err != nil && ctx.Err() == nil {
-					c.logger.Warn("restore usage transcript watch failed", "err", err)
-					scheduleRetry(refreshRetryID, c.now().UTC().Add(c.retryDelay))
-				}
-			}
+			settlePending()
 		}
 		if len(waiters) > 0 && len(ready) == 0 && running == 0 {
 			for _, done := range waiters {
@@ -423,9 +426,9 @@ func (c *Coordinator) run(ctx context.Context) {
 			nextSourceID = ready[0]
 		}
 		retryC := armRetryTimer(&retryTimer, retries, c.now().UTC())
-		var reconcileC <-chan time.Time
-		if reconcileTimer != nil {
-			reconcileC = reconcileTimer.C
+		var pendingC <-chan time.Time
+		if pendingTimer != nil {
+			pendingC = pendingTimer.C
 		}
 
 		select {
@@ -433,13 +436,13 @@ func (c *Coordinator) run(ctx context.Context) {
 			if retryTimer != nil {
 				stopTimer(retryTimer)
 			}
-			if reconcileTimer != nil {
-				stopTimer(reconcileTimer)
+			if pendingTimer != nil {
+				stopTimer(pendingTimer)
 			}
 			return
-		case <-reconcileC:
-			reconcileTimer = nil
-			reconcileNow()
+		case <-pendingC:
+			pendingTimer = nil
+			settlePending()
 		case workOut <- nextSourceID:
 			ready = ready[1:]
 			running++
@@ -462,6 +465,11 @@ func (c *Coordinator) run(ctx context.Context) {
 			} else if completed.err != nil && ctx.Err() == nil {
 				scheduleRetry(completed.sourceID, c.now().UTC().Add(c.retryDelay))
 			}
+			if completed.result.SyncWatch || completed.result.Reconcile {
+				if pendingTimer == nil {
+					pendingTimer = time.NewTimer(pendingReconcileWait)
+				}
+			}
 			if completed.result.SyncWatch {
 				syncWatchPending = true
 			}
@@ -473,9 +481,6 @@ func (c *Coordinator) run(ctx context.Context) {
 				}
 			}
 			if completed.result.Reconcile {
-				if reconcileTimer == nil {
-					reconcileTimer = time.NewTimer(pendingReconcileWait)
-				}
 				reconcilePending = true
 			} else if completed.result.Refresh {
 				refreshInventory(false)
@@ -521,7 +526,8 @@ func (c *Coordinator) run(ctx context.Context) {
 			}
 			recoverWatcher(err)
 		case <-c.refresh:
-			refreshInventory(true)
+			reconcilePending = true
+			settlePending()
 		case <-c.inventory:
 			refreshInventory(false)
 		case done := <-c.flushes:
@@ -570,13 +576,15 @@ func missingTranscriptReturned(source domain.UsageSourceRecord) bool {
 	if source.LastErrorCode != domain.UsageErrorArtifactMissing || source.ArtifactPath == "" || sqliteUsageSource(source.Kind) {
 		return false
 	}
+	if info, err := os.Stat(source.ArtifactPath); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
 	file, err := os.Open(source.ArtifactPath)
 	if err != nil {
 		return false
 	}
-	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
-	return err == nil && info.Mode().IsRegular()
+	_ = file.Close()
+	return true
 }
 
 func armRetryTimer(timer **time.Timer, retries map[int64]time.Time, now time.Time) <-chan time.Time {

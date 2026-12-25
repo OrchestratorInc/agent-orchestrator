@@ -1482,7 +1482,7 @@ func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBi
 		targetState = domain.UsageBindingFinalizing
 	}
 
-	path, err := c.discoverPath(ctx, binding.Harness, binding.NativeRootID, binding.SessionID, session.Metadata.WorkspacePath, false, true)
+	path, err := c.discoverPath(ctx, binding.Harness, binding.NativeRootID, binding.SessionID, session.Metadata.WorkspacePath, false, !finalizingDiscoveryExpired(binding, targetState, now))
 	if err != nil {
 		return err
 	}
@@ -3032,7 +3032,13 @@ func (c *Collector) recordDiscoveryMiss(harness domain.AgentHarness, nativeID st
 	if c.discoveryMisses == nil {
 		c.discoveryMisses = map[string]time.Time{}
 	}
-	c.discoveryMisses[discoveryMissKey(harness, nativeID)] = c.now()
+	now := c.now()
+	for key, at := range c.discoveryMisses {
+		if now.Sub(at) >= discoveryMissTTL {
+			delete(c.discoveryMisses, key)
+		}
+	}
+	c.discoveryMisses[discoveryMissKey(harness, nativeID)] = now
 }
 
 func qwenUsageFilename(name string) bool {
