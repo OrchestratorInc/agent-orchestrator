@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -287,5 +288,57 @@ func TestRestoreAfterMergeAgainstRealGit(t *testing.T) {
 			merge(2, second, time.Now())
 			requireGone(t, worktree)
 		})
+	}
+}
+
+// dyingManager is a daemon that is killed right after it created a session.
+type dyingManager struct{ *sessionmanager.Manager }
+
+func (m dyingManager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error) {
+	if _, _, _, err := m.Manager.Spawn(ctx, cfg); err != nil {
+		return domain.SessionRecord{}, 0, 0, err
+	}
+	panic("daemon killed")
+}
+
+func TestInterruptedMoveKeepsTheSessionSettings(t *testing.T) {
+	ctx := context.Background()
+	s := newGitStack(t)
+	project, _, err := s.store.GetProject(ctx, "mer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.RepoOriginURL = "https://github.com/acme/app"
+	if err := s.store.UpsertProject(ctx, project); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, s.git, s.repo, "push", "origin", "HEAD:refs/heads/feat/move")
+	in := sessionsvc.MoveImportInput{ProjectID: "mer", MoveID: "m-1", Manifest: sessionsvc.MoveManifest{
+		RepoKey: "github.com/acme/app", Branch: "feat/move", Tip: gitOutput(t, s.git, s.repo, "rev-parse", "HEAD"),
+		Harness: domain.HarnessClaudeCode, AutoReview: true,
+	}}
+	func() {
+		defer func() {
+			if r := recover(); r != "daemon killed" {
+				t.Fatalf("first import ended with %v, want it cut short after the spawn", r)
+			}
+		}()
+		_, err := sessionsvc.NewWithDeps(sessionsvc.Deps{Manager: dyingManager{s.manager}, Store: s.store}).ImportMove(ctx, in)
+		t.Fatalf("first import returned %v", err)
+	}()
+
+	out, err := sessionsvc.New(s.manager, s.store).ImportMove(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out.Session; !got.AutoReviewEnabled || got.TerminateOnPRMerge || got.AutoInjectReview || got.AutoInjectCI {
+		t.Errorf("settings after the retry: review %v, end on merge %v, send reviews %v, send CI %v; want only review on",
+			got.AutoReviewEnabled, got.TerminateOnPRMerge, got.AutoInjectReview, got.AutoInjectCI)
+	}
+	if err := s.prs.ApplyObservation(ctx, out.Session.ID, ports.PRObservation{Fetched: true, URL: "https://github.com/acme/app/pull/1", Number: 1, Merged: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := s.store.GetSession(ctx, out.Session.ID); got.IsTerminated {
+		t.Error("session ended when its PR merged, although the user turned that off")
 	}
 }
