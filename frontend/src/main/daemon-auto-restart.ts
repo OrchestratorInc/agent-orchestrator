@@ -28,24 +28,38 @@ export type DaemonExitFacts = {
 	childPid: number | null;
 	code: number | null;
 	signal: string | null;
+	/** True when the daemon exited after an intentional stop (e.g. `ao stop`). */
+	intentionalStop?: boolean;
+	/** True when the daemon exited because another daemon already owns the port or data dir. */
+	anotherDaemonRunning?: boolean;
 };
 
 /**
+ * Whether daemon output shows the HTTP server entered a requested shutdown
+ * (such as `ao stop` via POST /shutdown) before exiting on a drain timeout.
+ */
+export function daemonOutputIndicatesRequestedStop(output: string | undefined): boolean {
+	if (!output) return false;
+	return /shutdown requested over HTTP|graceful shutdown exceeded/i.test(output);
+}
+
+/**
  * Whether an unexpected daemon exit should be treated as ungraceful — and so
- * respawned. The liveness run-file is the commit marker: a graceful shutdown
- * removes it, a crash leaves it behind. But the surviving file must belong to
- * *our* dead child — a file naming a different PID is a successor daemon (e.g. a
- * manual `ao start` during the backoff), not our crash, and must be left alone.
- * When the file is known to be absent, only a terminating signal proves a crash; a
- * non-zero exit code alone is not enough, because a requested `ao stop` that
- * outlives its drain deadline exits non-zero while still stopping cleanly.
+ * respawned. A surviving run-file naming *our* dead child proves a crash; a
+ * file naming a different PID belongs to a successor daemon and must be left
+ * alone. When the file is absent (for example, a crash/abort before writing
+ * it or cleanup removing it on a fatal server error), a terminating signal or
+ * a non-zero exit code is ungraceful unless the exit was an intentional stop
+ * or another daemon is already running.
  */
 export function daemonExitWasUngraceful(facts: DaemonExitFacts): boolean {
 	if (facts.childPid === null || !Number.isSafeInteger(facts.childPid) || facts.childPid <= 1) return false;
+	if (facts.intentionalStop || facts.anotherDaemonRunning) return false;
 	if (facts.runFilePresent) {
 		return facts.runFilePid === facts.childPid;
 	}
-	return facts.signal !== null;
+	if (facts.signal !== null) return true;
+	return facts.code !== null && facts.code !== 0;
 }
 
 /**

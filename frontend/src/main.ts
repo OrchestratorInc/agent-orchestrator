@@ -320,7 +320,7 @@ import type {
 import { keepDaemonAlive, shouldLinkOnAttach } from "./main/daemon-owner";
 import { planDaemonScope, raiseOomScoreAdj, type DaemonScopePlan } from "./main/linux-daemon-scope";
 import { createLifecycleLog, linuxProcessContext, markRunStarted, observeUnhandledRejections, type LifecycleRecord } from "./main/lifecycle-log";
-import { planDaemonAutoRestart, daemonExitWasUngraceful } from "./main/daemon-auto-restart";
+import { planDaemonAutoRestart, daemonExitWasUngraceful, daemonOutputIndicatesRequestedStop } from "./main/daemon-auto-restart";
 import { readProcessStartMs } from "./main/process-start";
 import { claimFirstRunExperimentExposure, cliLinkFirstLaunchPending, markFirstRunProjectPromptSeen, readFirstRunLaunchSync, readFirstRunProjectPrompt, readMigrationState, spendCliLinkFirstLaunch, updateMigration, writeAppStateMarker, type MigrationState } from "./main/app-state";
 import { isAllowedAppExternalURL, openAllowedAppExternalURL } from "./main/external-open";
@@ -3396,17 +3396,21 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		supervisorLink?.dispose();
 		supervisorLink = null;
 		daemonAutoRestartStandDown = true;
+		const exitOutput = daemonOutput;
+		const exitReason = daemonExitReason(exitOutput, code);
 		setDaemonStatus({
 			state: "stopped",
 			message: signal ? `Daemon exited with ${signal}` : `Daemon exited with code ${code ?? "unknown"}`,
-			details: daemonOutput.trim() || undefined,
+			details: exitOutput.trim() || undefined,
 			code: "exited",
 			exitCode: code,
 			signal,
-			exitReason: daemonExitReason(daemonOutput, code),
+			exitReason,
 		});
 		const exitedPid = child.pid ?? null;
 		const generation = daemonAutoRestartGeneration;
+		const intentionalStop = daemonOutputIndicatesRequestedStop(exitOutput);
+		const anotherDaemonRunning = exitReason === "already_running" || exitReason === "data_dir_locked";
 		void readRunFileState().then((runFile) => {
 			const observed = { daemonPid: exitedPid, code, signal, runFilePresent: runFile.present, runFilePid: runFile.pid };
 			if (generation !== daemonAutoRestartGeneration || browserQuitRequested || daemonProcess) {
@@ -3424,6 +3428,8 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 					childPid: exitedPid,
 					code,
 					signal,
+					intentionalStop,
+					anotherDaemonRunning,
 				})
 			) {
 				scheduleDaemonAutoRestart(exitedPid, runFile.present, keep, observed);
@@ -3431,11 +3437,13 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 				lifecycleLog("daemon_restart_decision", {
 					...observed,
 					decision: "no_restart",
-					cause: runFile.present
-						? "run_file_names_other_daemon"
-						: code !== null && code !== 0
-							? "nonzero_exit_without_run_file"
-							: "graceful_exit",
+					cause: intentionalStop
+						? "requested_stop"
+						: runFile.present
+							? "run_file_names_other_daemon"
+							: anotherDaemonRunning
+								? "another_daemon_running"
+								: "graceful_exit",
 				});
 			}
 		});

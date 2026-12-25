@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
@@ -167,21 +168,27 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 		}
 	}()
 
+	listen4 := newLoopbackAcceptListener(s.listen, s.log)
 	serveErr := make(chan error, 1)
 	go func() {
 		s.log.Info("daemon listening", "addr", s.Addr().String(), "pid", info.PID)
 		// Serve returns ErrServerClosed on a clean Shutdown; that is success.
-		if err := s.http.Serve(s.listen); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := s.http.Serve(listen4); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			serveErr <- err
 			return
 		}
 		serveErr <- nil
 	}()
+	var listen6 *loopbackAcceptListener
+	var listen6Done chan struct{}
 	if s.listen6 != nil {
+		listen6 = newLoopbackAcceptListener(s.listen6, s.log)
+		listen6Done = make(chan struct{})
 		go func() {
+			defer close(listen6Done)
 			// Shutdown closes this listener too. Losing it otherwise leaves the
 			// daemon serving 127.0.0.1, so it is logged, not fatal.
-			if err := s.http.Serve(s.listen6); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			if err := s.http.Serve(listen6); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				s.log.Warn("IPv6 loopback listener stopped", "addr", s.listen6.Addr().String(), "err", err)
 			}
 		}()
@@ -194,6 +201,11 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 	case err := <-serveErr:
 		// Serve died on its own (bind already happened, so this is a real
 		// runtime failure) before any shutdown signal.
+		_ = s.http.Close()
+		if listen6 != nil {
+			_ = listen6.Close()
+			<-listen6Done
+		}
 		return err
 	case <-s.shutdownRequested:
 		s.log.Info("shutdown requested over HTTP", "timeout", s.cfg.ShutdownTimeout)
@@ -211,12 +223,126 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 		// The deadline elapsed with connections still open; force them closed.
 		s.log.Warn("graceful shutdown timed out, forcing close", "err", err)
 		_ = s.http.Close()
+		if listen6 != nil {
+			_ = listen6.Close()
+			<-listen6Done
+		}
 		return errors.Errorf("graceful shutdown exceeded %s: %w", s.cfg.ShutdownTimeout, err)
 	}
 
 	s.log.Info("daemon stopped cleanly")
-	return <-serveErr
+	err := <-serveErr
+	if listen6Done != nil {
+		<-listen6Done
+	}
+	return err
 }
+
+const (
+	loopbackAcceptRetryBase            = 10 * time.Millisecond
+	loopbackAcceptRetryMax             = 200 * time.Millisecond
+	loopbackAcceptMaxConsecutiveErrors = 8
+)
+
+type loopbackAcceptListener struct {
+	net.Listener
+	log         *slog.Logger
+	retryBase   time.Duration
+	retryMax    time.Duration
+	maxFailures int
+
+	failures  int
+	backoff   time.Duration
+	closeOnce sync.Once
+	closed    chan struct{}
+	closeErr  error
+}
+
+func newLoopbackAcceptListener(ln net.Listener, log *slog.Logger) *loopbackAcceptListener {
+	return &loopbackAcceptListener{
+		Listener:    ln,
+		log:         loggerOrDefault(log),
+		retryBase:   loopbackAcceptRetryBase,
+		retryMax:    loopbackAcceptRetryMax,
+		maxFailures: loopbackAcceptMaxConsecutiveErrors,
+		closed:      make(chan struct{}),
+	}
+}
+
+func (l *loopbackAcceptListener) Accept() (net.Conn, error) {
+	for {
+		if l.isClosed() {
+			return nil, net.ErrClosed
+		}
+		conn, err := l.Listener.Accept()
+		if err == nil {
+			if l.isClosed() {
+				_ = conn.Close()
+				return nil, net.ErrClosed
+			}
+			l.failures = 0
+			l.backoff = 0
+			return conn, nil
+		}
+		if l.isClosed() || errors.Is(err, net.ErrClosed) {
+			return nil, err
+		}
+		if errors.Is(err, syscall.EBADF) || errors.Is(err, syscall.EINVAL) {
+			return nil, permanentAcceptError{err: err}
+		}
+		l.failures++
+		if l.failures >= l.maxFailures {
+			return nil, permanentAcceptError{err: err}
+		}
+		if l.backoff <= 0 {
+			l.backoff = l.retryBase
+		} else {
+			l.backoff = min(2*l.backoff, l.retryMax)
+		}
+		l.log.Warn("loopback listener accept error; retrying",
+			"addr", l.Addr().String(),
+			"attempt", l.failures,
+			"maxAttempts", l.maxFailures,
+			"backoff", l.backoff,
+			"err", err,
+		)
+		timer := time.NewTimer(l.backoff)
+		select {
+		case <-l.closed:
+			timer.Stop()
+			return nil, net.ErrClosed
+		case <-timer.C:
+		}
+	}
+}
+
+func (l *loopbackAcceptListener) Close() error {
+	l.closeOnce.Do(func() {
+		close(l.closed)
+		l.closeErr = l.Listener.Close()
+	})
+	return l.closeErr
+}
+
+func (l *loopbackAcceptListener) isClosed() bool {
+	select {
+	case <-l.closed:
+		return true
+	default:
+		return false
+	}
+}
+
+// permanentAcceptError ensures http.Server.Serve stops even if the underlying
+// OS error reports Temporary() == true after exhausting the retry budget.
+type permanentAcceptError struct {
+	err error
+}
+
+func (e permanentAcceptError) Error() string   { return e.err.Error() }
+func (e permanentAcceptError) Unwrap() error   { return e.err }
+func (e permanentAcceptError) Timeout() bool   { return false }
+func (e permanentAcceptError) Temporary() bool { return false }
 
 func (s *Server) boundPort() int {
 	if tcp, ok := s.listen.Addr().(*net.TCPAddr); ok {
