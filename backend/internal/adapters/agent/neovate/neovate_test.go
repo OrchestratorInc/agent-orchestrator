@@ -351,4 +351,13 @@ func TestRestoreSurvivesARemovedWorktree(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("restore after the worktree was removed = %v, %v", ok, err)
 	}
+	for _, wrong := range []struct{ session, workspace, nativeID string }{
+		{"other-session", workspace, "a1b2c3d4"},
+		{"ao-session", t.TempDir(), "a1b2c3d4"},
+		{"ao-session", workspace, "ffffffff"},
+	} {
+		if err := validateRestore(dataDir, wrong.workspace, wrong.session, wrong.nativeID, ports.PermissionModeDefault); err == nil {
+			t.Fatalf("restore accepted %+v", wrong)
+		}
+	}
 }
