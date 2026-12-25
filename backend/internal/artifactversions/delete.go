@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
@@ -67,6 +69,129 @@ func (c *Capturer) DeleteSession(ctx context.Context, id domain.SessionID) error
 	return nil
 }
 
+// DeleteDeliverables deletes the artifacts the lists show and the archive
+// dialog counts, with their version history, and keeps every other file. It
+// holds the capture and track locks, so no capture or read sees a folder half
+// deleted, and a failed move puts back what moved: it deletes all or none.
+func (c *Capturer) DeleteDeliverables(ctx context.Context, sess domain.SessionRecord) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if sessionartifacts.Dir(c.dataDir, sess.ID) == "" {
+		return errors.New("delete artifacts: no data directory")
+	}
+	files, err := c.scan(ctx, sess)
+	if err != nil {
+		return err
+	}
+	entries := sessionartifacts.Deliverables(files)
+	if len(entries) == 0 {
+		return nil
+	}
+	c.trackMu.Lock()
+	defer c.trackMu.Unlock()
+	dir := cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID))
+	trash := filepath.Join(c.dataDir, trashDir)
+	c.emptyTrash(trash)
+	moved := filepath.Join(trash, fmt.Sprintf("%s-%d", sess.ID, c.now().UnixNano()))
+	if err := moveEntries(dir, moved, entries); err != nil {
+		return errors.Errorf("delete artifacts %s: %w", sess.ID, err)
+	}
+	if err := c.forgetEntries(ctx, sess.ID, dir, entries); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(moved); err != nil {
+		c.logger.Warn("delete artifacts: trash cleanup failed; retried on the next delete", "session", sess.ID, "path", moved, "err", err)
+	}
+	return nil
+}
+
+// moveEntries moves each entry, a path inside dir, to the same path inside
+// trash. An entry already gone is skipped; after a failed move the moved ones
+// go back.
+func moveEntries(dir, trash string, entries []string) error {
+	var moved []string
+	for _, entry := range entries {
+		to := filepath.Join(trash, filepath.FromSlash(entry))
+		err := os.MkdirAll(filepath.Dir(to), 0o700)
+		if err == nil {
+			err = os.Rename(filepath.Join(dir, filepath.FromSlash(entry)), to)
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			if backErr := moveBack(dir, trash, moved); backErr != nil {
+				return errors.Join(err, backErr)
+			}
+			_ = os.RemoveAll(trash)
+			return err
+		}
+		moved = append(moved, entry)
+	}
+	return nil
+}
+
+func moveBack(dir, trash string, moved []string) error {
+	var errs []error
+	for _, entry := range moved {
+		if err := os.Rename(filepath.Join(trash, filepath.FromSlash(entry)), filepath.Join(dir, filepath.FromSlash(entry))); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// forgetEntries deletes the rows and versions at the entries and inside them,
+// then each of their blobs that no other version still refers to.
+func (c *Capturer) forgetEntries(ctx context.Context, id domain.SessionID, dir string, entries []string) error {
+	inEntries := func(path string) bool {
+		return slices.ContainsFunc(entries, func(entry string) bool { return path == entry || strings.HasPrefix(path, entry+"/") })
+	}
+	rows, err := c.store.ListSessionArtifacts(ctx, id)
+	if err != nil {
+		return err
+	}
+	var sums []string
+	for _, row := range rows {
+		if !inEntries(row.Path) {
+			continue
+		}
+		removed, err := c.store.DeleteSessionArtifactWithVersions(ctx, id, row.Path)
+		if err != nil {
+			return err
+		}
+		sums = append(sums, removed...)
+	}
+	for path := range c.observed[id] {
+		if inEntries(path) {
+			delete(c.observed[id], path)
+		}
+	}
+	if len(sums) == 0 {
+		return nil
+	}
+	if err := c.removeBlobs(ctx, id, dir, sums); err != nil {
+		return errors.Errorf("delete artifact versions %s: %w", id, err)
+	}
+	return nil
+}
+
+// removeBlobs removes each blob in sums that no version of the session still
+// refers to, from the version store in dir.
+func (c *Capturer) removeBlobs(ctx context.Context, id domain.SessionID, dir string, sums []string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	blobs := blobStore{root: root}
+	slices.Sort(sums)
+	for _, sum := range slices.Compact(sums) {
+		c.removeUnreferenced(ctx, id, blobs, sum)
+	}
+	return nil
+}
+
 // DeleteArtifact deletes the artifact at one path and its version rows, and
 // each of their blobs that no other version of the session still refers to,
 // after the user deleted that file. Deleting the row alone would drop its
@@ -83,18 +208,8 @@ func (c *Capturer) DeleteArtifact(ctx context.Context, sess domain.SessionRecord
 	if err != nil || len(sums) == 0 {
 		return err
 	}
-	root, err := os.OpenRoot(cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID)))
-	if err != nil {
+	if err := c.removeBlobs(ctx, sess.ID, cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID)), sums); err != nil {
 		return errors.Errorf("delete artifact versions %s %q: %w", sess.ID, relPath, err)
-	}
-	defer func() { _ = root.Close() }()
-	blobs := blobStore{root: root}
-	removed := make(map[string]bool, len(sums))
-	for _, sum := range sums {
-		if !removed[sum] {
-			removed[sum] = true
-			c.removeUnreferenced(ctx, sess.ID, blobs, sum)
-		}
 	}
 	return nil
 }

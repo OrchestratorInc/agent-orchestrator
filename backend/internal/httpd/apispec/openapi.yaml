@@ -30592,6 +30592,11 @@ components:
       properties:
         activity:
           $ref: '#/components/schemas/DomainActivity'
+        artifactDeleteKeepsOtherFiles:
+          description: Set when archiving with deleteArtifacts deletes only the artifacts
+            the session's lists show and keeps the other files in its artifact directory.
+            Absent from a daemon that deletes the whole directory.
+          type: boolean
         artifactFiles:
           items:
             $ref: '#/components/schemas/SessionArtifact'

@@ -157,6 +157,28 @@ describe("useTerminateSession", () => {
 			await archive({ ...published, deleteArtifacts: true });
 			expect(useUiStore.getState().globalToasts.map((toast) => toast.title)).toContain("1 public link still works");
 		});
+
+		it("unpublishes and forgets only the files deleted by a daemon that keeps the others", async () => {
+			const pruneSession = vi.spyOn(useArtifactCommentsStore.getState(), "pruneSession");
+			const pruneArtifact = vi.spyOn(useArtifactCommentsStore.getState(), "pruneArtifact");
+			onTestFinished(() => {
+				pruneSession.mockRestore();
+				pruneArtifact.mockRestore();
+			});
+			vi.mocked(aoBridge.cloudShare.inspect).mockImplementation(async (file) => ({ name: file.path, unsupported: false, fingerprint: "f", shareId: `share-${file.path}` }));
+			await archive({
+				...published,
+				artifactDeleteKeepsOtherFiles: true,
+				artifactFiles: [
+					{ ...published.artifactFiles[0], registered: true },
+					{ id: "art-2", kind: "markdown", name: "notes.md", path: "notes.md", size: 1, updatedAt: "2026-09-01T00:00:00Z", shareUrl: "https://l/notes" },
+				],
+				deleteArtifacts: true,
+			});
+			expect(aoBridge.cloudShare.unpublish).toHaveBeenCalledExactlyOnceWith("https://cp.example.com", "share-a.md");
+			expect(pruneSession).not.toHaveBeenCalled();
+			expect(pruneArtifact).toHaveBeenCalledExactlyOnceWith("session-1", "a.md", undefined, "art-1", false);
+		});
 	});
 
 	it.each([

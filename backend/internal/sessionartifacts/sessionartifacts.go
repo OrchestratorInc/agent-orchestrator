@@ -5,6 +5,7 @@
 package sessionartifacts
 
 import (
+	"cmp"
 	"context"
 	"io/fs"
 	"math"
@@ -259,6 +260,47 @@ func Skips(rel string) bool {
 // bundleSuffixes name directories that are one document on macOS. Keep this in
 // step with BUNDLE_SUFFIXES in packages/shared/artifacts/deliverables.ts.
 var bundleSuffixes = []string{".icon", ".app", ".bundle", ".xcassets"}
+
+// Deliverables returns the paths of the entries the artifact lists show, which
+// is what the archive dialog counts: a bundle directory is one entry, then the
+// registered entries if there are any, or else those at the root, or else all
+// of them. Keep it in step with deliverableArtifacts in
+// packages/shared/artifacts/deliverables.ts.
+func Deliverables(files []domain.SessionArtifactFile) []string {
+	var entries []string
+	seen := make(map[string]bool, len(files))
+	registered := make(map[string]bool)
+	for _, file := range files {
+		entry := cmp.Or(bundleDirectory(file.Path), file.Path)
+		if !seen[entry] {
+			seen[entry] = true
+			entries = append(entries, entry)
+		}
+		if file.Registered {
+			registered[entry] = true
+		}
+	}
+	if len(registered) > 0 {
+		return slices.DeleteFunc(entries, func(entry string) bool { return !registered[entry] })
+	}
+	root := slices.DeleteFunc(slices.Clone(entries), func(entry string) bool { return strings.Contains(entry, "/") })
+	if len(root) > 0 {
+		return root
+	}
+	return entries
+}
+
+// bundleDirectory returns the outermost bundle directory that holds the file at
+// path, or "" when none does.
+func bundleDirectory(path string) string {
+	parts := strings.Split(path, "/")
+	for i := range len(parts) - 1 {
+		if IsBundleDir(parts[i]) {
+			return strings.Join(parts[:i+1], "/")
+		}
+	}
+	return ""
+}
 
 // IsBundleDir reports whether name is a bundle directory's name.
 func IsBundleDir(name string) bool {

@@ -50,7 +50,7 @@ An agent can publish a private link with `ao artifact share <path>` only when yo
 
 Archiving a session asks whether to **Also delete** its artifacts. Leave it unchecked to keep them: they stay on the Artifacts page after the session is archived, and stay there after an archived session is deleted for good. They can't be edited, and comments on them don't go to an agent. A kept artifact whose session is gone offers **Start a session with this** to continue from it.
 
-Checking **Also delete** removes the files and the other files in their folder, and stops their published links.
+Checking **Also delete** removes the artifacts it counts, with their saved versions, and stops their published links; the other files in their folder stay. For an Orchestrator Cloud session, or a session on a computer running an older version, it removes the whole folder, and the dialog says so.
 
 ## From the CLI
 

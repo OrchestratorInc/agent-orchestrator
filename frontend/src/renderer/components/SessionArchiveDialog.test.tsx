@@ -63,16 +63,21 @@ test("looks a cloud session's links up on this computer, since its file list doe
 	inspect.mockRestore();
 });
 
-test("counts artifacts as the lists show them, and says the delete takes their other files too", () => {
-	const file = (path: string, registered = false) => ({ kind: "generic", name: path.split("/").pop(), path, size: 1, updatedAt: "2026-10-01T00:00:00Z", ...(registered ? { registered: true } : {}) });
+test.each([
+	{ daemon: "deletes the whole folder", keepsOtherFiles: false, links: /2 public links will stop working\./ },
+	{ daemon: "keeps the files it does not count", keepsOtherFiles: true, links: /1 public link will stop working\./ },
+])("counts artifacts as the lists show them, and warns of their other files only when the daemon $daemon", ({ keepsOtherFiles, links }) => {
+	const file = (path: string, registered = false, shareUrl?: string) => ({ kind: "generic", name: path.split("/").pop(), path, size: 1, updatedAt: "2026-10-01T00:00:00Z", ...(registered ? { registered: true } : {}), ...(shareUrl ? { shareUrl } : {}) });
 	const local = {
 		...cloudSession,
 		cloud: undefined,
+		...(keepsOtherFiles ? { artifactDeleteKeepsOtherFiles: true } : {}),
 		// One registered page, the images it uses, and an icon bundle of two files.
-		artifactFiles: [file("report.html", true), file("img/a.png"), file("img/b.png"), file("App.icon/icon.json", true), file("App.icon/Assets/a.png", true)],
+		artifactFiles: [file("report.html", true, "https://l/report"), file("img/a.png", false, "https://l/a"), file("img/b.png"), file("App.icon/icon.json", true), file("App.icon/Assets/a.png", true)],
 	} as WorkspaceSession;
 	render(<SessionArchiveDialog open onOpenChange={vi.fn()} onConfirm={vi.fn()} session={local} trigger={<span />} />);
 
 	expect(screen.getByRole("checkbox", { name: "Also delete 2 artifacts" })).toBeInTheDocument();
-	expect(screen.getByText(/Other files in their folder go too\./)).toBeInTheDocument();
+	expect(screen.queryByText(/Other files in their folder go too\./) !== null).toBe(!keepsOtherFiles);
+	expect(screen.getByText(links)).toBeInTheDocument();
 });

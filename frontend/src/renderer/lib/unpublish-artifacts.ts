@@ -13,7 +13,7 @@ import type { TFunction } from "i18next";
 import type { CloudShareFile, HostShareLink } from "../../shared/cloud-share";
 import { findHostShareLink } from "./artifacts";
 import { useUiStore } from "../stores/ui-store";
-import { sessionArtifacts, STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../types/workspace";
+import { sessionArchiveDeletedFiles, sessionArtifacts, STANDALONE_WORKSPACE_ID, type SessionArtifact, type WorkspaceSession } from "../types/workspace";
 import { aoBridge } from "./bridge";
 
 /** A file to unpublish, as the share panel names it, without the control plane. */
@@ -152,12 +152,12 @@ export function deleteUnpublishTargets(
 }
 
 /**
- * A session's artifacts with their links. A remote daemon lists none, so a
- * remote host's files take theirs from this computer's host links.
+ * Some of a session's artifacts with their links. A remote daemon lists none,
+ * so a remote host's files take theirs from this computer's host links.
  */
-function sessionArtifactsWithLinks(session: WorkspaceSession, hostLinks: readonly HostShareLink[]): DeletedArtifact[] {
+function artifactsWithLinks(session: WorkspaceSession, artifacts: readonly SessionArtifact[], hostLinks: readonly HostShareLink[]): DeletedArtifact[] {
 	const { hostId } = session;
-	return sessionArtifacts(session).map((artifact) => {
+	return artifacts.map((artifact) => {
 		const link = hostId && !artifact.shareUrl ? findHostShareLink(hostLinks, hostId, session.id, artifact) : undefined;
 		return link ? { ...artifact, shareUrl: link.url } : artifact;
 	});
@@ -168,7 +168,7 @@ function sessionArtifactsWithLinks(session: WorkspaceSession, hostLinks: readonl
  * unpublish. A remote host's session needs this computer's host links.
  */
 export function sessionUnpublishTargets(session: WorkspaceSession, hostLinks: readonly HostShareLink[] = []): UnpublishTarget[] {
-	return deleteUnpublishTargets(session, sessionArtifactsWithLinks(session, hostLinks));
+	return deleteUnpublishTargets(session, artifactsWithLinks(session, sessionArtifacts(session), hostLinks));
 }
 
 /**
@@ -199,6 +199,18 @@ export function sessionDeleteTargets(baseUrl: string, session: WorkspaceSession,
 }
 
 /**
+ * prepareUnpublish for archiving a session with its artifacts deleted: only the
+ * files the archive deletes lose their links, so files it keeps stay published.
+ */
+export async function prepareArchiveUnpublish(baseUrl: string, session: WorkspaceSession, bridge: UnpublishBridge = aoBridge.cloudShare): Promise<PendingUnpublish> {
+	const deleted = sessionArchiveDeletedFiles(session);
+	const deleting: DeleteScope[] = session.artifactDeleteKeepsOtherFiles
+		? deleted.map(({ path }) => ({ hostId: session.hostId, sessionId: session.id, path }))
+		: [{ hostId: session.hostId, sessionId: session.id }];
+	return prepareUnpublish(baseUrl, await deleteTargets(baseUrl, session, deleted, bridge), { deleting, bridge });
+}
+
+/**
  * What a delete's confirm counts as published: the local files known to be
  * (`known`) and the cloud files whose links must be looked up first (`lookup`).
  */
@@ -217,7 +229,12 @@ export function publishedCheck(
 
 /** The PublishedCheck of deleting a whole session's artifacts; see sessionUnpublishTargets for hostLinks. */
 export function sessionPublishedCheck(session: WorkspaceSession | undefined, hostLinks: readonly HostShareLink[] = []): PublishedCheck {
-	return session ? publishedCheck(session, sessionArtifactsWithLinks(session, hostLinks)) : NOTHING_PUBLISHED;
+	return session ? publishedCheck(session, artifactsWithLinks(session, sessionArtifacts(session), hostLinks)) : NOTHING_PUBLISHED;
+}
+
+/** The PublishedCheck of archiving a session with its artifacts deleted, which may keep some of its files. */
+export function archivePublishedCheck(session: WorkspaceSession | undefined, hostLinks: readonly HostShareLink[] = []): PublishedCheck {
+	return session ? publishedCheck(session, artifactsWithLinks(session, sessionArchiveDeletedFiles(session), hostLinks)) : NOTHING_PUBLISHED;
 }
 
 /** Adds checks up, for a delete that spans sessions. */

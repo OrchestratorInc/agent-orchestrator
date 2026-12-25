@@ -6542,8 +6542,12 @@ type fakeArtifactDeleter struct {
 	err     error
 }
 
-func (f *fakeArtifactDeleter) DeleteSession(_ context.Context, id domain.SessionID) error {
-	f.deleted = append(f.deleted, id)
+func (f *fakeArtifactDeleter) DeleteSession(context.Context, domain.SessionID) error {
+	return errors.New("archiving deletes the listed artifacts, not the whole directory")
+}
+
+func (f *fakeArtifactDeleter) DeleteDeliverables(_ context.Context, sess domain.SessionRecord) error {
+	f.deleted = append(f.deleted, sess.ID)
 	return f.err
 }
 

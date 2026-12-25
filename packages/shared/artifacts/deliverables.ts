@@ -32,6 +32,8 @@ const IMAGE = /\.(apng|avif|bmp|gif|heic|heif|jpe?g|png|svg|webp)$/i;
  * into one entry. Then: the registered entries if there are any, or else those
  * at the root of the artifact directory, or else all of them. A session from
  * before registration, or whose agent never registered, takes the fallback.
+ * Archiving with the artifacts deleted removes exactly these entries, so keep
+ * this in step with Deliverables in backend/internal/sessionartifacts.
  */
 export function deliverableArtifacts<T extends ArtifactFacts>(files: readonly T[]): Deliverable<T>[] {
 	const entries = collapseBundles(files);

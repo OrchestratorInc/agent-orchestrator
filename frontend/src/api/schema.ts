@@ -10419,6 +10419,8 @@ export interface components {
         };
         ControllersSessionView: {
             activity: components["schemas"]["DomainActivity"];
+            /** @description Set when archiving with deleteArtifacts deletes only the artifacts the session's lists show and keeps the other files in its artifact directory. Absent from a daemon that deletes the whole directory. */
+            artifactDeleteKeepsOtherFiles?: boolean;
             artifactFiles?: components["schemas"]["SessionArtifact"][];
             autoInjectCI: boolean;
             autoInjectReview: boolean;

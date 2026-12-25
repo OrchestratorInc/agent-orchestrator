@@ -3,7 +3,11 @@ package artifactversions
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 func (h *harness) dataDir() string {
@@ -79,6 +83,122 @@ func TestDeleteSessionEmptiesLeftoverTrash(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Dir(leftover)); !os.IsNotExist(err) {
 		t.Fatalf("leftover trash still present: %v", err)
+	}
+}
+
+func (h *harness) exists(rel string) bool {
+	h.t.Helper()
+	_, err := os.Lstat(filepath.Join(h.dir, filepath.FromSlash(rel)))
+	if err != nil && !os.IsNotExist(err) {
+		h.t.Fatal(err)
+	}
+	return err == nil
+}
+
+func TestDeleteDeliverablesDeletesWhatTheListsShowAndKeepsTheRest(t *testing.T) {
+	h := newHarness(t)
+	h.write("report.html", "<h1>v1</h1>")
+	h.write("copy.html", "<h1>v1</h1>")
+	h.write("Brand.icon/icon.json", "{}")
+	h.write("start.sh", "echo start")
+	h.write("notes/draft.md", "# draft")
+	h.write("node_modules/tool/index.js", "module.exports = 1")
+	h.tick()
+	h.tick()
+	h.write("report.html", "<h1>v2</h1>")
+	h.tick()
+	h.tick()
+	h.register("report.html")
+	bundle, err := sessionartifacts.Registrable(h.dir, "Brand.icon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.store.AddSessionArtifacts(h.ctx, h.sess.ID, []domain.SessionArtifactRegistration{bundle}, h.sess.CreatedAt); err != nil {
+		t.Fatal(err)
+	}
+	own := h.versions("report.html")[0].SHA256
+	shared := h.versions("copy.html")[0].SHA256
+
+	if err := h.cap.DeleteDeliverables(h.ctx, h.sess); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, gone := range []string{"report.html", "Brand.icon"} {
+		if h.exists(gone) {
+			t.Errorf("%s is still there, want it deleted", gone)
+		}
+	}
+	for _, kept := range []string{"copy.html", "start.sh", "notes/draft.md", "node_modules/tool/index.js"} {
+		if !h.exists(kept) {
+			t.Errorf("%s was deleted, want it kept", kept)
+		}
+	}
+	if len(h.versions("report.html")) != 0 || len(h.versions("Brand.icon/icon.json")) != 0 || h.row("report.html").ID != "" || h.row("Brand.icon").ID != "" {
+		t.Fatal("a deleted artifact kept its row or versions")
+	}
+	if _, ok := h.blob(own); ok {
+		t.Fatal("blob only report.html used is still stored")
+	}
+	if _, ok := h.blob(shared); !ok {
+		t.Fatal("blob copy.html still uses was removed")
+	}
+	if len(h.versions("copy.html")) != 1 || len(h.versions("start.sh")) != 1 || len(h.versions("notes/draft.md")) != 1 {
+		t.Fatal("a kept file lost its version history")
+	}
+	if trash, _ := os.ReadDir(filepath.Join(h.dataDir(), trashDir)); len(trash) != 0 {
+		t.Fatalf("trash entries = %v, want the moved files removed", trash)
+	}
+	h.tick()
+	h.tick()
+	if vs := h.versions("report.html"); len(vs) != 0 {
+		t.Fatalf("versions after a later capture = %+v, want none", vs)
+	}
+}
+
+func TestDeleteDeliverablesWithNothingRegisteredDeletesTheRootFiles(t *testing.T) {
+	h := newHarness(t)
+	h.write("summary.md", "# done")
+	h.write("evidence/01.png", "png")
+	h.tick()
+	h.tick()
+
+	if err := h.cap.DeleteDeliverables(h.ctx, h.sess); err != nil {
+		t.Fatal(err)
+	}
+
+	if h.exists("summary.md") {
+		t.Error("summary.md is still there, want it deleted")
+	}
+	if !h.exists("evidence/01.png") || len(h.versions("evidence/01.png")) != 1 {
+		t.Error("evidence/01.png or its version was deleted, want both kept")
+	}
+}
+
+func TestDeleteDeliverablesPutsEverythingBackWhenAMoveFails(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory this user cannot change")
+	}
+	h := newHarness(t)
+	h.write("a.html", "a")
+	h.write("locked/b.html", "b")
+	h.tick()
+	h.tick()
+	h.register("a.html")
+	h.register("locked/b.html")
+	locked := filepath.Join(h.dir, "locked")
+	if err := os.Chmod(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+
+	if err := h.cap.DeleteDeliverables(h.ctx, h.sess); err == nil {
+		t.Fatal("DeleteDeliverables succeeded, want the failed move's error")
+	}
+
+	for _, rel := range []string{"a.html", "locked/b.html"} {
+		if !h.exists(rel) || len(h.versions(rel)) != 1 || h.row(rel).RegisteredAt == nil {
+			t.Errorf("%s, its version or its registration is gone after a failed delete", rel)
+		}
 	}
 }
 

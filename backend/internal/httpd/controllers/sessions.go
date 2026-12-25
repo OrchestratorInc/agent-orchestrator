@@ -3750,10 +3750,11 @@ func sessionView(r *http.Request, hostID string, s domain.Session) SessionView {
 			}
 			return &at
 		}(),
-		LatestMessage: metadataLatestMessage(s.Metadata),
-		LastEventAt:   s.LastEventAt(),
-		PRs:           sessionPRFacts(s.PRs),
-		ArtifactFiles: sessionArtifactFiles(r, s),
+		LatestMessage:                 metadataLatestMessage(s.Metadata),
+		LastEventAt:                   s.LastEventAt(),
+		PRs:                           sessionPRFacts(s.PRs),
+		ArtifactFiles:                 sessionArtifactFiles(r, s),
+		ArtifactDeleteKeepsOtherFiles: true,
 	}
 	return view
 }

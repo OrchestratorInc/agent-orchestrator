@@ -50,6 +50,10 @@ func (d dirEmptier) DeleteSession(_ context.Context, id domain.SessionID) error 
 	return nil
 }
 
+func (dirEmptier) DeleteDeliverables(context.Context, domain.SessionRecord) error {
+	return errors.New("dirEmptier only empties whole directories")
+}
+
 type keptFixture struct {
 	svc     *Service
 	store   *sqlitestore.Store
