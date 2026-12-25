@@ -26,6 +26,8 @@ var (
 	// ErrAgentVersionTooOld means the provider rejected the selected model
 	// because the installed agent CLI predates it; updating the CLI fixes it.
 	ErrAgentVersionTooOld = errors.New("agent CLI is too old for the selected model")
+	// ErrStandingInstructionsUnsupported means the session carries AO's private standing instructions but the harness has no qualified native channel for them.
+	ErrStandingInstructionsUnsupported = errors.New("agent has no private channel for standing instructions")
 	// ErrModelEffortProbeUnavailable means the agent cannot probe one model's
 	// advertised reasoning levels (for example a harness without an ACP probe).
 	ErrModelEffortProbeUnavailable = errors.New("model effort probe unavailable")
@@ -34,7 +36,7 @@ var (
 // ErrAgentBinaryNotFound is returned by agent adapters when neither PATH nor
 // any well-known install location holds the agent's binary. The session
 // manager surfaces this BEFORE creating the runtime so a missing CLI doesn't
-// silently launch into an empty tmux pane that the reaper later mistakes
+// silently launch into an empty pane that the reaper later mistakes
 // for a live session.
 var ErrAgentBinaryNotFound = errors.New("agent: binary not found on PATH")
 
@@ -495,8 +497,9 @@ type AgentModelInfo struct {
 	// provider's own ascending order. Empty means the model takes no effort
 	// setting, which is a real answer rather than a missing one — Sonnet 4.5
 	// and Haiku 4.5 accept none while the 5 family accepts five — so a picker
-	// must render no effort control at all rather than an empty one.
-	Efforts       []string `json:"efforts,omitempty"`
+	// must render no effort control at all rather than an empty one. A nil list
+	// means the provider did not say.
+	Efforts       []string `json:"efforts,omitzero"`
 	DefaultEffort string   `json:"defaultEffort,omitempty"`
 	// SupportsFast reports that the model can run on the provider's faster tier.
 	SupportsFast bool `json:"supportsFast,omitempty"`
@@ -684,12 +687,35 @@ type AgentAfterStartPromptBuilder interface {
 	BuildAfterStartPrompt(ctx context.Context, cfg LaunchConfig) (string, error)
 }
 
+// AgentTerminalMessageEncoder encodes semantic messages for native terminal input.
+type AgentTerminalMessageEncoder interface {
+	EncodeTerminalMessage(message string) (string, error)
+}
+
 // AgentAfterStartCommand selects native TUI state before AO delivers the first
 // task. Confirmation must come from the current terminal output, so an ignored
 // command cannot silently launch a task with the wrong model.
 type AgentAfterStartCommand interface {
 	AfterStartCommand(ctx context.Context, cfg LaunchConfig) (string, error)
 	AfterStartCommandApplied(cfg LaunchConfig, output string) bool
+}
+
+// AfterStartSubmitState reports whether a first turn typed after startup has been durably accepted by the native agent or remains in its current input.
+type AfterStartSubmitState string
+
+const (
+	// AfterStartSubmitted requires native acceptance evidence for this turn.
+	AfterStartSubmitted AfterStartSubmitState = "submitted"
+	// AfterStartDraftPending proves the typed turn remains in the current composer, where a bounded Enter-only retry can submit that draft.
+	AfterStartDraftPending AfterStartSubmitState = "draft"
+	// AfterStartSubmitUnknown proves neither. AO never retries Enter here.
+	AfterStartSubmitUnknown AfterStartSubmitState = "unknown"
+)
+
+// AgentAfterStartSubmitConfirmer confirms native acceptance of an after-start turn.
+type AgentAfterStartSubmitConfirmer interface {
+	PrimesAfterStartSubmit() bool
+	AfterStartSubmitState(context.Context, LaunchConfig, string, string) (AfterStartSubmitState, error)
 }
 
 // TerminalActivityDetector derives activity only from authoritative terminal UI markers.
@@ -731,6 +757,10 @@ type NativeMessage struct {
 
 // NativeSessionSnapshot is what a harness reports about one live top-level session.
 type NativeSessionSnapshot struct {
+	// SessionID and LaunchID name the AO launch it runs in, when the harness records them.
+	SessionID domain.SessionID
+	LaunchID  string
+
 	WorkspacePath  string
 	AgentSessionID string
 	TranscriptPath string

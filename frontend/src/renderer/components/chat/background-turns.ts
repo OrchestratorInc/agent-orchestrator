@@ -42,9 +42,41 @@ export function turnStanding(items: readonly ConversationItem[], outcome: Outcom
 	return settled ? "background" : "up";
 }
 
-/** Orchestrator V2: a tell or digest the daemon recorded for the user, shown in place of the wake turn that produced it. */
+/** Orchestrator V2: a tell, digest or mentioned bot's answer the daemon recorded for the user; it shows even on a turn AO opened. */
 export const isOrchestratorMessage = (item: ConversationItem) =>
-	item.kind === "activity" && item.activityKind === "system" && item.detail?.event === "orchestrator_message";
+	item.kind === "activity" && item.activityKind === "system" && (item.detail?.event === "orchestrator_message" || item.detail?.event === "bot_reply");
+
+const DIGEST_MARKER = "[digest]";
+
+/**
+ * Whether a reply opens with the marker that sends it to the user's digest
+ * (`orchestratorevent.DigestMarker`, in any case, inside any Markdown marks).
+ * While it streams, a start that may still become the marker counts too.
+ */
+export function opensWithDigestMarker(text: string, streaming = false): boolean {
+	const lead = text.replace(/^[\s*_>#~`-]+/, "").slice(0, DIGEST_MARKER.length).toLowerCase();
+	return lead === DIGEST_MARKER || (streaming && lead !== "" && DIGEST_MARKER.startsWith(lead));
+}
+
+/** Orchestrator V2: a reply the orchestrator marked for the digest. The daemon digests or drops it; the chat never shows it. */
+export const isDigestReply = (item: ConversationItem) =>
+	item.kind === "message" && item.role === "assistant" && opensWithDigestMarker(item.text, item.streaming);
+
+/** A mentioned bot's notices that a later one replaced: only the newest shows, and its answer or failure replaces them all. */
+export function replacedBotNotices(items: readonly ConversationItem[]): ReadonlySet<string> {
+	const shown = new Map<string, { id: string; final: boolean; sequence: number }>();
+	const replaced = new Set<string>();
+	for (const item of items) {
+		const reply = item.kind === "activity" && item.detail?.event === "bot_reply" ? item.detail.botReply : undefined;
+		if (!reply?.mention) continue;
+		const next = { id: item.id, final: reply.status === "answered" || reply.status === "failed", sequence: item.sequence };
+		const current = shown.get(reply.mention);
+		const wins = !current || (next.final !== current.final ? next.final : next.sequence > current.sequence);
+		if (current) replaced.add(wins ? current.id : next.id);
+		if (wins) shown.set(reply.mention, next);
+	}
+	return replaced;
+}
 
 const oneSpaced = (text: string) => text.replace(/\s+/g, " ").trim();
 
@@ -107,13 +139,15 @@ export function daemonTurnIds(items: readonly ConversationItem[]): ReadonlySet<s
  * orchestrator's own reply text in a wake never shows: what reaches the user
  * passes through its outcome. An approval, a question or a turn that failed on
  * the user's account still shows whole, less what its tell repeats of its reply.
+ * A reply marked for the digest never shows, whoever opened its turn.
  */
 export function shownWakeItems(items: readonly ConversationItem[], outcome: Outcome | undefined, daemonTurns: ReadonlySet<string>): readonly ConversationItem[] {
+	const said = items.some(isDigestReply) ? items.filter((item) => !isDigestReply(item)) : items;
 	const turnId = items.find((item) => item.turnId)?.turnId;
-	if (!turnId || !daemonTurns.has(turnId)) return items;
-	if (!items.some(isYours) && !(outcome && accountFailure(outcome))) return items.filter(isOrchestratorMessage);
-	const replies = items.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [oneSpaced(item.text)] : []));
-	const shown = items.flatMap((item) => tellBeyondReplies(item, replies) ?? []);
+	if (!turnId || !daemonTurns.has(turnId)) return said;
+	if (!said.some(isYours) && !(outcome && accountFailure(outcome))) return items.filter(isOrchestratorMessage);
+	const replies = said.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [oneSpaced(item.text)] : []));
+	const shown = said.flatMap((item) => tellBeyondReplies(item, replies) ?? []);
 	return shown.length === items.length && shown.every((item, index) => item === items[index]) ? items : shown;
 }
 

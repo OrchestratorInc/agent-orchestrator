@@ -1,6 +1,7 @@
 package conpty
 
 import (
+	"bytes"
 	"fmt"
 	"sort"
 	"strings"
@@ -13,9 +14,8 @@ import (
 // program that is the one-time alternate-screen / mouse-tracking / bracketed-
 // paste handshake it printed at startup. A client that attaches after that
 // point renders the replay in its normal buffer with mouse reporting off, and
-// its wheel or touch scrolling never reaches the program (#5039). tmux never
-// had this problem because it re-sends the modes on every attach; the host
-// must do the same by construction (see Restore).
+// its wheel or touch scrolling never reaches the program (#5039). The
+// host re-sends the modes on every attach (see Restore).
 //
 // The tracker deliberately mirrors how xterm.js 5.5 (the desktop pane and the
 // phone's WebView terminal) keeps this state, because the goal is for a late
@@ -40,8 +40,8 @@ import (
 //     DECSTR.
 //
 // Left out on purpose: modes that only affect how the replay paints (6 origin,
-// 45 reverse-wrap) are corrected by the program's next repaint, and 12, 1048
-// and 2026 are not modes xterm.js keeps. ANSI modes (CSI Pn h without '?') are
+// 45 reverse-wrap) are corrected by the program's next repaint. Mode 2026
+// is queried live but never restored. ANSI modes (CSI Pn h without '?') are
 // not tracked either. The rendered surface's emulator exports only its
 // alternate-screen bit, so the tracker keeps all of this state itself rather
 // than splitting one rule across two sources.
@@ -61,7 +61,9 @@ type modeTracker struct {
 	// distinction has no observable effect.
 	belEnds bool
 
-	st modeState
+	st         modeState
+	replies    chan []byte
+	syncOutput bool
 }
 
 // modeState is the terminal state xterm.js would hold after the same bytes.
@@ -120,6 +122,7 @@ func (m *modeTracker) step(b byte) {
 			m.params = m.params[:0]
 		case b == 'c':
 			m.st.fullReset()
+			m.syncOutput = false
 			m.state = stateGround
 		case b == '=':
 			m.st.appKeypad = true
@@ -181,9 +184,8 @@ func (m *modeTracker) step(b byte) {
 	}
 }
 
-// dispatch applies a complete CSI sequence with final byte final. Only mode
-// sets/resets and DECSTR are of interest; everything else on the pump path
-// (cursor moves, colours, erases) returns without allocating.
+// dispatch applies a complete CSI sequence with final byte final. Other sequences on the pump path
+// (cursor moves, colours, erases) return without allocating.
 func (m *modeTracker) dispatch(final byte) {
 	switch final {
 	case 'h', 'l':
@@ -199,7 +201,7 @@ func (m *modeTracker) dispatch(final byte) {
 				digits = true
 			case c == ';':
 				if valid && digits {
-					m.st.set(n, on)
+					m.set(n, on)
 				}
 				n, digits, valid = 0, false, true
 			default:
@@ -209,16 +211,33 @@ func (m *modeTracker) dispatch(final byte) {
 			}
 		}
 		if valid && digits {
-			m.st.set(n, on)
+			m.set(n, on)
+		}
+	case 'c':
+		if m.replies != nil && len(bytes.TrimLeft(m.params, "0")) == 0 {
+			m.queueReply(da1Reply)
 		}
 	case 'p':
-		if len(m.params) == 1 && m.params[0] == '!' {
+		switch {
+		case string(m.params) == "!":
 			m.st.softReset()
+			m.syncOutput = false
+		case m.replies != nil && len(m.params) >= 2 && m.params[0] == '?' && m.params[len(m.params)-1] == '$':
+			first, _, _ := bytes.Cut(m.params[1:len(m.params)-1], []byte(";"))
+			if string(bytes.TrimLeft(first, "0")) != "2026" || len(m.replies) >= modeReplyLimit {
+				return
+			}
+			if m.syncOutput {
+				m.queueReply(syncSetReply)
+			} else {
+				m.queueReply(syncResetReply)
+			}
 		}
 	}
 }
 
-func (s *modeState) set(n int, on bool) {
+func (m *modeTracker) set(n int, on bool) {
+	s := &m.st
 	switch n {
 	case 9, 1000, 1002, 1003:
 		s.mouseProtocol = 0
@@ -241,6 +260,8 @@ func (s *modeState) set(n int, on bool) {
 		s.appKeypad = on
 	case 1004:
 		s.focusEvents = on
+	case 2026:
+		m.syncOutput = on
 	case 2004:
 		s.bracketedPaste = on
 	case 7:

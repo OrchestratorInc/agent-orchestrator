@@ -20,7 +20,7 @@ On a server, a VM, or a machine where you don't want the desktop app, install ju
 curl -fsSL https://orchestrator.inc/cli/install.sh | sh
 ```
 
-The installer downloads the headless host package for your machine from the latest GitHub release, checks its SHA-256, installs it under `~/.ao/host`, and writes `~/.local/bin/ao`, a small launcher that runs `~/.ao/host/current/resources/daemon/ao`. It needs no `sudo`, installs no desktop app, and writes nothing outside `~/.ao` except that launcher. The package brings its own Node runtime and tmux, but not Git; install Git yourself. The installer itself needs `tar`, `gzip`, and `shasum`, `sha256sum` or `openssl`, plus `curl` unless you install a local bundle with `--bundle`. On Linux it needs glibc (Ubuntu 22.04, Debian 12, or newer); musl distributions such as Alpine are not supported.
+The installer downloads the headless host package for your machine from the latest GitHub release, checks its SHA-256, installs it under `~/.ao/host`, and writes `~/.local/bin/ao`, a small launcher that runs `~/.ao/host/current/resources/daemon/ao`. It needs no `sudo`, installs no desktop app, and writes nothing outside `~/.ao` except that launcher. The package brings its own Node runtime, but not Git; install Git yourself. The installer itself needs `tar`, `gzip`, and `shasum`, `sha256sum` or `openssl`, plus `curl` unless you install a local bundle with `--bundle`. On Linux it needs glibc (Ubuntu 22.04, Debian 12, or newer); musl distributions such as Alpine are not supported.
 
 | Option | Effect |
 | --- | --- |
@@ -110,7 +110,6 @@ ao task start "<brief>" --wait
 | Git | Repository projects (Git 2.25 or newer) | Creates and manages isolated worktrees and branches. |
 | GitHub CLI `gh` | GitHub projects | Uses your existing authentication for repository and pull-request operations. |
 | External coding agent (called a harness in Orchestrator) | Agent sessions that use an installed CLI | Install a supported tool such as Claude Code, Codex, Cursor, Aider, or OpenCode. See the [agent catalog](/plugins/agents) for the current list and interface support. Unreal Agent is built into Orchestrator for Chat on macOS and Linux. |
-| tmux | macOS preflight and legacy/fallback terminal sessions | Desktop macOS/Linux packages and the CLI host package include it. Source launches may need system tmux; see [Runtime](/plugins/runtimes). |
 
 Orchestrator uses the coding agents and sign-ins already installed on your computer. **Settings → Agents** shows each supported agent's readiness and offers **Install** and **Login** for agents that support them. Unreal Agent is a built-in Chat-only exception with its own platform and permission limits. See the [agent catalog](/plugins/agents).
 
@@ -202,7 +201,7 @@ All Orchestrator application state lives under `~/.ao` by default, including the
 		Run `gh auth status`. Confirm the active account can access the repository and its pull requests.
 	</Accordion>
 	<Accordion title="Terminal UI cannot start on macOS or Linux">
-		Packaged builds include tmux. New sessions normally use native PTY hosts; macOS still checks tmux availability and older sessions may need it. See [runtime diagnostics](/plugins/runtimes/tmux) for source installs and fallback behavior.
+		Orchestrator runs each session in its own native terminal host and needs no extra terminal tool. Read the error shown when the session starts, run `ao doctor`, and confirm the agent starts in a normal terminal. See [Runtime](/plugins/runtimes).
 	</Accordion>
 	<Accordion title="The `ao` command is not found">
 		The desktop app does not require it. The app bundles `ao` and links it onto your `PATH` on first launch when it can; see [where the `ao` command is](#where-ao-is). The official Homebrew cask always links it. After the CLI installer, open a new terminal or add `~/.local/bin` to your `PATH` as the installer printed. If an older `ao` from the legacy npm package comes first on your `PATH`, `ao doctor` reports which `ao` it found, and **Settings → General** offers **Use this app's ao**.
