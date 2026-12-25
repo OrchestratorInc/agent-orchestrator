@@ -50,8 +50,9 @@ var _ ports.AgentTranscriptLocator = (*Plugin)(nil)
 type agyImportProof struct {
 	ID, SourceRoot, SourcePath, CWD, Fingerprint string
 	Version                                      string
-	Meta                                         bool `json:",omitempty"`
-	Brain                                        bool `json:",omitempty"`
+	Meta                                         bool   `json:",omitempty"`
+	Brain                                        bool   `json:",omitempty"`
+	Session                                      string `json:",omitempty"`
 }
 
 var _ ports.AgentImportVersionChecker = (*Plugin)(nil)
@@ -116,7 +117,7 @@ func (p *Plugin) PrepareImportedSession(ctx context.Context, r ports.ImportedSes
 	if err != nil || !filepath.IsAbs(launch) {
 		return ports.NativeSessionRef{}, errors.New("agy: import workspace must exist and be absolute")
 	}
-	proof := agyImportProof{ID: r.NativeSessionID, SourceRoot: r.ConfigDir, SourcePath: r.TranscriptPath, CWD: launch, Fingerprint: r.SourceFingerprint, Version: supportedImportVersion}
+	proof := agyImportProof{ID: r.NativeSessionID, SourceRoot: r.ConfigDir, SourcePath: r.TranscriptPath, CWD: launch, Fingerprint: r.SourceFingerprint, Version: supportedImportVersion, Session: r.SessionID}
 	parent := filepath.Join(r.DataDir, "native-imports", "agy")
 	mode := CLIStorageDir
 	if r.Chat {

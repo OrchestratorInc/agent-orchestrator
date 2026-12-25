@@ -26,6 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/presence"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/codexplugins"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/dictation"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
@@ -135,6 +136,7 @@ type APIDeps struct {
 	PaneTerminals controllers.PaneTerminalService
 	// Devices serves simulators and emulators to sessions; nil answers 501.
 	Devices                  controllers.DeviceService
+	Storage                  controllers.StorageService
 	PreviewServer            controllers.ManagedPreviewServer
 	SessionCapabilities      controllers.SessionCapabilityValidator
 	ShellPreviewCapabilities controllers.ShellPreviewCapabilityValidator
@@ -153,6 +155,8 @@ type APIDeps struct {
 	ComputerUse controllers.ComputerUse
 	AgentAuth   controllers.AgentAuthService
 	AgentMCP    controllers.AgentMCPService
+	// CodexPlugins installs Codex plugins and manages their marketplaces.
+	CodexPlugins controllers.CodexPluginsService
 	// GitHub is the local GitHub PAT + repos surface.
 	GitHub controllers.GitHubPATService
 	// GitHubRepos resolves a github.com repository URL for GET
@@ -253,6 +257,7 @@ type API struct {
 	settings      *controllers.SettingsController
 	dev           *controllers.DevController
 	devices       *controllers.DevicesController
+	storage       *controllers.StorageController
 	browser       *controllers.BrowserController
 	panes         *controllers.PanesController
 	cloudSuggest  *controllers.CloudSuggestionsController
@@ -266,6 +271,7 @@ type API struct {
 	computerUse   *controllers.ComputerUseController
 	agentAuth     *controllers.AgentAuthController
 	agentMCP      *controllers.AgentMCPController
+	codexPlugins  *controllers.CodexPluginsController
 	linkPreview   *controllers.LinkPreviewController
 	prPreview     *controllers.PRPreviewController
 	sessionSearch *controllers.SessionSearchController
@@ -340,6 +346,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		dev:           &controllers.DevController{Import: deps.DevImport},
 		browser:       &controllers.BrowserController{Svc: deps.Browser, Chrome: deps.BrowserChrome},
 		devices:       &controllers.DevicesController{Svc: deps.Devices, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
+		storage:       &controllers.StorageController{Svc: deps.Storage},
 		panes:         &controllers.PanesController{Svc: deps.Panes, Terminals: deps.PaneTerminals, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		cloudSuggest:  &controllers.CloudSuggestionsController{Svc: deps.CloudSuggestions, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		system:        &controllers.SystemController{Checks: deps.SystemChecks},
@@ -352,6 +359,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		computerUse:   &controllers.ComputerUseController{Svc: deps.ComputerUse, DeviceName: accessDeviceName(deps.AccessDevices)},
 		agentAuth:     &controllers.AgentAuthController{Svc: deps.AgentAuth},
 		agentMCP:      &controllers.AgentMCPController{Svc: deps.AgentMCP},
+		codexPlugins:  &controllers.CodexPluginsController{Svc: deps.CodexPlugins},
 		linkPreview:   &controllers.LinkPreviewController{Svc: deps.LinkPreview},
 		prPreview:     &controllers.PRPreviewController{Svc: deps.PRPreview},
 		sessionSearch: &controllers.SessionSearchController{Svc: deps.SessionSearch},
@@ -461,10 +469,13 @@ func (a *API) Register(root chi.Router) {
 				upload := middleware.Timeout(max(timeout, 10*time.Minute))(next)
 				clone := middleware.Timeout(max(timeout, 30*time.Minute))(next)
 				computerUse := middleware.Timeout(max(timeout, 2*time.Minute))(next)
+				question := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				stackMerge := middleware.Timeout(max(timeout, 3*time.Minute))(next)
 				connectorTest := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				browserCommand := middleware.Timeout(max(timeout, browserCommandBudget))(next)
 				deviceCommand := middleware.Timeout(max(timeout, deviceCommandBudget))(next)
+				storageDelete := middleware.Timeout(max(timeout, controllers.StorageDeleteBudget))(next)
+				codexPlugin := middleware.Timeout(max(timeout, codexplugins.RequestBudget))(next)
 				return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 					// A clone downloads the whole repository inside the request,
 					// which takes minutes for a large repository.
@@ -505,6 +516,10 @@ func (a *API) Register(root chi.Router) {
 						browserCommand.ServeHTTP(w, req)
 						return
 					}
+					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/conversation/questions" {
+						question.ServeHTTP(w, req)
+						return
+					}
 					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/prs/{id}/stack/merge" {
 						stackMerge.ServeHTTP(w, req)
 						return
@@ -535,11 +550,21 @@ func (a *API) Register(root chi.Router) {
 						upload.ServeHTTP(w, req)
 						return
 					}
+					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/storage/delete" {
+						storageDelete.ServeHTTP(w, req)
+						return
+					}
 					// Installing a large build, launching through a cold driver, or
 					// shutting a device down outlasts one REST request; cutting the
 					// request off would kill an install halfway.
 					if deviceCommandRoute(req) {
 						deviceCommand.ServeHTTP(w, req)
+						return
+					}
+					// Codex reads OpenAI's whole plugin catalog, and adding or
+					// updating a marketplace clones a Git repository.
+					if codexPluginRoute(req) {
+						codexPlugin.ServeHTTP(w, req)
 						return
 					}
 					// A managed preview carries the dev server's HMR socket and event
@@ -594,6 +619,7 @@ func (a *API) Register(root chi.Router) {
 			a.dev.Register(r)
 			a.browser.Register(r)
 			a.devices.Register(r)
+			a.storage.Register(r)
 			a.panes.Register(r)
 			a.cloudSuggest.Register(r)
 			a.system.Register(r)
@@ -606,6 +632,7 @@ func (a *API) Register(root chi.Router) {
 			a.dictation.Register(r)
 			a.agentAuth.Register(r)
 			a.agentMCP.Register(r)
+			a.codexPlugins.Register(r)
 			a.linkPreview.Register(r)
 			a.prPreview.Register(r)
 			a.sessionSearch.Register(r)
@@ -737,6 +764,14 @@ func transferRoute(req *http.Request) bool {
 		return true
 	}
 	return false
+}
+
+// codexPluginRoute reports the Codex plugin and marketplace routes, which run
+// Codex's app-server inside the request.
+func codexPluginRoute(req *http.Request) bool {
+	pattern := chi.RouteContext(req.Context()).RoutePattern()
+	return strings.HasPrefix(pattern, "/api/v1/agents/codex/plugins") ||
+		strings.HasPrefix(pattern, "/api/v1/agents/codex/marketplaces")
 }
 
 // deviceCommandBudget covers the device provider's own limits: two minutes for

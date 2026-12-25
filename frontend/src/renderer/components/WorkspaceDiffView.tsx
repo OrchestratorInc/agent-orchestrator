@@ -23,7 +23,6 @@ import { useParsedDiff } from "../hooks/useParsedDiff";
 import { useDiffHighlight } from "../hooks/useDiffHighlight";
 import { aoBridge } from "../lib/bridge";
 import { cn } from "../lib/utils";
-import { statusLabel, statusTone } from "../lib/workspace-file-status";
 import type { DiffRow, DiffRowKind } from "../lib/diff-parser";
 import type { DiffRun } from "../lib/diff-highlight";
 import { Button } from "./ui/button";
@@ -954,15 +953,6 @@ function renderDiffRuns(runs: DiffRun[], add: boolean): ReactNode {
 	);
 }
 
-export function ChangeBadges({ additions, deletions }: { additions: number; deletions: number }) {
-	return (
-		<span className="flex shrink-0 items-center gap-1 font-mono text-caption font-medium">
-			{additions > 0 ? <span className="px-0.5 text-success">+{additions}</span> : null}
-			{deletions > 0 ? <span className="px-0.5 text-error">-{deletions}</span> : null}
-		</span>
-	);
-}
-
 export function PanelMessage({ action, children, compact = false }: { action?: ReactNode; children: ReactNode; compact?: boolean }) {
 	return (
 		<div
@@ -1005,21 +995,5 @@ export function RetryButton({ onClick, disabled = false }: { onClick: () => void
 		<Button disabled={disabled} onClick={onClick} size="sm" type="button" variant="secondary">
 			{t("files.retry")}
 		</Button>
-	);
-}
-
-export function StatusMark({ status }: { status: WorkspaceFileStatus }) {
-	const { t } = useTranslation();
-	const label = statusLabel[status];
-	return (
-		<span
-			className={cn(
-				"inline-flex w-5 shrink-0 items-center justify-center font-mono text-caption font-medium",
-				statusTone[status],
-			)}
-			title={t(`files.status.${status}`)}
-		>
-			{label}
-		</span>
 	);
 }

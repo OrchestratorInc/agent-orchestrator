@@ -380,6 +380,11 @@ prints the action's JSON answer, or `{"action", "done"}` when it has none.
 - `ao session delete`, `ao session cleanup`, `ao project rm` and
   `ao automation delete` ask a question, so `--json`
   needs `--yes` (or `--dry-run` for cleanup).
+- `ao session delete --delete-artifacts` also unpublishes the files' links. It
+  exits `5` and deletes nothing when it can't: signed out, Orchestrator Cloud out
+  of reach, or a link from another account. `--json` adds `closedLinks`, and
+  `liveLinks` with exit `1` for links that failed to close after the delete.
+  `--dry-run` doesn't check the links.
 - `--dry-run --json` prints the verdict as one object:
   `{action, level, grant, target, allowed, message}`.
 
@@ -605,7 +610,7 @@ Product commands use daemon HTTP routes. The offline `ao triage` and `ao import`
 | `ao update` | Local only, no daemon route: run `scripts/install.sh` again to move a CLI-only install under `~/.ao/host` to the newest release (the newest nightly on a nightly). With a self-hosted service installed, run `scripts/setup-self-hosted.sh --upgrade` instead, which takes the remote updater's lock and restarts the service. Fails for an `ao` the desktop app ships, which updates with the app. |
 | `ao setup` / `--json` | One-command setup: the `ao serve` start path, `POST /api/v1/agents/readiness/ensure` + `POST /api/v1/agents/{id}/probe` (fix from `GET /api/v1/agents/auth-plans`), `GET /api/v1/system/github-auth`, `POST /api/v1/projects` (or reuse; `PUT /api/v1/projects/{id}/config` for a no-remote default branch), and `ao task start` with `--start`. Exit 0 ready, 10 needs a person, 1 failed, 2 usage, 3 task waiting on the user, 4 task submitted but the wait ended first (queued or interrupted; do not resend). `--check`/`--dry-run` write nothing. |
 | `ao status` / `--json`        | Report daemon state from `running.json`, process liveness, `/healthz`, and `/readyz`.                                             |
-| `ao doctor` / `--json`        | Check config, data directory, DB-file presence, daemon state, `git`, and (on Darwin/Linux) `tmux`; on Windows conpty is built in. |
+| `ao doctor` / `--json`        | Check config, data directory, DB-file presence, daemon state and `git`; on Windows conpty is built in. |
 | `ao completion <shell>`       | Generate completions for `bash`, `zsh`, `fish`, or `powershell`.                                                                  |
 | `ao version` / `ao --version` | Print build metadata.                                                                                                             |
 | `ao daemon`                   | Run the daemon in the foreground (normally supervised by the desktop app or an OS service manager).                               |

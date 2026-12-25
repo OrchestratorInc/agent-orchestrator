@@ -19,7 +19,8 @@ export function useUsageReport(days: number, offset: number, projectId: string |
 				params: { query: { days, offset, tz: timeZone, ...(projectId ? { projectId } : {}) } },
 			});
 			if (error) throw apiErrorException(error);
-			return data as UsageReport;
+			const oneOpenCode = <T extends { harness: string }>(row: T) => row.harness === "opencode" ? { ...row, harness: "opencode-v2" } : row;
+			return { ...data, rows: data.rows.map(oneOpenCode), sessions: data.sessions.map(oneOpenCode) } as UsageReport;
 		},
 		placeholderData: keepPreviousData,
 		refetchInterval: 60_000,

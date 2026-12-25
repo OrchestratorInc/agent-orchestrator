@@ -77,7 +77,7 @@ function remoteAvatar(url: string) {
 
 const REPO_ROW_CLASS = "flex min-h-9 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-control";
 
-/** One repo: its avatar, name and where it is. The whole row ticks it; while it clones or uploads, a spinner and what is happening. One that can't join carries a mark that says why on hover or focus. */
+/** One repo: its avatar, name and where it is. The whole row ticks it; while it clones or uploads, a spinner and what is happening. One that can't join carries a mark that says why on hover or focus, and no tick. */
 function RepoRow({ tile, name, detail, busy, warning, blocked, checked, onToggle }: {
 	tile: ReactNode;
 	name: string;
@@ -88,7 +88,7 @@ function RepoRow({ tile, name, detail, busy, warning, blocked, checked, onToggle
 	checked?: boolean;
 	onToggle?: (checked: boolean) => void;
 }) {
-	const toggleable = !busy && Boolean(onToggle);
+	const toggleable = !busy && !blocked && Boolean(onToggle);
 	const body = (
 		<>
 			{busy ? <RepoSlot><LoaderCircle className="size-icon-sm animate-spin text-success motion-reduce:animate-none" /></RepoSlot> : tile}
@@ -187,7 +187,7 @@ const LONG_LIST = 6;
  * to add stay on top, with the repos listed under them. Links
  * clone, in their rows, when Continue is pressed; then `onCreate` makes it.
  */
-export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, made, error, onBack, onClose, onCreate }: {
+export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, made, error, agent, agentPending, onBack, onClose, onCreate }: {
 	draft: RepoDraft;
 	onDraft: (draft: RepoDraft) => void;
 	name: string;
@@ -196,6 +196,10 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	/** Where an earlier Continue already made it, before its repos failed to join: it stays there, as named. */
 	made?: { cloud: boolean };
 	error?: string;
+	/** The agent, model and effort it runs on, beside where it is made. */
+	agent?: ReactNode;
+	/** What it runs on is still loading: it can't be made until that is known. */
+	agentPending?: boolean;
 	onBack: () => void;
 	onClose: () => void;
 	onCreate: (cloud: boolean, repos: readonly PickedRepo[]) => Promise<void>;
@@ -288,6 +292,14 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			},
 		);
 	};
+	// A refused folder has no tick to check it again with: fixed on disk, it is read again when the window comes back.
+	useEffect(() => {
+		const paths = Object.keys(blocked);
+		if (cloud || paths.length === 0) return;
+		const recheck = () => paths.forEach((path) => checkFolder(path));
+		window.addEventListener("focus", recheck);
+		return () => window.removeEventListener("focus", recheck);
+	});
 	const toggleLocal = (key: string, on: boolean) => {
 		update({ localPicked: on ? [...localPicked.filter((item) => item !== key), key] : localPicked.filter((item) => item !== key) });
 		if (on && !key.startsWith("clone:")) checkFolder(key);
@@ -358,6 +370,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	});
 
 	const busy = working || creating;
+	const waitingForAgent = !made && Boolean(agentPending);
 	// Signed in, the organization and its offering load after: until they do, a plan with orchestrators is not known to be missing.
 	// A failed lookup is not a missing plan: it asks to retry, never to upgrade.
 	const offeringFailed = offering.ready && (offering.isError || (!cloudOrgId && Boolean(cloudOrg.error)));
@@ -366,9 +379,9 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const agentMissing = !made && connections.data !== undefined && !selectCloudOrchestratorHarness(connections.data);
 	const cloudState = !cloud ? "local" : session.status !== "authenticated" ? "signIn" : offeringFailed ? "error" : offeringLoading ? "loading" : !cloudOrchestrators ? "upgrade" : connections.isLoading ? "loading" : agentMissing ? "agent" : "ready";
 	const canMake = (cloudState === "local" && hostReady) || cloudState === "ready";
-	const pickedLocalRows = localRows.filter((row) => localPicked.includes(row.key));
+	const pickedLocalRows = localRows.filter((row) => localPicked.includes(row.key) && !(row.path && blocked[row.path]));
 	const cloudProblem = cloud ? cloudReposProblem(t, draft.cloudPicked) : undefined;
-	const pickedBlocked = cloud ? Boolean(cloudProblem) : pickedLocalRows.some((row) => row.path && blocked[row.path]);
+	const pickedBlocked = Boolean(cloudProblem);
 	const nothingPicked = cloud ? draft.cloudPicked.length === 0 : pickedLocalRows.length === 0;
 
 	const cloneRow = async (row: (typeof localRows)[number]): Promise<string | undefined> => {
@@ -673,11 +686,11 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			footer={toSetUp ? null : (
 				<>
 					<OnboardingBack onClick={onBack} disabled={busy || Boolean(made)} />
-					<Button variant="secondary" disabled={busy || (!canMake && !(made && (cloud || hostReady)))} onClick={() => void onCreate(cloud, [])}>
+					<Button variant="secondary" disabled={busy || waitingForAgent || (!canMake && !(made && (cloud || hostReady)))} onClick={() => void onCreate(cloud, [])}>
 						{t("bots.setup.later")}
 					</Button>
 					{canMake ? (
-						<Button variant="primary" loading={busy} disabled={busy || nothingPicked || pickedBlocked || (cloud && sources.busy)} onClick={() => void continueRepos()}>
+						<Button variant="primary" loading={busy} disabled={busy || waitingForAgent || nothingPicked || pickedBlocked || (cloud && sources.busy)} onClick={() => void continueRepos()}>
 							{t("bots.setup.continue")}
 						</Button>
 					) : null}
@@ -695,6 +708,12 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 							{hosts.map((item) => <SelectItem key={item.hostId} value={item.hostId} disabled={item.status !== "connected"}>{item.label}</SelectItem>)}
 						</SelectContent>
 					</Select>
+				</div>
+			) : null}
+			{canMake && !toSetUp && agent ? (
+				<div className="mt-3 flex items-center justify-between gap-3" inert={busy} data-new-orchestrator-model-row="">
+					<Label>{t("newTask.model")}</Label>
+					{agent}
 				</div>
 			) : null}
 			{toSetUp ? (

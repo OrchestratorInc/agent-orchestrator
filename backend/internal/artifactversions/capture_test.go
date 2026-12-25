@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -392,53 +393,34 @@ func TestCaptureSession_RenamedFileKeepsItsHistory(t *testing.T) {
 	}
 }
 
-// A read that drops a version does not remove its blob while a capture is
-// running, since the capture may be about to record a version of the same
-// content; the next capture removes it. Versions left at a path with no
-// artifact are dropped when a renamed file takes that path.
-func TestTrackLeavesBlobCleanupToTheCaptureLock(t *testing.T) {
+// A read whose rows are older than b.html's version sees nothing to keep there
+// when a.html moves onto it; that version must stay all the same.
+func TestTrackFromRowsOlderThanAVersionKeepsIt(t *testing.T) {
 	h := newHarness(t)
+	h.needsFileIdentity()
 	h.write("a.html", "<p>a</p>")
 	h.write("b.html", "<p>b</p>")
 	h.tick()
 	h.tick()
-	gone := h.versions("b.html")
-	if len(gone) != 1 {
-		t.Fatalf("b.html versions = %+v", gone)
-	}
-	track := func() {
-		t.Helper()
-		rows, err := h.store.ListSessionArtifacts(h.ctx, h.sess.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := h.cap.Track(h.ctx, h.sess, rows); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.Remove(filepath.Join(h.dir, "b.html")); err != nil {
+	rows, err := h.store.ListSessionArtifacts(h.ctx, h.sess.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	// Its row goes and its versions stay, belonging to no artifact.
-	if err := h.store.RemoveSessionArtifact(h.ctx, h.sess.ID, "b.html"); err != nil {
-		t.Fatal(err)
+	for i := range rows {
+		if rows[i].Path == "b.html" {
+			rows[i].File, rows[i].HasVersions = domain.FileIdentity{}, false
+		}
 	}
 	if err := os.Rename(filepath.Join(h.dir, "a.html"), filepath.Join(h.dir, "b.html")); err != nil {
 		t.Fatal(err)
 	}
-	h.cap.mu.Lock() // a capture is running
-	track()
-	if _, ok := h.blob(gone[0].SHA256); !ok {
-		h.cap.mu.Unlock()
-		t.Fatal("a read removed a blob while a capture held the lock")
-	}
-	h.cap.mu.Unlock()
-	if vs := h.versions("b.html"); len(vs) != 1 || vs[0].SHA256 != sum("<p>a</p>") {
-		t.Fatalf("b.html history = %+v, want a.html's", vs)
+	if _, err := h.cap.Track(h.ctx, h.sess, rows); err != nil {
+		t.Fatal(err)
 	}
 	h.tick()
-	if _, ok := h.blob(gone[0].SHA256); ok {
-		t.Fatal("the next capture left the dropped version's blob")
+	h.tick()
+	if got := h.bodies("b.html"); !slices.Equal(got, []string{"<p>a</p>", "<p>b</p>"}) {
+		t.Fatalf("b.html history = %q", got)
 	}
 }
 

@@ -20,6 +20,7 @@ import {
 	patchClaudeHibernationCheck,
 	patchClaudeHistoryReplay,
 	patchClaudePlaceholderTurn,
+	patchClaudeSteering,
 	patchClaudeDenyReason,
 	patchClaudePermissionFallback,
 	patchClaudeMcpServers,
@@ -788,6 +789,46 @@ async function replay(current, detached) {
 	});
 });
 
+describe("patchClaudeSteering", () => {
+	it("interrupts generation but waits for all foreground tools and open requests", () => {
+		const path = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(path, `(params, session, options = {}) => {
+			const turnInFlight = (session.turnQueue ?? []).find((turn) => !turn.settled);
+			function blocksForeground(session, agentID) {
+				return !session.liveBackgroundTasks.get(agentID).backgrounded;
+			}
+			function recordForegroundToolCall(turn, id) {
+				if (session.emittedToolCalls.has(id)) turn.foregroundToolCallIds.add(id);
+			}
+			for (const id of session.emittedToolCalls) recordForegroundToolCall(turnInFlight, id);
+			const steeringPriority = (open, interrupt) => open ? "later" : interrupt ? "now" : "next";
+			const userMessage = {};
+			userMessage.priority = steeringPriority((session.openUserInputs?.size ?? 0) > 0, options.interrupt);
+			return userMessage.priority;
+		}`);
+		patchClaudeSteering(path);
+		const steer = new Function(`return ${readFileSync(path, "utf8")}`)();
+		const human = { _meta: { "orchestrator.inc/interrupt": true } };
+		const session = {
+			turnQueue: [{ foregroundToolCallIds: new Set() }],
+			emittedToolCalls: new Set(["question"]), liveBackgroundTasks: new Map(), openUserInputs: new Set(["question"]),
+		};
+		expect(steer(human, session)).toBe("later");
+		session.openUserInputs.clear();
+		session.emittedToolCalls.delete("question");
+		expect(steer(human, session)).toBe("now");
+		expect(steer({}, session)).toBe("next");
+		session.emittedToolCalls.add("edit");
+		expect(steer(human, session)).toBe("next");
+		session.liveBackgroundTasks.set("bash", { backgrounded: false });
+		session.emittedToolCalls.delete("edit");
+		expect(steer(human, session)).toBe("next");
+		expect(steer({}, session, { interrupt: true })).toBe("now");
+		session.liveBackgroundTasks.delete("bash");
+		expect(steer(human, session)).toBe("now");
+	});
+});
+
 describe("patchClaudePlaceholderTurn", () => {
 	const source = `async function handle(message, session, asyncTasks, params) {
                 this.startAutonomousCycle(params.sessionId, session, message);
@@ -1034,5 +1075,22 @@ describe("archiveExtraction", () => {
 			const { command } = archiveExtraction("/w/a", "/w", { platform, systemRoot: "C:\\Windows" });
 			expect(command).not.toMatch(/powershell|cmd\.exe|\bsh\b/i);
 		}
+	});
+});
+
+describe("bundled Node runtime pin", () => {
+	it("stays aligned across build-acp-runtime.mjs, bootstrap-self-hosted.sh, and frontend.yml", () => {
+		const repoRoot = join(import.meta.dirname, "..", "..");
+		const runtimeScript = readFileSync(join(import.meta.dirname, "build-acp-runtime.mjs"), "utf8");
+		const bootstrapScript = readFileSync(join(repoRoot, "scripts", "bootstrap-self-hosted.sh"), "utf8");
+		const frontendWorkflow = readFileSync(join(repoRoot, ".github", "workflows", "frontend.yml"), "utf8");
+
+		const runtimePin = runtimeScript.match(/const NODE_VERSION = "(\d+\.\d+\.\d+)";/)?.[1];
+		const bootstrapPin = bootstrapScript.match(/^\s*node_version=(\d+\.\d+\.\d+)$/m)?.[1];
+		const workflowPin = frontendWorkflow.match(/bootstrap-self-hosted\.sh\.\r?\n\s*node-version:\s*(\S+)/)?.[1];
+
+		expect(runtimePin).toMatch(/^22\.\d+\.\d+$/);
+		expect(bootstrapPin).toBe(runtimePin);
+		expect(workflowPin).toBe(runtimePin);
 	});
 });

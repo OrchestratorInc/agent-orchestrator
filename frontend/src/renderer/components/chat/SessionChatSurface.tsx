@@ -14,7 +14,7 @@ import { useQuietReveal } from "../../lib/quiet-reveal";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { sideMainSettings } from "./sideConversation";
 import { useAttachSelectionToSide } from "./sideChatSelection";
-import { type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
+import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
 /**
  * The central surface for a chat-mode session.
  *
@@ -68,17 +68,19 @@ import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import { usePullRequestLinkOpen } from "../../lib/use-pr-link-open";
 import type { Theme } from "../../stores/ui-store";
-import { activeTurn, can } from "../../types/conversation";
+import { activeTurn, can, pendingApproval, pendingUserInput } from "../../types/conversation";
 import type { ChatSkill, ConversationItem, ConversationSnapshot, McpServer, TurnSettings } from "../../types/conversation";
 
 const NO_MCP_SERVERS: readonly McpServer[] = [];
 const BTW_SKILL: ChatSkill = { name: "btw", displayName: "btw", description: "Open a new side chat", source: "AO" };
 import type { TerminalTarget } from "../../types/terminal";
 import { isOrchestratorSession, STANDALONE_WORKSPACE_ID, sessionIsActive, workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
-import { ComposerErrorNotice, switchEffort, type PendingAgentSwitch } from "./AgentSwitchPicker";
+import { agentModelDisplayLabel } from "../../lib/agent-model-choices";
+import { ComposerErrorNotice, PendingModelSwitchNotice, hasPendingEffortDiff, switchEffort, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
 import { uiUsage } from "../../lib/ui-usage-telemetry";
 import { SessionBackgroundTasks } from "../BackgroundTasks";
+import { HostReconnectingEmpty } from "../HostOfflineStatus";
 import { useConnectorRestartStore, type ReadyConnector } from "../../stores/connector-restart-store";
 import { ChatConnectorsMenu } from "./ChatConnectorsMenu";
 import { ConnectorProposalDock, connectorAskIn } from "./ConnectorProposalDock";
@@ -88,6 +90,10 @@ import { useUiStore } from "../../stores/ui-store";
 import { useTranscriptTiming } from "../../lib/performance-telemetry";
 import { ReportChatSetUp, STALLED_SETUP_MS } from "./ChatTimelineItems";
 import { CONTINUE_STOPPED_TURN_PROMPT, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, continuableTurnId, type ChatFindRequest } from "./ChatWorkspace";
+import { HiddenWorkerReportsContext, useWorkerUpdateIndex } from "./WorkerUpdates";
+import { ChatGoalBar } from "./ChatGoalBar";
+import { stagedAttachmentParts } from "./messageAttachments";
+import { useConversationGoal } from "../../hooks/useConversationGoal";
 import { startingConversationSnapshot } from "./OrchestratorStartingChat";
 import { hasProviderPermissionMode, withUltracode } from "./TurnSettingsBar";
 import { useComposerReferences } from "./useComposerReferences";
@@ -110,6 +116,7 @@ const RESUME_ON_PICKED_AGENT_PROMPT = "The previous agent hit its usage limit be
 export const SessionChatSurface = memo(function SessionChatSurface({
 	sideChatContainer,
 	sideChatsHosted = true,
+	onSideChatTabsChange,
 	onSideChatsChange,
 	connectorsContainer,
 	subagentContainer,
@@ -199,6 +206,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	/** False where the chat is drawn with no Side chat tab to open, so /btw asks for the session's own page. */
 	sideChatsHosted?: boolean;
 	/** Whether this session has any side chat, and whether one is being created, once its list has loaded. */
+	onSideChatTabsChange?: (tabs: SideChatTabs) => void;
 	onSideChatsChange?: (state: SideChatsState) => void;
 	/** The inspector's Subagents tab body while that tab shows; null otherwise. */
 	subagentContainer?: HTMLDivElement | null;
@@ -341,10 +349,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const acceptedLocalWorkPending = Boolean(pendingAcceptedTurnId && !acceptedLocalTurnObserved);
 	const controllerBusy =
 		snapshot?.controller?.state === "busy" || commands.busy || acceptedLocalWorkPending;
+	const runningTurn = snapshot?.controller?.state === "stopped"
+		? undefined
+		: snapshot?.turns.findLast((turn) => turn.state === "running");
 	const hasRunningTurn = Boolean(snapshot?.turns.some((turn) => turn.state === "running"));
 	const queuedTurnCount = snapshot?.turns.filter((turn) => turn.state === "queued").length ?? 0;
 	const providerSwitch = useProviderSwitchCommand(session.id, hostId);
 	const [chosenSwitch, setChosenSwitch] = useState<PendingAgentSwitch>();
+	const reconciledSeqRef = useRef(0);
 	const [sentSwitch, setSentSwitch] = useState<{
 		sessionId: string; conversationId: string; sourceHarness: string; target: PendingAgentSwitch;
 		state?: components["schemas"]["ProviderSwitchState"];
@@ -453,6 +465,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// that waited in the queue lands here, so the pick's Ultracode goes on to the next messages.
 	useEffect(() => {
 		if (!chosenSwitch || chosenSwitch.harness !== currentHarness) return;
+		reconciledSeqRef.current += 1;
 		setUltracodeOn(Boolean(chosenSwitch.ultracode));
 		setChosenSwitch(undefined);
 	}, [chosenSwitch, currentHarness]);
@@ -650,6 +663,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		hostId,
 		rememberedSkills,
 	);
+	// Codex keeps a long-running goal per chat. Other agents answer once that
+	// they have none, and /goal then goes to them as typed.
+	const goal = useConversationGoal(session.id, Boolean(controllerCatalogsEnabled && snapshot), hostId);
+	const routesGoalCommands = goal.supported || (!goal.unsupported && skillsHarness === "codex");
+	const goalSkill = useMemo(
+		() => ({ name: "goal", displayName: "goal", description: t("chat.goal.command"), inputHint: t("chat.goal.commandHint"), source: "AO" }),
+		[t],
+	);
 	// Only the agent's believed answer is kept, an empty one included, so a skill
 	// removed from the project stops being offered from memory.
 	useEffect(() => {
@@ -698,13 +719,39 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const sideAvailable = useSideChatsAvailable(session, hostId) && !unavailable;
 	const sideEnabled = sideAvailable && sideChatsHosted;
 	const sideCreationEnabled = sideEnabled && Boolean(snapshot && can(snapshot, "resume"));
-	const composerSkills = useMemo(
+	const sideSkills = useMemo(
 		() => sideCreationEnabled ? [BTW_SKILL, ...skills.filter((skill) => skill.name !== "btw")] : skills,
 		[sideCreationEnabled, skills],
+	);
+	// AO's own commands lead the "/" menu and replace an agent skill of the same name.
+	const composerSkills = useMemo(
+		() => goal.supported ? [goalSkill, ...sideSkills.filter((skill) => skill.name !== "goal")] : sideSkills,
+		[goal.supported, goalSkill, sideSkills],
 	);
 	const handleResumeAgent = useCallback(() => {
 		void commands.resumeAgent().catch(() => {});
 	}, [commands.resumeAgent]);
+	const runGoalCommand = async (text: string, withExtras: boolean): Promise<boolean> => {
+		const command = routesGoalCommands ? /^\/goal(?:\s+|$)/i.exec(text) : null;
+		if (!command) return false;
+		if (withExtras) throw new AoError("CHAT_GOAL_INVALID", t("chat.goal.textOnly"));
+		const args = text.slice(command[0].length).trim();
+		goal.reset();
+		try {
+			switch (args.toLowerCase()) {
+				case "pause": await goal.setStatus.mutateAsync("paused"); break;
+				case "resume": await goal.setStatus.mutateAsync("active"); break;
+				case "clear": await goal.clear.mutateAsync(); break;
+				case "": throw new AoError("CHAT_GOAL_INVALID", t("chat.goal.usage"));
+				default: await goal.start.mutateAsync({ objective: args });
+			}
+		} catch (error) {
+			// The composer reports it and keeps the draft; the bar need not repeat it.
+			goal.reset();
+			throw error;
+		}
+		return true;
+	};
 	// A background task opens in its own temporary side-panel tab.
 	const openBackgroundTask = useCallback((task: BackgroundTask) => {
 		useUiStore.getState().openTaskTab(uiSessionId, task);
@@ -739,6 +786,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		undefined,
 		sideComposerOptions,
 		sideMainSettings(snapshot?.settings, providerOptions),
+		true,
+		onSideChatTabsChange,
+		Boolean(sideChatContainer && !sideChatContainer.closest('[data-tab-dock-body="sidebar"]')),
 	);
 	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);
 	const sideChatsPresent = sideChats.loaded ? sideChats.sides.length > 0 : undefined;
@@ -795,10 +845,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		if (!renderSnapshot) return renderSnapshot;
 		const visible = withoutRemoteControlNotices(renderSnapshot.items);
 		const items = itemFilter ? itemFilter(visible) : visible;
-		return items === renderSnapshot.items ? renderSnapshot : { ...renderSnapshot, items };
-	}, [itemFilter, renderSnapshot]);
+		const switchingTurnId = commands.switchingTurnId;
+		return items === renderSnapshot.items && !switchingTurnId ? renderSnapshot : { ...renderSnapshot, items, switchingTurnId };
+	}, [commands.switchingTurnId, itemFilter, renderSnapshot]);
 	// A filtered view can drop the messages that open AO's turns, so they are read before it.
 	const wakeTurnIds = useMemo(() => (itemFilter && renderSnapshot ? daemonTurnIds(renderSnapshot.items) : undefined), [itemFilter, renderSnapshot]);
+	const hiddenWorkerReports = useWorkerUpdateIndex(itemFilter ? renderSnapshot?.items : undefined);
 	const startupHold = statusReadiness === "checking" && sessionIsActive(session) && renderSnapshot?.controller.state === "stopped";
 	const sendWhenReady = async (input: Parameters<typeof commands.send>[0]) => {
 		const selection = queueSelection.current;
@@ -956,6 +1008,179 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// The model the running agent reports, kept so this chat names it at once the next time it loads.
 	const liveModel = settingsLoading || !targetChatControllerReady || controllerTransitioning ? undefined
 		: providerOptions.find((option) => option.category === "model" || option.id === "model")?.currentValue ?? snapshot?.settings?.model;
+	const [runningBaseline, setRunningBaseline] = useState<{ turnId: string; modelId?: string; effort?: string }>();
+	const currentModelOption = useMemo(
+		() => offeredConfigOptions?.find((option) => option.category === "model" || option.id === "model"),
+		[offeredConfigOptions],
+	);
+	const currentEffortOption = useMemo(
+		() => offeredConfigOptions?.find((option) => option.category === "thought_level" || option.id === "thought_level" || option.id === "reasoning_effort"),
+		[offeredConfigOptions],
+	);
+	useEffect(() => {
+		if (!runningTurn) {
+			setRunningBaseline(undefined);
+			return;
+		}
+		const fallbackModelId = runningTurn.model || liveModel || snapshot?.settings?.model;
+		const fallbackEffort = runningTurn.reasoningEffort !== undefined
+			? runningTurn.reasoningEffort
+			: !settingsLoading ? (currentEffortOption?.currentValue ?? snapshot?.settings?.reasoningEffort) : undefined;
+		setRunningBaseline((current) => {
+			if (current?.turnId === runningTurn.id) {
+				const nextModel = runningTurn.model || current.modelId;
+				const nextEffort = runningTurn.reasoningEffort !== undefined
+					? runningTurn.reasoningEffort
+					: (current.effort !== undefined ? current.effort : fallbackEffort);
+				if (nextModel === current.modelId && nextEffort === current.effort) return current;
+				return { turnId: runningTurn.id, modelId: nextModel, effort: nextEffort };
+			}
+			return { turnId: runningTurn.id, modelId: fallbackModelId, effort: fallbackEffort };
+		});
+	}, [currentEffortOption?.currentValue, liveModel, runningTurn, settingsLoading, snapshot?.settings?.model, snapshot?.settings?.reasoningEffort]);
+	const activeModelId = runningTurn?.model || runningBaseline?.modelId;
+	const activeEffort = runningTurn?.reasoningEffort !== undefined
+		? runningTurn.reasoningEffort
+		: runningBaseline && runningBaseline.turnId === runningTurn?.id
+			? runningBaseline.effort
+			: undefined;
+	const pendingCurrentModelId = currentModelOption?.currentValue ?? snapshot?.settings?.model;
+	const pendingCurrentEffort = currentEffortOption?.currentValue ?? snapshot?.settings?.reasoningEffort;
+	const activeModelLabel = useMemo(() => {
+		if (!currentHarness || !activeModelId) return undefined;
+		const choiceName = currentModelOption?.choices.find((c) => c.value === activeModelId)?.name;
+		const catalogName = models.find((m) => m.id === activeModelId)?.displayName;
+		return agentModelDisplayLabel(currentHarness, choiceName ?? catalogName ?? activeModelId);
+	}, [activeModelId, currentHarness, currentModelOption?.choices, models]);
+	const pendingModelLabel = useMemo(() => {
+		if (pendingSwitch) {
+			return pendingSwitch.modelLabel
+				?? (pendingSwitch.model ? agentModelDisplayLabel(pendingSwitch.harness, pendingSwitch.model) : agentLabel(pendingSwitch.harness));
+		}
+		if (!currentHarness || !pendingCurrentModelId) return undefined;
+		const choiceName = currentModelOption?.choices.find((c) => c.value === pendingCurrentModelId)?.name;
+		const catalogName = models.find((m) => m.id === pendingCurrentModelId)?.displayName;
+		return agentModelDisplayLabel(currentHarness, choiceName ?? catalogName ?? pendingCurrentModelId);
+	}, [currentHarness, currentModelOption?.choices, models, pendingCurrentModelId, pendingSwitch]);
+	const sameAgentPendingDiff = Boolean(
+		runningTurn &&
+		!pendingSwitch &&
+		currentHarness &&
+		(
+			(activeModelId && pendingCurrentModelId && activeModelId !== pendingCurrentModelId) ||
+			(!settingsLoading && hasPendingEffortDiff(activeEffort, pendingCurrentEffort))
+		),
+	);
+	const activeTurnInfo = useMemo(
+		() => runningTurn && currentHarness
+			? { harness: currentHarness, modelId: activeModelId, modelLabel: activeModelLabel, effort: activeEffort }
+			: undefined,
+		[activeEffort, activeModelId, activeModelLabel, currentHarness, runningTurn],
+	);
+	const agentSwitchWithActive = useMemo(
+		() => agentSwitch ? { ...agentSwitch, activeTurn: activeTurnInfo } : undefined,
+		[activeTurnInfo, agentSwitch],
+	);
+	const pendingInteractionBlocked = Boolean(
+		snapshot && (pendingApproval(snapshot) || pendingUserInput(snapshot)),
+	);
+	const switchContinueIntentRef = useRef<{ signature: string; idempotencyKey: string } | null>(null);
+	const showPendingModelSwitchBar = Boolean(
+		runningTurn &&
+		!session.cloud &&
+		!newWorkDisabled &&
+		(pendingSwitch || sameAgentPendingDiff),
+	);
+	const handleSwitchAndContinue = useLatestCallback(() => {
+		if (!runningTurn || pendingInteractionBlocked) return;
+		if (pendingSwitch) {
+			const submittedSwitch = pendingSwitch;
+			const submittedReconciledSeq = reconciledSeqRef.current;
+			const targetEffort = switchEffort(submittedSwitch);
+			const signature = JSON.stringify({
+				turnId: runningTurn.id,
+				targetHarness: submittedSwitch.harness,
+				model: submittedSwitch.model ?? "",
+				reasoningEffort: targetEffort ?? "",
+				fastMode: Boolean(submittedSwitch.fastMode),
+				permissionMode: submittedSwitch.approvalMode ?? "",
+				ultracode: Boolean(submittedSwitch.ultracode),
+				autoCompactWindow: submittedSwitch.autoCompactWindow ?? "",
+			});
+			if (switchContinueIntentRef.current?.signature !== signature) {
+				switchContinueIntentRef.current = { signature, idempotencyKey: crypto.randomUUID() };
+			}
+			const idempotencyKey = switchContinueIntentRef.current.idempotencyKey;
+			void commands.switchAndContinue({
+				expectedTurnId: runningTurn.id,
+				idempotencyKey,
+				targetHarness: submittedSwitch.harness,
+				model: submittedSwitch.model,
+				reasoningEffort: targetEffort,
+				fastMode: submittedSwitch.fastMode,
+				permissionMode: submittedSwitch.approvalMode,
+				ultracode: submittedSwitch.ultracode,
+				autoCompactWindow: submittedSwitch.autoCompactWindow,
+			}).then(() => {
+				// Transfer Ultracode unless a snapshot reconciled a switch since submission
+				// (preserving both newer reconciled edits and accepted values when another
+				// agent is picked mid-request without reconciling).
+				if (reconciledSeqRef.current === submittedReconciledSeq) {
+					reconciledSeqRef.current += 1;
+					ultracode.onChange(Boolean(submittedSwitch.ultracode));
+				}
+				setChosenSwitch((current) => (current === submittedSwitch ? undefined : current));
+			}).catch(() => {});
+			return;
+		}
+		const configOptUpdates: Record<string, { value?: string }> = {};
+		if (currentModelOption && pendingCurrentModelId) {
+			configOptUpdates[currentModelOption.id] = { value: pendingCurrentModelId };
+		}
+		if (currentEffortOption && pendingCurrentEffort) {
+			configOptUpdates[currentEffortOption.id] = { value: pendingCurrentEffort };
+		}
+		const signature = JSON.stringify({
+			turnId: runningTurn.id,
+			targetHarness: currentHarness ?? "",
+			model: pendingCurrentModelId ?? "",
+			reasoningEffort: pendingCurrentEffort ?? "",
+			configOptions: Object.entries(configOptUpdates)
+				.sort(([a], [b]) => a.localeCompare(b))
+				.map(([k, v]) => [k, v.value ?? ""]),
+		});
+		if (switchContinueIntentRef.current?.signature !== signature) {
+			switchContinueIntentRef.current = { signature, idempotencyKey: crypto.randomUUID() };
+		}
+		const idempotencyKey = switchContinueIntentRef.current.idempotencyKey;
+		void commands.switchAndContinue({
+			expectedTurnId: runningTurn.id,
+			idempotencyKey,
+			model: pendingCurrentModelId,
+			reasoningEffort: pendingCurrentEffort,
+			configOptions: Object.keys(configOptUpdates).length > 0 ? configOptUpdates : undefined,
+		}).catch(() => {});
+	});
+	const handleCancelPendingSwitch = useLatestCallback(() => {
+		commands.resetSwitchAndContinueError();
+		if (pendingSwitch) {
+			choosePendingSwitch(undefined);
+			return;
+		}
+		if (currentModelOption && activeModelId && currentModelOption.currentValue !== activeModelId) {
+			void configOptions.setOption(currentModelOption.id, { value: activeModelId }).catch(() => {});
+		}
+		if (currentEffortOption && activeEffort && currentEffortOption.currentValue !== activeEffort) {
+			void configOptions.setOption(currentEffortOption.id, { value: activeEffort }).catch(() => {});
+		}
+		if (snapshot && (activeModelId !== snapshot.settings.model || activeEffort !== snapshot.settings.reasoningEffort)) {
+			commands.chooseSettings({
+				...snapshot.settings,
+				model: activeModelId,
+				reasoningEffort: activeEffort,
+			});
+		}
+	});
 	useEffect(() => {
 		if (liveModel && snapshot?.harness) rememberChatLastModel(uiSessionId, snapshot.harness, liveModel);
 	}, [liveModel, snapshot?.harness, uiSessionId]);
@@ -1009,7 +1234,24 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			<>
 				<SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} />
 				<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} hostId={hostId} readOnly={newWorkDisabled || savedCopy} />
-				{interfaceSwitch?.errorNotice ?? (switchError ? (
+				{showPendingModelSwitchBar ? (
+					<PendingModelSwitchNotice
+						activeLabel={activeModelLabel ?? (currentHarness ? agentLabel(currentHarness) : "")}
+						pendingLabel={pendingModelLabel ?? (pendingSwitch ? agentLabel(pendingSwitch.harness) : "")}
+						queuedCount={queuedTurnCount}
+						pending={commands.switchAndContinuePending}
+						blockedReason={pendingInteractionBlocked ? t("agentSwitch.pendingInteractionBlocked") : undefined}
+						onSwitchAndContinue={handleSwitchAndContinue}
+						onCancelPending={handleCancelPendingSwitch}
+					/>
+				) : null}
+				{interfaceSwitch?.errorNotice ?? (commands.switchAndContinueError ? (
+					<ComposerErrorNotice
+						title={t("agentSwitch.couldNotSwitch")}
+						message={commands.switchAndContinueError}
+						onDismiss={commands.resetSwitchAndContinueError}
+					/>
+				) : switchError ? (
 					<ComposerErrorNotice
 						title={t("agentSwitch.couldNotSwitch")}
 						message={apiErrorMessage(switchError)}
@@ -1030,6 +1272,18 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			openBackgroundTask,
 			newWorkDisabled,
 			savedCopy,
+			showPendingModelSwitchBar,
+			activeModelLabel,
+			currentHarness,
+			pendingModelLabel,
+			pendingSwitch,
+			queuedTurnCount,
+			commands.switchAndContinuePending,
+			commands.switchAndContinueError,
+			commands.resetSwitchAndContinueError,
+			pendingInteractionBlocked,
+			handleSwitchAndContinue,
+			handleCancelPendingSwitch,
 			interfaceSwitch?.errorNotice,
 			switchError,
 			clearSwitchError,
@@ -1079,11 +1333,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	}
 
 	if ((error && !optimisticArrival) || !renderSnapshot) {
+		if (hostUnreachable && hostId) return <HostReconnectingEmpty hostId={hostId} description={t("remote.chatOpensOnReconnect")} />;
 		return (
 			<Centered>
 				<AlertTriangle aria-hidden="true" className="size-icon-md text-destructive" />
 				<p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
-					{hostUnreachable && error ? t("remote.hostOffline") : error ?? "Could not load this conversation."}
+					{error ?? "Could not load this conversation."}
 				</p>
 				{/* The terminal can still carry on from here. */}
 				{interfaceSwitch?.control}
@@ -1096,9 +1351,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		{showingSavedPage ? <span role="status" className="sr-only">Loading conversation…</span> : null}
 		<div ref={surfaceRef} className="relative h-full min-h-0" inert={showingSavedPage ? true : undefined}>
 			{refreshError && !hostUnreachable ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{refreshError}</p> : null}
-			{sideChatContainer ? createPortal(sideChats.panel, sideChatContainer) : null}
+			{sideChatContainer ? createPortal(sideChats.panel, sideChatContainer) : onSideChatTabsChange ? sideChats.closeDialog : null}
 			{accountSwitch.dialog}
 			<ForkSessionContext.Provider value={session}>
+			<HiddenWorkerReportsContext.Provider value={hiddenWorkerReports}>
 			<ChatWorkspace
 				showSetupStep={showSetupStep}
 				onAddToSideChat={sideEnabled && (sideChats.activeId || sideCreationEnabled) ? attachToSide : undefined}
@@ -1203,6 +1459,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						// The main transcript keeps the reader's place: /btw is for asking aside.
 						return SENT_OUTSIDE_TRANSCRIPT;
 					}
+					// /goal sets the agent's goal rather than sending a message. The agent
+					// then works toward it in turns of its own, which arrive as usual.
+					if (await runGoalCommand(text, Boolean(attachments?.length || excerpts?.length || fileReferences?.length || stagedAttachmentParts(text).attachments.length))) {
+						return SENT_OUTSIDE_TRANSCRIPT;
+					}
 					if (isOrchestratorSession(session)) {
 						useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(session.workspaceId, hostId), Date.now(), { ensureListed: orchestratorMode === "v2" });
 					}
@@ -1229,7 +1490,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					return sendThroughPick(message);
 				}}
 				commandError={commands.error}
-				agentSwitch={agentSwitch}
+				agentSwitch={agentSwitchWithActive}
 				composerNotice={composerNotice}
 				onDecide={commands.resolve}
 				onResolveInput={commands.resolveInput}
@@ -1249,6 +1510,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onResumeAgent={handleResumeAgent}
 				connectorsMenu={connectorsMenu}
 				connectorDock={connectorDock}
+				goalDock={<ChatGoalBar goal={goal} />}
 				resumingAgent={commands.resumingAgent || (renderSnapshot.controller.state === "hibernated" && controllerBusy)}
 				resumeError={commands.resumeError ?? controllerResumeError}
 				resumeOpenElsewhere={commands.resumeError ? commands.resumeOpenElsewhere : controllerResumeOpenElsewhere}
@@ -1318,11 +1580,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				sendPending={commands.sendPending}
 				steerPending={commands.steerPending}
 				steerRefusal={commands.steerRefusal}
-				onPromoteQueuedTurn={
-					can(renderSnapshot, "steer") && !commands.steerUnsupported && !startupHold
-						? commands.promoteQueuedTurn
-						: undefined
-				}
+				onPromoteQueuedTurn={startupHold ? undefined : commands.promoteQueuedTurn}
+				steerUnsupported={commands.steerUnsupported}
 				onEditQueuedTurn={commands.editQueuedTurn}
 				onCancelQueuedTurn={commands.cancelQueuedTurn}
 				onReorderQueuedTurns={commands.reorderQueuedTurns}
@@ -1330,6 +1589,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				cancelQueuedTurnPendingTurnId={commands.cancelQueuedTurnPendingTurnId}
 				editQueuedTurnPendingTurnId={commands.editQueuedTurnPendingTurnId}
 			/>
+			</HiddenWorkerReportsContext.Provider>
 			</ForkSessionContext.Provider>
 		</div>
 		</>

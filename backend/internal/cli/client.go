@@ -22,7 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
-// commandTimeout bounds a mutating daemon call. Calls do real work (tmux
+// commandTimeout bounds a mutating daemon call. Calls do real work (terminal
 // launch, hook install), so it is generous compared to the status probe
 // timeout. A spawn or a restore runs the project's Setup and has no client
 // timeout (postSetupJSON).
@@ -34,7 +34,11 @@ const maxDrainedBodyBytes = 4 << 10
 
 const agentTokenEnv = "AO_TOKEN"
 
-type rawResponse struct{ body []byte }
+type rawResponse struct {
+	body []byte
+	// succeeded is set once the daemon answered 2xx, even if reading body failed.
+	succeeded bool
+}
 
 const maxRawResponseBytes = 64 << 20
 
@@ -370,6 +374,7 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 		return apiResponseError{StatusCode: resp.StatusCode, ErrorBody: e}
 	}
 	if raw, ok := out.(*rawResponse); ok {
+		raw.succeeded = true
 		raw.body, err = io.ReadAll(io.LimitReader(resp.Body, maxRawResponseBytes+1))
 		if err == nil && len(raw.body) > maxRawResponseBytes {
 			return fmt.Errorf("the response is over %d MiB; narrow the request", maxRawResponseBytes>>20)
