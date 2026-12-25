@@ -991,6 +991,15 @@ describe("Sessions and orchestrators", () => {
 		const unreachable = screen.getByRole("group", { name: "Box B" });
 		expect(within(unreachable).getByText("Reconnecting…")).toBeInTheDocument();
 		expect(within(unreachable).getByRole("button", { name: "Retry Box B" })).toBeInTheDocument();
+		cleanup();
+		renderSidebar({
+			workspaces: [botProject("Project One"), adhoc],
+			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "connected", missedCheck: true }],
+			remoteWorkspaces: [mac],
+		});
+		const missed = screen.getByRole("group", { name: "Box B" });
+		expect(within(missed).getByText("Reconnecting…")).toBeInTheDocument();
+		expect(within(missed).queryByRole("button", { name: "Retry Box B" })).toBeNull();
 	});
 
 

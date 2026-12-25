@@ -738,7 +738,7 @@ export const SidebarV2 = memo(function SidebarV2({
 		[projectWorkspaces, remoteWorkspaces, orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds, cloudUserId, workerOwners],
 	);
 	const orchestratorPlaces = useMemo(() => groupOrchestratorsByPlace(sortedBots, remoteHosts), [sortedBots, remoteHosts]);
-	const listedBots = useMemo(() => orchestratorPlaces?.flatMap((place) => place.projects) ?? sortedBots, [orchestratorPlaces, sortedBots]);
+	const listedBots = useMemo(() => orchestratorPlaces.flatMap((place) => place.projects), [orchestratorPlaces]);
 	const projectAvatars = useProjectAvatars(projectWorkspaces);
 	const { mutate: pinSessionMutate } = usePinSession();
 	const { mutate: unpinSessionMutate } = useUnpinSession();
@@ -1553,7 +1553,7 @@ function OrchestratorsSection({
 	onOpenEntry: (entry: SidebarListEntry) => void;
 	onRemoveProject: (project: BotWorkspace) => void;
 	listed: readonly BotWorkspace[];
-	places?: readonly OrchestratorPlace[];
+	places: readonly OrchestratorPlace[];
 	remoteHosts: readonly RemoteHost[];
 	/** Self-hosted machines' projects, which V2 lists beside this computer's. */
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string }[];
@@ -1574,8 +1574,9 @@ function OrchestratorsSection({
 	const pinnedIds = useSidebarViewStore((state) => state.pinnedOrchestratorIds);
 	const setOrchestratorPinned = useSidebarViewStore((state) => state.setOrchestratorPinned);
 	const listedIds = useMemo(() => listed.map((project) => sessionUiKey(project.id, project.hostId)), [listed]);
+	const labelled = places.length > 1 || places[0]?.kind === "host";
 	const placeOf = useMemo(
-		() => new Map(places?.flatMap((place) => place.projects.map((project) => [sessionUiKey(project.id, project.hostId), place.key] as const))),
+		() => new Map(places.flatMap((place) => place.projects.map((project) => [sessionUiKey(project.id, project.hostId), place.key] as const))),
 		[places],
 	);
 	const sensors = useReorderSensors();
@@ -1657,7 +1658,7 @@ function OrchestratorsSection({
 				activeSessionId={project.hostId ? (selection.activeRemoteHostId === project.hostId ? selection.activeRemoteSessionId : undefined) : activeSessionId}
 				consumeDragClick={dragClickGuard.consumeClick}
 				dropTransitionDisabled={dropTransitionDisabledId === key}
-				grouped={Boolean(places)}
+				grouped={labelled}
 				hostLabel={project.hostId ? remoteProjects.find((item) => item.workspace === project)?.hostLabel : undefined}
 				key={JSON.stringify([key, project.kind, project.cloudOrgId])}
 				listIsDragging={listDragging}
@@ -1724,22 +1725,19 @@ function OrchestratorsSection({
 					sensors={sensors}
 				>
 					<div className={cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5")} ref={listRef}>
-						{places ? places.map((place) => (
+						{places.map((place) => (
 							<OrchestratorPlaceGroup
 								detailed={detailed}
 								host={place.hostId ? remoteHosts.find((host) => host.hostId === place.hostId) : undefined}
 								key={place.key}
+								labelled={labelled}
 								place={place}
 							>
 								<SortableContext items={place.projects.map((project) => sessionUiKey(project.id, project.hostId))} strategy={verticalListSortingStrategy}>
 									{place.projects.map(renderRow)}
 								</SortableContext>
 							</OrchestratorPlaceGroup>
-						)) : (
-							<SortableContext items={listedIds} strategy={verticalListSortingStrategy}>
-								{listed.map(renderRow)}
-							</SortableContext>
-						)}
+						))}
 					</div>
 				</DndContext>
 			</SidebarSectionScroller>
@@ -1749,7 +1747,7 @@ function OrchestratorsSection({
 
 type OrchestratorPlace = { key: string; kind: "local" | "cloud" | "host"; hostId?: string; label?: string; projects: BotWorkspace[] };
 
-function groupOrchestratorsByPlace(listed: readonly BotWorkspace[], remoteHosts: readonly RemoteHost[]): OrchestratorPlace[] | undefined {
+function groupOrchestratorsByPlace(listed: readonly BotWorkspace[], remoteHosts: readonly RemoteHost[]): OrchestratorPlace[] {
 	const local: BotWorkspace[] = [];
 	const cloud: BotWorkspace[] = [];
 	const hosts = new Map<string, BotWorkspace[]>();
@@ -1758,7 +1756,6 @@ function groupOrchestratorsByPlace(listed: readonly BotWorkspace[], remoteHosts:
 		else if (project.kind === CLOUD_PROJECT_KIND || newestActiveOrchestrator(project.sessions)?.cloud) cloud.push(project);
 		else local.push(project);
 	}
-	if (hosts.size === 0 && (local.length === 0 || cloud.length === 0)) return undefined;
 	const hostOrder = new Map(remoteHosts.map((host, index) => [host.hostId, index]));
 	const remote = [...hosts].sort(([a], [b]) => (hostOrder.get(a) ?? hostOrder.size) - (hostOrder.get(b) ?? hostOrder.size));
 	return [
@@ -1774,10 +1771,11 @@ function groupOrchestratorsByPlace(listed: readonly BotWorkspace[], remoteHosts:
 	];
 }
 
-function OrchestratorPlaceGroup({ place, host, detailed, children }: {
+function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
 	place: OrchestratorPlace;
 	host?: RemoteHost;
 	detailed: boolean;
+	labelled: boolean;
 	children: ReactNode;
 }) {
 	const { t } = useTranslation();
@@ -1785,12 +1783,12 @@ function OrchestratorPlaceGroup({ place, host, detailed, children }: {
 	const retry = useHostRetry(host);
 	const label = place.kind === "local" ? t("remote.thisComputer") : place.kind === "cloud" ? t("shell.cloudProjectBadge") : (place.label ?? "");
 	const remote = place.kind === "host";
-	const away = remote && host?.status !== "connected";
-	const attempting = away && (retry.retrying || host?.status === "connecting" || (!host && !listSettled));
+	const away = remote && (host?.status !== "connected" || host.missedCheck === true);
+	const attempting = away && (retry.retrying || host?.status === "connecting" || host?.missedCheck === true || (!host && !listSettled));
 	const reconnecting = away && (retry.retrying || hostReconnecting(host, listSettled));
 	return (
-		<div aria-label={label} className="flex flex-col" data-orchestrator-place={place.kind} role="group">
-			<div className="flex h-7 shrink-0 items-center gap-1.5 pl-2.5 pr-1 pt-1 text-caption text-passive" data-orchestrator-place-label="">
+		<div aria-label={labelled ? label : undefined} className="flex flex-col" data-orchestrator-place={place.kind} role={labelled ? "group" : undefined}>
+			{labelled ? <div className="flex h-7 shrink-0 items-center gap-1.5 pl-2.5 pr-1 pt-1 text-caption text-passive" data-orchestrator-place-label="">
 				<span className="min-w-0 flex-1 truncate">{label}</span>
 				{attempting ? <span className="shrink-0 text-muted-foreground" role="status">{t("remote.reconnectingUnnamed")}</span> : null}
 				{away && !attempting ? (
@@ -1822,7 +1820,7 @@ function OrchestratorPlaceGroup({ place, host, detailed, children }: {
 						</Tooltip>
 					</>
 				) : null}
-			</div>
+			</div> : null}
 			<div className={cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5", away && !attempting && "opacity-75")}>{children}</div>
 		</div>
 	);
