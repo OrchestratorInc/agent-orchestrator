@@ -224,6 +224,9 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 			case "terminated":
 				return fmt.Errorf("%s was terminated", id)
 			case "failed":
+				if reason := strings.TrimSpace(res.Session.ProvisionError); reason != "" {
+					return fmt.Errorf("%s failed to start: %s", id, reason)
+				}
 				return fmt.Errorf("%s failed to start", id)
 			case "unverified":
 				return fmt.Errorf("the daemon could not verify %s after it restarted, so its recorded state may be stale", id)

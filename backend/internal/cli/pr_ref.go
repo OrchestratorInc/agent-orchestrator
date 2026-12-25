@@ -12,10 +12,10 @@ import (
 )
 
 // resolveSessionPRRef resolves a PR reference for a session's claim. A
-// session with no project has no project repo to resolve a number against here,
-// so the number goes to the daemon as it is.
+// session with no project, or one on another computer reached from Cloud, has
+// no project repo to resolve a number against here, so the number goes on as it is.
 func (c *commandContext) resolveSessionPRRef(ctx context.Context, ref, projectID string) (string, error) {
-	if strings.TrimSpace(projectID) == "" {
+	if strings.TrimSpace(projectID) == "" || c.host != "" && c.daemonHosted() {
 		if isNumericPRRef(strings.TrimSpace(ref)) {
 			return strings.TrimPrefix(strings.TrimSpace(ref), "#"), nil
 		}
