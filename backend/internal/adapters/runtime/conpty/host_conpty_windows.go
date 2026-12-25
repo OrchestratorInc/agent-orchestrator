@@ -107,12 +107,12 @@ func (c *conptyConn) Close() error {
 
 func (c *conptyConn) closeConsole() {
 	c.consoleMu.Lock()
-	defer c.consoleMu.Unlock()
-	if c.consoleClosed {
-		return
-	}
-	windows.ClosePseudoConsole(windows.Handle(c.pty.Fd()))
+	alreadyClosed := c.consoleClosed
 	c.consoleClosed = true
+	c.consoleMu.Unlock()
+	if !alreadyClosed {
+		windows.ClosePseudoConsole(windows.Handle(c.pty.Fd()))
+	}
 }
 func (c *conptyConn) Resize(cols, rows int) error {
 	c.consoleMu.RLock()
