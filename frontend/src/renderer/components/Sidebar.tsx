@@ -3284,6 +3284,20 @@ const SessionRow = memo(function SessionRow({
 		else if (naming || reducedMotion) setTitleRevealed(false);
 		wasNamingRef.current = naming;
 	}, [naming]);
+	useEffect(() => {
+		if (!titleRevealed || typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+		const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+		if (query.matches) {
+			setTitleRevealed(false);
+			return;
+		}
+		if (typeof query.addEventListener !== "function") return;
+		const clearOnReducedMotion = () => {
+			if (query.matches) setTitleRevealed(false);
+		};
+		query.addEventListener("change", clearOnReducedMotion);
+		return () => query.removeEventListener("change", clearOnReducedMotion);
+	}, [titleRevealed]);
 	// Having the session open reads it, including anything that lands while it is open.
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
