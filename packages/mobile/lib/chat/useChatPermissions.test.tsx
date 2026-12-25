@@ -126,6 +126,8 @@ describe("chat permissions", () => {
 		expect(switchBackMode({ harness: "pi", items }, "bypass-permissions")).toBe("default");
 		expect(switchBackMode({ harness: "pi", items }, "auto")).toBeUndefined();
 		expect(switchBackMode({ harness: "codex", items }, "bypass-permissions")).toBeUndefined();
+		const reset = [...items, marker({ event: "context_reset", targetHarness: "pi", permissionMode: "bypass-permissions" })];
+		expect(switchBackMode({ harness: "pi", items: reset }, "bypass-permissions")).toBeUndefined();
 	});
 
 	it("starts an agent that cannot run the chat's mode in its first, and says so", () => {

@@ -280,6 +280,29 @@ type cloudTranscripts interface {
 	WriteCloudSidecar(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord, w io.Writer, maxBytes int64) (bool, error)
 }
 
+// movePermissions is the session's mode, or its chat's when that has left ask mode since.
+func (s *Service) movePermissions(ctx context.Context, rec domain.SessionRecord) (domain.PermissionMode, error) {
+	mode := rec.Metadata.Permissions
+	store, ok := s.store.(interface {
+		ConversationForSession(ctx context.Context, id domain.SessionID) (domain.ConversationRecord, error)
+	})
+	if !ok || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
+		return mode, nil
+	}
+	conversation, err := store.ConversationForSession(ctx, rec.ID)
+	if errors.Is(err, domain.ErrNoConversation) {
+		return mode, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	saved := conversation.Settings.ApprovalMode
+	if saved != "" && (mode == domain.PermissionModeAsk || saved == domain.PermissionModeAsk) {
+		return saved, nil
+	}
+	return mode, nil
+}
+
 // PreviewMove captures the session's worktree as ExportMove would, without
 // pushing or moving its branch, so the app can show what a move publishes,
 // and any refusal, before the agent stops. It contacts origin once, with a
@@ -339,6 +362,12 @@ func (s *Service) moveSource(ctx context.Context, id domain.SessionID, stopped b
 		return rec, domain.ProjectRecord{}, "", apierr.Conflict("MOVE_AGENT_RUNNING", "Stop the agent before moving the session.", nil)
 	case rec.Metadata.WorkspacePath == "":
 		return rec, domain.ProjectRecord{}, "", apierr.Conflict("MOVE_NO_WORKSPACE", "The session has no worktree to move.", nil)
+	}
+	if rec.Metadata.Permissions, err = s.movePermissions(ctx, rec); err != nil {
+		return rec, domain.ProjectRecord{}, "", err
+	}
+	if rec.Metadata.Permissions == domain.PermissionModeAsk {
+		return rec, domain.ProjectRecord{}, "", apierr.Conflict("MOVE_READ_ONLY_SESSION", "This session is read only and asks before it acts, and Orchestrator Cloud cannot run it that way. Choose another permission mode in its chat, then move it.", nil)
 	}
 	project, found, err := s.store.GetProject(ctx, string(rec.ProjectID))
 	if err != nil {
