@@ -1060,7 +1060,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 							<span className="text-caption text-passive">{t("settings.harness.agentOrder")}</span>
 							<Button type="button" size="icon-sm" variant="ghost" aria-label={t("settings.harness.moveAgentUp", { agent: agentLabel(selectedDetails.agentId) })} disabled={orderedIndex <= 0 || updateAgentOrder.saving} onClick={() => moveAgent(selectedDetails.agentId, -1)}><ChevronUp aria-hidden="true" /></Button>
 							<Button type="button" size="icon-sm" variant="ghost" aria-label={t("settings.harness.moveAgentDown", { agent: agentLabel(selectedDetails.agentId) })} disabled={orderedIndex < 0 || orderedIndex >= orderedAgentIds.length - 1 || updateAgentOrder.saving} onClick={() => moveAgent(selectedDetails.agentId, 1)}><ChevronDown aria-hidden="true" /></Button>
-							{agentOrder[0] === selectedDetails.agentId ? <span className="text-caption text-passive">{t("settings.harness.defaultAgent")}</span> : null}
+							{orderRank.get(selectedDetails.agentId) === 0 ? <span className="text-caption text-passive">{t("settings.harness.defaultAgent")}</span> : null}
 							{agentOrder.length > 0 ? <Button type="button" size="sm" variant="quiet" disabled={updateAgentOrder.saving} onClick={() => { void updateAgentOrder.update([]).catch(() => undefined); }}>{t("settings.harness.resetAgentOrder")}</Button> : null}
 							{updateAgentOrder.error ? <span className="text-caption text-error" role="alert">{updateAgentOrder.error}</span> : null}
 						</div>
