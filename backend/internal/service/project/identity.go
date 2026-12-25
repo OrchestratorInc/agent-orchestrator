@@ -18,6 +18,9 @@ type SetIdentityInput struct {
 	Name      *string `json:"name,omitempty"`
 	Color     *string `json:"color,omitempty"`
 	Objective *string `json:"objective,omitempty"`
+	// ObjectiveTemplate, sent with an objective, names the ready objective it is: the orchestrator takes that template's
+	// rules, PR watch and routines. An unknown template is ignored.
+	ObjectiveTemplate *string `json:"objectiveTemplate,omitempty"`
 	// ObjectiveRules replaces the rules the orchestrator follows for its objective. Changing the objective clears them.
 	ObjectiveRules *string `json:"objectiveRules,omitempty"`
 	// MorningBrief changes only the objective-managed daily brief.
@@ -41,7 +44,9 @@ type IdentityView struct {
 	Name           string `json:"name"`
 	Color          string `json:"color"`
 	Objective      string `json:"objective,omitempty"`
-	ObjectiveRules string `json:"objectiveRules,omitempty"`
+	// ObjectiveTemplate is the ready objective it was made from, empty for one the user wrote.
+	ObjectiveTemplate string `json:"objectiveTemplate,omitempty"`
+	ObjectiveRules    string `json:"objectiveRules,omitempty"`
 	// PRWatch is true when the orchestrator has the PR watch tool.
 	PRWatch bool `json:"prWatch,omitempty"`
 	// PRWatchLimit is how many different PRs it may watch at once.
@@ -81,6 +86,9 @@ func (m *Service) SetIdentity(ctx context.Context, id domain.ProjectID, in SetId
 	}
 	if in.Objective != nil {
 		identity.SetObjective(strings.TrimSpace(*in.Objective))
+		if in.ObjectiveTemplate != nil {
+			identity.SetObjectiveTemplate(strings.TrimSpace(*in.ObjectiveTemplate))
+		}
 	}
 	if in.ObjectiveRules != nil {
 		identity.ObjectiveRules = strings.TrimSpace(*in.ObjectiveRules)
@@ -244,7 +252,7 @@ func identities(rows []domain.ProjectRecord) map[string]IdentityView {
 	for _, row := range ordered {
 		view := IdentityView{OrchestratorID: row.OrchestratorID, Name: names[row.ID], Color: defaults[row.ID]}
 		if stored := row.Config.Identity; stored != nil {
-			view.Objective, view.ObjectiveRules, view.PRWatch, view.SetUp = stored.Objective, stored.ObjectiveRules, stored.PRWatch, stored.SetUp
+			view.Objective, view.ObjectiveTemplate, view.ObjectiveRules, view.PRWatch, view.SetUp = stored.Objective, stored.ObjectiveTemplate, stored.ObjectiveRules, stored.PRWatch, stored.SetUp
 			view.WorkersRunOn = stored.WorkersRunOn
 			if stored.PRWatch {
 				view.PRWatchLimit = stored.PRWatchMax()

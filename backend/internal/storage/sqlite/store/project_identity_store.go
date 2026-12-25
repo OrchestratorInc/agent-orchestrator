@@ -211,7 +211,7 @@ func (s *Store) SetProjectIdentity(ctx context.Context, id string, identity doma
 		if !before.SetUp && identity.SetUp {
 			config.SeedObjectiveRoutines(identity.ObjectiveTemplate, now)
 		}
-		config.UpdateObjectiveRoutines(before.Objective != identity.Objective, morningBrief, now)
+		config.UpdateObjectiveRoutines(before.Objective != identity.Objective || before.ObjectiveTemplate != identity.ObjectiveTemplate, morningBrief, now)
 		encoded, err := encodeConfigOver(row.Config, config)
 		if err != nil {
 			return err

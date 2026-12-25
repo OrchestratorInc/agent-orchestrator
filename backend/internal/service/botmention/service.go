@@ -58,9 +58,9 @@ type Chat interface {
 
 // Deps configures a Service.
 type Deps struct {
-	Store  Store
-	Chat   Chat
-	Mode   func(context.Context) domain.OrchestratorMode
+	Store Store
+	Chat  Chat
+	Mode  func(context.Context) domain.OrchestratorMode
 	// Elsewhere reports whether another place runs the orchestrator of a project here.
 	Elsewhere func(context.Context, domain.ProjectID) (bool, error)
 	Logger    *slog.Logger
@@ -77,8 +77,8 @@ type Service struct {
 	// elsewhere is Deps.Elsewhere, nil when projects here have no other places.
 	elsewhere func(context.Context, domain.ProjectID) (bool, error)
 	log       *slog.Logger
-	now   func() time.Time
-	wake  chan struct{}
+	now       func() time.Time
+	wake      chan struct{}
 	// startedAt is when the watcher started, since orchestrators that ran before a restart come back after it.
 	startedAt time.Time
 	// settling keeps a mention to one final outcome.

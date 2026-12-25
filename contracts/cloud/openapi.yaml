@@ -14410,7 +14410,9 @@ components:
             no Fork. orchestrator.objectives when createOrchestrator takes
             objectiveTemplate and setOrchestratorIdentity takes objectiveRules,
             prWatch, prWatchLimit and morningBrief; without it a client sends
-            none of them.
+            none of them. orchestrator.objective-template when
+            setOrchestratorIdentity also takes objectiveTemplate; without it a
+            client sends none.
             cloud-desktop when the control plane serves Cloud
             Desktop, each session's isolated virtual Linux desktop (its
             desktop routes are outside this contract); without it those
@@ -16964,6 +16966,9 @@ components:
           type: string
         objective:
           type: string
+        objectiveTemplate:
+          type: string
+          description: The ready objective it was made from, empty for one the user wrote.
         objectiveRules:
           type: string
           description: How the orchestrator works toward its objective, separate from the user's orchestratorRules, which win over these.
@@ -17310,13 +17315,20 @@ components:
         a prWatchLimit or morningBrief true without one are refused with 422
         validation_error. An empty objectiveRules clears them. prWatchLimit is
         1 to 50 (50 is "all"). morningBrief true adds the objective-managed
-        daily 9 am brief and false removes it.
+        daily 9 am brief and false removes it. objectiveTemplate, sent only
+        with an objective and only to a control plane whose offering lists
+        orchestrator.objective-template, makes that objective the ready one it
+        names: the orchestrator takes the template's objectiveRules, prWatch
+        and objective-managed routines. An unknown template, or an empty
+        objective, ignores it.
       properties:
         name:
           type: [string, "null"]
         color:
           type: [string, "null"]
         objective:
+          type: [string, "null"]
+        objectiveTemplate:
           type: [string, "null"]
         objectiveRules:
           type: [string, "null"]

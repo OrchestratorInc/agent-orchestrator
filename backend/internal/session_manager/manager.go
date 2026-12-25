@@ -7214,8 +7214,12 @@ func (m *Manager) SendFrom(ctx context.Context, id domain.SessionID, sender, mes
 	return m.send(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{InteractionAt: m.clock(), SenderName: sender})
 }
 
-// SendBotAutomationPrompt admits a prompt to Chat without deferring it across an interface switch.
-func (m *Manager) SendBotAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, ownerID string) error {
+// SendAutomationPrompt delivers a run's prompt under its automation's name. One a
+// bot owns goes to Chat without being deferred across an interface switch.
+func (m *Manager) SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, automationName, ownerID string) error {
+	if ownerID == "" {
+		return m.send(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{InteractionAt: m.clock(), SenderName: automationName})
+	}
 	if store, ok := m.store.(interfaceTransitionStore); ok {
 		if _, active, err := store.GetActiveSessionInterfaceTransition(ctx, id); err != nil {
 			return err
@@ -7223,7 +7227,7 @@ func (m *Manager) SendBotAutomationPrompt(ctx context.Context, id domain.Session
 			return ErrInterfaceTransitionInProgress
 		}
 	}
-	_, handled, err := m.sendChat(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{InteractionAt: m.clock(), ExpectedOwnerID: ownerID})
+	_, handled, err := m.sendChat(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{InteractionAt: m.clock(), ExpectedOwnerID: ownerID, SenderName: automationName})
 	if err != nil {
 		return err
 	}

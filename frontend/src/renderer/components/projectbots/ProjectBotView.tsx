@@ -1,6 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { useOrchestratorHome } from "../../hooks/useOrchestratorPlaces";
 import { useRunsOn } from "../../hooks/useRunsOn";
@@ -10,13 +11,16 @@ import { useRemoteHosts } from "../../hooks/useRemoteHosts";
 import { useCloudWorkspacesLoading, useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
 import { CloudCpError } from "../../lib/cloud-cp";
+import { PLAN_LIMIT_CODES } from "../../lib/cloud-error-copy";
 import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
+import { openCloudUpgrade } from "../../lib/cloud-upgrade";
 import { useUiStore } from "../../stores/ui-store";
 import { newestActiveOrchestrator, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { BotChatSurface, BotNotice, BotSettingUp } from "../bots/BotChatSurface";
 import { placeOf, RUNS_ON_CLOUD } from "../../lib/runs-on";
 import { CombineOffer } from "../CombineOrchestrators";
 import { useMoveSignIn } from "../MoveCloudAccess";
+import { BotMascot } from "../bots/BotMascot";
 import { BotOpsProvider, type BotView, projectBotView, useProjectBotOps } from "../bots/bot-ops";
 import { CloudMark } from "../CloudMark";
 import { Button } from "../ui/button";
@@ -110,6 +114,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 		session.id === homeId && session.kind === "orchestrator" && session.isTerminated !== true && session.mode === "chat") ?? false;
 	const refetchEnsure = ensure.refetch;
 	const startFailed = Boolean(ensure.error) || ensure.data?.state === "failed";
+	const offering = useCloudOffering();
 	const connections = useProviderConnections(Boolean(target.cloudOrgId) && !guest && startFailed);
 	// Only a start the control plane refused can be for want of an agent; a server fault or a request that never arrived keeps its own error and Retry.
 	const startRefused = ensure.data?.state === "failed" || (ensure.error instanceof CloudCpError && ensure.error.status >= 400 && ensure.error.status < 500);
@@ -156,6 +161,9 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	}
 	if (offline) return <BotNotice alert>{t("projectBots.hostOffline", { host: host?.label ?? hostId ?? "" })}</BotNotice>;
 
+	const planLimit = ensure.data?.state === "failed" && PLAN_LIMIT_CODES.includes(ensure.data.reasonCode ?? "")
+		? { reason: ensure.data.reason }
+		: ensure.error instanceof CloudCpError && PLAN_LIMIT_CODES.includes(ensure.error.code ?? "") ? { reason: ensure.error.message } : undefined;
 	const retry = <Button size="sm" variant="outline" onClick={() => void ensure.refetch()}>{t("projectBots.chat.retry")}</Button>;
 	const noHome = guest ? (
 		<BotNotice>{t("projectBots.chat.ownerStarts")}</BotNotice>
@@ -163,6 +171,8 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 		<BotNotice action={<Button size="sm" variant="primary" onClick={() => openGlobalSettings("harness", { harnessView: "cloud" })}>{t("createProject.openHarnessSettings")}</Button>}>
 			{t("projectBots.create.cloudAgentNeeded")}
 		</BotNotice>
+	) : planLimit ? (
+		<BotLimitNotice bot={bot} reason={planLimit.reason} canUpgrade={Boolean(target.cloudOrgId) && offering.selfServeBilling && offering.canManageBilling} retry={retry} />
 	) : ensure.error ? (
 		<BotNotice alert action={retry}>{apiErrorMessage(ensure.error, t("projectBots.chat.failed"))}</BotNotice>
 	) : ensure.data?.state === "failed" ? (
@@ -237,5 +247,23 @@ function ProjectOrchestrator({ workspace, sessions, bot, target, hostLabel, home
 				onPanelOpenChange={onPanelOpenChange}
 			/>
 		</BotOpsProvider>
+	);
+}
+
+/** The bot itself says its plan's limit stopped it from starting, with what to do next. */
+function BotLimitNotice({ bot, reason, canUpgrade, retry }: { bot: OrchestratorIdentityView; reason?: string; canUpgrade: boolean; retry: React.ReactNode }) {
+	const { t } = useTranslation();
+	return (
+		<div role="alert" data-testid="bot-limit-notice" className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center">
+			<BotMascot color={bot.color} className="h-20 w-24" />
+			<div className="flex max-w-md flex-col gap-1.5">
+				<p className="text-subtitle font-semibold text-foreground">{t("projectBots.chat.limitReached")}</p>
+				<p className="text-sm text-muted-foreground">{reason?.trim() || t("cloud.planLimit.refused")}</p>
+			</div>
+			<div className="flex items-center gap-2">
+				{canUpgrade ? <Button size="sm" variant="primary" onClick={() => openCloudUpgrade("limit_notice")}>{t("cloud.planLimit.upgrade")}</Button> : null}
+				{retry}
+			</div>
+		</div>
 	);
 }

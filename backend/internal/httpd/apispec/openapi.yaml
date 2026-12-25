@@ -36124,6 +36124,8 @@ components:
           type: string
         objectiveRules:
           type: string
+        objectiveTemplate:
+          type: string
         orchestratorId:
           type: string
         prWatch:
@@ -40417,6 +40419,10 @@ components:
           - "null"
           - string
         objectiveRules:
+          type:
+          - "null"
+          - string
+        objectiveTemplate:
           type:
           - "null"
           - string
