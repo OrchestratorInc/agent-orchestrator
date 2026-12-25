@@ -224,6 +224,7 @@ vi.mock("../lib/bridge", () => ({
 		remotes: { list: shellMocks.listRemoteHosts },
 		updates: { shellShown: shellMocks.shellShown },
 		cloud: { signIn: shellMocks.cloudSignIn },
+		terminal: { setFocused: () => undefined },
 	},
 }));
 
