@@ -7,20 +7,20 @@ import type { Theme } from "../theme";
 import { useThemedStyles } from "../ThemeProvider";
 import { radius, space, type } from "../tokens";
 import { ChatMarkdown } from "./ChatMarkdown";
-import { orchestratorMessageOf } from "./orchestratorChat";
+import type { Joins } from "./bubbleRuns";
+import { orchestratorMessageBody, orchestratorMessageOf, orchestratorMessageText } from "./orchestratorChat";
 import { useOrchestratorChat } from "./orchestratorChatContext";
 import { ReplyBubble } from "./ReplyBubbles";
 import type { ConversationActivity } from "./types";
 
 /** A tell or digest, drawn as the orchestrator's reply: its headline, then the rest behind "Show more". */
-export function OrchestratorMessageRow({ activity, conversationId }: { activity: ConversationActivity; conversationId: string }) {
+export function OrchestratorMessageRow({ activity, conversationId, above, below }: { activity: ConversationActivity; conversationId: string } & Joins) {
 	const styles = useThemedStyles(makeStyles);
 	const [open, setOpen] = useState(false);
 	const { face } = useOrchestratorChat();
 	const message = orchestratorMessageOf(activity);
 	if (!message) return null;
-	const list = message.items.length > 0 ? message.items.map((line) => `- ${line.replace(/\n+/g, " ")}`).join("\n") : "";
-	const body = [message.text, list].filter(Boolean).join("\n\n");
+	const body = orchestratorMessageBody(message);
 	const content = (
 		<>
 			<ChatMarkdown text={body} />
@@ -34,8 +34,8 @@ export function OrchestratorMessageRow({ activity, conversationId }: { activity:
 		</>
 	);
 	return (
-		<View style={styles.row} testID="orchestrator-message">
-			{face ? <ReplyBubble fills={Boolean(list) || open} copyText={message.detail ? `${body}\n\n${message.detail}` : body} target={{ conversationId, messageId: activity.id, revision: activity.revision, role: "assistant", turnId: activity.turnId, text: body, start: 0 }}>{content}</ReplyBubble> : <View style={styles.plain}>{content}</View>}
+		<View style={[styles.row, above && styles.closeAbove, below && styles.closeBelow]} testID="orchestrator-message">
+			{face ? <ReplyBubble above={above} below={below} fills={message.items.length > 0 || open} copyText={orchestratorMessageText(message)} target={{ conversationId, messageId: activity.id, revision: activity.revision, role: "assistant", turnId: activity.turnId, text: body, start: 0 }}>{content}</ReplyBubble> : <View style={styles.plain}>{content}</View>}
 		</View>
 	);
 }
@@ -53,6 +53,8 @@ export function OrchestratorEraMarker({ era }: { era: "v1" | "v2" }) {
 function makeStyles(t: Theme) {
 	return StyleSheet.create({
 		row: { paddingTop: space.sm, paddingBottom: space.xs, alignItems: "flex-start" },
+		closeAbove: { paddingTop: 0 },
+		closeBelow: { paddingBottom: space.xxs },
 		// Without its face it reads as the agent's reply does: on the page, not in a bubble.
 		plain: { alignSelf: "stretch" },
 		detail: { marginTop: space.sm },

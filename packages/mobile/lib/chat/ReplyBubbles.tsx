@@ -6,6 +6,7 @@ import { useThemedStyles } from "../ThemeProvider";
 import { radius, space } from "../tokens";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { MessageBubble } from "./MessageBubble";
+import type { Joins } from "./bubbleRuns";
 import type { MessageTarget } from "./messageReactions";
 import type { ChatExcerpt } from "./types";
 
@@ -21,12 +22,12 @@ function useReplyBubbleWidth(): number {
  * An orchestrator's reply as the desktop draws it: a few small bubbles rather
  * than one tall one, a table in a bubble of its own, and code as its card.
  */
-export function ReplyBubbles({ text, streaming, selectionSource, turnId }: { text: string; streaming: boolean; /** The finished message, which can be reacted to and answered. */ selectionSource?: Omit<ChatExcerpt, "text">; turnId?: string }) {
+export function ReplyBubbles({ text, streaming, selectionSource, turnId, above, below }: { text: string; streaming: boolean; /** The finished message, which can be reacted to and answered. */ selectionSource?: Omit<ChatExcerpt, "text">; turnId?: string } & Joins) {
 	const styles = useThemedStyles(makeStyles);
 	const width = useReplyBubbleWidth();
 	const parts = useMemo(() => replyBubbleParts(text, streaming), [text, streaming]);
 	if (!text.trim()) return null;
-	const inBubble = (index: number) => parts[index]?.kind === "text" || parts[index]?.kind === "table";
+	const inBubble = (index: number) => index < 0 ? above === "bubble" : index >= parts.length ? below === "bubble" : parts[index].kind === "text" || parts[index].kind === "table";
 	return (
 		<View style={styles.parts}>
 			{parts.map((part, index) => {
@@ -45,12 +46,13 @@ export function ReplyBubbles({ text, streaming, selectionSource, turnId }: { tex
 }
 
 /** One bubble on the orchestrator's side, for what is not a plain reply. A list `fills` it: in a box as wide as its text, its lines wrap past the box. */
-export function ReplyBubble({ children, fills = false, widest = Infinity, target, copyText }: { children: ReactNode; fills?: boolean; widest?: number; /** The message it says, which can be reacted to, answered and copied. */ target?: MessageTarget; copyText?: string }) {
+export function ReplyBubble({ children, fills = false, widest = Infinity, target, copyText, above, below }: { children: ReactNode; fills?: boolean; widest?: number; /** The message it says, which can be reacted to, answered and copied. */ target?: MessageTarget; copyText?: string } & Joins) {
 	const styles = useThemedStyles(makeStyles);
 	const width = Math.min(useReplyBubbleWidth(), widest);
 	const size = fills ? { width, maxWidth: "100%" as const } : { maxWidth: width };
-	if (target) return <MessageBubble target={target} copyText={copyText ?? target.text} size={size} bubble={styles.surface}>{children}</MessageBubble>;
-	return <View style={[styles.surface, styles.place, size]}>{children}</View>;
+	const surface = [styles.surface, above === "bubble" && styles.joinAbove, below === "bubble" && styles.joinBelow];
+	if (target) return <MessageBubble target={target} copyText={copyText ?? target.text} size={size} bubble={surface}>{children}</MessageBubble>;
+	return <View style={[surface, styles.place, size]}>{children}</View>;
 }
 
 const makeStyles = (t: Theme) =>

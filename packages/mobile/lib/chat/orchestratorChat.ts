@@ -40,6 +40,16 @@ export function orchestratorMessageOf(item: ConversationItem): OrchestratorMessa
 	return { kind: record.kind === "digest" ? "digest" : "tell", text: headline, ...(detail ? { detail } : {}), items };
 }
 
+/** Its headline and lines, as the bubble shows them before "Show more". */
+export function orchestratorMessageBody({ text, items }: OrchestratorMessage): string {
+	return [text, items.map((line) => `- ${line.replace(/\n+/g, " ")}`).join("\n")].filter(Boolean).join("\n\n");
+}
+
+/** Everything it says, for a copy. */
+export function orchestratorMessageText(message: OrchestratorMessage): string {
+	return [orchestratorMessageBody(message), message.detail].filter(Boolean).join("\n\n");
+}
+
 /** What was recorded in the chat for the user: a tell, a digest or a mentioned orchestrator's answer. */
 export function isOrchestratorMessage(item: ConversationItem): boolean {
 	return orchestratorMessageOf(item) !== undefined || botReplyOf(item) !== undefined;

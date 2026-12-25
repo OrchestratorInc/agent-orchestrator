@@ -87,7 +87,7 @@ describe("streaming response layout", () => {
 		// The quote source is memoized, so the selection handler and the memoized
 		// text and code blocks below it hold while the reply holds still.
 		expect(reply).toContain("const selectionSource = useMemo(() => quotable ?");
-		expect(source).toContain("<AssistantReply message={item} conversationId={conversationId} completed={completed} />");
+		expect(source).toContain("<AssistantReply message={item} conversationId={conversationId} completed={completed} above={above} below={below} />");
 	});
 
 	// A session switch reuses the timeline: the new conversation's pacing starts clean.
