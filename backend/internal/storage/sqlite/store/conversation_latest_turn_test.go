@@ -334,6 +334,23 @@ func TestSelectConversationLivenessForSessionsTracksWriteAndRunningTool(t *testi
 		t.Fatalf("LastLifeAt = %v, want %v", got[session.ID].LastLifeAt, doneAt)
 	}
 	if err := s.UpsertActivity(ctx, conversation.ID, "", domain.ConversationActivity{
+		ID:             "act-cmd-2",
+		ProviderItemID: "item-cmd-2",
+		TurnID:         "turn-a",
+		Kind:           domain.ActivityKindCommand,
+		Status:         domain.ActivityStatusPending,
+		Summary:        "command of a background subagent",
+	}, doneAt); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.SelectConversationLivenessForSessions(ctx, []domain.SessionID{session.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got[session.ID].HasRunningTool {
+		t.Fatal("pending command not reported as a running tool")
+	}
+	if err := s.UpsertActivity(ctx, conversation.ID, "", domain.ConversationActivity{
 		ID:             "act-retry-1",
 		ProviderItemID: "item-retry-1",
 		TurnID:         "turn-a",

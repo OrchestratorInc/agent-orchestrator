@@ -120,7 +120,8 @@ WHERE conversation_turns.state = 'failed';
 
 -- Newest sign of life per active Chat session (latest message or activity write,
 -- not a provider retry notice)
--- plus whether a tool call is still running on the active branch.
+-- plus whether a tool call is still open on the active branch. A command of a
+-- background Claude subagent stays pending while it runs.
 -- name: SelectConversationLivenessForSessions :many
 WITH wanted_session AS (
     SELECT CAST(j.value AS TEXT) AS session_id
@@ -154,7 +155,7 @@ SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
            JOIN conversations AS conv ON conv.id = running_act.conversation_id
            WHERE running_act.conversation_id = session_conversation.conversation_id
              AND running_act.branch_id = conv.active_branch_id
-             AND running_act.status = 'running'
+             AND running_act.status IN ('pending', 'running')
              AND running_act.kind IN ('command', 'file_change', 'mcp_tool')
              AND NOT EXISTS (
                  SELECT 1 FROM conversation_turns AS settled_turn
