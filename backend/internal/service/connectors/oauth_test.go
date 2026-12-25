@@ -829,6 +829,8 @@ func TestASignInReachesItsOwnServerAndPublicAddressesOnly(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			localCalls.Store(0)
+			var named atomic.Value
+			named.Store(tc.named)
 			writeJSON := func(w http.ResponseWriter, status int, body any) {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(status)
@@ -845,7 +847,7 @@ func TestASignInReachesItsOwnServerAndPublicAddressesOnly(t *testing.T) {
 			mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, _ *http.Request) {
 				writeJSON(w, http.StatusOK, map[string]any{
 					"issuer": own, "authorization_endpoint": own + "/authorize", "token_endpoint": own + "/token",
-					"registration_endpoint": tc.named + "/register", "response_types_supported": []string{"code"},
+					"registration_endpoint": named.Load().(string) + "/register", "response_types_supported": []string{"code"},
 					"grant_types_supported": []string{"authorization_code", "refresh_token"}, "code_challenge_methods_supported": []string{"S256"},
 					"token_endpoint_auth_methods_supported": []string{"none"},
 				})
@@ -885,6 +887,10 @@ func TestASignInReachesItsOwnServerAndPublicAddressesOnly(t *testing.T) {
 			token, err := svc.tokenSource(created.ID).Token()
 			if tc.refused && err == nil || !tc.refused && (err != nil || token.AccessToken != "access-2") {
 				t.Errorf("renewed token = %+v, %v", token, err)
+			}
+			named.Store(own)
+			if page, err := svc.StartSignIn(ctx, created.ID); err != nil || !strings.HasPrefix(page, own+"/authorize?") {
+				t.Errorf("sign-in page once the server names its own endpoints = %q, %v", page, err)
 			}
 			if got := localCalls.Load(); got != 0 {
 				t.Errorf("the local address got %d requests", got)

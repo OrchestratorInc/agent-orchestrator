@@ -572,6 +572,8 @@ func sameHostRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
+var errNotPublic = errors.New("not a public address")
+
 var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
 
 // signInClient reaches the connector's own server as s.http does; the other addresses a sign-in names must be public.
@@ -626,7 +628,12 @@ func signInAddressAllowed(address string, onThisComputer bool, daemon *url.URL) 
 	if onThisComputer && ip.IsLoopback() && (daemon == nil || daemon.Port() != strconv.Itoa(int(target.Port()))) {
 		return nil
 	}
-	return errors.Errorf("the sign-in names %s, which is not a public address", ip)
+	return errors.Errorf("the sign-in names %s, which is %w", ip, errNotPublic)
+}
+
+func needsNewSignIn(err error) bool {
+	var refused *oauth2.RetrieveError
+	return errors.Is(err, errNotPublic) || errors.As(err, &refused) && refused.ErrorCode == "invalid_grant"
 }
 
 func signInFailed(err error) error {
