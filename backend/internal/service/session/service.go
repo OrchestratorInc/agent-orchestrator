@@ -24,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/reqid"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionfork"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
@@ -741,7 +742,7 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		}
 		if installed := domain.AgentHarness(readiness.ID); domain.SameAgent(cfg.Harness, installed) {
 			if cfg.Fork != nil && cfg.Fork.Handoff == nil && cfg.Harness != installed {
-				return domain.Session{}, 0, 0, apierr.Conflict("OPENCODE_FORK_NEEDS_RESUME", "Resume this chat before you fork it", nil)
+				return domain.Session{}, 0, 0, &sessionfork.Refusal{Code: "FORK_NEEDS_RESUME", Message: "Resume this session to fork it."}
 			}
 			cfg.Harness = installed
 		}
