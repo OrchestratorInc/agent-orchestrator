@@ -1,4 +1,5 @@
 import { useWorkerLabels } from "./WorkerLabelContext";
+import { opensInMainView, type SessionOpenOptions } from "../lib/session-panel";
 import { useQuery } from "@tanstack/react-query";
 import { branchTopic, limitBoardPullRequests } from "@aoagents/product-ui";
 import { useReducedMotion } from "motion/react";
@@ -127,7 +128,7 @@ export type SessionQuickDetailsProps = {
 	 */
 	botSessions?: WorkspaceSession[];
 	/** Opens one of the bot's sessions from its row. */
-	onOpenSession?: (sessionId: string) => void;
+	onOpenSession?: (sessionId: string, options?: SessionOpenOptions) => void;
 	/** A bot's routines, one line each: its name, then when it runs. A row opens Summary, which says the rest. */
 	botRoutines?: readonly { id: string; name: string; scheduleText: string; paused?: boolean }[];
 };
@@ -621,13 +622,13 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 									: <span aria-hidden="true" className="size-icon-sm shrink-0" />}
 								key={botSession.id}
 								label={botSession.title || botSession.id}
-								onClick={() => onOpenSession?.(botSession.id)}
+								onClick={(event) => (opensInMainView(event) ? onOpenSession?.(botSession.id, { mainView: true }) : onOpenSession?.(botSession.id))}
 								testId="quick-details-bot-session"
 							/>
 						))}
 						{botSessions.length > BOT_SESSION_LIMIT ? (
 							// A row like the sessions above it: the chevron sits in their icon column.
-							<button
+							<Pressable
 								aria-expanded={sessionsExpanded}
 								className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 								data-testid="quick-details-session-overflow-toggle"
@@ -636,7 +637,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							>
 								<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform", sessionsExpanded && "rotate-180")} />
 								<span className="truncate">{sessionsExpanded ? t("shell.showLess") : t("shell.showMore")}</span>
-							</button>
+							</Pressable>
 						) : null}
 						{subagentsAvailable || showReviews ? <div className="mx-2 my-1 border-t border-border" /> : null}
 					</>
@@ -692,7 +693,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							/>
 						))}
 						{botRoutines.length > BOT_ROUTINE_LIMIT ? (
-							<button
+							<Pressable
 								aria-expanded={routinesExpanded}
 								className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 								data-testid="quick-details-routine-overflow-toggle"
@@ -701,7 +702,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							>
 								<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform", routinesExpanded && "rotate-180")} />
 								<span className="truncate">{routinesExpanded ? t("shell.showLess") : t("shell.showMore")}</span>
-							</button>
+							</Pressable>
 						) : null}
 					</div>
 				</>

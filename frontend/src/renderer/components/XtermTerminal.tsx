@@ -35,6 +35,7 @@ import type {
 import { aoBridge } from "../lib/bridge";
 import { isDialogOrMenuOpenOutside } from "../lib/dom-selectors";
 import { TERMINAL_FONT_SIZE_DEFAULT } from "../lib/design-tokens";
+import { isTerminalFocusHandoff, normalizedTerminalShortcut } from "../lib/terminal-type-ahead";
 import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { findSessionLinks } from "../lib/session-links";
 import { droppedPathsText } from "../lib/terminal-drop";
@@ -255,61 +256,6 @@ function terminalFontSizeDelta(event: KeyboardEvent): -1 | 0 | 1 {
 	);
 }
 
-function normalizedTerminalShortcut(event: KeyboardEvent): string | null {
-	if (event.shiftKey) return null;
-
-	// macOS Command chords → readline (iTerm2 Natural Text Editing). Do not
-	// treat the Windows key (metaKey on Win/Linux) as Command, and do not
-	// rewrite Windows Home/End: those must fall through to xterm's native
-	// sequences because Ctrl+A is SelectAll in default PSReadLine (#3093).
-	if (event.metaKey && !event.ctrlKey && !event.altKey && isMacPlatform()) {
-		switch (event.key) {
-			case "ArrowLeft":
-				return "\x01";
-			case "ArrowRight":
-				return "\x05";
-			case "Backspace":
-				return "\x15";
-			default:
-				return null;
-		}
-	}
-
-	if (event.metaKey) return null;
-
-	if (event.altKey && !event.ctrlKey) {
-		switch (event.key) {
-			case "ArrowLeft":
-				return "\x1bb";
-			case "ArrowRight":
-				return "\x1bf";
-			case "Backspace":
-				return "\x1b\x7f";
-			case "Delete":
-				return "\x1bd";
-			default:
-				return null;
-		}
-	}
-
-	if (event.ctrlKey && !event.altKey) {
-		switch (event.key) {
-			case "ArrowLeft":
-				return "\x1b[1;5D";
-			case "ArrowRight":
-				return "\x1b[1;5C";
-			case "Backspace":
-				return "\x1b\x7f";
-			case "Delete":
-				return "\x1bd";
-			default:
-				return null;
-		}
-	}
-
-	return null;
-}
-
 // The search overlay renders inside the terminal's shell element, so the shell's
 // listeners also see events meant for its input. Without this check a paste in
 // the search box is blocked and written to the PTY instead.
@@ -325,23 +271,7 @@ function terminalHasFocus(host: HTMLElement): boolean {
 function canAutoFocusTerminal(host: HTMLElement): boolean {
 	if (isDialogOrMenuOpenOutside(host)) return false;
 	const activeElement = document.activeElement;
-	if (!(activeElement instanceof HTMLElement) || activeElement === document.body || !activeElement.isConnected) return true;
-	if (host.contains(activeElement)) return true;
-	// Selecting a session in the sidebar deliberately leaves its navigation
-	// button focused. Terminal tabs and controls that launch an inline PTY are
-	// the same intentional handoff. Every other focused control remains
-	// authoritative.
-	return (
-		activeElement.matches("button[aria-current='page']") ||
-		activeElement.matches("button[data-terminal-focus-handoff='true']") ||
-		(activeElement.matches("button[role='tab']") &&
-			activeElement.closest('[data-testid="session-workspace-topbar"]') !== null) ||
-		// Shell-tab close/rename affordances carry the marker on the button
-		// itself (ShellTerminalTab). Match the button directly — not via
-		// closest() — because the session tab's ⋮ trigger sits inside a
-		// wrapper div[data-terminal-tab-action] that must stay excluded.
-		activeElement.matches("button[data-terminal-tab-action='true']")
-	);
+	return (activeElement !== null && host.contains(activeElement)) || isTerminalFocusHandoff(activeElement);
 }
 
 type XtermInternal = Terminal & {

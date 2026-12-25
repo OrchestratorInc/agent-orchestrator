@@ -8,14 +8,25 @@ import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars"
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useRouter, useRouterState } from "@tanstack/react-router";
 import {
+	AutoScrollActivator,
 	DndContext,
 	KeyboardSensor,
 	PointerSensor,
 	closestCenter,
+	getClientRect,
+	pointerWithin,
 	useSensor,
 	useSensors,
+	type AutoScrollOptions,
+	type ClientRect,
+	type CollisionDetection,
+	type DataRef,
+	type DroppableContainer,
+	type KeyboardCoordinateGetter,
 	type Modifier,
 	type DragEndEvent,
+	type DragStartEvent,
+	type UniqueIdentifier,
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -51,7 +62,7 @@ import { useLocalSignInDialogStore } from "../stores/local-signin-dialog-store";
 import { useShellMaybe } from "../lib/shell-context";
 import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { MAX_SESSION_DISPLAY_NAME_LEN, useSessionRename } from "../hooks/useSessionRename";
-import { useSessionPreviewHover } from "../hooks/useSessionPreviewHover";
+import { setSessionPreviewDragSuppressed, useSessionPreviewHover } from "../hooks/useSessionPreviewHover";
 import { type AppShortcutId, effectiveShortcutBindings, shortcutBindingKeys } from "../../shared/shortcuts";
 import {
 	ContextMenu,
@@ -129,7 +140,8 @@ import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } fr
 import { ResizeHandle } from "./ResizeHandle";
 import { SidebarSectionsSplit } from "./SidebarSectionsSplit";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
-import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
+import { SessionActivityGlyph } from "./SessionMarkerGlyph";
+import { SessionMessageAge, SessionStatusDot } from "./SessionRowStatus";
 import { BotMascot } from "./bots/BotMascot";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
 import { type BotWorkspace, isProjectBotWorkspace, ProjectOrchestratorsRail, sidebarOrchestrators, sidebarWorkerOwners, useOpenProjectBotView, useProjectBotViewActive } from "./projectbots/ProjectBotsSidebar";
@@ -225,12 +237,63 @@ const KEYBOARD_SENSOR_OPTIONS = {
 	keyboardCodes: { start: ["Space"], cancel: ["Escape"], end: ["Space"] },
 };
 
-function useReorderSensors() {
+function useReorderSensors(keyboardOptions = KEYBOARD_SENSOR_OPTIONS) {
 	return useSensors(
 		useSensor(PointerSensor, POINTER_SENSOR_OPTIONS),
-		useSensor(KeyboardSensor, KEYBOARD_SENSOR_OPTIONS),
+		useSensor(KeyboardSensor, keyboardOptions),
 	);
 }
+
+const isPinnedOrchestrator = (entry: { data: DataRef } | null | undefined) => entry?.data.current?.pinned === true;
+
+/** dnd-kit's drop-target map, holding only one side of the orchestrator pin boundary. */
+class SamePinDroppables extends Map<UniqueIdentifier, DroppableContainer> {
+	override get(id: UniqueIdentifier | null | undefined) {
+		return id == null ? undefined : super.get(id);
+	}
+	toArray() {
+		return Array.from(this.values());
+	}
+	getEnabled() {
+		return this.toArray().filter((container) => !container.disabled);
+	}
+	getNodeFor(id: UniqueIdentifier | null | undefined) {
+		return this.get(id)?.node.current ?? undefined;
+	}
+}
+
+// Pins and the rest each sort among themselves, by keyboard as by pointer.
+const orchestratorKeyboardCoordinates: KeyboardCoordinateGetter = (event, args) => {
+	const { active, droppableContainers } = args.context;
+	const pinned = isPinnedOrchestrator(active);
+	const scoped = new SamePinDroppables(droppableContainers.getEnabled().filter((container) => isPinnedOrchestrator(container) === pinned).map((container): [UniqueIdentifier, DroppableContainer] => [container.id, container]));
+	return sortableKeyboardCoordinates(event, { ...args, context: { ...args.context, droppableContainers: scoped } });
+};
+const ORCHESTRATOR_KEYBOARD_SENSOR_OPTIONS = { ...KEYBOARD_SENSOR_OPTIONS, coordinateGetter: orchestratorKeyboardCoordinates };
+
+// The keyboard puts the dragged row's bottom on a later target's bottom and its top on an earlier one's top; rows with workers differ in height.
+const closestEdge: CollisionDetection = ({ active, collisionRect, droppableContainers, droppableRects }) => {
+	const home = droppableRects.get(active.id);
+	const below = Boolean(home && collisionRect.top > home.top);
+	return droppableContainers
+		.flatMap((container) => {
+			const rect = droppableRects.get(container.id);
+			const value = rect ? (below ? Math.abs(rect.bottom - collisionRect.bottom) : Math.abs(rect.top - collisionRect.top)) : null;
+			return value === null ? [] : [{ id: container.id, data: { droppableContainer: container, value } }];
+		})
+		.sort((a, b) => a.data.value - b.data.value);
+};
+
+// Rows with workers are tall, so the target is the row under the pointer, or the nearest one to it.
+const orchestratorCollisions: CollisionDetection = (args) => {
+	const pinned = isPinnedOrchestrator(args.active);
+	const scoped = { ...args, droppableContainers: args.droppableContainers.filter((container) => isPinnedOrchestrator(container) === pinned) };
+	const pointer = args.pointerCoordinates;
+	if (!pointer) return closestEdge(scoped);
+	const pointed = pointerWithin(scoped);
+	if (pointed.length) return pointed;
+	return closestCenter({ ...scoped, collisionRect: { top: pointer.y, bottom: pointer.y, left: pointer.x, right: pointer.x, width: 0, height: 0 } });
+};
 
 // Browsers dispatch a click after pointerup even when dnd-kit has just completed
 // a drag. Suppress only that same-turn synthetic click; if no click follows,
@@ -550,59 +613,6 @@ function useSelection() {
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
 const centerPanelEdge = () => document.querySelector(".center-panel-surface");
-
-// A row flags only what the user has something to do about, a spinner while
-// its agent works (ahead of any marker), and otherwise a quiet dot. A marker that appears after the row is on screen pops in once; one already
-// there on mount does not.
-function SessionStatusDot({ session, indicator }: {
-	session: WorkspaceSession;
-	indicator: ReturnType<typeof getSessionRowIndicator>;
-}) {
-	// A working agent shows the spinner even when its PR has a state to flag:
-	// the agent may be on another PR, and the hover card has the PR detail.
-	// The marker returns once the agent stops.
-	const working = isSessionRowWorkingIndicator(indicator);
-	const marker = isSessionRowWorkingIndicator(indicator) ? null : indicator;
-	// Filled until the user has opened the session since it last changed.
-	const unread = useSessionUnread(session);
-	const previous = useRef(marker);
-	const [popped, setPopped] = useState(false);
-	useEffect(() => {
-		if (previous.current !== marker && marker) setPopped(true);
-		previous.current = marker;
-	}, [marker]);
-	// Rows with nothing to flag still get a quiet dot, so every title starts on
-	// the same column: filled while unread, hollow once the user has read it.
-	const stopped =
-		session.activity?.state === "exited" || session.status === "exited" || session.status === "no_signal";
-	return (
-		<span
-			aria-hidden="true"
-			className="relative z-[1] inline-flex shrink-0 items-center justify-center px-1.5"
-		>
-			{marker ? (
-				<SessionMarkerIcon
-					data-session-status={session.status}
-					marker={marker}
-					onPopEnd={() => setPopped(false)}
-					popped={popped}
-				/>
-			) : working ? (
-				<SessionActivityGlyph
-					data-session-spinner=""
-					data-session-status={session.status}
-					state={indicator === "fixing_ci" ? "fixing_ci" : "working"}
-				/>
-			) : (
-				<SessionActivityGlyph
-					data-session-idle={stopped ? "stopped" : "idle"}
-					data-session-status={session.status}
-					state={unread ? "unread" : "read"}
-				/>
-			)}
-		</span>
-	);
-}
 
 // Built on shadcn's sidebar primitives (components/ui/sidebar): the provider in
 // _shell owns the persistent open state. Collapsed sidebars move fully off-canvas.
@@ -1615,35 +1625,58 @@ function OrchestratorsSection({
 	const setOrchestratorOrder = useSidebarViewStore((state) => state.setOrchestratorOrder);
 	const pinnedIds = useSidebarViewStore((state) => state.pinnedOrchestratorIds);
 	const setOrchestratorPinned = useSidebarViewStore((state) => state.setOrchestratorPinned);
+	const setPinnedOrchestratorOrder = useSidebarViewStore((state) => state.setPinnedOrchestratorOrder);
 	const listedIds = useMemo(() => listed.map((project) => sessionUiKey(project.id, project.hostId)), [listed]);
-	const sensors = useReorderSensors();
+	const sensors = useReorderSensors(ORCHESTRATOR_KEYBOARD_SENSOR_OPTIONS);
 	const dragClickGuard = usePostDragClickGuard();
 	const [listDragging, setListDragging] = useState(false);
-	const [dropTransitionDisabledId, setDropTransitionDisabledId] = useState<string | null>(null);
-	const dropTransitionFrameRef = useRef<number | null>(null);
 	useGrabbingCursor(listDragging);
 	const listRef = useRef<HTMLDivElement>(null);
-	// Each row's parent is its own group, so bound drags by the whole list rather than dnd-kit's parent rect.
-	const restrictToOrchestratorList = useCallback<Modifier>(
-		(args) => restrictToListBounds({ ...args, containerNodeRect: listRef.current?.getBoundingClientRect() ?? args.containerNodeRect }),
-		[],
-	);
+	// The first and last orchestrator of the pinned rows, or of the rest, that the dragged row moves among.
+	const dragBlockRef = useRef<{ first: Element; last: Element } | null>(null);
+	const draggedRowRef = useRef<{ top: number; bottom: number } | null>(null);
+	const dragBlockRect = useCallback((): ClientRect | null => {
+		const list = listRef.current?.getBoundingClientRect();
+		const block = dragBlockRef.current;
+		if (!list) return null;
+		if (!block?.first.isConnected || !block.last.isConnected) return list;
+		const top = getClientRect(block.first, { ignoreTransform: true }).top;
+		const bottom = getClientRect(block.last, { ignoreTransform: true }).bottom;
+		return { left: list.left, right: list.right, width: list.width, top, bottom, height: bottom - top };
+	}, []);
+	const restrictToOrchestratorList = useCallback<Modifier>((args) => {
+		const transform = restrictToListBounds({ ...args, containerNodeRect: dragBlockRect() ?? args.containerNodeRect });
+		draggedRowRef.current = args.activeNodeRect ? { top: args.activeNodeRect.top + transform.y, bottom: args.activeNodeRect.bottom + transform.y } : null;
+		return transform;
+	}, [dragBlockRect]);
+	// Scroll only the Orchestrators list, toward the edge the dragged row is near, while its block continues past that edge.
+	const autoScroll = useMemo<AutoScrollOptions>(() => ({
+		activator: AutoScrollActivator.DraggableRect,
+		canScroll: (element) => {
+			const block = dragBlockRect();
+			const row = draggedRowRef.current;
+			if (!block || !row || element !== listRef.current?.closest("[data-sidebar-section-scroller]")) return false;
+			const view = element.getBoundingClientRect();
+			return row.top + row.bottom > view.top + view.bottom ? block.bottom > view.bottom + 1 : block.top < view.top - 1;
+		},
+	}), [dragBlockRect]);
 	const hasStickyRows = listedIds.some((key) => Boolean(workersByProject.get(key)?.length));
-	// Off while dragging: dnd-kit's transforms would be measured as covered rows.
 	useLayoutEffect(() => {
 		const list = listRef.current;
 		const scroller = list?.closest<HTMLElement>("[data-sidebar-section-scroller]");
-		if (!hasStickyRows || listDragging || !list || !scroller) return;
+		if (!hasStickyRows || !list || !scroller) return;
 		return keepStuckOrchestratorRowsClear(list, scroller);
-	}, [hasStickyRows, listDragging]);
+	}, [hasStickyRows]);
 
-	const clearDropTransitionFrame = useCallback(() => {
-		if (dropTransitionFrameRef.current !== null) {
-			cancelAnimationFrame(dropTransitionFrameRef.current);
-			dropTransitionFrameRef.current = null;
-		}
-	}, []);
-	useEffect(() => clearDropTransitionFrame, [clearDropTransitionFrame]);
+	useEffect(() => {
+		if (!listDragging) return;
+		setSessionPreviewDragSuppressed(true);
+		return () => {
+			dragBlockRef.current = null;
+			draggedRowRef.current = null;
+			setSessionPreviewDragSuppressed(false);
+		};
+	}, [listDragging]);
 
 	const handleSortChange = useCallback((value: string) => {
 		const next = value as SidebarOrchestratorSort;
@@ -1655,33 +1688,33 @@ function OrchestratorsSection({
 		setSort(next);
 	}, [listedIds, setOrchestratorOrder, setSort]);
 
+	const onDragStart = useCallback(({ active }: DragStartEvent) => {
+		const list = listRef.current;
+		const activePinned = pinnedIds.includes(String(active.id));
+		const groups = list ? Array.from(list.children).filter((_, index) => pinnedIds.includes(listedIds[index]) === activePinned) : [];
+		const first = groups.at(0);
+		const last = groups.at(-1);
+		dragBlockRef.current = first && last ? { first, last } : null;
+		setListDragging(true);
+	}, [listedIds, pinnedIds]);
+
+	// The new order lands in the same commit that ends the drag, so the first frame after a drop shows it.
 	const onDragEnd = useCallback(({ active, over }: DragEndEvent) => {
 		const activeId = String(active.id);
+		const overId = over ? String(over.id) : null;
 		dragClickGuard.markDragEnded(activeId);
-		clearDropTransitionFrame();
-		// Pins keep their pin order, so a drop on or among them glides home.
-		if (!over || pinnedIds.includes(activeId) || pinnedIds.includes(String(over.id))) {
-			setListDragging(false);
-			setDropTransitionDisabledId(null);
-			return;
-		}
-		const next = reorderById(listedIds, activeId, String(over.id));
+		const activePinned = pinnedIds.includes(activeId);
 		flushSync(() => {
-			if (next) setOrchestratorOrder(next);
+			if (overId && pinnedIds.includes(overId) === activePinned) {
+				const next = reorderById(activePinned ? pinnedIds : listedIds, activeId, overId);
+				if (next && activePinned) setPinnedOrchestratorOrder(next);
+				else if (next) setOrchestratorOrder(next);
+			}
 			setListDragging(false);
-			setDropTransitionDisabledId(activeId);
 		});
-		dropTransitionFrameRef.current = requestAnimationFrame(() => {
-			dropTransitionFrameRef.current = null;
-			setDropTransitionDisabledId(null);
-		});
-	}, [clearDropTransitionFrame, dragClickGuard, listedIds, pinnedIds, setOrchestratorOrder]);
+	}, [dragClickGuard, listedIds, pinnedIds, setOrchestratorOrder, setPinnedOrchestratorOrder]);
 
-	const onDragCancel = useCallback(() => {
-		clearDropTransitionFrame();
-		setListDragging(false);
-		setDropTransitionDisabledId(null);
-	}, [clearDropTransitionFrame]);
+	const onDragCancel = useCallback(() => setListDragging(false), []);
 	const sortLabel: Record<SidebarOrchestratorSort, string> = {
 		recent: t("shell.sortRecent"),
 		name: t("shell.sortName"),
@@ -1727,12 +1760,13 @@ function OrchestratorsSection({
 				wrapperClassName="flex flex-col flex-1"
 			>
 				<DndContext
-					collisionDetection={closestCenter}
+					autoScroll={autoScroll}
+					collisionDetection={orchestratorCollisions}
 					id={ORCHESTRATORS_DND_ID}
 					modifiers={[restrictToOrchestratorList]}
 					onDragCancel={onDragCancel}
 					onDragEnd={onDragEnd}
-					onDragStart={() => setListDragging(true)}
+					onDragStart={onDragStart}
 					sensors={sensors}
 				>
 					<SortableContext items={listedIds} strategy={verticalListSortingStrategy}>
@@ -1749,7 +1783,6 @@ function OrchestratorsSection({
 										onRemoveProject={onRemoveProject}
 										activeSessionId={project.hostId ? (selection.activeRemoteHostId === project.hostId ? selection.activeRemoteSessionId : undefined) : activeSessionId}
 										consumeDragClick={dragClickGuard.consumeClick}
-										dropTransitionDisabled={dropTransitionDisabledId === key}
 										hostLabel={project.hostId ? remoteProjects.find((item) => item.workspace === project)?.hostLabel : undefined}
 										key={JSON.stringify([key, project.kind, project.cloudOrgId])}
 										listIsDragging={listDragging}
@@ -1862,14 +1895,17 @@ function SessionsSectionHeader({
 	);
 }
 
-const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
-	dropTransitionDisabled,
-	...row
-}: Omit<ComponentProps<typeof OrchestratorListRow>, "reorder"> & { dropTransitionDisabled: boolean }) {
-	const { project } = row;
+const noLayoutAnimation = () => false;
+
+const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow(row: Omit<ComponentProps<typeof OrchestratorListRow>, "reorder">) {
+	const { project, listIsDragging = false, pinned } = row;
+	const data = useMemo(() => ({ pinned }), [pinned]);
 	const { attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition } = useSortable({
+		animateLayoutChanges: noLayoutAnimation,
+		data,
 		id: sessionUiKey(project.id, project.hostId),
 	});
+	const dropTransitionDisabled = !listIsDragging;
 	const reorder = useMemo(
 		() => ({ attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition, dropTransitionDisabled }),
 		[attributes, dropTransitionDisabled, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition],
@@ -1993,15 +2029,6 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const sticky = expanded && Boolean(workers?.length);
 	const showRowActions = !dragging && !contextMenuOpen;
 	const preview = useSessionPreviewHover(Boolean(menuOpen || contextMenuOpen || dragging));
-	const setPreviewRow = preview.rowRef;
-	const setSortableNode = reorder?.setNodeRef;
-	const rowNodeRef = useCallback(
-		(node: HTMLDivElement | null) => {
-			setPreviewRow(node);
-			setSortableNode?.(node);
-		},
-		[setPreviewRow, setSortableNode],
-	);
 	const { buildMenuEntries, removeDialog } = useProjectRowMenu({
 		workspace: project,
 		v2Bot: true,
@@ -2024,8 +2051,14 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	);
 
 	return (
-		// Its own box, so the next orchestrator pushes a stuck row out.
-		<div className="flex flex-col [gap:inherit]" data-orchestrator-group="">
+		// Its own box, so the next orchestrator pushes a stuck row out; its workers move with it in a drag.
+		<div
+			className={cn("flex flex-col [gap:inherit]", reorder?.isDragging && "relative z-chrome opacity-60")}
+			data-orchestrator-group=""
+			ref={reorder?.setNodeRef}
+			// oxlint-disable-next-line shadcn/no-inline-styles -- dnd-kit sets live drag transform and transition per frame
+			style={reorder ? sortableRowStyle(reorder) : undefined}
+		>
 		<ContextMenu
 			onOpenChange={(open) => {
 				setContextMenuOpen(open);
@@ -2045,15 +2078,13 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								active || unreadCount > 0 ? "text-foreground" : "text-muted-foreground",
 								// The highlight host clears its own fill on hover, so the backing is a pseudo-element.
 								sticky && "sticky top-0 z-[2] rounded-none before:absolute before:inset-0 before:bg-sidebar before:content-['']",
-								reorder?.isDragging && "z-chrome cursor-grabbing opacity-60",
+								reorder?.isDragging && "cursor-grabbing",
 							)}
 							data-dragging={reorder?.isDragging ? "true" : undefined}
 							data-orchestrator-row={project.id}
 							data-preview-open={preview.open ? "" : undefined}
 							data-unread={unreadCount > 0 ? "true" : undefined}
-							ref={rowNodeRef}
-							// oxlint-disable-next-line shadcn/no-inline-styles -- dnd-kit sets live drag transform and transition per frame
-							style={reorder ? sortableRowStyle(reorder) : undefined}
+							ref={preview.rowRef}
 							{...preview.triggerProps}
 						>
 							<NavRowHighlight active={active} disabled={dragging} />
@@ -2207,7 +2238,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		{expanded && workers?.length ? (
 			<WorkerLabelContext.Provider value>
 			<SessionRowDisplayContext.Provider value={workerDisplay}>
-				<div className={cn("sidebar-tree", detailed && "-mt-1.5", dragging && "invisible")} data-orchestrator-workers={detailed ? "detailed" : "compact"}>
+				<div className={cn("sidebar-tree", detailed && "-mt-1.5")} data-orchestrator-workers={detailed ? "detailed" : "compact"}>
 					<SidebarMenuSub className={FLAT_LIST_CLASS}>
 						{workers.map((entry) => (
 							<ListSessionRow
@@ -3225,26 +3256,6 @@ const SessionRow = memo(function SessionRow({
 				</ContextMenuContent>
 			) : null}
 		</ContextMenu>
-	);
-});
-
-const SessionMessageAge = memo(function SessionMessageAge({ session, inline = false }: { session: WorkspaceSession; inline?: boolean }) {
-	const { t } = useTranslation();
-	const at = session.lastInteractionAt ?? session.lastUserMessageAt;
-	if (!at) return null;
-
-	return (
-		<time
-			className={cn(
-				"flex min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-caption tabular-nums text-muted-foreground",
-				!inline && "absolute inset-y-0 right-2 z-[1] opacity-100 focus-visible-in-session-row:opacity-0",
-			)}
-			data-session-message-age=""
-			dateTime={at}
-			title={t("shell.lastMessageAt", { time: formatTimeCompact(at) })}
-		>
-			{formatTimeTerse(at)}
-		</time>
 	);
 });
 

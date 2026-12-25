@@ -29,6 +29,7 @@ var orchestratorOnlyRoutes = map[string]string{
 	"POST /api/v1/sessions/{sessionId}/follow-ups/{followUpId}/cancel": "ao follow-up cancel",
 	"POST /api/v1/sessions/{sessionId}/wakes/{wakeKey}/finish":         "finish_wake",
 	"POST /api/v1/projects/{id}/routines/{routineId}/pause":            "ao orchestrator routine pause",
+	"POST /api/v1/projects/{id}/follow-ups/{followUpId}/cancel":        "canceling a follow-up",
 	"POST /api/v1/projects/{id}/orchestrator/ensure-chat":              "starting the orchestrator chat",
 }
 

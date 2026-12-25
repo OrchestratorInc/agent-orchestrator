@@ -69,6 +69,7 @@ import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/rema
 import { remarkHtmlBreaks } from "../../lib/remark-html-breaks";
 import { useUiStore } from "../../stores/ui-store";
 import { isAppLink } from "../../lib/app-links";
+import { opensInMainView, type SessionOpenOptions } from "../../lib/session-panel";
 import { artifactLinkForPath, artifactLinkForTarget, hasArtifactDirectorySegment, isAoLink, isSessionLink, isWebSessionLink, parseSessionLink, remarkSessionLinks, sessionArtifactPath, sessionLinkForWebLink } from "../../lib/session-links";
 import { useSessionLinkSource } from "../../lib/use-session-link-navigation";
 import type { WorkspaceSummary } from "../../types/workspace";
@@ -236,7 +237,7 @@ const OpenChatLink = createContext<{
 	sessionLinkHostId?: string;
 	sessionLinkSourceKind?: "cloud";
 	markdownFileSource?: MarkdownFilePreviewSource;
-	openSession?: (url: string) => void;
+	openSession?: (url: string, options?: SessionOpenOptions) => void;
 	openPullRequest?: (url: string) => boolean;
 	workspacePaths: string[];
 	findFile: (reference: string) => string | undefined;
@@ -262,9 +263,11 @@ export function ChatSubagentLinks({ open, children }: { open: (sessionId: string
 	const value = useMemo(
 		() => ({
 			...parent,
-			openSession: (url: string) => {
+			openSession: (url: string, options?: SessionOpenOptions) => {
 				const target = parseSessionLink(url);
-				if (!target || !open(target.sessionId)) parent.openSession?.(url);
+				if (target && !options?.mainView && open(target.sessionId)) return;
+				if (options) parent.openSession?.(url, options);
+				else parent.openSession?.(url);
 			},
 		}),
 		[parent, open],
@@ -320,7 +323,7 @@ export function ChatLinkProvider({
 	sessionLinkHostId?: string;
 	sessionLinkSourceKind?: "cloud";
 	markdownFileSource?: MarkdownFilePreviewSource;
-	onSessionLinkOpen?: (url: string) => void;
+	onSessionLinkOpen?: (url: string, options?: SessionOpenOptions) => void;
 	onPullRequestOpen?: (url: string) => boolean;
 	workspacePaths?: string[];
 	children: ReactNode;
@@ -330,7 +333,7 @@ export function ChatLinkProvider({
 	const openLink = useLatestCallback((url: string) => onLinkOpen?.(url));
 	const openFile = useLatestCallback((path: string, line?: number) => line == null ? onFileOpen?.(path) : onFileOpen?.(path, line));
 	const openFileDefault = useLatestCallback((path: string) => onFileOpenDefault?.(path));
-	const openSession = useLatestCallback((url: string) => onSessionLinkOpen?.(url));
+	const openSession = useLatestCallback((url: string, options?: SessionOpenOptions) => options ? onSessionLinkOpen?.(url, options) : onSessionLinkOpen?.(url));
 	const openPullRequest = useLatestCallback((url: string) => onPullRequestOpen?.(url) ?? false);
 	const findFile = useMemo(() => createWorkspaceFileLookup(workspacePaths), [workspacePaths]);
 	const findDir = useMemo(() => createWorkspaceDirLookup(workspacePaths), [workspacePaths]);
@@ -762,17 +765,15 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 		if (!cached && loadable) preloadLinkFavicon(href);
 	}, [cached, href, loadable]);
 	return (
-		<span
-			aria-hidden="true"
-			data-link-favicon=""
-			className="me-1 inline-flex size-icon-sm select-none align-[-0.15em] text-muted-foreground"
-		>
-			<LinkFavicon
-				faviconUrl={favicons?.faviconUrl}
-				faviconDarkUrl={favicons?.faviconDarkUrl}
-				pending={cachedState === undefined && loadable}
-				className="size-icon-sm shrink-0"
-			/>
+		<span aria-hidden="true" data-link-favicon="" className="select-none whitespace-nowrap">
+			<span className="me-1 inline-flex size-icon-sm align-[-0.15em] text-muted-foreground">
+				<LinkFavicon
+					faviconUrl={favicons?.faviconUrl}
+					faviconDarkUrl={favicons?.faviconDarkUrl}
+					pending={cachedState === undefined && loadable}
+					className="size-icon-sm shrink-0"
+				/>
+			</span>
 		</span>
 	);
 }
@@ -841,7 +842,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			onFileOpen={onFileOpen}
 			hoverPreview={placeLink ? undefined : sessionLink
 				? () => isSessionLink(route!)
-					? <SessionLinkPreviewCard href={route!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} onOpen={onSessionLinkOpen && (() => onSessionLinkOpen(route!))} {...preview} />
+					? <SessionLinkPreviewCard href={route!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} onOpen={onSessionLinkOpen && ((event) => (opensInMainView(event) ? onSessionLinkOpen(route!, { mainView: true }) : onSessionLinkOpen(route!)))} {...preview} />
 					: <ArtifactLinkPreviewCard href={route!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
 				: pullRequest
 					? () => <PullRequestHoverCard url={href!} onBrowserOpen={onLinkOpen} />
@@ -862,6 +863,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				if (route && sessionLink) {
 					event.preventDefault();
 					if (sessionRoute && (event.metaKey || event.ctrlKey || event.altKey)) void openLinkInSystemBrowser(href!);
+					else if (opensInMainView(event)) onSessionLinkOpen?.(route, { mainView: true });
 					else onSessionLinkOpen?.(route);
 					return;
 				}
@@ -1424,10 +1426,9 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 					<li key={href} className="w-40 min-w-0">
 						<HoverCard>
 							<HoverCardTrigger asChild>
-								<button
-									type="button"
+								<Pressable
 									onClick={() => openSession?.(href)}
-									className="group flex w-full min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface text-left transition-colors hover:bg-interactive-hover"
+									className="group flex w-full min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface transition-colors hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60"
 								>
 									<span className="relative block aspect-[5/4] w-full overflow-hidden border-b border-border bg-[var(--solid-muted,var(--muted))]">
 										<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
@@ -1437,7 +1438,7 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 										<span className="min-w-0 flex-1 truncate text-xs text-foreground">{artifact.name}</span>
 										<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
 									</span>
-								</button>
+								</Pressable>
 							</HoverCardTrigger>
 							<ArtifactLinkPreviewCard href={href} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
 						</HoverCard>

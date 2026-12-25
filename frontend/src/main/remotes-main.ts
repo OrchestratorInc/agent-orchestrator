@@ -1,3 +1,4 @@
+import { fitHostLabel } from "../../../packages/shared/hosts/host-label";
 import { AoError, sentryErrorCode } from "../../../packages/shared/telemetry/ao-error";
 import { execFile } from "node:child_process";
 import os from "node:os";
@@ -50,8 +51,8 @@ export type RemotesIpcDeps = {
 	requireAccount: () => Promise<void>;
 	getAccountId: () => Promise<string>;
 	localIdentity: () => Promise<string | null>;
-	/** An AO Cloud request made with the signed-in session; paths start with /api/cloud/v1. */
-	cloudRequest: (method: string, path: string, options?: { body?: unknown; signal?: AbortSignal }) => Promise<{ status: number; body: string }>;
+	/** An AO Cloud request made with the signed-in session, and only while it is account's; paths start with /api/cloud/v1. */
+	cloudRequest: (method: string, path: string, options?: { body?: unknown; signal?: AbortSignal; account?: string }) => Promise<{ status: number; body: string }>;
 	/** How long reading the account's machines from AO Cloud may take. */
 	accountDirectoryTimeoutMs?: number;
 	/** Called after a lend row is saved, so the lent links follow it. */
@@ -172,12 +173,31 @@ export function registerRemotesIpc(
 			unsaved.delete(unsavedKey(account, typed.hostId));
 		}
 	};
-	// Keep edits and connects ordered so an update cannot leave a stale proxy.
-	// ponytail: one queue includes network probes; split by host if five-host setup is too slow.
+	// Edits wait for every host's connects, so an update cannot leave a stale proxy.
+	// A host's connect waits for earlier edits and its own connects, never another
+	// host's probes: one machine timing out must not hold every other one offline.
 	let pending: Promise<void> = Promise.resolve();
+	const hostTails = new Map<string, Promise<void>>();
+	const settled = (result: Promise<unknown>): Promise<void> => result.then(() => undefined, () => undefined);
 	const ordered = <T>(operation: () => Promise<T>): Promise<T> => {
-		const result = pending.then(operation, operation);
-		pending = result.then(() => undefined, () => undefined);
+		const result = Promise.all([pending, ...hostTails.values()]).then(operation);
+		pending = settled(result);
+		return result;
+	};
+	const orderedForHost = <T>(url: string, operation: () => Promise<T>): Promise<T> => {
+		const result = Promise.all([pending, hostTails.get(url)]).then(operation);
+		const tail = settled(result);
+		hostTails.set(url, tail);
+		void tail.then(() => { if (hostTails.get(url) === tail) hostTails.delete(url); });
+		return result;
+	};
+	const afterEdits = <T>(operation: () => Promise<T>): Promise<T> => pending.then(operation);
+	// An account sync is an edit that waits for no host's probe; before it moves or removes
+	// a host it waits for that host's earlier connect, so the connect can't replace its result.
+	const syncEdit = <T>(operation: (afterConnects: (url: string) => Promise<void>) => Promise<T>): Promise<T> => {
+		const earlier = new Map(hostTails);
+		const result = pending.then(() => operation(async (url) => { await earlier.get(url); }));
+		pending = settled(result);
 		return result;
 	};
 	const accountID = async () => {
@@ -313,7 +333,7 @@ export function registerRemotesIpc(
 		}
 	};
 
-	ipcMain.handle("remotes:list", (_event, includeErrorCode?: true) => ordered(async () => {
+	ipcMain.handle("remotes:list", (_event, includeErrorCode?: true) => afterEdits(async () => {
 		try {
 			await accountID();
 			const localHostId = await localIdentity();
@@ -396,7 +416,7 @@ export function registerRemotesIpc(
 		await removeSavedRemote(file, url, disconnect);
 		await hostsChanged();
 	}));
-	ipcMain.handle("remotes:connect", async (_event, url: string, hostId?: string) => ordered(async () => {
+	ipcMain.handle("remotes:connect", async (_event, url: string, hostId?: string) => orderedForHost(url, async () => {
 		const account = await accountID();
 		if (!(await owned()).some((entry) => entry.url === url && (!hostId || entry.hostId === hostId))) throw new ExpectedIpcError("Host does not belong to this account.");
 		const entry = await findRemote(file, url, hostId);
@@ -444,11 +464,11 @@ export function registerRemotesIpc(
 	}));
 	// AO Cloud calls run outside the ordered queue: a slow answer must not hold
 	// up list, connect and the other handlers for locally paired hosts.
-	const accountHosts = async <T>(method: string, path: string, options: { body?: unknown; timeoutMs?: number } = {}): Promise<T> => {
+	const accountHosts = async <T>(method: string, path: string, options: { body?: unknown; timeoutMs?: number; account?: string } = {}): Promise<T> => {
 		const signal = options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs);
 		let response: { status: number; body: string };
 		try {
-			const pending = cloudRequest(method, `/api/cloud/v1/me/hosts${path}`, { body: options.body, signal });
+			const pending = cloudRequest(method, `/api/cloud/v1/me/hosts${path}`, { body: options.body, signal, account: options.account });
 			// The signal cancels the fetch; the race also ends a wait that never
 			// reaches the fetch, such as a stalled sign-in refresh.
 			response = signal
@@ -463,9 +483,15 @@ export function registerRemotesIpc(
 		if (response.status >= 300) throw new ExpectedIpcError(`Orchestrator Cloud host sync failed (${response.status}).`);
 		return (response.body ? JSON.parse(response.body) : {}) as T;
 	};
-	const importAccountHost = async (account: string, host: AccountHost) => {
+	const importAccountHost = async (account: string, host: AccountHost, afterConnects: (url: string) => Promise<void>) => {
 		if (!host.hostId || !ACCOUNT_TOKEN.test(host.token ?? "")) throw new ExpectedIpcError("Invalid account host credential.");
-		const local = (await readRemotes(file)).find((entry) => entry.hostId === host.hostId);
+		const saved = async () => (await readRemotes(file)).find((entry) => entry.hostId === host.hostId);
+		let local = await saved();
+		if (local?.url !== host.url) {
+			if (local) await afterConnects(local.url);
+			await afterConnects(host.url);
+			local = await saved();
+		}
 		// Keep the original password on the machine that performed pairing; a
 		// Cloud refresh must not replace it with the narrower account token. A
 		// password this launch cannot decrypt is kept the same way.
@@ -483,22 +509,42 @@ export function registerRemotesIpc(
 		if (await accountID() !== expectedAccountId) throw new ExpectedIpcError("Account changed during host sync.");
 		const sync = ++startedSyncs;
 		const { hosts = [] } = await accountHosts<{ hosts?: AccountHost[] }>("GET", "", { timeoutMs: accountDirectoryTimeoutMs });
-		await ordered(async () => {
+		await syncEdit(async (afterConnects) => {
 			if (sync < appliedSync) return;
 			const account = await accountID();
 			if (account !== expectedAccountId) throw new ExpectedIpcError("Account changed during host sync.");
 			appliedSync = sync;
-			for (const host of hosts) await importAccountHost(account, host);
+			for (const host of hosts) await importAccountHost(account, host, afterConnects);
 			const current = new Set(hosts.map((host) => host.hostId));
 			for (const entry of await owned()) {
 				// Only account-imported credentials are directory-managed. A machine
 				// paired here with its original password remains a local pairing.
 				if (entry.hostId && !current.has(entry.hostId) && holdsAccountToken(entry)) {
-					await removeSavedRemote(file, entry.url, disconnect);
+					await removeSavedRemote(file, entry.url, async (url) => { await afterConnects(url); await disconnect(url); });
 				}
 			}
 			await hostsChanged();
 		});
+	});
+	ipcMain.handle("remotes:rename", async (_event, url: string, name: string) => {
+		const account = await accountID();
+		const entry = (await owned()).find((saved) => saved.url === url);
+		if (!entry?.hostId) throw new ExpectedIpcError("Host does not belong to this account.");
+		const { hosts = [] } = await accountHosts<{ hosts?: AccountHost[] }>("GET", "", { timeoutMs: accountDirectoryTimeoutMs });
+		const listed = hosts.find((host) => host.hostId === entry.hostId);
+		if (!listed) return false;
+		if (await accountID() !== account) throw new ExpectedIpcError("Account changed during host sync.");
+		const label = fitHostLabel(name);
+		// A changed token would make AO Cloud replace the machine's tunnel.
+		await accountHosts("PUT", `/${encodeURIComponent(listed.hostId)}`, { body: { label, url: listed.url, token: listed.token }, timeoutMs: accountDirectoryTimeoutMs, account });
+		await ordered(async () => {
+			if (await accountID() !== account) return;
+			appliedSync = ++startedSyncs;
+			const saved = (await owned()).find((host) => host.hostId === entry.hostId);
+			if (saved) await updateRemote(file, saved.url, { label });
+			await hostsChanged();
+		});
+		return true;
 	});
 	ipcMain.handle("remotes:linkAccountHost", async (_event, url: string) => {
 		await accountID();
@@ -531,7 +577,7 @@ export function registerRemotesIpc(
 		if (await accountID() !== issued.account) throw new ExpectedIpcError("Account changed during remote connection.");
 		// No time limit: AO Cloud may first make the machine's tunnel, which can
 		// take more than a minute.
-		await accountHosts("PUT", `/${encodeURIComponent(issued.hostId)}`, { body: issued.registration });
+		await accountHosts("PUT", `/${encodeURIComponent(issued.hostId)}`, { body: issued.registration, account: issued.account });
 	});
 	ipcMain.handle("remotes:setLend", (_event, hostId: string, kind: LendKind, on: boolean) => ordered(() => setLend(hostId, kind, on === true)));
 	ipcMain.handle("remotes:startMove", async (_event, hostId: string, sessionId: string, input: { projectId?: unknown; transferId?: unknown; stopTurn?: unknown }) => {
@@ -590,7 +636,7 @@ export function registerRemotesIpc(
 	ipcMain.handle("remotes:logHarnessSync", async (_event, line: unknown) => {
 		if (typeof line === "string") console.log(line.slice(0, 500));
 	});
-	ipcMain.handle("remotes:disconnect", async (_event, url: string) => ordered(() => disconnect(url)));
+	ipcMain.handle("remotes:disconnect", async (_event, url: string) => orderedForHost(url, () => disconnect(url)));
 	ipcMain.handle("remotes:computerName", () => computerName());
 	ipcMain.handle("remotes:previewUrl", async (_event, hostId: string, sessionId: string, sourceUrl: string) => {
 		const account = await accountID();
