@@ -74,6 +74,13 @@ describe("classifyError — code overrides", () => {
 		});
 	});
 
+	it("an agent refusing an interface for its installed version is the user's to act on", () => {
+		expect(classifyError({ category: "http_4xx", httpStatus: 409, code: "AGENT_LAUNCH_REFUSED" })).toMatchObject({
+			severity: "P2",
+			owner: "user",
+		});
+	});
+
 	it("worktree lock/contention is P1/ours (the multi-session case)", () => {
 		expect(classifyError({ category: "conflict", code: "WORKSPACE_LOCKED" })).toMatchObject({
 			severity: "P1",

@@ -47,6 +47,18 @@ func run(t *testing.T, db *sql.DB, query string, args ...any) {
 	}
 }
 
+func TestUnknownSubagentSchemaYieldsNoUpdates(t *testing.T) {
+	path, db := stateDB(t)
+	run(t, db, `ALTER TABLE resumable_subagents RENAME COLUMN record_json TO payload`)
+	reader := newStateReader(path)
+	t.Cleanup(func() { _ = reader.Close() })
+
+	updates, done := reader.Read(t.Context(), []acpdriver.FollowedLaunch{{ID: "call_6", Result: dispatchResult}})
+	if len(updates) != 0 || len(done) != 0 {
+		t.Fatalf("unknown subagent schema reported updates=%v, done=%v", updates, done)
+	}
+}
+
 func TestChildRowsFileUnderTheirLaunchAndEndInItsSummary(t *testing.T) {
 	path, db := stateDB(t)
 	run(t, db, `INSERT INTO resumable_subagents VALUES ('sa-0-a', 'running', '{"session_id": "child-1", "subagent_id": "sa-0-a"}')`)
