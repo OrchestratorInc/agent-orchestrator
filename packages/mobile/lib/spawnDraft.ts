@@ -3,6 +3,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Directory, File, Paths } from "expo-file-system";
 import { loadAccount } from "./account";
 import { isCloudHost } from "./cloud/mapping";
+import { contentHash } from "./contentHash";
 import { loadHosts } from "./hosts";
 import type { SpawnAttachment } from "./spawn-attachments";
 import { SPAWN_DRAFT_KEEP_MS } from "./spawnDraftKeep";
@@ -76,16 +77,6 @@ const currentContext: SpawnDraftContext = async () => {
 
 function folder(): Directory {
 	return new Directory(Paths.document, "spawn-draft");
-}
-
-/** FNV-1a over the attachment's bytes (as base64): names a file by what is in it. */
-function contentHash(data: string): string {
-	let hash = 0x811c9dc5;
-	for (let index = 0; index < data.length; index++) {
-		hash ^= data.charCodeAt(index);
-		hash = Math.imul(hash, 0x01000193);
-	}
-	return (hash >>> 0).toString(36);
 }
 
 // An attachment's bytes never change once picked, so each is hashed once: the

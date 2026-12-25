@@ -3,10 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const openedBy = vi.hoisted(() => vi.fn());
 const completeSignIn = vi.hoisted(() => vi.fn(async () => null));
 vi.mock("./account", () => ({ completeSignInFromCallback: completeSignIn }));
-const restarted = vi.hoisted(() => vi.fn((): { background: null } | null => null));
+const restarted = vi.hoisted(() => vi.fn((): { background: null; links: string[] } | null => null));
 vi.mock("./updateRestartMark", () => ({ updateRestart: restarted }));
 vi.mock("./telemetry/uiUsageRegistry", async (importOriginal) => ({ ...(await importOriginal<object>()), reportOpenedBy: openedBy }));
 
+import { contentHash } from "./contentHash";
 import { redirectSystemPath } from "./auth-callback-intent";
 import { holdNewTaskPage, onShareWaiting, takeSharesHere } from "./shareLink";
 
@@ -29,9 +30,12 @@ describe("redirectSystemPath", () => {
 	});
 
 	it("drops the old link the app comes back on after restarting into an update", () => {
-		restarted.mockReturnValueOnce({ background: null });
+		restarted.mockReturnValueOnce({ background: null, links: [contentHash("aomobile://session/abc")] });
 		expect(redirectSystemPath({ path: "aomobile://session/abc", initial: true })).toBe("/");
 		expect(openedBy).not.toHaveBeenCalled();
+		// Not another link, opened when the restart never came back.
+		restarted.mockReturnValueOnce({ background: null, links: [contentHash("aomobile://session/abc")] });
+		expect(redirectSystemPath({ path: "aomobile://session/new", initial: true })).toBe("aomobile://session/new");
 		// Not a link that arrives while it runs.
 		restarted.mockClear();
 		expect(redirectSystemPath({ path: "aomobile://session/abc", initial: false })).toBe("aomobile://session/abc");

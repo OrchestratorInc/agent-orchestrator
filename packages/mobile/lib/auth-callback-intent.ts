@@ -1,6 +1,7 @@
 import { completeSignInFromCallback } from "./account";
 import { parseSharedArtifactLink } from "../../shared/artifacts/shared-artifact-link";
 import { ARTIFACT_VIEWER_ORIGINS } from "./artifactViewer";
+import { contentHash } from "./contentHash";
 import { shareAppLink, shareLinkInPath } from "./cloud/shareLinks";
 import { isShareLink, shareSheetOpen, shareWaiting } from "./shareLink";
 import { reportOpenedBy, sessionTargetInPath } from "./telemetry/uiUsageRegistry";
@@ -26,7 +27,7 @@ export function isAuthCallback(path: string): boolean {
  */
 export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }): string | null {
 	// The link that opened the app before it restarted into an update, not a new one.
-	if (initial && updateRestart()) return "/";
+	if (initial && updateRestart()?.links.includes(contentHash(path))) return "/";
 	if (isShareLink(path)) {
 		if (!shareSheetOpen()) return "/share";
 		// The sheet already open reads it: a share can arrive with the app active,

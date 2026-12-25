@@ -74,13 +74,14 @@ export function UpdatesManager(): null {
 			const awayMs = leftAt === null ? null : now - leftAt;
 			leftAt = null;
 			const mayRestart = () =>
+				AppState.currentState === "active" &&
 				mayRestartQuietly({ pending: pending.current, awayMs, pathname: pathnameRef.current }) &&
 				!openedFromOutside &&
 				!getUpdateScreen().visible;
 			if (mayRestart()) {
 				settle = setTimeout(() => {
-					if (AppState.currentState !== "active" || !mayRestart()) return;
-					reloadIntoUpdate(background.current).catch((e) => console.warn("[updates] reload failed", e));
+					if (!mayRestart()) return;
+					reloadIntoUpdate(background.current, mayRestart).catch((e) => console.warn("[updates] reload failed", e));
 				}, QUIET_RESTART_SETTLE_MS);
 			}
 			if (shouldCheck(latestTime(lastCheckStarted.current, nativeLastCheck.current), now)) {

@@ -23,6 +23,8 @@ function raise(text, nowMs) {
 function main() {
 	const file = path.join(__dirname, "..", "app.json");
 	const before = fs.readFileSync(file, "utf8");
+	// Ctrl-C reaches eas too. Outlive it, so app.json is put back below.
+	for (const signal of ["SIGINT", "SIGHUP"]) process.on(signal, () => {});
 	const { text, next } = raise(before, Date.now());
 	fs.writeFileSync(file, text);
 	const args = ["update", "--channel", "production", "--environment", "production", ...process.argv.slice(2)];

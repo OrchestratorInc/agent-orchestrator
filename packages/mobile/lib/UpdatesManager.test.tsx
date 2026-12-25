@@ -11,7 +11,7 @@ const env = vi.hoisted(() => ({
 	running: {} as { importantUpdate?: number },
 	opened: new Set<() => void>(),
 	screenVisible: false,
-	reload: vi.fn(async (_background?: string) => {}),
+	reload: vi.fn(async (_background?: string, _stillWanted?: () => boolean) => {}),
 	updates: {
 		isUpdatePending: false,
 		downloadedUpdate: undefined as { updateId: string; manifest?: unknown } | undefined,
@@ -187,7 +187,18 @@ describe("UpdatesManager quiet restart", () => {
 		returnAfter(QUIET_RESTART_AWAY_MS);
 		expect(env.reload).not.toHaveBeenCalled();
 		settle();
-		expect(env.reload).toHaveBeenCalledExactlyOnceWith("#0a0b0d");
+		expect(env.reload).toHaveBeenCalledExactlyOnceWith("#0a0b0d", expect.any(Function));
+	});
+
+	it("calls the restart off when the user moves on while the page is being saved", () => {
+		download("u1", 1);
+		returnAfter(QUIET_RESTART_AWAY_MS);
+		settle();
+		const stillWanted = env.reload.mock.calls[0]![1]!;
+		expect(stillWanted()).toBe(true);
+		env.pathname = "/session/abc";
+		rerender();
+		expect(stillWanted()).toBe(false);
 	});
 
 	it("does not restart after a short absence, nor add short ones up", () => {

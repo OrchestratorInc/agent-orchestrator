@@ -1,3 +1,4 @@
+import { contentHash } from "./contentHash";
 import { getSyncItem, removeSyncItem, setSyncItem } from "./syncStorage";
 
 // A restart into an update runs the app from the top in a process that is
@@ -5,8 +6,8 @@ import { getSyncItem, removeSyncItem, setSyncItem } from "./syncStorage";
 // have to be known before the first page is drawn, hence synchronous storage:
 //
 //   - The system still reports the link that first opened the app, perhaps hours
-//     ago. It is dropped (auth-callback-intent.ts) rather than opened and then
-//     replaced. UpdateRouteKeeper still does that where the storage is missing.
+//     ago. That link is dropped (auth-callback-intent.ts), and no other, rather
+//     than opened and then replaced. UpdateRouteKeeper still does that where the storage is missing.
 //   - No splash covers the wait for the fonts, so the dark window would show
 //     through. The root layout paints the background the app had instead.
 
@@ -15,10 +16,11 @@ const KEY = "ao.updateRestart";
 /** The reload takes seconds. An older mark is from one that never came back. */
 export const RESTART_MARK_MAX_AGE_MS = 30 * 1000;
 
-export type UpdateRestart = { background: string | null };
+/** `links`: hashes of what the system reported as the link that opened the app. A pairing or sign-in link carries a code. */
+export type UpdateRestart = { background: string | null; links: string[] };
 
-export function markUpdateRestart(now: number, background: string | null): void {
-	setSyncItem(KEY, JSON.stringify({ at: now, background }));
+export function markUpdateRestart(now: number, { background, links }: UpdateRestart): void {
+	setSyncItem(KEY, JSON.stringify({ at: now, background, links: links.map(contentHash) }));
 }
 
 export function clearUpdateRestart(): void {
@@ -33,9 +35,12 @@ export function clearUpdateRestart(): void {
 export function parseUpdateRestart(raw: string | null | undefined, now: number): UpdateRestart | null {
 	if (!raw) return null;
 	try {
-		const { at, background } = JSON.parse(raw) as { at?: unknown; background?: unknown };
+		const { at, background, links } = JSON.parse(raw) as { at?: unknown; background?: unknown; links?: unknown };
 		if (typeof at !== "number" || now < at || now - at > RESTART_MARK_MAX_AGE_MS) return null;
-		return { background: typeof background === "string" ? background : null };
+		return {
+			background: typeof background === "string" ? background : null,
+			links: Array.isArray(links) ? links.filter((link) => typeof link === "string") : [],
+		};
 	} catch {
 		return null;
 	}
