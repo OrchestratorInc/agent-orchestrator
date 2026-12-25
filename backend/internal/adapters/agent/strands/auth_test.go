@@ -15,6 +15,7 @@ import (
 func TestNativeAuthProbeUsesReadOnlyNativeDiscovery(t *testing.T) {
 	t.Setenv("OPENAI_BASE_URL", "")
 	t.Setenv("ANTHROPIC_BASE_URL", "")
+	t.Setenv("GOOGLE_GEMINI_BASE_URL", "")
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not installed")
 	}
@@ -28,6 +29,7 @@ func TestNativeAuthProbeUsesReadOnlyNativeDiscovery(t *testing.T) {
 		{"rejected", "openai", `return {available:false,models:[],credentialRejected:true}`, ports.AgentAuthStatusUnauthorized},
 		{"discovery error", "openai", `throw Error("fixture-secret-must-not-escape")`, ports.AgentAuthStatusConfigured},
 		{"custom endpoint", "openai", `throw Error("must not probe a different endpoint")`, ports.AgentAuthStatusConfigured},
+		{"custom Gemini endpoint", "google", `return {available:true,models:[{id:"fixture"}]}`, ports.AgentAuthStatusConfigured},
 		{"unsupported", "litellm", `throw Error("must not probe")`, ports.AgentAuthStatusConfigured},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -36,6 +38,10 @@ func TestNativeAuthProbeUsesReadOnlyNativeDiscovery(t *testing.T) {
 			if tc.name == "custom endpoint" {
 				t.Setenv("OPENAI_BASE_URL", "https://invalid.example/v1")
 			}
+			if tc.name == "custom Gemini endpoint" {
+				t.Setenv("GOOGLE_GEMINI_BASE_URL", "https://invalid.example")
+			}
+			t.Setenv("GEMINI_API_KEY", "fixture-secret-must-not-escape")
 			t.Setenv("LITELLM_API_KEY", "fixture-secret-must-not-escape")
 			root := t.TempDir()
 			bin := filepath.Join(root, "bin", "strands.js")

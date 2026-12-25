@@ -50,7 +50,8 @@ async function probe(root) {
     if (!["anthropic","openai","google"].includes(provider) || !configured) return fallback;
     // A custom inference endpoint is not verified by a first-party model list.
     if (provider === "openai" && (environment.OPENAI_BASE_URL?.value || process.env.OPENAI_BASE_URL)
-        || provider === "anthropic" && (environment.ANTHROPIC_BASE_URL?.value || process.env.ANTHROPIC_BASE_URL)) return fallback;
+        || provider === "anthropic" && (environment.ANTHROPIC_BASE_URL?.value || process.env.ANTHROPIC_BASE_URL)
+        || provider === "google" && (environment.GOOGLE_GEMINI_BASE_URL?.value || process.env.GOOGLE_GEMINI_BASE_URL)) return fallback;
     const {discoverProviderModels} = await import(pathToFileURL(join(root,"dist","src","tui","provider","discovery.js")).href);
     const result = await discoverProviderModels(provider, environment);
     if (result?.available === false && result.credentialRejected === true) return "unauthorized";
