@@ -36,12 +36,13 @@ const (
 
 // nativeHooks maps JCode's lifecycle hook env overrides onto the `ao hooks
 // jcode <event>` callbacks. JCode has no prompt-submit or permission hook;
-// turn_start fires when a submitted turn begins.
+// turn_start fires when a submitted turn begins. session_end is left out: it
+// also fires on /clear and for the empty sessions a resume opens, while the
+// process keeps running. The process supervisor reports the real exit.
 var nativeHooks = []struct{ env, config, event string }{
 	{"JCODE_HOOK_SESSION_START", "session_start", "session-start"},
 	{"JCODE_HOOK_TURN_START", "turn_start", "user-prompt-submit"},
 	{"JCODE_HOOK_TURN_END", "turn_end", "stop"},
-	{"JCODE_HOOK_SESSION_END", "session_end", "session-end"},
 }
 
 func overlayPath(workspace string) string {
@@ -295,8 +296,6 @@ func DeriveActivityState(event string, _ []byte) (domain.ActivityState, bool) {
 		return domain.ActivityIdle, true
 	case "user-prompt-submit":
 		return domain.ActivityActive, true
-	case "session-end":
-		return domain.ActivityExited, true
 	default:
 		return "", false
 	}

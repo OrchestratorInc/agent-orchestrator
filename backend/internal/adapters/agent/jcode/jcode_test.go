@@ -329,7 +329,7 @@ func TestRuntimeLaunchEnvIsolatesDaemonAndKeepsUserHooks(t *testing.T) {
 	t.Setenv("JCODE_HOOK_SESSION_START", "")
 	os.Unsetenv("JCODE_HOOK_SESSION_START")
 	t.Setenv("JCODE_HOOK_TURN_START", `["notify-send start", "ao hooks jcode user-prompt-submit"]`)
-	config := "[hooks]\nturn_end = \"~/bin/done --loud\"\nsession_end = [\"a\", \"b c\"]\n"
+	config := "[hooks]\nturn_end = \"~/bin/done --loud\"\nsession_start = [\"a\", \"b c\"]\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -347,10 +347,9 @@ func TestRuntimeLaunchEnvIsolatesDaemonAndKeepsUserHooks(t *testing.T) {
 		t.Fatalf("companion autostart not disabled: %v", env)
 	}
 	want := map[string][]string{
-		"JCODE_HOOK_SESSION_START": {"ao hooks jcode session-start"},
+		"JCODE_HOOK_SESSION_START": {"a", "b c", "ao hooks jcode session-start"},
 		"JCODE_HOOK_TURN_START":    {"notify-send start", "ao hooks jcode user-prompt-submit"},
 		"JCODE_HOOK_TURN_END":      {"~/bin/done --loud", "ao hooks jcode stop"},
-		"JCODE_HOOK_SESSION_END":   {"a", "b c", "ao hooks jcode session-end"},
 	}
 	for key, commands := range want {
 		var got struct {
@@ -412,7 +411,6 @@ func TestDeriveActivityState(t *testing.T) {
 		"session-start":      domain.ActivityIdle,
 		"user-prompt-submit": domain.ActivityActive,
 		"stop":               domain.ActivityIdle,
-		"session-end":        domain.ActivityExited,
 	}
 	for event, want := range cases {
 		got, ok := DeriveActivityState(event, nil)
@@ -420,8 +418,10 @@ func TestDeriveActivityState(t *testing.T) {
 			t.Fatalf("%s = %q, %v; want %q", event, got, ok, want)
 		}
 	}
-	if _, ok := DeriveActivityState("permission-request", nil); ok {
-		t.Fatal("JCode has no permission hook; the event must not map")
+	for _, event := range []string{"permission-request", "session-end"} {
+		if _, ok := DeriveActivityState(event, nil); ok {
+			t.Fatalf("%s must not map to an activity state", event)
+		}
 	}
 }
 
