@@ -39,6 +39,11 @@ ao doctor --json
 	<Accordion title="An automatic update check failed">
 		Orchestrator retries failed automatic checks with increasing delays, up to four hours. **Check for updates** in **Settings → Updates** checks right away. A failed check does not turn off update checks.
 	</Accordion>
+	<Accordion title="Go back to the version before a database update">
+		The update that keeps artifact history with the artifact itself, not its file name, first saves a copy of the database at `~/.ao/data/backups/ao-before-update.db` (in `AO_DATA_DIR` when that is set). It makes one only when you have artifact versions, and keeps only the latest. If the copy cannot be saved, for example on a full disk, Orchestrator does not start and changes nothing: the error names the space it needs, so free that much and start it again.
+
+		An older version cannot open the updated database. To go back, quit Orchestrator and run `ao stop`, move `ao.db`, `ao.db-wal` and `ao.db-shm` out of `~/.ao/data` into another folder, copy `backups/ao-before-update.db` to `~/.ao/data/ao.db`, then install the older version. Sessions and messages from after the update are only in the files you moved, so keep them. An artifact version whose content was removed after the update, such as an old one replaced by newer ones, is still listed but does not open.
+	</Accordion>
 	<Accordion title="The ao command runs an old version">
 		Another `ao` can come first on your `PATH`, such as the legacy npm package frozen at `0.10.3`. `ao doctor` reports which `ao` it found, and **Settings → General** says which version your terminal runs and offers **Use this app's ao**. For a CLI-only install, run `ao update`; a running daemon keeps its old version until you restart it, and the update prints how.
 	</Accordion>

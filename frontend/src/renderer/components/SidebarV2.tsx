@@ -1794,19 +1794,20 @@ const SECTION_HEADER_BUTTON_CLASS = `size-6! text-muted-foreground hover:text-fo
 
 function SidebarSectionHeader({ label, disclosure, children, ...props }: { label: string; disclosure?: { open: boolean; toggle: () => void }; children?: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
 	return (
-		<div className="flex h-9 shrink-0 items-center gap-0.5 pl-1.5 pr-1 text-sm font-medium text-foreground" {...props}>
+		<div className={cn("flex h-9 shrink-0 items-center gap-0.5 pr-1 text-sm font-medium text-foreground", disclosure ? cn(NAV_ROW_HIGHLIGHT_HOST_CLASS, "isolate") : "pl-1.5")} {...props}>
+			{disclosure ? <NavRowHighlight /> : null}
 			{disclosure ? (
 				<Pressable
 					aria-expanded={disclosure.open}
-					className="flex h-full min-w-0 flex-1 items-center gap-1 rounded-sm focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+					className="relative z-[1] flex h-full min-w-0 flex-1 items-center gap-1 rounded-lg pl-1.5 focus-visible:ring-2 focus-visible:ring-sidebar-ring"
 					onClick={disclosure.toggle}
 					type="button"
 				>
 					<span className="truncate">{label}</span>
-					<ChevronDown aria-hidden="true" className={cn("size-icon-xs shrink-0 text-muted-foreground", !disclosure.open && "-rotate-90")} />
+					<ChevronDown aria-hidden="true" className={cn("size-icon-xs shrink-0 text-muted-foreground group-hover/nav-row:text-foreground", !disclosure.open && "-rotate-90")} />
 				</Pressable>
 			) : <span className="min-w-0 flex-1 truncate">{label}</span>}
-			{children}
+			<div className="relative z-[1] flex shrink-0 items-center gap-0.5">{children}</div>
 		</div>
 	);
 }
