@@ -8026,5 +8026,7 @@
 	"cloudDesktop.annotate.errorBlocked": "Espera a que termine la subida actual en el chat y vuelve a intentarlo.",
 	"cloudDesktop.annotate.errorUpload": "No se pudo subir el recorte del escritorio. Vuelve a adjuntarlo.",
 	"cloudDesktop.annotate.errorBusy": "El chat está ocupado. Vuelve a intentarlo en un momento.",
-	"settings.orchestratorModeCloudFailed": "Se cambió aquí, pero no en algunos de tus proyectos de Cloud. Inténtalo de nuevo."
+	"settings.orchestratorModeCloudFailed": "Se cambió aquí, pero no en algunos de tus proyectos de Cloud. Inténtalo de nuevo.",
+	"sessionsMenu.search": "Buscar sesiones",
+	"sessionsMenu.empty": "No hay otras sesiones para abrir"
 }

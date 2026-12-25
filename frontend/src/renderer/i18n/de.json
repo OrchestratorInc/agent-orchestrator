@@ -7753,5 +7753,7 @@
 	"cloudDesktop.annotate.errorBlocked": "Warte, bis der aktuelle Upload im Chat fertig ist, und versuche es dann erneut.",
 	"cloudDesktop.annotate.errorUpload": "Der Desktop-Ausschnitt konnte nicht hochgeladen werden. Versuche es erneut.",
 	"cloudDesktop.annotate.errorBusy": "Der Chat ist gerade beschäftigt. Versuche es gleich noch einmal.",
-	"settings.orchestratorModeCloudFailed": "Hier gewechselt, aber einige deiner Cloud-Projekte nicht. Versuche es erneut."
+	"settings.orchestratorModeCloudFailed": "Hier gewechselt, aber einige deiner Cloud-Projekte nicht. Versuche es erneut.",
+	"sessionsMenu.search": "Sitzungen durchsuchen",
+	"sessionsMenu.empty": "Keine weiteren Sitzungen zum Öffnen"
 }

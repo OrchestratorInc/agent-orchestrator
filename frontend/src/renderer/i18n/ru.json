@@ -8291,5 +8291,7 @@
 	"cloudDesktop.annotate.errorBlocked": "Дождитесь окончания текущей загрузки в чате и повторите попытку.",
 	"cloudDesktop.annotate.errorUpload": "Не удалось загрузить фрагмент рабочего стола. Попробуйте прикрепить ещё раз.",
 	"cloudDesktop.annotate.errorBusy": "Чат сейчас занят. Попробуйте прикрепить чуть позже.",
-	"settings.orchestratorModeCloudFailed": "Здесь режим переключён, но некоторые ваши проекты Cloud — нет. Попробуйте ещё раз."
+	"settings.orchestratorModeCloudFailed": "Здесь режим переключён, но некоторые ваши проекты Cloud — нет. Попробуйте ещё раз.",
+	"sessionsMenu.search": "Поиск сеансов",
+	"sessionsMenu.empty": "Нет других сеансов для открытия"
 }
