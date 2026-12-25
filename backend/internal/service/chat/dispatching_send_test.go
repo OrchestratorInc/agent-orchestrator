@@ -218,4 +218,9 @@ func TestDispatchingMarkerIsClearedWhenDispatchFails(t *testing.T) {
 	if delivered, found, err := h.svc.DeliveredTurnID(context.Background(), testSession, "c1"); err != nil || found {
 		t.Fatalf("failed turn counted as delivered: %q, %v, %v", delivered, found, err)
 	}
+	signals := h.activity.snapshot()
+	if !hasActivitySignal(signals, domain.ActivityActive, "chat.turn.dispatching") ||
+		len(signals) == 0 || signals[len(signals)-1].State != domain.ActivityIdle {
+		t.Fatalf("activity after a failed dispatch = %+v, want working while dispatching, then idle", signals)
+	}
 }

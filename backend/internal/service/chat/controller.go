@@ -2538,6 +2538,15 @@ func (c *Controller) dispatch(
 		}
 	}
 
+	// The file snapshot and artifact baseline can hold the provider start for
+	// seconds under load; the turn is already AO's work, so it reads as working.
+	c.reportActivity(ctx, domain.ActivityActive, "chat.turn.dispatching", c.now())
+	started := false
+	defer func() {
+		if !started {
+			c.reportActivity(context.WithoutCancel(ctx), domain.ActivityIdle, "chat.turn.dispatch_failed", c.now())
+		}
+	}()
 	fastEmptyArtifacts := c.tryFastEmptyArtifactBaseline()
 	if hasDeferredStart {
 		c.startSnapshotFiles(ctx, append([]string{turnID}, followers...), fastEmptyArtifacts)
@@ -2690,6 +2699,7 @@ func (c *Controller) dispatch(
 		// ACP reports no separate acceptance, so its pickup ends at this start.
 		c.reportDispatched(clientIDs...)
 	}
+	started = true
 	if len(followers) > 0 {
 		if err := c.store.CompleteQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, followers, ref.ProviderTurnID, "", c.now()); err != nil {
 			failFollowers("batch provider acceptance could not be recorded: " + err.Error())

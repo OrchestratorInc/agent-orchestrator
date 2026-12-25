@@ -32,6 +32,13 @@ var (
 	providerCycleQuietWait   = 30 * time.Second
 )
 
+// providerRunningQuietWait is how long an agent that reported running outside
+// AO's turns may stay silent, with none of its cycle's tools open, before it is
+// reported idle. Claude Code can report running and then nothing, as when it
+// retries a lost connection or after a cancelled turn, and its idle may never
+// come. Its next output reports it running again.
+var providerRunningQuietWait = 30 * time.Second
+
 // providerCyclePrefix starts every cycle id, so a compaction the agent ran in a
 // cycle, tracked by the cycle's id, keeps its row turn-less like the cycle's
 // other items.
@@ -429,4 +436,57 @@ func (c *conversation) keepToolsOutlivingTurn(interrupted bool, resp acpsdk.Prom
 func reasoningDetail(parentID string) []byte {
 	detail, _ := json.Marshal(map[string]any{"parentProviderItemId": parentID})
 	return detail
+}
+
+// armRunningWatchLocked (re)starts the quiet watch on an agent that reported
+// running. The caller holds mu.
+func (c *conversation) armRunningWatchLocked(wait time.Duration) {
+	if c.runningWatch != nil {
+		c.runningWatch.Stop()
+	}
+	c.runningWatchGen++
+	gen := c.runningWatchGen
+	c.runningWatch = time.AfterFunc(wait, func() { c.quietRunning(gen) })
+}
+
+// stopRunningWatchLocked ends the watch: the agent reported idle or the
+// conversation closed. The caller holds mu.
+func (c *conversation) stopRunningWatchLocked() {
+	if c.runningWatch != nil {
+		c.runningWatch.Stop()
+		c.runningWatch = nil
+	}
+	c.runningWatchGen++
+	c.providerRunning = false
+	c.runningQuiet = false
+}
+
+// quietRunning reports idle an agent that has been silent since it reported
+// running. A turn owns the activity while it runs, and an open tool or recent
+// output in the agent's own cycle holds it busy.
+func (c *conversation) quietRunning(gen int) {
+	c.cycleStateMu.Lock()
+	defer c.cycleStateMu.Unlock()
+	c.mu.Lock()
+	if gen != c.runningWatchGen || c.closed || c.activeTurn != "" || !c.providerRunning {
+		c.mu.Unlock()
+		return
+	}
+	c.runningWatch = nil
+	if cycle := c.cycle; cycle != nil {
+		for id := range cycle.tools {
+			if tool := c.tools[id]; tool != nil && toolStatusOpen(tool.status) {
+				c.mu.Unlock()
+				return
+			}
+		}
+		if quiet := time.Since(cycle.lastSeen); quiet < providerRunningQuietWait {
+			c.armRunningWatchLocked(providerRunningQuietWait - quiet)
+			c.mu.Unlock()
+			return
+		}
+	}
+	c.runningQuiet = true
+	c.mu.Unlock()
+	c.emit(ports.ChatEvent{Kind: ports.ChatEventProviderState, ThreadState: &ports.ChatThreadState{Status: domain.ThreadStatusIdle}})
 }

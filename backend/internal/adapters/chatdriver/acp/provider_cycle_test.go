@@ -260,6 +260,65 @@ func TestACPProviderCycleEndsOnTheProvidersOwnIdle(t *testing.T) {
 	}
 }
 
+// Claude Code can report running and then nothing, and its idle may never come.
+// A silent agent is reported idle once its cycle has no open tool, and running
+// again when it writes.
+func TestACPProviderSilentRunningIsReportedIdle(t *testing.T) {
+	setProviderCycleWaits(t, time.Hour, time.Hour)
+	oldWait := providerRunningQuietWait
+	providerRunningQuietWait = 50 * time.Millisecond
+	t.Cleanup(func() { providerRunningQuietWait = oldWait })
+	conv := &conversation{
+		log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		sessionID: "s", events: make(chan ports.ChatEvent, 32), closing: make(chan struct{}),
+		messages: map[string]string{}, thoughts: map[string]string{},
+		nestedMessages: map[string]nestedMessageState{}, tools: map[string]*toolState{},
+	}
+	t.Cleanup(func() {
+		conv.mu.Lock()
+		conv.stopRunningWatchLocked()
+		conv.mu.Unlock()
+	})
+	notify := func(state string) {
+		conv.handleNotification(claudeSDKMessageMethod, []byte(`{"sessionId":"s","message":{"type":"system","subtype":"session_state_changed","state":"`+state+`"}}`))
+	}
+	update := func(u acpsdk.SessionUpdate) {
+		t.Helper()
+		if err := conv.processUpdate(acpsdk.SessionNotification{SessionId: "s", Update: u}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	states := func(wait time.Duration) []string {
+		t.Helper()
+		time.Sleep(wait)
+		var got []string
+		for len(conv.events) > 0 {
+			if e := <-conv.events; e.ThreadState != nil {
+				got = append(got, string(e.ThreadState.Status))
+			}
+		}
+		return got
+	}
+	notify("running")
+	if got := states(300 * time.Millisecond); strings.Join(got, ",") != "active,idle" {
+		t.Fatalf("silent running = %v, want active then idle", got)
+	}
+	update(acpsdk.StartToolCall("call-1", "sleep 60",
+		acpsdk.WithStartKind(acpsdk.ToolKindExecute), acpsdk.WithStartStatus(acpsdk.ToolCallStatusInProgress)))
+	if got := states(300 * time.Millisecond); strings.Join(got, ",") != "active" {
+		t.Fatalf("output after the idle = %v, want active, held by the open tool", got)
+	}
+	update(acpsdk.UpdateToolCall("call-1", acpsdk.WithUpdateStatus(acpsdk.ToolCallStatusCompleted)))
+	if got := states(300 * time.Millisecond); strings.Join(got, ",") != "idle" {
+		t.Fatalf("after the tool = %v, want idle", got)
+	}
+	notify("running")
+	notify("idle")
+	if got := states(300 * time.Millisecond); strings.Join(got, ",") != "active,idle" {
+		t.Fatalf("reported idle = %v, want the agent's own states only", got)
+	}
+}
+
 // A compaction the agent runs between prompts, as when a background task wakes
 // it, gets a turn-less row like the rest of its cycle: it runs, then settles on
 // the agent's figures, or, left open when the next turn ends the cycle, says no

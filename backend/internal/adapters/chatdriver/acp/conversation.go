@@ -379,6 +379,12 @@ type conversation struct {
 	// own running and idle states, so its idle, not quiet, ends a cycle.
 	cycle                *providerCycle
 	providerReportsState bool
+	// runningWatch reports a quiet agent idle after it reported running; see
+	// providerRunningQuietWait. runningQuiet records that it did.
+	providerRunning bool
+	runningQuiet    bool
+	runningWatch    *time.Timer
+	runningWatchGen int
 	// cycleStateMu orders a cycle's active and idle reports: it is held, before
 	// mu, from opening a cycle through reporting it active, and from ending one
 	// through reporting it idle, so a cycle that opens as another ends cannot
@@ -2551,6 +2557,7 @@ func (c *conversation) closeProvider(terminate, closeSession bool) error {
 		if c.cycle != nil && c.cycle.timer != nil {
 			c.cycle.timer.Stop()
 		}
+		c.stopRunningWatchLocked()
 		close(c.closing)
 		c.releasePendingSteersLocked()
 		persistent := c.proc.terminate != nil

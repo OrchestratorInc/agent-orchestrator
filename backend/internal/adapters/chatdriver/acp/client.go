@@ -1261,17 +1261,28 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 		// requires_action: the approval or input request already reports it.
 		return nil
 	}
-	c.mu.Lock()
-	c.providerReportsState = true
-	c.mu.Unlock()
-	if status == domain.ThreadStatusIdle {
-		// The agent's own idle ends the cycle it ran without a prompt.
-		c.endProviderCycle()
-	}
 	event := ports.ChatEvent{Kind: ports.ChatEventProviderState, ThreadState: &ports.ChatThreadState{Status: status}}
 	if eventID := stableACPEventID(payload.Meta); eventID != "" {
 		event.ProviderEventID = eventID + ":0"
 	}
+	if status == domain.ThreadStatusIdle {
+		c.mu.Lock()
+		c.providerReportsState = true
+		c.stopRunningWatchLocked()
+		c.mu.Unlock()
+		// The agent's own idle ends the cycle it ran without a prompt.
+		c.endProviderCycle()
+		c.emit(event)
+		return nil
+	}
+	c.cycleStateMu.Lock()
+	defer c.cycleStateMu.Unlock()
+	c.mu.Lock()
+	c.providerReportsState = true
+	c.providerRunning = true
+	c.runningQuiet = false
+	c.armRunningWatchLocked(providerRunningQuietWait)
+	c.mu.Unlock()
 	c.emit(event)
 	return nil
 }
@@ -1311,6 +1322,11 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 	opened := false
 	if sessionMatches && turnID == "" && !replaying {
 		cycle, opened = c.enterProviderCycleLocked(update)
+		if cycle != nil && c.providerRunning {
+			opened = opened || c.runningQuiet
+			c.runningQuiet = false
+			c.armRunningWatchLocked(providerRunningQuietWait)
+		}
 	}
 	c.mu.Unlock()
 	if opened {
