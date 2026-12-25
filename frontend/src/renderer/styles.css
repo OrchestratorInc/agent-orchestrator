@@ -10147,7 +10147,7 @@ html[data-new-desktop-ui] .settings-menu-surface [role="radiogroup"].rounded-md 
 /* One overlay family. Selects, option menus, popovers and hover cards take
  * the action menu's edge, and select rows its rows: 28px, full-strength
  * labels and the same 12% highlight. Cmd+K's edge and highlight follow. */
-html[data-new-desktop-ui] :is([data-slot="select-content"], .settings-menu-surface, [data-slot="popover-content"], [data-slot="hover-card-content"]),
+html[data-new-desktop-ui] :is([data-slot="select-content"], .settings-menu-surface, [data-slot="popover-content"], [data-slot="popover-arrow"], [data-slot="hover-card-content"]),
 html[data-new-desktop-ui] [role="dialog"]:has(> [data-slot="command"]) {
 	border-color: color-mix(in oklab, var(--foreground) 5%, transparent);
 }
