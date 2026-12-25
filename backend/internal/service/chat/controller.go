@@ -2671,6 +2671,8 @@ func (c *Controller) dispatch(
 	// provider-id binding above must exist before the first streamed update can be
 	// projected. A successful local start does not confirm provider acceptance.
 	if hasDeferredStart {
+		// The turn is in flight from here; its provider start waits on the snapshot.
+		c.reportActivityUnlessExited(context.WithoutCancel(ctx), domain.ActivityActive, "chat.turn.dispatched")
 		waitBaseline()
 		c.waitSnapshotReady(context.WithoutCancel(ctx))
 		if err := deferred.StartDeferredTurn(ref.ProviderTurnID); err != nil {
@@ -2682,6 +2684,7 @@ func (c *Controller) dispatch(
 			c.activeTurnEffort = ""
 			c.artifactBaseline = nil
 			c.mu.Unlock()
+			c.reportActivityUnlessExited(context.WithoutCancel(ctx), domain.ActivityIdle, "chat.turn.start_failed")
 			if settleErr := c.store.SettleTurnByID(
 				context.WithoutCancel(ctx), turnID, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
 				c.log.Error("failed to settle turn after deferred start error", "error", settleErr)
@@ -6042,6 +6045,24 @@ func (c *Controller) reportActivity(
 	now time.Time,
 ) {
 	c.reportActivityRequest(ctx, state, event, now, "")
+}
+
+// reportActivityUnlessExited reports a state that must not replace a stop it races.
+func (c *Controller) reportActivityUnlessExited(ctx context.Context, state domain.ActivityState, event string) {
+	if c.activity == nil || c.reviewID != "" {
+		return
+	}
+	if err := c.activity.ApplyActivitySignal(ctx, c.sessionID, ports.ActivitySignal{
+		Valid:                true,
+		State:                state,
+		Timestamp:            c.now(),
+		Event:                event,
+		ControllerGeneration: c.generation,
+		UnlessExited:         true,
+	}); err != nil {
+		c.log.Debug("chat activity signal rejected",
+			"session", c.sessionID, "event", event, "error", err)
+	}
 }
 
 func (c *Controller) reportActivityRequest(ctx context.Context, state domain.ActivityState, event string, now time.Time, requestID string) {

@@ -1,20 +1,19 @@
 import { apiErrorException } from "../../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
-import { accountHostsKey as hostsKey, useAccountHosts } from "../../hooks/useAccountHosts";
 import { useSettings } from "../../hooks/useSettings";
-import { deleteAccountRemoteHost, setAccountHostCloudAccess, type CloudAccessLevel } from "../../lib/account-remote-hosts";
+import { deleteAccountRemoteHost, listAccountRemoteHosts, setAccountHostCloudAccess, type CloudAccessLevel } from "../../lib/account-remote-hosts";
 import { apiClient } from "../../lib/api-client";
-import { useCloudSession } from "../../lib/cloud-session";
-import { linkThisComputer } from "../../lib/link-this-computer";
+import { useCloudSession, watchSignedInAccount } from "../../lib/cloud-session";
+import { linkThisComputer, rememberComputerLabel } from "../../lib/link-this-computer";
 import { Badge } from "../ui/badge";
 import { RadioGroup, RadioGroupItem } from "../ui/radio-group";
 import { Switch } from "../ui/switch";
 import { fetchMobileStatus, heldByAnotherAccount, mobileStatusQueryKey, mobileStatusRefetchInterval, tunnelUrl, waitForTunnel } from "./ConnectMobileContent";
 import { InstallCloudflared } from "./InstallCloudflared";
-import { SettingsRow } from "./SettingsRow";
+import { SettingsInlineInput, SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { UseTailscaleRow } from "./UseTailscaleSection";
 
@@ -53,12 +52,14 @@ export function ThisComputerAccess() {
 	const accountId = session?.user.id ?? "";
 	const { settings } = useSettings();
 	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
-	const accountHostsKey = hostsKey(cloudBaseUrl);
+	const accountHostsKey = ["account-remote-hosts", cloudBaseUrl] as const;
 	const [pending, setPending] = useState<boolean | null>(null);
 	const [needsConnector, setNeedsConnector] = useState(false);
 	const [error, setError] = useState("");
 	const [cloudAccessPending, setCloudAccessPending] = useState<CloudAccessLevel | null>(null);
 	const [cloudAccessError, setCloudAccessError] = useState("");
+	const [draftName, setDraftName] = useState<string | null>(null);
+	const renames = useRef({ latest: "", done: Promise.resolve() });
 
 	const usable = Boolean(cloudBaseUrl && accountId);
 	const status = useQuery({
@@ -67,7 +68,14 @@ export function ThisComputerAccess() {
 		enabled: usable,
 		refetchInterval: (query) => mobileStatusRefetchInterval(query.state.data),
 	});
-	const accountHosts = useAccountHosts(cloudBaseUrl, usable);
+	const accountHosts = useQuery({
+		queryKey: accountHostsKey,
+		// Only what this row shows: the cache never holds other hosts' tokens.
+		queryFn: async () => (await listAccountRemoteHosts(cloudBaseUrl)).map(({ hostId, label, cloudAccess }) => ({ hostId, label, cloudAccess })),
+		enabled: usable,
+		refetchOnMount: "always",
+		refetchInterval: 30_000,
+	});
 
 	if (!usable) return null;
 
@@ -130,6 +138,9 @@ export function ThisComputerAccess() {
 	const turnOff = async (hostId: string) => {
 		// Cut access first: the account record only tells devices where to look.
 		await disableRemoteAccess();
+		const listed = await listAccountRemoteHosts(cloudBaseUrl).catch(() => []);
+		const label = listed.find((host) => host.hostId === hostId)?.label ?? record?.label;
+		if (label) rememberComputerLabel(cloudBaseUrl, accountId, hostId, label);
 		await deleteAccountRemoteHost(cloudBaseUrl, hostId);
 	};
 
@@ -149,6 +160,35 @@ export function ThisComputerAccess() {
 				]);
 				setPending(null);
 			});
+	};
+
+	const rename = (typed: string) => {
+		const label = typed.trim();
+		const queue = renames.current;
+		if (!current || !record || !label || (!queue.latest && label === record.label)) {
+			setDraftName(null);
+			return;
+		}
+		setDraftName(label);
+		if (label === queue.latest) return;
+		setError("");
+		queue.latest = label;
+		const account = watchSignedInAccount(accountId);
+		const save = async () => {
+			try {
+				if (queue.latest !== label) return;
+				await linkThisComputer(cloudBaseUrl, accountId, record.hostId, current.password ?? "", { label, ifListed: true, signal: account.signal });
+			} catch {
+				if (!account.signal.aborted && queue.latest === label) setError(t("remote.renameThisComputerFailed"));
+			} finally {
+				account.stop();
+				await queryClient.invalidateQueries({ queryKey: accountHostsKey });
+				if (queue.latest === label) queue.latest = "";
+				setDraftName((draft) => draft === label ? null : draft);
+			}
+		};
+		// One at a time, so an earlier name never lands over a later one.
+		queue.done = queue.done.then(save);
 	};
 
 	const changeCloudAccess = (hostId: string, next: CloudAccessLevel) => {
@@ -196,6 +236,18 @@ export function ThisComputerAccess() {
 					onCheckedChange={change}
 				/>
 			</SettingsRow>
+			{on && record ? (
+				<SettingsRow label={t("remote.name")}>
+					<SettingsInlineInput
+						id="this-computer-name"
+						label={t("remote.name")}
+						value={draftName ?? record.label}
+						onChange={setDraftName}
+						onCommit={rename}
+						onCancel={() => setDraftName(null)}
+					/>
+				</SettingsRow>
+			) : null}
 			{on && record?.cloudAccess ? (
 				<SettingsRow
 					label={<span id="cloud-agents-label">{t("remote.cloudAgents")}</span>}

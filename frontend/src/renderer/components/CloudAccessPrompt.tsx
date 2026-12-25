@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { accountHostsKey, useAccountHosts } from "../hooks/useAccountHosts";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { useEdgeFadeRef } from "../hooks/useEdgeFade";
 import { setAccountHostCloudAccess } from "../lib/account-remote-hosts";
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
@@ -33,6 +34,7 @@ async function fetchRequests() {
 export function CloudAccessPrompt() {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
+	const fadeRequest = useEdgeFadeRef<HTMLDivElement>();
 	const { client, ready, baseUrl } = useCloudCp();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const hosts = useAccountHosts(baseUrl, ready);
@@ -104,7 +106,7 @@ export function CloudAccessPrompt() {
 				</div>
 			</div>
 			{current.request ? (
-				<div key={askKey(current)} className="settings-thin-scrollbar max-h-[min(20rem,50vh)] overflow-y-auto overscroll-contain">
+				<div key={askKey(current)} ref={fadeRequest} className="edge-fade harness-list-scrollbar max-h-[min(20rem,50vh)] overflow-y-auto overscroll-contain pr-2 [--edge-fade-size:32px]">
 					<Folded watch={current.request}><p className="whitespace-pre-wrap break-words text-foreground">{current.request}</p></Folded>
 				</div>
 			) : null}
