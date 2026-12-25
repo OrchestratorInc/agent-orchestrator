@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
 	existsSync,
 	mkdirSync,
@@ -26,6 +27,7 @@ import {
 	patchClaudeBackgroundTasks,
 	pruneNodeDistribution,
 	runtimeSourceFiles,
+	verifyNodeArchive,
 } from "./build-acp-runtime-helpers.mjs";
 
 const temporaryDirectories = [];
@@ -1051,5 +1053,35 @@ describe("bundled Node runtime pin", () => {
 		expect(runtimePin).toMatch(/^22\.\d+\.\d+$/);
 		expect(bootstrapPin).toBe(runtimePin);
 		expect(workflowPin).toBe(runtimePin);
+	});
+
+	it("has a committed checksum for every release target", () => {
+		const runtimeScript = readFileSync(join(import.meta.dirname, "build-acp-runtime.mjs"), "utf8");
+		const version = runtimeScript.match(/const NODE_VERSION = "([^"]+)";/)[1];
+		const checksums = Object.fromEntries(
+			[...runtimeScript.matchAll(/^\t"(node-v[^"]+)": "([0-9a-f]{64})",$/gm)].map(([, name, sha256]) => [name, sha256]),
+		);
+
+		expect(Object.keys(checksums).sort()).toEqual([
+			`node-v${version}-darwin-arm64.tar.gz`,
+			`node-v${version}-darwin-x64.tar.gz`,
+			`node-v${version}-linux-arm64.tar.gz`,
+			`node-v${version}-linux-x64.tar.gz`,
+			`node-v${version}-win-arm64.zip`,
+			`node-v${version}-win-x64.zip`,
+		]);
+		expect(runtimeScript).toContain("verifyNodeArchive(archiveName, archive, NODE_ARCHIVE_SHA256)");
+		expect(runtimeScript).not.toContain("SHASUMS256");
+	});
+
+	it("rejects a Node archive that does not match the committed checksum", () => {
+		const archive = Buffer.from("node archive");
+		const checksums = { "node-v1.2.3-linux-x64.tar.gz": createHash("sha256").update(archive).digest("hex") };
+
+		expect(() => verifyNodeArchive("node-v1.2.3-linux-x64.tar.gz", archive, checksums)).not.toThrow();
+		expect(() => verifyNodeArchive("node-v1.2.3-linux-x64.tar.gz", Buffer.from("another archive"), checksums))
+			.toThrow("Node archive checksum mismatch");
+		expect(() => verifyNodeArchive("node-v1.2.4-linux-x64.tar.gz", archive, checksums))
+			.toThrow("update NODE_VERSION and NODE_ARCHIVE_SHA256");
 	});
 });

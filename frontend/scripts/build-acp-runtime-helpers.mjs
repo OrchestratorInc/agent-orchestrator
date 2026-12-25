@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, win32 } from "node:path";
 
@@ -572,6 +573,15 @@ function removeFile(path) {
 	} catch (error) {
 		if (error?.code !== "ENOENT") throw error;
 	}
+}
+
+export function verifyNodeArchive(archiveName, archive, checksums) {
+	const expected = checksums[archiveName];
+	if (!expected) {
+		throw new Error(`${archiveName} has no committed checksum; update NODE_VERSION and NODE_ARCHIVE_SHA256 in build-acp-runtime.mjs together`);
+	}
+	const actual = createHash("sha256").update(archive).digest("hex");
+	if (actual !== expected) throw new Error(`Node archive checksum mismatch: expected ${expected}, got ${actual}`);
 }
 
 export function archiveExtraction(

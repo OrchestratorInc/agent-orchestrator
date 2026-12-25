@@ -29,10 +29,11 @@ fi
 
 [[ "$(id -u)" != 0 ]] || { printf '%s\n' 'Run as the host user, not root.' >&2; exit 1; }
 # go_sha256 is go.dev's official checksum of go${go_version}.linux-${go_arch}.tar.gz.
+# node_sha256 is Node's signed checksum of node-v${node_version}-linux-${node_arch}.tar.xz.
 go_version=1.27.5
 case "$(uname -s):$(uname -m)" in
-	Linux:x86_64) go_arch=amd64 node_arch=x64 go_sha256=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 ;;
-	Linux:aarch64|Linux:arm64) go_arch=arm64 node_arch=arm64 go_sha256=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb ;;
+	Linux:x86_64) go_arch=amd64 node_arch=x64 go_sha256=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 node_sha256=d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2 ;;
+	Linux:aarch64|Linux:arm64) go_arch=arm64 node_arch=arm64 go_sha256=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb node_sha256=2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152 ;;
 	*) printf '%s\n' 'This bootstrap supports Linux on x64 or arm64 only.' >&2; exit 1 ;;
 esac
 glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null || true)"
@@ -106,10 +107,7 @@ else
 	node_dist="node-v${node_version}-linux-${node_arch}"
 	if [[ ! -x "$tools/$node_dist/bin/node" ]]; then
 		curl -fsSL "https://nodejs.org/dist/v${node_version}/$node_dist.tar.xz" -o "$stage/node.tar.xz"
-		curl -fsSL "https://nodejs.org/dist/v${node_version}/SHASUMS256.txt" -o "$stage/SHASUMS256.txt"
-		expected="$(awk -v name="$node_dist.tar.xz" '$2 == name { print $1 }' "$stage/SHASUMS256.txt")"
-		[[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { printf '%s\n' 'Node checksum missing.' >&2; exit 1; }
-		printf '%s  %s\n' "$expected" "$stage/node.tar.xz" | sha256sum -c -
+		printf '%s  %s\n' "$node_sha256" "$stage/node.tar.xz" | sha256sum -c -
 		tar -xJf "$stage/node.tar.xz" -C "$tools"
 	fi
 	export PATH="$tools/go/bin:$tools/$node_dist/bin:$PATH"
