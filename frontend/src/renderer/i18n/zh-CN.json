@@ -7556,8 +7556,6 @@
 	"dictation.unload": "Unload model",
 	"dictation.showModels": "Advanced: models",
 	"dictation.hideModels": "Hide models",
-	"chat.dictation.added": "Dictation added.",
-	"chat.dictation.undo": "Undo",
 	"sideChat.dictate": "Dictate",
 	"sideChat.stopDictation": "Stop dictation",
 	"dictation.microphoneNative": "macOS dictation uses the system microphone.",
