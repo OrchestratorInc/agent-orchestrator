@@ -1,5 +1,5 @@
-import { Button, HStack, Label, Menu, Picker, ProgressView, RNHostView, Section, Spacer, Text, Toggle } from "@expo/ui/swift-ui";
-import { accessibilityIdentifier, controlSize, disabled as disabledModifier, frame, pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
+import { Button, HStack, Label, Menu, Picker, RNHostView, Section, Spacer, Text, Toggle } from "@expo/ui/swift-ui";
+import { accessibilityIdentifier, disabled as disabledModifier, pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
 import { useState } from "react";
 import { StyleSheet } from "react-native";
 import { haptics } from "../haptics";
@@ -29,7 +29,7 @@ const topicSymbols: Partial<Record<NonNullable<ReturnType<typeof turnSettingTopi
  * models as the new task's lists each agent's, then any other setting the
  * provider offers, such as Fast mode.
  */
-export function ChatTurnSettingsControl({ snapshot, models, options, disabled, onSettings, onOption, effort, permissions, modelWheel, switchingAccount, otherAgents }: ChatTurnSettingsControlProps) {
+export function ChatTurnSettingsControl({ snapshot, models, options, disabled, onSettings, onOption, effort, permissions, modelWheel, otherAgents }: ChatTurnSettingsControlProps) {
 	const { scheme } = useThemeState();
 	const rows = turnSettingsRows(snapshot, models, options);
 	const select = (topic: string) => rows.find((row) => row.kind === "select" && turnSettingTopic(row) === topic);
@@ -59,12 +59,10 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 		if (!choice.selected) choose(row, choice.value);
 	};
 
-	const capsuleLabel = switchingAccount
-		? <ModelCapsuleLabel mark={<ProgressView modifiers={[controlSize("small"), frame({ width: MARK, height: MARK })]} />} title={switchingAccount} busy />
-		: pending
+	const capsuleLabel = pending
 		? <ModelCapsuleLabel mark={<HarnessImage harness={pending.harness} />} title={pending.modelLabel} />
 		: <ModelCapsuleLabel mark={snapshot.harness ? <HarnessImage harness={snapshot.harness} /> : null} title={parts.model || "Model"} />;
-	const capsuleModifiers = useTriggerModifiers({ label: switchingAccount ? `Switching to ${switchingAccount}` : pending ? `Next message switches to ${otherAgents?.agents.find((agent) => agent.id === pending.harness)?.label ?? pending.harness}, ${pending.modelLabel}` : parts.model ? `Model, ${parts.model}` : "Model", id: "chat-model", disabled: off });
+	const capsuleModifiers = useTriggerModifiers({ label: pending ? `Next message switches to ${otherAgents?.agents.find((agent) => agent.id === pending.harness)?.label ?? pending.harness}, ${pending.modelLabel}` : parts.model ? `Model, ${parts.model}` : "Model", id: "chat-model", disabled: off });
 	return (
 		<InlineHost style={styles.host} colorScheme={scheme}>
 			{/* Who runs the turn and its effort at the row's start beside attach,
@@ -183,8 +181,6 @@ function SettingPicker({ row, onChoose }: { row: TurnSettingRow; onChoose(choice
 		</Picker>
 	);
 }
-
-const MARK = 20;
 
 const styles = StyleSheet.create({
 	host: { alignSelf: "stretch", height: touchTarget },

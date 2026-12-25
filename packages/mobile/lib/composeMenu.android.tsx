@@ -1,5 +1,5 @@
-import { Box, Button, CircularProgressIndicator, Column, DropdownMenu, DropdownMenuItem, Host, Icon, RNHostView, Row, Text } from "@expo/ui/jetpack-compose";
-import { align, fillMaxWidth, height, onSizeChanged, padding, semantics, size, testID, weight, width as widthModifier, type ModifierConfig } from "@expo/ui/jetpack-compose/modifiers";
+import { Box, Button, Column, DropdownMenu, DropdownMenuItem, Host, Icon, RNHostView, Row, Text } from "@expo/ui/jetpack-compose";
+import { align, fillMaxWidth, height, onSizeChanged, padding, semantics, testID, weight, width as widthModifier, type ModifierConfig } from "@expo/ui/jetpack-compose/modifiers";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { BackHandler, PixelRatio, StyleSheet } from "react-native";
 import { COMPOSER_DISC } from "./chat/composerStyles";
@@ -217,8 +217,6 @@ type CapsuleFaceProps = {
 	/** The agent whose mark leads the capsule; none draws the name alone. */
 	harness?: string;
 	title: string;
-	/** A spinner in the mark's place, and no arrow: the capsule opens nothing meanwhile. */
-	busy?: boolean;
 	onClick: () => void;
 	enabled: boolean;
 	testTag: string;
@@ -233,13 +231,11 @@ type CapsuleFaceProps = {
  * after the name, where a Compose row would leave it no width once a long name
  * ellipsized.
  */
-function ModelCapsuleButton({ harness, title, busy, onClick, enabled, testTag, contentDescription }: CapsuleFaceProps) {
+function ModelCapsuleButton({ harness, title, onClick, enabled, testTag, contentDescription }: CapsuleFaceProps) {
 	const t = useTheme();
 	const room = useContext(CapsuleRoom);
-	const mark = busy
-		? <CircularProgressIndicator color={t.textSecondary} strokeWidth={2} modifiers={[size(MARK_SIZE, MARK_SIZE)]} />
-		: harness ? <HarnessMark harness={harness} /> : null;
-	const arrow = (modifiers?: ModifierConfig[]) => busy ? null : <Icon source={materialDrawable("unfold_more")} size={iconSize.md} tint={t.textTertiary} modifiers={modifiers} />;
+	const mark = harness ? <HarnessMark harness={harness} /> : null;
+	const arrow = (modifiers?: ModifierConfig[]) => <Icon source={materialDrawable("unfold_more")} size={iconSize.md} tint={t.textTertiary} modifiers={modifiers} />;
 	// A row too narrow for a few letters of the name (the largest display and
 	// font sizes) draws the mark and the arrow alone rather than a cut-off
 	// ellipsis; TalkBack still hears the name.
@@ -258,7 +254,7 @@ function ModelCapsuleButton({ harness, title, busy, onClick, enabled, testTag, c
 				<Box contentAlignment="centerStart">
 					<Row verticalAlignment="center">
 						{mark}
-						<Text maxLines={1} overflow="ellipsis" style={{ typography: "labelLarge", fontFamily: font.medium }} modifiers={[padding(mark ? space.sm : 0, 0, busy ? space.sm : NAME_END, 0)]}>
+						<Text maxLines={1} overflow="ellipsis" style={{ typography: "labelLarge", fontFamily: font.medium }} modifiers={[padding(mark ? space.sm : 0, 0, NAME_END, 0)]}>
 							{title}
 						</Text>
 					</Row>
