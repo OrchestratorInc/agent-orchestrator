@@ -160,11 +160,14 @@ describe("terminal type-ahead", () => {
 		expect(field()).toBeNull();
 	});
 
-	it("encodes the keys that type no text as a terminal does", () => {
+	it("encodes the keys that type no text as the mounted terminal does", () => {
 		const sequence = (key: string, init: KeyboardEventInit = {}) =>
 			typeAhead.terminalKeySequence(new KeyboardEvent("keydown", { key, ...init }));
 		expect(sequence("Backspace")).toBe("\x7f");
 		expect(sequence("Backspace", { altKey: true })).toBe("\x1b\x7f");
+		expect(sequence("Backspace", { ctrlKey: true })).toBe("\x1b\x7f");
+		expect(sequence("ArrowLeft", { ctrlKey: true })).toBe("\x1b[1;5D");
+		expect(sequence("Enter", { shiftKey: true })).toBe("\x1b\r");
 		expect(sequence("Tab", { shiftKey: true })).toBe("\x1b[Z");
 		expect(sequence("ArrowUp")).toBe("\x1b[A");
 		expect(sequence("с", { ctrlKey: true, code: "KeyC" })).toBe("\x03");

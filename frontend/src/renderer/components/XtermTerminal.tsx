@@ -35,7 +35,7 @@ import type {
 import { aoBridge } from "../lib/bridge";
 import { isDialogOrMenuOpenOutside } from "../lib/dom-selectors";
 import { TERMINAL_FONT_SIZE_DEFAULT } from "../lib/design-tokens";
-import { isTerminalFocusHandoff } from "../lib/terminal-type-ahead";
+import { isTerminalFocusHandoff, normalizedTerminalShortcut } from "../lib/terminal-type-ahead";
 import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { findSessionLinks } from "../lib/session-links";
 import { droppedPathsText } from "../lib/terminal-drop";
@@ -254,61 +254,6 @@ function terminalFontSizeDelta(event: KeyboardEvent): -1 | 0 | 1 {
 		},
 		isMacPlatform(),
 	);
-}
-
-function normalizedTerminalShortcut(event: KeyboardEvent): string | null {
-	if (event.shiftKey) return null;
-
-	// macOS Command chords → readline (iTerm2 Natural Text Editing). Do not
-	// treat the Windows key (metaKey on Win/Linux) as Command, and do not
-	// rewrite Windows Home/End: those must fall through to xterm's native
-	// sequences because Ctrl+A is SelectAll in default PSReadLine (#3093).
-	if (event.metaKey && !event.ctrlKey && !event.altKey && isMacPlatform()) {
-		switch (event.key) {
-			case "ArrowLeft":
-				return "\x01";
-			case "ArrowRight":
-				return "\x05";
-			case "Backspace":
-				return "\x15";
-			default:
-				return null;
-		}
-	}
-
-	if (event.metaKey) return null;
-
-	if (event.altKey && !event.ctrlKey) {
-		switch (event.key) {
-			case "ArrowLeft":
-				return "\x1bb";
-			case "ArrowRight":
-				return "\x1bf";
-			case "Backspace":
-				return "\x1b\x7f";
-			case "Delete":
-				return "\x1bd";
-			default:
-				return null;
-		}
-	}
-
-	if (event.ctrlKey && !event.altKey) {
-		switch (event.key) {
-			case "ArrowLeft":
-				return "\x1b[1;5D";
-			case "ArrowRight":
-				return "\x1b[1;5C";
-			case "Backspace":
-				return "\x1b\x7f";
-			case "Delete":
-				return "\x1bd";
-			default:
-				return null;
-		}
-	}
-
-	return null;
 }
 
 // The search overlay renders inside the terminal's shell element, so the shell's

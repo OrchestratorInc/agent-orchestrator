@@ -1,6 +1,6 @@
 import { appI18n } from "../i18n";
 import { aoBridge } from "./bridge";
-import { isWindowsPlatform } from "./platform";
+import { isMacPlatform, isWindowsPlatform } from "./platform";
 
 export type TypeAheadSource = "keyboard" | "paste" | "composition";
 type TypeAheadSink = (data: string, source: TypeAheadSource) => void;
@@ -52,11 +52,68 @@ export function isTerminalFocusHandoff(element: Element | null): boolean {
 	);
 }
 
+export function normalizedTerminalShortcut(event: KeyboardEvent): string | null {
+	if (event.shiftKey) return null;
+
+	// macOS Command chords → readline (iTerm2 Natural Text Editing). Do not
+	// treat the Windows key (metaKey on Win/Linux) as Command, and do not
+	// rewrite Windows Home/End: those must fall through to xterm's native
+	// sequences because Ctrl+A is SelectAll in default PSReadLine (#3093).
+	if (event.metaKey && !event.ctrlKey && !event.altKey && isMacPlatform()) {
+		switch (event.key) {
+			case "ArrowLeft":
+				return "\x01";
+			case "ArrowRight":
+				return "\x05";
+			case "Backspace":
+				return "\x15";
+			default:
+				return null;
+		}
+	}
+
+	if (event.metaKey) return null;
+
+	if (event.altKey && !event.ctrlKey) {
+		switch (event.key) {
+			case "ArrowLeft":
+				return "\x1bb";
+			case "ArrowRight":
+				return "\x1bf";
+			case "Backspace":
+				return "\x1b\x7f";
+			case "Delete":
+				return "\x1bd";
+			default:
+				return null;
+		}
+	}
+
+	if (event.ctrlKey && !event.altKey) {
+		switch (event.key) {
+			case "ArrowLeft":
+				return "\x1b[1;5D";
+			case "ArrowRight":
+				return "\x1b[1;5C";
+			case "Backspace":
+				return "\x1b\x7f";
+			case "Delete":
+				return "\x1bd";
+			default:
+				return null;
+		}
+	}
+
+	return null;
+}
+
 export function terminalKeySequence(event: KeyboardEvent): string | null {
+	if (event.key === "Enter" && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) return "\x1b\r";
+	const shortcut = normalizedTerminalShortcut(event);
+	if (shortcut !== null) return shortcut;
 	if (event.metaKey) return null;
 	if (event.ctrlKey) {
 		if (event.altKey || event.shiftKey) return null;
-		if (event.key === "Backspace") return "\b";
 		const letter = /^Key([A-Z])$/.exec(event.code)?.[1] ?? (/^[a-z]$/i.test(event.key) ? event.key.toUpperCase() : undefined);
 		if (letter) {
 			if (letter === "V" && isWindowsPlatform()) return null;
@@ -65,9 +122,7 @@ export function terminalKeySequence(event: KeyboardEvent): string | null {
 		return CONTROL_SYMBOLS[event.key] ?? null;
 	}
 	if (event.key === "Tab" && event.shiftKey) return "\x1b[Z";
-	const named = NAMED_KEYS[event.key];
-	if (!named) return null;
-	return event.altKey && event.key === "Backspace" ? `\x1b${named}` : named;
+	return NAMED_KEYS[event.key] ?? null;
 }
 
 function push(capture: Capture, data: string, source: TypeAheadSource): void {

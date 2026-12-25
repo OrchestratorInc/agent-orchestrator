@@ -599,7 +599,7 @@ export function useCloseShellTerminal(hostId?: HostId) {
 		onMutate: async (handleId) => {
 			// A failed tab has no shell behind it: closing it only forgets it.
 			failedShells.delete(handleId);
-			releaseTerminalTypeAhead(handleId);
+			releaseTerminalTypeAhead(shellTabIdentity(handleId));
 			if (isPendingShellHandle(handleId) && pendingShells.delete(handleId)) {
 				cancelledPendingShells.add(handleId);
 			}
