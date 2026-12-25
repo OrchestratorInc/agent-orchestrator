@@ -26,6 +26,8 @@ vi.mock("./conversationEvents", () => ({
 		fixture.listener = listener;
 		return () => { fixture.listener = undefined; };
 	},
+	// A daemon that pushes no rows: every chat reads itself.
+	conversationRowsPushed: () => false,
 }));
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
 vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
