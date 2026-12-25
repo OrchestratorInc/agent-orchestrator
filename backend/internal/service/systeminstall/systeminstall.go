@@ -364,7 +364,7 @@ type Job struct {
 	Error               string    `json:"error,omitempty" description:"Set on failure or when the target is unsupported on this machine: the exec error, the Unsupported reason, or a timeout message."`
 	// FailureCause is derived from Error and Output and carries none of
 	// their text, so the desktop may send it as analytics.
-	FailureCause FailureCause `json:"failureCause,omitempty" enum:"timeout,not_found_after_install,verify_failed,node_missing,npm_missing,brew_missing,tool_missing,xcode_tools_missing,disk_full,permission_denied,network,locked,exit_nonzero,other" description:"Set only when status is failed: why, from a closed list read from the error and output."`
+	FailureCause FailureCause `json:"failureCause,omitempty" enum:"timeout,not_found_after_install,verify_failed,version_unreadable,version_unsupported,login_rejected,node_missing,npm_missing,brew_missing,tool_missing,xcode_tools_missing,disk_full,permission_denied,network,locked,exit_nonzero,other" description:"Set only when status is failed: why, from a closed list read from the error and output."`
 	Notice       string       `json:"notice,omitempty" description:"Fixed user-visible consequence to acknowledge before running this install."`
 	// Pointers, not time.Time: omitempty has no effect on a struct, so a bare
 	// time.Time always serializes (as the zero value's "0001-01-01..."
@@ -924,7 +924,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 		var active *HarnessActiveError
 		switch {
 		case errors.Is(err, errUpdateWhenIdle) && !plan.Unsupported:
-			s.emitHarnessUpdate(target, UpdateWhileRunningIdle, "waiting", 0)
+			s.emitHarnessUpdate(target, UpdateWhileRunningIdle, "waiting", 0, "")
 			// Wait for idle sessions without holding the harness meanwhile.
 			return s.startIdleUpdate(ctx, plan, baseline)
 		case errors.As(err, &active):
@@ -932,7 +932,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 			if active.Starting {
 				result = "refused_starting"
 			}
-			s.emitHarnessUpdate(target, active.Level, result, active.Count())
+			s.emitHarnessUpdate(target, active.Level, result, active.Count(), "")
 		}
 		if err != nil {
 			return Job{}, err
@@ -1778,7 +1778,7 @@ func (s *Service) finishAgentJob(job *Job, status Status, output, errorMessage, 
 		return
 	}
 	if wasUpdate {
-		s.emitHarnessUpdate(target, level, string(status), 0)
+		s.emitHarnessUpdate(target, level, string(status), 0, snapshot.FailureCause)
 	}
 	if status == StatusSucceeded && callback != nil {
 		callback(target)
