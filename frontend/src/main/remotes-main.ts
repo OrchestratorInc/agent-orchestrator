@@ -189,6 +189,17 @@ export function registerRemotesIpc(
 		return result;
 	};
 	const afterEdits = <T>(operation: () => Promise<T>): Promise<T> => pending.then(operation);
+	// An account sync is an edit that waits for no host's probe; a host it removes is
+	// disconnected after that host's earlier connect, so the connect leaves no proxy.
+	const syncEdit = <T>(operation: (disconnectAfterConnects: (url: string) => Promise<void>) => Promise<T>): Promise<T> => {
+		const earlier = new Map(hostTails);
+		const result = pending.then(() => operation(async (url) => {
+			await earlier.get(url);
+			await disconnect(url);
+		}));
+		pending = settled(result);
+		return result;
+	};
 	const accountID = async () => {
 		await requireAccount();
 		const id = await getAccountId();
@@ -488,7 +499,7 @@ export function registerRemotesIpc(
 		if (await accountID() !== expectedAccountId) throw new ExpectedIpcError("Account changed during host sync.");
 		const sync = ++startedSyncs;
 		const { hosts = [] } = await accountHosts<{ hosts?: AccountHost[] }>("GET", "", { timeoutMs: accountDirectoryTimeoutMs });
-		await ordered(async () => {
+		await syncEdit(async (disconnectAfterConnects) => {
 			if (sync < appliedSync) return;
 			const account = await accountID();
 			if (account !== expectedAccountId) throw new ExpectedIpcError("Account changed during host sync.");
@@ -499,7 +510,7 @@ export function registerRemotesIpc(
 				// Only account-imported credentials are directory-managed. A machine
 				// paired here with its original password remains a local pairing.
 				if (entry.hostId && !current.has(entry.hostId) && holdsAccountToken(entry)) {
-					await removeSavedRemote(file, entry.url, disconnect);
+					await removeSavedRemote(file, entry.url, disconnectAfterConnects);
 				}
 			}
 			await hostsChanged();

@@ -10,6 +10,7 @@ const { state, navigate, setBot, refetch, ensureEnabled } = vi.hoisted(() => ({
 		ensure: { data: undefined as object | undefined, error: null as object | null },
 		agents: [] as string[],
 		hosts: [] as object[],
+		hostsSettled: false,
 		cloudLoading: false,
 	},
 	navigate: vi.fn(),
@@ -26,7 +27,7 @@ vi.mock("../../hooks/useHostConnection", () => ({
 }));
 vi.mock("../../lib/shell-context", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../lib/shell-context")>()),
-	useShellMaybe: () => ({ remoteHosts: state.hosts }),
+	useShellMaybe: () => ({ remoteHosts: state.hosts, remoteHostsSettled: state.hostsSettled }),
 }));
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useCloudWorkspacesLoading: () => state.cloudLoading,
@@ -74,6 +75,7 @@ describe("ProjectBotView", () => {
 		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [], identity: bot };
 		state.ensure = { data: undefined, error: null };
 		state.hosts = [];
+		state.hostsSettled = false;
 		state.cloudLoading = false;
 	});
 
@@ -170,10 +172,15 @@ describe("ProjectBotView", () => {
 		expect(ensureEnabled).not.toHaveBeenCalledWith(true);
 		unmount();
 		state.workspace = undefined;
-		show("h1");
+		const second = show("h1");
 		expect(screen.getByRole("heading", { name: "Reconnecting to Studio…" })).toBeVisible();
 		expect(screen.getByRole("button", { name: "Retry Studio" })).toBeVisible();
 		expect(navigate).not.toHaveBeenCalled();
+		second.unmount();
+		state.hosts = [];
+		state.hostsSettled = true;
+		show("h1");
+		expect(navigate).toHaveBeenCalledWith({ to: "/" });
 	});
 });
 

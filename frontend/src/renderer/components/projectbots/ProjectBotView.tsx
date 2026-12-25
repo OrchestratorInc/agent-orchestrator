@@ -34,14 +34,15 @@ export function orchestratorTargetOf(workspace: Pick<WorkspaceSummary, "kind" | 
  */
 export function useProjectWorkspace(projectId: string, hostId?: string): { workspace?: WorkspaceSummary; loading: boolean } {
 	const local = useWorkspaceQuery({ enabled: !hostId });
-	const remote = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: Boolean(hostId) });
+	const connected = useConnectedHosts().includes(hostId ?? "");
+	const remote = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: Boolean(hostId) && connected });
 	const cloudLoading = useCloudWorkspacesLoading(!hostId);
 	const list = hostId ? remote.data : local.data;
 	const workspace = list?.find((item) => item.id === projectId);
 	return {
 		workspace,
 		// The Cloud projects arrive after this machine's: one not found yet may be among them.
-		loading: hostId ? remote.isLoading || (!workspace && remote.isFetching) : local.isLoading || (!workspace && cloudLoading),
+		loading: hostId ? remote.isLoading || (!workspace && (remote.isFetching || (connected && remote.isPending))) : local.isLoading || (!workspace && cloudLoading),
 	};
 }
 
@@ -80,9 +81,11 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const navigate = useNavigate();
 	const { workspace, loading } = useProjectWorkspace(projectId, hostId);
 	// The shell's host list: a second one here would start its own connects, retries and disconnects of the same hosts.
-	const savedHost = useShellMaybe()?.remoteHosts?.find((item) => item.hostId === hostId);
+	const shell = useShellMaybe();
+	const savedHost = shell?.remoteHosts?.find((item) => item.hostId === hostId);
 	const connectedHosts = useConnectedHosts();
 	const offline = Boolean(hostId) && !connectedHosts.includes(hostId ?? "");
+	const hostUnsaved = Boolean(hostId) && shell?.remoteHostsSettled === true && !savedHost;
 	const hostLabel = hostId ? labelForHost(hostId) ?? savedHost?.label : undefined;
 	const bot = workspace?.identity;
 	const mode = useOrchestratorMode();
@@ -137,12 +140,13 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 			void refetchEnsure();
 		} else if (homeStillLive) homeWasLive.current = { id: homeId, live: true };
 	}, [guest, homeId, homeStillLive, refetchEnsure]);
-	const gone = !loading && !workspace && !offline;
+	const gone = hostUnsaved || (!loading && !workspace && !offline);
 	useEffect(() => {
 		if (gone) void navigate({ to: "/" });
 	}, [gone, navigate]);
 
 	const reconnecting = hostId ? <HostReconnectingEmpty hostId={hostId} description={t("projectBots.hostOffline")} /> : null;
+	if (hostUnsaved) return null;
 	if (!workspace) return offline ? reconnecting : loading ? <BotNotice>{t("projectBots.loading")}</BotNotice> : null;
 	if (!bot) {
 		// A control plane without orchestrators, or a host whose daemon predates

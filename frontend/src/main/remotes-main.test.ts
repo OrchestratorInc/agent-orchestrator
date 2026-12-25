@@ -475,7 +475,7 @@ describe("registerRemotesIpc", () => {
 		expect(closed).not.toHaveBeenCalled();
 	});
 
-	it("connects and lists a reachable host while another host's probe hangs, and holds edits until both finish", async () => {
+	it("connects, syncs and lists a reachable host while another host's probe hangs, and holds edits until both finish", async () => {
 		const file = await tempFile();
 		const dead = "http://192.0.2.9:1";
 		const live = "http://192.0.2.1:1";
@@ -493,6 +493,7 @@ describe("registerRemotesIpc", () => {
 		const deadConnect = ipc.invoke("remotes:connect", dead, "h_dead");
 		await vi.waitFor(() => expect(identity).toHaveBeenCalledWith(expect.objectContaining({ url: dead })));
 		await expect(ipc.invoke("remotes:connect", live, "h_workbox")).resolves.toMatchObject({ hostId: "h_workbox" });
+		await expect(ipc.invoke("remotes:syncAccountHosts", TEST_ACCOUNT)).resolves.toBeUndefined();
 		await expect(ipc.invoke("remotes:list")).resolves.toHaveLength(2);
 		let edited = false;
 		const edit = ipc.invoke("remotes:update", live, { label: "Renamed" }).finally(() => { edited = true; });
