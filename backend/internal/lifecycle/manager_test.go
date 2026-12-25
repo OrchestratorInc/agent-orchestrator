@@ -301,12 +301,17 @@ func (f *fakeMessenger) sent() []string {
 }
 
 type fakeCompletionTerminator struct {
-	calls int
-	err   error
-	holds bool
+	calls    int
+	err      error
+	holds    bool
+	holdOnce bool
 }
 
 func (f *fakeCompletionTerminator) HoldsArchive(context.Context, domain.SessionID) bool {
+	if f.holdOnce {
+		f.holdOnce = false
+		return true
+	}
 	return f.holds
 }
 
@@ -3932,6 +3937,25 @@ func TestApplyActivitySignal_QuiescingCompletesDeferredMergeTermination(t *testi
 	}
 }
 
+func TestMergeArchiveOnFinishedWaitingInput(t *testing.T) {
+	m, st, _ := newManager()
+	terminator := &fakeCompletionTerminator{}
+	m.SetCompletionTerminator(terminator)
+	rec := working("mer-1")
+	rec.TerminateOnPRMerge = true
+	rec.Metadata.ConversationCheckpointState = domain.ConversationCheckpointComplete
+	st.sessions[rec.ID] = rec
+	st.prs[rec.ID] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+
+	if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{Valid: true, State: domain.ActivityWaitingInput}); err != nil {
+		t.Fatal(err)
+	}
+	m.deferredWG.Wait()
+	if terminator.calls != 1 {
+		t.Fatalf("terminator calls before sweep = %d, want 1", terminator.calls)
+	}
+}
+
 func TestApplyActivitySignal_DeferredMergeRetriesTransientPRReadError(t *testing.T) {
 	m, st, _ := newManager()
 	m.deferredRetryDelay = 5 * time.Millisecond
@@ -4144,6 +4168,23 @@ func TestMarkSpawned_RestoredMergedSessionArchivesOnItsNextMergeOnly(t *testing.
 	}
 }
 
+func TestPRObservation_RetriesMergeArchiveAfterTransientHold(t *testing.T) {
+	m, st, _ := newManager()
+	rec := exited("mer-1")
+	rec.TerminateOnPRMerge = true
+	st.sessions[rec.ID] = rec
+	st.prs[rec.ID] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+	terminator := &fakeCompletionTerminator{holdOnce: true}
+	m.SetCompletionTerminator(terminator)
+	if err := m.ApplyPRObservation(ctx, rec.ID, ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+		t.Fatal(err)
+	}
+	m.deferredWG.Wait()
+	if terminator.calls != 1 {
+		t.Fatalf("terminator calls before sweep = %d, want 1", terminator.calls)
+	}
+}
+
 func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
 	mergedAt := time.Now().Add(-time.Hour)
 	for name, tc := range map[string]struct {
@@ -4161,6 +4202,7 @@ func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, st, _ := newManager()
+			m.deferredRetryDelay = time.Millisecond
 			terminator := &fakeCompletionTerminator{holds: tc.holds}
 			m.SetCompletionTerminator(terminator)
 			rec := exited("mer-1")
@@ -4177,6 +4219,7 @@ func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
 			if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
 				t.Fatal(err)
 			}
+			m.deferredWG.Wait()
 			if terminator.calls != 0 || m.teardownAdmitted["mer-1"] {
 				t.Fatalf("kills = %d, admitted = %v; want the session left open", terminator.calls, m.teardownAdmitted["mer-1"])
 			}

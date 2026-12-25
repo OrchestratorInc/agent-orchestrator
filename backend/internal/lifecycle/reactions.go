@@ -132,7 +132,10 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	// PR row before calling lifecycle, so the store already reflects this
 	// transition when sessionComplete reads it.
 	if o.Merged || o.Closed {
-		_, err := m.archiveMerged(ctx, id)
+		retry, err := m.archiveMerged(ctx, id)
+		if retry {
+			m.scheduleDeferredMerge(ctx, id)
+		}
 		return err
 	}
 	rec, ok, err := m.store.GetSession(ctx, id)
