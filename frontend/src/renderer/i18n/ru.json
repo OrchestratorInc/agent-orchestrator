@@ -8054,7 +8054,7 @@
 	"projectBots.intro.demo.watchSet": "Хорошо.",
 	"projectBots.intro.demo.watchFired": "CI пройден. <pr>#231</pr> готов к слиянию.",
 	"projectBots.intro.demo.objectiveBefore": "Тестирует #240",
-	"projectBots.intro.demo.objectiveAfter": "Сброс пароля не работает",
+	"projectBots.intro.demo.objectiveAfter": "Сбой сброса пароля",
 	"projectBots.intro.demo.objectiveTested": "Вы открыли <pr>#240</pr>, поэтому я протестировал его от начала до конца.",
 	"projectBots.intro.demo.objectiveAsk": "Вход работает, но сброс пароля не проходит. Начать исправление?",
 	"projectBots.cloudBadge": "Облако",
