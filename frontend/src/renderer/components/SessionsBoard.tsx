@@ -55,6 +55,7 @@ import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAct
 import { openRemoteOrchestrator } from "../lib/remote-orchestrator";
 import { labelForHost } from "../lib/host-clients";
 import { HostOfflineStatus } from "./HostOfflineStatus";
+import { useRemoteHostAnsweredAt } from "../lib/remote-chat-cache";
 import { offlineReason } from "../lib/remote-host-offline";
 import { cn } from "../lib/utils";
 import { useConnectedHosts } from "../hooks/useHostConnection";
@@ -98,6 +99,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	const columns: KanbanColumnView[] = boardKanbanColumnOrder.map((column) => getKanbanColumnView(column, t));
 	const localWorkspaceQuery = useWorkspaceQuery();
 	const remoteProjectQuery = useRemoteProjectQuery(hostId ?? "", projectId ?? "");
+	const hostAnsweredAt = useRemoteHostAnsweredAt(hostId ?? "");
 	const all = localWorkspaceQuery.data ?? [];
 	const workspaces = hostId
 		? remoteProjectQuery.data ? [remoteProjectQuery.data] : []
@@ -349,7 +351,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	) : hostOffline ? (
 		<>
 			{search}
-			<HostOfflineStatus host={savedHost} hostId={hostId} label={savedHost?.label ?? ""} updatedAt={workspace ? remoteProjectQuery.dataUpdatedAt : undefined} />
+			<HostOfflineStatus host={savedHost} hostId={hostId} label={savedHost?.label ?? ""} updatedAt={workspace ? hostAnsweredAt : undefined} />
 		</>
 	) : (
 		<>
