@@ -40,6 +40,14 @@ describe("pullRequestChipLabel", () => {
 		expect(pullRequestChipLabel(`${PR}/files`, "#12")).toBeUndefined();
 		expect(pullRequestChipLabel("https://github.com/acme/api/issues/12", "#12")).toBeUndefined();
 	});
+
+	it("keeps a PR number's leading zeroes out of the chip and makes none of an invalid number", () => {
+		const url = (id: string) => `https://github.com/acme/api/pull/${id}`;
+		expect(pullRequestChipLabel(url("0012"), url("0012"))).toEqual({ number: 12 });
+		expect(pullRequestChipLabel(url("0"), url("0"))).toBeUndefined();
+		expect(pullRequestChipLabel(url("0"), "#0")).toBeUndefined();
+		expect(pullRequestChipLabel(url("9007199254740993"), url("9007199254740993"))).toBeUndefined();
+	});
 });
 
 describe("pull request links in chat", () => {
