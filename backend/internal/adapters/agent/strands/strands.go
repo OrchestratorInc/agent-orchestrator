@@ -34,6 +34,7 @@ var _ ports.Agent = (*Plugin)(nil)
 var _ ports.AgentBinaryResolver = (*Plugin)(nil)
 var _ ports.AgentBinaryResolutionInvalidator = (*Plugin)(nil)
 var _ ports.AgentExitDetector = (*Plugin)(nil)
+var _ ports.StartupInputReadinessSignaler = (*Plugin)(nil)
 
 // New constructs the Strands adapter.
 func New() *Plugin { return &Plugin{} }

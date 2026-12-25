@@ -54,6 +54,19 @@ function report(event, agent) {
   }
 }
 
+// Strands initializes its agent before it mounts the input box, and text sent in
+// between is left unsubmitted. Ink reads keys once stdin is raw with a listener.
+function onceInputIsLive(notify) {
+  const { stdin } = process;
+  const timer = setInterval(() => {
+    if (stdin.isTTY && !(stdin.isRaw && stdin.listenerCount("readable") > 0)) return;
+    clearInterval(timer);
+    notify();
+  }, 25);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
 // Native permissions run at INTERVENTION_INPUT and await the TUI broker from
 // inside BeforeToolCallEvent. Bracket that hook instead of copying Cedar policy
 // or scraping the terminal: an allowed call reaches the trailing hook before a
@@ -139,8 +152,12 @@ export default {
       }
     };
     const resetPermissionActivity = bridgePermissionActivity(agent, (event) => report(event, agent));
-    agent.addHook(InitializedEvent, () => { requireForeground(); report("session-start", agent); });
-    agent.addHook(BeforeInvocationEvent, () => { resetPermissionActivity(); requireForeground(); report("active", agent); });
+    let cancelSessionStart = () => {};
+    agent.addHook(InitializedEvent, () => {
+      requireForeground();
+      cancelSessionStart = onceInputIsLive(() => report("session-start", agent));
+    });
+    agent.addHook(BeforeInvocationEvent, () => { cancelSessionStart(); resetPermissionActivity(); requireForeground(); report("active", agent); });
     agent.addHook(AfterInvocationEvent, () => { resetPermissionActivity(); report("stop", agent); });
   },
 };

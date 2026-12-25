@@ -51,6 +51,9 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 // EmitsSubmitActivity reports the native BeforeInvocationEvent callback.
 func (p *Plugin) EmitsSubmitActivity() bool { return true }
 
+// FirstSignalProvesInputReady holds because the plugin reports session-start only once the native input box reads keys.
+func (p *Plugin) FirstSignalProvesInputReady() bool { return true }
+
 // DeriveActivityState maps native root-invocation and permission lifecycle events.
 func DeriveActivityState(event string, _ []byte) (domain.ActivityState, bool) {
 	switch event {
