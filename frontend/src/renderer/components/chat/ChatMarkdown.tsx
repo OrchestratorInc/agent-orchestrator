@@ -765,17 +765,15 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 		if (!cached && loadable) preloadLinkFavicon(href);
 	}, [cached, href, loadable]);
 	return (
-		<span
-			aria-hidden="true"
-			data-link-favicon=""
-			className="me-1 inline-flex size-icon-sm select-none align-[-0.15em] text-muted-foreground"
-		>
-			<LinkFavicon
-				faviconUrl={favicons?.faviconUrl}
-				faviconDarkUrl={favicons?.faviconDarkUrl}
-				pending={cachedState === undefined && loadable}
-				className="size-icon-sm shrink-0"
-			/>
+		<span aria-hidden="true" data-link-favicon="" className="select-none whitespace-nowrap">
+			<span className="me-1 inline-flex size-icon-sm align-[-0.15em] text-muted-foreground">
+				<LinkFavicon
+					faviconUrl={favicons?.faviconUrl}
+					faviconDarkUrl={favicons?.faviconDarkUrl}
+					pending={cachedState === undefined && loadable}
+					className="size-icon-sm shrink-0"
+				/>
+			</span>
 		</span>
 	);
 }

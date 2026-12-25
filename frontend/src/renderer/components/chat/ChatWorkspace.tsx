@@ -852,6 +852,8 @@ export interface ChatWorkspaceProps {
 		recoverOnly?: boolean,
 		/** The people and teams the steer mentions. */
 		mentions?: ComposerMention[],
+		/** The chat excerpts the steer replies to. */
+		excerpts?: ChatDraftExcerptReference[],
 	) => Promise<ChatSteerOutcome | void>;
 	showSteerButton?: boolean;
 	sendPending?: boolean;
@@ -1655,7 +1657,7 @@ function ChatWorkspaceContent({
 				activityKind: "system",
 				status: "completed",
 				summary: echo.text,
-				detail: { event: "steer", text: echo.text, origin: "human", clientMessageId: echo.clientMessageId },
+				detail: { event: "steer", text: echo.text, origin: "human", clientMessageId: echo.clientMessageId, ...(echo.excerpts ? { content: echo.excerpts.map(steerEchoExcerpt) } : {}) },
 				createdAt: echo.createdAt,
 			});
 		});
@@ -2069,6 +2071,7 @@ function ChatWorkspaceContent({
 			clientMessageId?: string,
 			recoverOnly?: boolean,
 			mentions?: ComposerMention[],
+			excerpts?: ChatDraftExcerptReference[],
 		) => {
 			const id = clientMessageId ?? crypto.randomUUID();
 			const sessionId = steerSessionId();
@@ -2083,7 +2086,7 @@ function ChatWorkspaceContent({
 			if (target) {
 				setSteerEchoes((current) => [
 					...current.filter((echo) => echo.clientMessageId !== id),
-					{ clientMessageId: id, text: steerText, createdAt: new Date().toISOString(), ...target },
+					{ clientMessageId: id, text: steerText, createdAt: new Date().toISOString(), ...(excerpts?.length ? { excerpts } : {}), ...target },
 				]);
 			}
 			let steeredId = id;
@@ -2092,8 +2095,11 @@ function ChatWorkspaceContent({
 			let openQuestion = recoverOnly ? undefined : openQuestionRequestId();
 			try {
 				// No steer handler means no turn is running (a Retry after it ended): never read that as accepted.
+				const deliver = (steerId: string, recover?: boolean) => excerpts?.length
+					? stableSteer(steerText, attachments, steerId, recover, mentions, excerpts)
+					: stableSteer(steerText, attachments, steerId, recover, mentions);
 				let outcome: ChatSteerOutcome | void = onSteerRef.current
-					? await stableSteer(steerText, attachments, id, recoverOnly, mentions)
+					? await deliver(id, recoverOnly)
 					: { status: "not-accepted", reason: "chat.draft.steerTurnEnded", code: "CHAT_NO_ACTIVE_TURN" };
 				// An agent that takes a steer only between steps (Qwen) can't take one while it waits on a
 				// question: end the question, then steer once more, under a new id (the refusal is kept by id).
@@ -2103,7 +2109,7 @@ function ChatWorkspaceContent({
 					const retryId = `${id}:after-question`;
 					setSteerEchoes((current) => current.map((echo) => (echo.clientMessageId === id ? { ...echo, clientMessageId: retryId } : echo)));
 					steeredId = retryId;
-					outcome = await stableSteer(steerText, attachments, retryId, false, mentions);
+					outcome = await deliver(retryId, false);
 				}
 				// One the host only recorded settles its notes with the agent's answer, below.
 				const pending = outcome?.status === "accepted" && outcome.pending;
@@ -2121,7 +2127,7 @@ function ChatWorkspaceContent({
 						// Saved as a send first, so a Retry resends the message rather than steering a later turn.
 						if (draftPersistenceAvailable) markChatComposerDeliveryAsSend(draftScope, id);
 						try {
-							await sendWithRoute(undefined, text, undefined, id, undefined, undefined, undefined, undefined, mentions, undefined, true);
+							await sendWithRoute(undefined, text, undefined, id, undefined, excerpts, undefined, undefined, mentions, undefined, true);
 						} catch (error) {
 							const code = apiErrorCode(error);
 							if (!code || !SEND_REJECTIONS.has(code)) throw error;
@@ -3538,6 +3544,7 @@ function ChatWorkspaceContent({
 										// Steering is only meaningful into a turn that is running. A queued turn
 										// has not reached the provider, so there is nothing to steer.
 										onSteer={newWorkDisabled ? undefined : steer}
+										steerTakesExcerpts={Boolean(snapshot.supportsSteerExcerpts)}
 										showSteerButton={showSteerButton}
 										canSteer={Boolean(onSteer) && turn?.state === "running" && !stoppingTurn}
 										sendPending={sendPending || agentResuming}
@@ -5924,7 +5931,7 @@ export function Timeline({
 		const drawn = !collapseEmptyTurns || !groups.some((group) => group.items.some(startsRoutine)) ? groups : groups
 			.map((group) => group.items.some(startsRoutine) ? { ...group, items: group.items.filter((item) => !startsRoutine(item)) } : group)
 			.filter((group) => group.live || group.items.length > 0);
-		const daemonTurns = hideWakeTurns ? wakeTurnIds ?? daemonTurnIds(snapshot.items) : undefined;
+		const daemonTurns = hideWakeTurns ? wakeTurnIds ?? daemonTurnIds(snapshot) : undefined;
 		const shown = daemonTurns
 			? drawn.flatMap((group) => {
 				const items = shownWakeItems(group.items, group.outcome, daemonTurns);
@@ -7899,13 +7906,9 @@ export function Timeline({
 				onWheel={onScrollbarWheel}
 				onKeyDown={onScrollbarKeyDown}
 				onFocus={() => {
-						if (!minimapEnabled || minimapCrowdedRef.current || scrollbar.markers.length === 0) return;
-					setHoveredMarker(
-						Math.min(
-							scrollbar.markers.length - 1,
-							Math.round((scrollbar.percent / 100) * (scrollbar.markers.length - 1)),
-						),
-					);
+					// A press focuses the track too: keep the tick under the pointer.
+					if (drag.current || !minimapEnabled || minimapCrowdedRef.current || scrollbar.current < 0) return;
+					setHoveredMarker(scrollbar.current);
 				}}
 				onBlur={() => setHoveredMarker(null)}
 				onPointerLeave={() => setHoveredMarker(null)}
@@ -8334,9 +8337,10 @@ const TurnGroup = memo(function TurnGroup({
 	// so does anything the user said mid-turn: folding a steer away would leave the
 	// reply under the Worked row answering a message the reader can no longer see.
 	// So does a subagent team, which says who did the work and opens each of them.
+	const keepMidTurnReplies = bubbleReplies || Boolean(group.splitBySteer);
 	const noticeRuns = group.outcome
 		// A bubbles chat has no "Worked for" to unfold, so what the agent said mid-turn stays out of the fold too.
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || (bubbleReplies && ((isReplyRun(run) && !rendersNothing(run)) || isPendingQuestionRun(run))))
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || (keepMidTurnReplies && isReplyRun(run) && !rendersNothing(run)) || (bubbleReplies && isPendingQuestionRun(run)))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
@@ -9264,6 +9268,7 @@ function sameGroup(a: TimelineGroup, b: TimelineGroup): boolean {
 		sameContent(a.responseSwitch, b.responseSwitch) &&
 		a.liveStartupLabel === b.liveStartupLabel &&
 		a.rollbackable === b.rollbackable &&
+		Boolean(a.splitBySteer) === Boolean(b.splitBySteer) &&
 		sameContent(a.outcome, b.outcome) &&
 		sameContent(a.diff, b.diff) &&
 		sameContent(a.plan, b.plan) &&
@@ -9507,7 +9512,12 @@ function sameSubagents(a: GroupSubagents | undefined, b: GroupSubagents | undefi
  * is the newest row when it was sent; `acceptedAfterSequence`, the newest when the
  * daemon accepted it, which is where the daemon's own row lands.
  */
-type SteerEcho = { clientMessageId: string; text: string; createdAt: string; turnId: string; sentAfterSequence: number; acceptedAfterSequence?: number };
+type SteerEcho = { clientMessageId: string; text: string; createdAt: string; turnId: string; sentAfterSequence: number; acceptedAfterSequence?: number; excerpts?: ChatDraftExcerptReference[] };
+
+/** A steer's excerpt drawn on its echo as the daemon will record it. */
+function steerEchoExcerpt({ id, order, conversationId, messageId, revision, text, comment, snapshot }: ChatDraftExcerptReference) {
+	return { type: "excerpt", text, excerpt: { reference: { id, order, conversationId, messageId, revision, text, comment, snapshot }, selectedText: text } };
+}
 
 /** Whether this row is the daemon's record of the steer. */
 function steerEchoArrived(item: ConversationItem, echo: SteerEcho): boolean {
@@ -9625,6 +9635,7 @@ type TimelineGroup = {
 	turnCompactions?: TurnCompactions;
 	folded?: { kind: "background" | "waiting" | "failed" | "replaced"; members: TimelineGroup[] };
 	leadless?: boolean;
+	splitBySteer?: boolean;
 };
 
 type GroupSubagents = {
@@ -10658,12 +10669,14 @@ function splitTurn(group: TimelineGroup, beside: readonly TimelineGroup[]): Time
 			};
 		}
 		const endedAt = segmentStarts[index + 1]!;
+		const splitBySteer = cuts[index]?.key.startsWith("steer:") ?? false;
 		return {
 			key,
 			turnId: group.turnId,
 			earlierSegment: true as const,
 			anchor,
 			items,
+			...(splitBySteer ? { splitBySteer: true } : {}),
 			outcome: {
 				state: "completed" as const,
 				durationMs:
