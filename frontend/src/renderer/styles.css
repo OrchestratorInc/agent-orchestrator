@@ -1150,7 +1150,7 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 }
 
 /* The divider: a 9px hit strip with negative margins, so it takes no room,
- * sitting below the Orchestrators section's bottom margin (mb-2). Its hairline
+ * centred in the Orchestrators section's bottom margin (mb-2). Its hairline
  * (::before) shows while the pointer is anywhere over the sidebar; over the
  * strip itself, the cursor turns to row-resize and the pane split grip
  * (::after) shows. Everything shows at once, with no fade. */
@@ -1163,6 +1163,11 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 	flex: none;
 	cursor: row-resize;
 	touch-action: none;
+}
+
+.sidebar-sections-split > .sidebar-section-divider {
+	margin-top: calc(-4.5px - var(--space-1));
+	margin-bottom: calc(-4.5px + var(--space-1));
 }
 
 .notification-row-clear {
@@ -3077,6 +3082,12 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 @keyframes link-favicon-shimmer {
 	from { mask-position: 100% 0; }
 	to { mask-position: 0% 0; }
+}
+
+/* A word joiner after a link's site icon: a line never breaks between the icon
+   and the link's first letter. Generated, so it is never copied or found. */
+[data-link-favicon]::after {
+	content: "\2060";
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -5564,10 +5575,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	border-radius: var(--radius-full);
 	background: color-mix(in srgb, var(--color-text-muted) 40%, transparent);
 	opacity: 0.28;
-	transition:
-		width var(--duration-moderate) var(--ease-out),
-		background-color var(--duration-fast) var(--ease-out),
-		opacity var(--duration-fast) var(--ease-out);
 }
 
 .chat-scroll-marker-hit {
@@ -5622,10 +5629,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.chat-scroll-marker {
-		transition: none;
-	}
-
 	.chat-human-message-enter {
 		animation: none;
 	}

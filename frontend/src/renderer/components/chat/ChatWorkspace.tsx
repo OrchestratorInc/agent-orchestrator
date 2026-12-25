@@ -1,4 +1,5 @@
 import type { ComposerBot } from "./botMentions";
+import type { SessionOpenOptions } from "../../lib/session-panel";
 import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
 import { bottomAnchorOffset, bottomAnchorProbe, scrollTopForBottomAnchor } from "../../lib/chat-resize-anchor";
 import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
@@ -206,6 +207,7 @@ import {
 	TimeStampedMessages,
 	useTimeStamps,
 } from "./ChatTimelineItems";
+import { FollowUpFiredLabel, TurnFollowUpLines, useTurnFollowUps } from "../bots/OrchestratorFollowUpLine";
 import { BotMessageAction, BotReactions, botReactionOf, botTranscript, reactionKey, readRemovedReactions, type BotReaction, REACTION_PREFIX, REPLY_PREFIX, type BotMessageTarget } from "./BotMessageActions";
 import { useFirstNewMessageId } from "./chatReadThrough";
 import { drawnAsMessage, TimelineStartTime, timeStampedMessageIds } from "./chatTimeStamps";
@@ -671,7 +673,7 @@ export interface ChatWorkspaceProps {
 	/** Open an HTTP(S) link in this session's AO Browser panel. */
 	onLinkOpen?: (url: string) => void;
 	hostLocalLinks?: boolean;
-	onSessionLinkOpen?: (url: string) => void;
+	onSessionLinkOpen?: (url: string, options?: SessionOpenOptions) => void;
 	/** Opens a PR link in the PR view of the session that owns it; false when none does. */
 	onPullRequestOpen?: (url: string) => boolean;
 	/** A send or decision is in flight. */
@@ -693,6 +695,8 @@ export interface ChatWorkspaceProps {
 	sendBlockedReason?: string;
 	/** The snapshot is a saved copy, so its controller state says nothing about the agent now. */
 	savedCopy?: boolean;
+	/** The host missed its checks and this chat's last read failed: say it is reconnecting, not that the read broke. */
+	hostAway?: boolean;
 	importBlock?: AgentBlock;
 	/** Every edit of the chat box's draft text or move of its caret. */
 	onComposerInput?: (text: string, caret?: number) => void;
@@ -1138,6 +1142,7 @@ function ChatWorkspaceContent({
 	emptyComposerPlaceholder,
 	sendBlockedReason,
 	savedCopy = false,
+	hostAway = false,
 	importBlock,
 	settingsLocked = false,
 	onComposerInput,
@@ -3211,7 +3216,7 @@ function ChatWorkspaceContent({
 					{/* An archived chat reads as an ordinary one: sending to it restores it, and the
 					    composer, not a banner, says so until the agent is back. */}
 					{/* The controller's own state hangs on the chat box (see composerTrayBand). */}
-					{savedCopy && activeRemoteHostId ? <HostAwayBanner hostId={activeRemoteHostId} /> : null}
+					{(savedCopy || hostAway) && activeRemoteHostId ? <HostAwayBanner hostId={activeRemoteHostId} /> : null}
 					{session && (terminated || sessionAgentExited(session)) ? <MoveStateProbe session={session} onChange={setMoveState} actions={moveActions} /> : null}
 					{snapshot.threadState ? <ThreadStateBanner threadState={snapshot.threadState} /> : null}
 					<div
@@ -7894,13 +7899,9 @@ export function Timeline({
 				onWheel={onScrollbarWheel}
 				onKeyDown={onScrollbarKeyDown}
 				onFocus={() => {
-						if (!minimapEnabled || minimapCrowdedRef.current || scrollbar.markers.length === 0) return;
-					setHoveredMarker(
-						Math.min(
-							scrollbar.markers.length - 1,
-							Math.round((scrollbar.percent / 100) * (scrollbar.markers.length - 1)),
-						),
-					);
+					// A press focuses the track too: keep the tick under the pointer.
+					if (drag.current || !minimapEnabled || minimapCrowdedRef.current || scrollbar.current < 0) return;
+					setHoveredMarker(scrollbar.current);
 				}}
 				onBlur={() => setHoveredMarker(null)}
 				onPointerLeave={() => setHoveredMarker(null)}
@@ -8329,9 +8330,10 @@ const TurnGroup = memo(function TurnGroup({
 	// so does anything the user said mid-turn: folding a steer away would leave the
 	// reply under the Worked row answering a message the reader can no longer see.
 	// So does a subagent team, which says who did the work and opens each of them.
+	const keepMidTurnReplies = bubbleReplies || Boolean(group.splitBySteer);
 	const noticeRuns = group.outcome
 		// A bubbles chat has no "Worked for" to unfold, so what the agent said mid-turn stays out of the fold too.
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || (bubbleReplies && ((isReplyRun(run) && !rendersNothing(run)) || isPendingQuestionRun(run))))
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || (keepMidTurnReplies && isReplyRun(run) && !rendersNothing(run)) || (bubbleReplies && isPendingQuestionRun(run)))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
@@ -8381,6 +8383,7 @@ const TurnGroup = memo(function TurnGroup({
 	// The live row names a visible step while it runs; between steps it says Thinking.
 	const liveTask = liveStep ?? currentTask;
 	const botCall = useBotCall(group.items, bubbleReplies ? liveTask : undefined);
+	const turnFollowUps = useTurnFollowUps(group.turnId);
 	const renderRun = (run: TimelineRun) => {
 		if (run.kind === "subagents") {
 			if (hideSubagents) return null;
@@ -8678,6 +8681,9 @@ const TurnGroup = memo(function TurnGroup({
 	if (finalRun) body.push(...cardsBefore(finalRun), finalReply && spawnTree ? renderSingleRun(finalRun, spawnTree) : renderRun(finalRun));
 	if (spawnTree && !finalReply) body.push(spawnTree);
 	body.push(...renderWorkerRuns(botRuns));
+	const endsTurn = Boolean(outcome) && !group.earlierSegment;
+	if (endsTurn) for (const kind of turnFollowUps.fired) body.push(<FollowUpFiredLabel key={`turn-${kind}-fired`} kind={kind} />);
+	if (endsTurn && turnFollowUps.set.length > 0) body.push(<TurnFollowUpLines key="turn-follow-ups" followUps={turnFollowUps.set} hinted={turnFollowUps.hinted} />);
 	if (cardsLeft.length > 0) body.push(spawnCards(cardsLeft));
 	const commandRuns = !bubbleReplies ? [] : group.items.flatMap((item) => {
 		if (item.kind !== "activity" || item.activityKind !== "command" || (item.status !== "completed" && item.status !== "failed")) return [];
@@ -9255,6 +9261,7 @@ function sameGroup(a: TimelineGroup, b: TimelineGroup): boolean {
 		sameContent(a.responseSwitch, b.responseSwitch) &&
 		a.liveStartupLabel === b.liveStartupLabel &&
 		a.rollbackable === b.rollbackable &&
+		Boolean(a.splitBySteer) === Boolean(b.splitBySteer) &&
 		sameContent(a.outcome, b.outcome) &&
 		sameContent(a.diff, b.diff) &&
 		sameContent(a.plan, b.plan) &&
@@ -9569,6 +9576,8 @@ const LOGIN_RETRY_WINDOW_MS = 60_000;
 type TimelineGroup = {
 	key: string;
 	turnId?: string;
+	/** A part of a turn that a steer or a turn beside it cut off; the last part ends the turn. */
+	earlierSegment?: true;
 	/** Where this group sits in the timeline: the lowest sequence it contains. */
 	anchor: number;
 	items: ConversationItem[];
@@ -9614,6 +9623,7 @@ type TimelineGroup = {
 	turnCompactions?: TurnCompactions;
 	folded?: { kind: "background" | "waiting" | "failed" | "replaced"; members: TimelineGroup[] };
 	leadless?: boolean;
+	splitBySteer?: boolean;
 };
 
 type GroupSubagents = {
@@ -10647,11 +10657,14 @@ function splitTurn(group: TimelineGroup, beside: readonly TimelineGroup[]): Time
 			};
 		}
 		const endedAt = segmentStarts[index + 1]!;
+		const splitBySteer = cuts[index]?.key.startsWith("steer:") ?? false;
 		return {
 			key,
 			turnId: group.turnId,
+			earlierSegment: true as const,
 			anchor,
 			items,
+			...(splitBySteer ? { splitBySteer: true } : {}),
 			outcome: {
 				state: "completed" as const,
 				durationMs:

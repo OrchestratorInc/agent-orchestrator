@@ -5632,6 +5632,12 @@ export function ApprovalCard({
 					? "flex flex-col gap-1.5 outline-none"
 					: "cursor-chat-activity-panel rounded-lg border border-border px-3 py-2.5"
 			}
+			onKeyDownCapture={(event) => {
+				if (event.key === "Enter" && event.repeat) {
+					event.preventDefault();
+					event.stopPropagation();
+				}
+			}}
 			onKeyDown={(event) => {
 				if (busy || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
 				if (event.key === "Escape" && rejectOnceDecision) {
@@ -6042,18 +6048,17 @@ export function TurnChangedFiles({
 	// A bubbles chat names the change in one card; the files themselves are in the Files panel it opens.
 	if (bubbleReplies) {
 		return (
-			<button
-				type="button"
+			<Pressable
 				onClick={onReview}
 				disabled={!onReview}
-				className="flex w-[min(78%,560px)] min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-left transition-colors hover:bg-interactive-hover"
+				className="flex w-[min(78%,560px)] min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 transition-colors hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60"
 				data-turn-changes=""
 			>
 				<GitCommitHorizontal aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 				<span className="shrink-0 text-sm text-foreground">{t("workbench.changes")}</span>
 				<span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{t("quickDetails.filesChanged", { count: diff.files.length })}</span>
 				{onReview ? <ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" /> : null}
-			</button>
+			</Pressable>
 		);
 	}
 

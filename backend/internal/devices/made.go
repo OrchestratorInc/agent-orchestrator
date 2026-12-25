@@ -114,6 +114,7 @@ func (s *Service) setMadeDeletedLocked(key string) bool {
 		if s.made[i].key() == key && s.made[i].DeletedAt == nil {
 			at := s.cfg.Now().UTC()
 			s.made[i].DeletedAt = &at
+			s.forgetDevServersLocked(key, func(devServer) bool { return true })
 			return true
 		}
 	}

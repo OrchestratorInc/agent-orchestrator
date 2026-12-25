@@ -70,7 +70,10 @@ func NewLANManager(handler http.Handler, state *authState, defaultPort int, log 
 	return m
 }
 
-var lanHookPath = regexp.MustCompile(`^/hooks/[A-Za-z0-9_-]+$`)
+var (
+	lanHookPath          = regexp.MustCompile(`^/hooks/[A-Za-z0-9_-]+$`)
+	lanDeviceInstallPath = regexp.MustCompile(`^/api/v1/sessions/[^/]+/device/install/?$`)
+)
 
 // lanControlBlockedPrefixes are the loopback-only daemon-control route
 // prefixes that must never be reachable through the LAN listener: /shutdown,
@@ -80,7 +83,8 @@ var lanHookPath = regexp.MustCompile(`^/hooks/[A-Za-z0-9_-]+$`)
 // through Cua Driver under /api/v1/computer-use and the switch that hands it to
 // new chat sessions at /api/v1/settings/computer-use (the user's other
 // computers drive it only through /api/v1/remote-computer-use, which refuses
-// every call until that computer's row is on; see ADR 0009), and personal
+// every call until that computer's row is on; see ADR 0009), deleting devices
+// and session files under /api/v1/storage, and personal
 // Codex account-management routes under /api/v1/agents/codex/accounts and
 // /api/v1/agents/codex/account-switches (the harmless read-only Codex model
 // routes stay reachable so mobile can pick a model). Some routes
@@ -111,6 +115,7 @@ var lanControlBlockedPrefixes = []string{
 	"/mcp/s",
 	"/mcp/side",
 	"/api/v1/connectors/import",
+	"/api/v1/storage",
 }
 
 // lanControlBlock returns 404 for any request whose path is, or is nested
@@ -147,6 +152,10 @@ func isLANControlBlockedPath(path string) bool {
 	// A move takes a credential for another computer, so only this computer may start one.
 	trimmedPath := strings.TrimSuffix(path, "/")
 	if strings.HasPrefix(path, "/api/v1/sessions/") && (strings.HasSuffix(trimmedPath, "/preview/server") || strings.HasSuffix(trimmedPath, "/move")) {
+		return true
+	}
+	// Installing on a device reads any path on this computer.
+	if lanDeviceInstallPath.MatchString(path) {
 		return true
 	}
 	if strings.HasPrefix(path, "/api/v1/projects/") && strings.HasSuffix(trimmedPath, "/move") {

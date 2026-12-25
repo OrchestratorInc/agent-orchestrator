@@ -329,6 +329,7 @@ type sessionLifecycle interface {
 	WaitAgentSwitchWorkers(ctx context.Context) error
 	StopAgentsForQuit(ctx context.Context) error
 	Kill(ctx context.Context, id domain.SessionID) (bool, error)
+	KillMerged(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) (bool, error)
 	HoldsArchive(ctx context.Context, id domain.SessionID) bool
 	StopTUITurn(ctx context.Context, id domain.SessionID) error
 	Send(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment) error
@@ -509,7 +510,8 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 			reviewcore.WithAgentAuth(reviewerAgentAuth{readiness: agentReadiness}),
 			reviewcore.WithReviewerChat(reviewerChat)),
 
-		ChatRecoveryDone: reviewerRecoveryDone,
+		InstalledReviewer: installedReviewer(agentReadiness),
+		ChatRecoveryDone:  reviewerRecoveryDone,
 		// The reaper's first pass settles runs a previous daemon left active.
 		AwaitBootPass: true,
 	})
@@ -737,6 +739,23 @@ func (a agentRegistry) Agent(harness domain.AgentHarness) (ports.Agent, bool) {
 	return agent, ok
 }
 
+func installedReviewer(readiness ports.AgentReadinessProvider) func(context.Context, domain.ReviewerHarness, bool) domain.ReviewerHarness {
+	return func(ctx context.Context, harness domain.ReviewerHarness, saved bool) domain.ReviewerHarness {
+		agent := domain.AgentHarness(harness)
+		if readiness == nil || domain.OtherOpenCode(agent) == "" {
+			return harness
+		}
+		if saved {
+			agent = ports.SavedOpenCode(ctx, readiness, agent)
+		}
+		snapshot, err := readiness.EnsureAgentReadiness(ctx, string(agent), domain.AgentReadinessPurposeLaunch)
+		if err != nil || snapshot.ID == "" {
+			return harness
+		}
+		return domain.ReviewerHarness(snapshot.ID)
+	}
+}
+
 type reviewerAgentAuth struct {
 	readiness ports.AgentReadinessProvider
 }
@@ -846,6 +865,7 @@ var _ sessionmanager.ChatUpdateHibernator = chatLauncher{}
 var _ sessionmanager.ChatLaunchRestarter = chatLauncher{}
 var _ sessionmanager.ChatUsageLimitMover = chatLauncher{}
 var _ sessionmanager.ChatSettler = chatLauncher{}
+var _ sessionmanager.ChatSendHolder = chatLauncher{}
 var _ interface {
 	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string, ...ports.ChatContent) (string, error)
 	ArmChatHandoff(context.Context, domain.SessionID, domain.SessionInterfaceTransitionPolicy) error
@@ -1010,6 +1030,8 @@ func (c chatLauncher) RestartForLaunchChange(ctx context.Context, id domain.Sess
 }
 
 func (c chatLauncher) HasChatView(id domain.SessionID) bool { return c.svc.HasChatView(id) }
+
+func (c chatLauncher) HoldSends(id domain.SessionID) func() { return c.svc.HoldSends(id) }
 
 func (c chatLauncher) SaveConversationModel(ctx context.Context, id domain.SessionID, model, effort string) error {
 	return c.svc.SaveConversationModel(ctx, id, model, effort)
