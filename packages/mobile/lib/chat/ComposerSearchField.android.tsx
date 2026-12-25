@@ -1,4 +1,3 @@
-import { Host } from "@expo/ui";
 import { Icon, IconButton, Shape, Text as ComposeText, TextField, useNativeState } from "@expo/ui/jetpack-compose";
 import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
 import { useState } from "react";
@@ -7,6 +6,7 @@ import { useTheme, useThemeState } from "../ThemeProvider";
 import { space } from "../tokens";
 import { materialDrawable } from "../toolbarIcon.android";
 import type { ComposerSearchFieldProps } from "./ComposerSearchField.types";
+import { InlineHost } from "../native-host";
 
 export type { ComposerSearchFieldProps } from "./ComposerSearchField.types";
 
@@ -26,7 +26,7 @@ export function ComposerSearchField({ initialQuery, placeholder, onQuery }: Comp
 		onQuery(next);
 	};
 	return (
-		<Host matchContents={{ vertical: true }} style={styles.host} colorScheme={scheme}>
+		<InlineHost matchContents={{ vertical: true }} style={styles.host} colorScheme={scheme}>
 			<TextField
 				value={text}
 				onValueChange={change}
@@ -48,7 +48,7 @@ export function ComposerSearchField({ initialQuery, placeholder, onQuery }: Comp
 					</TextField.TrailingIcon>
 				) : null}
 			</TextField>
-		</Host>
+		</InlineHost>
 	);
 }
 

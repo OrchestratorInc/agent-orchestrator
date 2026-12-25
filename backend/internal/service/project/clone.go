@@ -6,15 +6,17 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
-	"errors"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -96,13 +98,16 @@ func (m *Service) CheckCloneDestination(ctx context.Context, in CloneInput) (Clo
 // The checkout is staged in a unique sibling directory so a failed or cancelled
 // clone can never leave a half-populated destination behind.
 func (m *Service) Clone(ctx context.Context, in CloneInput) (Project, error) {
+	if len(in.WorkspaceRemoteURLs) > 0 {
+		return m.cloneWorkspace(ctx, in)
+	}
 	prepared, err := m.prepareClone(ctx, in, nil)
 	if err != nil {
 		return Project{}, err
 	}
 	if !repoHasCommit(ctx, prepared.Path) {
 		m.cleanupPreparedCloneAfterFailure(ctx, prepared)
-		return Project{}, apierr.Invalid("CLONE_EMPTY_REPOSITORY", "Orchestrator needs a repository with at least one commit.", nil)
+		return Project{}, errCloneEmptyRepository()
 	}
 
 	project, err := m.Add(ctx, AddInput{
@@ -117,6 +122,128 @@ func (m *Service) Clone(ctx context.Context, in CloneInput) (Project, error) {
 		return Project{}, err
 	}
 	return project, nil
+}
+
+func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput) (_ Project, retErr error) {
+	name := ""
+	if in.Name != nil {
+		name = strings.TrimSpace(*in.Name)
+	}
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\<>:"|?*`) {
+		return Project{}, apierr.Invalid("INVALID_WORKSPACE_NAME", "The workspace needs a name that can be a folder's.", nil)
+	}
+	parent, err := normalizePath(in.DestinationParent)
+	if err != nil {
+		return Project{}, err
+	}
+	root := filepath.Join(parent, name)
+	if err := validateRepositorySetupPathSafety(root); err != nil {
+		return Project{}, err
+	}
+	// A concurrent request that reuses these checkouts must not lose them to this one's rollback.
+	m.workspaceCloneMu.Lock()
+	defer m.workspaceCloneMu.Unlock()
+	projects, err := m.store.ListProjects(ctx)
+	if err != nil {
+		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+	}
+	if err := m.refuseRegisteredPath(ctx, root, defaultProjectID(root), projects); err != nil {
+		return Project{}, err
+	}
+	expected := map[string]bool{".git": true, ".gitignore": true}
+	destinations := make([]CloneDestination, 0, len(in.WorkspaceRemoteURLs)+1)
+	for _, remoteURL := range append([]string{in.RemoteURL}, in.WorkspaceRemoteURLs...) {
+		destination, err := m.CheckCloneDestination(ctx, CloneInput{RemoteURL: remoteURL, DestinationParent: root})
+		if err != nil {
+			return Project{}, err
+		}
+		folder := filepath.Base(destination.Path)
+		if expected[folder] {
+			return Project{}, apierr.Conflict("CLONE_DUPLICATE_NAME", "Two of the repositories are named "+folder+", so they cannot share a folder.", nil)
+		}
+		if destination.Exists && !destination.CanUseExisting {
+			return Project{}, apierr.Conflict("CLONE_DESTINATION_EXISTS", "Another folder is already at "+destination.Path+".", map[string]any{"path": destination.Path})
+		}
+		if destination.CanUseExisting && !repoHasCommit(ctx, destination.Path) {
+			return Project{}, nameCloneError(folder, errCloneEmptyRepository())
+		}
+		expected[folder] = true
+		destinations = append(destinations, destination)
+	}
+	entries, err := os.ReadDir(root)
+	createsRoot := errors.Is(err, os.ErrNotExist)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return Project{}, apierr.Invalid("CLONE_DESTINATION_UNAVAILABLE", "The clone destination could not be inspected.", map[string]any{"path": root})
+	}
+	for _, entry := range entries {
+		if !expected[entry.Name()] {
+			return Project{}, apierr.Conflict("CLONE_DESTINATION_EXISTS", "The folder "+root+" already holds other files.", map[string]any{"path": root})
+		}
+	}
+
+	var prepared []ClonePreparationResult
+	defer func() {
+		if retErr == nil {
+			return
+		}
+		m.rollBackWorkspaceClone(context.WithoutCancel(ctx), root, prepared)
+		if createsRoot {
+			_ = os.Remove(root)
+		}
+	}()
+	for _, destination := range destinations {
+		if destination.CanUseExisting {
+			continue
+		}
+		folder := filepath.Base(destination.Path)
+		clone, err := m.prepareClone(ctx, CloneInput{RemoteURL: destination.RemoteURL, DestinationParent: root}, nil)
+		if err != nil {
+			return Project{}, nameCloneError(folder, err)
+		}
+		prepared = append(prepared, clone)
+		if !repoHasCommit(ctx, clone.Path) {
+			return Project{}, nameCloneError(folder, errCloneEmptyRepository())
+		}
+	}
+	return m.Add(ctx, AddInput{Path: root, ProjectID: in.ProjectID, Name: &name, Config: in.Config, AsWorkspace: true})
+}
+
+// rollBackWorkspaceClone keeps every folder when another request registered root meanwhile.
+func (m *Service) rollBackWorkspaceClone(ctx context.Context, root string, prepared []ClonePreparationResult) {
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
+	projects, err := m.store.ListProjects(ctx)
+	if err != nil {
+		m.logger.Warn("project: kept the clones of a failed workspace", "path", root, "error", err)
+		return
+	}
+	if slices.ContainsFunc(projects, func(p domain.ProjectRecord) bool {
+		return samePath(comparablePath(p.Path), comparablePath(root))
+	}) {
+		for _, clone := range prepared {
+			removeClonePreparationMarker(clone.Path)
+		}
+		return
+	}
+	for _, clone := range prepared {
+		if err := m.cleanupPreparedCloneLocked(ctx, clone.Path, ClonePreparationCleanupInput{PreparationID: clone.PreparationID}); err != nil {
+			m.logger.Warn("project: failed to clean up prepared clone", "path", clone.Path, "error", err)
+		}
+	}
+}
+
+func errCloneEmptyRepository() error {
+	return apierr.Invalid("CLONE_EMPTY_REPOSITORY", "Orchestrator needs a repository with at least one commit.", nil)
+}
+
+func nameCloneError(repository string, err error) error {
+	var refusal *apierr.Error
+	if !errors.As(err, &refusal) {
+		return err
+	}
+	named := *refusal
+	named.Message = repository + ": " + refusal.Message
+	return &named
 }
 
 // PrepareClone checks out a repository without registering it as a project.
@@ -142,7 +269,10 @@ func (m *Service) CleanupPreparedClone(ctx context.Context, in ClonePreparationC
 	}
 	m.addMu.Lock()
 	defer m.addMu.Unlock()
+	return m.cleanupPreparedCloneLocked(ctx, path, in)
+}
 
+func (m *Service) cleanupPreparedCloneLocked(ctx context.Context, path string, in ClonePreparationCleanupInput) error {
 	markerID, exists, err := readClonePreparationID(path)
 	if !exists && err == nil {
 		return nil

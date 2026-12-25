@@ -2,9 +2,10 @@ package chat
 
 import (
 	"context"
-	"errors"
 	"os"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -48,6 +49,9 @@ func (s *Service) Skills(ctx context.Context, id domain.SessionID) ([]ports.Chat
 		listCtx, cancel := context.WithTimeout(ctx, skillsListTimeout)
 		defer cancel()
 		if skills, err = lister.ListSkills(listCtx); err != nil {
+			if controller.State() == ports.ChatControllerStopped {
+				return nil, ErrNoController
+			}
 			return nil, err
 		}
 	}

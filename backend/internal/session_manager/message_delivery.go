@@ -2,10 +2,10 @@ package sessionmanager
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -47,7 +47,7 @@ func (m *Manager) WaitForMessageDeliveryReady(ctx context.Context, id domain.Ses
 		}
 		agent, found := m.agents.Agent(rec.Harness)
 		if !found {
-			return fmt.Errorf("%w: %s", ErrUnknownHarness, rec.Harness)
+			return errors.Errorf("%w: %s", ErrUnknownHarness, rec.Harness)
 		}
 		detector, _ = agent.(ports.TerminalActivityDetector)
 		_, requireViewport = agent.(ports.TerminalMessageInputGuard)

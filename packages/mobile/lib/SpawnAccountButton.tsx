@@ -1,16 +1,16 @@
-import { Host } from "@expo/ui";
 import { Circle } from "@expo/ui/swift-ui";
 import { foregroundStyle, frame } from "@expo/ui/swift-ui/modifiers";
 import { Stack } from "expo-router";
 import { useMemo } from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
 import { AccountUsageAvatar } from "./AccountUsageAvatar";
-import { accountUsageAccessibilityLabel, agentAccountLabel, type AgentAccount } from "./agentAccounts";
+import { accountUsageAccessibilityLabel, agentAccountLabel, oneRowPerLogin, type AgentAccount } from "./agentAccounts";
 import { glassCircle } from "./glass";
 import { haptics } from "./haptics";
 import { HEADER_PILL_SIZE, HeaderPillButton, PillHeaderRight } from "./headerPill";
 import { useThemeState } from "./ThemeProvider";
 import { touchTarget } from "./tokens";
+import { InlineHost } from "./native-host";
 
 // The back button's glass circle (`GLASS_CIRCLE_SIZE` in native-header-button.ios).
 const GLASS_CIRCLE_SIZE = touchTarget;
@@ -23,7 +23,7 @@ const GLASS_CIRCLE_SIZE = touchTarget;
  * no signed-in account (cloud, other agents, older machines).
  */
 export function SpawnAccountButton({ account, accounts, onPress }: { account?: AgentAccount; accounts: readonly AgentAccount[]; onPress(): void }) {
-	const label = accountUsageAccessibilityLabel(account ? agentAccountLabel(account, accounts) : undefined, account);
+	const label = accountUsageAccessibilityLabel(account ? agentAccountLabel(account, oneRowPerLogin(accounts, account.id)) : undefined, account);
 	// Offered whenever a signed-in account can be picked, even while the one
 	// picked (a restored draft's, since removed) or a default is missing: the
 	// sheet is the only way to replace it. Not for a signed-out default alone,
@@ -61,9 +61,9 @@ function GlassAvatarButton({ account, label, onPress }: { account?: AgentAccount
 			style={({ pressed }) => [styles.circle, pressed && styles.pressed]}
 		>
 			<View pointerEvents="none" style={StyleSheet.absoluteFill} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-				<Host style={styles.circle} colorScheme={scheme}>
+				<InlineHost style={styles.circle} colorScheme={scheme}>
 					<Circle modifiers={[frame({ width: GLASS_CIRCLE_SIZE, height: GLASS_CIRCLE_SIZE }), foregroundStyle("transparent"), glassCircle(undefined, false)]} />
-				</Host>
+				</InlineHost>
 			</View>
 			<AccountUsageAvatar account={account} size={GLASS_CIRCLE_SIZE} disc={false} />
 		</Pressable>

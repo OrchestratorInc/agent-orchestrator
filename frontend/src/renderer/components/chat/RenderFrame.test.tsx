@@ -1,17 +1,53 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setApiBaseUrl } from "../../lib/api-client";
+import { setApiBaseUrl, setApiDaemonStatus } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import { useUiStore } from "../../stores/ui-store";
 import type { ConversationActivity } from "../../types/conversation";
-import type { SessionArtifact } from "../../types/workspace";
+import type { SessionArtifact, WorkspaceSession } from "../../types/workspace";
 import { TooltipProvider } from "../ui/tooltip";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { ActivityRow } from "./ChatTimelineItems";
 import { ChatImageSourceProvider } from "./chat-image-source";
+
+// A cloud render asks its control plane for the page's URL; the tests that set
+// this stand in for the signed-in Cloud client, the others use the real hook.
+// cloudCp.fetch stands in for the main-process transport a cloud render's
+// page and source are fetched through.
+// cloudCp.update() stands in for Cloud's status or settings changing, which
+// redraws every user of useCloudCp.
+const cloudCp = vi.hoisted(() => {
+	let version = 0;
+	const listeners = new Set<() => void>();
+	return {
+		override: undefined as undefined | (() => unknown),
+		fetch: undefined as undefined | typeof fetch,
+		subscribe: (listener: () => void) => {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		},
+		version: () => version,
+		update: () => {
+			version++;
+			for (const listener of listeners) listener();
+		},
+	};
+});
+vi.mock("../../hooks/useCloudCp", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../hooks/useCloudCp")>();
+	const { useSyncExternalStore } = await import("react");
+	return {
+		...actual,
+		useCloudCp: (enabled?: boolean) => {
+			useSyncExternalStore(cloudCp.subscribe, cloudCp.version);
+			return cloudCp.override ? cloudCp.override() : actual.useCloudCp(enabled);
+		},
+		cloudCpFetch: ((input, init) => (cloudCp.fetch ?? actual.cloudCpFetch)(input, init)) as typeof fetch,
+	};
+});
 
 function render(ui: ReactElement) {
 	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
@@ -175,6 +211,27 @@ describe("render activity", () => {
 			</ChatImageSourceProvider>,
 		);
 		expect(frame().tagName).toBe("IFRAME");
+		expect(frame().getAttribute("allow")).toBe("clipboard-write *");
+	});
+
+	it("handles guarded ao/clipboard-write requests from a framed render", async () => {
+		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		try {
+			render(<ActivityRow activity={renderActivity()} />);
+			const inline = frame();
+			const reply = vi.spyOn(inline.contentWindow!, "postMessage");
+
+			post({ jsonrpc: "2.0", id: "ao-copy-1", method: "ao/clipboard-write", params: { text: "blocked" } }, inline.contentWindow);
+			expect(writeText).not.toHaveBeenCalled();
+			expect(reply).toHaveBeenLastCalledWith({ jsonrpc: "2.0", id: "ao-copy-1", error: { code: -32000, message: "Clipboard write denied" } }, "*");
+
+			act(() => inline.focus());
+			post({ jsonrpc: "2.0", id: "ao-copy-2", method: "ao/clipboard-write", params: { text: "copied" } }, inline.contentWindow);
+			await waitFor(() => expect(writeText).toHaveBeenCalledWith("copied"));
+			expect(reply).toHaveBeenLastCalledWith({ jsonrpc: "2.0", id: "ao-copy-2", result: {} }, "*");
+		} finally {
+			writeText.mockRestore();
+		}
 	});
 
 	it("fits the page's reported height, clamped, and ignores other windows", () => {
@@ -278,7 +335,7 @@ describe("render activity", () => {
 		}
 	});
 
-	it("expands the page into a borderless dialog sized to it, in fullscreen display mode", async () => {
+	it("expands the page into a dialog sized to it, in fullscreen display mode", async () => {
 		const user = userEvent.setup();
 		render(<ActivityRow activity={renderActivity()} />);
 		const inline = frame();
@@ -286,13 +343,13 @@ describe("render activity", () => {
 		const frames = await screen.findAllByTitle("Turns by day");
 		expect(frames).toHaveLength(2);
 		const expanded = frames.find((f) => f !== inline) as HTMLIFrameElement;
-		// The dialog is a reading column wide, with no border and no fixed height;
-		// the frame fits the page, up to the window, and the page centers itself.
+		// The dialog is a reading column wide in the shared dialog frame, with no
+		// fixed height; the frame fits the page, up to the window, and the page centers itself.
 		const dialog = expanded.parentElement!;
 		expect(dialog.getAttribute("role")).toBe("dialog");
+		expect(dialog).toHaveAttribute("data-dialog-surface", "frame");
 		expect(dialog.className).toContain("w-[min(64rem,calc(100vw-4rem))]");
-		expect(dialog.className).toContain("border-0");
-		expect(dialog.className).not.toMatch(/(^|\s)(border|h-\S+)(\s|$)/);
+		expect(dialog.className).not.toMatch(/(^|\s)h-\S+(\s|$)/);
 		expect(expanded.className).toContain("w-full");
 		expect(expanded.className).toContain("max-h-[calc(100svh-8rem)]");
 		expect(expanded.style.width).toBe("");
@@ -503,6 +560,273 @@ describe("render activity", () => {
 	});
 });
 
+describe("cloud render activity", () => {
+	const path = "/api/cloud/v1/orgs/org-1/sessions/s-1/renders/r1";
+	const activity: ConversationActivity = {
+		kind: "activity", id: "act-c", sequence: 7, revision: 0, activityKind: "system", status: "completed", summary: "Turns by day",
+		createdAt: "2026-10-06T10:00:00Z", detail: { event: "render", render: { id: "r1", title: "Turns by day", height: 300, path } },
+	};
+	afterEach(() => {
+		cloudCp.override = undefined;
+		cloudCp.fetch = undefined;
+		vi.useRealTimers();
+	});
+
+	function renderCloud(createSessionRenderAccess = vi.fn(), ready = true, loading = false) {
+		cloudCp.override = () => ({ client: { createSessionRenderAccess }, ready, loading, baseUrl: "https://cloud.example/", userId: "u-1" });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<ChatImageSourceProvider sessionId="s-1" cloud={{ orgId: "org-1" }}>
+					<ActivityRow activity={activity} />
+				</ChatImageSourceProvider>
+			</QueryClientProvider>,
+		);
+		return { access: createSessionRenderAccess, client };
+	}
+
+	it("frames no cloud page in a local or remote host's chat", () => {
+		const access = vi.fn();
+		cloudCp.override = () => ({ client: { createSessionRenderAccess: access }, ready: true, loading: false, baseUrl: "https://cloud.example/", userId: "u-1" });
+		const client = new QueryClient();
+		for (const remoteHost of [false, true]) {
+			const { unmount } = render(
+				<QueryClientProvider client={client}>
+					<ChatImageSourceProvider sessionId="s-1" remoteHost={remoteHost} hostId={remoteHost ? "h-1" : undefined}>
+						<ActivityRow activity={activity} />
+					</ChatImageSourceProvider>
+				</QueryClientProvider>,
+			);
+			expect(document.querySelector("iframe")).toBeNull();
+			expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+			unmount();
+		}
+		expect(access).not.toHaveBeenCalled();
+	});
+
+	it("does not frame an expired path a remounted row finds in the cache, but asks for a new one", async () => {
+		const { access, client } = renderCloud(grants(600_000));
+		await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1"));
+		cleanup();
+		const key = client.getQueryCache().findAll({ queryKey: ["cloud-render-access"] })[0]!.queryKey;
+		client.setQueryData(key, { url: "https://cloud.example/api/cloud/v1/render-pages/token-1", expiresAt: Date.now() - 1_000 });
+		const srcs: string[] = [];
+		const seen = new MutationObserver(() => {
+			const f = screen.queryByTitle("Turns by day");
+			if (f) srcs.push(srcOf(f as HTMLIFrameElement));
+		});
+		seen.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["src"] });
+		render(
+			<QueryClientProvider client={client}>
+				<ChatImageSourceProvider sessionId="s-1" cloud={{ orgId: "org-1" }}>
+					<ActivityRow activity={activity} />
+				</ChatImageSourceProvider>
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-2"));
+		seen.disconnect();
+		expect(access).toHaveBeenCalledTimes(2);
+		expect(srcs).not.toContain("https://cloud.example/api/cloud/v1/render-pages/token-1");
+	});
+
+	it("frames the page sandboxed from its control plane, through a path that names only it, and keeps no artifact", async () => {
+		const user = userEvent.setup();
+		const { access } = renderCloud(vi.fn().mockResolvedValue({
+			url: "/api/cloud/v1/render-pages/token-1", expiresAt: new Date(Date.now() + 600_000).toISOString(),
+		}));
+		await waitFor(() => expect(frame().getAttribute("src")).toMatch(/^https:\/\/cloud\.example\/api\/cloud\/v1\/render-pages\/token-1#ao-theme=/));
+		expect(frame().getAttribute("sandbox")).toBe("allow-scripts allow-forms");
+		expect(access).toHaveBeenCalledExactlyOnceWith("org-1", "s-1", "r1", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+		await user.click(screen.getByRole("button", { name: "Expand page" }));
+		const dialog = await screen.findByRole("dialog");
+		expect(within(dialog).getByRole("button", { name: "Save page" })).toBeInTheDocument();
+		// The control plane has no artifact directory to keep it in.
+		expect(within(dialog).queryByRole("button", { name: "Save as artifact" })).toBeNull();
+	});
+
+	/** Access paths token-1, token-2, …, each expiring expiresIn after it is granted. */
+	function grants(expiresIn: number) {
+		let n = 0;
+		return vi.fn(async () => ({
+			url: `/api/cloud/v1/render-pages/token-${++n}`, expiresAt: new Date(Date.now() + expiresIn).toISOString(),
+		}));
+	}
+
+	const srcOf = (f: HTMLIFrameElement) => (f.getAttribute("src") ?? "").split("#")[0];
+
+	it("fetches the page and its source through the control-plane transport, not the renderer's fetch", async () => {
+		const user = userEvent.setup();
+		const transport = vi.fn(async (input: RequestInfo | URL) =>
+			new Response(String(input).endsWith("?source=1") ? "<p>chart</p>" : "<html>page</html>"));
+		cloudCp.fetch = transport as unknown as typeof fetch;
+		const plain = vi.spyOn(globalThis, "fetch");
+		const original = { createObjectURL: URL.createObjectURL, revokeObjectURL: URL.revokeObjectURL };
+		const revoked = vi.fn();
+		Object.assign(URL, { createObjectURL: vi.fn(() => "blob:render"), revokeObjectURL: revoked });
+		const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+		try {
+			renderCloud(grants(600_000));
+			await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1"));
+			await user.click(screen.getByRole("button", { name: "Expand page" }));
+			const dialog = await screen.findByRole("dialog");
+			await user.click(within(dialog).getByRole("button", { name: "Save page" }));
+			await waitFor(() => expect(revoked).toHaveBeenCalledWith("blob:render"));
+			expect(transport).toHaveBeenCalledWith("https://cloud.example/api/cloud/v1/render-pages/token-1", expect.anything());
+			await user.click(within(dialog).getByRole("button", { name: "View source" }));
+			expect(await within(dialog).findByText("<p>chart</p>")).toBeInTheDocument();
+			expect(transport).toHaveBeenCalledWith("https://cloud.example/api/cloud/v1/render-pages/token-1?source=1", expect.anything());
+			expect(plain).not.toHaveBeenCalled();
+		} finally {
+			click.mockRestore();
+			Object.assign(URL, original);
+			plain.mockRestore();
+		}
+	});
+
+	it("renews the access path before it expires, keeping the page the inline frame loaded", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		// Within the renewal margin of expiring: renewed at the shortest interval.
+		const { access } = renderCloud(grants(2 * 60_000 + 1_000));
+		await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1"));
+		act(() => {
+			frame().dispatchEvent(new Event("load"));
+		});
+		await act(() => vi.advanceTimersByTimeAsync(30_000));
+		await waitFor(() => expect(access).toHaveBeenCalledTimes(2));
+		// The loaded page stays; a reload would lose its state.
+		expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1");
+	});
+
+	it("follows a renewed path in a frame that has not loaded yet", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const { access } = renderCloud(grants(2 * 60_000 + 1_000));
+		await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1"));
+		await act(() => vi.advanceTimersByTimeAsync(30_000));
+		await waitFor(() => expect(access).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-2"));
+	});
+
+	it("keeps a shown page in place when its path expires and renewing it fails", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const access = vi.fn()
+				.mockResolvedValueOnce({ url: "/api/cloud/v1/render-pages/token-1", expiresAt: new Date(Date.now() + 600_000).toISOString() })
+				.mockRejectedValue(new Error("offline"));
+			renderCloud(access);
+			await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1"));
+			act(() => {
+				frame().dispatchEvent(new Event("load"));
+			});
+			await act(() => vi.advanceTimersByTimeAsync(11 * 60_000));
+			expect(access.mock.calls.length).toBeGreaterThan(1);
+			// The row redrawn after expiry keeps the page too.
+			act(() => cloudCp.update());
+			// The loaded page needs no path any more: no placeholder, no error in its place.
+			expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1");
+			expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+			expect(screen.queryByText(/didn't open this page/)).toBeNull();
+		} finally {
+			logged.mockRestore();
+		}
+	});
+
+	it("renews by the wall clock when the window comes back from a sleep its timers slept through", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const { access } = renderCloud(grants(600_000));
+		await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1"));
+		act(() => {
+			frame().dispatchEvent(new Event("load"));
+		});
+		// The clock moves past expiry; no timer fires.
+		vi.setSystemTime(Date.now() + 11 * 60_000);
+		act(() => {
+			document.dispatchEvent(new Event("visibilitychange"));
+		});
+		await waitFor(() => expect(access).toHaveBeenCalledTimes(2));
+		expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1");
+		expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+	});
+
+	it("frames a path whose expiry this computer's clock, running ahead, already reads as past", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		// The control plane's clock is 15 minutes behind: its 10-minute grant ends 5 minutes ago here.
+		const { access } = renderCloud(vi.fn(async () => ({
+			url: "/api/cloud/v1/render-pages/token-1", expiresAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+		})));
+		await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1"));
+		await act(() => vi.advanceTimersByTimeAsync(2 * 60_000));
+		// Taken as the grant's 10 minutes from when it was asked for: no renewal yet.
+		expect(access).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not ask again on reconnect, so the inline frame's src stays", async () => {
+		// Already stale: a reconnect would otherwise ask for a new path at once.
+		const { access } = renderCloud(grants(60_000));
+		await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1"));
+		act(() => onlineManager.setOnline(false));
+		act(() => onlineManager.setOnline(true));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+		expect(access).toHaveBeenCalledTimes(1);
+		expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1");
+	});
+
+	it("expands and opens the page from a path that has not expired, keeping the inline frame's", async () => {
+		const user = userEvent.setup();
+		const open = vi.spyOn(window, "open").mockReturnValue(null);
+		try {
+			// Already within the renewal margin, so every action asks for a new path.
+			const { access } = renderCloud(grants(60_000));
+			await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1"));
+			act(() => {
+				frame().dispatchEvent(new Event("load"));
+			});
+			await user.click(screen.getByRole("button", { name: "Expand page" }));
+			const dialog = await screen.findByRole("dialog");
+			expect(access).toHaveBeenCalledTimes(2);
+			expect(srcOf(within(dialog).getByTitle("Turns by day") as HTMLIFrameElement)).toBe("https://cloud.example/api/cloud/v1/render-pages/token-2");
+			expect(srcOf(screen.getAllByTitle("Turns by day")[0] as HTMLIFrameElement)).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1");
+			await user.click(within(dialog).getByRole("button", { name: "Open in external browser" }));
+			await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+			expect(String(open.mock.calls[0]![0])).toMatch(/^https:\/\/cloud\.example\/api\/cloud\/v1\/render-pages\/token-3#ao-theme=/);
+		} finally {
+			open.mockRestore();
+		}
+	});
+
+	it("holds the page's place while Cloud's sign-in is still being read", () => {
+		const { access } = renderCloud(vi.fn(), false, true);
+		expect(screen.queryByText(/Sign in to AO Cloud/)).toBeNull();
+		expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
+		expect(access).not.toHaveBeenCalled();
+	});
+
+	it("says Cloud did not open the page when it refuses, and asks again on Retry", async () => {
+		const user = userEvent.setup();
+		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const access = vi.fn()
+				.mockRejectedValueOnce(new Error("HTTP 500"))
+				.mockRejectedValueOnce(new Error("HTTP 500"))
+				.mockResolvedValue({ url: "/api/cloud/v1/render-pages/token-1", expiresAt: new Date(Date.now() + 600_000).toISOString() });
+			renderCloud(access);
+			expect(await screen.findByText(/Turns by day · Orchestrator Cloud didn't open this page\./, undefined, { timeout: 4_000 })).toBeInTheDocument();
+			expect(screen.queryByText(/Sign in to AO Cloud/)).toBeNull();
+			await user.click(screen.getByRole("button", { name: "Retry" }));
+			await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1"));
+		} finally {
+			logged.mockRestore();
+		}
+	});
+
+	it("names the page instead of framing it when this desktop cannot reach the session's Cloud", async () => {
+		const { access } = renderCloud(vi.fn(), false);
+		expect(await screen.findByText(/Turns by day · Sign in to AO Cloud to see this page\./)).toBeInTheDocument();
+		expect(screen.queryByTitle("Turns by day")).toBeNull();
+		expect(access).not.toHaveBeenCalled();
+	});
+});
+
 describe("artifact activity", () => {
 	const url = "/api/v1/sessions/proj-1/artifact-files/q3/Q3%20%28final%29.html";
 	const artifactActivity: ConversationActivity = {
@@ -519,55 +843,170 @@ describe("artifact activity", () => {
 	const previewUrl = "http://ao-preview-artifact.x.localhost:3001/q3/Q3%20(final).html";
 	const inlineUrl = "http://ao-inline-artifact.x.localhost:3001/q3/Q3%20(final).html";
 	const sessionArtifact = (path: string): SessionArtifact => ({ kind: "html", name: "Q3 (final).html", path, previewUrl, inlineUrl, size: 9, updatedAt: "2026-10-08T10:00:00Z" });
-	// What a local session lists for the card's page.
+	// What a local session lists for the row's file.
 	const listed = [sessionArtifact("q3/Q3 (final).html")];
+	const openButton = () => screen.getByRole("button", { name: "Artifact Q3 (final).html" });
 
-	function renderArtifact(artifacts: SessionArtifact[] | undefined = listed, activity = artifactActivity) {
+	function renderArtifact(artifacts: SessionArtifact[] | undefined = listed, hostId?: string) {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 		return render(
 			<QueryClientProvider client={client}>
-				<ChatImageSourceProvider sessionId="proj-1" artifacts={artifacts}>
-					<ActivityRow activity={activity} />
+				<ChatImageSourceProvider sessionId="proj-1" hostId={hostId} remoteHost={Boolean(hostId)} artifacts={artifacts}>
+					<ActivityRow activity={artifactActivity} />
 				</ChatImageSourceProvider>
 			</QueryClientProvider>,
 		);
 	}
 
-	async function expandArtifact(artifacts: SessionArtifact[] = listed) {
-		const user = userEvent.setup();
-		renderArtifact(artifacts);
-		await user.click(screen.getByRole("button", { name: "Expand page" }));
-		return { user, dialog: await screen.findByRole("dialog") };
-	}
-
-	const artifactFrame = () => screen.getByTitle("Q3 (final).html") as HTMLIFrameElement;
-
-	it("frames the artifact from its own inline origin, same-origin there, when the session lists one", () => {
-		renderArtifact();
-		expect(artifactFrame().getAttribute("src")).toMatch(/^http:\/\/ao-inline-artifact\.x\.localhost:3001\/q3\/Q3%20\(final\)\.html#ao-theme=/);
-		expect(artifactFrame().getAttribute("sandbox")).toBe("allow-scripts allow-forms allow-same-origin");
+	beforeEach(() => setApiBaseUrl("http://127.0.0.1:3001"));
+	afterEach(() => {
+		setApiBaseUrl(null);
+		useUiStore.setState({ inspectorSessions: {} });
 	});
 
-	it("never frames an inline URL off the inline-artifact origin", () => {
-		// allow-same-origin on the app's own origin would let the page script the app.
-		for (const offOrigin of ["http://localhost:5173/q3/x.html", "app://renderer/x.html", "http://ao-inline-artifact.x.example/x.html"]) {
-			const { unmount } = renderArtifact([{ ...sessionArtifact("q3/Q3 (final).html"), inlineUrl: offOrigin }]);
-			expect(document.querySelector("iframe")).toBeNull();
-			unmount();
+	it("names the artifact in one row and never frames its page in the thread", () => {
+		renderArtifact();
+		expect(document.querySelector("iframe")).toBeNull();
+		const row = screen.getByTestId("reported-artifact-row");
+		expect(row).toHaveTextContent("Artifact");
+		expect(row).toHaveTextContent("Q3 (final).html");
+	});
+
+	it("opens the artifact in the Artifacts tab from the row", async () => {
+		const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
+		try {
+			const user = userEvent.setup();
+			renderArtifact();
+			await user.click(openButton());
+			expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "proj-1", path: "q3/Q3 (final).html", source: "artifact" });
+			expect(fetch).not.toHaveBeenCalled();
+		} finally {
+			fetch.mockRestore();
 		}
 	});
 
-	it("points to the Artifacts tab for a listed file with no inline page", () => {
-		// A page renamed to another kind of file is still listed, but has no inline URL.
-		const renamed: SessionArtifact = { ...sessionArtifact("q3/notes.md"), kind: "markdown", inlineUrl: undefined, previousPaths: ["q3/Q3 (final).html"] };
-		renderArtifact([renamed]);
+	it("opens the artifact on its remote host's session, so that session's view takes the request", async () => {
+		const user = userEvent.setup();
+		renderArtifact(listed, "https://lab.example:3001");
 		expect(document.querySelector("iframe")).toBeNull();
-		expect(screen.getByText("This file can't be shown here. Open it in the Artifacts tab.")).toBeInTheDocument();
-		expect(within(screen.getByTestId("artifact-card-header")).getByRole("button", { name: "Open in Artifacts tab" })).toBeInTheDocument();
+		await user.click(openButton());
+		expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({
+			sessionId: "proj-1",
+			hostId: "https://lab.example:3001",
+			path: "q3/Q3 (final).html",
+			source: "artifact",
+		});
 	});
 
-	it("rereads the session's artifacts while a card's page is missing, and frames it once listed", () => {
-		// The card arrives on the chat stream; the list can lag behind a page just reported.
+	it("opens an old row's file where it was renamed to", async () => {
+		const user = userEvent.setup();
+		const renamed: SessionArtifact = { ...sessionArtifact("q3/final/report.html"), previousPaths: ["q3/Q3 (final).html"] };
+		renderArtifact([sessionArtifact("other.html"), renamed]);
+		await user.click(openButton());
+		expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "proj-1", path: "q3/final/report.html", source: "artifact" });
+	});
+
+	it("prefers the file listed at the row's path over one renamed away from it", async () => {
+		const user = userEvent.setup();
+		const elsewhere: SessionArtifact = { ...sessionArtifact("old/report.html"), previousPaths: ["q3/Q3 (final).html"] };
+		renderArtifact([elsewhere, sessionArtifact("q3/Q3 (final).html")]);
+		await user.click(openButton());
+		expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ path: "q3/Q3 (final).html" });
+	});
+
+	it("mutes a row whose file the session does not list, and says why instead of offering a dead click", () => {
+		renderArtifact([sessionArtifact("other.html")]);
+		const row = screen.getByTestId("reported-artifact-row");
+		expect(row).toHaveTextContent("Q3 (final).html");
+		expect(row).toHaveTextContent("This page is no longer in the session's artifacts.");
+		expect(row).toHaveAttribute("title", "This page is no longer in the session's artifacts.");
+		expect(screen.queryByRole("button")).toBeNull();
+		expect(document.querySelector("iframe")).toBeNull();
+	});
+
+	it("does not call a file gone while the session's list is still loading", () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<ChatImageSourceProvider sessionId="proj-1" remoteHost>
+					<ActivityRow activity={artifactActivity} />
+				</ChatImageSourceProvider>
+			</QueryClientProvider>,
+		);
+		const row = screen.getByTestId("reported-artifact-row");
+		expect(row).toHaveTextContent("Q3 (final).html");
+		expect(row).not.toHaveTextContent("This page is no longer in the session's artifacts.");
+		expect(row).not.toHaveAttribute("title");
+		expect(screen.queryByRole("button")).toBeNull();
+	});
+
+	it("says a file is gone when a loaded local session lists no artifacts at all", () => {
+		// The daemon leaves an empty artifact list out, so a loaded session's list arrives undefined.
+		vi.stubGlobal("EventSource", class {
+			addEventListener() {}
+			close() {}
+		});
+		try {
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+			render(
+				<QueryClientProvider client={client}>
+					<ChatImageSourceProvider sessionId="proj-1" artifacts={undefined} artifactsLoaded>
+						<ActivityRow activity={artifactActivity} />
+					</ChatImageSourceProvider>
+				</QueryClientProvider>,
+			);
+			const row = screen.getByTestId("reported-artifact-row");
+			expect(row).toHaveTextContent("This page is no longer in the session's artifacts.");
+			expect(screen.queryByRole("button")).toBeNull();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	describe("in a cloud chat", () => {
+		const cloud = { orgId: "org-1" } as WorkspaceSession["cloud"];
+
+		function renderCloud(artifacts: SessionArtifact[], session: WorkspaceSession["cloud"] = cloud) {
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+			const invalidated = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+			render(
+				<QueryClientProvider client={client}>
+					<ChatImageSourceProvider sessionId="cloud-1" artifacts={artifacts} cloud={session}>
+						<ActivityRow activity={artifactActivity} />
+					</ChatImageSourceProvider>
+				</QueryClientProvider>,
+			);
+			return invalidated;
+		}
+
+		it("opens a file the list has not caught up with yet, rereading the list once on the click rather than polling", async () => {
+			const user = userEvent.setup();
+			const invalidated = renderCloud([]);
+			expect(screen.queryByText("This page is no longer in the session's artifacts.")).toBeNull();
+			expect(invalidated).not.toHaveBeenCalled();
+			await user.click(openButton());
+			expect(invalidated).toHaveBeenCalledExactlyOnceWith({ queryKey: ["cloud-sessions"] });
+			expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "cloud-1", path: "q3/Q3 (final).html", source: "artifact" });
+		});
+
+		it("rereads the shared workspaces list for a session shared with the reader", async () => {
+			const user = userEvent.setup();
+			const invalidated = renderCloud([], { ...cloud, shared: true } as WorkspaceSession["cloud"]);
+			await user.click(openButton());
+			expect(invalidated).toHaveBeenCalledExactlyOnceWith({ queryKey: ["cloud-shared-workspaces"] });
+		});
+
+		it("opens a listed file without rereading the list", async () => {
+			const user = userEvent.setup();
+			const invalidated = renderCloud(listed);
+			await user.click(openButton());
+			expect(invalidated).not.toHaveBeenCalled();
+			expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "cloud-1", path: "q3/Q3 (final).html", source: "artifact" });
+		});
+	});
+
+	it("rereads the session's artifacts while a row's file is missing, and offers to open it once listed", () => {
+		// The row arrives on the chat stream; the list can lag behind a file just reported.
 		const opened: string[] = [];
 		const closed: string[] = [];
 		class EventSourceStub {
@@ -593,262 +1032,190 @@ describe("artifact activity", () => {
 			);
 			const { rerender } = rtlRender(view([]));
 			expect(opened).toEqual(["http://127.0.0.1:3001/api/v1/sessions/proj-1/artifact-events"]);
+			expect(screen.queryByRole("button")).toBeNull();
 			rerender(view(listed));
-			expect(artifactFrame().getAttribute("src")).toMatch(/^http:\/\/ao-inline-artifact\.x\.localhost:3001\/q3\/Q3%20\(final\)\.html#ao-theme=/);
-			// Listed, the card stops following the directory.
+			expect(openButton()).toBeInTheDocument();
+			// Listed, the row stops following the directory.
 			expect(closed).toEqual(opened);
 		} finally {
 			vi.unstubAllGlobals();
 		}
 	});
 
-	beforeEach(() => setApiBaseUrl("http://127.0.0.1:3001"));
-	afterEach(() => {
-		setApiBaseUrl(null);
-		useUiStore.setState({ inspectorSessions: {} });
-	});
-
-	it("frames the artifact at 400 until the page reports its height", () => {
-		renderArtifact();
-		expect(artifactFrame().style.height).toBe("400px");
-		post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 520 } }, artifactFrame().contentWindow);
-		expect(artifactFrame().style.height).toBe("520px");
-	});
-
-	it("offers wrapping for HTML artifacts too", async () => {
-		const user = userEvent.setup();
-		renderArtifact();
-		const inline = artifactFrame();
-		const sent = vi.spyOn(inline.contentWindow!, "postMessage");
-		await user.click(screen.getByRole("button", { name: "Wrap content" }));
-		expect(sent).toHaveBeenLastCalledWith(expect.objectContaining({ params: expect.objectContaining({ wrapContent: true, scrollable: true }) }), "*");
-	});
-
-	it("caps the inline artifact at 640 and lets the page scroll inside it, so a page sized to its viewport cannot ratchet the frame", () => {
-		renderArtifact();
-		const fragment = JSON.parse(decodeURIComponent(artifactFrame().getAttribute("src")!.split("#ao-theme=")[1]!));
-		expect(fragment).toMatchObject({ displayMode: "inline", scrollable: true });
-		// A min-height:100vh page reports the frame height plus its padding, again and again.
-		for (const height of [448, 496, 688, 1_200, 2_000]) {
-			post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height } }, artifactFrame().contentWindow);
-		}
-		expect(artifactFrame().style.height).toBe("640px");
-	});
-
-	it("fits the expanded artifact past 640, leaving the window to cap it", async () => {
-		const { dialog } = await expandArtifact();
-		const expanded = within(dialog).getByTitle("Q3 (final).html") as HTMLIFrameElement;
-		post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 900 } }, expanded.contentWindow);
-		expect(expanded.style.height).toBe("900px");
-		expect(expanded.className).toContain("max-h-[calc(100svh-8rem)]");
-	});
-
-	it("shows the remote-host note instead of a frame", () => {
-		render(
-			<ChatImageSourceProvider sessionId="proj-1" remoteHost>
-				<ActivityRow activity={artifactActivity} />
-			</ChatImageSourceProvider>,
-		);
-		expect(document.querySelector("iframe")).toBeNull();
-		expect(screen.getByText(/Q3 \(final\)\.html/)).toHaveTextContent("Q3 (final).html · Open this session on its host to see the page.");
-	});
-
-	it("heads the dialog with the artifact's name and has no Save as artifact", async () => {
-		const { dialog } = await expandArtifact();
-		expect(within(dialog).getByRole("heading", { name: "Q3 (final).html" })).toBeInTheDocument();
-		for (const name of ["View source", "Save page", "Close"]) {
-			expect(within(dialog).getByRole("button", { name })).toBeInTheDocument();
-		}
-		expect(within(dialog).queryByRole("button", { name: "Save as artifact" })).toBeNull();
-	});
-
-	it("shows an old card's page under the name it was renamed to", async () => {
-		const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("<p>report</p>"));
-		try {
-			const renamedInline = "http://ao-inline-artifact.x.localhost:3001/q3/final/report.html";
-			const renamed: SessionArtifact = { ...sessionArtifact("q3/final/report.html"), inlineUrl: renamedInline, previousPaths: ["q3/Q3 (final).html"] };
-			const { user, dialog } = await expandArtifact([sessionArtifact("other.html"), renamed]);
-			expect((within(dialog).getByTitle("Q3 (final).html") as HTMLIFrameElement).getAttribute("src")).toMatch(/^http:\/\/ao-inline-artifact\.x\.localhost:3001\/q3\/final\/report\.html#ao-theme=/);
-			await user.click(within(dialog).getByRole("button", { name: "View source" }));
-			// Read from where the file is now, not the route the card recorded.
-			await waitFor(() => expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:3001/api/v1/sessions/proj-1/artifact-files/q3/final/report.html?source=1", expect.anything()));
-			await user.click(within(dialog).getByRole("button", { name: "Open in Artifacts tab" }));
-			expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "proj-1", path: "q3/final/report.html", source: "artifact" });
-		} finally {
-			fetch.mockRestore();
-		}
-	});
-
-	it("prefers the page listed at the card's path over one renamed away from it", () => {
-		const elsewhere: SessionArtifact = { ...sessionArtifact("old/report.html"), inlineUrl: "http://ao-inline-artifact.x.localhost:3001/old/report.html", previousPaths: ["q3/Q3 (final).html"] };
-		renderArtifact([elsewhere, sessionArtifact("q3/Q3 (final).html")]);
-		expect(artifactFrame().getAttribute("src")).toMatch(/^http:\/\/ao-inline-artifact\.x\.localhost:3001\/q3\/Q3%20\(final\)\.html#ao-theme=/);
-	});
-
-	it("closes the open dialog when its page is deleted, rather than framing the daemon's refusal", async () => {
-		const user = userEvent.setup();
-		const client = new QueryClient();
-		const view = (artifacts: SessionArtifact[]) => (
-			<TooltipProvider>
-				<QueryClientProvider client={client}>
-					<ChatImageSourceProvider sessionId="proj-1" artifacts={artifacts}>
-						<ActivityRow activity={artifactActivity} />
-					</ChatImageSourceProvider>
-				</QueryClientProvider>
-			</TooltipProvider>
-		);
-		const { rerender } = rtlRender(view(listed));
-		await user.click(screen.getByRole("button", { name: "Expand page" }));
-		expect(await screen.findByRole("dialog")).toBeInTheDocument();
-		rerender(view([]));
-		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-		expect(document.querySelector("iframe")).toBeNull();
-		expect(screen.getByText("This page is no longer in the session's artifacts.")).toBeInTheDocument();
-	});
-
-	it("says a page the session no longer lists is gone, rather than framing the daemon's refusal", () => {
-		// The card's artifact-files route refuses frames (ORIGIN_FORBIDDEN), so an old
-		// card whose page was deleted must not frame it and show that error's JSON.
-		const unlisted = () => render(
-			<QueryClientProvider client={new QueryClient()}>
-				<ChatImageSourceProvider sessionId="proj-1">
-					<ActivityRow activity={artifactActivity} />
-				</ChatImageSourceProvider>
-			</QueryClientProvider>,
-		);
-		for (const show of [() => renderArtifact([]), () => renderArtifact([sessionArtifact("other.html")]), unlisted]) {
-			const { unmount } = show();
-			expect(document.querySelector("iframe")).toBeNull();
-			expect(screen.getByText("This page is no longer in the session's artifacts.")).toBeInTheDocument();
-			const header = screen.getByTestId("artifact-card-header");
-			expect(header).toHaveTextContent("Q3 (final).html");
-			for (const name of ["Expand page", "Wrap content", "Open in Artifacts tab", "Open in Orchestrator Browser"]) {
-				expect(screen.queryByRole("button", { name })).toBeNull();
+	it("does not follow a remote host's artifact directory from this computer", () => {
+		const opened: string[] = [];
+		vi.stubGlobal("EventSource", class {
+			constructor(url: string) {
+				opened.push(url);
 			}
-			unmount();
-		}
-	});
-
-	it("opens the artifact in the external browser from its preview origin, not the app-only artifact route", async () => {
-		const open = vi.spyOn(window, "open").mockReturnValue(null);
-		try {
-			const { user, dialog } = await expandArtifact([sessionArtifact("q3/Q3 (final).html")]);
-			await user.click(within(dialog).getByRole("button", { name: "Open in external browser" }));
-			// No #ao-theme: that fragment is the chat frame's own hand-off.
-			expect(open).toHaveBeenCalledExactlyOnceWith(previewUrl, "_blank", "noopener,noreferrer");
-		} finally {
-			open.mockRestore();
-		}
-	});
-
-	it("opens the artifact in the session's Browser panel from its preview origin", async () => {
-		const user = userEvent.setup();
-		const onLinkOpen = vi.fn();
-		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-		render(
-			<QueryClientProvider client={client}>
-				<ChatLinkProvider onLinkOpen={onLinkOpen}>
-					<ChatImageSourceProvider sessionId="proj-1" artifacts={[sessionArtifact("q3/Q3 (final).html")]}>
-						<ActivityRow activity={artifactActivity} />
-					</ChatImageSourceProvider>
-				</ChatLinkProvider>
-			</QueryClientProvider>,
-		);
-		await user.click(screen.getByRole("button", { name: "Open in Orchestrator Browser" }));
-		expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith(previewUrl);
-	});
-
-	it("opens the artifact in the Artifacts tab and closes the dialog", async () => {
-		const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
-		try {
-			const { user, dialog } = await expandArtifact([sessionArtifact("q3/Q3 (final).html")]);
-			await user.click(within(dialog).getByRole("button", { name: "Open in Artifacts tab" }));
-			expect(screen.queryByRole("dialog")).toBeNull();
-			expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "proj-1", path: "q3/Q3 (final).html", source: "artifact" });
-			expect(fetch).not.toHaveBeenCalled();
-		} finally {
-			fetch.mockRestore();
-		}
-	});
-
-	it("labels the inline card as an artifact with its name", () => {
-		renderArtifact([]);
-		const header = screen.getByTestId("artifact-card-header");
-		expect(header).toHaveTextContent("Artifact");
-		expect(header).toHaveTextContent("Q3 (final).html");
-		// The session lists no preview for this artifact, so there is nothing to open.
-		expect(within(header).queryByRole("button", { name: "Open in Artifacts tab" })).toBeNull();
-	});
-
-	it("folds the page from its header and keeps it folded when the card remounts", async () => {
-		const user = userEvent.setup();
-		// Its own card: the fold is remembered per card for the rest of the run.
-		const activity = { ...artifactActivity, id: "act-fold" };
-		const fold = () => within(screen.getByTestId("artifact-card-header")).getByRole("button", { name: "Artifact Q3 (final).html" });
-		const { unmount } = renderArtifact(listed, activity);
-		expect(fold()).toHaveAttribute("aria-expanded", "true");
-		const frame = artifactFrame();
-		await user.click(fold());
-		expect(fold()).toHaveAttribute("aria-expanded", "false");
-		// Folded, the page leaves the tab order and its hover actions go with it.
-		expect(frame.closest("[inert]")).not.toBeNull();
-		expect(screen.queryByRole("button", { name: "Expand page" })).toBeNull();
-		// A long chat remounts a card that scrolls away; it comes back folded, without loading the page.
-		unmount();
-		renderArtifact(listed, activity);
-		expect(fold()).toHaveAttribute("aria-expanded", "false");
-		expect(screen.queryByTitle("Q3 (final).html")).toBeNull();
-		await user.click(fold());
-		expect(fold()).toHaveAttribute("aria-expanded", "true");
-		expect(artifactFrame().closest("[inert]")).toBeNull();
-		expect(screen.getByRole("button", { name: "Expand page" })).toBeInTheDocument();
-	});
-
-	it("opens a later report of a folded file unfolded", async () => {
-		const user = userEvent.setup();
-		const first = renderArtifact(listed, { ...artifactActivity, id: "act-fold-first" });
-		await user.click(within(screen.getByTestId("artifact-card-header")).getByRole("button", { name: "Artifact Q3 (final).html" }));
-		first.unmount();
-		renderArtifact(listed, { ...artifactActivity, id: "act-fold-later" });
-		expect(within(screen.getByTestId("artifact-card-header")).getByRole("button", { name: "Artifact Q3 (final).html" })).toHaveAttribute("aria-expanded", "true");
-		expect(artifactFrame()).toBeInTheDocument();
-	});
-
-	it("opens the artifact in the Artifacts tab straight from the card", async () => {
-		const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
-		try {
-			const user = userEvent.setup();
-			renderArtifact([sessionArtifact("q3/Q3 (final).html")]);
-			await user.click(within(screen.getByTestId("artifact-card-header")).getByRole("button", { name: "Open in Artifacts tab" }));
-			expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "proj-1", path: "q3/Q3 (final).html", source: "artifact" });
-			expect(fetch).not.toHaveBeenCalled();
-		} finally {
-			fetch.mockRestore();
-		}
-	});
-
-	it("reads the source and saves the served page under the artifact's name", async () => {
-		const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("<p>report</p>"));
-		const original = { createObjectURL: URL.createObjectURL, revokeObjectURL: URL.revokeObjectURL };
-		const revoked = vi.fn();
-		Object.assign(URL, { createObjectURL: () => "blob:artifact", revokeObjectURL: revoked });
-		const clicked: HTMLAnchorElement[] = [];
-		const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
-			clicked.push(this);
+			addEventListener() {}
+			close() {}
 		});
 		try {
-			const { user, dialog } = await expandArtifact();
-			await user.click(within(dialog).getByRole("button", { name: "View source" }));
-			expect(await within(dialog).findByText("<p>report</p>")).toBeInTheDocument();
-			expect(fetch).toHaveBeenCalledWith(`http://127.0.0.1:3001${url}?source=1`, expect.anything());
-			await user.click(within(dialog).getByRole("button", { name: "Save page" }));
-			await waitFor(() => expect(revoked).toHaveBeenCalledWith("blob:artifact"));
-			expect(fetch).toHaveBeenCalledWith(`http://127.0.0.1:3001${url}`, expect.anything());
-			expect(clicked.map((link) => link.download)).toEqual(["Q3 (final).html"]);
+			renderArtifact([], "https://lab.example:3001");
+			expect(opened).toEqual([]);
 		} finally {
-			click.mockRestore();
-			Object.assign(URL, original);
-			fetch.mockRestore();
+			vi.unstubAllGlobals();
 		}
+	});
+});
+
+describe("InlineMedia", () => {
+	function mediaActivity(overrides: Partial<NonNullable<NonNullable<ConversationActivity["detail"]>["media"]>> = {}): ConversationActivity {
+		const media = {
+			id: "m1.png",
+			kind: "image" as const,
+			mimeType: "image/png",
+			title: "Sidebar fix",
+			caption: "Aligned icon spacing",
+			filename: "shot.png",
+			bytes: 2048,
+			path: "/api/v1/sessions/proj-1/media/m1.png",
+			...overrides,
+		};
+		return {
+			kind: "activity",
+			id: "act-media-1",
+			sequence: 8,
+			revision: 0,
+			activityKind: "system",
+			status: "completed",
+			summary: media.title,
+			createdAt: "2026-10-06T10:00:00Z",
+			detail: { event: "media", media },
+		};
+	}
+
+	beforeEach(() => {
+		setApiBaseUrl("http://127.0.0.1:3001");
+	});
+
+	it("renders an inline photo with its caption and opens full size on click", async () => {
+		const user = userEvent.setup();
+		render(<ActivityRow activity={mediaActivity()} />);
+		const img = screen.getByRole("img", { name: "Sidebar fix" });
+		expect(img).toHaveAttribute("src", "http://127.0.0.1:3001/api/v1/sessions/proj-1/media/m1.png");
+		expect(screen.getByText("Aligned icon spacing")).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: /Sidebar fix/i }));
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("requests the photo at once and holds a visible placeholder until it loads", () => {
+		const { container } = render(<ActivityRow activity={mediaActivity()} />);
+		const img = screen.getByRole("img", { name: "Sidebar fix" });
+		// Lazy loading left an unsized photo unrequested inside its clipped frame.
+		expect(img).not.toHaveAttribute("loading");
+		const figure = container.querySelector("figure[data-inline-media='image']");
+		expect(figure).toHaveAttribute("aria-busy", "true");
+		expect(container.querySelector("[data-media-loading]")).toBeInTheDocument();
+		// With no recorded size the photo still takes a fixed box, never a 0x0 dot.
+		expect(img).toHaveClass("aspect-video", "w-80");
+
+		fireEvent.load(img);
+		expect(container.querySelector("[data-media-loading]")).not.toBeInTheDocument();
+		expect(figure).not.toHaveAttribute("aria-busy");
+		expect(img).toHaveClass("h-auto", "max-h-96");
+		expect(img).not.toHaveClass("aspect-video");
+	});
+
+	it("reserves a photo's own box from its recorded pixel size before it loads", () => {
+		render(<ActivityRow activity={mediaActivity({ width: 600, height: 640 })} />);
+		const img = screen.getByRole("img", { name: "Sidebar fix" });
+		// 600x640 narrowed to the 384px height cap: 600 * 384 / 640 = 360.
+		expect(img.style.width).toBe("360px");
+		expect(img.style.aspectRatio).toBe("600 / 640");
+
+		render(<ActivityRow activity={mediaActivity({ id: "m3.png", path: "/api/v1/sessions/proj-1/media/m3.png", title: "Wide", width: 600, height: 180 })} />);
+		const wide = screen.getByRole("img", { name: "Wide" });
+		expect(wide.style.width).toBe("600px");
+		expect(wide.style.aspectRatio).toBe("600 / 180");
+
+		// A very tall, thin photo keeps a fractional width rather than rounding to none.
+		render(<ActivityRow activity={mediaActivity({ id: "m4.png", path: "/api/v1/sessions/proj-1/media/m4.png", title: "Thin", width: 1, height: 1000 })} />);
+		expect(screen.getByRole("img", { name: "Thin" }).style.width).toBe("0.384px");
+	});
+
+	it("releases the recorded box when a JPEG decodes in the opposite orientation", () => {
+		render(<ActivityRow activity={mediaActivity({ mimeType: "image/jpeg", width: 300, height: 900 })} />);
+		const img = screen.getByRole("img", { name: "Sidebar fix" });
+		expect(img.style.width).toBe("128px");
+		expect(img.style.aspectRatio).toBe("300 / 900");
+
+		Object.defineProperties(img, { naturalWidth: { value: 900 }, naturalHeight: { value: 300 } });
+		fireEvent.load(img);
+		expect(img.style.width).toBe("");
+		expect(img.style.aspectRatio).toBe("");
+		expect(img).toHaveClass("h-auto", "max-h-96", "max-w-full");
+	});
+
+	it("replaces a photo that fails to load with an error and a retry", async () => {
+		const user = userEvent.setup();
+		render(<ActivityRow activity={mediaActivity()} />);
+		fireEvent.error(screen.getByRole("img", { name: "Sidebar fix" }));
+		expect(screen.getByText(/Could not load the media/i)).toBeInTheDocument();
+		expect(screen.queryByRole("img", { name: "Sidebar fix" })).not.toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Retry" }));
+		expect(screen.getByRole("img", { name: "Sidebar fix" })).toBeInTheDocument();
+		expect(screen.queryByText(/Could not load the media/i)).not.toBeInTheDocument();
+	});
+
+	it("renders an inline video without autoplay and supports saving as artifact", async () => {
+		const user = userEvent.setup();
+		const requests: Array<{ url: string; method: string; body: string }> = [];
+		vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+			const req = input instanceof Request ? input : new Request(input, init);
+			requests.push({ url: req.url, method: req.method, body: await req.clone().text() });
+			return new Response(JSON.stringify({ path: "Demo.mp4", name: "Demo.mp4" }), {
+				status: 201,
+				headers: { "Content-Type": "application/json" },
+			});
+		}));
+		try {
+			render(<ActivityRow activity={mediaActivity({ id: "m2.mp4", kind: "video", mimeType: "video/mp4", title: "Demo", caption: "Flow walkthrough", path: "/api/v1/sessions/proj-1/media/m2.mp4" })} />);
+			const video = screen.getByLabelText("Demo") as HTMLVideoElement;
+			expect(video.tagName).toBe("VIDEO");
+			expect(video.getAttribute("src")).toBe("http://127.0.0.1:3001/api/v1/sessions/proj-1/media/m2.mp4");
+			expect(video.autoplay).toBe(false);
+			expect(screen.getByText("Flow walkthrough")).toBeInTheDocument();
+
+			await user.click(screen.getByRole("button", { name: "Save as artifact" }));
+			await waitFor(() => expect(requests).toHaveLength(1));
+			expect(requests[0].url).toBe("http://127.0.0.1:3001/api/v1/sessions/proj-1/media/m2.mp4/artifact");
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("holds a sized video's frame before it loads and loads a small local one whole", () => {
+		render(<ActivityRow activity={mediaActivity({ id: "m5.mp4", kind: "video", mimeType: "video/mp4", title: "Small", bytes: 360_000, width: 1280, height: 800, path: "/api/v1/sessions/proj-1/media/m5.mp4" })} />);
+		const small = screen.getByLabelText("Small") as HTMLVideoElement;
+		// Its own 16:10 shape, not the element's 300x150 default.
+		expect(small.style.getPropertyValue("--video-aspect-ratio")).toBe("1280 / 800");
+		expect(small).toHaveClass("aspect-(--video-aspect-ratio)");
+		expect(small.getAttribute("preload")).toBe("auto");
+
+		render(<ActivityRow activity={mediaActivity({ id: "m6.mp4", kind: "video", mimeType: "video/mp4", title: "Large", bytes: 40_000_000, path: "/api/v1/sessions/proj-1/media/m6.mp4" })} />);
+		expect(screen.getByLabelText("Large")).toHaveAttribute("preload", "metadata");
+	});
+
+	it("loads local media from its own loopback host while the daemon serves [::1]", () => {
+		setApiDaemonStatus({ state: "ready", port: 3001, pid: 1, ipv6Loopback: true });
+		try {
+			render(<ActivityRow activity={mediaActivity()} />);
+			expect(screen.getByRole("img", { name: "Sidebar fix" })).toHaveAttribute("src", "http://ao-media.localhost:3001/api/v1/sessions/proj-1/media/m1.png");
+		} finally {
+			setApiDaemonStatus({ state: "stopped" });
+		}
+	});
+
+	it("shows a fallback message when a remote host is disconnected", () => {
+		render(
+			<ChatImageSourceProvider sessionId="proj-1" remoteHost hostId="h_box">
+				<ActivityRow activity={mediaActivity()} />
+			</ChatImageSourceProvider>,
+		);
+		expect(screen.getByText(/Open this session on its host to see the media/i)).toBeInTheDocument();
 	});
 });

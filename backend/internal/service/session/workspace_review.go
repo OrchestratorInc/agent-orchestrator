@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -16,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
@@ -613,7 +613,7 @@ func readGitRevision(ctx context.Context, root, spec string) ([]byte, int64, boo
 	}
 	size, err := strconv.ParseInt(strings.TrimSpace(sizeOut), 10, 64)
 	if err != nil {
-		return nil, 0, false, false, fmt.Errorf("parse workspace revision size: %w", err)
+		return nil, 0, false, false, errors.Errorf("parse workspace revision size: %w", err)
 	}
 	if size > maxWorkspaceRevisionBytes {
 		return nil, size, true, true, nil
@@ -656,7 +656,7 @@ func (s *Service) SearchWorkspaceFiles(ctx context.Context, id domain.SessionID,
 	var truncated bool
 	var scratchFiles map[string]WorkspaceFileSummary
 	if scratch {
-		files, scratchTruncated, err := scratchWorkspaceFiles(rec.Metadata.WorkspacePath)
+		files, scratchTruncated, err := scratchWorkspaceFiles(ctx, rec.Metadata.WorkspacePath)
 		if err != nil {
 			return WorkspaceFileSearch{}, err
 		}

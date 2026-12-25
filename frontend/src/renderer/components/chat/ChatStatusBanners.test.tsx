@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../../stores/ui-store";
 import { TooltipProvider } from "../ui/tooltip";
-import { McpServerBanner, ReauthBanner, ThreadStateBanner, VersionSwitchChip } from "./ChatStatusBanners";
+import { ImportedAgentBlocked, McpServerBanner, ReauthBanner, ThreadStateBanner, VersionSwitchChip } from "./ChatStatusBanners";
 
 const versionRefreshSetting = vi.hoisted(() => ({ enabled: true }));
 vi.mock("../../hooks/useSettings", () => ({
@@ -323,5 +323,26 @@ describe("VersionSwitchChip after a failed switch", () => {
 		versionRefreshSetting.enabled = false;
 		renderChip({ onResume: vi.fn() });
 		expect(screen.getByRole("button", { name: /^Retry update/ })).toBeInTheDocument();
+	});
+});
+
+describe("ImportedAgentBlocked", () => {
+	const openGlobalSettings = vi.fn();
+	const original = useUiStore.getState().openGlobalSettings;
+	beforeEach(() => { openGlobalSettings.mockReset(); useUiStore.setState({ openGlobalSettings }); });
+	afterEach(() => useUiStore.setState({ openGlobalSettings: original }));
+
+	it("signs in on this computer's agents, not Cloud's", async () => {
+		render(<ImportedAgentBlocked agent="codex" block="signed_out" />);
+		await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+		expect(openGlobalSettings).toHaveBeenCalledWith("harness", {
+			focusAgentId: "codex", harnessView: "local", startLogin: true, preserveProject: true,
+		});
+	});
+
+	it("installs on this computer's agents, not Cloud's", async () => {
+		render(<ImportedAgentBlocked agent="codex" block="not_installed" />);
+		await userEvent.click(screen.getByRole("button", { name: "Install" }));
+		expect(openGlobalSettings).toHaveBeenCalledWith("harness", expect.objectContaining({ focusAgentId: "codex", harnessView: "local" }));
 	});
 });

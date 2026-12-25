@@ -3,11 +3,11 @@ title: Move from Conductor
 description: Bring Conductor repositories, settings, chats, and Cloud work to Orchestrator.
 ---
 
-Conductor Cloud goes read-only on Friday, 13 November 2026, and Conductor starts deleting Cloud data on Friday, 20 November. The local Conductor app keeps working until early 2027, and its files stay on your Mac. This guide moves both to Orchestrator. Orchestrator only reads Conductor's files; it never changes them.
+Conductor Cloud went read-only on 13 November 2026, and Conductor began deleting Cloud data on 20 November. The local Conductor app keeps working until early 2027, and its files stay on your Mac. This guide moves both to Orchestrator. Orchestrator only reads Conductor's files; it never changes them.
 
-## Save your Conductor Cloud work before 13 November
+## Save your Conductor Cloud work
 
-Do these steps in Conductor. Orchestrator cannot read Conductor Cloud, so anything you do not move out is deleted on 20 November.
+If Conductor still lets you reach your Cloud workspaces, do these steps in Conductor. Orchestrator cannot read Conductor Cloud, so anything you do not move out is lost when Conductor deletes it.
 
 <Steps>
 <Step>
@@ -62,7 +62,7 @@ Choose **New project → Open a local folder** and pick the repository Conductor
 
 Start a session in the project and send:
 
-```text
+```text title="Prompt"
 Set up this project's Conductor settings in Orchestrator.
 ```
 
@@ -72,13 +72,12 @@ The agent reads `.conductor/settings.toml`, `.conductor/settings.local.toml`, `c
 | --- | --- |
 | `scripts.setup` | a **Setup** step |
 | `scripts.archive` | a **Cleanup** step |
-| `scripts.run` actions | one command **Cue** each |
 | `environment_variables` and `environment_variables.local` | project **Environment** variables |
 | `prompts.general` | agent rules |
 | `.worktreeinclude` | nothing to convert: Orchestrator reads it itself (see [Setup and rules](/configuration/projects#setup-and-rules)) |
 | `file_include_globs`, or the default `.env*`, without a `.worktreeinclude` | a **Setup** step that copies those files into each new worktree |
 
-Orchestrator does not set the `CONDUCTOR_*` variables, so the agent rewrites each command that uses one. For example, `$CONDUCTOR_WORKSPACE_PATH` becomes `$AO_WORKTREE_PATH` in a Setup step. Check the result in **Project settings → Scripts**, **Environment**, and **Cues**.
+Orchestrator does not set the `CONDUCTOR_*` variables, so the agent rewrites each command that uses one. For example, `$CONDUCTOR_WORKSPACE_PATH` becomes `$AO_WORKTREE_PATH` in a Setup step. Check the result in **Project settings → Scripts** and **Environment**.
 
 </Step>
 <Step>
@@ -111,7 +110,6 @@ Open the Cloud project's **Project settings** and copy each Conductor Cloud sett
 - **Scripts → Setup:** your Cloud Computer install script first, then the repository's setup script.
 - **Scripts → Cleanup:** the archive script.
 - **Environment:** your Cloud environment variables and secrets.
-- **Cues:** each run action.
 - **Instructions:** the general prompt.
 
 Orchestrator Cloud does not set the `CONDUCTOR_*` variables. Use `$AO_WORKTREE_PATH` for `$CONDUCTOR_ROOT_PATH` and `$CONDUCTOR_WORKSPACE_PATH`, and `$AO_SESSION_ID` for `$CONDUCTOR_WORKSPACE_NAME`. Conductor Cloud ran Amazon Linux; check package commands such as `dnf install` in the new workspace.
@@ -132,7 +130,7 @@ Start a session on each branch you pushed. For a workspace you transferred to yo
 | --- | --- |
 | Shared chats and presence | **Share session** with **Can watch** or **Can write**, or share the whole project. People find it under **Shared with you**. |
 | Reassign to | **Request turn** and **Take over** in a shared Chat |
-| iOS app | **Settings → Connect mobile** |
+| iOS app | **Settings → Mobile**, or **Mobile → Connect mobile** in the sidebar footer |
 | Routines | **Automations** |
 
 Sharing needs everyone signed in to Orchestrator.

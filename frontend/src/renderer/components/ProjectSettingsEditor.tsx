@@ -3,10 +3,11 @@ import { MAX_PROJECT_DISPLAY_NAME_LEN, ProjectSettingsFormView, ProjectSettingsI
 import { Pencil } from "@/components/app-icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { OrchestratorNameField } from "./projectbots/OrchestratorLookSettings";
 import type { ProjectSettingsSaveState, ProjectSettingsSection as SettingsSection } from "./ProjectSettingsForm";
 import { deriveRepoHost, deriveRepoPath, IntakeFields, intakeNeedsRule } from "./IntakeFields";
 import { ProductExternalLink } from "./ProductExternalLink";
-import { AgentModelField, ProjectAttributionToggles, ProjectAutoReviewToggle, ProjectCoAuthorCommitsToggle, ProjectWorkersRequestReviewToggle } from "./settings/ProjectAgentRoleControls";
+import { AgentModelField, ProjectAttributionToggles, ProjectAutoReviewToggle, ProjectBrowserStartSelect, OrchestratorSummaryToggle, ProjectCoAuthorCommitsToggle, ProjectWorkersRequestReviewToggle } from "./settings/ProjectAgentRoleControls";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { Button } from "./ui/button";
 
@@ -32,6 +33,10 @@ export type ProjectSettingsDraft = {
 	autoReview: boolean;
 	/** Local-only: workers may ask AO to review their own PRs. */
 	workersRequestReview?: boolean;
+	/** Local-only: sessions open their desktop browser in a temporary profile. */
+	browserTemporary?: boolean;
+	/** Orchestrator V2: show the user a "While you were away" summary in the chat. */
+	digestEnabled?: boolean;
 	/** Cloud-only: agent commits name the AO GitHub App as a co-author. */
 	coAuthorCommits?: boolean;
 	/** Local-only, Orchestrator attribution beta: add the Co-authored-by trailer to commits. */
@@ -41,6 +46,7 @@ export type ProjectSettingsDraft = {
 	intakeEnabled: boolean;
 	intakeRepo: string;
 	intakeAssignee: string;
+	intakeLabel?: string;
 };
 
 const roles = ["worker", "orchestrator", "reviewer"] as const;
@@ -62,6 +68,13 @@ type Capabilities = {
 	reviewer: boolean;
 	requiredAgents: boolean;
 	workersRequestReview?: boolean;
+	browserTemporary?: boolean;
+	/**
+	 * Orchestrator V2 settings: the page names an orchestrator, not a project.
+	 * General holds its name, repositories and what it shows in the chat;
+	 * pull request settings get their own page.
+	 */
+	orchestrator?: boolean;
 	coAuthorCommits?: boolean;
 	/** Shown while the Orchestrator attribution beta is on (Settings, Advanced). */
 	attribution?: boolean;
@@ -69,6 +82,8 @@ type Capabilities = {
 	requiredBranch?: boolean;
 	/** Cloud defaults and tuning belong to its runtime, rather than the local catalog. */
 	runtimeDefaults?: boolean;
+	/** The orchestrator always runs without approvals (Orchestrator V2), so its approval is shown, not chosen. */
+	orchestratorBypasses?: boolean;
 	/** Cloud keeps each role's agent fixed; its model, effort, and permissions stay editable. Local agents stay editable. */
 	lockedAgents?: boolean;
 };
@@ -88,7 +103,7 @@ const roleFields: Record<ProjectSettingsRole, RoleFields> = {
 
 // Both persistence adapters render this page. Drafts, validation, autosave and
 // common controls live here so a UI change applies to local and Cloud projects.
-export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, refreshOrchestratorDefaults = false }: {
+export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, defaultPermissions, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, intakeWarning, generalExtra, orchestratorExtra, repositories, objective, look, refreshOrchestratorDefaults = false }: {
 	initialValues: ProjectSettingsDraft;
 	section: SettingsSection;
 	capabilities: Capabilities;
@@ -102,10 +117,14 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	cloudOrgId?: string;
 	/** Self-hosted daemon whose model catalog the role pickers read. */
 	modelHostId?: string;
+	/** The mode a role starts in while the project sets none. */
+	defaultPermissions?: (agent: string) => string | undefined;
 	reviewerWarning?: (agent: string) => string | null;
 	autoReviewDescription?: string;
 	/** The issue intake row's description, for an intake with rules of its own. */
 	intakeDescription?: string;
+	/** Shown while intake is on, when another computer also picks up this repository's issues. */
+	intakeWarning?: string;
 	/** The saved baseline stays authoritative while project queries catch up. */
 	save: (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft) => Promise<{ values?: ProjectSettingsDraft; replacementError?: string | null }>;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
@@ -114,6 +133,14 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	refreshOrchestratorDefaults?: boolean;
 	/** Read-only sections appended to the General page (e.g. a Cloud project's Coder template). */
 	generalExtra?: ReactNode;
+	/** The same for Orchestrator V2's General page. */
+	orchestratorExtra?: ReactNode;
+	/** Orchestrator V2: the orchestrator's repositories, shown on General under its name. */
+	repositories?: ReactNode;
+	/** Orchestrator V2: its objective and how it works toward it, shown on General under its name. */
+	objective?: ReactNode;
+	/** Orchestrator V2: the bot at the top of General, given its name field. */
+	look?: (nameField: ReactNode) => ReactNode;
 	/** Pauses autosave and submit, e.g. while the owning host is offline. */
 	disabled?: boolean;
 }) {
@@ -157,6 +184,9 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 			failedKey.current = undefined;
 			setDraft((current) => {
 				if (JSON.stringify(current) === JSON.stringify(values)) return normalized;
+				if (!newerRefresh && normalized.orchestratorAgent !== values.orchestratorAgent && current.orchestratorAgent === values.orchestratorAgent && current.orchestratorModel === values.orchestratorModel) {
+					return { ...current, orchestratorAgent: normalized.orchestratorAgent, orchestratorModel: normalized.orchestratorModel, orchestratorMode: normalized.orchestratorMode, orchestratorEffort: normalized.orchestratorEffort, orchestratorPermissions: normalized.orchestratorPermissions };
+				}
 				if (newerRefresh && current.orchestratorAgent === values.orchestratorAgent && current.orchestratorModel === values.orchestratorModel) {
 					return { ...current, orchestratorAgent: latest.agent, orchestratorModel: latest.model };
 				}
@@ -186,7 +216,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 			</p>}
 		</div>;
 	};
-	const intake = { enabled: draft.intakeEnabled, repo: draft.intakeRepo, assignee: draft.intakeAssignee };
+	const intake = { enabled: draft.intakeEnabled, repo: draft.intakeRepo, assignee: draft.intakeAssignee, label: draft.intakeLabel };
 	const intakeIncomplete = capabilities.intake && intakeNeedsRule(intake);
 	const visibleRoles = capabilities.reviewer ? roles : roles.slice(0, 2);
 	const nameLimit = capabilities.nameLimit ?? MAX_PROJECT_DISPLAY_NAME_LEN;
@@ -195,8 +225,8 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		if (capabilities.requiredAgents &&
 			(section === "agents" || draft.workerAgent !== savedValues.workerAgent || draft.orchestratorAgent !== savedValues.orchestratorAgent) &&
 			(!draft.workerAgent || !draft.orchestratorAgent)) return { field: "agents", message: t("settings.project.agentsRequired") };
-		if (!draft.displayName.trim()) return { field: "displayName", message: t("settings.project.nameRequired") };
-		if ([...draft.displayName.trim()].length > nameLimit && draft.displayName.trim() !== initialValues.displayName.trim()) return { field: "displayName", message: t("settings.project.nameTooLong", { max: nameLimit }) };
+		if (!draft.displayName.trim()) return { field: "displayName", message: t(capabilities.orchestrator ? "settings.orchestrator.nameRequired" : "settings.project.nameRequired") };
+		if ([...draft.displayName.trim()].length > nameLimit && draft.displayName.trim() !== initialValues.displayName.trim()) return { field: "displayName", message: t(capabilities.orchestrator ? "settings.orchestrator.nameTooLong" : "settings.project.nameTooLong", { max: nameLimit }) };
 		if (capabilities.requiredBranch && (!draft.defaultBranch.trim() || [...draft.defaultBranch.trim()].length > 255)) return { field: "defaultBranch", message: t("settings.cloudProject.identityValidation") };
 		if (visibleRoles.some((role) => !validity[role])) return { field: "tuning", message: t("settings.project.tuningInvalid") };
 		return undefined;
@@ -239,11 +269,41 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	}, [didSave]);
 	const patch = (values: Partial<ProjectSettingsDraft>) => setDraft((current) => ({ ...current, ...values }));
 	const warning = reviewerWarning?.(draft.reviewerHarness);
+	const nameLabel = t(capabilities.orchestrator ? "settings.orchestrator.name" : "settings.project.name");
+	const nameRow = settingRow("displayName", ["displayName"], <ProjectSettingsInputRow id="projectName" label={nameLabel} editLabel={t("settings.field.edit", { label: nameLabel })} editIcon={<Pencil className="settings-inline-edit-icon" aria-hidden="true" />} value={draft.displayName} describedBy={inlineError && draft.displayName !== savedValues.displayName ? "setting-displayName-feedback" : undefined} invalid={nameInvalid} onChange={(displayName) => patch({ displayName })} />);
+	const intakeSection = capabilities.intake && <ProjectSettingsSection title={t("settings.project.issues")} grouped>{settingRow("intake", ["intakeEnabled", "intakeRepo", "intakeAssignee", "intakeLabel"], <IntakeFields variant="settings" description={intakeDescription} form={intake} onChange={(values) => patch({ intakeEnabled: values.enabled ?? draft.intakeEnabled, intakeRepo: values.repo ?? draft.intakeRepo, intakeAssignee: values.assignee ?? draft.intakeAssignee, intakeLabel: values.label ?? draft.intakeLabel })} repoPreview={{ value: draft.intakeRepo.trim() || deriveRepoPath(repository ?? ""), host: deriveRepoHost(repository ?? "") }} />)}{draft.intakeEnabled && intakeWarning ? <p className="px-(--settings-row-inset) text-xs text-warning" role="status">{intakeWarning}</p> : null}</ProjectSettingsSection>;
+	const pullRequests = <>
+		<ProjectSettingsSection title={t("settings.project.pullRequests")} titleHidden={section === "pullRequests"} grouped>
+			{settingRow("autoReview", ["autoReview"], <ProjectAutoReviewToggle description={autoReviewDescription} checked={draft.autoReview} onCheckedChange={(autoReview) => patch({ autoReview })} />)}
+			{capabilities.workersRequestReview && settingRow("workersRequestReview", ["workersRequestReview"], <ProjectWorkersRequestReviewToggle checked={draft.workersRequestReview ?? false} onCheckedChange={(workersRequestReview) => patch({ workersRequestReview })} />)}
+			{capabilities.coAuthorCommits && settingRow("coAuthorCommits", ["coAuthorCommits"], <ProjectCoAuthorCommitsToggle checked={draft.coAuthorCommits ?? true} onCheckedChange={(coAuthorCommits) => patch({ coAuthorCommits })} />)}
+		</ProjectSettingsSection>
+		{capabilities.attribution && <ProjectSettingsSection title={t("settings.project.attribution")} grouped>
+			{settingRow("attribution", ["attributionCommitTrailer", "attributionPRFooter"], <ProjectAttributionToggles commitTrailer={draft.attributionCommitTrailer ?? true} prFooter={draft.attributionPRFooter ?? true} onChange={patch} />)}
+		</ProjectSettingsSection>}
+	</>;
 	return <ProjectSettingsFormView id="project-settings-form" className={`project-settings-form${capabilities.runtimeDefaults ? " cloud-project-settings-form" : ""}`} onSubmit={submit}>
 		<fieldset disabled={disabled || mutation.isPending} className="flex min-w-0 flex-col gap-(--size-settings-section-gap)">
-			{section === "general" ? <>
+			{section === "general" && capabilities.orchestrator ? <>
+				{look
+					? <ProjectSettingsSection title={t("settings.orchestrator.details")} titleHidden>
+						{look(settingRow("displayName", ["displayName"], <OrchestratorNameField id="projectName" label={nameLabel} value={draft.displayName} describedBy={inlineError && draft.displayName !== savedValues.displayName ? "setting-displayName-feedback" : undefined} invalid={nameInvalid} onChange={(displayName) => patch({ displayName })} />))}
+					</ProjectSettingsSection>
+					: <ProjectSettingsSection title={t("settings.orchestrator.details")} titleHidden grouped>
+						{nameRow}
+					</ProjectSettingsSection>}
+				{objective}
+				{repositories}
+				{intakeSection}
+				<ProjectSettingsSection title={t("settings.orchestrator.chat")} grouped>
+					{settingRow("summary", ["digestEnabled"], <OrchestratorSummaryToggle checked={draft.digestEnabled ?? false} onCheckedChange={(digestEnabled) => patch({ digestEnabled })} />)}
+				</ProjectSettingsSection>
+				{orchestratorExtra}
+			</> : section === "pullRequests" ? <>
+				{capabilities.workflow ? pullRequests : <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.orchestrator.pullRequestsNoRepo")}</p>}
+			</> : section === "general" ? <>
 				<ProjectSettingsSection title={t("settings.project.details")} grouped>
-					{settingRow("displayName", ["displayName"], <ProjectSettingsInputRow id="projectName" label={t("settings.project.name")} editLabel={t("settings.field.edit", { label: t("settings.project.name") })} editIcon={<Pencil className="settings-inline-edit-icon" aria-hidden="true" />} value={draft.displayName} describedBy={inlineError && draft.displayName !== savedValues.displayName ? "setting-displayName-feedback" : undefined} invalid={nameInvalid} onChange={(displayName) => patch({ displayName })} />)}
+					{nameRow}
 					{details.map((detail) => <ProjectSettingsValueRow key={detail.label} {...detail} externalLink={ProductExternalLink} />)}
 				</ProjectSettingsSection>
 				{workspaceRepos && <ProjectSettingsSection title={t("settings.project.workspaceRepos")} grouped>
@@ -254,16 +314,12 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 						{settingRow("defaultBranch", ["defaultBranch"], <ProjectSettingsInputRow id="defaultBranch" label={t("settings.project.defaultBranch")} editLabel={t("settings.field.edit", { label: t("settings.project.defaultBranch") })} editIcon={<Pencil className="settings-inline-edit-icon" aria-hidden="true" />} value={draft.defaultBranch} placeholder={capabilities.requiredBranch ? undefined : "auto"} describedBy={inlineError && draft.defaultBranch !== savedValues.defaultBranch ? "setting-defaultBranch-feedback" : undefined} invalid={inlineError !== undefined && failed?.field === "defaultBranch"} onChange={(defaultBranch) => patch({ defaultBranch })} />)}
 						{capabilities.sessionPrefix && settingRow("sessionPrefix", ["sessionPrefix"], <ProjectSettingsInputRow id="sessionPrefix" label={t("settings.project.sessionPrefix")} editLabel={t("settings.field.edit", { label: t("settings.project.sessionPrefix") })} editIcon={<Pencil className="settings-inline-edit-icon" aria-hidden="true" />} value={draft.sessionPrefix} placeholder={capabilities.sessionPrefixPlaceholder ?? "ao"} describedBy={inlineError && draft.sessionPrefix !== savedValues.sessionPrefix ? "setting-sessionPrefix-feedback" : undefined} onChange={(sessionPrefix) => patch({ sessionPrefix })} />)}
 					</ProjectSettingsSection>
-					{capabilities.intake && <ProjectSettingsSection title={t("settings.project.issues")} grouped>{settingRow("intake", ["intakeEnabled", "intakeRepo", "intakeAssignee"], <IntakeFields variant="settings" description={intakeDescription} form={intake} onChange={(values) => patch({ intakeEnabled: values.enabled ?? draft.intakeEnabled, intakeRepo: values.repo ?? draft.intakeRepo, intakeAssignee: values.assignee ?? draft.intakeAssignee })} repoPreview={{ value: draft.intakeRepo.trim() || deriveRepoPath(repository ?? ""), host: deriveRepoHost(repository ?? "") }} />)}</ProjectSettingsSection>}
-					<ProjectSettingsSection title={t("settings.project.pullRequests")} grouped>
-						{settingRow("autoReview", ["autoReview"], <ProjectAutoReviewToggle description={autoReviewDescription} checked={draft.autoReview} onCheckedChange={(autoReview) => patch({ autoReview })} />)}
-						{capabilities.workersRequestReview && settingRow("workersRequestReview", ["workersRequestReview"], <ProjectWorkersRequestReviewToggle checked={draft.workersRequestReview ?? false} onCheckedChange={(workersRequestReview) => patch({ workersRequestReview })} />)}
-						{capabilities.coAuthorCommits && settingRow("coAuthorCommits", ["coAuthorCommits"], <ProjectCoAuthorCommitsToggle checked={draft.coAuthorCommits ?? true} onCheckedChange={(coAuthorCommits) => patch({ coAuthorCommits })} />)}
-					</ProjectSettingsSection>
-					{capabilities.attribution && <ProjectSettingsSection title={t("settings.project.attribution")} grouped>
-						{settingRow("attribution", ["attributionCommitTrailer", "attributionPRFooter"], <ProjectAttributionToggles commitTrailer={draft.attributionCommitTrailer ?? true} prFooter={draft.attributionPRFooter ?? true} onChange={patch} />)}
-					</ProjectSettingsSection>}
+					{intakeSection}
+					{pullRequests}
 				</>}
+				{capabilities.browserTemporary && <ProjectSettingsSection title={t("settings.project.browser")} grouped>
+					{settingRow("browserTemporary", ["browserTemporary"], <ProjectBrowserStartSelect temporary={draft.browserTemporary ?? false} onChange={(browserTemporary) => patch({ browserTemporary })} />)}
+				</ProjectSettingsSection>}
 				{generalExtra}
 			</> : <>
 				{visibleRoles.map((role) => {
@@ -306,7 +362,8 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 							onModelChange={(value) => updateConfig(fields.model, value)} onModeChange={(value) => updateConfig(fields.mode, value)} onEffortChange={(value) => updateConfig(fields.effort, value)} onValidityChange={(valid) => setValidity((current) => current[role] === valid ? current : { ...current, [role]: valid })} />
 							{capabilities.runtimeDefaults && agent === "cursor" && <SettingsOptionMenu aria-label={t(`settings.models.${role}Mode`)} value={draft[fields.mode]} triggerClassName="w-fit" options={[{ value: "", label: t("settings.cloudProject.agentMode") }, { value: "plan", label: t("settings.cloudProject.plan") }, { value: "ask", label: t("settings.cloudProject.ask") }]} onChange={(value) => updateConfig(fields.mode, value)} />}
 						</div></div></ProjectSettingsRow>)}
-						{settingRow(`${role}-permissions`, [fields.permissions], <ProjectSettingsRow label={t("settings.project.approval")}><div className="min-w-0"><ProjectRolePermissions role={role} agent={agent} value={draft[fields.permissions]} runtimeDefaults={capabilities.runtimeDefaults} onChange={updatePermissions} /></div></ProjectSettingsRow>)}
+						{/* Local reviewers run with a fixed approval mode chosen by each reviewer adapter, so a reviewer value would never apply. */}
+						{(role !== "reviewer" || capabilities.runtimeDefaults) && settingRow(`${role}-permissions`, [fields.permissions], <ProjectSettingsRow label={t("settings.project.approval")}><div className="min-w-0"><ProjectRolePermissions role={role} agent={agent} value={draft[fields.permissions] || (defaultPermissions?.(agent) ?? "")} runtimeDefaults={capabilities.runtimeDefaults} bypasses={role === "orchestrator" && capabilities.orchestratorBypasses} onChange={updatePermissions} /></div></ProjectSettingsRow>)}
 					</ProjectSettingsSection>;
 				})}
 				{capabilities.requiredAgents && (!draft.workerAgent || !draft.orchestratorAgent) && <p className="px-(--settings-row-inset) text-xs text-error" role="alert">{t("settings.project.agentsRequired")}</p>}
@@ -314,14 +371,14 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 			</>}
 		</fieldset>
 		{error && !onSaveState && <p role="alert" className="px-(--settings-row-inset) text-xs text-error">{error}</p>}
-		{!onSaveState && <div className="flex justify-end"><Button type="submit" disabled={!dirty || mutation.isPending}>{mutation.isPending ? t("settings.project.saving") : t("files.saveFile")}</Button></div>}
+		{!onSaveState && <div className="flex justify-end"><Button type="submit" loading={mutation.isPending} loadingLabel={t("settings.project.saving")} disabled={!dirty}>{t("files.saveFile")}</Button></div>}
 	</ProjectSettingsFormView>;
 }
 
-function ProjectRolePermissions({ role, agent, value, runtimeDefaults, onChange }: { role: ProjectSettingsRole; agent: string; value: string; runtimeDefaults?: boolean; onChange: (value: string) => void }) {
+function ProjectRolePermissions({ role, agent, value, runtimeDefaults, bypasses, onChange }: { role: ProjectSettingsRole; agent: string; value: string; runtimeDefaults?: boolean; bypasses?: boolean; onChange: (value: string) => void }) {
 	const { t } = useTranslation();
 	const label = t("settings.project.roleApproval", { role: t(`settings.models.${role}Role`) });
 	const values = runtimeDefaults ? ["", "default", "auto", ...(agent === "opencode" ? [] : ["accept-edits"]), "bypass-permissions"] : [...(agent === "codex" ? [] : ["default"]), "auto", "accept-edits", "bypass-permissions"];
 	const options = values.map((permission) => ({ value: permission, label: permission === "" ? t("settings.cloudProject.sessionPolicy") : permission === "default" ? t(agent === "claude-code" ? "settings.project.permissionUseClaude" : "settings.project.permissionUseAgent") : t(permission === "accept-edits" ? "settings.project.permissionAcceptEdits" : permission === "auto" ? "settings.project.permissionAuto" : "settings.project.permissionBypass") }));
-	return <SettingsOptionMenu aria-label={label} value={runtimeDefaults ? value : value === "default" && agent === "codex" ? "bypass-permissions" : value || "auto"} options={options} disabled={runtimeDefaults && !agent} placeholder={t("settings.project.permissionNotReported")} triggerClassName="w-fit" onChange={onChange} />;
+	return <SettingsOptionMenu aria-label={label} value={bypasses ? "bypass-permissions" : runtimeDefaults ? value : value === "default" && agent === "codex" ? "bypass-permissions" : value || "auto"} options={options} disabled={bypasses || (runtimeDefaults && !agent)} placeholder={t("settings.project.permissionNotReported")} triggerClassName="w-fit" onChange={onChange} />;
 }

@@ -16,8 +16,9 @@
 package openhands
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
-	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -126,14 +127,14 @@ func (p *Plugin) SessionInfo(ctx context.Context, ref ports.SessionRef) (ports.S
 }
 
 // command builds the argv shared by launch and restore. A model override is
-// delivered as an `env` argv prefix, which the tmux runtime's shell and the
-// Windows ConPTY spawner both apply to the child environment. Note that
+// delivered as an `env` argv prefix, which the `env` tool on macOS/Linux and the
+// Windows ConPTY spawner apply to the child environment. Note that
 // --override-with-envs applies any LLM_API_KEY/LLM_MODEL/LLM_BASE_URL already
 // set in the session environment, without putting a key in argv. env is that
 // environment over the daemon's own.
 func (p *Plugin) command(ctx context.Context, mode ports.PermissionMode, cfg ports.AgentConfig, allow, deny []string, env map[string]string) ([]string, error) {
 	if len(allow) != 0 || len(deny) != 0 {
-		return nil, fmt.Errorf("openhands: tool restrictions are not supported by this adapter")
+		return nil, errors.Errorf("openhands: tool restrictions are not supported by this adapter")
 	}
 	bin, err := p.ResolveBinary(ctx)
 	if err != nil {

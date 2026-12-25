@@ -194,7 +194,7 @@ describe.each([false, true])("shared settings page, Cloud=%s", (cloud) => {
 		const { save } = setup(cloud);
 		expect(screen.getByRole("button", { name: "Edit Project name" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Edit Default branch" })).toBeInTheDocument();
-		expect(Boolean(screen.queryByRole("button", { name: "Edit Session prefix" }))).toBe(!cloud);
+		expect(Boolean(screen.queryByRole("button", { name: "Edit Worker prefix" }))).toBe(!cloud);
 		await edit("Project name", "Renamed project");
 		await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
 		expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ displayName: "Renamed project", defaultBranch: "main" }), initialValues);
@@ -241,6 +241,56 @@ describe.each([false, true])("shared settings page, Cloud=%s", (cloud) => {
 		fireEvent.submit(document.getElementById("project-settings-form")!);
 		await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
 		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "saved", dirty: false, error: undefined })));
+	});
+});
+
+describe("issue intake on another computer", () => {
+	const renderWith = (intakeEnabled: boolean) => render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>
+		<ProjectSettingsEditor initialValues={{ ...initialValues, intakeEnabled }} section="general"
+			capabilities={{ workflow: true, sessionPrefix: true, intake: true, reviewer: true, requiredAgents: true, requiredBranch: false, nameLimit: 100, runtimeDefaults: false }}
+			details={[]} modelScope={() => ""} renderAgent={() => null} save={vi.fn().mockResolvedValue({})}
+			intakeWarning="Issue intake is also on for this repository on: MacBook B." />
+	</TooltipProvider></QueryClientProvider>);
+
+	it("is pointed out while intake is on here", () => {
+		renderWith(true);
+		expect(screen.getByRole("status")).toHaveTextContent("Issue intake is also on for this repository on: MacBook B.");
+	});
+
+	it("is not mentioned while intake is off here", () => {
+		renderWith(false);
+		expect(screen.queryByText(/also on for this repository/)).not.toBeInTheDocument();
+	});
+});
+
+describe("Browser start setting", () => {
+	it("explains what a temporary browser is and that open browsers are unchanged", () => {
+		const client = new QueryClient();
+		render(<QueryClientProvider client={client}><TooltipProvider>
+			<ProjectSettingsEditor initialValues={initialValues} section="general"
+				capabilities={{ workflow: true, sessionPrefix: true, intake: false, reviewer: true, requiredAgents: true, browserTemporary: true }}
+				details={[]} modelScope={() => ""} renderAgent={() => null} save={vi.fn().mockResolvedValue({})} />
+		</TooltipProvider></QueryClientProvider>);
+		const row = screen.getByTestId("setting-browserTemporary");
+		expect(within(row).getByText(/signed out.*no saved cookies or sign-ins.*new browsers/i)).toBeInTheDocument();
+	});
+
+	it("shows a refused save inline next to the changed browser setting", async () => {
+		const save = vi.fn().mockRejectedValue(new Error("Could not save."));
+		const onSaveState = vi.fn();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(<QueryClientProvider client={client}><TooltipProvider>
+			<ProjectSettingsEditor initialValues={initialValues} section="general"
+				capabilities={{ workflow: true, sessionPrefix: true, intake: false, reviewer: true, requiredAgents: true, browserTemporary: true }}
+				details={[]} modelScope={() => ""} renderAgent={() => null} save={save} onSaveState={onSaveState} />
+		</TooltipProvider></QueryClientProvider>);
+
+		await userEvent.click(screen.getByRole("button", { name: "Workers start in" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: /Temporary browser/ }));
+		fireEvent.submit(document.getElementById("project-settings-form")!);
+
+		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed" })));
+		expect(within(screen.getByTestId("setting-browserTemporary")).getByText(/Unsaved changes.*Could not save/)).toBeInTheDocument();
 	});
 });
 

@@ -1,6 +1,7 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ServerConfig } from "../config";
+import { UnreachableError } from "../connectionError";
 
 // After the phone closed the app, a chat shows the page saved on the phone
 // until the machine answers. That page is a record: a request it held may be
@@ -100,4 +101,68 @@ it("saves nothing from a read that answers after its machine was forgotten", asy
 	await conversationSaver.flush();
 
 	expect(savedFileNames()).toEqual([]);
+});
+
+// A cold open whose first read fails before the saved page is read from disk:
+// the page then shows, and that read must not leave a refresh error over it
+// that no later unanswered read would clear.
+it("shows the saved page without a refresh error when the first read went unanswered before it loaded", async () => {
+	// Its own chat: nothing of it is in memory, only on disk.
+	const saver = createConversationSaver();
+	saver.schedule("host.a/cold-chat", { ...savedMidTurn, conversationId: "c-cold", sessionId: "cold-chat" } as ConversationPage);
+	await saver.flush();
+	fixture.request.mockReset().mockImplementation(async () => { throw new UnreachableError("offline"); });
+	function QuietHarness() {
+		conversation = useMobileConversation(lan, "host.a", "cold-chat", { quietUnanswered: { machineAnswering: false } });
+		return null;
+	}
+	await act(async () => { renderer = create(<QuietHarness />); });
+	expect(fixture.request).toHaveBeenCalled();
+	expect(conversation.snapshot?.conversationId).toBe("c-cold");
+	expect(conversation.error).toBeUndefined();
+});
+
+it("reads again when the board reports a new reply, and shows it once that read answers", async () => {
+	function ReplyHarness({ replyAt }: { replyAt: string }) {
+		conversation = useMobileConversation(lan, "host.a", "saved-chat", { boardReplyAt: replyAt });
+		return null;
+	}
+	fixture.request.mockReset().mockImplementation(async () => { throw new UnreachableError("offline"); });
+	await act(async () => { renderer = create(<ReplyHarness replyAt="2026-12-15T10:00:00Z" />); });
+	expect(conversation.snapshot).toBeDefined();
+	expect(conversation.shownReplyAt).toBeUndefined();
+
+	fixture.request.mockReset().mockImplementation(async () => ({
+		json: async () => ({ controller: "ready", capabilities: [], messages: [], conversationId: "c-a" }),
+	}));
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.shownReplyAt).toBe("2026-12-15T10:00:00Z");
+
+	let answer!: () => void;
+	fixture.request.mockReset().mockImplementation(() => new Promise((resolve) => {
+		answer = () => resolve({ json: async () => ({ controller: "ready", capabilities: [], messages: [], conversationId: "c-a" }) });
+	}));
+	await act(async () => renderer!.update(<ReplyHarness replyAt="2026-12-15T10:05:00Z" />));
+	await act(async () => { await vi.waitFor(() => expect(fixture.request).toHaveBeenCalled()); });
+	expect(conversation.shownReplyAt).toBe("2026-12-15T10:00:00Z");
+	await act(async () => { answer(); });
+	await vi.waitFor(() => expect(conversation.shownReplyAt).toBe("2026-12-15T10:05:00Z"));
+});
+
+it("never shows one conversation's reply as another's when the screen switches chats", async () => {
+	const seen: { sessionId: string; shownReplyAt?: string }[] = [];
+	function SwitchHarness({ sessionId, replyAt }: { sessionId: string; replyAt: string }) {
+		conversation = useMobileConversation(lan, "host.a", sessionId, { boardReplyAt: replyAt });
+		seen.push({ sessionId, shownReplyAt: conversation.shownReplyAt });
+		return null;
+	}
+	await act(async () => { renderer = create(<SwitchHarness sessionId="chat-a" replyAt="2026-12-15T10:00:00Z" />); });
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.shownReplyAt).toBe("2026-12-15T10:00:00Z");
+
+	fixture.request.mockReset().mockImplementation(() => new Promise(() => {}));
+	await act(async () => renderer!.update(<SwitchHarness sessionId="chat-b" replyAt="2026-12-15T09:00:00Z" />));
+	expect(seen.filter((render) => render.sessionId === "chat-b").map((render) => render.shownReplyAt)).toEqual(
+		seen.filter((render) => render.sessionId === "chat-b").map(() => undefined),
+	);
 });

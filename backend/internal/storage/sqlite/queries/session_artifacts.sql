@@ -4,7 +4,7 @@
 SELECT sqlc.embed(a),
     CAST(EXISTS (
         SELECT 1 FROM session_artifact_versions AS v
-        WHERE v.session_id = a.session_id AND v.path = a.path
+        WHERE v.artifact_id = a.id
     ) AS INTEGER) AS has_versions
 FROM session_artifacts AS a
 WHERE a.session_id = sqlc.arg(session_id)
@@ -14,7 +14,7 @@ ORDER BY a.path;
 SELECT sqlc.embed(a),
     CAST(EXISTS (
         SELECT 1 FROM session_artifact_versions AS v
-        WHERE v.session_id = a.session_id AND v.path = a.path
+        WHERE v.artifact_id = a.id
     ) AS INTEGER) AS has_versions
 FROM session_artifacts AS a
 WHERE a.session_id IN (SELECT CAST(j.value AS TEXT) FROM json_each(?) AS j)
@@ -34,6 +34,10 @@ SET registered_at = COALESCE(registered_at, sqlc.arg(registered_at)),
     file_generation = sqlc.arg(file_generation), file_mtime = sqlc.arg(file_mtime)
 WHERE session_id = sqlc.arg(session_id) AND path = sqlc.arg(path);
 
+-- name: GetSessionArtifactID :one
+SELECT id FROM session_artifacts
+WHERE session_id = sqlc.arg(session_id) AND path = sqlc.arg(path);
+
 -- name: ListRegisteredSessionArtifactPaths :many
 SELECT path FROM session_artifacts
 WHERE session_id = sqlc.arg(session_id) AND registered_at IS NOT NULL
@@ -50,16 +54,11 @@ UPDATE session_artifacts
 SET path = sqlc.arg(to_path), previous_paths = sqlc.arg(previous_paths),
     file_dev = sqlc.arg(file_dev), file_ino = sqlc.arg(file_ino), file_birth = sqlc.arg(file_birth),
     file_generation = sqlc.arg(file_generation), file_mtime = sqlc.arg(file_mtime)
-WHERE id = sqlc.arg(id) AND path = sqlc.arg(from_path);
-
--- name: MoveSessionArtifactVersions :exec
-UPDATE session_artifact_versions
-SET path = sqlc.arg(to_path)
-WHERE session_id = sqlc.arg(session_id) AND path = sqlc.arg(from_path);
-
--- name: DeleteSessionArtifactByID :execrows
-DELETE FROM session_artifacts
-WHERE id = sqlc.arg(id) AND path = sqlc.arg(path);
+WHERE session_artifacts.id = sqlc.arg(id) AND session_artifacts.path = sqlc.arg(from_path)
+  AND NOT EXISTS (
+      SELECT 1 FROM session_artifacts AS other
+      WHERE other.session_id = session_artifacts.session_id AND other.path = sqlc.arg(to_path)
+  );
 
 -- name: ForgetSessionArtifact :execrows
 DELETE FROM session_artifacts
@@ -68,7 +67,7 @@ WHERE id = (
     WHERE a.id = sqlc.arg(id) AND a.path = sqlc.arg(path) AND a.registered_at IS NULL
       AND NOT EXISTS (
           SELECT 1 FROM session_artifact_versions AS v
-          WHERE v.session_id = a.session_id AND v.path = a.path
+          WHERE v.artifact_id = a.id
       )
 );
 

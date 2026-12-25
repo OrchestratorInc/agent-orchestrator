@@ -57,9 +57,34 @@ describe("cloud startup checklist", () => {
 			observedState: "running", runtimeConnected: true,
 			startupError: { code: "repository_checkout_failed", at: "2026-11-01T00:01:00Z", message: "Couldn't check out the repository.", detail: "fatal: not found" },
 		}), turns({ id: "t1", state: "queued" }));
-		expect(failed).toMatchObject({ failed: true, error: "Couldn't check out the repository.\nfatal: not found" });
-		expect(statuses(failed)).toEqual(["done", "done", "failed"]);
+		expect(failed).toMatchObject({ failed: true, error: "Couldn't check out the repository.\nfatal: not found", labels: { worktree: "Prepare the workspace" } });
+		// A checkout fails at the workspace step, as on the desktop.
+		expect(statuses(failed)).toEqual(["failed", "pending", "pending"]);
 		expect(startupVisible(failed, turns({ id: "t1", state: "queued" }))).toBe(true);
+	});
+});
+
+describe("a failed cloud start's step", () => {
+	// Seen in production: a session AO could not create the workspace for
+	// showed "Create the workspace" done and "Connect to the worker" failed,
+	// under "AO couldn't create this session's workspace".
+	it.each(["workspace_create_failed", "workspace_build_failed", "capacity_unavailable", "provider_unavailable", "workspace_not_ready"])(
+		"puts %s on the workspace step", (code) => {
+			const parked = cloudStartupView(session({
+				observedState: "terminated", runtimeState: "terminated",
+				startupError: { code, at: "2026-11-01T00:10:00Z", message: "AO couldn't create this session's workspace (the sandbox provider timed out). Try again shortly." },
+			} as Partial<CloudSession>), turns({ id: "t1", state: "queued" }));
+			expect(statuses(parked)).toEqual(["failed", "pending", "pending"]);
+			expect(parked?.branch).toBeUndefined();
+		},
+	);
+
+	it("puts a worker that never started on the worker step", () => {
+		const parked = cloudStartupView(session({
+			observedState: "terminated", runtimeState: "terminated",
+			startupError: { code: "worker_never_started", at: "2026-11-01T00:10:00Z", message: "The session's worker never started." },
+		} as Partial<CloudSession>), turns({ id: "t1", state: "queued" }));
+		expect(statuses(parked)).toEqual(["done", "failed", "pending"]);
 	});
 });
 
@@ -76,7 +101,11 @@ describe("a starting cloud session's opening brief", () => {
 		expect(queuedConversationMessages(snapshot)).toHaveLength(1);
 		expect(queuedConversationMessages(snapshot, view?.openingTurnId)).toEqual([]);
 		const screen = readFileSync(new URL("./CloudSessionScreen.tsx", import.meta.url), "utf8");
-		expect(screen).toMatch(/<ChatComposer[\s\S]*?openingTurnId=\{startup\?\.openingTurnId\}[\s\S]*?\/>/);
+		// Both are told the same: the brief (the timeline reads it from `startup`),
+		// else the message the worker takes next.
+		expect(screen).toMatch(/<ChatTimeline[\s\S]*?startup=\{timelineStartup\}[\s\S]*?nextTurnId=\{turnLifecycle\?\.nextTurnId\}[\s\S]*?\/>/);
+		expect(screen).toMatch(/<ChatComposer[\s\S]*?openingTurnId=\{startup\?\.openingTurnId \?\? turnLifecycle\?\.nextTurnId\}[\s\S]*?\/>/);
 	});
 });
+
 

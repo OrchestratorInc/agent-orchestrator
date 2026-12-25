@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect, useSyncExternalStore } from "react";
 import type { MachineSymbol } from "./machineAppearance";
+import type { MachineReach } from "./machineConnection";
 import type { HostSnapshot } from "./otherHosts";
 
 // Development builds only: fake machines added to the fleet the UI reads, so
@@ -13,24 +14,26 @@ const STORAGE_KEY = "ao.dev.emulateMachines";
 const DEV = typeof __DEV__ !== "undefined" && __DEV__;
 const ID_PREFIX = "emulated-";
 
-const FAKES: { name: string; symbol: MachineSymbol; connection: HostSnapshot["connection"] }[] = [
-	{ name: "Studio Workstation", symbol: "mac-studio", connection: "closed" },
-	{ name: "build-server-01", symbol: "server", connection: "connecting" },
-	{ name: "Gaming PC", symbol: "desktop", connection: "closed" },
-	{ name: "cloud-vm-eu", symbol: "cloud", connection: "closed" },
-	{ name: "Mini Lab", symbol: "mac-mini", connection: "connecting" },
+// Two of them are retrying, as an offline machine does every few seconds.
+const FAKES: { name: string; symbol: MachineSymbol; retrying: boolean }[] = [
+	{ name: "Studio Workstation", symbol: "mac-studio", retrying: false },
+	{ name: "build-server-01", symbol: "server", retrying: true },
+	{ name: "Gaming PC", symbol: "desktop", retrying: false },
+	{ name: "cloud-vm-eu", symbol: "cloud", retrying: false },
+	{ name: "Mini Lab", symbol: "mac-mini", retrying: true },
 ];
 
-// Never connected: a fake that read as open could become the board's live
-// machine or a New task target, with no config behind it. Never loading
-// either, or the board would wait on it forever.
+// Always offline: a fake that read as open could become the board's live
+// machine or a New task target, with no config behind it, and one never
+// reached yet would hold the board on its spinner.
 const EMULATED_SNAPSHOTS: readonly HostSnapshot[] = FAKES.map((fake, index) => ({
 	hostId: `${ID_PREFIX}${index + 1}`,
 	name: fake.name,
 	appearance: { symbol: fake.symbol },
 	endpoints: [],
 	config: null,
-	connection: fake.connection,
+	reach: { phase: "offline", attempting: fake.retrying } satisfies MachineReach,
+	connection: "closed",
 	loading: false,
 	error: null,
 	errorStatus: null,
@@ -45,9 +48,24 @@ const EMULATED_SNAPSHOTS: readonly HostSnapshot[] = FAKES.map((fake, index) => (
 	lastSyncAt: 0,
 }));
 
-/** The fake machines' snapshots: the same array every time, so adding them never busts a memo. */
+const NONE: readonly HostSnapshot[] = [];
+let shown = EMULATED_SNAPSHOTS;
+
 export function emulatedHostSnapshots(): readonly HostSnapshot[] {
-	return EMULATED_SNAPSHOTS;
+	return shown;
+}
+
+/** The fake machines' snapshots, none while the switch is off: the same array until one is forgotten, so adding them never busts a memo. */
+export function useEmulatedHostSnapshots(): readonly HostSnapshot[] {
+	const enabled = useEmulatedMachines();
+	const snapshots = useSyncExternalStore(subscribe, emulatedHostSnapshots, () => NONE);
+	return enabled ? snapshots : NONE;
+}
+
+/** Hides one until the switch is turned on again, so forgetting can be tried without a real machine. */
+export function forgetEmulatedMachine(hostId: string): void {
+	shown = shown.filter((host) => host.hostId !== hostId);
+	publish(enabled);
 }
 
 export function isEmulatedHost(hostId: string): boolean {
@@ -71,6 +89,7 @@ function subscribe(listener: () => void) {
 /** Kept across reloads, so a dev session doesn't have to switch it back on each time. */
 export function setEmulatedMachines(next: boolean): void {
 	if (!DEV) return;
+	if (next) shown = EMULATED_SNAPSHOTS;
 	publish(next);
 	void AsyncStorage.setItem(STORAGE_KEY, next ? "1" : "0").catch(() => {});
 }
