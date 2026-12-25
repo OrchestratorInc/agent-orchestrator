@@ -1,3 +1,4 @@
+import { useWorkerLabels } from "./WorkerLabelContext";
 import { MoreVertical, Archive, Columns2, Pencil, Rows2, Ungroup, X } from "@/components/app-icons";
 import { createContext, useContext, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -79,6 +80,7 @@ export type TabMenuSpec = {
  */
 export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const split = useContext(TabSplitMenuContext);
 	const agentMenu = useContext(SessionTabAgentMenuContext);
 	const own = spec.kind === "group" ? spec.member : spec;
@@ -113,7 +115,7 @@ export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
 				kind: "item",
 				id: "switch-interface",
 				disabled: switchAction.disabled,
-				icon: <RoundedInterfaceIcon className="size-icon-lg" target={agentMenu.switchTarget} />,
+				icon: <RoundedInterfaceIcon className="size-icon-md" target={agentMenu.switchTarget} />,
 				label: agentMenu.switchTarget === "chat" ? t("agentSwitch.switchToChat") : t("agentSwitch.switchToTerminal"),
 				onSelect: switchAction.run,
 				title: switchAction.reason,
@@ -180,7 +182,7 @@ export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
 				id: "archive-session",
 				destructive: true,
 				icon: <Archive aria-hidden="true" />,
-				label: t("shell.archiveSession"),
+				label: t(workerLabels ? "worker.archive" : "shell.archiveSession"),
 				// After the menu closes, like the command palette, so the
 				// confirmation dialog takes focus from the session.
 				onSelect: () => window.setTimeout(() => runAppShortcut({ id: "archive-session" }), 0),
@@ -274,6 +276,7 @@ export const TabMenuSpecContext = createContext<TabMenuSpec | undefined>(undefin
 /** The session tab's ⋮ button, placed by the session view in the tab's action slot. */
 export function SessionTabMenuButton() {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const spec = useContext(TabMenuSpecContext);
-	return spec ? <TabDropdownMenu label={t("session.actionsMenu")} spec={spec} /> : null;
+	return spec ? <TabDropdownMenu label={t(workerLabels ? "worker.actions" : "session.actionsMenu")} spec={spec} /> : null;
 }

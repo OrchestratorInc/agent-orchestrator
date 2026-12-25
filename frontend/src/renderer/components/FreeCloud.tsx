@@ -57,7 +57,7 @@ export function FreeCloudChip({ session }: { session: Pick<WorkspaceSession, "cl
 				<span className="inline-flex min-w-0 shrink" style={noDragStyle}>
 					{/* Quiet metadata, drawn like the owner tag beside it (SessionOwnerTag). */}
 					<span
-						className="inline-flex min-w-0 max-w-full items-center rounded-full bg-muted px-2 py-0.5 text-2xs font-medium tabular-nums text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+						className="inline-flex min-w-0 max-w-full items-center rounded-full bg-muted px-2 py-0.5 text-caption font-medium tabular-nums text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 						data-testid="free-cloud-chip"
 						data-free-cloud-minutes-left={freeCloud.minutesLeft}
 						tabIndex={0}
@@ -218,8 +218,8 @@ export function FreeCloudUsedCard({
 							</Button>
 						) : null}
 						{manager && trialDays > 0 ? (
-							<Button type="button" variant="primary" size="sm" disabled={trial.pending} onClick={() => void trial.start()}>
-								{trial.pending ? <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" /> : <ExternalLink className="size-icon-sm" aria-hidden="true" />}
+							<Button type="button" variant="primary" size="sm" loading={trial.pending} loadingLabel={t("device.opening")} onClick={() => void trial.start()}>
+								<ExternalLink className="size-icon-sm" aria-hidden="true" />
 								{t("settings.billing.startTrial", { count: trialDays })}
 							</Button>
 						) : manager ? (

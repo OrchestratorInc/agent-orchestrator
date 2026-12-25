@@ -24,9 +24,8 @@ const (
 // operator's half-typed text and submit both as one prompt (#5711).
 //
 // Only the screen can prove it. Recency cannot: an interrupt's Stop hook
-// refreshes LastActivityAt while the draft stays on screen, and keystrokes typed
-// over a direct tmux attach never reach lastInputAt. So when the harness and
-// runtime can read the screen, at least one capture always runs, as in the
+// refreshes LastActivityAt while the draft stays on screen. So when the harness
+// and runtime can read the screen, at least one capture always runs, as in the
 // interface-transition drain; lastInputAt only delays sampling until the last
 // keystroke has settled.
 //

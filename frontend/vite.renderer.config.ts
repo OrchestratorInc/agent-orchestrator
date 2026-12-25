@@ -11,6 +11,7 @@ import babel from "@rolldown/plugin-babel";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { ARTIFACT_SNAPSHOT_SCHEME } from "./src/shared/artifact-snapshot";
+import { LOCAL_FILE_SCHEME } from "./src/shared/local-file";
 import { DEFAULT_POSTHOG_HOST } from "./src/shared/posthog-config";
 import { parseTeamsFlag } from "./src/shared/teams-flag";
 import { devApiProxy } from "./vite.dev-api";
@@ -54,6 +55,7 @@ const POSTHOG_ORIGINS = (() => {
 })();
 
 function gitValue(args: string[], fallback: string): string {
+	if (process.env.VITEST) return fallback;
 	try {
 		const value = execFileSync("git", args, {
 			cwd: fileURLToPath(new URL("../", import.meta.url)),
@@ -66,23 +68,11 @@ function gitValue(args: string[], fallback: string): string {
 	}
 }
 
-function gitIsDirty(): boolean {
-	try {
-		return execFileSync("git", ["status", "--porcelain", "--untracked-files=all"], {
-			cwd: fileURLToPath(new URL("../", import.meta.url)),
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "ignore"],
-		}).trim().length > 0;
-	} catch {
-		return false;
-	}
-}
-
 const DEV_BUILD_INFO = {
 	branch: gitValue(["branch", "--show-current"], "main"),
 	commit: gitValue(["rev-parse", "--short", "HEAD"], "unknown"),
 	worktree: gitValue(["rev-parse", "--show-toplevel"], "unknown"),
-	isDirty: gitIsDirty(),
+	isDirty: Boolean(gitValue(["status", "--porcelain", "--untracked-files=all"], "")),
 };
 
 // Cloud terminals attach over a ticketed wss:// dialed directly from the
@@ -163,11 +153,12 @@ export function contentSecurityPolicy(mode: "build" | "serve", scriptHashes: rea
 		// The snapshot scheme is where main serves the cached artifact previews that gallery cards
 		// show as plain images (main/artifact-snapshots.ts). 'self' is only the app:// origin, so
 		// without it every cached card is refused in a packaged build and falls back to live.
-		`img-src 'self' data: blob: http://127.0.0.1:* http://*.localhost:* https: ${ARTIFACT_SNAPSHOT_SCHEME}:`,
+		`img-src 'self' data: blob: http://127.0.0.1:* http://*.localhost:* https: ${ARTIFACT_SNAPSHOT_SCHEME}: ${LOCAL_FILE_SCHEME}:`,
 		// A cloud session's audio and video artifacts stream from its control plane;
 		// a shared video plays from its link's file host, which redirects to the
 		// video host (both under the share content origins).
-		["media-src 'self' blob: http://127.0.0.1:* http://*.localhost:*", ...CLOUD_CP_ORIGINS, ...SHARE_CONTENT_ORIGINS].join(" "),
+		// Local outside-workspace media streams from the token-gated ao-local-file: protocol.
+		[`media-src 'self' blob: http://127.0.0.1:* http://*.localhost:* ${LOCAL_FILE_SCHEME}:`, ...CLOUD_CP_ORIGINS, ...SHARE_CONTENT_ORIGINS].join(" "),
 		"font-src 'self' data:",
 		[
 			"connect-src",
@@ -175,6 +166,8 @@ export function contentSecurityPolicy(mode: "build" | "serve", scriptHashes: rea
 			"data:",
 			// A just-sent PDF or text file is read from its object URL (see img-src).
 			"blob:",
+			// Outside-workspace PDFs are fetched by PDF.js from the token-gated local-file protocol.
+			`${LOCAL_FILE_SCHEME}:`,
 			"http://127.0.0.1:*",
 			"ws://127.0.0.1:*",
 			// Session artifact files are read from the daemon's artifact preview

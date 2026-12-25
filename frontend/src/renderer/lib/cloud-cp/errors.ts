@@ -58,3 +58,8 @@ export class CloudCpAuthError extends CloudCpError {
 export function statusOnlyCloudCpMessage(status: number): string {
 	return `Cloud control plane request failed with status ${status}.`;
 }
+
+/** A gateway in front of the org's Coder, such as Cloudflare Access, wants request headers that its connection lacks or has wrong. */
+export function isCoderGatewayRefusal(error: unknown): boolean {
+	return error instanceof CloudCpError && error.code === "coder_gateway_refused";
+}

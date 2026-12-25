@@ -2,6 +2,7 @@ package deepseekharness
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -284,6 +286,139 @@ records:
 			want: ports.AgentAuthStatusUnknown,
 		},
 		{
+			name: "account login grant",
+			store: `
+version: 1
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: 1
+      token: tok-account
+      issuer: https://platform.deepseek.com
+`,
+			want: ports.AgentAuthStatusConfigured,
+		},
+		{
+			name: "account login grant without a token",
+			store: `
+version: 1
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: 1
+      token: ""
+      issuer: https://platform.deepseek.com
+`,
+			want: ports.AgentAuthStatusUnknown,
+		},
+		{
+			name: "account grant with unsupported payload version",
+			store: `
+version: 1
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: 2
+      token: tok-account
+      issuer: https://platform.deepseek.com
+`,
+			want: ports.AgentAuthStatusUnknown,
+		},
+		{
+			name: "account grant with a quoted payload version",
+			store: `
+version: 1
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: "1"
+      token: tok-account
+      issuer: https://platform.deepseek.com
+`,
+			want: ports.AgentAuthStatusUnknown,
+		},
+		{
+			name: "account grant with a quoted document version",
+			store: `
+version: "1"
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: 1
+      token: tok-account
+      issuer: https://platform.deepseek.com
+`,
+			want: ports.AgentAuthStatusUnknown,
+		},
+		{
+			name: "account grant without payload version",
+			store: `
+version: 1
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      token: tok-account
+      issuer: https://platform.deepseek.com
+`,
+			want: ports.AgentAuthStatusUnknown,
+		},
+		{
+			name: "account grant without an issuer",
+			store: `
+version: 1
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: 1
+      token: tok-account
+`,
+			want: ports.AgentAuthStatusUnknown,
+		},
+		{
+			name: "account grant with an invalid issuer",
+			store: `
+version: 1
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: 1
+      token: tok-account
+      issuer: not-a-url
+`,
+			want: ports.AgentAuthStatusUnknown,
+		},
+		{
+			name: "account device record only",
+			store: `
+version: 1
+records:
+  deepseek-account-platform/device:
+    kind: grant
+    payload:
+      id: 3b6f3f0e-8f64-4f0e-9c5e-0a3f4b8f6d11
+`,
+			want: ports.AgentAuthStatusUnknown,
+		},
+		{
+			name: "account record of the wrong kind",
+			store: `
+version: 1
+records:
+  deepseek-account-platform/default:
+    kind: api-key
+    key: sk-live
+`,
+			want: ports.AgentAuthStatusUnknown,
+		},
+		{
 			// The pre-release flat layout. Harness refuses to load a document
 			// with no `version: 1`, and the failure takes its whole credentials
 			// service down, so reading this as authorization would badge the
@@ -356,5 +491,31 @@ func TestAuthStatusHonoursDSHHome(t *testing.T) {
 func TestDeepSeekHarnessIsAKnownHarness(t *testing.T) {
 	if !domain.HarnessDeepSeek.IsKnown() {
 		t.Fatal("domain.HarnessDeepSeek is not in AllHarnesses")
+	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := (&Plugin{resolvedBinary: "dsh"}).GetLaunchCommand(context.Background(), ports.LaunchConfig{SystemPromptFile: filepath.Join(t.TempDir(), "missing.md")})
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing file cause lost: %v", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/agent/deepseekharness")
+}
+
+func TestAuthStatusEnvironmentKeyOutranksAccountGrant(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".credentials.yaml")
+	store := "version: 1\nrecords:\n  deepseek-account-platform/default:\n    kind: grant\n    payload:\n      version: 1\n      token: tok-account\n      issuer: https://platform.deepseek.com\n"
+	if err := os.WriteFile(path, []byte(store), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(credentialsPathEnv, path)
+	t.Setenv(deepseekCredentialKey, "")
+	p := &Plugin{resolvedBinary: "dsh"}
+	if status, err := p.AuthStatus(context.Background()); err != nil || status != ports.AgentAuthStatusConfigured {
+		t.Fatalf("grant only: status = %q, err = %v, want configured", status, err)
+	}
+	t.Setenv(deepseekCredentialKey, "sk-env")
+	if status, err := p.AuthStatus(context.Background()); err != nil || status != ports.AgentAuthStatusAuthorized {
+		t.Fatalf("grant and env key: status = %q, err = %v, want authorized", status, err)
 	}
 }

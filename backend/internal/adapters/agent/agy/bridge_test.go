@@ -93,7 +93,7 @@ func TestBridgeRejectsPathTraversalAndCopiesSQLiteSidecars(t *testing.T) {
 	if err := os.MkdirAll(src, 0700); err != nil {
 		t.Fatal(err)
 	}
-	for suffix, data := range map[string]string{".db": "database", ".db-wal": "wal", ".db-shm": "shm"} {
+	for suffix, data := range map[string]string{".db": "database", ".db-wal": "wal", ".db-shm": "shm", ".db-journal": "journal"} {
 		if err := os.WriteFile(filepath.Join(src, id+suffix), []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -101,7 +101,7 @@ func TestBridgeRejectsPathTraversalAndCopiesSQLiteSidecars(t *testing.T) {
 	if err := BridgeConversationToCLI(home, id); err != nil {
 		t.Fatal(err)
 	}
-	for suffix, want := range map[string]string{".db": "database", ".db-wal": "wal", ".db-shm": "shm"} {
+	for suffix, want := range map[string]string{".db": "database", ".db-wal": "wal", ".db-shm": "shm", ".db-journal": "journal"} {
 		got, err := os.ReadFile(filepath.Join(home, "antigravity-cli", "conversations", id+suffix))
 		if err != nil || string(got) != want {
 			t.Fatalf("sidecar %s = %q, %v; want %q", suffix, got, err, want)

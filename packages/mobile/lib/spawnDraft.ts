@@ -1,7 +1,9 @@
+import { canStartSessions } from "../../shared/session/session-unavailable-agents";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Directory, File, Paths } from "expo-file-system";
 import { loadAccount } from "./account";
 import { isCloudHost } from "./cloud/mapping";
+import { contentHash } from "./contentHash";
 import { loadHosts } from "./hosts";
 import type { SpawnAttachment } from "./spawn-attachments";
 import { SPAWN_DRAFT_KEEP_MS } from "./spawnDraftKeep";
@@ -34,7 +36,7 @@ export type SpawnDraftOwner = { hostId: string | null; accountId: string | null 
  * `effort` is the level it sent, for the same reason: on Cloud an unpicked
  * level is the catalog's default.
  */
-export type SpawnDraftRequest = { id: string; payload: string; attachments: string; model?: string; effort?: string };
+export type SpawnDraftRequest = { id: string; payload: string; attachments: string; model?: string; effort?: string; fastMode?: boolean };
 /**
  * What was picked on the page besides the prompt: the project, an agent, a
  * model, a level, an approval mode, the session mode. Each goes into a Start,
@@ -47,6 +49,8 @@ export type SpawnDraftSelections = {
 	/** Present only when a model was picked. */
 	model?: string;
 	effort?: string;
+	fastMode?: boolean;
+	ultracode?: boolean;
 	approvalMode?: string;
 	mode?: string;
 	/** Present only when an agent account was picked, not the default one; for `accountHarness` on the draft's machine. */
@@ -69,16 +73,6 @@ const currentContext: SpawnDraftContext = async () => {
 
 function folder(): Directory {
 	return new Directory(Paths.document, "spawn-draft");
-}
-
-/** FNV-1a over the attachment's bytes (as base64): names a file by what is in it. */
-function contentHash(data: string): string {
-	let hash = 0x811c9dc5;
-	for (let index = 0; index < data.length; index++) {
-		hash ^= data.charCodeAt(index);
-		hash = Math.imul(hash, 0x01000193);
-	}
-	return (hash >>> 0).toString(36);
 }
 
 // An attachment's bytes never change once picked, so each is hashed once: the
@@ -171,7 +165,7 @@ function readRequest(value: unknown): SpawnDraftRequest | undefined {
 	if (!(request && typeof request.id === "string" && typeof request.payload === "string" && typeof request.attachments === "string")) return undefined;
 	const model = keptField(request, "model");
 	const effort = keptField(request, "effort");
-	return { id: request.id, payload: request.payload, attachments: request.attachments, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+	return { id: request.id, payload: request.payload, attachments: request.attachments, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(request.fastMode === true ? { fastMode: true } : {}) };
 }
 
 function readSelections(value: unknown): SpawnDraftSelections | undefined {
@@ -181,7 +175,16 @@ function readSelections(value: unknown): SpawnDraftSelections | undefined {
 		const field = (value as Record<string, unknown>)[key];
 		if (typeof field === "string") selections[key] = field;
 	}
-	return selections;
+	if ((value as Record<string, unknown>).fastMode === true) selections.fastMode = true;
+	if ((value as Record<string, unknown>).ultracode === true) selections.ultracode = true;
+	return withoutUnavailableAgent(selections);
+}
+
+/** Leaves out an agent that cannot start sessions, with the choices made for it. */
+function withoutUnavailableAgent(selections: SpawnDraftSelections): SpawnDraftSelections {
+	if (!selections.harness || canStartSessions(selections.harness)) return selections;
+	const { projectId, mode, approvalMode } = selections;
+	return { ...(projectId ? { projectId } : {}), ...(mode ? { mode } : {}), ...(approvalMode ? { approvalMode } : {}) };
 }
 
 function readStored(raw: string | null): StoredDraft | null {
@@ -275,7 +278,7 @@ export async function saveSpawnDraft(draft: SpawnDraft, now = Date.now()): Promi
 			// never leaves a file under the name a draft points at.
 			const partial = new File(dir, `${name}.partial`);
 			if (partial.exists) partial.delete();
-			partial.write(attachment.data, { encoding: "base64" });
+			partial.writeSync(attachment.data, { encoding: "base64" });
 			partial.rename(name);
 		}
 		return { name: attachment.name, mimeType: attachment.mimeType, bytes: attachment.bytes, file: name, image: Boolean(attachment.previewUri) };
@@ -311,11 +314,19 @@ export function clearSpawnDraft(): Promise<void> {
  * Clears the draft a Start began a task with, `requestId` the id it was saved
  * with before the request left: only while the phone still holds it. A draft
  * another open New task page saved meanwhile is someone's next task, and stays.
+ * So does one saved with this id and then changed: the id says which request can
+ * be sent again, not which draft was saved.
  */
-export function clearStartedSpawnDraft(requestId: string): Promise<void> {
+export function clearStartedSpawnDraft(requestId: string, sent: Pick<SpawnDraft, "prompt" | "owner" | "selections">): Promise<void> {
 	return inDraftQueue(async () => {
-		if (readStoredOrNull(await AsyncStorage.getItem(SPAWN_DRAFT_KEY))?.request?.id === requestId) await removeDraft();
+		const stored = readStoredOrNull(await AsyncStorage.getItem(SPAWN_DRAFT_KEY));
+		if (stored?.request?.id === requestId && draftKey(stored) === draftKey(sent)) await removeDraft();
 	});
+}
+
+function draftKey({ prompt, owner, selections = {} }: Pick<SpawnDraft, "prompt" | "owner" | "selections">): string {
+	const picked = Object.entries(selections).filter(([, value]) => value !== undefined).sort(([a], [b]) => (a < b ? -1 : 1));
+	return JSON.stringify([prompt, owner?.hostId ?? null, owner?.accountId ?? null, picked]);
 }
 
 function readStoredOrNull(raw: string | null): StoredDraft | null {

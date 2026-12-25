@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 )
 
 func authorizedAgentsJSON(agent string) string {
@@ -602,17 +603,27 @@ func TestSpawnResolvesProjectFromAOSessionID(t *testing.T) {
 	t.Cleanup(srv.Close)
 	writeRunFileFor(t, cfg, srv)
 	t.Setenv("AO_SESSION_ID", "demo-1")
+	t.Setenv(caller.ShellTerminalEnv, "")
 
 	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--prompt", "Fix tests", "--name", "worker")
 	if err != nil {
 		t.Fatalf("spawn failed: %v stderr=%s", err, errOut)
 	}
-	if req.ProjectID != "demo" || req.Harness != "codex" || req.ParentSessionID != "demo-1" {
+	if req.ProjectID != "demo" || req.Harness != "codex" || req.ParentSessionID != "demo-1" || req.SenderSessionID != "demo-1" {
 		t.Fatalf("spawn request = %#v", req)
 	}
 	want := []string{"GET /api/v1/sessions/demo-1", "GET /api/v1/projects/demo", "POST /api/v1/agents/readiness/ensure", "POST /api/v1/sessions"}
 	if !reflect.DeepEqual(requests, want) {
 		t.Fatalf("requests=%#v want %#v", requests, want)
+	}
+
+	t.Setenv(caller.ShellTerminalEnv, "1")
+	req = spawnRequest{}
+	if _, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--prompt", "Fix tests", "--name", "worker"); err != nil {
+		t.Fatalf("spawn from the user's terminal failed: %v stderr=%s", err, errOut)
+	}
+	if req.ParentSessionID != "demo-1" || req.SenderSessionID != "" {
+		t.Fatalf("a spawn the user typed must stay theirs: %#v", req)
 	}
 }
 

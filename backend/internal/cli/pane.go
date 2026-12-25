@@ -101,7 +101,7 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
 			return ctx.showPanes(cmd.Context(), cmd.OutOrStdout(), asJSON)
 		},
 	}
-	cmd.PersistentFlags().BoolVar(&asJSON, "json", false, "print the layout as JSON")
+	ctx.bindJSON(cmd, &asJSON)
 
 	cmd.AddCommand(&cobra.Command{
 		Use:     "ls",
@@ -180,6 +180,9 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
 		Short: "Print what one of this session's terminal tabs shows",
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if readLines < 1 {
+				return usageError{errors.New("--lines must be above zero")}
+			}
 			out, err := ctx.readPane(cmd.Context(), args[0], readLines)
 			if err != nil {
 				return err
@@ -198,7 +201,10 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			text := strings.Join(args[1:], " ")
 			enter := !noEnter
-			return ctx.sendPaneInput(cmd.Context(), paneInputAPIRequest{Tab: args[0], Text: &text, Enter: &enter})
+			if err := ctx.sendPaneInput(cmd.Context(), paneInputAPIRequest{Tab: args[0], Text: &text, Enter: &enter}); err != nil || !ctx.json {
+				return err
+			}
+			return writeJSON(cmd.OutOrStdout(), map[string]any{"tab": args[0], "sent": true})
 		},
 	}
 	send.Flags().BoolVar(&noEnter, "no-enter", false, "type the text without pressing Enter (answers to prompts, TUI keys)")
@@ -213,8 +219,7 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.closePaneTerminal(cmd.Context(), args[0]); err != nil {
 				return err
 			}
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Closed %s\n", args[0])
-			return err
+			return ctx.printResult(cmd.OutOrStdout(), map[string]any{"tab": args[0], "closed": true}, "Closed "+args[0])
 		},
 	})
 
@@ -223,7 +228,10 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
 		Short: "Send Ctrl-C to a terminal tab",
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return ctx.sendPaneInput(cmd.Context(), paneInputAPIRequest{Tab: args[0], Interrupt: true})
+			if err := ctx.sendPaneInput(cmd.Context(), paneInputAPIRequest{Tab: args[0], Interrupt: true}); err != nil || !ctx.json {
+				return err
+			}
+			return writeJSON(cmd.OutOrStdout(), map[string]any{"tab": args[0], "interrupted": true})
 		},
 	})
 
@@ -338,6 +346,9 @@ func (f runWaitFlags) validate() error {
 	if !f.noWait && f.timeout <= 0 {
 		return usageError{errors.New("--timeout must be above zero (use --no-wait to skip waiting)")}
 	}
+	if !f.noWait && f.lines < 1 {
+		return usageError{errors.New("--lines must be above zero")}
+	}
 	return nil
 }
 
@@ -365,8 +376,11 @@ func (c *commandContext) runInPane(ctx context.Context, w io.Writer, tab, comman
 		return err
 	}
 	if wait.noWait {
-		_, _ = fmt.Fprintf(w, "Ran in %s: %s\n", tab, command)
-		return nil
+		return c.printResult(w, map[string]any{"tab": tab, "command": command, "sent": true}, fmt.Sprintf("Ran in %s: %s", tab, command))
+	}
+	note := w
+	if c.json {
+		note = c.deps.Err
 	}
 	deadline := time.Now().Add(wait.timeout)
 	previous, settledSince := "", time.Time{}
@@ -390,7 +404,7 @@ func (c *commandContext) runInPane(ctx context.Context, w io.Writer, tab, comman
 		if err != nil {
 			if ctx.Err() == nil && readExpired && haveOutput {
 				// The deadline passed mid-read: show the last screen we did get.
-				_, _ = fmt.Fprintf(w, "(timed out after %s; it may still be running. Check again with `ao pane read %s`.)\n", wait.timeout, tab)
+				_, _ = fmt.Fprintf(note, "(timed out after %s; it may still be running. Check again with `ao pane read %s`.)\n", wait.timeout, tab)
 				break
 			}
 			return err
@@ -403,11 +417,11 @@ func (c *commandContext) runInPane(ctx context.Context, w io.Writer, tab, comman
 			break
 		}
 		if now.After(deadline) {
-			_, _ = fmt.Fprintf(w, "(still changing after %s; it may still be running. Check again with `ao pane read %s`.)\n", wait.timeout, tab)
+			_, _ = fmt.Fprintf(note, "(still changing after %s; it may still be running. Check again with `ao pane read %s`.)\n", wait.timeout, tab)
 			break
 		}
 	}
-	return writePaneOutput(w, out, false)
+	return writePaneOutput(w, out, c.json)
 }
 
 func writePaneOutput(w io.Writer, out paneOutputDTO, asJSON bool) error {

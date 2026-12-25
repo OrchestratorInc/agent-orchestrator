@@ -4,13 +4,13 @@ import { artifactZoomAction, type ArtifactZoomAction } from "../../shared/shortc
 /** A point in window client coordinates that a zoom step keeps in place. */
 export type ZoomAnchor = { clientX: number; clientY: number };
 
-export const MIN_ARTIFACT_ZOOM = 0.25;
+export const MIN_ARTIFACT_ZOOM = 1;
 export const MAX_ARTIFACT_ZOOM = 5;
 /** A pointer this close to the preview's bottom edge brings the zoom controls back. */
 export const ZOOM_CONTROLS_REVEAL_PX = 96;
 
 // The steps the zoom buttons and Cmd+=/Cmd+- move between, as a browser's do.
-const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
+const ZOOM_STEPS = [1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 
 function clampZoom(zoom: number): number {
 	return Math.min(MAX_ARTIFACT_ZOOM, Math.max(MIN_ARTIFACT_ZOOM, zoom));

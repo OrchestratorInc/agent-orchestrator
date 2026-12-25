@@ -1,11 +1,10 @@
 package agentaccount
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -23,6 +23,17 @@ import (
 // of its --gemini_dir instead, the store agy already uses where no keyring
 // exists, so each account folder holds a sign-in of its own.
 const agyTokenFile = "antigravity-oauth-token" //nolint:gosec // a file name, not a credential
+
+// agyUnifiedTokenFile is where agy 1.5.30 and later keep a file sign-in, with
+// agyUnifiedSessionFile beside it. Older builds use agyTokenFile.
+const (
+	agyUnifiedTokenFile     = agyTokenFile + "-unified"
+	agyUnifiedSessionFile   = agyUnifiedTokenFile + "-session"
+	agyUnifiedSessionMarker = "antigravity-unified-session"
+)
+
+// agySignInFiles are every file a file sign-in leaves in a storage folder.
+var agySignInFiles = []string{agyUnifiedTokenFile, agyUnifiedSessionFile, agyTokenFile}
 
 // agyStorageDirs are where the terminal CLI and the ACP server keep their data.
 // Each is a real folder of the account, because the sign-in file sits inside
@@ -42,13 +53,15 @@ var agySharedFiles = map[string]bool{"settings.json": true, "keybindings.json": 
 // (its plan's models and its first-run state), logs, crash reports, the
 // presence of running instances and the updater's state.
 var agyPrivate = map[string]bool{
-	agyTokenFile: true, "cache": true, "log": true, "logs": true, "crashes": true,
+	agyTokenFile: true, agyUnifiedTokenFile: true, agyUnifiedSessionFile: true, "cache": true, "log": true, "logs": true, "crashes": true,
 	"presence": true, "updater": true, "tmp": true,
 }
 
 // agyTopPrivate are entries at the top of the computer's folder that name a
 // login: the Google accounts Antigravity and the Gemini CLI signed in with.
-var agyTopPrivate = map[string]bool{"google_accounts.json": true, "oauth_creds.json": true}
+var agyTopPrivate = map[string]bool{
+	"google_accounts.json": true, "oauth_creds.json": true, agyUnifiedSessionMarker: true,
+}
 
 // agyCredentialName reports an entry whose name says it holds a credential,
 // such as an MCP server's OAuth tokens. It is never shared.
@@ -98,11 +111,39 @@ func (*Agy) Logout(_ context.Context, home string) error {
 	if home == "" {
 		return errors.New("sign out of agy's own login in agy")
 	}
+	info, err := os.Lstat(home)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return errors.Errorf("agy account folder %q is not a real directory", home)
+	}
 	var errs []error
 	for _, dir := range agyStorageDirs {
-		if err := os.Remove(filepath.Join(home, dir, agyTokenFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			errs = append(errs, err)
+		dirPath := filepath.Join(home, dir)
+		dirInfo, err := os.Lstat(dirPath)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
 		}
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
+			errs = append(errs, errors.Errorf("agy storage folder %q is not a real directory", dirPath))
+			continue
+		}
+		for _, name := range agySignInFiles {
+			if err := os.Remove(filepath.Join(dirPath, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, err)
+			}
+		}
+	}
+	if err := os.Remove(filepath.Join(home, agyUnifiedSessionMarker)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }
@@ -111,12 +152,22 @@ func (*Agy) Logout(_ context.Context, home string) error {
 // found is false when folder has none. The token is only checked for presence.
 func readAgySignIn(folder string) (identity domain.AgentAccountIdentityCheck, found bool, err error) {
 	for _, dir := range agyStorageDirs {
+		data, err := os.ReadFile(filepath.Join(folder, dir, agyUnifiedTokenFile))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return identity, true, errors.Errorf("read agy sign-in: %w", err)
+		}
+		return readAgyUnifiedSignIn(data), true, nil
+	}
+	for _, dir := range agyStorageDirs {
 		data, err := os.ReadFile(filepath.Join(folder, dir, agyTokenFile))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return identity, true, fmt.Errorf("read agy sign-in: %w", err)
+			return identity, true, errors.Errorf("read agy sign-in: %w", err)
 		}
 		var login struct {
 			Token struct {
@@ -175,7 +226,7 @@ func (a *Agy) Prepare(home string) error {
 	if err == nil || errors.Is(err, ports.ErrAgentAccountUnshared) {
 		return err
 	}
-	return fmt.Errorf("%w: %w", ports.ErrAgentAccountUnshared, err)
+	return errors.Errorf("%w: %w", ports.ErrAgentAccountUnshared, err)
 }
 
 func (a *Agy) prepare(home string) error {
@@ -183,11 +234,14 @@ func (a *Agy) prepare(home string) error {
 		return err
 	}
 	if a.DeviceHome == "" {
-		return fmt.Errorf("%w: the computer's own agy folder is unknown", ports.ErrAgentAccountUnshared)
+		return errors.Errorf("%w: the computer's own agy folder is unknown", ports.ErrAgentAccountUnshared)
 	}
-	errs := []error{shareAgyEntries(home, a.DeviceHome, nil, func(name string, _ bool) bool {
-		return !slices.Contains(agyStorageDirs, name) && !agyTopPrivate[name] && !agyCredentialName(name) && !strings.HasSuffix(name, ".tmp")
-	})}
+	errs := []error{
+		unlinkSharedMarker(home),
+		shareAgyEntries(home, a.DeviceHome, nil, func(name string, _ bool) bool {
+			return !slices.Contains(agyStorageDirs, name) && !agyTopPrivate[name] && !agyCredentialName(name) && !strings.HasSuffix(name, ".tmp")
+		}),
+	}
 	for _, dir := range agyStorageDirs {
 		account, device := filepath.Join(home, dir), filepath.Join(a.DeviceHome, dir)
 		if err := os.MkdirAll(account, 0o700); err != nil {
@@ -199,7 +253,7 @@ func (a *Agy) prepare(home string) error {
 		}))
 		carryOnboarding(device, account)
 	}
-	shareSignInWithACP(home)
+	errs = append(errs, shareSignInWithACP(home))
 	return errors.Join(errs...)
 }
 
@@ -249,16 +303,68 @@ func carryOnboarding(device, account string) {
 	}
 }
 
-// shareSignInWithACP links the ACP server's sign-in file to the terminal
+// shareSignInWithACP links the ACP server's sign-in files to the terminal
 // CLI's within the account, so a Chat session on the account finds the
 // sign-in made in its terminal whichever storage folder agy reads it from.
-func shareSignInWithACP(home string) {
-	cli := filepath.Join(home, agy.CLIStorageDir, agyTokenFile)
-	acp := filepath.Join(home, agy.ACPStorageDir, agyTokenFile)
-	if _, err := os.Stat(cli); err != nil {
-		return
+// A file the terminal has not written is skipped; a link that cannot be made
+// is returned, so the folder is not reported ready without it.
+func shareSignInWithACP(home string) error {
+	var errs []error
+	for _, name := range agySignInFiles {
+		cli := filepath.Join(home, agy.CLIStorageDir, name)
+		acp := filepath.Join(home, agy.ACPStorageDir, name)
+		if _, err := os.Stat(cli); err != nil {
+			continue
+		}
+		if _, err := os.Lstat(acp); errors.Is(err, fs.ErrNotExist) {
+			// Another launch preparing the account may have made it first.
+			err := os.Symlink(cli, acp)
+			switch {
+			case err == nil, errors.Is(err, fs.ErrExist):
+			case needsDeveloperMode(err):
+				errs = append(errs, errors.Errorf("link %s: %w: %w", name, ports.ErrAgentAccountNeedsDeveloperMode, err))
+			default:
+				errs = append(errs, errors.Errorf("link %s: %w", name, err))
+			}
+		}
 	}
-	if _, err := os.Lstat(acp); errors.Is(err, fs.ErrNotExist) {
-		_ = os.Symlink(cli, acp)
+	return errors.Join(errs...)
+}
+
+// readAgyUnifiedSignIn reads agy 1.5.30's sign-in file. Its format is not
+// documented, so a non-empty file counts as a sign-in (agy writes it only
+// once the token exchange succeeds), and the email is read when the file
+// uses the older file's JSON shape.
+func readAgyUnifiedSignIn(data []byte) domain.AgentAccountIdentityCheck {
+	signedIn := len(bytes.TrimSpace(data)) > 0
+	var login struct {
+		IDToken      string `json:"id_token"`
+		IDTokenEmail string `json:"id_token_email"`
 	}
+	if json.Unmarshal(data, &login) != nil {
+		return domain.AgentAccountIdentityCheck{SignedIn: signedIn, LoggedIn: signedIn}
+	}
+	email := login.IDTokenEmail
+	if email == "" {
+		email = jwtEmail(login.IDToken)
+	}
+	return domain.AgentAccountIdentityCheck{SignedIn: signedIn, LoggedIn: signedIn, Email: email}
+}
+
+func unlinkSharedMarker(home string) error {
+	link := filepath.Join(home, agyUnifiedSessionMarker)
+	info, err := os.Lstat(link)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return nil
+	}
+	if err := os.Remove(link); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }

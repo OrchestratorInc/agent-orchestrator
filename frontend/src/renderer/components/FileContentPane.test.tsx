@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -9,8 +9,9 @@ import { FileContentPane } from "./FileContentPane";
 import type { FileAnnotationModel } from "./WorkspaceDiffView";
 import { TooltipProvider } from "./ui/tooltip";
 
-const { getMock, putMock, subscribeMock, highlightReadyMock } = vi.hoisted(() => ({ getMock: vi.fn(), putMock: vi.fn(), subscribeMock: vi.fn((_sessionId: string, _client: QueryClient, _hostId?: string) => vi.fn()), highlightReadyMock: vi.fn(() => true) }));
+const { artifactEventsMock, getMock, putMock, subscribeMock, highlightReadyMock } = vi.hoisted(() => ({ artifactEventsMock: vi.fn((_sessionId: string, _client: QueryClient) => vi.fn()), getMock: vi.fn(), putMock: vi.fn(), subscribeMock: vi.fn((_sessionId: string, _client: QueryClient, _hostId?: string) => vi.fn()), highlightReadyMock: vi.fn(() => true) }));
 
+vi.mock("../lib/artifact-file-events", () => ({ subscribeArtifactFileChanges: artifactEventsMock }));
 vi.mock("../lib/workspace-file-events", () => ({ subscribeWorkspaceFileChanges: subscribeMock }));
 
 vi.mock("../hooks/usePierreFileHighlight", () => ({
@@ -53,6 +54,7 @@ describe("FileContentPane", () => {
 		getMock.mockReset();
 		putMock.mockReset();
 		subscribeMock.mockClear();
+		artifactEventsMock.mockClear();
 		highlightReadyMock.mockReturnValue(true);
 		useUiStore.setState({ inspectorSessions: {} });
 	});
@@ -281,6 +283,31 @@ describe("FileContentPane", () => {
 		expect(replacement.currentTime).toBe(0);
 	});
 
+	it.each([
+		{ path: "recording.mp4", hostId: undefined, reads: 1, follows: true },
+		{ path: "notes.txt", hostId: undefined, reads: 2, follows: false },
+		{ path: "recording.mp4", hostId: "host-a", reads: 2, follows: false },
+	])("reads the artifact $path (host $hostId) $reads time(s) across a window focus", async ({ path, hostId, reads, follows }) => {
+		const fetchMock = vi.fn(async () => new Response("text", { headers: { etag: '"v1"' } }));
+		vi.stubGlobal("fetch", fetchMock);
+		onTestFinished(() => {
+			focusManager.setFocused(undefined);
+			vi.unstubAllGlobals();
+		});
+		const view = renderWithQuery(<FileContentPane annotation={noopAnnotation()} hostId={hostId} initialMode="file" path={path} sessionId="sess-1" source={{ kind: "artifact", rawUrl: `http://127.0.0.1:3001/${path}` }} split={false} />);
+		await (path === "notes.txt" ? screen.findByText("text") : screen.findByLabelText(path));
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		await act(async () => {
+			focusManager.setFocused(false);
+			focusManager.setFocused(true);
+		});
+		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(reads));
+		// Without focus refetches, artifact events are what refresh it while it is open.
+		expect(artifactEventsMock.mock.calls.map(([session]) => session)).toEqual(follows ? ["sess-1"] : []);
+		view.unmount();
+		if (follows) expect(artifactEventsMock.mock.results[0]!.value).toHaveBeenCalledOnce();
+	});
+
 	it("previews a workspace SVG while keeping its source editable", async () => {
 		getMock.mockResolvedValue({ data: { sessionId: "sess-1", path: "diagram.svg", status: "unmodified", additions: 0, deletions: 0, size: 6, binary: false, deleted: false, content: "<svg/>", contentTruncated: false, diff: "", diffTruncated: false, editable: true, fileFingerprint: "svg-1" } });
 		renderWithQuery(<FileContentPane annotation={noopAnnotation()} initialMode="rendered" path="diagram.svg" sessionId="sess-1" split={false} />);
@@ -363,8 +390,15 @@ describe("FileContentPane", () => {
 
 	it("prompts for a selection when no path is chosen", () => {
 		renderWithQuery(<FileContentPane annotation={noopAnnotation()} path={null} sessionId="sess-1" split={false} />);
-		expect(screen.getByText("Select a file to preview.")).toBeInTheDocument();
+		expect(screen.getByText("Select a file to preview")).toBeInTheDocument();
+		expect(document.querySelector('[data-ruto-scene="selectFile"]')).not.toBeNull();
 		expect(getMock).not.toHaveBeenCalled();
+	});
+
+	it("stays blank when the tree beside it has no file to select", () => {
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} nothingToSelect path={null} sessionId="sess-1" split={false} />);
+		expect(screen.queryByText("Select a file to preview")).not.toBeInTheDocument();
+		expect(document.querySelector("[data-ruto-scene]")).toBeNull();
 	});
 
 	it("explains an outside-workspace path without fetching or offering Retry", () => {
@@ -592,6 +626,76 @@ describe("FileContentPane", () => {
 		expect(screen.getByRole("tab", { name: "Diff" })).toHaveAttribute("aria-selected", "true");
 		await userEvent.click(screen.getByRole("tab", { name: "File" }));
 		expect(await screen.findByText((_, element) => element?.tagName === "CODE" && element.textContent === "export const next = 2;\n")).toBeInTheDocument();
+	});
+
+	it("collapses deep directories and lets a long filename truncate before and during editing", async () => {
+		const fileName = "quarterly-inventory-reconciliation-summary-for-the-north-warehouse.txt";
+		const deepPath = `d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/d11/d12/${fileName}`;
+		getMock.mockResolvedValue({
+			data: {
+				sessionId: "sess-1",
+				path: deepPath,
+				status: "unmodified",
+				additions: 0,
+				deletions: 0,
+				size: 10,
+				binary: false,
+				deleted: false,
+				content: "inventory\n",
+				contentTruncated: false,
+				diff: "",
+				diffTruncated: false,
+				editable: true,
+				fileFingerprint: "fp-1",
+			},
+		});
+
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} path={deepPath} sessionId="sess-1" split={false} toolbar="compact" />);
+
+		const breadcrumb = await screen.findByRole("navigation", { name: "File path" });
+		const label = screen.getByText(fileName);
+		const directory = screen.getByText("…/d12");
+
+		expect(breadcrumb).toHaveAttribute("title", deepPath);
+		expect(breadcrumb).toHaveClass("overflow-hidden");
+		expect(directory).toHaveClass("min-w-0", "truncate");
+		expect(directory.parentElement).toHaveClass("flex", "min-w-0", "shrink-999", "items-center", "overflow-hidden");
+		expect(label).toHaveClass("min-w-0", "shrink", "truncate");
+		expect(label).not.toHaveClass("shrink-0");
+		expect(breadcrumb.textContent).toBe(`…/d12/${fileName}`);
+
+		await userEvent.click(screen.getByRole("button", { name: "Edit file" }));
+
+		expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+		expect(breadcrumb).toHaveAttribute("title", deepPath);
+		expect(breadcrumb).toHaveClass("overflow-hidden");
+		expect(label).toHaveClass("min-w-0", "shrink", "truncate");
+	});
+
+	it("preserves the leading slash for an absolute root file path", async () => {
+		getMock.mockResolvedValue({
+			data: {
+				sessionId: "sess-1",
+				path: "/notes.txt",
+				status: "unmodified",
+				additions: 0,
+				deletions: 0,
+				size: 5,
+				binary: false,
+				deleted: false,
+				content: "note\n",
+				contentTruncated: false,
+				diff: "",
+				diffTruncated: false,
+			},
+		});
+
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} path="notes.txt" sessionId="sess-1" split={false} toolbar="compact" />);
+
+		const breadcrumb = await screen.findByRole("navigation", { name: "File path" });
+		expect(breadcrumb.textContent).toBe("/notes.txt");
+		expect(breadcrumb).toHaveAttribute("title", "/notes.txt");
 	});
 
 	it("opens a changed markdown file directly in rendered mode while retaining its status", async () => {

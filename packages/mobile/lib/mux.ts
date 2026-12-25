@@ -195,9 +195,7 @@ export class MuxClient {
 			code?: number;
 			cols?: number;
 			rows?: number;
-			// The daemon reports terminal errors in `error`; older servers used `message`.
 			error?: string;
-			message?: string;
 		};
 		if (msg.ch === "sessions" && msg.type === "snapshot") {
 			this.handlers.onSessions?.(msg.sessions ?? []);
@@ -215,7 +213,7 @@ export class MuxClient {
 					this.handlers.onTerminalExited?.(id, msg.code ?? 0);
 					break;
 				case "error":
-					this.handlers.onTerminalError?.(id, msg.error ?? msg.message ?? "terminal error");
+					this.handlers.onTerminalError?.(id, msg.error ?? "terminal error");
 					break;
 				case "resize":
 					// Authoritative grid from the daemon (see onTerminalResize).

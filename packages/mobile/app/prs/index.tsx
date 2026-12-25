@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, RefreshControl, SectionList, StyleSheet, View, type ViewToken } from "react-native";
+import { Platform, RefreshControl, SectionList, StyleSheet, View } from "react-native";
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import type { Theme } from "../../lib/theme";
 import { groupedRowPosition } from "../../lib/groupedRow";
@@ -163,7 +163,7 @@ function PRList() {
 	const [summaryReach, setSummaryReach] = useState(SUMMARY_LOOKAHEAD);
 	const rowIndex = useRef(new Map<string, number>());
 	rowIndex.current = new Map(shownRows.map((item, index) => [prRowKey(item), index]));
-	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken<PRRow>[] }) => {
+	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: Array<{ item?: unknown } | null | undefined> }) => {
 		let last = -1;
 		for (const token of viewableItems) {
 			// A section header's token carries the section, not a row.
@@ -221,6 +221,27 @@ function PRList() {
 		await refreshAll();
 	});
 
+	const renderSectionHeader = useCallback(({ section }: { section: (typeof sections)[number] }) => (
+		<PRSectionHeader label={section.label} count={section.data.length} />
+	), []);
+	const renderPRCard = useCallback(({ item: { pr, session }, index, section }: { item: (typeof sections)[number]["data"][number]; index: number; section: (typeof sections)[number] }) => {
+		const config = summaryConfigFor(session.hostId);
+		return (
+			<PRCard
+				pr={pr}
+				session={session}
+				hostId={session.hostId}
+				hostName={environmentCount > 1 ? session.hostName : undefined}
+				showProject={showProject}
+				position={groupedRowPosition(index, section.data.length)}
+				now={now}
+				merging={merges.get(prMergeKey(session.hostId, pr.url))?.status === "merging"}
+				summary={isCloudHost(session.hostId) ? cloudSummaries.summaryFor(session.id, pr.number) : config ? summaries.summaryFor(config, session.id, pr.number) : undefined}
+				onLinkCopied={linkCopied}
+			/>
+		);
+	}, [cloudSummaries, environmentCount, linkCopied, merges, now, showProject, summaries, summaryConfigFor]);
+
 	if (!configured) {
 		return (
 			<View style={styles.screen} collapsable={false}>
@@ -262,27 +283,13 @@ function PRList() {
 				stickySectionHeadersEnabled={false}
 				ListHeaderComponent={listHeader}
 				refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} progressViewOffset={barInset} {...refreshControlColors(t)} />}
-				renderSectionHeader={({ section }) => <PRSectionHeader label={section.label} count={section.data.length} />}
-				renderItem={({ item: { pr, session }, index, section }) => {
-					const config = summaryConfigFor(session.hostId);
-					return <PRCard
-						pr={pr}
-						session={session}
-						hostId={session.hostId}
-						hostName={environmentCount > 1 ? session.hostName : undefined}
-						showProject={showProject}
-						position={groupedRowPosition(index, section.data.length)}
-						now={now}
-						merging={merges.get(prMergeKey(session.hostId, pr.url))?.status === "merging"}
-						summary={isCloudHost(session.hostId) ? cloudSummaries.summaryFor(session.id, pr.number) : config ? summaries.summaryFor(config, session.id, pr.number) : undefined}
-						onLinkCopied={linkCopied}
-					/>;
-				}}
+				renderSectionHeader={renderSectionHeader}
+				renderItem={renderPRCard}
 				ListFooterComponent={archivedLoading && filtered.length > 0 ? (
 					<View style={styles.footer}>
 						<Spinner color={t.accent} accessibilityLabel="Loading past pull requests" />
 					</View>
-				) : null}
+				) :undefined}
 				ListEmptyComponent={
 					(loading && prs.length === 0) || (archivedLoading && filtered.length === 0) ? (
 						<View style={styles.center}>
@@ -303,7 +310,7 @@ function PRList() {
 								message={filter === "open" ? "No open PRs right now." : "Nothing here yet."}
 							/>
 						)
-					) : null
+					) : undefined
 				}
 			/>
 

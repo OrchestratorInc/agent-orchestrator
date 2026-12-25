@@ -2,10 +2,11 @@ package mcpserver
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const (
@@ -15,13 +16,13 @@ const (
 
 var connectorTools = []catalogTool{
 	{
-		name: "connector_list", title: "List connectors",
+		name: "connector_list", title: "List connectors", noToken: true,
 		desc: "Lists the connectors: the MCP servers that Orchestrator gives to every new session. Each has a key that starts its tool names, " +
 			"a status, and inThisSession, which says whether this session started with it. A session keeps the connectors it started with.",
 		call: callConnectorList,
 	},
 	{
-		name: "connector_propose", title: "Ask the user to add a connector", act: true, ungated: true,
+		name: "connector_propose", title: "Ask the user to add a connector", act: true, ungated: true, session: true,
 		desc: "Asks the user to add an MCP server as a connector. The user sees the request in this chat and approves or declines it; " +
 			"nothing is added before they approve. Call it only when the task needs a server that connector_list does not have, and say why in reason. " +
 			"Give a server URL, or a command with its arguments. Never put a token, a key or a password in any field: " +
@@ -50,7 +51,7 @@ func callConnectorList(ctx context.Context, s *server, _ map[string]any) (any, e
 		return nil, err
 	}
 	here := map[string]bool{}
-	if caller := callerSession(); caller != "" {
+	if caller := s.cfg.callerSession(); caller != "" {
 		var mine struct {
 			Connectors []map[string]any `json:"connectors"`
 		}
@@ -64,7 +65,7 @@ func callConnectorList(ctx context.Context, s *server, _ map[string]any) (any, e
 	}
 	out := make([]any, 0, len(all.Connectors))
 	for _, one := range all.Connectors {
-		row := keep(one, "key", "name", "transport", "status", "enabled", "projectId")
+		row := keep(one, "key", "name", "transport", "status", "enabled", "projectId", "projectIds", "excludedProjectIds")
 		key, _ := one["key"].(string)
 		row["inThisSession"] = here[key]
 		out = append(out, row)
@@ -73,7 +74,7 @@ func callConnectorList(ctx context.Context, s *server, _ map[string]any) (any, e
 }
 
 func callConnectorPropose(ctx context.Context, s *server, args map[string]any) (any, error) {
-	caller := callerSession()
+	caller := s.cfg.callerSession()
 	if caller == "" {
 		return nil, errors.New("connector_propose works only inside an Orchestrator session")
 	}
