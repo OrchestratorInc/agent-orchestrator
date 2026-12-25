@@ -189,7 +189,8 @@ func TestReleasedNeovateTUIConformance(t *testing.T) {
 		if entry.Event == "user-prompt-submit" && !entry.Persisted {
 			t.Fatalf("premature native acceptance: %s", line)
 		}
-		if entry.Payload.SessionID != marker.NativeID || entry.Payload.LaunchID != "launch-neovate-conformance" {
+		unnamedStart := entry.Event == "session-start" && entry.Payload.SessionID == ""
+		if (entry.Payload.SessionID != marker.NativeID && !unnamedStart) || entry.Payload.LaunchID != "launch-neovate-conformance" {
 			t.Fatalf("hook identity changed: %s", line)
 		}
 	}

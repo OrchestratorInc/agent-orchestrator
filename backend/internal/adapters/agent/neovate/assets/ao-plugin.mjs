@@ -13,6 +13,8 @@ let mainID = resumedID;
 let pendingAcceptance;
 let initialAccepted = false;
 let modelSeeded = false;
+let announced = false;
+let invoked = false;
 
 function readEntries(transcript) {
   try {
@@ -46,8 +48,7 @@ function checkRestore(context, checkPermissions = false) {
   }
 }
 
-function report(event, nativeID, extra = {}) {
-  if (!nativeID || nativeID !== mainID) return;
+function send(event, nativeID, extra = {}) {
   try {
     spawnSync('ao', ['hooks', 'neovate', event], {
       input: JSON.stringify({session_id: nativeID, launch_id: launchID, ...extra}) + '\n',
@@ -55,6 +56,21 @@ function report(event, nativeID, extra = {}) {
       stdio: ['pipe', 'ignore', 'ignore'],
     });
   } catch { /* Reporting must not break provider work. */ }
+}
+
+function report(event, nativeID, extra = {}) {
+  if (nativeID && nativeID === mainID) send(event, nativeID, extra);
+}
+
+// Neovate runs initialized hooks before its composer can submit.
+function announceWhenInputIsLive() {
+  const {stdin} = process;
+  const timer = setInterval(() => {
+    if (stdin.isTTY && !(stdin.isRaw && stdin.listenerCount('readable') > 0)) return;
+    clearInterval(timer);
+    if (!invoked) send('session-start', mainID || undefined);
+  }, 25);
+  timer.unref();
 }
 
 function protectRequestLogs({paths}) {
@@ -98,6 +114,9 @@ export default {
   initialized() {
     if (path.resolve(this.cwd) !== config.workspace) return;
     checkRestore(this, !initialAccepted);
+    if (announced) return;
+    announced = true;
+    announceWhenInputIsLive();
   },
   systemPrompt(defaults, {sessionId}) {
     if (path.resolve(this.cwd) !== config.workspace) return defaults;
@@ -106,6 +125,7 @@ export default {
   },
   userPrompt(prompt, {sessionId}) {
     if (path.resolve(this.cwd) !== config.workspace) return prompt;
+    invoked = true;
     protectRequestLogs(this);
     if (!mainID) mainID = sessionId;
     if (sessionId !== mainID) return prompt;

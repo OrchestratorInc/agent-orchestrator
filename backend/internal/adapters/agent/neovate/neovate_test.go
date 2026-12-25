@@ -226,8 +226,10 @@ func TestActivityDoesNotInferPermissions(t *testing.T) {
 	if state, ok := DeriveActivityState("user-prompt-submit", nil); !ok || state != domain.ActivityActive {
 		t.Fatal("missing native submit state")
 	}
-	if state, ok := DeriveActivityState("stop", nil); !ok || state != domain.ActivityIdle {
-		t.Fatal("missing native stop state")
+	for _, event := range []string{"session-start", "stop"} {
+		if state, ok := DeriveActivityState(event, nil); !ok || state != domain.ActivityIdle {
+			t.Fatalf("missing native %s state", event)
+		}
 	}
 }
 
@@ -365,5 +367,11 @@ func TestRestoreSurvivesARemovedWorktree(t *testing.T) {
 func TestNeovateRunsSupervised(t *testing.T) {
 	if got := New().ExitDetectionMode(); got != ports.AgentExitDetectionSupervisor {
 		t.Fatalf("exit detection = %q; without it a tmux pane keeps a shell after Neovate exits", got)
+	}
+}
+
+func TestNeovateGatesSendsOnItsFirstSignal(t *testing.T) {
+	if !New().FirstSignalProvesInputReady() {
+		t.Fatal("a send right after Restore would be typed before Neovate can submit it")
 	}
 }

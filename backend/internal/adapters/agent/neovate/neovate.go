@@ -27,6 +27,10 @@ func New() *Plugin { return &Plugin{} }
 
 var _ adapters.Adapter = (*Plugin)(nil)
 var _ ports.AgentExitDetector = (*Plugin)(nil)
+var _ ports.StartupInputReadinessSignaler = (*Plugin)(nil)
+
+// FirstSignalProvesInputReady is true because the plugin reports session-start once Neovate is reading input.
+func (p *Plugin) FirstSignalProvesInputReady() bool { return true }
 
 // ExitDetectionMode keeps a shell from taking over the terminal when Neovate ends; it has no exit hook.
 func (p *Plugin) ExitDetectionMode() ports.AgentExitDetectionMode {

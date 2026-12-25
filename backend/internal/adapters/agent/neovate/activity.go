@@ -8,7 +8,7 @@ func DeriveActivityState(event string, _ []byte) (domain.ActivityState, bool) {
 	switch event {
 	case "user-prompt-submit", "active":
 		return domain.ActivityActive, true
-	case "stop":
+	case "session-start", "stop":
 		return domain.ActivityIdle, true
 	default:
 		return "", false
