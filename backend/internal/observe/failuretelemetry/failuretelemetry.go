@@ -123,10 +123,13 @@ func ACP(harness domain.AgentHarness, stage string, rpcCode int, err error) {
 }
 
 // ACPSessionMissing records a saved session the agent no longer finds and AO
-// could not replace: whether the chat had messages, and where its transcript is.
+// could not replace: that the chat had messages, when AO knows it did, and where
+// its transcript is.
 func ACPSessionMissing(harness domain.AgentHarness, stage string, rpcCode int, err error, hadMessages bool, transcript ports.ChatTranscriptLocation) {
 	payload := acpPayload(harness, stage, rpcCode, err)
-	payload["had_messages"] = hadMessages
+	if hadMessages {
+		payload["had_messages"] = true
+	}
 	payload["transcript"] = oneOf(transcripts, string(transcript))
 	emit(context.Background(), ACPFailed, payload)
 }
