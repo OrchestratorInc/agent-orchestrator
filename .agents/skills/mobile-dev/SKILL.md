@@ -52,19 +52,20 @@ Run `ao device status`. Test one iOS and one Android device, taking the first th
 | Flow, gesture, animation, keyboard, timing | Video |
 
 ```bash
-bash $S/swap-build.sh native ios                                # once per native version, about 10 min
+bash $S/swap-build.sh native ios                                # once per native version, 3 to 12 min
 bash $S/swap-build.sh js ios "$(git merge-base HEAD $R/main)" /tmp/before.app
 bash $S/swap-build.sh js ios . /tmp/after.app
 ao device install /tmp/before.app --platform ios
 bash $S/lab.sh connect ios <agent-device command>
-bash $S/record.sh start ios <device id> /tmp/before-ios.mp4     # tap through the flow, then stop
+bash $S/record.sh start ios <device id> /tmp/before-ios.mp4
+bash $S/lab.sh open <agent-device command> "Plan the week"      # then tap through the flow
 bash $S/record.sh stop /tmp/before-ios.mp4
 bash $S/pr-media.sh pair /tmp/before-ios.mp4 /tmp/after-ios.mp4 /tmp/ios.mp4
 ```
 
 Android is the same with `android` and `.apk`. Use a debug build with Metro while editing, and these release builds for recording: debug builds stutter. Installing "after" over "before" keeps the pairing. If the native code changed, build each side natively.
 
-Watch every recording yourself before showing it. Look at frames, not only the final screen. For an animation under half a second, also show a slowed copy: `pr-media.sh slow <in> <out>`.
+Watch every recording yourself before showing it. Look at frames, not only the final screen. For something small or quick, cut and zoom each side to the same moment with `pr-media.sh clip` before pairing them, and show a slowed copy with `pr-media.sh slow`.
 
 ## The stop
 

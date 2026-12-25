@@ -10,6 +10,8 @@ A throwaway Orchestrator daemon with its own data, for testing and recording.
                           pair the installed app; AGENT_DEVICE is the command ao device open printed
   lab.sh pair             print the host, port and password, to type them on a phone
   lab.sh chat NAME TEXT   start a real demo chat (uses your signed-in Claude Code)
+  lab.sh open AGENT_DEVICE NAME
+                          tap the row for the chat called NAME on the Workers screen
   lab.sh ao ARGS...       run any ao command against the lab daemon
   lab.sh pause | resume   freeze the daemon to test offline and reconnecting states
   lab.sh stop             stop everything the lab started and delete its data
@@ -105,6 +107,15 @@ connect() {
 	exit 1
 }
 
+open() {
+	[ $# -eq 2 ] || { usage >&2; exit 2; }
+	local ref
+	ref=$("$1" snapshot -i | grep '\[button\]' | grep -F "\"$2. " | head -1 | cut -d' ' -f1 || true)
+	[ -n "$ref" ] || { echo "No chat called \"$2\" on screen" >&2; exit 1; }
+	"$1" click "$ref" >/dev/null
+	echo "Opened $2"
+}
+
 chat() {
 	need_running
 	[ $# -eq 2 ] || { usage >&2; exit 2; }
@@ -125,7 +136,7 @@ command=${1:-}
 [ $# -gt 0 ] && shift
 case $command in
 	start | pair | stop) "$command" ;;
-	chat | connect) "$command" "$@" ;;
+	chat | connect | open) "$command" "$@" ;;
 	ao) need_running; lab_env "$lab/ao" "$@" ;;
 	pause) need_running; kill -STOP "$(cat "$lab/pid")"; echo "Paused. Resume before stopping." ;;
 	resume) need_running; kill -CONT "$(cat "$lab/pid")"; echo "Resumed" ;;

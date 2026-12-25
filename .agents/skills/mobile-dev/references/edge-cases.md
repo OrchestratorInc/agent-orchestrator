@@ -10,8 +10,8 @@ Pick the rows the change can affect, and name the ones you skipped.
 | Empty, one, many | Lists | No chats, one, and enough to scroll |
 | Long content | Text, chat, rows | A long title, a long reply, a code block |
 | While the agent is replying | Chat | Send a prompt with a long answer, then scroll and type |
-| Large text | Text, rows, buttons | `simctl ui <id> content_size accessibility-extra-large`, `adb shell settings put system font_scale 1.5` |
-| Reduce Motion | Animations | Settings > Accessibility on iOS, `transition_animation_scale 0` on Android |
+| Large text | Text, rows, buttons | `simctl ui <id> content_size accessibility-extra-large`, `adb -s <id> shell settings put system font_scale 1.5` |
+| Reduce Motion | Animations | `xcrun simctl spawn <id> defaults write com.apple.Accessibility ReduceMotionEnabled -bool true`, or `adb -s <id> shell settings put global transition_animation_scale 0`; then relaunch the app |
 | Screen readers | New controls | Every control has a label; the 44 pt touch target is kept |
 | Leave and come back | Anything with state | Home, wait, reopen; also a cold start |
 | Back | New screens and sheets | iOS edge swipe, Android back gesture |

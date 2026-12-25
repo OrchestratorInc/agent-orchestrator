@@ -5,7 +5,7 @@ usage() {
 	cat <<'U'
 One native release build, any version of the JavaScript inside it.
 
-  swap-build.sh native ios|android          reuse or make the release build for this native code (about 10 min)
+  swap-build.sh native ios|android          reuse or make the release build for this native code (3 to 12 min)
   swap-build.sh native ios|android PATH     keep a release .app or .apk you already have
   swap-build.sh js ios|android REF OUT      put REF's JavaScript into it; REF is a git ref, or . for this checkout
 

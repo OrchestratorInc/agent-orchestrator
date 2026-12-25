@@ -64,7 +64,10 @@ stop() {
 	fi
 	ffmpeg -v error -y -i "$state/raw.mp4" -vf "fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2" -c:v libx264 -crf 20 -pix_fmt yuv420p -movflags +faststart -an "$out"
 	rm -rf "$state"
-	echo "$out ($(ffprobe -v error -show_entries format=duration -of csv=p=0 "$out" | cut -d. -f1)s)"
+	local seconds
+	seconds=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$out" | cut -d. -f1)
+	case $seconds in '' | N/A) rm -f "$out"; echo "Nothing moved on screen, so the recording is empty" >&2; exit 1 ;; esac
+	echo "$out (${seconds}s)"
 }
 
 case "${1:-}" in
