@@ -931,19 +931,23 @@ func TestHostFlagInACloudSessionNeverReadsTheComputersProjectFromCloud(t *testin
 	deps := Deps{ProcessAlive: func(int) bool { return true }}
 	for _, tc := range []struct {
 		args              []string
-		wantErr           string
+		wantErr, wantOut  string
 		wantReads, wantPR string
 	}{
-		{[]string{"session", "claim-pr", "m-1", "https://github.com/o/web/pull/9"}, "", "", `"pr":"https://github.com/o/web/pull/9"`},
-		{[]string{"session", "claim-pr", "m-1", "9"}, "", "", `"pr":"9"`},
-		{[]string{"spawn", "--skip-agent-check", "--name", "fix", "--prompt", "fix it", "--claim-pr", "9"}, "", "proj-1 host=", `"pr":"https://github.com/o/r/pull/9"`},
-		{[]string{"spawn", "--skip-agent-check", "--name", "fix", "--prompt", "fix it", "--claim-pr", "13"}, "worker m-1 keeps running on build without it: claim it with `ao session claim-pr --host \"build\" m-1 13`", "proj-1 host=", `"pr":"https://github.com/o/r/pull/13"`},
-		{[]string{"task", "start", "--project", "proj-1", "fix it"}, "not here", "proj-1 host=", ""},
+		{[]string{"session", "claim-pr", "m-1", "https://github.com/o/web/pull/9"}, "", "asked session m-1 to claim PR https://github.com/o/web/pull/9", "", `"pr":"https://github.com/o/web/pull/9"`},
+		{[]string{"session", "claim-pr", "m-1", "9"}, "", "asked session m-1 to claim PR 9", "", `"pr":"9"`},
+		{[]string{"spawn", "--skip-agent-check", "--name", "fix", "--prompt", "fix it", "--claim-pr", "9"}, "", "spawned session m-1", "proj-1 host=", `"pr":"https://github.com/o/r/pull/9"`},
+		{[]string{"spawn", "--skip-agent-check", "--name", "fix", "--prompt", "fix it", "--claim-pr", "13"}, "worker m-1 keeps running on build without it: claim it with `ao session claim-pr --host 'build' m-1 13`, since", "", "proj-1 host=", `"pr":"https://github.com/o/r/pull/13"`},
+		{[]string{"spawn", "--skip-agent-check", "--name", "fix", "--prompt", "fix it", "--claim-pr", "13", "--no-takeover"}, "claim it with `ao session claim-pr --host 'build' m-1 13 --no-takeover`", "", "proj-1 host=", `"pr":"https://github.com/o/r/pull/13"`},
+		{[]string{"task", "start", "--project", "proj-1", "fix it"}, "not here", "", "proj-1 host=", ""},
 	} {
 		reads, claims = nil, nil
-		_, _, err := executeCLI(t, deps, append(tc.args, "--host", "build")...)
+		out, _, err := executeCLI(t, deps, append(tc.args, "--host", "build")...)
 		if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
 			t.Fatalf("%v --host build: err = %v, want %q", tc.args, err, tc.wantErr)
+		}
+		if !strings.Contains(out, tc.wantOut) {
+			t.Fatalf("%v --host build printed %q, want %q", tc.args, out, tc.wantOut)
 		}
 		if strings.Join(reads, ",") != tc.wantReads {
 			t.Fatalf("%v --host build read projects %q, want %q", tc.args, reads, tc.wantReads)
