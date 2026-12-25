@@ -8068,17 +8068,15 @@
 	"followUps.undo": "Deshacer",
 	"followUps.manage": "Gestionar",
 	"followUps.hint.title": "Recordatorios y vigilancias",
-	"followUps.hint.body": "Cuando tu orquestador crea un recordatorio o vigila algo por ti, una línea como esta lo indica. Deshaz un recordatorio aquí o gestiónalos todos en sus ajustes.",
+	"followUps.hint.body": "Cuando tu orquestador crea un recordatorio o vigila algo por ti, una línea como esta lo indica. Deshaz un recordatorio aquí o gestiónalos todos en la barra lateral derecha.",
 	"followUps.hint.gotIt": "Entendido",
 	"followUps.kind.reminder": "Recordatorio",
 	"followUps.kind.prWatch": "Vigilancia de PR",
 	"followUps.kind.watch": "Vigilancia",
 	"followUps.until": "{{condition}} · termina {{time}}",
-	"followUps.settings.title": "Recordatorios y vigilancias",
-	"followUps.settings.remove": "Quitar {{what}}",
-	"followUps.settings.removeShort": "Quitar",
-	"followUps.settings.loadFailed": "No se pudieron cargar los recordatorios y vigilancias.",
-	"followUps.settings.empty": "Nada todavía. Cuando pidas a tu orquestador que te recuerde algo o vigile un PR, aparecerá aquí.",
-	"followUps.settings.loading": "Cargando…",
-	"followUps.settings.removeFailed": "No se pudo quitar."
+	"followUps.panel.title": "Recordatorios y vigilancias",
+	"followUps.panel.remove": "Quitar {{what}}",
+	"followUps.panel.removeShort": "Quitar",
+	"followUps.panel.loadFailed": "No se pudieron cargar los recordatorios y vigilancias.",
+	"followUps.panel.removeFailed": "No se pudo quitar."
 }

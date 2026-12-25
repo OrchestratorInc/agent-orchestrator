@@ -7793,17 +7793,15 @@
 	"followUps.undo": "元に戻す",
 	"followUps.manage": "管理",
 	"followUps.hint.title": "リマインダーと見守り",
-	"followUps.hint.body": "オーケストレーターがリマインダーを設定したり何かを見守ったりすると、このような行で知らせます。ここでリマインダーを取り消すか、設定でまとめて管理できます。",
+	"followUps.hint.body": "オーケストレーターがリマインダーを設定したり何かを見守ったりすると、このような行で知らせます。ここでリマインダーを取り消すか、右サイドバーでまとめて管理できます。",
 	"followUps.hint.gotIt": "了解",
 	"followUps.kind.reminder": "リマインダー",
 	"followUps.kind.prWatch": "PR の見守り",
 	"followUps.kind.watch": "見守り",
 	"followUps.until": "{{condition}} · {{time}} に終了",
-	"followUps.settings.title": "リマインダーと見守り",
-	"followUps.settings.remove": "{{what}} を削除",
-	"followUps.settings.removeShort": "削除",
-	"followUps.settings.loadFailed": "リマインダーと見守りを読み込めませんでした。",
-	"followUps.settings.empty": "まだありません。オーケストレーターにリマインドや PR の見守りを頼むと、ここに表示されます。",
-	"followUps.settings.loading": "読み込み中…",
-	"followUps.settings.removeFailed": "削除できませんでした。"
+	"followUps.panel.title": "リマインダーと見守り",
+	"followUps.panel.remove": "{{what}} を削除",
+	"followUps.panel.removeShort": "削除",
+	"followUps.panel.loadFailed": "リマインダーと見守りを読み込めませんでした。",
+	"followUps.panel.removeFailed": "削除できませんでした。"
 }

@@ -196,7 +196,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 							) : home ? (
 								// Every setup stack opens on the greeting, stamped with when the bot was made.
 								<TimelineStartTime.Provider value={bot.createdAt || undefined}>
-									<TurnFollowUpsProvider ops={followUps} workerName={workerName} onManage={ops?.openSettings}>
+									<TurnFollowUpsProvider ops={followUps} workerName={workerName} onManage={inspector.enabled ? inspector.revealFollowUps : undefined}>
 									<BotChatReader
 										style={chatStyle}
 										bot={bot}

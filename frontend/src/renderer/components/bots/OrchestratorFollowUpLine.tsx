@@ -122,7 +122,7 @@ export function TurnFollowUpLines({ followUps, hinted }: { followUps: Orchestrat
 	return (
 		<div className="flex flex-col gap-1" data-follow-up-lines="">
 			{followUps.map((f, index) => <FollowUpQuietLine key={f.id} followUp={f} value={value} hinted={hinted && index === followUps.length - 1} />)}
-			{undoFailed ? <p role="alert" className="text-caption text-error wrap-anywhere">{apiErrorMessage(value.ops.cancelError, t("followUps.settings.removeFailed"))}</p> : null}
+			{undoFailed ? <p role="alert" className="text-caption text-error wrap-anywhere">{apiErrorMessage(value.ops.cancelError, t("followUps.panel.removeFailed"))}</p> : null}
 		</div>
 	);
 }

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import type { components } from "../../api/schema";
 import type { CloudCpProjectFollowUpList } from "../lib/cloud-cp/types";
+import { apiErrorCode } from "../lib/api-client";
 import { ORCHESTRATOR_FOLLOW_UPS_FEATURE } from "../lib/cloud-offering";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useCloudCp } from "./useCloudCp";
@@ -109,6 +110,8 @@ export function useOrchestratorFollowUps(projectId: string, target: Orchestrator
 		queryFn: async ({ signal }): Promise<OrchestratorFollowUp[]> => {
 			if (cloudOrgId) return (await cloudClient.listProjectFollowUps(cloudOrgId, projectId, { signal })).followUps.map(fromCloud);
 			const { data, error } = await clientForSessionHost(target.hostId).GET("/api/v1/projects/{id}/follow-ups", { params: { path: { id: projectId } }, signal });
+			// A host on an older version has none to list.
+			if (apiErrorCode(error) === "ROUTE_NOT_FOUND") return [];
 			if (error) throw error;
 			return (data.followUps ?? []).map(fromDaemon);
 		},

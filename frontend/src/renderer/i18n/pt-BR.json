@@ -8068,17 +8068,15 @@
 	"followUps.undo": "Desfazer",
 	"followUps.manage": "Gerenciar",
 	"followUps.hint.title": "Lembretes e acompanhamentos",
-	"followUps.hint.body": "Quando seu orquestrador define um lembrete ou acompanha algo para você, uma linha como esta avisa. Desfaça um lembrete aqui ou gerencie todos nas configurações dele.",
+	"followUps.hint.body": "Quando seu orquestrador define um lembrete ou acompanha algo para você, uma linha como esta avisa. Desfaça um lembrete aqui ou gerencie todos na barra lateral direita.",
 	"followUps.hint.gotIt": "Entendi",
 	"followUps.kind.reminder": "Lembrete",
 	"followUps.kind.prWatch": "Acompanhamento de PR",
 	"followUps.kind.watch": "Acompanhamento",
 	"followUps.until": "{{condition}} · termina {{time}}",
-	"followUps.settings.title": "Lembretes e acompanhamentos",
-	"followUps.settings.remove": "Remover {{what}}",
-	"followUps.settings.removeShort": "Remover",
-	"followUps.settings.loadFailed": "Não foi possível carregar lembretes e acompanhamentos.",
-	"followUps.settings.empty": "Nada ainda. Quando você pedir ao orquestrador para lembrar você ou acompanhar um PR, aparece aqui.",
-	"followUps.settings.loading": "Carregando…",
-	"followUps.settings.removeFailed": "Não foi possível remover."
+	"followUps.panel.title": "Lembretes e acompanhamentos",
+	"followUps.panel.remove": "Remover {{what}}",
+	"followUps.panel.removeShort": "Remover",
+	"followUps.panel.loadFailed": "Não foi possível carregar lembretes e acompanhamentos.",
+	"followUps.panel.removeFailed": "Não foi possível remover."
 }

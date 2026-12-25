@@ -7773,17 +7773,15 @@
 	"followUps.undo": "Geri al",
 	"followUps.manage": "Yönet",
 	"followUps.hint.title": "Hatırlatıcılar ve izlemeler",
-	"followUps.hint.body": "Orkestratörün senin için bir hatırlatıcı kurduğunda veya bir şeyi izlediğinde bunun gibi bir satır bunu söyler. Bir hatırlatıcıyı burada geri al veya hepsini ayarlarından yönet.",
+	"followUps.hint.body": "Orkestratörün senin için bir hatırlatıcı kurduğunda veya bir şeyi izlediğinde bunun gibi bir satır bunu söyler. Bir hatırlatıcıyı burada geri al veya hepsini sağ kenar çubuğundan yönet.",
 	"followUps.hint.gotIt": "Anladım",
 	"followUps.kind.reminder": "Hatırlatıcı",
 	"followUps.kind.prWatch": "PR izleme",
 	"followUps.kind.watch": "İzleme",
 	"followUps.until": "{{condition}} · {{time}} bitiyor",
-	"followUps.settings.title": "Hatırlatıcılar ve izlemeler",
-	"followUps.settings.remove": "{{what}} öğesini kaldır",
-	"followUps.settings.removeShort": "Kaldır",
-	"followUps.settings.loadFailed": "Hatırlatıcılar ve izlemeler yüklenemedi.",
-	"followUps.settings.empty": "Henüz yok. Orkestratöründen sana hatırlatmasını veya bir PR'ı izlemesini istediğinde burada görünür.",
-	"followUps.settings.loading": "Yükleniyor…",
-	"followUps.settings.removeFailed": "Kaldırılamadı."
+	"followUps.panel.title": "Hatırlatıcılar ve izlemeler",
+	"followUps.panel.remove": "{{what}} öğesini kaldır",
+	"followUps.panel.removeShort": "Kaldır",
+	"followUps.panel.loadFailed": "Hatırlatıcılar ve izlemeler yüklenemedi.",
+	"followUps.panel.removeFailed": "Kaldırılamadı."
 }

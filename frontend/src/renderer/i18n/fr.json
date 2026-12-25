@@ -8068,17 +8068,15 @@
 	"followUps.undo": "Annuler",
 	"followUps.manage": "Gérer",
 	"followUps.hint.title": "Rappels et surveillances",
-	"followUps.hint.body": "Quand ton orchestrateur crée un rappel ou surveille quelque chose pour toi, une ligne comme celle-ci l'indique. Annule un rappel ici, ou gère-les tous dans ses réglages.",
+	"followUps.hint.body": "Quand ton orchestrateur crée un rappel ou surveille quelque chose pour toi, une ligne comme celle-ci l'indique. Annule un rappel ici, ou gère-les tous dans la barre latérale droite.",
 	"followUps.hint.gotIt": "Compris",
 	"followUps.kind.reminder": "Rappel",
 	"followUps.kind.prWatch": "Surveillance de PR",
 	"followUps.kind.watch": "Surveillance",
 	"followUps.until": "{{condition}} · s'arrête {{time}}",
-	"followUps.settings.title": "Rappels et surveillances",
-	"followUps.settings.remove": "Retirer {{what}}",
-	"followUps.settings.removeShort": "Retirer",
-	"followUps.settings.loadFailed": "Impossible de charger les rappels et surveillances.",
-	"followUps.settings.empty": "Rien pour l'instant. Quand tu demandes à ton orchestrateur de te rappeler quelque chose ou de surveiller une PR, cela apparaît ici.",
-	"followUps.settings.loading": "Chargement…",
-	"followUps.settings.removeFailed": "Impossible de le retirer."
+	"followUps.panel.title": "Rappels et surveillances",
+	"followUps.panel.remove": "Retirer {{what}}",
+	"followUps.panel.removeShort": "Retirer",
+	"followUps.panel.loadFailed": "Impossible de charger les rappels et surveillances.",
+	"followUps.panel.removeFailed": "Impossible de le retirer."
 }

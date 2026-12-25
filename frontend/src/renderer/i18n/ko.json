@@ -7793,17 +7793,15 @@
 	"followUps.undo": "실행 취소",
 	"followUps.manage": "관리",
 	"followUps.hint.title": "리마인더와 지켜보기",
-	"followUps.hint.body": "오케스트레이터가 리마인더를 설정하거나 무언가를 지켜보면 이런 줄로 알려줍니다. 여기서 리마인더를 취소하거나 설정에서 모두 관리하세요.",
+	"followUps.hint.body": "오케스트레이터가 리마인더를 설정하거나 무언가를 지켜보면 이런 줄로 알려줍니다. 여기서 리마인더를 취소하거나 오른쪽 사이드바에서 모두 관리하세요.",
 	"followUps.hint.gotIt": "확인",
 	"followUps.kind.reminder": "리마인더",
 	"followUps.kind.prWatch": "PR 지켜보기",
 	"followUps.kind.watch": "지켜보기",
 	"followUps.until": "{{condition}} · {{time}}에 종료",
-	"followUps.settings.title": "리마인더와 지켜보기",
-	"followUps.settings.remove": "{{what}} 삭제",
-	"followUps.settings.removeShort": "삭제",
-	"followUps.settings.loadFailed": "리마인더와 지켜보기를 불러오지 못했습니다.",
-	"followUps.settings.empty": "아직 없습니다. 오케스트레이터에게 리마인드나 PR 지켜보기를 부탁하면 여기에 표시됩니다.",
-	"followUps.settings.loading": "불러오는 중…",
-	"followUps.settings.removeFailed": "삭제하지 못했습니다."
+	"followUps.panel.title": "리마인더와 지켜보기",
+	"followUps.panel.remove": "{{what}} 삭제",
+	"followUps.panel.removeShort": "삭제",
+	"followUps.panel.loadFailed": "리마인더와 지켜보기를 불러오지 못했습니다.",
+	"followUps.panel.removeFailed": "삭제하지 못했습니다."
 }

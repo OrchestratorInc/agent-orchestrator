@@ -7773,17 +7773,15 @@
 	"followUps.undo": "Undo",
 	"followUps.manage": "Manage",
 	"followUps.hint.title": "Reminders and watches",
-	"followUps.hint.body": "When your orchestrator sets a reminder or watches something for you, a line like this says so. Undo a reminder here, or manage them all in its settings.",
+	"followUps.hint.body": "When your orchestrator sets a reminder or watches something for you, a line like this says so. Undo a reminder here, or manage them all in the right sidebar.",
 	"followUps.hint.gotIt": "Got it",
 	"followUps.kind.reminder": "Reminder",
 	"followUps.kind.prWatch": "PR watch",
 	"followUps.kind.watch": "Watch",
 	"followUps.until": "{{condition}} · stops {{time}}",
-	"followUps.settings.title": "Reminders & watches",
-	"followUps.settings.remove": "Remove {{what}}",
-	"followUps.settings.removeShort": "Remove",
-	"followUps.settings.loadFailed": "Couldn't load reminders and watches.",
-	"followUps.settings.empty": "Nothing yet. When you ask your orchestrator to remind you or to watch a PR, it shows here.",
-	"followUps.settings.loading": "Loading…",
-	"followUps.settings.removeFailed": "Couldn't remove it."
+	"followUps.panel.title": "Reminders & watches",
+	"followUps.panel.remove": "Remove {{what}}",
+	"followUps.panel.removeShort": "Remove",
+	"followUps.panel.loadFailed": "Couldn't load reminders and watches.",
+	"followUps.panel.removeFailed": "Couldn't remove it."
 }

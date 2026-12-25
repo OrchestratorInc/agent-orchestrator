@@ -10,7 +10,6 @@ import { cloudProjectsQueryKey, workspaceQueryKeyForHost } from "../../hooks/use
 import { sameRepository } from "../../lib/cloud-project-repos";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { addProjectFolder, type RepoAddFailure, throwRepoFailures } from "../../lib/repo-add";
-import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
 
 /**
@@ -87,10 +86,8 @@ export type BotOps = {
 		/** The routines whose pause is being saved. */
 		pausing?: readonly string[];
 	};
-	/** A project orchestrator's reminders and watches, shown under the replies that set them up. */
+	/** A project orchestrator's reminders and watches, shown in the panel and under the replies that set them up. */
 	followUps?: OrchestratorFollowUps;
-	/** Opens the orchestrator's settings, where its reminders and watches are listed. */
-	openSettings?: () => void;
 };
 
 /** A routine as the panel shows it. */
@@ -204,7 +201,6 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 		enabled: readRoutines && (!cloudOrgId || workspace.cloudOrchestratorMode === "v2"),
 		readOnly,
 	});
-	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
 	// Every routine with a pause still saving: the mutation itself only names the latest.
 	const [pausing, setPausing] = useState<readonly string[]>([]);
 	const pauseKey = ["project-routine-pause", routinesScope, projectId];
@@ -342,7 +338,6 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 				pausing,
 			},
 			followUps,
-			...(readOnly ? {} : { openSettings: () => openProjectSettings(projectId, cloudOrgId ? { cloudOrgId } : { hostId }) }),
 		};
-	}, [cloudOrgId, followUps, homeSessionId, hostId, hostLabel, openProjectSettings, pauseRoutine, pausing, projectId, readOnly, routines.data, routines.isError, save, setBot, workspace.sessions]);
+	}, [cloudOrgId, followUps, homeSessionId, hostId, hostLabel, pauseRoutine, pausing, readOnly, routines.data, routines.isError, save, setBot, workspace.sessions]);
 }
