@@ -402,6 +402,9 @@ func TestVerifyDarwinApp_WithTheRealCodesign(t *testing.T) {
 		t.Fatalf("an app signed by Apple must fail the release team requirement, got %v", err)
 	}
 
+	if os.Getenv("CI") == "" {
+		t.Skip("copying and checking Chrome takes 30 seconds; CI does it")
+	}
 	const installedChrome, chromeTeam = "/Applications/Google Chrome.app", "EQHXZ8M8AV"
 	if _, statErr := os.Stat(installedChrome); statErr != nil {
 		t.Skip("no Developer ID app on this machine to accept")

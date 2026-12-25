@@ -588,8 +588,9 @@ func (c *commandContext) fetchApp(ctx context.Context, w io.Writer) (string, err
 	}
 }
 
-// fetchAppDarwin downloads the latest macOS release zip and unpacks it into a
-// staging dir under ~/.ao/staging, returning the .app bundle path (spec §6.3).
+// fetchAppDarwin downloads the latest macOS release zip, unpacks and checks it in
+// ~/.ao/staging-unverified, moves it to ~/.ao/staging and returns the .app path
+// there (spec §6.3).
 func (c *commandContext) fetchAppDarwin(ctx context.Context, w io.Writer) (string, error) {
 	asset, err := assetName()
 	if err != nil {
