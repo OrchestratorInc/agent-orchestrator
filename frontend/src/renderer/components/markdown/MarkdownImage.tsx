@@ -4,6 +4,7 @@ import { mediaCrossOrigin } from "../../lib/file-media";
 import { snapshotBlobUrl } from "../../hooks/useSessionWorkspaceFiles";
 import { getApiBaseUrl } from "../../lib/api-client";
 import { MarkdownFileContext } from "./markdown-file-context";
+import { isHostLocalWebLink } from "../../lib/loopback";
 import { resolveMarkdownAssetPath, resolveArtifactImageSrc, resolveMarkdownImageSrc, webMarkdownAssetAddress } from "../../lib/markdown-image-resolver";
 import { baseUrlForHost } from "../../lib/host-clients";
 import { MediaViewer, useMediaGalleryItem, type MediaViewerItem } from "../MediaViewer";
@@ -54,7 +55,10 @@ export function MarkdownImage({ src, alt, interactive = true }: { src?: string; 
 	);
 	const openInGallery = useMediaGalleryItem(galleryId, viewerItem, triggerRef);
 
-	if (web) return <PRDescriptionImage alt={alt} src={webAddress} pullRequest={false} inert={!interactive || inLink} />;
+	if (webAddress) {
+		const onRemoteHost = Boolean(context?.hostId) && isHostLocalWebLink(webAddress);
+		return <PRDescriptionImage alt={alt} src={webAddress} pullRequest={false} inert={!interactive || inLink || onRemoteHost} />;
+	}
 	if (!resolvedSrc || resolvedSrc === failedSrc) return <span className="text-muted-foreground">{label}</span>;
 
 	if (!interactive || inLink) {

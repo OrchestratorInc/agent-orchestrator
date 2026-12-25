@@ -112,6 +112,14 @@ describe("MarkdownFileView", () => {
 		expect(opened).not.toHaveAttribute("crossorigin");
 	});
 
+	it("offers no preview of an image on a remote file's own host", () => {
+		const { container } = render(<MarkdownFileView content={"![Local](//localhost:3001/a.png)\n\n![Web](https://example.com/a.png)"} filePath="docs/README.md" hostId="host-a" sessionId="same-id" truncated={false} version={7} />);
+
+		expect(screen.getByText("Local").closest("button")).toBeNull();
+		expect(screen.getByRole("button", { name: "Open image: Web" })).toBeInTheDocument();
+		expect(container.querySelector("img")).toBeNull();
+	});
+
 	it("uses the selected host for relative images and does not fall back when offline", () => {
 		baseUrlForHostMock.mockReturnValue("http://127.0.0.1:4000/token-a");
 		const { rerender } = render(<MarkdownFileView content="![Flow](./flow.png)" filePath="docs/README.md" hostId="host-a" sessionId="same-id" truncated={false} version={7} />);
