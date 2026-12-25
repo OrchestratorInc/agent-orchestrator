@@ -752,7 +752,7 @@ the report. Re-running skips rows that already exist.
 | `ao task start --worker --host cloud` (inside an agent session, cloud offload on) | Under the machine-wide `cloud-offload.lock` in the data dir: `GET /billing`, then `POST /sessions` only if the plan has room (`plan_full` otherwise) and, when the person set `maxCloudWorkers`, the account's live cloud workers (every one, billed to the plan or not) are under it (`user_limit` otherwise); a control plane that does not report that count refuses as `cloud_unavailable`, unless neither the plan nor the person sets a limit; otherwise refused (exit `5`) and nothing is created |
 | `ao cloud suggest --reason ...`     | `POST /api/v1/desktop/cloud-suggestions/sessions/{id}/requests`; the desktop app applies its gates and caps |
 | `ao device setup/status`            | `POST /api/v1/devices/setup`, `GET /api/v1/devices` |
-| `ao device open/install/launch/close` | `/api/v1/sessions/{id}/device` and `/device/{action}`; Developer mode only |
+| `ao device open/install/launch/close` | `/api/v1/sessions/{id}/device` and `/device/{action}` |
 | `ao search [query]`                 | `GET /api/v1/search/sessions`; `--index-status` and `--reindex` use `/search/index-status` and `/search/reindex` |
 | `ao dev import-projects`            | `POST /api/v1/dev/import-projects` (hidden)    |
 | `ao browser ...`                    | `GET /api/v1/browser/status`, `POST /api/v1/browser/commands` |

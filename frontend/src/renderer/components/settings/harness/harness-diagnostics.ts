@@ -88,7 +88,7 @@ export function healthText(details: HarnessDetails, { hostId, authCheckError, t 
 	return [
 		`${agentLabel(agentId)} health`,
 		`Host: ${hostId ?? "local"}`,
-		`Installation: ${readinessAgent?.installation.state ?? "unknown"}${readinessAgent?.installation.checkedAt ? ` (checked ${readinessAgent.installation.checkedAt})` : ""}`,
+		`Installation: ${details.isBuiltIn ? "built in" : readinessAgent?.installation.state ?? "unknown"}${readinessAgent?.installation.checkedAt ? ` (checked ${readinessAgent.installation.checkedAt})` : ""}`,
 		readinessAgent?.installation.reason ? `Installation reason: ${readinessAgent.installation.reason}` : "",
 		`Authentication: ${readinessAgent?.authentication.state ?? "unknown"}`,
 		credential ? `Detected credential: ${credential}` : "",
@@ -109,7 +109,7 @@ export function healthText(details: HarnessDetails, { hostId, authCheckError, t 
 			step.reason,
 			step.nextStep ? `Next step: ${step.nextStep}` : "",
 		].filter(Boolean).join("\n")),
-		`Installed version: ${details.currentVersion ?? "unknown"}`,
+		`${details.isBuiltIn ? "Orchestrator version" : "Installed version"}: ${details.currentVersion ?? "unknown"}`,
 		`Latest version: ${advisory?.latestVersion ?? "unknown"}`,
 		advisory?.checkedAt ? `Update checked: ${advisory.checkedAt}` : "",
 		advisory?.status ? `Update status: ${advisory.status}${advisory.reason ? ` (${advisory.reason})` : ""}` : "",

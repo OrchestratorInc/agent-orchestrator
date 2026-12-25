@@ -253,7 +253,7 @@ function Shell() {
 				    opened from them. A machine's edit page holds back while it has
 				    unsaved changes, and a save or forget in flight holds it too. */}
 				<Stack.Screen name="settings" options={{ headerShown: false, title: "Settings", contentStyle: { backgroundColor: t.bgBase }, ...navigatorHostOptions() }} />
-				<Stack.Screen name="session/[id]" options={{ title: "Session" }} />
+				<Stack.Screen name="session/[id]" options={({ route }) => ({ title: "Session", ...((route.params as { made?: string } | undefined)?.made ? { animation: "none" } : {}) })} />
 				{/* The pages pushed over the board lay out under the clear glass bar on
 				    iOS 26 and later, each insetting its own content (see `useGlassBarInset`). */}
 				<Stack.Screen name="review/[sessionId]" options={{ title: "Pull request", ...GLASS_HEADER_OPTIONS }} />
@@ -380,6 +380,17 @@ function Shell() {
 						}}
 					/>
 				))}
+				<Stack.Screen
+					name="sheets/machines"
+					options={{
+						...NAME_SHEET_OPTIONS,
+						title: "Machines",
+						sheetAllowedDetents: Platform.OS === "android" ? [0.6] : [0.6, 0.95],
+						sheetInitialDetentIndex: 0,
+						headerStyle: { backgroundColor: t.bgSurface },
+						contentStyle: { backgroundColor: t.bgSurface },
+					}}
+				/>
 				{/* A new Orchestrator Cloud project: on iOS a form sheet with a native
 				    bar, Cancel and Create in it, as the machine-name sheet has. On
 				    Android a page under the stack's top app bar, as manual connect

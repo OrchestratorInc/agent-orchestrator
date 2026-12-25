@@ -447,7 +447,7 @@ func TestDualNamedDeviceIgnoresUnavailableProjectPreference(t *testing.T) {
 		p.mu.Lock()
 		p.listHook = func() { lists.Add(1) }
 		p.mu.Unlock()
-		got, err := svc.Open(context.Background(), "s-1", OpenRequest{DeviceID: "69101XEA33V537"})
+		got, err := svc.Open(AsViewer(context.Background()), "s-1", OpenRequest{DeviceID: "69101XEA33V537"})
 		if err != nil {
 			t.Fatalf("open named phone: %v (apiCode=%s)", err, apiCode(err))
 		}

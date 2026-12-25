@@ -9,6 +9,7 @@ import type { CloneProgress } from "../hooks/usePreparedClone";
 import type { MessageKey } from "../i18n/messages";
 import { apiErrorMessage } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
+import { ipcErrorMessage } from "../lib/ipc-error-message";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { AnimatedStepBody, FirstRunGitHubStep, type GitHubState, FirstRunImport, FirstRunSources, FirstRunWelcome, NO_GITHUB_STATE, WithGitHubState, WithImportOffer } from "./FirstRunSteps";
 import { GitHubRepoPicker } from "./GitHubRepoPicker";
@@ -256,7 +257,7 @@ export default function CloneRepositoryDialog({
 			onChange({ ...value, destinationParent: selected });
 		} catch (err) {
 			if (requestId !== destinationPickerRequest.current) return;
-			const message = err instanceof Error ? err.message : t("createProject.couldNotAdd");
+			const message = ipcErrorMessage(err, t("createProject.couldNotAdd"));
 			setDestinationPickerError(message);
 			triggerShake();
 			onError?.(message);

@@ -1150,7 +1150,7 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 }
 
 /* The divider: a 9px hit strip with negative margins, so it takes no room,
- * sitting below the Orchestrators section's bottom margin (mb-2). Its hairline
+ * centred in the Orchestrators section's bottom margin (mb-2). Its hairline
  * (::before) shows while the pointer is anywhere over the sidebar; over the
  * strip itself, the cursor turns to row-resize and the pane split grip
  * (::after) shows. Everything shows at once, with no fade. */
@@ -1163,6 +1163,11 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 	flex: none;
 	cursor: row-resize;
 	touch-action: none;
+}
+
+.sidebar-sections-split > .sidebar-section-divider {
+	margin-top: calc(-4.5px - var(--space-1));
+	margin-bottom: calc(-4.5px + var(--space-1));
 }
 
 .notification-row-clear {
