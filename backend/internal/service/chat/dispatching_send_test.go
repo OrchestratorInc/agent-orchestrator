@@ -304,4 +304,11 @@ func TestDeferredTurnKeepsExitedWhenTheProviderStopsBeforeItsWorkingReport(t *te
 	if len(signals) == 0 || signals[len(signals)-1].State != domain.ActivityExited {
 		t.Fatalf("activity after a stop during dispatch = %+v, want it to end exited", signals)
 	}
+	exited := false
+	for _, signal := range signals {
+		exited = exited || signal.State == domain.ActivityExited
+		if exited && signal.State == domain.ActivityActive {
+			t.Fatalf("activity after a stop during dispatch = %+v, want no working report after the stop", signals)
+		}
+	}
 }

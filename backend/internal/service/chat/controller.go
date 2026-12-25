@@ -2681,10 +2681,15 @@ func (c *Controller) dispatch(
 			}
 			return report
 		}
-		// The turn is in flight from here; its provider start waits on the snapshot.
-		c.reportActivity(context.WithoutCancel(ctx), domain.ActivityActive, "chat.turn.dispatched", c.now())
-		// A stop projected before that write is reported again, so it stays last.
-		reportedStop()
+		c.mu.Lock()
+		reportsWork := c.state != ports.ChatControllerStopped
+		c.mu.Unlock()
+		if reportsWork {
+			// The turn is in flight from here; its provider start waits on the snapshot.
+			c.reportActivity(context.WithoutCancel(ctx), domain.ActivityActive, "chat.turn.dispatched", c.now())
+			// A stop projected before that write is reported again, so it stays last.
+			reportedStop()
+		}
 		waitBaseline()
 		c.waitSnapshotReady(context.WithoutCancel(ctx))
 		if err := deferred.StartDeferredTurn(ref.ProviderTurnID); err != nil {
@@ -2696,8 +2701,9 @@ func (c *Controller) dispatch(
 			c.activeTurnEffort = ""
 			c.artifactBaseline = nil
 			c.mu.Unlock()
-			if !reportedStop() {
+			if reportsWork && !reportedStop() {
 				c.reportActivity(context.WithoutCancel(ctx), domain.ActivityIdle, "chat.turn.start_failed", c.now())
+				reportedStop()
 			}
 			if settleErr := c.store.SettleTurnByID(
 				context.WithoutCancel(ctx), turnID, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
